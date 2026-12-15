@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 const profile=mkdtempSync(join(tmpdir(),'trackcraft-check-'));
 const bin=process.env.CHROMIUM||'chromium';
 const browser=spawn(bin,['--headless','--disable-gpu','--no-first-run','--disable-background-networking',
-  '--mute-audio','--autoplay-policy=no-user-gesture-required','--remote-debugging-pipe','--user-data-dir='+profile],
+  '--mute-audio','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--remote-debugging-pipe','--user-data-dir='+profile],
   {stdio:['ignore','ignore','inherit','pipe','pipe']});
 let serial=0,part='',tab;
 const requests=new Map(),errors=[];
@@ -59,6 +59,17 @@ try{
   };
   assert.equal(await evaluate('window.TC?.state.tracks.length'),8,JSON.stringify(errors));
   if(process.argv[2]!=='engine'){
+    if(process.env.SESSION){
+      await evaluate('window.confirm=()=>true;true');
+      const {root}=await call('DOM.getDocument');
+      const {nodeId}=await call('DOM.querySelector',{nodeId:root.nodeId,selector:'#fOpen'});
+      await call('DOM.setFileInputFiles',{nodeId,files:[resolve(process.env.SESSION)]});
+      for(let n=0;n<100&&await evaluate('TC.state.tracks.length!==10');n++)await sleep(50);
+      assert.deepEqual(await evaluate('[TC.state.beats,TC.state.tracks.length,TC.state.markers.length,TC.state.tracks[9]?.instrument?.type]'),[384,10,9,'pad']);
+      await capture('song');
+      await evaluate('TC.demo();true');
+      console.log('PASS re-open full 96-bar project through file picker');
+    }
     await capture('arrange');
     const click=selector=>evaluate('document.querySelector('+JSON.stringify(selector)+').click()');
     await click('#btnPlay');await sleep(280);
@@ -105,8 +116,27 @@ try{
     }
     writeFileSync(process.env.DEMO,Buffer.concat(data));
   }
+  if(process.env.SONG){
+    await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:resolve(process.env.SONG)});
+    const song=await evaluate(readFileSync('tests/song.js','utf8'));
+    assert.equal(song[0],384);
+    console.log(song);
+    await sleep(1600);
+    await evaluate('window.TC.demo();true');
+  }
   const report=await evaluate('('+exercise.toString()+')()');
   console.log(JSON.stringify(report,null,2));
+  console.log(await evaluate(readFileSync('tests/workflows.js','utf8')));
+  if(process.env.ARTIFACTS){
+    for(const [key,name] of [['roomSession','Room.trackcraft'],['roomWav','Room.wav'],['exampleSession','Test.trackcraft'],['stemsBlob','Test.zip'],['songProject','Night-Ferry.trackcraft'],['songWav','Night-Ferry.wav']]){
+      const size=await evaluate(key+'.size'),data=[];
+      for(let i=0;i<size;i+=49152){
+        const block=await evaluate(key+'.slice('+i+','+(i+49152)+').arrayBuffer().then(b=>btoa(String.fromCharCode(...new Uint8Array(b))))');
+        data.push(Buffer.from(block,'base64'));
+      }
+      writeFileSync(join(process.env.ARTIFACTS,name),Buffer.concat(data));
+    }
+  }
   assert.deepEqual(errors,[]);
   console.log('PASS');
 } finally {

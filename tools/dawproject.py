@@ -59,6 +59,13 @@ class Warnings:
 
 def export(src, dst, warn, force=False):
     manifest, sources = tc.read_project(src)
+    if len(manifest.get('versions',[]))>1:
+        warn('Only the selected arrangement is exported')
+    for channel in manifest['tracks']:
+        if channel.get('instrument'):
+            warn('Instrument patterns are shared as rendered audio without editable MIDI')
+        if any(channel.get(k) for k in ('send','mono','phase')):
+            warn('Shared room send, mono and polarity settings are not exported')
     bpm = float(manifest['bpm'])
     ids = iter(range(1, 1 << 30))
 
@@ -167,6 +174,8 @@ def export(src, dst, warn, force=False):
             for k, v in body.items():
                 zf.writestr(k, v)
             for i, s in enumerate(sources):
+                if not any(c["source"] == i for t in manifest["tracks"] for c in tc.track_clips(t)):
+                    continue
                 zf.writestr(files[i], tc.wav_bytes(s))
         os.replace(tmp, dst)
     finally:
@@ -359,7 +368,7 @@ def import_(src, dst, warn, force=False):
         def source_for(path, el_audio):
             key = safe_member(path)
             if key not in source_index:
-                tc.check(len(sources) < tc.MAX_SOURCES, 'more than 48 distinct audio files')
+                tc.check(len(sources) < tc.MAX_SOURCES, 'too many distinct audio files')
                 raw = z.read(key)
                 sources.append(decode_audio(raw, key, warn))
                 source_index[key] = len(sources) - 1

@@ -376,6 +376,14 @@ pub fn render(p: &Project, o: &RenderOptions, ws: &mut Workspace, sink: &mut dyn
     let lookahead = (o.lookahead * rate) as i64;
     let mut buses: Vec<Vec<f32>> = bus_ch.iter().map(|c| vec![0.0; block * c]).collect();
     let mut master = vec![0f32; block * 2];
+    let mut processed = vec![0f32; block * 2];
+    let mut kernel = None;
+    let mut rooms: Vec<_> = p.tracks.iter().enumerate().map(|(ti,t)|{
+        (audible[ti] && t.send > 0.0).then(|| {
+            let impulse = kernel.get_or_insert_with(|| crate::room::Kernel::new(o.rate,block));
+            crate::room::Room::new(impulse.clone())
+        })
+    }).collect();
     let mut out = vec![0f32; block * o.channels];
     let mut stem_buf = vec![0f32; block * o.channels];
     let mut tmp = vec![0f32; block * 2];
@@ -506,6 +514,14 @@ pub fn render(p: &Project, o: &RenderOptions, ws: &mut Workspace, sink: &mut dyn
                 } else {
                     (((m[0] * l + m[1] * r) * vol) as f32, ((m[2] * l + m[3] * r) * vol) as f32)
                 };
+                processed[2 * i] = ol;
+                processed[2 * i + 1] = or;
+            }
+            if let Some(room) = &mut rooms[ti] {
+                room.mix(&mut processed[..n * 2], t.send as f32);
+            }
+            for i in 0..n {
+                let (ol, or) = (processed[2 * i], processed[2 * i + 1]);
                 master[2 * i] += ol;
                 master[2 * i + 1] += or;
                 if stem.is_some() {

@@ -350,7 +350,7 @@ fn playlist_with_ffmpeg_sources_rubberband_normalisation_and_formats() {
     }
     // Range render and raw stdout.
     let o = Command::new(BIN).args(["render", d.p("mix.json").to_str().unwrap(), "-o", "-", "--from", "1", "--to", "4b", "--quiet"]).output().unwrap();
-    assert!(o.status.success());
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(o.stdout.len(), 48000 * 2 * 4);
 }
 
@@ -424,6 +424,9 @@ fn phase_mono_automation_and_send() {
     let r = ok(&["render", d.p("o.trackcraft").to_str().unwrap(), "--analyze-only", "--project-range", "--quiet"]);
     assert_eq!(r["frames"], 24000);
     write_trackcraft(&d.p("o.trackcraft"), &mk(0.5), &[vec![vec![0.6; n], vec![0.2; n]]]);
-    let msg = fails(&["render", d.p("o.trackcraft").to_str().unwrap(), "--analyze-only"]);
-    assert!(msg.contains("room reverb"), "{msg}");
+    ok(&["render", d.p("o.trackcraft").to_str().unwrap(), "-o", d.p("wet.wav").to_str().unwrap(), "--bits", "32f", "--tail", "2", "--quiet"]);
+    let (_, _, wet) = read_wav(&d.p("wet.wav"));
+    assert_eq!(wet.len(), 6*n);
+    assert!(wet[2*n..3*n].iter().any(|v|v.abs()>0.001));
+    assert!(wet[5*n+30000..].iter().all(|v|v.abs()<1e-5));
 }

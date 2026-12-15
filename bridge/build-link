@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+cd "$(dirname "$0")"
+exec "${CXX:-c++}" -std=c++17 -O2 -pthread -DLINK_PLATFORM_LINUX=1 -DASIO_STANDALONE=1 -DLINK_PLATFORM_UNIX=1 -I"${LINK_HEADERS:-/usr/include}" link.cpp -o "${LINK_OUTPUT:-trackcraft-link}" -latomic

@@ -34,7 +34,7 @@ The tools read and write these optional extensions (all times in beats):
 * `manifest.markers: [{beat, name}]`.
 
 Limits match the browser engine: mono or stereo sources, 8–192 kHz, at most 10
-minutes per source, 48 sources/tracks, 256 MiB audio, 1 MiB manifest.
+minutes per source, 512 sources, 48 tracks, 256 MiB audio, 8 MiB manifest.
 
 ## DAWproject
 
@@ -90,7 +90,7 @@ python3 tools/plugins.py render in.flac out.wav --lv2 http://example.org/plugin 
 * LV2 bundles are scanned by reading their Turtle text only (best effort: URI,
   name, input control symbols and ranges). Nothing is loaded.
 * CLAP scanning reads `clap_entry` and the plugin factory descriptors (id,
-  name, vendor, version, features). CLAP rendering is not supported.
+  name, vendor, version, features). See print_fx.py below for separate offline rendering.
 * `--param` accepts a port name, a port index or FFmpeg's `cN` name for
   LADSPA, and a control symbol for LV2. Unknown names are an error; values
   outside the advertised range produce a warning.
@@ -122,8 +122,7 @@ python3 tools/dj.py stem-extract track.stem.mp4 stems/ --trackcraft stems.trackc
 * `stem-extract` writes each stem stream to a 32-bit float WAV and can build a
   `.trackcraft` with one track per stem. Stem names come from the file's `stem`
   metadata box when present. Stems are downmixed or upmixed to stereo.
-* DeckCraft cue/stem files are not supported: no stable public format
-  description was available.
+* For DeckCraft stem folders and clock following see [the bridge](../bridge/README.md).
 
 ## Tests
 
@@ -147,3 +146,23 @@ expansion and compression bombs; foreign-project warnings and unit
 conversion; FLAC via FFmpeg; plugin scan of all three formats; crash
 isolation; LADSPA rendering via both engines with parameter control; Traktor
 crates, cues, CSV and marker import; stem extraction.
+
+## Print a stereo CLAP or VST3 effect
+
+Use only plugins you trust. Native plugins run with your account permissions. The rendering process is separate from the editor. It has a three-minute timeout and no sandbox. An incompatible plugin can still crash that process. These commands create new WAV files. Drag the resulting stem back onto a fresh lane with the original muted.
+
+For CLAP, use a C++17 compiler and headers from the [CLAP SDK](https://github.com/free-audio/clap/tree/1.2.6). Start at the repository root.
+
+    c++ -std=c++17 -O2 -I/path/to/clap/include tools/clap.cpp -ldl -o tools/trackcraft-clap
+    python3 tools/plugins.py info --clap /path/to/ZaMultiCompX2.clap
+    python3 tools/print_fx.py /path/to/ZaMultiCompX2.clap stem.wav printed.wav --id com.zamaudio.ZaMultiCompX2
+
+The CLAP helper supports a stereo effect with an optional silent auxiliary input. It compensates up to ten seconds of reported plugin latency. It supplies a fixed 120 BPM transport. If an effect requires more than two restarts or does not support offline processing, choose another effect.
+
+For VST3, use the optional [Pedalboard host](https://spotify.github.io/pedalboard/reference/pedalboard.html) in a separate Python environment.
+
+    python3 -m venv fx-env
+    fx-env/bin/python -m pip install pedalboard==0.9.26
+    fx-env/bin/python tools/print_fx.py /path/to/ZaMultiCompX2.vst3 stem.wav printed.wav
+
+Both paths print default effect settings at 48 kHz stereo, retain input duration and trim effect tails. Allow extra silence at the end of the input if needed. Each render is limited to ten minutes. VST3 loads the entire signal into memory. There is no support yet for plugin editors, plugin instruments or live inserts.

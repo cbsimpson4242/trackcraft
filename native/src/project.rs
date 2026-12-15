@@ -13,7 +13,7 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 pub const MAGIC: &[u8; 8] = b"TRKCRF01";
-pub const MAX_MANIFEST: u32 = 1_048_576;
+pub const MAX_MANIFEST: u32 = 8_388_608;
 
 #[derive(Clone, Debug)]
 pub enum SourceKind {
@@ -707,10 +707,6 @@ pub fn check_devices(p: &mut Project, bypass_unsupported: bool) -> Result<()> {
             }
         }
         t.devices = kept;
-        if t.send > 0.0 {
-            problems.push(format!("track '{}': send {:.2} to the room reverb bus is not supported", t.name, t.send));
-            t.send = 0.0;
-        }
     }
     if problems.is_empty() {
         return Ok(());

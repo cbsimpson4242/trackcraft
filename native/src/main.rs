@@ -7,6 +7,7 @@ mod jack;
 mod media;
 mod project;
 mod render;
+mod room;
 mod sinks;
 mod util;
 #[cfg(test)]

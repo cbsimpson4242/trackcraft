@@ -16,10 +16,10 @@ import sys
 import tempfile
 
 MAGIC = b'TRKCRF01'
-MAX_MANIFEST = 1 << 20
+MAX_MANIFEST = 8 << 20
 MAX_AUDIO = 256 * 1024 * 1024
 MAX_SECONDS = 600
-MAX_SOURCES = 48
+MAX_SOURCES = 512
 MAX_TRACKS = 48
 MAX_DEVICES = 12
 COLORS = ['#ff8a3d', '#41d6c3', '#b78cff', '#ffd166', '#ef476f', '#6ec1ff', '#9be564', '#f78fb3']
@@ -92,7 +92,7 @@ class Source:
 def read_project(path):
     """Return (manifest dict, [Source]) after validation like the browser engine."""
     size = os.path.getsize(path)
-    check(12 <= size <= MAX_AUDIO + 1048588, 'Not a TrackCraft project (size)')
+    check(12 <= size <= MAX_AUDIO + MAX_MANIFEST + 12, 'Not a TrackCraft project (size)')
     with open(path, 'rb') as fh:
         check(fh.read(8) == MAGIC, 'Not a TrackCraft project (magic)')
         (length,) = struct.unpack('<I', fh.read(4))
@@ -130,14 +130,14 @@ def _check_clip(clip, nsrc, what):
     check(isinstance(clip, dict), f'{what} must be an object')
     s = clip.get('source')
     check(isinstance(s, int) and not isinstance(s, bool) and 0 <= s < nsrc, f'{what}: bad source index')
-    finite(clip.get('start'), 0, 4096, f'{what} start')
+    finite(clip.get('start'), 0, 16384, f'{what} start')
     finite(clip.get('length'), 0.0001, 4096, f'{what} length')
     finite(clip.get('duration', clip.get('length')), 0.0001, 4096, f'{what} duration')
-    finite(clip.get('offset', 0), 0, 4096, f'{what} offset')
+    finite(clip.get('offset', 0), 0, 16384, f'{what} offset')
     r = clip.get('repeats', 1)
     check(isinstance(r, int) and not isinstance(r, bool) and 1 <= r <= 64, f'{what}: repeats must be 1..64')
-    finite(clip.get('fadeIn', 0), 0, 4096, f'{what} fadeIn')
-    finite(clip.get('fadeOut', 0), 0, 4096, f'{what} fadeOut')
+    finite(clip.get('fadeIn', 0), 0, 16384, f'{what} fadeIn')
+    finite(clip.get('fadeOut', 0), 0, 16384, f'{what} fadeOut')
     finite(clip.get('gain', 1), 0, 4, f'{what} gain')
     finite(clip.get('pitch', 0), -48, 48, f'{what} pitch')
 
@@ -172,7 +172,7 @@ def validate_manifest(m, sources, warn=None):
               f'TrackCraft engine accepts for a {dur:.3f}s source')
         finite(t.get('volume'), 0, 1.5, f'{what} volume')
         finite(t.get('pan'), -1, 1, f'{what} pan')
-        finite(t.get('start'), 0, 4096, f'{what} start')
+        finite(t.get('start'), 0, 16384, f'{what} start')
         r = t.get('repeats')
         check(isinstance(r, int) and not isinstance(r, bool) and 1 <= r <= 64, f'{what}: repeats must be 1..64')
         for j, c in enumerate(t.get('clips') or []):

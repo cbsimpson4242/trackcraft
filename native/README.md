@@ -105,7 +105,7 @@ Track fields from newer editor builds:
 - `phase` inverts polarity before the devices.
 - `mono` down-mixes the track input to one channel, `(L+R)/2`.
 - `automation: [{beat, value}]` is a linear gain envelope applied to the track's clips. The value is held before the first point and after the last.
-- `send` greater than 0 feeds the editor's shared convolution "room" bus. This is **not supported** and is reported like an unsupported effect.
+- `send` greater than 0 feeds the editor's shared convolution "room" bus. The renderer regenerates the impulse at the output sample rate, partitions it into FFT blocks and includes each send in its track stem.
 - Instrument tracks play the rendered audio stored in the file. A warning notes this.
 - Alternate arrangements (`versions`/`alternates`) are ignored; the current arrangement is rendered.
 - `range: [startBeat, endBeat]` is the editor's saved export range. Pass `render --project-range` to use it.
@@ -179,7 +179,7 @@ Supported devices match `engine.js`:
 | `drive` | Pre-gain, the same 4097-point `tanh` curve with linear interpolation, then post-gain. Rendered **without** the browser's 2× oversampling, so the report always carries a warning about this approximation. |
 | `delay` | Feedback delay with dry/wet mix and linear interpolation; `time` is in beats. Exact apart from the browser's 128-frame minimum delay in feedback loops, which a 0.0625-beat delay never reaches. |
 
-Parameters are clamped to the editor's ranges. Any other device `type` is an **error**. This includes the newer editor devices `eq`, `compressor`, `limiter`, `reverb`, `chorus`, `flanger`, `phaser`, `tremolo`, `width` and `crusher`, and a non-zero track `send`, which feeds the room reverb bus. Enabled ones are rejected, because rendering without them would silently produce a different mix; disabled ones only pass audio through, so they are skipped with a warning. `inspect` lists such problems. `--bypass-unsupported` renders anyway and puts a `BYPASSED` warning in the report. Disabled devices pass audio through unchanged.
+Parameters are clamped to the editor's ranges. Any other device `type` is an **error**. This includes the newer editor devices `eq`, `compressor`, `limiter`, `reverb`, `chorus`, `flanger`, `phaser`, `tremolo`, `width` and `crusher`, as inserts. Enabled ones are rejected, because rendering without them would silently produce a different mix; disabled ones only pass audio through, so they are skipped with a warning. `inspect` lists such problems. `--bypass-unsupported` renders anyway and puts a `BYPASSED` warning in the report. Disabled devices pass audio through unchanged.
 
 ### How long mixes stay bounded
 
@@ -206,7 +206,7 @@ Parameters are clamped to the editor's ranges. Any other device `type` is an **e
 ## Limitations
 
 - Pitch shifting and pitch-preserving stretch need FFmpeg's `rubberband` filter. Ratios must stay within 0.01–100. Rubberband output may differ from the browser, which has no pitch or stretch support of its own.
-- `drive` lacks 2× oversampling (reported as a warning). Only `filter`, `drive` and `delay` are rendered; the newer editor devices and the room-reverb send are rejected (see above). Effect tails are cut at the arrangement end unless you pass `--tail`.
+- `drive` lacks 2× oversampling (reported as a warning). Only `filter`, `drive` and `delay` are rendered; the shared room send works, other insert types are rejected (see above). Effect tails are cut at the arrangement end unless you pass `--tail`.
 - Loudness follows ITU-R BS.1770-4 / EBU R128: K-weighting, 400 ms blocks with 75 % overlap, absolute and relative gates. Loudness range uses 3 s windows with a 100 ms hop and the 10th–95th percentiles. True peak is a 4× oversampled estimate (48-tap Kaiser FIR), not a certified meter.
 - Mixes are mono or stereo. Sources with more than two channels are downmixed to stereo by FFmpeg. Playback and capture accept up to 32 channels.
 - Durations of compressed files come from ffprobe. If a decoder delivers less audio than expected, the clip ends early with silence instead of failing.

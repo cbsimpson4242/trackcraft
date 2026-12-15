@@ -3,3 +3,12 @@
 *.trackcraft
 *.wav
 *.log
+/.work/
+/bridge/trackcraft-link
+
+__pycache__/
+*.pyc
+trackcraft-clock.json
+
+/tools/trackcraft-clap
+/native/target/
