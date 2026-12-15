@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TrackCraft</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="kg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a4048"/><stop offset="1" stop-color="#1c1f23"/></linearGradient>
+<linearGradient id="mg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#25b468"/><stop offset=".6" stop-color="#3bd67f"/><stop offset=".8" stop-color="#e6d04a"/><stop offset=".9" stop-color="#ff9a3c"/><stop offset="1" stop-color="#ff4a43"/></linearGradient>
+</defs></svg>
+<div id="app">
+ <header id="top">
+  <div class="brand" title="TrackCraft — open-source Linux DAW">
+   <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="#2a2016" stroke="#ffae52" stroke-opacity=".5"/><path d="M6 15.5 9 8l3 9 3-7 3 5.5" fill="none" stroke="#ffae52" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+   <div><b>TrackCraft</b><span id="projName">—</span></div>
+  </div>
+  <div class="files">
+   <button class="fb" id="btnNew" data-i="new" title="New empty project">New</button>
+   <button class="fb" id="btnDemo" data-i="star" title="Load the 8-track demo project">Demo</button>
+   <button class="fb" id="btnOpen" data-i="fold" title="Open a .trackcraft project file">Open</button>
+   <button class="fb" id="btnSave" data-i="save" title="Save project as a .trackcraft file">Save</button>
+   <button class="fb" id="btnImport" data-i="imp" title="Import audio files as new tracks at the playhead (or drag files onto the timeline)">Import</button>
+   <button class="fb" id="btnExport" data-i="dl" title="Render the arrangement to a WAV file">Export WAV</button>
+  </div>
+  <div class="seg" id="tabs">
+   <button data-v="arr" class="on" title="Arrangement view"><i data-i="arr"></i>Arrange</button>
+   <button data-v="mix" title="Mixer view"><i data-i="mix"></i>Mix</button>
+  </div>
+  <div class="tp">
+   <button class="tb" id="btnHome" title="Return to start (Home)"><i data-i="start"></i></button>
+   <button class="tb play" id="btnPlay" title="Play / pause (Space)"><i data-i="play"></i></button>
+   <button class="tb" id="btnStop" title="Stop and return to start"><i data-i="stop"></i></button>
+   <button class="tb" id="btnLoop" title="Loop the whole project"><i data-i="loop"></i></button>
+  </div>
+  <div class="lcd" title="Playhead position: bar . beat . sixteenth">
+   <div class="big" id="pos">001<em>.</em>1<em>.</em>1</div><div class="vs"></div>
+   <div class="sm opt"><small>Time</small><span id="secs">0:00.0</span></div>
+   <div class="sm"><small>Length</small><span id="plen">0 bars</span></div>
+  </div>
+  <label class="lcd bpm" title="Tempo in beats per minute (press Enter to apply)">
+   <div class="sm"><small>Tempo</small><input id="bpm" class="v ac" type="number" min="40" max="240" step="1" value="120"></div>
+   <div class="sm opt"><small>Sig</small><span class="v">4/4</span></div>
+  </label>
+  <div class="sp"></div>
+  <button class="tg" id="tgL" title="Show the clip launcher (Arrange view)"><i data-i="grid"></i><span class="lbl">Launcher</span></button>
+  <button class="tg on" id="tgB" title="Show / hide the sample browser"><i data-i="side"></i><span class="lbl">Browser</span></button>
+  <div class="mm" title="Master output level and gain">
+   <div class="mbar"><i id="mLevel" data-m="" data-m=""></i><b id="mPeak"></b></div>
+   <input type="range" id="master" class="mrange" min="0" max="1.5" step="0.01" title="Master gain">
+   <span><em>MAIN</em><em id="mdb">0.0 dB</em></span>
+  </div>
+ </header>
+ <main id="main">
+  <section id="views">
+   <div class="view" id="arr">
+    <div id="th"><div class="thh"><span class="q" id="tcount">0 tracks</span><span class="hint">drop audio files on the timeline</span></div><div id="tracks" class="vsync"></div></div>
+    <div id="ln" class="hide"><div class="lnh"><b>Launcher</b><button id="btnReturn" title="Stop all launched tracks and return to the arrangement">Back to Arrangement</button></div><div id="slots" class="vsync"></div></div>
+    <div id="tl">
+     <div id="cv"><div id="rul" title="Click or drag to move the playhead"></div><div id="lanes"></div><div id="ph"></div></div>
+     <div id="drop">Drop audio files to add them as new tracks</div>
+    </div>
+   </div>
+   <div class="view hide" id="mix"><div class="strips" id="strips"></div><div class="fx" id="mstrip"></div></div>
+  </section>
+  <aside id="br">
+   <div class="bt2"><div class="on"><i data-i="wave"></i>Project Samples</div></div>
+   <label class="srch" title="Filter samples by name"><i data-i="srch"></i><input id="q" type="search" placeholder="Search samples"></label>
+   <div class="lh"><span></span><span>Name</span><span>Len</span><span>Use</span></div>
+   <div id="list"></div>
+   <div class="pv" id="pv"></div>
+  </aside>
+ </main>
+ <section id="dv"><div class="dvh" id="dvh"></div><div class="dvb" id="dvb"></div></section>
+ <footer id="sb"><span id="sbmsg"><b>Ready</b></span><span id="sbsel"></span><span class="sp"></span><span class="mo" id="sbinfo"></span><span class="ok" id="sbstate">&#9679; Stopped</span></footer>
+ <input type="file" id="fImport" accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aac,.opus,.webm" multiple hidden>
+ <input type="file" id="fOpen" accept=".trackcraft" hidden>
+</div>
+<script src="engine.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
