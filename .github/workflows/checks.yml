@@ -23,3 +23,4 @@ jobs:
           TRACKCRAFT_NATIVE=native/target/release/trackcraft-native python3 package.py
           python3 tests/distribution.py
           python3 tests/room.py native/target/release/trackcraft-native dist/qa
+          ARTIFACTS=dist/qa TRACKCRAFT_NATIVE=native/target/release/trackcraft-native python3 tests/bridge.py

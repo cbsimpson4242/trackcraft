@@ -39,6 +39,29 @@ class BridgeTest(unittest.TestCase):
         m,sources=tc.read_project(project)
         self.assertEqual(len(sources),4)
         self.assertEqual(m['tracks'][0]['name'],'Vocals')
+    def test_ordered_set(self):
+        xml=(ROOT/'tools/tests/fixtures/sample.nml').read_text()
+        entry='<ENTRY><PRIMARYKEY TYPE="TRACK" KEY="disk/:music/:tone-two.wav"></PRIMARYKEY></ENTRY>'
+        xml=xml.replace('</PLAYLIST>',entry+'</PLAYLIST>').replace('ENTRIES="1"','ENTRIES="2"')
+        nml=self.root/'set.nml'
+        nml.write_text(xml)
+        for name in ['one','two']:
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','sine=duration=10',
+                            self.root/('tone-'+name+'.wav')],check=True)
+        out=self.root/'practice.json'
+        cmd=[sys.executable,ROOT/'bridge/setlist.py',nml,'Sets/Warmup',self.root,out,'--bpm','120','--overlap','1']
+        self.assertNotEqual(subprocess.run(cmd,capture_output=True).returncode,0)
+        self.assertFalse(out.exists())
+        subprocess.run(cmd+['--allow-zero'],check=True)
+        obj=json.loads(out.read_text())
+        self.assertEqual([s['duration'] for s in obj['sequence']],[16,20])
+        self.assertEqual([s['cue'] for s in obj['sequence']],[.5,0])
+        self.assertEqual(obj['crossfade'],4)
+        if os.environ.get('TRACKCRAFT_NATIVE'):
+            report=json.loads(subprocess.check_output([os.environ['TRACKCRAFT_NATIVE'],'render',out,'-o',self.root/'practice.wav','--quiet']))
+            self.assertEqual(report['frames'],16*48000)
+            self.assertEqual(report['clips'],2)
+
     def test_browser_exchange(self):
         path=os.environ.get('ARTIFACTS')
         if not path:self.skipTest('Set ARTIFACTS after the Chromium test')

@@ -9,7 +9,9 @@ import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 import trackcraft_io as tc
 
-def convert(folder,dest,bpm):
+def convert(folder,dest,bpm,start=0,duration=601,rate=44100):
+    if not 0<=start<=86400 or not .025<=duration<=601:
+        raise ValueError('Invalid start or duration in seconds')
     if not 40<=bpm<=240:
         raise ValueError('Choose 40–240 BPM')
     tracks=[]
@@ -20,8 +22,8 @@ def convert(folder,dest,bpm):
             if not src:
                 raise ValueError('Missing '+part)
             tmpwav=Path(tmp)/(part+'.wav')
-            subprocess.run(['ffmpeg','-nostdin','-loglevel','error','-protocol_whitelist','file','-i',str(src.absolute()),
-                            '-vn','-t','601','-ar','44100','-ac','2','-c:a','pcm_s16le',str(tmpwav)],check=True,timeout=180)
+            subprocess.run(['ffmpeg','-nostdin','-loglevel','error','-protocol_whitelist','file','-ss',str(start),'-i',str(src.absolute()),
+                            '-vn','-t',str(duration),'-ar',str(rate),'-ac','2','-c:a','pcm_s16le',str(tmpwav)],check=True,timeout=180)
             audio=tc.read_wav(tmpwav.read_bytes())
             sources.append(audio)
             length=audio.seconds*bpm/60
@@ -34,5 +36,8 @@ if __name__=='__main__':
     parser.add_argument('folder',type=Path)
     parser.add_argument('output',type=Path)
     parser.add_argument('--bpm',required=True,type=float)
+    parser.add_argument('--start',type=float,default=0)
+    parser.add_argument('--duration',type=float,default=601)
+    parser.add_argument('--rate',type=int,choices=[22050,32000,44100,48000],default=44100)
     args=parser.parse_args()
-    convert(args.folder,args.output,args.bpm)
+    convert(args.folder,args.output,args.bpm,args.start,args.duration,args.rate)
