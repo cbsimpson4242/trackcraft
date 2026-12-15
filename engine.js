@@ -1630,6 +1630,20 @@ const TC=window.TC={
   addVersion,switchVersion,scene,returnAll,setAuto,record,recordMidi,
   addInstrument,instrument,note,importMidi,exportMidi,scanFolder,favorite,auditionSample,
   addSample(id){const file=libraryFiles.get(id);if(file)return importFiles([file],Math.round(position()))},
+  commands(){
+    const actions=[
+      [tape?'Finish launch capture':'Capture clip launches',capturePerformance],
+      [clockRead?'Disconnect DJ clock':'Follow DJ clock…',followClock],
+      [learn?'Cancel MIDI learn':'Learn last MIDI control',learnControl],
+      ['Select next cue output',()=>cueOutput()],
+    ];
+    if(state.audio.cue)actions.push(['Route auditions to main',()=>cueOutput('')]);
+    if(state.selected)actions.push(['Bounce selected track',bounce],['Crossfade overlap',autoCrossfade],['Slice at transients',autoSlice]);
+    if(get(state.selected)?.instrument)actions.push(['Quantize pattern',()=>processNotes('quantize')],['Humanize pattern',()=>processNotes('humanize')]);
+    if(mappings.size)actions.push(['Clear MIDI assignments',resetControls]);
+    if(recovery)actions.push(['Recover previous autosave',()=>recover(true)]);
+    return actions.map(([label,run])=>({label,run}));
+  },
   deviceList,setAudio,cueOutput,learnControl,resetControls
 };
 const keys='awsedftgyhujk';

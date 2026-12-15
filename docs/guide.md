@@ -8,6 +8,10 @@ Two clips on one track sum where they overlap. Select the later of two non-repea
 
 A new arrangement snapshots clips, processing, markers, automation and mixer settings. It shares immutable source audio. The original stays available until removed from the session. Save periodically. A variation does not share later mixer edits with the original.
 
+## Finding the controls
+
+Use **More** (three lines on a narrow toolbar) for input and output settings, sample folders, launch capture, MIDI learn, DJ sync, bounce, slicing, crossfades and recovery. Select **Clip** in the lower panel to change pitch, source BPM or fades. Switch to **Devices** to insert effects or open volume automation. On an instrument track, **Piano roll** opens the note grid. Click an empty step to add a note, click an existing note to remove it, or Shift-click to apply the current velocity. **Fit** shows the entire timeline. Hold Ctrl while scrolling on the timeline to zoom.
+
 ## Shortcuts
 
 | Keys | Action |

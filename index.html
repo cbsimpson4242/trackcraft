@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TrackCraft</title>
+<link rel="icon" href="assets/trackcraft.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -14,16 +15,21 @@
 <div id="app">
  <header id="top">
   <div class="brand" title="TrackCraft — open-source Linux DAW">
-   <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="#2a2016" stroke="#ffae52" stroke-opacity=".5"/><path d="M6 15.5 9 8l3 9 3-7 3 5.5" fill="none" stroke="#ffae52" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+   <img src="assets/trackcraft.svg" width="26" height="26" alt="">
    <div><b>TrackCraft</b><span id="projName">—</span></div>
   </div>
   <div class="files">
    <button class="fb" id="btnNew" data-i="new" title="New empty project">New</button>
-   <button class="fb" id="btnDemo" data-i="star" title="Load the 8-track demo project">Demo</button>
+   <button class="fb" id="btnDemo" data-i="star" title="Load the demo project">Demo</button>
    <button class="fb" id="btnOpen" data-i="fold" title="Open a .trackcraft project file">Open</button>
    <button class="fb" id="btnSave" data-i="save" title="Save project as a .trackcraft file">Save</button>
    <button class="fb" id="btnImport" data-i="imp" title="Import audio files as new tracks at the playhead (or drag files onto the timeline)">Import</button>
-   <button class="fb" id="btnExport" data-i="dl" title="Render the arrangement to a WAV file">Export WAV</button>
+   <button class="fb" id="btnExport" data-i="dl" title="Export audio or MIDI…">Export</button>
+   <button class="fb" id="btnMore" data-i="menu" title="More: MIDI, sample folders, audio settings" aria-haspopup="menu">More</button>
+  </div>
+  <div class="files ur">
+   <button class="fb" id="btnUndo" data-i="undo" title="Undo (Ctrl+Z)">Undo</button>
+   <button class="fb" id="btnRedo" data-i="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
   </div>
   <div class="seg" id="tabs">
    <button data-v="arr" class="on" title="Arrangement view"><i data-i="arr"></i>Arrange</button>
@@ -33,7 +39,10 @@
    <button class="tb" id="btnHome" title="Return to start (Home)"><i data-i="start"></i></button>
    <button class="tb play" id="btnPlay" title="Play / pause (Space)"><i data-i="play"></i></button>
    <button class="tb" id="btnStop" title="Stop and return to start"><i data-i="stop"></i></button>
-   <button class="tb" id="btnLoop" title="Loop the whole project"><i data-i="loop"></i></button>
+   <button class="tb rec" id="btnRec" title="Record audio from the input device"><i data-i="rec"></i></button>
+   <button class="tb midi" id="btnMidiRec" title="Record notes to a new MIDI track"><i data-i="keys"></i></button>
+   <button class="tb" id="btnLoop" title="Loop playback"><i data-i="loop"></i></button>
+   <button class="tb" id="btnClick" title="Metronome click"><i data-i="metro"></i></button>
   </div>
   <div class="lcd" title="Playhead position: bar . beat . sixteenth">
    <div class="big" id="pos">001<em>.</em>1<em>.</em>1</div><div class="vs"></div>
@@ -48,35 +57,78 @@
   <button class="tg" id="tgL" title="Show the clip launcher (Arrange view)"><i data-i="grid"></i><span class="lbl">Launcher</span></button>
   <button class="tg on" id="tgB" title="Show / hide the sample browser"><i data-i="side"></i><span class="lbl">Browser</span></button>
   <div class="mm" title="Master output level and gain">
-   <div class="mbar"><i id="mLevel" data-m="" data-m=""></i><b id="mPeak"></b></div>
+   <div class="mbar"><i id="mLevel" data-m=""></i><b id="mPeak"></b></div>
    <input type="range" id="master" class="mrange" min="0" max="1.5" step="0.01" title="Master gain">
    <span><em>MAIN</em><em id="mdb">0.0 dB</em></span>
   </div>
  </header>
+ <nav id="tools" aria-label="Arrangement tools">
+  <div class="grp" title="Clip editing — acts on the selected clip">
+   <button class="hb" data-cmd="split" title="Split the selected clip at the playhead">Split</button>
+   <button class="hb" data-cmd="copy" title="Copy the selected clip">Copy</button>
+   <button class="hb" data-cmd="paste" title="Paste at the playhead on the selected track">Paste</button>
+   <button class="hb" data-cmd="duplicateClip" title="Duplicate the selected clip after itself">Duplicate</button>
+   <button class="hb" data-cmd="normalize" title="Normalize the selected clip's gain">Normalize</button>
+   <button class="hb" data-cmd="slice" title="Slice the selected clip into 4 equal parts">Slice ×4</button>
+   <button class="hb danger" data-cmd="deleteClip" title="Delete the selected clip">Delete</button>
+  </div>
+  <div class="grp">
+   <label class="fld" title="Grid snap for clip moves, trims and automation (hold Alt while dragging to bypass)">Snap
+    <select id="snap"><option value="0">Off</option><option value="0.25">1/16</option><option value="0.5">1/8</option><option value="1" selected>Beat</option><option value="2">½ bar</option><option value="4">Bar</option></select></label>
+   <button class="hb sq" id="zOut" title="Zoom out (Ctrl+wheel on the timeline)">−</button>
+   <span class="zv mo" id="zVal" title="Timeline zoom">100%</span>
+   <button class="hb sq" id="zIn" title="Zoom in (Ctrl+wheel on the timeline)">+</button>
+   <button class="hb" id="zFit" title="Fit the whole arrangement in view">Fit</button>
+  </div>
+  <div class="grp">
+   <span class="fld" title="Playback range — Shift+drag on the ruler to set">Range <b class="mo" id="rngTxt">—</b></span>
+   <button class="hb" id="rngClip" title="Set the range to the selected clip">From clip</button>
+   <button class="hb" id="rngClr" title="Clear the range">Clear</button>
+  </div>
+  <div class="grp">
+   <button class="hb" id="mkAdd" title="Add a marker at the playhead">+ Marker</button>
+   <button class="hb" id="mkMenu" title="Jump to or remove markers" aria-haspopup="menu">Markers <b class="mo" id="mkN">0</b></button>
+  </div>
+  <div class="grp">
+   <label class="fld" title="Arrangement versions — switch between alternate arrangements">Version
+    <select id="verSel"></select></label>
+   <button class="hb sq" id="verAdd" title="Save the current arrangement as a new version">+</button>
+  </div>
+  <div class="sp"></div>
+  <button class="hb" id="addInst" title="Add an instrument track" aria-haspopup="menu">+ Instrument</button>
+ </nav>
  <main id="main">
   <section id="views">
    <div class="view" id="arr">
-    <div id="th"><div class="thh"><span class="q" id="tcount">0 tracks</span><span class="hint">drop audio files on the timeline</span></div><div id="tracks" class="vsync"></div></div>
-    <div id="ln" class="hide"><div class="lnh"><b>Launcher</b><button id="btnReturn" title="Stop all launched tracks and return to the arrangement">Back to Arrangement</button></div><div id="slots" class="vsync"></div></div>
+    <div id="th"><div class="thh"><span class="q" id="tcount">0 tracks</span><span class="hint">double-click a name to rename</span></div><div id="tracks" class="vsync"></div></div>
+    <div id="ln" class="hide"><div class="lnh"><b>Launcher</b><button id="btnReturn" title="Stop all launched clips and return to the arrangement">Back to Arrangement</button></div><div id="scenes" title="Scenes launch the nth clip on every track"></div><div id="slots" class="vsync"></div></div>
     <div id="tl">
-     <div id="cv"><div id="rul" title="Click or drag to move the playhead"></div><div id="lanes"></div><div id="ph"></div></div>
-     <div id="drop">Drop audio files to add them as new tracks</div>
+     <div id="cv"><div id="rul" title="Click or drag to move the playhead · Shift+drag to set a range · double-click a marker to remove it"></div><div id="lanes"></div><div id="rng" class="hide"></div><div id="ph"></div></div>
+     <div id="drop">Drop audio on a lane to add clips, or below the lanes for new tracks</div>
     </div>
    </div>
    <div class="view hide" id="mix"><div class="strips" id="strips"></div><div class="fx" id="mstrip"></div></div>
   </section>
   <aside id="br">
-   <div class="bt2"><div class="on"><i data-i="wave"></i>Project Samples</div></div>
-   <label class="srch" title="Filter samples by name"><i data-i="srch"></i><input id="q" type="search" placeholder="Search samples"></label>
-   <div class="lh"><span></span><span>Name</span><span>Len</span><span>Use</span></div>
+   <div class="bt2" id="brTabs"><button data-bt="proj" class="on" title="Clips in this project"><i data-i="wave"></i>Project</button><button data-bt="lib" title="Scanned sample folders"><i data-i="fold"></i>Library</button></div>
+   <div class="brrow"><label class="srch" title="Filter by name"><i data-i="srch"></i><input id="q" type="search" placeholder="Search"></label>
+    <button class="hb sq lib-only" id="favOnly" title="Show favourites only">★</button></div>
+   <div class="lh" id="lh"></div>
    <div id="list"></div>
    <div class="pv" id="pv"></div>
   </aside>
  </main>
- <section id="dv"><div class="dvh" id="dvh"></div><div class="dvb" id="dvb"></div></section>
- <footer id="sb"><span id="sbmsg"><b>Ready</b></span><span id="sbsel"></span><span class="sp"></span><span class="mo" id="sbinfo"></span><span class="ok" id="sbstate">&#9679; Stopped</span></footer>
+ <section id="dv">
+  <div class="dvh"><div class="seg sm2" id="ptabs"><button data-p="dev" class="on" title="Track settings and device chain">Devices</button><button data-p="clip" title="Selected clip settings">Clip</button></div><div class="dvh2" id="dvh"></div></div>
+  <div class="dvb" id="dvb"></div>
+ </section>
+ <footer id="sb"><span id="sbmsg"><b>Ready</b></span><button class="hb warn hide" id="btnRecover" title="Restore the automatically saved session">Recover session</button><span id="sbsel"></span><span class="sp"></span><span class="mo" id="sbinfo"></span><span class="ok" id="sbstate">&#9679; Stopped</span></footer>
+ <div id="menu" class="menu hide" role="menu"></div>
+ <dialog id="dlg"><form method="dialog" id="dlgForm"><header><b id="dlgTitle"></b><button value="close" class="x" title="Close (Esc)" aria-label="Close">&#x2715;</button></header><div id="dlgBody"></div></form></dialog>
  <input type="file" id="fImport" accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aac,.opus,.webm" multiple hidden>
  <input type="file" id="fOpen" accept=".trackcraft" hidden>
+ <input type="file" id="fMidi" accept=".mid,.midi,audio/midi" hidden>
+ <input type="file" id="fFolder" webkitdirectory multiple hidden>
 </div>
 <script src="engine.js"></script>
 <script src="ui.js"></script>

@@ -59,6 +59,7 @@ try{
   };
   assert.equal(await evaluate('window.TC?.state.tracks.length'),8,JSON.stringify(errors));
   if(process.argv[2]!=='engine'){
+    await evaluate('window.confirm=()=>true;true');
     if(process.env.SESSION){
       await evaluate('window.confirm=()=>true;true');
       const {root}=await call('DOM.getDocument');
@@ -66,11 +67,22 @@ try{
       await call('DOM.setFileInputFiles',{nodeId,files:[resolve(process.env.SESSION)]});
       for(let n=0;n<100&&await evaluate('TC.state.tracks.length!==10');n++)await sleep(50);
       assert.deepEqual(await evaluate('[TC.state.beats,TC.state.tracks.length,TC.state.markers.length,TC.state.tracks[9]?.instrument?.type]'),[384,10,9,'pad']);
+      assert.ok(await evaluate('document.querySelectorAll("#lanes .clip").length>30'));
+      assert.ok(await evaluate('document.querySelector("#tl").scrollWidth<=document.querySelector("#tl").clientWidth+2'));
       await capture('song');
       await evaluate('TC.demo();true');
       console.log('PASS re-open full 96-bar project through file picker');
     }
     await capture('arrange');
+    for(const width of [1280,1366,1440,1600,1920]){
+      await call('Emulation.setDeviceMetricsOverride',{width,height:900,mobile:false,deviceScaleFactor:1});
+      await sleep(75);
+      const bounds=await evaluate('["#top","#tools"].map(s=>{const n=document.querySelector(s);return n.scrollWidth-n.clientWidth})');
+      assert.deepEqual(bounds,[0,0],'toolbar widths at '+width);
+      console.log('PASS toolbar widths at '+width);
+    }
+    await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,mobile:false,deviceScaleFactor:1});
+    await sleep(120);
     const click=selector=>evaluate('document.querySelector('+JSON.stringify(selector)+').click()');
     await click('#btnPlay');await sleep(280);
     assert.ok(await evaluate('TC.state.playing&&TC.position()>0'));
@@ -86,13 +98,28 @@ try{
     await click('#tgB');
     assert.equal(await evaluate('document.querySelector("#br").offsetWidth'),0);
     await click('#tgB');
+    await click('#btnMore');
+    assert.ok(await evaluate('document.querySelector("#menu").textContent.includes("Capture clip launches")'));
+    await click('#btnMore');
     await click('#tracks .trk');
     assert.equal(await evaluate('TC.state.selected===TC.state.tracks[0].id'),true);
     await click('#btnNew');
     assert.equal(await evaluate('TC.state.tracks.length'),0);
+    await click('#addInst');await click('#menu [data-mi="0"]');
+    await click('#dvb [data-pr]');
+    await evaluate('(()=>{const g=document.querySelector("#prg"),r=g.getBoundingClientRect();g.dispatchEvent(new MouseEvent("click",{bubbles:true,clientX:r.left+86,clientY:r.top+88}));return true})()');
+    assert.equal(await evaluate('TC.state.tracks[0].instrument.notes.length'),1);
+    console.log('PASS piano-roll note input');await capture('piano-roll');
+    await evaluate('document.querySelector("#dlg").close()');await sleep(90);
+    await click('#dvb [data-auto]');
+    assert.ok(await evaluate('document.querySelector("#aed").getBoundingClientRect().width>0'));
+    await evaluate('document.querySelector("#dlg").close()');await sleep(90);
+    await click('#btnExport');
+    assert.equal(await evaluate('document.querySelector("#dlgBody input[name=bits]:checked").value'),'24');
+    await click('#dlg [data-x=cancel]');await sleep(90);
     await click('#btnDemo');
     assert.equal(await evaluate('TC.state.tracks.length'),8);
-    await click('[data-addev="filter"]');
+    await click('#dvb [data-addmenu]');await click('#menu [data-mi="0"]');
     assert.ok(await evaluate('TC.state.tracks[1].devices.length===3'));
     await click('#dvb [data-pw]');
     assert.ok(await evaluate('!TC.state.tracks[1].devices[0].enabled'));
