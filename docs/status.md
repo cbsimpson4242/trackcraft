@@ -1,6 +1,8 @@
 # TrackCraft release status
 
-**Native Linux alpha 0.3.0-alpha.4:** [Desktop guide and limits](../desktop/README.md). The default launcher now starts a Rust audio editor. Its `.tcs` sessions are separate from browser projects. Desktop acceptance remains in progress; the historical feature list below is **not** native feature coverage.
+**Default Linux editor 0.3.0-alpha.5** — [Skia Studio](../skia-studio/README.md) provides the arrangement, mixer, effects and note editor. Use Classic for recording, the launcher, advanced routing and automation.
+
+**TrackCraft Classic 0.3.0-alpha.4** — [Desktop guide and limits](../desktop/README.md). Its `.tcs` sessions are separate from browser projects. Desktop acceptance remains in progress; the historical feature list below is **not** native feature coverage.
 
 ## Browser listening build · 0.2 alpha
 

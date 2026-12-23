@@ -1,10 +1,10 @@
-# TrackCraft Skia Studio · Linux prototype
+# TrackCraft Skia Studio · Linux 0.3.0-alpha.5
 
-This separate x86-64 executable uses Rust, Skia Ganesh with OpenGL, SDL2 and the desktop alpha's Rust session and audio modules. It opens the six-track **After Hours** loop at 120 BPM. Start at low volume.
+The default x86-64 desktop application uses Rust, Skia Ganesh with OpenGL, SDL2 and the desktop alpha's Rust session and audio modules. It opens the six-track **After Hours** loop at 120 BPM. Start at low volume.
 
 ## Run
 
-Mark TrackCraft-Skia-Prototype-x86_64.AppImage executable and launch it. Without FUSE, run it with `--appimage-extract-and-run`. Launch with a .tcs session or audio file as the first argument to start with your own material. You can also drop a desktop .tcs project into a clean window, or drop audio to append a track at the beginning. Save pending changes before switching projects. File work on opening or dropping is synchronous.
+Mark TrackCraft-0.3.0-alpha.5-x86_64.AppImage executable and launch it. Without FUSE, run it with `--appimage-extract-and-run`. Use `--install` to add TrackCraft to the application menu for your account. Launch with a .tcs session or audio file as the first argument to start with your own material. You can also drop a desktop .tcs project into a clean window, or drop audio to append a track at the beginning. Save pending changes before switching projects. File work on opening or dropping is synchronous.
 
 The AppImage needs a recent Linux desktop with SDL2 (or compatible runtime), OpenGL 3.3 core, Fontconfig, FreeType, a sans-serif font and ALSA. The binary was built on Debian 13. Select a default stereo output that supports 48 kHz. Audio imported at other rates or in compressed formats may require FFmpeg. Use trusted source files.
 
@@ -17,7 +17,7 @@ The AppImage needs a recent Linux desktop with SDL2 (or compatible runtime), Ope
 - **3** shows Notes. Select Prism Arp or Bell Echo. Click a cell to toggle a sixteenth note. This editor covers C4–B4. Other pitches remain intact. Changes update all repeats of that synth source. The pattern must keep at least one note.
 - **Ctrl+S** writes a fresh self-contained .tcs copy. **Ctrl+E** exports a 48 kHz stereo float WAV through the end of the last clip. Find both under `~/Music/TrackCraft/Skia/`. No original is overwritten. Save before closing. No automatic recovery is provided here.
 
-This is an interactive workspace experiment. Keep the regular alpha for recording, the launcher, detailed automation, advanced routing and other tools outside this prototype.
+Use TrackCraft Classic for recording, the clip launcher, detailed automation and advanced routing. The installer preserves an existing Classic editor. Back up projects before editing. This alpha has no automatic recovery.
 
 ## Build from the repository root
 

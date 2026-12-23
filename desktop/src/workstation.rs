@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Separate desktop prototype, sharing the alpha's session and audio modules.
+//! TrackCraft desktop, sharing session and audio modules with Classic.
 #[allow(dead_code)]
 mod audio;
 #[path = "../../skia-studio/src/bridge.rs"]

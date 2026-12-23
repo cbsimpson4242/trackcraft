@@ -31,7 +31,7 @@ html += '\n<!--\n' + (root/'LICENSE').read_text().replace('-->', '-- >') + '\n--
 (out/'TrackCraft.html').write_text(html)
 include = ['index.html','style.css','engine.js','ui.js','LICENSE','README.md','package.py',
            'trackcraft','install-linux','.gitignore','t3.json',icon,'CONTRIBUTING.md']
-for folder in ['docs','tests','tools','bridge','native','desktop','.github']:
+for folder in ['docs','tests','tools','bridge','native','desktop','skia-studio','.github']:
     for path in (root/folder).rglob('*'):
         if not path.is_file() or path.is_symlink() or {'target','__pycache__'}.intersection(path.parts):
             continue
@@ -47,9 +47,12 @@ print('Packaged offline HTML and', len(include), 'source files')
 import os
 native_binary = os.environ.get("TRACKCRAFT_NATIVE")
 if native_binary:
-    editor = Path(os.environ.get('TRACKCRAFT_DESKTOP',root/'desktop/target/release/trackcraft-desktop')).resolve(strict=True)
-    if editor.name != 'trackcraft-desktop' or not os.access(editor, os.X_OK):
-        raise ValueError('Build the native editor or set TRACKCRAFT_DESKTOP')
+    editor = Path(os.environ.get('TRACKCRAFT_SKIA',root/'skia-studio/target/release/trackcraft-skia')).resolve(strict=True)
+    if editor.name != 'trackcraft-skia' or not os.access(editor, os.X_OK):
+        raise ValueError('Build the native editor or set TRACKCRAFT_SKIA')
+    licenses = list((editor.parent/'build').glob('skia-bindings-*/out/skia/LICENSE_SKIA'))
+    if not licenses:
+        raise ValueError('Skia license missing from release build')
     binary = Path(native_binary).resolve(strict=True)
     if binary.name != 'trackcraft-native' or not os.access(binary, os.X_OK):
         raise ValueError("Set TRACKCRAFT_NATIVE to the executable cargo release build")
@@ -57,6 +60,7 @@ if native_binary:
         for name in sorted(set(include)):
             bundle.write(root/name,'TrackCraft/'+name)
         bundle.write(binary,'TrackCraft/trackcraft-native')
-        bundle.write(editor,'TrackCraft/trackcraft-desktop')
+        bundle.write(licenses[0],'TrackCraft/LICENSE_SKIA')
+        bundle.write(editor,'TrackCraft/trackcraft-skia')
         bundle.write(out/'TrackCraft.html','TrackCraft/TrackCraft.html')
     print('Packaged Linux release with source and native executable')

@@ -2,13 +2,13 @@
 
 TrackCraft is being designed as a standalone, offline Linux digital audio workstation for recording, editing, clip performance and mixing. The [desktop DAW design and acceptance tests](docs/native-daw.md) define the target: a native editor and a shared Rust engine for playback, recording and export, with no browser dependency.
 
-**Linux desktop alpha 0.3.0-alpha.4:** [Launch and first session](desktop/README.md). The native editor handles multitrack audio, waveform editing, beat-quantized performance capture, punch placement, swing and four synth voices, device chains, modulation, stem export, group ducking, recovery copies, self-contained `.tcs` sessions and WAV export. It uses Rust, eframe and CPAL, not a browser. Use test projects: real interface timing, long-running recording, live plugins, advanced routing and native MIDI editing are not qualified or complete.
+**TrackCraft 0.3.0-alpha.5** opens [Skia Studio](skia-studio/README.md) by default. Arrange audio, edit synth patterns, mix, save self-contained `.tcs` copies and export WAV. The earlier [TrackCraft Classic](desktop/README.md) supports recording, automation, performance capture and advanced routing. Keep original projects backed up. Skia Studio has no automatic recovery.
 
 ## Start the native editor
 
-Mark the x86-64 AppImage executable and open it, or run `./trackcraft` in the extracted Linux binary bundle. Select **File → Load demo**, then press **Space** at low volume. **Ctrl+I** imports audio. Use **Ctrl+S** to save and **Ctrl+E** to export. Set your Linux default input and output to support 48 kHz PCM. See the [desktop guide](desktop/README.md) for limitations and recovery.
+Mark the x86-64 AppImage executable and open it, or run `./trackcraft` in the extracted Linux binary bundle. Press **Space** at low volume to hear After Hours. Use **1**, **2** and **3** for Devices, Mixer and Notes. Drop audio onto the window to add a track. **Ctrl+S** saves a new copy and **Ctrl+E** exports to `~/Music/TrackCraft/Skia/`. Set your Linux output to support 48 kHz stereo.
 
-From source, install current stable Rust, a linker, pkg-config and ALSA development headers, then run `cargo build --locked --release --manifest-path desktop/Cargo.toml` and `./trackcraft`. Optional `sh install-linux` installs the native executable and menu entry for the current user. No root access or server required.
+For a user-local install run the AppImage with `--install` or run `sh install-linux` from the Linux binary bundle. Existing Classic installations remain accessible from the application menu. For source builds, follow the [Skia build guide](skia-studio/README.md), then run `./trackcraft`.
 
 ## Start the 0.2 browser preview
 
@@ -36,8 +36,9 @@ Use Python 3 for packaging, Node 22+ and Chromium for automated editor checks, a
     ARTIFACTS=dist/qa python3 tests/bridge.py
     python3 -m unittest discover -s tools/tests -v
     cargo test --manifest-path native/Cargo.toml --locked
+    cargo test --manifest-path skia-studio/Cargo.toml --locked
     cargo test --manifest-path desktop/Cargo.toml --locked
-    RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --manifest-path desktop/Cargo.toml --locked
+    RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --manifest-path skia-studio/Cargo.toml --locked
     RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --manifest-path native/Cargo.toml --locked
 
 Automated editor tests run with an isolated, muted Chromium profile and generated microphone input. The browser test produces a short song and a portable session in ARTIFACTS. Native device and DJ network checks require real systems.

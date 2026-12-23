@@ -10,20 +10,30 @@ stage=$(mktemp -d dist/.skia.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 app=$stage/AppDir
 mkdir -p "$app/src/desktop" "$app/src/skia-studio" "$app/src/native"
-install -m755 "$target/trackcraft-skia" "$app/AppRun"
+install -m755 "$target/trackcraft-skia" trackcraft install-linux "$app/"
+cp -r assets "$app/"
+cat > "$app/AppRun" <<'RUN'
+#!/bin/sh
+set -eu
+base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+if [ "${1:-}" = --install ]; then exec "$base/install-linux"; fi
+exec "$base/trackcraft-skia" "$@"
+RUN
+chmod 755 "$app/AppRun"
 install -m644 assets/trackcraft.svg "$app/trackcraft.svg"
 ln -s trackcraft.svg "$app/.DirIcon"
 install -m644 LICENSE skia-studio/README.md "$app/"
-install -m644 "$target"/build/skia-bindings-*/out/skia/LICENSE_SKIA "$app/LICENSE_SKIA"
+set -- "$target"/build/skia-bindings-*/out/skia/LICENSE_SKIA
+install -m644 "$1" "$app/LICENSE_SKIA"
 cp -r desktop/src "$app/src/desktop/"
 cp -r native/src native/tests native/Cargo.* "$app/src/native/"
 cp -r skia-studio/src skia-studio/Cargo.* skia-studio/README.md skia-studio/appimage.sh "$app/src/skia-studio/"
-cp -r assets LICENSE "$app/src/"
+cp -r assets LICENSE trackcraft install-linux "$app/src/"
 cat > "$app/trackcraft-skia.desktop" <<'ENTRY'
 [Desktop Entry]
 Type=Application
-Name=TrackCraft Skia Prototype
-Exec=AppRun %f
+Name=TrackCraft
+Exec=trackcraft-skia %f
 Icon=trackcraft
 Categories=AudioVideo;Audio;Sequencer;
 Terminal=false
@@ -31,4 +41,5 @@ ENTRY
 mksquashfs "$app" "$stage/root.sqfs" -processors 2 -all-root -noappend -no-progress -comp gzip
 cat "$runtime" "$stage/root.sqfs" > "$stage/app"
 chmod 755 "$stage/app"
-mv "$stage/app" dist/TrackCraft-Skia-Prototype-x86_64.AppImage
+version=$(awk -F '"' '/^version = / { print $2; exit }' skia-studio/Cargo.toml)
+mv "$stage/app" "dist/TrackCraft-$version-x86_64.AppImage"

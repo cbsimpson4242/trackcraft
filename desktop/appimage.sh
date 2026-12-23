@@ -29,14 +29,14 @@ cat > "$app/AppRun" <<'SH'
 #!/bin/sh
 set -eu
 base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-if [ "${1:-}" = --install ]; then exec "$base/install-linux"; fi
+if [ "${1:-}" = --install ]; then exec "$base/install-linux" --classic; fi
 exec "$base/trackcraft-desktop" "$@"
 SH
 chmod 755 "$app/AppRun"
 cat > "$app/trackcraft.desktop" <<'ENTRY'
 [Desktop Entry]
 Type=Application
-Name=TrackCraft
+Name=TrackCraft Classic
 Exec=trackcraft-desktop %f
 Icon=trackcraft
 Categories=AudioVideo;Audio;Sequencer;

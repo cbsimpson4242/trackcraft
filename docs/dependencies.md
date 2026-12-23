@@ -2,6 +2,8 @@
 
 The browser editor uses platform Web Audio, IndexedDB, MediaRecorder, media device and Web MIDI APIs. It needs no external JS libraries, fonts, sample packs or CDNs. Browser support and media permissions vary. The SVG is original artwork. Python packaging and command-line exchange utilities use the standard library. Node is required for the browser checks only.
 
+Skia Studio uses skia-studio/Cargo.lock, including skia-safe, SDL2 and the shared Rust audio dependencies. The Linux packages include LICENSE_SKIA and use system SDL2, OpenGL, Fontconfig, FreeType and ALSA.
+
 The command-line executable uses native/Cargo.lock. Its notices are in third-party-notices.md. The desktop build has a separate desktop/Cargo.lock, including eframe/egui, CPAL, rtrb, hound, midly, serde, tempfile and anyhow. The desktop browser-free runtime needs a supported OpenGL driver, X11 or Wayland and ALSA. The optional AppImage uses the official [type 2 runtime](https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef) pinned in desktop/appimage.sh. Rebuild on incompatible platforms. Review desktop dependency and font notices separately before redistribution; the CLI notices do not cover the GUI.
 
 Optional system programs are installed separately, including Chromium, FFmpeg and ffprobe, PipeWire, PulseAudio, ALSA utilities and JACK. FFmpeg capabilities depend on the local build, particularly Rubber Band, LV2 and encoding formats. Only load plugins you trust. Native code in a plugin is not sandboxed by scanning it in a subprocess.

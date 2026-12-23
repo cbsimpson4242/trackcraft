@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -eu
 base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-for executable in "$base/trackcraft-desktop" "$base/desktop/target/release/trackcraft-desktop"; do
+for executable in "$base/trackcraft-skia" "$base/skia-studio/target/release/trackcraft-skia" "$base/trackcraft-desktop" "$base/desktop/target/release/trackcraft-desktop"; do
     if [ -x "$executable" ]; then
         exec "$executable" "$@"
     fi
 done
-printf '%s\n' 'Native editor missing. Build: cargo build --release --locked --manifest-path desktop/Cargo.toml' >&2
+printf '%s\n' 'Native editor missing. Build: cargo build --release --locked --manifest-path skia-studio/Cargo.toml' >&2
 exit 1
