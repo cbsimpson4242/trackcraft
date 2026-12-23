@@ -14,9 +14,9 @@ const RAISED: u32 = 0x232327;
 const EDGE: u32 = 0x38383D;
 const RULE: u32 = 0x2B2B2F;
 const TEXT: u32 = 0xF2F2F0;
-const MID: u32 = 0xB0B0B3;
-const DIM: u32 = 0x8E8E94;
-const FAINT: u32 = 0x55555B;
+const MID: u32 = 0xC4C4C8;
+const DIM: u32 = 0xA4A4AA;
+const FAINT: u32 = 0x66666D;
 const RED: u32 = 0xEA423A;
 const HOT: u32 = 0xFF7A68;
 const TINT: u32 = 0x2A1311;
@@ -72,26 +72,33 @@ fn heat(v: &View<'_>, a: Action) -> f32 {
         0.
     }
 }
-fn shade(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, top: u32, bottom: u32) {
-    let n = (h / 2.).ceil().max(1.) as usize;
-    for i in 0..n {
-        let yy = i as f32 * 2.;
-        let c = mix(top, bottom, i as f32 / (n.max(2) - 1) as f32);
-        d.rect(x, y + yy, w, (h - yy).min(2.), 0., c);
+/// Dark or light ink, whichever reads better on `bg`.
+fn ink_on(bg: u32) -> u32 {
+    let ch = |s: u32| (bg >> s & 255) as f32;
+    if ch(16) * 0.299 + ch(8) * 0.587 + ch(0) * 0.114 > 118. {
+        0x0D0D0F
+    } else {
+        TEXT
     }
 }
-fn fit(d: &mut Draw<'_>, label: &str, size: f32, max: f32) -> String {
-    if d.measure(label, size) <= max {
+fn trim(label: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
+    if measure(label) <= max {
         return label.into();
     }
     let mut chars: Vec<char> = label.chars().collect();
     while chars.pop().is_some() {
         let short: String = chars.iter().collect::<String>().trim_end().to_string() + "…";
-        if d.measure(&short, size) <= max {
+        if measure(&short) <= max {
             return short;
         }
     }
     String::new()
+}
+fn fit(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
+    trim(label, max, |s| d.measure(s, size))
+}
+fn fit_bold(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
+    trim(label, max, |s| d.measure_bold(s, size))
 }
 fn beat(v: &View<'_>) -> f64 {
     RATE as f64 * 60. / v.session.bpm.max(1) as f64
@@ -142,16 +149,17 @@ fn fade(c: &Clip, src: f64) -> f32 {
 /// Raised key cap. `lit` fills it with `accent`.
 #[allow(clippy::too_many_arguments)]
 fn key(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, lit: bool, accent: u32, heat: f32) {
-    d.rect(x, y, w, h + 1., 4., INK);
+    let ((x, y, w, h), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
+    d.rect(x, y, w, h + uy, 4., INK);
     let face = if lit { accent } else { 0x2C2C31 };
     let lift = mix(face, 0xFFFFFF, if lit { 0.22 } else { 0.14 });
-    d.rect(x + 1., y + 1., w - 2., h - 2., 3., lift);
+    d.rect(x + ux, y + uy, w - 2. * ux, h - 2. * uy, 3., lift);
     let face = if heat >= 1. {
         mix(face, INK, 0.3)
     } else {
         mix(face, 0xFFFFFF, heat * 0.18)
     };
-    d.rect(x + 1., y + 2., w - 2., h - 3., 3., face);
+    d.rect(x + ux, y + 2. * uy, w - 2. * ux, h - 3. * uy, 3., face);
 }
 /// Icon key with optional label. Disabled keys stay visible but take no hits.
 #[allow(clippy::too_many_arguments)]
@@ -191,6 +199,7 @@ fn button(
     }
 }
 fn icon(d: &mut Draw<'_>, a: Action, x: f32, y: f32, c: u32) {
+    let (x, y) = (d.px(x), d.py(y));
     let tri = |d: &mut Draw<'_>, x: f32, y: f32, dx: f32, dy: f32| {
         // Tip along (dx, dy), base across it.
         d.poly(
@@ -203,15 +212,15 @@ fn icon(d: &mut Draw<'_>, a: Action, x: f32, y: f32, c: u32) {
         )
     };
     match a {
-        Action::Play => d.poly(&[(x - 4.5, y - 6.5), (x + 7., y), (x - 4.5, y + 6.5)], c),
+        Action::Play => d.poly(&[(x - 5., y - 6.5), (x + 7., y), (x - 5., y + 6.5)], c),
         Action::Stop => d.rect(x - 5., y - 5., 10., 10., 1., c),
         Action::Loop => {
-            d.path(
+            d.elbow(
                 &[(x - 7., y + 1.), (x - 7., y - 4.), (x + 4., y - 4.)],
                 1.6,
                 c,
             );
-            d.path(
+            d.elbow(
                 &[(x + 7., y - 1.), (x + 7., y + 4.), (x - 4., y + 4.)],
                 1.6,
                 c,
@@ -235,7 +244,7 @@ fn icon(d: &mut Draw<'_>, a: Action, x: f32, y: f32, c: u32) {
             d.rect(x + 1., y - 5., 1., 2., 0., c);
         }
         Action::Export => {
-            d.path(
+            d.elbow(
                 &[
                     (x - 6., y + 2.),
                     (x - 6., y + 6.),
@@ -245,36 +254,39 @@ fn icon(d: &mut Draw<'_>, a: Action, x: f32, y: f32, c: u32) {
                 1.6,
                 c,
             );
-            d.line(x, y + 2., x, y - 3., 1.6, c);
+            d.elbow(&[(x, y + 2.), (x, y - 3.)], 1.6, c);
             tri(d, x, y - 3., 0., -3.8);
         }
         Action::Snap => {
-            d.arc(x, y + 1., 4.5, 0., 180., 2.6, c);
-            d.rect(x - 5.8, y - 5., 2.6, 6., 0., c);
-            d.rect(x + 3.2, y - 5., 2.6, 6., 0., c);
+            d.arc(x, y + 1., 4.5, 0., 180., 3., c);
+            d.rect(x - 6., y - 5., 3., 6., 0., c);
+            d.rect(x + 3., y - 5., 3., 6., 0., c);
         }
         Action::ZoomIn | Action::ZoomOut => {
-            d.arc(x - 1., y - 1., 4.6, 0., 360., 1.4, c);
-            d.line(x + 2.6, y + 2.6, x + 6., y + 6., 2., c);
-            d.rect(x - 3., y - 1.6, 4., 1.2, 0., c);
+            // Lens centre sits mid-hairline, so the sign inside is symmetric.
+            let (ux, uy) = d.unit();
+            let (cx, cy) = (x - 1. + ux / 2., y - 1. + uy / 2.);
+            d.arc(cx, cy, 4.8, 0., 360., 1.4, c);
+            d.line(cx + 3.8, cy + 3.8, x + 6., y + 6., 2., c);
+            d.rect(x - 3., y - 1., 4. + ux, uy, 0., c);
             if a == Action::ZoomIn {
-                d.rect(x - 1.6, y - 3., 1.2, 4., 0., c);
+                d.rect(x - 1., y - 3., ux, 4. + uy, 0., c);
             }
         }
         Action::Fit => {
-            d.rect(x - 7., y - 5., 1.5, 10., 0., c);
-            d.rect(x + 5.5, y - 5., 1.5, 10., 0., c);
-            d.rect(x - 3., y - 0.7, 6., 1.4, 0., c);
+            d.rect(x - 7., y - 5., 2., 10., 0., c);
+            d.rect(x + 5., y - 5., 2., 10., 0., c);
+            d.rect(x - 3., y - 1., 6., 2., 0., c);
             tri(d, x - 2.6, y, -2.6, 0.);
             tri(d, x + 2.6, y, 2.6, 0.);
         }
         Action::Split => {
-            d.rect(x - 7., y - 3.5, 5., 7., 1., c);
-            d.rect(x + 2., y - 3.5, 5., 7., 1., c);
-            d.rect(x - 0.6, y - 6.5, 1.2, 13., 0., c);
+            d.rect(x - 7., y - 4., 5., 8., 1., c);
+            d.rect(x + 2., y - 4., 5., 8., 1., c);
+            d.rect(x - 1., y - 7., 2., 14., 0., c);
         }
         Action::Duplicate => {
-            d.path(
+            d.elbow(
                 &[
                     (x - 2., y + 4.),
                     (x - 6., y + 4.),
@@ -288,8 +300,8 @@ fn icon(d: &mut Draw<'_>, a: Action, x: f32, y: f32, c: u32) {
             d.rect(x - 2., y - 2., 8., 8., 1., c);
         }
         Action::Delete => {
-            d.rect(x - 5.5, y - 4.5, 11., 1.5, 0., c);
-            d.rect(x - 2., y - 6.5, 4., 1.5, 0., c);
+            d.rect(x - 6., y - 5., 12., 2., 0., c);
+            d.rect(x - 2., y - 7., 4., 2., 0., c);
             d.path(
                 &[
                     (x - 4., y - 2.),
@@ -300,7 +312,7 @@ fn icon(d: &mut Draw<'_>, a: Action, x: f32, y: f32, c: u32) {
                 1.4,
                 c,
             );
-            d.line(x, y - 1., x, y + 4., 1.2, c);
+            d.rect(x - 1., y - 1., 2., 5., 0., c);
         }
         Action::Previous => tri(d, x, y, -4., 0.),
         Action::Next => tri(d, x, y, 4., 0.),
@@ -323,7 +335,7 @@ fn latch(d: &mut Draw<'_>, v: &View<'_>, a: Action, x: f32, y: f32, w: f32, h: f
     };
     key(d, x, y, w, h, on, accent, heat(v, a));
     let c = if on { 0x1A0E06 } else { MID };
-    d.center(x + w / 2., y + h / 2., 10., label, c);
+    d.center(x + w / 2., y + h / 2., 11., label, c);
     d.hit(a, x, y, w, h);
 }
 /// Machined rotary control. `value` is 0..1, `origin` is where the arc starts.
@@ -425,18 +437,11 @@ fn control(
         if hot > 0. { TEXT } else { MID },
     );
     dial(d, cx, cy, r, value, 0., accent, 20, hot);
-    d.center(cx - r * 0.98, cy + r * 1.2, 9., ends.0, DIM);
-    d.center(cx + r * 0.98, cy + r * 1.2, 9., ends.1, DIM);
+    d.center(cx - r * 0.98, cy + r * 1.2, 10., ends.0, DIM);
+    d.center(cx + r * 0.98, cy + r * 1.2, 10., ends.1, DIM);
     let y = cy + r * 1.28 + 11.;
-    d.rect(
-        cx - 36.,
-        y,
-        72.,
-        20.,
-        4.,
-        if hot > 0. { FAINT } else { RULE },
-    );
-    d.rect(cx - 35., y + 1., 70., 18., 3., WELL);
+    let rim = if hot > 0. { FAINT } else { RULE };
+    d.bezel(cx - 36., y, 72., 20., 4., rim, WELL);
     d.center(cx, y + 10., 11., readout, TEXT);
     d.hit(
         a,
@@ -451,21 +456,34 @@ fn pan(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, cy: f32, w: f32, accent
     let a = Action::Pan(i);
     let hot = heat(v, a);
     let p = v.session.tracks[i].lane.pan.clamp(-1., 1.) as f32;
-    let mid = x + w / 2.;
-    let at = mid + p * (w / 2. - 4.);
-    d.rect(x, cy - 2., w, 4., 2., INK);
-    d.rect(x + 1., cy - 1., w - 2., 2., 1., EDGE);
-    d.rect(mid.min(at), cy - 1., (at - mid).abs(), 2., 0., accent);
-    d.rect(mid - 0.5, cy - 5., 1., 10., 0., FAINT);
-    d.rect(at - 4., cy - 6., 8., 13., 2., INK);
-    d.rect(at - 3., cy - 5., 6., 10., 1.5, mix(0x8A8A91, TEXT, hot));
-    d.rect(at - 0.5, cy - 4., 1., 8., 0., 0x222226);
     d.hit(a, x - 4., cy - 9., w + 8., 18.);
+    let (x, cy) = (d.px(x), d.py(cy));
+    let mid = d.px(x + w / 2.);
+    let at = d.px(mid + p * (w / 2. - 4.));
+    let ux = d.unit().0;
+    d.rect(x, cy - 2., w, 4., 2., INK);
+    d.rect(x + 1., cy - 1., w - 2., 2., 0., EDGE);
+    d.rect(mid.min(at), cy - 1., (at - mid).abs(), 2., 0., accent);
+    d.rect(mid, cy - 5., ux, 10., 0., FAINT);
+    // One hairline wider than even, so the groove is truly central.
+    d.rect(at - 4., cy - 6., 8. + ux, 13., 2., INK);
+    d.rect(
+        at - 3.,
+        cy - 5.,
+        6. + ux,
+        10.,
+        1.5,
+        mix(0x9A9AA1, TEXT, hot),
+    );
+    d.rect(at, cy - 4., ux, 8., 0., 0x222226);
 }
 #[allow(clippy::too_many_arguments)]
 fn meter(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, peak: f32, accent: u32) {
+    let (x, y, w, h) = d.snap(x, y, w, h);
     d.rect(x - 2., y - 2., w + 4., h + 4., 2., INK);
-    let n = (h / 4.).floor().max(1.);
+    // Whole pixel pitch keeps every segment and gap identical.
+    let (pitch, uy) = ((4. * d.sy).round().max(2.) / d.sy, d.unit().1);
+    let n = (h / pitch + 0.01).floor().max(1.);
     let at = meter_at(peak);
     let mut i = 0.;
     while i < n {
@@ -476,7 +494,7 @@ fn meter(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, peak: f32, accent: u3
             true if t > 0.9 => TEXT,
             true => mix(mix(accent, INK, 0.35), mix(accent, 0xFFFFFF, 0.25), t * t),
         };
-        d.rect(x, y + i * 4., w, 3., 0., c);
+        d.rect(x, y + i * pitch, w, pitch - uy, 0., c);
         i += 1.;
     }
 }
@@ -494,6 +512,8 @@ fn fader(
     accent: u32,
 ) {
     let hot = heat(v, a);
+    d.hit(a, x - 40., y - 12., 58., h + 24.);
+    let x = d.px(x);
     for (label, gain) in [
         ("+6", 2.),
         ("+3", 1.4125),
@@ -505,25 +525,24 @@ fn fader(
         if gain > max {
             continue;
         }
-        let ty = (y + h * (1. - gain / max)).round();
+        let ty = d.py(y + h * (1. - gain / max));
         let c = if gain == 1. { MID } else { 0x4E4E54 };
         d.rect(x - 16., ty, 32., 1., 0., c);
         d.right(
             x - 20.,
             ty + 0.5,
-            9.,
+            10.,
             label,
             if gain == 1. { TEXT } else { DIM },
         );
     }
     d.rect(x - 3., y - 3., 6., h + 6., 3., INK);
     d.rect(x + 2., y - 1., 1., h + 2., 0., EDGE);
-    let at = y + h * (1. - (value / max).clamp(0., 1.));
+    let at = d.py(y + h * (1. - (value / max).clamp(0., 1.)));
     d.rect(x - 1., at, 2., y + h - at, 0., accent);
     d.rect(x - 13., at - 9., 26., 22., 3., INK);
     d.rect(x - 12., at - 10., 24., 20., 3., 0x7E7E86);
-    shade(
-        d,
+    d.shade(
         x - 12.,
         at - 8.,
         24.,
@@ -531,7 +550,7 @@ fn fader(
         mix(0x5C5C63, 0x85858D, hot),
         0x38383D,
     );
-    shade(d, x - 12., at, 24., 8., 0x2E2E33, 0x4A4A50);
+    d.shade(x - 12., at, 24., 8., 0x2E2E33, 0x4A4A50);
     for k in [-6., -4., 4., 6.] {
         d.rect(x - 9., at + k, 18., 1., 0., 0x222226);
     }
@@ -543,13 +562,12 @@ fn fader(
         0.,
         mix(accent, 0xFFFFFF, 0.25 + hot * 0.4),
     );
-    d.hit(a, x - 40., y - 12., 58., h + 24.);
 }
 
 // ---------------------------------------------------------------- top bar
 
 fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
-    shade(d, 0., 0., w, TOP - 1., 0x2A2A2E, 0x1B1B1E);
+    d.shade(0., 0., w, TOP - 1., 0x2A2A2E, 0x1B1B1E);
     d.rect(0., 0., w, 1., 0., 0x3E3E43);
     d.rect(0., TOP - 1., w, 1., 0., INK);
     d.rect(12., 14., 24., 24., 5., INK);
@@ -640,8 +658,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     );
     let x = x + 122.;
     d.rect(x, 7., 262., 38., 5., 0x3A3A3F);
-    d.rect(x, 6., 262., 38., 5., INK);
-    d.rect(x + 1., 7., 260., 36., 4., WELL);
+    d.bezel(x, 6., 262., 38., 5., INK, WELL);
     d.bold(
         x + 12.,
         20.,
@@ -649,13 +666,13 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         &bars(v, v.cursor),
         if v.playing { HOT } else { TEXT },
     );
-    d.text(x + 12., 36., 9., "Bar", DIM);
+    d.text(x + 12., 36., 10., "Bar", DIM);
     d.rect(x + 96., 13., 1., 24., 0., RULE);
     d.text(x + 106., 20., 13., &clock(v.cursor), TEXT);
-    d.text(x + 106., 36., 9., "Time", DIM);
+    d.text(x + 106., 36., 10., "Time", DIM);
     d.rect(x + 188., 13., 1., 24., 0., RULE);
     d.text(x + 198., 20., 13., &v.session.bpm.to_string(), TEXT);
-    d.text(x + 198., 36., 9., "BPM", DIM);
+    d.text(x + 198., 36., 10., "BPM", DIM);
     d.right(x + 252., 20., 11., "4/4", MID);
 
     let room = x - 122. - 14. - 46.;
@@ -685,15 +702,16 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32) {
     d.text(
         x + 34.,
         13.,
-        9.,
+        10.,
         "Master",
         if hot > 0. { TEXT } else { MID },
     );
     let peak = v.master_peak;
     let c = if peak > 1. { HOT } else { TEXT };
-    d.right(x + 148., 13., 9., &db(peak as f64), c);
+    d.right(x + 148., 13., 10., &db(peak as f64), c);
     d.rect(x + 33., 20., 116., 11., 2., INK);
     let at = meter_at(peak);
+    let gap = d.unit().0;
     for i in 0..28 {
         let t = (i + 1) as f32 / 28.;
         let on = peak > 0.002 && at >= t - 0.018;
@@ -702,12 +720,13 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32) {
             true if t > 0.9 => TEXT,
             true => mix(0xA7302A, HOT, t),
         };
-        d.rect(x + 35. + i as f32 * 4., 22., 3., 7., 0., c);
+        let (l, r) = (d.px(x + 35. + i as f32 * 4.), d.px(x + 39. + i as f32 * 4.));
+        d.rect(l, 22., r - l - gap, 7., 0., c);
     }
     for (label, g) in [("-36", -36f32), ("-18", -18.), ("-6", -6.), ("0", 0.)] {
         let tx = x + 35. + (g + 54.) / 60. * 112.;
         d.rect(tx, 32., 1., 3., 0., FAINT);
-        d.center(tx, 40., 8., label, DIM);
+        d.center(tx, 40., 9., label, DIM);
     }
     d.hit(Action::Master, x - 2., 8., 34., 36.);
 }
@@ -788,27 +807,31 @@ fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f32) {
     d.rect(axis.x - 1., top, 1., h - TOOLS, 0., INK);
 
     let bottom = lanes + row * ROWS as f32;
-    let px = axis.at(v.cursor as f64).round();
-    if px >= axis.x && px <= axis.x + axis.w {
-        d.rect(px - 1., top + 10., 3., bottom - top - 10., 0., INK);
-        d.rect(px, top + 10., 1., bottom - top - 10., 0., HOT);
+    let at = axis.at(v.cursor as f64);
+    if at >= axis.x && at <= axis.x + axis.w {
+        let px = d.px(at);
+        let ux = d.unit().0;
+        d.rect(px - ux, top + 10., 3. * ux, bottom - top - 10., 0., INK);
+        d.rect(px, top + 10., ux, bottom - top - 10., 0., HOT);
+        // The marker is centred on the hairline.
+        let m = px + ux / 2.;
         d.poly(
             &[
-                (px - 5.5, top + 3.),
-                (px + 6.5, top + 3.),
-                (px + 6.5, top + 8.),
-                (px + 0.5, top + 14.),
-                (px - 5.5, top + 8.),
+                (m - 6., top + 3.),
+                (m + 6., top + 3.),
+                (m + 6., top + 8.),
+                (m, top + 14.),
+                (m - 6., top + 8.),
             ],
             INK,
         );
         d.poly(
             &[
-                (px - 4.5, top + 4.),
-                (px + 5.5, top + 4.),
-                (px + 5.5, top + 7.5),
-                (px + 0.5, top + 12.5),
-                (px - 4.5, top + 7.5),
+                (m - 5., top + 4.),
+                (m + 5., top + 4.),
+                (m + 5., top + 7.5),
+                (m, top + 12.5),
+                (m - 5., top + 7.5),
             ],
             HOT,
         );
@@ -818,7 +841,7 @@ fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f32) {
 }
 
 fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
-    shade(d, x, y, w, TOOLS - 1., 0x1F1F23, PANEL);
+    d.shade(x, y, w, TOOLS - 1., 0x1F1F23, PANEL);
     d.rect(x, y + TOOLS - 1., w, 1., 0., INK);
     let (cy, h) = (y + 6., 23.);
     let clip = v
@@ -884,7 +907,7 @@ fn each(axis: &Axis, step: f64, mut f: impl FnMut(u64, f32)) {
             break;
         }
         if x > axis.x - 80. {
-            f(n, x.round());
+            f(n, x);
         }
     }
 }
@@ -912,7 +935,7 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32) {
     d.text(
         x + 12.,
         y + 25.,
-        9.,
+        10.,
         &format!("{} to {last} of {shown}", first + 1),
         DIM,
     );
@@ -942,8 +965,7 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32) {
     );
 
     let hot = heat(v, Action::Seek);
-    shade(
-        d,
+    d.shade(
         axis.x,
         y,
         axis.w,
@@ -963,7 +985,7 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32) {
             d.text(
                 x + 5.,
                 y + 9.,
-                10.,
+                11.,
                 &format!("{}", (b / 4.) as u64 + 1),
                 TEXT,
             );
@@ -974,10 +996,10 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32) {
             // Close zoom has no bar line in view, so name beats and sixteenths.
             let (bar, beat) = ((b / 4.) as u64 + 1, b as u64 % 4 + 1);
             if whole && axis.px(bf) >= 60. {
-                d.text(x + 5., y + 9., 9., &format!("{bar}.{beat}"), MID);
+                d.text(x + 5., y + 9., 10., &format!("{bar}.{beat}"), MID);
             } else if !whole && axis.px(bf / 4.) >= 60. && fine == 0.25 {
                 let six = (b.fract() * 4.) as u64 + 1;
-                d.text(x + 5., y + 9., 9., &format!("{bar}.{beat}.{six}"), DIM);
+                d.text(x + 5., y + 9., 10., &format!("{bar}.{beat}.{six}"), DIM);
             }
         }
     });
@@ -997,13 +1019,13 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32) {
         } else {
             format!("{m}:{r:02.0}")
         };
-        d.text(x + 5., y + 27., 8.5, &label, DIM);
+        d.text(x + 5., y + 27., 10., &label, DIM);
     });
     d.restore();
 }
 fn overview(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32, first: usize) {
     d.rect(x, y, HEAD + axis.w, SCROLL, 0., BASE);
-    d.text(x + 12., y + 8., 9., "Overview", DIM);
+    d.text(x + 12., y + 8., 10., "Overview", DIM);
     let end = v.session.end().max(v.start + v.span).max(1) as f64;
     let at = |f: f64| axis.x + (f / end) as f32 * axis.w;
     let (a, b) = (at(axis.start), at(axis.start + axis.span));
@@ -1031,8 +1053,7 @@ fn track_head(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Track, x: f32, y: f3
     let (c, on) = (color(i), i == v.selected);
     let base = if on { mix(RAISED, c, 0.14) } else { PANEL };
     let hot = heat(v, Action::Select(i));
-    shade(
-        d,
+    d.shade(
         x,
         y,
         HEAD,
@@ -1047,8 +1068,7 @@ fn track_head(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Track, x: f32, y: f3
     let name = fit(d, &t.lane.name, 12., HEAD - 78.);
     let ink = if audible(v, t) { TEXT } else { DIM };
     if on {
-        // Bold runs wider than its regular measure.
-        let name = fit(d, &t.lane.name, 13.4, HEAD - 78.);
+        let name = fit_bold(d, &t.lane.name, 12., HEAD - 78.);
         d.bold(x + 14., a, 12., &name, ink);
     } else {
         d.text(x + 14., a, 12., &name, ink);
@@ -1070,7 +1090,7 @@ fn track_head(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Track, x: f32, y: f3
     d.text(
         x + 38.,
         b,
-        10.,
+        11.,
         &db(t.lane.volume),
         if heat(v, vol) > 0. { TEXT } else { MID },
     );
@@ -1109,14 +1129,17 @@ fn clip(
     let rad = 3f32.min(w / 2.);
     let body = mix(WELL, hue, 0.2 + hot * 0.08);
     d.rect(sl, y, w, h, rad, if on { TEXT } else { mix(INK, hue, 0.5) });
-    let b = if on { 1.5 } else { 1. };
-    if w > 2. * b {
-        d.rect(sl + b, y + b, w - 2. * b, h - 2. * b, rad - 1., body);
+    // Even border on every side, one step heavier when selected.
+    let (ux, uy) = d.unit();
+    let edge = if on { 2. } else { 1. };
+    let ((sl, sy, w, sh), (bx, by)) = (d.snap(sl, y, w, h), (ux * edge, uy * edge));
+    if w > 2. * bx {
+        d.rect(sl + bx, sy + by, w - 2. * bx, sh - 2. * by, rad - 1., body);
     }
     let bar = 15f32.min(h * 0.32);
     let cap = mix(hue, 0xFFFFFF, if on { 0.18 } else { hot * 0.12 });
-    if w > 2. * b {
-        d.rect(sl + b, y + b, w - 2. * b, bar, 1., cap);
+    if w > 2. * bx {
+        d.rect(sl + bx, sy + by, w - 2. * bx, bar, 1., cap);
     }
     let (wy, wh) = (y + bar + 3., h - bar - 6.);
     d.clip(vl, y, vr - vl, h);
@@ -1168,8 +1191,9 @@ fn clip(
         } else {
             t.lane.name.clone()
         };
-        let name = fit(d, &name, 9.5, max);
-        d.text(vl + 8., y + b + bar / 2., 9.5, &name, 0x0D0D0F);
+        let size = if bar >= 14. { 11. } else { 10. };
+        let name = fit(d, &name, size, max);
+        d.text(vl + 8., y + 1. + bar / 2., size, &name, ink_on(cap));
     }
     d.restore();
     d.hit(Action::Clip(i, k), vl, y, vr - vl, h);
@@ -1189,7 +1213,7 @@ fn clip(
         let hot = heat(v, a);
         if hot > 0. {
             d.rect(x0, y, grip, h, 2., TEXT);
-            d.rect(x0 + grip / 2. - 0.5, y + h / 2. - 6., 1., 12., 0., INK);
+            d.rect(x0 + grip / 2. - ux / 2., y + h / 2. - 6., 1., 12., 0., INK);
         } else if grip >= 6. {
             let c = if on { TEXT } else { mix(body, hue, 0.9) };
             d.rect(
@@ -1224,12 +1248,16 @@ fn waveform(
     }
     let src = |x: f32| (axis.frame(x) - c.start as f64 + c.offset as f64).max(0.);
     let bin = axis.px(PEAK as f64);
-    let n = (r - l).ceil() as usize;
-    let mid = y + h / 2.;
+    // One sample per physical column, and a silent line of whole pixels.
+    let step = 1. / d.sx;
+    let from = (l * d.sx).floor();
+    let n = (r * d.sx - from).ceil() as usize;
+    let thin = d.unit().1 / 2.;
+    let mid = d.py(y + h / 2. - thin) + thin;
     let mut top = Vec::with_capacity(n * 2 + 2);
     let mut core = Vec::with_capacity(n * 2 + 2);
     for i in 0..=n {
-        let x = (l + i as f32).min(r);
+        let x = ((from + i as f32) * step).clamp(l, r);
         let p = if bin > 1. {
             // Zoomed past the peak resolution: join bin centres.
             let f = (src(x) / PEAK as f64 - 0.5).max(0.);
@@ -1238,12 +1266,12 @@ fn waveform(
             peaks[a] + (peaks[b] - peaks[a]) * f.fract() as f32
         } else {
             let a = ((src(x) / PEAK as f64) as usize).min(peaks.len() - 1);
-            let b = ((src(x + 1.) / PEAK as f64) as usize).clamp(a + 1, peaks.len().max(a + 1));
+            let b = ((src(x + step) / PEAK as f64) as usize).clamp(a + 1, peaks.len().max(a + 1));
             peaks[a..b].iter().copied().fold(0., f32::max)
         };
         // Soft curve keeps quiet material readable.
         let p = (p * fade(c, src(x))).clamp(0., 1.).powf(0.6);
-        let a = (p * h / 2.).max(0.5);
+        let a = (p * h / 2.).max(thin);
         top.push((x, a));
         core.push((x, a * 0.5));
     }
@@ -1264,10 +1292,10 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     let i = v.selected.min(v.session.tracks.len() - 1);
     let t = &v.session.tracks[i];
     let c = color(i);
-    shade(d, 0., y, SIDE, h, 0x1F1F23, 0x161618);
+    d.shade(0., y, SIDE, h, 0x1F1F23, 0x161618);
     d.rect(SIDE, y, 1., h, 0., INK);
     d.rect(0., y, SIDE, 3., 0., c);
-    let name = fit(d, &t.lane.name, 15., SIDE - 28.);
+    let name = fit_bold(d, &t.lane.name, 13., SIDE - 24.);
     d.bold(12., y + 21., 13., &name, TEXT);
     let kind = if t.lane.notes.is_empty() {
         format!("Track {}, audio", i + 1)
@@ -1276,7 +1304,7 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
             .to_lowercase()
             .replacen('t', "T", 1)
     };
-    d.text(12., y + 38., 10., &kind, MID);
+    d.text(12., y + 38., 11., &kind, MID);
 
     // Post-insert channel meter.
     let cy = y + 110.;
@@ -1296,21 +1324,22 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     );
     let l = v.peaks[i];
     meter(d, 148., cy - 40., 10., 96., l, c);
-    d.center(153., cy + 66., 9., "Peak", DIM);
+    d.center(153., cy + 66., 10., "Peak", DIM);
 
     let py = y + 200.;
-    d.text(12., py, 10., "Pan", MID);
+    d.text(12., py, 11., "Pan", MID);
     pan(d, v, i, 44., py, 92., c);
-    d.right(SIDE - 10., py, 10., &pan_text(t.lane.pan), TEXT);
+    d.right(SIDE - 10., py, 11., &pan_text(t.lane.pan), TEXT);
     latch(d, v, Action::Mute(i), 12., py + 18., 77., 24.);
     latch(d, v, Action::Solo(i), 95., py + 18., 77., 24.);
 
     let mut at = py + 54.;
     let section = |d: &mut Draw<'_>, at: f32, label: &str, note: &str| {
-        d.rect(0., at, SIDE, 1., 0., INK);
-        d.rect(0., at + 1., SIDE, 1., 0., RULE);
-        d.bold(12., at + 14., 10., label, TEXT);
-        d.right(SIDE - 10., at + 14., 10., note, DIM);
+        let (y, uy) = (d.py(at), d.unit().1);
+        d.rect(0., y, SIDE, uy, 0., INK);
+        d.rect(0., y + uy, SIDE, uy, 0., RULE);
+        d.bold(12., at + 14., 11., label, TEXT);
+        d.right(SIDE - 10., at + 14., 11., note, DIM);
     };
     if let Some(k) = t.lane.clips.get(v.clip) {
         section(
@@ -1329,8 +1358,8 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
         .enumerate()
         {
             let ry = at + 32. + n as f32 * 16.;
-            d.text(12., ry, 10., label, DIM);
-            d.right(SIDE - 10., ry, 10., value, TEXT);
+            d.text(12., ry, 11., label, MID);
+            d.right(SIDE - 10., ry, 11., value, TEXT);
         }
         at += 76.;
     }
@@ -1348,14 +1377,14 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
             d.text(
                 34.,
                 ry + 10.,
-                10.,
+                11.,
                 fx_name(dev.fx),
                 if dev.enabled { TEXT } else { DIM },
             );
             d.right(
                 SIDE - 18.,
                 ry + 10.,
-                10.,
+                11.,
                 &amount(dev).1,
                 if dev.enabled { MID } else { DIM },
             );
@@ -1378,7 +1407,7 @@ fn lamp(d: &mut Draw<'_>, x: f32, y: f32, on: bool) {
 
 fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     d.rect(0., y, w, h, 0., BASE);
-    shade(d, 0., y, w, 30., 0x222226, 0x1A1A1D);
+    d.shade(0., y, w, 30., 0x222226, 0x1A1A1D);
     d.rect(0., y, w, 1., 0., 0x3A3A3F);
     d.rect(0., y + 30., w, 1., 0., INK);
     for (k, (tab, label)) in [
@@ -1392,9 +1421,10 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let (x, on) = (12. + k as f32 * 88., v.tab == tab);
         let hot = heat(v, Action::Tab(tab));
         if on {
-            d.rect(x, y + 4., 84., 28., 4., EDGE);
-            d.rect(x + 1., y + 5., 82., 27., 3., BASE);
-            d.rect(x + 1., y + 4., 82., 2., 1., RED);
+            let ((x, y, w, h), (ux, uy)) = (d.snap(x, y + 4., 84., 28.), d.unit());
+            d.rect(x, y, w, h, 4., EDGE);
+            d.rect(x + ux, y + uy, w - 2. * ux, h - uy, 3., BASE);
+            d.rect(x + ux, y, w - 2. * ux, 2., 1., RED);
         } else if hot > 0. {
             d.rect(x, y + 5., 84., 23., 4., 0x2E2E33);
         }
@@ -1490,20 +1520,22 @@ fn devices(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
 }
 #[allow(clippy::too_many_arguments)]
 fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32, w: f32, h: f32) {
-    d.rect(x, y + 1., w, h + 1., 6., INK);
-    d.rect(x, y, w, h, 6., 0x47474D);
-    d.rect(x + 1., y + 1., w - 2., h - 2., 5., 0x1B1B1E);
-    shade(d, x + 1., y + 6., w - 2., h - 12., 0x27272B, 0x1B1B1E);
-    d.rect(x + 1., y + 1., w - 2., 12., 5., 0x27272B);
-    d.rect(x + 1., y + 29., w - 2., 1., 0., 0x111113);
-    d.rect(x + 1., y + 30., w - 2., 1., 0., 0x333338);
+    let ((sx, sy, sw, sh), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
+    let (ix, iw) = (sx + ux, sw - 2. * ux);
+    d.rect(sx, sy + uy, sw, sh + uy, 6., INK);
+    d.bezel(x, y, w, h, 6., 0x47474D, 0x1B1B1E);
+    d.rect(ix, sy + uy, iw, 12., 5., 0x27272B);
+    d.shade(ix, sy + 6., iw, sh - 12., 0x27272B, 0x1B1B1E);
+    let ry = d.py(y + 29.);
+    d.rect(ix, ry, iw, uy, 0., 0x111113);
+    d.rect(ix, ry + uy, iw, uy, 0., 0x333338);
     let a = Action::ToggleFx(k);
     key(d, x + 9., y + 6., 46., 18., false, RED, heat(v, a));
     lamp(d, x + 20., y + 15., dev.enabled);
     d.text(
         x + 30.,
         y + 15.,
-        9.,
+        10.,
         if dev.enabled { "On" } else { "Off" },
         TEXT,
     );
@@ -1521,7 +1553,7 @@ fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32
         Fx::Delay => "Tempo synced echo",
         Fx::Dry => "",
     };
-    d.right(x + w - 12., y + 15., 10., kind, DIM);
+    d.right(x + w - 12., y + 15., 11., kind, DIM);
 
     let accent = if dev.enabled { RED } else { 0x77777E };
     let r = ((h - 128.) / 2.5).clamp(26., 38.);
@@ -1614,9 +1646,9 @@ fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32
     }
 }
 fn screen(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
-    d.rect(x, y + 1., w, h, 4., 0x3E3E43);
-    d.rect(x, y, w, h, 4., INK);
-    d.rect(x + 1., y + 1., w - 2., h - 2., 3., WELL);
+    let ((x, y, w, h), uy) = (d.snap(x, y, w, h), d.unit().1);
+    d.rect(x, y + uy, w, h, 4., 0x3E3E43);
+    d.bezel(x, y, w, h, 4., INK, WELL);
 }
 /// The engine's biquad low pass, evaluated at its own coefficients.
 fn gain_db(cutoff: f64, freq: f64) -> f64 {
@@ -1654,7 +1686,7 @@ fn response(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
     fill.extend([(end, b), (l, b)]);
     d.poly(&fill, if dev.enabled { TINT } else { 0x1A1A1D });
     for g in [12, 0, -12, -24, -36] {
-        let yy = dy(g as f64).round();
+        let yy = d.py(dy(g as f64));
         d.rect(
             l,
             yy,
@@ -1668,7 +1700,7 @@ fn response(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
         } else {
             g.to_string()
         };
-        d.right(l - 5., yy + 0.5, 8.5, &label, DIM);
+        d.right(l - 5., yy + 0.5, 9., &label, DIM);
     }
     for (f, label) in [
         (50., "50"),
@@ -1680,14 +1712,15 @@ fn response(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
         (5000., "5k"),
         (10000., "10k"),
     ] {
-        let xx = fx(f).round();
+        let xx = d.px(fx(f));
         d.rect(xx, t, 1., b - t, 0., 0x232327);
-        d.center(xx, b + 9., 8.5, label, DIM);
+        d.center(xx, b + 9., 9., label, DIM);
     }
     let cx = fx(dev.amount.clamp(20., 20000.));
+    let left = cx - d.unit().0 / 2.;
     let mut yy = t;
     while yy < b {
-        d.rect(cx.round(), yy, 1., 2., 0., mix(WELL, accent, 0.65));
+        d.rect(left, yy, 1., 2., 0., mix(WELL, accent, 0.65));
         yy += 5.;
     }
     d.path(&curve, 5., mix(WELL, accent, 0.3));
@@ -1705,8 +1738,8 @@ fn transfer(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
     for i in 0..=4 {
         let k = i as f32 / 4.;
         let c = if i == 2 { 0x4A4A50 } else { 0x232327 };
-        d.rect((l + (r - l) * k).round(), t, 1., b - t, 0., c);
-        d.rect(l, (t + (b - t) * k).round(), r - l, 1., 0., c);
+        d.rect(l + (r - l) * k, t, 1., b - t, 0., c);
+        d.rect(l, t + (b - t) * k, r - l, 1., 0., c);
     }
     let pre = 10f32.powf(dev.amount as f32 / 20.);
     let post = 10f32.powf(-4. / 20.);
@@ -1723,7 +1756,7 @@ fn transfer(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
     d.path(&curve, 5., mix(WELL, accent, 0.3));
     d.path(&curve, 2., accent);
     d.circle(cx, cy, 2., TEXT);
-    d.center(cx, b + 9., 8.5, "Input to output", DIM);
+    d.center(cx, b + 9., 10., "Input to output", DIM);
 }
 /// Dry hit and its repeats, positioned in beats at their mixed levels.
 fn echoes(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, accent: u32) {
@@ -1735,10 +1768,10 @@ fn echoes(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, accent
     let beats = if dev.amount > 1. { 8. } else { 4. };
     let at = |k: f32| l + (r - l) * k / beats;
     for k in 0..=beats as usize {
-        let xx = at(k as f32).round();
+        let xx = d.px(at(k as f32));
         d.rect(xx, t, 1., b - t, 0., 0x26262A);
         if beats < 5. || k % 2 == 0 {
-            d.center(xx, b + 9., 8.5, &k.to_string(), DIM);
+            d.center(xx, b + 9., 10., &k.to_string(), DIM);
         }
     }
     d.rect(l, b, r - l, 1., 0., 0x4A4A50);
@@ -1762,7 +1795,8 @@ fn echoes(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, accent
     let dry = tall(1. - mix_);
     d.rect(l - 1.5, b - dry, 3., dry, 1., MID);
     for (x, g) in tips {
-        d.rect(x - 2.5, b - g, 5., g, 1., mix(WELL, accent, 0.4));
+        let x = d.px(x);
+        d.rect(x - 3., b - g, 6., g, 1., mix(WELL, accent, 0.4));
         d.rect(x - 1., b - g, 2., g, 1., accent);
         d.circle(x, b - g, 2.8, mix(accent, 0xFFFFFF, 0.3));
     }
@@ -1802,8 +1836,12 @@ fn mixer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         meter(d, x + 75., fy - 4., 9., fh + 8., v.peaks[r], c);
         let rx = x + 98.;
         let rw = sw - 108.;
-        d.text(rx, y + 42., 9., "Pan", DIM);
-        d.right(rx + rw, y + 42., 9., &pan_text(t.lane.pan), TEXT);
+        let value = pan_text(t.lane.pan);
+        // The value wins when a narrow strip cannot hold both.
+        if d.measure("Pan", 10.) + d.measure(&value, 10.) + 4. <= rw {
+            d.text(rx, y + 42., 10., "Pan", DIM);
+        }
+        d.right(rx + rw, y + 42., 10., &value, TEXT);
         pan(d, v, r, rx, y + 58., rw, c);
         let kw = (rw - 4.) / 2.;
         latch(d, v, Action::Mute(r), rx, y + 76., kw, 22.);
@@ -1822,20 +1860,24 @@ fn mixer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     readout(d, rx, y + h - 48., rw, "Volume", &db(m as f64));
 }
 fn strip(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, on: bool, c: u32) {
-    d.rect(x, y + 1., w, h + 1., 5., INK);
-    d.rect(x, y, w, h, 5., if on { c } else { 0x3E3E43 });
+    let ((x, y, w, h), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
+    let (ix, iw) = (x + ux, w - 2. * ux);
+    d.rect(x, y + uy, w, h + uy, 5., INK);
     let top = if on { mix(0x27272B, c, 0.12) } else { 0x242428 };
-    d.rect(x + 1., y + 1., w - 2., h - 2., 4., 0x18181B);
-    d.rect(x + 1., y + 1., w - 2., 12., 4., top);
-    shade(d, x + 1., y + 6., w - 2., h - 12., top, 0x18181B);
+    d.bezel(x, y, w, h, 5., if on { c } else { 0x3E3E43 }, 0x18181B);
+    d.rect(ix, y + uy, iw, 12., 4., top);
+    d.shade(ix, y + 6., iw, h - 12., top, 0x18181B);
     d.rect(x + 4., y, w - 8., 3., 1., c);
-    d.rect(x + 1., y + 27., w - 2., 1., 0., 0x111113);
+    d.rect(ix, y + 27., iw, 1., 0., 0x111113);
 }
 fn readout(d: &mut Draw<'_>, x: f32, y: f32, w: f32, label: &str, value: &str) {
-    d.text(x, y, 9., label, DIM);
-    d.rect(x, y + 9., w, 20., 3., RULE);
-    d.rect(x + 1., y + 10., w - 2., 18., 2., WELL);
-    d.center(x + w / 2., y + 19., 9.5, value, TEXT);
+    d.text(x, y, 10., label, DIM);
+    d.bezel(x, y + 9., w, 20., 3., RULE, WELL);
+    let size = [11., 10.]
+        .into_iter()
+        .find(|&s| d.measure(value, s) <= w - 6.)
+        .unwrap_or(9.);
+    d.center(x + w / 2., y + 19., size, value, TEXT);
 }
 
 fn notes(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
@@ -1882,6 +1924,7 @@ fn notes(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         Some(if late { s - 1 } else { s })
     });
     let now = playing.flatten();
+    let (ux, uy) = d.unit();
     d.rect(11., gy - 1., gx - 11. + gw + 1., rh * 12. + 2., 0., INK);
     for s in 0..16u8 {
         let x = gx + s as f32 * cw;
@@ -1892,7 +1935,7 @@ fn notes(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         d.center(
             x + cw / 2.,
             y + 12.,
-            9.5,
+            10.,
             &(s + 1).to_string(),
             if strong || now == Some(s) { TEXT } else { DIM },
         );
@@ -1901,23 +1944,26 @@ fn notes(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let pitch = 71 - r;
         let sharp = NAMES[pitch as usize % 12].contains('#');
         let ry = gy + r as f32 * rh;
+        // Cells end one hairline before the next snapped edge.
+        let top = d.py(ry);
+        let ch = d.py(ry + rh) - uy - top;
         // Keyboard.
         d.rect(
             12.,
-            ry,
+            top,
             45.,
-            rh - 1.,
+            ch,
             2.,
             if sharp { 0x1C1C1F } else { 0xD6D6D3 },
         );
         if sharp {
-            d.rect(12., ry, 30., rh - 1., 2., 0x37373C);
+            d.rect(12., top, 30., ch, 2., 0x37373C);
         }
         let name = format!("{}4", NAMES[pitch as usize % 12]);
         d.right(
             if sharp { 37. } else { 52. },
-            ry + rh / 2.,
-            9.,
+            ry + (rh - 1.) / 2.,
+            10.,
             &name,
             if sharp { MID } else { 0x1A1A1D },
         );
@@ -1932,28 +1978,23 @@ fn notes(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             if now == Some(s) {
                 base = mix(base, c, 0.16);
             }
-            let gap = if s % 4 == 3 { 2. } else { 1. };
-            d.rect(x, ry, cw - gap, rh - 1., 1., mix(base, c, hot * 0.4));
+            let left = d.px(x);
+            let gap = if s % 4 == 3 { 2. * ux } else { ux };
+            let ww = d.px(x + cw) - gap - left;
+            d.rect(left, top, ww, ch, 1., mix(base, c, hot * 0.4));
             if let Some(n) = lane.notes.iter().find(|n| n.0 == s && n.1 == pitch) {
                 let vel = n.2 as f32 / 127.;
                 let ink = mix(mix(WELL, c, 0.55), c, vel);
-                d.rect(x, ry, cw - gap, rh - 1., 3., mix(ink, 0xFFFFFF, 0.35));
+                d.rect(left, top, ww, ch, 3., mix(ink, 0xFFFFFF, 0.35));
                 d.rect(
-                    x + 1.,
-                    ry + 1.5,
-                    cw - gap - 2.,
-                    rh - 3.5,
+                    left + ux,
+                    top + uy,
+                    ww - 2. * ux,
+                    ch - 2. * uy,
                     2.,
                     mix(ink, 0xFFFFFF, hot * 0.3),
                 );
-                d.rect(
-                    x + 5.,
-                    ry + rh - 5.,
-                    (cw - gap - 10.) * vel,
-                    1.5,
-                    0.,
-                    0x1A1A1D,
-                );
+                d.rect(left + 5., top + ch - 5., (ww - 10.) * vel, 2., 0., 0x1A1A1D);
             }
             d.hit(a, x, ry, cw, rh);
         }
@@ -1976,11 +2017,11 @@ fn notes(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     for (k, (label, value)) in rows.iter().enumerate() {
         let ry = y + 58. + k as f32 * 22.;
-        d.text(sx, ry, 10., label, DIM);
-        d.right(w - 14., ry, 10., value, TEXT);
+        d.text(sx, ry, 11., label, MID);
+        d.right(w - 14., ry, 11., value, TEXT);
         d.rect(sx, ry + 11., w - 14. - sx, 1., 0., RULE);
     }
-    d.text(sx, y + h - 20., 10., "Click a step to toggle", MID);
+    d.text(sx, y + h - 20., 11., "Click a step to toggle", MID);
 }
 
 // ------------------------------------------------------------ status line
@@ -2026,10 +2067,10 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     d.rect(0., y, w, 1., 0., 0x303034);
     let cy = y + FOOT / 2. + 0.5;
     d.circle(15., cy, 3., if v.playing { RED } else { FAINT });
-    let status = fit(d, v.status, 10., w * 0.45);
-    d.text(26., cy, 10., &status, TEXT);
-    d.right(w - 12., cy, 10., "48 kHz stereo", DIM);
+    let status = fit(d, v.status, 11., w * 0.45);
+    d.text(26., cy, 11., &status, TEXT);
+    d.right(w - 12., cy, 11., "48 kHz stereo", DIM);
     if let Some(a) = v.active.or(v.hover) {
-        d.right(w - 112., cy, 10., hint(a), MID);
+        d.right(w - 112., cy, 11., hint(a), MID);
     }
 }

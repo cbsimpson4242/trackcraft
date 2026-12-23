@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! All coordinates are logical. Skia handles text rasterization at display density.
+//! All coordinates are logical. Straight edges, rules and text baselines land on
+//! physical pixels. Curves and diagonals stay anti-aliased.
 use crate::bridge::{Action, Hit};
 use skia_safe::{
-    paint::Cap, Canvas, Color, Font, FontMgr, FontStyle, Paint, PathBuilder, Rect, Typeface,
+    gradient_shader, paint::Cap, Canvas, Color, Font, FontHinting, FontMgr, FontStyle, Paint,
+    PathBuilder, Rect, TileMode, Typeface,
 };
 
 pub struct Fonts(Typeface, Typeface);
@@ -22,16 +24,36 @@ pub struct Draw<'a> {
     pub canvas: &'a Canvas,
     pub fonts: &'a Fonts,
     pub hits: &'a mut Vec<Hit>,
+    /// Physical pixels per logical unit.
+    pub sx: f32,
+    pub sy: f32,
+}
+/// Absorbs float noise so equal logical edges always pick the same pixel.
+const SLOP: f32 = 1e-3;
+/// Nearest physical edge.
+fn edge(v: f32, s: f32) -> f32 {
+    (v * s + SLOP).round()
+}
+/// Whole pixels for a rule or type size. Ties go down, so a hairline at 150% stays one pixel.
+fn weight(v: f32, s: f32) -> f32 {
+    (v * s - 0.5 - SLOP).ceil().max(1.)
+}
+/// Physical start and end of a fill. Neighbours share edges. Rules keep a constant weight.
+fn span(v: f32, len: f32, s: f32, rule: bool) -> (f32, f32) {
+    let a = edge(v, s);
+    let b = if rule && len <= 2. {
+        a + weight(len, s)
+    } else {
+        edge(v + len, s).max(a + 1.)
+    };
+    (a, b)
+}
+fn argb(c: u32) -> Color {
+    Color::from_argb(255, (c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 fn fill(c: u32) -> Paint {
     let mut p = Paint::default();
-    p.set_color(Color::from_argb(
-        255,
-        (c >> 16) as u8,
-        (c >> 8) as u8,
-        c as u8,
-    ))
-    .set_anti_alias(true);
+    p.set_color(argb(c)).set_anti_alias(true);
     p
 }
 fn stroke(c: u32, w: f32) -> Paint {
@@ -52,12 +74,62 @@ impl Draw<'_> {
         if w <= 0. || h <= 0. {
             return;
         }
-        let rect = Rect::from_xywh(x, y, w, h);
+        let rect = self.pixels(x, y, w, h, r <= 0.);
+        let mut p = fill(c);
         if r > 0. {
-            self.canvas.draw_round_rect(rect, r, r, &fill(c));
+            self.canvas.draw_round_rect(rect, r, r, &p);
         } else {
-            self.canvas.draw_rect(rect, &fill(c));
+            p.set_anti_alias(false);
+            self.canvas.draw_rect(rect, &p);
         }
+    }
+    /// Continuous vertical gradient.
+    pub fn shade(&mut self, x: f32, y: f32, w: f32, h: f32, top: u32, bottom: u32) {
+        if w <= 0. || h <= 0. {
+            return;
+        }
+        let rect = self.pixels(x, y, w, h, false);
+        let colors = [argb(top), argb(bottom)];
+        let mut p = fill(top);
+        p.set_anti_alias(false)
+            .set_dither(true)
+            .set_shader(gradient_shader::linear(
+                ((rect.left, rect.top), (rect.left, rect.bottom)),
+                &colors[..],
+                None,
+                TileMode::Clamp,
+                None,
+                None,
+            ));
+        self.canvas.draw_rect(rect, &p);
+    }
+    fn pixels(&self, x: f32, y: f32, w: f32, h: f32, rule: bool) -> Rect {
+        let (l, r) = span(x, w, self.sx, rule);
+        let (t, b) = span(y, h, self.sy, rule);
+        Rect::new(l / self.sx, t / self.sy, r / self.sx, b / self.sy)
+    }
+    /// Logical position of the nearest physical column.
+    pub fn px(&self, x: f32) -> f32 {
+        edge(x, self.sx) / self.sx
+    }
+    /// Logical position of the nearest physical row.
+    pub fn py(&self, y: f32) -> f32 {
+        edge(y, self.sy) / self.sy
+    }
+    /// Logical size of a hairline, always whole pixels.
+    pub fn unit(&self) -> (f32, f32) {
+        (weight(1., self.sx) / self.sx, weight(1., self.sy) / self.sy)
+    }
+    /// Snapped bounds, so insets by `unit` give borders of equal weight.
+    pub fn snap(&self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+        let r = self.pixels(x, y, w, h, false);
+        (r.left, r.top, r.right - r.left, r.bottom - r.top)
+    }
+    /// Bordered panel with an even hairline on all sides.
+    pub fn bezel(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, border: u32, face: u32) {
+        let ((x, y, w, h), (ux, uy)) = (self.snap(x, y, w, h), self.unit());
+        self.rect(x, y, w, h, r, border);
+        self.rect(x + ux, y + uy, w - 2. * ux, h - 2. * uy, r - 1., face);
     }
     pub fn circle(&mut self, x: f32, y: f32, r: f32, c: u32) {
         self.canvas.draw_circle((x, y), r, &fill(c));
@@ -90,40 +162,64 @@ impl Draw<'_> {
     pub fn path(&mut self, pts: &[(f32, f32)], w: f32, c: u32) {
         self.shape(pts, stroke(c, w), false)
     }
+    /// Horizontal and vertical strokes only. Whole pixel weight, crisp on both sides.
+    pub fn elbow(&mut self, pts: &[(f32, f32)], w: f32, c: u32) {
+        let t = weight(w, self.sx);
+        let fit = |v: f32, s: f32| {
+            if t % 2. == 1. {
+                ((v * s + SLOP).floor() + 0.5) / s
+            } else {
+                edge(v, s) / s
+            }
+        };
+        let pts: Vec<_> = pts
+            .iter()
+            .map(|&(x, y)| (fit(x, self.sx), fit(y, self.sy)))
+            .collect();
+        let mut p = stroke(c, t / self.sx);
+        p.set_stroke_cap(Cap::Square);
+        self.shape(&pts, p, false)
+    }
     pub fn poly(&mut self, pts: &[(f32, f32)], c: u32) {
         self.shape(pts, fill(c), true)
     }
     pub fn clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.canvas.save();
-        self.canvas
-            .clip_rect(Rect::from_xywh(x, y, w, h), None, false);
+        let rect = Rect::new(self.px(x), self.py(y), self.px(x + w), self.py(y + h));
+        self.canvas.clip_rect(rect, None, false);
     }
     pub fn restore(&mut self) {
         self.canvas.restore();
     }
     fn font(&self, size: f32, bold: bool) -> Font {
         let face = if bold { &self.fonts.1 } else { &self.fonts.0 };
-        let mut font = Font::new(face.clone(), size);
-        font.set_subpixel(true);
+        // Whole pixel sizes, with vertical hinting only so spacing stays even.
+        let mut font = Font::new(face.clone(), weight(size, self.sy) / self.sy);
+        font.set_subpixel(true).set_hinting(FontHinting::Slight);
         font
     }
     pub fn measure(&self, label: &str, size: f32) -> f32 {
         self.font(size, false).measure_str(label, None).0
     }
+    pub fn measure_bold(&self, label: &str, size: f32) -> f32 {
+        self.font(size, true).measure_str(label, None).0
+    }
     fn label(&self, x: f32, y: f32, size: f32, label: &str, color: u32, anchor: f32, bold: bool) {
         let font = self.font(size, bold);
-        let m = font.metrics().1;
         let x = if anchor == 0. {
             x
         } else {
             x - anchor * font.measure_str(label, None).0
         };
-        self.canvas.draw_str(
-            label,
-            (x, y - (m.ascent + m.descent) * 0.5),
-            &font,
-            &fill(color),
-        );
+        // Centre capitals and digits on `y`, then sit them on a physical row.
+        let cap = match font.metrics().1.cap_height {
+            h if h > 0. => h,
+            _ => font.size() * 0.73,
+        };
+        let cap = (cap * self.sy).round();
+        let base = (y * self.sy - cap / 2. + SLOP).round() + cap;
+        self.canvas
+            .draw_str(label, (self.px(x), base / self.sy), &font, &fill(color));
     }
     pub fn text(&mut self, x: f32, y: f32, size: f32, t: &str, c: u32) {
         self.label(x, y, size, t, c, 0., false)
