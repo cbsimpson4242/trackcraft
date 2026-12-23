@@ -28,6 +28,33 @@ use std::{
 };
 use studio::Studio;
 
+/// SDL reports window coordinates for input but framebuffer pixels for OpenGL.
+/// Use the same per-axis scale for the canvas and all physical pixel alignment.
+struct Viewport {
+    width: f32,
+    height: f32,
+    scale: f32,
+    sx: f32,
+    sy: f32,
+}
+
+impl Viewport {
+    fn new(window: (u32, u32), drawable: (u32, u32)) -> Self {
+        let (w, h) = (window.0.max(1) as f32, window.1.max(1) as f32);
+        let scale = (w / 1160.)
+            .min(h / 740.)
+            .clamp(0.1, (w / 1440.).min(h / 900.).max(1.));
+        let (width, height) = (w / scale, h / scale);
+        Self {
+            width,
+            height,
+            scale,
+            sx: drawable.0 as f32 / width,
+            sy: drawable.1 as f32 / height,
+        }
+    }
+}
+
 fn render_target(ctx: &mut gpu::DirectContext, size: (u32, u32)) -> Result<Surface> {
     let info = gpu::gl::FramebufferInfo {
         fboid: 0,
@@ -165,17 +192,20 @@ fn run() -> Result<()> {
             }
         }
         events.extend(pump.poll_iter());
-        let (ww, wh) = window.size();
+        let window_size = window.size();
         let next = window.drawable_size();
         if next.0 > 0 && next.1 > 0 && next != size {
             size = next;
             surface = render_target(&mut ctx, size)?;
             redraw = true;
         }
-        let scale = (ww as f32 / 1160.)
-            .min(wh as f32 / 740.)
-            .clamp(0.1, (ww as f32 / 1440.).min(wh as f32 / 900.).max(1.));
-        let (width, height) = (ww.max(1) as f32 / scale, wh.max(1) as f32 / scale);
+        let Viewport {
+            width,
+            height,
+            scale,
+            sx,
+            sy,
+        } = Viewport::new(window_size, size);
         for e in events {
             redraw = true;
             let r = match e {
@@ -271,7 +301,7 @@ fn run() -> Result<()> {
         let canvas = surface.canvas();
         canvas.clear(skia_safe::Color::BLACK);
         canvas.save();
-        canvas.scale((size.0 as f32 / width, size.1 as f32 / height));
+        canvas.scale((sx, sy));
         let mut hits = std::mem::take(&mut app.hits);
         hits.clear();
         workspace::draw(
@@ -279,6 +309,8 @@ fn run() -> Result<()> {
                 canvas,
                 fonts: &fonts,
                 hits: &mut hits,
+                sx,
+                sy,
             },
             &app.view(),
             width,
@@ -302,5 +334,67 @@ fn main() {
             None,
         );
         std::process::exit(1)
+    }
+}
+
+#[cfg(test)]
+mod pixel_tests {
+    use super::*;
+    use skia_safe::{surfaces, Color};
+
+    #[test]
+    fn input_and_rendering_agree_across_display_densities() {
+        for (window, drawable) in [
+            ((1440, 900), (1440, 900)),
+            ((1440, 900), (2880, 1800)),
+            ((1024, 640), (1280, 800)),
+            ((1537, 937), (1921, 1171)),
+            ((1896, 1030), (1896, 1030)),
+        ] {
+            let v = Viewport::new(window, drawable);
+            for (length, pixels, logical, density) in [
+                (window.0, drawable.0, v.width, v.sx),
+                (window.1, drawable.1, v.height, v.sy),
+            ] {
+                let physical = pixels as f32;
+                assert!((logical * density - physical).abs() < 0.001);
+                let input = length as f32 * 0.75;
+                assert!((input / v.scale * density - physical * 0.75).abs() < 0.001);
+            }
+        }
+    }
+
+    #[test]
+    fn fractional_grid_edges_have_no_gray_fringe() -> Result<()> {
+        let fonts = paint::Fonts::new()?;
+        for (scale, expected) in [(0.74, 1), (0.86, 1), (1., 1), (1.25, 1), (1.5, 1), (2., 2)] {
+            let mut surface = surfaces::raster_n32_premul((32, 32)).unwrap();
+            let canvas = surface.canvas();
+            canvas.clear(Color::BLACK);
+            canvas.scale((scale, scale));
+            let mut draw = paint::Draw {
+                canvas,
+                fonts: &fonts,
+                hits: &mut Vec::new(),
+                sx: scale,
+                sy: scale,
+            };
+            draw.rect(4.3, 0., 1., 16., 0., 0xffffff);
+            draw.rect(0., 10.2, 16., 1., 0., 0xffffff);
+            let pixels = surface.peek_pixels().unwrap();
+            for vertical in [true, false] {
+                let mut lit = 0;
+                for i in 0..32 {
+                    let c = pixels.get_color(if vertical { (i, 2) } else { (2, i) });
+                    assert!(
+                        c == Color::WHITE || c == Color::BLACK,
+                        "blended edge at {scale}x"
+                    );
+                    lit += usize::from(c == Color::WHITE);
+                }
+                assert_eq!(lit, expected, "incorrect rule width at {scale}x");
+            }
+        }
+        Ok(())
     }
 }

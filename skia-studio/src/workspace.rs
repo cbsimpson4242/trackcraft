@@ -1258,7 +1258,7 @@ fn waveform(
     let mut core = Vec::with_capacity(n * 2 + 2);
     for i in 0..=n {
         let x = ((from + i as f32) * step).clamp(l, r);
-        let p = if bin > 1. {
+        let p = if bin > step {
             // Zoomed past the peak resolution: join bin centres.
             let f = (src(x) / PEAK as f64 - 0.5).max(0.);
             let a = (f as usize).min(peaks.len() - 1);
