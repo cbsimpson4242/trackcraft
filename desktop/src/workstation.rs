@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Separate desktop prototype, sharing the alpha's session and audio modules.
+#[allow(dead_code)]
+mod audio;
+#[path = "../../skia-studio/src/bridge.rs"]
+mod bridge;
+#[path = "../../skia-studio/src/paint.rs"]
+mod paint;
+#[allow(dead_code, unused_imports)]
+mod session;
+#[path = "../../skia-studio/src/studio.rs"]
+mod studio;
+#[path = "../../skia-studio/src/workspace.rs"]
+mod workspace;
+use anyhow::{anyhow, Context, Result};
+use bridge::Action;
+use sdl2::{
+    event::{Event, WindowEvent},
+    keyboard::{Keycode as K, Mod},
+    messagebox::*,
+    mouse::{Cursor, MouseButton, SystemCursor},
+    video::{GLProfile, Window},
+};
+use skia_safe::{gpu, ColorType, Surface};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use studio::Studio;
+
+fn render_target(ctx: &mut gpu::DirectContext, size: (u32, u32)) -> Result<Surface> {
+    let info = gpu::gl::FramebufferInfo {
+        fboid: 0,
+        format: gpu::gl::Format::RGBA8.into(),
+        ..Default::default()
+    };
+    let rt = gpu::backend_render_targets::make_gl((size.0 as i32, size.1 as i32), 0, 8, info);
+    gpu::surfaces::wrap_backend_render_target(
+        ctx,
+        &rt,
+        gpu::SurfaceOrigin::BottomLeft,
+        ColorType::RGBA8888,
+        None,
+        None,
+    )
+    .context("No Skia OpenGL surface")
+}
+fn shortcut(k: K, m: Mod) -> Option<Action> {
+    use Action::*;
+    let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+    let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+    Some(match (ctrl, k) {
+        (true, K::S) => Save,
+        (true, K::E) => Export,
+        (true, K::Z) if shift => Redo,
+        (true, K::Z) => Undo,
+        (true, K::Y) => Redo,
+        (true, K::D) => Duplicate,
+        (false, K::SPACE) => Play,
+        (false, K::HOME) => Stop,
+        (false, K::L) => Loop,
+        (false, K::S) => Split,
+        (false, K::G) => Snap,
+        (false, K::F) => Fit,
+        (false, K::DELETE | K::BACKSPACE) => Delete,
+        (false, K::NUM_1) => Tab(crate::bridge::Tab::Devices),
+        (false, K::NUM_2) => Tab(crate::bridge::Tab::Mixer),
+        (false, K::NUM_3) => Tab(crate::bridge::Tab::Notes),
+        (_, K::MINUS) => ZoomOut,
+        (_, K::EQUALS | K::PLUS) => ZoomIn,
+        (_, K::LEFT) => Previous,
+        (_, K::RIGHT) => Next,
+        (_, K::UP) => ScrollUp,
+        (_, K::DOWN) => ScrollDown,
+        _ => return None,
+    })
+}
+fn can_close(app: &mut Studio, w: &Window) -> bool {
+    if app.busy() {
+        app.status = "Finishing output. Close when complete.".into();
+        return false;
+    }
+    if !app.dirty() {
+        return true;
+    }
+    let buttons = [
+        ButtonData {
+            flags: MessageBoxButtonFlag::ESCAPEKEY_DEFAULT
+                | MessageBoxButtonFlag::RETURNKEY_DEFAULT,
+            button_id: 0,
+            text: "Keep editing",
+        },
+        ButtonData {
+            flags: MessageBoxButtonFlag::NOTHING,
+            button_id: 1,
+            text: "Discard changes",
+        },
+    ];
+    matches!(show_message_box(MessageBoxFlag::WARNING,&buttons,"TrackCraft","Unsaved changes. Keep editing and use Ctrl+S to save a copy, or discard?",w,None),Ok(ClickedButton::CustomButton(b)) if b.button_id==1)
+}
+fn report(app: &mut Studio, r: Result<()>) {
+    if let Err(e) = r {
+        eprintln!("{e:#}");
+        app.status = format!("{e:#}");
+    }
+}
+fn run() -> Result<()> {
+    let path = std::env::args_os().nth(1).map(PathBuf::from);
+    let mut app = Studio::new(path.as_deref())?;
+    let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
+    let video = sdl.video().map_err(|e| anyhow!(e))?;
+    let attrs = video.gl_attr();
+    attrs.set_context_profile(GLProfile::Core);
+    attrs.set_context_version(3, 3);
+    attrs.set_alpha_size(8);
+    attrs.set_stencil_size(8);
+    attrs.set_double_buffer(true);
+    let (w, h) = video
+        .display_usable_bounds(0)
+        .map(|b| (b.width().min(1440), b.height().saturating_sub(52).min(900)))
+        .unwrap_or((1280, 800));
+    let mut window = video
+        .window("TrackCraft • Skia Studio", w, h)
+        .position_centered()
+        .resizable()
+        .allow_highdpi()
+        .opengl()
+        .build()?;
+    window.set_minimum_size(860, 560)?;
+    let _gl = window
+        .gl_create_context()
+        .map_err(|e| anyhow!("OpenGL 3.3 required: {e}"))?;
+    let _ = video.gl_set_swap_interval(1);
+    let interface = gpu::gl::Interface::new_load_with(|name| {
+        if name == "eglGetCurrentDisplay" {
+            std::ptr::null()
+        } else {
+            video.gl_get_proc_address(name).cast()
+        }
+    })
+    .context("No OpenGL interface")?;
+    let mut ctx = gpu::direct_contexts::make_gl(interface, None)
+        .context("Skia could not initialize OpenGL")?;
+    let mut size = window.drawable_size();
+    let mut surface = render_target(&mut ctx, size)?;
+    let fonts = paint::Fonts::new()?;
+    let cursors = [
+        SystemCursor::Arrow,
+        SystemCursor::Hand,
+        SystemCursor::SizeWE,
+        SystemCursor::SizeNS,
+        SystemCursor::SizeAll,
+        SystemCursor::Crosshair,
+    ]
+    .map(|k| Cursor::from_system(k).ok());
+    let mut current = 0;
+    let mut pump = sdl.event_pump().map_err(|e| anyhow!(e))?;
+    let mut redraw = true;
+    let mut last = Instant::now();
+    'running: loop {
+        let mut events = Vec::new();
+        if !redraw && !app.animating() {
+            if let Some(e) = pump.wait_event_timeout(if app.busy() { 50 } else { 350 }) {
+                events.push(e)
+            }
+        }
+        events.extend(pump.poll_iter());
+        let (ww, wh) = window.size();
+        let next = window.drawable_size();
+        if next.0 > 0 && next.1 > 0 && next != size {
+            size = next;
+            surface = render_target(&mut ctx, size)?;
+            redraw = true;
+        }
+        let scale = (ww as f32 / 1160.)
+            .min(wh as f32 / 740.)
+            .clamp(0.1, (ww as f32 / 1440.).min(wh as f32 / 900.).max(1.));
+        let (width, height) = (ww.max(1) as f32 / scale, wh.max(1) as f32 / scale);
+        for e in events {
+            redraw = true;
+            let r = match e {
+                Event::Quit { .. }
+                | Event::Window {
+                    win_event: WindowEvent::Close,
+                    ..
+                } => {
+                    let result = app.release();
+                    report(&mut app, result);
+                    if can_close(&mut app, &window) {
+                        break 'running;
+                    }
+                    Ok(())
+                }
+                Event::DropFile { filename, .. } => app.drop_file(Path::new(&filename)),
+                Event::KeyDown {
+                    keycode: Some(k),
+                    keymod: m,
+                    repeat: false,
+                    ..
+                } => {
+                    if let Some(a) = shortcut(k, m) {
+                        app.action(a)
+                    } else {
+                        Ok(())
+                    }
+                }
+                Event::MouseWheel { y, .. } if y != 0 => app.action(if y > 0 {
+                    Action::ZoomIn
+                } else {
+                    Action::ZoomOut
+                }),
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Left,
+                    x,
+                    y,
+                    ..
+                } => {
+                    sdl.mouse().capture(true);
+                    app.press(x as f32 / scale, y as f32 / scale)
+                }
+                Event::MouseMotion { x, y, .. } => {
+                    app.motion(x as f32 / scale, y as f32 / scale);
+                    Ok(())
+                }
+                Event::MouseButtonUp {
+                    mouse_btn: MouseButton::Left,
+                    ..
+                }
+                | Event::Window {
+                    win_event: WindowEvent::FocusLost,
+                    ..
+                } => {
+                    sdl.mouse().capture(false);
+                    app.release()
+                }
+                _ => Ok(()),
+            };
+            report(&mut app, r)
+        }
+        let cursor = match app.hover {
+            Some(Action::Left(..) | Action::Right(..) | Action::Pan(_)) => 2,
+            Some(
+                Action::Volume(_)
+                | Action::Master
+                | Action::Amount(_)
+                | Action::Feedback(_)
+                | Action::Mix(_),
+            ) => 3,
+            Some(Action::Clip(..)) => 4,
+            Some(Action::Seek) => 5,
+            Some(_) => 1,
+            None => 0,
+        };
+        if current != cursor {
+            if let Some(c) = &cursors[cursor] {
+                c.set()
+            }
+            current = cursor;
+        }
+        redraw |= app.animating() || app.busy();
+        let r = app.tick();
+        report(&mut app, r);
+        if !redraw {
+            continue;
+        }
+        let remaining = Duration::from_millis(16).saturating_sub(last.elapsed());
+        if !remaining.is_zero() {
+            std::thread::sleep(remaining)
+        }
+        last = Instant::now();
+        let canvas = surface.canvas();
+        canvas.clear(skia_safe::Color::BLACK);
+        canvas.save();
+        canvas.scale((size.0 as f32 / width, size.1 as f32 / height));
+        let mut hits = std::mem::take(&mut app.hits);
+        hits.clear();
+        workspace::draw(
+            &mut paint::Draw {
+                canvas,
+                fonts: &fonts,
+                hits: &mut hits,
+            },
+            &app.view(),
+            width,
+            height,
+        );
+        app.hits = hits;
+        canvas.restore();
+        ctx.flush_and_submit();
+        window.gl_swap_window();
+        redraw = false;
+    }
+    Ok(())
+}
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("{e:#}");
+        let _ = show_simple_message_box(
+            MessageBoxFlag::ERROR,
+            "TrackCraft Skia",
+            &format!("{e:#}"),
+            None,
+        );
+        std::process::exit(1)
+    }
+}

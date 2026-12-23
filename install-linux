@@ -3,6 +3,11 @@
 # User-local installation. No root, system changes or network downloads.
 set -eu
 cd "$(dirname "$0")"
+binary=trackcraft-desktop
+if [ ! -f "$binary" ]; then binary=desktop/target/release/trackcraft-desktop; fi
+if [ ! -f "$binary" ]; then
+    echo 'Build the native desktop editor first (see README.md).' >&2; exit 1
+fi
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 apps=$data/applications
 icons=$data/icons/hicolor/scalable/apps
@@ -11,10 +16,11 @@ if [ -e "$target" ] && [ ! -f "$target/.trackcraft-install" ]; then
     echo "Refusing to overwrite an unrelated folder: $target" >&2; exit 1
 fi
 mkdir -p "$target/assets" "$apps" "$icons"
-for file in index.html ui.js engine.js style.css trackcraft LICENSE README.md assets/trackcraft.svg; do
+for file in trackcraft LICENSE README.md assets/trackcraft.svg; do
     install -m644 "$file" "$target/$file"
 done
 chmod 755 "$target/trackcraft"
+install -m755 "$binary" "$target/trackcraft-desktop"
 touch "$target/.trackcraft-install"
 install -m644 assets/trackcraft.svg "$icons/trackcraft.svg"
 escaped=$(printf '%s' "$target" | sed 's/[\\"$`]/\\&/g;s/%/%%/g')
@@ -22,9 +28,9 @@ cat > "$apps/trackcraft.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=TrackCraft
-Comment=Arrange loops, play instruments and mix audio
+Comment=Record, arrange and mix multitrack audio
 Categories=AudioVideo;Audio;Sequencer;
-Exec="$escaped/trackcraft"
+Exec="$escaped/trackcraft-desktop" %f
 Icon=trackcraft
 Terminal=false
 DESKTOP

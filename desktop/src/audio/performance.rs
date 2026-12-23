@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::*;
+use std::{cell::RefCell, collections::VecDeque};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Launch {
+    pub track: usize,
+    pub slot: Option<usize>,
+    pub frame: u64,
+}
+
+// The worker has rendered ahead of the speakers. Only expose transitions
+// once the device has consumed audio on the far side of the boundary.
+pub(super) struct Feedback {
+    rx: mpsc::Receiver<Launch>,
+    pending: RefCell<VecDeque<Launch>>,
+}
+
+impl Feedback {
+    pub fn new(rx: mpsc::Receiver<Launch>) -> Self {
+        Self {
+            rx,
+            pending: RefCell::default(),
+        }
+    }
+    fn heard(&self, at: u64) -> Vec<Launch> {
+        let mut pending = self.pending.borrow_mut();
+        for event in self.rx.try_iter() {
+            pending.retain(|e| e.frame != event.frame || e.track != event.track);
+            pending.push_back(event);
+        }
+        let n = pending.iter().take_while(|e| e.frame < at).count();
+        pending.drain(..n).collect()
+    }
+}
+
+impl Playback {
+    pub fn launch(&self, track: Option<usize>, slot: Option<usize>) -> Result<()> {
+        ensure!(!self.cycle && !self.done(), "Launch during linear playback");
+        ensure!(
+            self.slots
+                .iter()
+                .enumerate()
+                .any(|(i, bank)| track.is_none_or(|t| t == i)
+                    && slot.is_none_or(|j| bank.get(j) == Some(&true))),
+            "Empty slot"
+        );
+        ensure!(
+            boundary(self.position(), self.bpm, self.quantum) < self.end,
+            "No launch boundary before arrangement end"
+        );
+        self.changes
+            .send(Update::Launch(track, slot))
+            .map_err(|_| anyhow!("Playback already rendered"))
+    }
+    pub fn drain_launches(&self) -> Vec<Launch> {
+        self.feedback.heard(self.position())
+    }
+}
+
+fn boundary(at: u64, bpm: u32, quantum: u32) -> u64 {
+    if quantum == 0 {
+        return at;
+    }
+    let minute = RATE as u64 * 60 * quantum as u64;
+    let bpm = bpm as u64;
+    // First rounded grid point strictly after at, including nonintegral BPM periods.
+    (((at * bpm + (bpm - 1) / 2) / minute + 1) * minute + bpm / 2) / bpm
+}
+
+impl Graph {
+    pub(super) fn queue(
+        &mut self,
+        track: Option<usize>,
+        slot: Option<usize>,
+        tx: &mpsc::Sender<Launch>,
+    ) {
+        let frame = boundary(self.cursor.position() as u64, self.bpm, self.quantum);
+        if frame >= self.end {
+            return;
+        }
+        for (i, source) in self.sources.iter_mut().enumerate() {
+            if track.is_some_and(|t| t != i)
+                || slot.is_some_and(|j| match &source.slots {
+                    Some(bank) => bank.get(j).is_none_or(Option::is_none),
+                    None => j >= source.clips.len(),
+                })
+            {
+                continue;
+            }
+            let event = Launch {
+                track: i,
+                slot,
+                frame,
+            };
+            if source.pending.back().is_some_and(|e| e.frame == frame) {
+                source.pending.pop_back();
+            }
+            source.pending.push_back(event);
+            let _ = tx.send(event);
+        }
+    }
+}
+
+fn automation(points: &[(u64, f32)], frame: u64) -> f32 {
+    let i = points.partition_point(|&(x, _)| x <= frame);
+    match (i.checked_sub(1).map(|j| points[j]), points.get(i)) {
+        (Some((x, a)), Some(&(y, b))) => a + (b - a) * ((frame - x) as f32 / (y - x) as f32),
+        (Some((_, a)), _) => a,
+        (_, Some(&(_, b))) => b,
+        _ => 1.,
+    }
+}
+
+impl Source {
+    pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
+        let mut at = span.start as u64;
+        while at < span.end as u64 {
+            while self.pending.front().is_some_and(|e| e.frame <= at) {
+                self.active = self.pending.pop_front().filter(|e| e.slot.is_some());
+            }
+            let until = self
+                .pending
+                .front()
+                .map_or(span.end as u64, |e| e.frame.min(span.end as u64));
+            let mut mix = |clip: &session::Clip, a: u64, b: u64, offset: u64| -> Result<()> {
+                if clip.silent {
+                    return Ok(());
+                }
+                if self.pos != offset {
+                    self.wav.seek(offset as u32)?;
+                }
+                let first = (a - span.start as u64) as usize * 2;
+                let mut samples = self.wav.samples::<f32>();
+                for (i, pair) in dst[first..first + (b - a) as usize * 2]
+                    .chunks_exact_mut(2)
+                    .enumerate()
+                {
+                    let gain = clip.gain(offset + i as u64);
+                    for x in pair {
+                        *x += samples.next().context("Truncated audio")?? * gain;
+                    }
+                }
+                self.pos = offset + b - a;
+                Ok(())
+            };
+            if let Some(Launch {
+                slot: Some(j),
+                frame,
+                ..
+            }) = self.active
+            {
+                let c = match &self.slots {
+                    Some(bank) => bank.get(j).and_then(Option::as_ref),
+                    None => self.clips.get(j),
+                }
+                .context("Launch slot unavailable")?;
+                let phase = (at - frame) % c.len;
+                let end = until.min(at + c.len - phase);
+                mix(c, at, end, c.offset + phase)?;
+                at = end;
+            } else {
+                for c in &self.clips {
+                    let a = at.max(c.start);
+                    let b = until.min(c.end());
+                    if a < b {
+                        mix(c, a, b, c.offset + a - c.start)?;
+                    }
+                }
+                at = until;
+            }
+        }
+        let modulated = self.depth != 0. || self.pan_depth != 0.;
+        if !self.automation.is_empty() || modulated {
+            for (i, pair) in dst.chunks_exact_mut(2).enumerate() {
+                let frame = span.start as u64 + i as u64;
+                let mut gain = automation(&self.automation, frame);
+                // Absolute phase keeps seeks and loop wraps locked to the song.
+                let mut pan = 0.;
+                if modulated {
+                    let wave = (frame as f64 * self.phase_per_frame).sin() as f32;
+                    gain *= 1. - self.depth * (1. - wave) * 0.5;
+                    pan = self.pan_depth * wave;
+                }
+                pair[0] *= gain * (1. - pan.max(0.));
+                pair[1] *= gain * (1. + pan.min(0.));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn feedback_only_reports_the_last_choice_after_audio_passes_the_boundary() {
+        let (tx, rx) = mpsc::channel();
+        let feedback = Feedback::new(rx);
+        for slot in [Some(0), Some(1), None] {
+            tx.send(Launch {
+                frame: 123,
+                track: 0,
+                slot,
+            })
+            .unwrap();
+        }
+        assert!(feedback.heard(123).is_empty());
+        assert_eq!(
+            feedback.heard(124),
+            vec![Launch {
+                frame: 123,
+                track: 0,
+                slot: None
+            }]
+        );
+        assert!(feedback.heard(125).is_empty());
+    }
+    #[test]
+    fn beat_grid_does_not_drift() {
+        for bpm in 30..=300 {
+            for n in [1, 2, 7, 100, 10000] {
+                let beat = |i: u64| (i * 60 * RATE as u64 + bpm as u64 / 2) / bpm as u64;
+                assert_eq!(boundary(beat(n) - 1, bpm, 1), beat(n));
+                assert_eq!(boundary(beat(n), bpm, 1), beat(n + 1));
+            }
+        }
+    }
+}

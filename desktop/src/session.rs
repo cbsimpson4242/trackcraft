@@ -1,0 +1,538 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The desktop format stores a versioned edit list followed by the actual WAV
+//! files. A document never supplies a path for the application to open.
+use anyhow::{bail, ensure, Context, Result};
+use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::File,
+    io::{self, BufReader, BufWriter, Read, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tempfile::{NamedTempFile, TempPath};
+use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
+
+mod edits;
+mod midi;
+#[cfg(test)]
+pub use edits::pattern;
+mod studio;
+pub use midi::{read_midi, write_midi};
+pub use studio::{synth, Device, Voice};
+
+pub const RATE: u32 = 48000;
+pub const PEAK: usize = 1024;
+pub const MAX_TRACKS: usize = 64;
+pub const MAX_FRAMES: u64 = RATE as u64 * 3600 * 3;
+const MAGIC: &[u8; 8] = b"TCSTUD01";
+const MAX_HEADER: u64 = 8 << 20;
+
+pub fn spec() -> WavSpec {
+    WavSpec {
+        channels: 2,
+        sample_rate: RATE,
+        bits_per_sample: 32,
+        sample_format: SampleFormat::Float,
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Clip {
+    pub start: u64,
+    pub offset: u64,
+    pub len: u64,
+    // Absolute source-frame anchors survive trims, moves and splits.
+    #[serde(default)]
+    pub fade_in: Option<(u64, u64)>,
+    #[serde(default)]
+    pub fade_out: Option<(u64, u64)>,
+    #[serde(default)]
+    pub silent: bool,
+}
+impl Clip {
+    pub fn end(&self) -> u64 {
+        self.start + self.len
+    }
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+pub enum Fx {
+    Dry,
+    Filter,
+    Drive,
+    Delay,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Lane {
+    #[serde(default)]
+    pub has_appended_audio: bool,
+    #[serde(default)]
+    pub slots: Option<Vec<Option<Clip>>>,
+    #[serde(default)]
+    pub chain: Vec<Device>,
+    #[serde(default)]
+    pub depth: f32,
+    #[serde(default)]
+    pub pan_depth: f32,
+    #[serde(default = "unity")]
+    pub period: f32,
+    #[serde(default)]
+    pub voice: Voice,
+    #[serde(default)]
+    pub swing: u8,
+    pub name: String,
+    pub clips: Vec<Clip>,
+    pub volume: f64,
+    pub pan: f64,
+    pub mute: bool,
+    pub solo: bool,
+    pub fx: Fx,
+    pub cutoff: f64,
+    #[serde(default)]
+    pub notes: Vec<(u8, u8, u8)>,
+    #[serde(default)]
+    pub effect_print: Option<(String, String, String)>,
+    #[serde(default)]
+    pub send: f64,
+    #[serde(default)]
+    pub comp_group: u8,
+    #[serde(default)]
+    pub bus: bool,
+    #[serde(default)]
+    pub duck: bool,
+    #[serde(default)]
+    pub automation: Vec<(u64, f32)>,
+}
+
+pub struct Media {
+    pub path: PathBuf,
+    pub frames: u64,
+    bytes: u64,
+    pub peaks: Vec<f32>,
+    // Own the private scratch file through edits, undo and async renders.
+    _scratch: Option<TempPath>,
+}
+
+#[derive(Clone)]
+pub struct Track {
+    pub lane: Lane,
+    pub media: Arc<Media>,
+}
+
+#[derive(Clone)]
+pub struct Session {
+    pub quantum: u32,
+    pub tracks: Vec<Track>,
+    pub bpm: u32,
+    pub master: f32,
+    pub bus_gain: f32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    #[serde(default = "one_beat")]
+    quantum: u32,
+    #[serde(default = "unity")]
+    bus_gain: f32,
+    bpm: u32,
+    master: f32,
+    tracks: Vec<(Lane, u64)>,
+}
+
+impl Track {
+    fn new(name: String, media: Media, start: u64) -> Self {
+        let clip = Clip {
+            start,
+            offset: 0,
+            len: media.frames,
+            ..Clip::default()
+        };
+        let lane = Lane {
+            has_appended_audio: false,
+            slots: None,
+            chain: vec![],
+            depth: 0.,
+            pan_depth: 0.,
+            period: 1.,
+            voice: Voice::Sine,
+            swing: 0,
+            name,
+            clips: vec![clip],
+            volume: 0.75,
+            pan: 0.,
+            mute: false,
+            solo: false,
+            fx: Fx::Dry,
+            cutoff: 2400.,
+            notes: vec![],
+            effect_print: None,
+            send: 0.,
+            comp_group: 0,
+            bus: false,
+            duck: false,
+            automation: vec![],
+        };
+        Self {
+            lane,
+            media: Arc::new(media),
+        }
+    }
+
+    pub fn take(path: &Path, start: u64) -> Result<Self> {
+        // A take may be edited outside the app. Freeze the session's copy.
+        let mut scratch = NamedTempFile::new()?;
+        io::copy(&mut File::open(path)?, &mut scratch)?;
+        let tmp = scratch.path().to_owned();
+        let media = inspect(&tmp, Some(scratch.into_temp_path()))?;
+        ensure!(
+            media.frames + start <= MAX_FRAMES,
+            "Take exceeds timeline; kept at {}",
+            path.display()
+        );
+        Ok(Self::new("Recorded take".into(), media, start))
+    }
+
+    pub fn split(&mut self, index: usize, frame: u64) -> bool {
+        let clips = &mut self.lane.clips;
+        let Some(c) = clips.get_mut(index) else {
+            return false;
+        };
+        if frame <= c.start || frame >= c.end() {
+            return false;
+        }
+        let right = Clip {
+            start: frame,
+            offset: c.offset + frame - c.start,
+            len: c.end() - frame,
+            ..c.clone()
+        };
+        c.len = frame - c.start;
+        clips.insert(index + 1, right);
+        true
+    }
+}
+
+fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
+    let mut reader = WavReader::open(path)?;
+    let frames = u64::from(reader.duration());
+    ensure!(
+        reader.spec() == spec() && (1..=MAX_FRAMES).contains(&frames),
+        "Invalid or empty 48 kHz stereo media"
+    );
+    let mut peaks = Vec::new();
+    let mut peak = 0f32;
+    let mut count = 0;
+    for sample in reader.samples::<f32>() {
+        let x = sample?;
+        ensure!(x.is_finite(), "Non-finite sample in audio");
+        peak = peak.max(x.abs());
+        count += 1;
+        if count % (PEAK * 2) == 0 {
+            peaks.push(peak);
+            peak = 0.;
+        }
+    }
+    ensure!(count as u64 == frames * 2, "Incomplete stereo audio");
+    if count % (PEAK * 2) != 0 {
+        peaks.push(peak);
+    }
+    Ok(Media {
+        path: path.into(),
+        frames,
+        bytes: path.metadata()?.len(),
+        peaks,
+        _scratch: scratch,
+    })
+}
+
+fn create(
+    name: String,
+    fill: impl FnOnce(&mut WavWriter<BufWriter<&File>>) -> Result<()>,
+) -> Result<Track> {
+    let temp = NamedTempFile::new()?;
+    let mut wav = WavWriter::new(BufWriter::new(temp.as_file()), spec())?;
+    fill(&mut wav)?;
+    wav.finalize()?;
+    let path = temp.path().to_owned();
+    let media = inspect(&path, Some(temp.into_temp_path()))?;
+    Ok(Track::new(name, media, 0))
+}
+
+pub fn import(path: &Path) -> Result<Track> {
+    ensure!(path.is_file(), "Not a regular audio file");
+    let name = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .chars()
+        .take(80)
+        .collect();
+    create(name, |out| {
+        if let Ok(mut wav) = WavReader::open(path) {
+            let s = wav.spec();
+            if s.sample_rate == RATE && matches!(s.channels, 1 | 2) {
+                ensure!(
+                    wav.duration() as u64 <= MAX_FRAMES,
+                    "Source exceeds three hours"
+                );
+                let mut emit = |x: f32| -> Result<()> {
+                    out.write_sample(x)?;
+                    if s.channels == 1 {
+                        out.write_sample(x)?;
+                    }
+                    Ok(())
+                };
+                if s.sample_format == SampleFormat::Float {
+                    for sample in wav.samples::<f32>() {
+                        emit(sample?)?;
+                    }
+                } else {
+                    let scale = 2f32.powi(s.bits_per_sample as i32 - 1);
+                    for sample in wav.samples::<i32>() {
+                        emit(sample? as f32 / scale)?;
+                    }
+                }
+                return Ok(());
+            }
+        }
+        let mut decoder = Decoder::start(DecodeSpec {
+            path,
+            seek: 0.,
+            duration: None,
+            channels: 2,
+            out_rate: Some(RATE),
+            rubberband: None,
+            log: None,
+        })
+        .context("This format or rate needs FFmpeg")?;
+        let mut block = [0.; 8192];
+        loop {
+            let n = decoder.read(&mut block)?;
+            if n == 0 {
+                break;
+            }
+            ensure!(
+                out.duration() as u64 + n as u64 <= MAX_FRAMES,
+                "Source exceeds three hours"
+            );
+            for &x in &block[..n * 2] {
+                out.write_sample(x)?;
+            }
+        }
+        decoder.finish()?;
+        Ok(())
+    })
+}
+
+fn one_beat() -> u32 {
+    1
+}
+fn unity() -> f32 {
+    1.
+}
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            tracks: vec![],
+            bpm: 120,
+            quantum: 1,
+            master: 0.8,
+            bus_gain: 1.,
+        }
+    }
+}
+
+impl Session {
+    pub fn end(&self) -> u64 {
+        self.tracks
+            .iter()
+            .flat_map(|t| &t.lane.clips)
+            .map(Clip::end)
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub fn demo() -> Result<Self> {
+        use std::f32::consts::TAU;
+        let mut session = Self::default();
+        for (i, name) in ["Kick", "Bass", "Chords", "Hi-hat"].iter().enumerate() {
+            let track = create(name.to_string(), |w| {
+                let mut seed = 31u32;
+                for n in 0..RATE * 16 {
+                    let beat = n as f32 / (RATE / 2) as f32;
+                    let t = beat.fract() * 0.5;
+                    let hz = [55., 43.6535, 65.4064, 48.9994][(beat as usize / 4) % 4];
+                    let x = match i {
+                        0 => {
+                            (TAU * (49. * t + 2.4 * (1. - (-52. * t).exp()))).sin()
+                                * (-12. * t).exp()
+                                * 0.55
+                        }
+                        1 => (TAU * hz * t).sin() * (t * 40.).min(1.) * (-6. * t).exp() * 0.43,
+                        2 => {
+                            [4., 4.7568, 6.]
+                                .iter()
+                                .map(|f| (TAU * hz * f * t).sin())
+                                .sum::<f32>()
+                                * (t * 9.).min(1.)
+                                * (-10. * t).exp()
+                                * 0.18
+                        }
+                        _ => {
+                            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                            (seed as i32 as f32 / i32::MAX as f32)
+                                * (-85. * (t % 0.25)).exp()
+                                * 0.14
+                        }
+                    };
+                    w.write_sample(x)?;
+                    w.write_sample(x)?;
+                }
+                Ok(())
+            })?;
+            session.tracks.push(track);
+        }
+        Ok(session)
+    }
+
+    pub fn save(&self, path: &Path, replace: bool) -> Result<()> {
+        ensure!(
+            path.extension().is_some_and(|s| s == "tcs"),
+            "Use a .tcs project filename"
+        );
+        let mut manifest = Manifest {
+            bpm: self.bpm,
+            quantum: self.quantum,
+            master: self.master,
+            bus_gain: self.bus_gain,
+            tracks: vec![],
+        };
+        for t in &self.tracks {
+            manifest.tracks.push((t.lane.clone(), t.media.bytes));
+        }
+        let header = serde_json::to_vec(&manifest)?;
+        ensure!(
+            header.len() as u64 <= MAX_HEADER && self.tracks.len() <= MAX_TRACKS,
+            "Edit list too large"
+        );
+        atomic_file(path, replace, |out| {
+            out.write_all(MAGIC)?;
+            out.write_all(&(header.len() as u64).to_le_bytes())?;
+            out.write_all(&header)?;
+            for (t, (_, bytes)) in self.tracks.iter().zip(&manifest.tracks) {
+                ensure!(
+                    io::copy(&mut File::open(&t.media.path)?, out)? == *bytes,
+                    "Media changed during save"
+                );
+            }
+            Ok(())
+        })
+    }
+
+    pub fn open(path: &Path) -> Result<Self> {
+        ensure!(path.is_file(), "Select a regular .tcs project file");
+        let mut input = BufReader::new(File::open(path)?);
+        let mut buf = [0; 8];
+        input.read_exact(&mut buf)?;
+        if &buf == b"TRKCRF01" {
+            bail!("Browser project: export WAV stems in the preview and import those here. Original left intact.");
+        }
+        ensure!(&buf == MAGIC, "Not a TrackCraft desktop session");
+        input.read_exact(&mut buf)?;
+        let size = u64::from_le_bytes(buf);
+        ensure!(size <= MAX_HEADER, "Manifest too large");
+        let mut header = vec![0; size as usize];
+        input.read_exact(&mut header)?;
+        let m: Manifest = serde_json::from_slice(&header)?;
+        ensure!(
+            (30..=300).contains(&m.bpm)
+                && (0.0..=1.5).contains(&m.master)
+                && (0.0..=2.0).contains(&m.bus_gain)
+                && matches!(m.quantum, 0 | 1 | 2 | 4)
+                && m.tracks.len() <= MAX_TRACKS,
+            "Bad project settings"
+        );
+        let mut session = Self {
+            tracks: vec![],
+            bpm: m.bpm,
+            quantum: m.quantum,
+            master: m.master,
+            bus_gain: m.bus_gain,
+        };
+        for (lane, bytes) in m.tracks {
+            ensure!(!lane.clips.is_empty(), "Track must contain a clip");
+            ensure!(
+                bytes <= MAX_FRAMES * 8 + 4096
+                    && (0.0..=2.0).contains(&lane.volume)
+                    && (-1.0..=1.0).contains(&lane.pan)
+                    && lane.valid_studio_settings()
+                    && lane.comp_group <= 16
+                    && (0.0..=1.0).contains(&lane.send)
+                    && lane.automation.windows(2).all(|w| w[0].0 < w[1].0)
+                    && lane
+                        .automation
+                        .iter()
+                        .all(|&(x, y)| x <= MAX_FRAMES && (0.0..=2.).contains(&y))
+                    && edits::valid_notes(&lane.notes)
+                    && (30.0..=20000.0).contains(&lane.cutoff),
+                "Invalid track settings"
+            );
+            let mut file = NamedTempFile::new()?;
+            ensure!(
+                io::copy(&mut input.by_ref().take(bytes), &mut file)? == bytes,
+                "Truncated project audio"
+            );
+            let path = file.path().to_owned();
+            let media = inspect(&path, Some(file.into_temp_path()))?;
+            for c in lane
+                .clips
+                .iter()
+                .chain(lane.slots.iter().flatten().flatten())
+            {
+                ensure!(
+                    c.len > 0
+                        && [c.fade_in, c.fade_out]
+                            .into_iter()
+                            .flatten()
+                            .all(|(a, b)| a < b && b <= media.frames)
+                        && c.len <= media.frames
+                        && c.offset <= media.frames - c.len
+                        && c.start <= MAX_FRAMES - c.len,
+                    "Invalid clip placement"
+                );
+            }
+            session.tracks.push(Track {
+                lane,
+                media: Arc::new(media),
+            });
+        }
+        ensure!(input.read(&mut buf)? == 0, "Unexpected data after session");
+        Ok(session)
+    }
+}
+
+pub fn atomic_file(
+    path: &Path,
+    replace: bool,
+    write: impl FnOnce(&mut File) -> Result<()>,
+) -> Result<()> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut tmp = NamedTempFile::new_in(dir)?;
+    write(tmp.as_file_mut())?;
+    tmp.as_file().sync_all()?;
+    if replace {
+        tmp.persist(path)?;
+    } else {
+        tmp.persist_noclobber(path)?;
+    }
+    File::open(dir)?.sync_all()?;
+    Ok(())
+}

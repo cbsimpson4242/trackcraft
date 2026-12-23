@@ -1,14 +1,20 @@
 # TrackCraft
 
-A Linux loop workstation in development. Arrange audio, build MIDI patterns and mix in a self-contained desktop browser editor. A companion Rust command-line engine handles disk-streamed sets, file conversion and device I/O. These are separate playback paths. The standard desktop launcher runs the Web Audio editor.
+TrackCraft is being designed as a standalone, offline Linux digital audio workstation for recording, editing, clip performance and mixing. The [desktop DAW design and acceptance tests](docs/native-daw.md) define the target: a native editor and a shared Rust engine for playback, recording and export, with no browser dependency.
 
-## Start
+**Linux desktop alpha 0.3.0-alpha.4:** [Launch and first session](desktop/README.md). The native editor handles multitrack audio, waveform editing, beat-quantized performance capture, punch placement, swing and four synth voices, device chains, modulation, stem export, group ducking, recovery copies, self-contained `.tcs` sessions and WAV export. It uses Rust, eframe and CPAL, not a browser. Use test projects: real interface timing, long-running recording, live plugins, advanced routing and native MIDI editing are not qualified or complete.
 
-Open the portable TrackCraft.html in a current desktop Chromium, or extract the source ZIP and run `./trackcraft` inside the TrackCraft folder. Opening index.html directly also works. If an extractor strips executable bits, run `sh trackcraft`. Use a desktop window and start at low speaker volume. The editor makes no network requests.
+## Start the native editor
 
-Optional Linux installation with `sh install-linux` copies the editor into the current user's application data folder and adds a menu entry and SVG icon. This requires no root access. Keep the source folder for the optional command-line tools. No installer runs automatically.
+Mark the x86-64 AppImage executable and open it, or run `./trackcraft` in the extracted Linux binary bundle. Select **File → Load demo**, then press **Space** at low volume. **Ctrl+I** imports audio. Use **Ctrl+S** to save and **Ctrl+E** to export. Set your Linux default input and output to support 48 kHz PCM. See the [desktop guide](desktop/README.md) for limitations and recovery.
 
-## First session
+From source, install current stable Rust, a linker, pkg-config and ALSA development headers, then run `cargo build --locked --release --manifest-path desktop/Cargo.toml` and `./trackcraft`. Optional `sh install-linux` installs the native executable and menu entry for the current user. No root access or server required.
+
+## Start the 0.2 browser preview
+
+Open TrackCraft.html or index.html directly in a current desktop Chromium. The browser preview is a separate compatibility tool for `.trackcraft` projects. Export audio stems to transfer sound to the native editor; this does not transfer editable devices, MIDI or arrangements.
+
+### First session in the browser preview
 
 1. Press Space to hear **Night Ferry**. The original eight-track demo is synthesized locally. Select Bass and change the filter cutoff. Switch to Mix to balance the channels. Select an insert to bypass it. The bottom chain belongs to the same channel in both views.
 2. Select New and drag a loop onto the timeline. Drop another on the same lane to place two clips on a single track. A drop in empty space creates a new track. Use WAV to start. Other formats depend on installed browser decoders.
@@ -30,6 +36,8 @@ Use Python 3 for packaging, Node 22+ and Chromium for automated editor checks, a
     ARTIFACTS=dist/qa python3 tests/bridge.py
     python3 -m unittest discover -s tools/tests -v
     cargo test --manifest-path native/Cargo.toml --locked
+    cargo test --manifest-path desktop/Cargo.toml --locked
+    RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --manifest-path desktop/Cargo.toml --locked
     RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --manifest-path native/Cargo.toml --locked
 
 Automated editor tests run with an isolated, muted Chromium profile and generated microphone input. The browser test produces a short song and a portable session in ARTIFACTS. Native device and DJ network checks require real systems.
@@ -40,9 +48,9 @@ Original TrackCraft code, SVG and included demo synthesis are GPL-3.0-or-later. 
 
 ## Linux bundle
 
-The x86-64 archive also includes a command-line executable. Run `./trackcraft-native doctor` inside its extracted folder to check optional dependencies. The bundled editor and the optional native tool have different effect support. Render sessions with extended insert devices in the editor.
+The x86-64 archive also includes a command-line executable. Run `./trackcraft-native doctor` inside its extracted folder to check optional dependencies. The CLI does not open `.tcs`; use the desktop editor to export those sessions. Use the browser preview to render `.trackcraft` projects with devices unsupported by the CLI.
 
-To produce this archive from a Linux x86-64 release build, run
+To produce this archive after both Linux x86-64 release builds above, run
 
     TRACKCRAFT_NATIVE=native/target/release/trackcraft-native python3 package.py
 

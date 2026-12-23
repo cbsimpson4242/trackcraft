@@ -1,0 +1,24 @@
+[package]
+name = "trackcraft-desktop"
+version = "0.3.0-alpha.4"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+trackcraft-native = { path = "../native" }
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+cpal = "0.15.3"
+rtrb = "0.3"
+hound = "3.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+tempfile = "3"
+midly = { version = "0.5.3", default-features = false, features = ["std"] }
+
+[profile.release]
+strip = true
+
+[profile.dev]
+debug = 0

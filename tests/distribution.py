@@ -12,7 +12,7 @@ def test_package():
     dist=base/'dist'
     with zipfile.ZipFile(dist/'TrackCraft-linux-source.zip') as src, zipfile.ZipFile(dist/'TrackCraft-linux-x86_64.zip') as release:
         assert src.testzip() is None and release.testzip() is None
-        assert set(release.namelist())-set(src.namelist())=={'TrackCraft/TrackCraft.html','TrackCraft/trackcraft-native'}
+        assert set(release.namelist())-set(src.namelist())=={'TrackCraft/TrackCraft.html','TrackCraft/trackcraft-native','TrackCraft/trackcraft-desktop'}
         tracked=subprocess.check_output(['git','ls-files','-z'],cwd=base).decode().split(chr(0))
         for file in filter(None,tracked):
             assert src.read('TrackCraft/'+file)==(base/file).read_bytes(),file
@@ -21,7 +21,7 @@ def test_package():
             assert src.read(name)==release.read(name)
         for item in release.infolist():
             assert os.fsencode(Path.home()) not in release.read(item),item.filename
-        for file in ['trackcraft','trackcraft-native','install-linux','bridge/deck-engine','bridge/build-link']:
+        for file in ['trackcraft','trackcraft-native','trackcraft-desktop','install-linux','bridge/deck-engine','bridge/build-link']:
             assert release.getinfo('TrackCraft/'+file).external_attr >> 16 & 0o111,file
         with tempfile.TemporaryDirectory() as tmp:
             release.extractall(tmp)
@@ -37,8 +37,10 @@ def test_package():
             assert icon==Path('assets/trackcraft.svg')
             assert (root/icon).read_bytes()==(data/'icons/hicolor/scalable/apps/trackcraft.svg').read_bytes()
             assert os.access(data/'trackcraft/trackcraft',os.X_OK)
-            assert (data/'trackcraft/index.html').read_bytes()==(root/'index.html').read_bytes()
-            assert (data/'applications/trackcraft.desktop').is_file()
+            assert not (data/'trackcraft/index.html').exists()
+            installed=data/'trackcraft/trackcraft-desktop'
+            assert os.access(installed,os.X_OK) and installed.read_bytes()==(root/'trackcraft-desktop').read_bytes()
+            assert f'Exec="{installed}" %f' in (data/'applications/trackcraft.desktop').read_text()
             assert (root/'TrackCraft.html').read_bytes()==(dist/'TrackCraft.html').read_bytes()
     print('PASS archives, corresponding source, private path check, launcher, CLI, XDG install and SVG')
 if __name__=='__main__':

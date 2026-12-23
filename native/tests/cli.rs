@@ -141,6 +141,56 @@ fn assert_dir_has_only(dir: &Path, expect: &[&str]) {
     assert_eq!(names, e, "unexpected files in {}", dir.display());
 }
 
+/// Device-style reads and the real CLI reopen the same two-track session.
+/// A stateful insert must survive block boundaries, including a short last block.
+#[test]
+fn two_track_device_blocks_match_reopened_float_export() {
+    use trackcraft_native::{mixer::BlockMixer, project, transport::Transport};
+
+    let d = Dir::new("blocks");
+    let session = d.p("session.trackcraft");
+    let wav = d.p("mix.wav");
+    let n = 12000;
+    let sources = [vec![ramp(n)], vec![sine(48000, 331.0, 0.25, n)]];
+    let source = json!({"channels":1, "rate":48000, "frames":n});
+    for filtered in [false, true] {
+        let manifest = json!({"bpm":120, "master":1, "sources":[source,source], "tracks":[
+            {"name":"Ramp", "source":0, "length":0.5, "volume":1, "pan":-1},
+            {"name":"Tone", "source":1, "length":0.5, "volume":1, "pan":1,
+             "devices":[{"type":"filter", "enabled":filtered, "params":{"cutoff":240}}]}
+        ]});
+        write_trackcraft(&session, &manifest, &sources);
+        let project = project::load(&session).unwrap();
+        ok(&["render", session.to_str().unwrap(), "-o", wav.to_str().unwrap(), "--bits", "32f",
+             "--buffer", "1024", "--overwrite", "--quiet"]);
+        let (rate, channels, export) = read_wav(&wav);
+        assert_eq!((rate, channels, export.len()), (48000, 2, n * 2));
+        let mut right_changed = false;
+        for (i, frame) in export.chunks_exact(2).enumerate() {
+            assert!(close(frame[0], sources[0][0][i]));
+            right_changed |= !close(frame[1], sources[1][0][i]);
+        }
+        assert_eq!(right_changed, filtered);
+        for quantum in [64, 127, 256, 4096] {
+            let mut mixer = BlockMixer::prepare(&project, rate, quantum, &[1, 1], channels, 1.0).unwrap();
+            let mut cursor = Transport::new(0..n as i64).unwrap();
+            let mut offset = 0;
+            loop {
+                let samples = mixer.process_timeline(&mut cursor, |track, span, dst| {
+                    dst.copy_from_slice(&sources[track][0][span.start as usize..span.end as usize]);
+                    Ok::<_, ()>(())
+                }).unwrap();
+                if samples.is_empty() {
+                    break;
+                }
+                assert_eq!(samples, &export[offset..offset + samples.len()], "block {quantum} at {offset}");
+                offset += samples.len();
+            }
+            assert_eq!(offset, export.len());
+        }
+    }
+}
+
 #[test]
 fn legacy_trackcraft_renders_sample_exact() {
     let d = Dir::new("legacy");
