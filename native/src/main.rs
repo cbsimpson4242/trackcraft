@@ -1,17 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! trackcraft-native: offline/realtime audio engine for TrackCraft projects.
 
-mod audio_io;
-mod dsp;
-mod jack;
-mod media;
-mod project;
-mod render;
-mod room;
-mod sinks;
-mod util;
-#[cfg(test)]
-mod tests;
+use trackcraft_native::{audio_io, dsp, media, project, render, sinks, util};
 
 use media::FrameSource;
 use project::{Project, SourceKind};
@@ -592,7 +582,7 @@ fn cmd_unpack(argv: Vec<String>) -> Result<()> {
 fn cmd_doctor() -> Result<()> {
     let tools = ["ffmpeg", "ffprobe", "pw-cat", "pw-dump", "pacat", "pactl", "aplay", "arecord"];
     let found: serde_json::Map<String, Value> = tools.iter().map(|t| (t.to_string(), json!(util::which(t)))).collect();
-    let jack = match jack::list_ports() {
+    let jack = match trackcraft_native::list_jack_ports() {
         Ok((_, _, rate, buf)) => json!({"library": true, "server": true, "sampleRate": rate, "bufferSize": buf}),
         Err(e) => json!({"library": !e.0.contains("not installed"), "server": false, "note": e.0}),
     };

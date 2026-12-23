@@ -5,10 +5,13 @@
 //! reversed segments are processed once into a private temporary cache file.
 
 use crate::bail;
-use crate::dsp::{pan_matrix, Effect, Meter, Resampler};
+use crate::dsp::{Meter, Resampler};
 use crate::media::{DecodeSpec, Decoder, FrameSource};
+pub use crate::mixer::audible_tracks;
+use crate::mixer::BlockMixer;
 use crate::project::{read_embedded, Clip, Project, Source, SourceKind};
-use crate::sinks::{Sink, WavWriter, SampleFormat};
+use crate::sinks::{SampleFormat, Sink, WavWriter};
+use crate::transport::Transport;
 use crate::util::{stop_requested, Error, Result};
 use std::collections::HashMap;
 use std::fs::File;
@@ -308,11 +311,6 @@ pub struct Stem {
     pub sink: Box<dyn Sink>,
 }
 
-pub fn audible_tracks(p: &Project) -> Vec<bool> {
-    let solo = p.tracks.iter().any(|t| t.solo);
-    p.tracks.iter().map(|t| !t.mute && (!solo || t.solo) && t.volume > 0.0).collect()
-}
-
 pub fn timeline_end(p: &Project, o: &RenderOptions) -> f64 {
     o.to.unwrap_or(p.end() + o.tail)
 }
@@ -349,21 +347,9 @@ pub fn render(p: &Project, o: &RenderOptions, ws: &mut Workspace, sink: &mut dyn
     let bus_ch: Vec<usize> = (0..p.tracks.len())
         .map(|ti| if p.tracks[ti].mono { 1 } else { voices.iter().filter(|v| v.track == ti).map(|v| v.ch).max().unwrap_or(1) })
         .collect();
-    let mut effects: Vec<Vec<Effect>> = p.tracks.iter().enumerate().map(|(ti, t)| t.devices.iter().map(|d| Effect::new(d, o.rate, p.bpm, bus_ch[ti])).collect()).collect();
-    let mut approximations: Vec<String> = Vec::new();
-    for (ti, fx) in effects.iter().enumerate() {
-        if !audible[ti] {
-            continue;
-        }
-        for e in fx {
-            if let Some(a) = e.approximation() {
-                let m = format!("track '{}': {a}", p.tracks[ti].name);
-                if !approximations.contains(&m) {
-                    approximations.push(m);
-                }
-            }
-        }
-    }
+    let block = o.block.clamp(64, 65536);
+    let mut mixer = BlockMixer::prepare(p, o.rate, block, &bus_ch, o.channels, o.gain)?;
+    let approximations = mixer.approximations(p);
     // Pre-build caches for repeated or reversed clips.
     let mut cached = HashMap::new();
     for (i, v) in voices.iter().enumerate() {
@@ -372,33 +358,20 @@ pub fn render(p: &Project, o: &RenderOptions, ws: &mut Workspace, sink: &mut dyn
         }
     }
     let mut meter = Meter::new(o.rate, o.channels, o.true_peak);
-    let block = o.block.clamp(64, 65536);
     let lookahead = (o.lookahead * rate) as i64;
-    let mut buses: Vec<Vec<f32>> = bus_ch.iter().map(|c| vec![0.0; block * c]).collect();
-    let mut master = vec![0f32; block * 2];
-    let mut processed = vec![0f32; block * 2];
-    let mut kernel = None;
-    let mut rooms: Vec<_> = p.tracks.iter().enumerate().map(|(ti,t)|{
-        (audible[ti] && t.send > 0.0).then(|| {
-            let impulse = kernel.get_or_insert_with(|| crate::room::Kernel::new(o.rate,block));
-            crate::room::Room::new(impulse.clone())
-        })
-    }).collect();
-    let mut out = vec![0f32; block * o.channels];
-    let mut stem_buf = vec![0f32; block * o.channels];
     let mut tmp = vec![0f32; block * 2];
     let mut next = 0usize;
     let mut active: Vec<usize> = Vec::new();
     let mut peak_streams = 0;
     let started = std::time::Instant::now();
     let mut last_progress = started;
-    let mut pos = f0;
-    while pos < f1 {
+    let mut transport = Transport::new(f0..f1).map_err(|_| Error("invalid frame range".into()))?;
+    while let Some(span) = transport.next_span(block) {
         if stop_requested() {
             bail!("interrupted");
         }
-        let n = ((f1 - pos) as usize).min(block);
-        let b1 = pos + n as i64;
+        let (pos, b1) = (span.start, span.end);
+        let n = (b1 - pos) as usize;
         while next < voices.len() && voices[next].start_f < b1 + lookahead {
             active.push(next);
             next += 1;
@@ -418,9 +391,7 @@ pub fn render(p: &Project, o: &RenderOptions, ws: &mut Workspace, sink: &mut dyn
         if streams > o.max_streams {
             bail!("{streams} clips overlap at {:.3}s, above the limit of {} concurrent decoders (raise --max-streams)", pos as f64 / rate, o.max_streams);
         }
-        for b in buses.iter_mut() {
-            b.iter_mut().for_each(|x| *x = 0.0);
-        }
+
         for &vi in &active {
             let v = &mut voices[vi];
             let s = v.start_f.max(pos);
@@ -453,7 +424,7 @@ pub fn render(p: &Project, o: &RenderOptions, ws: &mut Workspace, sink: &mut dyn
                         buf[avail * ch..].iter_mut().for_each(|x| *x = 0.0);
                     }
                 }
-                let bus = &mut buses[v.track];
+                let bus = mixer.input_mut(v.track).expect("one bus per project track");
                 let track = &p.tracks[v.track];
                 let auto = !track.automation.is_empty();
                 for i in 0..len {
@@ -488,67 +459,14 @@ pub fn render(p: &Project, o: &RenderOptions, ws: &mut Workspace, sink: &mut dyn
                 true
             }
         });
-        master[..n * 2].iter_mut().for_each(|x| *x = 0.0);
-        let mg = (p.master * o.gain) as f32;
-        for (ti, t) in p.tracks.iter().enumerate() {
-            if !audible[ti] {
-                continue;
-            }
-            let bc = bus_ch[ti];
-            let bus = &mut buses[ti][..n * bc];
-            if t.phase {
-                bus.iter_mut().for_each(|x| *x = -*x);
-            }
-            for e in effects[ti].iter_mut() {
-                e.process(bus, bc);
-            }
-            let m = pan_matrix(t.pan, bc);
-            let vol = t.volume;
-            let stem = stems.iter_mut().find(|s| s.track == ti);
-            for i in 0..n {
-                let (l, r) = if bc == 1 { (bus[i] as f64, 0.0) } else { (bus[2 * i] as f64, bus[2 * i + 1] as f64) };
-                let (ol, or) = if o.channels == 1 {
-                    // Mono mixes skip the panner: mono stays unity, stereo is (L+R)/2.
-                    let mono = (if bc == 1 { l } else { (l + r) * 0.5 } * vol) as f32;
-                    (mono, mono)
-                } else {
-                    (((m[0] * l + m[1] * r) * vol) as f32, ((m[2] * l + m[3] * r) * vol) as f32)
-                };
-                processed[2 * i] = ol;
-                processed[2 * i + 1] = or;
-            }
-            if let Some(room) = &mut rooms[ti] {
-                room.mix(&mut processed[..n * 2], t.send as f32);
-            }
-            for i in 0..n {
-                let (ol, or) = (processed[2 * i], processed[2 * i + 1]);
-                master[2 * i] += ol;
-                master[2 * i + 1] += or;
-                if stem.is_some() {
-                    if o.channels == 1 {
-                        stem_buf[i] = (ol + or) * 0.5 * mg;
-                    } else {
-                        stem_buf[2 * i] = ol * mg;
-                        stem_buf[2 * i + 1] = or * mg;
-                    }
-                }
-            }
-            if let Some(s) = stem {
-                s.sink.write(&stem_buf[..n * o.channels])?;
-            }
+        let out = mixer.process_frames(n);
+        meter.push(out);
+        sink.write(out)?;
+        for stem in stems.iter_mut() {
+            let data = mixer.stem(stem.track).ok_or_else(|| Error("invalid stem track".into()))?;
+            stem.sink.write(data)?;
         }
-        for i in 0..n {
-            let (l, r) = (master[2 * i] * mg, master[2 * i + 1] * mg);
-            if o.channels == 1 {
-                out[i] = (l + r) * 0.5;
-            } else {
-                out[2 * i] = l;
-                out[2 * i + 1] = r;
-            }
-        }
-        meter.push(&out[..n * o.channels]);
-        sink.write(&out[..n * o.channels])?;
-        pos = b1;
+        let pos = transport.position();
         if o.progress && last_progress.elapsed().as_secs_f64() > 2.0 {
             last_progress = std::time::Instant::now();
             let done = (pos - f0) as f64 / (f1 - f0) as f64;

@@ -1,6 +1,12 @@
-# TrackCraft listening build · 0.2 alpha
+# TrackCraft release status
+
+**Native Linux alpha 0.3.0-alpha.4:** [Desktop guide and limits](../desktop/README.md). The default launcher now starts a Rust audio editor. Its `.tcs` sessions are separate from browser projects. Desktop acceptance remains in progress; the historical feature list below is **not** native feature coverage.
+
+## Browser listening build · 0.2 alpha
 
 The goal for this build is a complete practice session. Import loops, arrange them across tracks, add instruments, capture a performance, mix, save, reopen and export. Start with the editor in a desktop Chromium window. For the full example, open Night-Ferry.trackcraft. This is a 96-bar arrangement at 124 BPM, with ten tracks, nine section markers, automation and a break starting at bar 41. The shorter built-in demo uses the same original source loops. The guide lists shortcuts and current limits.
+
+This page describes the listening build only. See the [native desktop DAW design](native-daw.md) for the product requirements, first implementation milestone and hardware acceptance criteria. Browser features and CLI tests do not count as shipped desktop features.
 
 ## What works and what is left
 
@@ -24,7 +30,7 @@ The goal for this build is a complete practice session. Import loops, arrange th
 ## Checks for this build
 
 - Automated Chromium exercises playback, audio level, pan, solo, mute, filter bypass, tempo and pitch, arrangements, save and reload, damaged files, simulated microphone input, MIDI and live launch capture. A 440 Hz tone measured 439.58 Hz after changing 120 to 100 BPM. The octave test measured 880 Hz. One reference mix produced identical PCM before and after reopening.
-- Eighteen Rust tests cover rendering, media conversion, generated capture, metering, invalid inputs and missing devices. Twenty-five Python tool tests and four bridge tests cover the file formats, plugin fixtures, stem extraction and simulated deck events. The Link helper passed its offline self-test.
+- Rust tests cover rendering, media conversion, generated capture, metering, invalid inputs and missing devices. The [native library tests](../native/tests/blocks.rs) also exercise simulated device blocks, transport and mixer controls. Twenty-five Python tool tests and four bridge tests cover the file formats, plugin fixtures, stem extraction and simulated deck events. The Link helper passed its offline self-test.
 - A separate native stress run mixed twelve overlapping clips from three files into 172,800,000 stereo frames at 48 kHz. The room reference mix differed from the browser by 0.16% in relative RMS. The hour-long WAV had no samples above full scale and no period of a second or longer below −65 dB. This measures offline rendering only.
 - Separate plugin tests used the Linux Zam 4.2 effects in CLAP and VST3, with the CLAP 1.2.6 headers and Pedalboard 0.9.26. Both ZaMultiCompX2 and ZaMaximX2 preserved all 101,713 frames. Both formats of the multiband compressor produced identical processed audio. The VST3 plugins logged cleanup warnings on exit. Other plugins can behave differently. None are included.
 

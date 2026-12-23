@@ -1,4 +1,6 @@
-# TrackCraft user guide
+# TrackCraft 0.2 browser preview guide
+
+For the native Linux app, see the [desktop guide](../desktop/README.md).
 
 ## A loop to a finished song
 

@@ -1,0 +1,672 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Only complete stereo frames cross the device boundary. Disk reads, mixing,
+//! WAV writes and state changes happen away from both CPAL callbacks.
+use crate::session::{self, Fx, Session, MAX_FRAMES, RATE};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use cpal::{
+    traits::{DeviceTrait, HostTrait, StreamTrait},
+    Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig,
+};
+use hound::{WavReader, WavWriter};
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::{
+    fs::File,
+    io::{BufReader, BufWriter},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
+        mpsc, Arc,
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+use trackcraft_native::{
+    mixer::{BlockMixer, Controls},
+    project::{Device as Insert, Project, Track},
+    transport::Transport,
+};
+
+const BLOCK: usize = 256;
+type Frame = [f32; 2];
+
+#[cfg(test)]
+mod tests;
+
+mod performance;
+mod stems;
+pub use performance::Launch;
+struct Source {
+    slots: Option<Vec<Option<session::Clip>>>,
+    depth: f32,
+    pan_depth: f32,
+    phase_per_frame: f64,
+    active: Option<Launch>,
+    pending: std::collections::VecDeque<Launch>,
+    automation: Vec<(u64, f32)>,
+    bus: bool,
+    duck: bool,
+    wav: WavReader<BufReader<File>>,
+    pos: u64,
+    clips: Vec<session::Clip>,
+}
+
+pub struct Graph {
+    duck_gain: [f32; BLOCK],
+    quantum: u32,
+    end: u64,
+    bpm: u32,
+    bus_gain: f32,
+    envelope: f32,
+    routed: bool,
+    mixer: BlockMixer,
+    cursor: Transport,
+    sources: Vec<Source>,
+    master: f32,
+}
+
+impl Graph {
+    pub fn new(s: &Session, start: u64, cycle: bool) -> Result<Self> {
+        let end = s.end();
+        ensure!(start < end, "Move the cursor inside the arrangement");
+        let mut cursor = Transport::new(0..end as i64).unwrap();
+        cursor.seek(start as i64).unwrap();
+        if cycle {
+            cursor.set_loop(Some(0..end as i64)).unwrap();
+        }
+        let mut tracks = vec![];
+        let mut sources = vec![];
+        for t in &s.tracks {
+            let lane = &t.lane;
+            let mut devices = vec![];
+            if lane.fx != Fx::Dry {
+                let mut params = serde_json::Map::new();
+                params.insert("cutoff".into(), lane.cutoff.into());
+                let kind = match lane.fx {
+                    Fx::Filter => "filter",
+                    Fx::Drive => "drive",
+                    Fx::Delay => "delay",
+                    Fx::Dry => unreachable!(),
+                };
+                devices.push(Insert {
+                    kind: kind.into(),
+                    enabled: true,
+                    params,
+                });
+            }
+            for device in lane.chain.iter().filter(|d| d.enabled) {
+                let mut params = serde_json::Map::new();
+                let kind = match device.fx {
+                    Fx::Dry => continue,
+                    Fx::Filter => {
+                        params.insert("cutoff".into(), device.amount.into());
+                        "filter"
+                    }
+                    Fx::Drive => {
+                        params.insert("drive".into(), device.amount.into());
+                        "drive"
+                    }
+                    Fx::Delay => {
+                        params.insert("time".into(), device.amount.into());
+                        params.insert("feedback".into(), device.feedback.into());
+                        params.insert("mix".into(), device.mix.into());
+                        "delay"
+                    }
+                };
+                devices.push(Insert {
+                    kind: kind.into(),
+                    enabled: true,
+                    params,
+                });
+            }
+            tracks.push(Track {
+                name: lane.name.clone(),
+                volume: lane.volume,
+                pan: lane.pan,
+                mute: lane.mute,
+                solo: lane.solo,
+                devices,
+                clips: vec![],
+                phase: false,
+                mono: false,
+                automation: vec![],
+                send: lane.send,
+            });
+            let wav = WavReader::open(&t.media.path)?;
+            ensure!(
+                wav.spec() == session::spec() && u64::from(wav.duration()) == t.media.frames,
+                "Source changed: {}",
+                lane.name
+            );
+            sources.push(Source {
+                depth: lane.depth,
+                pan_depth: lane.pan_depth,
+                slots: lane.slots.clone(),
+                phase_per_frame: std::f64::consts::TAU * s.bpm as f64
+                    / (RATE as f64 * 60. * lane.period as f64),
+                active: None,
+                pending: Default::default(),
+                automation: lane.automation.clone(),
+                bus: lane.bus,
+                duck: lane.duck,
+                wav,
+                pos: 0,
+                clips: lane.clips.clone(),
+            });
+        }
+        let p = Project {
+            name: String::new(),
+            bpm: s.bpm as f64,
+            master: 1.,
+            sources: vec![],
+            tracks,
+            warnings: vec![],
+            sample_rate: Some(RATE),
+            channels: Some(2),
+            normalize_lufs: None,
+            ceiling_db: None,
+            range: None,
+        };
+        let mixer = BlockMixer::prepare(&p, RATE, BLOCK, &vec![2; s.tracks.len()], 2, 1.)?;
+        Ok(Self {
+            end,
+            duck_gain: [1.; BLOCK],
+            quantum: s.quantum,
+            bpm: s.bpm,
+            bus_gain: s.bus_gain,
+            envelope: 0.,
+            routed: sources.iter().any(|s| s.bus),
+            mixer,
+            cursor,
+            sources,
+            master: s.master,
+        })
+    }
+
+    fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
+        let sources = &mut self.sources;
+        let pcm = self
+            .mixer
+            .process_timeline(&mut self.cursor, |track, span, dst| -> Result<()> {
+                sources[track].read(span, dst)
+            })?;
+        let frames = pcm.len() / 2;
+        if !self.routed {
+            for (dst, src) in out.iter_mut().zip(pcm.chunks_exact(2)) {
+                *dst = [src[0] * self.master, src[1] * self.master];
+            }
+            return Ok(frames);
+        }
+        // Group sum after inserts, faders and room returns. The post-fader
+        // key controls only nonmembers, so no track can feed back into itself.
+        for (i, dst) in out.iter_mut().take(frames).enumerate() {
+            let mut group = [0f32; 2];
+            let mut dry = [0f32; 2];
+            let mut duck = [0f32; 2];
+            for (j, source) in sources.iter().enumerate() {
+                let stem = self.mixer.stem(j).unwrap();
+                let sum = if source.bus {
+                    &mut group
+                } else if source.duck {
+                    &mut duck
+                } else {
+                    &mut dry
+                };
+                sum[0] += stem[2 * i];
+                sum[1] += stem[2 * i + 1];
+            }
+            let peak = group[0].abs().max(group[1].abs()) * self.bus_gain;
+            let rate = if peak > self.envelope { 0.01 } else { 0.0002 };
+            self.envelope += rate * (peak - self.envelope);
+            let gain = 1. / (1. + 6. * self.envelope);
+            self.duck_gain[i] = gain;
+            for ch in 0..2 {
+                dst[ch] = (dry[ch] + group[ch] * self.bus_gain + duck[ch] * gain) * self.master;
+            }
+        }
+        Ok(frames)
+    }
+}
+
+pub fn export(s: &Session, path: &Path) -> Result<()> {
+    if path.extension().is_some_and(|x| x == "stems") {
+        return stems::write(s, path);
+    }
+    ensure!(
+        path.extension().is_some_and(|x| x == "wav"),
+        "Use .wav for the mix or .stems for separate tracks"
+    );
+    let mut graph = Graph::new(s, 0, false)?;
+    let mut block = [[0.; 2]; BLOCK];
+    session::atomic_file(path, false, |file| {
+        let mut wav = WavWriter::new(BufWriter::new(file), session::spec())?;
+        loop {
+            let n = graph.block(&mut block)?;
+            if n == 0 {
+                break;
+            }
+            for frame in &block[..n] {
+                wav.write_sample(frame[0])?;
+                wav.write_sample(frame[1])?;
+            }
+        }
+        wav.finalize()?;
+        Ok(())
+    })
+}
+
+#[derive(Default)]
+struct Stats {
+    frames: AtomicU64,
+    peak: AtomicU32,
+    failed: AtomicBool,
+    finished: AtomicBool,
+    underruns: AtomicU64,
+}
+impl Stats {
+    fn advance(&self, n: usize, peak: f32) {
+        self.frames.fetch_add(n as u64, Relaxed);
+        self.peak.fetch_max(peak.to_bits(), Relaxed);
+    }
+}
+
+fn device(input: bool) -> Result<(Device, StreamConfig, SampleFormat)> {
+    let host = cpal::default_host();
+    let d = if input {
+        host.default_input_device()
+    } else {
+        host.default_output_device()
+    }
+    .context("No default audio device")?;
+    let options: Vec<_> = if input {
+        d.supported_input_configs()?.collect()
+    } else {
+        d.supported_output_configs()?.collect()
+    };
+    let range = options
+        .into_iter()
+        .filter(|r| {
+            (r.channels() == 2 || (input && r.channels() == 1))
+                && r.min_sample_rate().0 <= RATE
+                && r.max_sample_rate().0 >= RATE
+                && matches!(
+                    r.sample_format(),
+                    SampleFormat::F32 | SampleFormat::I16 | SampleFormat::I32
+                )
+        })
+        .max_by_key(|r| (r.channels(), r.sample_format() == SampleFormat::F32))
+        .context(
+            "Default device needs 48 kHz PCM; select a compatible device in Linux audio settings",
+        )?;
+    let mut config = range.with_sample_rate(cpal::SampleRate(RATE)).config();
+    if let cpal::SupportedBufferSize::Range { min, max } = *range.buffer_size() {
+        config.buffer_size = cpal::BufferSize::Fixed(512u32.clamp(min, max));
+    }
+    Ok((d, config, range.sample_format()))
+}
+
+fn output<T: SizedSample + FromSample<f32>>(
+    d: &Device,
+    c: &StreamConfig,
+    mut rx: Consumer<Frame>,
+    stats: Arc<Stats>,
+) -> Result<Stream> {
+    let error = stats.clone();
+    let mut drained = false;
+    Ok(d.build_output_stream(
+        c,
+        move |data: &mut [T], _| {
+            let mut n = 0;
+            let mut peak = 0f32;
+            for pair in data.chunks_exact_mut(2) {
+                let values = match rx.pop() {
+                    Ok(v) => {
+                        n += 1;
+                        v
+                    }
+                    Err(_) => [0., 0.],
+                };
+                for (x, s) in pair.iter_mut().zip(values) {
+                    peak = peak.max(s.abs());
+                    *x = T::from_sample(s.clamp(-1., 1.));
+                }
+            }
+            stats.advance(n, peak);
+            if n < data.len() / 2 {
+                if rx.is_abandoned() && rx.slots() == 0 {
+                    if drained {
+                        stats.finished.store(true, Relaxed);
+                    }
+                    drained = true;
+                } else {
+                    stats.underruns.fetch_add(1, Relaxed);
+                }
+            }
+        },
+        move |_| error.failed.store(true, Relaxed),
+        None,
+    )?)
+}
+
+enum Update {
+    Launch(Option<usize>, Option<usize>),
+    Strip(usize, Controls),
+    Master(f32),
+}
+pub struct Playback {
+    feedback: performance::Feedback,
+    slots: Vec<Vec<bool>>,
+    quantum: u32,
+    peaks: Arc<[AtomicU32]>,
+    bpm: u32,
+    stream: Option<Stream>,
+    stats: Arc<Stats>,
+    worker: Option<JoinHandle<Result<()>>>,
+    changes: mpsc::Sender<Update>,
+    start: u64,
+    end: u64,
+    cycle: bool,
+}
+impl Playback {
+    pub fn start(s: &Session, start: u64, cycle: bool) -> Result<Self> {
+        let (d, c, fmt) = device(false)?;
+        let mut graph = Graph::new(s, start, cycle)?;
+        let (mut tx, rx) = RingBuffer::new(4096);
+        let stats = Arc::new(Stats::default());
+        let (events, feedback) = mpsc::channel();
+        let (changes, updates) = mpsc::channel();
+        let (ready, primed) = mpsc::sync_channel(1);
+        let peaks: Arc<[AtomicU32]> = (0..s.tracks.len()).map(|_| AtomicU32::new(0)).collect();
+        let meters = peaks.clone();
+        let snapshot = s.clone();
+        let worker = thread::spawn(move || -> Result<()> {
+            let _media = snapshot;
+            let mut buf = [[0.; 2]; BLOCK];
+            let mut startup = Some(ready);
+            while !tx.is_abandoned() {
+                if tx.slots() < BLOCK {
+                    thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                for msg in updates.try_iter() {
+                    match msg {
+                        Update::Strip(i, v) => {
+                            graph.mixer.set_controls(i, v);
+                        }
+                        Update::Launch(track, slot) => graph.queue(track, slot, &events),
+                        Update::Master(v) => graph.master = v,
+                    }
+                }
+                let n = graph.block(&mut buf)?;
+                if n > 0 {
+                    for (i, peak) in meters.iter().enumerate() {
+                        let value = graph
+                            .mixer
+                            .stem(i)
+                            .unwrap()
+                            .iter()
+                            .fold(0f32, |max, v| max.max(v.abs()));
+                        peak.fetch_max(value.to_bits(), Relaxed);
+                    }
+                }
+                for &frame in &buf[..n] {
+                    tx.push(frame).expect("reserved block");
+                }
+                if tx.slots() <= 2048 || n < BLOCK {
+                    if let Some(r) = startup.take() {
+                        let _ = r.send(());
+                    }
+                }
+                if n < BLOCK {
+                    break;
+                }
+            }
+            Ok(())
+        });
+        let mut p = Self {
+            feedback: performance::Feedback::new(feedback),
+            peaks,
+            quantum: s.quantum,
+            slots: s
+                .tracks
+                .iter()
+                .map(|t| {
+                    (0..t.lane.slot_count())
+                        .map(|j| t.lane.slot(j).is_some())
+                        .collect()
+                })
+                .collect(),
+            bpm: s.bpm,
+            stream: None,
+            stats,
+            worker: Some(worker),
+            changes,
+            start,
+            end: s.end(),
+            cycle,
+        };
+        if primed.recv_timeout(Duration::from_secs(3)).is_err() {
+            drop(rx);
+            p.stop()?;
+            bail!("Could not prime playback");
+        }
+        // ALSA can invoke the callback during construction, before play().
+        let stream = match fmt {
+            SampleFormat::F32 => output::<f32>(&d, &c, rx, p.stats.clone()),
+            SampleFormat::I16 => output::<i16>(&d, &c, rx, p.stats.clone()),
+            _ => output::<i32>(&d, &c, rx, p.stats.clone()),
+        }?;
+        p.stream = Some(stream);
+        p.stream.as_ref().unwrap().play()?;
+        Ok(p)
+    }
+    pub fn update(&self, s: &Session) {
+        let _ = self.changes.send(Update::Master(s.master));
+        for (i, t) in s.tracks.iter().enumerate() {
+            let l = &t.lane;
+            let _ = self.changes.send(Update::Strip(
+                i,
+                Controls {
+                    volume: l.volume,
+                    pan: l.pan,
+                    mute: l.mute,
+                    solo: l.solo,
+                },
+            ));
+        }
+    }
+    pub fn position(&self) -> u64 {
+        let at = self.start + self.stats.frames.load(Relaxed);
+        if self.cycle {
+            at % self.end
+        } else {
+            at.min(self.end)
+        }
+    }
+    pub fn done(&self) -> bool {
+        self.stats.finished.load(Relaxed) || self.stats.failed.load(Relaxed)
+    }
+    pub fn track_peak(&self, i: usize) -> f32 {
+        self.peaks
+            .get(i)
+            .map_or(0., |p| f32::from_bits(p.swap(0, Relaxed)))
+    }
+    pub fn meter(&self) -> (f32, u64) {
+        (
+            f32::from_bits(self.stats.peak.swap(0, Relaxed)),
+            self.stats.underruns.load(Relaxed),
+        )
+    }
+    pub fn stop(&mut self) -> Result<()> {
+        self.stream.take();
+        if let Some(w) = self.worker.take() {
+            w.join().map_err(|_| anyhow!("Playback worker failed"))??;
+        }
+        ensure!(!self.stats.failed.load(Relaxed), "Audio output interrupted");
+        Ok(())
+    }
+}
+impl Drop for Playback {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+fn input<T: SizedSample>(
+    d: &Device,
+    c: &StreamConfig,
+    mut tx: Producer<Frame>,
+    mut monitor: Option<Producer<Frame>>,
+    stats: Arc<Stats>,
+) -> Result<Stream>
+where
+    f32: FromSample<T>,
+{
+    let error = stats.clone();
+    let ch = c.channels as usize;
+    Ok(d.build_input_stream(
+        c,
+        move |data: &[T], _| {
+            if stats.failed.load(Relaxed) {
+                return;
+            }
+            let mut peak = 0f32;
+            for frame in data.chunks_exact(ch) {
+                let l = f32::from_sample(frame[0]);
+                let r = f32::from_sample(frame[ch - 1]);
+                if !l.is_finite() || !r.is_finite() || tx.push([l, r]).is_err() {
+                    stats.failed.store(true, Relaxed);
+                    return;
+                }
+                if let Some(queue) = &mut monitor {
+                    // Monitor dropouts must never interrupt the recorded take.
+                    let _ = queue.push([l * 0.5, r * 0.5]);
+                }
+                peak = peak.max(l.abs()).max(r.abs());
+            }
+            stats.advance(data.len() / ch, peak);
+        },
+        move |_| error.failed.store(true, Relaxed),
+        None,
+    )?)
+}
+
+fn write_take(file: File, mut rx: Consumer<Frame>, stats: &Stats) -> Result<()> {
+    let mut wav = WavWriter::new(BufWriter::new(&file), session::spec())?;
+    loop {
+        match rx.pop() {
+            Ok([l, r]) => {
+                wav.write_sample(l)?;
+                wav.write_sample(r)?;
+                if wav.duration() % RATE == 0 {
+                    wav.flush()?;
+                    file.sync_data()?;
+                }
+                if wav.duration() as u64 >= MAX_FRAMES {
+                    stats.failed.store(true, Relaxed);
+                    break;
+                }
+            }
+            Err(_) if rx.is_abandoned() && rx.slots() == 0 => break,
+            Err(_) => thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    wav.finalize()?;
+    file.sync_all()?;
+    Ok(())
+}
+
+struct Monitor {
+    stream: Stream,
+    stats: Arc<Stats>,
+}
+impl Monitor {
+    fn open() -> Result<(Self, Producer<Frame>)> {
+        let (d, c, fmt) = device(false)?;
+        let (tx, rx) = RingBuffer::new(2048);
+        let stats = Arc::new(Stats::default());
+        let stream = match fmt {
+            SampleFormat::F32 => output::<f32>(&d, &c, rx, stats.clone()),
+            SampleFormat::I16 => output::<i16>(&d, &c, rx, stats.clone()),
+            _ => output::<i32>(&d, &c, rx, stats.clone()),
+        }
+        .context("Monitor output unavailable. Disable monitoring or use a shared output")?;
+        Ok((Self { stream, stats }, tx))
+    }
+}
+pub struct Recording {
+    monitor: Option<Monitor>,
+    pub start: u64,
+    pub path: PathBuf,
+    stream: Option<Stream>,
+    worker: Option<JoinHandle<Result<()>>>,
+    stats: Arc<Stats>,
+}
+impl Recording {
+    pub fn start(dir: &Path, start: u64, listen: bool) -> Result<Self> {
+        let (d, c, fmt) = device(true)?;
+        let (monitor, feed) = if listen {
+            let (m, tx) = Monitor::open()?;
+            (Some(m), Some(tx))
+        } else {
+            (None, None)
+        };
+        let stats = Arc::new(Stats::default());
+        let (tx, rx) = RingBuffer::new(RATE as usize * 2);
+        let stream = match fmt {
+            SampleFormat::F32 => input::<f32>(&d, &c, tx, feed, stats.clone()),
+            SampleFormat::I16 => input::<i16>(&d, &c, tx, feed, stats.clone()),
+            _ => input::<i32>(&d, &c, tx, feed, stats.clone()),
+        }?;
+        std::fs::create_dir_all(dir)?;
+        let (file, path) = tempfile::Builder::new()
+            .prefix("Take-")
+            .suffix(".wav")
+            .tempfile_in(dir)?
+            .keep()?;
+        let state = stats.clone();
+        let worker = thread::spawn(move || write_take(file, rx, &state));
+        let take = Self {
+            monitor,
+            start,
+            path,
+            stream: Some(stream),
+            worker: Some(worker),
+            stats,
+        };
+        if let Some(m) = &take.monitor {
+            m.stream.play()?;
+        }
+        take.stream.as_ref().unwrap().play()?;
+        Ok(take)
+    }
+    pub fn position(&self) -> u64 {
+        self.start + self.stats.frames.load(Relaxed)
+    }
+    pub fn peak(&self) -> f32 {
+        f32::from_bits(self.stats.peak.swap(0, Relaxed))
+    }
+    pub fn monitor_failed(&self) -> bool {
+        self.monitor
+            .as_ref()
+            .is_some_and(|m| m.stats.failed.load(Relaxed))
+    }
+    pub fn failed(&self) -> bool {
+        self.stats.failed.load(Relaxed) || self.worker.as_ref().is_some_and(|w| w.is_finished())
+    }
+    pub fn stop(&mut self) -> Result<()> {
+        self.stream.take();
+        if let Some(w) = self.worker.take() {
+            w.join().map_err(|_| anyhow!("Take writer failed"))??;
+        }
+        ensure!(
+            !self.stats.failed.load(Relaxed),
+            "Input interrupted or overrun. Check the partial take."
+        );
+        Ok(())
+    }
+}
+impl Drop for Recording {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}

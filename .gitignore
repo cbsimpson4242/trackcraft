@@ -1,6 +1,7 @@
 /dist/
 /reference.html
 *.trackcraft
+*.tcs
 *.wav
 *.log
 /.work/
@@ -12,3 +13,4 @@ trackcraft-clock.json
 
 /tools/trackcraft-clap
 /native/target/
+/desktop/target/

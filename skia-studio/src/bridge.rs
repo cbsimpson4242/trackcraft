@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use crate::session::Session;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Devices,
+    Mixer,
+    Notes,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Play,
+    Stop,
+    Loop,
+    Save,
+    Export,
+    Undo,
+    Redo,
+    Snap,
+    ZoomIn,
+    ZoomOut,
+    Fit,
+    Split,
+    Duplicate,
+    Delete,
+    Tab(Tab),
+    Select(usize),
+    Mute(usize),
+    Solo(usize),
+    Volume(usize),
+    Pan(usize),
+    Master,
+    ToggleFx(usize),
+    Amount(usize),
+    Feedback(usize),
+    Mix(usize), // all 4 by device index on selected track
+    Seek,
+    Clip(usize, usize),
+    Left(usize, usize),
+    Right(usize, usize), // track, clip
+    Note(u8, u8),        // step 0..15, MIDI pitch
+    ScrollUp,
+    ScrollDown,
+    Previous,
+    Next, // first track up/down, scroll time left/right
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    pub action: Action,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+pub struct View<'a> {
+    pub session: &'a Session,
+    pub title: &'a str,
+    pub status: &'a str,
+    pub selected: usize,
+    pub clip: usize,
+    pub tab: Tab,
+    pub playing: bool,
+    pub looping: bool,
+    pub snap: bool,
+    pub dirty: bool,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub cursor: u64,
+    pub start: u64,
+    pub span: u64,    // timeline frames, absolute playhead, viewport start & length
+    pub first: usize, // top visible track
+    pub peaks: &'a [f32],
+    pub master_peak: f32, // linear, pre-smoothed
+    pub hover: Option<Action>,
+    pub active: Option<Action>,
+}

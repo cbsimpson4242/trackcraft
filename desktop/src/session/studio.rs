@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::*;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Voice {
+    #[default]
+    Sine,
+    Triangle,
+    Saw,
+    Square,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Device {
+    pub fx: Fx,
+    pub enabled: bool,
+    pub amount: f64,
+    pub feedback: f64,
+    pub mix: f64,
+}
+
+impl Device {
+    pub fn new(fx: Fx) -> Self {
+        Self {
+            fx,
+            enabled: true,
+            amount: match fx {
+                Fx::Filter => 2400.,
+                Fx::Drive => 5.,
+                Fx::Delay => 0.75,
+                Fx::Dry => 0.,
+            },
+            feedback: 32.,
+            mix: 24.,
+        }
+    }
+    fn valid(&self) -> bool {
+        let range = match self.fx {
+            Fx::Filter => 30.0..=20000.,
+            Fx::Drive => 0.0..=24.,
+            Fx::Delay => 0.0625..=2.,
+            Fx::Dry => return false,
+        };
+        range.contains(&self.amount)
+            && (0.0..=85.).contains(&self.feedback)
+            && (0.0..=100.).contains(&self.mix)
+    }
+}
+impl Lane {
+    pub fn slot_count(&self) -> usize {
+        self.slots.as_ref().map_or(self.clips.len(), Vec::len)
+    }
+    pub fn slot(&self, i: usize) -> Option<&Clip> {
+        match &self.slots {
+            None => self.clips.get(i),
+            Some(bank) => bank.get(i)?.as_ref(),
+        }
+    }
+    pub(super) fn valid_studio_settings(&self) -> bool {
+        self.slots.as_ref().is_none_or(|bank| bank.len() <= 16)
+            && self.chain.len() <= 8
+            && self.chain.iter().all(Device::valid)
+            && (0.0..=1.).contains(&self.depth)
+            && (0.0..=1.).contains(&self.pan_depth)
+            && (0.125..=16.).contains(&self.period)
+            && self.swing <= 60
+    }
+}
+
+impl Session {
+    pub fn set_slot(&mut self, track: usize, slot: usize, clip: Option<usize>) -> Result<()> {
+        ensure!(slot < 16, "Choose a slot from 1 to 16");
+        let lane = &mut self.tracks.get_mut(track).context("Choose a track")?.lane;
+        let entry = clip
+            .map(|i| {
+                lane.clips
+                    .get(i)
+                    .cloned()
+                    .context("Select a clip on this track")
+            })
+            .transpose()?;
+        // Freeze the other slots on the first manual edit. Never alter placements.
+        let bank = lane
+            .slots
+            .get_or_insert_with(|| lane.clips.iter().take(16).cloned().map(Some).collect());
+        bank.resize(16, None);
+        bank[slot] = entry;
+        Ok(())
+    }
+
+    pub fn revoice(
+        &mut self,
+        track: usize,
+        notes: Vec<(u8, u8, u8)>,
+        voice: Voice,
+        swing: u8,
+    ) -> Result<()> {
+        let t = self.tracks.get_mut(track).context("Select a synth lane")?;
+        ensure!(!t.lane.notes.is_empty(), "Select a synth lane");
+        ensure!(
+            !t.lane.has_appended_audio
+                && t.lane.effect_print.is_none()
+                && t.media.frames <= u64::from(RATE) * 8,
+            "Source has extra or printed audio. Render a new synth lane instead"
+        );
+        // Preserve the original bar duration, even after grid tempo changes.
+        let rendered = render_bar(t.media.frames as usize, notes, voice, swing)?;
+        t.media = rendered.media;
+        t.lane.notes = rendered.lane.notes;
+        t.lane.voice = voice;
+        t.lane.swing = swing;
+        t.lane.effect_print = None;
+        Ok(())
+    }
+}
+
+pub fn synth(bpm: u32, notes: Vec<(u8, u8, u8)>, voice: Voice, swing: u8) -> Result<Track> {
+    ensure!((30..=300).contains(&bpm), "Tempo outside range");
+    let mut t = render_bar(((RATE * 240 + bpm / 2) / bpm) as usize, notes, voice, swing)?;
+    t.lane.name = format!("Synth • {bpm} BPM");
+    Ok(t)
+}
+
+// Smooth discontinuities over one sample either side of a wrap (polyBLEP).
+fn edge(p: f32, step: f32) -> f32 {
+    if p < step {
+        -(p / step - 1.).powi(2)
+    } else if p > 1. - step {
+        ((p - 1.) / step + 1.).powi(2)
+    } else {
+        0.
+    }
+}
+fn render_bar(frames: usize, notes: Vec<(u8, u8, u8)>, voice: Voice, swing: u8) -> Result<Track> {
+    ensure!(
+        frames >= 16 && swing <= 60 && !notes.is_empty() && edits::valid_notes(&notes),
+        "Choose valid notes and swing"
+    );
+    let boundary = |step: usize| (frames * (step * 100 + (step % 2) * swing as usize) + 800) / 1600;
+    let mut bar = vec![0f32; frames];
+    for &(step, key, velocity) in &notes {
+        let delta = 440. * 2f32.powf((key as f32 - 69.) / 12.) / RATE as f32;
+        let samples = &mut bar[boundary(step as usize)..boundary(step as usize + 1)];
+        let len = samples.len();
+        for (i, x) in samples.iter_mut().enumerate() {
+            let p = (i as f32 * delta).fract();
+            let value = match voice {
+                Voice::Sine => (std::f32::consts::TAU * p).sin(),
+                Voice::Triangle => 1. - 4. * (p - 0.5).abs(),
+                Voice::Saw => 2. * p - 1. - edge(p, delta),
+                Voice::Square => {
+                    (if p < 0.5 { 1. } else { -1. }) + edge(p, delta)
+                        - edge((p + 0.5).fract(), delta)
+                }
+            };
+            let env = (i as f32 / 96.).min(1.) * ((len - i - 1) as f32 / 480.).min(1.);
+            *x += value * env * velocity as f32 / 400.;
+        }
+    }
+    let mut t = create("Synth".into(), |out| {
+        for x in bar {
+            let y = x.tanh();
+            out.write_sample(y)?;
+            out.write_sample(y)?;
+        }
+        Ok(())
+    })?;
+    t.lane.notes = notes;
+    t.lane.voice = voice;
+    t.lane.swing = swing;
+    Ok(t)
+}

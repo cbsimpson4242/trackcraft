@@ -4,6 +4,14 @@ A command line audio engine for TrackCraft on Linux. It renders `.trackcraft` pr
 
 The engine streams. Clips open an FFmpeg decoder just before they start and close it as soon as they end. Memory use therefore does not grow with the length of the mix, and a one-hour mix built from hour-long sources renders at roughly 100–200× realtime on a desktop CPU.
 
+## Reusable engine
+
+The `trackcraft_native` Rust library backs both `play` and `render`. Prepare a [BlockMixer](src/mixer.rs) off-thread for one sample rate, fixed block size and set of mono/stereo track buses. `process` consumes aligned track inputs, runs inserts, panning, room returns and summing, and exposes post-master stems. Inputs are cleared between blocks. Use only the valid prefix of a zero-padded final block.
+
+For a callback-style driver, `process_timeline` uses a [frame transport](src/transport.rs) to fill that same mixer from prepared audio. A loop can wrap several times in one block. Readers must be non-blocking and retryable; on a miss, silence the device block and count the underrun. Seek changes the source position, not the insert history. For a cold start prepare a fresh graph. Control changes apply at block boundaries without smoothing yet.
+
+The [block tests](tests/blocks.rs) simulate device requests, and the [CLI tests](tests/cli.rs) compare those samples to a reopened two-track float export. The streaming CLI still performs blocking media and sink I/O outside the mixer. It is **not** a desktop device callback or a full-duplex workstation. See the [desktop requirements](../docs/native-daw.md).
+
 ## Build and test
 
 ```sh

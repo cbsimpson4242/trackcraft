@@ -1,0 +1,765 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use crate::{
+    audio::{self, Playback},
+    bridge::{Action, Action::*, Hit, Tab, View},
+    session::{self, Device, Fx, Session, Voice, MAX_FRAMES, RATE},
+};
+use anyhow::{ensure, Context, Result};
+use std::{
+    path::{Path, PathBuf},
+    thread::JoinHandle,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+const HISTORY: usize = 32;
+
+fn rack(i: usize) -> Vec<Device> {
+    let mut filter = Device::new(Fx::Filter);
+    filter.amount = [1850., 8400., 860., 4200., 16500., 2900.][i % 6];
+    let mut drive = Device::new(Fx::Drive);
+    drive.amount = 3.5;
+    drive.enabled = i == 0 || i == 2;
+    let mut delay = Device::new(Fx::Delay);
+    delay.enabled = matches!(i, 0 | 3 | 5);
+    delay.mix = 18.;
+    vec![filter, drive, delay]
+}
+fn demo() -> Result<Session> {
+    let mut s = Session::demo()?;
+    let arp = vec![
+        (0, 60, 104),
+        (2, 67, 78),
+        (3, 63, 85),
+        (5, 70, 91),
+        (6, 67, 74),
+        (8, 63, 98),
+        (10, 67, 82),
+        (11, 65, 92),
+        (13, 63, 78),
+        (15, 62, 85),
+    ];
+    let bells = vec![
+        (0, 67, 72),
+        (4, 65, 60),
+        (7, 70, 84),
+        (10, 67, 66),
+        (14, 63, 77),
+    ];
+    s.tracks
+        .insert(0, session::synth(120, arp, Voice::Saw, 12)?);
+    s.tracks
+        .push(session::synth(120, bells, Voice::Triangle, 22)?);
+    s.master = 0.57;
+    let bar = RATE as u64 * 2;
+    for (i, t) in s.tracks.iter_mut().enumerate() {
+        let l = &mut t.lane;
+        l.name = [
+            "Prism Arp",
+            "Deep Kick",
+            "Sub Bass",
+            "Glass Chords",
+            "Closed Hats",
+            "Bell Echo",
+        ][i]
+            .into();
+        l.volume = [0.58, 0.8, 0.69, 0.52, 0.66, 0.57][i];
+        l.pan = [-0.09, 0., 0., 0.16, 0.24, -0.27][i];
+        l.chain = rack(i);
+        let source = l.clips[0].clone();
+        l.clips.clear();
+        for b in 0..8 {
+            if matches!(
+                (i, b),
+                (0, 6) | (1, 0) | (2, 0 | 1) | (3, 3) | (4, 0 | 1 | 4) | (5, 0 | 1 | 2 | 5 | 6)
+            ) {
+                continue;
+            }
+            let mut c = source.clone();
+            c.start = b * bar;
+            c.offset = c.start % t.media.frames;
+            c.len = bar;
+            l.clips.push(c);
+        }
+    }
+    Ok(s)
+}
+#[derive(Clone)]
+struct Revision {
+    session: Session,
+    track: usize,
+    clip: usize,
+    id: u64,
+}
+struct Drag {
+    hit: Hit,
+    x: f32,
+    y: f32,
+    base: Revision,
+    changed: bool,
+}
+type OutputJob = JoinHandle<Result<(PathBuf, Option<u64>)>>;
+
+pub struct Studio {
+    now: Revision,
+    serial: u64,
+    saved: u64,
+    undo: Vec<Revision>,
+    redo: Vec<Revision>,
+    title: String,
+    pub status: String,
+    tab: Tab,
+    looping: bool,
+    snap: bool,
+    start: u64,
+    span: u64,
+    first: usize,
+    cursor: u64,
+    play: Option<Playback>,
+    drag: Option<Drag>,
+    pub hover: Option<Action>,
+    pub hits: Vec<Hit>,
+    peaks: Vec<f32>,
+    master_peak: f32,
+    meter_time: Instant,
+    job: Option<OutputJob>,
+}
+impl Studio {
+    pub fn new(path: Option<&Path>) -> Result<Self> {
+        let (session, title) = if let Some(p) = path {
+            let name = p
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            if p.extension().is_some_and(|s| s == "tcs") {
+                (Session::open(p)?, name)
+            } else {
+                let mut t = session::import(p)?;
+                t.lane.chain = rack(0);
+                for d in &mut t.lane.chain {
+                    d.enabled = false
+                }
+                (
+                    Session {
+                        tracks: vec![t],
+                        ..Default::default()
+                    },
+                    name,
+                )
+            }
+        } else {
+            (demo()?, "After Hours".into())
+        };
+        ensure!(
+            !session.tracks.is_empty() && session.end() > 0,
+            "No audio in this session"
+        );
+        let span = session.end();
+        let count = session.tracks.len();
+        Ok(Self {
+            now: Revision {
+                session,
+                track: 0,
+                clip: 0,
+                id: 0,
+            },
+            title,
+            serial: 0,
+            saved: 0,
+            undo: vec![],
+            redo: vec![],
+            tab: Tab::Devices,
+            looping: true,
+            snap: true,
+            status: "Space to play   •   Drag clip edges to trim   •   Drop audio to add a track"
+                .into(),
+            first: 0,
+            cursor: 0,
+            start: 0,
+            span,
+            play: None,
+            drag: None,
+            hover: None,
+            hits: vec![],
+            peaks: vec![0.; count],
+            master_peak: 0.,
+            meter_time: Instant::now(),
+            job: None,
+        })
+    }
+    pub fn view(&self) -> View<'_> {
+        View {
+            session: &self.now.session,
+            title: &self.title,
+            status: &self.status,
+            selected: self.now.track,
+            clip: self.now.clip,
+            tab: self.tab,
+            playing: self.play.is_some(),
+            looping: self.looping,
+            snap: self.snap,
+            dirty: self.dirty(),
+            can_undo: !self.undo.is_empty(),
+            can_redo: !self.redo.is_empty(),
+            cursor: self.cursor,
+            start: self.start,
+            span: self.span,
+            first: self.first,
+            peaks: &self.peaks,
+            master_peak: self.master_peak,
+            hover: self.hover,
+            active: self.drag.as_ref().map(|d| d.hit.action),
+        }
+    }
+    pub fn dirty(&self) -> bool {
+        self.now.id != self.saved
+    }
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+    pub fn animating(&self) -> bool {
+        self.play.is_some() || self.master_peak > 0.001 || self.peaks.iter().any(|v| *v > 0.001)
+    }
+    pub fn tick(&mut self) -> Result<()> {
+        if self.job.as_ref().is_some_and(|j| j.is_finished()) {
+            let (path, id) = self
+                .job
+                .take()
+                .unwrap()
+                .join()
+                .map_err(|_| anyhow::anyhow!("Output worker stopped"))??;
+            if let Some(id) = id {
+                self.saved = id
+            }
+            self.status = format!(
+                "{}   •   ~/Music/TrackCraft/Skia/{}",
+                if id.is_some() { "Saved" } else { "Exported" },
+                path.file_name().unwrap().to_string_lossy()
+            );
+        }
+        let decay = (-5.0 * self.meter_time.elapsed().as_secs_f32()).exp();
+        self.meter_time = Instant::now();
+        for (i, m) in self.peaks.iter_mut().enumerate() {
+            *m = (*m * decay).max(self.play.as_ref().map_or(0., |p| p.track_peak(i)))
+        }
+        self.master_peak *= decay;
+        if let Some(p) = &self.play {
+            if !self.drag.as_ref().is_some_and(|d| d.hit.action == Seek) {
+                self.cursor = p.position();
+            }
+            let (peak, under) = p.meter();
+            self.master_peak = self.master_peak.max(peak);
+            if under > 0 && self.status.starts_with("Playing") {
+                self.status = format!("Playing   •   {under} buffer underruns")
+            }
+            if p.done() {
+                self.pause()?;
+                self.cursor = 0;
+                self.status = "Stopped".into();
+            }
+            if self.cursor < self.start || self.cursor >= self.start + self.span {
+                self.start = self
+                    .cursor
+                    .min(self.now.session.end().saturating_sub(self.span));
+            }
+        }
+        Ok(())
+    }
+    fn pause(&mut self) -> Result<()> {
+        if let Some(mut p) = self.play.take() {
+            self.cursor = p.position();
+            p.stop()?;
+        }
+        Ok(())
+    }
+    fn start_playing(&mut self) -> Result<()> {
+        if self.cursor >= self.now.session.end() {
+            self.cursor = 0
+        }
+        self.play = Some(
+            Playback::start(&self.now.session, self.cursor, self.looping)
+                .context("Check the default 48 kHz output")?,
+        );
+        self.status = "Playing   •   Space to pause".into();
+        Ok(())
+    }
+    fn rebuild(&mut self) -> Result<()> {
+        if self.play.is_some() {
+            self.pause()?;
+            self.start_playing()?
+        }
+        Ok(())
+    }
+    fn update_mix(&self) {
+        if let Some(p) = &self.play {
+            p.update(&self.now.session)
+        }
+    }
+    fn tidy(&mut self) {
+        let s = &self.now.session;
+        self.first = self.first.min(s.tracks.len().saturating_sub(6));
+        self.peaks.resize(s.tracks.len(), 0.);
+        self.cursor = self.cursor.min(s.end());
+        self.start = self.start.min(s.end().saturating_sub(self.span));
+    }
+    fn commit(&mut self, base: Revision) {
+        if self.undo.len() == HISTORY {
+            self.undo.remove(0);
+        }
+        self.undo.push(base);
+        self.redo.clear();
+        self.serial += 1;
+        self.now.id = self.serial;
+        self.tidy();
+    }
+    pub fn hit(&self, x: f32, y: f32) -> Option<Hit> {
+        self.hits
+            .iter()
+            .rev()
+            .find(|h| x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h)
+            .copied()
+    }
+    fn grid(&self, frames: f64) -> u64 {
+        let step = if self.snap {
+            RATE as f64 * 15. / self.now.session.bpm as f64
+        } else {
+            1.
+        };
+        ((frames / step).round() * step)
+            .round()
+            .clamp(0., MAX_FRAMES as f64) as u64
+    }
+    fn ruler(&self) -> Option<Hit> {
+        self.hits.iter().find(|h| h.action == Seek).copied()
+    }
+    fn at(&self, x: f32) -> u64 {
+        let Some(h) = self.ruler() else {
+            return self.cursor;
+        };
+        self.grid(self.start as f64 + ((x - h.x) / h.w).clamp(0., 1.) as f64 * self.span as f64)
+            .min(self.now.session.end())
+    }
+    pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
+        self.release()?;
+        if let Some(hit) = self.hit(x, y) {
+            // SDL can batch a click with undo, deletion or track selection.
+            // Never use indices from a previous frame after its target is gone.
+            let tracks = &self.now.session.tracks;
+            match hit.action {
+                Left(i, j) | Right(i, j) | Clip(i, j)
+                    if tracks.get(i).is_none_or(|t| j >= t.lane.clips.len()) =>
+                {
+                    return Ok(())
+                }
+                Volume(i) | Pan(i) | Select(i) | Mute(i) | Solo(i) if i >= tracks.len() => {
+                    return Ok(())
+                }
+                ToggleFx(i) | Amount(i) | Mix(i) | Feedback(i)
+                    if i >= tracks[self.now.track].lane.chain.len() =>
+                {
+                    return Ok(())
+                }
+                _ => {}
+            }
+            match hit.action {
+                Clip(i, j) | Left(i, j) | Right(i, j) => {
+                    self.now.track = i;
+                    self.now.clip = j;
+                }
+                Seek => self.cursor = self.at(x),
+                Volume(_) | Pan(_) | Master | Amount(_) | Feedback(_) | Mix(_) => {}
+                a => return self.action(a),
+            }
+            self.drag = Some(Drag {
+                hit,
+                x,
+                y,
+                base: self.now.clone(),
+                changed: false,
+            });
+        }
+        Ok(())
+    }
+    pub fn motion(&mut self, x: f32, y: f32) {
+        self.hover = self.hit(x, y).map(|h| h.action);
+        let Some(d) = &self.drag else { return };
+        let dx = x - d.x;
+        let dy = d.y - y;
+        if !d.changed && dx.abs().max(dy.abs()) < 2. {
+            return;
+        }
+        let a = d.hit.action;
+        let k = self.now.track;
+        let dt = dx as f64 * self.span as f64 / self.ruler().map_or(1., |h| h.w.max(1.)) as f64;
+        let travel = if d.hit.h > 130. && matches!(a, Volume(_) | Master) {
+            d.hit.h - 24.
+        } else {
+            155.
+        };
+        let delta = (dy / travel) as f64;
+        let base = &d.base.session;
+        match a {
+            Seek => self.cursor = self.at(x),
+            Clip(i, j) | Left(i, j) | Right(i, j) => {
+                let t = &base.tracks[i];
+                let c = &t.lane.clips[j];
+                let mut out = c.clone();
+                match a {
+                    Left(..) => {
+                        let start = self
+                            .grid(c.start as f64 + dt)
+                            .clamp(c.start.saturating_sub(c.offset), c.end() - 1);
+                        out.offset = c.offset + start - c.start;
+                        out.len = c.end() - start;
+                        out.start = start;
+                    }
+                    Right(..) => {
+                        out.len = self
+                            .grid(c.end() as f64 + dt)
+                            .saturating_sub(c.start)
+                            .clamp(1, (t.media.frames - c.offset).min(MAX_FRAMES - c.start))
+                    }
+                    _ => out.start = self.grid(c.start as f64 + dt).min(MAX_FRAMES - c.len),
+                }
+                self.now.session.tracks[i].lane.clips[j] = out;
+            }
+            Volume(i) => {
+                self.now.session.tracks[i].lane.volume =
+                    (base.tracks[i].lane.volume + delta * 2.).clamp(0., 2.)
+            }
+            Pan(i) => {
+                self.now.session.tracks[i].lane.pan = (base.tracks[i].lane.pan
+                    + dx as f64 / ((d.hit.w - 8.) as f64 * 0.5).max(1.))
+                .clamp(-1., 1.)
+            }
+            Master => self.now.session.master = (base.master + delta as f32 * 1.5).clamp(0., 1.5),
+            Amount(i) | Feedback(i) | Mix(i) => {
+                let before = &base.tracks[k].lane.chain[i];
+                let fx = &mut self.now.session.tracks[k].lane.chain[i];
+                match a {
+                    Feedback(_) => fx.feedback = (before.feedback + delta * 85.).clamp(0., 85.),
+                    Mix(_) => fx.mix = (before.mix + delta * 100.).clamp(0., 100.),
+                    _ => {
+                        fx.amount = match fx.fx {
+                            Fx::Filter => {
+                                (before.amount * (20000f64 / 30.).powf(delta)).clamp(30., 20000.)
+                            }
+                            Fx::Drive => (before.amount + delta * 24.).clamp(0., 24.),
+                            Fx::Delay => (before.amount + delta * 2.).clamp(0.0625, 2.),
+                            _ => before.amount,
+                        }
+                    }
+                }
+            }
+            _ => return,
+        }
+        self.drag.as_mut().unwrap().changed = true;
+        if matches!(a, Volume(_) | Pan(_) | Master) {
+            self.update_mix();
+        }
+    }
+    pub fn release(&mut self) -> Result<()> {
+        if let Some(d) = self.drag.take() {
+            let a = d.hit.action;
+            if a == Seek || (!d.changed && matches!(a, Clip(..))) {
+                let target = if a == Seek { self.cursor } else { self.at(d.x) };
+                if self.play.is_some() {
+                    self.pause()?;
+                    self.cursor = target;
+                    self.start_playing()?
+                } else if a != Seek {
+                    self.cursor = self.at(d.x);
+                }
+            } else if d.changed {
+                self.commit(d.base);
+                if !matches!(a, Volume(_) | Pan(_) | Master) {
+                    self.rebuild()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn output(&mut self, save: bool) -> Result<()> {
+        ensure!(!self.busy(), "Wait for the current file to finish");
+        let dir = PathBuf::from(std::env::var_os("HOME").context("Missing home directory")?)
+            .join("Music/TrackCraft/Skia");
+        let id = save.then_some(self.now.id);
+        let s = self.now.session.clone();
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+        let name = format!("Studio-{stamp}.{}", if save { "tcs" } else { "wav" });
+        self.status = if save {
+            "Saving project copy…"
+        } else {
+            "Rendering stereo mix…"
+        }
+        .into();
+        self.job = Some(std::thread::spawn(move || {
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join(name);
+            if save {
+                s.save(&path, false)?
+            } else {
+                audio::export(&s, &path)?
+            }
+            Ok((path, id))
+        }));
+        Ok(())
+    }
+    pub fn home(&mut self) -> Result<()> {
+        self.pause()?;
+        self.start = 0;
+        self.cursor = 0;
+        self.status = "Stopped".into();
+        Ok(())
+    }
+    pub fn drop_file(&mut self, path: &Path) -> Result<()> {
+        ensure!(!self.busy(), "Wait for the file operation");
+        self.release()?;
+        if path.extension().is_some_and(|e| e == "tcs") {
+            ensure!(!self.dirty(), "Save this session before opening another");
+            let next = Self::new(Some(path))?;
+            *self = next;
+            return Ok(());
+        }
+        ensure!(
+            self.now.session.tracks.len() < session::MAX_TRACKS,
+            "Track limit reached"
+        );
+        let mut t = session::import(path)?;
+        let base = self.now.clone();
+        self.now.track = self.now.session.tracks.len();
+        self.now.clip = 0;
+        t.lane.chain = rack(self.now.track);
+        for device in &mut t.lane.chain {
+            device.enabled = false
+        }
+        self.now.session.tracks.push(t);
+        self.first = self.now.track.saturating_sub(5);
+        self.commit(base);
+        self.action(Fit)?;
+        self.rebuild()?;
+        self.status = "Audio added at the beginning of the timeline".into();
+        Ok(())
+    }
+    pub fn action(&mut self, a: Action) -> Result<()> {
+        self.release()?;
+        let i = self.now.track;
+        let j = self.now.clip;
+        let end = self.now.session.end();
+        match a {
+            Play => {
+                if self.play.is_some() {
+                    self.pause()?;
+                    self.status = "Paused".into()
+                } else {
+                    self.start_playing()?
+                }
+            }
+            Stop => self.home()?,
+            Loop => {
+                self.looping = !self.looping;
+                self.rebuild()?;
+            }
+            Save | Export => self.output(a == Save)?,
+            Snap => self.snap = !self.snap,
+            Tab(tab) => self.tab = tab,
+            Fit => {
+                self.start = 0;
+                self.span = end;
+            }
+            ZoomIn | ZoomOut => {
+                let previous = self.span;
+                self.span = if a == ZoomIn {
+                    (previous / 2).max(480).min(end)
+                } else {
+                    (previous * 2).min(end)
+                };
+                let anchor = if (self.start..self.start + previous).contains(&self.cursor) {
+                    self.cursor
+                } else {
+                    self.start + previous / 2
+                };
+                self.start = anchor
+                    .saturating_sub((anchor - self.start) * self.span / previous)
+                    .min(end.saturating_sub(self.span));
+            }
+            Previous => self.start = self.start.saturating_sub(self.span / 3),
+            Next => self.start = (self.start + self.span / 3).min(end.saturating_sub(self.span)),
+            ScrollUp => self.first = self.first.saturating_sub(1),
+            ScrollDown => {
+                self.first = (self.first + 1).min(self.now.session.tracks.len().saturating_sub(6))
+            }
+            Select(track) => {
+                self.now.track = track;
+                self.now.clip = 0;
+            }
+            Undo | Redo => {
+                let step = if a == Undo {
+                    self.undo.pop()
+                } else {
+                    self.redo.pop()
+                };
+                if let Some(r) = step {
+                    let old = std::mem::replace(&mut self.now, r);
+                    if a == Undo {
+                        self.redo.push(old)
+                    } else {
+                        self.undo.push(old)
+                    }
+                    self.tidy();
+                    self.rebuild()?;
+                    self.status = if a == Undo { "Undo" } else { "Redo" }.into()
+                }
+            }
+            _ => {
+                let base = self.now.clone();
+                let s = &mut self.now.session;
+                let lane = &mut s.tracks[i].lane;
+                match a {
+                    Mute(k) => s.tracks[k].lane.mute = !s.tracks[k].lane.mute,
+                    Solo(k) => s.tracks[k].lane.solo = !s.tracks[k].lane.solo,
+                    ToggleFx(n) => lane.chain[n].enabled = !lane.chain[n].enabled,
+                    Split => {
+                        ensure!(
+                            s.tracks[i].split(j, self.cursor),
+                            "Move the playhead inside the selected clip"
+                        );
+                        self.now.clip += 1;
+                    }
+                    Duplicate => {
+                        let mut clip = lane.clips[j].clone();
+                        clip.start = clip.end();
+                        ensure!(clip.end() <= MAX_FRAMES, "Timeline limit reached");
+                        lane.clips.insert(j + 1, clip);
+                        self.now.clip += 1;
+                        if s.end() > end && self.span == end {
+                            self.span = s.end();
+                        }
+                    }
+                    Delete => {
+                        ensure!(lane.clips.len() > 1, "Keep at least one clip per track");
+                        lane.clips.remove(j);
+                        self.now.clip = j.min(lane.clips.len() - 1);
+                    }
+                    Note(step, pitch) => {
+                        let mut notes = lane.notes.clone();
+                        ensure!(!notes.is_empty(), "Choose a synth track to edit notes");
+                        if let Some(n) = notes.iter().position(|p| p.0 == step && p.1 == pitch) {
+                            ensure!(notes.len() > 1, "Keep one note or mute this track");
+                            notes.remove(n);
+                        } else {
+                            notes.push((step, pitch, 96));
+                            notes.sort_unstable();
+                        }
+                        let (voice, swing) = (lane.voice, lane.swing);
+                        s.revoice(i, notes, voice, swing)?;
+                    }
+                    _ => return Ok(()),
+                }
+                self.commit(base);
+                if matches!(a, Mute(_) | Solo(_)) {
+                    self.update_mix()
+                } else {
+                    self.rebuild()?
+                }
+                self.status = match a {
+                    Note(..) => "Pattern updated on every repeat",
+                    Split => "Clip split",
+                    Delete => "Clip removed",
+                    Duplicate => "Clip duplicated",
+                    _ => "Updated",
+                }
+                .into()
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn hit(a: Action, x: f32, w: f32) -> Hit {
+        Hit {
+            action: a,
+            x,
+            y: 0.,
+            w,
+            h: 60.,
+        }
+    }
+    #[test]
+    fn trim_then_move_snap_and_restore() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        let original = a.now.session.tracks[0].lane.clips[0].clone();
+        a.hits = vec![hit(Seek, 0., 800.), hit(Left(0, 0), 0., 6.)];
+        a.press(1., 10.)?;
+        for dx in [5., 12., 25.] {
+            a.motion(1. + dx, 10.)
+        }
+        a.release()?;
+        let c = &a.now.session.tracks[0].lane.clips[0];
+        assert_eq!((c.start, c.offset, c.end()), (24000, 24000, original.end()));
+        assert_eq!(a.undo.len(), 1);
+        a.action(Undo)?;
+        assert_eq!(a.now.session.tracks[0].lane.clips[0], original);
+        assert!(!a.dirty());
+        a.action(Redo)?;
+        a.hits = vec![hit(Seek, 0., 800.), hit(Clip(0, 0), 25., 75.)];
+        a.press(55., 8.)?;
+        a.motion(158., 8.);
+        a.release()?;
+        let c = &a.now.session.tracks[0].lane.clips[0];
+        assert_eq!((c.start, c.offset), (120000, 24000));
+        Ok(())
+    }
+    #[test]
+    fn split_duplicate_delete_and_zoom() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        assert!(a.action(Split).is_err());
+        a.cursor = 48000;
+        a.action(Split)?;
+        a.action(Duplicate)?;
+        a.action(Delete)?;
+        assert_eq!(a.now.session.tracks[0].lane.clips[1].offset, 48000);
+        a.action(ZoomIn)?;
+        assert_eq!((a.start, a.span), (24000, 384000));
+        a.action(Fit)?;
+        assert_eq!(a.start, 0);
+        Ok(())
+    }
+    #[test]
+    fn controls_reach_audio_and_session() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        let folder = tempfile::tempdir()?;
+        let wave = |a: &Studio, suffix: &str| -> Result<Vec<u8>> {
+            let p = folder.path().join(format!("{suffix}.wav"));
+            audio::export(&a.now.session, &p)?;
+            Ok(std::fs::read(p)?)
+        };
+        let first = wave(&a, "first")?;
+        a.hits = vec![hit(Amount(0), 0., 50.)];
+        a.press(5., 35.)?;
+        a.motion(5., 125.);
+        a.release()?;
+        let next = wave(&a, "second")?;
+        assert!(first != next);
+        a.action(Undo)?;
+        assert!(first == wave(&a, "restored")?);
+        a.action(Note(1, 61))?;
+        a.action(Mute(1))?;
+        a.action(Solo(0))?;
+        a.action(ToggleFx(2))?;
+        let path = folder.path().join("demo.tcs");
+        a.now.session.save(&path, false)?;
+        let saved = Studio::new(Some(&path))?;
+        assert!(saved.now.session.tracks[0]
+            .lane
+            .notes
+            .contains(&(1, 61, 96)));
+        assert!(saved.now.session.tracks[1].lane.mute && saved.now.session.tracks[0].lane.solo);
+        assert!(!saved.now.session.tracks[0].lane.chain[2].enabled);
+        assert!(wave(&a, "edited")? == wave(&saved, "saved")?);
+        Ok(())
+    }
+}

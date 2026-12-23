@@ -14,12 +14,14 @@ jobs:
       - run: python3 package.py
       - run: python3 -m unittest discover -s tools/tests -v
       - run: cargo test --locked --manifest-path native/Cargo.toml
+      - run: cargo test --locked --manifest-path desktop/Cargo.toml
       - run: mkdir -p dist/qa && node tests/check.mjs dist/TrackCraft.html && python3 tests/bridge.py
         env:
           ARTIFACTS: dist/qa
           CHROMIUM: google-chrome
       - run: |
           RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --locked --manifest-path native/Cargo.toml
+          RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --locked --manifest-path desktop/Cargo.toml
           TRACKCRAFT_NATIVE=native/target/release/trackcraft-native python3 package.py
           python3 tests/distribution.py
           python3 tests/room.py native/target/release/trackcraft-native dist/qa
