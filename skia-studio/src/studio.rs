@@ -22,6 +22,8 @@ mod mix;
 mod panels;
 #[path = "studio/sound.rs"]
 mod sound;
+#[path = "studio/timeline.rs"]
+mod timeline;
 use panels::*;
 fn midi_path(p: &Path) -> bool {
     p.extension()
@@ -118,6 +120,7 @@ type OutputJob = JoinHandle<Result<(PathBuf, Option<u64>)>>;
 pub struct Studio {
     panel: Panel,
     midi: midi::MidiState,
+    timeline: timeline::Settings,
     sound: sound::Editor,
     mix: mix::MixState,
     live: launch::Live,
@@ -189,6 +192,7 @@ impl Studio {
         Self {
             panel: Panel::default(),
             midi: Default::default(),
+            timeline: Default::default(),
             sound: Default::default(),
             mix: Default::default(),
             live: Default::default(),
@@ -386,14 +390,15 @@ impl Studio {
             .copied()
     }
     fn grid(&self, frames: f64) -> u64 {
-        let step = if self.snap {
-            RATE as f64 * 15. / self.now.session.bpm as f64
-        } else {
-            1.
-        };
-        ((frames / step).round() * step)
-            .round()
-            .clamp(0., MAX_FRAMES as f64) as u64
+        let x = frames.clamp(0., MAX_FRAMES as f64);
+        if !self.snap {
+            return x.round() as u64;
+        }
+        let segment = self.now.session.section(x as u64);
+        let step = RATE as f64 * 15. / segment.bpm as f64;
+        let grid =
+            segment.frame + (((x - segment.frame as f64) / step).round() * step).round() as u64;
+        grid.min(segment.end).min(MAX_FRAMES)
     }
     fn ruler(&self) -> Option<Hit> {
         self.hits.iter().find(|h| h.action == Seek).copied()

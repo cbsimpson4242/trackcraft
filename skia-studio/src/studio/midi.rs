@@ -33,8 +33,8 @@ const TARGETS: [(Target, &str); 4] = [
     (Target::Master, "Master"),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Target {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Target {
     Volume,
     Pan,
     Cutoff,
@@ -89,7 +89,7 @@ pub(super) struct MidiState {
     take: Option<Take>,
     target: usize,
     learning: bool,
-    map: Vec<(u8, Target)>,
+    pub(super) map: Vec<(u8, Target)>,
     // One undo step per continuous controller move.
     gesture: Option<(u64, Target)>,
     busy: bool,
@@ -517,7 +517,7 @@ impl Studio {
             return Ok(());
         }
         if index == 0 {
-            let seq = Sequence::new(self.now.session.bpm, 1);
+            let seq = Sequence::new(self.now.session.section(self.cursor).bpm, 1);
             self.add_track(sequence_track("Sequence".into(), seq, Voice::Saw, 0, &[])?)?;
             self.midi.page = 0;
             self.midi.last = None;
@@ -650,7 +650,7 @@ impl Studio {
     fn midi_sampler(&mut self) -> Result<()> {
         let track = &self.now.session.tracks[self.now.track];
         let source = track.excerpt(self.now.clip)?;
-        let mut seq = Sequence::new(self.now.session.bpm, 1);
+        let mut seq = Sequence::new(self.now.session.section(self.cursor).bpm, 1);
         seq.instrument = Instrument::Sampler;
         seq.sample = Some(Sample {
             len: source.len() as u64 / 2,
@@ -774,7 +774,7 @@ impl Studio {
             recorder: Recorder::default(),
             began: Instant::now(),
             anchor: self.cursor,
-            bpm: self.now.session.bpm,
+            bpm: self.now.session.section(self.cursor).bpm,
             synced,
             aligned: false,
             looping,
@@ -800,21 +800,6 @@ impl Studio {
         };
         self.looping |= take.looping;
         for (at, message) in events {
-            if self.live.pads && !self.midi_recording() && !self.recording() && self.drag.is_none()
-            {
-                if let LiveMidi::On {
-                    key: key @ 36..=51,
-                    velocity: 1..,
-                    ..
-                } = message
-                {
-                    self.live.slot = (key - 36) as usize;
-                    self.launch_tool(6, 1)?;
-                }
-            }
-            if self.live.running {
-                continue;
-            }
             let tick = take.tick(at);
             if take.recorder.event(tick, message).is_err() {
                 break;

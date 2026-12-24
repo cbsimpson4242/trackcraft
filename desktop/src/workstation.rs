@@ -90,6 +90,7 @@ fn shortcut(k: K, m: Mod) -> Option<Action> {
         (false, K::F6) => Tab(crate::bridge::Tab::Tools(5)),
         (false, K::F7) => Tab(crate::bridge::Tab::Tools(6)),
         (false, K::F8) => Tab(crate::bridge::Tab::Tools(7)),
+        (false, K::F9) => Tab(crate::bridge::Tab::Tools(8)),
         (true, K::S) => Save,
         (true, K::E) => Export,
         (true, K::Z) if shift => Redo,

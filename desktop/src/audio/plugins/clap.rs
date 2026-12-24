@@ -511,7 +511,7 @@ impl Effect for Clap {
         self.outputs.iter_mut().for_each(Bus::clear);
         self.inputs[0].load(pcm);
         let fixed = (1i64 << 31) as f64;
-        let bar = (clock.beats() / 4.).floor();
+
         let transport = Transport {
             header: Header {
                 size: size_of::<Transport>() as u32,
@@ -530,9 +530,9 @@ impl Effect for Clap {
             loop_end_beats: 0,
             loop_start_seconds: 0,
             loop_end_seconds: 0,
-            bar_start: (bar * 4. * fixed) as i64,
-            bar_number: bar as i32,
-            numerator: 4,
+            bar_start: (clock.bar_start() * fixed) as i64,
+            bar_number: clock.first_bar as i32 + clock.bar() as i32,
+            numerator: clock.meter.into(),
             denominator: 4,
         };
         let inputs = buffers(&mut self.inputs);

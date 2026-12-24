@@ -1132,6 +1132,7 @@ impl Proc {
 
 /// Prepared patch for one track.
 pub struct Rack {
+    origin: f64,
     active: bool,
     modules: Vec<Proc>,
     macros: [f32; 4],
@@ -1148,6 +1149,7 @@ impl Rack {
         let active = patch.enabled && !patch.is_empty();
         Ok(Self {
             active,
+            origin: 0.,
             modules: if active {
                 Proc::chain(&patch.modules, &patch.routes)
             } else {
@@ -1166,14 +1168,32 @@ impl Rack {
         })
     }
 
+    pub(super) fn section(&mut self, s: crate::session::Section) {
+        if !self.active {
+            return;
+        }
+        self.origin = s.beats * 60. * 48000. / s.bpm as f64 - s.frame as f64;
+        for (l, rate) in &mut self.lfos {
+            *rate = l.clock.cycles_per_frame(s.bpm);
+        }
+        self.random.1 = self.random.0.clock.cycles_per_frame(s.bpm);
+    }
     fn sources(&self, frame: u64) -> [f32; 8] {
-        let lfo = |(l, rate): &(Lfo, f64)| l.shape.at(frame as f64 * rate + l.phase as f64);
+        let phase = |c| {
+            frame as f64
+                + if matches!(c, Clock::Beats(_)) {
+                    self.origin
+                } else {
+                    0.
+                }
+        };
+        let lfo = |(l, rate): &(Lfo, f64)| l.shape.at(phase(l.clock) * rate + l.phase as f64);
         let [a, b, c, d] = self.macros;
         [
             lfo(&self.lfos[0]),
             lfo(&self.lfos[1]),
             (self.envelope * self.follow[2]).min(1.),
-            self.random.0.at(frame as f64 * self.random.1),
+            self.random.0.at(phase(self.random.0.clock) * self.random.1),
             a,
             b,
             c,

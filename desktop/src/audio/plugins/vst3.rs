@@ -1024,9 +1024,9 @@ impl Effect for Vst3 {
             project_frame: clock.frame as i64,
             steady_frame: clock.steady,
             beats: clock.beats(),
-            bar: (clock.beats() / 4.).floor() * 4.,
+            bar: clock.bar_start(),
             tempo: clock.bpm,
-            numerator: 4,
+            numerator: clock.meter.into(),
             denominator: 4,
             ..Default::default()
         };

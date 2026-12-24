@@ -482,6 +482,22 @@ impl Host {
             .map(drop)
     }
 
+    pub(super) fn timing(
+        &mut self,
+        at: u64,
+        s: crate::session::Section,
+        reset: bool,
+    ) -> Result<()> {
+        let mut data = at.to_ne_bytes().to_vec();
+        data.extend((s.bpm as f64).to_ne_bytes());
+        data.extend(s.frame.to_ne_bytes());
+        data.extend(s.beats.to_ne_bytes());
+        data.extend((s.bar - 1).to_ne_bytes());
+        data.extend([s.meter, reset as u8]);
+        self.link
+            .request(helper::LOCATE, &data, BLOCK_TIMEOUT)
+            .map(drop)
+    }
     fn snapshot(&mut self, path: PathBuf, id: String, label: String) -> Result<Plugin> {
         let reply = self.link.request(helper::SNAPSHOT, &[], OPEN_TIMEOUT)?;
         let Snapshot { params, state } = serde_json::from_slice(reply)?;

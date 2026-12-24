@@ -24,6 +24,10 @@ extern "C" {
 
 /// Musical position of the current block.
 pub struct Clock {
+    pub meter: u8,
+    pub start: u64,
+    pub offset: f64,
+    pub first_bar: u64,
     pub frame: u64,
     pub bpm: f64,
     /// Never jumps, unlike `frame`.
@@ -31,7 +35,13 @@ pub struct Clock {
 }
 impl Clock {
     pub fn beats(&self) -> f64 {
-        self.frame as f64 * self.bpm / (60. * 48000.)
+        self.offset + (self.frame - self.start) as f64 * self.bpm / (60. * 48000.)
+    }
+    pub fn bar(&self) -> f64 {
+        ((self.beats() - self.offset) / self.meter as f64).floor()
+    }
+    pub fn bar_start(&self) -> f64 {
+        self.offset + self.bar() * self.meter as f64
     }
 }
 
@@ -137,6 +147,10 @@ pub fn run() {
         effect: None,
         scanned: None,
         clock: Clock {
+            meter: 4,
+            start: 0,
+            offset: 0.,
+            first_bar: 0,
             frame: 0,
             bpm: 120.,
             steady: 0,
@@ -251,10 +265,28 @@ impl State {
                 Ok(vec![])
             }
             LOCATE => {
-                ensure!(data.len() == 16, "Invalid plugin position");
+                ensure!(matches!(data.len(), 16 | 42), "Invalid plugin position");
                 self.clock.frame = u64::from_ne_bytes(data[..8].try_into()?);
-                self.clock.bpm = f64::from_ne_bytes(data[8..].try_into()?);
-                effect.reset()?;
+                self.clock.bpm = f64::from_ne_bytes(data[8..16].try_into()?);
+                let (start, offset, bar, meter, reset) = if data.len() == 42 {
+                    (
+                        u64::from_ne_bytes(data[16..24].try_into()?),
+                        f64::from_ne_bytes(data[24..32].try_into()?),
+                        u64::from_ne_bytes(data[32..40].try_into()?),
+                        data[40],
+                        data[41] != 0,
+                    )
+                } else {
+                    (0, 0., 0, 4, true)
+                };
+                ensure!(meter > 0 && self.clock.frame >= start, "Invalid clock");
+                self.clock.meter = meter;
+                self.clock.offset = offset;
+                self.clock.start = start;
+                self.clock.first_bar = bar;
+                if reset {
+                    effect.reset()?;
+                }
                 Ok(vec![])
             }
             SNAPSHOT => {

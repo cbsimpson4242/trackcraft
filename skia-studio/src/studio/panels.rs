@@ -3,7 +3,7 @@ use super::*;
 use crate::bridge::Tool;
 use std::{fs, time::Duration};
 pub(super) const PAGES: &[&str] = &[
-    "Session", "Takes", "Clip", "MIDI", "Launch", "Mix", "Sound", "Help",
+    "Session", "Takes", "Clip", "MIDI", "Launch", "Mix", "Sound", "Help", "Time",
 ];
 pub(super) fn tool(group: &'static str, label: &str, value: impl ToString, active: bool) -> Tool {
     Tool {
@@ -18,7 +18,7 @@ pub(super) fn home() -> Result<PathBuf> {
         std::env::var_os("HOME").context("Missing home directory")?,
     ))
 }
-fn folder(name: &str) -> Result<PathBuf> {
+pub(super) fn folder(name: &str) -> Result<PathBuf> {
     let dir = home()?.join("Music/TrackCraft").join(name);
     fs::create_dir_all(&dir)?;
     Ok(dir)
@@ -63,6 +63,8 @@ impl Studio {
     }
     pub(super) fn replace_session(&mut self, mut next: Self) {
         next.panel.io = self.panel.io.clone();
+        next.panel.compensation = self.panel.compensation;
+        next.midi.map = self.midi.map.clone();
         next.panel.dock = self.panel.dock;
         *self = next;
     }
@@ -432,6 +434,7 @@ impl Studio {
             ],
             2 => self.clip_tools(),
             3 => self.midi_tools(),
+            8 => self.timeline_tools(),
             6 => self.sound_tools(),
             5 => self.mix_tools(),
             4 => self.launch_tools(),
@@ -522,6 +525,7 @@ impl Studio {
             }
             (2, k) => self.clip_tool(k, d)?,
             (3, k) => self.midi_tool(k, d)?,
+            (8, k) => self.timeline_tool(k, d)?,
             (6, k) => self.sound_tool(k, d)?,
             (5, k) => self.mix_tool(k, d)?,
             (4, k) => self.launch_tool(k, d)?,

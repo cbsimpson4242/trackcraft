@@ -18,8 +18,10 @@ mod edits;
 mod midi;
 #[allow(dead_code)]
 mod sequence;
+mod timing;
 #[cfg(test)]
 pub use edits::pattern;
+pub use timing::{Marker, Section};
 mod studio;
 #[allow(unused_imports)]
 pub use midi::{
@@ -154,6 +156,7 @@ pub struct Track {
 
 #[derive(Clone)]
 pub struct Session {
+    pub markers: Vec<Marker>,
     pub meter: u8,
     pub quantum: u32,
     pub tracks: Vec<Track>,
@@ -166,6 +169,8 @@ pub struct Session {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    #[serde(default)]
+    markers: Vec<Marker>,
     #[serde(default = "common_time")]
     meter: u8,
     #[serde(default = "one_beat")]
@@ -386,6 +391,7 @@ impl Default for Session {
         Self {
             tracks: vec![],
             meter: 4,
+            markers: vec![],
             bpm: 120,
             quantum: 1,
             master: 0.8,
@@ -465,6 +471,7 @@ impl Session {
         );
         let mut manifest = Manifest {
             meter: self.meter,
+            markers: self.markers.clone(),
             bpm: self.bpm,
             quantum: self.quantum,
             master: self.master,
@@ -514,6 +521,7 @@ impl Session {
                 && (30..=300).contains(&m.bpm)
                 && (0.0..=1.5).contains(&m.master)
                 && (0.0..=2.0).contains(&m.bus_gain)
+                && timing::valid(&m.markers)
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
                 && m.extra_groups.len() < MAX_TRACKS
                 && m.extra_groups.iter().all(|x| (0.0..=2.).contains(x))
@@ -522,6 +530,7 @@ impl Session {
         );
         let mut session = Self {
             meter: m.meter,
+            markers: m.markers,
             tracks: vec![],
             bpm: m.bpm,
             quantum: m.quantum,

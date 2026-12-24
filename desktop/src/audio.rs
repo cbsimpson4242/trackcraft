@@ -41,7 +41,7 @@ struct Source {
     rack: sound::Rack,
     host: Option<plugins::Host>,
     next: Option<i64>,
-    tempo: f64,
+    sections: Arc<[session::Section]>,
     group: usize,
     gain: f32,
     post: [f32; BLOCK],
@@ -52,7 +52,7 @@ struct Source {
     slots: Option<Vec<Option<session::Clip>>>,
     depth: f32,
     pan_depth: f32,
-    phase_per_frame: f64,
+    radians_per_beat: f64,
     active: Option<Launch>,
     pending: std::collections::VecDeque<Launch>,
     automation: Vec<(u64, f32)>,
@@ -64,9 +64,9 @@ struct Source {
 }
 
 pub struct Graph {
+    sections: Vec<session::Section>,
     quantum: u32,
     end: u64,
-    bpm: u32,
     envelope: [f32; session::MAX_TRACKS],
     routed: bool,
     mixer: BlockMixer,
@@ -86,6 +86,7 @@ impl Graph {
         }
         let mut tracks = vec![];
         let mut sources = vec![];
+        let map: Arc<[session::Section]> = s.sections().into();
         for t in &s.tracks {
             let lane = &t.lane;
             let mut devices = vec![];
@@ -162,7 +163,7 @@ impl Graph {
                 rack: sound::Rack::new(&lane.sound, s.bpm)?,
                 host,
                 next: None,
-                tempo: s.bpm as f64,
+                sections: map.clone(),
                 group: lane.group as usize,
                 gain: s.group_gain(lane.group),
                 post: [1.; BLOCK],
@@ -173,8 +174,7 @@ impl Graph {
                 depth: lane.depth,
                 pan_depth: lane.pan_depth,
                 slots: lane.slots.clone(),
-                phase_per_frame: std::f64::consts::TAU * s.bpm as f64
-                    / (RATE as f64 * 60. * lane.period as f64),
+                radians_per_beat: std::f64::consts::TAU / lane.period as f64,
                 active: None,
                 pending: Default::default(),
                 automation: lane.automation.clone(),
@@ -202,8 +202,8 @@ impl Graph {
         Ok(Self {
             end,
 
+            sections: s.sections(),
             quantum: s.quantum,
-            bpm: s.bpm,
             envelope: [0.; session::MAX_TRACKS],
             routed: sources.iter().any(|s| s.bus),
             mixer,
@@ -306,7 +306,7 @@ impl Stats {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Debug)]
 pub struct AudioConfig {
     pub input: Option<String>,
     pub output: Option<String>,
@@ -427,6 +427,7 @@ enum Update {
 pub struct Playback {
     feedback: performance::Feedback,
     slots: Vec<Vec<bool>>,
+    sections: Vec<session::Section>,
     quantum: u32,
     peaks: Arc<[AtomicU32]>,
     bpm: u32,
@@ -511,6 +512,7 @@ impl Playback {
         let mut p = Self {
             feedback: performance::Feedback::new(feedback),
             peaks,
+            sections: s.sections(),
             quantum: s.quantum,
             slots: s
                 .tracks
@@ -552,6 +554,7 @@ impl Playback {
             || self.end != s.end()
             || self.bpm != s.bpm
             || self.quantum != s.quantum
+            || self.sections != s.sections()
             || self.slots.len() != s.tracks.len()
             || s.tracks.iter().zip(&self.slots).any(|(t, slots)| {
                 t.lane.slot_count() != slots.len()

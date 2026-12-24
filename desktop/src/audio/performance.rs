@@ -47,7 +47,7 @@ impl Playback {
             "Empty slot"
         );
         ensure!(
-            boundary(self.position(), self.bpm, self.quantum) < self.end,
+            mapped(&self.sections, self.position(), self.quantum) < self.end,
             "No launch boundary before arrangement end"
         );
         self.changes
@@ -59,6 +59,10 @@ impl Playback {
     }
 }
 
+fn mapped(map: &[session::Section], at: u64, q: u32) -> u64 {
+    let section = map[map.partition_point(|s| s.frame <= at) - 1];
+    (section.frame + boundary(at - section.frame, section.bpm, q)).min(section.end)
+}
 fn boundary(at: u64, bpm: u32, quantum: u32) -> u64 {
     if quantum == 0 {
         return at;
@@ -82,9 +86,9 @@ impl Graph {
             .filter_map(|s| s.host.as_ref().map(plugins::Host::latency))
             .max()
             .unwrap_or(0);
-        let frame = boundary(
+        let frame = mapped(
+            &self.sections,
             self.cursor.position() as u64 + delay as u64,
-            self.bpm,
             self.quantum,
         );
         if frame >= self.end {
@@ -130,14 +134,11 @@ fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
 impl Source {
     pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let Some(host) = self.host.as_ref() else {
-            return self.input(span, dst);
+            return self.process(span, dst, true);
         };
         let delay = host.latency() as i64;
-        if self.next != Some(span.start) {
-            self.host
-                .as_mut()
-                .unwrap()
-                .locate(span.start as u64, self.tempo)?;
+        let jump = self.next != Some(span.start);
+        if jump {
             // Prime with exactly the declared latency at startup, seeks and loop wraps.
             let mut at = span.start;
             let mut scratch = [0f32; BLOCK * 2];
@@ -145,18 +146,47 @@ impl Source {
                 let n = (span.start + delay - at).min(BLOCK as i64);
                 let buf = &mut scratch[..n as usize * 2];
                 buf.fill(0.);
-                self.input(at..at + n, buf)?;
-                self.host.as_mut().unwrap().process(buf)?;
+                self.process(at..at + n, buf, at == span.start)?;
                 at += n;
             }
         }
-        self.input(span.start + delay..span.end + delay, dst)?;
-        self.host.as_mut().unwrap().process(dst)?;
+        self.process(
+            span.start + delay..span.end + delay,
+            dst,
+            jump && delay == 0,
+        )?;
         self.next = Some(span.end);
         Ok(())
     }
 
-    fn input(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
+    fn process(&mut self, span: std::ops::Range<i64>, dst: &mut [f32], jump: bool) -> Result<()> {
+        let mut at = span.start;
+        while at < span.end {
+            let section =
+                self.sections[self.sections.partition_point(|s| s.frame <= at as u64) - 1];
+            let end = if section.end > MAX_FRAMES {
+                span.end
+            } else {
+                span.end.min(section.end as i64)
+            };
+            let buf = &mut dst[(at - span.start) as usize * 2..(end - span.start) as usize * 2];
+            self.input(at..end, buf, section)?;
+            if let Some(host) = &mut self.host {
+                if (jump && at == span.start) || at as u64 == section.frame {
+                    host.timing(at as u64, section, jump && at == span.start)?;
+                }
+                host.process(buf)?;
+            }
+            at = end;
+        }
+        Ok(())
+    }
+    fn input(
+        &mut self,
+        span: std::ops::Range<i64>,
+        dst: &mut [f32],
+        section: session::Section,
+    ) -> Result<()> {
         let mut at = span.start as u64;
         while at < span.end as u64 {
             while self.pending.front().is_some_and(|e| e.frame <= at) {
@@ -246,7 +276,9 @@ impl Source {
                     automation(&self.pan_curve, frame, self.stepped)
                 };
                 if modulated {
-                    let wave = (frame as f64 * self.phase_per_frame).sin() as f32;
+                    let beats = section.beats
+                        + (frame - section.frame) as f64 * section.bpm as f64 / (60. * RATE as f64);
+                    let wave = (beats * self.radians_per_beat).sin() as f32;
                     gain *= 1. - self.depth * (1. - wave) * 0.5;
                     pan = (pan + self.pan_depth * wave).clamp(-1., 1.);
                 }
@@ -254,7 +286,8 @@ impl Source {
                 pair[1] *= gain * (1. + pan.min(0.));
             }
         }
-        self.rack.process(dst,span.start as u64);
+        self.rack.section(section);
+        self.rack.process(dst, span.start as u64);
         Ok(())
     }
 }

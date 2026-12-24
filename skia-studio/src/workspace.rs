@@ -3,7 +3,7 @@
 use crate::{
     bridge::{Action, Tab, Tool, View},
     paint::Draw,
-    session::{Clip, Device, Fx, Instrument, Note, Track, BAR, PEAK, RATE, STEP},
+    session::{Clip, Device, Fx, Instrument, Note, Section, Track, BAR, PEAK, RATE, STEP},
 };
 use std::borrow::Cow;
 
@@ -129,15 +129,19 @@ fn fit(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
 fn fit_bold(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
     trim(label, max, |s| d.measure_bold(s, size))
 }
-fn beat(v: &View<'_>) -> f64 {
-    RATE as f64 * 60. / v.session.bpm.max(1) as f64
+/// Frames in one quarter note.
+fn beat(s: &Section) -> f64 {
+    RATE as f64 * 60. / s.bpm.max(1) as f64
 }
+/// Bar, beat and sixteenth under the tempo and meter in force at `frame`.
 fn bars(v: &View<'_>, frame: u64) -> String {
-    let six = ((frame as f64 + 1.) / beat(v) * 4.) as u64;
+    let s = v.session.section(frame);
+    let six = ((frame.saturating_sub(s.frame) as f64 + 1.) / beat(&s) * 4.) as u64;
+    let meter = s.meter.max(1) as u64;
     format!(
         "{}.{}.{}",
-        six / (4 * v.session.meter as u64) + 1,
-        six / 4 % v.session.meter as u64 + 1,
+        s.bar + six / (4 * meter),
+        six / 4 % meter + 1,
         six % 4 + 1
     )
 }
@@ -760,11 +764,17 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         if v.recording { RED } else { INK },
         WELL,
     );
+    // High bar numbers and long meters step down in size to stay in their cell.
+    let position = bars(v, v.cursor);
+    let size = [17., 15., 13.]
+        .into_iter()
+        .find(|s| d.measure_bold(&position, *s) <= 80.)
+        .unwrap_or(11.);
     d.bold(
         x + 12.,
         20.,
-        17.,
-        &bars(v, v.cursor),
+        size,
+        &position,
         if v.playing { HOT } else { TEXT },
     );
     d.text(x + 12., 36., 10., "Bar", DIM);
@@ -772,9 +782,10 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     d.text(x + 106., 20., 13., &clock(v.cursor), TEXT);
     d.text(x + 106., 36., 10., "Time", DIM);
     d.rect(x + 188., 13., 1., 24., 0., RULE);
-    d.text(x + 198., 20., 13., &v.session.bpm.to_string(), TEXT);
+    let now = v.session.section(v.cursor);
+    d.text(x + 198., 20., 13., &now.bpm.to_string(), TEXT);
     d.text(x + 198., 36., 10., "BPM", DIM);
-    d.right(x + 252., 20., 11., &format!("{}/4", v.session.meter), MID);
+    d.right(x + 252., 20., 11., &format!("{}/4", now.meter), MID);
     if v.recording {
         d.right(x + 252., 36., 10., "REC", HOT);
     }
@@ -870,7 +881,8 @@ fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f32) {
     let top = y + TOOLS;
     let lanes = top + RULER;
     let row = (h - TOOLS - RULER - SCROLL) / ROWS as f32;
-    ruler(d, v, &axis, x, top);
+    let sections = v.session.sections();
+    ruler(d, v, &axis, &sections, x, top);
 
     let first = v.first.min(v.session.tracks.len().saturating_sub(1));
     d.rect(axis.x, lanes, axis.w, row * ROWS as f32, 0., WELL);
@@ -883,7 +895,7 @@ fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f32) {
         }
     }
     d.clip(axis.x, top, axis.w, lanes - top + row * ROWS as f32);
-    grid(d, v, &axis, lanes, row * ROWS as f32);
+    grid(d, &axis, &sections, lanes, row * ROWS as f32);
     d.restore();
     for r in 0..ROWS {
         d.rect(
@@ -1030,24 +1042,91 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     }
 }
 
-/// Grid steps in beats, thinned until each has room.
-fn steps(axis: &Axis, bf: f64, meter: u8) -> (f64, f64) {
-    let mut bar = meter as f64;
-    while axis.px(bar * bf) < 52. && bar < 1e6 {
-        bar *= 2.;
-    }
-    let fine = [0.25, 0.5, 1., 2., 4., 8., 16., 32., 64.]
+/// Labelled and finest grid steps in beats, thinned until each has room.
+fn steps(axis: &Axis, bf: f64, meter: f64) -> (f64, f64) {
+    let grow = |least: f32| {
+        let mut step = meter;
+        while axis.px(step * bf) < least && step < 1e6 {
+            step *= 2.;
+        }
+        step
+    };
+    let bar = grow(52.);
+    // Half bars only divide an even meter.
+    let half = if meter > 2. && meter % 2. == 0. {
+        2.
+    } else {
+        1.
+    };
+    let fine = [0.25, 0.5, 1., half]
         .into_iter()
-        .find(|s| axis.px(s * bf) >= 9.)
-        .unwrap_or(bar);
-    (
-        bar,
-        if fine > 1. && bar % fine != 0. {
-            bar
-        } else {
-            fine.min(bar)
-        },
-    )
+        .find(|s| *s <= meter && axis.px(s * bf) >= 9.)
+        .unwrap_or_else(|| grow(9.));
+    (bar, fine.min(bar))
+}
+/// One grid line, placed in beats from the start of its section.
+struct Line {
+    x: f32,
+    beat: f64,
+    /// Labelled and finest steps in beats.
+    bar: f64,
+    fine: f64,
+}
+/// Frame where a section's lines stop. The last tempo runs on past the music.
+fn until(sections: &[Section], i: usize) -> f64 {
+    if i + 1 < sections.len() {
+        sections[i].end as f64
+    } else {
+        f64::INFINITY
+    }
+}
+/// Visible grid lines, restarting at every tempo or meter change. Sections
+/// too narrow to see share a line, so a dense map costs no more than a wide view.
+fn lines(axis: &Axis, sections: &[Section], mut f: impl FnMut(usize, Line)) {
+    // Labels start at their line, so lines just out of view still count.
+    let from = axis.start - 160. / axis.w.max(1.) as f64 * axis.span;
+    let first = sections
+        .partition_point(|s| s.end as f64 <= axis.start)
+        .min(sections.len().saturating_sub(1));
+    let mut last = f32::NEG_INFINITY;
+    for (i, s) in sections.iter().enumerate().skip(first) {
+        let start = s.frame as f64;
+        if start > axis.start + axis.span {
+            break;
+        }
+        let bf = beat(s);
+        let (bar, fine) = steps(axis, bf, s.meter.max(1) as f64);
+        let stop = until(sections, i);
+        let end = axis.at(stop);
+        let skip = ((from - start) / (fine * bf)).floor().max(0.) as u64;
+        for n in skip..skip + 4000 {
+            let beat = n as f64 * fine;
+            let at = start + beat * bf;
+            let x = axis.at(at);
+            // The next section's own first line wins over a near miss.
+            let late = n > 0 && (at + 1. >= stop || end - x < 4.);
+            if x > axis.x + axis.w || late {
+                break;
+            }
+            if end - x >= 4. || x - last >= 4. {
+                last = x;
+                f(i, Line { x, beat, bar, fine });
+            }
+        }
+    }
+}
+/// What a section changes. Empty when the whole session keeps one tempo.
+fn change(sections: &[Section], i: usize) -> String {
+    let s = &sections[i];
+    let before = i.checked_sub(1).map(|k| &sections[k]);
+    let tempo = before.map_or(sections.len() > 1, |b| b.bpm != s.bpm);
+    let meter = before.map_or(sections.len() > 1, |b| b.meter != s.meter);
+    match (tempo, meter) {
+        (true, true) => format!("{} BPM  {}/4", s.bpm, s.meter),
+        (true, false) => format!("{} BPM", s.bpm),
+        (false, true) => format!("{}/4", s.meter),
+        _ => String::new(),
+    }
 }
 fn each(axis: &Axis, step: f64, mut f: impl FnMut(u64, f32)) {
     let first = (axis.start / step).floor().max(0.) as u64;
@@ -1062,22 +1141,22 @@ fn each(axis: &Axis, step: f64, mut f: impl FnMut(u64, f32)) {
         }
     }
 }
-fn grid(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32, h: f32) {
-    let bf = beat(v);
-    let (bar, fine) = steps(axis, bf, v.session.meter);
-    each(axis, fine * bf, |n, x| {
-        let b = n as f64 * fine;
-        let c = if b % bar == 0. {
+fn grid(d: &mut Draw<'_>, axis: &Axis, sections: &[Section], y: f32, h: f32) {
+    lines(axis, sections, |i, l| {
+        let c = if i > 0 && l.beat == 0. {
+            // Tempo and meter changes stand out from ordinary bars.
+            0x55555C
+        } else if l.beat % l.bar == 0. {
             0x303035
-        } else if b % 1. == 0. && fine < 1. {
+        } else if l.beat % 1. == 0. && l.fine < 1. {
             0x222226
         } else {
             0x18181B
         };
-        d.rect(x, y, 1., h, 0., c);
+        d.rect(l.x, y, 1., h, 0., c);
     });
 }
-fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32) {
+fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], x: f32, y: f32) {
     d.rect(x, y, HEAD, RULER, 0., PANEL);
     let shown = v.session.tracks.len();
     let first = v.first.min(shown.saturating_sub(1));
@@ -1126,33 +1205,53 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32) {
     d.rect(axis.x, y + 20., axis.w, RULER - 20., 0., BASE);
     d.rect(axis.x, y + RULER - 1., axis.w, 1., 0., INK);
     d.clip(axis.x, y, axis.w, RULER);
-    let bf = beat(v);
-    let (bar, fine) = steps(axis, bf, v.session.meter);
-    each(axis, fine * bf, |n, x| {
-        let b = n as f64 * fine;
-        if b % bar == 0. {
+    // Labels stay clear of the previous one and inside their own section.
+    let mut clear = f32::NEG_INFINITY;
+    lines(axis, sections, |i, l| {
+        let (s, x) = (&sections[i], l.x);
+        let limit = axis.at(until(sections, i));
+        let (px, meter) = (axis.px(beat(s)), s.meter.max(1) as u64);
+        let whole = l.beat % 1. == 0.;
+        let bar = s.bar + l.beat as u64 / meter;
+        let quarter = l.beat as u64 % meter + 1;
+        let (label, size, c) = if l.beat % l.bar == 0. {
             d.rect(x, y, 1., 20., 0., 0x85858C);
-            d.text(
-                x + 5.,
-                y + 9.,
-                11.,
-                &format!("{}", (b / v.session.meter as f64) as u64 + 1),
-                TEXT,
-            );
+            (bar.to_string(), 11., TEXT)
         } else {
-            let whole = b % 1. == 0.;
             let t = if whole { 6. } else { 3. };
             d.rect(x, y + 20. - t, 1., t, 0., 0x5C5C62);
             // Close zoom has no bar line in view, so name beats and sixteenths.
-            let (bar, beat) = (
-                (b / v.session.meter as f64) as u64 + 1,
-                b as u64 % v.session.meter as u64 + 1,
-            );
-            if whole && axis.px(bf) >= 60. {
-                d.text(x + 5., y + 9., 10., &format!("{bar}.{beat}"), MID);
-            } else if !whole && axis.px(bf / 4.) >= 60. && fine == 0.25 {
-                let six = (b.fract() * 4.) as u64 + 1;
-                d.text(x + 5., y + 9., 10., &format!("{bar}.{beat}.{six}"), DIM);
+            if whole && l.fine <= 1. && px >= 60. {
+                (format!("{bar}.{quarter}"), 10., MID)
+            } else if !whole && l.fine == 0.25 && px / 4. >= 60. {
+                let six = (l.beat.fract() * 4.) as u64 + 1;
+                (format!("{bar}.{quarter}.{six}"), 10., DIM)
+            } else {
+                return;
+            }
+        };
+        let end = x + 5. + d.measure(&label, size);
+        let tag = if l.beat == 0. {
+            change(sections, i)
+        } else {
+            String::new()
+        };
+        if i > 0 && l.beat == 0. {
+            // Flagged line, still visible where its label has no room.
+            d.rect(x, y, 1., RULER - 1., 0., TEXT);
+            d.rect(x, y, 4., 3., 0., TEXT);
+        }
+        if x + 5. < clear || end + 2. > limit {
+            return;
+        }
+        d.text(x + 5., y + 9., size, &label, c);
+        clear = end + 4.;
+        if !tag.is_empty() {
+            let w = d.measure(&tag, 10.) + 10.;
+            if end + 6. + w + 3. <= limit {
+                d.bezel(end + 6., y + 2., w, 15., 3., FAINT, WELL);
+                d.text(end + 11., y + 9.5, 10., &tag, TEXT);
+                clear = end + 6. + w + 4.;
             }
         }
     });
@@ -1728,22 +1827,25 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
     for (i, page) in v.pages.iter().enumerate() {
         all.push((Tab::Tools(i), format!("F{}", i + 1), page));
     }
-    // Key, gap, label and side padding.
+    // Key, gap and label.
     let widths: Vec<f32> = all
         .iter()
-        .map(|(_, k, l)| d.measure(k, 9.) + 6. + d.measure(l, 11.) + 24.)
+        .map(|(_, k, l)| d.measure(k, 9.) + 6. + d.measure(l, 11.))
         .collect();
-    let gaps = all.len() as f32 * 3. + 14.;
-    // Leave room for the track name, then shrink evenly.
-    let room = w - 12. - 170. - gaps;
-    let scale = (room / widths.iter().sum::<f32>()).min(1.);
+    let count = all.len() as f32;
+    let gaps = count * 3. + 14.;
+    // Leave room for the track name. Padding gives way first, then labels.
+    let room = w - 12. - 140. - gaps;
+    let sum = widths.iter().sum::<f32>();
+    let pad = ((room - sum) / count).clamp(8., 24.);
+    let scale = (room / (sum + pad * count)).min(1.);
     let mut x = 12.;
     for (n, ((tab, key, label), natural)) in all.iter().zip(widths).enumerate() {
         if n == 3 {
             d.rect(x + 5., y + 9., 1., 14., 0., EDGE);
             x += 14.;
         }
-        let (tab, tw) = (*tab, natural * scale);
+        let (tab, tw) = (*tab, (natural + pad) * scale);
         let (on, hot) = (v.tab == tab, heat(v, Action::Tab(tab)));
         if on {
             let ((x, y, w, h), (ux, uy)) = (d.snap(x, y + 4., tw, 28.), d.unit());
@@ -1754,7 +1856,7 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
             d.rect(x, y + 5., tw, 23., 4., 0x2E2E33);
         }
         let kw = d.measure(key, 9.) + 6.;
-        let label = fit(d, label, 11., tw - kw - 8.);
+        let label = fit(d, label, 11., tw - kw - 7.);
         let at = x + (tw - kw - d.measure(&label, 11.)) / 2.;
         let lit = on || hot > 0.;
         d.text(at, y + 17., 9., key, if lit { MID } else { DIM });
@@ -1868,7 +1970,7 @@ fn shortcuts(d: &mut Draw<'_>, w: f32, y: f32, h: f32) {
                 ("1 to 3", "Main panels"),
                 ("3", "Notes grid"),
                 ("F4", "MIDI tools"),
-                ("F1 to F8", "Tool pages"),
+                ("F1 to F9", "Tool pages"),
             ],
         ),
         (

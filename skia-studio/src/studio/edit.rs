@@ -67,7 +67,7 @@ impl Studio {
             tool(
                 "Takes",
                 "Fit to bar",
-                format!("{}/4", self.now.session.meter),
+                format!("{}/4", self.now.session.section(c.start).meter),
                 false,
             ),
             tool("Track", "Move earlier", "1 beat", false),
@@ -84,11 +84,12 @@ impl Studio {
         }
         let at = self.cursor;
         self.change(|s, i, j| {
+            let section = s.section(s.tracks[i].lane.clips[j].start);
             let t = s.tracks.get_mut(i).context("Select a track")?;
             let available = t.source_frames();
             let c = &mut t.lane.clips[j];
             let len = c.len;
-            let beat = RATE as u64 * 60 / s.bpm as u64;
+            let beat = RATE as u64 * 60 / section.bpm as u64;
             match k {
                 0 => s.edit(i, j, "Group split", at)?,
                 2 => {
@@ -112,7 +113,7 @@ impl Studio {
                 9 => s.edit(i, j, "Comp", 0)?,
                 10 | 11 => {
                     let frames = if k == 11 {
-                        beat * s.meter as u64
+                        beat * section.meter as u64
                     } else if d > 0 {
                         len * 11 / 10
                     } else {
