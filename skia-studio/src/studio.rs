@@ -22,6 +22,8 @@ mod mix;
 mod panels;
 #[path = "studio/sound.rs"]
 mod sound;
+#[path = "studio/sync.rs"]
+mod sync;
 #[path = "studio/timeline.rs"]
 mod timeline;
 use panels::*;
@@ -121,6 +123,7 @@ pub struct Studio {
     panel: Panel,
     midi: midi::MidiState,
     timeline: timeline::Settings,
+    sync: sync::Sync,
     sound: sound::Editor,
     mix: mix::MixState,
     live: launch::Live,
@@ -193,6 +196,7 @@ impl Studio {
             panel: Panel::default(),
             midi: Default::default(),
             timeline: Default::default(),
+            sync: Default::default(),
             sound: Default::default(),
             mix: Default::default(),
             live: Default::default(),
@@ -320,9 +324,11 @@ impl Studio {
                     .min(self.now.session.end().saturating_sub(self.span));
             }
         }
+        self.sync_tick();
         self.midi_tick()
     }
     fn pause(&mut self) -> Result<()> {
+        self.sync.stop();
         if let Some(mut p) = self.play.take() {
             let result = p.stop();
             self.cursor = p.position();

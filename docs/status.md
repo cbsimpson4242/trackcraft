@@ -1,6 +1,6 @@
 # TrackCraft release status
 
-**Default Linux editor 0.3.0-alpha.5** — [Skia Studio](../skia-studio/README.md) provides the arrangement, mixer, effects and note editor. Use Classic for recording, the launcher, advanced routing and automation.
+**Default Linux editor 0.3.0-alpha.6** · [Skia Studio](../skia-studio/README.md) now includes recording, recovery, clip launching, automation, group routing, MIDI and plug-in tools. [Current coverage and open tests](alpha-6.md) lists what still needs qualification.
 
 **TrackCraft Classic 0.3.0-alpha.4** — [Desktop guide and limits](../desktop/README.md). Its `.tcs` sessions are separate from browser projects. Desktop acceptance remains in progress; the historical feature list below is **not** native feature coverage.
 

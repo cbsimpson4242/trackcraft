@@ -85,7 +85,7 @@ pub(super) struct MidiState {
     // Last note added, as (tick, key). Velocity and length also adjust it.
     last: Option<(u32, u8)>,
     input: Option<MidiInput>,
-    port: Option<PathBuf>,
+    pub(super) port: Option<PathBuf>,
     take: Option<Take>,
     target: usize,
     learning: bool,
@@ -603,6 +603,7 @@ impl Studio {
                 Ok(())
             })?,
             12 if d < 0 => {
+                self.sync.disconnect();
                 self.midi.input = None;
                 self.midi.port = None;
                 self.midi.learning = false;
@@ -745,6 +746,7 @@ impl Studio {
             .and_then(|p| ports.iter().position(|x| x == p));
         let port = ports[now.map_or(0, |k| (k + 1) % ports.len())].clone();
         // Release the old port first. The same one may be opened again.
+        self.sync.disconnect();
         self.midi.input = None;
         self.midi.port = Some(port.clone());
         let input = MidiInput::open(&port)?;
@@ -805,7 +807,7 @@ impl Studio {
                 break;
             }
         }
-        self.pause()?;
+        let playback = self.pause();
         let (start, _) = take.origin();
         let now = take.tick(Instant::now());
         let notes = take.recorder.finish(now);
@@ -839,6 +841,7 @@ impl Studio {
         }
         self.midi.page = 0;
         self.midi.last = None;
+        playback.context("MIDI take retained despite playback error")?;
         self.status = format!("Recorded {count} MIDI notes on a new track");
         Ok(())
     }
@@ -943,7 +946,15 @@ impl Studio {
                     full.get_or_insert(e);
                 }
             }
-            if let LiveMidi::Control { control, value, .. } = message {
+            if let LiveMidi::Control {
+                channel,
+                control,
+                value,
+            } = message
+            {
+                if self.sync.enabled() && channel == 15 && (16..32).contains(&control) {
+                    continue;
+                }
                 self.midi_control(control, value)?;
             }
         }
@@ -968,6 +979,7 @@ impl Studio {
             }
         }
         if !connected && self.midi.take.is_none() {
+            self.sync.disconnect();
             self.midi.input = None;
             self.midi.learning = false;
             anyhow::bail!("MIDI input disconnected. Recorded notes are kept");

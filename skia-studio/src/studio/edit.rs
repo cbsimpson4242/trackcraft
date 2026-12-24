@@ -84,7 +84,13 @@ impl Studio {
         }
         let at = self.cursor;
         self.change(|s, i, j| {
-            let section = s.section(s.tracks[i].lane.clips[j].start);
+            let section = s.section(
+                s.tracks
+                    .get(i)
+                    .and_then(|t| t.lane.clips.get(j))
+                    .context("Select a clip")?
+                    .start,
+            );
             let t = s.tracks.get_mut(i).context("Select a track")?;
             let available = t.source_frames();
             let c = &mut t.lane.clips[j];

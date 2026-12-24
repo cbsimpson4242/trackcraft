@@ -26,6 +26,8 @@ install -m644 LICENSE skia-studio/README.md "$app/"
 set -- "$target"/build/skia-bindings-*/out/skia/LICENSE_SKIA
 install -m644 "$1" "$app/LICENSE_SKIA"
 cp -r desktop/src "$app/src/desktop/"
+mkdir -p "$app/src/tests"
+cp -r tests/plugins "$app/src/tests/"
 cp -r native/src native/tests native/Cargo.* "$app/src/native/"
 cp -r skia-studio/src skia-studio/Cargo.* skia-studio/README.md skia-studio/appimage.sh "$app/src/skia-studio/"
 cp -r assets LICENSE trackcraft install-linux "$app/src/"

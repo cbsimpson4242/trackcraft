@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The desktop format stores a versioned edit list followed by the actual WAV
-//! files. A document never supplies a path for the application to open.
+//! files. Media is embedded. External inserts require a locally approved binary.
 use anyhow::{bail, ensure, Context, Result};
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use serde::{Deserialize, Serialize};
@@ -575,6 +575,16 @@ impl Session {
             );
             let path = file.path().to_owned();
             let media = inspect(&path, Some(file.into_temp_path()))?;
+            let mut available = media.frames;
+            if let Some(seq) = &lane.sequence {
+                if !lane.has_appended_audio && lane.effect_print.is_none() {
+                    ensure!(
+                        seq.frames() + seq.sample.map_or(0, |x| x.len) == media.frames,
+                        "Sequence media length mismatch"
+                    );
+                    available = seq.frames();
+                }
+            }
             for c in lane
                 .clips
                 .iter()
@@ -586,8 +596,8 @@ impl Session {
                             .into_iter()
                             .flatten()
                             .all(|(a, b)| a < b && b <= media.frames)
-                        && c.len <= media.frames
-                        && c.offset <= media.frames - c.len
+                        && c.len <= available
+                        && c.offset <= available - c.len
                         && c.start <= MAX_FRAMES - c.len,
                     "Invalid clip placement"
                 );

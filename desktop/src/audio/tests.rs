@@ -524,7 +524,9 @@ fn legacy_sessions_default_to_follow_mode_and_invalid_slots_are_rejected() -> Re
     let bytes = fs::read(&path)?;
     let end = 16 + u64::from_le_bytes(bytes[8..16].try_into()?) as usize;
     let mut header: serde_json::Value = serde_json::from_slice(&bytes[16..end])?;
-    header.as_object_mut().unwrap().remove("quantum");
+    for key in ["meter", "markers", "quantum", "extra_groups"] {
+        header.as_object_mut().unwrap().remove(key);
+    }
     for lane in header["tracks"].as_array_mut().unwrap() {
         for key in [
             "slots",
@@ -535,6 +537,14 @@ fn legacy_sessions_default_to_follow_mode_and_invalid_slots_are_rejected() -> Re
             "voice",
             "swing",
             "has_appended_audio",
+            "sound",
+            "group",
+            "plugin",
+            "bypass",
+            "follow",
+            "pan_curve",
+            "stepped",
+            "sequence",
         ] {
             lane[0].as_object_mut().unwrap().remove(key);
         }
@@ -580,6 +590,83 @@ fn follow_actions_run_at_exact_clip_ends() -> Result<()> {
     assert_eq!(
         rx.try_iter().map(|e| (e.slot, e.frame)).collect::<Vec<_>>(),
         vec![(Some(0), 0), (Some(1), 999), (Some(2), 1576)]
+    );
+    Ok(())
+}
+
+#[test]
+fn mapped_launch_uses_section_grid_and_next_marker() -> Result<()> {
+    let tmp = tempdir()?;
+    let mut s = fixture(tmp.path())?;
+    s.timing(session::Marker {
+        frame: 221,
+        bpm: 90,
+        meter: 3,
+    })?;
+    s.tracks[0].lane.clips[0].start = 48000;
+    let (tx, rx) = mpsc::channel();
+    let mut g = Graph::new(&s, 0, false)?;
+    g.queue(None, Some(0), &tx);
+    assert_eq!(
+        rx.try_iter().map(|e| e.frame).collect::<Vec<_>>(),
+        vec![221, 221]
+    );
+    g.block(&mut [[0.; 2]; BLOCK])?;
+    g.queue(Some(0), None, &tx);
+    assert_eq!(rx.try_recv()?.frame, 32221);
+    Ok(())
+}
+
+#[test]
+fn invalid_maps_or_automation_cannot_reach_playback() -> Result<()> {
+    let tmp = tempdir()?;
+    let mut s = fixture(tmp.path())?;
+    let path = tmp.path().join("broken.tcs");
+    s.markers.push(session::Marker {
+        frame: 50,
+        bpm: 0,
+        meter: 4,
+    });
+    s.save(&path, false)?;
+    assert!(Session::open(&path).is_err());
+    s.markers.clear();
+    s.tracks[0].lane.pan_curve = vec![(3, 0.), (3, 1.)];
+    s.save(&path, true)?;
+    assert!(Session::open(&path).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "accelerated one-hour engine endurance run"]
+fn hour_of_audio_with_repeated_edits_and_seeks() -> Result<()> {
+    let tmp = tempdir()?;
+    let mut s = fixture(tmp.path())?;
+    s.tracks[0].lane.bus = true;
+    s.tracks[1].lane.duck = true;
+    s.tracks[1].lane.pan_curve = vec![(0, -0.5), (900, 0.3)];
+    let mut out = [[0.; 2]; BLOCK];
+    let mut rendered = 0;
+    let began = std::time::Instant::now();
+    for minute in 0..60 {
+        s.tracks[0].lane.volume = 0.4 + (minute % 5) as f64 / 10.;
+        s.tracks[1].lane.automation = vec![(0, 0.5), (800, 0.9)];
+        let mut g = Graph::new(&s, (minute * 187) % s.end(), true)?;
+        for _ in 0..RATE as usize * 60 / BLOCK {
+            assert_eq!(g.block(&mut out)?, BLOCK);
+            assert!(out.iter().flatten().all(|x| x.is_finite()));
+            rendered += BLOCK;
+        }
+        if minute % 10 == 0 {
+            let path = tmp.path().join("recovery.tcs");
+            s.save(&path, true)?;
+            s = Session::open(&path)?;
+        }
+    }
+    assert_eq!(rendered, RATE as usize * 3600);
+    println!(
+        "{} frames in {:.2}s, 60 render graphs, six project round trips",
+        rendered,
+        began.elapsed().as_secs_f64()
     );
     Ok(())
 }

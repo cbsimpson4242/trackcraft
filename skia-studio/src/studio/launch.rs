@@ -7,7 +7,7 @@ pub(super) struct Live {
     pub pads: bool,
     pub running: bool,
     capture: bool,
-    heard: Vec<Option<usize>>,
+    pub(super) heard: Vec<Option<usize>>,
     events: Vec<audio::Launch>,
     overflow: bool,
 }
@@ -27,6 +27,9 @@ impl Live {
     }
 }
 impl Studio {
+    pub fn performing(&self) -> bool {
+        self.live.running
+    }
     pub(super) fn finish_launch(&mut self) -> Result<()> {
         self.live.running = false;
         self.live.heard.clear();
@@ -84,7 +87,17 @@ impl Studio {
             tool(
                 "Playback",
                 "MIDI pads",
-                if a.pads { "36–51" } else { "Off" },
+                if self.sync.enabled() {
+                    if a.pads {
+                        "Pads + clock"
+                    } else {
+                        "Clock"
+                    }
+                } else if a.pads {
+                    "36–51"
+                } else {
+                    "Off"
+                },
                 a.pads,
             ),
             tool(
@@ -136,6 +149,7 @@ impl Studio {
                 Ok(())
             })?,
             9 => self.live.capture = !self.live.capture,
+            10 if d < 0 => self.sync_toggle()?,
             10 => self.live.pads = !self.live.pads,
             11 => self.change(|s, i, _| {
                 let lane = &mut s.tracks[i].lane;

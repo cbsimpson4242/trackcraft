@@ -517,18 +517,16 @@ impl Session {
         let old = t.source_frames();
         let next = render(t.lane.name.clone(), seq, voice, swing, &source)?;
         let new = next.lane.clips[0].len;
+        let mut starts: Vec<_> = t.lane.clips.iter().map(|c| c.start).collect();
+        starts.sort_unstable();
         let mut clips: Vec<Clip> = t
             .lane
             .clips
             .iter()
             .filter_map(|c| {
-                let limit = t
-                    .lane
-                    .clips
-                    .iter()
-                    .map(|other| other.start)
-                    .filter(|&start| start >= c.end())
-                    .min()
+                let limit = starts
+                    .get(starts.partition_point(|&x| x < c.end()))
+                    .copied()
                     .unwrap_or(MAX_FRAMES);
                 refit(c, old, new, limit.saturating_sub(c.end()))
             })
