@@ -80,6 +80,8 @@ pub enum Fx {
 #[serde(deny_unknown_fields)]
 pub struct Lane {
     #[serde(default)]
+    pub follow: u8,
+    #[serde(default)]
     pub has_appended_audio: bool,
     #[serde(default)]
     pub slots: Option<Vec<Option<Clip>>>,
@@ -172,6 +174,7 @@ impl Track {
         };
         let lane = Lane {
             has_appended_audio: false,
+            follow: 0,
             slots: None,
             chain: vec![],
             depth: 0.,

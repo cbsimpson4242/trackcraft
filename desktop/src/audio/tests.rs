@@ -562,3 +562,24 @@ fn legacy_sessions_default_to_follow_mode_and_invalid_slots_are_rejected() -> Re
     assert!(Session::open(&bad).is_err());
     Ok(())
 }
+
+#[test]
+fn follow_actions_run_at_exact_clip_ends() -> Result<()> {
+    let mut s = Session::demo()?;
+    s.tracks.truncate(1);
+    s.quantum = 0;
+    s.tracks[0].split(0, 999);
+    s.tracks[0].split(1, 1576);
+    s.tracks[0].lane.follow = 2;
+    let mut g = Graph::new(&s, 0, false)?;
+    let (tx, rx) = mpsc::channel();
+    g.queue(None, Some(0), &tx);
+    for _ in 0..8 {
+        g.block(&mut [[0.; 2]; BLOCK])?;
+    }
+    assert_eq!(
+        rx.try_iter().map(|e| (e.slot, e.frame)).collect::<Vec<_>>(),
+        vec![(Some(0), 0), (Some(1), 999), (Some(2), 1576)]
+    );
+    Ok(())
+}

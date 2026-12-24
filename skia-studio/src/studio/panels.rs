@@ -432,6 +432,7 @@ impl Studio {
             ],
             2 => self.clip_tools(),
             3 => self.midi_tools(),
+            4 => self.launch_tools(),
             7 => vec![
                 tool("Session", "New", "Ctrl N", false),
                 tool("Session", "Browse", "Ctrl I", false),
@@ -457,6 +458,10 @@ impl Studio {
         let Tab::Tools(page) = self.tab else {
             return Ok(());
         };
+        ensure!(
+            !self.live.running || page == 4,
+            "Stop the performance before editing"
+        );
         ensure!(i < self.panel.tools.len(), "Control changed");
         self.panel.focus = Some(i);
         if self.recording() {
@@ -515,6 +520,7 @@ impl Studio {
             }
             (2, k) => self.clip_tool(k, d)?,
             (3, k) => self.midi_tool(k, d)?,
+            (4, k) => self.launch_tool(k, d)?,
             (0, 0) => self.new_session()?,
             (0, 1) => self.browse(home()?)?,
             (0, 2) => self.output(true)?,

@@ -36,6 +36,8 @@ mod performance;
 mod stems;
 pub use performance::Launch;
 struct Source {
+    follow: u8,
+    feedback: Option<(usize, mpsc::Sender<Launch>)>,
     slots: Option<Vec<Option<session::Clip>>>,
     depth: f32,
     pan_depth: f32,
@@ -138,6 +140,8 @@ impl Graph {
                 lane.name
             );
             sources.push(Source {
+                follow: lane.follow,
+                feedback: None,
                 depth: lane.depth,
                 pan_depth: lane.pan_depth,
                 slots: lane.slots.clone(),

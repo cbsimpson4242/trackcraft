@@ -58,7 +58,8 @@ impl Lane {
         }
     }
     pub(super) fn valid_studio_settings(&self) -> bool {
-        self.slots.as_ref().is_none_or(|bank| bank.len() <= 16)
+        self.follow <= 2
+            && self.slots.as_ref().is_none_or(|bank| bank.len() <= 16)
             && self.chain.len() <= 8
             && self.chain.iter().all(Device::valid)
             && (0.0..=1.).contains(&self.depth)

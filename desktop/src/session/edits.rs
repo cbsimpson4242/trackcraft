@@ -255,6 +255,9 @@ impl Session {
                 for part in original.iter().filter_map(|c| c.slice(end, MAX_FRAMES)) {
                     add(part)?;
                 }
+                t.lane
+                    .slots
+                    .get_or_insert_with(|| original.iter().take(16).cloned().map(Some).collect());
                 t.lane.clips = clips;
             }
         }

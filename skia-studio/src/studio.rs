@@ -12,6 +12,8 @@ use std::{
 };
 #[path = "studio/edit.rs"]
 mod edit;
+#[path = "studio/launch.rs"]
+mod launch;
 #[path = "studio/midi.rs"]
 mod midi;
 #[path = "studio/panels.rs"]
@@ -112,6 +114,7 @@ type OutputJob = JoinHandle<Result<(PathBuf, Option<u64>)>>;
 pub struct Studio {
     panel: Panel,
     midi: midi::MidiState,
+    live: launch::Live,
     now: Revision,
     serial: u64,
     saved: u64,
@@ -180,6 +183,7 @@ impl Studio {
         Self {
             panel: Panel::default(),
             midi: Default::default(),
+            live: Default::default(),
             now: Revision {
                 session,
                 track: 0,
@@ -282,6 +286,7 @@ impl Studio {
             if !self.recording() && !self.drag.as_ref().is_some_and(|d| d.hit.action == Seek) {
                 self.cursor = p.position();
             }
+            self.live.listen(p);
             let (peak, under) = p.meter();
             self.master_peak = self.master_peak.max(peak);
             if under > 0 && self.status.starts_with("Playing") {
@@ -306,8 +311,11 @@ impl Studio {
     }
     fn pause(&mut self) -> Result<()> {
         if let Some(mut p) = self.play.take() {
+            let result = p.stop();
             self.cursor = p.position();
-            p.stop()?;
+            self.live.listen(&p);
+            self.finish_launch()?;
+            result?;
         }
         Ok(())
     }
@@ -391,6 +399,14 @@ impl Studio {
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
         if let Some(hit) = self.hit(x, y) {
+            ensure!(
+                !self.live.running
+                    || !matches!(
+                        hit.action,
+                        Clip(..) | Left(..) | Right(..) | Amount(_) | Mix(_) | Feedback(_) | Seek
+                    ),
+                "Stop the performance before editing"
+            );
             if hit.action == Resize {
                 self.panel.resize = Some((y, self.panel.effective));
                 return Ok(());
@@ -578,6 +594,7 @@ impl Studio {
         Ok(())
     }
     pub fn drop_file(&mut self, path: &Path) -> Result<()> {
+        ensure!(!self.live.running, "Stop the performance before importing");
         ensure!(
             !self.busy() && !self.recording(),
             "Finish the current job or recording first"
@@ -624,6 +641,28 @@ impl Studio {
         Ok(())
     }
     pub fn action(&mut self, a: Action) -> Result<()> {
+        ensure!(
+            !self.live.running
+                || matches!(
+                    a,
+                    Play | Stop
+                        | Mute(_)
+                        | Solo(_)
+                        | Tab(_)
+                        | Tool(_)
+                        | Select(_)
+                        | Focus(_)
+                        | Activate(_)
+                        | Fit
+                        | ZoomIn
+                        | ZoomOut
+                        | ScrollUp
+                        | ScrollDown
+                        | Previous
+                        | Next
+                ),
+            "Stop the performance before editing"
+        );
         if self.midi_recording() {
             if matches!(a, Play | Stop | Record) {
                 return self.midi_tool(13, 1);

@@ -27,7 +27,8 @@ impl Feedback {
         let mut pending = self.pending.borrow_mut();
         for event in self.rx.try_iter() {
             pending.retain(|e| e.frame != event.frame || e.track != event.track);
-            pending.push_back(event);
+            let at = pending.partition_point(|e| e.frame <= event.frame);
+            pending.insert(at, event);
         }
         let n = pending.iter().take_while(|e| e.frame < at).count();
         pending.drain(..n).collect()
@@ -96,6 +97,7 @@ impl Graph {
             if source.pending.back().is_some_and(|e| e.frame == frame) {
                 source.pending.pop_back();
             }
+            source.feedback = Some((i, tx.clone()));
             source.pending.push_back(event);
             let _ = tx.send(event);
         }
@@ -155,6 +157,27 @@ impl Source {
                     None => self.clips.get(j),
                 }
                 .context("Launch slot unavailable")?;
+                // Resolve follow transitions on the audio timeline, even within a block.
+                // Explicit launches were applied above and win on ties.
+                if self.follow != 0 && at > frame && at - frame >= c.len {
+                    let slot = if self.follow == 2 {
+                        ((j + 1)..16).find(|&n| match &self.slots {
+                            Some(bank) => bank.get(n).is_some_and(Option::is_some),
+                            None => n < self.clips.len(),
+                        })
+                    } else {
+                        None
+                    };
+                    let (track, tx) = self.feedback.as_ref().context("Missing launch feedback")?;
+                    let event = Launch {
+                        track: *track,
+                        slot,
+                        frame: at,
+                    };
+                    let _ = tx.send(event);
+                    self.active = slot.map(|_| event);
+                    continue;
+                }
                 let phase = (at - frame) % c.len;
                 let end = until.min(at + c.len - phase);
                 mix(c, at, end, c.offset + phase)?;

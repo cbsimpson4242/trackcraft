@@ -610,6 +610,21 @@ impl Studio {
         };
         self.looping |= take.looping;
         for (at, message) in events {
+            if self.live.pads && !self.midi_recording() && !self.recording() && self.drag.is_none()
+            {
+                if let LiveMidi::On {
+                    key: key @ 36..=51,
+                    velocity: 1..,
+                    ..
+                } = message
+                {
+                    self.live.slot = (key - 36) as usize;
+                    self.launch_tool(6, 1)?;
+                }
+            }
+            if self.live.running {
+                continue;
+            }
             let tick = take.tick(at);
             if take.recorder.event(tick, message).is_err() {
                 break;
@@ -732,6 +747,21 @@ impl Studio {
         };
         let mut full = None;
         for (at, message) in events {
+            if self.live.pads && !self.midi_recording() && !self.recording() && self.drag.is_none()
+            {
+                if let LiveMidi::On {
+                    key: key @ 36..=51,
+                    velocity: 1..,
+                    ..
+                } = message
+                {
+                    self.live.slot = (key - 36) as usize;
+                    self.launch_tool(6, 1)?;
+                }
+            }
+            if self.live.running {
+                continue;
+            }
             if let Some(take) = &mut self.midi.take {
                 let tick = take.tick(at);
                 if let Err(e) = take.recorder.event(tick, message) {
@@ -757,7 +787,9 @@ impl Studio {
             }
             if self.midi.rebuild_at.is_some_and(|at| now >= at) {
                 self.midi.rebuild_at = None;
-                self.rebuild()?;
+                if !self.live.running {
+                    self.rebuild()?;
+                }
             }
         }
         if !connected && self.midi.take.is_none() {
