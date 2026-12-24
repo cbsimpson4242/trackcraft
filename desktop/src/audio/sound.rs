@@ -1,0 +1,1652 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Per-track modular sound design. A `Patch` is the bounded, serializable
+//! graph; a `Rack` is its prepared runtime. Everything a rack needs is
+//! allocated by `Rack::new`, so `process` never allocates, locks or fails.
+//!
+//! Every processor has zero latency, so parallel chains always stay aligned.
+//! Modulators run from the absolute timeline frame, which makes playback,
+//! looping and offline export agree whatever the block size.
+#![allow(dead_code)] // Classic loads patches but has no patch editor.
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+
+const RATE: f32 = 48000.;
+/// Modulation is evaluated on timeline multiples of this many frames.
+const TICK: usize = 16;
+type Buf = [f32; TICK * 2];
+/// About +48 dBFS. Keeps extreme gain stages finite.
+const RAIL: f32 = 256.;
+
+pub const MAX_MODULES: usize = 32;
+pub const MAX_CHAINS: usize = 4;
+pub const MAX_DEPTH: usize = 4;
+pub const MAX_ROUTES: usize = 32;
+/// Reverbs own the only large buffers.
+pub const MAX_REVERBS: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Unit {
+    Db,
+    Hz,
+    Ms,
+    Percent,
+    Ratio,
+    Number,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Spec {
+    pub name: &'static str,
+    pub min: f32,
+    pub max: f32,
+    pub default: f32,
+    pub unit: Unit,
+    log: bool,
+}
+const fn lin(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Spec {
+    Spec {
+        name,
+        min,
+        max,
+        default,
+        unit,
+        log: false,
+    }
+}
+const fn log(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Spec {
+    Spec {
+        name,
+        min,
+        max,
+        default,
+        unit,
+        log: true,
+    }
+}
+impl Spec {
+    pub fn norm(&self, value: f32) -> f32 {
+        let v = value.clamp(self.min, self.max);
+        if self.log {
+            (v / self.min).ln() / (self.max / self.min).ln()
+        } else {
+            (v - self.min) / (self.max - self.min)
+        }
+        .clamp(0., 1.)
+    }
+    pub fn value(&self, norm: f32) -> f32 {
+        let n = norm.clamp(0., 1.);
+        if self.log {
+            self.min * (self.max / self.min).powf(n)
+        } else {
+            self.min + (self.max - self.min) * n
+        }
+        .clamp(self.min, self.max)
+    }
+    pub fn show(&self, v: f32) -> String {
+        match self.unit {
+            Unit::Db => format!("{v:.1} dB"),
+            Unit::Hz if v >= 1000. => format!("{:.2} kHz", v / 1000.),
+            Unit::Hz => format!("{v:.0} Hz"),
+            Unit::Ms => format!("{v:.1} ms"),
+            Unit::Percent => format!("{:.1}%", v * 100.),
+            Unit::Ratio => format!("{v:.1}:1"),
+            Unit::Number => format!("{v:.2}"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    Gain,
+    Lowpass,
+    Bandpass,
+    Highpass,
+    Drive,
+    Eq,
+    Compressor,
+    Reverb,
+    Limiter,
+    Split,
+}
+use Unit::*;
+const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
+const FILTER: &[Spec] = &[
+    MIX,
+    log("Cutoff", 20., 20000., 1000., Hz),
+    log("Q", 0.3, 12., 0.707, Number),
+];
+impl Kind {
+    pub const ALL: [Kind; 10] = [
+        Kind::Gain,
+        Kind::Lowpass,
+        Kind::Bandpass,
+        Kind::Highpass,
+        Kind::Drive,
+        Kind::Eq,
+        Kind::Compressor,
+        Kind::Reverb,
+        Kind::Limiter,
+        Kind::Split,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Gain => "Gain",
+            Kind::Lowpass => "Low-pass",
+            Kind::Bandpass => "Band-pass",
+            Kind::Highpass => "High-pass",
+            Kind::Drive => "Drive",
+            Kind::Eq => "EQ",
+            Kind::Compressor => "Comp",
+            Kind::Reverb => "Reverb",
+            Kind::Limiter => "Limiter",
+            Kind::Split => "Split",
+        }
+    }
+    /// Positions are part of the file format.
+    pub fn specs(self) -> &'static [Spec] {
+        match self {
+            Kind::Gain => {
+                const {
+                    &[
+                        lin("Gain", -60., 24., 0., Db),
+                        lin("Balance", -1., 1., 0., Number),
+                        lin("Width", 0., 2., 1., Percent),
+                    ]
+                }
+            }
+            Kind::Lowpass | Kind::Bandpass | Kind::Highpass => FILTER,
+            Kind::Drive => {
+                const {
+                    &[
+                        MIX,
+                        lin("Drive", 0., 36., 6., Db),
+                        lin("Output", -36., 12., 0., Db),
+                    ]
+                }
+            }
+            Kind::Eq => {
+                const {
+                    &[
+                        MIX,
+                        log("Low freq", 20., 2000., 120., Hz),
+                        lin("Low gain", -24., 24., 0., Db),
+                        log("Low Q", 0.3, 12., 0.707, Number),
+                        log("Peak freq", 20., 20000., 1000., Hz),
+                        lin("Peak gain", -24., 24., 0., Db),
+                        log("Peak Q", 0.3, 12., 0.707, Number),
+                        log("High freq", 500., 20000., 8000., Hz),
+                        lin("High gain", -24., 24., 0., Db),
+                        log("High Q", 0.3, 12., 0.707, Number),
+                    ]
+                }
+            }
+            Kind::Compressor => {
+                const {
+                    &[
+                        MIX,
+                        lin("Threshold", -60., 0., -18., Db),
+                        log("Ratio", 1., 20., 3., Ratio),
+                        log("Attack", 0.1, 200., 10., Ms),
+                        log("Release", 5., 2000., 120., Ms),
+                        lin("Knee", 0., 24., 6., Db),
+                        lin("Makeup", 0., 24., 0., Db),
+                    ]
+                }
+            }
+            Kind::Reverb => {
+                const {
+                    &[
+                        lin("Mix", 0., 1., 0.25, Percent),
+                        lin("Size", 0., 1., 0.6, Percent),
+                        lin("Damping", 0., 1., 0.4, Percent),
+                        lin("Pre-delay", 0., 200., 12., Ms),
+                        lin("Width", 0., 1., 1., Percent),
+                    ]
+                }
+            }
+            // No dry path: the ceiling must hold for the whole signal.
+            Kind::Limiter => {
+                const {
+                    &[
+                        lin("Ceiling", -24., 0., -1., Db),
+                        lin("Input", 0., 24., 0., Db),
+                        log("Release", 5., 1000., 80., Ms),
+                    ]
+                }
+            }
+            Kind::Split => const { &[MIX, log("Crossover", 40., 16000., 800., Hz)] },
+        }
+    }
+    fn mixes(self) -> bool {
+        !matches!(self, Kind::Gain | Kind::Limiter)
+    }
+}
+
+/// How a split feeds its chains. Chain outputs are always summed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Routing {
+    /// Every chain gets the input at 1/chains, so empty chains are transparent.
+    #[default]
+    Parallel,
+    MidSide,
+    LeftRight,
+    /// Low and high bands around the crossover.
+    Bands,
+}
+impl Routing {
+    pub const ALL: [Routing; 4] = [
+        Routing::Parallel,
+        Routing::MidSide,
+        Routing::LeftRight,
+        Routing::Bands,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Routing::Parallel => "Parallel",
+            Routing::MidSide => "Mid / side",
+            Routing::LeftRight => "Left / right",
+            Routing::Bands => "Low / high",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Module {
+    /// Stable modulation address, unique within the patch.
+    pub id: u16,
+    pub on: bool,
+    pub kind: Kind,
+    pub params: Vec<f32>,
+    #[serde(default)]
+    pub routing: Routing,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chains: Vec<Vec<Module>>,
+}
+impl Module {
+    pub fn new(kind: Kind) -> Self {
+        Self {
+            id: 0,
+            on: true,
+            kind,
+            params: kind.specs().iter().map(|s| s.default).collect(),
+            routing: Routing::Parallel,
+            chains: if kind == Kind::Split {
+                vec![vec![], vec![]]
+            } else {
+                vec![]
+            },
+        }
+    }
+    fn count(&self) -> usize {
+        1 + self.chains.iter().map(|c| count(c)).sum::<usize>()
+    }
+}
+fn count(list: &[Module]) -> usize {
+    list.iter().map(Module::count).sum()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Clock {
+    /// Cycles per second.
+    Hz(f32),
+    /// Beats per cycle, following the session tempo.
+    Beats(f32),
+}
+impl Clock {
+    fn valid(self) -> bool {
+        match self {
+            Clock::Hz(v) => (0.01..=20.).contains(&v),
+            Clock::Beats(v) => (0.0625..=64.).contains(&v),
+        }
+    }
+    fn cycles_per_frame(self, bpm: u32) -> f64 {
+        match self {
+            Clock::Hz(v) => v as f64 / RATE as f64,
+            Clock::Beats(v) => bpm as f64 / (60. * RATE as f64 * v as f64),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shape {
+    Sine,
+    Triangle,
+    Saw,
+    Square,
+}
+impl Shape {
+    pub const ALL: [Shape; 4] = [Shape::Sine, Shape::Triangle, Shape::Saw, Shape::Square];
+    fn at(self, phase: f64) -> f32 {
+        let p = phase.rem_euclid(1.) as f32;
+        match self {
+            Shape::Sine => (std::f32::consts::TAU * p).sin(),
+            Shape::Triangle => 1. - 4. * ((p + 0.25).fract() - 0.5).abs(),
+            Shape::Saw => 2. * p - 1.,
+            Shape::Square if p < 0.5 => 1.,
+            Shape::Square => -1.,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lfo {
+    pub shape: Shape,
+    pub clock: Clock,
+    /// Starting phase in cycles.
+    pub phase: f32,
+}
+impl Default for Lfo {
+    fn default() -> Self {
+        Self {
+            shape: Shape::Sine,
+            clock: Clock::Beats(4.),
+            phase: 0.,
+        }
+    }
+}
+
+/// Peak follower on the audio entering the patch.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Follower {
+    pub attack_ms: f32,
+    pub release_ms: f32,
+    pub gain_db: f32,
+}
+impl Default for Follower {
+    fn default() -> Self {
+        Self {
+            attack_ms: 5.,
+            release_ms: 150.,
+            gain_db: 0.,
+        }
+    }
+}
+
+/// Repeatable stepped random; `smooth` is the glide's share of each step.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Random {
+    pub clock: Clock,
+    pub smooth: f32,
+    pub seed: u32,
+}
+impl Default for Random {
+    fn default() -> Self {
+        Self {
+            clock: Clock::Beats(1.),
+            smooth: 0.2,
+            seed: 1,
+        }
+    }
+}
+impl Random {
+    fn at(&self, cycles: f64) -> f32 {
+        let step = cycles.floor();
+        let glide = (cycles - step) as f32;
+        let value = |i: u64| {
+            // SplitMix64: any step can be read without running the sequence.
+            let mut z = ((self.seed as u64) << 32 ^ i).wrapping_add(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) >> 40) as f32 / (1u32 << 23) as f32 - 1.
+        };
+        let step = step as u64;
+        let now = value(step);
+        if glide >= self.smooth || step == 0 {
+            return now;
+        }
+        let t = glide / self.smooth;
+        let old = value(step - 1);
+        old + (now - old) * t * t * (3. - 2. * t)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Source {
+    Lfo1,
+    Lfo2,
+    Follower,
+    Random,
+    Macro1,
+    Macro2,
+    Macro3,
+    Macro4,
+}
+impl Source {
+    pub const ALL: [Source; 8] = [
+        Source::Lfo1,
+        Source::Lfo2,
+        Source::Follower,
+        Source::Random,
+        Source::Macro1,
+        Source::Macro2,
+        Source::Macro3,
+        Source::Macro4,
+    ];
+    pub fn name(self) -> &'static str {
+        [
+            "LFO 1", "LFO 2", "Follower", "Random", "Macro 1", "Macro 2", "Macro 3", "Macro 4",
+        ][self as usize]
+    }
+}
+
+/// Adds `depth * source` to a parameter's position within its range.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Route {
+    pub source: Source,
+    pub module: u16,
+    pub param: u8,
+    pub depth: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Patch {
+    /// Off by default: an untouched track is passed through bit for bit.
+    pub enabled: bool,
+    pub modules: Vec<Module>,
+    pub routes: Vec<Route>,
+    pub macros: [f32; 4],
+    pub lfos: [Lfo; 2],
+    pub follower: Follower,
+    pub random: Random,
+}
+
+pub const PRESETS: [&str; 4] = ["Glue", "Wide motion", "Deep space", "Split bands"];
+
+impl Patch {
+    pub fn valid(&self) -> bool {
+        fn check(list: &[Module], depth: usize, ids: &mut Vec<u16>, reverbs: &mut usize) -> bool {
+            (list.is_empty() || depth <= MAX_DEPTH)
+                && list.iter().all(|m| {
+                    let specs = m.kind.specs();
+                    let chains = if m.kind == Kind::Split {
+                        (1..=MAX_CHAINS).contains(&m.chains.len())
+                            && (m.routing == Routing::Parallel || m.chains.len() == 2)
+                    } else {
+                        m.chains.is_empty() && m.routing == Routing::Parallel
+                    };
+                    let fresh = ids.len() < MAX_MODULES && !ids.contains(&m.id);
+                    ids.push(m.id);
+                    *reverbs += usize::from(m.kind == Kind::Reverb);
+                    // Range checks also reject NaN.
+                    fresh
+                        && chains
+                        && *reverbs <= MAX_REVERBS
+                        && m.params.len() == specs.len()
+                        && m.params
+                            .iter()
+                            .zip(specs)
+                            .all(|(v, s)| (s.min..=s.max).contains(v))
+                        && m.chains.iter().all(|c| check(c, depth + 1, ids, reverbs))
+                })
+        }
+        let f = &self.follower;
+        check(&self.modules, 1, &mut vec![], &mut 0)
+            && self.routes.len() <= MAX_ROUTES
+            && self.routes.iter().all(|r| {
+                (-1. ..=1.).contains(&r.depth)
+                    && self
+                        .index_of(r.module)
+                        .and_then(|i| self.module(i))
+                        .is_some_and(|m| (r.param as usize) < m.params.len())
+            })
+            && self.macros.iter().all(|v| (0. ..=1.).contains(v))
+            && self
+                .lfos
+                .iter()
+                .all(|l| l.clock.valid() && (0. ..=1.).contains(&l.phase))
+            && (0.1..=1000.).contains(&f.attack_ms)
+            && (1. ..=5000.).contains(&f.release_ms)
+            && (-24. ..=48.).contains(&f.gain_db)
+            && self.random.clock.valid()
+            && (0. ..=1.).contains(&self.random.smooth)
+    }
+
+    /// Modules are addressed in reading order: each one, then its chains.
+    pub fn len(&self) -> usize {
+        count(&self.modules)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.modules.is_empty()
+    }
+    pub fn module(&self, i: usize) -> Option<&Module> {
+        fn find<'a>(list: &'a [Module], left: &mut usize) -> Option<&'a Module> {
+            for m in list {
+                if *left == 0 {
+                    return Some(m);
+                }
+                *left -= 1;
+                for c in &m.chains {
+                    if let Some(m) = find(c, left) {
+                        return Some(m);
+                    }
+                }
+            }
+            None
+        }
+        find(&self.modules, &mut { i })
+    }
+    pub fn module_mut(&mut self, i: usize) -> Option<&mut Module> {
+        let (list, at) = locate(&mut self.modules, i)?;
+        Some(&mut list[at])
+    }
+    pub fn index_of(&self, id: u16) -> Option<usize> {
+        // Reading order makes this quadratic, but patches are at most 32 long.
+        (0..self.len()).find(|&i| self.module(i).is_some_and(|m| m.id == id))
+    }
+    fn adopt(&self, mut m: Module) -> Result<Module> {
+        ensure!(self.len() < MAX_MODULES, "Patch is full");
+        m.id = (0..=u16::MAX)
+            .find(|&id| self.index_of(id).is_none())
+            .unwrap();
+        Ok(m)
+    }
+    /// Insert a single module after another one, or at the end of the main
+    /// chain. Returns its index.
+    pub fn insert(&mut self, after: Option<usize>, m: Module) -> Result<usize> {
+        let m = self.adopt(m)?;
+        let id = m.id;
+        match after.and_then(|i| locate(&mut self.modules, i)) {
+            Some((list, at)) => list.insert(at + 1, m),
+            None => self.modules.push(m),
+        }
+        Ok(self.index_of(id).unwrap())
+    }
+    /// Append a single module to one of a split's chains.
+    pub fn nest(&mut self, split: usize, chain: usize, m: Module) -> Result<usize> {
+        let m = self.adopt(m)?;
+        let id = m.id;
+        let list = self
+            .module_mut(split)
+            .and_then(|m| m.chains.get_mut(chain))
+            .ok_or_else(|| anyhow::anyhow!("Select a split module"))?;
+        list.push(m);
+        Ok(self.index_of(id).unwrap())
+    }
+    /// Remove a module with everything nested in it.
+    pub fn remove(&mut self, i: usize) -> Option<Module> {
+        let (list, at) = locate(&mut self.modules, i)?;
+        let m = list.remove(at);
+        self.prune();
+        Some(m)
+    }
+    /// Move a module within its chain. Returns its new index.
+    pub fn shift(&mut self, i: usize, d: i32) -> Option<usize> {
+        let (list, at) = locate(&mut self.modules, i)?;
+        let to = (at as i64 + d as i64).clamp(0, list.len() as i64 - 1) as usize;
+        let m = list.remove(at);
+        let id = m.id;
+        list.insert(to, m);
+        self.index_of(id)
+    }
+    /// Drop routes whose module is gone.
+    pub fn prune(&mut self) {
+        let mut routes = std::mem::take(&mut self.routes);
+        routes.retain(|r| self.index_of(r.module).is_some());
+        self.routes = routes;
+    }
+
+    /// Factory patch by position in `PRESETS`; anything else is empty.
+    pub fn preset(i: usize) -> Self {
+        fn module(id: u16, kind: Kind, set: &[(usize, f32)]) -> Module {
+            let mut m = Module::new(kind);
+            m.id = id;
+            for &(p, v) in set {
+                m.params[p] = v;
+            }
+            m
+        }
+        fn split(id: u16, routing: Routing, chains: Vec<Vec<Module>>) -> Module {
+            Module {
+                id,
+                routing,
+                chains,
+                ..Module::new(Kind::Split)
+            }
+        }
+        let route = |source, module, param, depth| Route {
+            source,
+            module,
+            param,
+            depth,
+        };
+        let mut p = Self {
+            enabled: i < PRESETS.len(),
+            ..Self::default()
+        };
+        match i {
+            0 => {
+                p.modules = vec![
+                    module(0, Kind::Eq, &[(1, 90.), (2, 1.5), (7, 9000.), (8, 1.)]),
+                    module(
+                        1,
+                        Kind::Compressor,
+                        &[(1, -20.), (2, 2.), (3, 20.), (6, 2.)],
+                    ),
+                    module(2, Kind::Limiter, &[]),
+                ];
+                p.routes = vec![route(Source::Macro1, 1, 1, -0.4)];
+            }
+            1 => {
+                p.modules = vec![
+                    module(0, Kind::Lowpass, &[(1, 3200.), (2, 1.2)]),
+                    split(
+                        1,
+                        Routing::MidSide,
+                        vec![vec![], vec![module(2, Kind::Gain, &[(0, 2.)])]],
+                    ),
+                    module(3, Kind::Limiter, &[]),
+                ];
+                p.routes = vec![
+                    route(Source::Lfo1, 0, 1, 0.15),
+                    route(Source::Random, 2, 0, 0.05),
+                    route(Source::Macro1, 0, 2, 0.4),
+                ];
+            }
+            2 => {
+                p.modules = vec![
+                    split(
+                        0,
+                        Routing::Parallel,
+                        vec![
+                            vec![],
+                            vec![
+                                module(1, Kind::Highpass, &[(1, 250.)]),
+                                module(2, Kind::Reverb, &[(0, 1.), (1, 0.85), (3, 30.)]),
+                            ],
+                        ],
+                    ),
+                    module(3, Kind::Limiter, &[(1, 3.)]),
+                ];
+                p.routes = vec![
+                    route(Source::Lfo2, 2, 2, 0.15),
+                    route(Source::Macro1, 2, 1, 0.15),
+                ];
+                p.lfos[1].clock = Clock::Hz(0.1);
+            }
+            3 => {
+                p.modules = vec![
+                    split(
+                        0,
+                        Routing::Bands,
+                        vec![
+                            vec![module(1, Kind::Compressor, &[(1, -24.), (2, 4.)])],
+                            vec![module(2, Kind::Drive, &[(0, 0.5), (1, 9.), (2, -4.)])],
+                        ],
+                    ),
+                    module(3, Kind::Limiter, &[]),
+                ];
+                p.routes = vec![
+                    route(Source::Follower, 2, 1, 0.2),
+                    route(Source::Macro1, 0, 1, 0.3),
+                ];
+            }
+            _ => {}
+        }
+        p
+    }
+
+    /// Standalone preset file contents.
+    pub fn to_json(&self) -> Result<Vec<u8>> {
+        ensure!(self.valid(), "Invalid sound patch");
+        Ok(serde_json::to_vec_pretty(self)?)
+    }
+    pub fn from_json(data: &[u8]) -> Result<Self> {
+        ensure!(data.len() <= 1 << 20, "Sound preset is too large");
+        let p: Self = serde_json::from_slice(data)?;
+        ensure!(p.valid(), "Invalid sound preset");
+        Ok(p)
+    }
+}
+
+/// The chain holding module `i`, and its position there.
+fn locate(list: &mut Vec<Module>, i: usize) -> Option<(&mut Vec<Module>, usize)> {
+    let mut left = i;
+    for j in 0..list.len() {
+        if left == 0 {
+            return Some((list, j));
+        }
+        let size = list[j].count();
+        if left < size {
+            left -= 1;
+            for k in 0..list[j].chains.len() {
+                let n = count(&list[j].chains[k]);
+                if left < n {
+                    return locate(&mut list[j].chains[k], left);
+                }
+                left -= n;
+            }
+            return None;
+        }
+        left -= size;
+    }
+    None
+}
+
+fn amp(db: f32) -> f32 {
+    10f32.powf(db / 20.)
+}
+/// One-pole coefficient per sample.
+fn pole(ms: f32) -> f32 {
+    1. - (-1000. / (ms * RATE)).exp()
+}
+/// Remove denormals from recursive state.
+fn flush(x: f32) -> f32 {
+    if x.abs() < 1e-20 {
+        0.
+    } else {
+        x
+    }
+}
+
+/// Trapezoidal state-variable filter (Simper). Unlike a direct-form biquad it
+/// stays stable while its coefficients are modulated.
+#[derive(Clone, Copy, Default)]
+struct Svf {
+    a: [f32; 3],
+    m: [f32; 3],
+    state: [[f32; 2]; 2],
+}
+impl Svf {
+    fn tune(&mut self, hz: f32, shift: f32, k: f32, m: [f32; 3]) {
+        let g = (std::f32::consts::PI * hz.min(RATE * 0.45) / RATE).tan() * shift;
+        let a = 1. / (1. + g * (g + k));
+        self.a = [a, g * a, g * g * a];
+        self.m = m;
+    }
+    fn pass(&mut self, kind: Kind, hz: f32, q: f32) {
+        let k = 1. / q;
+        let m = match kind {
+            Kind::Bandpass => [0., k, 0.],
+            Kind::Highpass => [1., -k, -1.],
+            _ => [0., 0., 1.],
+        };
+        self.tune(hz, 1., k, m);
+    }
+    fn bell(&mut self, hz: f32, db: f32, q: f32) {
+        let a = 10f32.powf(db / 40.);
+        let k = 1. / (q * a);
+        self.tune(hz, 1., k, [1., k * (a * a - 1.), 0.]);
+    }
+    fn shelf(&mut self, high: bool, hz: f32, db: f32, q: f32) {
+        let a = 10f32.powf(db / 40.);
+        let k = 1. / q;
+        if high {
+            let m = [a * a, k * (1. - a) * a, 1. - a * a];
+            self.tune(hz, a.sqrt(), k, m);
+        } else {
+            let m = [1., k * (a - 1.), a * a - 1.];
+            self.tune(hz, 1. / a.sqrt(), k, m);
+        }
+    }
+    fn run(&mut self, ch: usize, x: f32) -> f32 {
+        let s = &mut self.state[ch];
+        let v3 = x - s[1];
+        let v1 = self.a[0] * s[0] + self.a[1] * v3;
+        let v2 = s[1] + self.a[1] * s[0] + self.a[2] * v3;
+        *s = [flush(2. * v1 - s[0]), flush(2. * v2 - s[1])];
+        self.m[0] * x + self.m[1] * v1 + self.m[2] * v2
+    }
+}
+
+struct Line {
+    data: Box<[f32]>,
+    at: usize,
+    low: f32,
+}
+impl Line {
+    fn new(n: usize) -> Self {
+        Self {
+            data: vec![0.; n].into(),
+            at: 0,
+            low: 0.,
+        }
+    }
+    fn write(&mut self, x: f32) {
+        self.data[self.at] = flush(x);
+        self.at = (self.at + 1) % self.data.len();
+    }
+    fn comb(&mut self, x: f32, feedback: f32, damp: f32) -> f32 {
+        let y = self.data[self.at];
+        self.low = flush(y + (self.low - y) * damp);
+        self.write(x + self.low * feedback);
+        y
+    }
+    fn allpass(&mut self, x: f32) -> f32 {
+        let y = self.data[self.at];
+        self.write(x + y * 0.5);
+        y - x
+    }
+}
+
+/// Schroeder-Moorer reverb with the Freeverb tunings scaled to 48 kHz.
+struct Reverb {
+    pre: Line,
+    combs: [[Line; 8]; 2],
+    alls: [[Line; 4]; 2],
+}
+impl Reverb {
+    fn new() -> Self {
+        let scale = |n: usize, ch: usize| Line::new((n + ch * 23) * 480 / 441);
+        let combs = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
+        let alls = [556, 441, 341, 225];
+        Self {
+            pre: Line::new(RATE as usize / 5 + 2),
+            combs: [0, 1].map(|ch| combs.map(|n| scale(n, ch))),
+            alls: [0, 1].map(|ch| alls.map(|n| scale(n, ch))),
+        }
+    }
+    fn run(&mut self, x: f32, delay: f32, feedback: f32, damp: f32) -> [f32; 2] {
+        let n = self.pre.data.len();
+        let at = self.pre.at;
+        self.pre.write(x);
+        let whole = (delay as usize).min(n - 2);
+        let a = self.pre.data[(at + n - whole) % n];
+        let b = self.pre.data[(at + n - whole - 1) % n];
+        let x = a + (b - a) * (delay - whole as f32).clamp(0., 1.);
+        let mut out = [0.; 2];
+        for (ch, y) in out.iter_mut().enumerate() {
+            for c in &mut self.combs[ch] {
+                *y += c.comb(x * 0.045, feedback, damp);
+            }
+            for a in &mut self.alls[ch] {
+                *y = a.allpass(*y);
+            }
+        }
+        out
+    }
+}
+
+enum Dsp {
+    Gain,
+    Filter(Svf),
+    Drive,
+    Eq([Svf; 3]),
+    /// Current gain reduction in dB.
+    Compressor(f32),
+    Reverb(Box<Reverb>),
+    /// Current linear gain.
+    Limiter(f32),
+    Split(Svf, Routing, Vec<Vec<Proc>>),
+}
+
+struct Mod {
+    source: usize,
+    param: usize,
+    depth: f32,
+}
+
+/// One prepared module. `from` and `to` are the parameter values at the two
+/// ends of the current tick; audible gains are ramped between them.
+struct Proc {
+    kind: Kind,
+    base: Vec<f32>,
+    norm: Vec<f32>,
+    from: Vec<f32>,
+    to: Vec<f32>,
+    mods: Vec<Mod>,
+    dsp: Dsp,
+}
+impl Proc {
+    fn chain(list: &[Module], routes: &[Route]) -> Vec<Self> {
+        list.iter()
+            .filter(|m| m.on)
+            .map(|m| Self::new(m, routes))
+            .collect()
+    }
+    fn new(m: &Module, routes: &[Route]) -> Self {
+        let svf = Svf::default();
+        let dsp = match m.kind {
+            Kind::Gain => Dsp::Gain,
+            Kind::Lowpass | Kind::Bandpass | Kind::Highpass => Dsp::Filter(svf),
+            Kind::Drive => Dsp::Drive,
+            Kind::Eq => Dsp::Eq([svf; 3]),
+            Kind::Compressor => Dsp::Compressor(0.),
+            Kind::Reverb => Dsp::Reverb(Box::new(Reverb::new())),
+            Kind::Limiter => Dsp::Limiter(1.),
+            Kind::Split => Dsp::Split(
+                svf,
+                m.routing,
+                m.chains.iter().map(|c| Self::chain(c, routes)).collect(),
+            ),
+        };
+        let base: Vec<_> = m
+            .params
+            .iter()
+            .zip(m.kind.specs())
+            .map(|(&v, s)| s.norm(v))
+            .collect();
+        let mut p = Self {
+            kind: m.kind,
+            norm: base.clone(),
+            base,
+            from: m.params.clone(),
+            to: m.params.clone(),
+            mods: routes
+                .iter()
+                .filter(|r| r.module == m.id)
+                .map(|r| Mod {
+                    source: r.source as usize,
+                    param: r.param as usize,
+                    depth: r.depth,
+                })
+                .collect(),
+            dsp,
+        };
+        p.tune();
+        p
+    }
+    fn tune(&mut self) {
+        let p = &self.to;
+        match &mut self.dsp {
+            Dsp::Filter(f) => f.pass(self.kind, p[1], p[2]),
+            Dsp::Eq([low, peak, high]) => {
+                low.shelf(false, p[1], p[2], p[3]);
+                peak.bell(p[4], p[5], p[6]);
+                high.shelf(true, p[7], p[8], p[9]);
+            }
+            Dsp::Split(f, ..) => f.pass(Kind::Lowpass, p[1], 0.5),
+            _ => {}
+        }
+    }
+    fn tick(&mut self, sources: &[f32; 8], snap: bool) {
+        if !self.mods.is_empty() {
+            self.from.copy_from_slice(&self.to);
+            let specs = self.kind.specs();
+            for (i, spec) in specs.iter().enumerate() {
+                let mut hit = false;
+                let mut target = self.base[i];
+                for m in self.mods.iter().filter(|m| m.param == i) {
+                    hit = true;
+                    target += m.depth * sources[m.source];
+                }
+                if hit {
+                    // About 2 ms, so square and stepped sources do not click.
+                    let rate = if snap { 1. } else { 0.15 };
+                    self.norm[i] += (target.clamp(0., 1.) - self.norm[i]) * rate;
+                    self.to[i] = spec.value(self.norm[i]);
+                }
+            }
+            if snap {
+                self.from.copy_from_slice(&self.to);
+            }
+            self.tune();
+        }
+        if let Dsp::Split(_, _, chains) = &mut self.dsp {
+            for p in chains.iter_mut().flatten() {
+                p.tick(sources, snap);
+            }
+        }
+    }
+    /// Process frames of the current tick, beginning at frame `at` within it.
+    fn run(&mut self, buf: &mut [f32], at: usize) {
+        let (from, to) = (&self.from, &self.to);
+        let time = |i: usize| (at + i + 1) as f32 / TICK as f32;
+        let ramp = |a: f32, b: f32, i: usize| a + (b - a) * time(i);
+        let level = |p: usize| (amp(from[p]), amp(to[p]));
+        let mut dry: Buf = [0.; TICK * 2];
+        dry[..buf.len()].copy_from_slice(buf);
+        let frames = buf.chunks_exact_mut(2).enumerate();
+        match &mut self.dsp {
+            Dsp::Gain => {
+                let (a, b) = level(0);
+                for (i, f) in frames {
+                    let gain = ramp(a, b, i);
+                    let pan = ramp(from[1], to[1], i);
+                    let width = ramp(from[2], to[2], i);
+                    // Blends each side with mid, so width 1 is exact.
+                    let mid = (f[0] + f[1]) * 0.5 * (1. - width);
+                    f[0] = (f[0] * width + mid) * gain * (1. - pan).min(1.);
+                    f[1] = (f[1] * width + mid) * gain * (1. + pan).min(1.);
+                }
+            }
+            Dsp::Filter(svf) => {
+                for f in buf.chunks_exact_mut(2) {
+                    for (ch, x) in f.iter_mut().enumerate() {
+                        *x = svf.run(ch, *x);
+                    }
+                }
+            }
+            Dsp::Drive => {
+                let (drive, out) = (level(1), level(2));
+                for (i, f) in frames {
+                    for x in f {
+                        *x = (*x * ramp(drive.0, drive.1, i)).tanh() * ramp(out.0, out.1, i);
+                    }
+                }
+            }
+            Dsp::Eq(bands) => {
+                for f in buf.chunks_exact_mut(2) {
+                    for (ch, x) in f.iter_mut().enumerate() {
+                        for band in bands.iter_mut() {
+                            *x = band.run(ch, *x);
+                        }
+                    }
+                }
+            }
+            Dsp::Compressor(reduction) => {
+                let slope = 1. - 1. / to[2];
+                let (attack, release) = (pole(to[3]), pole(to[4]));
+                let knee = to[5].max(1e-3);
+                for (i, f) in frames {
+                    let peak = f[0].abs().max(f[1].abs()).max(1e-6);
+                    let over = 20. * peak.log10() - ramp(from[1], to[1], i);
+                    let over = if 2. * over <= -knee {
+                        0.
+                    } else if 2. * over < knee {
+                        (over + knee / 2.).powi(2) / (2. * knee)
+                    } else {
+                        over
+                    };
+                    let target = over * slope;
+                    let rate = if target > *reduction { attack } else { release };
+                    *reduction = flush(*reduction + (target - *reduction) * rate);
+                    let gain = amp(ramp(from[6], to[6], i) - *reduction);
+                    f[0] *= gain;
+                    f[1] *= gain;
+                }
+            }
+            Dsp::Reverb(verb) => {
+                let feedback = 0.7 + 0.28 * to[1];
+                let damp = to[2] * 0.6;
+                for (i, f) in frames {
+                    let delay = ramp(from[3], to[3], i) * RATE / 1000.;
+                    let [l, r] = verb.run((f[0] + f[1]) * 0.5, delay, feedback, damp);
+                    let side = (1. - ramp(from[4], to[4], i)) * 0.5;
+                    f[0] = l + (r - l) * side;
+                    f[1] = r + (l - r) * side;
+                }
+            }
+            Dsp::Limiter(gain) => {
+                let ceiling = amp(to[0]);
+                let input = level(1);
+                let release = pole(to[2]);
+                for (i, f) in frames {
+                    let input = ramp(input.0, input.1, i);
+                    let peak = f[0].abs().max(f[1].abs()) * input;
+                    let target = if peak > ceiling { ceiling / peak } else { 1. };
+                    *gain = if target < *gain {
+                        target
+                    } else {
+                        *gain + (target - *gain) * release
+                    };
+                    for x in f {
+                        // The clamp only absorbs rounding at the ceiling.
+                        *x = (*x * input * *gain).clamp(-ceiling, ceiling);
+                    }
+                }
+            }
+            Dsp::Split(svf, routing, chains) => {
+                let mut low: Buf = [0.; TICK * 2];
+                if *routing == Routing::Bands {
+                    for (i, x) in dry[..buf.len()].iter().enumerate() {
+                        low[i] = svf.run(i % 2, *x);
+                    }
+                }
+                buf.fill(0.);
+                let share = 1. / chains.len() as f32;
+                for (n, chain) in chains.iter_mut().enumerate() {
+                    let mut feed: Buf = [0.; TICK * 2];
+                    for i in 0..buf.len() {
+                        let x = dry[i];
+                        feed[i] = match (*routing, n) {
+                            (Routing::Parallel, _) => x * share,
+                            // Mid is equal in both channels and side opposed,
+                            // so every routing recombines by plain addition.
+                            (Routing::MidSide, 0) => (x + dry[i ^ 1]) * 0.5,
+                            (Routing::MidSide, _) => (x - dry[i ^ 1]) * 0.5,
+                            (Routing::LeftRight, _) if i % 2 == n => x,
+                            (Routing::LeftRight, _) => 0.,
+                            (Routing::Bands, 0) => low[i],
+                            (Routing::Bands, _) => x - low[i],
+                        };
+                    }
+                    let feed = &mut feed[..buf.len()];
+                    for p in chain {
+                        p.run(feed, at);
+                    }
+                    for (y, x) in buf.iter_mut().zip(feed) {
+                        *y += *x;
+                    }
+                }
+            }
+        }
+        if self.kind.mixes() && (from[0] < 1. || to[0] < 1.) {
+            for (i, (f, d)) in buf.chunks_exact_mut(2).zip(dry.chunks_exact(2)).enumerate() {
+                let mix = ramp(from[0], to[0], i);
+                for (y, x) in f.iter_mut().zip(d) {
+                    *y = x + (*y - x) * mix;
+                }
+            }
+        }
+        for x in buf {
+            *x = x.clamp(-RAIL, RAIL);
+        }
+    }
+}
+
+/// Prepared patch for one track.
+pub struct Rack {
+    active: bool,
+    modules: Vec<Proc>,
+    macros: [f32; 4],
+    lfos: [(Lfo, f64); 2],
+    random: (Random, f64),
+    /// Attack, release, gain.
+    follow: [f32; 3],
+    envelope: f32,
+    next: Option<u64>,
+}
+impl Rack {
+    pub fn new(patch: &Patch, bpm: u32) -> Result<Self> {
+        ensure!(patch.valid() && bpm > 0, "Invalid sound patch");
+        let active = patch.enabled && !patch.is_empty();
+        Ok(Self {
+            active,
+            modules: if active {
+                Proc::chain(&patch.modules, &patch.routes)
+            } else {
+                vec![]
+            },
+            macros: patch.macros,
+            lfos: patch.lfos.map(|l| (l, l.clock.cycles_per_frame(bpm))),
+            random: (patch.random, patch.random.clock.cycles_per_frame(bpm)),
+            follow: [
+                pole(patch.follower.attack_ms),
+                pole(patch.follower.release_ms),
+                amp(patch.follower.gain_db),
+            ],
+            envelope: 0.,
+            next: None,
+        })
+    }
+
+    fn sources(&self, frame: u64) -> [f32; 8] {
+        let lfo = |(l, rate): &(Lfo, f64)| l.shape.at(frame as f64 * rate + l.phase as f64);
+        let [a, b, c, d] = self.macros;
+        [
+            lfo(&self.lfos[0]),
+            lfo(&self.lfos[1]),
+            (self.envelope * self.follow[2]).min(1.),
+            self.random.0.at(frame as f64 * self.random.1),
+            a,
+            b,
+            c,
+            d,
+        ]
+    }
+
+    /// Process interleaved stereo in place; `start` is the timeline frame of
+    /// the first pair. Tails and envelopes carry across timeline jumps.
+    pub fn process(&mut self, buf: &mut [f32], start: u64) {
+        if !self.active {
+            return;
+        }
+        let mut at = start;
+        let mut jumped = self.next != Some(start);
+        let first = self.next.is_none();
+        let usable = buf.len() & !1;
+        let mut rest = &mut buf[..usable];
+        while !rest.is_empty() {
+            let phase = (at % TICK as u64) as usize;
+            let n = (TICK - phase).min(rest.len() / 2);
+            let (chunk, tail) = std::mem::take(&mut rest).split_at_mut(n * 2);
+            rest = tail;
+            if phase == 0 || jumped {
+                let sources = self.sources(at);
+                for p in &mut self.modules {
+                    p.tick(&sources, first && jumped);
+                }
+                jumped = false;
+            }
+            for f in chunk.chunks_exact_mut(2) {
+                for x in f.iter_mut() {
+                    // One bad source sample must not poison recursive state.
+                    *x = if x.is_finite() {
+                        x.clamp(-RAIL, RAIL)
+                    } else {
+                        0.
+                    };
+                }
+                let peak = f[0].abs().max(f[1].abs());
+                let rate = self.follow[usize::from(peak <= self.envelope)];
+                self.envelope = flush(self.envelope + (peak - self.envelope) * rate);
+            }
+            for p in &mut self.modules {
+                p.run(chunk, phase);
+            }
+            at += n as u64;
+        }
+        self.next = Some(at);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn patch(modules: Vec<Module>) -> Patch {
+        let mut p = Patch {
+            enabled: true,
+            ..Patch::default()
+        };
+        for m in modules {
+            p.modules.push(m);
+        }
+        for i in 0..p.len() {
+            p.module_mut(i).unwrap().id = i as u16;
+        }
+        assert!(p.valid());
+        p
+    }
+    fn with(kind: Kind, set: &[(usize, f32)]) -> Module {
+        let mut m = Module::new(kind);
+        for &(i, v) in set {
+            m.params[i] = v;
+        }
+        m
+    }
+    fn sine(hz: f32, level: f32, frames: usize) -> Vec<f32> {
+        (0..frames)
+            .flat_map(|i| {
+                let x = (std::f64::consts::TAU * hz as f64 * i as f64 / RATE as f64).sin() as f32;
+                [x * level; 2]
+            })
+            .collect()
+    }
+    fn noise(frames: usize) -> Vec<f32> {
+        let mut seed = 7u32;
+        (0..frames * 2)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed as i32 as f32 / i32::MAX as f32 * 0.8
+            })
+            .collect()
+    }
+    fn render(p: &Patch, input: &[f32]) -> Vec<f32> {
+        let mut out = input.to_vec();
+        let mut rack = Rack::new(p, 120).unwrap();
+        for (i, b) in out.chunks_mut(512).enumerate() {
+            rack.process(b, i as u64 * 256);
+        }
+        out
+    }
+    /// Settled level change in dB.
+    fn gain(p: &Patch, hz: f32) -> f32 {
+        let x = sine(hz, 0.1, 48000);
+        let y = render(p, &x);
+        let rms = |v: &[f32]| v[48000..].iter().map(|x| x * x).sum::<f32>();
+        10. * (rms(&y) / rms(&x)).log10()
+    }
+    fn peak(v: &[f32]) -> f32 {
+        v.iter().fold(0f32, |a, x| a.max(x.abs()))
+    }
+    fn near(a: f32, b: f32, tolerance: f32) {
+        assert!(
+            (a - b).abs() <= tolerance,
+            "{a} is not within {tolerance} of {b}"
+        );
+    }
+
+    #[test]
+    fn default_and_disabled_patches_are_bit_exact() {
+        fn send<T: Send>() {}
+        send::<Rack>();
+        let mut x = noise(600);
+        x[5] = f32::NAN;
+        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert!(Patch::default().valid() && !Patch::default().enabled);
+        assert_eq!(bits(&render(&Patch::default(), &x)), bits(&x));
+        let mut p = Patch::preset(2);
+        p.enabled = false;
+        assert_eq!(bits(&render(&p, &x)), bits(&x));
+        x[5] = 0.;
+        // Neutral gain and flat EQ are transparent while running too.
+        let p = patch(vec![with(Kind::Gain, &[]), with(Kind::Eq, &[])]);
+        assert_eq!(render(&p, &x), x);
+    }
+
+    #[test]
+    fn equalizer_and_filters_shape_the_right_bands() {
+        let eq = patch(vec![with(
+            Kind::Eq,
+            &[(2, 6.), (4, 1000.), (5, -12.), (6, 2.), (7, 6000.), (8, 9.)],
+        )]);
+        near(gain(&eq, 25.), 6., 0.6);
+        near(gain(&eq, 1000.), -12., 0.5);
+        near(gain(&eq, 18000.), 9., 0.6);
+        let q = std::f32::consts::FRAC_1_SQRT_2;
+        let lp = patch(vec![with(Kind::Lowpass, &[(1, 1000.), (2, q)])]);
+        near(gain(&lp, 100.), 0., 0.1);
+        near(gain(&lp, 1000.), -3.01, 0.1);
+        near(gain(&lp, 10000.), -41., 2.);
+        let hp = patch(vec![with(Kind::Highpass, &[(1, 1000.), (2, q)])]);
+        assert!(gain(&hp, 100.) < -38. && gain(&hp, 10000.).abs() < 0.2);
+        let bp = patch(vec![with(Kind::Bandpass, &[(1, 1000.), (2, 4.)])]);
+        near(gain(&bp, 1000.), 0., 0.1);
+        assert!(gain(&bp, 100.) < -25.);
+    }
+
+    #[test]
+    fn compressor_follows_its_static_curve() {
+        let p = |knee| {
+            patch(vec![with(
+                Kind::Compressor,
+                &[(1, -20.), (2, 4.), (3, 0.1), (4, 2000.), (5, knee)],
+            )])
+        };
+        // A constant 0 dB input is 20 dB over: 4:1 leaves 5 dB over.
+        for knee in [0., 12.] {
+            let y = render(&p(knee), &vec![1.; 9600]);
+            near(20. * y[9599].log10(), -15., 0.05);
+            let quiet = render(&p(knee), &vec![0.02; 9600]);
+            near(quiet[9599], 0.02, 1e-6);
+        }
+    }
+
+    #[test]
+    fn limiter_holds_its_ceiling_and_recovers() {
+        let p = patch(vec![with(Kind::Limiter, &[(0, -6.), (1, 24.), (2, 5.)])]);
+        let mut x = noise(4800);
+        x[100] = 40.;
+        x[101] = f32::INFINITY;
+        let y = render(&p, &x);
+        assert!(peak(&y) <= amp(-6.) && peak(&y) > amp(-6.) * 0.99);
+        let p = patch(vec![with(Kind::Limiter, &[(0, -6.), (2, 5.)])]);
+        let mut x = vec![0.1; 9600];
+        x[0] = 10.;
+        let y = render(&p, &x);
+        assert!(y[2] < 0.01);
+        near(y[9599], 0.1, 1e-4);
+    }
+
+    #[test]
+    fn reverb_has_a_stereo_decaying_tail_after_predelay() {
+        let p = patch(vec![with(Kind::Reverb, &[(0, 1.), (3, 50.)])]);
+        let mut x = vec![0.; 48000 * 8];
+        x[..2].fill(1.);
+        let y = render(&p, &x);
+        let first = y.iter().position(|v| *v != 0.).unwrap() / 2;
+        // Allpasses pass their input directly; combs are the earliest path.
+        assert!((2400 + 1100..2400 + 1300).contains(&first), "{first}");
+        let energy = |s: usize| y[s * 48000..][..48000].iter().map(|v| v * v).sum::<f32>();
+        assert!(energy(0) > energy(2) && energy(2) > energy(6) * 4.);
+        assert!(y.chunks(2).any(|f| f[0] != f[1]));
+        let mut mono = p.clone();
+        mono.modules[0].params[4] = 0.;
+        assert!(render(&mono, &x)
+            .chunks(2)
+            .all(|f| (f[0] - f[1]).abs() < 1e-6));
+    }
+
+    #[test]
+    fn empty_splits_reconstruct_and_chains_are_isolated() {
+        let x = noise(2000);
+        for routing in Routing::ALL {
+            let mut split = with(Kind::Split, &[]);
+            split.routing = routing;
+            // A nested split inside each chain must be transparent as well.
+            split.chains[0].push(with(Kind::Split, &[]));
+            let y = render(&patch(vec![split]), &x);
+            for (a, b) in x.iter().zip(&y) {
+                near(*a, *b, 1e-6);
+            }
+        }
+        let mute = |routing, chain: usize| {
+            let mut split = with(Kind::Split, &[]);
+            split.routing = routing;
+            split.chains[chain].push(with(Kind::Lowpass, &[(1, 20.)]));
+            split.chains[chain].push(with(Kind::Gain, &[(0, -60.)]));
+            patch(vec![split])
+        };
+        let y = render(&mute(Routing::LeftRight, 0), &x);
+        assert!(y
+            .chunks(2)
+            .zip(x.chunks(2))
+            .all(|(y, x)| y[0].abs() < 1e-3 && y[1] == x[1]));
+        let y = render(&mute(Routing::MidSide, 1), &x);
+        assert!(y.chunks(2).all(|f| (f[0] - f[1]).abs() < 4e-3));
+        let p = mute(Routing::Bands, 1);
+        near(gain(&p, 40.), 0., 0.2);
+        assert!(gain(&p, 12000.) < -20.);
+        near(gain(&mute(Routing::Parallel, 0), 500.), -6.02, 0.05);
+    }
+
+    #[test]
+    fn modulation_reaches_nested_parameters() {
+        let mut split = with(Kind::Split, &[]);
+        split.chains.truncate(1);
+        split.chains[0].push(with(Kind::Gain, &[(0, -60.)]));
+        let mut p = patch(vec![split]);
+        let run = |p: &Patch| render(p, &vec![0.5; 48000 * 2]);
+        let at = |y: &[f32], beat: f32| y[(beat * 24000.) as usize * 2];
+        // Macro at full scale moves -60 dB to the top of the range, +24 dB.
+        p.routes = vec![Route {
+            source: Source::Macro1,
+            module: 1,
+            param: 0,
+            depth: 60. / 84.,
+        }];
+        near(at(&run(&p), 1.), 0.0005, 1e-6);
+        p.macros[0] = 1.;
+        near(at(&run(&p), 1.), 0.5, 1e-4);
+        // One cycle per two beats: up for the first beat, down for the second.
+        p.routes[0].source = Source::Lfo1;
+        p.lfos[0] = Lfo {
+            shape: Shape::Square,
+            clock: Clock::Beats(2.),
+            phase: 0.,
+        };
+        let y = run(&p);
+        near(at(&y, 0.5), 0.5, 1e-4);
+        near(at(&y, 1.5), 0.0005, 1e-5);
+        // The smoothed edge never jumps.
+        assert!(y
+            .chunks(2)
+            .collect::<Vec<_>>()
+            .windows(2)
+            .all(|w| (w[0][0] - w[1][0]).abs() < 0.03));
+        p.routes[0].source = Source::Follower;
+        let y = run(&p);
+        assert!(at(&y, 1.) > at(&y, 0.));
+        p.routes[0].source = Source::Random;
+        p.modules[0].chains[0][0].params[0] = -18.;
+        let y = run(&p);
+        assert_ne!(at(&y, 0.5), at(&y, 1.5));
+        assert_eq!(y, run(&p));
+        p.random.seed = 2;
+        assert_ne!(y, run(&p));
+    }
+
+    #[test]
+    fn modulators_have_expected_shapes() {
+        for shape in Shape::ALL {
+            for i in 0..100 {
+                assert!(shape.at(i as f64 / 33.).abs() <= 1.);
+            }
+        }
+        near(Shape::Sine.at(0.25), 1., 1e-6);
+        near(Shape::Triangle.at(0.), 0., 1e-6);
+        near(Shape::Triangle.at(0.25), 1., 1e-6);
+        near(Shape::Triangle.at(0.75), -1., 1e-6);
+        let r = Random {
+            smooth: 1.,
+            ..Random::default()
+        };
+        near(r.at(5.999), r.at(6.), 0.01);
+        assert!((0..1000).all(|i| r.at(i as f64 / 7.).abs() <= 1.));
+    }
+
+    #[test]
+    fn rendering_does_not_depend_on_block_size() {
+        let x = noise(5000);
+        for (i, name) in PRESETS.iter().enumerate() {
+            let p = Patch::preset(i);
+            let whole = render(&p, &x);
+            let mut out = x.clone();
+            let mut rack = Rack::new(&p, 120).unwrap();
+            let (mut at, mut n) = (0, 1);
+            while at < 5000 {
+                let end = (at + n).min(5000);
+                rack.process(&mut out[at * 2..end * 2], at as u64);
+                at = end;
+                n = n * 7 % 131;
+            }
+            assert_eq!(whole, out, "{name}");
+        }
+    }
+
+    #[test]
+    fn extreme_modulation_stays_finite() {
+        for kind in Kind::ALL {
+            for high in [false, true] {
+                let mut m = with(kind, &[]);
+                for (v, s) in m.params.iter_mut().zip(kind.specs()) {
+                    *v = if high { s.max } else { s.min };
+                }
+                let mut p = patch(vec![m.clone(), m.clone(), m]);
+                for module in 0..3 {
+                    for param in 0..kind.specs().len() {
+                        p.routes.push(Route {
+                            source: Source::ALL[param % 4],
+                            module,
+                            param: param as u8,
+                            depth: if high { -1. } else { 1. },
+                        });
+                    }
+                }
+                p.lfos[0].clock = Clock::Hz(20.);
+                p.random.clock = Clock::Hz(20.);
+                p.random.smooth = 0.;
+                p.routes.truncate(MAX_ROUTES);
+                let mut x = noise(24000);
+                x[1000] = f32::MAX;
+                x[1001] = f32::NAN;
+                let y = render(&p, &x);
+                assert!(y.iter().all(|v| v.is_finite() && v.abs() <= RAIL));
+            }
+        }
+        // A loop wrap and an odd-length buffer are both accepted.
+        let mut rack = Rack::new(&Patch::preset(1), 97).unwrap();
+        for start in [1000, 1256, 0, 256, u64::MAX / 4] {
+            let mut b = [0.25; 513];
+            rack.process(&mut b, start);
+            assert!(b.iter().all(|v| v.is_finite()) && b[512] == 0.25);
+        }
+        rack.process(&mut [], 0);
+    }
+
+    #[test]
+    fn invalid_graphs_are_rejected() {
+        let good = Patch::preset(3);
+        assert!(good.valid());
+        let bad = |edit: &dyn Fn(&mut Patch)| {
+            let mut p = good.clone();
+            edit(&mut p);
+            assert!(!p.valid());
+            assert!(Rack::new(&p, 120).is_err() && p.to_json().is_err());
+        };
+        bad(&|p| p.modules[0].id = 3);
+        bad(&|p| p.modules[1].params[0] = f32::NAN);
+        bad(&|p| p.modules[1].params[0] = 1.);
+        bad(&|p| p.modules[1].params.clear());
+        bad(&|p| p.modules[1].chains.push(vec![]));
+        bad(&|p| p.modules[0].chains.push(vec![]));
+        bad(&|p| p.modules[0].chains.clear());
+        bad(&|p| p.routes[0].module = 99);
+        bad(&|p| p.routes[0].param = 99);
+        bad(&|p| p.routes[0].depth = f32::INFINITY);
+        bad(&|p| p.routes = vec![p.routes[0]; MAX_ROUTES + 1]);
+        bad(&|p| p.macros[2] = -0.1);
+        bad(&|p| p.lfos[0].clock = Clock::Beats(0.));
+        bad(&|p| p.follower.attack_ms = 0.);
+        bad(&|p| p.random.smooth = f32::NAN);
+        assert!(Rack::new(&good, 0).is_err());
+
+        let mut p = Patch::default();
+        let mut at = p.insert(None, Module::new(Kind::Split)).unwrap();
+        for _ in 1..MAX_DEPTH {
+            at = p.nest(at, 0, Module::new(Kind::Split)).unwrap();
+        }
+        assert!(p.valid());
+        p.nest(at, 1, Module::new(Kind::Gain)).unwrap();
+        assert!(!p.valid());
+        let mut p = Patch::default();
+        for _ in 0..MAX_REVERBS {
+            p.insert(None, Module::new(Kind::Reverb)).unwrap();
+        }
+        assert!(p.valid());
+        p.insert(None, Module::new(Kind::Reverb)).unwrap();
+        assert!(!p.valid());
+        let mut p = Patch::default();
+        for _ in 0..MAX_MODULES {
+            p.insert(None, Module::new(Kind::Gain)).unwrap();
+        }
+        assert!(p.valid() && p.insert(None, Module::new(Kind::Gain)).is_err());
+    }
+
+    #[test]
+    fn patches_survive_json_exactly() {
+        for i in 0..=PRESETS.len() {
+            let mut p = Patch::preset(i);
+            assert!(p.valid());
+            p.macros[1] = 0.1 + 0.2;
+            let back = Patch::from_json(&p.to_json().unwrap()).unwrap();
+            assert_eq!(p, back);
+            let x = noise(500);
+            assert_eq!(render(&p, &x), render(&back, &x));
+        }
+        assert_eq!(Patch::from_json(b"{}").unwrap(), Patch::default());
+        assert!(Patch::from_json(br#"{"path":"/etc/passwd"}"#).is_err());
+        assert!(Patch::from_json(br#"{"macros":[9,0,0,0]}"#).is_err());
+        assert!(Patch::from_json(&vec![b' '; (1 << 20) + 1]).is_err());
+    }
+
+    #[test]
+    fn editing_keeps_addresses_and_routes_consistent() {
+        let mut p = Patch::preset(2);
+        let ids = |p: &Patch| {
+            (0..p.len())
+                .map(|i| p.module(i).unwrap().id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&p), [0, 1, 2, 3]);
+        for i in 0..4 {
+            assert_eq!(p.module_mut(i).unwrap().id, i as u16);
+        }
+        assert!(p.module(4).is_none() && p.module_mut(4).is_none());
+        assert_eq!(p.shift(2, -1), Some(1));
+        assert_eq!(ids(&p), [0, 2, 1, 3]);
+        assert_eq!(p.shift(3, -1), Some(0));
+        assert_eq!(ids(&p), [3, 0, 2, 1]);
+        assert_eq!(p.insert(Some(2), Module::new(Kind::Gain)).unwrap(), 3);
+        assert_eq!(ids(&p), [3, 0, 2, 4, 1]);
+        assert_eq!(p.nest(1, 0, Module::new(Kind::Eq)).unwrap(), 2);
+        assert!(p.nest(0, 0, Module::new(Kind::Eq)).is_err());
+        assert!(p.valid() && p.routes.len() == 2);
+        // Removing a split drops its contents and their routes.
+        assert!(p.remove(1).is_some());
+        assert_eq!(ids(&p), [3]);
+        assert!(p.routes.is_empty() && p.valid());
+        assert!(p.remove(5).is_none());
+    }
+
+    #[test]
+    fn parameter_scales_round_trip() {
+        for s in Kind::ALL.iter().flat_map(|k| k.specs()) {
+            assert!(s.name.len() <= 12 && (s.min..=s.max).contains(&s.default));
+            near(s.norm(s.min), 0., 1e-6);
+            near(s.norm(s.max), 1., 1e-6);
+            for i in 0..=20 {
+                let v = s.value(i as f32 / 20.);
+                near(s.norm(v), i as f32 / 20., 1e-4);
+                assert!(s.show(v).chars().count() <= 12);
+            }
+        }
+    }
+}

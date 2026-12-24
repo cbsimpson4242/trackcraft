@@ -34,9 +34,11 @@ mod tests;
 
 mod performance;
 pub mod plugins;
+pub mod sound;
 mod stems;
 pub use performance::Launch;
 struct Source {
+    rack: sound::Rack,
     host: Option<plugins::Host>,
     next: Option<i64>,
     tempo: f64,
@@ -157,6 +159,7 @@ impl Graph {
                 "Plugin latency exceeds two seconds"
             );
             sources.push(Source {
+                rack: sound::Rack::new(&lane.sound, s.bpm)?,
                 host,
                 next: None,
                 tempo: s.bpm as f64,

@@ -254,6 +254,7 @@ impl Source {
                 pair[1] *= gain * (1. + pan.min(0.));
             }
         }
+        self.rack.process(dst,span.start as u64);
         Ok(())
     }
 }

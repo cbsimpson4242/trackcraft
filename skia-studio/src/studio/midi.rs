@@ -75,6 +75,8 @@ impl Take {
 }
 
 pub(super) struct MidiState {
+    expression: bool,
+    selected: usize,
     page: u32,
     low: u8,
     velocity: u8,
@@ -96,6 +98,8 @@ pub(super) struct MidiState {
 impl Default for MidiState {
     fn default() -> Self {
         Self {
+            expression: false,
+            selected: 0,
             page: 0,
             low: 60,
             velocity: 96,
@@ -158,6 +162,9 @@ impl Studio {
         }
         let m = &self.midi;
         let lane = &self.now.session.tracks[self.now.track].lane;
+        if m.expression {
+            return self.expression_tools();
+        }
         let seq = lane.sequence.as_ref();
         let notes = seq.is_some() || !lane.notes.is_empty();
         let bars = seq.map_or(1, |s| s.bars);
@@ -173,7 +180,7 @@ impl Studio {
         let target = TARGETS[m.target];
         let mapped = m.map.iter().find(|x| x.1 == target.0);
         vec![
-            tool("Sequence", "New sequence", "Add", false),
+            tool("Sequence", "New sequence", "+ / Detail", false),
             tool("Sequence", "Bars", shown(bars.to_string()), bars > 1),
             tool(
                 "Sequence",
@@ -242,6 +249,180 @@ impl Studio {
     }
 
     // Commit one undoable change to the selected track.
+    fn expression_tools(&self) -> Vec<crate::bridge::Tool> {
+        let lane = &self.now.session.tracks[self.now.track].lane;
+        let seq = lane.sequence.as_ref();
+        let count = seq.map_or(lane.notes.len(), |s| s.notes.len());
+        let k = self.midi.selected.min(count.saturating_sub(1));
+        let n = seq.and_then(|s| s.notes.get(k).copied()).or_else(|| {
+            lane.notes
+                .get(k)
+                .map(|&(step, key, velocity)| session::Note {
+                    tick: step as u32 * STEP,
+                    key,
+                    velocity,
+                    len: STEP,
+                    expression: Default::default(),
+                })
+        });
+        let value = |v: Option<i32>| v.map_or("—".into(), |v| v.to_string());
+        vec![
+            tool("Detail", "Back", "MIDI", false),
+            tool(
+                "Detail",
+                "Event",
+                format!("{}/{}", (k + 1).min(count), count),
+                false,
+            ),
+            tool(
+                "Detail",
+                "Key",
+                n.map_or("—".into(), |n| key_name(n.key)),
+                false,
+            ),
+            tool(
+                "Detail",
+                "Velocity",
+                value(n.map(|n| n.velocity as i32)),
+                false,
+            ),
+            tool(
+                "Timing",
+                "Start • tick",
+                value(n.map(|n| n.tick as i32)),
+                false,
+            ),
+            tool(
+                "Timing",
+                "Length • tick",
+                value(n.map(|n| n.len as i32)),
+                false,
+            ),
+            tool("Timing", "Length • step", "±120", false),
+            tool("Timing", "Offset offbeats", "±5 ticks", false),
+            tool(
+                "Expression",
+                "Pan",
+                value(n.map(|n| n.expression.pan as i32)),
+                false,
+            ),
+            tool(
+                "Expression",
+                "Tune • cents",
+                value(n.map(|n| n.expression.cents as i32)),
+                false,
+            ),
+            tool(
+                "Expression",
+                "Slide • cents",
+                value(n.map(|n| n.expression.slide as i32)),
+                false,
+            ),
+            tool(
+                "Expression",
+                "End gain • %",
+                value(n.map(|n| 100 + n.expression.pressure as i32)),
+                false,
+            ),
+            tool(
+                "Synth",
+                "Second sine",
+                format!("{}%", seq.map_or(0, |s| s.osc_mix)),
+                false,
+            ),
+            tool(
+                "Synth",
+                "Interval",
+                seq.map_or(0, |s| s.osc_interval),
+                false,
+            ),
+            tool(
+                "Synth",
+                "Phase mod",
+                format!("{}%", seq.map_or(0, |s| s.fm)),
+                false,
+            ),
+            tool("Synth", "Reset note", "Expression", false),
+        ]
+    }
+    fn expression_tool(&mut self, i: usize, d: i32) -> Result<()> {
+        if i == 0 {
+            self.midi.expression = false;
+            return Ok(());
+        }
+        let seq = self.now.session.tracks[self.now.track].sequence()?;
+        let mut k = self.midi.selected.min(seq.notes.len().saturating_sub(1));
+        if i == 1 {
+            k = cycle(k, seq.notes.len().max(1), d);
+            self.midi.selected = k;
+            if let Some(n) = seq.notes.get(k) {
+                self.midi.page = n.tick / BAR;
+                self.midi.low = (n.key / 12 * 12).min(116);
+            }
+            return Ok(());
+        }
+        self.midi.last = None;
+        self.midi_edit("Note detail updated", |s| {
+            let end = s.ticks();
+            if i == 7 {
+                for n in &mut s.notes {
+                    if ((n.tick + STEP / 2) / STEP) % 2 == 1 {
+                        n.tick = shift(n.tick, d, 5, 0, (end - n.len) as i32);
+                    }
+                }
+                s.tidy();
+                return Ok(());
+            }
+            if (12..=14).contains(&i) {
+                ensure!(s.instrument == Instrument::Synth, "Select a synth track");
+                match i {
+                    12 => s.osc_mix = (s.osc_mix as i32 + 5 * d).clamp(0, 100) as u8,
+                    13 => s.osc_interval = (s.osc_interval as i32 + d).clamp(-24, 24) as i8,
+                    _ => s.fm = (s.fm as i32 + 5 * d).clamp(0, 100) as u8,
+                }
+                return Ok(());
+            }
+            let n = s.notes.get_mut(k).context("Add a note first")?;
+            let x = &mut n.expression;
+            match i {
+                2 => n.key = (n.key as i32 + d).clamp(0, 127) as u8,
+                3 => n.velocity = (n.velocity as i32 + d).clamp(1, 127) as u8,
+                4 => n.tick = shift(n.tick, d, 1, 0, (end - n.len) as i32),
+                5 | 6 => {
+                    n.len = shift(
+                        n.len,
+                        d,
+                        if i == 5 { 1 } else { STEP as i32 },
+                        1,
+                        (end - n.tick) as i32,
+                    )
+                }
+                8 => x.pan = (x.pan as i32 + d * 5).clamp(-100, 100) as i8,
+                9 => x.cents = (x.cents as i32 + d).clamp(-100, 100) as i16,
+                10 => x.slide = (x.slide as i32 + d * 25).clamp(-1200, 1200) as i16,
+                11 => x.pressure = (x.pressure as i32 + d * 5).clamp(-100, 100) as i8,
+                15 => *x = Default::default(),
+                _ => {}
+            }
+            let at = (n.tick, n.key);
+            ensure!(
+                !s.notes
+                    .iter()
+                    .enumerate()
+                    .any(|(j, n)| j != k && (n.tick, n.key) == at),
+                "This note already exists"
+            );
+            s.tidy();
+            k = s
+                .notes
+                .iter()
+                .position(|n| (n.tick, n.key) == at)
+                .unwrap_or(0);
+            Ok(())
+        })?;
+        self.midi.selected = k;
+        Ok(())
+    }
     fn midi_apply(
         &mut self,
         status: &str,
@@ -326,6 +507,15 @@ impl Studio {
         );
         let d = delta.signum();
         let i = self.now.track;
+        if self.midi.expression && !self.now.session.tracks.is_empty() {
+            return self.expression_tool(index, d);
+        }
+        if index == 0 && d < 0 && !self.now.session.tracks.is_empty() {
+            self.midi.expression = true;
+            self.midi.selected = 0;
+            self.status = "Note detail • select by event number • one tick is 1/480 beat".into();
+            return Ok(());
+        }
         if index == 0 {
             let seq = Sequence::new(self.now.session.bpm, 1);
             self.add_track(sequence_track("Sequence".into(), seq, Voice::Saw, 0, &[])?)?;
@@ -809,6 +999,23 @@ impl Studio {
 mod tests {
     use super::*;
 
+    #[test]
+    fn note_detail_and_expression_survive_reopening() -> Result<()> {
+        let mut app = Studio::new(None)?;
+        app.midi_tool(0, -1)?;
+        assert_eq!(app.midi_tools().len(), 16);
+        for i in [5, 8, 9, 10, 11, 12, 13, 14] {
+            app.midi_tool(i, 1)?;
+        }
+        let s = app.now.session.tracks[0].sequence()?;
+        assert_eq!(s.notes[0].len, STEP + 1);
+        assert_eq!(s.notes[0].expression.slide, 25);
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("expression.tcs");
+        app.now.session.save(&path, false)?;
+        assert_eq!(Session::open(&path)?.tracks[0].sequence()?, s);
+        Ok(())
+    }
     fn sequence(a: &Studio) -> &Sequence {
         a.now.session.tracks[a.now.track]
             .lane

@@ -20,6 +20,8 @@ mod midi;
 mod mix;
 #[path = "studio/panels.rs"]
 mod panels;
+#[path = "studio/sound.rs"]
+mod sound;
 use panels::*;
 fn midi_path(p: &Path) -> bool {
     p.extension()
@@ -116,6 +118,7 @@ type OutputJob = JoinHandle<Result<(PathBuf, Option<u64>)>>;
 pub struct Studio {
     panel: Panel,
     midi: midi::MidiState,
+    sound: sound::Editor,
     mix: mix::MixState,
     live: launch::Live,
     now: Revision,
@@ -186,6 +189,7 @@ impl Studio {
         Self {
             panel: Panel::default(),
             midi: Default::default(),
+            sound: Default::default(),
             mix: Default::default(),
             live: Default::default(),
             now: Revision {

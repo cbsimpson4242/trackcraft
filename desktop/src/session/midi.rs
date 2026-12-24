@@ -167,6 +167,7 @@ impl Recorder {
                 self.held.push(Held {
                     channel,
                     note: Note {
+                        expression: Default::default(),
                         tick,
                         key,
                         len: 1,
@@ -570,6 +571,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("song.mid");
         let note = |tick, key, len, velocity| Note {
+            expression: Default::default(),
             tick,
             key,
             len,

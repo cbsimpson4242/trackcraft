@@ -16,6 +16,22 @@ pub const MAX_SAMPLE: u64 = RATE as u64 * 30;
 const MAX_WORK: u64 = RATE as u64 * 7200;
 const BLOCK: u64 = 4096;
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Expression {
+    pub pan: i8,
+    pub cents: i16,
+    pub slide: i16,
+    pub pressure: i8,
+}
+impl Expression {
+    fn valid(self) -> bool {
+        self.pan.unsigned_abs() <= 100
+            && self.cents.unsigned_abs() <= 100
+            && self.slide.unsigned_abs() <= 1200
+            && self.pressure.unsigned_abs() <= 100
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Note {
@@ -23,6 +39,8 @@ pub struct Note {
     pub key: u8,
     pub len: u32,
     pub velocity: u8,
+    #[serde(default)]
+    pub expression: Expression,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +63,12 @@ pub struct Sample {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sequence {
+    #[serde(default)]
+    pub osc_mix: u8,
+    #[serde(default)]
+    pub osc_interval: i8,
+    #[serde(default)]
+    pub fm: u8,
     pub bpm: u32,
     pub bars: u32,
     pub notes: Vec<Note>,
@@ -60,6 +84,9 @@ pub struct Sequence {
 impl Sequence {
     pub fn new(bpm: u32, bars: u32) -> Self {
         Self {
+            osc_mix: 0,
+            osc_interval: 0,
+            fm: 0,
             bpm,
             bars,
             notes: vec![],
@@ -74,6 +101,7 @@ impl Sequence {
         s.notes = notes
             .iter()
             .map(|&(step, key, velocity)| Note {
+                expression: Default::default(),
                 tick: step as u32 * STEP,
                 key,
                 len: STEP,
@@ -94,9 +122,17 @@ impl Sequence {
         (30..=300).contains(&self.bpm)
             && (1..=MAX_BARS).contains(&self.bars)
             && self.frames() + self.sample.map_or(0, |s| s.len.min(MAX_FRAMES)) <= MAX_FRAMES
+            && self.osc_mix <= 100
+            && self.osc_interval.unsigned_abs() <= 24
+            && self.fm <= 100
             && self.notes.len() <= MAX_NOTES
+            && self
+                .notes
+                .windows(2)
+                .all(|w| (w[0].tick, w[0].key) < (w[1].tick, w[1].key))
             && self.notes.iter().all(|n| {
-                n.key < 128
+                n.expression.valid()
+                    && n.key < 128
                     && (1..128).contains(&n.velocity)
                     && n.len > 0
                     && n.tick as u64 + n.len as u64 <= self.ticks() as u64
@@ -154,6 +190,7 @@ impl Sequence {
         }
         ensure!(before < MAX_NOTES, "This sequence is full");
         self.notes.push(Note {
+            expression: Default::default(),
             tick,
             key,
             len: len.min(self.ticks() - tick),
@@ -198,6 +235,7 @@ impl Sequence {
 }
 
 struct Strike {
+    expression: Expression,
     start: u64,
     gate: u64,
     stop: u64,
@@ -265,6 +303,7 @@ fn render(name: String, seq: Sequence, voice: Voice, swing: u8, source: &[f32]) 
                     .min(start + ((source.len() / 2) as f64 / ratio(n.key)).ceil() as u64),
             };
             Strike {
+                expression: n.expression,
                 start,
                 gate,
                 stop: stop.min(total),
@@ -293,9 +332,20 @@ fn render(name: String, seq: Sequence, voice: Voice, swing: u8, source: &[f32]) 
                 let s = &strikes[k];
                 let delta = 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64;
                 let ratio = ratio(s.key);
+                let pan = s.expression.pan as f32 / 100.;
+                let tuning = 2f64.powf(s.expression.cents as f64 / 1200.);
+                let bend = 2f64.powf(s.expression.slide as f64 / 1200.) - 1.;
+                let duration = (s.gate - s.start).max(1) as f64;
+                let interval = 2f64.powf(seq.osc_interval as f64 / 12.);
+                let mix = seq.osc_mix as f32 / 100.;
                 for at in s.start.max(pos)..s.stop.min(end) {
                     let i = at - s.start;
+                    let t = (i as f64 / duration).min(1.);
+                    // Integral of a linear frequency ramp. Sustain the final pitch on release.
+                    let time =
+                        tuning * (i as f64 * (1. + bend * t) - 0.5 * duration * bend * t * t);
                     let mut env = ((s.stop - at) as f32 / 48.).min(1.) * s.gain;
+                    env *= 1. + t as f32 * s.expression.pressure as f32 / 100.;
                     let x = match seq.instrument {
                         Instrument::Drums => {
                             let t = i as f32 / RATE as f32;
@@ -308,10 +358,22 @@ fn render(name: String, seq: Sequence, voice: Voice, swing: u8, source: &[f32]) 
                                 env *= 1. - (at - s.gate) as f32 / release as f32;
                             }
                             if kind == Instrument::Synth {
-                                let p = (i as f64 * delta).fract() as f32;
-                                [studio::oscillator(voice, p, delta as f32) * 127. / 400.; 2]
+                                let phase = time * delta;
+                                let aux = if seq.fm > 0 || seq.osc_mix > 0 {
+                                    (phase * interval * std::f64::consts::TAU).sin() as f32
+                                } else {
+                                    0.
+                                };
+                                let p = (phase.fract() as f32 + aux * seq.fm as f32 / 100.)
+                                    .rem_euclid(1.);
+                                let main = studio::oscillator(
+                                    voice,
+                                    p,
+                                    (delta * tuning * (1. + bend * t)).min(0.49) as f32,
+                                );
+                                [(main * (1. - mix) + aux * mix) * 127. / 400.; 2]
                             } else {
-                                let p = i as f64 * ratio;
+                                let p = time * ratio;
                                 let (j, f) = (p as usize * 2, p.fract() as f32);
                                 let get = |k: usize| source.get(k).copied().unwrap_or(0.);
                                 [0, 1].map(|c| get(j + c) * (1. - f) + get(j + c + 2) * f)
@@ -319,8 +381,8 @@ fn render(name: String, seq: Sequence, voice: Voice, swing: u8, source: &[f32]) 
                         }
                     };
                     let y = &mut block[(at - pos) as usize];
-                    y[0] += x[0] * env;
-                    y[1] += x[1] * env;
+                    y[0] += x[0] * env * (1. - pan.max(0.));
+                    y[1] += x[1] * env * (1. + pan.min(0.));
                 }
                 s.stop > end
             });
@@ -499,6 +561,7 @@ mod tests {
     use super::*;
     fn note(tick: u32, key: u8, len: u32) -> Note {
         Note {
+            expression: Default::default(),
             tick,
             key,
             len,

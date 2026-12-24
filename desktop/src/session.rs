@@ -79,6 +79,8 @@ pub enum Fx {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Lane {
+    #[serde(default)]
+    pub sound: crate::audio::sound::Patch,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<crate::audio::plugins::Plugin>,
     #[serde(default)]
@@ -187,6 +189,7 @@ impl Track {
         };
         let lane = Lane {
             has_appended_audio: false,
+            sound: Default::default(),
             plugin: None,
             bypass: false,
             group: 0,
@@ -533,6 +536,7 @@ impl Session {
                     && (0.0..=2.0).contains(&lane.volume)
                     && (-1.0..=1.0).contains(&lane.pan)
                     && lane.valid_studio_settings()
+                    && lane.sound.valid()
                     && lane.group < MAX_TRACKS as u8
                     && lane.plugin.as_ref().is_none_or(|p| p.params().len() <= 256
                         && p.params().iter().all(|p| p.min <= p.value
