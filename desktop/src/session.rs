@@ -125,6 +125,7 @@ pub struct Track {
 
 #[derive(Clone)]
 pub struct Session {
+    pub meter: u8,
     pub quantum: u32,
     pub tracks: Vec<Track>,
     pub bpm: u32,
@@ -135,6 +136,8 @@ pub struct Session {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    #[serde(default = "common_time")]
+    meter: u8,
     #[serde(default = "one_beat")]
     quantum: u32,
     #[serde(default = "unity")]
@@ -335,10 +338,14 @@ fn one_beat() -> u32 {
 fn unity() -> f32 {
     1.
 }
+fn common_time() -> u8 {
+    4
+}
 impl Default for Session {
     fn default() -> Self {
         Self {
             tracks: vec![],
+            meter: 4,
             bpm: 120,
             quantum: 1,
             master: 0.8,
@@ -406,6 +413,7 @@ impl Session {
             "Use a .tcs project filename"
         );
         let mut manifest = Manifest {
+            meter: self.meter,
             bpm: self.bpm,
             quantum: self.quantum,
             master: self.master,
@@ -450,7 +458,8 @@ impl Session {
         input.read_exact(&mut header)?;
         let m: Manifest = serde_json::from_slice(&header)?;
         ensure!(
-            (30..=300).contains(&m.bpm)
+            (1..=16).contains(&m.meter)
+                && (30..=300).contains(&m.bpm)
                 && (0.0..=1.5).contains(&m.master)
                 && (0.0..=2.0).contains(&m.bus_gain)
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
@@ -458,6 +467,7 @@ impl Session {
             "Bad project settings"
         );
         let mut session = Self {
+            meter: m.meter,
             tracks: vec![],
             bpm: m.bpm,
             quantum: m.quantum,

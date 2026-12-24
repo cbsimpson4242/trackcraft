@@ -10,6 +10,8 @@ use std::{
     thread::JoinHandle,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+#[path = "studio/edit.rs"]
+mod edit;
 #[path = "studio/panels.rs"]
 mod panels;
 use panels::*;

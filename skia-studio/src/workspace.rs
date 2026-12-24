@@ -133,7 +133,12 @@ fn beat(v: &View<'_>) -> f64 {
 }
 fn bars(v: &View<'_>, frame: u64) -> String {
     let six = ((frame as f64 + 1.) / beat(v) * 4.) as u64;
-    format!("{}.{}.{}", six / 16 + 1, six / 4 % 4 + 1, six % 4 + 1)
+    format!(
+        "{}.{}.{}",
+        six / (4 * v.session.meter as u64) + 1,
+        six / 4 % v.session.meter as u64 + 1,
+        six % 4 + 1
+    )
 }
 fn clock(frame: u64) -> String {
     let ms = frame * 1000 / RATE as u64;
@@ -739,7 +744,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     d.rect(x + 188., 13., 1., 24., 0., RULE);
     d.text(x + 198., 20., 13., &v.session.bpm.to_string(), TEXT);
     d.text(x + 198., 36., 10., "BPM", DIM);
-    d.right(x + 252., 20., 11., "4/4", MID);
+    d.right(x + 252., 20., 11., &format!("{}/4", v.session.meter), MID);
     if v.recording {
         d.right(x + 252., 36., 10., "REC", HOT);
     }
@@ -991,8 +996,8 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
 }
 
 /// Grid steps in beats, thinned until each has room.
-fn steps(axis: &Axis, bf: f64) -> (f64, f64) {
-    let mut bar = 4.;
+fn steps(axis: &Axis, bf: f64, meter: u8) -> (f64, f64) {
+    let mut bar = meter as f64;
     while axis.px(bar * bf) < 52. && bar < 1e6 {
         bar *= 2.;
     }
@@ -1000,7 +1005,14 @@ fn steps(axis: &Axis, bf: f64) -> (f64, f64) {
         .into_iter()
         .find(|s| axis.px(s * bf) >= 9.)
         .unwrap_or(bar);
-    (bar, fine.min(bar))
+    (
+        bar,
+        if fine > 1. && bar % fine != 0. {
+            bar
+        } else {
+            fine.min(bar)
+        },
+    )
 }
 fn each(axis: &Axis, step: f64, mut f: impl FnMut(u64, f32)) {
     let first = (axis.start / step).floor().max(0.) as u64;
@@ -1017,7 +1029,7 @@ fn each(axis: &Axis, step: f64, mut f: impl FnMut(u64, f32)) {
 }
 fn grid(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32, h: f32) {
     let bf = beat(v);
-    let (bar, fine) = steps(axis, bf);
+    let (bar, fine) = steps(axis, bf, v.session.meter);
     each(axis, fine * bf, |n, x| {
         let b = n as f64 * fine;
         let c = if b % bar == 0. {
@@ -1080,7 +1092,7 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32) {
     d.rect(axis.x, y + RULER - 1., axis.w, 1., 0., INK);
     d.clip(axis.x, y, axis.w, RULER);
     let bf = beat(v);
-    let (bar, fine) = steps(axis, bf);
+    let (bar, fine) = steps(axis, bf, v.session.meter);
     each(axis, fine * bf, |n, x| {
         let b = n as f64 * fine;
         if b % bar == 0. {
@@ -1089,7 +1101,7 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32) {
                 x + 5.,
                 y + 9.,
                 11.,
-                &format!("{}", (b / 4.) as u64 + 1),
+                &format!("{}", (b / v.session.meter as f64) as u64 + 1),
                 TEXT,
             );
         } else {
@@ -1097,7 +1109,10 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32) {
             let t = if whole { 6. } else { 3. };
             d.rect(x, y + 20. - t, 1., t, 0., 0x5C5C62);
             // Close zoom has no bar line in view, so name beats and sixteenths.
-            let (bar, beat) = ((b / 4.) as u64 + 1, b as u64 % 4 + 1);
+            let (bar, beat) = (
+                (b / v.session.meter as f64) as u64 + 1,
+                b as u64 % v.session.meter as u64 + 1,
+            );
             if whole && axis.px(bf) >= 60. {
                 d.text(x + 5., y + 9., 10., &format!("{bar}.{beat}"), MID);
             } else if !whole && axis.px(bf / 4.) >= 60. && fine == 0.25 {

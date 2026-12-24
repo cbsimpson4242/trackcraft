@@ -274,6 +274,7 @@ pub struct AudioConfig {
     pub input: Option<String>,
     pub output: Option<String>,
     pub buffer: u32,
+    pub channels: u16,
 }
 pub fn devices(input: bool) -> Result<Vec<String>> {
     let h = cpal::default_host();
@@ -288,6 +289,7 @@ fn device(input: bool, config: &AudioConfig) -> Result<(Device, StreamConfig, Sa
     let host = cpal::default_host();
     let name = if input { &config.input } else { &config.output };
     let buffer = config.buffer;
+    let split = config.channels;
     let d = if let Some(name) = name {
         let mut options = if input {
             host.input_devices()?
@@ -313,8 +315,11 @@ fn device(input: bool, config: &AudioConfig) -> Result<(Device, StreamConfig, Sa
     let range = options
         .into_iter()
         .filter(|r| {
-            (r.channels() == 2 || (input && r.channels() == 1))
-                && r.min_sample_rate().0 <= RATE
+            (if input && split > 0 {
+                r.channels() == split && split <= 16
+            } else {
+                r.channels() == 2 || (input && r.channels() == 1)
+            }) && r.min_sample_rate().0 <= RATE
                 && r.max_sample_rate().0 >= RATE
                 && matches!(
                     r.sample_format(),
@@ -582,7 +587,7 @@ impl Drop for Playback {
 fn input<T: SizedSample>(
     d: &Device,
     c: &StreamConfig,
-    mut tx: Producer<Frame>,
+    mut tx: Vec<Producer<Frame>>,
     mut monitor: Option<Producer<Frame>>,
     stats: Arc<Stats>,
 ) -> Result<Stream>
@@ -600,10 +605,23 @@ where
             let mut peak = 0f32;
             for frame in data.chunks_exact(ch) {
                 let l = f32::from_sample(frame[0]);
-                let r = f32::from_sample(frame[ch - 1]);
-                if !l.is_finite() || !r.is_finite() || tx.push([l, r]).is_err() {
+                let r = f32::from_sample(frame[ch.min(2) - 1]);
+                if !l.is_finite() || !r.is_finite() || tx.iter().any(|out| out.slots() == 0) {
                     stats.failed.store(true, Relaxed);
                     return;
+                }
+                if tx.len() == 1 {
+                    let _ = tx[0].push([l, r]);
+                } else {
+                    for (out, &sample) in tx.iter_mut().zip(frame) {
+                        let x = f32::from_sample(sample);
+                        if !x.is_finite() {
+                            stats.failed.store(true, Relaxed);
+                            return;
+                        }
+                        peak = peak.max(x.abs());
+                        let _ = out.push([x, x]);
+                    }
                 }
                 if let Some(queue) = &mut monitor {
                     // Monitor dropouts must never interrupt the recorded take.
@@ -665,8 +683,9 @@ pub struct Recording {
     monitor: Option<Monitor>,
     pub start: u64,
     pub path: PathBuf,
+    pub paths: Vec<PathBuf>,
     stream: Option<Stream>,
-    worker: Option<JoinHandle<Result<()>>>,
+    workers: Vec<JoinHandle<Result<()>>>,
     stats: Arc<Stats>,
 }
 impl Recording {
@@ -682,26 +701,38 @@ impl Recording {
             (None, None)
         };
         let stats = Arc::new(Stats::default());
-        let (tx, rx) = RingBuffer::new(RATE as usize * 2);
+        let (tx, receivers): (Vec<_>, Vec<_>) = (0..config.channels.max(1))
+            .map(|_| RingBuffer::new(RATE as usize * 2))
+            .unzip();
         let stream = match fmt {
             SampleFormat::F32 => input::<f32>(&d, &c, tx, feed, stats.clone()),
             SampleFormat::I16 => input::<i16>(&d, &c, tx, feed, stats.clone()),
             _ => input::<i32>(&d, &c, tx, feed, stats.clone()),
         }?;
         std::fs::create_dir_all(dir)?;
-        let (file, path) = tempfile::Builder::new()
-            .prefix("Take-")
-            .suffix(".wav")
-            .tempfile_in(dir)?
-            .keep()?;
-        let state = stats.clone();
-        let worker = thread::spawn(move || write_take(file, rx, &state));
+        let files = (0..receivers.len())
+            .map(|i| {
+                tempfile::Builder::new()
+                    .prefix(&format!("Take-{}-", i + 1))
+                    .suffix(".wav")
+                    .tempfile_in(dir)
+            })
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let mut workers = Vec::new();
+        let mut paths = Vec::new();
+        for (temp, rx) in files.into_iter().zip(receivers) {
+            let (file, path) = temp.keep()?;
+            paths.push(path);
+            let state = stats.clone();
+            workers.push(thread::spawn(move || write_take(file, rx, &state)));
+        }
         let take = Self {
             monitor,
             start,
-            path,
+            path: paths[0].clone(),
+            paths,
             stream: Some(stream),
-            worker: Some(worker),
+            workers,
             stats,
         };
         if let Some(m) = &take.monitor {
@@ -722,13 +753,18 @@ impl Recording {
             .is_some_and(|m| m.stats.failed.load(Relaxed))
     }
     pub fn failed(&self) -> bool {
-        self.stats.failed.load(Relaxed) || self.worker.as_ref().is_some_and(|w| w.is_finished())
+        self.stats.failed.load(Relaxed) || self.workers.iter().any(|w| w.is_finished())
     }
     pub fn stop(&mut self) -> Result<()> {
         self.stream.take();
-        if let Some(w) = self.worker.take() {
-            w.join().map_err(|_| anyhow!("Take writer failed"))??;
+        let mut result = Ok(());
+        for w in self.workers.drain(..) {
+            let finished = w
+                .join()
+                .unwrap_or_else(|_| Err(anyhow!("Take writer failed")));
+            result = result.and(finished);
         }
+        result?;
         ensure!(
             !self.stats.failed.load(Relaxed),
             "Input interrupted or overrun. Check the partial take."

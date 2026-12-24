@@ -38,6 +38,7 @@ pub(super) struct Browser {
 #[derive(Default)]
 pub(super) struct Panel {
     pub io: audio::AudioConfig,
+    warp: Option<(u64, usize, usize, u64)>,
     pub dock: f32,
     pub effective: f32,
     pub limit: f32,
@@ -212,14 +213,33 @@ impl Studio {
             let paused = self.pause();
             result.with_context(|| format!("Check partial take {}", take.path.display()))?;
             let punch = self.panel.punch_in.zip(self.panel.punch_out);
-            let track =
-                session::Track::punch(&take.path, take.start, self.panel.compensation, punch)?;
-            self.add_track(track)?;
-            self.status = format!("Take kept • {}", take.path.display());
+            let mut tracks = Vec::new();
+            for (channel, path) in take.paths.iter().enumerate() {
+                let mut track =
+                    session::Track::punch(path, take.start, self.panel.compensation, punch)?;
+                if take.paths.len() > 1 {
+                    track.lane.name = format!("Input {}", channel + 1);
+                }
+                tracks.push(track);
+            }
+            let base = self.now.clone();
+            self.now.track = self.now.session.tracks.len();
+            self.now.clip = 0;
+            self.first = self.now.track.saturating_sub(5);
+            self.now.session.tracks.extend(tracks);
+            self.commit(base);
+            self.action(Fit)?;
+            self.status = format!(
+                "{} take(s) kept • {}",
+                take.paths.len(),
+                take.path.display()
+            );
             return paused;
         }
         ensure!(
-            !self.busy() && self.now.session.tracks.len() < session::MAX_TRACKS,
+            !self.busy()
+                && self.now.session.tracks.len() + usize::from(self.panel.io.channels.max(1))
+                    <= session::MAX_TRACKS,
             "Finish file work or free a track before recording"
         );
         ensure!(
@@ -387,7 +407,30 @@ impl Studio {
                 ),
                 tool("Punch", "Clear range", "Reset", false),
                 tool("Punch", "Go to in", "Seek", false),
+                tool(
+                    "Inputs",
+                    "Track mode",
+                    if p.io.channels == 0 {
+                        "Stereo".into()
+                    } else {
+                        format!("{} mono", p.io.channels)
+                    },
+                    p.io.channels > 0,
+                ),
+                tool("Inputs", "Export stems", "Render", false),
+                tool("Inputs", "Meter", format!("{}/4", s.meter), false),
+                tool("Inputs", "Tempo", s.bpm, false),
+                tool(
+                    "Warp",
+                    "Set anchor",
+                    point(p.warp.map(|x| x.3)),
+                    p.warp.is_some(),
+                ),
+                tool("Warp", "Move anchor", "To cursor", false),
+                tool("Warp", "Nudge left", "10 ms", false),
+                tool("Warp", "Nudge right", "10 ms", false),
             ],
+            2 => self.clip_tools(),
             7 => vec![
                 tool("Session", "New", "Ctrl N", false),
                 tool("Session", "Browse", "Ctrl I", false),
@@ -426,6 +469,46 @@ impl Studio {
             return self.file_button(i);
         }
         match (page, i) {
+            (1, 8) => {
+                self.panel.io.channels = (self.panel.io.channels as i32 + d).rem_euclid(17) as u16
+            }
+            (1, 9) => self.stems()?,
+            (1, 10) => self.change(|s, _, _| {
+                s.meter = (s.meter as i32 + d).clamp(1, 16) as u8;
+                Ok(())
+            })?,
+            (1, 12) => {
+                let c = self
+                    .now
+                    .session
+                    .tracks
+                    .get(self.now.track)
+                    .context("Select a clip")?
+                    .lane
+                    .clips
+                    .get(self.now.clip)
+                    .context("Select a clip")?;
+                ensure!(
+                    c.start < self.cursor && self.cursor < c.end(),
+                    "Move cursor inside the clip"
+                );
+                self.panel.warp = Some((self.now.id, self.now.track, self.now.clip, self.cursor));
+            }
+            (1, 13..=15) => {
+                let (id, t, c, from) = self.panel.warp.context("Set an anchor first")?;
+                ensure!(
+                    (id, t, c) == (self.now.id, self.now.track, self.now.clip),
+                    "Reselect an anchor after changing clips"
+                );
+                let to = match i {
+                    14 => from.saturating_sub(480),
+                    15 => from + 480,
+                    _ => self.cursor,
+                };
+                self.change(|s, t, c| s.warp(t, c, from, to))?;
+                self.panel.warp = None;
+            }
+            (2, k) => self.clip_tool(k, d)?,
             (0, 0) => self.new_session()?,
             (0, 1) => self.browse(home()?)?,
             (0, 2) => self.output(true)?,
@@ -470,7 +553,7 @@ impl Studio {
                 self.panel.listen = !self.panel.listen;
                 self.status = "Use headphones for monitoring to prevent feedback".into()
             }
-            (0, 12) => {
+            (0, 12) | (1, 11) => {
                 let base = self.now.clone();
                 self.now.session.bpm = (self.now.session.bpm as i32 + d).clamp(30, 300) as u32;
                 self.commit(base);

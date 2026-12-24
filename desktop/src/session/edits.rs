@@ -105,6 +105,21 @@ impl Track {
 }
 
 impl Session {
+    /// Render both sides independently. The original media remains intact for undo.
+    pub fn warp(&mut self, track: usize, index: usize, from: u64, to: u64) -> Result<()> {
+        let mut next = self.clone();
+        let t = next.tracks.get_mut(track).context("Select a track")?;
+        let c = t.lane.clips.get(index).context("Select a clip")?.clone();
+        ensure!(
+            from != to && c.start < to && to < c.end() && t.split(index, from),
+            "Keep anchor and destination inside the clip"
+        );
+        t.stretch(index, to - c.start)?;
+        t.lane.clips[index + 1].start = to;
+        t.stretch(index + 1, c.end() - to)?;
+        *self = next;
+        Ok(())
+    }
     pub fn edit(&mut self, track: usize, clip: usize, action: &str, frames: u64) -> Result<()> {
         let c = self
             .tracks
