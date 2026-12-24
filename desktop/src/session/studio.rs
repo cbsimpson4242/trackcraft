@@ -65,6 +65,10 @@ impl Lane {
             && (0.0..=1.).contains(&self.pan_depth)
             && (0.125..=16.).contains(&self.period)
             && self.swing <= 60
+            && self
+                .sequence
+                .as_ref()
+                .is_none_or(|s| self.notes.is_empty() && s.valid())
     }
 }
 
@@ -132,6 +136,16 @@ fn edge(p: f32, step: f32) -> f32 {
         0.
     }
 }
+pub(super) fn oscillator(voice: Voice, p: f32, delta: f32) -> f32 {
+    match voice {
+        Voice::Sine => (std::f32::consts::TAU * p).sin(),
+        Voice::Triangle => 1. - 4. * (p - 0.5).abs(),
+        Voice::Saw => 2. * p - 1. - edge(p, delta),
+        Voice::Square => {
+            (if p < 0.5 { 1. } else { -1. }) + edge(p, delta) - edge((p + 0.5).fract(), delta)
+        }
+    }
+}
 fn render_bar(frames: usize, notes: Vec<(u8, u8, u8)>, voice: Voice, swing: u8) -> Result<Track> {
     ensure!(
         frames >= 16 && swing <= 60 && !notes.is_empty() && edits::valid_notes(&notes),
@@ -145,15 +159,7 @@ fn render_bar(frames: usize, notes: Vec<(u8, u8, u8)>, voice: Voice, swing: u8) 
         let len = samples.len();
         for (i, x) in samples.iter_mut().enumerate() {
             let p = (i as f32 * delta).fract();
-            let value = match voice {
-                Voice::Sine => (std::f32::consts::TAU * p).sin(),
-                Voice::Triangle => 1. - 4. * (p - 0.5).abs(),
-                Voice::Saw => 2. * p - 1. - edge(p, delta),
-                Voice::Square => {
-                    (if p < 0.5 { 1. } else { -1. }) + edge(p, delta)
-                        - edge((p + 0.5).fract(), delta)
-                }
-            };
+            let value = oscillator(voice, p, delta);
             let env = (i as f32 / 96.).min(1.) * ((len - i - 1) as f32 / 480.).min(1.);
             *x += value * env * velocity as f32 / 400.;
         }

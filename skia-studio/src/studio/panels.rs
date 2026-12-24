@@ -431,6 +431,7 @@ impl Studio {
                 tool("Warp", "Nudge right", "10 ms", false),
             ],
             2 => self.clip_tools(),
+            3 => self.midi_tools(),
             7 => vec![
                 tool("Session", "New", "Ctrl N", false),
                 tool("Session", "Browse", "Ctrl I", false),
@@ -465,6 +466,10 @@ impl Studio {
             );
             return self.toggle_record();
         }
+        ensure!(
+            !self.midi_recording() || (page == 3 && i == 13),
+            "Stop MIDI recording first"
+        );
         if self.panel.browser.is_some() {
             return self.file_button(i);
         }
@@ -509,6 +514,7 @@ impl Studio {
                 self.panel.warp = None;
             }
             (2, k) => self.clip_tool(k, d)?,
+            (3, k) => self.midi_tool(k, d)?,
             (0, 0) => self.new_session()?,
             (0, 1) => self.browse(home()?)?,
             (0, 2) => self.output(true)?,

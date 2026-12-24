@@ -3,8 +3,9 @@
 use crate::{
     bridge::{Action, Tab, Tool, View},
     paint::Draw,
-    session::{Clip, Device, Fx, Track, PEAK, RATE},
+    session::{Clip, Device, Fx, Instrument, Note, Track, BAR, PEAK, RATE, STEP},
 };
+use std::borrow::Cow;
 
 const INK: u32 = 0x070708;
 const WELL: u32 = 0x0C0C0E;
@@ -40,7 +41,7 @@ const ARRANGE_MIN: f32 = 326.;
 /// Zero-based page opened by F4 and by F8.
 const MIDI: usize = 3;
 const HELP: usize = 7;
-const START: &str = "Ctrl+I imports audio, R records, F4 opens MIDI.";
+const START: &str = "Ctrl+I imports audio, R records, F4 opens MIDI, 3 shows notes.";
 const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
@@ -172,6 +173,35 @@ fn current<'a>(v: &View<'a>) -> Option<(usize, &'a Track)> {
     let tracks = &v.session.tracks;
     let i = v.selected.min(tracks.len().checked_sub(1)?);
     Some((i, &tracks[i]))
+}
+fn key_name(key: u8) -> String {
+    format!("{}{}", NAMES[key as usize % 12], key as i32 / 12 - 1)
+}
+/// General MIDI percussion name, where the drum kit has one.
+fn drum_name(key: u8) -> Option<&'static str> {
+    Some(match key {
+        35 | 36 => "Kick",
+        37 => "Rim",
+        38 | 40 => "Snare",
+        39 => "Clap",
+        41 | 43 | 45 | 47 | 48 | 50 => "Tom",
+        42 => "Cl hat",
+        44 => "Ped hat",
+        46 => "Op hat",
+        49 | 57 => "Crash",
+        51 | 59 => "Ride",
+        52 => "China",
+        53 => "Bell",
+        55 => "Splash",
+        _ => return None,
+    })
+}
+/// What plays this lane's notes. None for a plain audio lane.
+fn instrument(t: &Track) -> Option<Instrument> {
+    match &t.lane.sequence {
+        Some(s) => Some(s.instrument),
+        None => (!t.lane.notes.is_empty()).then_some(Instrument::Synth),
+    }
 }
 fn peak(v: &View<'_>, i: usize) -> f32 {
     v.peaks.get(i).copied().unwrap_or(0.)
@@ -874,8 +904,9 @@ fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f32) {
             Some(t) => {
                 track_head(d, v, i, t, x, ry, row);
                 d.clip(axis.x, ry, axis.w, row);
+                let score = score(t);
                 for (k, c) in t.lane.clips.iter().enumerate() {
-                    clip(d, v, &axis, (i, k), t, c, ry + 2., row - 5.);
+                    clip(d, v, &axis, (i, k), t, c, score.as_ref(), ry + 2., row - 5.);
                 }
                 d.restore();
             }
@@ -931,7 +962,11 @@ fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
     for (n, (keys, label, action)) in [
         ("Ctrl+I", "Import audio, or drop a file here", None),
         ("R", "Record from your input", Some(Action::Record)),
-        ("F4", "Open MIDI", Some(midi)),
+        (
+            "F4",
+            "Open MIDI tools, then 3 for the note grid",
+            Some(midi),
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -1217,6 +1252,100 @@ fn track_head(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Track, x: f32, y: f3
     d.right(x + HEAD - 8., b, 10., &pan_text(t.lane.pan), MID);
 }
 
+/// Notes of one lane, summarised once per frame and shared by all its clips.
+struct Score<'a> {
+    notes: Cow<'a, [Note]>,
+    /// Notes too long for the short look-back each clip uses.
+    long: Vec<usize>,
+    low: u8,
+    high: u8,
+    /// Source frames per tick.
+    scale: f64,
+    swing: f64,
+    kind: Instrument,
+}
+/// Longest note a clip finds by looking back from its first visible tick.
+const REACH: u32 = BAR * 4;
+
+fn score(t: &Track) -> Option<Score<'_>> {
+    let kind = instrument(t)?;
+    if t.lane.has_appended_audio || t.media.frames == 0 {
+        return None;
+    }
+    let (notes, scale) = match &t.lane.sequence {
+        Some(s) => (
+            Cow::Borrowed(s.notes.as_slice()),
+            s.frames() as f64 / s.ticks().max(1) as f64,
+        ),
+        None => {
+            let mut notes: Vec<Note> = t
+                .lane
+                .notes
+                .iter()
+                .map(|&(step, key, velocity)| Note {
+                    tick: step as u32 * STEP,
+                    key,
+                    len: STEP,
+                    velocity,
+                })
+                .collect();
+            notes.sort_unstable();
+            (Cow::Owned(notes), t.media.frames as f64 / BAR as f64)
+        }
+    };
+    let (mut low, mut high, mut long) = (127, 0, vec![]);
+    for (i, n) in notes.iter().enumerate() {
+        (low, high) = (low.min(n.key), high.max(n.key));
+        if n.len > REACH {
+            long.push(i);
+        }
+    }
+    Some(Score {
+        notes,
+        long,
+        low: low.min(high),
+        high,
+        scale,
+        swing: t.lane.swing as f64 / 100.,
+        kind,
+    })
+}
+impl Score<'_> {
+    /// Source frame of a tick, delayed by swing exactly as it is rendered.
+    fn frame(&self, tick: u32) -> f64 {
+        let (pair, half) = (STEP * 2, STEP as f64);
+        let p = (tick % pair) as f64;
+        let warped = if p < half {
+            p * (1. + self.swing)
+        } else {
+            half * (1. + self.swing) + (p - half) * (1. - self.swing)
+        };
+        ((tick - tick % pair) as f64 + warped) * self.scale
+    }
+    /// At most about `budget` notes from each group that may sound between two
+    /// source frames. Dense passages are thinned by a pick that stays put while
+    /// scrolling.
+    fn visible(&self, from: f64, to: f64, budget: usize) -> Vec<Note> {
+        let first = ((from / self.scale).max(0.) as u32).saturating_sub(STEP + REACH);
+        let last = (to / self.scale).max(0.) as u32 + STEP;
+        let a = self.notes.partition_point(|n| n.tick < first);
+        let b = a + self.notes[a..].partition_point(|n| n.tick < last);
+        let mut out = vec![];
+        let mut pick = |a: usize, b: usize, get: &dyn Fn(usize) -> Note| {
+            let stride = (b - a).div_ceil(budget.max(1)).next_power_of_two();
+            for block in a / stride..b.div_ceil(stride) {
+                let i = block * stride + block * 7919 % stride;
+                if (a..b).contains(&i) {
+                    out.push(get(i));
+                }
+            }
+        };
+        pick(0, self.long.len(), &|i| self.notes[self.long[i]]);
+        pick(a, b, &|i| self.notes[i]);
+        out
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn clip(
     d: &mut Draw<'_>,
@@ -1225,6 +1354,7 @@ fn clip(
     (i, k): (usize, usize),
     t: &Track,
     c: &Clip,
+    score: Option<&Score<'_>>,
     y: f32,
     h: f32,
 ) {
@@ -1261,8 +1391,7 @@ fn clip(
     }
     let (wy, wh) = (y + bar + 3., h - bar - 6.);
     d.clip(vl, y, vr - vl, h);
-    let notes = &t.lane.notes;
-    let midi = !notes.is_empty() && !t.lane.has_appended_audio && t.media.frames > 0;
+    let midi = score.is_some();
     let wave = mix(body, hue, if midi { 0.24 } else { 0.72 });
     waveform(
         d,
@@ -1275,24 +1404,39 @@ fn clip(
         wave,
         midi,
     );
-    if midi {
-        let (lo, hi) = notes
-            .iter()
-            .fold((127, 0), |(a, b), n| (n.1.min(a), n.1.max(b)));
-        let span = (hi - lo).max(11) as f32;
+    if let Some(score) = score {
+        let span = (score.high - score.low).max(11) as f32;
         let nh = (wh / (span + 1.)).clamp(2., 6.);
-        let cell = t.media.frames as f64 / 16.;
-        for &(s, p, vel) in notes {
-            let swing = |s: u8| (s as f64 + (s % 2) as f64 * t.lane.swing as f64 / 100.) * cell;
-            let from = swing(s).max(c.offset as f64);
-            let to = swing(s + 1).min((c.offset + c.len) as f64);
-            if to <= from {
+        let at = |f: f64| axis.at(c.start as f64 + f - c.offset as f64);
+        let source = |x: f32| axis.frame(x) - c.start as f64 + c.offset as f64;
+        let (first, last) = (source(vl), source(vr));
+        let budget = ((vr - vl) * 1.5) as usize + 16;
+        for n in score.visible(first, last, budget) {
+            let attack = score.frame(n.tick);
+            let from = attack.max(first).max(c.offset as f64);
+            let to = score
+                .frame(n.tick + n.len)
+                .min(last)
+                .min((c.offset + c.len) as f64);
+            let struck = attack >= from;
+            if to <= from || (score.kind == Instrument::Drums && !struck) {
                 continue;
             }
-            let at = |f: f64| axis.at(c.start as f64 + f - c.offset as f64);
-            let ny = wy + (wh - nh) * (1. - (p - lo) as f32 / span);
-            let ink = mix(hue, 0xFFFFFF, 0.1 + vel as f32 / 127. * 0.45);
-            d.rect(at(from), ny, (at(to) - at(from) - 1.).max(1.), nh, 1., ink);
+            let (x, nw) = (at(from), (at(to) - at(from) - 1.).max(1.));
+            let ny = wy + (wh - nh) * (1. - (n.key - score.low) as f32 / span);
+            let ink = mix(hue, 0xFFFFFF, 0.1 + n.velocity as f32 / 127. * 0.45);
+            match score.kind {
+                // Drums are struck, so only the attack carries meaning.
+                Instrument::Drums => d.rect(x, ny, nw.min(3.), nh, 0., ink),
+                Instrument::Synth => d.rect(x, ny, nw, nh, 1., ink),
+                // Sampler notes show a bright trigger and a softer body.
+                Instrument::Sampler => {
+                    d.rect(x, ny, nw, nh, 1., mix(body, ink, 0.7));
+                    if struck {
+                        d.rect(x, ny, nw.min(2.), nh, 0., mix(ink, 0xFFFFFF, 0.5));
+                    }
+                }
+            }
         }
     }
     for (span, rise) in [(c.fade_in, true), (c.fade_out, false)] {
@@ -1310,8 +1454,17 @@ fn clip(
             t.lane.name.clone()
         };
         let size = if bar >= 14. { 11. } else { 10. };
+        let tag = match score.map(|s| s.kind) {
+            Some(Instrument::Drums) => "Drums",
+            Some(Instrument::Sampler) => "Sampler",
+            Some(Instrument::Synth) => "Synth",
+            None => "",
+        };
         let name = fit(d, &name, size, max);
         d.text(vl + 8., y + 1. + bar / 2., size, &name, ink_on(cap));
+        if !tag.is_empty() && d.measure(&name, size) + d.measure(tag, 10.) + 16. < max {
+            d.right(vr - 8., y + 1. + bar / 2., 10., tag, ink_on(cap));
+        }
     }
     d.restore();
     d.hit(Action::Clip(i, k), vl, y, vr - vl, h);
@@ -1424,13 +1577,19 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     d.rect(0., y, SIDE, 3., 0., c);
     let name = fit_bold(d, &t.lane.name, 13., SIDE - 24.);
     d.bold(12., y + 21., 13., &name, TEXT);
-    let kind = if t.lane.notes.is_empty() {
-        format!("Track {}, audio", i + 1)
-    } else {
-        format!("Track {}, {:?} synth", i + 1, t.lane.voice)
-            .to_lowercase()
-            .replacen('t', "T", 1)
+    let mut kind = match instrument(t) {
+        None => format!("Track {}, audio", i + 1),
+        Some(Instrument::Drums) => format!("Track {}, drum kit", i + 1),
+        Some(Instrument::Sampler) => format!("Track {}, sampler", i + 1),
+        Some(Instrument::Synth) => {
+            let voice = format!("{:?}", t.lane.voice).to_lowercase();
+            format!("Track {}, {voice} synth", i + 1)
+        }
     };
+    if let Some(s) = &t.lane.sequence {
+        kind += &format!(", {} bar{}", s.bars, if s.bars == 1 { "" } else { "s" });
+    }
+    let kind = fit(d, &kind, 11., SIDE - 24.);
     d.text(12., y + 38., 11., &kind, MID);
 
     // Post-insert channel meter.
@@ -1706,6 +1865,8 @@ fn shortcuts(d: &mut Draw<'_>, w: f32, y: f32, h: f32) {
                 ("+ / -", "Zoom"),
                 ("F", "Fit arrangement"),
                 ("1 to 3", "Main panels"),
+                ("3", "Notes grid"),
+                ("F4", "MIDI tools"),
                 ("F1 to F8", "Tool pages"),
             ],
         ),
@@ -2169,48 +2330,79 @@ fn notes(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         return;
     };
     let lane = &t.lane;
-    // Same preconditions the session enforces before re-rendering a synth bar.
-    if lane.notes.is_empty() {
-        empty(
-            d,
-            w,
-            y,
-            h,
-            "This track plays audio",
-            "Select a synth track to edit its steps.",
-        );
+    let seq = lane.sequence.as_ref();
+    let Some(kind) = instrument(t) else {
+        let body = "Select a synth, drum or sampler track, or press F4 for MIDI tools.";
+        empty(d, w, y, h, "This track plays audio", body);
+        return;
+    };
+    // Same preconditions the session enforces before rendering notes again.
+    let long = seq.is_none() && t.media.frames > RATE as u64 * 8;
+    if lane.has_appended_audio || lane.effect_print.is_some() || long {
+        let body = "Select a track without added or printed audio, or press F4 for MIDI tools.";
+        empty(d, w, y, h, "These notes are printed to audio", body);
         return;
     }
-    if lane.has_appended_audio || lane.effect_print.is_some() || t.media.frames > RATE as u64 * 8 {
-        empty(
-            d,
-            w,
-            y,
-            h,
-            "These notes are printed to audio",
-            "Select a synth track without added or printed audio.",
-        );
-        return;
+    let (bar, low) = v.midi_window;
+    let count = seq.map_or(1, |s| s.bars.max(1));
+    let (bar, low) = (bar.min(count - 1), low.min(116));
+    let shown = low..low + 12;
+    let drums = kind == Instrument::Drums;
+    let root = seq
+        .filter(|_| kind == Instrument::Sampler)
+        .and_then(|s| s.sample)
+        .map(|s| s.root);
+
+    // The bar's notes, then flags for keys held across either edge of it.
+    let mut cells: Vec<(f32, f32, u8, u8)> = match seq {
+        Some(s) => s.cells(bar).collect(),
+        None => lane
+            .notes
+            .iter()
+            .map(|n| (n.0 as f32, 1., n.1, n.2))
+            .collect(),
+    };
+    let total = seq.map_or(lane.notes.len(), |s| s.notes.len());
+    let inside = cells.len();
+    cells.retain(|n| shown.contains(&n.2));
+    let outside = inside - cells.len();
+    let (mut before, mut after) = ([false; 12], [false; 12]);
+    if let Some(s) = seq {
+        let (from, to) = (bar * BAR, (bar + 1) * BAR);
+        for n in s.notes.iter().filter(|n| shown.contains(&n.key)) {
+            let (k, end) = ((n.key - low) as usize, n.tick + n.len);
+            before[k] |= n.tick < from && end > from;
+            after[k] |= n.tick < to && end > to;
+        }
     }
+
+    // Playhead as (bar, step), whether or not the transport is running.
+    let frames = seq.map_or(t.media.frames, |s| s.frames()).max(1);
+    let playhead = lane
+        .clips
+        .iter()
+        .find(|k| k.start <= v.cursor && v.cursor < k.end())
+        .map(|k| {
+            let pos = (k.offset + v.cursor - k.start) as f64 / frames as f64;
+            let pos = (pos * count as f64 * 16.).min(count as f64 * 16. - 0.001);
+            let s = pos as u32;
+            // Swing delays every odd step.
+            let late = s % 2 == 1 && pos.fract() < lane.swing as f64 / 100.;
+            let s = if late { s - 1 } else { s };
+            (s / 16, (s % 16) as u8)
+        });
+    let now = playhead
+        .filter(|p| v.playing && p.0 == bar)
+        .map(|(_, step)| step);
+
     let c = color(i);
     let side = 150.;
     let (gx, gy) = (12. + 46., y + 22.);
     let gw = w - gx - side - 24.;
     let (cw, rh) = (gw / 16., (h - 30.) / 12.);
-    let playing = v.playing.then(|| {
-        let clip = lane
-            .clips
-            .iter()
-            .find(|k| k.start <= v.cursor && v.cursor < k.end())?;
-        let pos = (clip.offset + v.cursor - clip.start) as f64 / t.media.frames.max(1) as f64 * 16.;
-        let s = pos as u8;
-        // Swing delays every odd step.
-        let late = s % 2 == 1 && pos.fract() < lane.swing as f64 / 100.;
-        Some(if late { s - 1 } else { s })
-    });
-    let now = playing.flatten();
     let (ux, uy) = d.unit();
     d.rect(11., gy - 1., gx - 11. + gw + 1., rh * 12. + 2., 0., INK);
+    d.text(12., y + 12., 10., &format!("Bar {}", bar + 1), TEXT);
     for s in 0..16u8 {
         let x = gx + s as f32 * cw;
         if now == Some(s) {
@@ -2225,40 +2417,60 @@ fn notes(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             if strong || now == Some(s) { TEXT } else { DIM },
         );
     }
-    for r in 0..12u8 {
-        let pitch = 71 - r;
-        let sharp = NAMES[pitch as usize % 12].contains('#');
-        let ry = gy + r as f32 * rh;
-        // Cells end one hairline before the next snapped edge.
+    // Cells end one hairline before the next snapped edge.
+    let line = |d: &Draw<'_>, pitch: u8| {
+        let ry = gy + (low + 11 - pitch) as f32 * rh;
         let top = d.py(ry);
-        let ch = d.py(ry + rh) - uy - top;
-        // Keyboard.
-        d.rect(
-            12.,
-            top,
-            45.,
-            ch,
-            2.,
-            if sharp { 0x1C1C1F } else { 0xD6D6D3 },
-        );
-        if sharp {
-            d.rect(12., top, 30., ch, 2., 0x37373C);
+        (ry, top, d.py(ry + rh) - uy - top)
+    };
+    for pitch in shown.clone().rev() {
+        let (ry, top, ch) = line(d, pitch);
+        let mid = ry + (rh - 1.) / 2.;
+        let sharp = NAMES[pitch as usize % 12].contains('#');
+        if drums {
+            // Pads rather than piano keys.
+            d.rect(12., top, 45., ch, 2., 0x2E2E33);
+            d.rect(12., top, 3., ch, 1., c);
+            let label = drum_name(pitch).map_or_else(|| key_name(pitch), String::from);
+            let ink = if drum_name(pitch).is_some() {
+                TEXT
+            } else {
+                DIM
+            };
+            let label = fit(d, &label, 10., 38.);
+            d.right(54., mid, 10., &label, ink);
+        } else {
+            let at_root = root == Some(pitch);
+            let face = match (at_root, sharp) {
+                (true, _) => c,
+                (_, true) => 0x1C1C1F,
+                _ => 0xD6D6D3,
+            };
+            d.rect(12., top, 45., ch, 2., face);
+            if sharp && !at_root {
+                d.rect(12., top, 30., ch, 2., 0x37373C);
+            }
+            d.right(
+                if sharp { 38. } else { 52. },
+                mid,
+                10.,
+                &key_name(pitch),
+                match (at_root, sharp) {
+                    (true, _) => ink_on(c),
+                    (_, true) => MID,
+                    _ => 0x1A1A1D,
+                },
+            );
         }
-        let name = format!("{}4", NAMES[pitch as usize % 12]);
-        d.right(
-            if sharp { 37. } else { 52. },
-            ry + (rh - 1.) / 2.,
-            10.,
-            &name,
-            if sharp { MID } else { 0x1A1A1D },
-        );
         for s in 0..16u8 {
             let a = Action::Note(s, pitch);
-            let hot = heat(v, a);
             let x = gx + s as f32 * cw;
-            let mut base = if sharp { 0x141416 } else { 0x1D1D20 };
+            let mut base = if sharp && !drums { 0x141416 } else { 0x1D1D20 };
             if s / 4 % 2 == 1 {
                 base = mix(base, 0xFFFFFF, 0.035);
+            }
+            if root == Some(pitch) {
+                base = mix(base, c, 0.1);
             }
             if now == Some(s) {
                 base = mix(base, c, 0.16);
@@ -2266,50 +2478,123 @@ fn notes(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             let left = d.px(x);
             let gap = if s % 4 == 3 { 2. * ux } else { ux };
             let ww = d.px(x + cw) - gap - left;
-            d.rect(left, top, ww, ch, 1., mix(base, c, hot * 0.4));
-            if let Some(n) = lane.notes.iter().find(|n| n.0 == s && n.1 == pitch) {
-                let vel = n.2 as f32 / 127.;
-                let ink = mix(mix(WELL, c, 0.55), c, vel);
-                d.rect(left, top, ww, ch, 3., mix(ink, 0xFFFFFF, 0.35));
-                d.rect(
-                    left + ux,
-                    top + uy,
-                    ww - 2. * ux,
-                    ch - 2. * uy,
-                    2.,
-                    mix(ink, 0xFFFFFF, hot * 0.3),
-                );
-                d.rect(left + 5., top + ch - 5., (ww - 10.) * vel, 2., 0., 0x1A1A1D);
-            }
+            d.rect(left, top, ww, ch, 1., mix(base, c, heat(v, a) * 0.4));
             d.hit(a, x, ry, cw, rh);
         }
     }
+    // Notes sit over the grid at their real position and length.
+    for &(start, len, pitch, velocity) in &cells {
+        let (_, top, ch) = line(d, pitch);
+        let end = start + len;
+        let left = d.px(gx + start * cw);
+        let ww = (d.px(gx + end * cw) - ux - left).max(3. * ux);
+        let hot = (start as u8..end.ceil() as u8)
+            .map(|s| heat(v, Action::Note(s, pitch)))
+            .fold(0., f32::max);
+        let vel = velocity as f32 / 127.;
+        let ink = mix(mix(WELL, c, 0.55), c, vel);
+        let face = mix(ink, 0xFFFFFF, hot * 0.3);
+        let rad = if drums { 1. } else { 3f32.min(ww / 2.) };
+        d.rect(left, top, ww, ch, rad, mix(ink, 0xFFFFFF, 0.35));
+        d.rect(
+            left + ux,
+            top + uy,
+            ww - 2. * ux,
+            ch - 2. * uy,
+            (rad - 1.).max(0.),
+            face,
+        );
+        if drums {
+            // The strike matters; length does not change a drum's sound.
+            d.rect(left, top, 3f32.min(ww), ch, 0., mix(ink, 0xFFFFFF, 0.7));
+        }
+        // One scale for every length, so velocities compare at a glance.
+        let mark = ((cw - 10.) * vel).min(ww - 10.);
+        if mark > 0. {
+            d.rect(left + 5., top + ch - 4., mark, 2., 0., ink_on(face));
+        }
+        let k = (pitch - low) as usize;
+        let (held, runs) = (start == 0. && before[k], end >= 16. && after[k]);
+        if ww > 40. && ch >= 14. {
+            let x = left + if held { 13. } else { 6. };
+            d.text(
+                x,
+                top + ch / 2. - 1.5,
+                9.,
+                &velocity.to_string(),
+                ink_on(face),
+            );
+        }
+        // Arrows mark notes held from the last bar or into the next.
+        let cy = top + ch / 2.;
+        let mut arrow = |x: f32, dir: f32| {
+            let pts = [(x, cy - 3.5), (x + dir * 5., cy), (x, cy + 3.5)];
+            d.poly(&pts, ink_on(face));
+        };
+        if held && ww > 14. {
+            arrow(left + 8., -1.);
+        }
+        if runs && ww > 14. {
+            arrow(left + ww - 8., 1.);
+        }
+    }
+
     let sx = gx + gw + 18.;
-    d.bold(sx, y + 32., 12., "Step pattern", TEXT);
-    let outside = lane
-        .notes
-        .iter()
-        .filter(|n| !(60..72).contains(&n.1))
-        .count();
-    let mut rows = vec![
-        ("Voice", format!("{:?}", lane.voice)),
-        ("Swing", format!("{} %", lane.swing)),
-        ("Notes", lane.notes.len().to_string()),
-        ("Range", "C4 to B4".into()),
-    ];
+    let sw = w - 14. - sx;
+    let title = if seq.is_some() {
+        "Sequence"
+    } else {
+        "Step pattern"
+    };
+    d.bold(sx, y + 12., 12., title, TEXT);
+    let mut rows = vec![(
+        "Plays",
+        match kind {
+            Instrument::Synth => format!("{:?} synth", lane.voice),
+            Instrument::Drums => "Drum kit".into(),
+            Instrument::Sampler => "Sampler".into(),
+        },
+    )];
+    if count > 1 {
+        rows.push(("Bar", format!("{} of {count}", bar + 1)));
+        let at = playhead.map_or("Outside".into(), |p| format!("Bar {}", p.0 + 1));
+        rows.push(("Playhead", at));
+        rows.push(("Notes", format!("{inside} of {total}")));
+    } else {
+        rows.push(("Notes", total.to_string()));
+    }
     if outside > 0 {
-        rows.push(("Off grid", outside.to_string()));
+        rows.push(("Out of view", outside.to_string()));
     }
-    for (k, (label, value)) in rows.iter().enumerate() {
-        let ry = y + 58. + k as f32 * 22.;
+    if let Some(root) = root {
+        rows.push(("Root key", key_name(root)));
+    }
+    rows.push(("Swing", format!("{} %", lane.swing)));
+    rows.push((
+        "Range",
+        format!("{} to {}", key_name(low), key_name(low + 11)),
+    ));
+    // The way to the MIDI tools always stays; a short dock drops late rows.
+    let foot = y + h - 32.;
+    let step = ((foot - y - 24.) / rows.len() as f32).clamp(17., 22.);
+    let mut ry = y + 24. + step / 2.;
+    for (label, value) in &rows {
+        if ry + step / 2. > foot {
+            break;
+        }
+        let value = fit(d, value, 11., sw - d.measure(label, 11.) - 8.);
         d.text(sx, ry, 11., label, MID);
-        d.right(w - 14., ry, 11., value, TEXT);
-        d.rect(sx, ry + 11., w - 14. - sx, 1., 0., RULE);
+        d.right(w - 14., ry, 11., &value, TEXT);
+        d.rect(sx, ry + step / 2., sw, 1., 0., RULE);
+        ry += step;
     }
-    // A short dock keeps the values and drops the reminder.
-    if h - 20. > 58. + rows.len() as f32 * 22. {
-        d.text(sx, y + h - 20., 11., "Click a step to toggle", MID);
+    if ry + 8. < foot {
+        d.text(sx, foot - 8., 11., "Click a step to toggle", MID);
     }
+    let a = Action::Tab(Tab::Tools(MIDI));
+    key(d, sx, foot + 4., sw, 22., false, c, heat(v, a));
+    d.center(sx + sw / 2., foot + 15., 11., "F4  MIDI tools", TEXT);
+    d.hit(a, sx, foot + 4., sw, 22.);
 }
 
 // ------------------------------------------------------------ status line
@@ -2376,6 +2661,18 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
                 Some(t) => format!("{}, {}: {}", t.group, t.label, t.value),
                 None => String::new(),
             },
+            Action::Note(step, key) => {
+                let drums =
+                    current(v).is_some_and(|(_, t)| instrument(t) == Some(Instrument::Drums));
+                let drum = drum_name(key).filter(|_| drums);
+                let drum = drum.map_or(String::new(), |n| format!(" {n}"));
+                format!(
+                    "Bar {}, step {}, {}{drum}: add or remove",
+                    v.midi_window.0 + 1,
+                    step + 1,
+                    key_name(key)
+                )
+            }
             a => hint(a).into(),
         };
         let text = fit(d, &text, 11., w * 0.55 - 150.);

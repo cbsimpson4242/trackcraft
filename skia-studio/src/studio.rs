@@ -12,9 +12,15 @@ use std::{
 };
 #[path = "studio/edit.rs"]
 mod edit;
+#[path = "studio/midi.rs"]
+mod midi;
 #[path = "studio/panels.rs"]
 mod panels;
 use panels::*;
+fn midi_path(p: &Path) -> bool {
+    p.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"))
+}
 const HISTORY: usize = 32;
 
 fn rack(i: usize) -> Vec<Device> {
@@ -105,6 +111,7 @@ type OutputJob = JoinHandle<Result<(PathBuf, Option<u64>)>>;
 
 pub struct Studio {
     panel: Panel,
+    midi: midi::MidiState,
     now: Revision,
     serial: u64,
     saved: u64,
@@ -136,7 +143,12 @@ impl Studio {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
-            if p.extension().is_some_and(|s| s == "tcs") {
+            if midi_path(p) {
+                let mut app = Self::from_session(Session::default(), name);
+                app.midi_drop(p)?;
+                return Ok(app);
+            }
+            if p.extension().is_some_and(|s| s.eq_ignore_ascii_case("tcs")) {
                 (Session::open(p)?, name)
             } else {
                 let mut t = session::import(p)?;
@@ -167,6 +179,7 @@ impl Studio {
         let count = session.tracks.len();
         Self {
             panel: Panel::default(),
+            midi: Default::default(),
             now: Revision {
                 session,
                 track: 0,
@@ -199,7 +212,8 @@ impl Studio {
     }
     pub fn view(&self) -> View<'_> {
         View {
-            recording: self.recording(),
+            midi_window: self.midi_window(),
+            recording: self.recording() || self.midi_recording(),
             input_peak: self.panel.peak,
             dock_height: self.panel.dock,
             pages: PAGES,
@@ -234,7 +248,8 @@ impl Studio {
         self.job.is_some() || self.panel.recovery.is_some()
     }
     pub fn animating(&self) -> bool {
-        self.recording()
+        self.midi_active()
+            || self.recording()
             || self.play.is_some()
             || self.master_peak > 0.001
             || self.peaks.iter().any(|v| *v > 0.001)
@@ -287,7 +302,7 @@ impl Studio {
                     .min(self.now.session.end().saturating_sub(self.span));
             }
         }
-        Ok(())
+        self.midi_tick()
     }
     fn pause(&mut self) -> Result<()> {
         if let Some(mut p) = self.play.take() {
@@ -380,7 +395,9 @@ impl Studio {
                 self.panel.resize = Some((y, self.panel.effective));
                 return Ok(());
             }
-            if self.recording() && !matches!(hit.action, Record | Play | Stop | Tab(_) | Tool(_)) {
+            if (self.recording() || self.midi_recording())
+                && !matches!(hit.action, Record | Play | Stop | Tab(_) | Tool(_))
+            {
                 anyhow::bail!("Stop recording first");
             }
             // SDL can batch a click with undo, deletion or track selection.
@@ -464,7 +481,11 @@ impl Studio {
                         out.len = self
                             .grid(c.end() as f64 + dt)
                             .saturating_sub(c.start)
-                            .clamp(1, (t.media.frames - c.offset).min(MAX_FRAMES - c.start))
+                            .clamp(
+                                1,
+                                (t.source_frames().saturating_sub(c.offset).max(1))
+                                    .min(MAX_FRAMES - c.start),
+                            )
                     }
                     _ => out.start = self.grid(c.start as f64 + dt).min(MAX_FRAMES - c.len),
                 }
@@ -562,7 +583,14 @@ impl Studio {
             "Finish the current job or recording first"
         );
         self.release()?;
-        if path.extension().is_some_and(|e| e == "tcs") {
+        ensure!(!self.midi_recording(), "Stop MIDI recording first");
+        if midi_path(path) {
+            return self.midi_drop(path);
+        }
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("tcs"))
+        {
             ensure!(!self.dirty(), "Save this session before opening another");
             let next = Self::new(Some(path))?;
             self.replace_session(next);
@@ -596,6 +624,15 @@ impl Studio {
         Ok(())
     }
     pub fn action(&mut self, a: Action) -> Result<()> {
+        if self.midi_recording() {
+            if matches!(a, Play | Stop | Record) {
+                return self.midi_tool(13, 1);
+            }
+            ensure!(
+                matches!(a, Tab(_) | Focus(_) | Activate(_) | Tool(_)),
+                "Stop MIDI recording first"
+            );
+        }
         self.release()?;
         if self.recording()
             && !matches!(
@@ -609,6 +646,9 @@ impl Studio {
         let j = self.now.clip;
         let end = self.now.session.end().max(1);
         match a {
+            Note(step, pitch) if !self.now.session.tracks.is_empty() => {
+                return self.midi_note(step, pitch)
+            }
             Record => self.toggle_record()?,
             Stop | Play if self.recording() => self.toggle_record()?,
             Focus(step) => self.move_focus(step),
@@ -728,19 +768,6 @@ impl Studio {
                         lane.clips.remove(j);
                         self.now.clip = j.min(lane.clips.len() - 1);
                     }
-                    Note(step, pitch) => {
-                        let mut notes = lane.notes.clone();
-                        ensure!(!notes.is_empty(), "Choose a synth track to edit notes");
-                        if let Some(n) = notes.iter().position(|p| p.0 == step && p.1 == pitch) {
-                            ensure!(notes.len() > 1, "Keep one note or mute this track");
-                            notes.remove(n);
-                        } else {
-                            notes.push((step, pitch, 96));
-                            notes.sort_unstable();
-                        }
-                        let (voice, swing) = (lane.voice, lane.swing);
-                        s.revoice(i, notes, voice, swing)?;
-                    }
                     _ => return Ok(()),
                 }
                 self.commit(base);
@@ -750,7 +777,6 @@ impl Studio {
                     self.rebuild()?
                 }
                 self.status = match a {
-                    Note(..) => "Pattern updated on every repeat",
                     Split => "Clip split",
                     Delete => "Clip removed",
                     Duplicate => "Clip duplicated",

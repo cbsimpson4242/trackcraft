@@ -116,7 +116,7 @@ fn shortcut(k: K, m: Mod) -> Option<Action> {
     })
 }
 fn can_close(app: &mut Studio, w: &Window) -> bool {
-    if app.recording() {
+    if app.recording() || app.midi_recording() {
         app.status = "Stop recording with R before closing".into();
         return false;
     }

@@ -14,11 +14,22 @@ use tempfile::{NamedTempFile, TempPath};
 use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
 
 mod edits;
+#[allow(dead_code)]
 mod midi;
+#[allow(dead_code)]
+mod sequence;
 #[cfg(test)]
 pub use edits::pattern;
 mod studio;
-pub use midi::{read_midi, write_midi};
+#[allow(unused_imports)]
+pub use midi::{
+    midi_inputs, read_midi, read_sequence, write_midi, write_sequence, LiveMidi, MidiInput,
+    Recorder,
+};
+#[allow(unused_imports)]
+pub use sequence::{
+    sequence_track, Instrument, Note, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
+};
 pub use studio::{synth, Device, Voice};
 
 pub const RATE: u32 = 48000;
@@ -94,6 +105,10 @@ pub struct Lane {
     pub cutoff: f64,
     #[serde(default)]
     pub notes: Vec<(u8, u8, u8)>,
+    // Multi-bar notes. Omitted when unused so classic projects stay readable
+    // by earlier versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<Sequence>,
     #[serde(default)]
     pub effect_print: Option<(String, String, String)>,
     #[serde(default)]
@@ -173,6 +188,7 @@ impl Track {
             fx: Fx::Dry,
             cutoff: 2400.,
             notes: vec![],
+            sequence: None,
             effect_print: None,
             send: 0.,
             comp_group: 0,

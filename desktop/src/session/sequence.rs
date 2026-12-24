@@ -1,0 +1,653 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Multi-bar polyphonic sequences. Like the classic one-bar pattern, a sequence
+//! is rendered to the lane's own WAV, so playback, export and older controls
+//! need no knowledge of notes. A sampler's source follows the rendered part of
+//! that WAV and is never reachable from outside the session file.
+use super::*;
+
+pub const PPQ: u32 = 480;
+pub const BAR: u32 = PPQ * 4;
+/// Ticks in one sixteenth-note grid step.
+pub const STEP: u32 = PPQ / 4;
+pub const MAX_BARS: u32 = 1024;
+pub const MAX_NOTES: usize = 16384;
+pub const MAX_SAMPLE: u64 = RATE as u64 * 30;
+// Total voice time a single render may use. Keeps edits responsive.
+const MAX_WORK: u64 = RATE as u64 * 7200;
+const BLOCK: u64 = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Note {
+    pub tick: u32,
+    pub key: u8,
+    pub len: u32,
+    pub velocity: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Instrument {
+    #[default]
+    Synth,
+    Drums,
+    Sampler,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sample {
+    /// Frames stored directly after the rendered sequence.
+    pub len: u64,
+    /// Key that plays the source at its original pitch.
+    pub root: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sequence {
+    pub bpm: u32,
+    pub bars: u32,
+    pub notes: Vec<Note>,
+    #[serde(default)]
+    pub instrument: Instrument,
+    /// Milliseconds. Release also scales the decay of drums.
+    pub attack: u16,
+    pub release: u16,
+    #[serde(default)]
+    pub sample: Option<Sample>,
+}
+
+impl Sequence {
+    pub fn new(bpm: u32, bars: u32) -> Self {
+        Self {
+            bpm,
+            bars,
+            notes: vec![],
+            instrument: Instrument::Synth,
+            attack: 2,
+            release: 40,
+            sample: None,
+        }
+    }
+    pub fn from_bar(bpm: u32, notes: &[(u8, u8, u8)]) -> Self {
+        let mut s = Self::new(bpm, 1);
+        s.notes = notes
+            .iter()
+            .map(|&(step, key, velocity)| Note {
+                tick: step as u32 * STEP,
+                key,
+                len: STEP,
+                velocity,
+            })
+            .collect();
+        s.tidy();
+        s
+    }
+    pub fn ticks(&self) -> u32 {
+        self.bars * BAR
+    }
+    pub fn frames(&self) -> u64 {
+        let bpm = self.bpm as u64;
+        (self.bars as u64 * RATE as u64 * 240 + bpm / 2) / bpm
+    }
+    pub(super) fn valid(&self) -> bool {
+        (30..=300).contains(&self.bpm)
+            && (1..=MAX_BARS).contains(&self.bars)
+            && self.frames() + self.sample.map_or(0, |s| s.len.min(MAX_FRAMES)) <= MAX_FRAMES
+            && self.notes.len() <= MAX_NOTES
+            && self.notes.iter().all(|n| {
+                n.key < 128
+                    && (1..128).contains(&n.velocity)
+                    && n.len > 0
+                    && n.tick as u64 + n.len as u64 <= self.ticks() as u64
+            })
+            && self.attack <= 2000
+            && self.release <= 5000
+            && self
+                .sample
+                .is_none_or(|s| (1..=MAX_SAMPLE).contains(&s.len) && s.root < 128)
+            && (self.instrument != Instrument::Sampler || self.sample.is_some())
+    }
+    /// Sort, and fold notes that attack the same key at the same time.
+    pub fn tidy(&mut self) {
+        self.notes.sort_unstable();
+        self.notes.dedup_by(|b, a| {
+            let same = (a.tick, a.key) == (b.tick, b.key);
+            if same {
+                a.len = a.len.max(b.len);
+                a.velocity = a.velocity.max(b.velocity);
+            }
+            same
+        });
+    }
+    /// Shortening drops notes past the new end and trims ones that cross it.
+    pub fn resize(&mut self, bars: u32) {
+        self.bars = bars.clamp(1, MAX_BARS);
+        let end = self.ticks();
+        self.notes.retain(|n| n.tick < end);
+        for n in &mut self.notes {
+            n.len = n.len.min(end - n.tick);
+        }
+    }
+    /// Move attacks to the nearest grid line and keep note lengths.
+    pub fn quantize(&mut self, grid: u32) {
+        let grid = grid.clamp(1, BAR);
+        let end = self.ticks();
+        for n in &mut self.notes {
+            let line = (n.tick + grid / 2) / grid * grid;
+            n.tick = if line < end { line } else { end - grid };
+            n.len = n.len.min(end - n.tick);
+        }
+        self.tidy();
+    }
+    /// Remove what sounds in this sixteenth-note cell, or add a note there.
+    pub fn toggle(&mut self, tick: u32, key: u8, len: u32, velocity: u8) -> Result<bool> {
+        ensure!(
+            tick < self.ticks() && key < 128 && (1..128).contains(&velocity) && len > 0,
+            "Note is outside this sequence"
+        );
+        let before = self.notes.len();
+        self.notes
+            .retain(|n| n.key != key || n.tick >= tick + STEP || n.tick + n.len <= tick);
+        if self.notes.len() < before {
+            return Ok(false);
+        }
+        ensure!(before < MAX_NOTES, "This sequence is full");
+        self.notes.push(Note {
+            tick,
+            key,
+            len: len.min(self.ticks() - tick),
+            velocity,
+        });
+        self.tidy();
+        Ok(true)
+    }
+    /// Notes visible in one bar as (start step, length in steps, key, velocity),
+    /// clipped to the bar. Steps are fractional sixteenths from 0 to 16.
+    pub fn cells(&self, bar: u32) -> impl Iterator<Item = (f32, f32, u8, u8)> + '_ {
+        let from = bar.min(MAX_BARS) * BAR;
+        let to = from + BAR;
+        self.notes.iter().filter_map(move |n| {
+            let a = n.tick.max(from);
+            let b = (n.tick + n.len).min(to);
+            (a < b).then(|| {
+                let step = STEP as f32;
+                (
+                    (a - from) as f32 / step,
+                    (b - a) as f32 / step,
+                    n.key,
+                    n.velocity,
+                )
+            })
+        })
+    }
+    // Swing delays each odd sixteenth, exactly as the classic bar does. Time
+    // between grid lines stretches with it so off-grid notes keep their order.
+    fn frame(&self, tick: u32, swing: u8) -> u64 {
+        let pair = STEP * 2;
+        let (p, half) = ((tick % pair) as f64, STEP as f64);
+        let s = swing as f64 / 100.;
+        let warped = if p < half {
+            p * (1. + s)
+        } else {
+            half * (1. + s) + (p - half) * (1. - s)
+        };
+        let scale = RATE as f64 * 60. / (self.bpm as f64 * PPQ as f64);
+        (((tick - tick % pair) as f64 + warped) * scale).round() as u64
+    }
+}
+
+struct Strike {
+    start: u64,
+    gate: u64,
+    stop: u64,
+    key: u8,
+    gain: f32,
+}
+
+fn noise(i: u64, key: u8) -> f32 {
+    let mut x = (i as u32 ^ (key as u32) << 24).wrapping_mul(0x9E37_79B1);
+    x = (x ^ x >> 15).wrapping_mul(0x85EB_CA77);
+    x = (x ^ x >> 13).wrapping_mul(0xC2B2_AE3D);
+    ((x ^ x >> 16) as i32) as f32 / i32::MAX as f32
+}
+
+// Exponential decay rate per second for General MIDI percussion keys.
+fn decay(key: u8) -> f32 {
+    match key {
+        35 | 36 => 11.,
+        37 | 42 | 44 => 60.,
+        38..=40 => 18.,
+        46 => 11.,
+        49 | 51 | 52 | 53 | 55 | 57 | 59 => 4.,
+        _ => 9.,
+    }
+}
+fn drum(key: u8, i: u64) -> f32 {
+    use std::f32::consts::TAU;
+    let t = i as f32 / RATE as f32;
+    let hiss = || (noise(i + 1, key) - noise(i, key)) * 0.5;
+    match key {
+        35 | 36 => (TAU * (49. * t + 2.4 * (1. - (-52. * t).exp()))).sin() * 1.4,
+        38 | 40 => (TAU * 185. * t).sin() * (-14. * t).exp() * 0.6 + noise(i, key) * 0.55,
+        37 | 39 => noise(i, key) * 0.8,
+        42 | 44 | 46 | 49 | 51 | 52 | 53 | 55 | 57 | 59 => hiss() * 0.8,
+        _ => {
+            // Toms and other pads follow the key.
+            let hz = 110. * 2f32.powf((key as f32 - 45.) / 12.);
+            (TAU * hz * (t + 0.012 * (1. - (-40. * t).exp()))).sin()
+        }
+    }
+}
+
+fn render(name: String, seq: Sequence, voice: Voice, swing: u8, source: &[f32]) -> Result<Track> {
+    ensure!(
+        seq.valid() && swing <= 60 && source.len() as u64 == seq.sample.map_or(0, |s| s.len) * 2,
+        "Choose valid sequence settings"
+    );
+    let total = seq.frames();
+    let ms = |x: u16| x as u64 * RATE as u64 / 1000;
+    let attack = ms(seq.attack).max(48) as f32;
+    let release = ms(seq.release).max(240);
+    let stretch = (seq.release as f32 / 40.).clamp(0.25, 4.);
+    let root = seq.sample.map_or(60, |s| s.root);
+    let ratio = |key: u8| 2f64.powf((key as f64 - root as f64) / 12.);
+    let mut strikes: Vec<Strike> = seq
+        .notes
+        .iter()
+        .map(|n| {
+            let start = seq.frame(n.tick, swing).min(total);
+            let gate = seq.frame(n.tick + n.len, swing).clamp(start, total);
+            let stop = match seq.instrument {
+                Instrument::Synth => gate + release,
+                Instrument::Drums => start + (RATE as f32 * 7. / decay(n.key) * stretch) as u64,
+                Instrument::Sampler => (gate + release)
+                    .min(start + ((source.len() / 2) as f64 / ratio(n.key)).ceil() as u64),
+            };
+            Strike {
+                start,
+                gate,
+                stop: stop.min(total),
+                key: n.key,
+                gain: n.velocity as f32 / 127.,
+            }
+        })
+        .collect();
+    strikes.sort_by_key(|s| s.start);
+    ensure!(
+        strikes.iter().map(|s| s.stop - s.start).sum::<u64>() <= MAX_WORK,
+        "Too many long notes for one track. Split them over several tracks"
+    );
+    let mut t = create(name, |out| {
+        let mut block = vec![[0f32; 2]; BLOCK as usize];
+        let mut active: Vec<usize> = vec![];
+        let (mut next, mut pos) = (0, 0u64);
+        while pos < total {
+            let end = (pos + BLOCK).min(total);
+            block.fill([0.; 2]);
+            while next < strikes.len() && strikes[next].start < end {
+                active.push(next);
+                next += 1;
+            }
+            active.retain(|&k| {
+                let s = &strikes[k];
+                let delta = 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64;
+                let ratio = ratio(s.key);
+                for at in s.start.max(pos)..s.stop.min(end) {
+                    let i = at - s.start;
+                    let mut env = ((s.stop - at) as f32 / 48.).min(1.) * s.gain;
+                    let x = match seq.instrument {
+                        Instrument::Drums => {
+                            let t = i as f32 / RATE as f32;
+                            env *= (-decay(s.key) / stretch * t).exp() * 0.7;
+                            [drum(s.key, i); 2]
+                        }
+                        kind => {
+                            env *= (i as f32 / attack).min(1.);
+                            if at >= s.gate {
+                                env *= 1. - (at - s.gate) as f32 / release as f32;
+                            }
+                            if kind == Instrument::Synth {
+                                let p = (i as f64 * delta).fract() as f32;
+                                [studio::oscillator(voice, p, delta as f32) * 127. / 400.; 2]
+                            } else {
+                                let p = i as f64 * ratio;
+                                let (j, f) = (p as usize * 2, p.fract() as f32);
+                                let get = |k: usize| source.get(k).copied().unwrap_or(0.);
+                                [0, 1].map(|c| get(j + c) * (1. - f) + get(j + c + 2) * f)
+                            }
+                        }
+                    };
+                    let y = &mut block[(at - pos) as usize];
+                    y[0] += x[0] * env;
+                    y[1] += x[1] * env;
+                }
+                s.stop > end
+            });
+            for (n, y) in block[..(end - pos) as usize].iter().enumerate() {
+                // Notes that ring past the last bar must still end in silence.
+                let tail = ((total - pos - n as u64 - 1) as f32 / 480.).min(1.);
+                out.write_sample(y[0].tanh() * tail)?;
+                out.write_sample(y[1].tanh() * tail)?;
+            }
+            pos = end;
+        }
+        for &x in source {
+            out.write_sample(x)?;
+        }
+        Ok(())
+    })?;
+    t.lane.clips[0].len = total;
+    t.lane.voice = voice;
+    t.lane.swing = swing;
+    t.lane.sequence = Some(seq);
+    Ok(t)
+}
+
+/// `source` is interleaved 48 kHz stereo and must match `seq.sample`.
+pub fn sequence_track(
+    name: String,
+    seq: Sequence,
+    voice: Voice,
+    swing: u8,
+    source: &[f32],
+) -> Result<Track> {
+    render(name, seq, voice, swing, source)
+}
+
+fn read_frames(path: &Path, from: u64, len: u64) -> Result<Vec<f32>> {
+    let mut wav = WavReader::open(path)?;
+    wav.seek(from as u32)?;
+    let data = wav
+        .samples::<f32>()
+        .take(len as usize * 2)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    ensure!(data.len() as u64 == len * 2, "Missing source audio");
+    Ok(data)
+}
+
+// Follow a changed render length without covering later clips.
+fn refit(c: &Clip, old: u64, new: u64, room: u64) -> Option<Clip> {
+    if c.offset >= new {
+        return None;
+    }
+    let mut c = c.clone();
+    if new > old && c.offset + c.len == old {
+        let grown = (new - old).min(room);
+        c.len += grown;
+        c.fade_out = c.fade_out.map(|(a, b)| {
+            if b == old {
+                (a + grown, b + grown)
+            } else {
+                (a, b)
+            }
+        });
+    }
+    c.len = c.len.min(new - c.offset);
+    c.fade_in = c.fade_in.filter(|f| f.1 <= new);
+    c.fade_out = c.fade_out.filter(|f| f.1 <= new);
+    Some(c)
+}
+
+impl Track {
+    /// Frames a clip should expose. Leaves out a sampler's stored source.
+    pub fn source_frames(&self) -> u64 {
+        match &self.lane.sequence {
+            Some(s) if s.sample.is_some() && !self.lane.has_appended_audio => {
+                s.frames().min(self.media.frames)
+            }
+            _ => self.media.frames,
+        }
+    }
+    /// The editable notes. A classic one-bar pattern converts without loss.
+    pub fn sequence(&self) -> Result<Sequence> {
+        ensure!(
+            !self.lane.has_appended_audio && self.lane.effect_print.is_none(),
+            "Notes are printed to audio on this track"
+        );
+        if let Some(s) = &self.lane.sequence {
+            return Ok(s.clone());
+        }
+        ensure!(
+            !self.lane.notes.is_empty(),
+            "Select a synth or sequence track"
+        );
+        let bpm = (RATE as f64 * 240. / self.media.frames as f64).round() as u32;
+        Ok(Sequence::from_bar(bpm, &self.lane.notes))
+    }
+    /// Copy a clip as sampler source, including its fades.
+    pub fn excerpt(&self, clip: usize) -> Result<Vec<f32>> {
+        let c = self.lane.clips.get(clip).context("Select a clip")?;
+        ensure!(!c.silent, "Select a clip that is not silenced");
+        let mut data = read_frames(&self.media.path, c.offset, c.len.min(MAX_SAMPLE))?;
+        for (i, frame) in data.chunks_exact_mut(2).enumerate() {
+            let gain = c.gain(c.offset + i as u64);
+            frame[0] *= gain;
+            frame[1] *= gain;
+        }
+        Ok(data)
+    }
+}
+
+impl Session {
+    /// Render new notes or settings into an existing synth or sequence lane.
+    /// Leaves the lane untouched on any error.
+    pub fn resequence(
+        &mut self,
+        track: usize,
+        seq: Sequence,
+        voice: Voice,
+        swing: u8,
+    ) -> Result<()> {
+        let t = self
+            .tracks
+            .get_mut(track)
+            .context("Select a sequence track")?;
+        let previous = t.sequence()?;
+        ensure!(
+            seq.sample.map(|s| s.len) == previous.sample.map(|s| s.len),
+            "Create a new sampler track to change its source"
+        );
+        let source = match previous.sample {
+            Some(s) => read_frames(&t.media.path, previous.frames(), s.len)?,
+            None => vec![],
+        };
+        let old = t.source_frames();
+        let next = render(t.lane.name.clone(), seq, voice, swing, &source)?;
+        let new = next.lane.clips[0].len;
+        let mut clips: Vec<Clip> = t
+            .lane
+            .clips
+            .iter()
+            .filter_map(|c| {
+                let limit = t
+                    .lane
+                    .clips
+                    .iter()
+                    .map(|other| other.start)
+                    .filter(|&start| start >= c.end())
+                    .min()
+                    .unwrap_or(MAX_FRAMES);
+                refit(c, old, new, limit.saturating_sub(c.end()))
+            })
+            .collect();
+        if clips.is_empty() {
+            let start = t.lane.clips.first().map_or(0, |c| c.start);
+            clips.push(Clip {
+                start: start.min(MAX_FRAMES - new),
+                len: new,
+                ..Clip::default()
+            });
+        }
+        t.lane.clips = clips;
+        for slot in t.lane.slots.iter_mut().flatten() {
+            *slot = slot
+                .as_ref()
+                .and_then(|c| refit(c, old, new, MAX_FRAMES - c.end()));
+        }
+        t.media = next.media;
+        t.lane.sequence = next.lane.sequence;
+        t.lane.notes.clear();
+        t.lane.voice = voice;
+        t.lane.swing = swing;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn note(tick: u32, key: u8, len: u32) -> Note {
+        Note {
+            tick,
+            key,
+            len,
+            velocity: 100,
+        }
+    }
+    fn audio(t: &Track) -> Result<Vec<f32>> {
+        read_frames(&t.media.path, 0, t.media.frames)
+    }
+    fn energy(x: &[f32]) -> f32 {
+        x.iter().map(|v| v * v).sum()
+    }
+
+    #[test]
+    fn long_chords_cross_bars_and_survive_a_project() -> Result<()> {
+        let mut seq = Sequence::new(120, 3);
+        seq.notes = vec![note(0, 60, BAR * 2), note(0, 67, STEP), note(500, 72, 77)];
+        let t = sequence_track("Seq".into(), seq.clone(), Voice::Saw, 20, &[])?;
+        assert_eq!(t.media.frames, 288000);
+        let x = audio(&t)?;
+        // The held key still sounds late in bar two, and bar three is silent.
+        assert!(energy(&x[2 * 180000..2 * 181000]) > 1.);
+        assert_eq!(energy(&x[2 * 200000..]), 0.);
+        let mut s = Session::default();
+        s.tracks.push(t);
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("a.tcs");
+        s.save(&path, false)?;
+        let opened = Session::open(&path)?;
+        assert_eq!(opened.tracks[0].lane, s.tracks[0].lane);
+        assert_eq!(audio(&opened.tracks[0])?, x);
+        let damage: [fn(&mut Sequence); 7] = [
+            |q| q.notes[0].len = u32::MAX,
+            |q| q.notes[0].velocity = 0,
+            |q| q.notes[0].key = 128,
+            |q| q.bars = u32::MAX,
+            |q| q.bpm = 0,
+            |q| q.instrument = Instrument::Sampler,
+            |q| {
+                q.sample = Some(Sample {
+                    len: u64::MAX,
+                    root: 60,
+                })
+            },
+        ];
+        for (i, damage) in damage.into_iter().enumerate() {
+            let mut bad = s.clone();
+            damage(bad.tracks[0].lane.sequence.as_mut().unwrap());
+            let path = dir.path().join(format!("bad{i}.tcs"));
+            bad.save(&path, false)?;
+            assert!(Session::open(&path).is_err(), "case {i}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn classic_bar_converts_and_resizes_around_clips() -> Result<()> {
+        let mut s = Session::default();
+        let bar = vec![(0, 60, 90), (3, 64, 80)];
+        s.tracks.push(synth(127, bar.clone(), Voice::Sine, 30)?);
+        let old = s.tracks[0].media.frames;
+        let mut seq = s.tracks[0].sequence()?;
+        assert_eq!((seq.bpm, seq.frames()), (127, old));
+        let mut second = s.tracks[0].lane.clips[0].clone();
+        second.start = old;
+        second.fade_out = Some((old - 100, old));
+        s.tracks[0].lane.clips.push(second);
+        seq.resize(2);
+        let new = seq.frames();
+        s.resequence(0, seq.clone(), Voice::Sine, 30)?;
+        let lane = &s.tracks[0].lane;
+        assert!(lane.notes.is_empty());
+        assert_eq!((lane.clips[0].len, lane.clips[1].len), (old, new));
+        assert_eq!(lane.clips[1].fade_out, Some((new - 100, new)));
+        seq.resize(1);
+        s.resequence(0, seq.clone(), Voice::Sine, 30)?;
+        assert!(s.tracks[0].lane.clips.iter().all(|c| c.len == old));
+        // Classic rendering refuses a sequence instead of replacing it.
+        assert!(s.revoice(0, bar, Voice::Sine, 0).is_err());
+        seq.bpm = 0;
+        let before = s.tracks[0].lane.clone();
+        assert!(s.resequence(0, seq, Voice::Sine, 0).is_err());
+        assert_eq!(s.tracks[0].lane, before);
+        Ok(())
+    }
+
+    #[test]
+    fn quantize_swing_and_cells() -> Result<()> {
+        let mut s = Sequence::new(120, 2);
+        s.notes = vec![
+            note(55, 60, 100),
+            note(110, 60, 300),
+            note(BAR * 2 - 10, 64, 10),
+        ];
+        s.quantize(STEP);
+        assert_eq!(
+            s.notes,
+            [
+                note(0, 60, 100),
+                note(120, 60, 300),
+                note(BAR * 2 - STEP, 64, 10)
+            ]
+        );
+        assert_eq!(s.frame(STEP, 50), 9000);
+        assert_eq!(s.frame(STEP * 2, 50), 12000);
+        assert!(s.frame(STEP + 60, 50) < s.frame(STEP * 2, 50));
+        assert!(s.toggle(BAR - STEP, 70, STEP * 4, 90)?);
+        assert_eq!(
+            s.cells(1).filter(|c| c.2 == 70).collect::<Vec<_>>(),
+            [(0., 3., 70, 90)]
+        );
+        // The held part can be removed from the bar where it is seen.
+        assert!(!s.toggle(BAR + STEP, 70, STEP, 90)?);
+        assert_eq!(s.cells(0).filter(|c| c.2 == 70).count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn sampler_keeps_its_source_and_drums_sound() -> Result<()> {
+        let source: Vec<f32> = (0..9600)
+            .flat_map(|i| [(i as f32 * 0.05).sin() * 0.5, 0.])
+            .collect();
+        let mut seq = Sequence::new(120, 1);
+        seq.instrument = Instrument::Sampler;
+        seq.sample = Some(Sample {
+            len: 9600,
+            root: 60,
+        });
+        seq.notes = vec![note(0, 72, BAR)];
+        let t = sequence_track("Pad".into(), seq.clone(), Voice::Sine, 0, &source)?;
+        assert_eq!(t.source_frames(), 96000);
+        let x = audio(&t)?;
+        assert_eq!(&x[96000 * 2..], &source);
+        // One octave up lasts half as long. The empty side stays empty.
+        assert!(energy(&x[2 * 4000..2 * 4700]) > 1.);
+        assert_eq!(energy(&x[2 * 4801..96000 * 2]), 0.);
+        assert!(x.chunks_exact(2).all(|f| f[1] == 0.));
+        let mut s = Session::default();
+        s.tracks.push(t);
+        seq.resize(2);
+        s.resequence(0, seq.clone(), Voice::Sine, 0)?;
+        assert_eq!(&audio(&s.tracks[0])?[192000 * 2..], &source);
+        seq.instrument = Instrument::Drums;
+        for key in [36, 38, 42, 45, 49] {
+            seq.notes = vec![note(0, key, STEP)];
+            s.resequence(0, seq.clone(), Voice::Sine, 0)?;
+            let x = audio(&s.tracks[0])?;
+            assert!(energy(&x[..9600]) > 1. && x.iter().all(|v| v.abs() <= 1.));
+        }
+        Ok(())
+    }
+}

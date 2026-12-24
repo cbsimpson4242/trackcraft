@@ -66,6 +66,7 @@ pub struct Tool {
     pub active: bool,
 }
 pub struct View<'a> {
+    pub midi_window: (u32, u8),
     pub recording: bool,
     pub input_peak: f32,
     pub dock_height: f32,

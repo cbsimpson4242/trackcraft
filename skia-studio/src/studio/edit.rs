@@ -85,6 +85,7 @@ impl Studio {
         let at = self.cursor;
         self.change(|s, i, j| {
             let t = s.tracks.get_mut(i).context("Select a track")?;
+            let available = t.source_frames();
             let c = &mut t.lane.clips[j];
             let len = c.len;
             let beat = RATE as u64 * 60 / s.bpm as u64;
@@ -92,7 +93,7 @@ impl Studio {
                 0 => s.edit(i, j, "Group split", at)?,
                 2 => {
                     c.offset = (c.offset as i64 + d as i64 * 480)
-                        .clamp(0, (t.media.frames - len) as i64)
+                        .clamp(0, (available.saturating_sub(len)) as i64)
                         as u64
                 }
                 3 => c.silent = !c.silent,
