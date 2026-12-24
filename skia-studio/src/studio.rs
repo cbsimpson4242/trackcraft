@@ -10,6 +10,9 @@ use std::{
     thread::JoinHandle,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+#[path = "studio/panels.rs"]
+mod panels;
+use panels::*;
 const HISTORY: usize = 32;
 
 fn rack(i: usize) -> Vec<Device> {
@@ -99,6 +102,7 @@ struct Drag {
 type OutputJob = JoinHandle<Result<(PathBuf, Option<u64>)>>;
 
 pub struct Studio {
+    panel: Panel,
     now: Revision,
     serial: u64,
     saved: u64,
@@ -149,13 +153,18 @@ impl Studio {
         } else {
             (demo()?, "After Hours".into())
         };
-        ensure!(
-            !session.tracks.is_empty() && session.end() > 0,
-            "No audio in this session"
-        );
-        let span = session.end();
+        Ok(Self::from_session(session, title))
+    }
+    fn from_session(session: Session, title: String) -> Self {
+        let span = session.end().max(1);
+        let span = if session.tracks.is_empty() {
+            RATE as u64 * 16
+        } else {
+            span
+        };
         let count = session.tracks.len();
-        Ok(Self {
+        Self {
+            panel: Panel::default(),
             now: Revision {
                 session,
                 track: 0,
@@ -184,10 +193,16 @@ impl Studio {
             master_peak: 0.,
             meter_time: Instant::now(),
             job: None,
-        })
+        }
     }
     pub fn view(&self) -> View<'_> {
         View {
+            recording: self.recording(),
+            input_peak: self.panel.peak,
+            dock_height: self.panel.dock,
+            pages: PAGES,
+            tools: &self.panel.tools,
+            focus: self.panel.focus,
             session: &self.now.session,
             title: &self.title,
             status: &self.status,
@@ -214,12 +229,16 @@ impl Studio {
         self.now.id != self.saved
     }
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.panel.recovery.is_some()
     }
     pub fn animating(&self) -> bool {
-        self.play.is_some() || self.master_peak > 0.001 || self.peaks.iter().any(|v| *v > 0.001)
+        self.recording()
+            || self.play.is_some()
+            || self.master_peak > 0.001
+            || self.peaks.iter().any(|v| *v > 0.001)
     }
     pub fn tick(&mut self) -> Result<()> {
+        self.panel_tick()?;
         if self.job.as_ref().is_some_and(|j| j.is_finished()) {
             let (path, id) = self
                 .job
@@ -243,13 +262,17 @@ impl Studio {
         }
         self.master_peak *= decay;
         if let Some(p) = &self.play {
-            if !self.drag.as_ref().is_some_and(|d| d.hit.action == Seek) {
+            if !self.recording() && !self.drag.as_ref().is_some_and(|d| d.hit.action == Seek) {
                 self.cursor = p.position();
             }
             let (peak, under) = p.meter();
             self.master_peak = self.master_peak.max(peak);
             if under > 0 && self.status.starts_with("Playing") {
                 self.status = format!("Playing   •   {under} buffer underruns")
+            }
+            if p.done() && self.recording() {
+                self.play.take().unwrap().stop()?;
+                return Ok(());
             }
             if p.done() {
                 self.pause()?;
@@ -276,13 +299,23 @@ impl Studio {
             self.cursor = 0
         }
         self.play = Some(
-            Playback::start(&self.now.session, self.cursor, self.looping)
+            Playback::configured(&self.now.session, self.cursor, self.looping, &self.panel.io)
                 .context("Check the default 48 kHz output")?,
         );
         self.status = "Playing   •   Space to pause".into();
         Ok(())
     }
     fn rebuild(&mut self) -> Result<()> {
+        if let Some(p) = &self.play {
+            if p.replace_graph(&self.now.session, self.looping)? {
+                return Ok(());
+            }
+        }
+        if self.now.session.tracks.is_empty() {
+            self.pause()?;
+            self.cursor = 0;
+            return Ok(());
+        }
         if self.play.is_some() {
             self.pause()?;
             self.start_playing()?
@@ -341,6 +374,13 @@ impl Studio {
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
         if let Some(hit) = self.hit(x, y) {
+            if hit.action == Resize {
+                self.panel.resize = Some((y, self.panel.effective));
+                return Ok(());
+            }
+            if self.recording() && !matches!(hit.action, Record | Play | Stop | Tab(_) | Tool(_)) {
+                anyhow::bail!("Stop recording first");
+            }
             // SDL can batch a click with undo, deletion or track selection.
             // Never use indices from a previous frame after its target is gone.
             let tracks = &self.now.session.tracks;
@@ -354,7 +394,9 @@ impl Studio {
                     return Ok(())
                 }
                 ToggleFx(i) | Amount(i) | Mix(i) | Feedback(i)
-                    if i >= tracks[self.now.track].lane.chain.len() =>
+                    if tracks
+                        .get(self.now.track)
+                        .is_none_or(|t| i >= t.lane.chain.len()) =>
                 {
                     return Ok(())
                 }
@@ -380,6 +422,10 @@ impl Studio {
         Ok(())
     }
     pub fn motion(&mut self, x: f32, y: f32) {
+        if let Some((from, base)) = self.panel.resize {
+            self.panel.dock = (base + from - y).clamp(216., self.panel.limit);
+            return;
+        }
         self.hover = self.hit(x, y).map(|h| h.action);
         let Some(d) = &self.drag else { return };
         let dx = x - d.x;
@@ -458,6 +504,7 @@ impl Studio {
         }
     }
     pub fn release(&mut self) -> Result<()> {
+        self.panel.resize = None;
         if let Some(d) = self.drag.take() {
             let a = d.hit.action;
             if a == Seek || (!d.changed && matches!(a, Clip(..))) {
@@ -481,12 +528,9 @@ impl Studio {
 
     fn output(&mut self, save: bool) -> Result<()> {
         ensure!(!self.busy(), "Wait for the current file to finish");
-        let dir = PathBuf::from(std::env::var_os("HOME").context("Missing home directory")?)
-            .join("Music/TrackCraft/Skia");
+        let path = output_path(if save { "tcs" } else { "wav" })?;
         let id = save.then_some(self.now.id);
         let s = self.now.session.clone();
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-        let name = format!("Studio-{stamp}.{}", if save { "tcs" } else { "wav" });
         self.status = if save {
             "Saving project copy…"
         } else {
@@ -494,8 +538,6 @@ impl Studio {
         }
         .into();
         self.job = Some(std::thread::spawn(move || {
-            std::fs::create_dir_all(&dir)?;
-            let path = dir.join(name);
             if save {
                 s.save(&path, false)?
             } else {
@@ -513,12 +555,15 @@ impl Studio {
         Ok(())
     }
     pub fn drop_file(&mut self, path: &Path) -> Result<()> {
-        ensure!(!self.busy(), "Wait for the file operation");
+        ensure!(
+            !self.busy() && !self.recording(),
+            "Finish the current job or recording first"
+        );
         self.release()?;
         if path.extension().is_some_and(|e| e == "tcs") {
             ensure!(!self.dirty(), "Save this session before opening another");
             let next = Self::new(Some(path))?;
-            *self = next;
+            self.replace_session(next);
             return Ok(());
         }
         ensure!(
@@ -526,27 +571,58 @@ impl Studio {
             "Track limit reached"
         );
         let mut t = session::import(path)?;
+        t.lane.chain = rack(self.now.session.tracks.len());
+        for device in &mut t.lane.chain {
+            device.enabled = false;
+        }
+        self.add_track(t)
+    }
+    fn add_track(&mut self, t: session::Track) -> Result<()> {
+        ensure!(
+            self.now.session.tracks.len() < session::MAX_TRACKS,
+            "Track limit reached"
+        );
         let base = self.now.clone();
         self.now.track = self.now.session.tracks.len();
         self.now.clip = 0;
-        t.lane.chain = rack(self.now.track);
-        for device in &mut t.lane.chain {
-            device.enabled = false
-        }
         self.now.session.tracks.push(t);
         self.first = self.now.track.saturating_sub(5);
         self.commit(base);
         self.action(Fit)?;
         self.rebuild()?;
-        self.status = "Audio added at the beginning of the timeline".into();
+        self.status = "Track added".into();
         Ok(())
     }
     pub fn action(&mut self, a: Action) -> Result<()> {
         self.release()?;
+        if self.recording()
+            && !matches!(
+                a,
+                Play | Stop | Record | Tab(_) | Focus(_) | Activate(_) | Tool(_)
+            )
+        {
+            anyhow::bail!("Finish the recording first");
+        }
         let i = self.now.track;
         let j = self.now.clip;
-        let end = self.now.session.end();
+        let end = self.now.session.end().max(1);
         match a {
+            Record => self.toggle_record()?,
+            Stop | Play if self.recording() => self.toggle_record()?,
+            Focus(step) => self.move_focus(step),
+            Activate(d) => {
+                if let Some(i) = self.panel.focus {
+                    self.adjust(i, d)?;
+                }
+            }
+            Tool(k) => self.adjust(k, 1)?,
+            New => self.new_session()?,
+            Browse => self.browse(home()?)?,
+            _ if self.now.session.tracks.is_empty()
+                && !matches!(a, Tab(_) | Undo | Redo | Stop | Loop | Snap | Save) =>
+            {
+                anyhow::bail!("Record or import a track first")
+            }
             Play => {
                 if self.play.is_some() {
                     self.pause()?;
@@ -562,7 +638,12 @@ impl Studio {
             }
             Save | Export => self.output(a == Save)?,
             Snap => self.snap = !self.snap,
-            Tab(tab) => self.tab = tab,
+            Tab(tab) => {
+                self.tab = tab;
+                self.panel.browser = None;
+                self.panel.focus = None;
+                self.panel.tools.clear();
+            }
             Fit => {
                 self.start = 0;
                 self.span = end;
@@ -590,6 +671,10 @@ impl Studio {
                 self.first = (self.first + 1).min(self.now.session.tracks.len().saturating_sub(6))
             }
             Select(track) => {
+                ensure!(
+                    track < self.now.session.tracks.len(),
+                    "Select an available track"
+                );
                 self.now.track = track;
                 self.now.clip = 0;
             }

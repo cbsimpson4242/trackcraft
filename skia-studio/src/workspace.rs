@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Workspace presentation. Reads a `View`, paints it and registers hits.
 use crate::{
-    bridge::{Action, Tab, View},
+    bridge::{Action, Tab, Tool, View},
     paint::Draw,
     session::{Clip, Device, Fx, Track, PEAK, RATE},
 };
@@ -31,19 +31,47 @@ const SIDE: f32 = 184.;
 const HEAD: f32 = 176.;
 const FOOT: f32 = 24.;
 const SCROLL: f32 = 16.;
+/// Divider between the arrangement and the dock.
+const GRIP: f32 = 6.;
+/// Shortest dock that still holds every panel.
+const DOCK_MIN: f32 = 216.;
+/// Shortest arrangement that keeps six usable rows.
+const ARRANGE_MIN: f32 = 326.;
+/// Zero-based page opened by F4 and by F8.
+const MIDI: usize = 3;
+const HELP: usize = 7;
+const START: &str = "Ctrl+I imports audio, R records, F4 opens MIDI.";
 const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
 
 pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     d.rect(0., 0., w, h, 0., INK);
-    let low = (h * 0.33).clamp(268., 320.);
-    let split = h - FOOT - low;
+    let split = h - FOOT - dock(h, v.dock_height);
     arrangement(d, v, SIDE + 1., TOP, w - SIDE - 1., split - TOP);
     inspector(d, v, TOP, split - TOP);
-    lower(d, v, w, split + 1., low - 1.);
+    lower(d, v, w, split + GRIP, h - FOOT - split - GRIP);
+    divider(d, v, w, split);
     header(d, v, w);
     footer(d, v, w, h - FOOT);
+}
+/// Dock height including its divider. Zero asks for the automatic size.
+pub fn dock(h: f32, want: f32) -> f32 {
+    let most = (h - FOOT - TOP - ARRANGE_MIN).max(DOCK_MIN);
+    let want = if want > 0. {
+        want
+    } else {
+        (h * 0.33).clamp(273., 325.)
+    };
+    want.clamp(DOCK_MIN, most)
+}
+fn divider(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
+    let hot = heat(v, Action::Resize);
+    d.rect(0., y, w, GRIP, 0., INK);
+    d.rect(0., y + 1., w, GRIP - 2., 0., mix(RAISED, FAINT, hot));
+    d.rect(w / 2. - 18., y + 2., 36., 2., 0., mix(FAINT, TEXT, hot));
+    // Reaches past the visible bar, up to the tab hit area.
+    d.hit(Action::Resize, 0., y - 2., w, GRIP + 4.);
 }
 
 // ---------------------------------------------------------------- helpers
@@ -134,6 +162,15 @@ fn meter_at(x: f32) -> f32 {
 fn audible(v: &View<'_>, t: &Track) -> bool {
     !t.lane.mute && (t.lane.solo || !v.session.tracks.iter().any(|t| t.lane.solo))
 }
+/// Selected track, or the nearest one. None in an empty session.
+fn current<'a>(v: &View<'a>) -> Option<(usize, &'a Track)> {
+    let tracks = &v.session.tracks;
+    let i = v.selected.min(tracks.len().checked_sub(1)?);
+    Some((i, &tracks[i]))
+}
+fn peak(v: &View<'_>, i: usize) -> f32 {
+    v.peaks.get(i).copied().unwrap_or(0.)
+}
 /// Clip gain at a source frame, following both fades.
 fn fade(c: &Clip, src: f64) -> f32 {
     let ramp = |(a, b): (u64, u64)| {
@@ -177,7 +214,7 @@ fn button(
 ) {
     let hot = if enabled { heat(v, a) } else { 0. };
     // Running transport is solid. Mode toggles stay quieter.
-    let solid = a == Action::Play;
+    let solid = matches!(a, Action::Play | Action::Record);
     key(d, x, y, w, h, lit, if solid { RED } else { 0x4A1F1B }, hot);
     let ink = match (enabled, lit) {
         (false, _) => FAINT,
@@ -190,7 +227,9 @@ fn button(
     } else {
         x + 15.
     };
-    icon(d, a, cx, y + h / 2., ink);
+    // The record dot stays red until the whole key turns red.
+    let armed = a == Action::Record && enabled && !lit;
+    icon(d, a, cx, y + h / 2., if armed { RED } else { ink });
     if !label.is_empty() {
         d.text(x + 27., y + h / 2., 11., label, ink);
     }
@@ -214,6 +253,7 @@ fn icon(d: &mut Draw<'_>, a: Action, x: f32, y: f32, c: u32) {
     match a {
         Action::Play => d.poly(&[(x - 5., y - 6.5), (x + 7., y), (x - 5., y + 6.5)], c),
         Action::Stop => d.rect(x - 5., y - 5., 10., 10., 1., c),
+        Action::Record => d.circle(x, y, 5.5, c),
         Action::Loop => {
             d.elbow(
                 &[(x - 7., y + 1.), (x - 7., y - 4.), (x + 4., y - 4.)],
@@ -625,11 +665,11 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         27.,
         "Export",
         false,
-        true,
+        !v.session.tracks.is_empty(),
     );
     master(d, v, right + 260.);
 
-    let span = 3. * 38. + 8. + 262.;
+    let span = 3. * 38. + 8. + 164. + 262.;
     let x = ((w - span) / 2.).min(right - span - 14.);
     button(d, v, Action::Stop, x, 10., 35., 31., "", false, true);
     button(
@@ -642,7 +682,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         31.,
         "",
         v.playing,
-        true,
+        v.playing || !v.session.tracks.is_empty(),
     );
     button(
         d,
@@ -656,9 +696,35 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         v.looping,
         true,
     );
-    let x = x + 122.;
+    button(
+        d,
+        v,
+        Action::Record,
+        x + 114.,
+        10.,
+        78.,
+        31.,
+        "Record",
+        v.recording,
+        true,
+    );
+    let ix = x + 202.;
+    d.text(ix, 17., 10., "In", if v.recording { TEXT } else { MID });
+    let c = if v.input_peak > 1. { HOT } else { TEXT };
+    d.right(ix + 68., 17., 10., &db(v.input_peak as f64), c);
+    level(d, ix, 26., 16, v.input_peak);
+    let left = x;
+    let x = x + 286.;
     d.rect(x, 7., 262., 38., 5., 0x3A3A3F);
-    d.bezel(x, 6., 262., 38., 5., INK, WELL);
+    d.bezel(
+        x,
+        6.,
+        262.,
+        38.,
+        5.,
+        if v.recording { RED } else { INK },
+        WELL,
+    );
     d.bold(
         x + 12.,
         20.,
@@ -674,8 +740,11 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     d.text(x + 198., 20., 13., &v.session.bpm.to_string(), TEXT);
     d.text(x + 198., 36., 10., "BPM", DIM);
     d.right(x + 252., 20., 11., "4/4", MID);
+    if v.recording {
+        d.right(x + 252., 36., 10., "REC", HOT);
+    }
 
-    let room = x - 122. - 14. - 46.;
+    let room = left - 14. - 46.;
     d.bold(46., 19., 13., "TrackCraft", TEXT);
     let title = fit(d, v.title, 11., room - 14.);
     d.text(46., 35., 11., &title, MID);
@@ -709,26 +778,30 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32) {
     let peak = v.master_peak;
     let c = if peak > 1. { HOT } else { TEXT };
     d.right(x + 148., 13., 10., &db(peak as f64), c);
-    d.rect(x + 33., 20., 116., 11., 2., INK);
-    let at = meter_at(peak);
-    let gap = d.unit().0;
-    for i in 0..28 {
-        let t = (i + 1) as f32 / 28.;
-        let on = peak > 0.002 && at >= t - 0.018;
-        let c = match on {
-            false => 0x242428,
-            true if t > 0.9 => TEXT,
-            true => mix(0xA7302A, HOT, t),
-        };
-        let (l, r) = (d.px(x + 35. + i as f32 * 4.), d.px(x + 39. + i as f32 * 4.));
-        d.rect(l, 22., r - l - gap, 7., 0., c);
-    }
+    level(d, x + 33., 20., 28, peak);
     for (label, g) in [("-36", -36f32), ("-18", -18.), ("-6", -6.), ("0", 0.)] {
         let tx = x + 35. + (g + 54.) / 60. * 112.;
         d.rect(tx, 32., 1., 3., 0., FAINT);
         d.center(tx, 40., 9., label, DIM);
     }
     d.hit(Action::Master, x - 2., 8., 34., 36.);
+}
+/// Horizontal meter in a well, `4 * n + 4` wide.
+fn level(d: &mut Draw<'_>, x: f32, y: f32, n: usize, peak: f32) {
+    d.rect(x, y, n as f32 * 4. + 4., 11., 2., INK);
+    let (at, gap) = (meter_at(peak), d.unit().0);
+    for i in 0..n {
+        let t = (i + 1) as f32 / n as f32;
+        let on = peak > 0.002 && at >= t - 0.5 / n as f32;
+        let c = match on {
+            false => 0x242428,
+            true if t > 0.9 => TEXT,
+            true => mix(0xA7302A, HOT, t),
+        };
+        let from = x + 2. + i as f32 * 4.;
+        let (l, r) = (d.px(from), d.px(from + 4.));
+        d.rect(l, y + 2., r - l - gap, 7., 0., c);
+    }
 }
 
 // ------------------------------------------------------------ arrangement
@@ -807,6 +880,9 @@ fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f32) {
     d.rect(axis.x - 1., top, 1., h - TOOLS, 0., INK);
 
     let bottom = lanes + row * ROWS as f32;
+    if v.session.tracks.is_empty() {
+        welcome(d, v, axis.x + axis.w / 2., (lanes + bottom) / 2.);
+    }
     let at = axis.at(v.cursor as f64);
     if at >= axis.x && at <= axis.x + axis.w {
         let px = d.px(at);
@@ -838,6 +914,34 @@ fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f32) {
     }
     d.hit(Action::Seek, axis.x, top, axis.w, RULER);
     overview(d, v, &axis, x, bottom, first);
+}
+
+/// First steps for an empty session, over the lanes.
+fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
+    let (w, h) = (392., 164.);
+    let (x, y) = (cx - w / 2., cy - h / 2.);
+    d.bezel(x, y, w, h, 6., EDGE, PANEL);
+    d.bold(x + 18., y + 24., 14., "Add your first track", TEXT);
+    let midi = Action::Tab(Tab::Tools(MIDI));
+    for (n, (keys, label, action)) in [
+        ("Ctrl+I", "Import audio, or drop a file here", None),
+        ("R", "Record from your input", Some(Action::Record)),
+        ("F4", "Open MIDI", Some(midi)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ry = y + 44. + n as f32 * 36.;
+        if let Some(a) = action {
+            let hot = heat(v, a);
+            d.rect(x + 10., ry, w - 20., 32., 4., mix(RAISED, FAINT, hot * 0.6));
+            icon(d, Action::Next, x + w - 24., ry + 16., MID);
+            d.hit(a, x + 10., ry, w - 20., 32.);
+        }
+        d.bezel(x + 18., ry + 6., 52., 20., 3., FAINT, WELL);
+        d.center(x + 44., ry + 16., 11., keys, TEXT);
+        d.text(x + 84., ry + 16., 12., label, TEXT);
+    }
 }
 
 fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
@@ -932,13 +1036,12 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32) {
     let first = v.first.min(shown.saturating_sub(1));
     let last = (first + ROWS).min(shown);
     d.text(x + 12., y + 12., 11., "Tracks", TEXT);
-    d.text(
-        x + 12.,
-        y + 25.,
-        10.,
-        &format!("{} to {last} of {shown}", first + 1),
-        DIM,
-    );
+    let count = if shown == 0 {
+        "None yet".into()
+    } else {
+        format!("{} to {last} of {shown}", first + 1)
+    };
+    d.text(x + 12., y + 25., 10., &count, DIM);
     button(
         d,
         v,
@@ -1289,11 +1392,20 @@ fn waveform(
 // -------------------------------------------------------------- inspector
 
 fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
-    let i = v.selected.min(v.session.tracks.len() - 1);
-    let t = &v.session.tracks[i];
-    let c = color(i);
     d.shade(0., y, SIDE, h, 0x1F1F23, 0x161618);
     d.rect(SIDE, y, 1., h, 0., INK);
+    let Some((i, t)) = current(v) else {
+        d.rect(0., y, SIDE, 3., 0., EDGE);
+        d.bold(12., y + 21., 13., "No track selected", TEXT);
+        for (n, line) in ["Volume, pan and clip", "details appear here."]
+            .iter()
+            .enumerate()
+        {
+            d.text(12., y + 42. + n as f32 * 16., 11., line, MID);
+        }
+        return;
+    };
+    let c = color(i);
     d.rect(0., y, SIDE, 3., 0., c);
     let name = fit_bold(d, &t.lane.name, 13., SIDE - 24.);
     d.bold(12., y + 21., 13., &name, TEXT);
@@ -1322,8 +1434,7 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
         ("-inf", "+6"),
         c,
     );
-    let l = v.peaks[i];
-    meter(d, 148., cy - 40., 10., 96., l, c);
+    meter(d, 148., cy - 40., 10., 96., peak(v, i), c);
     d.center(153., cy + 66., 10., "Peak", DIM);
 
     let py = y + 200.;
@@ -1341,7 +1452,9 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
         d.bold(12., at + 14., 11., label, TEXT);
         d.right(SIDE - 10., at + 14., 11., note, DIM);
     };
-    if let Some(k) = t.lane.clips.get(v.clip) {
+    // A tall dock can leave too little height for clip details.
+    let fits = at + 76. <= y + h;
+    if let Some(k) = t.lane.clips.get(v.clip).filter(|_| fits) {
         section(
             d,
             at,
@@ -1410,36 +1523,14 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     d.shade(0., y, w, 30., 0x222226, 0x1A1A1D);
     d.rect(0., y, w, 1., 0., 0x3A3A3F);
     d.rect(0., y + 30., w, 1., 0., INK);
-    for (k, (tab, label)) in [
-        (Tab::Devices, "Devices"),
-        (Tab::Mixer, "Mixer"),
-        (Tab::Notes, "Notes"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let (x, on) = (12. + k as f32 * 88., v.tab == tab);
-        let hot = heat(v, Action::Tab(tab));
-        if on {
-            let ((x, y, w, h), (ux, uy)) = (d.snap(x, y + 4., 84., 28.), d.unit());
-            d.rect(x, y, w, h, 4., EDGE);
-            d.rect(x + ux, y + uy, w - 2. * ux, h - uy, 3., BASE);
-            d.rect(x + ux, y, w - 2. * ux, 2., 1., RED);
-        } else if hot > 0. {
-            d.rect(x, y + 5., 84., 23., 4., 0x2E2E33);
+    let end = tabs(d, v, w, y);
+    if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer) {
+        let mut label = t.lane.name.clone();
+        let count = t.lane.chain.len();
+        if v.tab == Tab::Devices && count > 3 {
+            label = format!("3 of {count} devices, {label}");
         }
-        d.center(
-            x + 42.,
-            y + 17.,
-            11.,
-            label,
-            if on || hot > 0. { TEXT } else { MID },
-        );
-        d.hit(Action::Tab(tab), x, y + 2., 84., 28.);
-    }
-    if v.tab != Tab::Mixer {
-        let i = v.selected.min(v.session.tracks.len() - 1);
-        let name = fit(d, &v.session.tracks[i].lane.name, 11., 320.);
+        let name = fit(d, &label, 11., (w - end - 48.).min(320.));
         let x = w - 14. - d.measure(&name, 11.);
         d.text(x, y + 16., 11., &name, TEXT);
         d.rect(x - 14., y + 12., 8., 8., 2., color(i));
@@ -1449,6 +1540,181 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         Tab::Devices => devices(d, v, w, y, h),
         Tab::Mixer => mixer(d, v, w, y, h),
         Tab::Notes => notes(d, v, w, y, h),
+        Tab::Tools(page) => tools(d, v, page, w, y, h),
+    }
+}
+/// Panel tabs, each with its shortcut. Returns the right edge.
+fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
+    let mut all = vec![
+        (Tab::Devices, "1".to_string(), "Devices"),
+        (Tab::Mixer, "2".into(), "Mixer"),
+        (Tab::Notes, "3".into(), "Notes"),
+    ];
+    for (i, page) in v.pages.iter().enumerate() {
+        all.push((Tab::Tools(i), format!("F{}", i + 1), page));
+    }
+    // Key, gap, label and side padding.
+    let widths: Vec<f32> = all
+        .iter()
+        .map(|(_, k, l)| d.measure(k, 9.) + 6. + d.measure(l, 11.) + 24.)
+        .collect();
+    let gaps = all.len() as f32 * 3. + 14.;
+    // Leave room for the track name, then shrink evenly.
+    let room = w - 12. - 170. - gaps;
+    let scale = (room / widths.iter().sum::<f32>()).min(1.);
+    let mut x = 12.;
+    for (n, ((tab, key, label), natural)) in all.iter().zip(widths).enumerate() {
+        if n == 3 {
+            d.rect(x + 5., y + 9., 1., 14., 0., EDGE);
+            x += 14.;
+        }
+        let (tab, tw) = (*tab, natural * scale);
+        let (on, hot) = (v.tab == tab, heat(v, Action::Tab(tab)));
+        if on {
+            let ((x, y, w, h), (ux, uy)) = (d.snap(x, y + 4., tw, 28.), d.unit());
+            d.rect(x, y, w, h, 4., EDGE);
+            d.rect(x + ux, y + uy, w - 2. * ux, h - uy, 3., BASE);
+            d.rect(x + ux, y, w - 2. * ux, 2., 1., RED);
+        } else if hot > 0. {
+            d.rect(x, y + 5., tw, 23., 4., 0x2E2E33);
+        }
+        let kw = d.measure(key, 9.) + 6.;
+        let label = fit(d, label, 11., tw - kw - 8.);
+        let at = x + (tw - kw - d.measure(&label, 11.)) / 2.;
+        let lit = on || hot > 0.;
+        d.text(at, y + 17., 9., key, if lit { MID } else { DIM });
+        d.text(at + kw, y + 17., 11., &label, if lit { TEXT } else { MID });
+        d.hit(Action::Tab(tab), x, y + 2., tw, 28.);
+        x += tw + 3.;
+    }
+    x
+}
+/// Titled group panel shared by tool pages and the shortcut list.
+fn card(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, title: &str) {
+    d.bezel(x, y, w, h, 5., EDGE, PANEL);
+    let title = fit_bold(d, title, 11., w - 20.);
+    d.bold(x + 10., y + 13., 11., &title, TEXT);
+}
+fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
+    if v.tools.is_empty() {
+        if page == HELP {
+            shortcuts(d, w, y, h);
+            return;
+        }
+        let name = v.pages.get(page).copied().unwrap_or("This page");
+        let body = if v.session.tracks.is_empty() {
+            START
+        } else {
+            "Select another track or clip to change what this page offers."
+        };
+        empty(d, w, y, h, &format!("{name} has no controls here"), body);
+        return;
+    }
+    // Consecutive tools with one heading share a card, keeping their indices.
+    let mut groups: Vec<Vec<(usize, &Tool)>> = vec![];
+    for (i, tool) in v.tools.iter().enumerate() {
+        match groups.last_mut() {
+            Some(g) if g[0].1.group == tool.group => g.push((i, tool)),
+            _ => groups.push(vec![(i, tool)]),
+        }
+    }
+    let n = groups.len() as f32;
+    let cw = ((w - 24. - 10. * (n - 1.)) / n).min(360.);
+    let (y, h) = (y + 8., h - 16.);
+    let rows = groups.iter().map(Vec::len).max().unwrap_or(4).max(4) as f32;
+    let row = ((h - 32.) / rows).min(48.);
+    let h = rows * row + 32.;
+    for (g, group) in groups.iter().enumerate() {
+        let x = 12. + g as f32 * (cw + 10.);
+        card(d, x, y, cw, h, group[0].1.group);
+        for (r, (i, t)) in group.iter().enumerate() {
+            let ry = y + 26. + r as f32 * row;
+            tool(d, v, *i, t, x + 8., ry, cw - 16., row - 5.);
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f32, h: f32) {
+    let a = Action::Tool(i);
+    if v.focus == Some(i) {
+        // Ring sits outside the key, clear of its own border.
+        d.rect(x - 3., y - 2., w + 6., h + 5., 5., TEXT);
+        d.rect(x - 1., y - 0.5, w + 2., h + 2., 4., INK);
+    }
+    key(d, x, y, w, h, t.active, 0x4A1F1B, heat(v, a));
+    if t.active {
+        // Shape as well as colour marks an active control.
+        d.rect(x + 4., y + 6., 3., h - 11., 1., HOT);
+    }
+    let (left, inner, cy) = (x + 13., w - 23., y + h / 2.);
+    // Short labels lend the value their spare room.
+    let share = (inner - d.measure(&t.label, 11.) - 10.).max(inner * 0.45);
+    let value = fit(d, &t.value, 11., share);
+    let used = d.measure(&value, 11.);
+    let room = inner - if used > 0. { used + 10. } else { 0. };
+    let label = fit(d, &t.label, 11., room);
+    d.text(left, cy, 11., &label, TEXT);
+    d.right(
+        left + inner,
+        cy,
+        11.,
+        &value,
+        if t.active { HOT } else { MID },
+    );
+    d.hit(a, x, y, w, h);
+}
+fn shortcuts(d: &mut Draw<'_>, w: f32, y: f32, h: f32) {
+    let groups: [(&str, &[(&str, &str)]); 4] = [
+        (
+            "Transport",
+            &[
+                ("Space", "Play or pause"),
+                ("Home", "Stop and rewind"),
+                ("R", "Record"),
+                ("L", "Loop"),
+            ],
+        ),
+        (
+            "Edit",
+            &[
+                ("S", "Split at playhead"),
+                ("Ctrl+D", "Duplicate clip"),
+                ("Delete", "Delete clip"),
+                ("G", "Snap to grid"),
+                ("Ctrl+Z", "Undo"),
+                ("Ctrl+Shift+Z", "Redo"),
+            ],
+        ),
+        (
+            "View",
+            &[
+                ("+ / -", "Zoom"),
+                ("F", "Fit arrangement"),
+                ("1 to 3", "Main panels"),
+                ("F1 to F8", "Tool pages"),
+            ],
+        ),
+        (
+            "Files",
+            &[
+                ("Ctrl+I", "Import audio"),
+                ("Ctrl+S", "Save a copy"),
+                ("Ctrl+E", "Export audio"),
+            ],
+        ),
+    ];
+    let cw = ((w - 54.) / 4.).min(360.);
+    let (y, h) = (y + 8., h - 16.);
+    let row = ((h - 32.) / 6.).min(26.);
+    let h = 6. * row + 32.;
+    for (g, (title, rows)) in groups.iter().enumerate() {
+        let x = 12. + g as f32 * (cw + 10.);
+        card(d, x, y, cw, h, title);
+        for (r, (keys, label)) in rows.iter().enumerate() {
+            let cy = y + 26. + (r as f32 + 0.5) * row;
+            d.text(x + 10., cy, 11., keys, TEXT);
+            d.text(x + 98., cy, 11., label, MID);
+        }
     }
 }
 fn empty(d: &mut Draw<'_>, w: f32, y: f32, h: f32, title: &str, body: &str) {
@@ -1482,8 +1748,11 @@ fn amount(dev: &Device) -> (f32, String) {
 }
 
 fn devices(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
-    let i = v.selected.min(v.session.tracks.len() - 1);
-    let chain = &v.session.tracks[i].lane.chain;
+    let Some((_, t)) = current(v) else {
+        empty(d, w, y, h, "No track to shape yet", START);
+        return;
+    };
+    let chain = &t.lane.chain;
     if chain.is_empty() {
         empty(
             d,
@@ -1512,10 +1781,6 @@ fn devices(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         }
         device(d, v, k, dev, x, y + 9., cw, h - 18.);
         x += cw + 12.;
-    }
-    if chain.len() > 3 {
-        let label = format!("Showing 3 of {} devices", chain.len());
-        d.text(290., y - 15., 10., &label, MID);
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -1805,6 +2070,9 @@ fn echoes(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, accent
 fn mixer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let first = v.first.min(v.session.tracks.len().saturating_sub(1));
     let sw = ((w - 24. - 6. * 6. - 10.) / 7.).min(210.);
+    if v.session.tracks.is_empty() {
+        empty(d, w - sw - 24., y, h, "No channels to mix yet", START);
+    }
     let (y, h) = (y + 8., h - 16.);
     for (r, t) in v.session.tracks.iter().enumerate().skip(first).take(ROWS) {
         let x = 12. + (r - first) as f32 * (sw + 6.);
@@ -1833,7 +2101,7 @@ fn mixer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             2.,
             c,
         );
-        meter(d, x + 75., fy - 4., 9., fh + 8., v.peaks[r], c);
+        meter(d, x + 75., fy - 4., 9., fh + 8., peak(v, r), c);
         let rx = x + 98.;
         let rw = sw - 108.;
         let value = pan_text(t.lane.pan);
@@ -1881,8 +2149,10 @@ fn readout(d: &mut Draw<'_>, x: f32, y: f32, w: f32, label: &str, value: &str) {
 }
 
 fn notes(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
-    let i = v.selected.min(v.session.tracks.len() - 1);
-    let t = &v.session.tracks[i];
+    let Some((i, t)) = current(v) else {
+        empty(d, w, y, h, "No notes to edit yet", START);
+        return;
+    };
     let lane = &t.lane;
     // Same preconditions the session enforces before re-rendering a synth bar.
     if lane.notes.is_empty() {
@@ -2021,7 +2291,10 @@ fn notes(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         d.right(w - 14., ry, 11., value, TEXT);
         d.rect(sx, ry + 11., w - 14. - sx, 1., 0., RULE);
     }
-    d.text(sx, y + h - 20., 11., "Click a step to toggle", MID);
+    // A short dock keeps the values and drops the reminder.
+    if h - 20. > 58. + rows.len() as f32 * 22. {
+        d.text(sx, y + h - 20., 11., "Click a step to toggle", MID);
+    }
 }
 
 // ------------------------------------------------------------ status line
@@ -2042,6 +2315,12 @@ fn hint(a: Action) -> &'static str {
         Action::Split => "Split the selected clip at the playhead",
         Action::Duplicate => "Duplicate the selected clip",
         Action::Delete => "Delete the selected clip",
+        Action::Record => "Start or stop recording (R)",
+        Action::Resize => "Drag up or down to resize the panels",
+        Action::Tool(_) | Action::Activate(_) => "Use this control",
+        Action::Focus(_) => "Move focus",
+        Action::New => "New project",
+        Action::Browse => "Open files",
         Action::Tab(_) => "Show this panel",
         Action::Select(_) => "Select this track",
         Action::Mute(_) => "Mute this track",
@@ -2066,11 +2345,25 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     d.rect(0., y, w, FOOT, 0., 0x101012);
     d.rect(0., y, w, 1., 0., 0x303034);
     let cy = y + FOOT / 2. + 0.5;
-    d.circle(15., cy, 3., if v.playing { RED } else { FAINT });
+    let live = v.playing || v.recording;
+    d.circle(15., cy, 3., if live { RED } else { FAINT });
     let status = fit(d, v.status, 11., w * 0.45);
     d.text(26., cy, 11., &status, TEXT);
     d.right(w - 12., cy, 11., "48 kHz stereo", DIM);
-    if let Some(a) = v.active.or(v.hover) {
-        d.right(w - 112., cy, 11., hint(a), MID);
+    // Focus speaks up only while its page is showing.
+    let page = matches!(v.tab, Tab::Tools(_));
+    let focus = v.focus.filter(|_| page).map(Action::Tool);
+    if let Some(a) = v.active.or(v.hover).or(focus) {
+        // Spell out tool text in full, since a narrow key may shorten it.
+        let text = match a {
+            Action::Tool(i) => match v.tools.get(i) {
+                Some(t) if t.value.is_empty() => format!("{}, {}", t.group, t.label),
+                Some(t) => format!("{}, {}: {}", t.group, t.label, t.value),
+                None => String::new(),
+            },
+            a => hint(a).into(),
+        };
+        let text = fit(d, &text, 11., w * 0.55 - 150.);
+        d.right(w - 112., cy, 11., &text, MID);
     }
 }

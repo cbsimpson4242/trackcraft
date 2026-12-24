@@ -5,9 +5,17 @@ pub enum Tab {
     Devices,
     Mixer,
     Notes,
+    Tools(usize),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Tool(usize),
+    Record,
+    Resize,
+    New,
+    Browse,
+    Focus(i32),
+    Activate(i32),
     Play,
     Stop,
     Loop,
@@ -51,7 +59,19 @@ pub struct Hit {
     pub w: f32,
     pub h: f32,
 }
+pub struct Tool {
+    pub group: &'static str,
+    pub label: String,
+    pub value: String,
+    pub active: bool,
+}
 pub struct View<'a> {
+    pub recording: bool,
+    pub input_peak: f32,
+    pub dock_height: f32,
+    pub pages: &'a [&'a str],
+    pub tools: &'a [Tool],
+    pub focus: Option<usize>,
     pub session: &'a Session,
     pub title: &'a str,
     pub status: &'a str,

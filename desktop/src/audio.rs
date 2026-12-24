@@ -269,9 +269,37 @@ impl Stats {
     }
 }
 
-fn device(input: bool) -> Result<(Device, StreamConfig, SampleFormat)> {
+#[derive(Clone, Default)]
+pub struct AudioConfig {
+    pub input: Option<String>,
+    pub output: Option<String>,
+    pub buffer: u32,
+}
+pub fn devices(input: bool) -> Result<Vec<String>> {
+    let h = cpal::default_host();
+    let list = if input {
+        h.input_devices()?
+    } else {
+        h.output_devices()?
+    };
+    Ok(list.filter_map(|d| d.name().ok()).collect())
+}
+fn device(input: bool, config: &AudioConfig) -> Result<(Device, StreamConfig, SampleFormat)> {
     let host = cpal::default_host();
-    let d = if input {
+    let name = if input { &config.input } else { &config.output };
+    let buffer = config.buffer;
+    let d = if let Some(name) = name {
+        let mut options = if input {
+            host.input_devices()?
+        } else {
+            host.output_devices()?
+        };
+        Some(
+            options
+                .find(|d| d.name().ok().as_ref() == Some(name))
+                .context("Selected device missing; reselect in Session")?,
+        )
+    } else if input {
         host.default_input_device()
     } else {
         host.default_output_device()
@@ -299,7 +327,8 @@ fn device(input: bool) -> Result<(Device, StreamConfig, SampleFormat)> {
         )?;
     let mut config = range.with_sample_rate(cpal::SampleRate(RATE)).config();
     if let cpal::SupportedBufferSize::Range { min, max } = *range.buffer_size() {
-        config.buffer_size = cpal::BufferSize::Fixed(512u32.clamp(min, max));
+        config.buffer_size =
+            cpal::BufferSize::Fixed((if buffer == 0 { 512 } else { buffer }).clamp(min, max));
     }
     Ok((d, config, range.sample_format()))
 }
@@ -348,6 +377,7 @@ fn output<T: SizedSample + FromSample<f32>>(
 }
 
 enum Update {
+    Replace(Box<Graph>, Session),
     Launch(Option<usize>, Option<usize>),
     Strip(usize, Controls),
     Master(f32),
@@ -368,7 +398,10 @@ pub struct Playback {
 }
 impl Playback {
     pub fn start(s: &Session, start: u64, cycle: bool) -> Result<Self> {
-        let (d, c, fmt) = device(false)?;
+        Self::configured(s, start, cycle, &AudioConfig::default())
+    }
+    pub fn configured(s: &Session, start: u64, cycle: bool, config: &AudioConfig) -> Result<Self> {
+        let (d, c, fmt) = device(false, config)?;
         let mut graph = Graph::new(s, start, cycle)?;
         let (mut tx, rx) = RingBuffer::new(4096);
         let stats = Arc::new(Stats::default());
@@ -379,7 +412,7 @@ impl Playback {
         let meters = peaks.clone();
         let snapshot = s.clone();
         let worker = thread::spawn(move || -> Result<()> {
-            let _media = snapshot;
+            let mut _media = snapshot;
             let mut buf = [[0.; 2]; BLOCK];
             let mut startup = Some(ready);
             while !tx.is_abandoned() {
@@ -394,6 +427,17 @@ impl Playback {
                         }
                         Update::Launch(track, slot) => graph.queue(track, slot, &events),
                         Update::Master(v) => graph.master = v,
+                        Update::Replace(mut replacement, media) => {
+                            let frame = graph.cursor.position();
+                            if frame < replacement.end as i64 {
+                                replacement
+                                    .cursor
+                                    .seek(frame)
+                                    .map_err(|_| anyhow!("Replacement cursor outside project"))?;
+                                graph = *replacement;
+                                _media = media;
+                            }
+                        }
                     }
                 }
                 let n = graph.block(&mut buf)?;
@@ -458,6 +502,30 @@ impl Playback {
         p.stream = Some(stream);
         p.stream.as_ref().unwrap().play()?;
         Ok(p)
+    }
+    /// Replace a prepared render graph on the next block without reopening the device.
+    pub fn replace_graph(&self, s: &Session, cycle: bool) -> Result<bool> {
+        if self.done()
+            || self.cycle != cycle
+            || self.end != s.end()
+            || self.bpm != s.bpm
+            || self.quantum != s.quantum
+            || self.slots.len() != s.tracks.len()
+            || s.tracks.iter().zip(&self.slots).any(|(t, slots)| {
+                t.lane.slot_count() != slots.len()
+                    || slots
+                        .iter()
+                        .enumerate()
+                        .any(|(i, v)| *v != t.lane.slot(i).is_some())
+            })
+        {
+            return Ok(false);
+        }
+        let next = Graph::new(s, 0, cycle)?;
+        Ok(self
+            .changes
+            .send(Update::Replace(Box::new(next), s.clone()))
+            .is_ok())
     }
     pub fn update(&self, s: &Session) {
         let _ = self.changes.send(Update::Master(s.master));
@@ -580,8 +648,8 @@ struct Monitor {
     stats: Arc<Stats>,
 }
 impl Monitor {
-    fn open() -> Result<(Self, Producer<Frame>)> {
-        let (d, c, fmt) = device(false)?;
+    fn open(config: &AudioConfig) -> Result<(Self, Producer<Frame>)> {
+        let (d, c, fmt) = device(false, config)?;
         let (tx, rx) = RingBuffer::new(2048);
         let stats = Arc::new(Stats::default());
         let stream = match fmt {
@@ -603,9 +671,12 @@ pub struct Recording {
 }
 impl Recording {
     pub fn start(dir: &Path, start: u64, listen: bool) -> Result<Self> {
-        let (d, c, fmt) = device(true)?;
+        Self::configured(dir, start, listen, &AudioConfig::default())
+    }
+    pub fn configured(dir: &Path, start: u64, listen: bool, config: &AudioConfig) -> Result<Self> {
+        let (d, c, fmt) = device(true, config)?;
         let (monitor, feed) = if listen {
-            let (m, tx) = Monitor::open()?;
+            let (m, tx) = Monitor::open(config)?;
             (Some(m), Some(tx))
         } else {
             (None, None)

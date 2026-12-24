@@ -77,6 +77,19 @@ fn shortcut(k: K, m: Mod) -> Option<Action> {
     let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
     let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
     Some(match (ctrl, k) {
+        (true, K::N) => New,
+        (true, K::I | K::O) => Browse,
+        (false, K::R) => Record,
+        (false, K::TAB) => Focus(if shift { -1 } else { 1 }),
+        (false, K::RETURN | K::KP_ENTER) => Activate(if shift { -1 } else { 1 }),
+        (false, K::F1) => Tab(crate::bridge::Tab::Tools(0)),
+        (false, K::F2) => Tab(crate::bridge::Tab::Tools(1)),
+        (false, K::F3) => Tab(crate::bridge::Tab::Tools(2)),
+        (false, K::F4) => Tab(crate::bridge::Tab::Tools(3)),
+        (false, K::F5) => Tab(crate::bridge::Tab::Tools(4)),
+        (false, K::F6) => Tab(crate::bridge::Tab::Tools(5)),
+        (false, K::F7) => Tab(crate::bridge::Tab::Tools(6)),
+        (false, K::F8) => Tab(crate::bridge::Tab::Tools(7)),
         (true, K::S) => Save,
         (true, K::E) => Export,
         (true, K::Z) if shift => Redo,
@@ -103,6 +116,10 @@ fn shortcut(k: K, m: Mod) -> Option<Action> {
     })
 }
 fn can_close(app: &mut Studio, w: &Window) -> bool {
+    if app.recording() {
+        app.status = "Stop recording with R before closing".into();
+        return false;
+    }
     if app.busy() {
         app.status = "Finishing output. Close when complete.".into();
         return false;
@@ -234,6 +251,12 @@ fn run() -> Result<()> {
                         Ok(())
                     }
                 }
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Right,
+                    x,
+                    y,
+                    ..
+                } => app.adjust_at(x as f32 / scale, y as f32 / scale, -1),
                 Event::MouseWheel { y, .. } if y != 0 => app.action(if y > 0 {
                     Action::ZoomIn
                 } else {
@@ -270,7 +293,8 @@ fn run() -> Result<()> {
         let cursor = match app.hover {
             Some(Action::Left(..) | Action::Right(..) | Action::Pan(_)) => 2,
             Some(
-                Action::Volume(_)
+                Action::Resize
+                | Action::Volume(_)
                 | Action::Master
                 | Action::Amount(_)
                 | Action::Feedback(_)
@@ -298,6 +322,7 @@ fn run() -> Result<()> {
             std::thread::sleep(remaining)
         }
         last = Instant::now();
+        app.refresh_tools(height);
         let canvas = surface.canvas();
         canvas.clear(skia_safe::Color::BLACK);
         canvas.save();

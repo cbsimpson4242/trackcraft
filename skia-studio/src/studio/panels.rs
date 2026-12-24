@@ -1,0 +1,555 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::*;
+use crate::bridge::Tool;
+use std::{fs, time::Duration};
+pub(super) const PAGES: &[&str] = &[
+    "Session", "Takes", "Clip", "MIDI", "Launch", "Mix", "Sound", "Help",
+];
+pub(super) fn tool(group: &'static str, label: &str, value: impl ToString, active: bool) -> Tool {
+    Tool {
+        group,
+        label: label.into(),
+        value: value.to_string(),
+        active,
+    }
+}
+pub(super) fn home() -> Result<PathBuf> {
+    Ok(PathBuf::from(
+        std::env::var_os("HOME").context("Missing home directory")?,
+    ))
+}
+fn folder(name: &str) -> Result<PathBuf> {
+    let dir = home()?.join("Music/TrackCraft").join(name);
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+pub(super) fn output_path(ext: &str) -> Result<PathBuf> {
+    Ok(folder("Skia")?.join(format!(
+        "Studio-{}.{}",
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos(),
+        ext
+    )))
+}
+pub(super) struct Browser {
+    dir: PathBuf,
+    entries: Vec<PathBuf>,
+    offset: usize,
+}
+#[derive(Default)]
+pub(super) struct Panel {
+    pub io: audio::AudioConfig,
+    pub dock: f32,
+    pub effective: f32,
+    pub limit: f32,
+    pub resize: Option<(f32, f32)>,
+    pub tools: Vec<Tool>,
+    pub focus: Option<usize>,
+    pub browser: Option<Browser>,
+    pub peak: f32,
+    pub recording: Option<audio::Recording>,
+    pub listen: bool,
+    pub compensation: u64,
+    pub punch_in: Option<u64>,
+    pub punch_out: Option<u64>,
+    pub recovery: Option<JoinHandle<Result<()>>>,
+    last_copy: Option<u64>,
+    next: Option<Instant>,
+    path: Option<PathBuf>,
+}
+impl Studio {
+    pub fn recording(&self) -> bool {
+        self.panel.recording.is_some()
+    }
+    pub(super) fn replace_session(&mut self, mut next: Self) {
+        next.panel.io = self.panel.io.clone();
+        next.panel.dock = self.panel.dock;
+        *self = next;
+    }
+    pub(super) fn new_session(&mut self) -> Result<()> {
+        ensure!(
+            !self.dirty() && !self.busy(),
+            "Save current work and wait for output first"
+        );
+        self.replace_session(Self::from_session(Session::default(), "Untitled".into()));
+        self.tab = Tab::Tools(0);
+        self.status = "Empty session  •  R record  •  Ctrl+I browse  •  Drop audio".into();
+        Ok(())
+    }
+    pub(super) fn browse(&mut self, dir: PathBuf) -> Result<()> {
+        let mut entries: Vec<_> = fs::read_dir(&dir)?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                !p.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .starts_with('.')
+                    && (p.is_dir()
+                        || p.extension().is_some_and(|e| {
+                            matches!(
+                                e.to_ascii_lowercase().to_str(),
+                                Some(
+                                    "tcs"
+                                        | "mid"
+                                        | "midi"
+                                        | "wav"
+                                        | "flac"
+                                        | "mp3"
+                                        | "ogg"
+                                        | "opus"
+                                        | "aif"
+                                        | "aiff"
+                                        | "m4a"
+                                )
+                            )
+                        }))
+            })
+            .collect();
+        entries.sort_by_cached_key(|p| (!p.is_dir(), p.file_name().unwrap_or_default().to_owned()));
+        self.status = dir.display().to_string();
+        self.panel.browser = Some(Browser {
+            dir,
+            entries,
+            offset: 0,
+        });
+        self.tab = Tab::Tools(0);
+        self.panel.focus = None;
+        Ok(())
+    }
+    fn file_button(&mut self, i: usize) -> Result<()> {
+        let b = self.panel.browser.as_mut().unwrap();
+        match i {
+            0 => {
+                let dir = b.dir.parent().unwrap_or(&b.dir).to_owned();
+                self.browse(dir)?;
+            }
+            1 => b.offset = b.offset.saturating_sub(12),
+            2 => {
+                if b.offset + 12 < b.entries.len() {
+                    b.offset += 12;
+                }
+            }
+            3 => {
+                self.panel.browser = None;
+                self.status = "Browser closed".into()
+            }
+            _ => {
+                let path = b
+                    .entries
+                    .get(b.offset + i - 4)
+                    .context("File list changed")?
+                    .clone();
+                if path.is_dir() {
+                    self.browse(path)?;
+                } else {
+                    self.drop_file(&path)?;
+                    self.panel.browser = None;
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn panel_tick(&mut self) -> Result<()> {
+        if let Some(r) = &self.panel.recording {
+            self.cursor = r.position().min(MAX_FRAMES);
+            self.panel.peak = r.peak();
+            if r.failed() || self.cursor >= MAX_FRAMES {
+                return self.toggle_record();
+            }
+            if r.monitor_failed() {
+                self.status = "Monitor failed • recording continues".into();
+            }
+            return Ok(());
+        }
+        if self
+            .panel
+            .recovery
+            .as_ref()
+            .is_some_and(|w| w.is_finished())
+        {
+            let result = self
+                .panel
+                .recovery
+                .take()
+                .unwrap()
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("Recovery worker stopped")));
+            if let Err(e) = result {
+                self.panel.last_copy = None;
+                return Err(e.context("Recovery failed"));
+            }
+        }
+        if !self.dirty()
+            || self.busy()
+            || self.drag.is_some()
+            || self.panel.last_copy == Some(self.now.id)
+        {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let delay = Duration::from_secs(30);
+        if now < *self.panel.next.get_or_insert(now + delay) {
+            return Ok(());
+        }
+        self.panel.next = Some(now + delay);
+        let path = match &self.panel.path {
+            Some(p) => p.clone(),
+            None => folder("Recovery")?.join(format!(
+                "Skia-{}.tcs",
+                SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+            )),
+        };
+        let snapshot = self.now.session.clone();
+        self.panel.path = Some(path.clone());
+        self.panel.last_copy = Some(self.now.id);
+        self.panel.recovery = Some(std::thread::spawn(move || snapshot.save(&path, true)));
+        Ok(())
+    }
+    pub(super) fn toggle_record(&mut self) -> Result<()> {
+        if let Some(mut take) = self.panel.recording.take() {
+            self.panel.peak = 0.;
+            let result = take.stop();
+            let paused = self.pause();
+            result.with_context(|| format!("Check partial take {}", take.path.display()))?;
+            let punch = self.panel.punch_in.zip(self.panel.punch_out);
+            let track =
+                session::Track::punch(&take.path, take.start, self.panel.compensation, punch)?;
+            self.add_track(track)?;
+            self.status = format!("Take kept • {}", take.path.display());
+            return paused;
+        }
+        ensure!(
+            !self.busy() && self.now.session.tracks.len() < session::MAX_TRACKS,
+            "Finish file work or free a track before recording"
+        );
+        ensure!(
+            self.panel.punch_in.is_some() == self.panel.punch_out.is_some()
+                && self
+                    .panel
+                    .punch_in
+                    .zip(self.panel.punch_out)
+                    .is_none_or(|(a, b)| a < b && self.cursor < b),
+            "Set both punch points in order and start before Out"
+        );
+        self.pause()?;
+        let at = self.cursor;
+        ensure!(at < MAX_FRAMES, "At timeline limit");
+        let mut take =
+            audio::Recording::configured(&folder("Takes")?, at, self.panel.listen, &self.panel.io)?;
+        if at < self.now.session.end() {
+            match Playback::configured(&self.now.session, at, false, &self.panel.io) {
+                Ok(p) => self.play = Some(p),
+                Err(e) => {
+                    take.stop()?;
+                    return Err(e.context("Overdub output unavailable"));
+                }
+            }
+        }
+        self.panel.recording = Some(take);
+        self.status = "Recording • R or Space to finish".into();
+        Ok(())
+    }
+    pub(super) fn move_focus(&mut self, step: i32) {
+        if !matches!(self.tab, Tab::Tools(_)) {
+            self.tab = Tab::Tools(0);
+            self.panel.focus = Some(0);
+            return;
+        }
+        let len = self.panel.tools.len().max(1) as i32;
+        self.panel.focus = Some(
+            (self
+                .panel
+                .focus
+                .map_or(if step > 0 { -1 } else { 0 }, |i| i as i32)
+                + step)
+                .rem_euclid(len) as usize,
+        );
+        if let Some(t) = self.panel.tools.get(self.panel.focus.unwrap()) {
+            self.status = format!("{} • {}   Enter +   Shift+Enter −", t.label, t.value);
+        }
+    }
+    pub fn adjust_at(&mut self, x: f32, y: f32, d: i32) -> Result<()> {
+        self.release()?;
+        if let Some(Hit {
+            action: Tool(i), ..
+        }) = self.hit(x, y)
+        {
+            self.adjust(i, d)?
+        }
+        Ok(())
+    }
+    pub fn refresh_tools(&mut self, height: f32) {
+        self.panel.limit = crate::workspace::dock(height, f32::MAX);
+        self.panel.effective = crate::workspace::dock(height, self.panel.dock);
+        let Tab::Tools(page) = self.tab else {
+            self.panel.tools.clear();
+            return;
+        };
+        self.panel.tools = if let Some(b) = &self.panel.browser {
+            let mut list = vec![
+                tool("Browse", "Parent", "↑", false),
+                tool("Browse", "Previous", "‹", false),
+                tool(
+                    "Browse",
+                    "Next",
+                    format!(
+                        "{}/{}",
+                        b.offset / 12 + 1,
+                        b.entries.len().div_ceil(12).max(1)
+                    ),
+                    false,
+                ),
+                tool("Browse", "Close", "×", false),
+            ];
+            for (i, f) in b.entries.iter().skip(b.offset).take(12).enumerate() {
+                list.push(tool(
+                    ["Files", "More", "Items"][i / 4],
+                    &f.file_name().unwrap_or_default().to_string_lossy(),
+                    if f.is_dir() { "Open" } else { "Load" },
+                    false,
+                ))
+            }
+            list
+        } else {
+            self.page(page)
+        };
+        if self
+            .panel
+            .focus
+            .is_some_and(|i| i >= self.panel.tools.len())
+        {
+            self.panel.focus = None
+        }
+    }
+    fn page(&self, page: usize) -> Vec<Tool> {
+        let p = &self.panel;
+        let s = &self.now.session;
+        match page {
+            0 => vec![
+                tool("Project", "New session", "Ctrl N", false),
+                tool("Project", "Open or import", "Ctrl I", false),
+                tool("Project", "Save copy", "Ctrl S", false),
+                tool("Project", "Export WAV", "Ctrl E", false),
+                tool("Library", "My sessions", "Browse", false),
+                tool("Library", "Recovery", "Browse", false),
+                tool("Library", "Takes", "Browse", false),
+                tool("Library", "Demo", "Load", false),
+                tool(
+                    "Audio",
+                    "Input",
+                    p.io.input.as_deref().unwrap_or("Default"),
+                    false,
+                ),
+                tool(
+                    "Audio",
+                    "Output",
+                    p.io.output.as_deref().unwrap_or("Default"),
+                    false,
+                ),
+                tool(
+                    "Audio",
+                    "Buffer",
+                    if p.io.buffer == 0 { 512 } else { p.io.buffer },
+                    false,
+                ),
+                tool(
+                    "Audio",
+                    "Monitor",
+                    if p.listen { "On" } else { "Off" },
+                    p.listen,
+                ),
+                tool("Timeline", "Tempo", s.bpm, false),
+                tool("Timeline", "Snap", "G", self.snap),
+                tool("Timeline", "Loop", "L", self.looping),
+                tool("Timeline", "Fit", "F", false),
+            ],
+            1 => vec![
+                tool("Capture", "Record / stop", "R", self.recording()),
+                tool(
+                    "Capture",
+                    "Headphone thru",
+                    if p.listen { "On" } else { "Off" },
+                    p.listen,
+                ),
+                tool("Capture", "Offset frames", p.compensation, false),
+                tool("Capture", "Takes", "Browse", false),
+                tool(
+                    "Punch",
+                    "In at cursor",
+                    point(p.punch_in),
+                    p.punch_in.is_some(),
+                ),
+                tool(
+                    "Punch",
+                    "Out at cursor",
+                    point(p.punch_out),
+                    p.punch_out.is_some(),
+                ),
+                tool("Punch", "Clear range", "Reset", false),
+                tool("Punch", "Go to in", "Seek", false),
+            ],
+            7 => vec![
+                tool("Session", "New", "Ctrl N", false),
+                tool("Session", "Browse", "Ctrl I", false),
+                tool("Session", "Save copy", "Ctrl S", false),
+                tool("Session", "Render", "Ctrl E", false),
+                tool("Transport", "Play / pause", "Space", self.play.is_some()),
+                tool("Transport", "Record", "R", self.recording()),
+                tool("Transport", "Rewind", "Home", false),
+                tool("Transport", "Loop", "L", self.looping),
+                tool("Editing", "Undo", "Ctrl Z", false),
+                tool("Editing", "Redo", "Ctrl Y", false),
+                tool("Editing", "Split", "S", false),
+                tool("Editing", "Duplicate", "Ctrl D", false),
+                tool("Navigation", "Devices", "1", false),
+                tool("Navigation", "Mixer", "2", false),
+                tool("Navigation", "Notes", "3", false),
+                tool("Navigation", "Next control", "Tab", false),
+            ],
+            _ => vec![],
+        }
+    }
+    pub(super) fn adjust(&mut self, i: usize, d: i32) -> Result<()> {
+        let Tab::Tools(page) = self.tab else {
+            return Ok(());
+        };
+        ensure!(i < self.panel.tools.len(), "Control changed");
+        self.panel.focus = Some(i);
+        if self.recording() {
+            ensure!(
+                matches!((page, i), (1, 0) | (7, 4 | 5)),
+                "Stop recording first"
+            );
+            return self.toggle_record();
+        }
+        if self.panel.browser.is_some() {
+            return self.file_button(i);
+        }
+        match (page, i) {
+            (0, 0) => self.new_session()?,
+            (0, 1) => self.browse(home()?)?,
+            (0, 2) => self.output(true)?,
+            (0, 3) => self.output(false)?,
+            (0, 4) => self.browse(folder("Skia")?)?,
+            (0, 5) => self.browse(folder("Recovery")?)?,
+            (0, 6) | (1, 3) => self.browse(folder("Takes")?)?,
+            (0, 7) => {
+                ensure!(!self.busy() && !self.dirty(), "Save first");
+                self.replace_session(Self::new(None)?)
+            }
+            (0, 8 | 9) => {
+                ensure!(self.play.is_none(), "Stop before switching devices");
+                let input = i == 8;
+                let list = audio::devices(input)?;
+                let slot = if input {
+                    &mut self.panel.io.input
+                } else {
+                    &mut self.panel.io.output
+                };
+                let pos = list
+                    .iter()
+                    .position(|v| Some(v) == slot.as_ref())
+                    .map_or(0, |v| v + 1);
+                let next = (pos as i32 + d).rem_euclid(list.len() as i32 + 1) as usize;
+                *slot = next.checked_sub(1).map(|j| list[j].clone());
+                self.status = slot.clone().unwrap_or("Default device".into());
+            }
+            (0, 10) => {
+                ensure!(self.play.is_none(), "Stop playback first");
+                let n = self.panel.io.buffer.max(1);
+                self.panel.io.buffer = match (n, d > 0) {
+                    (1, true) => 1024,
+                    (1, false) => 256,
+                    (1024, true) => 128,
+                    (128, false) => 1024,
+                    (_, true) => n * 2,
+                    _ => n / 2,
+                };
+            }
+            (0, 11) | (1, 1) => {
+                self.panel.listen = !self.panel.listen;
+                self.status = "Use headphones for monitoring to prevent feedback".into()
+            }
+            (0, 12) => {
+                let base = self.now.clone();
+                self.now.session.bpm = (self.now.session.bpm as i32 + d).clamp(30, 300) as u32;
+                self.commit(base);
+                self.rebuild()?;
+            }
+            (0, 13) => self.action(Snap)?,
+            (0, 14) => self.action(Loop)?,
+            (0, 15) => self.action(Fit)?,
+            (1, 0) => self.toggle_record()?,
+            (1, 2) => {
+                self.panel.compensation =
+                    (self.panel.compensation as i64 + 48 * d as i64).clamp(0, RATE as i64) as u64
+            }
+            (1, 4) => self.panel.punch_in = Some(self.cursor),
+            (1, 5) => self.panel.punch_out = Some(self.cursor),
+            (1, 6) => {
+                self.panel.punch_in = None;
+                self.panel.punch_out = None;
+            }
+            (1, 7) => {
+                self.pause()?;
+                self.cursor = self.panel.punch_in.unwrap_or(0);
+            }
+            (7, _) => self.action(
+                [
+                    New,
+                    Browse,
+                    Save,
+                    Export,
+                    Play,
+                    Record,
+                    Stop,
+                    Loop,
+                    Undo,
+                    Redo,
+                    Split,
+                    Duplicate,
+                    Tab(Tab::Devices),
+                    Tab(Tab::Mixer),
+                    Tab(Tab::Notes),
+                    Focus(1),
+                ][i],
+            )?,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+fn point(p: Option<u64>) -> String {
+    p.map_or("Set".into(), |x| format!("{:.2}s", x as f64 / RATE as f64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn blank_session_browse_and_recover() -> Result<()> {
+        let mut app = Studio::new(None)?;
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("test.wav");
+        fs::copy(&app.now.session.tracks[0].media.path, &input)?;
+        app.action(New)?;
+        assert!(app.now.session.tracks.is_empty());
+        app.browse(dir.path().to_owned())?;
+        app.refresh_tools(800.);
+        app.action(Tool(4))?;
+        assert_eq!(app.now.session.tracks.len(), 1);
+        assert!(app.action(New).is_err());
+        let path = dir.path().join("recovery.tcs");
+        app.panel.path = Some(path.clone());
+        app.panel.next = Some(Instant::now());
+        app.panel_tick()?;
+        app.panel.recovery.take().unwrap().join().unwrap()?;
+        assert!(app.dirty());
+        assert_eq!(Session::open(&path)?.end(), app.now.session.end());
+        app.action(Undo)?;
+        assert!(app.now.session.tracks.is_empty());
+        app.action(Redo)?;
+        assert_eq!(app.now.session.tracks.len(), 1);
+        Ok(())
+    }
+}
