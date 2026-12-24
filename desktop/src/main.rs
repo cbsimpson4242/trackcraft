@@ -5,6 +5,9 @@ mod session;
 mod ui;
 
 fn main() -> eframe::Result {
+    if audio::plugins::run_helper() {
+        return Ok(());
+    }
     // Avoid starving the audio backend on CPU-limited desktops using Mesa's
     // software renderer. Set before spawning any threads; respect overrides.
     if std::env::var_os("LP_NUM_THREADS").is_none() {

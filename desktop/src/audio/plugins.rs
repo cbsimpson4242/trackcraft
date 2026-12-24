@@ -1,0 +1,693 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Linux CLAP and VST3 stereo inserts.
+//!
+//! Plugin code never runs in this process. Every instance (and every scan)
+//! lives in its own child: this executable started with [`HELPER`], speaking a
+//! framed protocol over a socket. A crash, hang or non-finite output turns into
+//! an error on [`Host`]; the session in memory is never touched by a plugin.
+//! This is crash isolation, not a security sandbox: an approved plugin runs with
+//! the user's privileges.
+//!
+//! A session only *names* a plugin. It can be loaded solely when the local
+//! approval list, written by [`Plugin::approve`] after an explicit user action,
+//! holds that path and the binary is unchanged since then.
+//!
+//! Limits: 48 kHz, blocks of 1 to 256 frames, stereo main input and output. There
+//! are no plugin editors, notes, sidechain feeds or audio-rate automation.
+//! Latency is reported but not compensated, tails end with the arrangement, at
+//! most 256 parameters are listed and plugin state is limited to 1 MiB.
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::{ErrorKind, Read, Write},
+    os::{
+        fd::OwnedFd,
+        unix::{fs::MetadataExt, net::UnixStream, process::CommandExt},
+    },
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+mod clap;
+mod helper;
+#[cfg(test)]
+mod tests;
+mod vst3;
+
+/// Hidden argument that turns the executable into a plugin child process.
+const HELPER: &str = "--trackcraft-plugin-helper";
+const MAX_FRAMES: usize = 256;
+const MAX_PARAMS: usize = 256;
+const MAX_STATE: usize = 1 << 20;
+const MAX_MESSAGE: usize = 4 << 20;
+const MAX_CLASSES: usize = 64;
+const OPEN_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 20 });
+const BLOCK_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Call first in `main`; return immediately when it says true.
+pub fn run_helper() -> bool {
+    if std::env::args_os().nth(1).is_none_or(|a| a != HELPER) {
+        return false;
+    }
+    helper::run();
+    true
+}
+
+/// One adjustable parameter. CLAP values are plain, VST3 values normalized.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Param {
+    pub id: u32,
+    pub name: String,
+    pub min: f64,
+    pub max: f64,
+    /// Number of discrete steps, or zero for a continuous control.
+    #[serde(default)]
+    pub steps: u32,
+    /// The value contained in the saved state. Only a differing `value` is sent.
+    pub base: f64,
+    pub value: f64,
+}
+
+/// Everything a session stores about an insert.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plugin {
+    path: PathBuf,
+    /// CLAP plugin id, or the VST3 class id in hexadecimal.
+    id: String,
+    label: String,
+    #[serde(default)]
+    params: Vec<Param>,
+    /// Base64 of the plugin's own opaque state.
+    #[serde(default)]
+    state: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Class {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct OpenRequest {
+    mark: Mark,
+    id: String,
+    state: String,
+    changes: Vec<(u32, f64)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    params: Vec<Param>,
+    state: String,
+}
+
+#[allow(dead_code)]
+impl Plugin {
+    pub fn name(&self) -> String {
+        self.label.clone()
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    pub fn params(&self) -> &[Param] {
+        &self.params
+    }
+
+    /// Stores a parameter value for the next [`Host::open`]. Mirror it with
+    /// [`Host::set`] to hear it on an instance that is already running.
+    pub fn set(&mut self, id: u32, value: f64) -> Result<()> {
+        let p = self
+            .params
+            .iter_mut()
+            .find(|p| p.id == id)
+            .context("Unknown plugin parameter")?;
+        ensure!(value.is_finite(), "Plugin parameters must be finite");
+        p.value = value.clamp(p.min, p.max);
+        Ok(())
+    }
+
+    /// True when the user approved this exact binary on this computer. Reads one
+    /// small file and never runs the plugin.
+    pub fn approved(&self) -> bool {
+        self.check().is_ok()
+    }
+
+    fn check(&self) -> Result<Mark> {
+        ensure!(
+            self.path.is_absolute() && fs::canonicalize(&self.path)? == self.path,
+            "The plugin path is not canonical"
+        );
+        let mark = Mark::of(&self.path)?;
+        ensure!(
+            approvals()?.contains(&mark),
+            "{} is not approved on this computer. Approve the plugin before using it",
+            self.label
+        );
+        Ok(mark)
+    }
+
+    /// Runs the plugin in a child and, if a stereo effect works, approves its
+    /// binary. Call only for an explicit user choice, away from the UI thread:
+    /// a misbehaving plugin can take until the timeout.
+    pub fn approve(path: &Path) -> Result<Plugin> {
+        Self::inspect(path, None, true)?
+            .into_iter()
+            .next()
+            .context("No stereo effect found")
+    }
+
+    /// As [`Self::approve`], returning every stereo effect in the file.
+    pub fn approve_all(path: &Path) -> Result<Vec<Plugin>> {
+        Self::inspect(path, None, false)
+    }
+
+    /// Approves the plugin named by a received session and keeps the session's
+    /// state and parameters. Requires the same explicit user action.
+    pub fn approve_existing(&self) -> Result<()> {
+        let path = fs::canonicalize(&self.path)?;
+        ensure!(path == self.path, "The plugin path is not canonical");
+        Self::inspect(&path, Some(&self.id), true).map(drop)
+    }
+
+    pub fn revoke(&self) -> Result<()> {
+        update_approvals(|list| list.retain(|m| m.path != self.path))
+    }
+
+    /// Runs an approved plugin briefly to fold parameter changes into its state.
+    /// Optional: `set` alone already persists.
+    pub fn refresh(&self) -> Result<Plugin> {
+        let mut host = Host::open(self)?;
+        host.process(&mut [0.; 2 * MAX_FRAMES])?;
+        host.snapshot(self.path.clone(), self.id.clone(), self.label.clone())
+    }
+
+    fn inspect(path: &Path, only: Option<&str>, first: bool) -> Result<Vec<Plugin>> {
+        let path = fs::canonicalize(path).context("Plugin not found")?;
+        ensure!(path.to_str().is_some(), "The plugin path is not UTF-8");
+        let mark = Mark::of(&path)?;
+        let mut link = Link::spawn()?;
+        let reply = link.request(helper::SCAN, &serde_json::to_vec(&mark)?, OPEN_TIMEOUT)?;
+        let classes: Vec<Class> = serde_json::from_slice(reply)?;
+        drop(link);
+        let mut found = vec![];
+        let mut problem = anyhow!("No matching effect found");
+        for class in classes {
+            if only.is_some_and(|id| id != class.id) {
+                continue;
+            }
+            let test = || -> Result<Plugin> {
+                let mut host = Host::start(&OpenRequest {
+                    mark: mark.clone(),
+                    id: class.id.clone(),
+                    state: String::new(),
+                    changes: vec![],
+                })?;
+                host.process(&mut [0.; 2 * MAX_FRAMES])?;
+                host.snapshot(path.clone(), class.id.clone(), class.name.clone())
+            };
+            match test() {
+                Ok(p) => {
+                    found.push(p);
+                    if first {
+                        break;
+                    }
+                }
+                Err(e) => problem = e.context(class.name),
+            }
+        }
+        if found.is_empty() {
+            return Err(problem.context("The file has no usable stereo effect"));
+        }
+        ensure!(
+            Mark::of(&path)? == mark,
+            "The plugin changed while it was being checked"
+        );
+        update_approvals(|list| {
+            list.retain(|m| m.path != path);
+            list.push(mark);
+        })?;
+        Ok(found)
+    }
+}
+
+/// Identity of an approved binary. The kernel maintains ctime, so an edited or
+/// replaced file needs a new approval even when its size and mtime are forged.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Mark {
+    path: PathBuf,
+    binary: PathBuf,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+impl Mark {
+    fn of(path: &Path) -> Result<Self> {
+        let binary = binary(path)?;
+        let m = fs::metadata(&binary)?;
+        ensure!(m.is_file(), "The plugin binary is not a regular file");
+        Ok(Self {
+            path: path.into(),
+            binary,
+            inode: m.ino(),
+            size: m.size(),
+            modified: (m.mtime(), m.mtime_nsec()),
+            changed: (m.ctime(), m.ctime_nsec()),
+        })
+    }
+}
+
+fn kind(path: &Path) -> Option<&str> {
+    path.extension()?
+        .to_str()
+        .filter(|x| matches!(*x, "clap" | "vst3"))
+}
+
+/// The shared object behind a plugin path, found without loading anything.
+fn binary(path: &Path) -> Result<PathBuf> {
+    let kind = kind(path).context("Choose a .clap or .vst3 plugin")?;
+    if path.is_file() {
+        return Ok(path.into());
+    }
+    ensure!(kind == "vst3" && path.is_dir(), "Plugin not found");
+    let dir = path.join(format!("Contents/{}-linux", std::env::consts::ARCH));
+    if let Some(stem) = path.file_stem() {
+        let mut name = stem.to_os_string();
+        name.push(".so");
+        if dir.join(&name).is_file() {
+            return Ok(dir.join(name));
+        }
+    }
+    let mut all: Vec<_> = fs::read_dir(&dir)
+        .context("The VST3 bundle has no Linux binary for this processor")?
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "so") && p.is_file())
+        .collect();
+    all.sort();
+    all.into_iter()
+        .next()
+        .context("The VST3 bundle has no Linux binary for this processor")
+}
+
+/// Installed plugin paths in a stable order. Only reads directories.
+pub fn candidates() -> Result<Vec<PathBuf>> {
+    let mut roots = vec![];
+    for (kind, variable) in [("clap", "CLAP_PATH"), ("vst3", "VST3_PATH")] {
+        if let Some(home) = std::env::var_os("HOME") {
+            roots.push(PathBuf::from(home).join(format!(".{kind}")));
+        }
+        for lib in ["/usr/lib", "/usr/local/lib", "/usr/lib64"] {
+            roots.push(Path::new(lib).join(kind));
+        }
+        roots.push(format!("/usr/lib/{}-linux-gnu/{kind}", std::env::consts::ARCH).into());
+        if let Some(extra) = std::env::var_os(variable) {
+            roots.extend(std::env::split_paths(&extra).filter(|p| p.is_absolute()));
+        }
+    }
+    Ok(find(&roots))
+}
+
+fn find(roots: &[PathBuf]) -> Vec<PathBuf> {
+    fn walk(path: &Path, depth: u8, budget: &mut usize, out: &mut BTreeSet<PathBuf>) {
+        let Ok(entries) = fs::read_dir(path) else {
+            return;
+        };
+        let mut paths: Vec<_> = entries.filter_map(|e| Some(e.ok()?.path())).collect();
+        paths.sort();
+        for path in paths {
+            if *budget == 0 {
+                return;
+            }
+            *budget -= 1;
+            if kind(&path).is_some() {
+                // Skips bundles without a binary for this architecture.
+                if binary(&path).is_ok() {
+                    out.extend(fs::canonicalize(&path).ok().filter(|p| kind(p).is_some()));
+                }
+            } else if depth > 0 && path.is_dir() {
+                walk(&path, depth - 1, budget, out);
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    let mut budget = 20_000;
+    for root in roots {
+        walk(root, 4, &mut budget, &mut out);
+    }
+    out.into_iter().collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    static CONFIG: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+/// Tests never see the user's approvals; each test thread names its own folder.
+#[cfg(test)]
+pub(crate) fn use_config(dir: &Path) {
+    CONFIG.with(|c| *c.borrow_mut() = Some(dir.into()));
+}
+#[cfg(test)]
+fn config() -> Result<PathBuf> {
+    CONFIG
+        .with(|c| c.borrow().clone())
+        .context("The test did not set an approval folder")
+}
+#[cfg(not(test))]
+fn config() -> Result<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))
+        .map(|p| p.join("trackcraft"))
+        .context("No configuration folder")
+}
+
+fn approvals() -> Result<Vec<Mark>> {
+    match fs::read(config()?.join("approved-plugins.json")) {
+        Ok(data) => serde_json::from_slice(&data).context("The plugin approval list is damaged"),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e).context("Cannot read the plugin approval list"),
+    }
+}
+
+fn update_approvals(edit: impl FnOnce(&mut Vec<Mark>)) -> Result<()> {
+    let dir = config()?;
+    fs::create_dir_all(&dir)?;
+    // Released when closed. Serializes concurrent TrackCraft windows.
+    let lock = fs::File::create(dir.join("approved-plugins.lock"))?;
+    lock.lock()?;
+    let mut list = approvals()?;
+    edit(&mut list);
+    list.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+    file.write_all(&serde_json::to_vec_pretty(&list)?)?;
+    file.as_file().sync_all()?;
+    file.persist(dir.join("approved-plugins.json"))?;
+    Ok(())
+}
+
+/// A running plugin instance in its own process.
+pub struct Host {
+    link: Link,
+    latency: u32,
+    pcm: Vec<u8>,
+}
+
+#[allow(dead_code)]
+impl Host {
+    /// Starts an approved plugin with its saved state and parameters.
+    pub fn open(plugin: &Plugin) -> Result<Self> {
+        let mark = plugin.check()?;
+        ensure!(
+            plugin.params.len() <= MAX_PARAMS && plugin.state.len() <= MAX_STATE.div_ceil(3) * 4,
+            "The saved plugin settings are too large"
+        );
+        Self::start(&OpenRequest {
+            mark,
+            id: plugin.id.clone(),
+            state: plugin.state.clone(),
+            changes: plugin
+                .params
+                .iter()
+                .filter(|p| p.value != p.base)
+                .map(|p| (p.id, p.value))
+                .collect(),
+        })
+        .with_context(|| format!("Cannot open {}", plugin.label))
+    }
+
+    fn start(request: &OpenRequest) -> Result<Self> {
+        let mut link = Link::spawn()?;
+        let reply = link.request(helper::OPEN, &serde_json::to_vec(request)?, OPEN_TIMEOUT)?;
+        let latency = u32::from_ne_bytes(reply.try_into()?);
+        Ok(Self {
+            link,
+            latency,
+            pcm: Vec::with_capacity(MAX_FRAMES * 8),
+        })
+    }
+
+    /// Delay in frames reported on opening. The host does not compensate it.
+    pub fn latency(&self) -> u32 {
+        self.latency
+    }
+
+    /// Processes 1 to 256 interleaved stereo frames in place. On error `pcm` is
+    /// unchanged, the child is gone and every later call fails.
+    pub fn process(&mut self, pcm: &mut [f32]) -> Result<()> {
+        ensure!(
+            pcm.len().is_multiple_of(2) && (1..=MAX_FRAMES).contains(&(pcm.len() / 2)),
+            "Plugin blocks must have 1 to 256 stereo frames"
+        );
+        self.pcm.clear();
+        self.pcm.extend(pcm.iter().flat_map(|x| x.to_ne_bytes()));
+        let reply = self
+            .link
+            .request(helper::PROCESS, &self.pcm, BLOCK_TIMEOUT)?;
+        ensure!(
+            reply.len() == self.pcm.len(),
+            "Plugin returned a partial block"
+        );
+        for (x, bytes) in pcm.iter_mut().zip(reply.chunks_exact(4)) {
+            *x = f32::from_ne_bytes(bytes.try_into().unwrap());
+        }
+        Ok(())
+    }
+
+    /// Changes a parameter from the start of the next block.
+    pub fn set(&mut self, id: u32, value: f64) -> Result<()> {
+        ensure!(value.is_finite(), "Plugin parameters must be finite");
+        let mut data = id.to_ne_bytes().to_vec();
+        data.extend(value.to_ne_bytes());
+        self.link
+            .request(helper::SET, &data, BLOCK_TIMEOUT)
+            .map(drop)
+    }
+
+    /// Clears delay lines and sets the musical position. Use at start, after a
+    /// seek and when a loop wraps; later blocks advance the position.
+    pub fn locate(&mut self, frame: u64, bpm: f64) -> Result<()> {
+        ensure!(bpm.is_finite() && bpm > 0., "Invalid plugin tempo");
+        let mut data = frame.to_ne_bytes().to_vec();
+        data.extend(bpm.to_ne_bytes());
+        self.link
+            .request(helper::LOCATE, &data, BLOCK_TIMEOUT)
+            .map(drop)
+    }
+
+    fn snapshot(&mut self, path: PathBuf, id: String, label: String) -> Result<Plugin> {
+        let reply = self.link.request(helper::SNAPSHOT, &[], OPEN_TIMEOUT)?;
+        let Snapshot { params, state } = serde_json::from_slice(reply)?;
+        Ok(Plugin {
+            path,
+            id,
+            label,
+            params,
+            state,
+        })
+    }
+}
+
+/// Parent side of the child connection. The first failure ends the child.
+struct Link {
+    child: Child,
+    socket: UnixStream,
+    reply: Vec<u8>,
+    failed: bool,
+}
+impl Link {
+    fn spawn() -> Result<Self> {
+        let (socket, other) = UnixStream::pair()?;
+        let exe = std::env::current_exe().context("Cannot locate TrackCraft")?;
+        let mut command = Command::new(exe);
+        #[cfg(not(test))]
+        command.arg(HELPER);
+        // The test harness owns `main`, so a dedicated test acts as the helper.
+        #[cfg(test)]
+        {
+            let module = module_path!().split_once("::").unwrap().1;
+            command
+                .args(["--exact", &format!("{module}::tests::helper_entry")])
+                .env("TRACKCRAFT_PLUGIN_HELPER", "1");
+        }
+        // A plugin's console output cannot reach the protocol on descriptor 0.
+        let child = command
+            .stdin(Stdio::from(OwnedFd::from(other)))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .context("Cannot start the plugin process")?;
+        Ok(Self {
+            child,
+            socket,
+            reply: vec![],
+            failed: false,
+        })
+    }
+
+    fn request(&mut self, op: u8, data: &[u8], limit: Duration) -> Result<&[u8]> {
+        ensure!(
+            !self.failed,
+            "The plugin stopped earlier. Restart playback to reload it"
+        );
+        if let Err(e) = self.exchange(op, data, Instant::now() + limit) {
+            self.failed = true;
+            self.kill();
+            return Err(e);
+        }
+        Ok(&self.reply)
+    }
+
+    fn exchange(&mut self, op: u8, data: &[u8], end: Instant) -> Result<()> {
+        ensure!(data.len() <= MAX_MESSAGE, "Plugin request is too large");
+        let mut head = [op, 0, 0, 0, 0];
+        head[1..].copy_from_slice(&(data.len() as u32).to_ne_bytes());
+        self.write(&head, end)?;
+        self.write(data, end)?;
+        self.read(5, end)?;
+        let status = self.reply[0];
+        let size = u32::from_ne_bytes(self.reply[1..5].try_into().unwrap()) as usize;
+        ensure!(size <= MAX_MESSAGE, "Plugin reply is too large");
+        self.read(size, end)?;
+        if status != 0 {
+            bail!("{}", String::from_utf8_lossy(&self.reply));
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, mut data: &[u8], end: Instant) -> Result<()> {
+        while !data.is_empty() {
+            self.socket.set_write_timeout(Some(left(end)?))?;
+            match self.socket.write(data) {
+                Ok(0) => return Err(self.died()),
+                Ok(n) => data = &data[n..],
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Err(late()),
+                Err(_) => return Err(self.died()),
+            }
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, size: usize, end: Instant) -> Result<()> {
+        self.reply.resize(size, 0);
+        let mut at = 0;
+        while at < size {
+            self.socket.set_read_timeout(Some(left(end)?))?;
+            match self.socket.read(&mut self.reply[at..]) {
+                Ok(0) => return Err(self.died()),
+                Ok(n) => at += n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Err(late()),
+                Err(_) => return Err(self.died()),
+            }
+        }
+        Ok(())
+    }
+
+    fn wait(&mut self, limit: Duration) -> Option<std::process::ExitStatus> {
+        let end = Instant::now() + limit;
+        loop {
+            match self.child.try_wait() {
+                Ok(None) if Instant::now() < end => thread::sleep(Duration::from_millis(2)),
+                Ok(status) => return status,
+                Err(_) => return None,
+            }
+        }
+    }
+
+    fn died(&mut self) -> anyhow::Error {
+        match self.wait(Duration::from_millis(100)) {
+            Some(status) => anyhow!("The plugin process crashed ({status})"),
+            None => anyhow!("The plugin process closed its connection"),
+        }
+    }
+
+    fn kill(&mut self) {
+        extern "C" {
+            fn kill(pid: i32, signal: i32) -> i32;
+        }
+        // Unreaped, so the id still belongs to our child and its group.
+        if let Ok(None) = self.child.try_wait() {
+            unsafe { kill(-(self.child.id() as i32), 9) };
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+impl Drop for Link {
+    fn drop(&mut self) {
+        // End of file asks for an orderly unload; a stuck plugin is killed.
+        if !self.failed {
+            let _ = self.socket.shutdown(std::net::Shutdown::Both);
+            let limit = Duration::from_millis(if cfg!(test) { 5000 } else { 250 });
+            let status = self.wait(limit);
+            // The fixtures abort when they are torn down in the wrong order.
+            #[cfg(test)]
+            assert!(thread::panicking() || status.is_some_and(|s| s.success()));
+            #[cfg(not(test))]
+            let _ = status;
+        }
+        self.kill();
+    }
+}
+
+fn left(end: Instant) -> Result<Duration> {
+    end.checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+        .ok_or_else(late)
+}
+fn late() -> anyhow::Error {
+    anyhow!("The plugin did not respond in time")
+}
+
+fn encode(data: &[u8]) -> String {
+    const SET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = c
+            .iter()
+            .enumerate()
+            .fold(0, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= c.len() {
+                SET[(n >> (18 - 6 * i)) as usize & 63] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+fn decode(text: &str) -> Result<Vec<u8>> {
+    ensure!(text.len().is_multiple_of(4), "Damaged plugin state");
+    let text = text.trim_end_matches('=');
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut bits, mut have) = (0u32, 0);
+    for b in text.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => bail!("Damaged plugin state"),
+        };
+        bits = (bits << 6 | u32::from(v)) & 0xffffff;
+        have += 6;
+        if have >= 8 {
+            have -= 8;
+            out.push((bits >> have) as u8);
+        }
+    }
+    Ok(out)
+}

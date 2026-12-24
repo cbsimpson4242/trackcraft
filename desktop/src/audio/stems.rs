@@ -39,13 +39,7 @@ pub(super) fn write(session: &Session, path: &Path) -> Result<()> {
             let source = &graph.sources[i];
             let stem = graph.mixer.stem(i).context("Missing channel output")?;
             for (n, pair) in stem.chunks_exact(2).take(count).enumerate() {
-                let gain = if source.bus {
-                    graph.bus_gain
-                } else if source.duck {
-                    graph.duck_gain[n]
-                } else {
-                    1.
-                };
+                let gain = source.post[n];
                 for &x in pair {
                     writer.write_sample(x * gain * graph.master)?;
                 }

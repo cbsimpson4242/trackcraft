@@ -16,6 +16,8 @@ mod edit;
 mod launch;
 #[path = "studio/midi.rs"]
 mod midi;
+#[path = "studio/mix.rs"]
+mod mix;
 #[path = "studio/panels.rs"]
 mod panels;
 use panels::*;
@@ -114,6 +116,7 @@ type OutputJob = JoinHandle<Result<(PathBuf, Option<u64>)>>;
 pub struct Studio {
     panel: Panel,
     midi: midi::MidiState,
+    mix: mix::MixState,
     live: launch::Live,
     now: Revision,
     serial: u64,
@@ -183,6 +186,7 @@ impl Studio {
         Self {
             panel: Panel::default(),
             midi: Default::default(),
+            mix: Default::default(),
             live: Default::default(),
             now: Revision {
                 session,
@@ -249,7 +253,7 @@ impl Studio {
         self.now.id != self.saved
     }
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.panel.recovery.is_some()
+        self.job.is_some() || self.panel.recovery.is_some() || self.mix.pending.is_some()
     }
     pub fn animating(&self) -> bool {
         self.midi_active()
@@ -260,6 +264,7 @@ impl Studio {
     }
     pub fn tick(&mut self) -> Result<()> {
         self.panel_tick()?;
+        self.mix_tick()?;
         if self.job.as_ref().is_some_and(|j| j.is_finished()) {
             let (path, id) = self
                 .job

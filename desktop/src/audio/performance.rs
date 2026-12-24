@@ -76,7 +76,17 @@ impl Graph {
         slot: Option<usize>,
         tx: &mpsc::Sender<Launch>,
     ) {
-        let frame = boundary(self.cursor.position() as u64, self.bpm, self.quantum);
+        let delay = self
+            .sources
+            .iter()
+            .filter_map(|s| s.host.as_ref().map(plugins::Host::latency))
+            .max()
+            .unwrap_or(0);
+        let frame = boundary(
+            self.cursor.position() as u64 + delay as u64,
+            self.bpm,
+            self.quantum,
+        );
         if frame >= self.end {
             return;
         }
@@ -104,8 +114,11 @@ impl Graph {
     }
 }
 
-fn automation(points: &[(u64, f32)], frame: u64) -> f32 {
+fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
     let i = points.partition_point(|&(x, _)| x <= frame);
+    if stepped && i > 0 {
+        return points[i - 1].1;
+    }
     match (i.checked_sub(1).map(|j| points[j]), points.get(i)) {
         (Some((x, a)), Some(&(y, b))) => a + (b - a) * ((frame - x) as f32 / (y - x) as f32),
         (Some((_, a)), _) => a,
@@ -116,6 +129,34 @@ fn automation(points: &[(u64, f32)], frame: u64) -> f32 {
 
 impl Source {
     pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
+        let Some(host) = self.host.as_ref() else {
+            return self.input(span, dst);
+        };
+        let delay = host.latency() as i64;
+        if self.next != Some(span.start) {
+            self.host
+                .as_mut()
+                .unwrap()
+                .locate(span.start as u64, self.tempo)?;
+            // Prime with exactly the declared latency at startup, seeks and loop wraps.
+            let mut at = span.start;
+            let mut scratch = [0f32; BLOCK * 2];
+            while at < span.start + delay {
+                let n = (span.start + delay - at).min(BLOCK as i64);
+                let buf = &mut scratch[..n as usize * 2];
+                buf.fill(0.);
+                self.input(at..at + n, buf)?;
+                self.host.as_mut().unwrap().process(buf)?;
+                at += n;
+            }
+        }
+        self.input(span.start + delay..span.end + delay, dst)?;
+        self.host.as_mut().unwrap().process(dst)?;
+        self.next = Some(span.end);
+        Ok(())
+    }
+
+    fn input(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let mut at = span.start as u64;
         while at < span.end as u64 {
             while self.pending.front().is_some_and(|e| e.frame <= at) {
@@ -194,16 +235,20 @@ impl Source {
             }
         }
         let modulated = self.depth != 0. || self.pan_depth != 0.;
-        if !self.automation.is_empty() || modulated {
+        if !self.automation.is_empty() || !self.pan_curve.is_empty() || modulated {
             for (i, pair) in dst.chunks_exact_mut(2).enumerate() {
                 let frame = span.start as u64 + i as u64;
-                let mut gain = automation(&self.automation, frame);
+                let mut gain = automation(&self.automation, frame, self.stepped);
                 // Absolute phase keeps seeks and loop wraps locked to the song.
-                let mut pan = 0.;
+                let mut pan = if self.pan_curve.is_empty() {
+                    0.
+                } else {
+                    automation(&self.pan_curve, frame, self.stepped)
+                };
                 if modulated {
                     let wave = (frame as f64 * self.phase_per_frame).sin() as f32;
                     gain *= 1. - self.depth * (1. - wave) * 0.5;
-                    pan = self.pan_depth * wave;
+                    pan = (pan + self.pan_depth * wave).clamp(-1., 1.);
                 }
                 pair[0] *= gain * (1. - pan.max(0.));
                 pair[1] *= gain * (1. + pan.min(0.));

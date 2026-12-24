@@ -33,9 +33,18 @@ type Frame = [f32; 2];
 mod tests;
 
 mod performance;
+pub mod plugins;
 mod stems;
 pub use performance::Launch;
 struct Source {
+    host: Option<plugins::Host>,
+    next: Option<i64>,
+    tempo: f64,
+    group: usize,
+    gain: f32,
+    post: [f32; BLOCK],
+    pan_curve: Vec<(u64, f32)>,
+    stepped: bool,
     follow: u8,
     feedback: Option<(usize, mpsc::Sender<Launch>)>,
     slots: Option<Vec<Option<session::Clip>>>,
@@ -53,12 +62,10 @@ struct Source {
 }
 
 pub struct Graph {
-    duck_gain: [f32; BLOCK],
     quantum: u32,
     end: u64,
     bpm: u32,
-    bus_gain: f32,
-    envelope: f32,
+    envelope: [f32; session::MAX_TRACKS],
     routed: bool,
     mixer: BlockMixer,
     cursor: Transport,
@@ -139,7 +146,25 @@ impl Graph {
                 "Source changed: {}",
                 lane.name
             );
+            let host = lane
+                .plugin
+                .as_ref()
+                .filter(|_| !lane.bypass)
+                .map(plugins::Host::open)
+                .transpose()?;
+            ensure!(
+                host.as_ref().is_none_or(|p| p.latency() <= RATE * 2),
+                "Plugin latency exceeds two seconds"
+            );
             sources.push(Source {
+                host,
+                next: None,
+                tempo: s.bpm as f64,
+                group: lane.group as usize,
+                gain: s.group_gain(lane.group),
+                post: [1.; BLOCK],
+                pan_curve: lane.pan_curve.clone(),
+                stepped: lane.stepped,
                 follow: lane.follow,
                 feedback: None,
                 depth: lane.depth,
@@ -173,11 +198,10 @@ impl Graph {
         let mixer = BlockMixer::prepare(&p, RATE, BLOCK, &vec![2; s.tracks.len()], 2, 1.)?;
         Ok(Self {
             end,
-            duck_gain: [1.; BLOCK],
+
             quantum: s.quantum,
             bpm: s.bpm,
-            bus_gain: s.bus_gain,
-            envelope: 0.,
+            envelope: [0.; session::MAX_TRACKS],
             routed: sources.iter().any(|s| s.bus),
             mixer,
             cursor,
@@ -200,31 +224,37 @@ impl Graph {
             }
             return Ok(frames);
         }
-        // Group sum after inserts, faders and room returns. The post-fader
-        // key controls only nonmembers, so no track can feed back into itself.
+        // Post-fader key sums and gains are shared with the stem writer.
         for (i, dst) in out.iter_mut().take(frames).enumerate() {
-            let mut group = [0f32; 2];
-            let mut dry = [0f32; 2];
-            let mut duck = [0f32; 2];
-            for (j, source) in sources.iter().enumerate() {
+            let mut groups = [[0f32; 2]; session::MAX_TRACKS];
+            for (j, source) in sources.iter().enumerate().filter(|(_, s)| s.bus) {
                 let stem = self.mixer.stem(j).unwrap();
-                let sum = if source.bus {
-                    &mut group
-                } else if source.duck {
-                    &mut duck
-                } else {
-                    &mut dry
-                };
-                sum[0] += stem[2 * i];
-                sum[1] += stem[2 * i + 1];
+                for ch in 0..2 {
+                    groups[source.group][ch] += stem[2 * i + ch] * source.gain;
+                }
             }
-            let peak = group[0].abs().max(group[1].abs()) * self.bus_gain;
-            let rate = if peak > self.envelope { 0.01 } else { 0.0002 };
-            self.envelope += rate * (peak - self.envelope);
-            let gain = 1. / (1. + 6. * self.envelope);
-            self.duck_gain[i] = gain;
-            for ch in 0..2 {
-                dst[ch] = (dry[ch] + group[ch] * self.bus_gain + duck[ch] * gain) * self.master;
+            for (pair, env) in groups.iter().zip(&mut self.envelope) {
+                let peak = pair[0].abs().max(pair[1].abs());
+                let rate = if peak > *env { 0.01 } else { 0.0002 };
+                *env += rate * (peak - *env);
+            }
+            *dst = [0.; 2];
+            for (j, source) in sources.iter_mut().enumerate() {
+                let stem = self.mixer.stem(j).unwrap();
+                let gain = if source.bus {
+                    source.gain
+                } else if source.duck {
+                    1. / (1. + 6. * self.envelope[source.group])
+                } else {
+                    1.
+                };
+                source.post[i] = gain;
+                for ch in 0..2 {
+                    dst[ch] += stem[2 * i + ch] * gain;
+                }
+            }
+            for channel in dst {
+                *channel *= self.master;
             }
         }
         Ok(frames)

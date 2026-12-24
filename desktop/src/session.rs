@@ -79,6 +79,16 @@ pub enum Fx {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Lane {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<crate::audio::plugins::Plugin>,
+    #[serde(default)]
+    pub bypass: bool,
+    #[serde(default)]
+    pub group: u8,
+    #[serde(default)]
+    pub pan_curve: Vec<(u64, f32)>,
+    #[serde(default)]
+    pub stepped: bool,
     #[serde(default)]
     pub follow: u8,
     #[serde(default)]
@@ -148,6 +158,7 @@ pub struct Session {
     pub bpm: u32,
     pub master: f32,
     pub bus_gain: f32,
+    pub extra_groups: Vec<f32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -159,6 +170,8 @@ struct Manifest {
     quantum: u32,
     #[serde(default = "unity")]
     bus_gain: f32,
+    #[serde(default)]
+    extra_groups: Vec<f32>,
     bpm: u32,
     master: f32,
     tracks: Vec<(Lane, u64)>,
@@ -174,6 +187,11 @@ impl Track {
         };
         let lane = Lane {
             has_appended_audio: false,
+            plugin: None,
+            bypass: false,
+            group: 0,
+            pan_curve: vec![],
+            stepped: false,
             follow: 0,
             slots: None,
             chain: vec![],
@@ -369,11 +387,22 @@ impl Default for Session {
             quantum: 1,
             master: 0.8,
             bus_gain: 1.,
+            extra_groups: vec![],
         }
     }
 }
 
 impl Session {
+    pub fn group_gain(&self, id: u8) -> f32 {
+        if id == 0 {
+            self.bus_gain
+        } else {
+            self.extra_groups
+                .get(id as usize - 1)
+                .copied()
+                .unwrap_or(1.)
+        }
+    }
     pub fn end(&self) -> u64 {
         self.tracks
             .iter()
@@ -437,6 +466,7 @@ impl Session {
             quantum: self.quantum,
             master: self.master,
             bus_gain: self.bus_gain,
+            extra_groups: self.extra_groups.clone(),
             tracks: vec![],
         };
         for t in &self.tracks {
@@ -482,6 +512,8 @@ impl Session {
                 && (0.0..=1.5).contains(&m.master)
                 && (0.0..=2.0).contains(&m.bus_gain)
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
+                && m.extra_groups.len() < MAX_TRACKS
+                && m.extra_groups.iter().all(|x| (0.0..=2.).contains(x))
                 && m.tracks.len() <= MAX_TRACKS,
             "Bad project settings"
         );
@@ -492,6 +524,7 @@ impl Session {
             quantum: m.quantum,
             master: m.master,
             bus_gain: m.bus_gain,
+            extra_groups: m.extra_groups,
         };
         for (lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");
@@ -500,6 +533,17 @@ impl Session {
                     && (0.0..=2.0).contains(&lane.volume)
                     && (-1.0..=1.0).contains(&lane.pan)
                     && lane.valid_studio_settings()
+                    && lane.group < MAX_TRACKS as u8
+                    && lane.plugin.as_ref().is_none_or(|p| p.params().len() <= 256
+                        && p.params().iter().all(|p| p.min <= p.value
+                            && p.value <= p.max
+                            && p.min <= p.base
+                            && p.base <= p.max))
+                    && lane.pan_curve.windows(2).all(|w| w[0].0 < w[1].0)
+                    && lane
+                        .pan_curve
+                        .iter()
+                        .all(|&(x, y)| x <= MAX_FRAMES && (-1.0..=1.).contains(&y))
                     && lane.comp_group <= 16
                     && (0.0..=1.0).contains(&lane.send)
                     && lane.automation.windows(2).all(|w| w[0].0 < w[1].0)

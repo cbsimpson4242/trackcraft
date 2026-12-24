@@ -350,6 +350,9 @@ fn run() -> Result<()> {
     Ok(())
 }
 fn main() {
+    if audio::plugins::run_helper() {
+        return;
+    }
     if let Err(e) = run() {
         eprintln!("{e:#}");
         let _ = show_simple_message_box(

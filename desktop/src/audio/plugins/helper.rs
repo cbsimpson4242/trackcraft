@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Child process: loads one plugin and serves requests on descriptor 0 until the
+//! parent closes the connection.
+use super::*;
+use std::{
+    ffi::{c_char, c_int, c_void, CStr, CString},
+    os::{fd::AsFd, unix::ffi::OsStrExt},
+};
+
+pub const SCAN: u8 = 1;
+pub const OPEN: u8 = 2;
+pub const PROCESS: u8 = 3;
+pub const SET: u8 = 4;
+pub const LOCATE: u8 = 5;
+pub const SNAPSHOT: u8 = 6;
+
+extern "C" {
+    fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
+    fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn dlerror() -> *const c_char;
+    fn dup2(from: c_int, to: c_int) -> c_int;
+    fn _exit(status: c_int) -> !;
+}
+
+/// Musical position of the current block.
+pub struct Clock {
+    pub frame: u64,
+    pub bpm: f64,
+    /// Never jumps, unlike `frame`.
+    pub steady: i64,
+}
+impl Clock {
+    pub fn beats(&self) -> f64 {
+        self.frame as f64 * self.bpm / (60. * 48000.)
+    }
+}
+
+pub trait Effect {
+    fn process(&mut self, pcm: &mut [f32], clock: &Clock) -> Result<()>;
+    fn set(&mut self, id: u32, value: f64);
+    fn reset(&mut self) -> Result<()>;
+    fn latency(&mut self) -> u32;
+    fn params(&mut self) -> Result<Vec<Param>>;
+    fn save(&mut self) -> Result<Vec<u8>>;
+}
+
+/// Never unloaded: the process exits right after its only plugin.
+pub struct Library(*mut c_void);
+impl Library {
+    pub fn open(path: &Path) -> Result<Self> {
+        let path = CString::new(path.as_os_str().as_bytes())?;
+        const RTLD_NOW: c_int = 2;
+        let handle = unsafe { dlopen(path.as_ptr(), RTLD_NOW) };
+        if handle.is_null() {
+            bail!("Cannot load the plugin: {}", unsafe { text(dlerror()) });
+        }
+        Ok(Self(handle))
+    }
+    pub fn handle(&self) -> *mut c_void {
+        self.0
+    }
+    pub fn symbol(&self, name: &CStr) -> Result<*mut c_void> {
+        let p = unsafe { dlsym(self.0, name.as_ptr()) };
+        ensure!(!p.is_null(), "The file lacks {}", name.to_string_lossy());
+        Ok(p)
+    }
+}
+
+/// Copies a possibly null C string.
+pub unsafe fn text(p: *const c_char) -> String {
+    if p.is_null() {
+        String::new()
+    } else {
+        CStr::from_ptr(p).to_string_lossy().into_owned()
+    }
+}
+
+/// Planar buffers for one plugin bus.
+pub struct Bus {
+    pub data: Vec<Vec<f32>>,
+    pointers: Vec<*mut f32>,
+}
+impl Bus {
+    pub fn new(channels: usize) -> Result<Self> {
+        ensure!(channels <= 64, "Unsupported plugin bus");
+        Ok(Self {
+            data: vec![vec![0.; MAX_FRAMES]; channels],
+            pointers: vec![std::ptr::null_mut(); channels],
+        })
+    }
+    pub fn clear(&mut self) {
+        self.data.iter_mut().for_each(|c| c.fill(0.));
+    }
+    pub fn load(&mut self, pcm: &[f32]) {
+        for (i, frame) in pcm.chunks_exact(2).enumerate() {
+            self.data[0][i] = frame[0];
+            self.data[1][i] = frame[1];
+        }
+    }
+    pub fn store(&self, pcm: &mut [f32]) {
+        for (i, frame) in pcm.chunks_exact_mut(2).enumerate() {
+            frame[0] = self.data[0][i];
+            frame[1] = self.data[1][i];
+        }
+    }
+    pub fn pointers(&mut self) -> *mut *mut f32 {
+        for (p, d) in self.pointers.iter_mut().zip(&mut self.data) {
+            *p = d.as_mut_ptr();
+        }
+        self.pointers.as_mut_ptr()
+    }
+}
+
+pub fn run() {
+    // Keep a private protocol descriptor and give the plugin harmless streams.
+    let Ok(socket) = std::io::stdin().as_fd().try_clone_to_owned() else {
+        return;
+    };
+    let mut socket = UnixStream::from(socket);
+    if socket.peer_addr().is_err() {
+        eprintln!("The plugin helper is started by TrackCraft only");
+        return;
+    }
+    if let Ok(null) = fs::File::open("/dev/null") {
+        use std::os::fd::AsRawFd;
+        unsafe { dup2(null.as_raw_fd(), 0) };
+    }
+    // A hung plugin cannot notice end of file, so watch for a lost parent.
+    let parent = std::os::unix::process::parent_id();
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(1));
+        if std::os::unix::process::parent_id() != parent {
+            unsafe { _exit(3) };
+        }
+    });
+    let mut state = State {
+        effect: None,
+        scanned: None,
+        clock: Clock {
+            frame: 0,
+            bpm: 120.,
+            steady: 0,
+        },
+    };
+    let mut data = vec![];
+    while let Some(op) = receive(&mut socket, &mut data) {
+        let (status, reply) = match state.serve(op, &data) {
+            Ok(reply) if reply.len() <= MAX_MESSAGE => (0u8, reply),
+            Ok(_) => (1, b"The plugin's settings are too large".to_vec()),
+            Err(e) => (1, format!("{e:#}").into_bytes()),
+        };
+        let mut message = Vec::with_capacity(reply.len() + 5);
+        message.push(status);
+        message.extend((reply.len() as u32).to_ne_bytes());
+        message.extend(reply);
+        if socket.write_all(&message).is_err() {
+            break;
+        }
+    }
+    drop(state);
+    // Skip exit handlers and static destructors of foreign libraries.
+    unsafe { _exit(0) }
+}
+
+fn receive(socket: &mut UnixStream, data: &mut Vec<u8>) -> Option<u8> {
+    let mut head = [0; 5];
+    socket.read_exact(&mut head).ok()?;
+    let size = u32::from_ne_bytes(head[1..].try_into().unwrap()) as usize;
+    if size > MAX_MESSAGE {
+        return None;
+    }
+    data.resize(size, 0);
+    socket.read_exact(data).ok()?;
+    Some(head[0])
+}
+
+struct State {
+    effect: Option<Box<dyn Effect>>,
+    /// Unloaded after the reply, because some plugins crash while unloading.
+    scanned: Option<Box<dyn std::any::Any>>,
+    clock: Clock,
+}
+impl State {
+    fn serve(&mut self, op: u8, data: &[u8]) -> Result<Vec<u8>> {
+        if op == SCAN {
+            let mark: Mark = serde_json::from_slice(data)?;
+            verify(&mark)?;
+            let mut classes = if kind(&mark.path) == Some("clap") {
+                let (list, module) = clap::scan(&mark)?;
+                self.scanned = Some(Box::new(module));
+                list
+            } else {
+                let (list, module) = vst3::scan(&mark)?;
+                self.scanned = Some(Box::new(module));
+                list
+            };
+            classes.truncate(MAX_CLASSES);
+            return Ok(serde_json::to_vec(&classes)?);
+        }
+        if op == OPEN {
+            ensure!(self.effect.is_none(), "A plugin is already open");
+            let request: OpenRequest = serde_json::from_slice(data)?;
+            verify(&request.mark)?;
+            let saved = decode(&request.state)?;
+            let mut effect: Box<dyn Effect> = if kind(&request.mark.path) == Some("clap") {
+                Box::new(clap::Clap::open(
+                    &request.mark,
+                    &request.id,
+                    &saved,
+                    &request.changes,
+                )?)
+            } else {
+                Box::new(vst3::Vst3::open(
+                    &request.mark,
+                    &request.id,
+                    &saved,
+                    &request.changes,
+                )?)
+            };
+            let latency = effect.latency();
+            self.effect = Some(effect);
+            return Ok(latency.to_ne_bytes().to_vec());
+        }
+        let effect = self.effect.as_mut().context("No plugin is open")?;
+        match op {
+            PROCESS => {
+                let mut pcm: Vec<f32> = data
+                    .chunks_exact(4)
+                    .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
+                    .collect();
+                ensure!(
+                    data.len().is_multiple_of(8) && (1..=MAX_FRAMES).contains(&(pcm.len() / 2)),
+                    "Invalid plugin block"
+                );
+                effect.process(&mut pcm, &self.clock)?;
+                ensure!(
+                    pcm.iter().all(|x| x.is_finite()),
+                    "The plugin produced invalid audio"
+                );
+                let frames = pcm.len() as u64 / 2;
+                self.clock.frame = self.clock.frame.saturating_add(frames);
+                self.clock.steady += frames as i64;
+                Ok(pcm.iter().flat_map(|x| x.to_ne_bytes()).collect())
+            }
+            SET => {
+                ensure!(data.len() == 12, "Invalid plugin parameter");
+                effect.set(
+                    u32::from_ne_bytes(data[..4].try_into()?),
+                    f64::from_ne_bytes(data[4..].try_into()?),
+                );
+                Ok(vec![])
+            }
+            LOCATE => {
+                ensure!(data.len() == 16, "Invalid plugin position");
+                self.clock.frame = u64::from_ne_bytes(data[..8].try_into()?);
+                self.clock.bpm = f64::from_ne_bytes(data[8..].try_into()?);
+                effect.reset()?;
+                Ok(vec![])
+            }
+            SNAPSHOT => {
+                let state = effect.save()?;
+                ensure!(
+                    state.len() <= MAX_STATE,
+                    "The plugin's state exceeds one mebibyte"
+                );
+                Ok(serde_json::to_vec(&Snapshot {
+                    params: effect.params()?,
+                    state: encode(&state),
+                })?)
+            }
+            _ => bail!("Unknown plugin request"),
+        }
+    }
+}
+
+fn verify(mark: &Mark) -> Result<()> {
+    ensure!(
+        Mark::of(&mark.path)? == *mark,
+        "The plugin changed while it was opening"
+    );
+    Ok(())
+}

@@ -432,6 +432,7 @@ impl Studio {
             ],
             2 => self.clip_tools(),
             3 => self.midi_tools(),
+            5 => self.mix_tools(),
             4 => self.launch_tools(),
             7 => vec![
                 tool("Session", "New", "Ctrl N", false),
@@ -520,6 +521,7 @@ impl Studio {
             }
             (2, k) => self.clip_tool(k, d)?,
             (3, k) => self.midi_tool(k, d)?,
+            (5, k) => self.mix_tool(k, d)?,
             (4, k) => self.launch_tool(k, d)?,
             (0, 0) => self.new_session()?,
             (0, 1) => self.browse(home()?)?,
