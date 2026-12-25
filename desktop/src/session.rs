@@ -316,7 +316,7 @@ fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
     })
 }
 
-fn create(
+pub(crate) fn create(
     name: String,
     fill: impl FnOnce(&mut WavWriter<BufWriter<&File>>) -> Result<()>,
 ) -> Result<Track> {

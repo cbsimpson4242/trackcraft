@@ -151,9 +151,81 @@ pub fn render(s: &Session, path: Option<&Path>, opts: Options) -> Result<Report>
     })?;
     result.context("Missing render measurements")
 }
+/// Print the selected lane through its instruments and inserts, before
+/// the fader, room send and bus graph. Preserve the other tracks as-is.
+pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
+    ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
+    let src = s.tracks.get(i).context("Select a track")?;
+    let l = &src.lane;
+    let mut track = src.clone();
+    let mono = &mut track.lane;
+    mono.mute = false;
+    mono.solo = false;
+    mono.bus = false;
+    mono.duck = false;
+    mono.send = 0.;
+    mono.volume = 1.;
+    mono.pan = 0.;
+    mono.routing = Default::default();
+    let song = Session {
+        tracks: vec![track],
+        master: 1.,
+        bpm: s.bpm,
+        meter: s.meter,
+        markers: s.markers.clone(),
+        ..Default::default()
+    };
+    let mut graph = Graph::new(&song, 0, false)?;
+    // Let track effects ring all the way to the original song boundary.
+    graph.cursor = Transport::new(0..s.end() as i64).map_err(|_| anyhow!("Empty arrangement"))?;
+    let mut printed = session::create(format!("{} (audio)", l.name), |wav| {
+        let mut block = [[0.; 2]; BLOCK];
+        loop {
+            let n = graph.block(&mut block)?;
+            if n == 0 {
+                break;
+            }
+            for &x in block[..n].as_flattened() {
+                ensure!(x.is_finite(), "Invalid audio while bouncing");
+                wav.write_sample(x)?;
+            }
+        }
+        Ok(())
+    })?;
+    let dest = &mut printed.lane;
+    dest.send = l.send;
+    dest.volume = l.volume;
+    dest.pan = l.pan;
+    dest.solo = l.solo;
+    dest.group = l.group;
+    dest.bus = l.bus;
+    dest.duck = l.duck;
+    dest.routing = l.routing.clone();
+    Ok(printed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bounce_reproduces_routed_track_without_doubling_processing() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let mut s = super::super::tests::fixture(d.path())?;
+        let l = &mut s.tracks[0].lane;
+        l.volume = 0.57;
+        l.pan = 0.19;
+        l.automation = vec![(0, 0.2), (600, 0.8)];
+        l.fx = Fx::Filter;
+        l.routing.output = routing::Output::Bus(s.routing.add("Group")?);
+        let full = super::super::tests::render(&s)?;
+        let printed = bounce(&s, 0)?;
+        s.tracks[0].lane.mute = true;
+        s.tracks.push(printed);
+        let mix = super::super::tests::render(&s)?;
+        assert_eq!(mix.len(), full.len());
+        assert!(mix.iter().zip(full).all(|(x, y)| (x - y).abs() < 1e-6));
+        Ok(())
+    }
     #[test]
     fn range_matches_full_mix_and_refuses_overwrites() -> Result<()> {
         let dir = tempfile::tempdir()?;

@@ -278,7 +278,9 @@ fn run() -> Result<()> {
                 } => {
                     let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
                     let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
-                    if ctrl && shift && k == K::E {
+                    if ctrl && shift && k == K::B {
+                        app.bounce_track()
+                    } else if ctrl && shift && k == K::E {
                         app.open_mastering()
                     } else if ctrl && k == K::F6 {
                         app.open_routing()

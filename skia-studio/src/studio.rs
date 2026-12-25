@@ -131,7 +131,13 @@ struct Drag {
 }
 type OutputJob = JoinHandle<Result<(PathBuf, Option<u64>)>>;
 
+struct Bounce {
+    id: u64,
+    track: usize,
+    worker: JoinHandle<Result<session::Track>>,
+}
 pub struct Studio {
+    bounce: Option<Bounce>,
     envelope: envelope::Editor,
     panel: Panel,
     midi: midi::MidiState,
@@ -253,6 +259,7 @@ impl Studio {
             peaks: vec![0.; count],
             master_peak: 0.,
             meter_time: Instant::now(),
+            bounce: None,
             job: None,
         }
     }
@@ -295,13 +302,15 @@ impl Studio {
         self.now.id != self.saved
     }
     pub fn busy(&self) -> bool {
-        self.mastering_busy()
+        self.bounce.is_some()
+            || self.mastering_busy()
             || self.job.is_some()
             || self.panel.recovery.is_some()
             || self.mix.pending.is_some()
     }
     pub fn animating(&self) -> bool {
-        self.mastering_busy()
+        self.bounce.is_some()
+            || self.mastering_busy()
             || self.library_pending()
             || self.midi_active()
             || self.recording()
@@ -311,6 +320,34 @@ impl Studio {
     }
     pub fn tick(&mut self) -> Result<()> {
         self.panel_tick()?;
+        if self.bounce.as_ref().is_some_and(|b| b.worker.is_finished())
+            && self.drag.is_none()
+            && !self.recording()
+            && !self.midi_recording()
+            && !self.live.running
+        {
+            let b = self.bounce.take().unwrap();
+            let audio = b
+                .worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("Bounce worker stopped"))??;
+            ensure!(
+                b.id == self.now.id,
+                "Arrangement changed during bounce. Bounce again to print the latest version"
+            );
+            let base = self.now.clone();
+            let src = &mut self.now.session.tracks[b.track].lane;
+            src.mute = true;
+            src.solo = false;
+            src.routing.id = 0;
+            self.now.track = b.track + 1;
+            self.now.clip = 0;
+            self.now.session.tracks.insert(self.now.track, audio);
+            self.first = self.now.track.saturating_sub(5);
+            self.commit(base);
+            self.rebuild()?;
+            self.status = "Bounced to audio   •   Original muted   •   Ctrl+Z to undo".into();
+        }
         self.mix_tick()?;
         if self.job.as_ref().is_some_and(|j| j.is_finished()) {
             let (path, id) = self
@@ -712,6 +749,24 @@ impl Studio {
         self.action(Fit)?;
         self.rebuild()?;
         self.status = "Track added".into();
+        Ok(())
+    }
+    pub fn bounce_track(&mut self) -> Result<()> {
+        ensure!(
+            !self.busy() && !self.recording() && !self.midi_recording() && !self.live.running,
+            "Finish recording, performance and file work first"
+        );
+        self.release()?;
+        self.finish_write();
+        let track = self.now.track;
+        let session = self.now.session.clone();
+        ensure!(track < session.tracks.len(), "Select a track");
+        self.bounce = Some(Bounce {
+            id: self.now.id,
+            track,
+            worker: std::thread::spawn(move || audio::mastering::bounce(&session, track)),
+        });
+        self.status = "Bouncing track   •   Wait before editing".into();
         Ok(())
     }
     pub fn open_mastering(&mut self) -> Result<()> {
