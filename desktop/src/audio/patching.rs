@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Modular patches on their way into a running mix. A new version of a patch
+//! is built here and handed to the render thread, which crosses over to it and
+//! gives the old one back. Nothing else in the mix is touched.
+use super::{modular::*, *};
+use rtrb::RingBuffer;
+use std::cell::RefCell;
+
+/// Versions one track may retire between two looks into its bin.
+const BIN: usize = 64;
+
+/// The editor's end: levels and traces, and the versions to be freed.
+#[derive(Default)]
+pub(super) struct Bench {
+    tap: Arc<Tap>,
+    bins: RefCell<Vec<Consumer<Box<Engine>>>>,
+}
+impl Bench {
+    /// Tie the patches of a mix that is about to start to this end.
+    pub fn connect(&self, sources: &mut [Source]) {
+        for (track, s) in sources.iter_mut().enumerate() {
+            let (tx, rx) = RingBuffer::new(BIN);
+            s.synth.attach(self.tap.clone(), track);
+            s.synth.discard_to(tx);
+            self.bins.borrow_mut().push(rx);
+        }
+    }
+    fn sweep(&self) {
+        for bin in self.bins.borrow_mut().iter_mut() {
+            while bin.pop().is_ok() {}
+        }
+    }
+}
+
+/// Position of the track that a patch listens to.
+pub(super) fn key(s: &Session, patch: &Patch) -> Option<usize> {
+    let heard = patch.nodes.iter().find(|n| n.kind == Kind::Sidechain)?;
+    let id = *heard.params.first()? as u16;
+    s.tracks
+        .iter()
+        .position(|t| id != 0 && t.lane.routing.id == id)
+}
+/// Let sidechains hear what their tracks played in this block.
+pub(super) fn feed(sources: &mut [Source], mixer: &BlockMixer) {
+    for s in sources {
+        if let Some(stem) = s.key.and_then(|k| mixer.stem(k)) {
+            s.synth.feed(stem);
+        }
+    }
+}
+
+/// A change to one track's patch.
+pub(super) enum Change {
+    Whole(Box<Engine>, Option<usize>),
+    Setting(u16, usize, f32),
+}
+impl Graph {
+    pub(super) fn patch(&mut self, track: usize, change: Change) {
+        let Some(s) = self.sources.get_mut(track) else {
+            return;
+        };
+        match change {
+            Change::Whole(engine, key) => {
+                s.synth.replace(engine);
+                s.key = key;
+            }
+            Change::Setting(node, param, value) => s.synth.tweak(node, param, value),
+        }
+    }
+}
+#[allow(dead_code)] // Classic has no patch editor.
+impl Playback {
+    fn change(&self, track: usize, change: Change) -> Result<()> {
+        self.patches.sweep();
+        ensure!(!self.done(), "Playback has stopped");
+        self.changes
+            .send(Update::Patch(track, change))
+            .map_err(|_| anyhow!("Playback already rendered"))
+    }
+    /// Cross over to another patch on one track. The caller makes sure that
+    /// the track's notes reach it.
+    pub fn patch(&self, s: &Session, track: usize) -> Result<()> {
+        let patch = &s.tracks.get(track).context("Choose a track")?.lane.modular;
+        let engine = Box::new(Engine::new(patch, s.bpm)?);
+        self.change(track, Change::Whole(engine, key(s, patch)))
+    }
+    /// Move one setting of a patch while a knob is turned.
+    pub fn tweak(&self, track: usize, node: u16, param: usize, value: f32) -> Result<()> {
+        self.change(track, Change::Setting(node, param, value))
+    }
+    /// Levels and traces of the watched track's patch.
+    pub fn tap(&self) -> &Tap {
+        &self.patches.tap
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn song() -> Result<Session> {
+        let mut s = Session::demo()?;
+        s.tracks.truncate(2);
+        let notes = (0..16).map(|i| (i, 60, 100)).collect();
+        s.tracks
+            .push(session::synth(120, notes, session::Voice::Sine, 0)?);
+        s.tracks[2].lane.modular = Patch::preset(3);
+        Ok(s)
+    }
+    /// Play blocks and give the largest jump between samples.
+    fn hear(out: &mut simulated::Output, blocks: usize) -> (f32, f32) {
+        let mut all = vec![];
+        for _ in 0..blocks {
+            all.extend(out.play(512, Instant::now()));
+        }
+        let step = all.windows(2).map(|w| (w[1] - w[0]).abs());
+        let peak = all.iter().fold(0f32, |a, x| a.max(x.abs()));
+        (step.fold(0., f32::max), peak)
+    }
+
+    #[test]
+    fn patches_change_without_a_restart_or_a_click() -> Result<()> {
+        let mut s = song()?;
+        for t in &mut s.tracks[..2] {
+            t.lane.mute = true;
+        }
+        let (play, mut out) = Playback::simulated(&s, 0, true, RATE)?;
+        play.tap().watch(Some(2));
+        let (calm, _) = hear(&mut out, 60);
+        let mut worst = 0f32;
+        for i in 0..12 {
+            // A knob, then a node more or less.
+            play.tweak(2, 4, 1, 300. + 200. * i as f32)?;
+            let mut p = Patch::preset(3);
+            p.nodes[4].params[1] = 300. + 200. * i as f32;
+            if i % 2 == 0 {
+                p.remove(7);
+                p.connect(Cable {
+                    from: 6,
+                    output: 0,
+                    to: 8,
+                    input: 0,
+                    amount: 1.,
+                })?;
+            }
+            s.tracks[2].lane.modular = p;
+            play.patch(&s, 2)?;
+            worst = worst.max(hear(&mut out, 8).0);
+        }
+        let (_, peak) = hear(&mut out, 20);
+        assert!(peak > 0.01, "the patch went silent");
+        assert!(worst < calm * 3. + 0.01, "{worst} after {calm}");
+        let trace = play.tap().read(1, 1).context("No trace")?;
+        assert!(trace.peak > 0.);
+        // The versions that faded out are waiting to be freed here.
+        assert!(play.patches.bins.borrow()[2].slots() > 0);
+        play.tweak(2, 4, 1, 500.)?;
+        assert_eq!(play.patches.bins.borrow()[2].slots(), 0);
+        assert!(play.patch(&s, 9).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn sidechains_hear_the_track_they_name() -> Result<()> {
+        let mut s = song()?;
+        s.tracks[1].lane.mute = true;
+        // Track 3 plays nothing but what it hears from the first.
+        session_key(&mut s, 0)?;
+        let mut p = Patch {
+            enabled: true,
+            ..Patch::default()
+        };
+        p.add(Node::new(Kind::Sidechain))?;
+        p.add(Node::new(Kind::Output))?;
+        p.nodes[0].params[0] = s.tracks[0].lane.routing.id as f32;
+        p.connect(Cable {
+            from: 0,
+            output: 0,
+            to: 1,
+            input: 0,
+            amount: 1.,
+        })?;
+        s.tracks[2].lane.modular = p;
+        assert_eq!(key(&s, &s.tracks[2].lane.modular), Some(0));
+        let mut g = Graph::new(&s, 0, false)?;
+        let mut buf = [[0.; 2]; BLOCK];
+        let mut heard = vec![];
+        let mut said = vec![];
+        for _ in 0..40 {
+            g.block(&mut buf)?;
+            said.extend(g.mixer.stem(0).context("No stem")?.to_vec());
+            heard.extend(g.mixer.stem(2).context("No stem")?.to_vec());
+        }
+        assert!(said.iter().any(|x| x.abs() > 0.01));
+        // One block later, through the fader of the listening track.
+        let gain = s.tracks[2].lane.volume as f32;
+        for (a, b) in said.iter().zip(&heard[BLOCK * 2..]) {
+            assert!((a * gain - b).abs() < 1e-3, "{a} {b}");
+        }
+        // Without its track there is nothing to hear.
+        s.tracks.remove(0);
+        assert_eq!(key(&s, &s.tracks[1].lane.modular), None);
+        Ok(())
+    }
+    fn session_key(s: &mut Session, track: usize) -> Result<()> {
+        routing::track_key(s, track).map(drop)
+    }
+
+    #[test]
+    fn expression_of_notes_reaches_the_patch() -> Result<()> {
+        let mut p = Patch {
+            enabled: true,
+            ..Patch::default()
+        };
+        p.add(Node::new(Kind::Expression))?;
+        p.add(Node::new(Kind::Output))?;
+        p.connect(Cable {
+            from: 0,
+            output: 0,
+            to: 1,
+            input: 0,
+            amount: 1.,
+        })?;
+        let mut s = Session::demo()?;
+        let mut t = session::synth(120, vec![(0, 60, 100)], session::Voice::Sine, 0)?;
+        let mut seq = t.sequence()?;
+        seq.notes = vec![session::Note {
+            tick: 0,
+            key: 60,
+            len: 480,
+            velocity: 100,
+            expression: session::sequence::Expression {
+                cents: 120,
+                slide: 1200,
+                ..Default::default()
+            },
+            ops: Default::default(),
+        }];
+        t = session::sequence_track("Notes".into(), seq, session::Voice::Sine, 0, &[])?;
+        t.lane.modular = p;
+        (t.lane.volume, t.lane.pan) = (1., 0.);
+        s.tracks = vec![t];
+        for plain in [true, false] {
+            // Notes with effects take the other way into the patch.
+            s.tracks[0].lane.sequence.as_mut().context("Notes")?.notes[0]
+                .ops
+                .chance = if plain { 100 } else { 99 };
+            let mut g = Graph::new(&s, 0, false)?;
+            let mut buf = [[0.; 2]; BLOCK];
+            let mut all = vec![];
+            for _ in 0..40 {
+                g.block(&mut buf)?;
+                all.extend(
+                    g.mixer
+                        .stem(0)
+                        .context("No stem")?
+                        .iter()
+                        .step_by(2)
+                        .copied(),
+                );
+            }
+            let gain = all[0] / 0.1;
+            assert!(gain > 0.1, "{plain}: {:?}", &all[..4]);
+            // Halfway through the note it has slid half an octave.
+            let ticks = 480f64 / (session::BAR as f64 / 4.);
+            let half = (ticks * 24000. / 2.) as usize;
+            if half < all.len() {
+                assert!(
+                    (all[half] / gain - 0.6).abs() < 0.01,
+                    "{}",
+                    all[half] / gain
+                );
+            }
+            assert!(all[2000] > all[0]);
+        }
+        Ok(())
+    }
+}

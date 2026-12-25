@@ -310,6 +310,13 @@ pub(crate) struct Strike {
     gain: f32,
 }
 
+impl Strike {
+    /// What the note says beyond its key, and the frames its slide takes.
+    pub fn expression(&self) -> Option<(Expression, u64)> {
+        (self.expression != Expression::default()).then_some((self.expression, self.glide))
+    }
+}
+
 fn noise(i: u64, key: u8) -> f32 {
     let mut x = (i as u32 ^ (key as u32) << 24).wrapping_mul(0x9E37_79B1);
     x = (x ^ x >> 15).wrapping_mul(0x85EB_CA77);

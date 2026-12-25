@@ -51,6 +51,7 @@ mod deck;
 pub mod mastering;
 pub mod modular;
 mod notes;
+mod patching;
 #[allow(dead_code)]
 pub mod performance;
 pub mod plugins;
@@ -65,6 +66,8 @@ pub use performance::automation as curve_value;
 use resample::{elapsed, Resampler, RATES};
 struct Source {
     synth: modular::Engine,
+    /// The track that the patch's sidechain hears.
+    key: Option<usize>,
     instrument: bool,
     notes: Option<notes::Notes>,
     rack: sound::Rack,
@@ -317,6 +320,7 @@ impl Graph {
             sources.push(Source {
                 instrument,
                 synth: modular::Engine::new(&lane.modular, s.bpm)?,
+                key: patching::key(s, &lane.modular),
                 notes: notes::Notes::prepare(s, t, instrument, map.clone())?,
                 rack: sound::Rack::new(&lane.sound, s.bpm)?,
                 host,
@@ -376,6 +380,8 @@ impl Graph {
 
     fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
         self.open_end();
+        // The mixer still has what every track played in the last block.
+        patching::feed(&mut self.sources, &self.mixer);
         let mut laps = performance::Laps::new(self.now);
         let sources = &mut self.sources;
         let mut clock = self.cursor.clone();
@@ -712,6 +718,7 @@ enum Update {
     Curve(usize, Vec<(u64, f32)>, Vec<(u64, f32)>, bool),
     Replace(Box<Graph>, Session),
     Live(performance::Command),
+    Patch(usize, patching::Change),
     Strip(usize, Controls),
     Master(f32),
 }
@@ -719,6 +726,7 @@ pub struct Playback {
     /// Device rate. `stats` counts frames of it.
     rate: u32,
     pub cue: audition::Cue,
+    patches: patching::Bench,
     feedback: performance::Feedback,
     board: Arc<performance::Board>,
     slots: std::cell::RefCell<Vec<Vec<bool>>>,
@@ -779,6 +787,8 @@ impl Playback {
         let board = Arc::new(performance::Board::default());
         let shared = board.clone();
         graph.open_with(opening, &events);
+        let patches = patching::Bench::default();
+        patches.connect(&mut graph.sources);
         let (changes, updates) = mpsc::channel();
         let (ready, primed) = mpsc::sync_channel(1);
         let peaks: Arc<[AtomicU32]> = (0..s.tracks.len()).map(|_| AtomicU32::new(0)).collect();
@@ -808,6 +818,7 @@ impl Playback {
                             graph.set_controls(i, v);
                         }
                         Update::Live(command) => graph.command(command, &events),
+                        Update::Patch(track, change) => graph.patch(track, change),
                         Update::Master(v) => graph.master = v,
                         Update::Replace(mut replacement, media) => {
                             let frame = graph.cursor.position();
@@ -874,6 +885,7 @@ impl Playback {
         let mut p = Self {
             rate,
             cue,
+            patches,
             feedback: performance::Feedback::new(feedback),
             peaks,
             routing,

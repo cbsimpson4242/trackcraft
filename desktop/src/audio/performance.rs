@@ -536,6 +536,7 @@ impl Graph {
             deck.quantum = fresh.quantum;
             let (slots, follow) = fresh.surrender();
             deck.install(slots, follow, None, None, false);
+            new.synth.adopt(&mut old.synth);
         }
         self.open_end();
         self.limit > self.end
@@ -667,6 +668,9 @@ impl Source {
             }
         }
         self.synth.section(section);
+        for &(key, touch) in self.notes.iter().flat_map(|n| &n.touches) {
+            self.synth.touch(key, touch);
+        }
         self.synth.process(
             dst,
             self.notes.as_ref().map_or(&[], |n| n.events.as_slice()),

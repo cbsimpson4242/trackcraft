@@ -53,7 +53,8 @@ fn title(p: &Patch, i: usize) -> String {
         Kind::Hold => "Hold",
         k => k.name(),
     };
-    format!("{} {name}", i + 1)
+    // Controls have room for twelve letters.
+    format!("{} {name}", i + 1).chars().take(12).collect()
 }
 fn end(p: &Patch, id: u16) -> Result<usize> {
     p.index_of(id).context("Missing node")
@@ -136,11 +137,11 @@ impl Studio {
                 let amount = c.map_or_else(none, |c| format!("{:+.2}", c.amount));
                 let output = from.and_then(|(c, i)| {
                     let outs = p.nodes[i].kind.info().outs;
-                    outs.get(c.output as usize).copied()
+                    outs.get(c.output as usize).map(|p| p.name)
                 });
                 let input = to.and_then(|(c, i)| {
                     let ins = p.nodes[i].kind.info().ins;
-                    ins.get(c.input as usize).copied()
+                    ins.get(c.input as usize).map(|p| p.name)
                 });
                 vec![
                     tool(
@@ -175,6 +176,7 @@ impl Studio {
             _ => {
                 let mut v: Vec<_> = PRESETS
                     .iter()
+                    .take(8)
                     .enumerate()
                     .map(|(i, name)| {
                         let on = *p == Patch::preset(i);
@@ -625,9 +627,9 @@ mod tests {
         let mut a = Studio::new(None)?;
         a.modular_tool(6, 1)?;
         a.modular_tool(6, 1)?;
-        // Back past Oscillator, Note and Audio in to Audio out.
-        for _ in 0..3 {
-            a.modular_tool(5, -1)?;
+        // On to Audio out.
+        while patch(&a).nodes[1].kind != Kind::Output {
+            a.modular_tool(5, 1)?;
         }
         assert_eq!(patch(&a).nodes[1].kind, Kind::Output);
         assert!(patch(&a).enabled && !patch(&a).active());
