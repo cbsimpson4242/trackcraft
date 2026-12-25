@@ -1,0 +1,603 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Taking clips, tracks and scenes out of a project and into another one, or
+//! back into the same. What was taken holds on to its audio, so it outlives
+//! the project it is from.
+use super::{
+    folders::{copy_name, Folder, Place, MAX_FOLDERS},
+    *,
+};
+use crate::audio::{
+    automation::Param,
+    routing::{self, Bus, Key, Output},
+};
+
+/// Clips of one or more tracks, with times that count from the first one.
+#[derive(Clone)]
+pub struct Clips {
+    /// Position of a track below the first one, the track, and its clips.
+    pub lanes: Vec<(usize, Track, Vec<Clip>)>,
+    pub len: u64,
+}
+/// Whole tracks, with their folders and what they are routed to.
+#[derive(Clone)]
+pub struct Tracks {
+    pub tracks: Vec<Track>,
+    folders: Vec<Folder>,
+    /// Buses of the folders, which come along.
+    own: Vec<Bus>,
+    /// The other buses of the project, to find the same ones elsewhere.
+    others: Vec<(u16, String)>,
+}
+
+/// Two sources hold the same audio in a range. Files that only look alike by
+/// their peaks are read to be sure.
+pub(super) fn equal(a: &Media, b: &Media, from: u64, len: u64) -> bool {
+    if a.origin() == b.origin() && a.places(from, from + len) == b.places(from, from + len) {
+        return true;
+    }
+    let read = || -> Result<bool> {
+        let (mut x, mut y) = (a.reader()?, b.reader()?);
+        let (mut p, mut q) = (vec![0f32; 1 << 15], vec![0f32; 1 << 15]);
+        for at in (0..len).step_by(p.len() / 2) {
+            let n = (len - at).min(p.len() as u64 / 2) as usize * 2;
+            x.read(from + at, &mut p[..n])?;
+            y.read(from + at, &mut q[..n])?;
+            if p[..n] != q[..n] {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    from + len <= a.frames.min(b.frames) && read().unwrap_or(false)
+}
+
+impl Session {
+    pub fn lift_clips(&self, clips: &[(usize, usize)]) -> Result<Clips> {
+        let (from, to) = self.clip_span(clips).context("Select a clip first")?;
+        let mut sorted = clips.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let first = sorted.first().map_or(0, |c| c.0);
+        let mut lanes: Vec<(usize, Track, Vec<Clip>)> = vec![];
+        for (i, j) in sorted {
+            let t = &self.tracks[i];
+            let Some(c) = t.lane.clips.get(j).filter(|c| !c.is_blank()) else {
+                continue;
+            };
+            let mut c = c.clone();
+            c.start -= from;
+            match lanes.last_mut().filter(|l| l.0 == i - first) {
+                Some(l) => l.2.push(c),
+                None => lanes.push((i - first, t.clone(), vec![c])),
+            }
+        }
+        Ok(Clips {
+            lanes,
+            len: to - from,
+        })
+    }
+    /// Put clips at a frame, on `track` and the ones below it. A track that
+    /// cannot play them, or is not there, is passed over for a new one with the
+    /// instrument and devices of the old. Returns where the clips are.
+    pub fn drop_clips(
+        &mut self,
+        clips: &Clips,
+        at: u64,
+        track: usize,
+    ) -> Result<Vec<(usize, usize)>> {
+        ensure!(
+            at + clips.len <= MAX_FRAMES,
+            "The timeline has no room for this"
+        );
+        let mut out = vec![];
+        let mut last = None;
+        for (below, from, list) in &clips.lanes {
+            // As far below as it was, or else on the next track that will do.
+            let mut to = track + below;
+            if !self.fits(to, from) || last.is_some_and(|l| to <= l) {
+                let next = last.map_or(track, |l: usize| l + 1);
+                let found = (next..self.tracks.len()).find(|i| self.fits(*i, from));
+                to = found.unwrap_or(usize::MAX);
+            }
+            if to == usize::MAX {
+                ensure!(self.tracks.len() < MAX_TRACKS, "Track limit reached");
+                let mut t = from.clone();
+                let keep = std::mem::take(&mut t.lane.sound);
+                let (chain, plugin) = (t.lane.chain.clone(), t.lane.plugin.clone());
+                t.lane = Lane {
+                    clips: vec![Clip::blank()],
+                    slots: Some(vec![]),
+                    automation: vec![],
+                    pan_curve: vec![],
+                    curves: vec![],
+                    routing: Default::default(),
+                    folder: 0,
+                    group: 0,
+                    bus: false,
+                    duck: false,
+                    comp_group: 0,
+                    solo: false,
+                    mute: false,
+                    ..t.lane
+                };
+                (t.lane.sound, t.lane.chain, t.lane.plugin) = (keep, chain, plugin);
+                self.tracks.push(t);
+                to = self.tracks.len() - 1;
+            }
+            last = Some(to);
+            for c in list {
+                let mut c = self.graft(to, from, c)?;
+                c.start += at;
+                let lane = &mut self.tracks[to].lane;
+                lane.clips.retain(|c| !c.is_blank());
+                lane.clips.push(c);
+                out.push((to, lane.clips.len() - 1));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Tracks by position, and folders with everything in them.
+    pub fn lift_tracks(&self, tracks: &[usize], folders: &[u16]) -> Result<Tracks> {
+        let inside = |id: u16| {
+            let path = self.folder_path(id);
+            path.iter().any(|x| folders.contains(x))
+        };
+        let folders: Vec<Folder> = self
+            .folders
+            .iter()
+            .filter(|f| inside(f.id))
+            .cloned()
+            .collect();
+        let taken = |(i, t): (usize, &Track)| {
+            (tracks.contains(&i) || inside(t.lane.folder)).then(|| t.clone())
+        };
+        let tracks: Vec<Track> = self.tracks.iter().enumerate().filter_map(taken).collect();
+        ensure!(
+            !tracks.is_empty() || !folders.is_empty(),
+            "Select a track first"
+        );
+        let is_own = |b: &&Bus| folders.iter().any(|f| f.bus == b.id);
+        let buses = &self.routing.buses;
+        Ok(Tracks {
+            tracks,
+            own: buses.iter().filter(is_own).cloned().collect(),
+            others: buses.iter().map(|b| (b.id, b.name.clone())).collect(),
+            folders,
+        })
+    }
+    /// Put tracks at a place. In the project they are `home` to, they go on
+    /// feeding the same buses. Elsewhere they look for buses of the same name:
+    /// sends without one are left out, and outputs fall back to where the place
+    /// leads. Returns the first new track and the names of lost sends.
+    pub fn drop_tracks(
+        &mut self,
+        what: &Tracks,
+        to: Place,
+        home: bool,
+    ) -> Result<(usize, Vec<String>)> {
+        ensure!(
+            self.tracks.len() + what.tracks.len() <= MAX_TRACKS,
+            "Track limit reached"
+        );
+        ensure!(
+            self.folders.len() + what.folders.len() <= MAX_FOLDERS,
+            "Up to {MAX_FOLDERS} folders"
+        );
+        let at = to.index.min(self.tracks.len());
+        let around = if self.folder(to.folder).is_some() {
+            to.folder
+        } else {
+            0
+        };
+        self.keep_colors();
+        for f in &mut self.folders {
+            if f.at >= at && !what.tracks.is_empty() {
+                f.at += what.tracks.len();
+            }
+        }
+        // Buses: those that come along get new identities.
+        let mut buses: Vec<(u16, u16)> = vec![];
+        for b in &what.own {
+            let id = self.routing.add(&b.name)?;
+            *self.routing.buses.last_mut().unwrap() = Bus { id, ..b.clone() };
+            buses.push((b.id, id));
+        }
+        for (old, name) in &what.others {
+            if buses.iter().any(|b| b.0 == *old) {
+                continue;
+            }
+            let own: Vec<u16> = buses.iter().map(|b| b.1).collect();
+            let same = |b: &&Bus| {
+                !own.contains(&b.id)
+                    && if home {
+                        b.id == *old
+                    } else {
+                        b.name.eq_ignore_ascii_case(name)
+                    }
+            };
+            if let Some(b) = self.routing.buses.iter().find(same) {
+                buses.push((*old, b.id));
+            }
+        }
+        let bus = |id: u16| buses.iter().find(|b| b.0 == id).map(|b| b.1);
+        // Folders, with the ones inside them.
+        let mut folders: Vec<(u16, u16)> = vec![];
+        for f in &what.folders {
+            let id = (1..=u16::MAX)
+                .find(|id| self.folder(*id).is_none())
+                .unwrap_or(0);
+            folders.push((f.id, id));
+            let name = match home {
+                true => copy_name(&f.name, |n| self.folders.iter().any(|x| x.name == n)),
+                false => f.name.clone(),
+            };
+            self.folders.push(Folder {
+                id,
+                name,
+                bus: bus(f.bus).unwrap_or(0),
+                at,
+                ..f.clone()
+            });
+        }
+        let folder = |id: u16| {
+            let known = folders.iter().find(|f| f.0 == id);
+            known.map_or(around, |f| f.1)
+        };
+        for (_, id) in &folders {
+            let f = self.folder_mut(*id).unwrap();
+            f.parent = folder(f.parent);
+        }
+        let mut lost: Vec<String> = vec![];
+        let mut lose = |id: u16| {
+            let name = what.others.iter().find(|b| b.0 == id);
+            let name = name.map_or("a bus".to_string(), |b| b.1.clone());
+            if !lost.contains(&name) {
+                lost.push(name);
+            }
+        };
+        // Where things lead that fed something which did not come along.
+        let outer = self.folder_output(around);
+        for (old, new) in what.own.iter().zip(&buses) {
+            let i = self.routing.index(new.1).unwrap();
+            let b = &mut self.routing.buses[i];
+            let old_top = what
+                .folders
+                .iter()
+                .any(|f| f.bus == old.id && !folders.iter().any(|x| x.0 == f.parent));
+            b.output = match b.output {
+                // An outermost folder follows its new surroundings.
+                Output::Bus(x) if old_top => bus(x)
+                    .filter(|_| home && around == 0)
+                    .map_or(outer, Output::Bus),
+                Output::Bus(x) => bus(x).map_or(outer, Output::Bus),
+                Output::Master if old_top => outer,
+                o => o,
+            };
+            b.sends.retain_mut(|s| match bus(s.bus) {
+                Some(x) => {
+                    s.bus = x;
+                    true
+                }
+                None => {
+                    lose(s.bus);
+                    false
+                }
+            });
+            if let Key::Bus(x) = b.dynamics.key {
+                b.dynamics.key = bus(x).map_or(Key::None, Key::Bus);
+            }
+            if let (Key::Track(_), false) = (b.dynamics.key, home) {
+                b.dynamics.key = Key::None;
+            }
+        }
+        // Tracks that others listen to need an identity nobody has.
+        let mut ids: Vec<(u16, u16)> = vec![];
+        for t in &what.tracks {
+            let old = t.lane.routing.id;
+            if old != 0 {
+                let taken = |id: u16| {
+                    self.tracks.iter().any(|t| {
+                        t.lane.routing.id == id || t.lane.routing.dynamics.key == Key::Track(id)
+                    }) || self
+                        .routing
+                        .buses
+                        .iter()
+                        .any(|b| b.dynamics.key == Key::Track(id))
+                        || ids.iter().any(|x| x.1 == id)
+                };
+                let new = (1..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
+                ids.push((old, new));
+            }
+        }
+        let track = |id: u16| ids.iter().find(|x| x.0 == id).map(|x| x.1);
+        let mut fresh = vec![];
+        for t in &what.tracks {
+            let mut t = t.clone();
+            let l = &mut t.lane;
+            let old_folder = l.folder;
+            l.folder = folder(l.folder);
+            let inside = folders.iter().any(|f| f.0 == old_folder);
+            if home {
+                l.name = copy_name(&l.name, |n| self.tracks.iter().any(|t| t.lane.name == n));
+            }
+            let r = &mut l.routing;
+            r.id = track(r.id).unwrap_or(0);
+            r.output = match r.output {
+                Output::Bus(x) => match bus(x) {
+                    Some(b) if inside || old_folder == 0 || !home => Output::Bus(b),
+                    // It fed the folder that it leaves.
+                    _ => outer,
+                },
+                Output::Master if !inside => outer,
+                o => o,
+            };
+            r.sends.retain_mut(|s| match bus(s.bus) {
+                Some(x) => {
+                    s.bus = x;
+                    true
+                }
+                None => {
+                    lose(s.bus);
+                    false
+                }
+            });
+            r.dynamics.key = match r.dynamics.key {
+                Key::Bus(x) => bus(x).map_or(Key::None, Key::Bus),
+                Key::Track(x) => match track(x) {
+                    Some(new) => Key::Track(new),
+                    None if home => Key::Track(x),
+                    None => Key::None,
+                },
+                Key::None => Key::None,
+            };
+            l.curves.retain_mut(|c| match &mut c.param {
+                Param::Send(x) => match bus(*x) {
+                    Some(new) => {
+                        *x = new;
+                        true
+                    }
+                    None => false,
+                },
+                _ => true,
+            });
+            fresh.push(t);
+        }
+        // Several old buses may have led to one of the same name.
+        for t in &mut fresh {
+            let sends = &mut t.lane.routing.sends;
+            let mut seen = vec![];
+            sends.retain(|s| {
+                let new = !seen.contains(&s.bus);
+                seen.push(s.bus);
+                new
+            });
+        }
+        self.tracks.splice(at..at, fresh);
+        self.settle_folders();
+        routing::check(self)?;
+        Ok((at, lost))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        audio::{
+            self,
+            automation::{self as auto, Owner, Point, Shape},
+        },
+        session::sequence::{sequence_track, Note, Sequence, STEP},
+    };
+
+    fn tone(name: &str, hz: f32) -> Track {
+        let mut t = create(name.into(), |w| {
+            for k in 0..48_000 {
+                let x = (k as f32 * hz / 48_000. * std::f32::consts::TAU).sin() * 0.2;
+                w.write_sample(x)?;
+                w.write_sample(x)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        t.lane.name = name.into();
+        t
+    }
+    fn keys() -> Track {
+        let mut seq = Sequence::new(120, 1);
+        for (k, key) in [60, 64, 67].into_iter().enumerate() {
+            seq.notes.push(Note {
+                expression: Default::default(),
+                ops: Default::default(),
+                tick: k as u32 * STEP * 4,
+                key,
+                len: STEP * 2,
+                velocity: 100,
+            });
+        }
+        sequence_track("Keys".into(), seq, Voice::Saw, 0, &[]).unwrap()
+    }
+    fn wave(s: &Session) -> Vec<f32> {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("x.wav");
+        audio::export(s, &p).unwrap();
+        let mut r = WavReader::open(p).unwrap();
+        r.samples::<f32>().map(|x| x.unwrap()).collect()
+    }
+    fn near(a: &[f32], b: &[f32]) {
+        assert_eq!(a.len(), b.len());
+        let worst = a.iter().zip(b).map(|(a, b)| (a - b).abs());
+        let worst = worst.fold(0f32, f32::max);
+        let at = a.iter().zip(b).position(|(a, b)| (a - b).abs() > 1e-4);
+        assert!(worst < 1e-4, "differs by {worst} from {at:?}");
+    }
+
+    #[test]
+    fn tracks_sound_the_same_in_another_project() -> Result<()> {
+        let mut a = Session {
+            tracks: vec![tone("Lead", 440.), keys(), tone("Low", 110.)],
+            ..Session::default()
+        };
+        let verb = a.routing.add("Echo")?;
+        a.routing.buses[0].effects = audio::sound::Patch::default();
+        let gone = a.routing.add("Rare")?;
+        for bus in [verb, gone] {
+            a.tracks[0].lane.routing.sends.push(routing::Send {
+                bus,
+                level: 0.5,
+                pre: false,
+            });
+        }
+        let mut filter = Device::new(Fx::Filter);
+        filter.amount = 900.;
+        a.tracks[0].lane.chain.push(filter);
+        let line = vec![
+            Point::new(0, 0.1, Shape::Linear),
+            Point::new(40_000, 0.6, Shape::Hold),
+        ];
+        auto::store(&mut a, Owner::Track(0), &Param::Gain, line.clone())?;
+        auto::store(&mut a, Owner::Track(0), &Param::Send(verb), line)?;
+        a.fold_tracks(&[0, 1], "Synths")?;
+        let f = a.folders[0].id;
+        a.folder_mut(f).unwrap().look.color = 4;
+        let lifted = a.lift_tracks(&[], &[f])?;
+        assert_eq!(lifted.tracks.len(), 2);
+
+        // The other project has an echo of its own, under another number.
+        let mut b = Session::default();
+        b.tracks.push(tone("Own", 80.));
+        b.tracks[0].lane.mute = true;
+        b.routing.add("Something")?;
+        b.routing.add("echo")?;
+        let place = Place {
+            folder: 0,
+            index: 1,
+        };
+        let (at, lost) = b.drop_tracks(&lifted, place, false)?;
+        assert_eq!((at, lost), (1, vec!["Rare".to_string()]));
+        assert_eq!(b.folders[0].name, "Synths");
+        assert_eq!(b.folders[0].look.color, 4);
+        assert_eq!(b.tracks[1].lane.name, "Lead");
+        let sends = &b.tracks[1].lane.routing.sends;
+        assert_eq!((sends.len(), sends[0].bus), (1, 2));
+        assert!(b.tracks[1]
+            .lane
+            .curves
+            .iter()
+            .any(|c| c.param == Param::Send(2)));
+        assert_eq!(
+            b.tracks[1].lane.routing.output,
+            b.folder_output(b.folders[0].id)
+        );
+        // Heard alone, both say the same.
+        a.tracks[2].lane.mute = true;
+        a.tracks[0].lane.routing.sends.pop();
+        near(&wave(&b), &wave(&a));
+        // Its audio is in the file of the other project.
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("b.tcs");
+        b.save(&path, false)?;
+        drop((a, lifted));
+        near(&wave(&Session::open(&path)?), &wave(&b));
+        Ok(())
+    }
+    #[test]
+    fn a_copy_at_home_keeps_its_routing() -> Result<()> {
+        let mut s = Session {
+            tracks: vec![tone("A", 200.), tone("B", 300.)],
+            ..Session::default()
+        };
+        let bus = s.routing.add("Return")?;
+        s.tracks[1].lane.routing.sends.push(routing::Send {
+            bus,
+            level: 1.,
+            pre: true,
+        });
+        let Key::Track(id) = routing::track_key(&mut s, 0)? else {
+            panic!()
+        };
+        s.tracks[1].lane.routing.dynamics.key = Key::Track(id);
+        let lifted = s.lift_tracks(&[1], &[])?;
+        let place = Place {
+            folder: 0,
+            index: 2,
+        };
+        let (at, lost) = s.drop_tracks(&lifted, place, true)?;
+        assert!(at == 2 && lost.is_empty());
+        assert_eq!(s.tracks[2].lane.name, "B 2");
+        let r = &s.tracks[2].lane.routing;
+        assert_eq!((r.dynamics.key, r.sends[0].bus), (Key::Track(id), bus));
+        // Elsewhere there is nothing to listen to.
+        let mut t = Session::default();
+        t.drop_tracks(&lifted, place, false)?;
+        assert_eq!(t.tracks[0].lane.routing.dynamics.key, Key::None);
+        // Both together keep listening to each other.
+        let both = s.lift_tracks(&[0, 1], &[])?;
+        t.drop_tracks(&both, place, false)?;
+        let key = t.tracks[2].lane.routing.dynamics.key;
+        assert_eq!(key, Key::Track(t.tracks[1].lane.routing.id));
+        Ok(())
+    }
+    #[test]
+    fn clips_bring_audio_and_notes_along() -> Result<()> {
+        let mut a = Session {
+            tracks: vec![tone("Lead", 440.), keys()],
+            ..Session::default()
+        };
+        a.tracks[0].lane.clips = vec![
+            Clip {
+                start: 10_000,
+                offset: 5_000,
+                len: 10_000,
+                ..Clip::default()
+            },
+            Clip {
+                start: 30_000,
+                offset: 0,
+                len: 8_000,
+                ..Clip::default()
+            },
+        ];
+        let line = vec![
+            Point::new(5_000, 0.2, Shape::Linear),
+            Point::new(15_000, 0.8, Shape::Linear),
+        ];
+        a.tracks[0].lane.clips[0].curves.push(auto::Curve {
+            param: Param::Gain,
+            label: "Gain".into(),
+            points: line,
+        });
+        a.tracks[1].lane.clips[0].start = 10_000;
+        let lifted = a.lift_clips(&[(0, 0), (0, 1), (1, 0)])?;
+        assert_eq!(
+            (lifted.lanes.len(), lifted.lanes[0].2[1].start),
+            (2, 20_000)
+        );
+
+        // Onto an audio track with other audio. The notes find no place there.
+        let mut b = Session {
+            tracks: vec![tone("Own", 80.), tone("Other", 90.)],
+            ..Session::default()
+        };
+        b.delete_clips(&[(0, 0), (1, 0)])?;
+        let at = b.drop_clips(&lifted, 10_000, 0)?;
+        assert_eq!(at, [(0, 0), (0, 1), (2, 0)]);
+        assert_eq!(b.tracks[2].lane.name, "Keys");
+        assert!(b.tracks[2].takes_notes());
+        let (x, y) = (wave(&b), wave(&a));
+        near(&x, &y);
+        let c = &b.tracks[0].lane.clips[0];
+        assert_eq!(c.curves[0].points[0].at, c.offset);
+        // Onto a track of notes, the notes are added to its own.
+        let mut c = Session {
+            tracks: vec![keys()],
+            ..Session::default()
+        };
+        let at = c.drop_clips(&lifted, 200_000, 0)?;
+        assert_eq!(at, [(1, 0), (1, 1), (2, 0)]);
+        let at = c.drop_clips(&a.lift_clips(&[(1, 0)])?, 300_000, 0)?;
+        assert_eq!(at, [(0, 1)]);
+        Ok(())
+    }
+}

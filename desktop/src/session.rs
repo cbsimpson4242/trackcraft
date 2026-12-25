@@ -17,6 +17,8 @@ use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
 pub mod bank;
 pub mod edits;
 pub mod elastic;
+#[allow(dead_code)] // Classic shows no folders.
+pub mod folders;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
 pub mod level;
@@ -26,10 +28,14 @@ mod midi;
 #[allow(dead_code)]
 pub mod notefx;
 pub mod onsets;
+#[allow(dead_code)] // Classic edits one clip at a time.
+pub mod range;
 #[allow(dead_code)]
 pub(crate) mod sequence;
 pub mod stretch;
 mod timing;
+#[allow(dead_code)] // Classic has one project at a time.
+pub mod transfer;
 #[cfg(test)]
 mod warp_tests;
 #[cfg(test)]
@@ -190,6 +196,11 @@ pub struct Lane {
     /// they are bent. Left out when empty, as before this field existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<crate::audio::automation::Curve>,
+    /// The folder this track lies in, or zero.
+    #[serde(default, skip_serializing_if = "folders::no_folder")]
+    pub folder: u16,
+    #[serde(default, skip_serializing_if = "folders::Look::is_default")]
+    pub look: folders::Look,
 }
 
 pub struct Media {
@@ -225,6 +236,10 @@ pub struct Session {
     pub master: f32,
     pub bus_gain: f32,
     pub extra_groups: Vec<f32>,
+    pub folders: Vec<folders::Folder>,
+    /// Named places, in order of time.
+    pub cues: Vec<range::Flag>,
+    pub info: Box<range::Info>,
     /// Part of the arrangement that looped playback repeats, instead of all of
     /// it. Belongs to the running program and is not saved.
     pub cycle: Option<(u64, u64)>,
@@ -257,6 +272,13 @@ struct Manifest {
     tracks: Vec<(Lane, u64)>,
     #[serde(default, skip_serializing_if = "bank::Listing::is_empty")]
     samples: bank::Listing,
+    // Left out while unused, so that earlier builds read the project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    folders: Vec<folders::Folder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cues: Vec<range::Flag>,
+    #[serde(default, skip_serializing_if = "range::Info::is_default")]
+    info: Box<range::Info>,
 }
 
 impl Track {
@@ -302,6 +324,8 @@ impl Track {
             duck: false,
             automation: vec![],
             curves: vec![],
+            folder: 0,
+            look: Default::default(),
         };
         Self {
             lane,
@@ -481,6 +505,9 @@ impl Default for Session {
             master: 0.8,
             bus_gain: 1.,
             extra_groups: vec![],
+            folders: vec![],
+            cues: vec![],
+            info: Default::default(),
             cycle: None,
         }
     }
@@ -576,6 +603,9 @@ impl Session {
             master: self.master,
             bus_gain: self.bus_gain,
             extra_groups: self.extra_groups.clone(),
+            folders: self.folders.clone(),
+            cues: self.cues.clone(),
+            info: self.info.clone(),
             tracks: vec![],
         };
         for t in &self.tracks {
@@ -643,6 +673,9 @@ impl Session {
             master: m.master,
             bus_gain: m.bus_gain,
             extra_groups: m.extra_groups,
+            folders: m.folders,
+            cues: m.cues,
+            info: m.info,
             cycle: None,
         };
         for (lane, bytes) in m.tracks {
@@ -725,6 +758,8 @@ impl Session {
         m.samples.read(&mut input, &mut session.tracks)?;
         ensure!(input.read(&mut buf)? == 0, "Unexpected data after session");
         crate::audio::routing::check(&session)?;
+        session.check_whole()?;
+        session.settle_folders();
         Ok(session)
     }
 }
