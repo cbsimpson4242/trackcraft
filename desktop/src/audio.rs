@@ -1016,6 +1016,7 @@ impl Playback {
     /// Send the points of one curve without preparing a new graph. The curve
     /// must have been there when the graph was made, if only without points.
     pub fn curve(&self, s: &Session, owner: automation::Owner, param: &automation::Param) {
+        let owner = owner.host();
         let data = automation::Data::of(s, owner, param);
         let _ = self.changes.send(Update::Line(owner, param.clone(), data));
     }

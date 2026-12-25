@@ -30,7 +30,7 @@ const LENGTHS: [(u32, &str); 8] = [
 impl Target {
     fn of(owner: Owner, param: Param) -> Self {
         let bus = match owner {
-            Owner::Track(_) => None,
+            Owner::Track(_) | Owner::Clip(..) => None,
             Owner::Bus(id) => Some(id),
         };
         Target::Param { bus, param }

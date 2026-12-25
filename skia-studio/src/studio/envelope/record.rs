@@ -281,8 +281,10 @@ impl Studio {
             }
         }
         if self.envelope.mode == 3 {
+            // The curves of a clip are drawn, not written.
             let owner = self.curve_owner();
-            if let Some(param) = self.curve_param() {
+            let shown = self.curve_param();
+            if let Some(param) = shown.filter(|_| owner.host() == owner) {
                 if self.hand_on(owner, &param).is_none() {
                     let v = self.curve_at(owner, &param, at);
                     let base = self.now.clone();
@@ -468,7 +470,7 @@ fn one_move(old: &Session, new: &Session) -> Option<(Owner, Param)> {
     let mut trial = old.clone();
     auto::restore(&mut trial, new, owner, &param);
     let same = match owner {
-        Owner::Track(i) => {
+        Owner::Track(i) | Owner::Clip(i, _) => {
             // Clips follow a render of new instrument settings.
             let (a, b) = (&trial.tracks[i], &new.tracks[i]);
             let media = std::sync::Arc::ptr_eq(&a.media, &b.media);

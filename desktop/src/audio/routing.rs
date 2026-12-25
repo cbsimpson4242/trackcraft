@@ -781,7 +781,7 @@ impl Router {
     pub fn visit(&mut self, owner: Owner, f: Visit) {
         let node = match owner {
             Owner::Track(i) if i < self.tracks => &mut self.nodes[i],
-            Owner::Track(_) => return,
+            Owner::Track(_) | Owner::Clip(..) => return,
             Owner::Bus(id) => {
                 let buses = &mut self.nodes[self.tracks..];
                 match buses.iter_mut().find(|n| n.id == id) {

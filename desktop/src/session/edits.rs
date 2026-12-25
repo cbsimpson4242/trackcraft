@@ -89,11 +89,16 @@ impl Track {
             }
             Ok(())
         })?;
+        let (first, end) = (c.offset, self.media.frames);
+        let curves = crate::audio::automation::remap(c, |at| {
+            end + ((at - first) as f64 / speed).round() as u64
+        });
         self.lane.clips[index] = Clip {
             start: c.start,
-            offset: self.media.frames,
+            offset: end,
             len: frames,
             silent: c.silent,
+            curves,
             ..Default::default()
         };
         self.media = replacement.media;

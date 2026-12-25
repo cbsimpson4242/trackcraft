@@ -479,6 +479,7 @@ impl Session {
             fade_in,
             fade_out,
             silent: c.silent,
+            curves: crate::audio::automation::remap(c, moved),
             elastic: (!plain).then_some(new),
         };
         let t = &mut self.tracks[track];

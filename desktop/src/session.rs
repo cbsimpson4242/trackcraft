@@ -73,6 +73,10 @@ pub struct Clip {
     pub fade_out: Option<(u64, u64)>,
     #[serde(default)]
     pub silent: bool,
+    /// Automation that goes wherever the clip goes. Its times are source
+    /// frames, as those of the fades.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<crate::audio::automation::Curve>,
 }
 impl Clip {
     pub fn end(&self) -> u64 {
@@ -628,6 +632,7 @@ impl Session {
             {
                 ensure!(
                     c.len > 0
+                        && crate::audio::automation::valid(&c.curves)
                         && c.elastic.as_ref().is_none_or(|w| w.valid(c, media.frames))
                         && [c.fade_in, c.fade_out]
                             .into_iter()

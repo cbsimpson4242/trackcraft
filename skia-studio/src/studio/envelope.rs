@@ -130,6 +130,8 @@ pub struct Chooser {
 pub struct Page {
     pub owner: String,
     pub bus: bool,
+    /// Where the clip is whose curves are shown.
+    pub clip: Option<(u64, u64)>,
     pub rows: Vec<Row>,
     pub lane: usize,
     /// Empty without a curve to show.
@@ -188,6 +190,8 @@ struct Finder {
 pub(super) struct Editor {
     pub mode: usize,
     bus: Option<u16>,
+    /// The selected clip's own curves instead of its track's.
+    clip: bool,
     param: Param,
     selected: Vec<u64>,
     copied: Vec<Point>,
@@ -208,6 +212,7 @@ impl Default for Editor {
         Self {
             mode: 0,
             bus: None,
+            clip: false,
             param: Param::Gain,
             selected: vec![],
             copied: vec![],
@@ -273,6 +278,7 @@ impl Studio {
         let known = |id: &u16| self.now.session.routing.index(*id).is_some();
         match self.envelope.bus.filter(known) {
             Some(id) => Owner::Bus(id),
+            None if self.envelope.clip => Owner::Clip(self.now.track, self.now.clip),
             None => Owner::Track(self.now.track),
         }
     }
@@ -284,7 +290,9 @@ impl Studio {
             _ => vec![],
         };
         let more = auto::curves(&self.now.session, owner).iter();
-        let more = more.map(|c| &c.param).filter(|p| !p.envelope()).cloned();
+        let more = more.map(|c| &c.param);
+        let more = more.filter(|p| !first.contains(p)).cloned();
+        let more: Vec<_> = more.collect();
         first.into_iter().chain(more).collect()
     }
     /// The curve that is shown.
@@ -392,7 +400,9 @@ impl Studio {
                     self.action(Select(i))?;
                 }
                 self.envelope.bus = None;
+                self.envelope.clip = false;
             }
+            Owner::Clip(..) => {}
             Owner::Bus(id) => {
                 if self.envelope.bus != Some(id) {
                     self.finish_write();
@@ -488,7 +498,8 @@ impl Studio {
         let spot = self.curve_spot(h, x, y);
         let base = self.now.clone();
         let mut changed = false;
-        let grab = if self.armed() {
+        let on_clip = matches!(self.curve_owner(), Owner::Clip(..));
+        let grab = if self.armed() && !on_clip {
             Grab::Hand
         } else if mods.shift {
             let keep = self.envelope.selected.clone();
@@ -528,6 +539,13 @@ impl Studio {
             }
         } else {
             let (at, value) = spot;
+            if let Owner::Clip(i, j) = self.curve_owner() {
+                let c = &self.now.session.tracks[i].lane.clips[j];
+                ensure!(
+                    (c.start..c.end()).contains(&at),
+                    "Click inside the selected clip"
+                );
+            }
             let mut all = points;
             let shape = self.curve_shape(&all, at);
             all.retain(|p| p.at != at);
@@ -957,14 +975,18 @@ impl Studio {
                 let buses = &self.now.session.routing.buses;
                 let now = match self.curve_owner() {
                     Owner::Track(_) => 0,
-                    Owner::Bus(id) => 1 + buses.iter().position(|b| b.id == id).unwrap_or(0),
+                    Owner::Clip(..) => 1,
+                    Owner::Bus(id) => 2 + buses.iter().position(|b| b.id == id).unwrap_or(0),
                 };
-                ensure!(
-                    !buses.is_empty(),
-                    "No buses yet. Ctrl+F6 adds one. Choose tracks in the arrangement"
-                );
-                let next = cycle(now, d, buses.len() + 1);
-                self.envelope.bus = next.checked_sub(1).map(|i| buses[i].id);
+                let next = cycle(now, d, buses.len() + 2);
+                self.envelope.bus = next.checked_sub(2).map(|i| buses[i].id);
+                self.envelope.clip = next == 1;
+                self.status = match next {
+                    0 => "Curves of the selected track",
+                    1 => "Curves inside the selected clip. They move, split and repeat with it",
+                    _ => "Curves of a bus",
+                }
+                .into();
                 self.envelope.selected.clear();
             }
             Control::Lanes => {
@@ -979,6 +1001,7 @@ impl Studio {
                 let owner = self.curve_owner();
                 if auto::points(&self.now.session, owner, &param).is_some_and(|p| p.is_empty())
                     && param.envelope()
+                    && matches!(owner, Owner::Track(_))
                 {
                     anyhow::bail!("This curve is always there. It has no points");
                 }
@@ -988,7 +1011,7 @@ impl Studio {
                     auto::remove(s, owner, &param);
                     Ok(())
                 })?;
-                if !param.envelope() {
+                if lanes.len() > 1 && !(param.envelope() && matches!(owner, Owner::Track(_))) {
                     self.curve_select(lanes[at.saturating_sub(1)].clone());
                 }
                 self.envelope.selected.clear();
@@ -1225,6 +1248,13 @@ impl Studio {
         page.bus = matches!(owner, Owner::Bus(_));
         page.owner = match owner {
             Owner::Track(i) => format!("Track {}   {}", i + 1, s.tracks[i].lane.name),
+            Owner::Clip(i, j) => {
+                let l = &s.tracks[i].lane;
+                if let Some(c) = l.clips.get(j) {
+                    page.clip = Some((c.start, c.end()));
+                }
+                format!("Clip {} of {}   {}", j + 1, l.clips.len(), l.name)
+            }
             Owner::Bus(id) => {
                 let name = s.routing.bus(id).map_or("", |b| b.name.as_str());
                 format!("Bus   {name}")
@@ -1285,7 +1315,7 @@ impl Studio {
             page.stale = page.scale.is_none();
             page.name = page.rows[page.lane].name.clone();
             page.rest = match owner {
-                Owner::Track(_) if p.envelope() => 0.5,
+                Owner::Track(_) | Owner::Clip(..) if p.envelope() => 0.5,
                 _ => auto::read(s, owner, p).unwrap_or(0.),
             };
             let value = match picked.first() {
@@ -1318,7 +1348,7 @@ impl Studio {
 /// What a control does, for the status line.
 pub fn hint(c: Control) -> &'static str {
     match c {
-        Control::Owner => "Curves of the selected track or of a bus",
+        Control::Owner => "Curves of the selected track, its selected clip, or a bus",
         Control::Lanes => "Choose a curve   (Page Up, Page Down)",
         Control::Add => "Add a curve for any parameter   (A)",
         Control::Remove => "Remove this curve",

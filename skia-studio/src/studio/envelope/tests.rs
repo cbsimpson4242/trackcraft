@@ -265,7 +265,7 @@ fn the_chooser_filters_adds_and_removes_curves() -> Result<()> {
     keys(&mut a, &[Key::Escape])?;
     assert!(!a.choosing());
     // A bus has its own list.
-    keys(&mut a, &[Key::Owner(1)])?;
+    keys(&mut a, &[Key::Owner(-1)])?;
     a.curve_refresh();
     assert!(a.curve_page().owner.contains("Verb") && a.curve_page().rows.is_empty());
     keys(&mut a, &[Key::Choose, Key::Adjust(1), Key::Insert])?;
@@ -668,7 +668,7 @@ fn selecting_another_track_disarms_writing() -> Result<()> {
     a.action(Select(2))?;
     assert_eq!(a.envelope.mode, 0);
     a.envelope.mode = 2;
-    keys(&mut a, &[Key::Owner(1)])?;
+    keys(&mut a, &[Key::Owner(-1)])?;
     assert_eq!(a.envelope.mode, 0);
     // An edit to the arrangement ends a pass, and stays its own undo step.
     keys(&mut a, &[Key::Owner(1)])?;
@@ -704,4 +704,51 @@ fn recorded_movement_keeps_few_points_and_stays_close() {
         let v = auto::value(&points, n * 800).unwrap();
         assert!((v - f(n)).abs() < 0.0045, "{n}: {v} for {}", f(n));
     }
+}
+
+#[test]
+fn a_clip_has_curves_of_its_own() -> Result<()> {
+    let mut a = app()?;
+    a.action(Select(1))?;
+    keys(&mut a, &[Key::Owner(1)])?;
+    a.curve_refresh();
+    let page = a.curve_page();
+    assert!(page.owner.starts_with("Clip 1 of") && page.rows.is_empty());
+    let (start, end) = page.clip.unwrap();
+    keys(&mut a, &[Key::Choose])?;
+    a.choose_text("volume")?;
+    // The mixer belongs to the track.
+    assert!(a.curve_key(Key::Adjust(1), false).is_err());
+    a.envelope.finder = None;
+    keys(&mut a, &[Key::Choose, Key::Adjust(1)])?;
+    let owner = Owner::Clip(1, 0);
+    a.cursor = start + 1000;
+    keys(&mut a, &[Key::Insert])?;
+    a.cursor = end - 1000;
+    keys(&mut a, &[Key::Insert, Key::Raise(1)])?;
+    assert_eq!(
+        times(&lane(&a, owner, &Param::Gain)),
+        [start + 1000, end - 1000]
+    );
+    // Outside of the clip there is nothing to click on.
+    a.hits = vec![graph()];
+    assert!(a.press(1., 100.).is_err() || start == 0);
+    a.release()?;
+    // Splitting and duplicating keep the points with their sound.
+    a.cursor = (start + end) / 2;
+    a.action(Split)?;
+    a.action(Duplicate)?;
+    let l = &a.now.session.tracks[1].lane;
+    assert!(l.clips[..3].iter().all(|c| c.curves.len() == 1));
+    assert_eq!(a.now.clip, 2);
+    let copy = lane(&a, Owner::Clip(1, 2), &Param::Gain);
+    let half = lane(&a, Owner::Clip(1, 1), &Param::Gain);
+    let by = l.clips[2].start - l.clips[1].start;
+    assert_eq!(copy.len(), half.len());
+    assert!(copy.iter().zip(&half).all(|(a, b)| a.at == b.at + by));
+    // Removing the curve leaves an empty list again.
+    a.curve_control(Control::Remove, 1)?;
+    a.curve_refresh();
+    assert!(a.curve_page().rows.is_empty());
+    Ok(())
 }

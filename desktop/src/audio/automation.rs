@@ -17,7 +17,7 @@
 //! exports and stems therefore agree. It never allocates while it runs.
 #![allow(dead_code)] // Classic plays curves but only edits the gain envelope.
 use super::{modular, plugins, routing, sound, BLOCK};
-use crate::session::{Fx, Instrument, Lane, Section, Session, MAX_FRAMES, RATE};
+use crate::session::{Clip, Fx, Instrument, Lane, Section, Session, MAX_FRAMES, RATE};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use trackcraft_native::dsp::{lowpass, Effect};
@@ -185,6 +185,19 @@ pub enum Owner {
     Track(usize),
     /// By identifier.
     Bus(u16),
+    /// A clip of a track, both by position. Its curves act on the track's
+    /// parameters ahead of the fader, for as long as the clip plays in the
+    /// arrangement, and take the place of the track's own curves there.
+    Clip(usize, usize),
+}
+impl Owner {
+    /// Whose parameters are meant.
+    pub fn host(self) -> Self {
+        match self {
+            Owner::Clip(i, _) => Owner::Track(i),
+            owner => owner,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -493,7 +506,8 @@ fn tones(l: &Lane) -> &'static [Tone] {
 /// The identity of every device in a chain. Devices get one stored when they
 /// are first automated; until then it follows from their place.
 fn device_ids(l: &Lane) -> Vec<u16> {
-    let used = l.curves.iter().filter_map(|c| match c.param {
+    let clips = l.clips.iter().flat_map(|c| &c.curves);
+    let used = l.curves.iter().chain(clips).filter_map(|c| match c.param {
         Param::Insert { device, .. } => Some(device),
         _ => None,
     });
@@ -516,7 +530,7 @@ pub(super) fn devices(l: &Lane) -> impl Iterator<Item = (u16, &crate::session::D
 }
 /// Store the identity of the device an address names, so that it lasts.
 pub fn settle(s: &mut Session, owner: Owner, param: &Param) {
-    if let (Owner::Track(i), Param::Insert { device, .. }) = (owner, param) {
+    if let (Owner::Track(i), Param::Insert { device, .. }) = (owner.host(), param) {
         let Some(t) = s.tracks.get_mut(i) else {
             return;
         };
@@ -554,6 +568,10 @@ fn send_info(s: &Session, sends: &[routing::Send], bus: u16) -> Option<Info> {
 
 /// Describe a parameter, or None once it no longer exists.
 pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
+    if matches!(owner, Owner::Clip(..)) && param.strip() {
+        return None;
+    }
+    let owner = owner.host();
     let of = |group: &str, name: &str, scale| {
         Some(Info {
             group: group.into(),
@@ -562,7 +580,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
         })
     };
     let l = match owner {
-        Owner::Track(i) => &s.tracks.get(i)?.lane,
+        Owner::Track(i) | Owner::Clip(i, _) => &s.tracks.get(i)?.lane,
         Owner::Bus(id) => {
             let b = s.routing.bus(id)?;
             return match param {
@@ -643,6 +661,11 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
 
 /// Every parameter of a track or bus in signal order.
 pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
+    if let Owner::Clip(..) = owner {
+        let mut out = list(s, owner.host());
+        out.retain(|p| !p.strip());
+        return out;
+    }
     let mut out = vec![];
     fn sends(out: &mut Vec<Param>, sends: &[routing::Send]) {
         out.extend(sends.iter().map(|s| Param::Send(s.bus)));
@@ -669,7 +692,7 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
             out.extend(RESPONSES.map(Param::Sidechain));
             modules(&mut out, &b.effects);
         }
-        Owner::Track(i) => {
+        Owner::Track(i) | Owner::Clip(i, _) => {
             let Some(l) = s.tracks.get(i).map(|t| &t.lane) else {
                 return out;
             };
@@ -759,7 +782,7 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                 _ => return None,
             }
         }
-        Owner::Track(i) => {
+        Owner::Track(i) | Owner::Clip(i, _) => {
             let l = &s.tracks.get(i)?.lane;
             match param {
                 Param::Gain => 1.,
@@ -933,7 +956,7 @@ pub fn write(s: &mut Session, owner: Owner, param: &Param, norm: f32) -> Result<
     ensure!(norm.is_finite(), "Parameters must be finite");
     settle(s, owner, param);
     let slot = match owner {
-        Owner::Track(i) => lane_slot(&mut s.tracks[i].lane, param),
+        Owner::Track(i) | Owner::Clip(i, _) => lane_slot(&mut s.tracks[i].lane, param),
         Owner::Bus(id) => {
             let at = s.routing.index(id).context("Choose a bus")?;
             bus_slot(&mut s.routing.buses[at], param)
@@ -944,7 +967,7 @@ pub fn write(s: &mut Session, owner: Owner, param: &Param, norm: f32) -> Result<
 /// Give one control the exact setting it has in another session.
 pub fn restore(s: &mut Session, from: &Session, owner: Owner, param: &Param) {
     match owner {
-        Owner::Track(i) => {
+        Owner::Track(i) | Owner::Clip(i, _) => {
             let (Some(to), Some(t)) = (s.tracks.get_mut(i), from.tracks.get(i)) else {
                 return;
             };
@@ -992,6 +1015,10 @@ pub fn curves(s: &Session, owner: Owner) -> &[Curve] {
     match owner {
         Owner::Track(i) => s.tracks.get(i).map_or(&[], |t| &t.lane.curves),
         Owner::Bus(id) => s.routing.bus(id).map_or(&[], |b| &b.curves),
+        Owner::Clip(i, j) => {
+            let clip = s.tracks.get(i).and_then(|t| t.lane.clips.get(j));
+            clip.map_or(&[], |c| &c.curves)
+        }
     }
 }
 fn curves_mut(s: &mut Session, owner: Owner) -> Option<&mut Vec<Curve>> {
@@ -1001,6 +1028,7 @@ fn curves_mut(s: &mut Session, owner: Owner) -> Option<&mut Vec<Curve>> {
             let at = s.routing.index(id)?;
             Some(&mut s.routing.buses[at].curves)
         }
+        Owner::Clip(i, j) => Some(&mut s.tracks.get_mut(i)?.lane.clips.get_mut(j)?.curves),
     }
 }
 /// The older envelope fields as points.
@@ -1019,9 +1047,95 @@ fn older(l: &Lane, param: &Param) -> Vec<Point> {
         .map(|&(at, v)| Point::new(at, scale.norm(v as f64), shape))
         .collect()
 }
+/// The part of a clip's curve that the clip shows, in source frames. The
+/// curve is cut where it goes on beyond one end, or at both ends if asked.
+fn shown(c: &Clip, points: &[Point], ends: bool) -> Vec<Point> {
+    let (first, last) = (c.offset, c.offset + c.len.max(1) - 1);
+    let mut out = points.to_vec();
+    if ends || points.first().is_some_and(|p| p.at < first) {
+        cut(&mut out, first);
+    }
+    if ends || points.last().is_some_and(|p| p.at > last) {
+        cut(&mut out, last);
+    }
+    out.retain(|p| (first..=last).contains(&p.at));
+    out
+}
+/// A clip's curves for other source frames, as after a stretch. `f` is only
+/// asked about frames the clip shows, and never goes back.
+pub fn remap(c: &Clip, f: impl Fn(u64) -> u64) -> Vec<Curve> {
+    let mut out = c.curves.clone();
+    for curve in &mut out {
+        let mut points = shown(c, &curve.points, false);
+        points.iter_mut().for_each(|p| p.at = f(p.at));
+        points.dedup_by_key(|p| p.at);
+        curve.points = points;
+    }
+    out
+}
+/// End one stretch of points where the next one begins on the frame after. A
+/// step between them is a held one, so it is crossed softly.
+fn join(points: &mut [Point], next: &[Point]) {
+    if let (Some(a), Some(b)) = (points.last_mut(), next.first()) {
+        let step = (a.value - b.value).abs() > 1. / SOFT as f32 / 4.;
+        a.shape = if step { Shape::Hold } else { Shape::Linear };
+    }
+}
+/// A track's curve with those of its clips laid over it, if any has one.
+fn laid(s: &Session, track: usize, param: &Param) -> Option<Vec<Point>> {
+    let l = &s.tracks.get(track)?.lane;
+    let mut clips = l
+        .clips
+        .iter()
+        .filter(|c| !c.silent && c.len > 0)
+        .filter_map(|c| {
+            let curve = c.curves.iter().find(|x| x.param == *param)?;
+            (!curve.points.is_empty()).then_some((c, curve))
+        })
+        .peekable();
+    clips.peek()?;
+    let owner = Owner::Track(track);
+    let rest = read(s, owner, param)?;
+    let mut out = points(s, owner, param).unwrap_or_default();
+    for (c, curve) in clips {
+        let part = |at: u64| {
+            let mut all = out.clone();
+            if cut(&mut all, at).is_none() {
+                all.push(Point::new(at, rest, Shape::Linear));
+            }
+            all
+        };
+        let mut head = vec![];
+        if c.start > 0 {
+            head = part(c.start - 1);
+            head.retain(|p| p.at < c.start);
+        }
+        let mut tail = part(c.end());
+        tail.retain(|p| p.at >= c.end());
+        let mut inner = shown(c, &curve.points, true);
+        for p in &mut inner {
+            p.at = c.start + p.at - c.offset;
+        }
+        join(&mut head, &inner);
+        join(&mut inner, &tail);
+        out = head;
+        out.extend(inner);
+        out.extend(tail);
+    }
+    Some(out)
+}
 /// The points of a curve, or None if there is no such curve. A track always
-/// has its gain and pan envelopes.
+/// has its gain and pan envelopes. Times are on the timeline, whoever has it.
 pub fn points(s: &Session, owner: Owner, param: &Param) -> Option<Vec<Point>> {
+    if let Owner::Clip(i, j) = owner {
+        let c = s.tracks.get(i)?.lane.clips.get(j)?;
+        let curve = c.curves.iter().find(|x| x.param == *param)?;
+        let mut out = shown(c, &curve.points, false);
+        for p in &mut out {
+            p.at = c.start + p.at - c.offset;
+        }
+        return Some(out);
+    }
     if let Some(c) = curves(s, owner).iter().find(|c| c.param == *param) {
         return Some(c.points.clone());
     }
@@ -1031,7 +1145,22 @@ pub fn points(s: &Session, owner: Owner, param: &Param) -> Option<Vec<Point>> {
     }
 }
 /// Store a curve, adding it if needed.
-pub fn store(s: &mut Session, owner: Owner, param: &Param, points: Vec<Point>) -> Result<()> {
+pub fn store(s: &mut Session, owner: Owner, param: &Param, mut points: Vec<Point>) -> Result<()> {
+    if let Owner::Clip(i, j) = owner {
+        ensure!(!param.strip(), "The mixer's curves belong to the track");
+        let clip = s.tracks.get(i).and_then(|t| t.lane.clips.get(j));
+        let c = clip.context("Select a clip")?;
+        let old = c.curves.iter().find(|x| x.param == *param);
+        // What the clip does not show stays as it is.
+        let range = c.offset..c.offset + c.len;
+        points.retain(|p| (c.start..c.end()).contains(&p.at));
+        for p in &mut points {
+            p.at = c.offset + p.at - c.start;
+        }
+        let hidden = old.iter().flat_map(|c| &c.points);
+        points.extend(hidden.filter(|p| !range.contains(&p.at)));
+        points.sort_by_key(|p| p.at);
+    }
     if let (Owner::Track(i), true) = (owner, param.envelope()) {
         let l = &mut s.tracks.get_mut(i).context("Choose a track")?.lane;
         if store_older(l, param, &points) {
@@ -1154,6 +1283,15 @@ pub struct Data {
 }
 impl Data {
     pub fn of(s: &Session, owner: Owner, param: &Param) -> Self {
+        let owner = owner.host();
+        if let Owner::Track(i) = owner {
+            if let Some(points) = laid(s, i, param) {
+                return Self {
+                    points,
+                    plain: false,
+                };
+            }
+        }
         if let Some(c) = curves(s, owner).iter().find(|c| c.param == *param) {
             return Self {
                 points: c.points.clone(),
@@ -1315,15 +1453,22 @@ impl Line {
     fn soft(&self, i: usize, frame: u64) -> f32 {
         let now = self.exact(i, frame);
         let p = &self.data.points;
-        if self.data.plain || i < 2 || p[i - 2].shape != Shape::Hold {
+        if self.data.plain {
             return now;
         }
-        let since = frame - p[i - 1].at;
-        let from = p[i - 2].value;
-        if since >= SOFT || from == p[i - 1].value {
-            return now;
+        // What is left of every step taken a moment ago.
+        let mut rest = 0.;
+        for j in (1..i).rev() {
+            let since = frame - p[j].at;
+            if since >= SOFT {
+                break;
+            }
+            if p[j - 1].shape == Shape::Hold {
+                let left = (SOFT - 1 - since) as f32 / SOFT as f32;
+                rest += (p[j - 1].value - p[j].value) * left;
+            }
         }
-        from + (now - from) * (since + 1) as f32 / SOFT as f32
+        now + rest
     }
     /// The curve without regard to a hand on it or to where playback was.
     pub fn pure(&self, frame: u64) -> f32 {
@@ -1411,10 +1556,19 @@ impl Line {
 
 /// Every curve of a track or bus that has something to act on.
 pub(super) fn lines(s: &Session, owner: Owner) -> Vec<Line> {
-    curves(s, owner)
-        .iter()
-        .filter(|c| !c.param.envelope() && info(s, owner, &c.param).is_some())
-        .map(|c| Line::of(s, owner, c.param.clone()))
+    let mut params: Vec<_> = curves(s, owner).iter().map(|c| &c.param).collect();
+    if let Owner::Track(i) = owner {
+        let clips = s.tracks.get(i).map_or(&[][..], |t| &t.lane.clips);
+        for c in clips.iter().flat_map(|c| &c.curves) {
+            if !params.contains(&&c.param) {
+                params.push(&c.param);
+            }
+        }
+    }
+    params
+        .into_iter()
+        .filter(|p| !p.envelope() && info(s, owner, p).is_some())
+        .map(|p| Line::of(s, owner, p.clone()))
         .collect()
 }
 /// Take the lines one processor is responsible for.

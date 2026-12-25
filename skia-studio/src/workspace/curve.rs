@@ -105,7 +105,12 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     if p.name.is_empty() {
         let body = "Press A, or click Add curve, to choose a parameter.";
-        empty_at(d, x, w - x, y, h, "This bus has no curves yet", body);
+        let title = if p.bus {
+            "This bus has no curves yet"
+        } else {
+            "This clip has no curves of its own yet"
+        };
+        empty_at(d, x, w - x, y, h, title, body);
         return;
     }
     let e = Envelope {
@@ -474,7 +479,24 @@ fn graph(
         d.rect(d.px(at), top, 1., tall, 0., HOT);
     }
     let bright = mix(hue, 0xFFFFFF, 0.25 + hot * 0.25);
-    let line = e.trace(axis, d.sx);
+    // A clip's curve ends with the clip.
+    let part = p.clip.map(|(a, b)| {
+        let (l, r) = (axis.at(a as f64).max(x), axis.at(b as f64).min(x + w));
+        for (from, to) in [(x, l.min(x + w)), (r.max(x), x + w)] {
+            d.rect(from, top, to - from, tall, 0., BASE);
+        }
+        Axis {
+            x: l,
+            w: r - l,
+            start: axis.frame(l),
+            span: axis.frame(r) - axis.frame(l),
+        }
+    });
+    let line = match &part {
+        Some(part) if part.w > 0. => e.trace(part, d.sx),
+        Some(_) => vec![],
+        None => e.trace(axis, d.sx),
+    };
     d.path(&line, 4.5, INK);
     let ink = if e.points.is_empty() || p.stale {
         MID
@@ -517,7 +539,9 @@ fn graph(
     }
     d.restore();
     // What is shown, clear of the bar numbers.
+    let gone = part.is_some_and(|p| p.w <= 0.);
     let state = match (p.stale, p.points.is_empty()) {
+        _ if gone => "   The clip is out of view",
         (true, _) => "   No longer here. Kept, but without effect",
         (_, true) => "   No points yet",
         _ => "",

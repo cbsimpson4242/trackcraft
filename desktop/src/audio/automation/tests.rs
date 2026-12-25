@@ -274,7 +274,7 @@ fn a_flat_curve_sounds_like_the_control_it_stands_for() -> Result<()> {
             let error = apart(&a, &b);
             assert!(error < 2e-3, "{what}: {error}");
             let keyed = match owner {
-                Owner::Track(i) => i == 0,
+                Owner::Track(i) | Owner::Clip(i, _) => i == 0,
                 Owner::Bus(id) => id == 1,
             };
             let idle = matches!(param, Param::Sidechain(_)) && !keyed;
@@ -622,8 +622,8 @@ fn values_land_on_their_frame_after_seeks_and_loops_and_tempo_changes() -> Resul
         // Held steps are crossed in a short straight line from the point on.
         let want = |f: u64| {
             let soft = |at: u64, from: f32| {
-                let t = (f - at + 1) as f32 / SOFT as f32;
-                from + (value(&curve, f).unwrap() - from) * t
+                let left = 1. - (f - at + 1) as f32 / SOFT as f32;
+                value(&curve, f).unwrap() + (from - value(&curve, at).unwrap()) * left
             };
             match f {
                 2001..=2064 => soft(2001, 0.5),
@@ -1022,6 +1022,125 @@ fn live_changes_reach_playback() -> Result<()> {
     assert!(more.iter().all(|f| (f[0] - 0.75).abs() < 1e-6));
     drop(speaker);
     p.stop()
+}
+
+#[test]
+fn a_clip_takes_its_curves_along() -> Result<()> {
+    let mut s = steady(LEN)?;
+    let clip = |start, offset, len| session::Clip {
+        start,
+        offset,
+        len,
+        ..Default::default()
+    };
+    s.tracks[0].lane.clips = vec![clip(0, 0, 2000), clip(2000, 1000, 2000)];
+    let at = Owner::Clip(0, 1);
+    // Times are the timeline's to whoever edits them, the source's in the file.
+    let curve = pts(&[
+        (2300, 0.2, Shape::Curve(0.5)),
+        (3300, 0.4, HOLD),
+        (3600, 0.1, LINE),
+    ]);
+    store(&mut s, at, &Param::Gain, curve.clone())?;
+    assert_eq!(points(&s, at, &Param::Gain), Some(curve.clone()));
+    assert_eq!(s.tracks[0].lane.clips[1].curves[0].points[0].at, 1300);
+    store(
+        &mut s,
+        TRACK,
+        &Param::Gain,
+        pts(&[(0, 0.5, LINE), (6000, 0.3, LINE)]),
+    )?;
+    let track = |f: u64| 0.5 - 0.2 * f as f32 / 6000.;
+    let out = left(&render(&s)?);
+    for f in (0..2000).chain(2064..3600).chain(3664..4000) {
+        let want = match f {
+            0..2000 => track(f),
+            _ => value(&curve, f).unwrap(),
+        };
+        let x = out[f as usize];
+        assert!((x - want).abs() < 1e-5, "frame {f}: {x} for {want}");
+    }
+    assert!(step(&out) < 0.4 / SOFT as f32, "{}", step(&out));
+
+    // Split anywhere, nothing changes. Not even where a bend is cut.
+    for frame in [2001, 2700, 3300, 3400, 3999] {
+        let mut split = s.clone();
+        assert!(split.tracks[0].split(1, frame));
+        let d = apart(&left(&render(&split)?), &out);
+        assert!(d < 1e-5, "split at {frame}: {d}");
+        // What one half does not show, it does not lose either.
+        let half = Owner::Clip(0, 2);
+        let shown = points(&split, half, &Param::Gain).unwrap();
+        assert!(shown.iter().all(|p| p.at >= frame));
+        store(&mut split, half, &Param::Gain, shown)?;
+        let c = &split.tracks[0].lane.clips[2].curves[0].points;
+        assert!(c.iter().any(|p| p.at == 1300));
+    }
+    // Moved and repeated, it sounds the same in its new place.
+    let mut two = s.clone();
+    two.tracks[0].lane.clips[0].len = 1000;
+    let mut copy = two.tracks[0].lane.clips[1].clone();
+    copy.start = 4000;
+    two.tracks[0].lane.clips[1].start = 1000;
+    two.tracks[0].lane.clips.push(copy);
+    let heard = left(&render(&two)?);
+    for i in 64..2000 {
+        assert!((heard[1000 + i] - out[2000 + i]).abs() < 1e-5, "{i}");
+        assert!((heard[4000 + i] - out[2000 + i]).abs() < 1e-5, "{i}");
+    }
+    // Trimmed from the left, the rest stays where the audio is.
+    let mut trim = s.clone();
+    let c = &mut trim.tracks[0].lane.clips[1];
+    (c.start, c.offset, c.len) = (2500, 1500, 1500);
+    let heard = left(&render(&trim)?);
+    for f in 2564..4000 {
+        assert!((heard[f] - out[f]).abs() < 1e-5, "{f}");
+    }
+
+    // Any parameter ahead of the fader, also without a curve on the track.
+    let mut s = rich()?;
+    let c = s.tracks[0].lane.clips[0].clone();
+    s.tracks[0].lane.clips = vec![
+        session::Clip {
+            len: 3000,
+            ..c.clone()
+        },
+        session::Clip {
+            start: 3000,
+            offset: 3000,
+            len: 3000,
+            ..c
+        },
+    ];
+    let at = Owner::Clip(0, 0);
+    assert!(list(&s, at).iter().all(|p| !p.strip()));
+    assert!(store(&mut s, at, &Param::Volume, vec![]).is_err());
+    let drive = list(&s, at)
+        .into_iter()
+        .find(|p| info(&s, at, p).unwrap().label() == "Device 1 Drive • Drive")
+        .unwrap();
+    let plain = render(&s)?;
+    store(&mut s, at, &drive, pts(&[(0, 0.9, LINE)]))?;
+    let moved = render(&s)?;
+    assert!(apart(&moved[..4000], &plain[..4000]) > 1e-3);
+    let bounced = mastering::bounce(&s, 0)?;
+    assert!(bounced.lane.clips.iter().all(|c| c.curves.is_empty()));
+    let mut after = s.clone();
+    after.tracks[0].lane.mute = true;
+    after.tracks[0].lane.routing.id = 0;
+    after.tracks.insert(1, bounced);
+    assert!(apart(&render(&after)?, &moved) < 2e-5);
+    let dir = tempdir()?;
+    let path = dir.path().join("clips.tcs");
+    s.save(&path, false)?;
+    let open = Session::open(&path)?;
+    assert_eq!(open.tracks[0].lane, s.tracks[0].lane);
+    assert_eq!(render(&open)?, moved);
+    // A stretch takes the points to where their sound went.
+    let c = &s.tracks[0].lane.clips[0];
+    let far = remap(c, |f| 10_000 + f * 2);
+    assert_eq!(far[0].points[0].at, 10_000);
+    Ok(())
 }
 
 #[test]
