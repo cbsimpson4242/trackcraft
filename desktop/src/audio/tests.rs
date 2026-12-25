@@ -3,7 +3,7 @@ use super::*;
 use std::fs;
 use tempfile::tempdir;
 
-fn fixture(dir: &Path) -> Result<Session> {
+pub(super) fn fixture(dir: &Path) -> Result<Session> {
     let mut s = Session::default();
     for i in 0..2 {
         let path = dir.join(format!("source-{i}.wav"));
@@ -22,7 +22,7 @@ fn fixture(dir: &Path) -> Result<Session> {
     Ok(s)
 }
 
-fn render(s: &Session) -> Result<Vec<f32>> {
+pub(super) fn render(s: &Session) -> Result<Vec<f32>> {
     let mut graph = Graph::new(s, 0, false)?;
     let mut pcm = vec![];
     let mut buf = [[0.; 2]; BLOCK];

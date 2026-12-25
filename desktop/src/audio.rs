@@ -33,6 +33,7 @@ type Frame = [f32; 2];
 mod tests;
 
 pub mod audition;
+pub mod mastering;
 pub mod modular;
 mod notes;
 mod performance;
