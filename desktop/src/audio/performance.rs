@@ -134,7 +134,9 @@ fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
 impl Source {
     pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let Some(host) = self.host.as_ref() else {
-            return self.process(span, dst, true);
+            let jump = self.next != Some(span.start);
+            self.next = Some(span.end);
+            return self.process(span, dst, jump);
         };
         let delay = host.latency() as i64;
         let jump = self.next != Some(span.start);
@@ -170,6 +172,9 @@ impl Source {
                 span.end.min(section.end as i64)
             };
             let buf = &mut dst[(at - span.start) as usize * 2..(end - span.start) as usize * 2];
+            if let Some(notes) = &mut self.notes {
+                notes.begin(at as u64, jump && at == span.start);
+            }
             self.input(at..end, buf, section)?;
             if let Some(host) = &mut self.host {
                 if (jump && at == span.start) || at as u64 == section.frame {
@@ -190,6 +195,9 @@ impl Source {
         let mut at = span.start as u64;
         while at < span.end as u64 {
             while self.pending.front().is_some_and(|e| e.frame <= at) {
+                if let Some(notes) = &mut self.notes {
+                    notes.transition(at);
+                }
                 self.active = self.pending.pop_front().filter(|e| e.slot.is_some());
             }
             let until = self
@@ -199,6 +207,9 @@ impl Source {
             let mut mix = |clip: &session::Clip, a: u64, b: u64, offset: u64| -> Result<()> {
                 if clip.silent {
                     return Ok(());
+                }
+                if let Some(notes) = &mut self.notes {
+                    notes.clip(clip, a, b, offset)?;
                 }
                 if self.pos != offset {
                     self.wav.seek(offset as u32)?;
@@ -246,6 +257,9 @@ impl Source {
                         frame: at,
                     };
                     let _ = tx.send(event);
+                    if let Some(notes) = &mut self.notes {
+                        notes.transition(at);
+                    }
                     self.active = slot.map(|_| event);
                     continue;
                 }
@@ -263,6 +277,9 @@ impl Source {
                 }
                 at = until;
             }
+        }
+        if let Some(notes) = &mut self.notes {
+            notes.finish(span.end as u64);
         }
         let modulated = self.depth != 0. || self.pan_depth != 0.;
         if !self.automation.is_empty() || !self.pan_curve.is_empty() || modulated {

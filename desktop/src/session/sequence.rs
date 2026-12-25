@@ -220,7 +220,7 @@ impl Sequence {
     }
     // Swing delays each odd sixteenth, exactly as the classic bar does. Time
     // between grid lines stretches with it so off-grid notes keep their order.
-    fn frame(&self, tick: u32, swing: u8) -> u64 {
+    pub(crate) fn frame(&self, tick: u32, swing: u8) -> u64 {
         let pair = STEP * 2;
         let (p, half) = ((tick % pair) as f64, STEP as f64);
         let s = swing as f64 / 100.;

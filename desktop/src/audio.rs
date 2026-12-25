@@ -32,12 +32,14 @@ type Frame = [f32; 2];
 #[cfg(test)]
 mod tests;
 
+mod notes;
 mod performance;
 pub mod plugins;
 pub mod sound;
 mod stems;
 pub use performance::Launch;
 struct Source {
+    notes: Option<notes::Notes>,
     rack: sound::Rack,
     host: Option<plugins::Host>,
     next: Option<i64>,
@@ -160,6 +162,7 @@ impl Graph {
                 "Plugin latency exceeds two seconds"
             );
             sources.push(Source {
+                notes: None,
                 rack: sound::Rack::new(&lane.sound, s.bpm)?,
                 host,
                 next: None,
