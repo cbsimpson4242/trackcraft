@@ -423,9 +423,9 @@ impl Roll {
         self.playhead = None;
         self.window = None;
     }
-    /// Take the notes of a new revision. On the same track the selection stays
-    /// with notes that did not change and gains any that appeared, so undo
-    /// leaves the restored notes selected.
+    /// Take the notes of a new revision. On the same track, notes that appear
+    /// become the selection, so undo leaves what it restored selected. If none
+    /// appear, the selection stays.
     pub fn load(&mut self, source: (u64, usize), notes: Vec<Note>, ticks: u32) {
         let same = self.source.is_some_and(|s| s.1 == source.1);
         self.held = None;
@@ -435,12 +435,17 @@ impl Roll {
         if same {
             if notes != self.notes {
                 let mut old = self.notes.iter().zip(&self.picked).peekable();
-                self.picked = notes
+                let kept: Vec<Option<bool>> = notes
                     .iter()
                     .map(|n| {
                         while old.next_if(|o| o.0 < n).is_some() {}
-                        old.next_if(|o| o.0 == n).is_none_or(|o| *o.1)
+                        old.next_if(|o| o.0 == n).map(|o| *o.1)
                     })
+                    .collect();
+                let fresh = kept.contains(&None);
+                self.picked = kept
+                    .iter()
+                    .map(|k| if fresh { k.is_none() } else { *k == Some(true) })
                     .collect();
                 self.notes = notes;
             }
@@ -2173,6 +2178,13 @@ mod tests {
         // Undo brings back the old notes and selects them.
         r.load((77, 0), first.clone(), BAR * 2);
         assert_eq!(chosen(&r), [(0, 64), (487, 62)]);
+        // A selection made in between does not join them. Losing a note keeps
+        // the rest of the selection.
+        r.load((75, 0), first[1..].to_vec(), BAR * 2);
+        assert_eq!(chosen(&r), [(0, 64), (487, 62)]);
+        r.load((76, 0), first.clone(), BAR * 2);
+        assert_eq!(chosen(&r), [(0, 60)]);
+        r.picked = vec![false, true, true, false, false];
         // Other revisions with the same notes change nothing.
         r.load((78, 0), first.clone(), BAR * 2);
         assert_eq!(r.count(), 2);
