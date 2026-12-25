@@ -25,7 +25,7 @@ pub(super) struct Editor {
     node: usize,
     param: usize,
     cable: usize,
-    copied: Option<Patch>,
+    pub(super) copied: Option<Patch>,
 }
 impl Editor {
     fn node(&self, p: &Patch) -> Option<usize> {

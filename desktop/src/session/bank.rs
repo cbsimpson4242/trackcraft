@@ -3,7 +3,7 @@
 //! that every revision shares, so an edit never copies them.
 use super::*;
 use crate::audio::instruments::{copied, Wave};
-use std::{collections::HashMap, ops::Deref, sync::OnceLock};
+use std::{collections::HashMap, ops::Deref, sync::Mutex};
 
 /// Samples in the order that an instrument names them.
 pub type Bank = Vec<Arc<Media>>;
@@ -12,11 +12,15 @@ pub const MAX_SAMPLES: usize = 4096;
 /// The audio callback cannot wait for a disk.
 pub const LIVE: u64 = RATE as u64 * 300;
 
-/// Decoded audio of a sample, read once.
+/// Decoded audio of a sample, read once and kept until `Media::rest`.
 #[derive(Default)]
 pub(super) struct Loaded {
-    wave: OnceLock<Wave>,
-    live: OnceLock<Wave>,
+    wave: Mutex<Option<Wave>>,
+    live: Mutex<Option<Wave>>,
+}
+fn kept(slot: &Mutex<Option<Wave>>) -> std::sync::MutexGuard<'_, Option<Wave>> {
+    // A reader that failed has left nothing half done.
+    slot.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Part of a file, read by the system as it is needed.
@@ -87,7 +91,8 @@ impl Drop for Mapped {
 impl Media {
     /// The frames for rendering. Long files are not copied into memory.
     pub fn wave(&self) -> Result<Wave> {
-        if let Some(w) = self.loaded.wave.get() {
+        let mut kept = kept(&self.loaded.wave);
+        if let Some(w) = &*kept {
             return Ok(w.clone());
         }
         let mut wave = None;
@@ -105,7 +110,7 @@ impl Media {
             Some(w) => w,
             None => Wave::Memory(self.samples(0, self.frames)?.into()),
         };
-        Ok(self.loaded.wave.get_or_init(|| wave).clone())
+        Ok(kept.insert(wave).clone())
     }
     /// The frames for the audio callback, all in memory. A very long sample
     /// ends after its first five minutes there.
@@ -113,15 +118,30 @@ impl Media {
         if copied(self.frames) {
             return self.wave();
         }
-        if let Some(w) = self.loaded.live.get() {
+        let mut kept = kept(&self.loaded.live);
+        if let Some(w) = &*kept {
             return Ok(w.clone());
         }
         let data = self.samples(0, self.frames.min(LIVE))?;
-        Ok(self
-            .loaded
-            .live
-            .get_or_init(|| Wave::Memory(data.into()))
-            .clone())
+        Ok(kept.insert(Wave::Memory(data.into())).clone())
+    }
+    /// Let go of decoded audio. It is read again when it is needed.
+    #[allow(dead_code)]
+    pub fn rest(&self) {
+        *kept(&self.loaded.wave) = None;
+        *kept(&self.loaded.live) = None;
+    }
+    /// Decoded audio is in memory.
+    #[allow(dead_code)]
+    pub fn is_awake(&self) -> bool {
+        kept(&self.loaded.wave).is_some() || kept(&self.loaded.live).is_some()
+    }
+}
+impl Track {
+    #[allow(dead_code)]
+    pub fn rest(&self) {
+        self.media.rest();
+        self.bank.iter().for_each(|m| m.rest());
     }
 }
 pub fn waves(bank: &Bank) -> Result<Vec<Wave>> {

@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! One line of text typed over the workspace, and questions with a few
+//! answers. Whatever needs a name, a value or a decision opens one of them, and
+//! gets the text or the answer back. Drawn by `workspace/entry.rs`.
+use super::*;
+use crate::bridge::Spot;
+
+/// What a text is for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum What {
+    /// Name of the selected clips.
+    Clips,
+    /// Name of a folder, and of its bus.
+    Folder(u16),
+    /// Name of the marker at this frame.
+    Flag(u64),
+    /// Shows only tracks that match.
+    Filter,
+    /// Value of a field of the inspector.
+    Field(inspector::Field),
+    /// Title, author or comments of the project.
+    Info(usize),
+    /// Name of a template made from this project.
+    Template,
+    /// File that a self-contained copy goes to.
+    Collect,
+    /// Name of a bus.
+    Bus(u16),
+}
+pub struct Entry {
+    pub what: What,
+    pub title: String,
+    pub text: String,
+    pub note: String,
+    /// Suggested text. Typing replaces it and backspace edits it.
+    pub fresh: bool,
+    limit: usize,
+    /// Text to go back to on cancel, where typing works at once.
+    before: String,
+}
+
+/// What is being decided.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Matter {
+    /// Close a project with changes, by position in the row of tabs.
+    Close(usize),
+}
+pub struct Ask {
+    pub matter: Matter,
+    pub title: String,
+    pub lines: Vec<String>,
+    pub choices: Vec<&'static str>,
+    pub at: usize,
+}
+
+impl Studio {
+    pub(super) fn enter(&mut self, what: What, title: &str, text: String, note: &str) {
+        let limit = match what {
+            What::Info(2) => session::range::Info::LONGEST,
+            What::Collect => 1024,
+            _ => 80,
+        };
+        self.desk.entry = Some(Entry {
+            before: text.clone(),
+            fresh: !text.is_empty(),
+            title: title.into(),
+            note: note.into(),
+            what,
+            text,
+            limit,
+        });
+    }
+    /// A text is being typed over the workspace.
+    pub fn entering(&self) -> bool {
+        self.desk.entry.is_some()
+    }
+    pub(super) fn entry_type(&mut self, text: &str) -> Result<()> {
+        let Some(e) = &mut self.desk.entry else {
+            return Ok(());
+        };
+        let new: String = text.chars().filter(|c| !c.is_control()).collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        if std::mem::take(&mut e.fresh) {
+            e.text.clear();
+        }
+        let room = e.limit.saturating_sub(e.text.chars().count());
+        e.text.extend(new.chars().take(room));
+        self.entry_live();
+        Ok(())
+    }
+    /// Enter, Escape or Backspace, as control characters.
+    pub(super) fn entry_key(&mut self, key: &str) -> Result<()> {
+        let Some(e) = &mut self.desk.entry else {
+            return Ok(());
+        };
+        match key {
+            "\u{8}" => {
+                e.fresh = false;
+                e.text.pop();
+                self.entry_live();
+                Ok(())
+            }
+            "\u{1b}" => {
+                let e = self.desk.entry.take().unwrap();
+                if e.what == What::Filter {
+                    self.arrange.filter = e.before;
+                    self.arrange_refresh();
+                }
+                self.status = "Cancelled".into();
+                Ok(())
+            }
+            _ => {
+                // A refused text stays for another try.
+                let e = self.desk.entry.take().unwrap();
+                let done = self.entry_done(&e.what, e.text.trim());
+                if done.is_err() && self.desk.entry.is_none() {
+                    self.desk.entry = Some(e);
+                }
+                done
+            }
+        }
+    }
+    /// The filter works while it is typed.
+    fn entry_live(&mut self) {
+        let Some(e) = &self.desk.entry else { return };
+        if e.what == What::Filter {
+            self.arrange.filter = e.text.trim().to_lowercase();
+            self.first = 0;
+            self.arrange_refresh();
+        }
+    }
+    fn entry_done(&mut self, what: &What, text: &str) -> Result<()> {
+        match what {
+            What::Clips => self.arrange_name(text),
+            What::Folder(id) => self.folder_name(*id, text),
+            What::Flag(at) => self.flag_name(*at, text),
+            What::Filter => {
+                self.status = match self.arrange.filter.is_empty() {
+                    true => "All tracks shown".into(),
+                    false => format!("Tracks with \"{text}\"   •   Clear the filter to see all"),
+                };
+                Ok(())
+            }
+            What::Field(f) => self.inspect_typed(*f, text),
+            What::Info(n) => self.info_set(*n, text),
+            What::Template => self.template_save(text),
+            What::Collect => self.collect(text),
+            What::Bus(id) => self.bus_name(*id, text),
+        }
+    }
+
+    pub(super) fn ask(&mut self, ask: Ask) {
+        self.desk.palette = None;
+        self.desk.editor = None;
+        self.desk.entry = None;
+        self.desk.ask = Some(ask);
+    }
+    pub(super) fn ask_step(&mut self, step: commands::Step) -> Result<()> {
+        use commands::Step;
+        let Some(a) = &mut self.desk.ask else {
+            return Ok(());
+        };
+        let n = a.choices.len() as i32;
+        match step {
+            Step::Move(d) | Step::Focus(d) | Step::Across(d) => {
+                a.at = (a.at as i32 + d).rem_euclid(n) as usize
+            }
+            Step::First => a.at = 0,
+            Step::Last => a.at = n as usize - 1,
+            Step::Accept => return self.answer(self.desk.ask.as_ref().map_or(0, |a| a.at)),
+            Step::Close => {
+                self.desk.ask = None;
+                self.closing = false;
+                self.status = "Cancelled".into();
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    /// A click on a text field or a question.
+    pub(super) fn entry_press(&mut self, spot: Spot, d: i32) -> Result<()> {
+        if self.desk.ask.is_some() {
+            return match spot {
+                Spot::Choice(n) if d > 0 => self.answer(n as usize),
+                _ => Ok(()),
+            };
+        }
+        match spot {
+            Spot::Choice(0) if d > 0 => self.entry_key("\n"),
+            Spot::Choice(_) | Spot::Backdrop if d > 0 => self.entry_key("\u{1b}"),
+            _ => Ok(()),
+        }
+    }
+    fn answer(&mut self, n: usize) -> Result<()> {
+        let Some(a) = self.desk.ask.take() else {
+            return Ok(());
+        };
+        match a.matter {
+            Matter::Close(tab) => self.close_answer(tab, n),
+        }
+    }
+}

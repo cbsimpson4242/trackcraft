@@ -173,7 +173,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         return;
     };
     let p = v.auto;
-    let x = SIDE + 1. + HEAD;
+    // In line with the arrangement, unless the inspector is hidden.
+    let x = v.layout.left().max(168.) + 1. + HEAD;
     panel(d, v, p, y, x - 58., h);
     if let Some(c) = &p.chooser {
         chooser(d, v, p, c, x - 50., y, w - x + 50., h);
@@ -500,7 +501,7 @@ fn graph(
     h: f32,
 ) {
     // A bus has no clips of its own, and no track's colour.
-    let hue = if p.bus { 0xC4C4C8 } else { color(i) };
+    let hue = if p.bus { 0xC4C4C8 } else { hue(v, i) };
     let (x, w) = (axis.x, axis.w);
     let (top, tall) = (y + HEADING, h - HEADING);
     let hot = heat(v, Action::Curve);

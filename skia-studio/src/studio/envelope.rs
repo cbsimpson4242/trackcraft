@@ -445,8 +445,11 @@ impl Studio {
         Ok(())
     }
     /// The parameter of the control with the focus, or of the point of a graph
-    /// that the keys move.
+    /// that the keys move, or of the strip that has the keys in the mixer.
     pub(super) fn focused(&self) -> Option<(Owner, Param)> {
+        if self.mixer_ready() {
+            return self.mixer_focused();
+        }
         let tool = self.panel.focus.and_then(|i| self.parameter(Tool(i)));
         tool.or_else(|| self.device_focus())
             .or_else(|| self.patch_focus())
@@ -476,6 +479,7 @@ impl Studio {
             Volume(i) => Some((Owner::Track(i), Param::Volume)),
             Pan(i) => Some((Owner::Track(i), Param::Balance)),
             Mute(i) => Some((Owner::Track(i), Param::Mute)),
+            Strip(part) => self.mixer_param(part),
             Amount(n) => device(n, Knob::Amount),
             Feedback(n) => device(n, Knob::Feedback),
             Mix(n) => device(n, Knob::Mix),

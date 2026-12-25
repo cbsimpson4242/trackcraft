@@ -685,7 +685,7 @@ impl Studio {
         patch.is_some_and(|p| p.zones.is_empty())
     }
     /// Another factory sound of the same instrument. Samples stay.
-    pub(super) fn inst_preset(&mut self, d: i32) -> Result<()> {
+    pub(in crate::studio) fn inst_preset(&mut self, d: i32) -> Result<()> {
         let t = &self.now.session.tracks[self.now.track];
         let seq = t.lane.sequence.as_ref();
         let patch = seq.and_then(|s| s.patch.as_deref());

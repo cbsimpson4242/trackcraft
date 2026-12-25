@@ -156,7 +156,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             body,
         );
     };
-    let hue = color(i);
+    let hue = hue(v, i);
     let x = 12.;
     let gw = w - x - PANE - 26.;
     let foot = y + h - 6. - THUMB;

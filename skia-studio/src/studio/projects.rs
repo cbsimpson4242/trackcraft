@@ -1,0 +1,1147 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Several open projects, one of them on show. The one on show is the
+//! `Studio` everything else works with. The others lie here whole, with their
+//! undo history, selection and view, but without any device, plug-in process
+//! or decoded audio. What belongs to the program rather than to a project
+//! moves along to whichever is shown: shortcuts, the library, audio devices,
+//! controllers and everything that was copied.
+//!
+//! Also here: recent projects, templates, snapshots of unsaved work, notes
+//! about a project, and self-contained copies that are read back to check them.
+use super::{
+    arrange::{count, Copied},
+    entry::{Ask, Matter, What},
+    lists::Scope,
+    *,
+};
+use crate::bridge::Tool;
+use std::{
+    fs,
+    sync::{
+        atomic::{AtomicU64, Ordering::Relaxed},
+        Arc, Mutex,
+    },
+};
+
+pub const MOST_TABS: usize = 16;
+const RECENT: usize = 20;
+/// Snapshots kept of one project, and the room they may take together.
+const VERSIONS: usize = 24;
+const VERSION_BYTES: u64 = 4 << 30;
+/// The latest snapshots are kept as they come. Older ones lie this far apart.
+const LATEST: usize = 4;
+const APART: u64 = 300;
+
+/// Parts of the row of tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Tab(usize),
+    Close(usize),
+    New,
+    Recent,
+}
+/// One tab as it is drawn.
+pub struct Label {
+    pub title: String,
+    pub dirty: bool,
+    pub shown: bool,
+}
+enum Slot {
+    /// The project on show.
+    Here,
+    Open(Box<Studio>),
+    /// Not read yet. Projects of the last session start like this.
+    File(PathBuf),
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Latest first.
+    pub recent: Vec<PathBuf>,
+    /// Projects that were open when the program was closed.
+    open: Vec<PathBuf>,
+    shown: usize,
+    /// Open those again on the next start.
+    pub reopen: bool,
+    /// Template of new projects, by name.
+    pub template: Option<String>,
+}
+impl Settings {
+    fn load(path: &Path) -> Result<Self> {
+        ensure!(path.metadata()?.len() < 1 << 20, "File too large");
+        let mut s: Self = serde_json::from_slice(&fs::read(path)?)?;
+        s.recent.retain(|p| p.is_absolute());
+        s.recent.truncate(RECENT);
+        s.open.retain(|p| p.is_absolute());
+        s.open.truncate(MOST_TABS);
+        Ok(s)
+    }
+}
+
+struct Backup {
+    /// The project it is of, and that project's name.
+    of: (u64, String),
+    work: std::thread::JoinHandle<Result<()>>,
+}
+pub struct Shelf {
+    slots: Vec<Slot>,
+    pub at: usize,
+    /// Copied from the arrangement, with the project it is from.
+    pub(super) copied: Option<(u64, Copied)>,
+    pub settings: Settings,
+    /// Where the settings are kept. None keeps them in memory, as tests do.
+    config: Option<PathBuf>,
+    /// Folder for templates and snapshots, in place of the music folder.
+    pub(super) root: Option<PathBuf>,
+    /// Files of closed tabs, latest last.
+    closed: Vec<PathBuf>,
+    /// A tab that is dragged, and where the pointer went down.
+    grab: Option<(usize, f32, bool)>,
+    /// What checking a self-contained copy has found.
+    report: Option<Arc<Mutex<Option<String>>>>,
+    /// Snapshots of projects that went out of sight, still being written.
+    backups: Vec<Backup>,
+    /// Notes and templates are shown in place of the session page.
+    pub page: bool,
+    /// Size of the last file written or read, for the page.
+    pub size: Option<u64>,
+}
+impl Default for Shelf {
+    fn default() -> Self {
+        Self {
+            slots: vec![Slot::Here],
+            at: 0,
+            copied: None,
+            settings: Settings::default(),
+            config: None,
+            root: None,
+            closed: vec![],
+            grab: None,
+            report: None,
+            backups: vec![],
+            page: false,
+            size: None,
+        }
+    }
+}
+/// Tells the projects of this session apart.
+pub(super) fn new_key() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Relaxed)
+}
+fn stem(path: &Path) -> String {
+    let name = path.file_stem().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+pub(super) fn bytes(n: u64) -> String {
+    match n {
+        n if n >= 1 << 30 => format!("{:.2} GB", n as f64 / (1u64 << 30) as f64),
+        n if n >= 1 << 20 => format!("{:.1} MB", n as f64 / (1 << 20) as f64),
+        n => format!("{} kB", n.div_ceil(1024)),
+    }
+}
+pub(super) fn ago(at: SystemTime) -> String {
+    let secs = SystemTime::now().duration_since(at).unwrap_or_default();
+    match secs.as_secs() {
+        0..=59 => "just now".into(),
+        s @ 60..=3599 => format!("{} min ago", s / 60),
+        s @ 3600..=86_399 => format!("{} h ago", s / 3600),
+        s => format!("{} ago", count((s / 86_400) as usize, "day")),
+    }
+}
+/// The title of a project whose file name carries the time it was saved.
+pub(super) fn unstamped(name: &str) -> &str {
+    // Copies are saved as "Name-1700000000".
+    match name.rsplit_once('-') {
+        Some((title, n))
+            if !title.is_empty() && n.len() >= 9 && n.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            title
+        }
+        _ => name,
+    }
+}
+/// A project's name as part of a file name.
+fn plain(title: &str) -> String {
+    let ok = |c: char| c.is_alphanumeric() || " -_.()".contains(c);
+    let s: String = title.chars().filter(|c| ok(*c)).take(60).collect();
+    match s.trim().trim_start_matches('.') {
+        "" => "Untitled".into(),
+        s => s.into(),
+    }
+}
+/// The project a snapshot is of: "Skia-1700000000-Name.tcs".
+fn version_of(path: &Path) -> Option<(u64, String)> {
+    let name = stem(path);
+    let rest = name.strip_prefix("Skia-")?;
+    let (time, title) = rest.split_once('-').unwrap_or((rest, ""));
+    Some((time.parse().ok()?, title.to_string()))
+}
+pub struct Version {
+    pub path: PathBuf,
+    pub title: String,
+    pub time: SystemTime,
+    pub bytes: u64,
+}
+
+impl Studio {
+    // --------------------------------------------------------------- tabs
+
+    pub fn tabs(&self) -> Vec<Label> {
+        let one = |(i, s): (usize, &Slot)| match s {
+            Slot::Here => Label {
+                title: self.title.clone(),
+                dirty: self.dirty(),
+                shown: i == self.shelf.at,
+            },
+            Slot::Open(a) => Label {
+                title: a.title.clone(),
+                dirty: a.dirty(),
+                shown: false,
+            },
+            Slot::File(p) => Label {
+                title: stem(p),
+                dirty: false,
+                shown: false,
+            },
+        };
+        self.shelf.slots.iter().enumerate().map(one).collect()
+    }
+    pub fn tab_count(&self) -> usize {
+        self.shelf.slots.len()
+    }
+    /// Stop everything that needs a device or a process of its own.
+    fn leave(&mut self) -> Result<()> {
+        ensure!(!self.live.running, "Stop the performance first");
+        ensure!(!self.capturing(), "Stop recording first");
+        ensure!(
+            self.bounce.is_none()
+                && !self.mastering_busy()
+                && self.mix.pending.is_none()
+                && self.job.is_none(),
+            "Wait for the current work to finish"
+        );
+        self.release()?;
+        self.finish_write();
+        self.envelope.mode = 0;
+        // A control that is being learned was meant for this project.
+        self.control_cancel_learn();
+        if self.library_active() {
+            self.library_close()?;
+        }
+        self.library.silence()?;
+        self.pause()?;
+        self.midi.idle_cue = None;
+        self.elastic.active = false;
+        self.peaks.iter_mut().for_each(|p| *p = 0.);
+        self.master_peak = 0.;
+        Ok(())
+    }
+    /// Let go of whatever can be made again.
+    fn rest(&mut self) {
+        self.hits = vec![];
+        self.hover = None;
+        self.panel.tools.clear();
+        self.wave.rest();
+        self.viewer.rest();
+        self.patch.rest();
+        self.desk = Default::default();
+        for t in &self.now.session.tracks {
+            t.rest();
+        }
+        self.undo.rest();
+        self.redo.rest();
+    }
+    /// Hand over what belongs to the program and not to one project.
+    pub(super) fn pass_to(&mut self, next: &mut Self) {
+        next.shelf = std::mem::take(&mut self.shelf);
+        next.library = std::mem::take(&mut self.library);
+        // Ports stay open, with everything that has been learned for all
+        // projects. The mappings of a project are in the project.
+        next.control = std::mem::take(&mut self.control);
+        next.control.moved_on();
+        next.sync = std::mem::take(&mut self.sync);
+        next.desk = std::mem::take(&mut self.desk);
+        next.desk.palette = None;
+        next.desk.editor = None;
+        next.panel.io = self.panel.io.clone();
+        next.panel.output_rate = self.panel.output_rate;
+        next.panel.compensation = self.panel.compensation;
+        next.panel.listen = self.panel.listen;
+        next.midi.take_over(&mut self.midi);
+        next.live.clipboard = self.live.clipboard.take();
+        next.sound.copied = self.sound.copied.take();
+        next.modular.copied = self.modular.copied.take();
+        next.patch.take_copied(&mut self.patch);
+        next.closing = self.closing;
+    }
+    /// Show a project in place of this one, which is kept in its tab.
+    fn swap(&mut self, mut next: Self) {
+        self.pass_to(&mut next);
+        let mut old = std::mem::replace(self, next);
+        self.back_up(&mut old);
+        old.rest();
+        let at = self.shelf.at;
+        self.shelf.slots[at] = Slot::Open(Box::new(old));
+    }
+    pub fn tab_show(&mut self, k: usize) -> Result<()> {
+        ensure!(k < self.shelf.slots.len(), "This tab is gone");
+        if k == self.shelf.at {
+            return Ok(());
+        }
+        // A file is read first, so a damaged one changes nothing.
+        let next = match &self.shelf.slots[k] {
+            Slot::File(p) => {
+                let p = p.clone();
+                let next = Self::new(Some(&p));
+                if next.is_err() {
+                    self.shelf.slots.remove(k);
+                    self.shelf.at -= usize::from(k < self.shelf.at);
+                }
+                Some(next.with_context(|| format!("{} was not opened", p.display()))?)
+            }
+            _ => None,
+        };
+        self.leave()?;
+        let slot = std::mem::replace(&mut self.shelf.slots[k], Slot::Here);
+        let next = match (next, slot) {
+            (Some(next), _) => next,
+            (None, Slot::Open(next)) => *next,
+            _ => anyhow::bail!("This tab is gone"),
+        };
+        self.swap(next);
+        self.shelf.at = k;
+        self.arrive();
+        self.status = format!("{}   •   Space to play", self.title);
+        Ok(())
+    }
+    /// The project now on show has been away, or is new.
+    fn arrive(&mut self) {
+        self.tidy();
+        self.arrange_refresh();
+        self.meter_time = Instant::now();
+        self.shelf.page &= self.tab == Tab::Tools(0);
+        self.note_open();
+    }
+    pub fn tab_step(&mut self, d: i32) -> Result<()> {
+        let n = self.shelf.slots.len();
+        ensure!(n > 1, "No other project is open");
+        self.tab_show((self.shelf.at as i32 + d).rem_euclid(n as i32) as usize)
+    }
+    /// Move the tab on show among the others.
+    pub fn tab_carry(&mut self, d: i32) -> Result<()> {
+        let to = self.shelf.at as i32 + d;
+        ensure!(
+            (0..self.shelf.slots.len() as i32).contains(&to),
+            "Already at the end"
+        );
+        self.tab_place(to as usize);
+        Ok(())
+    }
+    fn tab_place(&mut self, to: usize) {
+        let s = &mut self.shelf;
+        let slot = s.slots.remove(s.at);
+        s.slots.insert(to, slot);
+        s.at = to;
+        self.note_open();
+    }
+    /// Nothing was done here that would be lost.
+    fn untouched(&self) -> bool {
+        !self.dirty() && self.file.is_none() && self.undo.is_empty() && self.redo.is_empty()
+    }
+    /// Show another project: in a tab of its own, or here if this one is new.
+    pub(super) fn tab_open(&mut self, next: Self) -> Result<()> {
+        if self.untouched() {
+            self.leave()?;
+            let mut next = next;
+            self.pass_to(&mut next);
+            next.layout = self.layout.clone();
+            next.panel.dock = self.panel.dock;
+            *self = next;
+        } else {
+            ensure!(
+                self.shelf.slots.len() < MOST_TABS,
+                "Up to {MOST_TABS} projects can be open. Close one first"
+            );
+            self.leave()?;
+            let mut next = next;
+            next.layout = self.layout.clone();
+            next.panel.dock = self.panel.dock;
+            let at = self.shelf.at + 1;
+            self.shelf.slots.insert(at, Slot::Here);
+            self.swap(next);
+            self.shelf.at = at;
+        }
+        self.arrive();
+        Ok(())
+    }
+    /// Open a project file, or show the tab it is open in.
+    pub fn open_project(&mut self, path: &Path) -> Result<()> {
+        let path = fs::canonicalize(path).with_context(|| format!("No file {}", path.display()))?;
+        let same = |s: &Slot| match s {
+            Slot::Here => self.file.as_ref() == Some(&path),
+            Slot::Open(a) => a.file.as_ref() == Some(&path),
+            Slot::File(p) => *p == path,
+        };
+        if let Some(k) = self.shelf.slots.iter().position(same) {
+            self.tab_show(k)?;
+            self.status = format!("{} is open already", self.title);
+            return Ok(());
+        }
+        let next = Self::new(Some(&path))?;
+        self.tab_open(next)?;
+        self.shelf.size = path.metadata().ok().map(|m| m.len());
+        self.remember(&path);
+        self.status = format!("Opened {}", path.display());
+        Ok(())
+    }
+    /// Close a tab. One with changes asks first.
+    pub fn tab_close(&mut self, k: usize) -> Result<()> {
+        let tab = self.tabs().swap_remove(k.min(self.tab_count() - 1));
+        if k == self.shelf.at {
+            ensure!(!self.live.running, "Stop the performance first");
+            ensure!(!self.capturing(), "Stop recording first");
+        }
+        if tab.dirty {
+            let lines = vec!["It has changes that are not in any file yet.".to_string()];
+            self.ask(Ask {
+                matter: Matter::Close(k),
+                title: format!("Close {}?", tab.title),
+                lines,
+                choices: vec!["Save and close", "Discard changes", "Keep open"],
+                at: 0,
+            });
+            return Ok(());
+        }
+        self.tab_drop(k)
+    }
+    fn tab_drop(&mut self, k: usize) -> Result<()> {
+        ensure!(k < self.shelf.slots.len(), "This tab is gone");
+        if k == self.shelf.at {
+            self.leave()?;
+            if self.shelf.slots.len() == 1 {
+                // There is always a project. The last one makes room for a new.
+                if let Some(p) = self.file.take() {
+                    self.shelf.closed.push(p);
+                }
+                let mut next = Self::from_session(Session::default(), "Untitled".into());
+                self.pass_to(&mut next);
+                next.layout = self.layout.clone();
+                next.panel.dock = self.panel.dock;
+                *self = next;
+                self.arrive();
+                self.status = "Closed. This is a new project".into();
+                return Ok(());
+            }
+            let near = if k + 1 < self.shelf.slots.len() {
+                k + 1
+            } else {
+                k - 1
+            };
+            self.tab_show(near)?;
+        }
+        let gone = match self.shelf.slots.remove(k) {
+            Slot::Open(a) => a.file.clone(),
+            Slot::File(p) => Some(p),
+            Slot::Here => None,
+        };
+        self.shelf.at -= usize::from(k < self.shelf.at);
+        self.shelf.closed.extend(gone);
+        self.note_open();
+        self.status = "Project closed".into();
+        Ok(())
+    }
+    pub(super) fn close_answer(&mut self, k: usize, n: usize) -> Result<()> {
+        match n {
+            0 => {
+                self.tab_show(k)?;
+                self.save_copy()?;
+                self.leaving = true;
+                Ok(())
+            }
+            1 => {
+                // Marked as saved, so nothing asks again.
+                match &mut self.shelf.slots[k] {
+                    Slot::Here => self.saved = self.now.id,
+                    Slot::Open(a) => a.saved = a.now.id,
+                    Slot::File(_) => {}
+                }
+                if self.closing {
+                    return self.quit().map(|_| ());
+                }
+                self.tab_drop(k)
+            }
+            _ => {
+                self.closing = false;
+                self.status = "Still open".into();
+                Ok(())
+            }
+        }
+    }
+    /// Open the tab that was closed last.
+    pub fn tab_reopen(&mut self) -> Result<()> {
+        let path = self
+            .shelf
+            .closed
+            .pop()
+            .context("No closed project with a file")?;
+        self.open_project(&path)
+    }
+    /// The window is about to close. True once nothing would be lost.
+    pub fn quit(&mut self) -> Result<bool> {
+        self.release()?;
+        self.closing = false;
+        ensure!(
+            !self.live.running,
+            "Press Space to finish the performance before closing"
+        );
+        ensure!(!self.capturing(), "Stop recording with R before closing");
+        ensure!(!self.busy(), "Finishing output. Close when complete.");
+        if let Some(k) = self.tabs().iter().position(|t| t.dirty) {
+            self.tab_close(k)?;
+            self.closing = true;
+            return Ok(false);
+        }
+        // Nothing is unsaved by now, so a failed snapshot loses no work.
+        let _ = self.backups_tick(true);
+        self.note_open();
+        self.done = true;
+        Ok(true)
+    }
+    /// Everything is settled and the window can go.
+    pub fn finished(&self) -> bool {
+        self.done
+    }
+    /// A save that a closing tab was waiting for, and other quiet work.
+    pub(super) fn projects_tick(&mut self) -> Result<()> {
+        for s in &mut self.shelf.slots {
+            if let Slot::Open(a) = s {
+                // A snapshot that was being written when the tab went away.
+                if a.panel.recovery.as_ref().is_some_and(|w| w.is_finished()) {
+                    let _ = a.panel.recovery.take().unwrap().join();
+                }
+            }
+        }
+        self.backups_tick(false)?;
+        if self.job.is_some() {
+            return Ok(());
+        }
+        if let Some(r) = self.shelf.report.take() {
+            let text = r.lock().ok().and_then(|mut r| r.take());
+            if let Some(text) = text {
+                self.status = text;
+            }
+        }
+        if std::mem::take(&mut self.leaving) {
+            if self.dirty() {
+                self.closing = false;
+            } else if self.closing {
+                self.quit()?;
+            } else {
+                self.tab_drop(self.shelf.at)?;
+            }
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ pointer
+
+    pub(super) fn tab_press(&mut self, part: Part, x: f32) -> Result<()> {
+        match part {
+            Part::Tab(k) => {
+                self.tab_show(k)?;
+                self.shelf.grab = Some((k, x, false));
+                Ok(())
+            }
+            Part::Close(k) => self.tab_close(k),
+            Part::New => self.new_session(),
+            Part::Recent => self.show_list(Scope::Recent),
+        }
+    }
+    /// Drag the tab on show past its neighbours.
+    pub(super) fn tab_motion(&mut self, x: f32, y: f32) -> bool {
+        let Some((_, from, moved)) = self.shelf.grab else {
+            return false;
+        };
+        if !moved && (x - from).abs() < 6. {
+            return true;
+        }
+        self.shelf.grab = Some((self.shelf.at, from, true));
+        let over = self.hits.iter().find_map(|h| match h.action {
+            Action::Project(Part::Tab(k)) if x >= h.x && x < h.x + h.w => Some((k, *h)),
+            _ => None,
+        });
+        let _ = y;
+        if let Some((k, h)) = over.filter(|(k, _)| *k != self.shelf.at) {
+            // Past the middle, so that tabs of any width do not flicker.
+            let past = if k > self.shelf.at {
+                x > h.x + h.w / 2.
+            } else {
+                x < h.x + h.w / 2.
+            };
+            if past {
+                self.tab_place(k);
+                // Until the next frame the old places would send it back.
+                self.hits
+                    .retain(|h| !matches!(h.action, Action::Project(_)));
+            }
+        }
+        true
+    }
+    pub(super) fn tab_release(&mut self) {
+        self.shelf.grab = None;
+    }
+
+    // ----------------------------------------------------- files and lists
+
+    /// Read the settings of the program, and open the projects of the last
+    /// session again if that is wanted. Only the program itself calls this, so
+    /// tests never touch a real settings folder.
+    pub fn open_shelf(&mut self, config: Option<PathBuf>, fresh: bool) {
+        let Some(path) = config else { return };
+        match Settings::load(&path) {
+            Ok(s) => self.shelf.settings = s,
+            Err(_) if !path.exists() => {}
+            Err(e) => {
+                // Kept as it is, for whoever wants to repair it.
+                self.status = format!("{} unreadable: {e:#}", path.display());
+                return;
+            }
+        }
+        self.shelf.config = Some(path);
+        let s = &self.shelf.settings;
+        if s.reopen && !s.open.is_empty() {
+            let there = s.open.iter().filter(|p| p.is_file()).cloned();
+            let files: Vec<PathBuf> = there.collect();
+            let shown = s.open.get(s.shown).cloned();
+            if files.is_empty() {
+                return;
+            }
+            let last = files.iter().position(|p| Some(p) == shown.as_ref());
+            self.shelf.slots.extend(files.into_iter().map(Slot::File));
+            if fresh {
+                // The demo song makes room for them.
+                let k = 1 + last.unwrap_or(0);
+                let done = self.tab_show(k).and_then(|()| self.tab_drop(0));
+                match done {
+                    Ok(()) => self.status = "Opened the projects of the last session".into(),
+                    Err(e) => self.status = format!("{e:#}"),
+                }
+            }
+        } else if let (true, Some(name)) = (fresh, s.template.clone()) {
+            if let Err(e) = self.template_open(&name) {
+                self.status = format!("{e:#}");
+            }
+        }
+    }
+    fn keep_settings(&mut self) {
+        let Some(path) = &self.shelf.config else {
+            return;
+        };
+        let write = || -> Result<()> {
+            fs::create_dir_all(path.parent().context("Missing settings folder")?)?;
+            session::atomic_file(path, true, |file| {
+                Ok(serde_json::to_writer_pretty(file, &self.shelf.settings)?)
+            })
+        };
+        if let Err(e) = write() {
+            self.status = format!("Settings not saved: {e:#}");
+        }
+    }
+    /// Remember which files are open.
+    fn note_open(&mut self) {
+        let file = |s: &Slot| match s {
+            Slot::Here => self.file.clone(),
+            Slot::Open(a) => a.file.clone(),
+            Slot::File(p) => Some(p.clone()),
+        };
+        let open: Vec<PathBuf> = self.shelf.slots.iter().filter_map(file).collect();
+        let shown = open.iter().position(|p| Some(p) == self.file.as_ref());
+        let s = &mut self.shelf.settings;
+        let shown = shown.unwrap_or(0);
+        if (&s.open, s.shown) != (&open, shown) {
+            (s.open, s.shown) = (open, shown);
+            self.keep_settings();
+        }
+    }
+    fn remember(&mut self, path: &Path) {
+        let s = &mut self.shelf.settings;
+        s.recent.retain(|p| p != path);
+        s.recent.insert(0, path.into());
+        s.recent.truncate(RECENT);
+        self.keep_settings();
+        self.note_open();
+    }
+    /// A new file for a copy of this project, named after it and the time.
+    pub(super) fn next_file(&self) -> Result<PathBuf> {
+        let dir = self.place("Skia")?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let title = plain(unstamped(&self.title));
+        let name = |n: u64| dir.join(format!("{title}-{n}.tcs"));
+        let free = (now..now + 1000).map(name).find(|p| !p.exists());
+        free.context("No free file name")
+    }
+    /// A file of this project was written.
+    pub(super) fn wrote(&mut self, path: &Path) {
+        self.file = Some(path.into());
+        self.shelf.size = path.metadata().ok().map(|m| m.len());
+        self.remember(path);
+    }
+    pub fn toggle_reopen(&mut self) -> Result<()> {
+        let s = &mut self.shelf.settings;
+        s.reopen = !s.reopen;
+        self.status = match s.reopen {
+            true => "The next start opens these projects again",
+            false => "The next start begins with a new project",
+        }
+        .into();
+        self.keep_settings();
+        Ok(())
+    }
+    /// A folder of the program: below the music folder, or where a test says.
+    pub(super) fn place(&self, name: &str) -> Result<PathBuf> {
+        match &self.shelf.root {
+            Some(root) => {
+                let dir = root.join(name);
+                fs::create_dir_all(&dir)?;
+                Ok(dir)
+            }
+            None => folder(name),
+        }
+    }
+
+    // ---------------------------------------------------------- templates
+
+    pub(super) fn templates(&self) -> Vec<(String, PathBuf)> {
+        let files = self.place("Templates").and_then(|d| Ok(fs::read_dir(d)?));
+        let mut out: Vec<_> = files
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tcs")))
+            .map(|p| (stem(&p), p))
+            .collect();
+        out.sort_by_key(|t| t.0.to_lowercase());
+        out
+    }
+    pub fn template_ask(&mut self) -> Result<()> {
+        ensure!(!self.busy(), "Wait for the current file to finish");
+        let name = plain(&self.title);
+        let note = "New projects can start from it. A template of this name is replaced";
+        self.enter(What::Template, "Save as template", name, note);
+        Ok(())
+    }
+    pub(super) fn template_save(&mut self, name: &str) -> Result<()> {
+        ensure!(!self.busy(), "Wait for the current file to finish");
+        ensure!(!name.is_empty(), "Type a name first");
+        let path = self
+            .place("Templates")?
+            .join(format!("{}.tcs", plain(name)));
+        self.now.session.save(&path, true)?;
+        self.status = format!("Template {} saved", stem(&path));
+        Ok(())
+    }
+    /// A new project that begins like a template. The template stays as it is.
+    pub(super) fn template_open(&mut self, name: &str) -> Result<()> {
+        let all = self.templates();
+        let (_, path) = all
+            .iter()
+            .find(|t| t.0 == name)
+            .with_context(|| format!("There is no template {name}"))?;
+        let s = Session::open(path)?;
+        self.tab_open(Self::from_session(s, "Untitled".into()))?;
+        self.status = format!("New project from {name}");
+        Ok(())
+    }
+    /// Which template new projects begin with: the next one, or none.
+    pub(super) fn template_step(&mut self, d: i32) -> Result<()> {
+        let all = self.templates();
+        ensure!(!all.is_empty(), "Save a template first");
+        let now = self.shelf.settings.template.as_ref();
+        let at = now
+            .and_then(|n| all.iter().position(|t| t.0 == *n))
+            .map_or(0, |i| i + 1);
+        let next = (at as i32 + d).rem_euclid(all.len() as i32 + 1) as usize;
+        self.shelf.settings.template = next.checked_sub(1).map(|i| all[i].0.clone());
+        self.status = match &self.shelf.settings.template {
+            Some(n) => format!("New projects start from {n}"),
+            None => "New projects start empty".into(),
+        };
+        self.keep_settings();
+        Ok(())
+    }
+
+    // ---------------------------------------------------------- snapshots
+
+    /// Snapshots of unsaved work, latest first.
+    pub(super) fn versions(&self) -> Vec<Version> {
+        let files = self.place("Recovery").and_then(|d| Ok(fs::read_dir(d)?));
+        let mut out: Vec<Version> = files
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let path = e.path();
+                let tcs = path.extension()?.eq_ignore_ascii_case("tcs");
+                let m = e.metadata().ok().filter(|m| m.is_file() && tcs)?;
+                let title = version_of(&path).map_or(stem(&path), |v| v.1);
+                Some(Version {
+                    title: if title.is_empty() {
+                        "Untitled".into()
+                    } else {
+                        title
+                    },
+                    time: m.modified().ok()?,
+                    bytes: m.len(),
+                    path,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| (b.time, &b.path).cmp(&(a.time, &a.path)));
+        out
+    }
+    /// The file of the next snapshot of this project.
+    pub(super) fn next_version(&self) -> Result<PathBuf> {
+        self.version_path(&self.title)
+    }
+    fn version_path(&self, title: &str) -> Result<PathBuf> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let name = format!("Skia-{now}-{}.tcs", plain(title));
+        Ok(self.place("Recovery")?.join(name))
+    }
+    /// Which snapshots of one project to let go: old ones that lie close
+    /// together, and the oldest beyond a number and size.
+    fn stale(all: &[Version], title: &str) -> Vec<PathBuf> {
+        let own = all
+            .iter()
+            .filter(|v| v.title == title && version_of(&v.path).is_some_and(|x| !x.1.is_empty()));
+        let (mut kept, mut size, mut last) = (0, 0, None::<SystemTime>);
+        let mut gone = vec![];
+        for v in own {
+            let near = last
+                .is_some_and(|l| l.duration_since(v.time).unwrap_or_default().as_secs() < APART);
+            size += v.bytes;
+            if kept >= LATEST && near || kept >= VERSIONS || kept > 0 && size > VERSION_BYTES {
+                size -= v.bytes;
+                gone.push(v.path.clone());
+                continue;
+            }
+            kept += 1;
+            last = Some(v.time);
+        }
+        gone
+    }
+    /// Called once a snapshot has been written.
+    pub(super) fn prune_versions(&self) {
+        self.prune_titled(&self.title);
+    }
+    fn prune_titled(&self, title: &str) {
+        for path in Self::stale(&self.versions(), &plain(title)) {
+            let _ = fs::remove_file(path);
+        }
+    }
+    /// Write a snapshot now instead of waiting for the timer.
+    pub fn snapshot(&mut self) -> Result<()> {
+        ensure!(!self.busy(), "Wait for the current file to finish");
+        ensure!(!self.capturing(), "Stop recording first");
+        let path = self.next_version()?;
+        self.now.session.save(&path, true)?;
+        self.panel.copied(self.now.id);
+        self.prune_versions();
+        self.status = "Snapshot written   •   Snapshots lists them all".into();
+        Ok(())
+    }
+    /// The timer only looks after the project on show, so unsaved work gets a
+    /// snapshot before it goes out of sight.
+    fn back_up(&mut self, old: &mut Self) {
+        // Tests without a folder of their own never write to the user's.
+        let nowhere = cfg!(test) && self.shelf.root.is_none();
+        if nowhere || !old.dirty() || old.panel.is_copied(old.now.id) {
+            return;
+        }
+        let (title, snapshot) = (old.title.clone(), old.now.session.clone());
+        let path = self.version_path(&title);
+        old.panel.copied(old.now.id);
+        self.shelf.backups.push(Backup {
+            of: (old.key, title),
+            work: std::thread::spawn(move || snapshot.save(&path?, true)),
+        });
+    }
+    #[cfg(test)]
+    pub(super) fn backing_up(&self) -> bool {
+        !self.shelf.backups.is_empty()
+    }
+    /// Look after the snapshots under way, and wait for them if asked to.
+    fn backups_tick(&mut self, wait: bool) -> Result<()> {
+        let mut result = Ok(());
+        for b in std::mem::take(&mut self.shelf.backups) {
+            if !wait && !b.work.is_finished() {
+                self.shelf.backups.push(b);
+                continue;
+            }
+            let (key, title) = b.of;
+            let done = b.work.join();
+            if let Err(e) = done.unwrap_or_else(|_| Err(anyhow::anyhow!("The writer stopped"))) {
+                // It is tried again when the project is next shown or left.
+                if self.key == key {
+                    self.panel.uncopied();
+                }
+                for s in &mut self.shelf.slots {
+                    if let Slot::Open(a) = s {
+                        if a.key == key {
+                            a.panel.uncopied();
+                        }
+                    }
+                }
+                result = Err(e.context(format!("No snapshot of {title}")));
+            } else {
+                self.prune_titled(&title);
+            }
+        }
+        result
+    }
+    /// Open a snapshot beside whatever is open now.
+    pub(super) fn restore(&mut self, path: &Path) -> Result<()> {
+        let mut next = Self::new(Some(path))?;
+        next.title = version_of(path)
+            .map(|v| v.1)
+            .filter(|t| !t.is_empty())
+            .unwrap_or("Untitled".into());
+        // It is in no file of its own yet.
+        next.file = None;
+        next.saved = u64::MAX;
+        self.tab_open(next)?;
+        self.status = format!("Recovered {}   •   Save As keeps it", path.display());
+        Ok(())
+    }
+
+    // --------------------------------------------------- notes and copies
+
+    pub fn open_project_page(&mut self) -> Result<()> {
+        ensure!(!self.capturing(), "Stop recording first");
+        if self.library_active() {
+            self.library_close()?;
+        }
+        self.action(Action::Tab(Tab::Tools(0)))?;
+        self.shelf.page = true;
+        self.status = "Notes, templates and snapshots   •   F1 returns to Session".into();
+        Ok(())
+    }
+    pub(super) fn info_set(&mut self, n: usize, text: &str) -> Result<()> {
+        self.arrange_mark("Project notes", |s| {
+            let text = text.to_string();
+            match n {
+                0 => s.info.title = text,
+                1 => s.info.author = text,
+                _ => s.info.comments = text,
+            }
+            Ok(())
+        })
+    }
+    pub fn collect_ask(&mut self) -> Result<()> {
+        ensure!(!self.busy(), "Wait for the current file to finish");
+        let name = format!("{} collected", plain(&self.title));
+        let note = "Writes one file with all audio in it, and reads it back to check";
+        self.enter(What::Collect, "Collect and save as", name, note);
+        Ok(())
+    }
+    pub(super) fn collect(&mut self, text: &str) -> Result<()> {
+        ensure!(!self.busy(), "Wait for the current file to finish");
+        let path = library::target(text, || self.place("Skia"))?;
+        let (s, id) = (self.now.session.clone(), self.now.id);
+        let report = Arc::<Mutex<Option<String>>>::default();
+        self.shelf.report = Some(report.clone());
+        self.status = "Collecting…".into();
+        self.job = Some(std::thread::spawn(move || {
+            s.save(&path, false)?;
+            let text = verify(&s, &path)?;
+            if let Ok(mut r) = report.lock() {
+                *r = Some(text);
+            }
+            Ok((path, id))
+        }));
+        Ok(())
+    }
+
+    pub(super) fn project_tools(&self) -> Vec<Tool> {
+        let i = &self.now.session.info;
+        let set = |t: &str| {
+            if t.is_empty() {
+                "Type".into()
+            } else {
+                t.to_string()
+            }
+        };
+        let s = &self.shelf.settings;
+        let outside = outside(&self.now.session);
+        let key = |id: &str| self.key_text(id);
+        vec![
+            tool("Notes", "Title", set(&i.title), !i.title.is_empty()),
+            tool("Notes", "Author", set(&i.author), !i.author.is_empty()),
+            tool(
+                "Notes",
+                "Comments",
+                set(&i.comments),
+                !i.comments.is_empty(),
+            ),
+            tool("Notes", "Back to session", key("go.session"), false),
+            tool("Files", "Collect and save", key("project.collect"), false),
+            tool(
+                "Files",
+                "Size on disk",
+                self.shelf.size.map_or("Not saved".into(), bytes),
+                false,
+            ),
+            tool(
+                "Files",
+                "Plug-ins outside",
+                match outside.len() {
+                    0 => "None".into(),
+                    n => n.to_string(),
+                },
+                !outside.is_empty(),
+            ),
+            tool("Files", "Recent projects", s.recent.len(), false),
+            tool(
+                "Templates",
+                "Save as template",
+                key("project.save-template"),
+                false,
+            ),
+            tool(
+                "Templates",
+                "New from template",
+                self.templates().len(),
+                false,
+            ),
+            tool(
+                "Templates",
+                "New projects start",
+                s.template.clone().unwrap_or("Empty".into()),
+                s.template.is_some(),
+            ),
+            tool(
+                "Templates",
+                "Open last projects",
+                if s.reopen { "On start" } else { "Off" },
+                s.reopen,
+            ),
+            tool("Going back", "Undo history", self.undo.len(), false),
+            tool("Going back", "Snapshots", key("project.versions"), false),
+            tool("Going back", "Snapshot now", key("project.snapshot"), false),
+            tool(
+                "Going back",
+                "Reopen closed",
+                self.shelf.closed.len(),
+                false,
+            ),
+        ]
+    }
+    pub(super) fn project_tool(&mut self, k: usize, d: i32) -> Result<()> {
+        match k {
+            0..=2 => {
+                let i = &self.now.session.info;
+                let (title, text) = match k {
+                    0 => ("Title of this project", &i.title),
+                    1 => ("Author", &i.author),
+                    _ => ("Comments", &i.comments),
+                };
+                let text = text.clone();
+                self.enter(What::Info(k), title, text, "Stored in the project");
+                Ok(())
+            }
+            3 => {
+                self.shelf.page = false;
+                Ok(())
+            }
+            4 => self.collect_ask(),
+            5 => {
+                self.status = match &self.file {
+                    Some(p) => p.display().to_string(),
+                    None => "This project is not in a file yet".into(),
+                };
+                Ok(())
+            }
+            6 => {
+                let all = outside(&self.now.session);
+                self.status = match all.is_empty() {
+                    true => "Everything this project needs is in its file".into(),
+                    false => format!("Needed besides the file: {}", all.join(", ")),
+                };
+                Ok(())
+            }
+            7 => self.show_list(Scope::Recent),
+            8 => self.template_ask(),
+            9 => self.show_list(Scope::Templates),
+            10 => self.template_step(d),
+            11 => self.toggle_reopen(),
+            12 => self.show_list(Scope::History),
+            13 => self.show_list(Scope::Versions),
+            14 => self.snapshot(),
+            _ => self.tab_reopen(),
+        }
+    }
+    pub(super) fn recent_files(&self) -> &[PathBuf] {
+        &self.shelf.settings.recent
+    }
+    pub(super) fn closed_files(&self) -> usize {
+        self.shelf.closed.len()
+    }
+}
+/// Plug-ins that the project needs from this computer.
+fn outside(s: &Session) -> Vec<String> {
+    let all = s.tracks.iter().filter_map(|t| t.lane.plugin.as_ref());
+    let mut all: Vec<String> = all.map(|p| p.name().to_string()).collect();
+    all.sort();
+    all.dedup();
+    all
+}
+/// Read a project file back and compare every sample with what was saved.
+fn verify(s: &Session, path: &Path) -> Result<String> {
+    let t = Session::open(path).context("The copy could not be read back")?;
+    ensure!(t.tracks.len() == s.tracks.len(), "The copy lacks tracks");
+    let (mut files, mut seconds) = (0, 0.);
+    let equal = |a: &session::Media, b: &session::Media| -> Result<()> {
+        ensure!(a.frames == b.frames, "The copy lacks audio");
+        let (mut x, mut y) = (a.reader()?, b.reader()?);
+        let (mut p, mut q) = (vec![0f32; 1 << 16], vec![0f32; 1 << 16]);
+        let step = p.len() as u64 / 2;
+        for at in (0..a.frames).step_by(step as usize) {
+            let n = (a.frames - at).min(step) as usize * 2;
+            x.read(at, &mut p[..n])?;
+            y.read(at, &mut q[..n])?;
+            ensure!(p[..n] == q[..n], "Audio in the copy differs");
+        }
+        Ok(())
+    };
+    for (a, b) in s.tracks.iter().zip(&t.tracks) {
+        ensure!(
+            a.lane == b.lane,
+            "Settings of {} differ in the copy",
+            a.lane.name
+        );
+        ensure!(a.bank.len() == b.bank.len(), "The copy lacks samples");
+        let samples = a.bank.iter().zip(&b.bank);
+        for (x, y) in samples.chain([(&a.media, &b.media)]) {
+            equal(x, y).with_context(|| a.lane.name.clone())?;
+            files += 1;
+            seconds += x.frames as f64 / RATE as f64;
+        }
+    }
+    let size = bytes(path.metadata()?.len());
+    let all = outside(s);
+    let rest = match all.is_empty() {
+        true => "nothing else is needed".into(),
+        false => format!("plug-ins stay outside: {}", all.join(", ")),
+    };
+    Ok(format!(
+        "Collected and checked   •   {size}, {} with {seconds:.0} s of audio   •   {rest}",
+        count(files, "sound")
+    ))
+}
+
+#[cfg(test)]
+#[path = "project_tests.rs"]
+mod tests;

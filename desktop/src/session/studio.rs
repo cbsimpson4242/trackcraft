@@ -65,7 +65,7 @@ impl Lane {
     }
     pub fn slot(&self, i: usize) -> Option<&Clip> {
         match &self.slots {
-            None => self.clips.get(i),
+            None => self.clips.get(i).filter(|c| !c.is_blank()),
             Some(bank) => bank.get(i)?.as_ref(),
         }
     }

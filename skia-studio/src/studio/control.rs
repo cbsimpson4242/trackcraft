@@ -146,6 +146,19 @@ impl Default for Control {
     }
 }
 
+impl Control {
+    /// Go on beside another project. What pointed into the one before is let
+    /// go of, so that nothing there can be moved by mistake.
+    pub fn moved_on(&mut self) {
+        self.learn = None;
+        self.fresh = None;
+        self.glance = None;
+        self.returning = None;
+        self.focus = Default::default();
+        self.grips.retain(|spot, _| spot.scope != Scope::Project);
+        self.units.iter_mut().for_each(surface::Unit::moved_on);
+    }
+}
 impl Drop for Control {
     fn drop(&mut self) {
         self.units.iter_mut().for_each(surface::Unit::leave);

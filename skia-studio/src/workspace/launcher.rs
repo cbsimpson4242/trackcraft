@@ -98,10 +98,14 @@ fn pinnable(v: &View<'_>, i: usize) -> bool {
     let tracks = &v.session.tracks;
     i == v.selected && tracks.get(i).is_some_and(|t| v.clip < t.lane.clips.len())
 }
-fn hue_of(choice: u8, track: usize) -> u32 {
+/// One of the colours a clip can choose, from one up.
+pub(super) fn swatch(n: u8) -> u32 {
+    PALETTE[(n.max(1) as usize - 1) % PALETTE.len()]
+}
+fn hue_of(v: &View<'_>, choice: u8, track: usize) -> u32 {
     match choice {
-        0 => color(track),
-        n => PALETTE[(n as usize - 1) % PALETTE.len()],
+        0 => hue(v, track),
+        n => swatch(n),
     }
 }
 /// Slot length in bars under the tempo and meter where the clip was made.
@@ -248,7 +252,7 @@ fn scene(d: &mut Draw<'_>, v: &View<'_>, j: usize, x: f32, y: f32, w: f32) {
             sw - 2. * ux,
             3. * uy,
             0.,
-            hue_of(info.color, 0),
+            hue_of(v, info.color, 0),
         );
     }
     if focus {
@@ -294,7 +298,7 @@ fn outline(d: &mut Draw<'_>, (x, y, w, h): (f32, f32, f32, f32), c: u32) {
 fn label(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, h: f32) {
     let t = &v.session.tracks[i];
     let live = v.live;
-    let (part, c, on) = (Part::Label(i), color(i), i == v.selected);
+    let (part, c, on) = (Part::Label(i), hue(v, i), i == v.selected);
     let w = Layout::LABEL - 6.;
     let base = if on { mix(RAISED, c, 0.16) } else { PANEL };
     let face = mix(base, 0xFFFFFF, warm(v, part) * 0.1);
@@ -419,7 +423,7 @@ fn slot(d: &mut Draw<'_>, v: &View<'_>, (i, j): (usize, usize), x: f32, y: f32, 
         return;
     };
     let cue = c.cue();
-    let base = hue_of(cue.color, i);
+    let base = hue_of(v, cue.color, i);
     let hue = if audible(v, t) && !c.silent {
         base
     } else {
@@ -592,7 +596,7 @@ fn chips(d: &mut Draw<'_>, v: &View<'_>, l: &Layout) {
                 lane.slot(slot).map_or(0, |c| c.cue().color)
             };
             if choice > 0 || !v.live.head {
-                d.rect(x + w - 15., y + 17., 9., 9., 2., hue_of(choice, i));
+                d.rect(x + w - 15., y + 17., 9., 9., 2., hue_of(v, choice, i));
             }
         }
         put(d, part, x, y, w, h);
@@ -616,7 +620,7 @@ fn ghost(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
             } else {
                 name.clone()
             };
-            (name, hue_of(c.cue().color, i))
+            (name, hue_of(v, c.cue().color, i))
         }
         Part::Scene(j) => (format!("Scene {}", j + 1), FAINT),
         _ => return,

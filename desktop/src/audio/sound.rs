@@ -838,6 +838,65 @@ impl Patch {
         }
         Ok(self.index_of(id).unwrap())
     }
+    /// Add all modules of another sound at the end, under addresses that no
+    /// curve or route here uses. The first sound of an empty one brings its
+    /// modulation along, which has to be the same for all modules of a sound.
+    pub fn append(&mut self, other: &Patch) -> Result<()> {
+        fn renew(m: &mut Module, next: &mut dyn FnMut() -> u16, ids: &mut Vec<(u16, u16)>) {
+            let id = next();
+            ids.push((m.id, id));
+            m.id = id;
+            let inner = m.chains.iter_mut().flatten();
+            inner.for_each(|m| renew(m, next, ids));
+        }
+        ensure!(self.len() + other.len() <= MAX_MODULES, "Patch is full");
+        let bare = self.is_empty();
+        let mut at = self.retired as u32 + u32::from(self.retired > 0);
+        let used: Vec<u16> = (0..self.len())
+            .filter_map(|i| Some(self.module(i)?.id))
+            .collect();
+        let mut next = || {
+            while used.contains(&(at as u16)) {
+                at += 1;
+            }
+            at += 1;
+            (at - 1) as u16
+        };
+        let mut new = other.modules.clone();
+        let mut ids = vec![];
+        for m in &mut new {
+            renew(m, &mut next, &mut ids);
+        }
+        let id = |old: u16| ids.iter().find(|x| x.0 == old).map(|x| x.1);
+        self.modules.extend(new);
+        for page in other.remotes.0.iter().filter(|p| id(p.module).is_some()) {
+            let mut page = page.clone();
+            page.module = id(page.module).unwrap_or_default();
+            for slot in page.slots.iter_mut().flatten() {
+                if let Param::Module { module, .. } = &mut slot.param {
+                    *module = id(*module).unwrap_or(*module);
+                }
+            }
+            self.remotes.0.push(page);
+        }
+        if bare {
+            self.enabled = other.enabled;
+            self.macros = other.macros;
+            self.lfos.clone_from(&other.lfos);
+            self.follower.clone_from(&other.follower);
+            self.random.clone_from(&other.random);
+            self.routes = other.routes.clone();
+            self.routes.retain_mut(|r| match id(r.module) {
+                Some(new) => {
+                    r.module = new;
+                    true
+                }
+                None => false,
+            });
+        }
+        ensure!(self.valid(), "These devices do not fit here");
+        Ok(())
+    }
     /// Append a single module to one of a split's chains.
     pub fn nest(&mut self, split: usize, chain: usize, m: Module) -> Result<usize> {
         let m = self.adopt(m)?;

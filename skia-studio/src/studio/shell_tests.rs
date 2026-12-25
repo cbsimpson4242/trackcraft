@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Helpers for tests that use the window as a person does: a frame is drawn on
+//! a CPU surface, and pointer and keys go to what was drawn.
+use super::*;
+use crate::{paint, workspace};
+use keymap::Chord;
+use skia_safe::{surfaces, Bitmap};
+
+pub const SIZES: [(u32, u32); 2] = [(1440, 900), (1160, 740)];
+
+/// Draws a whole frame, as the main loop does.
+pub fn look(a: &mut Studio, (w, h): (u32, u32)) -> Bitmap {
+    let mut surface = surfaces::raster_n32_premul((w as i32, h as i32)).unwrap();
+    a.tick().unwrap();
+    a.refresh_tools(h as f32);
+    let mut hits = vec![];
+    workspace::draw(
+        &mut paint::Draw {
+            canvas: surface.canvas(),
+            fonts: &fonts(),
+            hits: &mut hits,
+            sx: 1.,
+            sy: 1.,
+        },
+        &a.view(),
+        w as f32,
+        h as f32,
+    );
+    a.hits = hits;
+    let mut out = Bitmap::new();
+    out.alloc_pixels_flags(&surface.image_info());
+    assert!(surface.read_pixels_to_bitmap(&out, (0, 0)));
+    out
+}
+pub fn fonts() -> paint::Fonts {
+    paint::Fonts::new().unwrap()
+}
+pub fn see(a: &mut Studio) {
+    look(a, SIZES[0]);
+}
+pub fn find(a: &Studio, action: Action) -> Hit {
+    let found = a.hits.iter().rfind(|h| h.action == action);
+    *found.unwrap_or_else(|| panic!("nothing on show does {action:?}"))
+}
+pub fn middle(h: Hit) -> (f32, f32) {
+    (h.x + h.w / 2., h.y + h.h / 2.)
+}
+pub fn click(a: &mut Studio, action: Action) -> Result<()> {
+    see(a);
+    let (x, y) = middle(find(a, action));
+    a.press(x, y)?;
+    a.release()
+}
+pub fn drag(a: &mut Studio, from: (f32, f32), to: (f32, f32)) -> Result<()> {
+    a.press(from.0, from.1)?;
+    for k in 1..=4 {
+        let t = k as f32 / 4.;
+        a.motion(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+    }
+    a.release()
+}
+pub fn key(a: &mut Studio, k: &str) -> Result<()> {
+    a.key(Chord::parse(k).expect("a key"), false)
+}
+/// Several keys one after the other, with spaces between them.
+pub fn keys(a: &mut Studio, all: &str) -> Result<()> {
+    all.split_whitespace()
+        .try_for_each(|k| key(a, &k.replace('_', " ")))
+}
+/// Hold modifiers for the next clicks and drags.
+pub fn hold(a: &mut Studio, held: &str) {
+    a.modifiers(
+        held.contains("Shift"),
+        held.contains("Ctrl"),
+        held.contains("Alt"),
+    );
+}
+pub fn steps(a: &Studio) -> usize {
+    a.undo.len()
+}
+/// The mix as it is heard, one channel.
+pub fn render(s: &Session) -> Result<Vec<f32>> {
+    let dir = tempfile::tempdir()?;
+    let p = dir.path().join("mix.wav");
+    audio::export(s, &p)?;
+    let mut r = hound::WavReader::open(p)?;
+    let all: Vec<f32> = r.samples::<f32>().step_by(2).collect::<Result<_, _>>()?;
+    Ok(all)
+}
+pub fn near(a: &[f32], b: &[f32], most: f32) {
+    assert_eq!(a.len(), b.len());
+    let worst = a.iter().zip(b).map(|(a, b)| (a - b).abs());
+    let worst = worst.fold(0f32, f32::max);
+    assert!(worst <= most, "differs by {worst}");
+}
+/// Where a frame is in the lanes, and the middle of a row.
+pub fn at(a: &Studio, frame: u64, row: usize) -> (f32, f32) {
+    let h = find(a, Action::Arrange(arrange::Part::Field));
+    let x = h.x + (frame as f64 - a.start as f64) as f32 / a.span as f32 * h.w;
+    let y = h.y + a.arrange.above(row) - a.arrange.above(a.first) + a.arrange.heights[row] / 2.;
+    (x, y)
+}
+/// A project with this many short, silent tracks.
+pub fn wide(n: usize) -> Result<Studio> {
+    let one = session::create("Track".into(), |w| {
+        for k in 0..48_000 {
+            let x = (k as f32 * 0.02).sin() * 0.05;
+            w.write_sample(x)?;
+            w.write_sample(x)?;
+        }
+        Ok(())
+    })?;
+    let mut s = Session::default();
+    for i in 0..n {
+        let mut t = one.clone();
+        t.lane.name = format!("Track {}", i + 1);
+        let clip = |k: u64| session::Clip {
+            start: k * 48_000,
+            offset: 12_000,
+            len: 24_000,
+            ..session::Clip::default()
+        };
+        t.lane.clips = (0..8).map(clip).collect();
+        s.tracks.push(t);
+    }
+    Ok(Studio::from_session(s, "Wide".into()))
+}

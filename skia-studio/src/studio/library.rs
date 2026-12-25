@@ -218,6 +218,10 @@ impl Library {
             .take(RESULTS)
             .filter_map(|&i| self.entries.get(i))
     }
+    /// Stop listening to a file.
+    pub(super) fn silence(&mut self) -> Result<()> {
+        self.quiet()
+    }
     fn quiet(&mut self) -> Result<()> {
         self.wanted = None;
         match self.preview.take() {
@@ -355,7 +359,7 @@ fn clean_name(text: &str) -> Result<String> {
 }
 /// A bare name goes in `dir`. A path must name an existing folder. Existing
 /// files are refused here and again when the finished file is put in place.
-fn target(text: &str, dir: impl FnOnce() -> Result<PathBuf>) -> Result<PathBuf> {
+pub(super) fn target(text: &str, dir: impl FnOnce() -> Result<PathBuf>) -> Result<PathBuf> {
     let text = text.trim();
     ensure!(
         !text.is_empty() && !text.ends_with('/'),
@@ -818,11 +822,7 @@ impl Studio {
         let path = self.library_selection()?;
         self.library.quiet()?;
         let project = Kind::of(&path) == Some(Kind::Project);
-        // Opening a project replaces the whole studio. Keep the library.
-        let library = std::mem::take(&mut self.library);
-        let result = self.drop_file(&path);
-        self.library = library;
-        result?;
+        self.drop_file(&path)?;
         if project {
             self.library.open = false;
             self.library.back = None;
@@ -1280,13 +1280,12 @@ mod tests {
         a.library_text("Sunrise\u{7}")?;
         a.library_tool(1, 1)?;
         assert!(a.title == "Sunrise" && a.dirty());
-        assert!(a.action(New).is_err());
         a.library_open(9).unwrap_err();
         Ok(())
     }
 
     #[test]
-    fn loading_follows_the_unsaved_work_rule() -> Result<()> {
+    fn loading_a_project_leaves_unsaved_work_in_its_tab() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut a = studio(dir.path())?;
         let files = dir.path().join("files");
@@ -1302,11 +1301,12 @@ mod tests {
         assert_eq!(a.now.session.tracks.len(), count + 1);
         assert!(a.library_active() && a.dirty());
         select(&mut a, "Song.tcs")?;
-        assert!(a.library_tool(5, 1).is_err());
-        assert_eq!(a.now.session.tracks.len(), count + 1);
-        a.action(Undo)?;
         a.library_tool(5, 1)?;
-        assert_eq!(a.title, "Song");
+        assert_eq!((a.title.as_str(), a.tab_count()), ("Song", 2));
+        assert_eq!(a.now.session.tracks.len(), count);
+        a.tab_step(1)?;
+        assert!(a.dirty() && a.now.session.tracks.len() == count + 1);
+        a.tab_step(1)?;
         assert!(!a.library_active() && a.library.entries.len() == 2);
         Ok(())
     }

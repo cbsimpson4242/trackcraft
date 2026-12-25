@@ -1,0 +1,1173 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The mixer: one strip for every track, folder, bus and the master. The list
+//! of strips follows the rows of the arrangement, so folders fold here too.
+//! Tracks keep the actions they have always had, `Action::Volume` and so on,
+//! and folders and buses get theirs here. Drawn by `workspace/mixer.rs`.
+use super::{arrange::On, inspector::Field, *};
+use crate::audio::{
+    automation::{self as auto, Owner, Param},
+    levels::Loud,
+    routing::{self, Bus, Output, Send, MAX_SENDS},
+};
+use session::folders::Row;
+
+/// What a strip is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lane {
+    Track(usize),
+    /// By position, with the identifier of its bus or zero.
+    Folder(usize, u16),
+    Bus(u16),
+}
+/// Parts of the mixer. Strips count from the first one, seen or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Select(u16),
+    Volume(u16),
+    Pan(u16),
+    Mute(u16),
+    Solo(u16),
+    Arm(u16),
+    Output(u16),
+    Group(u16),
+    /// A send by its place, and the row that adds one.
+    Send(u16, u8),
+    AddSend(u16),
+    /// An insert: its name opens it, its lamp switches it.
+    Insert(u16, u8),
+    Power(u16, u8),
+    Fold(u16),
+    /// The clip mark of a strip. The master is one past the last.
+    Clip(u16),
+    /// Loudness of the mix, which a click begins again.
+    Loud,
+    /// The audio device that is heard, or with true the one recorded from.
+    Device(bool),
+    Master,
+    Bar,
+}
+/// Kinds of insert, in the order the signal takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Plugin,
+    /// The modular patch.
+    Patch,
+    /// A sound device, by its place among those outside of splits.
+    Module(usize),
+    Device(usize),
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Insert {
+    pub slot: Slot,
+    pub name: String,
+    pub on: bool,
+}
+#[derive(Clone, Debug)]
+pub struct Strip {
+    pub lane: Lane,
+    pub name: String,
+    pub depth: u8,
+    pub folded: Option<bool>,
+    pub gain: f64,
+    pub pan: f64,
+    pub mute: bool,
+    pub solo: bool,
+    pub output: String,
+    pub group: String,
+    /// Bus, name, level, and whether it is taken before the fader.
+    pub sends: Vec<(u16, String, f32, bool)>,
+    pub inserts: Vec<Insert>,
+}
+impl Strip {
+    /// It has a fader. A folder without a bus only holds its tracks together.
+    pub fn sounds(&self) -> bool {
+        !matches!(self.lane, Lane::Folder(_, 0))
+    }
+    fn bus(&self) -> Option<u16> {
+        match self.lane {
+            Lane::Folder(_, id) | Lane::Bus(id) => Some(id).filter(|id| *id != 0),
+            Lane::Track(_) => None,
+        }
+    }
+}
+/// What the meters of a strip show.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Level {
+    pub peak: f32,
+    pub rms: f32,
+    /// Highest peak of the last moments, and until when it stands.
+    pub hold: f32,
+    pub(super) until: Option<Instant>,
+    /// Went over full scale since the mark was last cleared.
+    pub clip: bool,
+}
+impl Level {
+    fn hear(&mut self, peak: f32, rms: f32, fall: f32, now: Instant) {
+        self.peak = (self.peak * fall).max(peak);
+        self.rms = if rms > 0. { rms } else { self.rms * fall };
+        if peak >= self.hold {
+            self.hold = peak;
+            self.until = Some(now + std::time::Duration::from_millis(1500));
+        } else if self.until.is_none_or(|t| now > t) {
+            self.hold = (self.hold * fall).max(self.peak);
+        }
+        self.clip |= peak > 1.;
+    }
+}
+/// The part of a strip that keys work on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Spot {
+    #[default]
+    Volume,
+    Pan,
+    Output,
+    Group,
+    Send(usize),
+    Insert(usize),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Strip(i32),
+    Edge(bool),
+    Spot(i32),
+    Turn(i32),
+    Fine(i32),
+    Mute,
+    Solo,
+    Arm,
+    Bypass,
+    Open,
+    Carry(i32),
+    AddSend,
+    RemoveSend,
+    Tap,
+    Fold,
+    Reset,
+    /// Clip marks, and the loudness of the mix.
+    Clear,
+}
+#[derive(Default)]
+pub struct Mixer {
+    pub strips: Vec<Strip>,
+    /// Strip with the focus. One past the last is the master.
+    pub at: usize,
+    pub spot: Spot,
+    /// First strip in view, and how many there is room for.
+    pub left: usize,
+    pub shown: usize,
+    /// The selected row when the strips were put together last.
+    here: Option<Lane>,
+    pub tracks: Vec<Level>,
+    pub buses: Vec<(u16, Level)>,
+    pub master: Level,
+    pub loud: Loud,
+    grab: Option<Grab>,
+}
+struct Grab {
+    part: Part,
+    from: (f32, f32),
+    /// Pixels for the whole range.
+    travel: f32,
+    base: Revision,
+    changed: bool,
+    /// An insert on its way to another place, and where that is.
+    over: Option<u8>,
+    /// When the engine may get another graph.
+    next: Option<Instant>,
+}
+impl Mixer {
+    pub fn level(&self, lane: Lane) -> Level {
+        match lane {
+            Lane::Track(i) => self.tracks.get(i).copied().unwrap_or_default(),
+            Lane::Folder(_, id) | Lane::Bus(id) => {
+                let b = self.buses.iter().find(|b| b.0 == id);
+                b.map_or(Level::default(), |b| b.1)
+            }
+        }
+    }
+    /// The insert that is dragged, and the place it would take.
+    pub fn carried(&self) -> Option<(u16, u8, u8)> {
+        let g = self.grab.as_ref()?;
+        match (g.part, g.over) {
+            (Part::Insert(n, k), Some(to)) => Some((n, k, to)),
+            _ => None,
+        }
+    }
+}
+fn inserts_of(chain: &[Device], sound: &audio::sound::Patch) -> Vec<Insert> {
+    let modules = sound.modules.iter().enumerate();
+    let modules = modules.map(|(k, m)| Insert {
+        slot: Slot::Module(k),
+        name: m.kind.name().into(),
+        on: m.on && sound.enabled,
+    });
+    let chain = chain.iter().enumerate().map(|(k, d)| Insert {
+        slot: Slot::Device(k),
+        name: format!("{:?}", d.fx),
+        on: d.enabled,
+    });
+    modules.chain(chain).collect()
+}
+
+impl Studio {
+    /// Put the list of strips together again.
+    pub(super) fn mixer_refresh(&mut self) {
+        let s = &self.now.session;
+        let sends = |list: &[Send]| -> Vec<(u16, String, f32, bool)> {
+            let one = |x: &Send| {
+                let b = s.routing.bus(x.bus)?;
+                Some((x.bus, b.name.clone(), x.level, x.pre))
+            };
+            list.iter().filter_map(one).collect()
+        };
+        let bus = |b: &Bus, lane, depth, folded, name: &str| Strip {
+            lane,
+            name: name.into(),
+            depth,
+            folded,
+            gain: b.gain as f64,
+            pan: b.pan as f64,
+            mute: b.mute,
+            solo: b.solo,
+            output: self.output_name(b.output),
+            group: String::new(),
+            sends: sends(&b.sends),
+            inserts: inserts_of(&[], &b.effects),
+        };
+        let mut strips: Vec<Strip> = vec![];
+        for l in &self.arrange.rows {
+            match l.row {
+                Row::Track(i) => {
+                    let l_ = &s.tracks[i].lane;
+                    let mut inserts = inserts_of(&l_.chain, &l_.sound);
+                    if !l_.modular.nodes.is_empty() {
+                        inserts.insert(
+                            0,
+                            Insert {
+                                slot: Slot::Patch,
+                                name: "Patch".into(),
+                                on: l_.modular.enabled,
+                            },
+                        );
+                    }
+                    if let Some(p) = &l_.plugin {
+                        inserts.insert(
+                            0,
+                            Insert {
+                                slot: Slot::Plugin,
+                                name: p.name(),
+                                on: !l_.bypass,
+                            },
+                        );
+                    }
+                    strips.push(Strip {
+                        lane: Lane::Track(i),
+                        name: l_.name.clone(),
+
+                        depth: l.depth,
+                        folded: None,
+                        gain: l_.volume,
+                        pan: l_.pan,
+                        mute: l_.mute,
+                        solo: l_.solo,
+                        output: self.output_name(l_.routing.output),
+                        group: match (l_.bus, l_.duck) {
+                            (true, _) => format!("Group {}", l_.group as u16 + 1),
+                            (_, true) => format!("Ducks {}", l_.group as u16 + 1),
+                            _ => String::new(),
+                        },
+                        sends: sends(&l_.routing.sends),
+                        inserts,
+                    });
+                }
+                Row::Folder(k) => {
+                    let f = &s.folders[k];
+                    let plain = Bus::default();
+                    let own = s.routing.bus(f.bus);
+                    let lane = Lane::Folder(k, own.map_or(0, |b| b.id));
+                    let b = own.unwrap_or(&plain);
+                    strips.push(bus(b, lane, l.depth, Some(f.folded), &f.name));
+                }
+            }
+        }
+        for b in &s.routing.buses {
+            if !s.folders.iter().any(|f| f.bus == b.id) {
+                strips.push(bus(b, Lane::Bus(b.id), 0, None, &b.name));
+            }
+        }
+        let m = &mut self.mixer;
+        m.strips = strips;
+        // As many as were drawn last.
+        let drawn = |h: &&Hit| matches!(h.action, Strip(Part::Select(_)));
+        let n = self.hits.iter().filter(drawn).count();
+        if n > 0 {
+            m.shown = n;
+        }
+        m.at = m.at.min(m.strips.len());
+        m.left = m.left.min(m.strips.len().saturating_sub(m.shown.max(1)));
+        // The selected track and the strip with the focus are one thing.
+        let here = match self.focus_row() {
+            Row::Track(i) => Lane::Track(i),
+            Row::Folder(k) => {
+                let id = self.now.session.folders[k].bus;
+                Lane::Folder(k, id)
+            }
+        };
+        let m = &mut self.mixer;
+        let moved = m.here.replace(here) != Some(here);
+        let row = m.strips.get(m.at).map(|s| s.lane);
+        let on_row = matches!(row, Some(Lane::Track(_) | Lane::Folder(..)));
+        if (on_row || moved) && row != Some(here) {
+            if let Some(n) = m.strips.iter().position(|s| s.lane == here) {
+                m.at = n;
+                self.mixer_reveal();
+            }
+        }
+    }
+    fn mixer_reveal(&mut self) {
+        let m = &mut self.mixer;
+        let shown = m.shown.max(1);
+        if m.at < m.strips.len() {
+            m.left = m.left.min(m.at).max((m.at + 1).saturating_sub(shown));
+        }
+    }
+    /// The mixer is on show, in the panel or in the whole window.
+    pub(super) fn mixer_shown(&self) -> bool {
+        self.layout.mixing() || self.tab == Tab::Mixer
+    }
+    pub(super) fn mixer_ready(&self) -> bool {
+        self.mixer_shown() && !self.arrange.focus && !self.inspector.focus
+    }
+    /// Follow the meters. `fall` is what is left of a level since last time.
+    pub(super) fn mixer_tick(&mut self, fall: f32) {
+        let now = Instant::now();
+        let s = &self.now.session;
+        self.mixer.tracks.resize(s.tracks.len(), Level::default());
+        let play = self.play.as_ref();
+        for (i, l) in self.mixer.tracks.iter_mut().enumerate() {
+            let rms = play.map_or(0., |p| p.levels().track(i));
+            l.hear(self.peaks.get(i).copied().unwrap_or(0.), rms, fall, now);
+        }
+        let old = std::mem::take(&mut self.mixer.buses);
+        for (i, b) in s.routing.buses.iter().enumerate() {
+            let mut l = old
+                .iter()
+                .find(|x| x.0 == b.id)
+                .map_or(Level::default(), |x| x.1);
+            let peak = play.map_or(0., |p| {
+                let [a, b, _] = p.routing().bus(i);
+                a.max(b)
+            });
+            let rms = play.map_or(0., |p| p.levels().bus(i));
+            l.hear(peak, rms, fall, now);
+            self.mixer.buses.push((b.id, l));
+        }
+        let rms = play.map_or(0., |p| p.levels().master());
+        self.mixer.master.hear(self.master_peak, rms, fall, now);
+        if let Some(p) = play {
+            self.mixer.loud = p.levels().loud();
+        }
+    }
+    /// Something in the mixer still moves by itself.
+    pub(super) fn mixer_active(&self) -> bool {
+        let live = |l: &Level| l.hold > 0.001;
+        self.mixer_shown()
+            && (live(&self.mixer.master)
+                || self.mixer.tracks.iter().any(live)
+                || self.mixer.buses.iter().any(|b| live(&b.1)))
+    }
+
+    // ------------------------------------------------------------- pointer
+
+    /// The strip that was drawn at a place.
+    pub(super) fn strip_under(&self, x: f32, y: f32) -> Option<usize> {
+        self.hits.iter().find_map(|h| match h.action {
+            Strip(Part::Select(n)) if x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h => {
+                Some(n as usize)
+            }
+            _ => None,
+        })
+    }
+    /// A control of a track was pressed on its strip, which gets the focus.
+    pub(super) fn mixer_touch(&mut self, n: usize, a: Action) -> Result<()> {
+        self.mixer_select(n)?;
+        match a {
+            Volume(_) => self.mixer.spot = Spot::Volume,
+            Pan(_) => self.mixer.spot = Spot::Pan,
+            _ => {}
+        }
+        Ok(())
+    }
+    fn strip(&self, n: u16) -> Result<&Strip> {
+        self.mixer
+            .strips
+            .get(n as usize)
+            .context("This strip is gone")
+    }
+    /// The parameter that a part of the mixer sets.
+    pub(super) fn mixer_param(&self, part: Part) -> Option<(Owner, Param)> {
+        let owner = |n: u16| match self.mixer.strips.get(n as usize)?.lane {
+            Lane::Track(i) => Some(Owner::Track(i)),
+            Lane::Folder(_, 0) => None,
+            Lane::Folder(_, id) | Lane::Bus(id) => Some(Owner::Bus(id)),
+        };
+        Some(match part {
+            Part::Volume(n) => (owner(n)?, Param::Volume),
+            Part::Pan(n) => (owner(n)?, Param::Balance),
+            Part::Mute(n) => (owner(n)?, Param::Mute),
+            Part::Send(n, k) => {
+                let bus = self.mixer.strips.get(n as usize)?.sends.get(k as usize)?.0;
+                (owner(n)?, Param::Send(bus))
+            }
+            _ => return None,
+        })
+    }
+    /// What A automates while the mixer has the keys.
+    pub(super) fn mixer_focused(&self) -> Option<(Owner, Param)> {
+        let n = self.mixer.at as u16;
+        self.mixer_param(match self.mixer.spot {
+            Spot::Volume => Part::Volume(n),
+            Spot::Pan => Part::Pan(n),
+            Spot::Send(k) => Part::Send(n, k as u8),
+            _ => return None,
+        })
+    }
+    pub(super) fn mixer_select(&mut self, n: usize) -> Result<()> {
+        self.arrange.focus = false;
+        self.inspector.focus = false;
+        self.mixer.at = n.min(self.mixer.strips.len());
+        match self.mixer.strips.get(n).map(|s| s.lane) {
+            Some(Lane::Track(i)) => {
+                self.arrange.folder = None;
+                self.arrange.tracks.clear();
+                if i != self.now.track {
+                    self.action(Select(i))?;
+                }
+                self.arrange.on = On::Tracks;
+            }
+            Some(Lane::Folder(k, _)) => self.pick_folder(self.now.session.folders[k].id),
+            _ => self.arrange.folder = None,
+        }
+        self.mixer_reveal();
+        Ok(())
+    }
+    pub(super) fn mixer_press(&mut self, part: Part, hit: Hit, x: f32, y: f32) -> Result<()> {
+        let twice = self.wave.twice();
+        let n = match part {
+            Part::Select(n)
+            | Part::Volume(n)
+            | Part::Pan(n)
+            | Part::Mute(n)
+            | Part::Solo(n)
+            | Part::Arm(n)
+            | Part::Output(n)
+            | Part::Group(n)
+            | Part::Send(n, _)
+            | Part::AddSend(n)
+            | Part::Insert(n, _)
+            | Part::Power(n, _)
+            | Part::Fold(n) => Some(n),
+            _ => None,
+        };
+        if let Some(n) = n {
+            self.strip(n)?;
+            self.mixer_select(n as usize)?;
+        }
+        let spot = match part {
+            Part::Volume(_) => Some(Spot::Volume),
+            Part::Pan(_) => Some(Spot::Pan),
+            Part::Output(_) => Some(Spot::Output),
+            Part::Group(_) => Some(Spot::Group),
+            Part::Send(_, k) => Some(Spot::Send(k as usize)),
+            Part::Insert(_, k) | Part::Power(_, k) => Some(Spot::Insert(k as usize)),
+            _ => None,
+        };
+        self.mixer.spot = spot.unwrap_or(self.mixer.spot);
+        match part {
+            Part::Select(n) if twice => return self.mixer_name(n as usize),
+            Part::Select(_) => {}
+            Part::Volume(_) | Part::Pan(_) | Part::Send(..) if twice => return self.mixer_reset(),
+            Part::Volume(_) | Part::Pan(_) | Part::Send(..) | Part::Bar | Part::Insert(..) => {
+                if part != Part::Bar {
+                    ensure!(!self.capturing(), commands::TAKING);
+                }
+                self.mixer.grab = Some(Grab {
+                    part,
+                    from: (x, y),
+                    travel: match part {
+                        Part::Volume(_) => (hit.h - 24.).max(60.),
+                        Part::Pan(_) | Part::Send(..) => hit.w.max(20.),
+                        _ => hit.w.max(1.),
+                    },
+                    base: self.now.clone(),
+                    changed: false,
+                    over: None,
+                    next: None,
+                });
+                if part == Part::Bar {
+                    self.mixer_motion(x, y);
+                }
+            }
+            Part::Mute(_) => return self.mixer_do(Key::Mute),
+            Part::Solo(_) => return self.mixer_do(Key::Solo),
+            Part::Arm(_) => return self.mixer_do(Key::Arm),
+            Part::Output(_) | Part::Group(_) => return self.mixer_do(Key::Turn(1)),
+            Part::AddSend(_) => return self.mixer_do(Key::AddSend),
+            Part::Power(..) => return self.mixer_do(Key::Bypass),
+            Part::Fold(_) => return self.mixer_do(Key::Fold),
+            Part::Clip(_) => self.clear_marks(true, false),
+            Part::Loud => self.clear_marks(false, true),
+            Part::Device(input) => return self.device_step(input, 1),
+            Part::Master => self.mixer.at = self.mixer.strips.len(),
+        }
+        Ok(())
+    }
+    /// Forget which strips went over full scale, and begin the loudness again.
+    fn clear_marks(&mut self, clips: bool, loud: bool) {
+        let m = &mut self.mixer;
+        if clips {
+            m.tracks.iter_mut().for_each(|l| l.clip = false);
+            m.buses.iter_mut().for_each(|l| l.1.clip = false);
+            m.master.clip = false;
+            self.status = "Clip marks cleared".into();
+        }
+        if loud {
+            m.loud = Loud::default();
+            if let Some(p) = &self.play {
+                p.levels().restart();
+            }
+            self.status = "Loudness starts again".into();
+        }
+    }
+    pub(super) fn mixer_motion(&mut self, x: f32, y: f32) -> bool {
+        let Some(g) = &mut self.mixer.grab else {
+            return false;
+        };
+        let (dx, dy) = (x - g.from.0, g.from.1 - y);
+        if g.part == Part::Bar {
+            let bar = Action::Strip(Part::Bar);
+            if let Some(h) = self.hits.iter().find(|h| h.action == bar) {
+                let m = &mut self.mixer;
+                let all = m.strips.len().max(1) as f32;
+                let mid = (x - h.x) / h.w.max(1.) * all - m.shown as f32 / 2.;
+                let last = m.strips.len().saturating_sub(m.shown.max(1));
+                m.left = (mid.round().max(0.) as usize).min(last);
+            }
+            return true;
+        }
+        if !g.changed && dx.abs().max(dy.abs()) < 2. {
+            return true;
+        }
+        if let Part::Insert(n, k) = g.part {
+            // Over another insert of the same kind it would take that place.
+            let over = self.hits.iter().find_map(|h| match h.action {
+                Action::Strip(Part::Insert(m, to))
+                    if m == n && y >= h.y && y < h.y + h.h && to != k =>
+                {
+                    Some(to)
+                }
+                _ => None,
+            });
+            g.over = over;
+            return true;
+        }
+        g.changed = true;
+        let (part, travel, base) = (g.part, g.travel, g.base.session.clone());
+        let fine = if self.midi.roll.mods.shift { 0.1 } else { 1. };
+        let Some((owner, param)) = self.mixer_param(part) else {
+            return true;
+        };
+        let Some(old) = auto::read(&base, owner, &param) else {
+            return true;
+        };
+        let by = match part {
+            Part::Volume(_) => dy / travel,
+            // Sends and pans are drawn as short bars from left to right.
+            _ => dx / travel + dy / 200.,
+        };
+        let v = (old + by * fine).clamp(0., 1.);
+        let _ = auto::write(&mut self.now.session, owner, &param, v);
+        let level = matches!(param, Param::Volume | Param::Balance);
+        if level && matches!(owner, Owner::Track(_)) {
+            self.update_mix();
+            return true;
+        }
+        // Buses and sends are part of the graph. A new one follows the hand as
+        // often as it can be made without falling behind.
+        let g = self.mixer.grab.as_mut().unwrap();
+        let now = Instant::now();
+        if self.play.is_some() && !self.live.running && g.next.is_none_or(|t| now >= t) {
+            let done = self.rebuild();
+            let took = now.elapsed();
+            if let Some(g) = &mut self.mixer.grab {
+                g.next = Some(now + took * 6 + std::time::Duration::from_millis(60));
+            }
+            if done.is_err() {
+                return true;
+            }
+        }
+        true
+    }
+    pub(super) fn mixer_release(&mut self) -> Result<bool> {
+        let Some(g) = self.mixer.grab.take() else {
+            return Ok(false);
+        };
+        if let (Part::Insert(n, k), Some(to)) = (g.part, g.over) {
+            self.mixer_carry(n as usize, k as usize, to as usize)?;
+            return Ok(true);
+        }
+        if let (Part::Insert(..), false) = (g.part, g.changed) {
+            self.mixer_do(Key::Open)?;
+            return Ok(true);
+        }
+        if g.changed {
+            let tracks = matches!(self.strip_lane(g.part), Some(Lane::Track(_)));
+            let fader = matches!(g.part, Part::Volume(_) | Part::Pan(_));
+            self.commit(g.base);
+            if tracks && fader {
+                self.update_mix();
+            } else {
+                self.rebuild()?;
+            }
+        }
+        Ok(true)
+    }
+    fn strip_lane(&self, part: Part) -> Option<Lane> {
+        let n = match part {
+            Part::Volume(n) | Part::Pan(n) | Part::Send(n, _) => n,
+            _ => return None,
+        };
+        self.mixer.strips.get(n as usize).map(|s| s.lane)
+    }
+    /// The right button lowers, or goes back one.
+    pub(super) fn mixer_secondary(&mut self, part: Part) -> Result<()> {
+        let n = match part {
+            Part::Output(n) | Part::Group(n) | Part::Send(n, _) | Part::Insert(n, _) => n,
+            Part::Volume(n) | Part::Pan(n) => n,
+            Part::Device(input) => return self.device_step(input, -1),
+            _ => return Ok(()),
+        };
+        self.strip(n)?;
+        self.mixer_select(n as usize)?;
+        match part {
+            Part::Output(_) => self.mixer.spot = Spot::Output,
+            Part::Group(_) => self.mixer.spot = Spot::Group,
+            Part::Send(_, k) => {
+                // A send has a level to drag and a tap to change.
+                self.mixer.spot = Spot::Send(k as usize);
+                return self.mixer_do(Key::Tap);
+            }
+            Part::Insert(_, k) => {
+                self.mixer.spot = Spot::Insert(k as usize);
+                return self.mixer_do(Key::Bypass);
+            }
+            Part::Volume(_) => {
+                self.mixer.spot = Spot::Volume;
+                return self.mixer_reset();
+            }
+            _ => {
+                self.mixer.spot = Spot::Pan;
+                return self.mixer_reset();
+            }
+        }
+        self.mixer_do(Key::Turn(-1))
+    }
+    pub(super) fn mixer_wheel(&mut self, across: f32, up: f32) {
+        let m = &mut self.mixer;
+        let last = m.strips.len().saturating_sub(m.shown.max(1)) as i64;
+        let by = across - up;
+        m.left = (m.left as i64 + by.round() as i64).clamp(0, last) as usize;
+    }
+
+    // ---------------------------------------------------------------- keys
+
+    fn spots(&self) -> Vec<Spot> {
+        let mut all = vec![Spot::Volume];
+        if let Some(s) = self.mixer.strips.get(self.mixer.at) {
+            if s.sounds() {
+                all.extend([Spot::Pan, Spot::Output]);
+                if matches!(s.lane, Lane::Track(_)) {
+                    all.push(Spot::Group);
+                }
+                all.extend((0..s.sends.len()).map(Spot::Send));
+                all.extend((0..s.inserts.len()).map(Spot::Insert));
+            }
+        }
+        all
+    }
+    fn mixer_say(&mut self) {
+        self.mixer_refresh();
+        let m = &self.mixer;
+        let Some(s) = m.strips.get(m.at) else {
+            let db = 20. * self.now.session.master.max(1e-5).log10();
+            self.status = format!("Master • {db:.1} dB   Up and Down change it");
+            return;
+        };
+        let db = |g: f64| match g < 1e-4 {
+            true => "-inf dB".to_string(),
+            false => format!("{:.1} dB", 20. * g.log10() + 0.),
+        };
+        let what = match m.spot {
+            Spot::Volume => format!("Volume {}", db(s.gain)),
+            Spot::Pan => format!("Pan {:.0}", s.pan * 100.),
+            Spot::Output => format!("Output {}", s.output),
+            Spot::Group => match s.group.as_str() {
+                "" => "No group".into(),
+                g => g.to_string(),
+            },
+            Spot::Send(k) => s.sends.get(k).map_or("No send".into(), |x| {
+                let tap = if x.3 { "before" } else { "after" };
+                format!("Send to {} {}, {tap} the fader", x.1, db(x.2 as f64))
+            }),
+            Spot::Insert(k) => s.inserts.get(k).map_or("No insert".into(), |x| {
+                format!("{} {}", x.name, if x.on { "on" } else { "off" })
+            }),
+        };
+        self.status = format!("{} • {what}", s.name);
+    }
+    pub fn mixer_do(&mut self, k: Key) -> Result<()> {
+        let n = self.mixer.at;
+        let strip = self.mixer.strips.get(n).cloned();
+        let views = matches!(
+            k,
+            Key::Strip(_) | Key::Edge(_) | Key::Spot(_) | Key::Open | Key::Fold | Key::Clear
+        );
+        if !views {
+            ensure!(!self.capturing(), commands::TAKING);
+            let level = matches!(k, Key::Turn(_) | Key::Fine(_) | Key::Mute | Key::Solo);
+            ensure!(!self.live.running || level, commands::LIVE);
+        }
+        match k {
+            Key::Strip(d) => {
+                let last = self.mixer.strips.len() as i64;
+                let to = (n as i64 + d as i64).clamp(0, last) as usize;
+                self.mixer_select(to)?;
+                if !self.spots().contains(&self.mixer.spot) {
+                    self.mixer.spot = Spot::Volume;
+                }
+            }
+            Key::Edge(end) => {
+                let to = if end { self.mixer.strips.len() } else { 0 };
+                self.mixer_select(to)?;
+            }
+            Key::Spot(d) => {
+                let all = self.spots();
+                let at = all.iter().position(|s| *s == self.mixer.spot).unwrap_or(0);
+                let next = (at as i32 + d).rem_euclid(all.len() as i32);
+                self.mixer.spot = all[next as usize];
+            }
+            Key::Turn(d) | Key::Fine(d) => {
+                let fine = matches!(k, Key::Fine(_));
+                self.mixer_turn(d, fine)?;
+            }
+            Key::Mute | Key::Solo => {
+                let s = strip.context("The master has no mute or solo")?;
+                match (s.lane, k) {
+                    (Lane::Track(i), Key::Mute) => self.action(Mute(i))?,
+                    (Lane::Track(i), _) => self.action(Solo(i))?,
+                    _ => {
+                        let id = s.bus().context("This folder has no bus")?;
+                        let label = if k == Key::Mute {
+                            "Mute bus"
+                        } else {
+                            "Solo bus"
+                        };
+                        self.bus_change(id, label, |b| {
+                            let on = if k == Key::Mute {
+                                &mut b.mute
+                            } else {
+                                &mut b.solo
+                            };
+                            *on = !*on;
+                            Ok(())
+                        })?;
+                    }
+                }
+            }
+            Key::Arm => match strip.map(|s| s.lane) {
+                Some(Lane::Track(i)) => {
+                    self.grid_tidy();
+                    return self.arm(i);
+                }
+                _ => anyhow::bail!("Only tracks can be armed"),
+            },
+            Key::Fold => {
+                let s = strip.context("Select a folder first")?;
+                let Lane::Folder(k, _) = s.lane else {
+                    anyhow::bail!("Select a folder first");
+                };
+                let id = self.now.session.folders[k].id;
+                return self.fold_toggle(id);
+            }
+            Key::Reset => return self.mixer_reset(),
+            Key::Clear => {
+                self.clear_marks(true, true);
+                return Ok(());
+            }
+            Key::AddSend => {
+                let s = strip.context("The master has no sends")?;
+                let owner = s.lane;
+                self.arrange_change("Add send", |s| add_send(s, owner))?;
+                self.mixer_refresh();
+                let sends = self.mixer.strips.get(n).map_or(0, |s| s.sends.len());
+                self.mixer.spot = Spot::Send(sends.saturating_sub(1));
+            }
+            Key::RemoveSend | Key::Tap => {
+                let s = strip.context("Select a send first")?;
+                let Spot::Send(at) = self.mixer.spot else {
+                    anyhow::bail!("Select a send first");
+                };
+                let bus = s.sends.get(at).context("Select a send first")?.0;
+                let lane = s.lane;
+                let label = if k == Key::Tap {
+                    "Send tap"
+                } else {
+                    "Remove send"
+                };
+                self.arrange_change(label, |s| {
+                    let list = sends_mut(s, lane)?;
+                    if k == Key::Tap {
+                        let x = list.iter_mut().find(|x| x.bus == bus);
+                        let x = x.context("This send is gone")?;
+                        x.pre = !x.pre;
+                    } else {
+                        list.retain(|x| x.bus != bus);
+                    }
+                    Ok(())
+                })?;
+                if k == Key::RemoveSend {
+                    self.mixer.spot = Spot::Volume;
+                }
+            }
+            Key::Bypass => {
+                let s = strip.context("Select an insert first")?;
+                let Spot::Insert(at) = self.mixer.spot else {
+                    anyhow::bail!("Select an insert first");
+                };
+                let slot = s.inserts.get(at).context("Select an insert first")?.slot;
+                let lane = s.lane;
+                self.arrange_change("Insert on or off", |s| {
+                    let (sound, track) = rack_of(s, lane)?;
+                    match (slot, track) {
+                        (Slot::Module(k), _) => {
+                            let m = sound.modules.get_mut(k).context("This insert is gone")?;
+                            // One that is silent because all are switched off is
+                            // switched on together with them.
+                            m.on = !(m.on && sound.enabled);
+                            sound.enabled |= m.on;
+                        }
+                        (Slot::Patch, Some((.., patch))) => patch.enabled = !patch.enabled,
+                        (Slot::Device(k), Some((chain, ..))) => {
+                            let d = chain.get_mut(k).context("This insert is gone")?;
+                            d.enabled = !d.enabled;
+                        }
+                        (Slot::Plugin, Some((_, bypass, _))) => *bypass = !*bypass,
+                        _ => anyhow::bail!("This insert is gone"),
+                    }
+                    Ok(())
+                })?;
+            }
+            Key::Carry(d) => {
+                let Spot::Insert(at) = self.mixer.spot else {
+                    anyhow::bail!("Select an insert first");
+                };
+                let to = at as i32 + d;
+                ensure!(to >= 0, "Already the first insert");
+                self.mixer_carry(n, at, to as usize)?;
+                self.mixer.spot = Spot::Insert(to as usize);
+            }
+            Key::Open => {
+                let s = strip.context("Select an insert first")?;
+                let Spot::Insert(at) = self.mixer.spot else {
+                    anyhow::bail!("Select an insert first");
+                };
+                let slot = s.inserts.get(at).context("Select an insert first")?.slot;
+                return self.open_insert(s.lane, slot);
+            }
+        }
+        self.mixer_say();
+        Ok(())
+    }
+    /// Show the page where an insert is edited.
+    fn open_insert(&mut self, lane: Lane, slot: Slot) -> Result<()> {
+        if self.layout.mixing() {
+            self.layout_show(layout::Kind::Arrange)?;
+        }
+        match (lane, slot) {
+            (Lane::Track(_), Slot::Device(k)) => {
+                self.mix.set_device(k);
+                self.action(Action::Tab(Tab::Devices))?;
+            }
+            (Lane::Track(i), Slot::Module(k)) => {
+                let s = &self.now.session.tracks[i].lane.sound;
+                self.open_device(outer(s, k)?)?;
+            }
+            (Lane::Track(_), Slot::Patch) => self.action(Action::Tab(Tab::Tools(11)))?,
+            (Lane::Track(_), Slot::Plugin) => {
+                self.show_control(controls::Sheet::Mix, "Plugin", "Bypass")?;
+            }
+            (Lane::Folder(_, id) | Lane::Bus(id), slot) => {
+                let b = self.now.session.routing.bus(id);
+                let b = b.context("This folder has no bus")?;
+                let Slot::Module(k) = slot else {
+                    anyhow::bail!("This insert is gone");
+                };
+                let at = outer(&b.effects, k)?;
+                self.open_bus_device(id, at)?;
+            }
+        }
+        self.status = "Insert opened   •   2 returns to the mixer".into();
+        Ok(())
+    }
+    fn mixer_carry(&mut self, n: usize, from: usize, to: usize) -> Result<()> {
+        let s = self.mixer.strips.get(n).context("This strip is gone")?;
+        let slot = |k: usize| s.inserts.get(k).map(|i| i.slot);
+        let (a, b) = (slot(from), slot(to));
+        let lane = s.lane;
+        let words = "Modules stay before devices. Move it among its own kind";
+        let (a, b) = a.zip(b).context("Already the last insert")?;
+        self.arrange_change("Move insert", |s| {
+            let (sound, track) = rack_of(s, lane)?;
+            match (a, b, track) {
+                (Slot::Module(a), Slot::Module(b), _) => {
+                    let m = sound.modules.remove(a);
+                    sound.modules.insert(b, m);
+                }
+                (Slot::Device(a), Slot::Device(b), Some((chain, ..))) => {
+                    let d = chain.remove(a);
+                    chain.insert(b, d);
+                }
+                _ => anyhow::bail!(words),
+            }
+            Ok(())
+        })
+    }
+    fn bus_change(
+        &mut self,
+        id: u16,
+        label: &str,
+        edit: impl FnOnce(&mut Bus) -> Result<()>,
+    ) -> Result<()> {
+        self.arrange_change(label, |s| {
+            let b = s.routing.buses.iter_mut().find(|b| b.id == id);
+            edit(b.context("This bus is gone")?)
+        })
+    }
+    /// Turn the part with the focus by a step.
+    fn mixer_turn(&mut self, d: i32, fine: bool) -> Result<()> {
+        let n = self.mixer.at;
+        let by = if fine { 0.1 } else { 1. } * d as f64;
+        let louder = |g: f64| {
+            let db = 20. * g.max(1e-4).log10() + by;
+            if db < -72. {
+                0.
+            } else {
+                10f64.powf(db / 20.).min(2.)
+            }
+        };
+        let Some(s) = self.mixer.strips.get(n) else {
+            let base = self.now.clone();
+            let m = louder(self.now.session.master as f64).min(1.5);
+            self.now.session.master = m as f32;
+            self.commit(base);
+            self.update_mix();
+            return Ok(());
+        };
+        let lane = s.lane;
+        match self.mixer.spot {
+            Spot::Volume | Spot::Pan | Spot::Send(_) => {
+                let (owner, param) = self.mixer_focused().context("This folder has no bus")?;
+                let info = auto::info(&self.now.session, owner, &param);
+                let scale = info.context("This control is gone")?.scale;
+                let now = auto::read(&self.now.session, owner, &param).unwrap_or(0.);
+                let next = match self.mixer.spot {
+                    Spot::Pan => (now as f64 + by * 0.025).clamp(0., 1.) as f32,
+                    _ => scale.norm(louder(scale.plain(now))),
+                };
+                let base = self.now.clone();
+                auto::write(&mut self.now.session, owner, &param, next)?;
+                self.commit(base);
+                match (lane, self.mixer.spot) {
+                    (Lane::Track(_), Spot::Volume | Spot::Pan) => self.update_mix(),
+                    _ => self.rebuild()?,
+                }
+                Ok(())
+            }
+            Spot::Output => match lane {
+                Lane::Track(_) => {
+                    self.arrange.folder = None;
+                    self.inspect_step(Field::Output, d)
+                }
+                Lane::Folder(_, id) | Lane::Bus(id) => {
+                    let s = &self.now.session;
+                    let now = s.routing.bus(id).map_or(Output::Master, |b| b.output);
+                    let next = self.next_output(s, now, d, Some(id))?;
+                    self.bus_change(id, "Bus output", |b| {
+                        b.output = next;
+                        Ok(())
+                    })
+                }
+            },
+            Spot::Group => {
+                ensure!(matches!(lane, Lane::Track(_)), "Only tracks have groups");
+                self.inspect_step(Field::Group, d)
+            }
+            Spot::Insert(_) => self.mixer_do(Key::Bypass),
+        }
+    }
+    /// Unity gain, or the middle.
+    fn mixer_reset(&mut self) -> Result<()> {
+        let n = self.mixer.at;
+        if n == self.mixer.strips.len() {
+            let base = self.now.clone();
+            self.now.session.master = 1.;
+            self.commit(base);
+            self.update_mix();
+            return Ok(());
+        }
+        let (owner, param) = self
+            .mixer_focused()
+            .context("Move to a fader, a pan or a send first")?;
+        let info = auto::info(&self.now.session, owner, &param);
+        let scale = info.context("This control is gone")?.scale;
+        let plain = if self.mixer.spot == Spot::Pan { 0. } else { 1. };
+        let base = self.now.clone();
+        auto::write(&mut self.now.session, owner, &param, scale.norm(plain))?;
+        self.commit(base);
+        self.rebuild()?;
+        self.update_mix();
+        self.mixer_say();
+        Ok(())
+    }
+    fn mixer_name(&mut self, n: usize) -> Result<()> {
+        let s = self.mixer.strips.get(n).context("This strip is gone")?;
+        let name = s.name.clone();
+        match s.lane {
+            Lane::Bus(id) => {
+                self.enter(entry::What::Bus(id), "Name of this bus", name, "");
+                Ok(())
+            }
+            _ => self.rename_row(),
+        }
+    }
+    pub(super) fn mixer_refusal(&self, k: Key) -> Option<&'static str> {
+        let m = &self.mixer;
+        let s = m.strips.get(m.at);
+        let views = matches!(
+            k,
+            Key::Strip(_) | Key::Edge(_) | Key::Spot(_) | Key::Open | Key::Fold | Key::Clear
+        );
+        if !views && self.capturing() {
+            return Some(commands::TAKING);
+        }
+        let level = matches!(
+            k,
+            Key::Turn(_) | Key::Fine(_) | Key::Mute | Key::Solo | Key::Arm
+        );
+        if self.live.running && !views && !level {
+            return Some(commands::LIVE);
+        }
+        let insert = matches!(m.spot, Spot::Insert(_));
+        match k {
+            Key::Mute | Key::Solo | Key::AddSend if s.is_none() => Some("Select a strip first"),
+            Key::Mute | Key::Solo | Key::AddSend if s.is_some_and(|s| !s.sounds()) => {
+                Some("This folder has no bus")
+            }
+            Key::AddSend if self.now.session.routing.buses.len() >= routing::MAX_BUSES => {
+                Some("All buses are in use")
+            }
+            Key::Arm if !s.is_some_and(|s| matches!(s.lane, Lane::Track(_))) => {
+                Some("Only tracks can be armed")
+            }
+            Key::Fold if !s.is_some_and(|s| matches!(s.lane, Lane::Folder(..))) => {
+                Some("Select a folder first")
+            }
+            Key::Bypass | Key::Open if s.is_none() || !insert => Some("Select an insert first"),
+            Key::Carry(_) if s.is_none() || !insert => Some("Select an insert first"),
+            Key::RemoveSend | Key::Tap if s.is_none() || !matches!(m.spot, Spot::Send(_)) => {
+                Some("Select a send first")
+            }
+            _ => None,
+        }
+    }
+}
+fn sends_mut(s: &mut Session, lane: Lane) -> Result<&mut Vec<Send>> {
+    match lane {
+        Lane::Track(i) => {
+            let t = s.tracks.get_mut(i).context("This track is gone")?;
+            Ok(&mut t.lane.routing.sends)
+        }
+        Lane::Folder(_, id) | Lane::Bus(id) => {
+            let b = s.routing.buses.iter_mut().find(|b| b.id == id);
+            Ok(&mut b.context("This folder has no bus")?.sends)
+        }
+    }
+}
+/// Feed the next bus that nothing keeps from being fed, or a new return.
+fn add_send(s: &mut Session, lane: Lane) -> Result<()> {
+    let old: Vec<u16> = sends_mut(s, lane)?.iter().map(|x| x.bus).collect();
+    ensure!(old.len() < MAX_SENDS, "Up to {MAX_SENDS} sends");
+    let folders: Vec<u16> = s.folders.iter().map(|f| f.bus).collect();
+    // Returns before the buses of folders, which already hold tracks.
+    let mut ids: Vec<u16> = s.routing.buses.iter().map(|b| b.id).collect();
+    ids.sort_by_key(|id| folders.contains(id));
+    let own = match lane {
+        Lane::Folder(_, id) | Lane::Bus(id) => id,
+        Lane::Track(_) => 0,
+    };
+    for bus in ids {
+        if old.contains(&bus) || bus == own || folders.contains(&bus) {
+            continue;
+        }
+        let mut trial = s.clone();
+        let send = Send {
+            bus,
+            level: 0.5,
+            pre: false,
+        };
+        sends_mut(&mut trial, lane)?.push(send);
+        if routing::check(&trial).is_ok() {
+            *s = trial;
+            return Ok(());
+        }
+    }
+    let n = s.routing.buses.len() + 1;
+    let bus = s.routing.add(&format!("Return {n}"))?;
+    sends_mut(s, lane)?.push(Send {
+        bus,
+        level: 0.5,
+        pre: false,
+    });
+    Ok(())
+}
+/// The place in reading order, which counts those inside splits, of a device
+/// outside of them.
+fn outer(s: &audio::sound::Patch, k: usize) -> Result<usize> {
+    let id = s.modules.get(k).context("This insert is gone")?.id;
+    s.index_of(id).context("This insert is gone")
+}
+type Rack<'a> = (
+    &'a mut audio::sound::Patch,
+    Option<(
+        &'a mut Vec<Device>,
+        &'a mut bool,
+        &'a mut audio::modular::Patch,
+    )>,
+);
+fn rack_of(s: &mut Session, lane: Lane) -> Result<Rack<'_>> {
+    match lane {
+        Lane::Track(i) => {
+            let l = &mut s.tracks.get_mut(i).context("This track is gone")?.lane;
+            let track = (&mut l.chain, &mut l.bypass, &mut l.modular);
+            Ok((&mut l.sound, Some(track)))
+        }
+        Lane::Folder(_, id) | Lane::Bus(id) => {
+            let b = s.routing.buses.iter_mut().find(|b| b.id == id);
+            Ok((&mut b.context("This folder has no bus")?.effects, None))
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "mixer_tests.rs"]
+mod tests;

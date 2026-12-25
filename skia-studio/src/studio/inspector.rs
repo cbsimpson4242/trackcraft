@@ -1,0 +1,1541 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The panel at the left: properties of whatever is selected, as rows that can
+//! be stepped, dragged and typed into. With several clips, notes or tracks
+//! selected, a row says whether they agree, and an edit reaches all of them.
+//! Stepping keeps the differences between them, typing makes them equal.
+use super::{arrange::On, Change as Operate, *};
+use crate::audio::routing::Output;
+use session::{
+    folders::{Row as Line, MAX_HUE},
+    launcher::{Quantum, MAX_COLOR},
+    level::MAX_GAIN,
+    notefx::Occurrence,
+    Clip as Region, Note,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    // Track, folder and bus
+    Name,
+    Color,
+    Input,
+    Output,
+    Monitor,
+    Arm,
+    Group,
+    Volume,
+    Pan,
+    Mute,
+    Solo,
+    Height,
+    Bus,
+    // Clip
+    ClipName,
+    ClipColor,
+    Start,
+    Length,
+    Offset,
+    Gain,
+    FadeIn,
+    FadeOut,
+    Stretch,
+    Silent,
+    LoopOn,
+    LaunchAt,
+    LaunchMode,
+    // Notes
+    Pitch,
+    Velocity,
+    At,
+    For,
+    Chance,
+    Repeats,
+    When,
+    NoteMute,
+    // Devices
+    Instrument,
+    Preset,
+    Device,
+    Power,
+    Amount,
+    /// All sound devices together, one of them by its lasting address, and the
+    /// modular patch.
+    Sound,
+    Module(u16),
+    Patch,
+    Plugin,
+}
+/// Parts of the panel that can be pointed at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// A row in view, by its place in the list.
+    Row(usize),
+    /// The panel where no row is.
+    Panel,
+    /// Hides the panel, or brings it back.
+    Fold,
+    /// The edge that sets its width.
+    Edge,
+}
+pub struct Row {
+    pub field: Field,
+    pub section: &'static str,
+    pub label: &'static str,
+    pub value: String,
+    /// The selected ones do not agree.
+    pub mixed: bool,
+    /// Typing works here.
+    pub typed: bool,
+    /// Switched on, for rows that are switches.
+    pub on: bool,
+    /// Colour to show beside the value.
+    pub color: Option<Tint>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tint {
+    /// Colour of a track or folder, and the place it falls back to.
+    Track(u8, usize),
+    Folder(u8),
+    Clip(u8, u8, usize),
+}
+#[derive(Default)]
+pub struct Inspector {
+    pub rows: Vec<Row>,
+    /// Row with the focus while the panel has the keys.
+    pub at: usize,
+    pub focus: bool,
+    pub top: usize,
+    grab: Option<Grab>,
+}
+struct Grab {
+    field: Field,
+    from: (f32, f32),
+    base: Revision,
+    /// Steps taken so far.
+    steps: i32,
+    /// Width of the panel when its edge was taken.
+    edge: Option<f32>,
+}
+/// What an edit does to a value.
+#[derive(Clone, Debug, PartialEq)]
+enum Change {
+    Step(i32, bool),
+    Set(String),
+}
+
+/// Whether all values are the same, and the first of them in words.
+fn agree<T: PartialEq>(
+    mut all: impl Iterator<Item = T>,
+    show: impl Fn(&T) -> String,
+) -> (String, bool) {
+    let Some(first) = all.next() else {
+        return (String::new(), false);
+    };
+    let mixed = all.any(|x| x != first);
+    (show(&first), mixed)
+}
+fn decibels(x: f64) -> String {
+    match x < 0.0005 {
+        true => "-inf dB".into(),
+        false => format!("{:.1} dB", (200. * x.log10()).round() / 10. + 0.),
+    }
+}
+fn pan_name(p: f64) -> String {
+    match (p * 100.).round() as i32 {
+        0 => "Centre".into(),
+        n if n < 0 => format!("{} L", -n),
+        n => format!("{n} R"),
+    }
+}
+fn on_off(on: bool) -> String {
+    if on { "On" } else { "Off" }.into()
+}
+/// A typed number, with whatever unit was typed after it.
+fn number(text: &str) -> Result<(f64, String)> {
+    let text = text.trim().replace(',', ".").replace('−', "-");
+    let end = text
+        .find(|c: char| !(c.is_ascii_digit() || "+-.".contains(c)))
+        .unwrap_or(text.len());
+    let n: f64 = text[..end]
+        .parse()
+        .map_err(|_| anyhow::anyhow!("Type a number"))?;
+    ensure!(n.is_finite(), "Type a number");
+    Ok((n, text[end..].trim().to_lowercase()))
+}
+/// Decibels as linear gain, up to `most`. "-inf" and "off" are silence.
+fn gain(text: &str, most: f64) -> Result<f64> {
+    let low = text.trim().to_lowercase();
+    if ["-inf", "off", "-inf db"].contains(&low.as_str()) {
+        return Ok(0.);
+    }
+    let (n, unit) = number(text)?;
+    let g = match unit.as_str() {
+        "%" => n / 100.,
+        "" | "db" => 10f64.powf(n / 20.),
+        _ => anyhow::bail!("Type a level such as -6 dB"),
+    };
+    Ok(g.clamp(0., most))
+}
+fn pan(text: &str) -> Result<f64> {
+    let low = text.trim().to_lowercase();
+    if low.starts_with('c') {
+        return Ok(0.);
+    }
+    let (n, side) = number(&low)?;
+    let n = match side.as_str() {
+        "l" | "left" => -n.abs(),
+        "r" | "right" | "" | "%" => n,
+        _ => anyhow::bail!("Type a place such as 30 L"),
+    };
+    Ok((n / 100.).clamp(-1., 1.))
+}
+fn color_name(c: u8) -> String {
+    if c == 0 {
+        "Automatic".into()
+    } else {
+        format!("{c}")
+    }
+}
+/// "off" and "on", or anything that begins like them.
+fn switch(text: &str) -> Result<bool> {
+    match text.trim().to_lowercase().as_str() {
+        "on" | "yes" | "1" => Ok(true),
+        "off" | "no" | "0" => Ok(false),
+        _ => anyhow::bail!("Type on or off"),
+    }
+}
+const KEYS: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+fn key_name(k: u8) -> String {
+    format!("{}{}", KEYS[k as usize % 12], k as i32 / 12 - 1)
+}
+/// "C#4" or a MIDI key number.
+fn key(text: &str) -> Result<u8> {
+    let text = text.trim();
+    if let Ok(n) = text.parse::<u8>() {
+        ensure!(n < 128, "Keys go from 0 to 127");
+        return Ok(n);
+    }
+    let up = text.to_uppercase();
+    let split = up.find(|c: char| c == '-' || c.is_ascii_digit());
+    let (name, octave) = up.split_at(split.context("Type a key such as C4")?);
+    let at = KEYS.iter().position(|k| *k == name);
+    let at = at.context("Type a key such as C4")? as i32;
+    let n = (octave.parse::<i32>().context("Type a key such as C4")? + 1) * 12 + at;
+    ensure!((0..128).contains(&n), "Keys go from C-1 to G9");
+    Ok(n as u8)
+}
+
+impl Session {
+    /// Bar, beat and sixteenth of a frame.
+    pub(super) fn position(&self, frame: u64) -> String {
+        let s = self.section(frame);
+        let beat = RATE as f64 * 60. / s.bpm.max(1) as f64;
+        let six = ((frame.saturating_sub(s.frame) as f64 + 1.) / beat * 4.) as u64;
+        let meter = s.meter.max(1) as u64;
+        let (bar, beat, part) = (s.bar + six / (4 * meter), six / 4 % meter + 1, six % 4 + 1);
+        format!("{bar}.{beat}.{part}")
+    }
+    /// The frame of "5", "5.2" or "5.2.3", or of seconds such as "12.5 s".
+    fn frame_of(&self, text: &str) -> Result<u64> {
+        let text = text.trim();
+        let low = text.to_lowercase();
+        if let Some(n) = low.strip_suffix('s') {
+            let (n, _) = number(n)?;
+            return Ok((n.max(0.) * RATE as f64).round() as u64);
+        }
+        let parts: Vec<u64> = text
+            .split(['.', ':', ' '])
+            .filter(|p| !p.is_empty())
+            .map(|p| {
+                p.parse()
+                    .map_err(|_| anyhow::anyhow!("Type a place such as 5.1.1"))
+            })
+            .collect::<Result<_>>()?;
+        ensure!(
+            (1..=3).contains(&parts.len()) && parts.iter().all(|p| *p > 0),
+            "Type a place such as 5.1.1"
+        );
+        let bar = parts[0];
+        let sections = self.sections();
+        let s = sections.iter().rev().find(|s| s.bar <= bar);
+        let s = s.context("Type a place such as 5.1.1")?;
+        let beats = (bar - s.bar) * s.meter as u64 + parts.get(1).map_or(0, |b| b - 1);
+        let six = beats * 4 + parts.get(2).map_or(0, |p| p - 1);
+        let frame = s.frame + (six as f64 * RATE as f64 * 15. / s.bpm as f64).round() as u64;
+        ensure!(frame <= MAX_FRAMES, "Timeline limit reached");
+        Ok(frame)
+    }
+}
+
+impl Studio {
+    /// Which rows there are now, and what they say.
+    pub(super) fn inspect_refresh(&mut self) {
+        let mut rows = vec![];
+        let s = &self.now.session;
+        let mut row = |section, field, label, (value, mixed): (String, bool), typed| {
+            rows.push(Row {
+                field,
+                section,
+                label,
+                value,
+                mixed,
+                typed,
+                on: false,
+                color: None,
+            })
+        };
+        // Notes come first while they are being edited.
+        let notes = self.picked_notes();
+        if !notes.is_empty() {
+            const N: &str = "Notes";
+            let all = || notes.iter().map(|i| self.midi.roll.notes()[*i]);
+            let ticks = |t: &u32| roll::place(*t);
+            row(
+                N,
+                Field::Pitch,
+                "Pitch",
+                agree(all().map(|n| n.key), |k| key_name(*k)),
+                true,
+            );
+            row(
+                N,
+                Field::Velocity,
+                "Velocity",
+                agree(all().map(|n| n.velocity), u8::to_string),
+                true,
+            );
+            row(
+                N,
+                Field::At,
+                "Start",
+                agree(all().map(|n| n.tick), ticks),
+                true,
+            );
+            let long = |t: &u32| format!("{} ticks", t);
+            row(
+                N,
+                Field::For,
+                "Length",
+                agree(all().map(|n| n.len), long),
+                true,
+            );
+            row(
+                N,
+                Field::Chance,
+                "Chance",
+                agree(all().map(|n| n.ops.chance), |c| format!("{c}%")),
+                true,
+            );
+            row(
+                N,
+                Field::Repeats,
+                "Repeats",
+                agree(all().map(|n| n.ops.repeats), u8::to_string),
+                true,
+            );
+            row(
+                N,
+                Field::When,
+                "Plays",
+                agree(all().map(|n| n.ops.occurrence), |o| o.name().into()),
+                false,
+            );
+            row(
+                N,
+                Field::NoteMute,
+                "Mute",
+                agree(all().map(|n| n.ops.mute), |m| on_off(*m)),
+                true,
+            );
+        }
+        let clips = self.picked();
+        if self.arrange.folder.is_none() && self.arrange.on != On::Tracks && !clips.is_empty() {
+            const C: &str = "Clip";
+            let all = || clips.iter().map(|&(i, j)| &s.tracks[i].lane.clips[j]);
+            let bpm = |c: &Region| s.section(c.start).bpm;
+            let beats = |c: &Region| {
+                (c.len as f64 * bpm(c) as f64 / (RATE as f64 * 60.) * 100.).round() / 100.
+            };
+            let named = |c: &Region| match c.cue().name.as_str() {
+                "" => String::new(),
+                n => n.to_string(),
+            };
+            let (name, mixed) = agree(all().map(named), String::clone);
+            let own = &s.tracks[clips[0].0].lane.name;
+            let one = clips.iter().all(|c| c.0 == clips[0].0);
+            let name = match name.is_empty() {
+                true if one => own.clone(),
+                true => "By track".into(),
+                false => name,
+            };
+            row(C, Field::ClipName, "Name", (name, mixed), true);
+            row(
+                C,
+                Field::ClipColor,
+                "Color",
+                agree(all().map(|c| c.cue().color), |c| color_name(*c)),
+                true,
+            );
+            row(
+                C,
+                Field::Start,
+                "Start",
+                agree(all().map(|c| c.start), |f| s.position(*f)),
+                true,
+            );
+            row(
+                C,
+                Field::Length,
+                "Length",
+                agree(all().map(beats), |b| format!("{b:.2} beats")),
+                true,
+            );
+            let secs = |f: &u64| format!("{:.3} s", *f as f64 / RATE as f64);
+            row(
+                C,
+                Field::Offset,
+                "Source in",
+                agree(all().map(Region::source_start), secs),
+                true,
+            );
+            row(
+                C,
+                Field::Gain,
+                "Gain",
+                agree(all().map(|c| c.level.gain), |g| decibels(*g as f64)),
+                true,
+            );
+            let ms = |f: &u64| match f {
+                0 => "Off".into(),
+                f => format!("{} ms", (*f as f64 * 1000. / RATE as f64).round()),
+            };
+            row(
+                C,
+                Field::FadeIn,
+                "Fade in",
+                agree(all().map(|c| edit::fade_len(c, true)), ms),
+                true,
+            );
+            row(
+                C,
+                Field::FadeOut,
+                "Fade out",
+                agree(all().map(|c| edit::fade_len(c, false)), ms),
+                true,
+            );
+            if clips.iter().any(|c| s.tracks[c.0].sequence().is_err()) {
+                let mode = |c: &Region| c.elastic.as_ref().map(|w| w.style().mode);
+                let show = |m: &Option<session::stretch::Mode>| {
+                    m.map_or("Raw".into(), |m| m.name().to_string())
+                };
+                row(
+                    C,
+                    Field::Stretch,
+                    "Stretch",
+                    agree(all().map(mode), show),
+                    false,
+                );
+            }
+            row(
+                C,
+                Field::Silent,
+                "Mute",
+                agree(all().map(|c| c.silent), |m| on_off(*m)),
+                true,
+            );
+            const L: &str = "In the launcher";
+            row(
+                L,
+                Field::LoopOn,
+                "Loop",
+                agree(all().map(|c| c.cue().looped), |m| on_off(*m)),
+                true,
+            );
+            let at = |q: &Option<Quantum>| q.map_or("Project".into(), |q| q.name().to_string());
+            row(
+                L,
+                Field::LaunchAt,
+                "Launch at",
+                agree(all().map(|c| c.cue().quantum), at),
+                false,
+            );
+            row(
+                L,
+                Field::LaunchMode,
+                "Mode",
+                agree(all().map(|c| c.cue().mode), |m| format!("{m:?}")),
+                false,
+            );
+        }
+        if let Some(f) = self.arrange.folder.and_then(|id| s.folder(id)) {
+            const F: &str = "Folder";
+            let one = |v: String| (v, false);
+            row(F, Field::Name, "Name", one(f.name.clone()), true);
+            row(
+                F,
+                Field::Color,
+                "Color",
+                one(color_name(f.look.color)),
+                true,
+            );
+            row(F, Field::Bus, "Bus", one(on_off(f.bus != 0)), true);
+            if let Some(b) = s.routing.bus(f.bus) {
+                row(
+                    F,
+                    Field::Output,
+                    "Output",
+                    one(self.output_name(b.output)),
+                    false,
+                );
+                row(
+                    F,
+                    Field::Volume,
+                    "Volume",
+                    one(decibels(b.gain as f64)),
+                    true,
+                );
+                row(F, Field::Pan, "Pan", one(pan_name(b.pan as f64)), true);
+                row(F, Field::Mute, "Mute", one(on_off(b.mute)), true);
+                row(F, Field::Solo, "Solo", one(on_off(b.solo)), true);
+            }
+            row(
+                F,
+                Field::Height,
+                "Height",
+                one(format!("{}%", f.look.percent())),
+                true,
+            );
+        } else if let Some(t) = s.tracks.get(self.now.track) {
+            const T: &str = "Track";
+            let (tracks, _) = self.chosen();
+            let all = || tracks.iter().map(|i| &s.tracks[*i].lane);
+            row(
+                T,
+                Field::Name,
+                "Name",
+                agree(all().map(|l| l.name.clone()), String::clone),
+                true,
+            );
+            row(
+                T,
+                Field::Color,
+                "Color",
+                agree(all().map(|l| l.look.color), |c| color_name(*c)),
+                true,
+            );
+            row(
+                T,
+                Field::Volume,
+                "Volume",
+                agree(all().map(|l| l.volume), |v| decibels(*v)),
+                true,
+            );
+            row(
+                T,
+                Field::Pan,
+                "Pan",
+                agree(all().map(|l| l.pan), |p| pan_name(*p)),
+                true,
+            );
+            row(
+                T,
+                Field::Mute,
+                "Mute",
+                agree(all().map(|l| l.mute), |m| on_off(*m)),
+                true,
+            );
+            row(
+                T,
+                Field::Solo,
+                "Solo",
+                agree(all().map(|l| l.solo), |m| on_off(*m)),
+                true,
+            );
+            let armed = tracks.iter().map(|i| self.live.armed(*i));
+            row(T, Field::Arm, "Arm", agree(armed, |m| on_off(*m)), true);
+            let out = agree(all().map(|l| l.routing.output), |o| self.output_name(*o));
+            row(T, Field::Output, "Output", out, false);
+            let group = |l: &&session::Lane| match (l.bus, l.duck) {
+                (true, _) => format!("{} fader", l.group + 1),
+                (_, true) => format!("{} ducks it", l.group + 1),
+                _ => "None".to_string(),
+            };
+            row(
+                T,
+                Field::Group,
+                "Group",
+                agree(all().map(|l| group(&l)), String::clone),
+                true,
+            );
+            let io = &self.panel.io;
+            let input = io.input.clone().unwrap_or("Default".into());
+            row(T, Field::Input, "Input, all", (input, false), false);
+            row(
+                T,
+                Field::Monitor,
+                "Monitor, all",
+                (on_off(self.panel.listen), false),
+                true,
+            );
+            row(
+                T,
+                Field::Height,
+                "Height",
+                agree(all().map(|l| l.look.percent()), |p| format!("{p}%")),
+                true,
+            );
+            const D: &str = "Devices";
+            let patch = t.lane.sequence.as_ref().map(|q| (q, q.patch.as_deref()));
+            if let Some((q, patch)) = patch {
+                let name = match patch {
+                    Some(p) => p.kind.name().to_string(),
+                    None => format!("{:?}", q.instrument),
+                };
+                row(D, Field::Instrument, "Plays", (name, false), false);
+                if let Some(p) = patch {
+                    let name = if p.name.is_empty() { "Own" } else { &p.name };
+                    row(D, Field::Preset, "Preset", (name.into(), false), false);
+                }
+            }
+            if let Some(d) = t.lane.chain.get(self.device_at()) {
+                let n = format!("{} {:?}", self.device_at() + 1, d.fx);
+                row(D, Field::Device, "Device", (n, false), false);
+                row(D, Field::Power, "Power", (on_off(d.enabled), false), true);
+                let (name, value) = match d.fx {
+                    Fx::Filter => ("Cutoff", format!("{:.0} Hz", d.amount)),
+                    Fx::Drive => ("Drive", format!("{:.1} dB", d.amount)),
+                    Fx::Delay => ("Time", format!("{:.2} beats", d.amount)),
+                    Fx::Dry => ("Amount", String::new()),
+                };
+                row(D, Field::Amount, name, (value, false), true);
+            }
+            let sound = &t.lane.sound;
+            if !sound.is_empty() {
+                let text = format!(
+                    "{}, {}",
+                    on_off(sound.enabled),
+                    arrange::count(sound.len(), "device")
+                );
+                row(D, Field::Sound, "Sound", (text, false), true);
+                // Those inside splits as well, in reading order.
+                for m in (0..sound.len()).filter_map(|i| sound.module(i)) {
+                    let name = m.kind.name();
+                    row(D, Field::Module(m.id), name, (on_off(m.on), false), false);
+                }
+            }
+            if !t.lane.modular.nodes.is_empty() {
+                let p = &t.lane.modular;
+                let text = format!(
+                    "{}, {}",
+                    on_off(p.enabled),
+                    arrange::count(p.nodes.len(), "module")
+                );
+                row(D, Field::Patch, "Patch", (text, false), true);
+            }
+            if let Some(p) = &t.lane.plugin {
+                let text = match t.lane.bypass {
+                    true => format!("{}, off", p.name()),
+                    false => p.name().to_string(),
+                };
+                row(D, Field::Plugin, "Plug-in", (text, false), true);
+            }
+        }
+        // Colours and switches are drawn as such.
+        let clip = clips.first().map(|&(i, j)| {
+            let l = &s.tracks[i].lane;
+            Tint::Clip(l.clips[j].cue().color, l.look.color, i)
+        });
+        let track = match self.focus_row() {
+            Line::Track(i) => s.tracks.get(i).map(|t| Tint::Track(t.lane.look.color, i)),
+            Line::Folder(k) => Some(Tint::Folder(s.folders[k].look.color)),
+        };
+        for r in &mut rows {
+            r.on = r.value.starts_with("On") && !r.mixed;
+            r.color = match r.field {
+                Field::ClipColor => clip,
+                Field::Color => track,
+                _ => None,
+            };
+        }
+        let i = &mut self.inspector;
+        i.rows = rows;
+        i.at = i.at.min(i.rows.len().saturating_sub(1));
+        i.top = i.top.min(i.rows.len().saturating_sub(1));
+    }
+    /// Selected notes, while the piano roll is open.
+    fn picked_notes(&self) -> Vec<usize> {
+        if self.tab != Tab::Notes || !self.roll_ready() || self.layout.mixing() {
+            return vec![];
+        }
+        let roll = &self.midi.roll;
+        (0..roll.notes().len())
+            .filter(|i| roll.picked(*i))
+            .collect()
+    }
+    pub(super) fn output_name(&self, o: Output) -> String {
+        match o {
+            Output::Master => "Master".into(),
+            Output::Off => "Sends only".into(),
+            Output::Bus(id) => {
+                let b = self.now.session.routing.bus(id);
+                b.map_or("Master".into(), |b| b.name.clone())
+            }
+        }
+    }
+    fn device_at(&self) -> usize {
+        let t = self.now.session.tracks.get(self.now.track);
+        let n = t.map_or(0, |t| t.lane.chain.len());
+        self.mix.device().min(n.saturating_sub(1))
+    }
+
+    // --------------------------------------------------------------- input
+
+    pub(super) fn inspect_focus(&mut self, d: i32) {
+        let n = self.inspector.rows.len().max(1) as i32;
+        self.inspector.focus = true;
+        self.inspector.at = (self.inspector.at as i32 + d).rem_euclid(n) as usize;
+        self.inspect_say();
+    }
+    fn inspect_say(&mut self) {
+        if let Some(r) = self.inspector.rows.get(self.inspector.at) {
+            let value = if r.mixed {
+                "different values"
+            } else {
+                &r.value
+            };
+            let typed = if r.typed { "   T types a value" } else { "" };
+            self.status = format!("{} • {value}   Enter +   Shift+Enter −{typed}", r.label);
+        }
+    }
+    /// Show the panel and give it the keys.
+    pub fn inspect_enter(&mut self) -> Result<()> {
+        self.release()?;
+        self.layout.show_side(true);
+        self.arrange.focus = false;
+        self.inspect_refresh();
+        self.inspect_focus(0);
+        Ok(())
+    }
+    pub(super) fn inspect_leave(&mut self) -> Result<()> {
+        self.inspector.focus = false;
+        self.arrange.focus = true;
+        self.status = "Keys go to the arrangement".into();
+        Ok(())
+    }
+    /// The property with the focus.
+    fn inspected(&self) -> Result<Field> {
+        let r = self.inspector.rows.get(self.inspector.at);
+        Ok(r.context("Nothing is selected")?.field)
+    }
+    pub(super) fn inspect_adjust(&mut self, d: i32, fine: bool) -> Result<()> {
+        let f = self.inspected()?;
+        self.inspect_do(f, Change::Step(d, fine))?;
+        self.inspect_refresh();
+        self.inspect_say();
+        Ok(())
+    }
+    /// Why the property with the focus cannot be changed now.
+    pub(super) fn inspect_refusal(&self, typed: bool) -> Option<&'static str> {
+        let Some(r) = self.inspector.rows.get(self.inspector.at) else {
+            return Some("Nothing is selected");
+        };
+        if self.live.running {
+            return Some(commands::LIVE);
+        }
+        if self.capturing() {
+            return Some(commands::TAKING);
+        }
+        if typed {
+            return (!r.typed).then_some("This property has a list of choices");
+        }
+        let names = matches!(r.field, Field::Name | Field::ClipName);
+        names.then_some("Type a name with T")
+    }
+    /// Show the page that edits what a property belongs to.
+    pub fn inspect_open(&mut self) -> Result<()> {
+        if let Some(why) = self.inspect_open_refusal() {
+            anyhow::bail!(why);
+        }
+        self.release()?;
+        let track = self.now.track;
+        match self.inspected()? {
+            Field::Device | Field::Power | Field::Amount => {
+                self.action(Action::Tab(Tab::Devices))?;
+            }
+            Field::Sound => self.open_device(0)?,
+            Field::Module(id) => {
+                let at = self.now.session.tracks[track].lane.sound.index_of(id);
+                self.open_device(at.context("This device is gone")?)?;
+            }
+            Field::Patch => self.action(Action::Tab(Tab::Tools(11)))?,
+            Field::Plugin => {
+                self.show_control(controls::Sheet::Mix, "Plugin", "Bypass")?;
+            }
+            Field::Instrument | Field::Preset => {
+                let seq = self.now.session.tracks[track].lane.sequence.as_ref();
+                match seq.is_some_and(|s| s.patch.is_some()) {
+                    true => self.open_instrument()?,
+                    false => {
+                        self.show_control(controls::Sheet::Midi, "Instrument", "Instrument")?;
+                    }
+                }
+            }
+            // Clips and notes are edited in the same place.
+            _ => self.action(Action::Tab(Tab::Notes))?,
+        }
+        let key = self.key_text("view.inspect");
+        self.status = format!("{key} gives the keys back to the inspector");
+        Ok(())
+    }
+    pub(super) fn inspect_open_refusal(&self) -> Option<&'static str> {
+        let Some(r) = self.inspector.rows.get(self.inspector.at) else {
+            return Some("Nothing is selected");
+        };
+        if self.capturing() {
+            return Some(commands::TAKING);
+        }
+        let own = matches!(r.section, "Devices" | "Clip" | "Notes" | "In the launcher");
+        (!own).then_some("This property has no page of its own")
+    }
+    /// One property of the selected track, from elsewhere.
+    pub(super) fn inspect_step(&mut self, f: Field, d: i32) -> Result<()> {
+        self.inspect_do(f, Change::Step(d, false))
+    }
+    pub(super) fn inspect_type(&mut self) -> Result<()> {
+        self.release()?;
+        let r = self.inspector.rows.get(self.inspector.at);
+        let r = r.context("Nothing is selected")?;
+        ensure!(
+            r.typed,
+            "{} has a list of choices. Enter takes the next one",
+            r.label
+        );
+        let (f, title) = (r.field, r.label.to_string());
+        let text = if r.mixed {
+            String::new()
+        } else {
+            r.value.clone()
+        };
+        let note = match f {
+            Field::Start => "Bar, beat and sixteenth such as 5.2.1, or seconds such as 12.5 s",
+            Field::Length => "Beats, or bars such as 2 bars, or seconds such as 1.5 s",
+            Field::Offset => "Seconds, or milliseconds such as 20 ms",
+            Field::Gain | Field::Volume => "Decibels such as -6, or off",
+            Field::Pan => "30 L, 30 R or C",
+            Field::Pitch => "A key such as C#4, or its number",
+            Field::At => "Bar, beat and sixteenth, or ticks such as 960 ticks",
+            Field::For => "Ticks. A beat has 480",
+            _ if r.mixed => "Every selected one gets this value",
+            _ => "",
+        };
+        self.enter(entry::What::Field(f), &title, text, note);
+        Ok(())
+    }
+    pub(super) fn inspect_typed(&mut self, f: Field, text: &str) -> Result<()> {
+        ensure!(
+            !text.is_empty() || f == Field::ClipName,
+            "Type a value first"
+        );
+        self.inspect_do(f, Change::Set(text.into()))?;
+        self.inspect_refresh();
+        Ok(())
+    }
+    pub(super) fn inspect_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
+        match part {
+            Part::Fold => return self.layout_side(),
+            Part::Panel => {
+                self.inspector.focus = true;
+                self.arrange.focus = false;
+            }
+            Part::Edge => {
+                self.inspector.grab = Some(Grab {
+                    field: Field::Name,
+                    from: (x, y),
+                    base: self.now.clone(),
+                    steps: 0,
+                    edge: Some(self.layout.side()),
+                });
+            }
+            Part::Row(k) => {
+                let r = self.inspector.rows.get(k).context("Nothing is selected")?;
+                let field = r.field;
+                self.inspector.at = k;
+                self.inspector.focus = true;
+                self.arrange.focus = false;
+                let typed = r.typed;
+                if self.wave.twice() && typed {
+                    return self.inspect_type();
+                }
+                if self.wave.twice() && self.inspect_open_refusal().is_none() {
+                    return self.inspect_open();
+                }
+                self.inspect_say();
+                self.inspector.grab = Some(Grab {
+                    field,
+                    from: (x, y),
+                    base: self.now.clone(),
+                    steps: 0,
+                    edge: None,
+                });
+            }
+        }
+        Ok(())
+    }
+    /// Rows whose value can be dragged. Others would do too much on the way.
+    fn drags(f: Field) -> bool {
+        !matches!(
+            f,
+            Field::Name
+                | Field::ClipName
+                | Field::Input
+                | Field::Output
+                | Field::Monitor
+                | Field::Arm
+                | Field::Stretch
+                | Field::Instrument
+                | Field::Preset
+                | Field::Device
+                | Field::Module(_)
+                | Field::Patch
+                | Field::Bus
+                | Field::Pitch
+                | Field::Velocity
+                | Field::At
+                | Field::For
+                | Field::Chance
+                | Field::Repeats
+                | Field::When
+                | Field::NoteMute
+        )
+    }
+    pub(super) fn inspect_motion(&mut self, x: f32, y: f32) -> bool {
+        let Some(g) = &self.inspector.grab else {
+            return false;
+        };
+        if let Some(side) = g.edge {
+            self.layout.set_side(side + x - g.from.0);
+            return true;
+        }
+        let steps = ((g.from.1 - y) / 4.).round() as i32 + ((x - g.from.0) / 8.).round() as i32;
+        if steps == g.steps || !Self::drags(g.field) || self.editable().is_err() {
+            return true;
+        }
+        let (field, base) = (g.field, g.base.clone());
+        let fine = self.midi.roll.mods.shift;
+        self.inspector.grab.as_mut().unwrap().steps = steps;
+        self.now = base;
+        if steps != 0 {
+            let mut next = self.now.clone();
+            if self
+                .inspect_edit(&mut next.session, field, &Change::Step(steps, fine))
+                .is_ok()
+            {
+                self.now = next;
+            }
+        }
+        self.arrange_refresh();
+        self.inspect_refresh();
+        self.inspect_say();
+        if matches!(
+            field,
+            Field::Volume | Field::Pan | Field::Mute | Field::Solo
+        ) {
+            self.update_mix();
+        }
+        true
+    }
+    pub(super) fn inspect_release(&mut self) -> Result<bool> {
+        let Some(g) = self.inspector.grab.take() else {
+            return Ok(false);
+        };
+        if g.steps != 0 && Self::drags(g.field) {
+            let changed = std::mem::replace(&mut self.now, g.base);
+            let label = self.inspect_label(g.field);
+            // Through the usual way, so that it is checked and undone as one.
+            self.arrange_change(&label, |s| {
+                *s = changed.session;
+                Ok(())
+            })?;
+        }
+        Ok(true)
+    }
+    pub(super) fn inspect_wheel(&mut self, up: f32) {
+        let i = &mut self.inspector;
+        let last = i.rows.len().saturating_sub(1) as i64;
+        i.top = (i.top as i64 - up.round() as i64).clamp(0, last) as usize;
+    }
+    fn inspect_label(&self, f: Field) -> String {
+        let r = self.inspector.rows.iter().find(|r| r.field == f);
+        r.map_or("Change".into(), |r| match r.section {
+            "Clip" | "In the launcher" => format!("Clip {}", r.label.to_lowercase()),
+            s => format!("{s} {}", r.label.to_lowercase()),
+        })
+    }
+
+    // --------------------------------------------------------------- edits
+
+    fn inspect_do(&mut self, f: Field, change: Change) -> Result<()> {
+        let step = match &change {
+            Change::Step(d, _) => Some(*d),
+            Change::Set(_) => None,
+        };
+        // These belong to the program, or have an editor that does the work.
+        match (f, step) {
+            (Field::Input, Some(d)) => return self.device_step(true, d),
+            (Field::Monitor, _) => {
+                self.panel.listen = match &change {
+                    Change::Set(t) => switch(t)?,
+                    _ => !self.panel.listen,
+                };
+                self.status = "Use headphones for monitoring to prevent feedback".into();
+                return Ok(());
+            }
+            (Field::Arm, _) => {
+                self.grid_tidy();
+                let tracks = self.chosen().0;
+                let on = match &change {
+                    Change::Set(t) => switch(t)?,
+                    _ => tracks.iter().any(|i| !self.live.armed(*i)),
+                };
+                for i in tracks {
+                    if self.live.armed(i) != on {
+                        self.arm(i)?;
+                    }
+                }
+                return Ok(());
+            }
+            (Field::Bus, _) => return self.folder_bus(),
+            (Field::Preset, Some(d)) => return self.inst_preset(d),
+            (Field::Instrument, Some(d)) => {
+                let k = self.show_control(controls::Sheet::Midi, "Instrument", "Instrument")?;
+                return self.adjust(k, d);
+            }
+            (Field::Device, Some(d)) => {
+                let t = self.now.session.tracks.get(self.now.track);
+                let n = t.map_or(0, |t| t.lane.chain.len());
+                ensure!(n > 0, "This track has no devices");
+                let next = (self.device_at() as i32 + d).rem_euclid(n as i32) as usize;
+                self.mix.set_device(next);
+                return Ok(());
+            }
+            (Field::Stretch, Some(d)) => {
+                use session::elastic::Edit;
+                ensure!(
+                    self.picked().len() == 1,
+                    "Change the stretch mode of one clip at a time"
+                );
+                let c = self.wave_clip().context("Select an audio clip first")?;
+                let style = c.elastic.as_ref().map(|w| w.style());
+                let mode = style.map_or(Default::default(), |s| s.mode);
+                return self.wave_warp(
+                    Edit::Mode(mode.step(d)),
+                    "Stretching",
+                    "Stretch mode changed   •   Ctrl+Z to undo",
+                );
+            }
+            (
+                Field::Pitch
+                | Field::Velocity
+                | Field::At
+                | Field::For
+                | Field::Chance
+                | Field::Repeats
+                | Field::When
+                | Field::NoteMute,
+                _,
+            ) => return self.inspect_notes(f, &change),
+            _ => {}
+        }
+        let label = self.inspect_label(f);
+        self.editable()?;
+        let mut next = self.now.session.clone();
+        self.inspect_edit(&mut next, f, &change)?;
+        let strip = matches!(f, Field::Volume | Field::Pan | Field::Mute | Field::Solo);
+        if strip && self.arrange.folder.is_none() {
+            // As the mixer does it, so that armed automation writes the move.
+            let base = self.now.clone();
+            self.now.session = next;
+            self.saying = Some(label.clone());
+            self.commit(base);
+            self.saying = None;
+            self.update_mix();
+            self.status = format!("{label}   •   Ctrl+Z to undo");
+            return Ok(());
+        }
+        self.arrange_change(&label, |s| {
+            *s = next;
+            Ok(())
+        })
+    }
+    /// The same edit for every selected thing.
+    fn inspect_edit(&self, s: &mut Session, f: Field, change: &Change) -> Result<()> {
+        // Everything with a gain and a pan works in the same way.
+        let level = |now: f64, most: f64| -> Result<f64> {
+            Ok(match change {
+                Change::Set(t) => gain(t, most)?,
+                Change::Step(d, fine) => {
+                    let step = if *fine { 0.1 } else { 1. };
+                    let db = 20. * now.max(1e-4).log10() + *d as f64 * step;
+                    if db < -72. {
+                        0.
+                    } else {
+                        10f64.powf(db / 20.).min(most)
+                    }
+                }
+            })
+        };
+        let place = |now: f64| -> Result<f64> {
+            Ok(match change {
+                Change::Set(t) => pan(t)?,
+                Change::Step(d, fine) => {
+                    let step = if *fine { 1. } else { 5. };
+                    (((now * 100.).round() + *d as f64 * step) / 100.).clamp(-1., 1.)
+                }
+            })
+        };
+        let flip = |on: bool| -> Result<bool> {
+            Ok(match change {
+                Change::Set(t) => switch(t)?,
+                Change::Step(d, _) => on ^ (d % 2 != 0),
+            })
+        };
+        let hue = |now: u8, most: u8| -> Result<u8> {
+            Ok(match change {
+                Change::Set(t) if t.to_lowercase().starts_with("auto") => 0,
+                Change::Set(t) => {
+                    let n = number(t)?.0;
+                    ensure!(
+                        (0. ..=most as f64).contains(&n),
+                        "Colors go from 0 to {most}"
+                    );
+                    n as u8
+                }
+                Change::Step(d, _) => (now as i32 + d).rem_euclid(most as i32 + 1) as u8,
+            })
+        };
+        let tall = |now: u16| -> Result<i32> {
+            Ok(match change {
+                Change::Set(t) => number(t)?.0.round() as i32,
+                Change::Step(d, fine) => now as i32 + d * if *fine { 5 } else { 25 },
+            })
+        };
+        if let Some(id) = self.arrange.folder {
+            let folder = s.folder_mut(id).context("This folder is gone")?;
+            match f {
+                Field::Color => {
+                    folder.look.color = hue(folder.look.color, MAX_HUE)?;
+                    return Ok(());
+                }
+                Field::Height => {
+                    let p = tall(folder.look.percent())?;
+                    folder.look.set_percent(p);
+                    return Ok(());
+                }
+                _ => {}
+            }
+            let bus = folder.bus;
+            if let (Field::Name, Change::Set(t)) = (f, change) {
+                folder.name = t.clone();
+            }
+            let at = s.routing.index(bus);
+            if f == Field::Output {
+                let Change::Step(d, _) = change else {
+                    return Ok(());
+                };
+                let at = at.context("This folder has no bus")?;
+                let now = s.routing.buses[at].output;
+                let next = self.next_output(s, now, *d, Some(bus))?;
+                s.routing.buses[at].output = next;
+                return Ok(());
+            }
+            let Some(at) = at else {
+                ensure!(f == Field::Name, "This folder has no bus");
+                return Ok(());
+            };
+            let b = &mut s.routing.buses[at];
+            match (f, change) {
+                (Field::Name, Change::Set(t)) => b.name = t.clone(),
+                (Field::Volume, _) => b.gain = level(b.gain as f64, 2.)? as f32,
+                (Field::Pan, _) => b.pan = place(b.pan as f64)? as f32,
+                (Field::Mute, _) => b.mute = flip(b.mute)?,
+                (Field::Solo, _) => b.solo = flip(b.solo)?,
+                _ => anyhow::bail!("Type a name with T"),
+            }
+            return Ok(());
+        }
+        let clips = self.picked();
+        let is_clip = matches!(
+            f,
+            Field::ClipName
+                | Field::ClipColor
+                | Field::Start
+                | Field::Length
+                | Field::Offset
+                | Field::Gain
+                | Field::FadeIn
+                | Field::FadeOut
+                | Field::Silent
+                | Field::LoopOn
+                | Field::LaunchAt
+                | Field::LaunchMode
+        );
+        if is_clip {
+            return self.inspect_clips(s, &clips, f, change, &level, &flip, &hue);
+        }
+        for i in self.chosen().0 {
+            let o = s.tracks[i].lane.routing.output;
+            if let (Field::Output, Change::Step(d, _)) = (f, change) {
+                s.tracks[i].lane.routing.output = self.next_output(s, o, *d, None)?;
+                continue;
+            }
+            let device = self.device_at();
+            let l = &mut s.tracks[i].lane;
+            match (f, change) {
+                (Field::Name, Change::Set(t)) => l.name = t.clone(),
+                (Field::Name, _) => anyhow::bail!("Type a name with T"),
+                (Field::Color, _) => l.look.color = hue(l.look.color, MAX_HUE)?,
+                (Field::Volume, _) => l.volume = level(l.volume, 2.)?,
+                (Field::Pan, _) => l.pan = place(l.pan)?,
+                (Field::Mute, _) => l.mute = flip(l.mute)?,
+                (Field::Solo, _) => l.solo = flip(l.solo)?,
+                (Field::Height, _) => {
+                    let p = tall(l.look.percent())?;
+                    l.look.set_percent(p);
+                }
+                (Field::Group, Change::Set(t)) => match number(t) {
+                    Ok((n, _)) => {
+                        ensure!((1. ..=256.).contains(&n), "Groups go from 1 to 256");
+                        l.group = (n as u16 - 1) as u8;
+                        l.bus |= !l.duck;
+                    }
+                    Err(_) => (l.bus, l.duck) = (false, false),
+                },
+                (Field::Group, Change::Step(d, _)) => {
+                    let now = if l.bus || l.duck {
+                        l.group as i32 + 1
+                    } else {
+                        0
+                    };
+                    let next = (now + d).rem_euclid(257);
+                    if next == 0 {
+                        (l.bus, l.duck) = (false, false);
+                    } else {
+                        l.group = (next - 1) as u8;
+                        l.bus |= !l.duck;
+                    }
+                }
+                _ if i != self.now.track => {}
+                (Field::Power, _) => {
+                    let d = l
+                        .chain
+                        .get_mut(device)
+                        .context("This track has no devices")?;
+                    d.enabled = flip(d.enabled)?;
+                }
+                (Field::Amount, _) => {
+                    let d = l
+                        .chain
+                        .get_mut(device)
+                        .context("This track has no devices")?;
+                    let (low, high) = match d.fx {
+                        Fx::Filter => (30., 20_000.),
+                        Fx::Drive => (0., 24.),
+                        _ => (0.0625, 2.),
+                    };
+                    let next = match change {
+                        Change::Set(t) => {
+                            let (n, unit) = number(t)?;
+                            n * if unit.starts_with('k') { 1000. } else { 1. }
+                        }
+                        Change::Step(n, fine) => {
+                            let n = *n as f64 * if *fine { 0.1 } else { 1. };
+                            match d.fx {
+                                Fx::Filter => d.amount * 2f64.powf(n / 12.),
+                                Fx::Drive => d.amount + n,
+                                _ => d.amount + n * 0.0625,
+                            }
+                        }
+                    };
+                    d.amount = next.clamp(low, high);
+                }
+                (Field::Sound, _) => l.sound.enabled = flip(l.sound.enabled)?,
+                (Field::Module(id), _) => {
+                    let at = l.sound.index_of(id);
+                    let m = at.and_then(|at| l.sound.module_mut(at));
+                    let m = m.context("This device is gone")?;
+                    m.on = flip(m.on)?;
+                }
+                (Field::Patch, _) => l.modular.enabled = flip(l.modular.enabled)?,
+                (Field::Plugin, _) => l.bypass = !flip(!l.bypass)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    /// The next bus that something can feed without feeding itself.
+    pub(super) fn next_output(
+        &self,
+        s: &Session,
+        now: Output,
+        d: i32,
+        bus: Option<u16>,
+    ) -> Result<Output> {
+        let mut all = vec![Output::Master];
+        all.extend(
+            s.routing
+                .buses
+                .iter()
+                .filter(|b| Some(b.id) != bus)
+                .map(|b| Output::Bus(b.id)),
+        );
+        all.push(Output::Off);
+        let at = all.iter().position(|o| *o == now).unwrap_or(0) as i32;
+        for k in 1..=all.len() as i32 {
+            let next = all[(at + k * d.signum()).rem_euclid(all.len() as i32) as usize];
+            let Some(own) = bus else { return Ok(next) };
+            let mut trial = s.clone();
+            if let Some(b) = trial.routing.buses.iter_mut().find(|b| b.id == own) {
+                b.output = next;
+            }
+            if audio::routing::check(&trial).is_ok() {
+                return Ok(next);
+            }
+        }
+        Ok(now)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn inspect_clips(
+        &self,
+        s: &mut Session,
+        clips: &[(usize, usize)],
+        f: Field,
+        change: &Change,
+        level: &dyn Fn(f64, f64) -> Result<f64>,
+        flip: &dyn Fn(bool) -> Result<bool>,
+        hue: &dyn Fn(u8, u8) -> Result<u8>,
+    ) -> Result<()> {
+        let (first, _) = s.clip_span(clips).context("Select a clip first")?;
+        if f == Field::Start {
+            // They keep their distances. The earliest goes where it is told.
+            let to = match change {
+                Change::Set(t) => s.frame_of(t)? as i64,
+                Change::Step(d, true) => first as i64 + *d as i64 * 48,
+                Change::Step(d, false) => {
+                    let bpm = s.section(first).bpm;
+                    let step = RATE as f64 * 15. / bpm as f64;
+                    (first as f64 + *d as f64 * step).round() as i64
+                }
+            };
+            s.move_clips(clips, to.max(0) - first as i64, Some, false)?;
+            return Ok(());
+        }
+        // One answer for all of them, where a list of choices is stepped.
+        let lead = &s.tracks[clips[0].0].lane.clips[clips[0].1];
+        let (quantum, mode) = (lead.cue().quantum, lead.cue().mode);
+        for &(i, j) in clips {
+            let bpm = s.section(s.tracks[i].lane.clips[j].start).bpm;
+            let meter = s.section(s.tracks[i].lane.clips[j].start).meter;
+            let beat = RATE as f64 * 60. / bpm as f64;
+            let t = &mut s.tracks[i];
+            let whole = t.source_frames();
+            let c = &mut t.lane.clips[j];
+            let (low, high) = c.elastic_bounds().unwrap_or((0, whole));
+            match f {
+                Field::ClipName => match change {
+                    Change::Set(name) => c.set_cue(|c| c.name = name.clone()),
+                    _ => anyhow::bail!("Type a name with T"),
+                },
+                Field::ClipColor => {
+                    let next = hue(c.cue().color, MAX_COLOR)?;
+                    c.set_cue(|c| c.color = next);
+                }
+                Field::Length => {
+                    let want = match change {
+                        Change::Set(t) => {
+                            let (n, unit) = number(t)?;
+                            match unit.as_str() {
+                                "s" | "sec" | "seconds" => n * RATE as f64,
+                                "ms" => n * RATE as f64 / 1000.,
+                                "bar" | "bars" => n * beat * meter as f64,
+                                "" | "b" | "beat" | "beats" => n * beat,
+                                _ => anyhow::bail!("Type a length such as 4 beats"),
+                            }
+                        }
+                        Change::Step(d, true) => c.len as f64 + *d as f64 * 48.,
+                        Change::Step(d, false) => c.len as f64 + *d as f64 * beat / 4.,
+                    };
+                    ensure!(want >= 1., "A clip needs some length");
+                    let most = high.saturating_sub(c.offset).min(MAX_FRAMES - c.start);
+                    c.len = (want.round() as u64).clamp(1, most.max(1));
+                }
+                Field::Offset => {
+                    let now = c.source_start() as f64;
+                    let to = match change {
+                        Change::Set(t) => {
+                            let (n, unit) = number(t)?;
+                            match unit.as_str() {
+                                "ms" => n * RATE as f64 / 1000.,
+                                "" | "s" => n * RATE as f64,
+                                _ => anyhow::bail!("Type seconds, or ms"),
+                            }
+                        }
+                        Change::Step(d, fine) => now + *d as f64 * if *fine { 48. } else { 480. },
+                    };
+                    let last = high.saturating_sub(c.len).max(low);
+                    let moved = c.offset as f64 + to - now;
+                    c.offset = moved.round().clamp(low as f64, last as f64) as u64;
+                }
+                Field::Gain => c.level.gain = level(c.level.gain as f64, MAX_GAIN as f64)? as f32,
+                Field::FadeIn | Field::FadeOut => {
+                    let rising = f == Field::FadeIn;
+                    let now = edit::fade_len(c, rising) as f64;
+                    let want = match change {
+                        Change::Set(t) if t.eq_ignore_ascii_case("off") => 0.,
+                        Change::Set(t) => {
+                            let (n, unit) = number(t)?;
+                            n * RATE as f64 / if unit == "s" { 1. } else { 1000. }
+                        }
+                        Change::Step(d, fine) => now + *d as f64 * if *fine { 48. } else { 480. },
+                    };
+                    edit::set_fade(c, rising, want.max(0.) as u64);
+                }
+                Field::Silent => c.silent = flip(c.silent)?,
+                Field::LoopOn => {
+                    let on = flip(c.cue().looped)?;
+                    c.set_cue(|c| c.looped = on);
+                }
+                Field::LaunchAt => {
+                    let Change::Step(d, _) = change else { continue };
+                    let all = Quantum::ALL;
+                    let at = quantum.and_then(|q| all.iter().position(|x| *x == q));
+                    let at = at.map_or(0, |i| i + 1) as i32;
+                    let next = (at + d).rem_euclid(all.len() as i32 + 1) as usize;
+                    c.set_cue(|c| c.quantum = next.checked_sub(1).map(|i| all[i]));
+                }
+                Field::LaunchMode => {
+                    let Change::Step(d, _) = change else { continue };
+                    let all = session::launcher::Mode::ALL;
+                    let at = all.iter().position(|x| *x == mode).unwrap_or(0) as i32;
+                    let next = all[(at + d).rem_euclid(all.len() as i32) as usize];
+                    c.set_cue(|c| c.mode = next);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    fn inspect_notes(&mut self, f: Field, change: &Change) -> Result<()> {
+        self.editable()?;
+        self.release()?;
+        let picked = self.picked_notes();
+        ensure!(!picked.is_empty(), "Select notes first");
+        let roll = &self.midi.roll;
+        let mut notes: Vec<Note> = roll.notes().to_vec();
+        let end = roll.ticks();
+        let flags: Vec<bool> = (0..notes.len()).map(|i| roll.picked(i)).collect();
+        let step =
+            |now: i64, d: i32, by: i64, low: i64, high: i64| (now + d as i64 * by).clamp(low, high);
+        let lead = notes[picked[0]].ops.occurrence;
+        for i in picked {
+            let n = &mut notes[i];
+            let set = |t: &str, low: f64, high: f64| -> Result<i64> {
+                Ok(number(t)?.0.round().clamp(low, high) as i64)
+            };
+            match (f, change) {
+                (Field::Pitch, Change::Set(t)) => n.key = key(t)?,
+                (Field::Pitch, Change::Step(d, fine)) => {
+                    // Shift is an octave, as in the piano roll.
+                    let by = if *fine { 12 } else { 1 };
+                    n.key = step(n.key as i64, *d, by, 0, 127) as u8;
+                }
+                (Field::Velocity, Change::Set(t)) => n.velocity = set(t, 1., 127.)? as u8,
+                (Field::Velocity, Change::Step(d, fine)) => {
+                    let by = if *fine { 1 } else { 8 };
+                    n.velocity = step(n.velocity as i64, *d, by, 1, 127) as u8;
+                }
+                (Field::At, Change::Set(t)) => {
+                    let (x, unit) = number(t)?;
+                    let tick = if unit.starts_with("tick") {
+                        x as i64
+                    } else {
+                        let p: Vec<i64> = t
+                            .split('.')
+                            .map(|p| p.trim().parse().context("Type a place such as 1.3.1"))
+                            .collect::<Result<_>>()?;
+                        ensure!(p.iter().all(|p| *p > 0), "Type a place such as 1.3.1");
+                        let part = |k: usize| p.get(k).map_or(0, |v| v - 1);
+                        part(0) * session::BAR as i64
+                            + part(1) * session::PPQ as i64
+                            + part(2) * session::STEP as i64
+                    };
+                    n.tick = tick.clamp(0, (end - n.len.min(end)) as i64) as u32;
+                }
+                (Field::At, Change::Step(d, fine)) => {
+                    let by = if *fine { 5 } else { session::STEP as i64 };
+                    let last = (end - n.len.min(end)) as i64;
+                    n.tick = step(n.tick as i64, *d, by, 0, last) as u32;
+                }
+                (Field::For, Change::Set(t)) => {
+                    let (x, unit) = number(t)?;
+                    let x = if unit.starts_with("beat") {
+                        x * session::PPQ as f64
+                    } else {
+                        x
+                    };
+                    n.len = (x.round() as i64).clamp(1, (end - n.tick) as i64) as u32;
+                }
+                (Field::For, Change::Step(d, fine)) => {
+                    let by = if *fine { 5 } else { session::STEP as i64 };
+                    n.len = step(n.len as i64, *d, by, 1, (end - n.tick) as i64) as u32;
+                }
+                (Field::Chance, Change::Set(t)) => n.ops.chance = set(t, 0., 100.)? as u8,
+                (Field::Chance, Change::Step(d, fine)) => {
+                    let by = if *fine { 1 } else { 10 };
+                    n.ops.chance = step(n.ops.chance as i64, *d, by, 0, 100) as u8;
+                }
+                (Field::Repeats, _) => {
+                    let to = match change {
+                        Change::Set(t) => set(t, 1., 64.)?,
+                        Change::Step(d, _) => n.ops.repeats as i64 + *d as i64,
+                    };
+                    // One at a time, as the operators page does, so its limits hold.
+                    while (n.ops.repeats as i64) != to {
+                        let before = n.ops.repeats;
+                        let d = if to > before as i64 { 1 } else { -1 };
+                        Operate::Repeats(d).apply(&mut n.ops)?;
+                        if n.ops.repeats == before {
+                            break;
+                        }
+                    }
+                }
+                (Field::When, Change::Step(d, _)) => {
+                    let all = Occurrence::ALL;
+                    let at = all.iter().position(|x| *x == lead).unwrap_or(0) as i32;
+                    n.ops.occurrence = all[(at + d).rem_euclid(all.len() as i32) as usize];
+                }
+                (Field::NoteMute, Change::Set(t)) => n.ops.mute = switch(t)?,
+                (Field::NoteMute, Change::Step(d, _)) => n.ops.mute ^= d % 2 != 0,
+                _ => {}
+            }
+        }
+        // Notes are kept in order, and the selection goes with them.
+        let mut all: Vec<(Note, bool)> = notes.into_iter().zip(flags).collect();
+        all.sort_by_key(|n| n.0);
+        let (notes, picked) = all.into_iter().unzip();
+        let label = self.inspect_label(f);
+        let edit = roll::Edit {
+            notes,
+            picked,
+            bars: end / session::BAR,
+            cursor: self.midi.roll.cursor,
+            label,
+        };
+        self.roll_apply(edit)
+    }
+}
+
+#[cfg(test)]
+#[path = "inspector_tests.rs"]
+mod tests;

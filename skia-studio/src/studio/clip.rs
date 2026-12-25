@@ -352,6 +352,14 @@ impl Drop for Wave {
 }
 
 impl Wave {
+    /// The last press was a double click.
+    pub(super) fn twice(&self) -> bool {
+        self.clicks >= 2
+    }
+    /// Forget audio that can be read again.
+    pub(super) fn rest(&mut self) {
+        self.samples = Default::default();
+    }
     pub fn frame(&self, area: Area) -> Frame {
         Frame {
             area,

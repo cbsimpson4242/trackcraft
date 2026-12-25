@@ -43,6 +43,12 @@ pub struct Unit {
     mackie: Option<Box<Mackie>>,
 }
 impl Unit {
+    /// Another project is on show. Its tracks are found and shown afresh.
+    pub fn moved_on(&mut self) {
+        self.selected = None;
+        self.grips.clear();
+        self.down.clear();
+    }
     fn new(port: String, profile: Arc<Profile>, out: Option<Out>) -> Self {
         if let Some(out) = &out {
             profile.hello.iter().for_each(|m| out.later(m.clone()));

@@ -597,6 +597,17 @@ impl Patch {
         factory::preset(i)
     }
 
+    /// Let its sidechains hear other tracks, by their routing identities. Zero
+    /// is none.
+    pub fn relisten(&mut self, to: impl Fn(u16) -> u16) {
+        for n in self.nodes.iter_mut().filter(|n| n.kind == Kind::Sidechain) {
+            let id = n.params[0] as u16;
+            if id != 0 {
+                n.params[0] = to(id) as f32;
+            }
+        }
+    }
+
     /// Standalone preset file contents.
     pub fn to_json(&self) -> Result<Vec<u8>> {
         self.check()?;

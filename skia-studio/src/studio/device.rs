@@ -76,6 +76,15 @@ pub struct Shown {
     tap: Arc<Tap>,
     seen: u64,
 }
+impl Viewer {
+    /// Forget pictures and taps. They are made again when they are looked at.
+    pub fn rest(&mut self) {
+        self.shown = vec![];
+        self.sent = None;
+        self.grab = None;
+        self.wanted = None;
+    }
+}
 impl Shown {
     fn new(index: usize, module: Module, bpm: u32) -> Self {
         let mut s = Self {
@@ -548,11 +557,12 @@ impl Studio {
     }
 
     /// Whether the page is what the keys and the pointer work on.
-    pub(super) fn device_open(&self) -> bool {
+    pub(in crate::studio) fn device_open(&self) -> bool {
         self.tab == Tab::Tools(6)
             && self.sound.page % PAGES.len() == DEVICE
             && self.panel.browser.is_none()
             && !self.library_active()
+            && !self.layout.mixing()
     }
     /// Open the page for one module of the selected track.
     pub fn open_device(&mut self, index: usize) -> Result<()> {
@@ -563,6 +573,12 @@ impl Studio {
         self.sound.module = index;
         (self.sound.param, self.sound.chain, self.sound.set) = (0, 0, 0);
         self.status = "Left click raises, right click lowers, Ctrl makes fine steps".into();
+        Ok(())
+    }
+    /// The same for the effects of a bus.
+    pub fn open_bus_device(&mut self, bus: u16, index: usize) -> Result<()> {
+        self.open_device(index)?;
+        self.sound.bus = Some(bus);
         Ok(())
     }
 

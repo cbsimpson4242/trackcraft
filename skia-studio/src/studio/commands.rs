@@ -14,12 +14,16 @@
 //! keys on, `Studio::perform` runs one from the palette, and `blocked_in` says
 //! why it cannot run now.
 use super::{
+    arrange::Key as Lanes,
     clip::{self, Key as Audio, Knob as Dial, Slices},
     controls::{self, Sheet},
     device::Key as Points,
     envelope::{Control, Key as Curves, Part as Piece},
     keymap::{Chord, Keymap, ALT, ANY, CTRL, SHIFT},
     launch::{Key as Clips, Knob},
+    layout::Kind,
+    lists::Scope,
+    mixer::Key as Desk_,
     patch::{Key as Nodes, SETTINGS as WHOLE},
     roll::{Key as Note, Way},
     *,
@@ -45,6 +49,11 @@ pub enum Context {
     Devices,
     /// Nodes and cables on the patch canvas.
     Canvas,
+    /// The arrangement, once it was clicked or given the keys.
+    Arrange,
+    /// The panel at the left.
+    Inspector,
+    Mixer,
     Library,
     /// Controls of one tool page.
     Sheet(Sheet),
@@ -67,6 +76,9 @@ impl Context {
             Self::Device => "Device graph",
             Self::Devices => "Devices tab",
             Self::Canvas => "Patch canvas",
+            Self::Arrange => "Arrangement",
+            Self::Inspector => "Inspector",
+            Self::Mixer => "Mixer",
             Self::Library => "Library list",
             Self::Sheet(s) => s.name(),
             Self::Text => "Text fields",
@@ -86,6 +98,9 @@ impl Context {
             Self::Device => "Open a device with points in its graph first",
             Self::Devices => "Open the Devices tab first",
             Self::Canvas => "Open the patch canvas first",
+            Self::Arrange => "Click the arrangement first, or press ` for its keys",
+            Self::Inspector => "Give the inspector the keys first",
+            Self::Mixer => "Open the mixer first",
             Self::Library => "Open the library first",
             Self::Sheet(_) => "Open its page first",
             Self::Text | Self::Chooser | Self::Modules | Self::List => "Only while typing",
@@ -138,6 +153,9 @@ pub enum Run {
     Device(Points),
     /// A key of the patch canvas, or of a list on it.
     Patch(Nodes),
+    /// A key of the arrangement, and one of the mixer.
+    Arrange(Lanes),
+    Mixer(Desk_),
     /// A key of the clip launcher.
     Grid(Clips),
     /// A setting under the launcher's grid. 1 raises, -1 lowers.
@@ -271,13 +289,18 @@ impl Rows {
 fn build(r: &mut Rows) {
     transport(r);
     files(r);
+    projects(r);
     editing(r);
+    markers(r);
     tracks(r);
     views(r);
     pages(r);
     controllers(r);
     focus(r);
     help(r);
+    arrangement(r);
+    inspector(r);
+    mixer(r);
     notes(r);
     launcher(r);
     curve(r);
@@ -304,7 +327,7 @@ fn transport(r: &mut Rows) {
 fn files(r: &mut Rows) {
     use Run::{Call, Do};
     r.section("Files", Context::Global, SHIFT_ALT);
-    r.add("file.new", &["Ctrl+N"], "New session", "Start an empty session. Save first if there are changes", Do(New));
+    r.add("file.new", &["Ctrl+N", "Ctrl+T"], "New session", "Start a new project in a tab of its own", Do(New));
     r.add("file.browse", &["Ctrl+I", "Ctrl+O"], "Open or import", "Browse for sessions, audio and MIDI files", Do(Browse));
     r.add("file.save", &["Ctrl+S"], "Save a copy", "Write a new session file in Music/TrackCraft/Skia", Do(Save));
     r.add("file.save-as", &["Ctrl+Shift+S"], "Save as", "Choose a name or full path for the session file", Call(|a| a.library_open(1)))
@@ -317,20 +340,94 @@ fn files(r: &mut Rows) {
     r.add("file.rename-project", &["Ctrl+Shift+F2"], "Rename project", "Change the project name. Save as then suggests it", Call(|a| a.library_open(3)))
         .when(prompts);
 }
+/// Open projects and what belongs to them. See `projects.rs`.
+#[rustfmt::skip]
+fn projects(r: &mut Rows) {
+    use Run::Call;
+    fn away(a: &Studio) -> Option<&'static str> {
+        recording_or_live(a).or_else(|| (a.bounce.is_some() || a.mastering_busy() || a.mix.pending.is_some() || a.job.is_some()).then_some(BUSY))
+    }
+    fn several(a: &Studio) -> Option<&'static str> {
+        (a.tab_count() < 2).then_some("No other project is open")
+    }
+    fn quiet(a: &Studio) -> Option<&'static str> {
+        recording_or_live(a).or_else(|| a.busy().then_some(BUSY))
+    }
+    r.section("Projects", Context::Global, 0);
+    r.add("project.next", &["Ctrl+Tab"], "Next open project", "Show the project in the next tab", Call(|a| a.tab_step(1)))
+        .when(|a| away(a).or_else(|| several(a)));
+    r.add("project.previous", &["Ctrl+Shift+Tab"], "Previous open project", "Show the project in the tab before", Call(|a| a.tab_step(-1)))
+        .when(|a| away(a).or_else(|| several(a)));
+    r.add("project.close", &["Ctrl+W"], "Close project", "Close this tab. Unsaved changes are asked about", Call(|a| a.tab_close(a.shelf.at)))
+        .when(away);
+    r.add("project.reopen", &["Ctrl+Shift+T"], "Reopen closed project", "Open the project again that was closed last", Call(Studio::tab_reopen))
+        .when(|a| away(a).or_else(|| (a.closed_files() == 0).then_some("No closed project with a file")));
+    r.add("project.move-left", &["Alt+["], "Move tab left", "Move this project's tab one place to the left", Call(|a| a.tab_carry(-1)))
+        .when(|a| (a.shelf.at == 0).then_some("Already at the end"));
+    r.add("project.move-right", &["Alt+]"], "Move tab right", "Move this project's tab one place to the right", Call(|a| a.tab_carry(1)))
+        .when(|a| (a.shelf.at + 1 == a.tab_count()).then_some("Already at the end"));
+    r.add("project.recent", &["Ctrl+R"], "Recent projects", "Choose one of the projects that were open lately", Call(|a| a.show_list(Scope::Recent)));
+    r.add("project.reopen-all", &[], "Open last projects on start", "Open the projects of the last session again when the program starts", Call(Studio::toggle_reopen));
+    r.add("project.page", &["Alt+P"], "Project page", "Notes about the project, templates, snapshots and self-contained copies", Call(Studio::open_project_page))
+        .when(|a| a.capturing().then_some(TAKING));
+    r.add("project.collect", &["Ctrl+Shift+L"], "Collect and save", "Write one file with everything in it, and check it by reading it back", Call(Studio::collect_ask))
+        .when(quiet);
+    r.add("project.save-template", &["Alt+Shift+T"], "Save as template", "Keep this project as a starting point for new ones", Call(Studio::template_ask))
+        .when(|a| a.busy().then_some(BUSY));
+    r.add("project.templates", &["Alt+T"], "New from template", "Choose a template and start a new project from it", Call(|a| a.show_list(Scope::Templates)));
+    r.add("project.versions", &["Alt+V"], "Snapshots", "Choose one of the automatic snapshots and open it in a new tab", Call(|a| a.show_list(Scope::Versions)));
+    r.add("project.snapshot", &["Alt+Shift+V"], "Snapshot now", "Write a snapshot without waiting for the timer", Call(Studio::snapshot))
+        .when(quiet);
+}
 #[rustfmt::skip]
 fn editing(r: &mut Rows) {
     use Run::{Call, Do};
     r.section("Edit", Context::Global, SHIFT_ALT);
     r.add("edit.undo", &["Ctrl+Z"], "Undo", "Take back the last change", Do(Undo));
     r.add("edit.redo", &["Ctrl+Shift+Z", "Ctrl+Y"], "Redo", "Bring back the last change taken back", Do(Redo));
-    r.add("edit.split", &["S"], "Split clip", "Cut the selected clip at the playhead", Do(Split));
-    r.add("edit.duplicate", &["Ctrl+D"], "Duplicate clip", "Repeat the selected clip right after itself", Do(Duplicate));
-    r.add("edit.delete", &["Delete", "Backspace"], "Delete clip", "Delete the selected clip. A track keeps at least one", Do(Delete));
+    r.add("edit.split", &["S"], "Split clip", "Cut the selected clips at the playhead, or at both ends of the marked time", Do(Split));
+    r.add("edit.duplicate", &["Ctrl+D"], "Duplicate clip", "Repeat the selected clips, tracks or marked time right after themselves", Do(Duplicate));
+    r.add("edit.delete", &["Delete", "Backspace"], "Delete clip", "Delete the selected clips, tracks, or what lies in the marked time", Do(Delete));
     r.add("edit.snap", &["G"], "Snap to grid", "Hold clip and note edits to the grid", Do(Snap));
     r.add("edit.next-clip", &[], "Select next clip", "Select the following clip on this track", Call(|a| a.step_clip(1)))
         .when(|a| recording_or_live(a).or_else(|| a.clip_beside(1).is_none().then_some("There is no later clip")));
     r.add("edit.previous-clip", &[], "Select previous clip", "Select the clip before this one", Call(|a| a.step_clip(-1)))
         .when(|a| recording_or_live(a).or_else(|| a.clip_beside(-1).is_none().then_some("There is no earlier clip")));
+    r.add("edit.history", &["Ctrl+H"], "Edit history", "List every step that can be undone, and go back or ahead to any of them", Call(|a| a.show_list(Scope::History)));
+}
+#[rustfmt::skip]
+fn markers(r: &mut Rows) {
+    use Run::Call;
+    fn some(a: &Studio) -> Option<&'static str> {
+        recording_or_live(a).or_else(|| a.flag_here().is_none().then_some("Add a marker first"))
+    }
+    r.section("Markers", Context::Global, 0);
+    r.add("marker.add", &["Ctrl+M"], "Add marker", "Add a named marker at the playhead", Call(Studio::flag_add))
+        .when(|a| recording_or_live(a).or_else(|| {
+            let taken = a.now.session.cues.iter().any(|f| f.frame == a.cursor);
+            taken.then_some("There is a marker already")
+        }));
+    r.add("marker.next", &["Ctrl+."], "Next marker", "Move the playhead to the next marker", Call(|a| a.flag_step(1)))
+        .when(|a| recording_or_live(a).or_else(|| {
+            let later = a.now.session.cues.iter().any(|f| f.frame > a.cursor);
+            (!later).then_some("No later marker")
+        }));
+    r.add("marker.previous", &["Ctrl+,"], "Previous marker", "Move the playhead to the marker before", Call(|a| a.flag_step(-1)))
+        .when(|a| recording_or_live(a).or_else(|| {
+            let earlier = a.now.session.cues.iter().any(|f| f.frame < a.cursor);
+            (!earlier).then_some("No earlier marker")
+        }));
+    r.add("marker.list", &["Ctrl+J"], "Jump to marker", "Choose a marker by name", Call(|a| a.show_list(Scope::Flags)));
+    r.add("marker.rename", &["Alt+N"], "Rename marker", "Rename the chosen marker, or the last one before the playhead", Call(Studio::flag_rename))
+        .when(some);
+    r.add("marker.move", &["Alt+Shift+M"], "Move marker to playhead", "Bring the chosen marker, or the last one before it, to the playhead", Call(Studio::flag_move))
+        .when(|a| some(a).or_else(|| {
+            let taken = a.now.session.cues.iter().any(|f| f.frame == a.cursor);
+            let own = a.flag_here().is_some_and(|i| a.now.session.cues[i].frame == a.cursor);
+            (taken && !own).then_some("There is a marker already")
+        }));
+    r.add("marker.remove", &["Alt+Shift+N"], "Remove marker", "Remove the chosen marker, or the last one before the playhead", Call(Studio::flag_remove))
+        .when(some);
 }
 #[rustfmt::skip]
 fn tracks(r: &mut Rows) {
@@ -338,11 +435,21 @@ fn tracks(r: &mut Rows) {
     fn some_track(a: &Studio) -> Option<&'static str> {
         a.now.session.tracks.is_empty().then_some(NO_TRACKS)
     }
+    fn changeable(a: &Studio) -> Option<&'static str> {
+        some_track(a).or_else(|| recording_or_live(a))
+    }
+    fn rowed(a: &Studio) -> Option<&'static str> {
+        some_track(a).or_else(|| a.capturing().then_some(TAKING))
+    }
+    fn foldered(a: &Studio) -> Option<&'static str> {
+        let own = a.now.session.tracks.get(a.now.track).is_some_and(|t| t.lane.folder != 0);
+        (a.arrange.folder.is_none() && !own).then_some("Select a folder first")
+    }
     fn mixable(a: &Studio) -> Option<&'static str> {
         some_track(a).or_else(|| a.capturing().then_some(TAKING))
     }
     r.section("Track", Context::Global, SHIFT_ALT);
-    r.add("track.rename", &["Ctrl+F2"], "Rename track", "Change the name of the selected track", Call(|a| a.library_open(2)))
+    r.add("track.rename", &["Ctrl+F2"], "Rename track", "Change the name of the selected track or folder", Call(Studio::rename_row))
         .when(|a| prompts(a).or_else(|| some_track(a)));
     r.add("track.bounce", &["Ctrl+Shift+B"], "Bounce track to audio", "Print the track and its effects to a new track, and mute this one", Call(Studio::bounce_track))
         .when(|a| {
@@ -350,10 +457,59 @@ fn tracks(r: &mut Rows) {
                 .or_else(|| some_track(a))
                 .or_else(|| a.busy().then_some(BUSY))
         });
-    r.add("track.next", &[], "Select next track", "Select the track below and scroll to it", Call(|a| a.step_track(1)))
+    r.add("track.next", &["Alt+."], "Select next track", "Select the track or folder below and scroll to it", Call(|a| a.step_row(1, false)))
+        .when(rowed);
+    r.add("track.previous", &["Alt+,"], "Select previous track", "Select the track or folder above and scroll to it", Call(|a| a.step_row(-1, false)))
+        .when(rowed);
+    r.add("track.find", &["Ctrl+F"], "Find track", "Choose a track or folder by name", Call(|a| a.show_list(Scope::Tracks)))
         .when(mixable);
-    r.add("track.previous", &[], "Select previous track", "Select the track above and scroll to it", Call(|a| a.step_track(-1)))
+    r.add("track.filter", &["Ctrl+Shift+F"], "Filter tracks", "Show only tracks and folders with a name you type. Nothing shows all", Call(Studio::filter_tracks))
         .when(mixable);
+    r.add("track.duplicate", &["Alt+D"], "Duplicate track", "Copy the selected tracks or folder with everything on them", Call(Studio::duplicate_tracks))
+        .when(changeable);
+    r.add("track.delete", &["Ctrl+Delete"], "Delete track", "Delete the selected tracks, or the folder with everything in it", Call(Studio::delete_tracks))
+        .when(changeable);
+    r.add("track.copy", &["Ctrl+Alt+C"], "Copy track", "Copy the selected tracks or folder, for this project or another", Call(Studio::copy_tracks))
+        .when(some_track);
+    r.add("track.paste", &["Ctrl+Alt+V"], "Paste track", "Add the copied tracks below the selected one, with their audio", Call(Studio::paste_copied_tracks))
+        .when(|a| recording_or_live(a).or_else(|| {
+            let ready = matches!(a.shelf.copied, Some((_, arrange::Copied::Tracks(_))));
+            (!ready).then_some("Copy a track first")
+        }));
+    r.add("track.up", &["Alt+Shift+,"], "Move track up", "Move the selected tracks or folder up, into and out of folders", Call(|a| a.move_chosen(-1)))
+        .when(|a| changeable(a).or_else(|| a.next_place(-1).err()));
+    r.add("track.down", &["Alt+Shift+."], "Move track down", "Move the selected tracks or folder down, into and out of folders", Call(|a| a.move_chosen(1)))
+        .when(|a| changeable(a).or_else(|| a.next_place(1).err()));
+    r.add("track.group", &["Ctrl+G"], "Group tracks in folder", "Put the selected tracks into a new folder with a bus of its own", Call(Studio::group_tracks))
+        .when(changeable);
+    r.add("track.ungroup", &["Ctrl+Shift+G"], "Remove folder", "Take the folder away and keep its tracks", Call(Studio::ungroup_tracks))
+        .when(|a| changeable(a).or_else(|| foldered(a)));
+    r.add("track.folder-bus", &[], "Folder bus on or off", "Give the folder a bus that its tracks feed, or take it away", Call(Studio::folder_bus))
+        .when(|a| changeable(a).or_else(|| foldered(a)));
+    r.add("track.fold", &["Alt+O"], "Fold or unfold", "Hide or show the tracks of the selected folder", Call(Studio::fold_here))
+        .when(foldered);
+    r.add("track.fold-all", &["Alt+Shift+O"], "Fold or unfold all", "Hide or show the tracks of every folder", Call(Studio::fold_all))
+        .when(|a| a.now.session.folders.is_empty().then_some("There are no folders yet"));
+    r.add("track.color-next", &["Alt+H"], "Next track color", "Give the selected tracks or folder the next color", Call(|a| a.track_color(1)))
+        .when(changeable);
+    r.add("track.color-previous", &["Alt+Shift+H"], "Previous track color", "Give the selected tracks or folder the color before", Call(|a| a.track_color(-1)))
+        .when(changeable);
+    r.add("track.taller", &["Ctrl+Shift+]"], "Taller track", "Make the rows of the selected tracks taller", Call(|a| a.track_height(1)))
+        .when(changeable);
+    r.add("track.shorter", &["Ctrl+Shift+["], "Shorter track", "Make the rows of the selected tracks shorter", Call(|a| a.track_height(-1)))
+        .when(changeable);
+    r.add("track.copy-devices", &["Alt+E"], "Copy devices", "Copy the devices, sound devices and patch of the selected track", Call(Studio::copy_devices))
+        .when(|a| some_track(a).or_else(|| {
+            let t = a.now.session.tracks.get(a.now.track);
+            t.is_some_and(|t| arrange::Carried::of(&t.lane).count() == 0).then_some("This track has no devices")
+        }));
+    r.add("track.paste-devices", &["Alt+Shift+E"], "Paste devices", "Add the copied devices after those of the selected tracks", Call(Studio::paste_copied_devices))
+        .when(|a| changeable(a).or_else(|| {
+            let Some((_, arrange::Copied::Devices(list))) = &a.shelf.copied else {
+                return Some("Copy devices first");
+            };
+            a.reached().into_iter().find_map(|i| list.refusal(&a.now.session.tracks[i].lane))
+        }));
     r.add("track.mute", &[], "Mute track", "Silence the selected track, or bring it back", Call(|a| a.action(Mute(a.now.track))))
         .when(mixable);
     r.add("track.solo", &[], "Solo track", "Hear only the selected track and other solos", Call(|a| a.action(Solo(a.now.track))))
@@ -361,7 +517,7 @@ fn tracks(r: &mut Rows) {
 }
 #[rustfmt::skip]
 fn views(r: &mut Rows) {
-    use Run::Do;
+    use Run::{Call, Do};
     r.section("View", Context::Global, ANY);
     r.add("view.zoom-in", &["+", "="], "Zoom in", "Show less time in the arrangement", Do(ZoomIn));
     r.add("view.zoom-out", &["-"], "Zoom out", "Show more time in the arrangement", Do(ZoomOut));
@@ -370,6 +526,30 @@ fn views(r: &mut Rows) {
     r.add("view.right", &["Right"], "Scroll right", "Move the view later in the song", Do(Next));
     r.add("view.up", &["Up"], "Scroll tracks up", "Show earlier tracks", Do(ScrollUp));
     r.add("view.down", &["Down"], "Scroll tracks down", "Show later tracks", Do(ScrollDown));
+    r.section("Layout", Context::Global, 0);
+    r.add("view.arrange", &["Ctrl+1"], "Arrange layout", "The arrangement above a panel", Call(|a| a.layout_show(Kind::Arrange)))
+        .when(|a| a.capturing().then_some(TAKING));
+    r.add("view.mix", &["Ctrl+2"], "Mix layout", "The mixer in the whole window", Call(|a| a.layout_show(Kind::Mix)))
+        .when(|a| a.capturing().then_some(TAKING));
+    r.add("view.edit", &["Ctrl+3"], "Edit layout", "A tall panel for notes, clips and devices", Call(|a| a.layout_show(Kind::Edit)))
+        .when(|a| a.capturing().then_some(TAKING));
+    r.add("view.inspector", &["Alt+I"], "Show or hide inspector", "Hide the panel at the left, or bring it back", Call(Studio::layout_side));
+    r.add("view.inspect", &["Alt+J"], "Keys to inspector", "Move through the properties of the selection with Tab and the arrows", Call(Studio::inspect_enter));
+    r.add("view.switch", &["`"], "Keys to arrangement or panel", "Switch between the keys of the arrangement and those of the panel below", Call(Studio::switch_focus));
+    r.add("view.dock-taller", &["Ctrl+Alt+]"], "Taller panel", "Move the divider above the lower panel up", Call(|a| a.dock_step(1)))
+        .when(|a| a.layout.mixing().then_some("The mixer has the whole window"));
+    r.add("view.dock-shorter", &["Ctrl+Alt+["], "Shorter panel", "Move the divider above the lower panel down", Call(|a| a.dock_step(-1)))
+        .when(|a| a.layout.mixing().then_some("The mixer has the whole window"));
+    r.add("view.side-wider", &["Ctrl+Alt+End"], "Wider inspector", "Move the divider beside the inspector to the right", Call(|a| a.side_step(1)));
+    r.add("view.side-narrower", &["Ctrl+Alt+Home"], "Narrower inspector", "Move the divider beside the inspector to the left", Call(|a| a.side_step(-1)));
+    r.add("view.rows-taller", &["Ctrl+]"], "Taller rows", "Make every row of the arrangement taller", Call(|a| {
+        a.zoom_rows(1);
+        Ok(())
+    }));
+    r.add("view.rows-shorter", &["Ctrl+["], "Shorter rows", "Show more tracks at once", Call(|a| {
+        a.zoom_rows(-1);
+        Ok(())
+    }));
 }
 #[rustfmt::skip]
 fn pages(r: &mut Rows) {
@@ -484,6 +664,114 @@ fn help(r: &mut Rows) {
     }))
         .when(|a| a.wave_clip().is_none().then_some("Select an audio clip first"));
     r.add("help.write-keys", &[], "Write key list", "Save every action and its keys as a Markdown file in Music/TrackCraft/Skia", Call(Studio::write_key_list));
+}
+
+/// Keys of the arrangement while it has them. What each does is in
+/// `arrange.rs`, and so are the reasons why it cannot.
+#[rustfmt::skip]
+fn arrangement(r: &mut Rows) {
+    use Run::Arrange as K;
+    let here = Context::Arrange;
+    r.section("Arrangement: select", here, 0);
+    r.add("arrange.next-clip", &["Tab"], "Next clip", "Select the following clip on this track", K(Lanes::Clip(1)));
+    r.add("arrange.previous-clip", &["Shift+Tab"], "Previous clip", "Select the clip before", K(Lanes::Clip(-1)));
+    r.add("arrange.more-next", &["N"], "Add next clip to selection", "Keep the selection and add the next clip", K(Lanes::MoreClips(1)));
+    r.add("arrange.more-previous", &["Shift+N"], "Add previous clip to selection", "Keep the selection and add the clip before", K(Lanes::MoreClips(-1)));
+    r.add("arrange.down", &["Down"], "Track below", "Select the track or folder below", K(Lanes::Track(1)));
+    r.add("arrange.up", &["Up"], "Track above", "Select the track or folder above", K(Lanes::Track(-1)));
+    r.add("arrange.more-down", &["Shift+Down"], "Add track below", "Add the track below to the selection, or to the marked time", K(Lanes::MoreTracks(1)));
+    r.add("arrange.more-up", &["Shift+Up"], "Add track above", "Add the track above to the selection, or to the marked time", K(Lanes::MoreTracks(-1)));
+    r.add("arrange.all", &["Ctrl+A"], "Select all clips", "Select every clip on the tracks in view", K(Lanes::All));
+    r.add("arrange.in-range", &["Q"], "Select all in range", "Select every clip in the marked time", K(Lanes::InRange));
+    r.add("arrange.none", &["Esc"], "Select nothing", "Drop a drag, or clear the selection and the marked time", K(Lanes::Escape)).loose(SHIFT);
+    r.add("arrange.help", &["H"], "List arrangement keys", "List the keys of the arrangement, and change them", Run::Call(|a| a.show_keys("Arrangement")));
+    r.add("arrange.open", &["Enter", "Keypad Enter"], "Open clip", "Show the selected clip in its editor", K(Lanes::Open));
+
+    r.section("Arrangement: clips", here, 0);
+    r.add("arrange.copy", &["Ctrl+C"], "Copy", "Copy the selected clips, tracks or marked time", K(Lanes::Copy));
+    r.add("arrange.cut", &["Ctrl+X"], "Cut", "Copy the selection and delete it", K(Lanes::Cut));
+    r.add("arrange.paste", &["Ctrl+V"], "Paste", "Put what was copied at the playhead on the selected track", K(Lanes::Paste));
+    r.add("arrange.nudge-left", &["Ctrl+Left"], "Move clips earlier", "Move the selected clips to the grid line before", K(Lanes::Nudge(-1)));
+    r.add("arrange.nudge-right", &["Ctrl+Right"], "Move clips later", "Move the selected clips to the next grid line", K(Lanes::Nudge(1)));
+    r.add("arrange.fine-left", &["Ctrl+Shift+Left"], "Move clips slightly earlier", "Move the selected clips a millisecond earlier", K(Lanes::NudgeFine(-1)));
+    r.add("arrange.fine-right", &["Ctrl+Shift+Right"], "Move clips slightly later", "Move the selected clips a millisecond later", K(Lanes::NudgeFine(1)));
+    r.add("arrange.carry-up", &["Ctrl+Up"], "Move clips to track above", "Move the selected clips up a track, with their audio or notes", K(Lanes::Carry(-1)));
+    r.add("arrange.carry-down", &["Ctrl+Down"], "Move clips to track below", "Move the selected clips down a track, with their audio or notes", K(Lanes::Carry(1)));
+    r.add("arrange.mute", &["M"], "Mute clips", "Silence the selected clips, or bring them back", K(Lanes::MuteClips));
+    r.add("arrange.name", &["Alt+Enter"], "Rename clips", "Type a name for the selected clips", K(Lanes::Name));
+    r.add("arrange.color-next", &["C"], "Next arrangement clip color", "Give the selected clips the next color", K(Lanes::Color(1)));
+    r.add("arrange.color-previous", &["Shift+C"], "Previous arrangement clip color", "Give the selected clips the color before", K(Lanes::Color(-1)));
+
+    r.section("Arrangement: time", here, 0);
+    r.add("arrange.cursor-left", &["Alt+Left"], "Playhead a step earlier", "Move the playhead to the grid line before", K(Lanes::Cursor(-1)));
+    r.add("arrange.cursor-right", &["Alt+Right"], "Playhead a step later", "Move the playhead to the next grid line", K(Lanes::Cursor(1)));
+    r.add("arrange.range-left", &["Shift+Left"], "Mark time to the left", "Stretch the marked time to the grid line before", K(Lanes::Range(-1)));
+    r.add("arrange.range-right", &["Shift+Right"], "Mark time to the right", "Stretch the marked time to the next grid line", K(Lanes::Range(1)));
+    r.add("arrange.range-clips", &["T"], "Mark time of clips", "Mark the time from the first selected clip to the last", K(Lanes::RangeOfClips));
+    r.add("arrange.loop", &["P"], "Loop marked time", "Repeat the marked time while playing, or the whole song again", K(Lanes::LoopRange));
+    r.add("arrange.insert-time", &["Insert"], "Insert silence", "Put empty time in where time is marked, and move the rest later", K(Lanes::InsertTime));
+    r.add("arrange.delete-time", &["Shift+Delete", "Shift+Backspace"], "Delete time", "Take the marked time out and move the rest up, with its automation", K(Lanes::DeleteTime));
+    r.add("arrange.duplicate-time", &["Ctrl+Shift+D"], "Duplicate time", "Repeat the marked time after itself and move the rest later", K(Lanes::DuplicateTime));
+    r.add("arrange.paste-time", &["Ctrl+Shift+V"], "Insert copied time", "Put copied time in at the playhead and move the rest later", K(Lanes::PasteTime));
+}
+/// Keys of the panel at the left. See `inspector.rs`.
+#[rustfmt::skip]
+fn inspector(r: &mut Rows) {
+    use Run::Call;
+    r.section("Inspector", Context::Inspector, 0);
+    r.add("inspector.next", &["Tab", "Down"], "Next property", "Move to the next property of the selection", Call(|a| {
+        a.inspect_focus(1);
+        Ok(())
+    })).repeats();
+    r.add("inspector.previous", &["Shift+Tab", "Up"], "Previous property", "Move to the property before", Call(|a| {
+        a.inspect_focus(-1);
+        Ok(())
+    })).repeats();
+    r.add("inspector.raise", &["Enter", "Keypad Enter", "Right"], "Raise property", "Raise the value, or take the next choice, for everything selected", Call(|a| a.inspect_adjust(1, false)))
+        .repeats().when(|a| a.inspect_refusal(false));
+    r.add("inspector.lower", &["Shift+Enter", "Shift+Keypad Enter", "Left"], "Lower property", "Lower the value, or go back one choice, for everything selected", Call(|a| a.inspect_adjust(-1, false)))
+        .repeats().when(|a| a.inspect_refusal(false));
+    r.add("inspector.raise-fine", &["Shift+Right"], "Raise property finely", "Raise the value by a small step", Call(|a| a.inspect_adjust(1, true)))
+        .repeats().when(|a| a.inspect_refusal(false));
+    r.add("inspector.lower-fine", &["Shift+Left"], "Lower property finely", "Lower the value by a small step", Call(|a| a.inspect_adjust(-1, true)))
+        .repeats().when(|a| a.inspect_refusal(false));
+    r.add("inspector.type", &["T"], "Type property", "Type a value for everything selected", Call(Studio::inspect_type))
+        .when(|a| a.inspect_refusal(true));
+    r.add("inspector.open", &["O"], "Open property's page", "Show the page that edits the device, patch, instrument, clip or notes behind the property", Call(Studio::inspect_open))
+        .when(|a| a.inspect_open_refusal());
+    r.add("inspector.help", &["H"], "List inspector keys", "List the keys of the inspector, and change them", Call(|a| a.show_keys("Inspector")));
+    r.add("inspector.leave", &["Esc"], "Leave inspector", "Give the keys back to the arrangement", Call(Studio::inspect_leave));
+}
+/// Keys of the mixer. What each does is in `mixer.rs`, and so are the reasons
+/// why it cannot.
+#[rustfmt::skip]
+fn mixer(r: &mut Rows) {
+    use Run::Mixer as K;
+    r.section("Mixer", Context::Mixer, 0);
+    r.add("mixer.left", &["Left"], "Previous strip", "Move to the strip at the left", K(Desk_::Strip(-1)));
+    r.add("mixer.right", &["Right"], "Next strip", "Move to the strip at the right. The master comes last", K(Desk_::Strip(1)));
+    r.add("mixer.first", &["Ctrl+Home"], "First strip", "Go to the first strip", K(Desk_::Edge(false)));
+    r.add("mixer.last", &["Ctrl+End"], "Master strip", "Go to the master strip", K(Desk_::Edge(true)));
+    r.add("mixer.next-part", &["Tab"], "Next strip control", "Go through fader, pan, output, group, sends and inserts of a strip", K(Desk_::Spot(1)));
+    r.add("mixer.previous-part", &["Shift+Tab"], "Previous strip control", "Go through the controls of a strip the other way", K(Desk_::Spot(-1)));
+    r.add("mixer.up", &["Up", "Enter", "Keypad Enter"], "Raise strip control", "Raise the control by a decibel or a step, or take the next choice", K(Desk_::Turn(1)));
+    r.add("mixer.down", &["Down", "Shift+Enter", "Shift+Keypad Enter"], "Lower strip control", "Lower the control by a decibel or a step, or go back one", K(Desk_::Turn(-1)));
+    r.add("mixer.up-fine", &["Shift+Up"], "Raise strip control finely", "Raise the control by a tenth of a step", K(Desk_::Fine(1)));
+    r.add("mixer.down-fine", &["Shift+Down"], "Lower strip control finely", "Lower the control by a tenth of a step", K(Desk_::Fine(-1)));
+    r.add("mixer.reset", &["0"], "Reset strip control", "Set a fader or send to 0 dB, or a pan to the middle", K(Desk_::Reset));
+    r.add("mixer.clear", &["Backspace"], "Clear clip marks", "Forget which strips were too loud, and measure loudness from now on", K(Desk_::Clear));
+    r.add("mixer.mute", &["M"], "Mute strip", "Silence the track, folder or bus, or bring it back", K(Desk_::Mute));
+    r.add("mixer.solo", &["O"], "Solo strip", "Hear only this strip and other solos", K(Desk_::Solo));
+    r.add("mixer.arm", &["E"], "Arm strip", "Let empty launcher slots of this track record", K(Desk_::Arm));
+    r.add("mixer.help", &["H"], "List mixer keys", "List the keys of the mixer, and change them", Run::Call(|a| a.show_keys("Mixer")));
+    r.add("mixer.fold", &["F"], "Fold strip", "Hide or show the strips in this folder", K(Desk_::Fold));
+    r.add("mixer.bypass", &["B"], "Insert on or off", "Switch the insert with the focus", K(Desk_::Bypass));
+    r.add("mixer.open", &["Ctrl+Up"], "Open insert", "Show the page that edits the insert with the focus", K(Desk_::Open));
+    r.add("mixer.carry-up", &["Alt+Up"], "Move insert up", "Move the insert ahead of the one before it", K(Desk_::Carry(-1)));
+    r.add("mixer.carry-down", &["Alt+Down"], "Move insert down", "Move the insert after the next one", K(Desk_::Carry(1)));
+    r.add("mixer.add-send", &["N"], "Add strip send", "Send this strip to the next bus, or to a new return", K(Desk_::AddSend));
+    r.add("mixer.remove-send", &["Shift+Delete"], "Remove strip send", "Remove the send with the focus", K(Desk_::RemoveSend));
+    r.add("mixer.tap", &["T"], "Send before or after fader", "Take the send with the focus before or after the fader", K(Desk_::Tap));
 }
 
 #[rustfmt::skip]
@@ -1086,7 +1374,7 @@ fn prompts(a: &Studio) -> Option<&'static str> {
 }
 
 /// Actions on the F8 page, in cards by category.
-pub(super) const QUICK: [&str; 34] = [
+pub(super) const QUICK: [&str; 38] = [
     "help.palette",
     "help.shortcuts",
     "help.explain",
@@ -1107,14 +1395,18 @@ pub(super) const QUICK: [&str; 34] = [
     "file.save",
     "file.save-as",
     "file.export",
+    "project.page",
     "edit.undo",
     "edit.redo",
+    "edit.history",
     "edit.split",
     "edit.duplicate",
     "edit.delete",
     "view.zoom-in",
     "view.zoom-out",
     "view.fit",
+    "view.mix",
+    "view.edit",
     "go.mixer",
     "go.notes",
     "go.note-effects",
@@ -1128,6 +1420,9 @@ pub(super) const QUICK: [&str; 34] = [
 pub struct Desk {
     pub map: Keymap,
     pub palette: Option<palette::Palette>,
+    /// A text being typed, or a question, over the workspace.
+    pub entry: Option<entry::Entry>,
+    pub ask: Option<entry::Ask>,
     pub editor: Option<palette::Editor>,
     /// Show a card about whatever is under the pointer or has the focus.
     pub explain: bool,
@@ -1164,6 +1459,7 @@ impl Studio {
             0 if self.panel.browser.is_some() => Sheet::Files,
             0 if self.library_active() => Sheet::Library,
             0 if self.mastering.active => Sheet::Master,
+            0 if self.shelf.page => Sheet::Project,
             0 => Sheet::Session,
             1 => Sheet::Takes,
             2 if self.elastic.active => Sheet::Stretch,
@@ -1198,7 +1494,7 @@ impl Studio {
         if self.patch_typing() {
             return vec![Context::Modules, Context::Global];
         }
-        if self.library_typing() {
+        if self.entering() || self.library_typing() {
             return vec![Context::Text, Context::Global];
         }
         if self.choosing() {
@@ -1209,6 +1505,9 @@ impl Studio {
     /// The same without the palette and text fields.
     pub(super) fn layers_below(&self) -> Vec<Context> {
         let own = match self.tab {
+            _ if self.inspector.focus => Some(Context::Inspector),
+            _ if self.arrange.focus => Some(Context::Arrange),
+            _ if self.mixer_ready() => Some(Context::Mixer),
             _ if self.library_active() => Some(Context::Library),
             Page::Notes if self.roll_ready() => Some(Context::Notes),
             Page::Notes if self.wave_ready() => Some(Context::Audio),
@@ -1230,13 +1529,16 @@ impl Studio {
         match &self.desk.editor {
             _ if self.desk.palette.is_some() => true,
             Some(e) => e.typing(),
-            None => self.library_typing() || self.choosing(),
+            None => self.entering() || self.library_typing() || self.choosing(),
         }
     }
     pub fn type_text(&mut self, text: &str) -> Result<()> {
         if self.overlay() {
             self.overlay_text(text);
             return Ok(());
+        }
+        if self.entering() {
+            return self.entry_type(text);
         }
         if self.choosing() && !self.library_typing() {
             return self.choose_text(text);
@@ -1266,7 +1568,13 @@ impl Studio {
         let c = &registry().list[i];
         let own = matches!(
             c.run,
-            Run::Note(_) | Run::Grid(_) | Run::Curve(_) | Run::Wave(_) | Run::Patch(_)
+            Run::Note(_)
+                | Run::Grid(_)
+                | Run::Curve(_)
+                | Run::Wave(_)
+                | Run::Patch(_)
+                | Run::Arrange(_)
+                | Run::Mixer(_)
         );
         if repeat && !c.repeats && !own {
             return Ok(());
@@ -1282,6 +1590,7 @@ impl Studio {
                 }
                 self.grid_key(k, repeat)
             }
+            Run::Text(t) if self.entering() => self.entry_key(t),
             Run::Text(t) => self.library_text(t),
             Run::List(step) => self.overlay_step(step),
             _ => self.perform(i),
@@ -1315,6 +1624,8 @@ impl Studio {
             Run::Wave(k) => self.wave_command(k),
             Run::Device(k) => self.device_key(k),
             Run::Patch(k) => self.patch_key(k, false),
+            Run::Arrange(k) => self.arrange_do(k),
+            Run::Mixer(k) => self.mixer_do(k),
             Run::Grid(k) => self.grid_command(k),
             Run::Knob(knob, d) => self.grid_knob(knob, d),
             Run::Call(f) => f(self),
@@ -1339,6 +1650,8 @@ impl Studio {
             Run::Wave(k) => self.wave_refusal(k),
             Run::Device(k) => self.device_refusal(k),
             Run::Patch(k) => self.patch_refusal(k),
+            Run::Arrange(k) => self.arrange_refusal(k),
+            Run::Mixer(k) => self.mixer_refusal(k),
             Run::Note(k) => self.refusal_note(k),
             Run::Grid(Clips::Help | Clips::Escape) => None,
             Run::Grid(_) | Run::Knob(..) if self.capturing() => Some(TAKING),
@@ -1375,8 +1688,8 @@ impl Studio {
                 | Next
         );
         let back = match a {
-            Undo => self.live_can_restore(self.undo.last()),
-            Redo => self.live_can_restore(self.redo.last()),
+            Undo => self.live_can_restore(self.undo.last().as_ref()),
+            Redo => self.live_can_restore(self.redo.last().as_ref()),
             _ => false,
         };
         if self.live.running && !live && !back {
@@ -1414,14 +1727,16 @@ impl Studio {
         match a {
             Undo if self.undo.is_empty() => Some("Nothing to undo"),
             Redo if self.redo.is_empty() => Some("Nothing to redo"),
-            New if self.dirty() => Some("Save your changes first"),
             New | Save | Export | Record if self.busy() => Some(BUSY),
+            Split if self.grouped() => self.split_refusal(),
+            Duplicate if self.grouped() => None,
+            Delete if self.grouped() => None,
             Split => match clip {
                 Some((_, c)) if c.start < self.cursor && self.cursor < c.end() => None,
                 _ => Some("Move the playhead inside the selected clip"),
             },
-            Delete if clip.is_none_or(|(t, _)| t.lane.clips.len() < 2) => {
-                Some("Keep at least one clip per track")
+            Duplicate | Delete if clip.is_none_or(|(_, c)| c.is_blank()) => {
+                Some("Select a clip first")
             }
             Activate(_) if !matches!(self.tab, Page::Tools(_)) || self.panel.focus.is_none() => {
                 Some("Move the focus to a control first")
@@ -1533,13 +1848,8 @@ impl Studio {
     /// Select a track and bring it into view.
     pub(super) fn show_track(&mut self, i: usize) -> Result<()> {
         self.action(Select(i))?;
-        self.first = self.first.min(i).max(i.saturating_sub(5));
+        self.reveal_row(session::folders::Row::Track(i));
         Ok(())
-    }
-    fn step_track(&mut self, d: i32) -> Result<()> {
-        let n = self.now.session.tracks.len();
-        ensure!(n > 0, NO_TRACKS);
-        self.show_track((self.now.track as i32 + d).rem_euclid(n as i32) as usize)
     }
     /// The clip before or after the selected one in time.
     fn clip_beside(&self, d: i32) -> Option<usize> {
@@ -1554,7 +1864,7 @@ impl Studio {
         };
         next.map(|p| p.1)
     }
-    fn step_clip(&mut self, d: i32) -> Result<()> {
+    pub(super) fn step_clip(&mut self, d: i32) -> Result<()> {
         ensure!(!self.live.running, LIVE);
         ensure!(!self.capturing(), TAKING);
         self.release()?;
@@ -1589,6 +1899,7 @@ impl Studio {
             Sheet::Remotes => self.open_control(control::pages::Kind::Remote)?,
             Sheet::TrackMidi => self.open_control(control::pages::Kind::Track)?,
             Sheet::Buses => self.open_routing()?,
+            Sheet::Project => self.open_project_page()?,
             _ => {
                 self.action(Tab(Page::Tools(sheet.page())))?;
                 self.elastic.active = sheet == Sheet::Stretch;
@@ -1697,6 +2008,8 @@ fn quick_card(category: &'static str) -> &'static str {
     match category {
         "Tool pages" => "Transport",
         "Go to" => "Pages",
+        "Projects" => "Files",
+        "Layout" => "View",
         other => other,
     }
 }
@@ -1722,6 +2035,28 @@ fn action_of(a: Action) -> Option<usize> {
         Grid(Spot::Help) => Some(Clips::Help),
         _ => None,
     };
+    use mixer::Part as M;
+    let strip = match a {
+        Strip(M::Mute(_)) => Some(Desk_::Mute),
+        Strip(M::Solo(_)) => Some(Desk_::Solo),
+        Strip(M::Arm(_)) => Some(Desk_::Arm),
+        Strip(M::Fold(_)) => Some(Desk_::Fold),
+        Strip(M::AddSend(_)) => Some(Desk_::AddSend),
+        Strip(M::Insert(..)) => Some(Desk_::Open),
+        Strip(M::Power(..)) => Some(Desk_::Bypass),
+        _ => None,
+    };
+    let named = match a {
+        Action::Project(projects::Part::New) => Some("file.new"),
+        Action::Project(projects::Part::Close(_)) => Some("project.close"),
+        Action::Project(projects::Part::Recent) => Some("project.recent"),
+        Action::Inspect(inspector::Part::Fold) => Some("view.inspector"),
+        Action::Arrange(arrange::Part::Fold(_)) => Some("track.fold"),
+        _ => None,
+    };
+    if named.is_some() {
+        return named.and_then(|id| registry().find(id));
+    }
     // Controls of the automation page and the clip editor turn both ways. The
     // table of controls names the action that a left click gives.
     let turned = controls::action_of(a);
@@ -1732,6 +2067,7 @@ fn action_of(a: Action) -> Option<usize> {
         Run::Do(b) => a == b,
         Run::Wave(k) => a == Wave(clip::Part::Do(k)),
         Run::Patch(k) => a == Action::Patch(patch::Part::Do(k)),
+        Run::Mixer(k) => strip == Some(k),
         Run::Note(k) => a == Roll(Part::Do(k)),
         Run::Grid(k) => clips == Some(k),
         _ => false,

@@ -399,6 +399,16 @@ impl Meter {
         self.frames += (x.len() / ch) as u64;
     }
 
+    /// Weighted energy of every tenth of a second so far.
+    pub fn energies(&self) -> &[f64] {
+        &self.subs
+    }
+
+    /// Highest true peak so far as linear gain, or the sample peak without it.
+    pub fn highest(&self) -> f64 {
+        self.tp.as_ref().map_or(self.peak, |t| t.peak.max(self.peak))
+    }
+
     pub fn result(&self) -> Loudness {
         let window = |n: usize| -> Vec<f64> {
             if self.subs.len() < n {

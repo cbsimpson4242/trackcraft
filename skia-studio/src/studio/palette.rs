@@ -5,6 +5,7 @@ use super::{
     commands::{index, registry, Context, Run, Step},
     controls,
     keymap::{locked, Bound, Chord, Clash},
+    lists::Scope,
     *,
 };
 use crate::{
@@ -119,7 +120,7 @@ fn moved(at: usize, d: i32, count: usize) -> usize {
 // ---------------------------------------------------------------- palette
 
 #[derive(Clone, Debug, PartialEq)]
-enum Pick {
+pub enum Pick {
     Command(usize),
     /// A control on the page now on show, such as a preset, by heading and
     /// label. Pages are redrawn while the palette is open.
@@ -127,6 +128,8 @@ enum Pick {
     Track(usize, String),
     Marker(u64),
     Scene(usize),
+    /// A row of a list that is not about commands.
+    Listed(Scope, usize),
 }
 pub struct Entry {
     pub name: String,
@@ -135,10 +138,11 @@ pub struct Entry {
     pub keys: String,
     /// Why it cannot run now.
     pub why: Option<&'static str>,
-    pick: Pick,
+    pub pick: Pick,
 }
 #[derive(Default)]
 pub struct Palette {
+    pub scope: Scope,
     pub query: String,
     pub rows: Vec<Entry>,
     /// Selected row, and the first one in view.
@@ -149,7 +153,21 @@ pub struct Palette {
 impl Studio {
     /// The palette or the shortcuts page is open and takes all input.
     pub fn overlay(&self) -> bool {
-        self.desk.palette.is_some() || self.desk.editor.is_some()
+        self.desk.palette.is_some() || self.desk.editor.is_some() || self.desk.ask.is_some()
+    }
+    /// Open the palette on one of its lists.
+    pub(super) fn palette_open(&mut self, scope: Scope) {
+        self.desk.palette = Some(Palette {
+            scope,
+            ..Palette::default()
+        });
+        self.palette_list();
+        let at = self.list_start(scope);
+        let shown = self.palette_shown();
+        if let Some(p) = &mut self.desk.palette {
+            p.at = at.min(p.rows.len().saturating_sub(1));
+            follow(&mut p.top, p.at, shown, p.rows.len());
+        }
     }
     pub(super) fn toggle_palette(&mut self) -> Result<()> {
         self.release()?;
@@ -168,7 +186,10 @@ impl Studio {
     fn palette_list(&mut self) {
         let Some(p) = &self.desk.palette else { return };
         let query = p.query.trim().to_string();
-        let mut rows = self.palette_entries(&query);
+        let mut rows = match p.scope {
+            Scope::All => self.palette_entries(&query),
+            scope => self.list_entries(scope),
+        };
         if !query.is_empty() {
             let mut rated: Vec<_> = rows
                 .into_iter()
@@ -335,6 +356,16 @@ impl Studio {
         } else {
             s.sections()
         };
+        for f in &s.cues {
+            out.push(Entry {
+                name: f.name.clone(),
+                category: "Markers".into(),
+                about: format!("At {}   •   Move the playhead there", s.position(f.frame)),
+                keys: String::new(),
+                why: taking.or(live),
+                pick: Pick::Marker(f.frame),
+            });
+        }
         for (i, a) in sections.iter().enumerate() {
             out.push(Entry {
                 name: format!("Section {} at bar {}", i + 1, a.bar),
@@ -378,6 +409,16 @@ impl Studio {
         let Some(pick) = p.rows.get(p.at).map(|e| e.pick.clone()) else {
             return Ok(());
         };
+        if let Pick::Listed(scope, n) = pick {
+            let e = &p.rows[p.at];
+            let name = e.name.clone();
+            if let Some(why) = e.why {
+                anyhow::bail!("{name}: {why}");
+            }
+            self.desk.palette = None;
+            self.hover = None;
+            return self.list_run(scope, n, &name);
+        }
         // The song may have moved on since the list was made.
         let now = self.palette_entries("all");
         let now = now.into_iter().find(|e| e.pick == pick);
@@ -440,6 +481,7 @@ impl Studio {
                 }
                 Ok(())
             }
+            Pick::Listed(..) => Ok(()),
             Pick::Scene(j) => {
                 self.action(Tab(Page::Tools(9)))?;
                 self.grid_scene(j);
@@ -468,6 +510,9 @@ impl Studio {
         }
     }
     pub(super) fn overlay_step(&mut self, step: Step) -> Result<()> {
+        if self.desk.palette.is_none() && self.desk.ask.is_some() {
+            return self.ask_step(step);
+        }
         if self.desk.palette.is_none() {
             return self.editor_step(step);
         }
@@ -506,6 +551,9 @@ impl Studio {
     }
     /// A click on one of the lists. `d` is -1 for the right button.
     pub fn overlay_press(&mut self, spot: Spot, d: i32) -> Result<()> {
+        if self.desk.palette.is_none() && (self.desk.ask.is_some() || self.entering()) {
+            return self.entry_press(spot, d);
+        }
         let Some(p) = &mut self.desk.palette else {
             return self.editor_press(spot, d);
         };
@@ -621,6 +669,18 @@ impl Editor {
 }
 
 impl Studio {
+    /// The shortcuts page, on the first category with a name like this.
+    pub(super) fn show_keys(&mut self, category: &str) -> Result<()> {
+        self.desk.editor = None;
+        self.toggle_shortcuts()?;
+        let names = registry().categories();
+        let at = names.iter().position(|n| n.starts_with(category));
+        if let Some(e) = &mut self.desk.editor {
+            e.category = at.map_or(0, |i| i + 1);
+        }
+        self.editor_list();
+        Ok(())
+    }
     pub(super) fn toggle_shortcuts(&mut self) -> Result<()> {
         self.release()?;
         self.hover = None;

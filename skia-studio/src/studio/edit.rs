@@ -8,7 +8,7 @@ use crate::{
 const BRIEF: u64 = 48;
 
 /// Set a fade in or out to a number of frames.
-fn set_fade(c: &mut Audio, rising: bool, frames: u64) {
+pub(super) fn set_fade(c: &mut Audio, rising: bool, frames: u64) {
     let frames = frames.min(c.len);
     let end = c.offset + c.len;
     let new = (frames >= BRIEF).then(|| {
@@ -25,7 +25,7 @@ fn set_fade(c: &mut Audio, rising: bool, frames: u64) {
     }
 }
 /// Frames of the clip its fade covers.
-fn fade_len(c: &Audio, rising: bool) -> u64 {
+pub(super) fn fade_len(c: &Audio, rising: bool) -> u64 {
     let end = c.offset + c.len;
     if rising {
         c.fade_in.map_or(0, |f| f.1.clamp(c.offset, end) - c.offset)

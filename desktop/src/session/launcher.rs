@@ -708,7 +708,7 @@ impl Track {
         next
     }
     /// Bring a clip of `from` onto this track, with its audio or its notes.
-    fn graft(&mut self, from: &Track, c: &Clip) -> Result<Clip> {
+    pub(super) fn graft(&mut self, from: &Track, c: &Clip) -> Result<Clip> {
         let mut clip = c.clone().unprinted();
         if Arc::ptr_eq(&self.media, &from.media) {
             return Ok(clip);
@@ -748,7 +748,11 @@ impl Track {
                 "{} plays notes. Choose an audio track for this clip",
                 self.lane.name
             ),
-            _ if continues(&self.media, &from.media) => Ok(clip),
+            _ if continues(&self.media, &from.media)
+                && transfer::equal(&self.media, &from.media, c.offset, c.len) =>
+            {
+                Ok(clip)
+            }
             _ => {
                 let base = self.media.frames;
                 let next = self.append_take_of(from, c)?;
@@ -828,9 +832,10 @@ impl Session {
     fn bank(&mut self, track: usize) -> Result<&mut Vec<Option<Clip>>> {
         let count = self.scene_count();
         let lane = &mut self.tracks.get_mut(track).context("Choose a track")?.lane;
-        let bank = lane
-            .slots
-            .get_or_insert_with(|| lane.clips.iter().take(count).cloned().map(Some).collect());
+        let bank = lane.slots.get_or_insert_with(|| {
+            let clips = lane.clips.iter().take(count).cloned();
+            clips.map(|c| (!c.is_blank()).then_some(c)).collect()
+        });
         bank.resize(count, None);
         Ok(bank)
     }

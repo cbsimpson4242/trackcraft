@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::super::{shell_tests::*, *};
+use super::{Key, Lane, Level, Part, Slot, Spot};
+use crate::audio::{
+    automation::Param,
+    routing::Output,
+    sound::{Kind, Module},
+};
+use layout::Kind as Layout;
+
+fn mixing() -> Result<Studio> {
+    let mut a = Studio::new(None)?;
+    a.now.session.routing.add("Echo")?;
+    a.pick_tracks(vec![1, 2]);
+    a.group_tracks()?;
+    a.layout_show(Layout::Mix)?;
+    see(&mut a);
+    Ok(a)
+}
+fn names(a: &Studio) -> Vec<String> {
+    a.mixer.strips.iter().map(|s| s.name.clone()).collect()
+}
+fn bus(a: &Studio, name: &str) -> audio::routing::Bus {
+    let b = a.now.session.routing.buses.iter().find(|b| b.name == name);
+    b.unwrap().clone()
+}
+
+#[test]
+fn strips_follow_rows_folders_and_buses() -> Result<()> {
+    let mut a = mixing()?;
+    let all = [
+        "Prism Arp",
+        "Folder 1",
+        "Deep Kick",
+        "Sub Bass",
+        "Glass Chords",
+        "Closed Hats",
+        "Bell Echo",
+        "Echo",
+    ];
+    assert_eq!(names(&a), all);
+    assert_eq!(a.mixer.strips[2].depth, 1);
+    assert_eq!(a.mixer.strips[2].output, "Folder 1");
+    assert!(matches!(a.mixer.strips[7].lane, Lane::Bus(_)));
+    // Folding a strip folds its row as well.
+    click(&mut a, Strip(Part::Fold(1)))?;
+    see(&mut a);
+    assert_eq!((names(&a).len(), a.arrange.rows.len()), (6, 5));
+    keys(&mut a, "F")?;
+    see(&mut a);
+    assert_eq!(names(&a), all);
+    // H lists the keys of the mixer.
+    keys(&mut a, "H")?;
+    let e = a.desk.editor.as_ref().unwrap();
+    let first = &commands::registry().list[e.rows[0]];
+    assert_eq!((first.category, e.rows.len() > 15), ("Mixer", true));
+    keys(&mut a, "Esc")?;
+    // A folder without a bus has a strip, but nothing to turn.
+    a.folder_bus()?;
+    see(&mut a);
+    assert!(!a.mixer.strips[1].sounds());
+    assert!(!a.hits.iter().any(|h| h.action == Strip(Part::Volume(1))));
+    Ok(())
+}
+
+#[test]
+fn faders_pans_and_switches_of_buses_by_pointer_and_keys() -> Result<()> {
+    let mut a = mixing()?;
+    let n = steps(&a);
+    let h = find(&a, Strip(Part::Volume(1)));
+    let (x, y) = middle(h);
+    a.press(x, y)?;
+    a.motion(x, y + 40.);
+    see(&mut a);
+    a.motion(x, y + 60.);
+    a.release()?;
+    let b = bus(&a, "Folder 1");
+    assert!(b.gain < 0.9 && b.gain > 0.1 && steps(&a) == n + 1);
+    assert_eq!((a.mixer.at, a.arrange.folder.is_some()), (1, true));
+    a.secondary(x, y)?;
+    assert_eq!(bus(&a, "Folder 1").gain, 1.);
+    // Up and Down by a decibel, with Shift by a tenth.
+    keys(&mut a, "Down Down Shift+Up")?;
+    let db = 20. * bus(&a, "Folder 1").gain.log10();
+    assert!((db + 1.9).abs() < 0.01, "{db}");
+    keys(&mut a, "Tab Up Up M O")?;
+    let b = bus(&a, "Folder 1");
+    assert!((b.pan - 0.1).abs() < 0.001 && b.mute && b.solo);
+    keys(&mut a, "0")?;
+    assert_eq!(bus(&a, "Folder 1").pan, 0.);
+    // Tracks take the same keys, and the selection goes along.
+    keys(&mut a, "Right Right Shift+Tab Down M E")?;
+    assert_eq!((a.now.track, a.mixer.at), (2, 3));
+    let l = &a.now.session.tracks[2].lane;
+    assert!(l.mute && a.live.armed(2));
+    assert!((20. * (l.volume / 0.69).log10() + 1.).abs() < 0.01);
+    // The master comes last.
+    keys(&mut a, "Ctrl+End Up")?;
+    assert_eq!(a.mixer.at, a.mixer.strips.len());
+    assert!((a.now.session.master - 0.57 * 1.122).abs() < 0.001);
+    assert!(key(&mut a, "M").is_err() && key(&mut a, "E").is_err());
+    // A track's own fader gives its strip the focus, and right-click resets it.
+    see(&mut a);
+    let h = middle(find(&a, Volume(3)));
+    a.press(h.0, h.1)?;
+    a.release()?;
+    assert_eq!(
+        (a.now.track, a.mixer.at, a.mixer.spot),
+        (3, 4, Spot::Volume)
+    );
+    see(&mut a);
+    a.secondary(h.0, h.1)?;
+    assert_eq!(a.now.session.tracks[3].lane.volume, 1.);
+    // Selecting a row of the arrangement moves the focus here as well.
+    a.show_track(0)?;
+    see(&mut a);
+    assert_eq!(a.mixer.at, 0);
+    Ok(())
+}
+
+#[test]
+fn outputs_groups_and_sends() -> Result<()> {
+    let mut a = mixing()?;
+    keys(&mut a, "Ctrl+Home")?;
+    see(&mut a);
+    click(&mut a, Strip(Part::Output(0)))?;
+    assert_eq!(a.now.session.tracks[0].lane.routing.output, Output::Bus(1));
+    see(&mut a);
+    let (x, y) = middle(find(&a, Strip(Part::Output(0))));
+    a.secondary(x, y)?;
+    assert_eq!(a.now.session.tracks[0].lane.routing.output, Output::Master);
+    click(&mut a, Strip(Part::Group(0)))?;
+    assert!(a.now.session.tracks[0].lane.bus);
+    // The first send goes to the return, the next needs a new one.
+    click(&mut a, Strip(Part::AddSend(0)))?;
+    see(&mut a);
+    assert_eq!(a.mixer.strips[0].sends[0].1, "Echo");
+    let h = find(&a, Strip(Part::Send(0, 0)));
+    drag(
+        &mut a,
+        (h.x + 40., h.y + 8.),
+        (h.x + 40. + h.w / 4., h.y + 8.),
+    )?;
+    let level = |a: &Studio| a.now.session.tracks[0].lane.routing.sends[0];
+    assert!((level(&a).level - 1.).abs() < 0.03, "{}", level(&a).level);
+    a.secondary(h.x + 40., h.y + 8.)?;
+    assert!(level(&a).pre);
+    keys(&mut a, "N Up T")?;
+    let l = &a.now.session.tracks[0].lane.routing.sends;
+    assert_eq!((l.len(), l[1].pre), (2, true));
+    assert_eq!(a.now.session.routing.buses.len(), 3);
+    keys(&mut a, "Shift+Delete")?;
+    assert_eq!(a.now.session.tracks[0].lane.routing.sends.len(), 1);
+    // Nothing may feed itself, however it is asked.
+    keys(&mut a, "Ctrl+End Left Tab Tab")?;
+    assert_eq!(a.mixer.spot, Spot::Output);
+    for _ in 0..6 {
+        keys(&mut a, "Enter")?;
+        audio::routing::check(&a.now.session)?;
+    }
+    // A or Alt+click shows the curve of a control, here as everywhere.
+    a.mixer_select(1)?;
+    a.mixer.spot = Spot::Pan;
+    assert_eq!(a.mixer_focused().map(|p| p.1), Some(Param::Balance));
+    see(&mut a);
+    hold(&mut a, "Alt");
+    click(&mut a, Strip(Part::Volume(1)))?;
+    hold(&mut a, "");
+    assert_eq!((a.tab, a.layout.kind), (Tab::Tools(10), Layout::Arrange));
+    assert!(bus(&a, "Folder 1")
+        .curves
+        .iter()
+        .any(|c| c.param == Param::Volume));
+    Ok(())
+}
+
+#[test]
+fn inserts_open_move_and_switch() -> Result<()> {
+    let mut a = mixing()?;
+    let mut echo = Module::new(Kind::Lowpass);
+    echo.id = 1;
+    let mut gain = Module::new(Kind::Gain);
+    gain.id = 2;
+    a.now.session.tracks[0].lane.sound.enabled = true;
+    a.now.session.tracks[0].lane.sound.modules = vec![echo, gain];
+    keys(&mut a, "Ctrl+Home")?;
+    see(&mut a);
+    let slots: Vec<Slot> = a.mixer.strips[0].inserts.iter().map(|i| i.slot).collect();
+    let want = [
+        Slot::Module(0),
+        Slot::Module(1),
+        Slot::Device(0),
+        Slot::Device(1),
+        Slot::Device(2),
+    ];
+    assert_eq!(slots, want);
+    let fx = |a: &Studio| {
+        a.now.session.tracks[0]
+            .lane
+            .chain
+            .iter()
+            .map(|d| (format!("{:?}", d.fx), d.enabled))
+            .collect::<Vec<_>>()
+    };
+    let was = fx(&a);
+    click(&mut a, Strip(Part::Power(0, 2)))?;
+    assert_eq!(fx(&a)[0].1, !was[0].1);
+    // Dragged over the last device, by keys back again.
+    see(&mut a);
+    let (from, to) = (
+        middle(find(&a, Strip(Part::Insert(0, 2)))),
+        middle(find(&a, Strip(Part::Insert(0, 4)))),
+    );
+    a.press(from.0, from.1)?;
+    a.motion(to.0, to.1);
+    see(&mut a);
+    assert_eq!(a.mixer.carried(), Some((0, 2, 4)));
+    a.release()?;
+    let now: Vec<String> = fx(&a).into_iter().map(|d| d.0).collect();
+    assert_eq!(now, ["Drive", "Delay", "Filter"]);
+    see(&mut a);
+    a.mixer.spot = Spot::Insert(4);
+    keys(&mut a, "Alt+Up Alt+Up")?;
+    assert_eq!(fx(&a)[0].0, "Filter");
+    // Devices stay behind the modules.
+    assert!(key(&mut a, "Alt+Up").is_err());
+    a.mixer.spot = Spot::Insert(1);
+    keys(&mut a, "Alt+Up B")?;
+    let m = &a.now.session.tracks[0].lane.sound.modules;
+    assert_eq!((m[0].id, m[0].on, m[1].on), (2, false, true));
+    // A click opens the page of what was clicked.
+    see(&mut a);
+    click(&mut a, Strip(Part::Insert(0, 3)))?;
+    assert_eq!(
+        (a.tab, a.layout.kind, a.mix.device()),
+        (Tab::Devices, Layout::Arrange, 1)
+    );
+    a.layout_show(Layout::Mix)?;
+    see(&mut a);
+    click(&mut a, Strip(Part::Insert(0, 0)))?;
+    assert_eq!(a.tab, Tab::Tools(6));
+    Ok(())
+}
+
+#[test]
+fn meters_hold_peaks_and_mark_clipping() -> Result<()> {
+    let now = Instant::now();
+    let later = |ms: u64| now + std::time::Duration::from_millis(ms);
+    let mut l = Level::default();
+    l.hear(0.8, 0.3, 0.9, now);
+    l.hear(0.1, 0.2, 0.9, later(100));
+    assert!((l.peak - 0.72).abs() < 1e-6 && l.hold == 0.8 && l.rms == 0.2 && !l.clip);
+    l.hear(0., 0., 0.5, later(1000));
+    assert_eq!(l.hold, 0.8);
+    l.hear(0., 0., 0.5, later(1700));
+    assert!((l.hold - 0.4).abs() < 1e-6);
+    l.hear(1.2, 0.5, 0.5, later(1800));
+    l.hear(0., 0., 0.5, later(9000));
+    assert!(l.clip && l.hold < 1.);
+
+    // From the engine to the strips, with buses and loudness.
+    let mut a = mixing()?;
+    let (p, mut out) = Playback::simulated(&a.now.session, 0, false, RATE)?;
+    a.play = Some(p);
+    out.settle();
+    for _ in 0..90 {
+        out.play(2048, Instant::now());
+        a.tick()?;
+    }
+    see(&mut a);
+    let kick = a.mixer.level(a.mixer.strips[2].lane);
+    let folder = a.mixer.level(a.mixer.strips[1].lane);
+    assert!(kick.hold > 0.05 && kick.rms > 0.005 && kick.rms < kick.hold);
+    assert!(folder.hold > 0.05 && folder.rms > 0.005);
+    let loud = a.mixer.loud;
+    assert!(loud.integrated > -40. && loud.short > -40. && loud.peak > loud.integrated);
+    assert!(a.mixer.master.rms > 0.005);
+    a.mixer.master.clip = true;
+    click(&mut a, Strip(Part::Clip(0)))?;
+    assert!(!a.mixer.master.clip);
+    click(&mut a, Strip(Part::Loud))?;
+    assert_eq!(a.mixer.loud.integrated, f32::NEG_INFINITY);
+    a.mixer.master.clip = true;
+    a.mixer.loud.peak = 2.;
+    keys(&mut a, "Backspace")?;
+    assert!(!a.mixer.master.clip && a.mixer.loud.peak < 0.);
+    a.pause()?;
+    // The numbers stay after playback, the bars fall.
+    for _ in 0..5 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        a.tick()?;
+    }
+    assert!(a.mixer.level(a.mixer.strips[2].lane).peak < 0.001);
+    Ok(())
+}
+
+#[test]
+fn hundreds_of_strips_scroll() -> Result<()> {
+    let mut a = wide(256)?;
+    a.layout_show(Layout::Mix)?;
+    see(&mut a);
+    see(&mut a);
+    let shown = a.mixer.shown;
+    assert!((8..16).contains(&shown), "{shown}");
+    keys(&mut a, "Ctrl+End Left")?;
+    see(&mut a);
+    assert_eq!((a.now.track, a.mixer.left), (255, 256 - shown));
+    assert!(a.hits.iter().any(|h| h.action == Volume(255)));
+    // The wheel, and the bar at the bottom.
+    assert!(a.shell_wheel(600., 400., 0., 3.));
+    assert_eq!(a.mixer.left, 256 - shown - 3);
+    let h = find(&a, Strip(Part::Bar));
+    a.press(h.x + 2., h.y + 7.)?;
+    assert_eq!(a.mixer.left, 0);
+    a.motion(h.x + h.w / 2., h.y + 7.);
+    a.release()?;
+    assert!(a.mixer.left.abs_diff(128 - shown / 2) <= 1);
+    // In the panel below there is a mixer too, as in any other layout.
+    a.layout_show(Layout::Arrange)?;
+    a.action(Action::Tab(Tab::Mixer))?;
+    see(&mut a);
+    a.show_track(3)?;
+    see(&mut a);
+    find(&a, Volume(3));
+    a.mixer_do(Key::Strip(1))?;
+    assert_eq!(a.now.track, 4);
+    Ok(())
+}

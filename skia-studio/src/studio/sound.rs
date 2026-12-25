@@ -52,7 +52,7 @@ pub(super) struct Editor {
     route: usize,
     lfo: usize,
     slot: usize,
-    copied: Option<Patch>,
+    pub(super) copied: Option<Patch>,
     /// Band, tap or voice shown on the device page.
     set: usize,
     /// The bus whose sound the pages are for, instead of the track's.

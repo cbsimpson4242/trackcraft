@@ -48,7 +48,7 @@ fn pictures_of(p: &Patch, groups: &'static [&'static str]) -> Vec<Picture> {
 }
 
 pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32, h: f32) {
-    let accent = color(v.selected);
+    let accent = hue(v, v.selected);
     let pictures = pictures_of(s.patch, s.groups);
     let whole = matches!(s.page, Page::Pads | Page::Zones);
     let share = match s.page {

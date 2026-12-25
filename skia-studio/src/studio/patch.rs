@@ -1832,6 +1832,16 @@ impl Canvas {
             }
         }
     }
+    /// Nodes that were copied go along to another project.
+    pub fn take_copied(&mut self, from: &mut Self) {
+        self.clip = from.clip.take();
+    }
+    /// Let go of a gesture, an open list and everything that was heard.
+    pub fn rest(&mut self) {
+        (self.drag, self.work, self.heard) = (None, None, None);
+        (self.popup, self.wire) = (None, None);
+        (self.traces, self.levels) = (vec![], vec![]);
+    }
     /// The setting that has the focus, as node and position.
     fn setting_at(&self, p: &Patch) -> (Option<u16>, Option<u8>) {
         if let Some(k) = self.panel {
@@ -2297,7 +2307,10 @@ const PAGE: Tab = Tab::Tools(11);
 impl Studio {
     /// The canvas is on show.
     pub fn patch_ready(&self) -> bool {
-        self.tab == PAGE && !self.patch.list && !self.now.session.tracks.is_empty()
+        self.tab == PAGE
+            && !self.patch.list
+            && !self.layout.mixing()
+            && !self.now.session.tracks.is_empty()
     }
     /// The view is still to be fitted, so another frame is needed.
     pub(super) fn patch_settles(&self) -> bool {
