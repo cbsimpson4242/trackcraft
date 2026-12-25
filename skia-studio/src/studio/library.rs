@@ -507,6 +507,8 @@ impl Studio {
             "Stop recording first"
         );
         self.release()?;
+        self.finish_write();
+        self.envelope.mode = 0;
         let (field, text, status) = match mode {
             0 => (None, String::new(), ""),
             1 => (

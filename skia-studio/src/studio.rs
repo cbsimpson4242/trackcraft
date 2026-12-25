@@ -536,11 +536,18 @@ impl Studio {
             }
             match hit.action {
                 Clip(i, j) | Left(i, j) | Right(i, j) => {
+                    if self.now.track != i {
+                        self.finish_write();
+                        self.envelope.mode = 0;
+                    }
                     self.now.track = i;
                     self.now.clip = j;
                 }
                 Curve => return self.curve_press(hit, x, y, false),
-                Seek => self.cursor = self.at(x),
+                Seek => {
+                    self.finish_write();
+                    self.cursor = self.at(x);
+                }
                 Volume(_) | Pan(_) | Master | Amount(_) | Feedback(_) | Mix(_) => {}
                 a => return self.action(a),
             }

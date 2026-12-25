@@ -99,6 +99,7 @@ impl Studio {
         self.envelope.mode > 0
             && self.play.is_some()
             && self.tab == Tab::Tools(10)
+            && self.drag.as_ref().is_none_or(|d| d.hit.action == Curve)
             && !self.live.running
             && !self.recording()
             && !self.midi_recording()
@@ -226,6 +227,26 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selecting_a_clip_on_another_track_disarms_live_writing() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        let other = a.now.session.tracks[1].lane.automation.clone();
+        a.envelope.mode = 2;
+        a.envelope.current = Some(0.2);
+        a.write_point(0);
+        a.hits = vec![Hit {
+            action: Clip(1, 0),
+            x: 0.,
+            y: 0.,
+            w: 10.,
+            h: 10.,
+        }];
+        a.press(5., 5.)?;
+        assert!(!a.envelope_writing());
+        assert_eq!(a.envelope.mode, 0);
+        assert_eq!(a.now.session.tracks[1].lane.automation, other);
+        Ok(())
+    }
     #[test]
     fn edit_move_delete_undo() -> Result<()> {
         let mut a = Studio::new(None)?;
