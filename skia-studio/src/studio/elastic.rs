@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Warp marker, pitch and tempo controls for the selected audio clip.
-use super::*;
+//! Warp marker, pitch and tempo controls for the selected clip. The Notes tab
+//! has the same edits on a waveform.
+use super::{clip::Slices, *};
 use crate::bridge::Tool;
-use crate::session::elastic::{Edit, Warp, MAX_CENTS};
+use crate::session::{
+    elastic::{Edit, Warp, MAX_CENTS},
+    stretch::Mode,
+};
 
 #[derive(Default)]
 pub(super) struct Editor {
@@ -31,7 +35,9 @@ impl Studio {
             .get(self.now.track)
             .and_then(|t| t.lane.clips.get(self.now.clip))
             .context("Select an audio clip")?;
-        Ok((c.start, Warp::of(c)?, c.elastic.is_some()))
+        let own = Warp::of(c)?;
+        let w = self.wave.drafted().cloned().unwrap_or(own);
+        Ok((c.start, w, c.elastic.is_some()))
     }
     fn elastic_beats(&self, start: u64, w: &Warp) -> f64 {
         match self.elastic.beats {
@@ -66,6 +72,19 @@ impl Studio {
         let beats = self.elastic_beats(start, &w);
         let source = beats * 60. * RATE as f64 / w.source_len() as f64;
         let cents = w.cents();
+        let style = w.style();
+        let (option, value, on) = match style.mode {
+            Mode::Slice => (
+                "Fill gaps",
+                style.tail.name(),
+                style.tail != Default::default(),
+            ),
+            _ => (
+                "Formants",
+                if style.formants { "Held" } else { "Move" },
+                style.formants,
+            ),
+        };
         vec![
             back,
             tool(
@@ -75,7 +94,7 @@ impl Studio {
                 false,
             ),
             tool("Markers", "Add marker", "At cursor", false),
-            tool("Markers", "Remove marker", "Selected", false),
+            tool("Markers", "Remove marker", "1 / all", false),
             tool(
                 "Move",
                 "Marker",
@@ -110,6 +129,24 @@ impl Studio {
                 format!("{} BPM", self.now.session.section(start).bpm),
                 w.beats().is_some(),
             ),
+            tool(
+                "Mode",
+                "Mode",
+                style.mode.name(),
+                style.mode != Mode::Stretch,
+            ),
+            tool("Sound", option, value, on),
+            tool("Sound", "Slice fade", format!("{} ms", style.fade), false),
+            tool("Sound", "Sensitivity", format!("{}%", style.sense), false),
+            tool("Onsets", "Follow tempo", "Detect", false),
+            tool(
+                "Onsets",
+                "Quantize",
+                format!("{} {}%", self.wave.grid_name(), self.wave.strength),
+                false,
+            ),
+            tool("Onsets", "Slice to clips", "Onsets", false),
+            tool("Onsets", "Slice to kit", "Onsets", false),
         ]
     }
 
@@ -119,7 +156,11 @@ impl Studio {
             return Ok(());
         }
         if k == 1 {
-            self.change(|s, i, j| s.elastic(i, j, Edit::Reset))?;
+            self.wave_warp(
+                Edit::Reset,
+                "Resetting",
+                "Original audio   •   Ctrl+Z to undo",
+            )?;
             self.elastic.beats = None;
             return Ok(());
         }
@@ -127,9 +168,14 @@ impl Studio {
         let (start, w, _) = self.elastic_clip()?;
         let marker = self.elastic_marker(start, &w);
         let selected = || marker.context("Add a warp marker first");
+        let style = w.style();
         let edit = match k {
             2 => Edit::Add(self.cursor),
-            3 => Edit::Remove(selected()?.0),
+            3 if up => Edit::Remove(selected()?.0),
+            3 => {
+                selected()?;
+                Edit::Clear
+            }
             4 => {
                 let (i, _) = selected()?;
                 let n = w.markers().len();
@@ -145,11 +191,7 @@ impl Studio {
             5 => Edit::Move(selected()?.0, self.cursor),
             6 => {
                 let (i, at) = selected()?;
-                let s = self.now.session.section(at);
-                let beat = RATE as f64 * 60. / s.bpm as f64;
-                let n = ((at - s.frame) as f64 / beat).round();
-                // The next section starts its own beats.
-                Edit::Move(i, ((s.frame as f64 + n * beat).round() as u64).min(s.end))
+                Edit::Move(i, self.now.session.grid_line(at as f64, 1.))
             }
             7 => {
                 let (i, at) = selected()?;
@@ -191,9 +233,35 @@ impl Studio {
                 return Ok(());
             }
             15 => Edit::Fit(self.elastic_beats(start, &w)),
+            16 => Edit::Mode(style.mode.step(d)),
+            17 if style.mode == Mode::Slice => Edit::Tail(style.tail.step(d)),
+            17 => {
+                ensure!(
+                    style.mode == Mode::Stretch,
+                    "Formants need Stretch mode, gap filling needs Slice"
+                );
+                Edit::Formants(!style.formants)
+            }
+            18 => Edit::Fade((style.fade as i32 + d * 5).clamp(0, 2000) as u16),
+            19 => Edit::Sense((style.sense as i32 + d * 5).clamp(0, 100) as u8),
+            20 => Edit::Follow,
+            21 if up => Edit::Quantize {
+                grid: self.wave.grid_beats(),
+                strength: self.wave.strength,
+            },
+            21 => {
+                self.wave.strength = match self.wave.strength {
+                    0..=9 => 100,
+                    n => n - 10,
+                };
+                self.status = format!("Quantize strength {}%", self.wave.strength);
+                return Ok(());
+            }
+            22 => return self.wave_slice(if up { Slices::Onsets } else { Slices::Grid }),
+            23 => return self.wave_kit(if up { Slices::Onsets } else { Slices::Grid }),
             _ => anyhow::bail!("Unknown stretch control"),
         };
-        self.change(|s, i, j| s.elastic(i, j, edit.clone()))?;
+        self.wave_warp(edit.clone(), "Stretching", "Updated   •   Ctrl+Z to undo")?;
         match edit {
             Edit::Add(at) => {
                 let (start, w, _) = self.elastic_clip()?;
@@ -220,8 +288,8 @@ mod tests {
         let clip = |a: &Studio| a.now.session.tracks[0].lane.clips[0].clone();
         let original = clip(&a);
         let path = a.now.session.tracks[0].media.path.clone();
-        assert_eq!(a.elastic_tools().len(), 16);
-        assert!(a.elastic_tool(5, 1).is_err() && a.elastic_tool(16, 1).is_err());
+        assert_eq!(a.elastic_tools().len(), 24);
+        assert!(a.elastic_tool(5, 1).is_err() && a.elastic_tool(24, 1).is_err());
 
         for at in [30000, 60000] {
             a.cursor = original.start + at;
@@ -253,6 +321,16 @@ mod tests {
 
         a.action(Undo)?;
         assert_eq!(clip(&a).len, original.len);
+        // Every other control changes the sound or says why not.
+        for k in 16..24 {
+            for d in [1, -1] {
+                let _ = a.elastic_tool(k, d);
+                assert_eq!(a.elastic_tools().len(), 24);
+                while a.now.session.tracks.len() > 6 || clip(&a).len != original.len {
+                    a.action(Undo)?;
+                }
+            }
+        }
         a.elastic_tool(1, 1)?;
         assert_eq!(clip(&a), original);
         while !a.undo.is_empty() {

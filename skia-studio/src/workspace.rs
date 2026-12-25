@@ -7,6 +7,8 @@ use crate::{
 };
 use std::borrow::Cow;
 
+#[path = "workspace/clip.rs"]
+mod audio;
 #[path = "workspace/curve.rs"]
 mod curve;
 #[path = "workspace/launcher.rs"]
@@ -220,17 +222,9 @@ fn instrument(t: &Track) -> Option<Instrument> {
 fn peak(v: &View<'_>, i: usize) -> f32 {
     v.peaks.get(i).copied().unwrap_or(0.)
 }
-/// Clip gain at a source frame, following both fades.
+/// Clip gain at a source frame, following fades and the gain envelope.
 fn fade(c: &Clip, src: f64) -> f32 {
-    let ramp = |(a, b): (u64, u64)| {
-        if b > a {
-            ((src - a as f64) / (b - a) as f64).clamp(0., 1.) as f32
-        } else {
-            1.
-        }
-    };
-    let out = c.fade_out.filter(|(a, b)| b > a).map_or(0., ramp);
-    c.fade_in.map_or(1., ramp) * (1. - out)
+    c.shade(src.max(0.) as u64)
 }
 /// Raised key cap. `lit` fills it with `accent`.
 #[allow(clippy::too_many_arguments)]
@@ -930,6 +924,7 @@ fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f32) {
                 for (k, c) in t.lane.clips.iter().enumerate() {
                     clip(d, v, &axis, (i, k), t, c, score.as_ref(), ry + 2., row - 5.);
                 }
+                audio::extent(d, v, &axis, i, (ry, row - 1.));
                 d.restore();
             }
             None => d.rect(x, ry, HEAD, row, 0., BASE),
@@ -1549,11 +1544,17 @@ fn clip(
             }
         }
     }
-    for (span, rise) in [(c.fade_in, true), (c.fade_out, false)] {
+    let at = |f: u64| axis.at(c.start as f64 + f as f64 - c.offset as f64);
+    if on && !midi {
+        audio::ticks(d, v, c, (vl, vr), (wy, wh), &at);
+    }
+    for (span, rise, shape) in [
+        (c.fade_in, true, c.level.shape.0),
+        (c.fade_out, false, c.level.shape.1),
+    ] {
         if let Some((a, b)) = span.filter(|(a, b)| b > a) {
-            let at = |f: u64| axis.at(c.start as f64 + f as f64 - c.offset as f64);
-            let (p, q) = if rise { (wy + wh, wy) } else { (wy, wy + wh) };
-            d.line(at(a), p, at(b), q, 1.2, mix(hue, 0xFFFFFF, 0.55));
+            let ink = mix(hue, 0xFFFFFF, 0.55);
+            audio::curve(d, (at(a), at(b)), (wy, wh), rise, shape, ink);
         }
     }
     if vr - vl > 26. {
@@ -1609,6 +1610,7 @@ fn clip(
         let a0 = x0.max(axis.x);
         d.hit(a, a0, y, (x0 + grip).min(axis.x + axis.w) - a0, h);
     }
+    audio::handles(d, v, axis, (i, k), c, (y + bar + uy, h - bar), on);
 }
 /// One mirrored silhouette per clip, with a brighter core for depth.
 #[allow(clippy::too_many_arguments)]
@@ -1749,7 +1751,7 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
         for (n, (label, value)) in [
             ("Start", bars(v, k.start)),
             ("Length", secs(k.len)),
-            ("Source in", secs(k.offset)),
+            ("Source in", secs(k.source_start())),
         ]
         .iter()
         .enumerate()
@@ -1823,6 +1825,7 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     match v.tab {
         Tab::Devices => devices(d, v, w, y, h),
         Tab::Mixer => mixer(d, v, w, y, h),
+        Tab::Notes if audio::shown(v) => audio::draw(d, v, w, y, h),
         Tab::Notes => roll::draw(d, v, w, y, h),
         Tab::Tools(page) => tools(d, v, page, w, y, h),
     }
@@ -1832,7 +1835,11 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
     let mut all = vec![
         (Tab::Devices, "1".to_string(), "Devices"),
         (Tab::Mixer, "2".into(), "Mixer"),
-        (Tab::Notes, "3".into(), "Notes"),
+        (
+            Tab::Notes,
+            "3".into(),
+            if audio::shown(v) { "Audio" } else { "Notes" },
+        ),
     ];
     for (i, page) in v.pages.iter().enumerate() {
         all.push((Tab::Tools(i), format!("F{}", i + 1), page));
@@ -2476,7 +2483,9 @@ fn hint(a: Action) -> &'static str {
         Action::ToggleFx(_) => "Turn this device on or off",
         Action::Amount(_) | Action::Feedback(_) | Action::Mix(_) => "Drag up or down to adjust",
         Action::Seek => "Click or drag to move the playhead",
-        Action::Clip(..) => "Drag to move this clip",
+        Action::Clip(..) => "Drag to move this clip, Shift+click selects up to it",
+        Action::FadeIn(..) => "Drag to fade in, right-click for another curve",
+        Action::FadeOut(..) => "Drag to fade out, right-click for another curve",
         Action::Left(..) => "Drag to trim the start",
         Action::Right(..) => "Drag to trim the end",
         Action::ScrollUp => "Show earlier tracks",
@@ -2515,6 +2524,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
                 None => String::new(),
             },
             Action::Roll(part) => roll::describe(v, part),
+            Action::Wave(part) => audio::describe(v, part),
             Action::Matrix(i, s) => launcher::describe(v, i, s),
             a => hint(a).into(),
         };

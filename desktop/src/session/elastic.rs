@@ -486,12 +486,17 @@ impl Warp {
             "Turn the clip forwards to follow its tempo"
         );
         let (first, last) = (self.anchors[0].0, self.anchors[self.anchors.len() - 1].0);
-        let beats: Vec<u64> = tempo
+        let mut beats: Vec<u64> = tempo
             .beats
             .iter()
             .copied()
             .filter(|b| (first..last).contains(b))
             .collect();
+        // Cut on the beat to within a millisecond is cut on the beat.
+        let early = beats.first().map_or(0, |b| b - first);
+        if tempo.steady && early <= 48 {
+            beats.iter_mut().for_each(|b| *b -= early);
+        }
         ensure!(
             beats.len() >= 2,
             "No steady beat found. Set the source BPM by hand"
@@ -505,7 +510,11 @@ impl Warp {
         } else {
             after
         };
-        let lead = (beats[0] - first) as f64;
+        let lead = match beats[0] - first {
+            // The first beat is the start of the clip.
+            0..GAP => 0.,
+            n => n as f64,
+        };
         // Sound before the first beat keeps its own speed.
         let mut begin;
         loop {
@@ -568,7 +577,6 @@ impl Warp {
             ensure!(i < n - 2, "Select a warp marker");
             Ok(i + 1)
         };
-        let clear = |a: (u64, u64), b: (u64, u64)| a.0 + GAP <= b.0 && a.1 + GAP <= b.1;
         let n = self.anchors.len();
         self.engine = 0;
         match *edit {
@@ -705,7 +713,6 @@ impl Warp {
                 return self.follow(start, &tempo, &Pace::new(session));
             }
         }
-        let _ = clear;
         Ok(start)
     }
     fn insert(&mut self, new: (u64, u64)) -> Result<()> {
@@ -779,6 +786,15 @@ impl Clip {
         let range = (w.cache, w.cache + w.len());
         (self.offset >= range.0 && self.offset + self.len <= range.1).then_some(range)
     }
+    /// First frame of the original recording this clip plays.
+    pub fn source_start(&self) -> u64 {
+        match &self.elastic {
+            Some(w) if !w.untouched() => w
+                .media_frame(w.source_at(self.offset as f64 - w.cache as f64))
+                .max(0.) as u64,
+            _ => self.offset,
+        }
+    }
     /// The same clip with only the part of its map that it plays, for when many
     /// clips share one render.
     pub(super) fn pruned(mut self) -> Self {
@@ -837,8 +853,24 @@ pub struct Done {
 }
 
 impl Session {
+    /// The grid line nearest to a timeline frame, for a grid in beats.
+    pub fn grid_line(&self, frame: f64, beats: f64) -> u64 {
+        Pace::new(self).line(frame.max(0.), beats).round().max(0.) as u64
+    }
+    /// Clips that follow the project tempo, in frames to render again.
+    pub fn followers(&self) -> u64 {
+        self.tracks
+            .iter()
+            .flat_map(|t| &t.lane.clips)
+            .filter(|c| c.elastic.as_ref().and_then(Warp::beats).is_some())
+            .map(|c| c.len)
+            .sum()
+    }
     /// Called on the editor's draft so a failed fit cancels the tempo edit.
     pub fn refit_audio(&mut self) -> Result<()> {
+        self.refit(&Progress::default())
+    }
+    pub fn refit(&mut self, progress: &Progress) -> Result<()> {
         for i in 0..self.tracks.len() {
             for j in 0..self.tracks[i].lane.clips.len() {
                 let clip = &self.tracks[i].lane.clips[j];
@@ -846,7 +878,8 @@ impl Session {
                     continue;
                 }
                 if let Some(beats) = Warp::of(clip)?.beats() {
-                    self.elastic(i, j, Edit::Fit(beats))?;
+                    let done = self.warped(i, j, &[Edit::Fit(beats)], progress)?;
+                    self.adopt(done)?;
                 }
             }
         }
@@ -994,6 +1027,7 @@ impl Session {
         let plain = !render
             && new.markers().is_empty()
             && new.beats.is_empty()
+            && new.bend.is_empty()
             && new.style == Style::fresh();
         let next = Clip {
             start,

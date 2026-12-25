@@ -115,8 +115,13 @@ impl Clip {
     /// Gain at a media frame, without pan.
     pub fn gain(&self, frame: u64) -> f32 {
         if self.silent {
-            return 0.;
+            0.
+        } else {
+            self.shade(frame)
         }
+    }
+    /// The same for a silenced clip as if it could be heard, for drawing.
+    pub fn shade(&self, frame: u64) -> f32 {
         let ramp = |(a, b): (u64, u64)| {
             (frame.saturating_sub(a) as f32 / (b - a).saturating_sub(1).max(1) as f32).min(1.)
         };

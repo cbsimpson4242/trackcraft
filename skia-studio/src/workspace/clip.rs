@@ -1,0 +1,882 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Drawing of the audio clip editor. The model lives in `studio/clip.rs` and
+//! shares its `Frame` with this module, so what is drawn is exactly what can be
+//! grabbed.
+use super::*;
+use crate::{
+    session::{
+        elastic::Warp,
+        level::Fade,
+        stretch::{Mode, Tail},
+    },
+    studio::{
+        clip::{decibels, height, pan_name, Frame, Key, Knob, Lane, Part, Slices, Wave},
+        roll::Area,
+    },
+};
+
+const HEADING: f32 = 18.;
+const STRIP: f32 = 13.;
+const BRACE: f32 = 9.;
+const THUMB: f32 = 9.;
+const PANE: f32 = 268.;
+
+/// Key list, shown over the waveform. Mirrors `wave_key` in the desktop shell.
+const KEYS: [(&str, &str); 42] = [
+    ("Left / Right", "Move the cursor by the grid"),
+    ("Shift+Left / Right", "Mark a region"),
+    ("Ctrl+Home / End", "Cursor to start or end"),
+    ("N, Shift+N", "Next or previous onset"),
+    ("Tab, Shift+Tab", "Next or previous marker"),
+    ("Enter", "Add a marker or point"),
+    ("Delete", "Remove the marker or point"),
+    ("Ctrl+Left / Right", "Move it by 5 ms"),
+    ("+ Shift", "Move it by 1 ms"),
+    ("Up / Down", "Raise or lower a point"),
+    ("+ Shift", "By a small step"),
+    ("E, Shift+E", "Edit warp, gain or pitch"),
+    ("M, Shift+M", "Stretch mode"),
+    ("A", "Formants, or gap filling"),
+    ("Alt+Up / Down", "Clip gain by 1 dB"),
+    ("+ Shift", "Clip gain by 0.1 dB"),
+    ("Ctrl+Up / Down", "Pitch by a semitone"),
+    ("+ Shift", "Pitch by 10 cents"),
+    (", and .", "Pan left or right"),
+    ("Alt+Left / Right", "Trim the end"),
+    ("+ Shift", "Trim the start"),
+    ("O, Shift+O", "More or fewer onsets"),
+    ("[ and ]", "Coarser or finer grid"),
+    ("Q", "Quantize onsets"),
+    ("; and '", "Quantize strength"),
+    ("W", "Follow the tempo it was played in"),
+    ("Shift+W", "Fit its length to the tempo"),
+    ("C, Alt+C, Shift+C", "Clips at onsets, grid, markers"),
+    ("K, Alt+K, Shift+K", "Kit at onsets, grid, markers"),
+    ("V", "Reverse"),
+    ("Z, Shift+Z", "Normalize peak, loudness"),
+    ("P", "Loop the region"),
+    ("X", "Consolidate region or clips"),
+    ("Shift+X", "Select the next clip too"),
+    ("U", "Crop to the region"),
+    ("J", "Playhead to cursor"),
+    ("+ and -", "Zoom"),
+    ("Page Up / Down", "Scroll"),
+    ("F", "Show the whole clip"),
+    ("G", "Snap to grid"),
+    ("Esc", "Cancel, or select nothing"),
+    ("Shift or Alt drag", "Ignore the grid"),
+];
+
+fn put(d: &mut Draw<'_>, part: Part, a: Area) {
+    d.hit(Action::Wave(part), a.x, a.y, a.w, a.h);
+}
+/// Whether the Notes tab shows this editor for the selected track.
+pub(super) fn shown(v: &View<'_>) -> bool {
+    current(v).is_some_and(|(_, t)| t.sequence().is_err() && t.lane.clips.get(v.clip).is_some())
+}
+
+pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
+    let Some((i, t)) = current(v) else {
+        return empty(d, w, y, h, "No clip to edit yet", START);
+    };
+    let Some(c) = t.lane.clips.get(v.clip) else {
+        return empty(
+            d,
+            w,
+            y,
+            h,
+            "No clip selected",
+            "Click a clip to edit it here.",
+        );
+    };
+    if v.wave.help {
+        return help(d, w, y, h);
+    }
+    let Some(map) = v.wave.map(c) else {
+        let body = "Trim it back, or reset the stretch on the F3 page.";
+        return empty(
+            d,
+            w,
+            y,
+            h,
+            "This clip extends past its stretched audio",
+            body,
+        );
+    };
+    let hue = color(i);
+    let x = 12.;
+    let gw = w - x - PANE - 26.;
+    let foot = y + h - 6. - THUMB;
+    let top = y + 3.;
+    let ruler = Area {
+        x,
+        y: top,
+        w: gw,
+        h: HEADING,
+    };
+    let strip = Area {
+        y: top + HEADING,
+        h: STRIP,
+        ..ruler
+    };
+    let brace = Area {
+        y: strip.y + STRIP,
+        h: BRACE,
+        ..ruler
+    };
+    let area = Area {
+        y: brace.y + BRACE,
+        h: (foot - 3. - brace.y - BRACE).max(20.),
+        ..ruler
+    };
+    d.rect(x - 1., top - 1., gw + 2., foot + THUMB - top + 2., 0., INK);
+    let f = v.wave.frame(area);
+    let axis = Axis {
+        x,
+        w: gw,
+        start: c.start as f64 + f.start,
+        span: f.span,
+    };
+    let sections = v.session.sections();
+    heading(d, v, &axis, &sections, ruler);
+    wave(d, v, &f, &axis, &sections, t, c, &map, hue);
+    markers(d, v, &f, strip, c, &map);
+    region(d, v, &f, brace, c, hue);
+    if v.wave.lane != Lane::Warp {
+        envelope(d, v, &f, c, &map, hue);
+    }
+    cursors(d, v, &f, ruler, c);
+    working(d, v, ruler);
+    put(d, Part::Ruler, ruler);
+    put(d, Part::Markers, strip);
+    put(d, Part::Brace, brace);
+    put(d, Part::Wave, area);
+    let bar = Area {
+        y: foot,
+        h: THUMB,
+        ..ruler
+    };
+    let limits = Wave::limits(c, &map, t.source_frames());
+    let (a, b) = v.wave.thumb(limits);
+    let hot = heat(v, Action::Wave(Part::Bar));
+    d.rect(bar.x, bar.y, bar.w, bar.h, 0., BASE);
+    let bw = ((b - a) as f32 * bar.w).max(16.).min(bar.w);
+    let bx = (bar.x + a as f32 * bar.w).min(bar.x + bar.w - bw);
+    let ink = mix(EDGE, TEXT, 0.12 + hot * 0.5);
+    d.rect(bx, bar.y + 2., bw, bar.h - 4., 2., ink);
+    put(d, Part::Bar, bar);
+    pane(d, v, c, &map, (w - 14. - PANE, y, PANE, h));
+}
+
+fn heading(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], a: Area) {
+    let hot = heat(v, Action::Wave(Part::Ruler));
+    d.rect(a.x, a.y, a.w, a.h, 0., mix(PANEL, 0xFFFFFF, hot * 0.06));
+    d.clip(a.x, a.y, a.w, a.h);
+    let mut clear = f32::NEG_INFINITY;
+    lines(axis, sections, |i, l| {
+        let s = &sections[i];
+        let meter = s.meter.max(1) as u64;
+        let whole = l.beat % 1. == 0.;
+        let bar = s.bar + l.beat as u64 / meter;
+        let quarter = l.beat as u64 % meter + 1;
+        let strong = l.beat % l.bar == 0.;
+        let tall = if strong {
+            a.h
+        } else if whole {
+            6.
+        } else {
+            3.
+        };
+        d.rect(
+            l.x,
+            a.y + a.h - tall,
+            1.,
+            tall,
+            0.,
+            if strong { 0x5A5A62 } else { 0x46464C },
+        );
+        let label = if strong {
+            bar.to_string()
+        } else if whole && l.fine < 1. {
+            format!("{bar}.{quarter}")
+        } else if l.fine == 0.25 {
+            format!("{bar}.{quarter}.{}", (l.beat.fract() * 4.) as u64 + 1)
+        } else {
+            return;
+        };
+        let end = l.x + 4. + d.measure(&label, 10.);
+        let room = axis.px(l.fine.max(0.25) * beat(s));
+        if l.x + 4. < clear || (!strong && room < 34.) {
+            return;
+        }
+        d.text(
+            l.x + 4.,
+            a.y + 8.,
+            10.,
+            &label,
+            if strong { TEXT } else { DIM },
+        );
+        clear = end + 5.;
+    });
+    d.restore();
+}
+
+/// Both channels, the grid behind them and the clip's edges.
+#[allow(clippy::too_many_arguments)]
+fn wave(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    f: &Frame,
+    axis: &Axis,
+    sections: &[Section],
+    t: &Track,
+    c: &Clip,
+    map: &Warp,
+    hue: u32,
+) {
+    let a = f.area;
+    let (ux, uy) = d.unit();
+    d.clip(a.x, a.y, a.w, a.h);
+    d.rect(a.x, a.y, a.w, a.h, 0., 0x0A0A0B);
+    let draft = v.wave.drafted().is_some();
+    let len = if draft { map.len() } else { c.len } as f64;
+    let (l, r) = (f.x(0.), f.x(len));
+    let (vl, vr) = (l.max(a.x), r.min(a.x + a.w));
+    d.rect(vl, a.y, vr - vl, a.h, 0., mix(0x17171A, hue, 0.05));
+    lines(axis, sections, |_, l| {
+        let ink = if l.beat % l.bar == 0. {
+            0x4A4A51
+        } else if l.beat % 1. == 0. {
+            0x303035
+        } else {
+            0x232327
+        };
+        d.rect(l.x, a.y, 1., a.h, 0., ink);
+    });
+    // While a change is on its way the source is drawn through its new map.
+    let n = (a.w * d.sx).round().max(1.) as usize;
+    let time = |i: usize| f.start + i as f64 / n as f64 * f.span;
+    let columns = if draft {
+        v.wave
+            .columns(&t.media, n, |i| map.media_frame(map.source_at(time(i))))
+    } else {
+        v.wave.columns(&t.media, n, |i| time(i) + c.offset as f64)
+    };
+    let limits = Wave::limits(c, map, t.source_frames());
+    let split = a.h >= 84.;
+    let half = if split { a.h / 2. } else { a.h };
+    let lit = !c.silent;
+    let ink = if lit { mix(hue, 0xFFFFFF, 0.12) } else { FAINT };
+    let core = mix(ink, 0xFFFFFF, 0.3);
+    let still = mix(0x0A0A0B, hue, 0.3);
+    for (ch, mid) in [(0, a.y + half / 2.), (2, a.y + a.h - half / 2.)] {
+        if ch == 2 && !split {
+            break;
+        }
+        let mid = d.py(mid);
+        d.rect(vl, mid, vr - vl, uy, 0., mix(0x17171A, hue, 0.3));
+        let room = half / 2. - 2.;
+        let mut strips: Vec<(f32, f32, f32, bool)> = Vec::with_capacity(n);
+        for (i, y) in columns.iter().enumerate() {
+            let t0 = time(i);
+            if t0 < limits.0 || t0 > limits.1 {
+                continue;
+            }
+            let inside = (0. ..len).contains(&t0);
+            let gain = if inside {
+                c.shade((c.offset as f64 + t0.min(c.len as f64)) as u64)
+            } else {
+                1.
+            };
+            let (mut low, mut high) = (y[ch], y[ch + 1]);
+            if !split {
+                (low, high) = (low.min(y[2]), high.max(y[3]));
+            }
+            // Quiet material stays visible, as in the arrangement.
+            let shape = |x: f32| (x * gain).abs().min(1.).powf(0.7).copysign(x);
+            strips.push((
+                a.x + i as f32 / d.sx,
+                shape(high) * room,
+                shape(low) * room,
+                inside,
+            ));
+        }
+        for part in strips.chunk_by(|p, q| p.3 == q.3) {
+            let out = |scale: f32| -> Vec<(f32, f32)> {
+                let up = part
+                    .iter()
+                    .map(|s| (s.0, mid - (s.1 * scale).max(uy * 0.5)));
+                let down = part.iter().rev();
+                up.chain(down.map(|s| (s.0, mid + uy - (s.2 * scale).min(-uy * 0.5))))
+                    .collect()
+            };
+            if part.len() < 2 {
+                continue;
+            }
+            let on = part[0].3;
+            d.poly(&out(1.), if on { ink } else { still });
+            if on && lit {
+                d.poly(&out(0.45), core);
+            }
+        }
+    }
+    if v.wave.lane == Lane::Warp {
+        fades(d, f, c, hue);
+    }
+    for (x, side) in [(l, 1.), (r, -1.)] {
+        if x >= a.x - 1. && x <= a.x + a.w + 1. {
+            let x = d.px(x);
+            d.rect(
+                x - if side < 0. { 2. * ux } else { 0. },
+                a.y,
+                2. * ux,
+                a.h,
+                0.,
+                MID,
+            );
+            // A tab on the inside says the edge can be dragged.
+            let grip = a.y + a.h / 2. - 9.;
+            d.rect(if side > 0. { x } else { x - 5. }, grip, 5., 18., 1., MID);
+        }
+    }
+    d.restore();
+}
+/// Outline of both fades in their shapes.
+fn fades(d: &mut Draw<'_>, f: &Frame, c: &Clip, hue: u32) {
+    let a = f.area;
+    for (span, rise, shape) in [
+        (c.fade_in, true, c.level.shape.0),
+        (c.fade_out, false, c.level.shape.1),
+    ] {
+        if let Some((p, q)) = span.filter(|(p, q)| q > p) {
+            let at = |s: u64| f.x(s as f64 - c.offset as f64);
+            curve(
+                d,
+                (at(p), at(q)),
+                (a.y, a.h),
+                rise,
+                shape,
+                mix(hue, 0xFFFFFF, 0.6),
+            );
+        }
+    }
+}
+/// A fade drawn as the gain it applies.
+pub(super) fn curve(
+    d: &mut Draw<'_>,
+    (l, r): (f32, f32),
+    (y, h): (f32, f32),
+    rise: bool,
+    shape: Fade,
+    ink: u32,
+) {
+    let n = if shape == Fade::Linear { 1 } else { 24 };
+    let points: Vec<_> = (0..=n)
+        .map(|i| {
+            let p = i as f32 / n as f32;
+            let g = shape.at(if rise { p } else { 1. - p });
+            (l + (r - l) * p, y + h * (1. - g))
+        })
+        .collect();
+    d.path(&points, 1.3, ink);
+}
+
+/// Onsets of the selected clip in the arrangement.
+pub(super) fn ticks(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    c: &Clip,
+    (l, r): (f32, f32),
+    (y, h): (f32, f32),
+    at: &dyn Fn(u64) -> f32,
+) {
+    let Some(map) = v.wave.map(c).filter(|_| v.wave.listened()) else {
+        return;
+    };
+    let ux = d.unit().0;
+    let mut last = l;
+    for o in v.wave.onsets(&map) {
+        let t = map.time_of(o as f64);
+        if t < 0. {
+            continue;
+        }
+        let x = d.px(at(c.offset + t as u64));
+        if x > r {
+            break;
+        }
+        // Too dense to tell apart is too dense to show.
+        if x - last >= 5. {
+            d.rect(x, y + h - 5., ux, 5., 0., TEXT);
+            last = x;
+        }
+    }
+}
+/// Handles that set the fades of a clip, in the corners below its title.
+pub(super) fn handles(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    axis: &Axis,
+    (i, k): (usize, usize),
+    c: &Clip,
+    (y, h): (f32, f32),
+    on: bool,
+) {
+    let (l, r) = (axis.at(c.start as f64), axis.at(c.end() as f64));
+    let (fade_in, fade_out) = (Action::FadeIn(i, k), Action::FadeOut(i, k));
+    let used = [
+        Action::Clip(i, k),
+        Action::Left(i, k),
+        Action::Right(i, k),
+        fade_in,
+        fade_out,
+    ];
+    let near = used
+        .iter()
+        .any(|a| v.hover == Some(*a) || v.active == Some(*a));
+    if !(on || near) || r - l < 44. || h < 18. {
+        return;
+    }
+    let at = |f: u64| axis.at(c.start as f64 + f as f64 - c.offset as f64);
+    let a = c.fade_in.map_or(l, |f| at(f.1)).clamp(l, r);
+    let b = c.fade_out.map_or(r, |f| at(f.0)).clamp(l, r);
+    for (action, x) in [(fade_in, a.max(l + 6.)), (fade_out, b.min(r - 7.))] {
+        if x < axis.x + 4. || x > axis.x + axis.w - 4. {
+            continue;
+        }
+        let hot = heat(v, action);
+        let y = y + 1.;
+        d.rect(x - 4., y, 9., 9., 1.5, INK);
+        d.rect(x - 3., y + 1., 7., 7., 1., mix(MID, 0xFFFFFF, hot));
+        d.hit(action, x - 6., y - 1., 13., 12.);
+    }
+}
+/// Bracket around clips that are selected together.
+pub(super) fn extent(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, i: usize, (y, h): (f32, f32)) {
+    let Some((_, a, b)) = v.wave.extent.filter(|e| e.0 == i) else {
+        return;
+    };
+    let (ux, uy) = d.unit();
+    let (l, r) = (d.px(axis.at(a as f64)), d.px(axis.at(b as f64)));
+    let (l, r) = (l.max(axis.x - 4.), r.min(axis.x + axis.w + 4.));
+    d.rect(l, y, r - l, 2. * uy, 0., TEXT);
+    d.rect(l, y + h - 2. * uy, r - l, 2. * uy, 0., TEXT);
+    d.rect(l, y, 2. * ux, h, 0., TEXT);
+    d.rect(r - 2. * ux, y, 2. * ux, h, 0., TEXT);
+}
+
+/// Warp markers as flags, onsets as ticks.
+fn markers(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: &Clip, map: &Warp) {
+    let (ux, uy) = d.unit();
+    let hot = heat(v, Action::Wave(Part::Markers));
+    d.rect(a.x, a.y, a.w, a.h, 0., mix(0x1C1C1F, 0xFFFFFF, hot * 0.04));
+    d.rect(a.x, a.y + a.h - uy, a.w, uy, 0., INK);
+    let below = f.area;
+    d.clip(a.x, a.y, a.w, below.y + below.h - a.y);
+    let len = c.len.max(map.len()) as f64;
+    let pointed = v.wave.hover.map(|t| f.x(t));
+    let warping = v.wave.lane == Lane::Warp;
+    let mut last = f32::NEG_INFINITY;
+    for o in v.wave.onsets(map) {
+        let t = map.time_of(o as f64);
+        let x = d.px(f.x(t));
+        // One tick per few pixels is as many as can be told apart.
+        if t < 0. || t > len || x < a.x || x > a.x + a.w || x - last < 3. * ux {
+            continue;
+        }
+        last = x;
+        let near = hot > 0. && pointed.is_some_and(|p| (p - x).abs() <= 6.);
+        let ink = if near { TEXT } else { 0x8C8C94 };
+        d.rect(x, a.y + 4., ux, a.h - 5., 0., ink);
+        d.rect(x - ux, a.y + a.h - 4., 3. * ux, 3. * uy, 0., ink);
+        if warping {
+            d.rect(
+                x,
+                below.y,
+                ux,
+                below.h,
+                0.,
+                if near { 0x77777F } else { 0x3F3F45 },
+            );
+        }
+    }
+    let mut last = f32::NEG_INFINITY;
+    for m in map.markers() {
+        let x = d.px(f.x(m.1 as f64));
+        let on = v.wave.marker == Some(m.0);
+        if x < a.x - 8. || x > a.x + a.w + 8. || (!on && x - last < 2. * ux) {
+            continue;
+        }
+        last = x;
+        let near = hot > 0. && pointed.is_some_and(|p| (p - x).abs() <= 6.);
+        let ink = if on || near { TEXT } else { HOT };
+        if warping || on {
+            d.rect(
+                x,
+                below.y,
+                ux,
+                below.h,
+                0.,
+                mix(0x17171A, ink, if on { 1. } else { 0.7 }),
+            );
+        }
+        let m = x + ux / 2.;
+        let flag = |g: f32| {
+            [
+                (m - 5. - g, a.y + 1. - g),
+                (m + 5. + g, a.y + 1. - g),
+                (m + 5. + g, a.y + 6. + g * 0.5),
+                (m, a.y + 12. + g),
+                (m - 5. - g, a.y + 6. + g * 0.5),
+            ]
+        };
+        d.poly(&flag(1.), INK);
+        d.poly(&flag(0.), ink);
+    }
+    d.restore();
+}
+
+/// The marked region with a brace at each end.
+fn region(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: &Clip, hue: u32) {
+    let (ux, uy) = d.unit();
+    let hot = heat(v, Action::Wave(Part::Brace));
+    d.rect(a.x, a.y, a.w, a.h, 0., 0x141416);
+    let Some((p, q)) = c.brace else {
+        return;
+    };
+    let at = |s: u64| f.x(s as f64 - c.offset as f64);
+    let below = f.area;
+    d.clip(a.x, a.y, a.w, below.y + below.h - a.y);
+    let (l, r) = (d.px(at(p)), d.px(at(q)));
+    let ink = if v.wave.looping {
+        HOT
+    } else {
+        mix(hue, 0xFFFFFF, 0.35)
+    };
+    let ink = mix(ink, 0xFFFFFF, hot * 0.4);
+    let y = d.py(a.y + a.h) - 4. * uy;
+    d.rect(l, y, r - l, 3. * uy, 0., ink);
+    for (x, dir) in [(l, 1.), (r, -1.)] {
+        d.rect(
+            if dir > 0. { x } else { x - 3. * ux },
+            a.y + uy,
+            3. * ux,
+            a.h - 2. * uy,
+            0.,
+            ink,
+        );
+        d.rect(
+            if dir > 0. { x } else { x - ux },
+            below.y,
+            ux,
+            below.h,
+            0.,
+            mix(0x17171A, ink, 0.7),
+        );
+    }
+    d.restore();
+}
+
+fn envelope(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: &Clip, map: &Warp, hue: u32) {
+    let a = f.area;
+    let uy = d.unit().1;
+    let lane = v.wave.lane;
+    d.clip(a.x, a.y, a.w, a.h);
+    let at = |value: f32| a.y + a.h * (1. - height(lane, value).clamp(0., 1.));
+    let marks: &[(f32, &str)] = match lane {
+        Lane::Pitch => &[(1200., "+12"), (0., "0"), (-1200., "-12")],
+        _ => &[(2., "+6"), (1., "0 dB"), (0.5, "-6"), (0.25, "-12")],
+    };
+    for (value, label) in marks {
+        let y = d.py(at(*value));
+        let zero = matches!(*label, "0" | "0 dB");
+        d.rect(a.x, y, a.w, uy, 0., if zero { 0x5A5A62 } else { 0x34343A });
+        let w = d.measure(label, 9.) + 6.;
+        d.rect(a.x + a.w - w, y - 12., w, 12., 0., 0x17171A);
+        d.right(a.x + a.w - 3., y - 6., 9., label, MID);
+    }
+    let points = v.wave.points(c, map);
+    let ink = mix(hue, 0xFFFFFF, 0.7);
+    let rest = if lane == Lane::Gain { 1. } else { 0. };
+    let (first, last) = match (points.first(), points.last()) {
+        (Some(p), Some(q)) => (p.1, q.1),
+        _ => (rest, rest),
+    };
+    let len = map.len() as f64;
+    let mut line = vec![(f.x(0.), at(first))];
+    line.extend(points.iter().map(|p| (f.x(p.0), at(p.1))));
+    line.push((f.x(len), at(last)));
+    d.path(&line, 3.5, INK);
+    d.path(&line, 1.6, ink);
+    for (i, p) in points.iter().enumerate() {
+        let (x, y) = (f.x(p.0), at(p.1));
+        if x < a.x - 8. || x > a.x + a.w + 8. {
+            continue;
+        }
+        let on = v.wave.point == Some(i);
+        d.circle(x, y, if on { 6. } else { 4.5 }, INK);
+        d.circle(x, y, if on { 5. } else { 3.5 }, if on { TEXT } else { ink });
+        if on {
+            d.circle(x, y, 2., INK);
+            let label = match lane {
+                Lane::Pitch => format!("{:+.2} st", p.1 / 100.),
+                _ => decibels(p.1),
+            };
+            let w = d.measure(&label, 10.) + 10.;
+            let x = (x + 9.).min(a.x + a.w - w - 2.);
+            let y = (y - 20.).max(a.y + 2.);
+            d.bezel(x, y, w, 16., 3., FAINT, WELL);
+            d.text(x + 5., y + 8., 10., &label, TEXT);
+        }
+    }
+    d.restore();
+}
+
+/// Edit cursor and playhead.
+fn cursors(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, ruler: Area, c: &Clip) {
+    let a = f.area;
+    let ux = d.unit().0;
+    d.clip(a.x, ruler.y, a.w, a.y + a.h - ruler.y);
+    let x = d.px(f.x(v.wave.cursor));
+    // Dashed, so it is not taken for a marker or the playhead.
+    let mut y = d.py(a.y);
+    while y < a.y + a.h {
+        d.rect(x, y, ux, 4., 0., TEXT);
+        y += 8.;
+    }
+    d.poly(
+        &[
+            (x, ruler.y + ruler.h - 7.),
+            (x + 6., ruler.y + ruler.h - 7.),
+            (x, ruler.y + ruler.h - 1.),
+        ],
+        TEXT,
+    );
+    let t = v.cursor as f64 - c.start as f64;
+    let x = d.px(f.x(t));
+    let ink = if v.playing { HOT } else { mix(WELL, HOT, 0.65) };
+    d.rect(x - ux, a.y, 3. * ux, a.h, 0., INK);
+    d.rect(x, ruler.y + 9., ux, a.y + a.h - ruler.y - 9., 0., ink);
+    let m = x + ux / 2.;
+    d.poly(
+        &[
+            (m - 5., ruler.y + 1.),
+            (m + 5., ruler.y + 1.),
+            (m, ruler.y + 9.),
+        ],
+        ink,
+    );
+    d.restore();
+}
+/// What is being rendered or analyzed, in the corner of the ruler.
+fn working(d: &mut Draw<'_>, v: &View<'_>, a: Area) {
+    let Some((doing, percent)) = v.wave.progress() else {
+        return;
+    };
+    let label = if v.wave.working() {
+        format!("{doing}  {percent}%   Esc cancels")
+    } else {
+        format!("{doing}  {percent}%")
+    };
+    let w = d.measure(&label, 10.) + 16.;
+    let x = a.x + a.w - w;
+    d.rect(x, a.y, w, a.h, 0., PANEL);
+    d.text(x + 8., a.y + 8., 10., &label, TEXT);
+    d.rect(x + 8., a.y + a.h - 3., w - 16., 2., 0., EDGE);
+    d.rect(
+        x + 8.,
+        a.y + a.h - 3.,
+        (w - 16.) * percent as f32 / 100.,
+        2.,
+        0.,
+        HOT,
+    );
+}
+
+/// Values and commands. Two columns share the height there is.
+fn pane(d: &mut Draw<'_>, v: &View<'_>, c: &Clip, map: &Warp, (x, y, w, h): (f32, f32, f32, f32)) {
+    let style = map.style();
+    let raw = style.mode == Mode::Raw;
+    let pitch = if raw {
+        // What the speed makes of it.
+        let speed = map.source_len() as f64 / map.len().max(1) as f64;
+        format!("{:+.2} st", 12. * speed.log2())
+    } else {
+        format!("{:+.2} st", map.cents() as f64 / 100.)
+    };
+    let onsets = if v.wave.listened() {
+        format!("{}%  {}", style.sense, v.wave.onsets(map).len())
+    } else {
+        format!("{}%", style.sense)
+    };
+    let tempo = match v.wave.tempo() {
+        Some(t) => format!("{:.1}", t.bpm),
+        None if v.wave.listened() => "None".into(),
+        None => "…".into(),
+    };
+    let (option, filled, lit) = match style.mode {
+        Mode::Slice => (
+            "Gaps",
+            match style.tail {
+                Tail::Silent => "Silent",
+                Tail::Loop => "Loop",
+                Tail::PingPong => "Ping-pong",
+            },
+            style.tail != Tail::Silent,
+        ),
+        Mode::Stretch => (
+            "Formants",
+            if style.formants { "Held" } else { "Move" },
+            style.formants,
+        ),
+        _ => ("Formants", "-", false),
+    };
+    let lane = match v.wave.lane {
+        Lane::Warp => "Warp",
+        Lane::Gain => "Gain",
+        Lane::Pitch => "Pitch",
+    };
+    let go = |k: Key| Part::Do(k);
+    let rows: [(Part, &str, String, bool); 18] = [
+        (
+            go(Key::Lane(1)),
+            "Edit",
+            lane.into(),
+            v.wave.lane != Lane::Warp,
+        ),
+        (go(Key::Mode(1)), "Mode", style.mode.name().into(), false),
+        (
+            Part::Knob(Knob::Gain),
+            "Gain",
+            decibels(c.level.gain),
+            c.level.gain != 1.,
+        ),
+        (go(Key::Option(1)), option, filled.into(), lit),
+        (
+            Part::Knob(Knob::Pan),
+            "Pan",
+            pan_name(c.level.pan),
+            c.level.pan != 0.,
+        ),
+        (
+            Part::Knob(Knob::Pitch),
+            "Pitch",
+            pitch,
+            map.cents() != 0 && !raw,
+        ),
+        (Part::Knob(Knob::Sense), "Onsets", onsets, false),
+        (go(Key::Grid(1)), "Grid", v.wave.grid_name().into(), false),
+        (
+            Part::Knob(Knob::Strength),
+            "Strength",
+            format!("{}%", v.wave.strength),
+            false,
+        ),
+        (go(Key::Quantize), "Quantize", "Q".into(), false),
+        (go(Key::Follow), "Follow", tempo, map.beats().is_some()),
+        (go(Key::Slice(Slices::Onsets)), "Slice", "C".into(), false),
+        (go(Key::Reverse), "Reverse", "V".into(), map.reversed()),
+        (go(Key::Kit(Slices::Onsets)), "Make kit", "K".into(), false),
+        (go(Key::Normalize(false)), "Normalize", "Z".into(), false),
+        (go(Key::Consolidate), "Consolidate", "X".into(), false),
+        (go(Key::Loop), "Loop region", "P".into(), v.wave.looping),
+        (go(Key::Help), "Keys", "H".into(), false),
+    ];
+    let gap = 4.;
+    let count = rows.len().div_ceil(2) as f32;
+    let row = ((h - 10.) / count).min(30.);
+    let cw = (w - gap) / 2.;
+    for (n, (part, label, value, on)) in rows.into_iter().enumerate() {
+        let cx = x + (n % 2) as f32 * (cw + gap);
+        let cy = y + 5. + (n / 2) as f32 * row;
+        let ch = row - 3.;
+        let a = Action::Wave(part);
+        if let Part::Knob(_) = part {
+            // Values sit in a well, commands on a key.
+            let hot = heat(v, a);
+            let rim = if hot > 0. { FAINT } else { EDGE };
+            d.bezel(cx, cy, cw, ch, 3., rim, mix(WELL, RAISED, hot));
+        } else {
+            key(d, cx, cy, cw, ch, on, 0x4A1F1B, heat(v, a));
+        }
+        let mid = cy + ch / 2.;
+        let value = fit(d, &value, 11., cw * 0.56);
+        let room = cw - 22. - d.measure(&value, 11.);
+        let label = fit(d, label, 11., room);
+        d.text(cx + 8., mid, 11., &label, TEXT);
+        d.right(cx + cw - 8., mid, 11., &value, if on { HOT } else { MID });
+        d.hit(a, cx, cy, cw, ch);
+    }
+}
+
+fn help(d: &mut Draw<'_>, w: f32, y: f32, h: f32) {
+    let columns = if w >= 1150. { 4 } else { 3 };
+    let count = KEYS.len().div_ceil(columns);
+    d.bezel(12., y + 6., w - 24., h - 12., 5., EDGE, PANEL);
+    d.bold(24., y + 18., 11., "Keys for audio clips", TEXT);
+    d.right(w - 24., y + 18., 11., "H or Esc closes this list", MID);
+    let row = ((h - 40.) / count as f32).min(22.);
+    let size = if row >= 14. { 11. } else { 10. };
+    let cw = (w - 48.) / columns as f32;
+    for (k, (keys, label)) in KEYS.iter().enumerate() {
+        let x = 24. + (k / count) as f32 * cw;
+        let cy = y + 30. + ((k % count) as f32 + 0.5) * row;
+        let lead = 112.;
+        let keys = fit(d, keys, size, lead - 6.);
+        d.text(x, cy, size, &keys, TEXT);
+        let label = fit(d, label, size, cw - lead - 8.);
+        d.text(x + lead, cy, size, &label, MID);
+    }
+    let a = Action::Wave(Part::Do(Key::Help));
+    d.hit(a, 12., y + 6., w - 24., h - 12.);
+}
+
+/// Status line text for the part under the pointer or in use.
+pub(super) fn describe(v: &View<'_>, part: Part) -> String {
+    let at = v
+        .wave
+        .hover
+        .map_or(String::new(), |t| format!("{:.3} s: ", t / RATE as f64));
+    match part {
+        Part::Ruler => "Click or drag to move the playhead".into(),
+        Part::Markers => at
+            + "double-click adds a marker, drag a marker or onset to move it, right-click removes",
+        Part::Brace => {
+            "Drag to mark a region, its ends or middle to change it, right-click clears".into()
+        }
+        Part::Wave => match v.wave.lane {
+            Lane::Warp => {
+                at + "drag marks a region, double-click adds a marker, drag an edge to trim"
+            }
+            _ => at + "click adds a point, drag moves it, right-click removes it",
+        },
+        Part::Bar => "Drag to scroll".into(),
+        Part::Keyboard => String::new(),
+        Part::Knob(k) => match k {
+            Knob::Gain => "Clip gain: drag up or down (Alt+Up / Down)",
+            Knob::Pan => "Clip pan: drag up or down (comma and full stop)",
+            Knob::Pitch => "Pitch: drag up or down (Ctrl+Up / Down)",
+            Knob::Sense => "Onset sensitivity: drag up or down (O, Shift+O)",
+            Knob::Strength => "How far quantizing moves onsets: drag up or down (; and ')",
+        }
+        .into(),
+        Part::Do(k) => match k {
+            Key::Lane(_) => "Edit warp markers, the gain envelope or the pitch envelope (E)",
+            Key::Mode(_) => "Stretch mode, right-click goes back (M)",
+            Key::Option(_) => "Hold formants, or choose what fills gaps after slices (A)",
+            Key::Grid(_) => "Finer grid, right-click for coarser ([ and ])",
+            Key::Quantize => "Move onsets to the grid by the strength (Q)",
+            Key::Follow => {
+                "Detect tempo and bars and follow the project (W), right-click fits the length"
+            }
+            Key::Slice(_) => "Cut into clips at onsets (C), right-click cuts on the grid",
+            Key::Kit(_) => "Sampler track with a pad per slice (K), right-click cuts on the grid",
+            Key::Reverse => "Play backwards, the source is kept (V)",
+            Key::Normalize(_) => "Set clip gain for a 0 dB peak (Z), right-click for -14 LUFS",
+            Key::Consolidate => "Print the region, the selected clips or this clip into one (X)",
+            Key::Loop => "Repeat the region, or the clip, while playing (P)",
+            Key::Help => "Show or hide the key list (H)",
+            _ => "Use this control",
+        }
+        .into(),
+    }
+}

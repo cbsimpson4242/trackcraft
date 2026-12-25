@@ -551,3 +551,49 @@ fn an_earlier_warped_project_opens_unchanged_and_edits_as_before() -> Result<()>
     assert!(!text.contains("level") && !text.contains("brace") && !text.contains("elastic"));
     Ok(())
 }
+
+#[test]
+#[ignore = "measures analysis and stretching of an hour of audio"]
+fn an_hour_of_audio() -> Result<()> {
+    let mut s = drums(3600)?;
+    let clock = std::time::Instant::now;
+    let start = clock();
+    let media = s.tracks[0].media.clone();
+    let heard = crate::session::onsets::analyze(&media, (0, media.frames), &Progress::default())?;
+    println!(
+        "onsets: {} in {:?}",
+        heard.onsets(50).len(),
+        start.elapsed()
+    );
+    let start = clock();
+    let tempo = heard.tempo(4).context("No tempo")?;
+    println!("tempo: {:.3} in {:?}", tempo.bpm, start.elapsed());
+    for mode in [Mode::Raw, Mode::Slice, Mode::Stretch] {
+        let start = clock();
+        s.elastic(0, 0, Edit::Mode(mode))?;
+        s.elastic(0, 0, Edit::Length(media.frames / 10 * 11))?;
+        println!("{mode:?}: {:?}", start.elapsed());
+    }
+    let mut mark = |at: u64| -> Result<()> {
+        let start = clock();
+        let done = s.warped(0, 0, &[Edit::Add(at)], &Progress::default())?;
+        let n = done.rendered / RATE as u64;
+        s.adopt(done)?;
+        println!("marker: {n} s of audio in {:?}", start.elapsed());
+        Ok(())
+    };
+    for at in [1800, 1790, 1810] {
+        mark(at * RATE as u64)?;
+    }
+    let start = clock();
+    let done = s.warped(
+        0,
+        0,
+        &[Edit::Move(1, 1801 * RATE as u64)],
+        &Progress::default(),
+    )?;
+    println!("rendered {} s", done.rendered / RATE as u64);
+    s.adopt(done)?;
+    println!("moved between near neighbours in {:?}", start.elapsed());
+    Ok(())
+}

@@ -34,8 +34,8 @@ pub struct Onset {
     pub at: u64,
     /// How far the spectrum rises, in decades averaged over its bands.
     pub strength: f32,
-    /// The same below about 150 Hz.
-    low: f32,
+    /// Rise in loudness, mostly below about 150 Hz. Tells bar starts.
+    weight: f32,
 }
 struct Chunk {
     /// Rise in loudness at every window, less its surroundings. Loud hits
@@ -44,7 +44,9 @@ struct Chunk {
     onsets: Vec<Onset>,
 }
 type Key = (PathBuf, u64, Vec<(u64, u64, u64)>);
-static KEPT: OnceLock<Mutex<HashMap<Key, (usize, Arc<Chunk>)>>> = OnceLock::new();
+/// Chunks with when each was last used.
+type Kept = HashMap<Key, (usize, Arc<Chunk>)>;
+static KEPT: OnceLock<Mutex<Kept>> = OnceLock::new();
 static CLOCK: AtomicUsize = AtomicUsize::new(0);
 
 /// First bin of each band. Four to six bands per octave where the transform
@@ -184,10 +186,14 @@ impl Worker {
                 continue;
             };
             if (region.0..region.1).contains(&at) {
-                let low = (w.saturating_sub(2)..(w + 3).min(count))
-                    .map(|w| rise(&levels, w, 0..3))
+                let weight = (w.saturating_sub(2)..(w + 3).min(count))
+                    .map(|w| rise(&loud, w, 0..3) + 0.25 * rise(&loud, w, 0..bands))
                     .fold(0f32, f32::max);
-                out.onsets.push(Onset { at, strength, low });
+                out.onsets.push(Onset {
+                    at,
+                    strength,
+                    weight,
+                });
             }
         }
         Ok(out)
@@ -546,19 +552,19 @@ impl Analysis {
         // (beat number, frame) where there is an attack to go by. The number
         // counts periods, so a skipped beat does not shift the rest.
         let mut count = 0.;
-        let mut held: Vec<(f64, f64, f32, f32)> = vec![];
+        let mut held: Vec<(f64, f64, f32)> = vec![];
         for (i, at) in places.iter().enumerate() {
             if i > 0 {
                 count += ((at - places[i - 1]) / period).round().max(1.);
             }
             if let Some(o) = snap(*at) {
-                held.push((count, o.at as f64, o.strength, o.low));
+                held.push((count, o.at as f64, o.weight));
             }
         }
         if held.len() < 3 {
             return None;
         }
-        let line = |held: &[(f64, f64, f32, f32)]| {
+        let line = |held: &[(f64, f64, f32)]| {
             let n = held.len() as f64;
             let (mx, my) = (
                 held.iter().map(|h| h.0).sum::<f64>() / n,
@@ -574,8 +580,7 @@ impl Analysis {
         };
         // Once more without the beats that stand apart.
         let (slope, zero) = line(&held);
-        let off =
-            |h: &(f64, f64, f32, f32), slope: f64, zero: f64| (h.1 - zero - slope * h.0).abs();
+        let off = |h: &(f64, f64, f32), slope: f64, zero: f64| (h.1 - zero - slope * h.0).abs();
         let mut order: Vec<f64> = held.iter().map(|h| off(h, slope, zero)).collect();
         order.sort_by(f64::total_cmp);
         let usual = order[order.len() / 2].max(48.);
@@ -589,9 +594,22 @@ impl Analysis {
         } else {
             (slope, zero)
         };
-        if !(slope > 0.) {
+        if slope.is_nan() || slope <= 0. {
             return None;
         }
+        // Most music is made at a whole tempo. Take it if no beat moves by more
+        // than a millisecond or two for that.
+        let last = held[held.len() - 1].0;
+        let middle = held[held.len() / 2].0;
+        let near = [1., 2., 10.].into_iter().find_map(|n| {
+            let whole = RATE as f64 * 60. / ((RATE as f64 * 60. / slope * n).round() / n);
+            let far = last.max(1.) * 0.5 * (whole - slope).abs();
+            (far <= 72.).then_some(whole)
+        });
+        let (slope, zero) = match near {
+            Some(whole) => (whole, zero + (slope - whole) * middle),
+            None => (slope, zero),
+        };
         let far = order[(order.len() - 1) * 9 / 10];
         let steady = far <= RATE as f64 * 0.012;
         let bpm = RATE as f64 * 60. / slope;
@@ -621,14 +639,14 @@ impl Analysis {
         let mut weight = vec![(0f32, 0f32); meter];
         for h in &held {
             let w = &mut weight[(h.0 - base).rem_euclid(meter as f64) as usize];
-            w.0 += h.3 * 2. + h.2;
+            w.0 += h.2;
             w.1 += 1.;
         }
         let weight: Vec<f32> = weight.iter().map(|w| w.0 / w.1.max(1.)).collect();
         // The first beat unless another is clearly heavier.
         let mut downbeat = 0;
         for (i, w) in weight.iter().enumerate() {
-            if *w > weight[downbeat] * 1.05 {
+            if *w > weight[downbeat] * 1.25 {
                 downbeat = i;
             }
         }

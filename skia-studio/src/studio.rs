@@ -10,6 +10,8 @@ use std::{
     thread::JoinHandle,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+#[path = "studio/clip.rs"]
+pub mod clip;
 #[path = "studio/edit.rs"]
 mod edit;
 #[path = "studio/elastic.rs"]
@@ -155,6 +157,7 @@ pub struct Studio {
     elastic: elastic::Editor,
     mix: mix::MixState,
     live: launch::Live,
+    wave: clip::Wave,
     now: Revision,
     serial: u64,
     saved: u64,
@@ -235,6 +238,7 @@ impl Studio {
             elastic: Default::default(),
             mix: Default::default(),
             live: Default::default(),
+            wave: Default::default(),
             now: Revision {
                 session,
                 track: 0,
@@ -273,6 +277,7 @@ impl Studio {
             auto_pan: self.envelope.pan,
             write_mode: self.envelope.mode,
             roll: &self.midi.roll,
+            wave: &self.wave,
             recording: self.recording() || self.midi_recording(),
             input_peak: self.panel.peak,
             dock_height: self.panel.dock,
@@ -317,6 +322,7 @@ impl Studio {
             || self.library_pending()
             || self.midi_active()
             || self.roll_active()
+            || self.wave_active()
             || self.recording()
             || self.play.is_some()
             || self.master_peak > 0.001
@@ -402,6 +408,7 @@ impl Studio {
         }
         self.write_tick();
         self.sync_tick();
+        self.wave_tick()?;
         self.roll_tick();
         self.midi_tick()
     }
@@ -420,6 +427,7 @@ impl Studio {
     fn start_playing(&mut self) -> Result<()> {
         self.midi.idle_cue = None;
         self.midi.roll.follow = true;
+        self.now.session.cycle = self.wave_cycle();
         if self.cursor >= self.now.session.end() {
             self.cursor = 0
         }
@@ -431,6 +439,7 @@ impl Studio {
         Ok(())
     }
     fn rebuild(&mut self) -> Result<()> {
+        self.now.session.cycle = self.wave_cycle();
         if let Some(p) = &self.play {
             if p.replace_graph(&self.now.session, self.looping)? {
                 return Ok(());
@@ -507,6 +516,9 @@ impl Studio {
                         Clip(..)
                             | Left(..)
                             | Right(..)
+                            | FadeIn(..)
+                            | FadeOut(..)
+                            | Wave(_)
                             | Amount(_)
                             | Mix(_)
                             | Feedback(_)
@@ -528,7 +540,7 @@ impl Studio {
             // Never use indices from a previous frame after its target is gone.
             let tracks = &self.now.session.tracks;
             match hit.action {
-                Left(i, j) | Right(i, j) | Clip(i, j)
+                Left(i, j) | Right(i, j) | Clip(i, j) | FadeIn(i, j) | FadeOut(i, j)
                     if tracks.get(i).is_none_or(|t| j >= t.lane.clips.len()) =>
                 {
                     return Ok(())
@@ -546,7 +558,12 @@ impl Studio {
                 _ => {}
             }
             match hit.action {
-                Clip(i, j) | Left(i, j) | Right(i, j) => {
+                Clip(i, j) if self.midi.roll.mods.shift && i == self.now.track => {
+                    self.wave_extend(j);
+                    return Ok(());
+                }
+                Clip(i, j) | Left(i, j) | Right(i, j) | FadeIn(i, j) | FadeOut(i, j) => {
+                    self.wave.extent = None;
                     if self.now.track != i {
                         self.finish_write();
                         self.envelope.mode = 0;
@@ -556,6 +573,7 @@ impl Studio {
                 }
                 Curve => return self.curve_press(hit, x, y, false),
                 Roll(part) => return self.roll_press(part, hit, x, y),
+                Wave(part) => return self.wave_press(part, hit, x, y),
                 Seek => {
                     self.finish_write();
                     self.cursor = self.at(x);
@@ -581,10 +599,15 @@ impl Studio {
         self.hover = self.hit(x, y).map(|h| h.action);
         let Some(d) = &self.drag else {
             self.roll_hover(x, y);
+            self.wave_hover(x);
             return;
         };
         if matches!(d.hit.action, Roll(_)) {
             self.roll_motion(x, y);
+            return;
+        }
+        if matches!(d.hit.action, Wave(_)) {
+            self.wave_motion(x, y);
             return;
         }
         let dx = x - d.x;
@@ -635,6 +658,13 @@ impl Studio {
                 }
                 self.now.session.tracks[i].lane.clips[j] = out;
             }
+            FadeIn(i, j) | FadeOut(i, j) => {
+                let c = &base.tracks[i].lane.clips[j];
+                let least = dt / dx as f64 * 6.;
+                let least = if least.is_finite() { least } else { 0. };
+                let fade = self.dragged_fade(c, matches!(a, FadeIn(..)), dt, least);
+                self.now.session.tracks[i].lane.clips[j] = fade;
+            }
             Volume(i) => {
                 self.now.session.tracks[i].lane.volume =
                     (base.tracks[i].lane.volume + delta * 2.).clamp(0., 2.)
@@ -676,6 +706,9 @@ impl Studio {
             let a = d.hit.action;
             if matches!(a, Roll(p) if p != Part::Ruler) {
                 return self.roll_release();
+            }
+            if matches!(a, Wave(_)) {
+                return self.wave_release(d);
             }
             if a == Curve {
                 if d.changed {
@@ -903,6 +936,7 @@ impl Studio {
         }
         match a {
             Roll(Part::Do(k)) => return self.roll_command(k),
+            Wave(clip::Part::Do(k)) => return self.wave_command(k),
             Record => self.toggle_record()?,
             Stop | Play if self.recording() => self.toggle_record()?,
             Focus(step) => self.move_focus(step),
@@ -944,7 +978,7 @@ impl Studio {
                 self.routes = false;
                 // What was under the pointer may have left with the old page.
                 self.hover = self.hover.filter(|h| matches!(h, Tab(_)));
-                if self.tab == Tab::Notes && self.status == roll::INTRO {
+                if self.tab == Tab::Notes && [roll::INTRO, clip::INTRO].contains(&&*self.status) {
                     self.status.clear();
                 }
                 self.tab = tab;
@@ -952,7 +986,12 @@ impl Studio {
                 self.panel.focus = None;
                 self.panel.tools.clear();
                 if tab == Tab::Notes {
-                    self.status = roll::INTRO.into();
+                    self.status = if self.wave_shown() {
+                        clip::INTRO
+                    } else {
+                        roll::INTRO
+                    }
+                    .into();
                 }
             }
             Fit => {
@@ -990,6 +1029,11 @@ impl Studio {
                 self.now.clip = 0;
             }
             Undo | Redo => {
+                // Unfinished clip edits go first: they were the last thing done.
+                if self.wave_cancel() {
+                    self.status = "Cancelled. Nothing changed".into();
+                    return Ok(());
+                }
                 let step = if a == Undo {
                     self.undo.pop()
                 } else {

@@ -163,7 +163,7 @@ impl Media {
     }
     /// Where a range is read from, as (file, first frame there, frames). Equal
     /// places hold equal audio for as long as the application runs.
-    pub(super) fn places(&self, mut from: u64, to: u64) -> Vec<(u64, u64, u64)> {
+    pub fn places(&self, mut from: u64, to: u64) -> Vec<(u64, u64, u64)> {
         let mut out = vec![];
         while from < to {
             let p = self.piece(from);
@@ -270,11 +270,10 @@ impl Slot {
         for x in samples {
             bytes.extend_from_slice(&x.to_le_bytes());
         }
-        Ok(self
-            .file
+        self.file
             .file
             .write_all_at(&bytes, (self.from + at) * 8)
-            .context("Not enough space for rendered audio")?)
+            .context("Not enough space for rendered audio")
     }
 }
 
@@ -297,7 +296,7 @@ impl Build {
                 scratch = Some(file.clone());
             }
         }
-        let scratch = scratch.filter(|s| s.len.load(Relaxed) < live * 4 + SLACK);
+        let scratch = scratch.filter(|s| s.len.load(Relaxed) < live * 2 + SLACK);
         let mut out = Self {
             old: old.clone(),
             pieces: vec![],

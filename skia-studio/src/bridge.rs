@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use crate::{
     session::Session,
-    studio::roll::{self, Part},
+    studio::{
+        clip,
+        roll::{self, Part},
+    },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -58,6 +61,9 @@ pub enum Action {
     Left(usize, usize),
     Right(usize, usize), // track, clip
     Roll(Part),          // piano roll
+    Wave(clip::Part),    // audio clip editor
+    FadeIn(usize, usize),
+    FadeOut(usize, usize), // handles on a clip
     ScrollUp,
     ScrollDown,
     Previous,
@@ -83,6 +89,7 @@ pub struct View<'a> {
     pub auto_pan: bool,
     pub write_mode: usize,
     pub roll: &'a roll::Roll,
+    pub wave: &'a clip::Wave,
     pub recording: bool,
     pub input_peak: f32,
     pub dock_height: f32,

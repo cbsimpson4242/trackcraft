@@ -1,15 +1,84 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
-use crate::bridge::Tool;
+use crate::{
+    bridge::Tool,
+    session::{elastic::Edit, level::Fade, Clip as Audio},
+};
+/// Shortest fade a drag or a step leaves. Below it there is none.
+const BRIEF: u64 = 48;
+
+/// Set a fade in or out to a number of frames.
+fn set_fade(c: &mut Audio, rising: bool, frames: u64) {
+    let frames = frames.min(c.len);
+    let end = c.offset + c.len;
+    let new = (frames >= BRIEF).then(|| {
+        if rising {
+            (c.offset, c.offset + frames)
+        } else {
+            (end - frames, end)
+        }
+    });
+    if rising {
+        c.fade_in = new;
+    } else {
+        c.fade_out = new;
+    }
+}
+/// Frames of the clip its fade covers.
+fn fade_len(c: &Audio, rising: bool) -> u64 {
+    let end = c.offset + c.len;
+    if rising {
+        c.fade_in.map_or(0, |f| f.1.clamp(c.offset, end) - c.offset)
+    } else {
+        c.fade_out.map_or(0, |f| end - f.0.clamp(c.offset, end))
+    }
+}
+
 impl Studio {
+    /// The clip with one fade changed by a drag of `dt` frames. Its handle never
+    /// comes closer to the edge than `least`, which stands for no fade.
+    pub(super) fn dragged_fade(&self, c: &Audio, rising: bool, dt: f64, least: f64) -> Audio {
+        let mut out = c.clone();
+        let now = (fade_len(c, rising) as f64).max(least);
+        let len = now + if rising { dt } else { -dt };
+        set_fade(&mut out, rising, if len > least { len as u64 } else { 0 });
+        out
+    }
+    /// Give a fade the next shape.
+    pub(super) fn fade_shape(&mut self, i: usize, j: usize, rising: bool) -> Result<()> {
+        let mut shape = Fade::Linear;
+        self.change_inner(|r| {
+            let t = r.session.tracks.get_mut(i).context("Select a track")?;
+            let c = t.lane.clips.get_mut(j).context("Select a clip")?;
+            let slot = if rising {
+                &mut c.level.shape.0
+            } else {
+                &mut c.level.shape.1
+            };
+            *slot = slot.step(1);
+            shape = *slot;
+            (r.track, r.clip) = (i, j);
+            Ok(())
+        })?;
+        let side = if rising { "in" } else { "out" };
+        self.status = format!("Fade {side}: {}   •   Ctrl+Z to undo", shape.name());
+        Ok(())
+    }
     /// A failed operation cannot leave a half-edited arrangement in memory.
     fn change_inner(&mut self, edit: impl FnOnce(&mut Revision) -> Result<()>) -> Result<()> {
         ensure!(!self.recording(), "Stop recording first");
-        let mut draft = self.now.clone();
+        // Tempo steps add up while the audio that follows them is on its way.
+        let mut draft = match self.wave.pending_tempo() {
+            Some(r) => r,
+            None => self.now.clone(),
+        };
         edit(&mut draft)?;
         if draft.session.bpm != self.now.session.bpm
             || draft.session.markers != self.now.session.markers
         {
+            if draft.session.followers() > 0 {
+                return self.wave_refit(draft);
+            }
             draft.session.refit_audio()?;
         }
         draft.track = draft
@@ -41,6 +110,11 @@ impl Studio {
         };
         let l = &t.lane;
         let c = &l.clips[self.now.clip];
+        let ms = |rising| match fade_len(c, rising) {
+            0 => "Off".into(),
+            n => format!("{} ms", (n as f64 * 1000. / RATE as f64).round()),
+        };
+        let reversed = c.elastic.as_ref().is_some_and(|w| w.reversed());
         vec![
             tool("Edit", "Split all", "At cursor", false),
             tool("Edit", "Duplicate", "Ctrl D", false),
@@ -51,8 +125,8 @@ impl Studio {
                 if c.silent { "On" } else { "Off" },
                 c.silent,
             ),
-            tool("Blend", "Fade in", "50 ms", c.fade_in.is_some()),
-            tool("Blend", "Fade out", "50 ms", c.fade_out.is_some()),
+            tool("Blend", "Fade in", ms(true), c.fade_in.is_some()),
+            tool("Blend", "Fade out", ms(false), c.fade_out.is_some()),
             tool("Blend", "Crossfade", "Overlap", false),
             tool("Blend", "Clear fades", "Reset", false),
             tool("Takes", "Comp group", l.comp_group, l.comp_group > 0),
@@ -68,12 +142,57 @@ impl Studio {
             tool("Track", "Move later", "1 beat", false),
             tool("Track", "Remove track", "Undoable", false),
             tool("Track", "Print stems", "Render", false),
+            tool(
+                "Shape",
+                "Fade in curve",
+                c.level.shape.0.name(),
+                c.level.shape.0 != Fade::Linear,
+            ),
+            tool(
+                "Shape",
+                "Fade out curve",
+                c.level.shape.1.name(),
+                c.level.shape.1 != Fade::Linear,
+            ),
+            tool(
+                "Shape",
+                "Gain",
+                clip::decibels(c.level.gain),
+                c.level.gain != 1.,
+            ),
+            tool(
+                "Shape",
+                "Pan",
+                clip::pan_name(c.level.pan),
+                c.level.pan != 0.,
+            ),
+            tool("Print", "Normalize", "Peak / LUFS", false),
+            tool(
+                "Print",
+                "Reverse",
+                if reversed { "On" } else { "Off" },
+                reversed,
+            ),
+            tool(
+                "Print",
+                "Select next clip",
+                "+1",
+                self.wave.extent.is_some(),
+            ),
+            tool("Print", "Consolidate", "To one clip", false),
         ]
     }
     pub(super) fn clip_tool(&mut self, k: usize, d: i32) -> Result<()> {
         match k {
             1 => return self.action(Duplicate),
+            10 | 11 => return self.fit_length(k == 11, d),
             15 => return self.stems(),
+            20 => return self.wave_normalize(d < 0),
+            21 => {
+                return self.wave_warp(Edit::Reverse, "Reversing", "Reversed   •   Ctrl+Z to undo")
+            }
+            22 => return self.wave_extend_next(),
+            23 => return self.wave_consolidate(),
             _ => {}
         }
         let at = self.cursor;
@@ -99,12 +218,17 @@ impl Studio {
                         as u64
                 }
                 3 => c.silent = !c.silent,
-                4 | 5 => s.edit(
-                    i,
-                    j,
-                    if k == 4 { "Fade in" } else { "Fade out" },
-                    2400.min(len),
-                )?,
+                4 | 5 => {
+                    let rising = k == 4;
+                    // From nothing to 50 ms, then in steps of 10 ms.
+                    let now = fade_len(c, rising) as i64;
+                    let next = if now == 0 && d > 0 {
+                        2400
+                    } else {
+                        now + d as i64 * 480
+                    };
+                    set_fade(c, rising, next.max(0) as u64);
+                }
                 6 => s.edit(i, j, "Crossfade", 0)?,
                 7 => {
                     c.fade_in = None;
@@ -112,16 +236,6 @@ impl Studio {
                 }
                 8 => t.lane.comp_group = (t.lane.comp_group as i32 + d).rem_euclid(17) as u8,
                 9 => s.edit(i, j, "Comp", 0)?,
-                10 | 11 => {
-                    let frames = if k == 11 {
-                        beat * section.meter as u64
-                    } else if d > 0 {
-                        len * 11 / 10
-                    } else {
-                        len * 9 / 10
-                    };
-                    s.elastic(i, j, session::elastic::Edit::Length(frames))?;
-                }
                 12 | 13 => {
                     for part in &mut t.lane.clips {
                         if k == 12 {
@@ -135,10 +249,47 @@ impl Studio {
                 14 => {
                     s.tracks.remove(i);
                 }
+                16 => c.level.shape.0 = c.level.shape.0.step(d),
+                17 => c.level.shape.1 = c.level.shape.1.step(d),
+                18 => {
+                    let db = 20. * c.level.gain.max(1e-4).log10() + d as f32;
+                    c.level.gain = if db < -72. {
+                        0.
+                    } else {
+                        10f32.powf(db / 20.).min(session::level::MAX_GAIN)
+                    };
+                }
+                19 => {
+                    let pan = (c.level.pan * 100.).round() + d as f32 * 5.;
+                    c.level.pan = (pan / 100.).clamp(-1., 1.);
+                }
                 _ => anyhow::bail!("Unknown clip operation"),
             }
             Ok(())
         })
+    }
+    /// Stretch to a bar, or by a tenth.
+    fn fit_length(&mut self, bar: bool, d: i32) -> Result<()> {
+        let s = &self.now.session;
+        let c = s
+            .tracks
+            .get(self.now.track)
+            .and_then(|t| t.lane.clips.get(self.now.clip))
+            .context("Select a clip")?;
+        let section = s.section(c.start);
+        let beat = RATE as u64 * 60 / section.bpm as u64;
+        let frames = if bar {
+            beat * section.meter as u64
+        } else if d > 0 {
+            c.len * 11 / 10
+        } else {
+            c.len * 9 / 10
+        };
+        self.wave_warp(
+            Edit::Length(frames),
+            "Stretching",
+            "Clip stretched   •   Ctrl+Z to undo",
+        )
     }
 }
 #[cfg(test)]
