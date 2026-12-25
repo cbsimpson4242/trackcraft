@@ -221,6 +221,10 @@ impl Patch {
         let i = key.checked_sub(self.base())? as usize;
         (self.kind == Kind::Drums && i < PADS).then_some(i)
     }
+    /// Knobs of the sound on a pad. It does not use those called `-`.
+    pub fn pad_knobs(&self, i: usize) -> [&'static str; 4] {
+        KNOBS[self.at(pad_place(i.min(PADS - 1), 0)) as usize % KNOBS.len()]
+    }
     /// What a pad is called: its own name, or what it plays. None if empty.
     pub fn pad_name(&self, i: usize) -> Option<String> {
         let engine = self.at(pad_place(i, 0)) as usize;

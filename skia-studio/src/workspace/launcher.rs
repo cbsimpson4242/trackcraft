@@ -12,35 +12,73 @@ const PALETTE: [u32; 12] = [
 const REC: u32 = 0xFF4A40;
 
 /// Key list, shown over the grid. Mirrors `grid_key`.
-const KEYS: [(&str, &str); 28] = [
-    ("Arrows", "Move the focus"),
-    ("Page Up / Down", "By a page of tracks"),
-    ("+ Shift", "By a page of scenes"),
-    ("Ctrl+Home / End", "First or last scene"),
-    ("Up from track 1", "Focus whole scenes"),
-    ("Tab, Shift+Tab", "Settings below, Esc back"),
-    ("Enter", "Launch, record or pin"),
-    ("Enter on a setting", "Raise, Shift lowers"),
-    ("Shift+Enter", "Launch the scene"),
-    ("X, Shift+X", "Stop track, or all"),
-    ("B, Shift+B", "Back to arrangement, all"),
-    ("A", "Arm for recording"),
-    ("O", "Overdub notes"),
-    ("Space", "Start or end"),
-    ("Ctrl+C, X, V", "Copy, cut, paste"),
-    ("Ctrl+D", "Duplicate"),
-    ("Delete", "Clear slot, remove scene"),
-    ("Alt+arrows", "Move slot or scene"),
-    ("Insert", "Insert a scene here"),
-    ("Shift+Insert", "Add a scene at the end"),
-    ("N", "Name the clip or scene"),
-    ("C, Shift+C", "Next or previous colour"),
-    ("P", "Slot to arrangement"),
-    ("I", "Arrangement clip to slot"),
-    ("Drag", "Move, Ctrl copies"),
-    ("Drag to timeline", "Write it there"),
-    ("Right-click", "Settings, again to clear"),
-    ("Play mark", "Launches when pressed"),
+const KEYS: [roll::Line; 28] = [
+    (
+        &[
+            "launcher.previous",
+            "launcher.next",
+            "launcher.previous-track",
+            "launcher.next-track",
+        ],
+        "Move, up from track 1 to scenes",
+    ),
+    (
+        &["launcher.page-up", "launcher.page-down"],
+        "By a page of tracks",
+    ),
+    (
+        &["launcher.page-left", "launcher.page-right"],
+        "By a page of scenes",
+    ),
+    (&["launcher.first", "launcher.last"], "First or last scene"),
+    (
+        &["launcher.next-setting", "launcher.previous-setting"],
+        "Settings below",
+    ),
+    (&["launcher.leave"], "Back to the grid"),
+    (&["launcher.launch"], "Launch, record, pin, or raise"),
+    (&["launcher.scene"], "Launch the scene, or lower"),
+    (
+        &["launcher.stop", "launcher.stop-all"],
+        "Stop track, or all",
+    ),
+    (
+        &["launcher.return", "launcher.return-all"],
+        "Back to arrangement, all",
+    ),
+    (&["launcher.arm"], "Arm for recording"),
+    (&["launcher.overdub"], "Overdub notes"),
+    (&["transport.play"], "Start or end"),
+    (
+        &["launcher.copy", "launcher.cut", "launcher.paste"],
+        "Copy, cut, paste",
+    ),
+    (&["launcher.duplicate"], "Duplicate"),
+    (&["launcher.clear"], "Clear slot, remove scene"),
+    (
+        &[
+            "launcher.carry-left",
+            "launcher.carry-right",
+            "launcher.carry-up",
+            "launcher.carry-down",
+        ],
+        "Move slot or scene",
+    ),
+    (&["launcher.insert"], "Insert a scene here"),
+    (&["launcher.append"], "Add a scene at the end"),
+    (&["launcher.name"], "Name the clip or scene"),
+    (
+        &["launcher.color-next", "launcher.color-previous"],
+        "Next or previous color",
+    ),
+    (&["launcher.arrange"], "Slot to arrangement"),
+    (&["launcher.pin"], "Arrangement clip to slot"),
+    // The pointer has no keys, so these are always as written.
+    (&[], "Drag moves a slot, with Ctrl it copies"),
+    (&[], "Drag to the timeline writes it there"),
+    (&[], "Right-click for settings, again to clear"),
+    (&[], "The play mark launches when pressed"),
+    (&[], "Shift changes lengths by whole bars"),
 ];
 
 fn put(d: &mut Draw<'_>, part: Part, x: f32, y: f32, w: f32, h: f32) {
@@ -104,8 +142,11 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         return;
     }
     if live.help {
-        let close = Action::Grid(Part::Help);
-        roll::key_list(d, "Keys for clips and scenes", &KEYS, close, (w, y, h));
+        let close = (
+            Action::Grid(Part::Help),
+            ["launcher.help", "launcher.leave"],
+        );
+        roll::key_list(d, v, "Keys for clips and scenes", &KEYS, close, (w, y, h));
         return;
     }
     let scenes = s.scene_count();
@@ -614,12 +655,12 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         Part::Cell(i, j) | Part::Play(i, j) => slot(i, j),
         Part::Scene(j) => format!("Launch scene {} on every track, drag to move it", j + 1),
         Part::Label(_) => "Select this track".into(),
-        Part::Arm(_) => "Arm this track to record into empty slots (A)".into(),
-        Part::Stop(_) => "Stop the launched clip on this track (X)".into(),
-        Part::Back(_) => "Return this track to the arrangement (B)".into(),
-        Part::StopAll => "Stop every launched clip (Shift+X)".into(),
-        Part::BackAll => "Return every track to the arrangement (Shift+B)".into(),
-        Part::AddScene => "Add a scene at the end (Shift+Insert)".into(),
+        Part::Arm(_) => "Arm this track to record into empty slots".into(),
+        Part::Stop(_) => "Stop the launched clip on this track".into(),
+        Part::Back(_) => "Return this track to the arrangement".into(),
+        Part::StopAll => "Stop every launched clip".into(),
+        Part::BackAll => "Return every track to the arrangement".into(),
+        Part::AddScene => "Add a scene at the end".into(),
         Part::Turn(_) => "Scroll through the scenes".into(),
         Part::Across | Part::Down => "Drag to scroll".into(),
         Part::Help => "Close this list".into(),
@@ -641,17 +682,37 @@ fn about(knob: Knob, live: &Live) -> &'static str {
         Knob::Legato => "Go on from the position of the clip it replaces",
         Knob::Then => "What follows after its plays, within neighbouring slots",
         Knob::Plays => "How often it plays before that",
-        Knob::Name | Knob::SceneName => "Click to type a name (N)",
-        Knob::Color | Knob::SceneColor => "Next or previous colour (C)",
-        Knob::SceneAdd => "Insert an empty scene here (Insert)",
-        Knob::SceneCopy => "Duplicate this scene (Ctrl+D)",
-        Knob::SceneRemove => "Remove this scene and its slots (Delete)",
-        Knob::PinClip => "Copy the selected arrangement clip here (I)",
+        Knob::Name | Knob::SceneName => "Click to type a name",
+        Knob::Color | Knob::SceneColor => "Next or previous color",
+        Knob::SceneAdd => "Insert an empty scene here",
+        Knob::SceneCopy => "Duplicate this scene",
+        Knob::SceneRemove => "Remove this scene and its slots",
+        Knob::PinClip => "Copy the selected arrangement clip here",
         Knob::Take => "Record into this slot from the next launch point",
         Knob::Global => "Where launches wait for, unless a clip says otherwise",
         Knob::TakeBars => "Length of a recording. An open end stops on the next launch",
-        Knob::Overdub if live.overdubbing() => "Notes you play join the clip (O)",
-        Knob::Overdub => "Add notes to a playing note clip (O)",
+        Knob::Overdub if live.overdubbing() => "Notes you play join the clip",
+        Knob::Overdub => "Add notes to a playing note clip",
         Knob::Print => "Write the performance into the arrangement when it stops",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::studio::{commands, keymap::Keymap};
+    #[test]
+    fn the_key_list_names_real_actions_and_leaves_none_out() {
+        let map = Keymap::default();
+        for (ids, label) in KEYS.iter().filter(|k| !k.0.is_empty()) {
+            assert!(ids.iter().all(|id| !map.label(id).is_empty()), "{label}");
+        }
+        for (i, c) in commands::registry().list.iter().enumerate() {
+            let here = c.context == commands::Context::Launcher;
+            let shown = KEYS.iter().any(|k| k.0.contains(&c.id.as_ref()));
+            // Settings have no keys of their own, and the list needs no line.
+            let minor = map.keys(i).is_empty() || c.id == "launcher.help";
+            assert!(!here || shown || minor, "{}", c.id);
+        }
     }
 }

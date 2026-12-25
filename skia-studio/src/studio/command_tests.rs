@@ -1,0 +1,1682 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::*;
+use crate::{
+    audio::instruments::{factory, Kind, KNOBS},
+    session::{launcher::Mode as Launch, Clip as Region},
+};
+use crate::{
+    bridge::{Spot, Tab as Page},
+    studio::{
+        controls::Sheet,
+        keymap::{brief, refuse, Bound, Clash, CTRL, MOST},
+        palette::{score, Mode, BUTTONS},
+    },
+};
+use sdl2::keyboard::{Keycode as K, Mod};
+
+/// Key handling as it was before the registry, word for word. The registry
+/// must give the same answers for every key it had one for.
+mod before {
+    use super::{Clips, Note as Key};
+    use crate::bridge::Action;
+    use sdl2::keyboard::{Keycode as K, Mod};
+    pub fn shortcut(k: K, m: Mod) -> Option<Action> {
+        use Action::*;
+        let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+        let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+        Some(match (ctrl, k) {
+            (true, K::N) => New,
+            (true, K::I | K::O) => Browse,
+            (false, K::R) => Record,
+            (false, K::TAB) => Focus(if shift { -1 } else { 1 }),
+            (false, K::RETURN | K::KP_ENTER) => Activate(if shift { -1 } else { 1 }),
+            (false, K::F1) => Tab(crate::bridge::Tab::Tools(0)),
+            (false, K::F2) => Tab(crate::bridge::Tab::Tools(1)),
+            (false, K::F3) => Tab(crate::bridge::Tab::Tools(2)),
+            (false, K::F4) => Tab(crate::bridge::Tab::Tools(3)),
+            (false, K::F5) => Tab(crate::bridge::Tab::Tools(4)),
+            (false, K::F6) => Tab(crate::bridge::Tab::Tools(5)),
+            (false, K::F7) => Tab(crate::bridge::Tab::Tools(6)),
+            (false, K::F8) => Tab(crate::bridge::Tab::Tools(7)),
+            (false, K::F10) => Tab(crate::bridge::Tab::Tools(9)),
+            (false, K::F11) => Tab(crate::bridge::Tab::Tools(10)),
+            (false, K::F12) => Tab(crate::bridge::Tab::Tools(11)),
+            (false, K::F9) => Tab(crate::bridge::Tab::Tools(8)),
+            (true, K::S) => Save,
+            (true, K::E) => Export,
+            (true, K::Z) if shift => Redo,
+            (true, K::Z) => Undo,
+            (true, K::Y) => Redo,
+            (true, K::D) => Duplicate,
+            (false, K::SPACE) => Play,
+            (false, K::HOME) => Stop,
+            (false, K::L) => Loop,
+            (false, K::S) => Split,
+            (false, K::G) => Snap,
+            (false, K::F) => Fit,
+            (false, K::DELETE | K::BACKSPACE) => Delete,
+            (false, K::NUM_1) => Tab(crate::bridge::Tab::Devices),
+            (false, K::NUM_2) => Tab(crate::bridge::Tab::Mixer),
+            (false, K::NUM_3) => Tab(crate::bridge::Tab::Notes),
+            (_, K::MINUS) => ZoomOut,
+            (_, K::EQUALS | K::PLUS) => ZoomIn,
+            (_, K::LEFT) => Previous,
+            (_, K::RIGHT) => Next,
+            (_, K::UP) => ScrollUp,
+            (_, K::DOWN) => ScrollDown,
+            _ => return None,
+        })
+    }
+    /// Piano roll keys, tried before the shortcuts above while notes are shown.
+    /// Transport, file, undo and page keys keep their usual meaning.
+    /// Plain arrows move the note cursor, Shift selects, Ctrl moves notes and Alt
+    /// shapes them. Adding Shift to Ctrl or Alt makes a fine step or an octave.
+    pub fn roll_key(k: K, m: Mod) -> Option<Key> {
+        use crate::studio::Change::*;
+        use Key::*;
+        let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+        let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+        let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
+        let (dx, dy) = match k {
+            K::LEFT => (-1, 0),
+            K::RIGHT => (1, 0),
+            K::UP => (0, 1),
+            K::DOWN => (0, -1),
+            K::PAGEUP => (0, 12),
+            K::PAGEDOWN => (0, -12),
+            _ => (0, 0),
+        };
+        let arrow = matches!(k, K::LEFT | K::RIGHT | K::UP | K::DOWN);
+        let page = matches!(k, K::PAGEUP | K::PAGEDOWN);
+        Some(match (ctrl, alt, shift) {
+            (false, false, false) if arrow || page => Cursor(dx, dy),
+            (false, false, true) if arrow || page => Extend(dx, dy),
+            (true, false, false) if page => Scroll(-3 * dy.signum(), 0),
+            (false, true, false) if page => Scroll(0, dy.signum() * 6),
+            (true, false, _) if arrow && dx != 0 => {
+                if shift {
+                    NudgeFine(dx)
+                } else {
+                    Nudge(dx)
+                }
+            }
+            (true, false, _) if arrow => Transpose(if shift { dy * 12 } else { dy }),
+            (false, true, _) if arrow && dx != 0 => {
+                if shift {
+                    LengthFine(dx)
+                } else {
+                    Length(dx)
+                }
+            }
+            (false, true, _) if arrow => Velocity(if shift { dy } else { dy * 8 }),
+            (true, false, false) => match k {
+                K::A => All,
+                K::C => Copy,
+                K::X => Cut,
+                K::V => Paste,
+                K::D => Duplicate,
+                K::HOME => Edge(false),
+                K::END => Edge(true),
+                K::MINUS | K::KP_MINUS => Height(-1),
+                K::EQUALS | K::PLUS | K::KP_PLUS => Height(1),
+                _ => return None,
+            },
+            (true, false, true) => match k {
+                K::EQUALS | K::PLUS => Height(1),
+                _ => return None,
+            },
+            (false, false, _) => match k {
+                K::TAB => Pick(if shift { -1 } else { 1 }),
+                K::N => Join(if shift { -1 } else { 1 }),
+                K::RETURN | K::KP_ENTER if shift => Toggle,
+                K::RETURN | K::KP_ENTER => Insert,
+                K::DELETE | K::BACKSPACE => Delete,
+                K::ESCAPE => Escape,
+                K::Q => Quantize(!shift, shift),
+                K::V => Ramp,
+                K::LEFTBRACKET => Grid(-1),
+                K::RIGHTBRACKET => Grid(1),
+                K::T => Tool,
+                K::P if shift => Audition,
+                K::P => Listen,
+                K::J => Locate,
+                K::H => Help,
+                K::F => Fit,
+                K::M if !shift => Operate(Mute),
+                K::C => Operate(Chance(if shift { 1 } else { -1 })),
+                K::E => Operate(Repeats(if shift { -1 } else { 1 })),
+                K::O => Operate(When(if shift { -1 } else { 1 })),
+                K::I if shift => Effects,
+                K::I => Operators,
+                K::MINUS | K::KP_MINUS => Zoom(-1),
+                K::EQUALS | K::PLUS | K::KP_PLUS => Zoom(1),
+                _ => return None,
+            },
+            (false, true, false) if k == K::Q => Quantize(true, true),
+            _ => return None,
+        })
+    }
+    /// Launcher keys, tried before the shortcuts above while its grid is shown.
+    /// Plain arrows move the focus and Alt moves the slot or scene under it.
+    /// Transport, file, undo and page keys keep their usual meaning.
+    pub fn grid_key(k: K, m: Mod) -> Option<Clips> {
+        use crate::studio::launch::Key;
+        let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+        let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+        let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
+        let arrow = match k {
+            K::LEFT => Some((-1, 0)),
+            K::RIGHT => Some((1, 0)),
+            K::UP => Some((0, -1)),
+            K::DOWN => Some((0, 1)),
+            _ => None,
+        };
+        let step = if shift { -1 } else { 1 };
+        Some(match (ctrl, alt, arrow) {
+            (false, false, Some((x, y))) => Key::Move(x, y),
+            (false, true, Some((x, y))) => Key::Carry(x, y),
+            (true, false, _) => match k {
+                K::C => Key::Copy,
+                K::X => Key::Cut,
+                K::V => Key::Paste,
+                K::D => Key::Duplicate,
+                K::HOME => Key::Edge(false),
+                K::END => Key::Edge(true),
+                _ => return None,
+            },
+            (false, false, None) => match k {
+                K::PAGEUP if shift => Key::Page(-1, 0),
+                K::PAGEDOWN if shift => Key::Page(1, 0),
+                K::PAGEUP => Key::Page(0, -1),
+                K::PAGEDOWN => Key::Page(0, 1),
+                K::TAB => Key::Tab(step),
+                K::RETURN | K::KP_ENTER => Key::Enter(shift),
+                K::DELETE | K::BACKSPACE => Key::Delete,
+                K::INSERT => Key::Insert(shift),
+                K::ESCAPE => Key::Escape,
+                K::N => Key::Name,
+                K::C => Key::Color(step),
+                K::X => Key::Stop(shift),
+                K::B => Key::Back(shift),
+                K::A => Key::Arm,
+                K::P => Key::Arrange,
+                K::I => Key::Pin,
+                K::O => Key::Overdub,
+                K::H => Key::Help,
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+    /// The chain of checks around both tables.
+    pub fn special(k: K, m: Mod) -> Option<&'static str> {
+        let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+        let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+        Some(if ctrl && shift && k == K::B {
+            "track.bounce"
+        } else if ctrl && shift && k == K::E {
+            "file.export-options"
+        } else if ctrl && k == K::F4 {
+            "go.note-effects"
+        } else if shift && k == K::F4 {
+            // Came with the instrument pages. It opened the MIDI page before.
+            "go.instrument"
+        } else if ctrl && k == K::F6 {
+            "go.routing"
+        } else if ctrl && k == K::B {
+            "file.library"
+        } else if ctrl && shift && k == K::S {
+            "file.save-as"
+        } else if ctrl && k == K::F2 {
+            if shift {
+                "file.rename-project"
+            } else {
+                "track.rename"
+            }
+        } else {
+            return None;
+        })
+    }
+}
+
+fn every_key() -> Vec<K> {
+    let plain = (0x20..0x7f).filter(|c| !(b'A' as i32..=b'Z' as i32).contains(c));
+    let coded = (4..=231).map(|c| c | 1 << 30);
+    let mut all: Vec<_> = plain
+        .chain([8, 9, 13, 27, 127, 0xe4])
+        .chain(coded)
+        .collect();
+    all.dedup();
+    all.into_iter().filter_map(K::from_i32).collect()
+}
+fn mods(bits: u8) -> Mod {
+    let mut m = Mod::NUMMOD;
+    for (bit, x) in [
+        (SHIFT, Mod::RSHIFTMOD),
+        (CTRL, Mod::LCTRLMOD),
+        (ALT, Mod::LALTMOD),
+    ] {
+        if bits & bit != 0 {
+            m |= x;
+        }
+    }
+    m
+}
+fn chord(s: &str) -> Chord {
+    Chord::parse(s).unwrap()
+}
+fn id(i: usize) -> &'static str {
+    &registry().list[i].id
+}
+/// The demo song, made once for each test.
+fn fresh() -> Result<Studio> {
+    thread_local!(static DEMO: std::cell::RefCell<Option<Session>> = const { std::cell::RefCell::new(None) });
+    DEMO.with_borrow_mut(|demo| {
+        if demo.is_none() {
+            *demo = Some(super::super::demo()?);
+        }
+        Ok(Studio::from_session(demo.clone().unwrap(), "Demo".into()))
+    })
+}
+fn on(page: usize) -> Result<Studio> {
+    let mut a = fresh()?;
+    a.action(Tab(Page::Tools(page)))?;
+    a.refresh_tools(740.);
+    Ok(a)
+}
+/// An instrument of the collection on the first track, with its pages open.
+fn playing(kind: Kind) -> Result<Studio> {
+    let mut a = fresh()?;
+    let mut seq = a.now.session.tracks[0].sequence()?;
+    seq.play_with(factory(kind).swap_remove(0));
+    a.now.session.reinstrument(0, seq, vec![])?;
+    a.desk.height = 740.;
+    a.open_instrument()?;
+    a.refresh_tools(740.);
+    assert_eq!(a.sheet(), Some(Sheet::Instrument));
+    Ok(a)
+}
+/// Give the first pad of a drum machine another sound.
+fn sound(a: &mut Studio, engine: usize) -> Result<()> {
+    let mut seq = a.now.session.tracks[0].sequence()?;
+    let patch = seq.patch.as_mut().unwrap();
+    assert!(patch.set("pad01.engine", engine as f32));
+    a.now.session.reinstrument(0, seq, vec![])?;
+    a.refresh_tools(740.);
+    Ok(())
+}
+fn notes() -> Result<Studio> {
+    let mut a = fresh()?;
+    a.action(Tab(Page::Notes))?;
+    a.roll_sync();
+    assert!(a.roll_ready());
+    Ok(a)
+}
+
+#[test]
+fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
+    let mut checked = 0;
+    for place in [
+        "devices",
+        "sheet",
+        "notes",
+        "launcher",
+        "curve",
+        "instrument",
+    ] {
+        let a = match place {
+            "devices" => fresh()?,
+            "sheet" => on(2)?,
+            "notes" => notes()?,
+            "launcher" => on(9)?,
+            "instrument" => playing(Kind::Polysynth)?,
+            _ => on(10)?,
+        };
+        for k in every_key() {
+            for bits in 0..8 {
+                let m = mods(bits);
+                let now = a.resolve(Chord::of(k, m));
+                let told = format!("{} on {place}, now {:?}", Chord::of(k, m), now.map(id));
+                let run = now.map(|i| &registry().list[i].run);
+                let note = before::roll_key(k, m).filter(|_| place == "notes");
+                let clips = before::grid_key(k, m).filter(|_| place == "launcher");
+                // Enter turned controls there with Ctrl as well, in small steps.
+                let enter = matches!(k, K::RETURN | K::KP_ENTER) && bits & CTRL != 0;
+                if let Some(note) = note {
+                    assert!(matches!(run, Some(Run::Note(n)) if *n == note), "{told}");
+                } else if let Some(want) = clips {
+                    assert!(matches!(run, Some(Run::Grid(n)) if *n == want), "{told}");
+                } else if place == "instrument" && enter {
+                    let want = match bits & SHIFT {
+                        0 => "instrument.raise-finely",
+                        _ => "instrument.lower-finely",
+                    };
+                    assert_eq!(now.map(id), Some(want), "{told}");
+                } else if let Some(want) = before::special(k, m) {
+                    assert_eq!(now.map(id), Some(want), "{told}");
+                } else if let Some(want) = before::shortcut(k, m) {
+                    // This page gives some actions a meaning of their own.
+                    let own = match place {
+                        "curve" => matches!(want, Activate(_) | Delete | Focus(_)),
+                        _ => false,
+                    };
+                    match run {
+                        Some(Run::Page(Focus(_))) if place == "curve" => {
+                            assert!(matches!(want, Focus(_)), "{told}")
+                        }
+                        Some(Run::Page(a)) => assert!(own && *a == want, "{told}"),
+                        Some(Run::Do(a)) => assert!(!own && *a == want, "{told}"),
+                        _ => panic!("{told}, was {want:?}"),
+                    }
+                } else if let Some(i) = now {
+                    // Keys that had no use before.
+                    let new = ["help.palette", "help.shortcuts", "help.explain"];
+                    assert!(new.contains(&id(i)), "{told}");
+                    continue;
+                } else {
+                    continue;
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 900, "only {checked} keys compared");
+    Ok(())
+}
+
+#[test]
+fn text_fields_keep_every_key_they_need() -> Result<()> {
+    let mut a = fresh()?;
+    // A letter given to a global action must not leak out of a field.
+    a.desk
+        .map
+        .bind(index("transport.play"), chord("A"), false, Clash::Ask)?;
+    assert_eq!(a.resolve(chord("A")).map(id), Some("transport.play"));
+    a.library_open(2)?;
+    assert!(a.typing());
+    for k in every_key() {
+        for bits in 0..8 {
+            let c = Chord::of(k, mods(bits));
+            let want = match k {
+                K::ESCAPE => Some("text.cancel"),
+                K::BACKSPACE => Some("text.erase"),
+                K::RETURN | K::KP_ENTER => Some("text.accept"),
+                // The palette opens over a field too.
+                K::K if bits == CTRL => Some("help.palette"),
+                K::F8 if bits == CTRL => Some("help.shortcuts"),
+                _ => None,
+            };
+            assert_eq!(a.resolve(c).map(id), want, "{c} in a field");
+        }
+    }
+    let name = a.now.session.tracks[0].lane.name.clone();
+    for c in ["A", "Space", "Delete", "Tab"] {
+        a.key(chord(c), false)?;
+    }
+    assert!(a.play.is_none() && a.typing());
+    // Text goes to the palette while it is open, then to the field again.
+    a.key(chord("Ctrl+K"), false)?;
+    a.type_text("abc")?;
+    assert_eq!(a.desk.palette.as_ref().unwrap().query, "abc");
+    a.key(chord("Esc"), false)?;
+    assert!(a.typing() && !a.overlay());
+    a.type_text("Lead")?;
+    a.key(chord("Enter"), true)?;
+    assert!(a.typing(), "a held Enter does not accept");
+    a.key(chord("Enter"), false)?;
+    assert_ne!(name, "Lead");
+    assert_eq!(a.now.session.tracks[0].lane.name, "Lead");
+
+    // No action that works while typing may take a key that types.
+    let palette = &registry().list[index("help.palette")];
+    for bad in [
+        "K",
+        "Shift+K",
+        "Space",
+        "Enter",
+        "Backspace",
+        "Esc",
+        "Up",
+        "Ctrl+Backspace",
+        "Keypad 1",
+    ] {
+        assert!(refuse(palette, chord(bad)).is_some(), "{bad}");
+        let taken = a
+            .desk
+            .map
+            .bind(index("help.palette"), chord(bad), false, Clash::Take);
+        assert!(taken.is_err());
+    }
+    for good in ["F5", "Alt+K", "Ctrl+Shift+P"] {
+        assert!(refuse(palette, chord(good)).is_none(), "{good}");
+    }
+    // Fixed keys cannot move, and Esc is never given away.
+    for fixed in ["text.accept", "text.erase", "list.accept", "list.close"] {
+        assert!(a
+            .desk
+            .map
+            .bind(index(fixed), chord("F5"), false, Clash::Take)
+            .is_err());
+        assert!(a.desk.map.clear(index(fixed)).is_err());
+    }
+    let play = index("transport.play");
+    assert!(a
+        .desk
+        .map
+        .bind(play, chord("Esc"), false, Clash::Take)
+        .is_err());
+    assert!(a
+        .desk
+        .map
+        .bind(
+            play,
+            Chord {
+                key: K::LSHIFT,
+                mods: SHIFT
+            },
+            false,
+            Clash::Take
+        )
+        .is_err());
+    // The piano roll may have its own Esc back.
+    let clear = index("notes.clear");
+    a.desk.map.clear(clear)?;
+    assert_eq!(
+        a.desk.map.bind(clear, chord("Esc"), false, Clash::Ask)?,
+        Bound::Done
+    );
+    Ok(())
+}
+
+#[test]
+fn registry_is_complete_and_free_of_clashes() {
+    let reg = registry();
+    let mut seen = std::collections::HashSet::new();
+    for c in &reg.list {
+        for k in &c.defaults {
+            assert!(
+                seen.insert((c.context, *k)),
+                "{k} twice in {}",
+                c.context.name()
+            );
+            assert_eq!(Chord::parse(&k.to_string()), Some(*k));
+        }
+        assert!(!c.name.is_empty() && !c.about.is_empty(), "{}", c.id);
+        assert!(
+            c.id.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-.".contains(c)),
+            "{}",
+            c.id
+        );
+        assert!(
+            !c.about.ends_with('.') && c.about.chars().count() < 110,
+            "{}",
+            c.about
+        );
+        // Ids in the user's file and in links must lead back here.
+        assert_eq!(reg.find(&c.id).map(id), Some(c.id.as_ref()));
+        if c.defaults.is_empty() {
+            assert!(!c.context.fixed(), "{}", c.id);
+        }
+    }
+    let names = reg.categories();
+    let unique: std::collections::HashSet<_> = names.iter().collect();
+    assert_eq!(names.len(), unique.len(), "a category is split in two");
+    // Aliases on tool pages lead to real actions.
+    for c in controls::all() {
+        if let Some(id) = c.alias() {
+            assert!(reg.find(id).is_some(), "{id}");
+        }
+        assert!(c.named() || c.alias().is_none());
+    }
+    assert!(QUICK.iter().all(|id| reg.find(id).is_some()));
+}
+
+#[test]
+fn chords_read_back_and_shorten() {
+    for (text, key, mods) in [
+        ("Ctrl++", K::PLUS, CTRL),
+        ("Shift+Page Up", K::PAGEUP, SHIFT),
+        ("Ctrl+Alt+Shift+F12", K::F12, ANY),
+        ("Keypad +", K::KP_PLUS, 0),
+        ("+", K::PLUS, 0),
+        (",", K::COMMA, 0),
+        ("Z", K::Z, 0),
+    ] {
+        let c = Chord { key, mods };
+        assert_eq!(Chord::parse(text), Some(c));
+        assert_eq!(c.to_string(), text);
+    }
+    assert_eq!(Chord::parse("shift+x"), None);
+    for bad in ["", "Ctrl+", "Hello", "Ctrl+Nope", "Key x", "  "] {
+        assert_eq!(Chord::parse(bad), None, "{bad:?}");
+    }
+    // Keys without a name still survive the file.
+    for k in every_key() {
+        let c = Chord { key: k, mods: CTRL };
+        assert_eq!(Chord::parse(&c.to_string()), Some(c), "{c}");
+    }
+    let all = |s: &[&str]| brief(&s.iter().map(|s| chord(s)).collect::<Vec<_>>());
+    assert_eq!(all(&["Ctrl+Left", "Ctrl+Right"]), "Ctrl+Left / Right");
+    assert_eq!(all(&["Left", "Right", "Up", "Down"]), "Arrows");
+    assert_eq!(
+        all(&["Shift+Up", "Shift+Left", "Shift+Right", "Shift+Down"]),
+        "Shift+Arrows"
+    );
+    assert_eq!(all(&["Tab", "Shift+Tab"]), "Tab, Shift+Tab");
+    assert_eq!(all(&[]), "");
+}
+
+#[test]
+fn fuzzy_search_ranks_what_was_meant_first() -> Result<()> {
+    let s = |q, name| score(q, name, "", "", "");
+    // Whole start, then word start, then middle, then loose letters.
+    let order = ["Split clip", "Unsplit it", "Some plain list"].map(|n| s("split", n));
+    assert!(order[0] > order[1] && order[1] > order[2], "{order:?}");
+    assert!(s("sc", "Split clip") > s("sc", "Discard"));
+    assert!(
+        s("dupl clip", "Duplicate clip").is_some() && s("clip dupl", "Duplicate clip").is_some()
+    );
+    assert!(s("qntz", "Quantize starts").is_some());
+    assert!(s("xyz", "Quantize starts").is_none() && s("split zebra", "Split clip").is_none());
+    let mut a = notes()?;
+    a.now.session.tracks[2].lane.name = "Warm Pad".into();
+    let mut first = |query: &str| {
+        a.desk.palette = None;
+        a.toggle_palette().unwrap();
+        a.type_text(query).unwrap();
+        a.desk.palette.as_ref().unwrap().rows[0].name.clone()
+    };
+    for (query, want) in [
+        ("undo", "Undo"),
+        ("dup", "Duplicate clip"),
+        ("quant", "Quantize starts"),
+        ("mixer", "Go to Mixer"),
+        ("room send", "Channel: Room send"),
+        ("warm", "Warm Pad"),
+        ("track 3", "Warm Pad"),
+        ("scene 7", "Scene 7"),
+        ("ctrl+shift+s", "Save as"),
+        ("sidechain key", "Sidechain: Key"),
+        ("stop all", "Stop all launched clips"),
+        ("overdub", "Overdub notes"),
+        ("legato", "Slot legato on or off"),
+        ("clock in", "Playback: Clock in"),
+        ("instrument pages", "Go to instrument pages"),
+    ] {
+        assert_eq!(first(query), want, "for {query}");
+    }
+    Ok(())
+}
+
+fn empty() -> Result<Studio> {
+    let mut a = fresh()?;
+    a.new_session()?;
+    a.refresh_tools(740.);
+    Ok(a)
+}
+/// Needs a sound card, a file dialog's worth of folders or a worker thread.
+fn heavy(id: &str) -> bool {
+    matches!(
+        id,
+        "transport.play"
+            | "transport.record"
+            | "file.save"
+            | "file.export"
+            | "file.browse"
+            | "file.library"
+            | "track.bounce"
+            | "help.write-keys"
+            | "launcher.launch"
+            | "launcher.scene"
+            | "launcher.return"
+            | "launcher.return-all"
+            | "launcher.overdub"
+    )
+}
+type State = (&'static str, fn() -> Result<Studio>);
+#[test]
+fn reasons_agree_with_what_the_actions_do() -> Result<()> {
+    let states: [State; 13] = [
+        ("devices", fresh),
+        ("notes", notes),
+        ("picked", || {
+            let mut a = notes()?;
+            a.roll_key(Note::All, false)?;
+            a.roll_key(Note::Copy, false)?;
+            Ok(a)
+        }),
+        ("empty", empty),
+        ("edited", || {
+            let mut a = fresh()?;
+            a.cursor = 48_000;
+            a.action(Split)?;
+            a.action(Split).unwrap_err();
+            a.action(Undo)?;
+            a.action(Mute(0))?;
+            Ok(a)
+        }),
+        ("performing", || {
+            let mut a = notes()?;
+            a.live.running = true;
+            Ok(a)
+        }),
+        ("curve", || on(10)),
+        ("launcher", || on(9)),
+        ("an empty slot", || {
+            let mut a = on(9)?;
+            a.grid_key(Clips::Edge(true), false)?;
+            assert!(a.now.session.tracks[0].lane.slot(a.live.slot).is_none());
+            Ok(a)
+        }),
+        ("a scene", || {
+            let mut a = on(9)?;
+            a.grid_key(Clips::Copy, false)?;
+            a.grid_key(Clips::Move(0, -1), false)?;
+            assert!(a.live.head);
+            Ok(a)
+        }),
+        ("instrument", || playing(Kind::Organ)),
+        ("a drum kit", || playing(Kind::Drums)),
+        ("performing in the launcher", || {
+            let mut a = on(9)?;
+            a.live.running = true;
+            Ok(a)
+        }),
+    ];
+    for (name, state) in states {
+        let (mut free, mut held) = (0, 0);
+        for (i, c) in registry().list.iter().enumerate() {
+            let known = matches!(
+                c.run,
+                Run::Do(_)
+                    | Run::Page(_)
+                    | Run::Note(_)
+                    | Run::Call(_)
+                    | Run::Grid(_)
+                    | Run::Knob(..)
+            );
+            if !known || heavy(&c.id) {
+                continue;
+            }
+            let mut a = state()?;
+            let layers = a.layers();
+            let why = a.blocked_in(i, &layers);
+            if !layers.contains(&c.context) {
+                assert!(why.is_some(), "{} on {name}", c.id);
+                continue;
+            }
+            let before = (
+                a.now.id,
+                a.now.track,
+                a.now.clip,
+                a.tab,
+                a.midi.roll.count(),
+            );
+            let result = a.perform(i);
+            let after = (
+                a.now.id,
+                a.now.track,
+                a.now.clip,
+                a.tab,
+                a.midi.roll.count(),
+            );
+            match why {
+                Some(why) => {
+                    held += 1;
+                    let quiet = result.is_err() || before == after;
+                    assert!(quiet, "{} ran on {name} despite: {why}", c.id);
+                }
+                None => {
+                    free += 1;
+                    assert!(
+                        result.is_ok(),
+                        "{} on {name}: {:#}",
+                        c.id,
+                        result.unwrap_err()
+                    );
+                }
+            }
+        }
+        assert!(free > 15 && held > 0, "{name}: {free} free, {held} held");
+    }
+    Ok(())
+}
+
+/// Every control on show has a description. Used by the pages' own tests too.
+pub fn documented(a: &Studio) {
+    let Some(sheet) = a.sheet() else { return };
+    for t in &a.panel.tools {
+        if matches!(t.label.as_str(), "-" | "—") {
+            continue;
+        }
+        let c = controls::find(sheet, t.group, &t.label);
+        assert!(
+            c.is_some(),
+            "Add a row for \"{}\", \"{}\" to {sheet:?} in studio/controls.rs",
+            t.group,
+            t.label
+        );
+    }
+}
+#[test]
+fn every_control_is_described_and_every_description_is_used() -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    let mut look = |a: &Studio| {
+        documented(a);
+        let sheet = a.sheet().unwrap();
+        for t in &a.panel.tools {
+            if let Some(c) = controls::find(sheet, t.group, &t.label) {
+                seen.insert(c.id());
+            }
+        }
+    };
+    use Sheet::*;
+    for sheet in [
+        Session, Master, Takes, Clip, Stretch, Midi, Detail, NoteFx, Launch, Mix, Buses, Sound,
+        Time, Patch,
+    ] {
+        let mut a = fresh()?;
+        a.desk.height = 740.;
+        a.open_sheet(sheet)?;
+        assert_eq!(a.sheet(), Some(sheet));
+        look(&a);
+        for _ in 0..6 {
+            if a.panel.tools[0].label != "Page" {
+                break;
+            }
+            a.adjust(0, 1)?;
+            a.refresh_tools(740.);
+            look(&a);
+        }
+        if sheet == Master {
+            // Lossy formats offer quality instead of bit depth.
+            for _ in 0..6 {
+                a.adjust(4, 1)?;
+                a.refresh_tools(740.);
+                look(&a);
+            }
+        }
+        assert_eq!(a.sheet(), Some(sheet));
+    }
+    let mut a = empty()?;
+    a.action(Tab(Page::Tools(3)))?;
+    a.refresh_tools(740.);
+    look(&a);
+    for kind in Kind::ALL {
+        let mut a = playing(kind)?;
+        look(&a);
+        for _ in 0..12 {
+            a.adjust(0, 1)?;
+            a.refresh_tools(740.);
+            look(&a);
+            for t in &a.panel.tools {
+                assert!(
+                    controls::plays(kind, t.group, &t.label),
+                    "{kind:?} {}",
+                    t.label
+                );
+            }
+        }
+        for engine in 1..KNOBS.len() * usize::from(kind == Kind::Drums) {
+            sound(&mut a, engine)?;
+            look(&a);
+        }
+        for sheet in [Midi, Detail] {
+            a.open_sheet(sheet)?;
+            look(&a);
+        }
+    }
+    for mode in 1..=3 {
+        let mut a = fresh()?;
+        a.library_open(mode)?;
+        a.refresh_tools(740.);
+        look(&a);
+    }
+    let dir = tempfile::tempdir()?;
+    for i in 0..12 {
+        std::fs::create_dir(dir.path().join(format!("{i}")))?;
+    }
+    let mut a = fresh()?;
+    a.browse(dir.path().into())?;
+    a.refresh_tools(740.);
+    look(&a);
+    for c in controls::all() {
+        // The library page is covered by its own tests, which have a folder.
+        let own = c.sheet == Library || c.label == "Root key";
+        assert!(own || seen.contains(&c.id()), "{} is on no page", c.id());
+    }
+    Ok(())
+}
+
+#[test]
+fn the_palette_leads_to_every_control() -> Result<()> {
+    let mut a = notes()?;
+    a.desk.height = 740.;
+    let undo = a.undo.len();
+    for (i, c) in registry().list.iter().enumerate() {
+        let Run::Control(sheet, group, label, 1) = c.run else {
+            continue;
+        };
+        // Quality shows with lossy formats and Root key with samplers.
+        if sheet == Sheet::Library || matches!(label, "Quality" | "Root key") {
+            continue;
+        }
+        // These come with an instrument, and have a test of their own.
+        if a.missing(sheet, group, label).is_some() {
+            continue;
+        }
+        if a.sheet() == Some(sheet) {
+            a.action(Tab(Page::Devices))?;
+        }
+        a.toggle_palette()?;
+        a.type_text(&c.name)?;
+        let p = a.desk.palette.as_mut().unwrap();
+        let found = p
+            .rows
+            .iter()
+            .position(|e| e.name == c.name && e.category == c.category);
+        p.at = found.unwrap_or_else(|| panic!("{} is not listed", c.id));
+        a.key(chord("Enter"), false)
+            .with_context(|| c.id.to_string())?;
+        let k = a.panel.focus.unwrap();
+        a.refresh_tools(740.);
+        let t = &a.panel.tools[k];
+        assert_eq!((t.group, t.label.as_str()), (group, label));
+        assert_eq!(a.sheet(), Some(sheet));
+        // Coming from another page only shows it.
+        assert_eq!(a.undo.len(), undo, "{} changed the song", c.id);
+        assert!(a.blocked_in(i, &a.layers()).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn palette_runs_jumps_and_remembers() -> Result<()> {
+    let mut a = fresh()?;
+    a.desk.height = 740.;
+    let names = |a: &Studio| -> Vec<String> {
+        let rows = &a.desk.palette.as_ref().unwrap().rows;
+        rows.iter().map(|e| e.name.clone()).collect()
+    };
+    let run = |a: &mut Studio, query: &str, key: &str| {
+        a.key(chord("Ctrl+Enter"), false)?;
+        a.type_text(query)?;
+        a.key(chord(key), false)
+    };
+    a.key(chord("Ctrl+K"), false)?;
+    assert!(a.overlay() && a.typing());
+    // The second press closes it, as does Esc.
+    a.key(chord("Ctrl+K"), false)?;
+    assert!(!a.overlay());
+
+    // An action that cannot run says why and stays in the list.
+    assert!(run(&mut a, "undo", "Enter").is_err());
+    let p = a.desk.palette.as_ref().unwrap();
+    assert_eq!(
+        (p.rows[0].name.as_str(), p.rows[0].why),
+        ("Undo", Some("Nothing to undo"))
+    );
+    a.key(chord("Esc"), false)?;
+
+    let bpm = a.now.session.bpm;
+    run(&mut a, "mute track", "Enter")?;
+    assert!(a.now.session.tracks[0].lane.mute && !a.overlay());
+    run(&mut a, "undo", "Enter")?;
+    assert!(!a.now.session.tracks[0].lane.mute);
+    // Recent choices come first when nothing is typed.
+    a.key(chord("Ctrl+K"), false)?;
+    assert_eq!(names(&a)[..2], ["Undo".to_string(), "Mute track".into()]);
+    a.key(chord("Esc"), false)?;
+
+    // A control on the page in view is used at once, in both directions.
+    a.action(Tab(Page::Tools(1)))?;
+    a.refresh_tools(740.);
+    run(&mut a, "inputs tempo", "Enter")?;
+    assert_eq!(a.now.session.bpm, bpm + 1);
+    a.refresh_tools(740.);
+    run(&mut a, "inputs tempo", "Shift+Enter")?;
+    assert_eq!(a.now.session.bpm, bpm);
+
+    // Tracks, markers and scenes by name.
+    run(&mut a, "bell echo", "Enter")?;
+    assert_eq!(a.now.track, 5);
+    a.cursor = a.now.session.section(0).frame + 4 * 96_000;
+    let at = a.cursor;
+    a.now.session.timing(session::Marker {
+        frame: at,
+        bpm: 140,
+        meter: 3,
+    })?;
+    a.cursor = 0;
+    run(&mut a, "marker 2", "Enter")?;
+    assert_eq!(a.cursor, at);
+    run(&mut a, "section 1", "Enter")?;
+    assert_eq!(a.cursor, 0);
+    run(&mut a, "scene 12", "Enter")?;
+    assert_eq!((a.live.slot, a.tab), (11, Page::Tools(9)));
+    assert!(!a.live.running, "showing a scene does not launch it");
+    run(&mut a, "go to patch", "Enter")?;
+    assert_eq!(a.tab, Page::Tools(11));
+    Ok(())
+}
+
+#[test]
+fn palette_moves_by_keys_wheel_and_pointer() -> Result<()> {
+    let mut a = fresh()?;
+    a.desk.height = 740.;
+    a.toggle_palette()?;
+    let shown = crate::workspace::palette::palette_rows(740.);
+    let spot = |a: &Studio| {
+        let p = a.desk.palette.as_ref().unwrap();
+        (p.at, p.top, p.rows.len())
+    };
+    let count = spot(&a).2;
+    assert!(count > shown * 2);
+    for (key, at) in [
+        ("Down", 1),
+        ("Up", 0),
+        ("Up", count - 1),
+        ("Down", 0),
+        ("Page Down", shown),
+        ("Page Up", 0),
+        ("End", count - 1),
+        ("Home", 0),
+    ] {
+        a.key(chord(key), true).ok();
+        a.key(chord(key), false).ok();
+        // Arrows and pages repeat while held, so step back once.
+        if matches!(key, "Down" | "Up") {
+            let back = if key == "Down" { "Up" } else { "Down" };
+            a.key(chord(back), false)?;
+        } else if key == "Page Down" {
+            a.key(chord("Page Up"), false)?;
+        }
+        let (now, top, _) = spot(&a);
+        assert_eq!(now, at, "after {key}");
+        assert!((top..top + shown).contains(&now));
+    }
+    a.overlay_wheel(-1.);
+    assert_eq!((spot(&a).0, spot(&a).1), (3, 3));
+    a.overlay_wheel(-1e6);
+    assert_eq!(spot(&a).1, count - shown);
+    a.overlay_wheel(1e6);
+    assert_eq!((spot(&a).0, spot(&a).1), (shown - 1, 0));
+    // Clicks on a row run it, and a click outside closes.
+    a.type_text("go to mixer")?;
+    a.overlay_press(Spot::Row(0), 1)?;
+    assert!(a.tab == Page::Mixer && !a.overlay());
+    a.action(Action::Command(index("help.palette") as u16))?;
+    a.overlay_press(Spot::Panel, 1)?;
+    assert!(a.overlay());
+    a.overlay_press(Spot::Backdrop, 1)?;
+    assert!(!a.overlay());
+    // Typing nothing useful is safe.
+    a.toggle_palette()?;
+    a.type_text("zzzzqqq")?;
+    assert_eq!(spot(&a).2, 0);
+    for k in ["Down", "Page Down", "End", "Enter", "Shift+Enter"] {
+        a.key(chord(k), false)?;
+    }
+    a.overlay_wheel(-3.);
+    a.key(chord("Backspace"), false)?;
+    a.key(chord("Ctrl+Backspace"), false)?;
+    assert_eq!(spot(&a).2, count);
+    Ok(())
+}
+
+#[test]
+fn palette_and_page_keys_work_while_recording_and_performing() -> Result<()> {
+    let mut a = notes()?;
+    a.live.running = true;
+    a.key(chord("Ctrl+K"), false)?;
+    a.type_text("split")?;
+    let p = a.desk.palette.as_ref().unwrap();
+    let split = p.rows.iter().find(|e| e.name == "Split clip").unwrap();
+    assert_eq!(split.why, Some("Stop the performance first"));
+    a.key(chord("Esc"), false)?;
+    // F8 is a list of actions, so each decides for itself.
+    a.action(Tab(Page::Tools(7)))?;
+    a.refresh_tools(740.);
+    let k = QUICK.iter().position(|id| *id == "help.shortcuts").unwrap();
+    a.adjust(k, 1)?;
+    assert!(a.desk.editor.is_some());
+    a.key(chord("Esc"), false)?;
+    let k = QUICK.iter().position(|id| *id == "edit.split").unwrap();
+    assert!(a.adjust(k, 1).is_err());
+    Ok(())
+}
+
+// ----------------------------------------------------------------- keymap
+
+#[test]
+fn rebinding_swaps_takes_adds_clears_and_resets() -> Result<()> {
+    let mut m = Keymap::default();
+    let [play, split, dup, snap] = [
+        "transport.play",
+        "edit.split",
+        "edit.duplicate",
+        "edit.snap",
+    ]
+    .map(index);
+    let find = |m: &Keymap, k: &str| m.find(&[Context::Global], chord(k)).map(id);
+    // A free key, then a clash that asks and changes nothing.
+    assert_eq!(
+        m.bind(play, chord("Ctrl+P"), false, Clash::Ask)?,
+        Bound::Done
+    );
+    assert_eq!(find(&m, "Ctrl+P"), Some("transport.play"));
+    assert_eq!(find(&m, "Space"), None);
+    assert_eq!(
+        m.bind(split, chord("Ctrl+D"), false, Clash::Ask)?,
+        Bound::Taken(dup)
+    );
+    assert_eq!(
+        (find(&m, "S"), find(&m, "Ctrl+D")),
+        (Some("edit.split"), Some("edit.duplicate"))
+    );
+    m.bind(split, chord("Ctrl+D"), false, Clash::Swap)?;
+    assert_eq!(
+        (find(&m, "S"), find(&m, "Ctrl+D")),
+        (Some("edit.duplicate"), Some("edit.split"))
+    );
+    m.bind(snap, chord("S"), false, Clash::Take)?;
+    assert_eq!((find(&m, "S"), m.keys(dup)), (Some("edit.snap"), &[][..]));
+    // The defaults of one action, while another holds its key.
+    assert_eq!(m.reset(split, Clash::Ask)?, Bound::Taken(snap));
+    assert_eq!(m.reset(split, Clash::Take)?, Bound::Done);
+    assert_eq!((find(&m, "S"), m.keys(snap)), (Some("edit.split"), &[][..]));
+    assert!(!m.changed(split) && m.changed(snap) && m.changes() == 3);
+    m.bind(play, chord("F13"), true, Clash::Ask)?;
+    assert_eq!(m.keys(play), [chord("Ctrl+P"), chord("F13")]);
+    m.clear(play)?;
+    assert!(m.keys(play).is_empty() && m.label("transport.play").is_empty());
+    m.reset_all()?;
+    assert_eq!(m.changes(), 0);
+    for (i, c) in registry().list.iter().enumerate() {
+        assert_eq!(m.keys(i), c.defaults, "{}", c.id);
+    }
+    // The same key in another place is no clash. The page on show wins.
+    let zoom = index("notes.fit");
+    assert_eq!(
+        m.bind(zoom, chord("Ctrl+S"), false, Clash::Ask)?,
+        Bound::Done
+    );
+    let layers = [Context::Notes, Context::Global];
+    assert_eq!(m.find(&layers, chord("Ctrl+S")), Some(zoom));
+    assert_eq!(find(&m, "Ctrl+S"), Some("file.save"));
+    // Only defaults ignore other modifiers. Exact keys always win over them.
+    assert_eq!(find(&m, "Shift+Space"), Some("transport.play"));
+    m.bind(snap, chord("Shift+Space"), false, Clash::Ask)?;
+    assert_eq!(find(&m, "Shift+Space"), Some("edit.snap"));
+    assert_eq!(find(&m, "Ctrl+Shift+Space"), None);
+    for n in 0..MOST - 1 {
+        m.bind(snap, chord(&format!("F{}", 13 + n)), true, Clash::Ask)?;
+    }
+    assert!(m.bind(snap, chord("F24"), true, Clash::Ask).is_err());
+    Ok(())
+}
+
+#[test]
+fn shortcuts_are_kept_in_a_file_that_forgives() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("not/yet/there/keys.json");
+    let [play, split, dup] = ["transport.play", "edit.split", "edit.duplicate"].map(index);
+    let (mut m, note) = Keymap::load(path.clone());
+    assert!(note.is_none() && !path.exists(), "reading writes nothing");
+    m.bind(play, chord("Ctrl+P"), false, Clash::Ask)?;
+    m.clear(split)?;
+    let list = |p: &Path| -> Vec<String> {
+        let names = std::fs::read_dir(p.parent().unwrap()).unwrap().flatten();
+        names
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect()
+    };
+    assert_eq!(list(&path), ["keys.json"], "no temporary file stays behind");
+    let (back, note) = Keymap::load(path.clone());
+    assert!(note.is_none());
+    assert_eq!(back.keys(play), [chord("Ctrl+P")]);
+    assert!(back.keys(split).is_empty());
+    let text = std::fs::read_to_string(&path)?;
+    assert!(text.contains("\"version\": 1") && !text.contains("edit.undo"));
+
+    // Two windows: the later save keeps what the other one stored.
+    let (mut other, _) = Keymap::load(path.clone());
+    m.bind(dup, chord("F13"), false, Clash::Ask)?;
+    other.bind(index("edit.snap"), chord("F14"), false, Clash::Ask)?;
+    let (back, _) = Keymap::load(path.clone());
+    assert_eq!(back.keys(dup), [chord("F13")]);
+    assert_eq!(back.keys(index("edit.snap")), [chord("F14")]);
+
+    // Actions from another version stay, unreadable keys and clashes go.
+    let odd = r#"{"version": 1, "extra": true, "keys": {
+        "future.action": ["Ctrl+J"], "transport.play": ["Ctrl+Bogus"],
+        "edit.split": ["R", 7], "edit.duplicate": "Ctrl+D",
+        "text.accept": ["F5"], "help.palette": ["K"]}}"#;
+    std::fs::write(&path, odd)?;
+    let (mut m, note) = Keymap::load(path.clone());
+    assert!(note.unwrap().contains("Skipped 5"));
+    assert_eq!(
+        m.keys(play),
+        [chord("Space")],
+        "damage falls back to the default"
+    );
+    // The user's R wins over the default of Record.
+    assert_eq!(m.keys(split), [chord("R")]);
+    assert!(m.keys(index("transport.record")).is_empty());
+    assert_eq!(m.label("text.accept"), "Enter");
+    m.bind(dup, chord("F13"), false, Clash::Ask)?;
+    let text = std::fs::read_to_string(&path)?;
+    assert!(text.contains("future.action") && text.contains("Ctrl+J"));
+    assert_eq!(
+        std::fs::read_to_string(path.with_extension("json.bak"))?,
+        odd
+    );
+
+    // Garbage of every kind gives the defaults, and is kept on the first save.
+    for bad in [
+        "",
+        "{",
+        "[]",
+        "null",
+        r#"{"keys": 3}"#,
+        "\u{0}\u{1}",
+        r#"{"version":9}"#,
+    ] {
+        std::fs::write(&path, bad)?;
+        let (mut m, note) = Keymap::load(path.clone());
+        assert!(note.is_some() && m.changes() == 0, "{bad:?}");
+        m.bind(play, chord("F13"), false, Clash::Ask)?;
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("json.bak"))?,
+            bad
+        );
+        assert_eq!(Keymap::load(path.clone()).0.keys(play), [chord("F13")]);
+    }
+    // A newer file is read as far as it is understood, and kept.
+    let newer = r#"{"version": 2, "keys": {"transport.play": ["F15"]}}"#;
+    std::fs::write(&path, newer)?;
+    let (mut m, _) = Keymap::load(path.clone());
+    assert_eq!(m.keys(play), [chord("F15")]);
+    m.clear(split)?;
+    assert_eq!(
+        std::fs::read_to_string(path.with_extension("json.bak"))?,
+        newer
+    );
+
+    // A save that fails says so, leaves the file alone and works until closing.
+    let before = std::fs::read_to_string(&path)?;
+    let blocked = dir.path().join("file/keys.json");
+    std::fs::write(dir.path().join("file"), "x")?;
+    let (mut m, _) = Keymap::load(blocked.clone());
+    let e = m.bind(play, chord("F16"), false, Clash::Ask).unwrap_err();
+    assert!(format!("{e:#}").contains("until you close"));
+    assert_eq!(m.keys(play), [chord("F16")]);
+    // The next change does not forget it, and both are stored once they can be.
+    assert!(m.clear(split).is_err());
+    std::fs::remove_file(dir.path().join("file"))?;
+    m.bind(dup, chord("F17"), false, Clash::Ask)?;
+    let (back, _) = Keymap::load(blocked);
+    assert_eq!(back.keys(play), [chord("F16")]);
+    assert!(back.keys(split).is_empty() && back.keys(dup) == [chord("F17")]);
+    assert_eq!(std::fs::read_to_string(&path)?, before);
+    Ok(())
+}
+
+#[test]
+fn shortcut_file_follows_the_users_settings_folder() {
+    let p = |s: &str| Some(PathBuf::from(s));
+    let place = |c, h| Keymap::place(c, h).map(|p| p.display().to_string());
+    let want = |s: &str| Some(s.to_string());
+    assert_eq!(
+        place(p("/path/to/cfg"), p("/path/to/home")),
+        want("/path/to/cfg/trackcraft/keys.json")
+    );
+    assert_eq!(
+        place(None, p("/path/to/home")),
+        want("/path/to/home/.config/trackcraft/keys.json")
+    );
+    // The standard says to ignore a relative folder.
+    assert_eq!(
+        place(p("cfg"), p("/path/to/home")),
+        want("/path/to/home/.config/trackcraft/keys.json")
+    );
+    assert_eq!(place(None, None), None);
+}
+
+#[test]
+fn a_new_session_keeps_the_shortcuts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = fresh()?;
+    a.load_keys(Some(dir.path().join("keys.json")));
+    a.desk
+        .map
+        .bind(index("file.new"), chord("F13"), false, Clash::Ask)?;
+    a.key(chord("F13"), false)?;
+    assert!(a.now.session.tracks.is_empty());
+    assert_eq!(a.desk.map.label("file.new"), "F13");
+    // Pages show the key now in use.
+    a.refresh_tools(740.);
+    assert_eq!(a.panel.tools[0].value, "F13");
+    a.action(Tab(Page::Tools(7)))?;
+    a.refresh_tools(740.);
+    let new = a.panel.tools.iter().find(|t| t.label == "New session");
+    assert_eq!(new.unwrap().value, "F13");
+    Ok(())
+}
+
+#[test]
+fn a_control_can_have_a_key_on_its_page() -> Result<()> {
+    let mut a = on(1)?;
+    a.cursor = 9_600;
+    let punch = index("takes.punch.in-at-cursor");
+    a.desk.map.bind(punch, chord("I"), false, Clash::Ask)?;
+    a.key(chord("I"), false)?;
+    assert_eq!(a.panel.punch_in, Some(9_600));
+    let slower = index("takes.inputs.tempo.lower");
+    a.desk.map.bind(slower, chord(","), false, Clash::Ask)?;
+    let bpm = a.now.session.bpm;
+    a.key(chord(","), false)?;
+    assert_eq!(a.now.session.bpm, bpm - 1);
+    // Elsewhere the same key does nothing.
+    a.action(Tab(Page::Devices))?;
+    a.key(chord(","), false)?;
+    assert_eq!(a.now.session.bpm, bpm - 1);
+    Ok(())
+}
+
+// --------------------------------------------------------- shortcuts page
+
+fn editing() -> Result<Studio> {
+    let mut a = fresh()?;
+    a.desk.height = 740.;
+    a.key(chord("Ctrl+F8"), false)?;
+    Ok(a)
+}
+fn page(a: &Studio) -> &palette::Editor {
+    a.desk.editor.as_ref().unwrap()
+}
+#[test]
+fn shortcuts_page_changes_a_key_from_the_keyboard() -> Result<()> {
+    let mut a = editing()?;
+    a.type_text("split clip")?;
+    assert_eq!(page(&a).selected().map(id), Some("edit.split"));
+    a.key(chord("Enter"), false)?;
+    assert!(matches!(page(&a).mode, Mode::Capture { add: false, .. }) && !a.typing());
+    // Modifiers alone wait, and a held Enter is not taken for the answer.
+    a.key(
+        Chord {
+            key: K::LCTRL,
+            mods: CTRL,
+        },
+        false,
+    )?;
+    a.key(chord("Enter"), true)?;
+    assert!(matches!(page(&a).mode, Mode::Capture { .. }));
+    a.key(chord("Ctrl+D"), false)?;
+    assert!(matches!(page(&a).mode, Mode::Ask { .. }));
+    assert_eq!(
+        page(&a).choices(&a.desk.map),
+        ["Swap keys", "Use it here", "Cancel"]
+    );
+    // Cancel from the prompt.
+    a.key(chord("Esc"), false)?;
+    assert_eq!(a.desk.map.label("edit.split"), "S");
+    a.key(chord("Enter"), false)?;
+    a.key(chord("Ctrl+D"), false)?;
+    a.key(chord("Enter"), false)?;
+    assert_eq!(a.desk.map.label("edit.split"), "Ctrl+D");
+    assert_eq!(a.desk.map.label("edit.duplicate"), "S");
+    // Capture takes keys the page uses, and only Esc cancels it.
+    a.key(chord("Shift+Enter"), false)?;
+    assert!(matches!(page(&a).mode, Mode::Capture { add: true, .. }));
+    a.key(chord("Esc"), false)?;
+    assert_eq!(a.desk.map.keys(index("edit.split")).len(), 1);
+    a.key(chord("Shift+Enter"), false)?;
+    a.key(chord("Alt+Delete"), false)?;
+    assert_eq!(a.desk.map.keys(index("edit.split")).len(), 2);
+    a.key(chord("Delete"), false)?;
+    assert!(a.desk.map.keys(index("edit.split")).is_empty());
+    a.key(chord("Ctrl+Delete"), false)?;
+    // Its default key now belongs to Duplicate.
+    assert!(matches!(page(&a).mode, Mode::Ask { chord: None, .. }));
+    a.key(chord("Enter"), false)?;
+    assert_eq!(a.desk.map.label("edit.split"), "S");
+    assert!(a.desk.map.label("edit.duplicate").is_empty());
+    // Reset all asks first, and the safe answer is chosen.
+    for (key, left) in [(None, 1), (Some("Left"), 0)] {
+        while page(&a).focus != 6 {
+            a.key(chord("Tab"), false)?;
+        }
+        a.key(chord("Enter"), false)?;
+        if let Some(key) = key {
+            a.key(chord(key), false)?;
+        }
+        a.key(chord("Enter"), false)?;
+        assert_eq!(a.desk.map.changes(), left);
+    }
+    // Refusals are told in words.
+    a.key(chord("Ctrl+Backspace"), false)?;
+    a.type_text("command palette")?;
+    a.key(chord("Enter"), false)?;
+    a.key(chord("P"), false)?;
+    assert!(
+        page(&a).note.contains("while you type"),
+        "{}",
+        page(&a).note
+    );
+    a.key(chord("Ctrl+Backspace"), false)?;
+    a.type_text("accept text")?;
+    a.key(chord("Enter"), false)?;
+    assert!(page(&a).note.contains("fixed"));
+    a.key(chord("Esc"), false)?;
+    assert!(!a.overlay());
+    Ok(())
+}
+#[test]
+fn shortcuts_page_browses_finds_by_key_and_takes_the_pointer() -> Result<()> {
+    let mut a = editing()?;
+    let all = page(&a).rows.len();
+    assert_eq!(all, registry().list.len());
+    let names = registry().categories();
+    for name in &names {
+        a.key(chord("Right"), false)?;
+        let rows = &page(&a).rows;
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|i| registry().list[*i].category == *name));
+    }
+    a.key(chord("Right"), false)?;
+    assert_eq!(page(&a).rows.len(), all);
+    // Ctrl+D runs different things in the arrangement, notes and clips.
+    a.key(chord("Ctrl+F"), false)?;
+    a.key(chord("Ctrl+D"), false)?;
+    let found: Vec<_> = page(&a).rows.iter().map(|i| id(*i)).collect();
+    let want = ["edit.duplicate", "notes.duplicate", "launcher.duplicate"];
+    assert_eq!(found, want);
+    a.key(chord("Ctrl+F"), false)?;
+    a.key(chord("Ctrl+Alt+F19"), false)?;
+    assert!(page(&a).rows.is_empty());
+    a.key(chord("Enter"), false)?;
+    a.key(chord("Backspace"), false)?;
+    assert_eq!(page(&a).rows.len(), all);
+    // Typing a key's name works too.
+    a.type_text("ctrl+shift+b")?;
+    assert_eq!(page(&a).selected().map(id), Some("track.bounce"));
+    a.key(chord("Ctrl+Backspace"), false)?;
+
+    let at = names.iter().position(|n| *n == "Edit").unwrap();
+    a.overlay_press(Spot::Category(at as u16 + 1), 1)?;
+    a.overlay_press(Spot::Row(2), 1)?;
+    assert_eq!(page(&a).selected().map(id), Some("edit.split"));
+    // A second click on the row, or the button, changes it.
+    a.overlay_press(Spot::Row(2), 1)?;
+    assert!(matches!(page(&a).mode, Mode::Capture { .. }));
+    // Clicking away cancels without closing.
+    a.overlay_press(Spot::Backdrop, 1)?;
+    assert!(page(&a).mode == Mode::Browse);
+    a.overlay_press(Spot::Button(0), 1)?;
+    a.key(chord("G"), false)?;
+    a.overlay_press(Spot::Choice(1), 1)?;
+    assert_eq!(a.desk.map.label("edit.split"), "G");
+    assert!(a.desk.map.label("edit.snap").is_empty());
+    // Tab reaches every button and comes back to the list.
+    a.overlay_press(Spot::Field, 1)?;
+    for i in 1..=BUTTONS.len() + 1 {
+        a.key(chord("Tab"), false)?;
+        assert_eq!(page(&a).focus, i % (BUTTONS.len() + 1));
+    }
+    a.key(chord("Shift+Tab"), false)?;
+    assert_eq!(page(&a).focus, BUTTONS.len());
+    a.overlay_wheel(-2.);
+    a.overlay_press(Spot::Button(7), 1)?;
+    assert!(!a.overlay());
+    Ok(())
+}
+
+#[test]
+fn key_list_is_written_from_the_registry() -> Result<()> {
+    let mut m = Keymap::default();
+    m.bind(index("transport.play"), chord("Ctrl+P"), false, Clash::Ask)?;
+    m.bind(index("edit.snap"), chord("|"), false, Clash::Ask)?;
+    let text = m.markdown();
+    assert!(text.contains("| Play or pause | Ctrl+P | Everywhere |"));
+    assert!(text.contains("\\|"), "a bar in a table cell is escaped");
+    for c in &registry().list {
+        let name = c.name.replace('|', "\\|");
+        assert!(text.contains(&format!("| {name} |")), "{}", c.id);
+    }
+    // Every row of a table has the same number of cells.
+    for line in text.lines().filter(|l| l.starts_with('|')) {
+        assert_eq!(line.replace("\\|", "").matches('|').count(), 5, "{line}");
+    }
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("keys.md");
+    m.write_list(&path)?;
+    assert_eq!(std::fs::read_to_string(&path)?, text);
+    assert!(m.write_list(&path).is_err(), "an existing file is kept");
+    Ok(())
+}
+
+#[test]
+fn hints_name_the_control_and_its_key() -> Result<()> {
+    let mut a = on(1)?;
+    let find = |a: &Studio, label: &str| {
+        let at = a.panel.tools.iter().position(|t| t.label == label);
+        explain(&a.view(), Action::Tool(at.unwrap())).unwrap()
+    };
+    let h = find(&a, "In at cursor");
+    assert_eq!(h.about, "Keep recorded audio from the playhead on");
+    assert!(h.extra.is_empty() && h.keys.is_empty());
+    let h = find(&a, "Tempo");
+    assert_eq!(h.extra, ["Right-click lowers it"]);
+    // A control that stands for an action shares its description and key.
+    let h = find(&a, "Record / stop");
+    assert_eq!((h.keys.as_str(), h.about.is_empty()), ("R", false));
+    a.desk
+        .map
+        .bind(index("transport.record"), chord("F13"), false, Clash::Ask)?;
+    assert_eq!(find(&a, "Record / stop").keys, "F13");
+    assert_eq!(explain(&a.view(), Action::Record).unwrap().keys, "F13");
+    a.action(Tab(Page::Tools(7)))?;
+    a.refresh_tools(740.);
+    for (i, id) in QUICK.iter().enumerate() {
+        let h = explain(&a.view(), Action::Tool(i)).unwrap();
+        assert_eq!(h.title, registry().list[index(id)].name);
+    }
+    a.key(chord("Ctrl+F1"), false)?;
+    assert!(a.desk.explain);
+    Ok(())
+}
+
+/// Choose a palette row by the name and category of its action, and use it.
+fn choose(a: &mut Studio, i: usize, key: &str) -> Result<()> {
+    let c = &registry().list[i];
+    a.toggle_palette()?;
+    a.type_text(&c.name)?;
+    let p = a.desk.palette.as_mut().unwrap();
+    let mine = |e: &palette::Entry| e.name == c.name && e.category == c.category;
+    let found = p.rows.iter().position(mine);
+    p.at = found.unwrap_or_else(|| panic!("{} is not listed", c.id));
+    a.key(chord(key), false).with_context(|| c.id.to_string())
+}
+
+#[test]
+fn the_palette_leads_to_every_control_of_every_instrument() -> Result<()> {
+    let mut left: std::collections::HashSet<_> = registry()
+        .list
+        .iter()
+        .filter(|c| matches!(c.run, Run::Control(Sheet::Instrument, _, _, 1)))
+        .map(|c| c.id.to_string())
+        .collect();
+    assert!(left.len() > 150, "{}", left.len());
+    for kind in Kind::ALL {
+        let mut a = playing(kind)?;
+        let undo = a.undo.len();
+        for (i, c) in registry().list.iter().enumerate() {
+            let Run::Control(sheet, group, label, 1) = c.run else {
+                continue;
+            };
+            let touch = sheet == Sheet::Detail && group == "Touch";
+            let own = matches!((sheet, label), (Sheet::Midi, "Preset" | "Listen"));
+            if sheet != Sheet::Instrument && !touch && !own {
+                continue;
+            }
+            if sheet == Sheet::Instrument && !controls::plays(kind, group, label) {
+                let why = a.blocked_in(i, &a.layers());
+                assert!(why.is_some_and(|w| w.contains("no such")), "{}", c.id);
+                continue;
+            }
+            a.action(Tab(Page::Devices))?;
+            if let Some(why) = a.missing(sheet, group, label) {
+                assert!(why.contains("pad"), "{why}");
+                let engine = KNOBS.iter().position(|k| k.contains(&label));
+                sound(&mut a, engine.unwrap())?;
+            }
+            a.refresh_tools(740.);
+            choose(&mut a, i, "Enter")?;
+            let t = &a.panel.tools[a.panel.focus.unwrap()];
+            assert_eq!((t.group, t.label.as_str()), (group, label), "{kind:?}");
+            assert_eq!(a.sheet(), Some(sheet));
+            assert_eq!(a.undo.len(), undo, "{} changed the song", c.id);
+            left.remove(c.id.as_ref());
+        }
+    }
+    assert!(left.is_empty(), "on no instrument: {left:?}");
+    // Without such an instrument the palette says what to do.
+    let a = fresh()?;
+    let i = index("instrument.filter.cutoff");
+    let why = a.blocked_in(i, &a.layers()).unwrap();
+    assert!(why.contains("F4"), "{why}");
+    Ok(())
+}
+
+#[test]
+fn small_steps_keep_ctrl_and_enter_on_the_instrument_pages() -> Result<()> {
+    let mut a = playing(Kind::Polysynth)?;
+    let k = a.show_control(Sheet::Instrument, "Filter", "Cutoff")?;
+    a.refresh_tools(740.);
+    assert_eq!(a.panel.focus, Some(k));
+    let cutoff = |a: &Studio| {
+        let seq = a.now.session.tracks[0].sequence().unwrap();
+        seq.patch.unwrap().get("filter.cutoff").unwrap()
+    };
+    let first = cutoff(&a);
+    a.key(chord("Enter"), false)?;
+    let coarse = cutoff(&a);
+    assert!(coarse > first);
+    a.key(chord("Shift+Enter"), false)?;
+    let back = cutoff(&a);
+    a.key(chord("Ctrl+Enter"), false)?;
+    let fine = cutoff(&a);
+    assert!(fine > back && fine - back < (coarse - first) / 2.);
+    a.key(chord("Ctrl+Shift+Enter"), false)?;
+    assert!(cutoff(&a) < fine && !a.overlay());
+    // The palette has its other key here, and both everywhere else.
+    a.key(chord("Ctrl+K"), false)?;
+    assert!(a.overlay());
+    a.key(chord("Esc"), false)?;
+    a.action(Tab(Page::Tools(3)))?;
+    a.refresh_tools(740.);
+    a.key(chord("Ctrl+Enter"), false)?;
+    assert!(a.overlay());
+    a.key(chord("Esc"), false)?;
+    // A key of the user's own makes small steps too, without Ctrl.
+    let raise = index("instrument.raise-finely");
+    a.desk.map.bind(raise, chord("F13"), false, Clash::Ask)?;
+    a.show_control(Sheet::Instrument, "Filter", "Cutoff")?;
+    a.refresh_tools(740.);
+    let from = cutoff(&a);
+    a.key(chord("F13"), false)?;
+    let step = cutoff(&a) - from;
+    assert!(step > 0. && step < (coarse - first) / 2.);
+    Ok(())
+}
+
+#[test]
+fn launcher_actions_run_from_the_palette_and_under_other_keys() -> Result<()> {
+    let mut a = on(9)?;
+    a.desk.height = 740.;
+    let cue = |a: &Studio| {
+        let lane = &a.now.session.tracks[0].lane;
+        lane.slot(0).unwrap().cue().clone()
+    };
+    // Actions with keys, and settings that have none, both ways.
+    let colour = cue(&a).color;
+    choose(&mut a, index("launcher.color-next"), "Enter")?;
+    assert_eq!(cue(&a).color, colour + 1);
+    choose(&mut a, index("launcher.set.mode"), "Enter")?;
+    assert_eq!(cue(&a).mode, Launch::Gate);
+    choose(&mut a, index("launcher.set.mode"), "Shift+Enter")?;
+    assert_eq!(cue(&a).mode, Launch::Trigger);
+    choose(&mut a, index("launcher.set.legato"), "Enter")?;
+    assert!(cue(&a).legato);
+    a.key(chord("N"), false)?;
+    a.type_text("Verse")?;
+    a.key(chord("Enter"), false)?;
+    assert_eq!(cue(&a).name, "Verse");
+    // From another page they are listed with the way there.
+    a.action(Tab(Page::Devices))?;
+    let why = a.blocked_in(index("launcher.copy"), &a.layers());
+    assert_eq!(why, Some("Open the clip launcher first"));
+    a.action(Tab(Page::Tools(9)))?;
+    a.refresh_tools(740.);
+
+    // Letters may mean something else in the launcher, and can be moved.
+    let copy = index("launcher.copy");
+    a.desk.map.bind(copy, chord("S"), false, Clash::Ask)?;
+    a.key(chord("S"), false)?;
+    assert!(a.status.contains("copied"), "{}", a.status);
+    assert_eq!(a.resolve(chord("Ctrl+C")).map(id), None);
+    // A held key plays a gate clip until that key comes up, whichever it is.
+    let (play, out) = Playback::simulated(&a.now.session, 0, false, RATE)?;
+    a.live.base = Some(a.now.session.clone());
+    a.play = Some(play);
+    a.now.session.edit_slot(0, 0, |c: &mut Region| {
+        c.set_cue(|c| c.mode = Launch::Gate);
+    })?;
+    a.rebuild()?;
+    let launch = index("launcher.launch");
+    a.desk.map.bind(launch, chord("F13"), false, Clash::Ask)?;
+    a.key(chord("F13"), false)?;
+    out.settle();
+    assert!(a.live.running);
+    a.key_up(Some(K::RETURN))?;
+    assert_eq!(a.desk.held, Some(K::F13));
+    a.key_up(Some(K::F13))?;
+    assert_eq!(a.desk.held, None);
+    a.key_up(Some(K::F13))?;
+    // Runs from the palette have no key to hold, so the clip plays on.
+    a.now.track = 0;
+    choose(&mut a, launch, "Enter")?;
+    assert_eq!(a.desk.held, None);
+    a.live.running = false;
+    a.play = None;
+    Ok(())
+}
+
+#[test]
+fn hints_name_launcher_actions_and_settings() -> Result<()> {
+    use launch::Part as Spot;
+    let mut a = on(9)?;
+    let keys = |a: &Studio, part| explain(&a.view(), Grid(part)).map(|h| h.keys);
+    for (part, want) in [
+        (Spot::Arm(1), "A"),
+        (Spot::Stop(0), "X"),
+        (Spot::StopAll, "Shift+X"),
+        (Spot::Back(0), "B"),
+        (Spot::BackAll, "Shift+B"),
+        (Spot::AddScene, "Shift+Insert"),
+    ] {
+        assert_eq!(keys(&a, part).as_deref(), Some(want), "{part:?}");
+    }
+    // Every setting stands for an action of the registry.
+    for head in [false, true] {
+        a.live.head = head;
+        a.refresh_tools(740.);
+        for k in 0..a.live.chips.len() {
+            let h = explain(&a.view(), Grid(Spot::Chip(k)));
+            assert!(h.is_some(), "{}", a.live.chips[k].label);
+        }
+    }
+    Ok(())
+}

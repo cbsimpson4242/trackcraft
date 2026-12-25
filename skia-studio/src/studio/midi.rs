@@ -312,7 +312,7 @@ impl Studio {
             own(
                 tool("Instrument", voice, sound, false),
                 "Edit sound",
-                &|_| "Shift F4".into(),
+                &|_| self.key_text("go.instrument"),
             ),
             own(
                 tool("Instrument", "Attack", ms(seq.map(|s| s.attack)), false),
@@ -489,7 +489,7 @@ impl Studio {
             let timbre = value(expression.map(|x| x.timbre as i32));
             all[12] = tool("Touch", "Timbre", timbre, false);
             all[13] = tool("Touch", "End pressure", touch, false);
-            all[14] = tool("Touch", "Edit sound", "Shift F4", false);
+            all[14] = tool("Touch", "Edit sound", self.key_text("go.instrument"), false);
             all[15].group = "Touch";
         }
         all

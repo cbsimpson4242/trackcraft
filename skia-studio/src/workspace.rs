@@ -4,6 +4,7 @@ use crate::{
     bridge::{Action, Tab, Tool, View},
     paint::Draw,
     session::{Clip, Device, Fx, Instrument, Note, Section, Track, BAR, PEAK, RATE, STEP},
+    studio::commands::{self, key_of},
 };
 use std::borrow::Cow;
 
@@ -13,6 +14,8 @@ mod curve;
 mod instrument;
 #[path = "workspace/launcher.rs"]
 mod launcher;
+#[path = "workspace/palette.rs"]
+pub mod palette;
 #[path = "workspace/roll.rs"]
 mod roll;
 
@@ -67,6 +70,7 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     divider(d, v, w, split);
     header(d, v, w);
     footer(d, v, w, h - FOOT);
+    palette::draw(d, v, w, h);
 }
 /// Dock height including its divider. Zero asks for the automatic size.
 pub fn dock(h: f32, want: f32) -> f32 {
@@ -998,18 +1002,27 @@ fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
     d.bezel(x, y, w, h, 6., EDGE, PANEL);
     d.bold(x + 18., y + 24., 14., "Add your first track", TEXT);
     let midi = Action::Tab(Tab::Tools(MIDI));
-    for (n, (keys, label, action)) in [
-        ("Ctrl+I", "Import audio, or drop a file here", None),
-        ("R", "Record from your input", Some(Action::Record)),
+    let notes = match key_of(v, Action::Tab(Tab::Notes)) {
+        k if k.is_empty() => "Open MIDI tools, then Notes".into(),
+        k => format!("Open MIDI tools, then {k} for the note grid"),
+    };
+    for (n, (a, label, action)) in [
         (
-            "F4",
-            "Open MIDI tools, then 3 for the note grid",
-            Some(midi),
+            Action::Browse,
+            "Import audio, or drop a file here".into(),
+            None,
         ),
+        (
+            Action::Record,
+            "Record from your input".to_string(),
+            Some(Action::Record),
+        ),
+        (midi, notes, Some(midi)),
     ]
     .into_iter()
     .enumerate()
     {
+        let keys = key_of(v, a);
         let ry = y + 44. + n as f32 * 36.;
         if let Some(a) = action {
             let hot = heat(v, a);
@@ -1018,8 +1031,9 @@ fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
             d.hit(a, x + 10., ry, w - 20., 32.);
         }
         d.bezel(x + 18., ry + 6., 52., 20., 3., FAINT, WELL);
-        d.center(x + 44., ry + 16., 11., keys, TEXT);
-        d.text(x + 84., ry + 16., 12., label, TEXT);
+        let keys = fit(d, &keys, 11., 48.);
+        d.center(x + 44., ry + 16., 11., &keys, TEXT);
+        d.text(x + 84., ry + 16., 12., &label, TEXT);
     }
 }
 
@@ -1856,13 +1870,22 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
 }
 /// Panel tabs, each with its shortcut. Returns the right edge.
 fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
+    // Long keys stay out of the narrow tabs. The status line names them.
+    let short = |tab| {
+        let key = key_of(v, Action::Tab(tab));
+        if key.chars().count() > 3 {
+            String::new()
+        } else {
+            key
+        }
+    };
     let mut all = vec![
-        (Tab::Devices, "1".to_string(), "Devices"),
-        (Tab::Mixer, "2".into(), "Mixer"),
-        (Tab::Notes, "3".into(), "Notes"),
+        (Tab::Devices, short(Tab::Devices), "Devices"),
+        (Tab::Mixer, short(Tab::Mixer), "Mixer"),
+        (Tab::Notes, short(Tab::Notes), "Notes"),
     ];
     for (i, page) in v.pages.iter().enumerate() {
-        all.push((Tab::Tools(i), format!("F{}", i + 1), page));
+        all.push((Tab::Tools(i), short(Tab::Tools(i)), page));
     }
     // Key, gap and label.
     let widths: Vec<f32> = all
@@ -1903,7 +1926,7 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
     }
     x
 }
-/// Titled group panel shared by tool pages and the shortcut list.
+/// Titled group panel of a tool page.
 fn card(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, title: &str) {
     d.bezel(x, y, w, h, 5., EDGE, PANEL);
     let title = fit_bold(d, title, 11., w - 20.);
@@ -1921,10 +1944,6 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         _ => {}
     }
     if v.tools.is_empty() {
-        if page == HELP {
-            shortcuts(d, w, y, h);
-            return;
-        }
         let name = v.pages.get(page).copied().unwrap_or("This page");
         let body = if v.session.tracks.is_empty() {
             START
@@ -1994,62 +2013,6 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         if t.active { HOT } else { MID },
     );
     d.hit(a, x, y, w, h);
-}
-fn shortcuts(d: &mut Draw<'_>, w: f32, y: f32, h: f32) {
-    let groups: [(&str, &[(&str, &str)]); 4] = [
-        (
-            "Transport",
-            &[
-                ("Space", "Play or pause"),
-                ("Home", "Stop and rewind"),
-                ("R", "Record"),
-                ("L", "Loop"),
-            ],
-        ),
-        (
-            "Edit",
-            &[
-                ("S", "Split at playhead"),
-                ("Ctrl+D", "Duplicate clip"),
-                ("Delete", "Delete clip"),
-                ("G", "Snap to grid"),
-                ("Ctrl+Z", "Undo"),
-                ("Ctrl+Shift+Z", "Redo"),
-            ],
-        ),
-        (
-            "View",
-            &[
-                ("+ / -", "Zoom"),
-                ("F", "Fit arrangement"),
-                ("1 to 3", "Main panels"),
-                ("3, then H", "Notes and their keys"),
-                ("F4", "MIDI tools"),
-                ("F1 to F12", "Tool pages"),
-            ],
-        ),
-        (
-            "Files",
-            &[
-                ("Ctrl+I", "Import audio"),
-                ("Ctrl+S", "Save a copy"),
-                ("Ctrl+E", "Export audio"),
-            ],
-        ),
-    ];
-    let cw = ((w - 54.) / 4.).min(360.);
-    let (y, h) = (y + 8., h - 16.);
-    let row = ((h - 32.) / 6.).min(26.);
-    let h = 6. * row + 32.;
-    for (g, (title, rows)) in groups.iter().enumerate() {
-        let x = 12. + g as f32 * (cw + 10.);
-        card(d, x, y, cw, h, title);
-        for (r, (keys, label)) in rows.iter().enumerate() {
-            let cy = y + 26. + (r as f32 + 0.5) * row;
-            d.text(x + 10., cy, 11., keys, TEXT);
-            d.text(x + 98., cy, 11., label, MID);
-        }
-    }
 }
 fn empty(d: &mut Draw<'_>, w: f32, y: f32, h: f32, title: &str, body: &str) {
     d.center(w / 2., y + h / 2. - 9., 14., title, TEXT);
@@ -2500,7 +2463,7 @@ fn hint(a: Action) -> &'static str {
         Action::Split => "Split the selected clip at the playhead",
         Action::Duplicate => "Duplicate the selected clip",
         Action::Delete => "Delete the selected clip",
-        Action::Record => "Start or stop recording (R)",
+        Action::Record => "Start or stop recording",
         Action::Resize => "Drag up or down to resize the panels",
         Action::Tool(_) | Action::Activate(_) => "Use this control",
         Action::Focus(_) => "Move focus",
@@ -2531,6 +2494,22 @@ fn hint(a: Action) -> &'static str {
         _ => "Use this control",
     }
 }
+/// What a spot does, in one line. Tool text is spelled out in full, since a
+/// narrow key may shorten it.
+fn spoken(v: &View<'_>, a: Action) -> String {
+    match a {
+        Action::Tool(i) => match v.tools.get(i) {
+            Some(t) if t.value.is_empty() => format!("{}, {}", t.group, t.label),
+            Some(t) => format!("{}, {}: {}", t.group, t.label, t.value),
+            None => String::new(),
+        },
+        Action::Roll(part) => roll::describe(v, part),
+        Action::Grid(part) => launcher::describe(v, part),
+        Action::Cell(i) => instrument::describe(v, i),
+        Action::Overlay(_) => String::new(),
+        a => hint(a).into(),
+    }
+}
 fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     d.rect(0., y, w, FOOT, 0., 0x101012);
     d.rect(0., y, w, 1., 0., 0x303034);
@@ -2539,24 +2518,41 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     d.circle(15., cy, 3., if live { RED } else { FAINT });
     let status = fit(d, v.status, 11., w * 0.45);
     d.text(26., cy, 11., &status, TEXT);
-    d.right(w - 12., cy, 11., "48 kHz stereo", DIM);
+    // The way to every action, for the pointer and as a reminder of its key.
+    let open = Action::Command(commands::index("help.palette") as u16);
+    let label = match key_of(v, open) {
+        k if k.is_empty() => "Commands".into(),
+        k => format!("Commands  {k}"),
+    };
+    let bw = d.measure(&label, 11.) + 20.;
+    let bx = w - bw - 6.;
+    key(d, bx, y + 3., bw, FOOT - 5., false, RED, heat(v, open));
+    d.center(bx + bw / 2., cy, 11., &label, TEXT);
+    d.hit(open, bx, y + 1., bw, FOOT - 1.);
+    d.right(bx - 12., cy, 11., "48 kHz stereo", DIM);
+    let right = bx - 24. - d.measure("48 kHz stereo", 11.);
     // Focus speaks up only while its page is showing.
     let page = matches!(v.tab, Tab::Tools(_));
     let focus = v.focus.filter(|_| page).map(Action::Tool);
     if let Some(a) = v.active.or(v.hover).or(focus) {
-        // Spell out tool text in full, since a narrow key may shorten it.
-        let text = match a {
-            Action::Tool(i) => match v.tools.get(i) {
-                Some(t) if t.value.is_empty() => format!("{}, {}", t.group, t.label),
-                Some(t) => format!("{}, {}: {}", t.group, t.label, t.value),
-                None => String::new(),
-            },
-            Action::Roll(part) => roll::describe(v, part),
-            Action::Grid(part) => launcher::describe(v, part),
-            Action::Cell(i) => instrument::describe(v, i),
-            a => hint(a).into(),
+        let mut text = match a {
+            // These are registered actions, which say it better.
+            Action::Command(_) | Action::Tab(_) => String::new(),
+            Action::Tool(_) if v.tab == Tab::Tools(HELP) => String::new(),
+            a => spoken(v, a),
         };
-        let text = fit(d, &text, 11., w * 0.55 - 150.);
-        d.right(w - 112., cy, 11., &text, MID);
+        if let Some(help) = commands::explain(v, a) {
+            let tool = matches!(a, Action::Tool(_));
+            if text.is_empty() {
+                text = help.about;
+            } else if tool && !help.about.is_empty() {
+                text += &format!("   •   {}", help.about);
+            }
+            if !help.keys.is_empty() {
+                text += &format!(" ({})", help.keys);
+            }
+        }
+        let text = fit(d, &text, 11., right - 26. - d.measure(&status, 11.) - 30.);
+        d.right(right, cy, 11., &text, MID);
     }
 }

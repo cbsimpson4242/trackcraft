@@ -14,49 +14,99 @@ const THUMB: f32 = 9.;
 /// Closest spacing of grid lines that still reads as a grid.
 const CLOSE: f64 = 6.;
 
-/// Key list, shown over the notes. Mirrors `roll_key` in the desktop shell.
-const KEYS: [(&str, &str); 41] = [
-    ("Arrows", "Move the note cursor"),
-    ("Page Up / Down", "Cursor by octaves"),
-    ("Ctrl+Home / End", "Cursor to start or end"),
-    ("Tab, Shift+Tab", "Next or previous note"),
-    ("N, Shift+N", "Add next or previous note"),
-    ("Shift+arrows", "Select an area"),
-    ("Shift+Enter", "Select or skip this note"),
-    ("Ctrl+A, Esc", "Select all, or none"),
-    ("Enter", "Add a note"),
-    ("Delete", "Delete notes"),
-    ("Ctrl+Left / Right", "Move by the grid"),
-    ("+ Shift", "Move finely"),
-    ("Ctrl+Up / Down", "Transpose a semitone"),
-    ("+ Shift", "Transpose an octave"),
-    ("Alt+Left / Right", "Shorten or lengthen"),
-    ("+ Shift", "Change length finely"),
-    ("Alt+Up / Down", "Velocity by 8"),
-    ("+ Shift", "Velocity by 1"),
-    ("V", "Velocity ramp, first to last"),
-    ("M", "Mute notes"),
-    ("C, Shift+C", "Less or more chance"),
-    ("E, Shift+E", "More or fewer repeats"),
-    ("O, Shift+O", "Condition for playing"),
-    ("I, Shift+I", "Operators, note effects"),
-    ("Ctrl+D", "Duplicate after"),
-    ("Ctrl+C, X, V", "Copy, cut, paste at cursor"),
-    ("Q, Shift+Q", "Quantize starts, lengths"),
-    ("Alt+Q", "Quantize both"),
-    ("[ and ]", "Coarser or finer grid"),
-    ("G", "Snap to grid"),
-    ("+ and -", "Zoom time"),
-    ("Ctrl and + or -", "Zoom keys"),
-    ("Ctrl+Page keys", "Scroll time"),
-    ("Alt+Page keys", "Scroll keys"),
-    ("F", "Show everything"),
-    ("J", "Playhead to cursor"),
-    ("P, Shift+P", "Hear cursor, preview on/off"),
-    ("T", "Draw or select tool"),
-    ("Esc in a drag", "Cancel it"),
-    ("Shift or Alt drag", "Ignore the grid"),
-    ("Ctrl+drag", "Select an area"),
+/// Key list, shown over the notes. Keys come from the registry.
+const KEYS: [Line; 40] = [
+    (
+        &["notes.left", "notes.right", "notes.up", "notes.down"],
+        "Move the note cursor",
+    ),
+    (
+        &["notes.octave-up", "notes.octave-down"],
+        "Cursor by octaves",
+    ),
+    (&["notes.start", "notes.end"], "Cursor to start or end"),
+    (&["notes.next", "notes.previous"], "Next or previous note"),
+    (
+        &["notes.join-next", "notes.join-previous"],
+        "Add next or previous",
+    ),
+    (
+        &[
+            "notes.extend-left",
+            "notes.extend-right",
+            "notes.extend-up",
+            "notes.extend-down",
+        ],
+        "Select an area",
+    ),
+    (&["notes.toggle"], "Select or skip this note"),
+    (&["notes.all", "notes.clear"], "Select all, or none"),
+    (&["notes.insert"], "Add a note"),
+    (&["notes.delete"], "Delete notes"),
+    (
+        &["notes.nudge-left", "notes.nudge-right"],
+        "Move by the grid",
+    ),
+    (&["notes.fine-left", "notes.fine-right"], "Move finely"),
+    (
+        &["notes.transpose-up", "notes.transpose-down"],
+        "Transpose a semitone",
+    ),
+    (
+        &["notes.transpose-octave-up", "notes.transpose-octave-down"],
+        "Transpose an octave",
+    ),
+    (&["notes.shorten", "notes.lengthen"], "Shorten or lengthen"),
+    (
+        &["notes.shorten-fine", "notes.lengthen-fine"],
+        "Change length finely",
+    ),
+    (&["notes.louder", "notes.softer"], "Velocity by 8"),
+    (&["notes.louder-fine", "notes.softer-fine"], "Velocity by 1"),
+    (&["notes.ramp"], "Velocity ramp"),
+    (&["notes.mute"], "Mute notes"),
+    (
+        &["notes.chance-down", "notes.chance-up"],
+        "Less or more chance",
+    ),
+    (
+        &["notes.repeats-up", "notes.repeats-down"],
+        "More or fewer repeats",
+    ),
+    (
+        &["notes.condition-next", "notes.condition-previous"],
+        "Condition for playing",
+    ),
+    (
+        &["notes.operators", "notes.effects"],
+        "Operators, note effects",
+    ),
+    (&["notes.duplicate"], "Duplicate after"),
+    (
+        &["notes.copy", "notes.cut", "notes.paste"],
+        "Copy, cut, paste",
+    ),
+    (
+        &["notes.quantize", "notes.quantize-lengths"],
+        "Quantize starts, lengths",
+    ),
+    (&["notes.quantize-both"], "Quantize both"),
+    (
+        &["notes.grid-coarser", "notes.grid-finer"],
+        "Coarser or finer grid",
+    ),
+    (&["edit.snap"], "Snap to grid"),
+    (&["notes.zoom-in", "notes.zoom-out"], "Zoom time"),
+    (&["notes.taller", "notes.shorter"], "Zoom keys"),
+    (&["notes.scroll-left", "notes.scroll-right"], "Scroll time"),
+    (&["notes.scroll-up", "notes.scroll-down"], "Scroll keys"),
+    (&["notes.fit"], "Show everything"),
+    (&["notes.locate"], "Playhead to cursor"),
+    (&["notes.listen", "notes.preview"], "Hear cursor, preview"),
+    (&["notes.tool"], "Draw or select tool"),
+    // Drags are not keys, so these two are always as written.
+    (&[], "Shift or Alt drag ignores the grid"),
+    (&[], "Ctrl+drag selects an area"),
 ];
 
 fn put(d: &mut Draw<'_>, part: Part, a: Area) {
@@ -88,7 +138,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         return;
     }
     if roll.help {
-        help(d, w, y, h);
+        help(d, v, w, y, h);
         return;
     }
     let c = color(i);
@@ -758,41 +808,71 @@ fn pane(
     control(Key::Operators, x, 2., "Operators", marked);
     let effects = t.lane.sequence.as_ref().is_some_and(|s| s.fx.active());
     control(Key::Effects, right, 2., "Effects", effects);
-    control(Key::Help, x, 3., "Keys  H", false);
+    let help = Action::Roll(Part::Do(Key::Help));
+    let label = format!("Keys  {}", key_of(v, help));
+    control(Key::Help, x, 3., label.trim_end(), false);
     let (a, y) = (Action::Tab(Tab::Tools(MIDI)), foot + 3. * (kh + gap));
     key(d, right, y, half, kh, false, 0, heat(v, a));
-    d.center(right + half / 2., y + kh / 2., 11., "MIDI  F4", TEXT);
+    let label = format!("MIDI  {}", key_of(v, a));
+    let label = fit(d, label.trim_end(), 11., half - 8.);
+    d.center(right + half / 2., y + kh / 2., 11., &label, TEXT);
     d.hit(a, right, y, half, kh);
 }
 
-fn help(d: &mut Draw<'_>, w: f32, y: f32, h: f32) {
-    let close = Action::Roll(Part::Do(Key::Help));
-    key_list(d, "Keys for notes", &KEYS, close, (w, y, h));
+fn help(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
+    let close = (
+        Action::Roll(Part::Do(Key::Help)),
+        ["notes.help", "notes.clear"],
+    );
+    key_list(d, v, "Keys for notes", &KEYS, close, (w, y, h));
 }
-/// A list of keys in place of a panel. A click anywhere closes it.
+/// Actions that share a line of a key list, and what the line says. Drags are
+/// not actions, so a line without any stands as it is.
+pub(super) type Line = (&'static [&'static str], &'static str);
+/// A list of keys in place of a panel. A click anywhere closes it, and so do
+/// the two actions that come with it.
 pub(super) fn key_list(
     d: &mut Draw<'_>,
+    v: &View<'_>,
     title: &str,
-    all: &[(&str, &str)],
-    close: Action,
+    all: &[Line],
+    (close, ids): (Action, [&str; 2]),
     (w, y, h): (f32, f32, f32),
 ) {
     let columns = if w >= 1150. { 4 } else { 3 };
     let count = all.len().div_ceil(columns);
     d.bezel(12., y + 6., w - 24., h - 12., 5., EDGE, PANEL);
     d.bold(24., y + 18., 11., title, TEXT);
-    d.right(w - 24., y + 18., 11., "H or Esc closes this list", MID);
+    let map = &v.desk.map;
+    let leave = match map.labels(&ids) {
+        k if k.is_empty() => "Click to close".into(),
+        k => format!("{} closes this list", k.replace(", ", " or ")),
+    };
+    d.right(w - 24., y + 18., 11., &leave, MID);
     let row = ((h - 40.) / count as f32).min(22.);
     let size = if row >= 14. { 11. } else { 10. };
     let cw = (w - 48.) / columns as f32;
-    for (k, (keys, label)) in all.iter().enumerate() {
-        let x = 24. + (k / count) as f32 * cw;
-        let cy = y + 30. + ((k % count) as f32 + 0.5) * row;
-        let lead = 118.;
-        let keys = fit(d, keys, size, lead - 6.);
-        d.text(x, cy, size, &keys, TEXT);
-        let label = fit(d, label, size, cw - lead - 10.);
-        d.text(x + lead, cy, size, &label, MID);
+    let keys: Vec<_> = all.iter().map(|(ids, _)| map.labels(ids)).collect();
+    for (c, (keys, rows)) in keys.chunks(count).zip(all.chunks(count)).enumerate() {
+        let x = 24. + c as f32 * cw;
+        // Each column is as wide as its own keys need.
+        let widest = keys.iter().map(|k| d.measure(k, size)).fold(60., f32::max);
+        let lead = widest.min(cw * 0.55) + 10.;
+        for (n, (keys, (ids, label))) in keys.iter().zip(rows).enumerate() {
+            let cy = y + 30. + (n as f32 + 0.5) * row;
+            if ids.is_empty() {
+                let label = fit(d, label, size, cw - 10.);
+                d.text(x, cy, size, &label, MID);
+                continue;
+            }
+            let (keys, ink) = match keys.as_str() {
+                "" => ("No key".into(), FAINT),
+                k => (fit(d, k, size, lead - 8.), TEXT),
+            };
+            d.text(x, cy, size, &keys, ink);
+            let label = fit(d, label, size, cw - lead - 10.);
+            d.text(x + lead, cy, size, &label, MID);
+        }
     }
     d.hit(close, 12., y + 6., w - 24., h - 12.);
 }
@@ -840,15 +920,34 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         Part::PitchBar => "Drag to scroll through keys".into(),
         Part::Keyboard => String::new(),
         Part::Do(k) => match k {
-            Key::Tool => "Switch between drawing and selecting (T)",
-            Key::Grid(_) => "Finer grid, right-click for coarser ([ and ])",
-            Key::Quantize(..) => "Move selected starts to the grid, or all of them (Q)",
-            Key::Audition => "Hear the track's instrument while editing notes (Shift+P)",
-            Key::Help => "Show or hide the key list (H)",
-            Key::Operators => "Chance, repeats and conditions of the selected notes (I)",
-            Key::Effects => "Arpeggiator, chords, echo and other note effects (Shift+I)",
+            Key::Tool => "Switch between drawing and selecting",
+            Key::Grid(_) => "Finer grid, right-click for coarser",
+            Key::Quantize(..) => "Move selected starts to the grid, or all of them",
+            Key::Audition => "Hear the track's instrument while editing notes",
+            Key::Help => "Show or hide the key list",
+            Key::Operators => "Chance, repeats and conditions of the selected notes",
+            Key::Effects => "Arpeggiator, chords, echo and other note effects",
             _ => "Use this control",
         }
         .into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_key_list_names_real_actions_and_leaves_none_out() {
+        let map = crate::studio::keymap::Keymap::default();
+        for (ids, label) in KEYS.iter().filter(|k| !k.0.is_empty()) {
+            assert!(ids.iter().all(|id| !map.label(id).is_empty()), "{label}");
+        }
+        for c in &commands::registry().list {
+            let here = c.context == commands::Context::Notes;
+            let shown = KEYS.iter().any(|k| k.0.contains(&c.id.as_ref()));
+            // Octave steps of an area and the list itself go without a line.
+            let minor = c.id.starts_with("notes.extend-octave") || c.id == "notes.help";
+            assert!(!here || shown || minor, "{}", c.id);
+        }
     }
 }

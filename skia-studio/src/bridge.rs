@@ -2,6 +2,8 @@
 use crate::{
     session::Session,
     studio::{
+        commands::Desk,
+        controls::Sheet,
         launch,
         roll::{self, Part},
     },
@@ -13,8 +15,24 @@ pub enum Tab {
     Notes,
     Tools(usize),
 }
+/// Parts of the command palette and the shortcuts page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    /// Outside the panel, and the panel where nothing else is.
+    Backdrop,
+    Panel,
+    Field,
+    /// Counted from the first row in view.
+    Row(u16),
+    Category(u16),
+    Button(u8),
+    Choice(u8),
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// Any registered action, by its position in the registry.
+    Command(u16),
+    Overlay(Spot),
     Grid(launch::Part), // clip launcher
     Curve,
     AutoPan,
@@ -80,6 +98,8 @@ pub struct Tool {
     pub active: bool,
 }
 pub struct View<'a> {
+    pub desk: &'a Desk,
+    pub sheet: Option<Sheet>,
     pub live: &'a launch::Live,
     pub auto_pan: bool,
     pub write_mode: usize,

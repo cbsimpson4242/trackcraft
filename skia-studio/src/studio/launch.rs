@@ -42,7 +42,7 @@ pub enum Part {
     Turn(i32),
 }
 
-/// Keys of the grid, mapped in `grid_key`.
+/// What the keys of the grid do. `commands.rs` says which keys these are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Move(i32, i32),
@@ -74,58 +74,6 @@ impl Key {
         matches!(self, Self::Move(..) | Self::Page(..) | Self::Tab(_))
     }
 }
-/// Plain arrows move the focus and Alt moves the slot or scene under it.
-/// Transport, file, undo and page keys keep their usual meaning.
-pub fn grid_key(k: sdl2::keyboard::Keycode, m: sdl2::keyboard::Mod) -> Option<Key> {
-    use sdl2::keyboard::{Keycode as K, Mod};
-    let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
-    let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
-    let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
-    let arrow = match k {
-        K::LEFT => Some((-1, 0)),
-        K::RIGHT => Some((1, 0)),
-        K::UP => Some((0, -1)),
-        K::DOWN => Some((0, 1)),
-        _ => None,
-    };
-    let step = if shift { -1 } else { 1 };
-    Some(match (ctrl, alt, arrow) {
-        (false, false, Some((x, y))) => Key::Move(x, y),
-        (false, true, Some((x, y))) => Key::Carry(x, y),
-        (true, false, _) => match k {
-            K::C => Key::Copy,
-            K::X => Key::Cut,
-            K::V => Key::Paste,
-            K::D => Key::Duplicate,
-            K::HOME => Key::Edge(false),
-            K::END => Key::Edge(true),
-            _ => return None,
-        },
-        (false, false, None) => match k {
-            K::PAGEUP if shift => Key::Page(-1, 0),
-            K::PAGEDOWN if shift => Key::Page(1, 0),
-            K::PAGEUP => Key::Page(0, -1),
-            K::PAGEDOWN => Key::Page(0, 1),
-            K::TAB => Key::Tab(step),
-            K::RETURN | K::KP_ENTER => Key::Enter(shift),
-            K::DELETE | K::BACKSPACE => Key::Delete,
-            K::INSERT => Key::Insert(shift),
-            K::ESCAPE => Key::Escape,
-            K::N => Key::Name,
-            K::C => Key::Color(step),
-            K::X => Key::Stop(shift),
-            K::B => Key::Back(shift),
-            K::A => Key::Arm,
-            K::P => Key::Arrange,
-            K::I => Key::Pin,
-            K::O => Key::Overdub,
-            K::H => Key::Help,
-            _ => return None,
-        },
-        _ => return None,
-    })
-}
-
 /// Where everything in the grid lies. Drawing and input share it.
 #[derive(Clone, Copy, Debug)]
 pub struct Layout {
@@ -464,6 +412,12 @@ impl Studio {
             live.top = live.top.min(i).max((i + 1).saturating_sub(l.rows));
         }
         self.grid_tidy();
+    }
+    /// Show a scene without launching it.
+    pub(super) fn grid_scene(&mut self, slot: usize) {
+        self.live.slot = slot.min(self.now.session.scene_count() - 1);
+        self.live.chip = None;
+        self.grid_reveal();
     }
     fn grid_focus(&mut self, track: usize, slot: usize) {
         if self.now.track != track {
@@ -1475,7 +1429,107 @@ impl Studio {
         }
         Ok(())
     }
-    /// Enter was let go.
+    /// The same as one complete gesture, from the palette. A slot that plays
+    /// while it is held is launched like a scene, or it would stop at once.
+    pub(super) fn grid_command(&mut self, k: Key) -> Result<()> {
+        if let Key::Enter(_) = k {
+            self.live.chip = None;
+            let (i, j) = (self.now.track, self.live.slot);
+            let t = self.now.session.tracks.get(i);
+            let clip = t.and_then(|t| t.lane.slot(j));
+            let gate = clip.is_some_and(|c| c.cue().mode == Mode::Gate);
+            if gate && !self.live.head && k == Key::Enter(false) {
+                self.release()?;
+                return self.launch(Some(i), Some(j));
+            }
+        }
+        self.grid_key(k, false)
+    }
+    /// One step of a setting under the grid, whether it is in view or not.
+    pub(super) fn grid_knob(&mut self, knob: Knob, d: i32) -> Result<()> {
+        self.release()?;
+        ensure!(
+            !self.recording() && !self.midi_recording(),
+            "Stop recording first"
+        );
+        self.grid_tidy();
+        self.knob(knob, d, false)
+    }
+    /// Why a key of the grid would do nothing now.
+    pub(super) fn grid_refusal(&self, k: Key) -> Option<&'static str> {
+        let s = &self.now.session;
+        let (i, j, head) = (self.now.track, self.live.slot, self.live.head);
+        let slot = |i: usize, j: usize| s.tracks.get(i).and_then(|t| t.lane.slot(j));
+        let empty = !head && slot(i, j).is_none();
+        let empty = empty.then_some("This slot is empty");
+        let taken = self.scenes_free().is_err();
+        let taken = taken.then_some("Finish the take first");
+        let scenes = taken.filter(|_| head);
+        match k {
+            Key::Enter(whole) if whole || head => {
+                let any = (0..s.tracks.len()).any(|i| slot(i, j).is_some());
+                (!any).then_some("This scene is empty")
+            }
+            Key::Copy | Key::Name | Key::Color(_) => empty,
+            Key::Duplicate => empty.or(scenes),
+            Key::Cut | Key::Delete => empty.or(scenes).or_else(|| {
+                let last = head && s.scene_count() < 2;
+                last.then_some("Keep at least one scene")
+            }),
+            Key::Paste => match &self.live.clipboard {
+                None => Some("Copy a slot or scene first"),
+                Some(Clipboard::Slot(..)) if head => Some("Choose a slot for this clip"),
+                Some(Clipboard::Slot(..)) => None,
+                Some(Clipboard::Scene(..)) => taken,
+            },
+            Key::Insert(last) => taken.filter(|_| !last),
+            Key::Carry(dx, dy) => empty.or(scenes).or_else(|| {
+                let at = |x: usize, d: i32, n: usize| {
+                    usize::try_from(x as i64 + d as i64).ok().filter(|k| *k < n)
+                };
+                let (row, to) = (at(i, dy, s.tracks.len()), at(j, dx, s.scene_count()));
+                match (row, to) {
+                    _ if head && dy != 0 => Some("No room that way"),
+                    (_, Some(_)) if head => None,
+                    (Some(row), Some(to)) => (row != i && slot(row, to).is_some())
+                        .then_some("The slot on that track is taken"),
+                    _ => Some("No room that way"),
+                }
+            }),
+            Key::Arrange => {
+                let live = self.live.running;
+                let live = live.then_some("Stop the performance first");
+                live.or_else(|| slot(i, j).is_none().then_some("This slot is empty"))
+            }
+            Key::Stop(all) => {
+                let busy = |i: usize| self.live.owns(i) || self.live.queued(i) || self.taking(i);
+                let any = match all {
+                    true => (0..s.tracks.len()).any(busy),
+                    false => busy(i),
+                };
+                (!any || self.play.is_none()).then_some("No launched clip to stop")
+            }
+            Key::Overdub if !self.live.overdubbing() => {
+                let ready = |i: usize| {
+                    let notes = s.tracks.get(i).is_some_and(session::Track::takes_notes);
+                    notes && self.live.sounding(i).is_some()
+                };
+                let mut all = (0..s.tracks.len()).filter(|&k| k == i || self.live.armed(k));
+                (!all.any(ready)).then_some("Launch a note clip on this track first")
+            }
+            _ => None,
+        }
+    }
+    /// The same for a setting under the grid.
+    pub(super) fn knob_refusal(&self, knob: Knob) -> Option<&'static str> {
+        if matches!(knob, Knob::Global | Knob::TakeBars | Knob::Print) {
+            return None;
+        }
+        let t = self.now.session.tracks.get(self.now.track);
+        let clip = t.and_then(|t| t.lane.slot(self.live.slot));
+        clip.is_none().then_some("This slot is empty")
+    }
+    /// The held launch key was let go.
     pub fn grid_key_up(&mut self) -> Result<()> {
         if let Some((i, j, false)) = self.live.gate {
             self.live.gate = None;

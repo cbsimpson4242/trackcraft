@@ -16,7 +16,7 @@ use anyhow::{anyhow, Context, Result};
 use bridge::Action;
 use sdl2::{
     event::{Event, WindowEvent},
-    keyboard::{Keycode as K, Mod},
+    keyboard::Mod,
     messagebox::*,
     mouse::{Cursor, MouseButton, SystemCursor},
     video::{GLProfile, Window},
@@ -27,8 +27,8 @@ use std::{
     time::{Duration, Instant},
 };
 use studio::{
-    launch::grid_key,
-    roll::{Key, Pointer},
+    keymap::{Chord, Keymap},
+    roll::Pointer,
     Studio,
 };
 
@@ -75,143 +75,6 @@ fn render_target(ctx: &mut gpu::DirectContext, size: (u32, u32)) -> Result<Surfa
         None,
     )
     .context("No Skia OpenGL surface")
-}
-fn shortcut(k: K, m: Mod) -> Option<Action> {
-    use Action::*;
-    let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
-    let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
-    Some(match (ctrl, k) {
-        (true, K::N) => New,
-        (true, K::I | K::O) => Browse,
-        (false, K::R) => Record,
-        (false, K::TAB) => Focus(if shift { -1 } else { 1 }),
-        // Ctrl makes small steps where a page has them.
-        (_, K::RETURN | K::KP_ENTER) => Activate(if shift { -1 } else { 1 }),
-        (false, K::F1) => Tab(crate::bridge::Tab::Tools(0)),
-        (false, K::F2) => Tab(crate::bridge::Tab::Tools(1)),
-        (false, K::F3) => Tab(crate::bridge::Tab::Tools(2)),
-        (false, K::F4) => Tab(crate::bridge::Tab::Tools(3)),
-        (false, K::F5) => Tab(crate::bridge::Tab::Tools(4)),
-        (false, K::F6) => Tab(crate::bridge::Tab::Tools(5)),
-        (false, K::F7) => Tab(crate::bridge::Tab::Tools(6)),
-        (false, K::F8) => Tab(crate::bridge::Tab::Tools(7)),
-        (false, K::F10) => Tab(crate::bridge::Tab::Tools(9)),
-        (false, K::F11) => Tab(crate::bridge::Tab::Tools(10)),
-        (false, K::F12) => Tab(crate::bridge::Tab::Tools(11)),
-        (false, K::F9) => Tab(crate::bridge::Tab::Tools(8)),
-        (true, K::S) => Save,
-        (true, K::E) => Export,
-        (true, K::Z) if shift => Redo,
-        (true, K::Z) => Undo,
-        (true, K::Y) => Redo,
-        (true, K::D) => Duplicate,
-        (false, K::SPACE) => Play,
-        (false, K::HOME) => Stop,
-        (false, K::L) => Loop,
-        (false, K::S) => Split,
-        (false, K::G) => Snap,
-        (false, K::F) => Fit,
-        (false, K::DELETE | K::BACKSPACE) => Delete,
-        (false, K::NUM_1) => Tab(crate::bridge::Tab::Devices),
-        (false, K::NUM_2) => Tab(crate::bridge::Tab::Mixer),
-        (false, K::NUM_3) => Tab(crate::bridge::Tab::Notes),
-        (_, K::MINUS) => ZoomOut,
-        (_, K::EQUALS | K::PLUS) => ZoomIn,
-        (_, K::LEFT) => Previous,
-        (_, K::RIGHT) => Next,
-        (_, K::UP) => ScrollUp,
-        (_, K::DOWN) => ScrollDown,
-        _ => return None,
-    })
-}
-/// Piano roll keys, tried before the shortcuts above while notes are shown.
-/// Transport, file, undo and page keys keep their usual meaning.
-/// Plain arrows move the note cursor, Shift selects, Ctrl moves notes and Alt
-/// shapes them. Adding Shift to Ctrl or Alt makes a fine step or an octave.
-fn roll_key(k: K, m: Mod) -> Option<Key> {
-    use studio::Change::*;
-    use Key::*;
-    let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
-    let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
-    let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
-    let (dx, dy) = match k {
-        K::LEFT => (-1, 0),
-        K::RIGHT => (1, 0),
-        K::UP => (0, 1),
-        K::DOWN => (0, -1),
-        K::PAGEUP => (0, 12),
-        K::PAGEDOWN => (0, -12),
-        _ => (0, 0),
-    };
-    let arrow = matches!(k, K::LEFT | K::RIGHT | K::UP | K::DOWN);
-    let page = matches!(k, K::PAGEUP | K::PAGEDOWN);
-    Some(match (ctrl, alt, shift) {
-        (false, false, false) if arrow || page => Cursor(dx, dy),
-        (false, false, true) if arrow || page => Extend(dx, dy),
-        (true, false, false) if page => Scroll(-3 * dy.signum(), 0),
-        (false, true, false) if page => Scroll(0, dy.signum() * 6),
-        (true, false, _) if arrow && dx != 0 => {
-            if shift {
-                NudgeFine(dx)
-            } else {
-                Nudge(dx)
-            }
-        }
-        (true, false, _) if arrow => Transpose(if shift { dy * 12 } else { dy }),
-        (false, true, _) if arrow && dx != 0 => {
-            if shift {
-                LengthFine(dx)
-            } else {
-                Length(dx)
-            }
-        }
-        (false, true, _) if arrow => Velocity(if shift { dy } else { dy * 8 }),
-        (true, false, false) => match k {
-            K::A => All,
-            K::C => Copy,
-            K::X => Cut,
-            K::V => Paste,
-            K::D => Duplicate,
-            K::HOME => Edge(false),
-            K::END => Edge(true),
-            K::MINUS | K::KP_MINUS => Height(-1),
-            K::EQUALS | K::PLUS | K::KP_PLUS => Height(1),
-            _ => return None,
-        },
-        (true, false, true) => match k {
-            K::EQUALS | K::PLUS => Height(1),
-            _ => return None,
-        },
-        (false, false, _) => match k {
-            K::TAB => Pick(if shift { -1 } else { 1 }),
-            K::N => Join(if shift { -1 } else { 1 }),
-            K::RETURN | K::KP_ENTER if shift => Toggle,
-            K::RETURN | K::KP_ENTER => Insert,
-            K::DELETE | K::BACKSPACE => Delete,
-            K::ESCAPE => Escape,
-            K::Q => Quantize(!shift, shift),
-            K::V => Ramp,
-            K::LEFTBRACKET => Grid(-1),
-            K::RIGHTBRACKET => Grid(1),
-            K::T => Tool,
-            K::P if shift => Audition,
-            K::P => Listen,
-            K::J => Locate,
-            K::H => Help,
-            K::F => Fit,
-            K::M if !shift => Operate(Mute),
-            K::C => Operate(Chance(if shift { 1 } else { -1 })),
-            K::E => Operate(Repeats(if shift { -1 } else { 1 })),
-            K::O => Operate(When(if shift { -1 } else { 1 })),
-            K::I if shift => Effects,
-            K::I => Operators,
-            K::MINUS | K::KP_MINUS => Zoom(-1),
-            K::EQUALS | K::PLUS | K::KP_PLUS => Zoom(1),
-            _ => return None,
-        },
-        (false, true, false) if k == K::Q => Quantize(true, true),
-        _ => return None,
-    })
 }
 /// Where the pointer is in the window, also during a drag from outside.
 fn pointer(w: &Window) -> (f32, f32) {
@@ -261,6 +124,8 @@ fn report(app: &mut Studio, r: Result<()>) {
 fn run() -> Result<()> {
     let path = std::env::args_os().nth(1).map(PathBuf::from);
     let mut app = Studio::new(path.as_deref())?;
+    let folder = |name| std::env::var_os(name).map(PathBuf::from);
+    app.load_keys(Keymap::place(folder("XDG_CONFIG_HOME"), folder("HOME")));
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
     let video = sdl.video().map_err(|e| anyhow!(e))?;
     let attrs = video.gl_attr();
@@ -314,8 +179,8 @@ fn run() -> Result<()> {
     let text_input = video.text_input();
     text_input.stop();
     'running: loop {
-        if app.library_typing() != text_input.is_active() {
-            if app.library_typing() {
+        if app.typing() != text_input.is_active() {
+            if app.typing() {
                 text_input.start()
             } else {
                 text_input.stop()
@@ -363,88 +228,36 @@ fn run() -> Result<()> {
                     }
                     Ok(())
                 }
-                Event::TextInput { text, .. } if app.library_typing() => app.library_text(&text),
-                Event::KeyDown {
-                    keycode: Some(K::ESCAPE),
-                    ..
-                } if app.library_active() => app.library_text("\u{1b}"),
-                Event::KeyDown {
-                    keycode: Some(k),
-                    repeat,
-                    ..
-                } if app.library_typing() => match k {
-                    K::BACKSPACE => app.library_text("\u{8}"),
-                    K::RETURN | K::KP_ENTER if !repeat => app.library_text("\n"),
-                    _ => Ok(()),
-                },
+                // Alt with a key is a shortcut. AltGr, on the right, types.
+                Event::TextInput { text, .. }
+                    if app.typing() && !m.intersects(Mod::LALTMOD | Mod::LCTRLMOD) =>
+                {
+                    app.type_text(&text)
+                }
                 Event::DropFile { filename, .. } => {
                     // No motion is reported while something is dragged in.
                     let (x, y) = pointer(&window);
                     app.motion(x / scale, y / scale);
                     app.drop_file(Path::new(&filename))
                 }
+                // Every key goes through the registry in studio/commands.rs.
                 Event::KeyDown {
-                    keycode: Some(k),
+                    keycode: Some(key),
                     keymod: m,
                     repeat,
                     ..
-                } if app.roll_ready() && roll_key(k, m).is_some() => match roll_key(k, m) {
-                    Some(key) => app.roll_key(key, repeat),
-                    None => Ok(()),
-                },
-                Event::KeyDown {
-                    keycode: Some(k),
-                    keymod: m,
-                    repeat,
-                    ..
-                } if app.grid_ready() && grid_key(k, m).is_some() => match grid_key(k, m) {
-                    Some(key) => app.grid_key(key, repeat),
-                    None => Ok(()),
-                },
-                Event::KeyUp { keycode, .. } => {
-                    let r = app.roll_key_up();
-                    if matches!(keycode, Some(K::RETURN | K::KP_ENTER)) {
-                        r.and(app.grid_key_up())
-                    } else {
-                        r
-                    }
-                }
-                Event::KeyDown {
-                    keycode: Some(k),
-                    keymod: m,
-                    repeat: false,
-                    ..
-                } => {
-                    let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
-                    let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
-                    if ctrl && shift && k == K::B {
-                        app.bounce_track()
-                    } else if ctrl && shift && k == K::E {
-                        app.open_mastering()
-                    } else if shift && k == K::F4 {
-                        app.open_instrument()
-                    } else if ctrl && k == K::F4 {
-                        app.open_note_effects()
-                    } else if ctrl && k == K::F6 {
-                        app.open_routing()
-                    } else if ctrl && k == K::B {
-                        app.library_open(0)
-                    } else if ctrl && shift && k == K::S {
-                        app.library_open(1)
-                    } else if ctrl && k == K::F2 {
-                        app.library_open(if shift { 3 } else { 2 })
-                    } else if let Some(a) = shortcut(k, m) {
-                        app.keyboard(a)
-                    } else {
-                        Ok(())
-                    }
-                }
+                } => app.key(Chord::of(key, m), repeat),
+                Event::KeyUp { keycode, .. } => app.key_up(keycode),
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Right,
                     x,
                     y,
                     ..
                 } => app.secondary(x as f32 / scale, y as f32 / scale),
+                Event::MouseWheel { y, .. } if app.overlay() => {
+                    app.overlay_wheel(y as f32);
+                    Ok(())
+                }
                 Event::MouseWheel {
                     x,
                     y,
@@ -506,6 +319,7 @@ fn run() -> Result<()> {
             Some(Action::Clip(..)) => 4,
             Some(Action::Seek) => 5,
             Some(Action::Grid(studio::launch::Part::Area)) => 0,
+            Some(Action::Overlay(bridge::Spot::Backdrop | bridge::Spot::Panel)) => 0,
             Some(_) => 1,
             None => 0,
         };
@@ -572,6 +386,7 @@ fn main() {
 #[cfg(test)]
 mod pixel_tests {
     use super::*;
+    use sdl2::keyboard::Keycode as K;
     use skia_safe::{surfaces, Color};
 
     #[test]
@@ -974,6 +789,114 @@ mod pixel_tests {
     }
 
     #[test]
+    fn palette_and_shortcuts_page_draw_and_take_input_at_every_size() -> Result<()> {
+        use bridge::Spot;
+        use studio::keymap::Chord;
+        let press = |app: &mut Studio, k: &str| app.key(Chord::parse(k).unwrap(), false);
+        for (window, density) in [((1440, 900), 1), ((1160, 740), 1), ((860, 560), 2)] {
+            let mut app = Studio::new(None)?;
+            let v = Viewport::new(window, (window.0 * density, window.1 * density));
+            let plain = frame(&mut app, window, density)?;
+            let overlay = |app: &Studio| -> Vec<bridge::Hit> {
+                let over = |h: &&bridge::Hit| matches!(h.action, Action::Overlay(_));
+                app.hits.iter().filter(over).copied().collect()
+            };
+            let color = |b: &skia_safe::Bitmap, x: f32, y: f32| {
+                b.get_color(((x * v.sx) as i32, (y * v.sy) as i32))
+            };
+            assert!(overlay(&app).is_empty());
+            for (open, rows, floor) in [
+                ("Ctrl+K", workspace::palette::palette_rows(v.height), 12),
+                ("Ctrl+F8", workspace::palette::editor_rows(v.height), 14),
+            ] {
+                press(&mut app, open)?;
+                let drawn = frame(&mut app, window, density)?;
+                let hits = overlay(&app);
+                // The rest is dimmed and covered, and nothing leaves the window.
+                assert_eq!(hits[0].action, Action::Overlay(Spot::Backdrop));
+                assert!(color(&drawn, 4., 400.) != color(&plain, 4., 400.));
+                assert!(app.hit(4., 4.).unwrap().action == Action::Overlay(Spot::Backdrop));
+                let row = |n: u16| {
+                    hits.iter()
+                        .find(|h| h.action == Action::Overlay(Spot::Row(n)))
+                };
+                assert!(rows >= floor, "{rows} rows at {window:?}");
+                let panel = hits[1];
+                for n in 0..rows as u16 {
+                    let h = row(n).unwrap();
+                    assert!(h.y + h.h <= panel.y + panel.h && h.h > 28.);
+                }
+                assert!(row(rows as u16).is_none());
+                for h in &hits {
+                    assert!(h.x >= 0. && h.y >= 0.);
+                    assert!(h.x + h.w <= v.width + 0.1 && h.y + h.h <= v.height + 0.1);
+                }
+                // The selected row stands out and follows the keyboard.
+                let (a, b) = (row(0).unwrap(), row(1).unwrap());
+                let left =
+                    |b: &skia_safe::Bitmap, h: &bridge::Hit| color(b, h.x + 2.5, h.y + h.h / 2.);
+                assert!(left(&drawn, a).r() > 180 && left(&drawn, b).r() < 60);
+                press(&mut app, "Down")?;
+                let next = frame(&mut app, window, density)?;
+                assert!(left(&next, a).r() < 60 && left(&next, b).r() > 180);
+                press(&mut app, "Esc")?;
+                let after = frame(&mut app, window, density)?;
+                assert!(overlay(&app).is_empty());
+                assert_eq!(color(&after, 4., 400.), color(&plain, 4., 400.));
+            }
+            // The button in the status line, then a row, both by pointer.
+            let open = studio::commands::index("help.palette") as u16;
+            let h = *app
+                .hits
+                .iter()
+                .find(|h| h.action == Action::Command(open))
+                .unwrap();
+            assert!(h.x + h.w <= v.width && h.w > 60.);
+            app.press(h.x + 5., h.y + 5.)?;
+            app.type_text("go to mixer")?;
+            frame(&mut app, window, density)?;
+            let first = Action::Overlay(Spot::Row(0));
+            let h = *app.hits.iter().find(|h| h.action == first).unwrap();
+            app.press(h.x + 30., h.y + 9.)?;
+            app.release()?;
+            assert_eq!(app.view().tab, bridge::Tab::Mixer);
+
+            // Each prompt of the shortcuts page draws its answers on top.
+            press(&mut app, "Ctrl+F8")?;
+            app.type_text("split clip")?;
+            press(&mut app, "Enter")?;
+            frame(&mut app, window, density)?;
+            press(&mut app, "Ctrl+D")?;
+            frame(&mut app, window, density)?;
+            let swap = Action::Overlay(Spot::Choice(0));
+            let h = *app.hits.iter().find(|h| h.action == swap).unwrap();
+            assert_eq!(app.hit(h.x + 9., h.y + 9.).unwrap().action, swap);
+            app.press(h.x + 9., h.y + 9.)?;
+            assert_eq!(app.view().desk.map.label("edit.split"), "Ctrl+D");
+            press(&mut app, "Esc")?;
+
+            // The card explains the control under the pointer, inside the window.
+            press(&mut app, "Ctrl+F1")?;
+            app.keyboard(Action::Tab(bridge::Tab::Tools(11)))?;
+            let before = frame(&mut app, window, density)?;
+            for i in [0, 3, 12, 15] {
+                let tool = Action::Tool(i);
+                let h = *app.hits.iter().find(|h| h.action == tool).unwrap();
+                app.motion(h.x + 5., h.y + 5.);
+                let card = frame(&mut app, window, density)?;
+                let differs = |x: i32, y: i32| card.get_color((x, y)) != before.get_color((x, y));
+                let (w, high) = (card.width(), card.height());
+                let above = (0..(h.y * v.sy) as i32 - 9)
+                    .step_by(5)
+                    .any(|y| (0..w).step_by(5).any(|x| differs(x, y)));
+                assert!(above, "no card for control {i}");
+                assert!(!(0..high).any(|y| differs(0, y) || differs(w - 1, y)));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn marked_notes_and_groove_lines_show_at_every_size() -> Result<()> {
         use studio::{
             roll::{Area, Key, Part},
@@ -1033,6 +956,31 @@ mod pixel_tests {
             assert!(red(&shifted) > 0.3 && red(&muted) < 0.1);
         }
         Ok(())
+    }
+
+    /// What a default key runs in one place.
+    fn run_of(here: studio::commands::Context, k: K, m: Mod) -> Option<studio::commands::Run> {
+        thread_local!(static MAP: Keymap = Keymap::default());
+        let i = MAP.with(|map| map.find(&[here], Chord::of(k, m)))?;
+        Some(studio::commands::registry().list[i].run)
+    }
+    /// Default key of the piano roll.
+    fn roll_key(k: K, m: Mod) -> Option<studio::roll::Key> {
+        match run_of(studio::commands::Context::Notes, k, m)? {
+            studio::commands::Run::Note(key) => Some(key),
+            _ => None,
+        }
+    }
+    /// Default key of the clip launcher.
+    fn grid_key(k: K, m: Mod) -> Option<studio::launch::Key> {
+        match run_of(studio::commands::Context::Launcher, k, m)? {
+            studio::commands::Run::Grid(key) => Some(key),
+            _ => None,
+        }
+    }
+    /// Default key that works everywhere.
+    fn shortcut(k: K, m: Mod) -> Option<studio::commands::Run> {
+        run_of(studio::commands::Context::Global, k, m)
     }
 
     #[test]
