@@ -637,7 +637,7 @@ fn stored(l: &Lane) -> impl Iterator<Item = &Curve> {
     l.curves.iter().chain(played(l).flat_map(|c| &c.curves))
 }
 /// The devices of a chain with their identities.
-pub(super) fn devices(l: &Lane) -> impl Iterator<Item = (u16, &crate::session::Device)> {
+pub(crate) fn devices(l: &Lane) -> impl Iterator<Item = (u16, &crate::session::Device)> {
     device_ids(l).into_iter().zip(&l.chain)
 }
 /// Store the identity of the device an address names, so that it lasts.

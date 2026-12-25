@@ -146,6 +146,57 @@ impl Plugin {
         self.instrument
     }
 
+    /// A plugin as another program's project describes it. Nothing is run, and
+    /// it can only be used once the user approves a file on this computer.
+    pub fn received(
+        path: PathBuf,
+        id: String,
+        label: String,
+        params: Vec<Param>,
+        state: &[u8],
+        instrument: bool,
+    ) -> Result<Self> {
+        let known = |p: &Param| {
+            [p.min, p.max, p.base, p.value]
+                .iter()
+                .all(|x| x.is_finite())
+                && p.min <= p.value
+                && p.value <= p.max
+                && p.min <= p.base
+                && p.base <= p.max
+        };
+        ensure!(
+            params.len() <= MAX_PARAMS && params.iter().all(known) && state.len() <= MAX_STATE,
+            "The plugin's settings are too large or damaged"
+        );
+        Ok(Self {
+            path,
+            id,
+            label,
+            params,
+            state: encode(state),
+            instrument,
+        })
+    }
+    /// The plugin's own opaque state.
+    pub fn state(&self) -> Result<Vec<u8>> {
+        decode(&self.state)
+    }
+    /// This plugin with the settings that `old` had, if both are the same one
+    /// and `old` only waited for a file.
+    pub fn resuming(mut self, old: Option<&Self>) -> Self {
+        if let Some(old) = old.filter(|o| o.id == self.id && !o.approved()) {
+            self.state.clone_from(&old.state);
+            for p in &mut self.params {
+                if let Some(o) = old.params.iter().find(|o| o.id == p.id) {
+                    p.base = o.base.clamp(p.min, p.max);
+                    p.value = o.value.clamp(p.min, p.max);
+                }
+            }
+        }
+        self
+    }
+
     /// Stores a parameter value for the next [`Host::open`]. Mirror it with
     /// [`Host::set`] to hear it on an instance that is already running.
     pub fn set(&mut self, id: u32, value: f64) -> Result<()> {

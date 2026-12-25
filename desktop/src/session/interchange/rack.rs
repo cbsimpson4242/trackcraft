@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! TrackCraft's own instruments and effects as devices of an exchange file.
+//! Each has a lasting name, the parameters that automation can name, and a
+//! state that brings it back exactly.
+use super::super::{notefx::Chain, *};
+use crate::audio::{
+    automation::{self, Knob, Owner, Param},
+    instruments::{self, Kind},
+    modular, routing, sound,
+};
+use serde_json::{json, Value};
+
+pub const VENDOR: &str = "TrackCraft";
+const PREFIX: &str = "com.trackcraft.";
+
+/// A device, in the order that sound passes through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    NoteFx,
+    Instrument,
+    Plugin,
+    Modular,
+    Sound,
+    /// A filter, drive or delay by its place in the chain.
+    Insert(usize),
+    Quick,
+    Motion,
+    /// The gain and pan curves ahead of the devices.
+    Envelope,
+    Room,
+    Sidechain,
+}
+impl Unit {
+    pub fn id(self) -> String {
+        let name = match self {
+            Self::NoteFx => "note-effects",
+            Self::Instrument => "instrument",
+            Self::Plugin => "plug-in",
+            Self::Modular => "modular",
+            Self::Sound => "sound",
+            Self::Insert(_) => "insert",
+            Self::Quick => "quick-filter",
+            Self::Motion => "motion",
+            Self::Envelope => "envelope",
+            Self::Room => "room",
+            Self::Sidechain => "sidechain",
+        };
+        format!("{PREFIX}{name}")
+    }
+    /// The first of its kind. The place of an insert is counted elsewhere.
+    pub fn of(id: &str) -> Option<Self> {
+        [
+            Self::NoteFx,
+            Self::Instrument,
+            Self::Modular,
+            Self::Sound,
+            Self::Insert(0),
+            Self::Quick,
+            Self::Motion,
+            Self::Envelope,
+            Self::Room,
+            Self::Sidechain,
+        ]
+        .into_iter()
+        .find(|u| u.id() == id)
+    }
+    /// Role in an exchange file.
+    pub fn role(self, l: Option<&Lane>) -> &'static str {
+        let played = l.is_some_and(|l| l.sequence.is_some() || !l.notes.is_empty());
+        match self {
+            Self::NoteFx => "noteFX",
+            Self::Instrument => "instrument",
+            Self::Modular if played => "instrument",
+            _ => "audioFX",
+        }
+    }
+    fn holds(self, l: Option<&Lane>, p: &Param) -> bool {
+        match (self, p) {
+            (Self::Instrument, p) => p.played(),
+            (Self::Plugin, Param::Plugin { .. })
+            | (Self::Modular, Param::Node { .. })
+            | (Self::Sound, Param::Module { .. } | Param::Macro(_))
+            | (Self::Quick, Param::Insert { device: 0, .. })
+            | (Self::Motion, Param::Tremolo | Param::AutoPan)
+            | (Self::Envelope, Param::Gain | Param::Pan)
+            | (Self::Room, Param::Room)
+            | (Self::Sidechain, Param::Sidechain(_)) => true,
+            (Self::Insert(i), Param::Insert { device, .. }) if *device != 0 => l
+                .and_then(|l| automation::devices(l).nth(i))
+                .is_some_and(|d| d.0 == *device),
+            _ => false,
+        }
+    }
+}
+
+/// The parameters of one device, in an order that depends on its state alone.
+pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
+    let lane = match owner {
+        Owner::Track(i) => s.tracks.get(i).map(|t| &t.lane),
+        _ => None,
+    };
+    let mut all = automation::list(s, owner);
+    if let (Unit::Room, Some(_)) = (unit, lane) {
+        return vec![Param::Room];
+    }
+    all.retain(|p| unit.holds(lane, p));
+    all
+}
+
+/// The devices a track has, with whether each is on.
+pub fn of_lane(t: &Track, envelope: bool) -> Vec<(Unit, bool)> {
+    let l = &t.lane;
+    let mut out = vec![];
+    if let Ok(seq) = t.sequence() {
+        if !seq.fx.is_empty() {
+            out.push((Unit::NoteFx, true));
+        }
+        out.push((Unit::Instrument, true));
+    }
+    if envelope {
+        out.push((Unit::Envelope, true));
+    }
+    if l.plugin.is_some() {
+        out.push((Unit::Plugin, !l.bypass));
+    }
+    if l.modular != modular::Patch::default() {
+        out.push((Unit::Modular, l.modular.enabled));
+    }
+    if l.sound != sound::Patch::default() {
+        out.push((Unit::Sound, l.sound.enabled));
+    }
+    if l.fx != Fx::Dry {
+        out.push((Unit::Quick, true));
+    }
+    out.extend((l.chain.iter().enumerate()).map(|(i, d)| (Unit::Insert(i), d.enabled)));
+    let clips = l.clips.iter().chain(l.slots.iter().flatten().flatten());
+    let curves: Vec<_> = l
+        .curves
+        .iter()
+        .chain(clips.flat_map(|c| &c.curves))
+        .collect();
+    let has = |f: fn(&Param) -> bool| curves.iter().any(|c| f(&c.param));
+    if l.depth != 0. || l.pan_depth != 0. || has(|p| matches!(p, Param::Tremolo | Param::AutoPan)) {
+        out.push((Unit::Motion, true));
+    }
+    if l.send != 0. || has(|p| *p == Param::Room) {
+        out.push((Unit::Room, true));
+    }
+    if l.routing.dynamics != Default::default() || has(|p| matches!(p, Param::Sidechain(_))) {
+        out.push((
+            Unit::Sidechain,
+            l.routing.dynamics.key != routing::Key::None,
+        ));
+    }
+    out
+}
+pub fn of_bus(b: &routing::Bus) -> Vec<(Unit, bool)> {
+    let mut out = vec![];
+    if b.effects != sound::Patch::default() {
+        out.push((Unit::Sound, b.effects.enabled));
+    }
+    let moves = |c: &automation::Curve| matches!(c.param, Param::Sidechain(_));
+    if b.dynamics != Default::default() || b.curves.iter().any(moves) {
+        out.push((Unit::Sidechain, b.dynamics.key != routing::Key::None));
+    }
+    out
+}
+pub fn name(t: Option<&Track>, unit: Unit) -> String {
+    let l = t.map(|t| &t.lane);
+    match unit {
+        Unit::NoteFx => "TrackCraft Note Effects".into(),
+        Unit::Instrument => {
+            let seq = t.and_then(|t| t.sequence().ok());
+            let own = seq.map_or("Synth", |s| match (s.instrument, &s.patch) {
+                (_, Some(p)) => p.kind.name(),
+                (Instrument::Drums, _) => "Drums",
+                (Instrument::Sampler, _) => "Sampler",
+                _ => "Synth",
+            });
+            format!("TrackCraft {own}")
+        }
+        Unit::Plugin => l
+            .and_then(|l| l.plugin.as_ref())
+            .map_or("Plug-in".into(), |p| p.name()),
+        Unit::Modular => "TrackCraft Modular".into(),
+        Unit::Sound => "TrackCraft Effects".into(),
+        Unit::Insert(i) => {
+            let fx = l.and_then(|l| l.chain.get(i)).map_or(Fx::Dry, |d| d.fx);
+            format!("TrackCraft {fx:?}")
+        }
+        Unit::Quick => "TrackCraft Quick Insert".into(),
+        Unit::Motion => "TrackCraft Motion".into(),
+        Unit::Envelope => "TrackCraft Envelope".into(),
+        Unit::Room => "TrackCraft Room Send".into(),
+        Unit::Sidechain => "TrackCraft Sidechain".into(),
+    }
+}
+
+/// What brings a device back. `samples` names the files of the track's bank,
+/// and `source` the one of a simple sampler.
+pub fn state(t: &Track, unit: Unit, samples: &[String], source: Option<&str>) -> Result<Value> {
+    let l = &t.lane;
+    Ok(match unit {
+        Unit::NoteFx => json!({ "chain": t.sequence()?.fx }),
+        Unit::Instrument => {
+            let mut seq = t.sequence()?;
+            seq.notes.clear();
+            seq.fx = Chain::default();
+            json!({
+                "sequence": seq,
+                "voice": l.voice,
+                "swing": l.swing,
+                "pattern": l.notes,
+                "samples": samples,
+                "source": source,
+            })
+        }
+        Unit::Plugin => json!({}),
+        Unit::Modular => json!({ "patch": l.modular }),
+        Unit::Sound => json!({ "patch": l.sound }),
+        Unit::Insert(i) => json!({ "device": l.chain.get(i).context("Missing device")? }),
+        Unit::Quick => json!({ "fx": l.fx, "cutoff": l.cutoff }),
+        Unit::Motion => json!({
+            "tremolo": l.depth, "pan": l.pan_depth, "period": l.period
+        }),
+        Unit::Envelope => json!({}),
+        Unit::Room => json!({ "send": l.send }),
+        Unit::Sidechain => json!({ "dynamics": l.routing.dynamics }),
+    })
+}
+pub fn bus_state(b: &routing::Bus, unit: Unit) -> Value {
+    match unit {
+        Unit::Sound => json!({ "patch": b.effects }),
+        _ => json!({ "dynamics": b.dynamics }),
+    }
+}
+
+/// How notes are played, once an instrument's state has been read.
+#[derive(Clone, Debug)]
+pub struct Player {
+    pub seq: Sequence,
+    pub voice: Voice,
+    pub swing: u8,
+    /// Notes of a classic one-bar pattern.
+    pub pattern: Vec<(u8, u8, u8)>,
+    pub samples: Vec<String>,
+    pub source: Option<String>,
+}
+impl Player {
+    /// For notes from elsewhere, at a tempo.
+    pub fn plain(bpm: u32) -> Self {
+        Self {
+            seq: Sequence::new(bpm, 1),
+            voice: Voice::Saw,
+            swing: 0,
+            pattern: vec![],
+            samples: vec![],
+            source: None,
+        }
+    }
+    pub fn read(state: &Value) -> Result<Self> {
+        let get = |name: &str| state.get(name).cloned().unwrap_or(Value::Null);
+        let player = Self {
+            seq: serde_json::from_value(get("sequence"))?,
+            voice: serde_json::from_value(get("voice"))?,
+            swing: serde_json::from_value(get("swing"))?,
+            pattern: serde_json::from_value(get("pattern"))?,
+            samples: serde_json::from_value(get("samples"))?,
+            source: serde_json::from_value(get("source"))?,
+        };
+        ensure!(
+            player.seq.valid()
+                && player.seq.notes.is_empty()
+                && player.swing <= 60
+                && player.samples.len() <= bank::MAX_SAMPLES
+                && edits::valid_notes(&player.pattern),
+            "Invalid instrument settings"
+        );
+        Ok(player)
+    }
+    /// The closest sound to a General MIDI program, counted from zero.
+    pub fn program(&mut self, program: u8) {
+        const FAMILIES: [(Kind, &str); 16] = [
+            (Kind::Fm, "Electric piano"),
+            (Kind::Fm, "Glass bell"),
+            (Kind::Organ, "Full drawbars"),
+            (Kind::Polysynth, "Pluck"),
+            (Kind::Polysynth, "Deep bass"),
+            (Kind::Phase, "Bright strings"),
+            (Kind::Phase, "Bright strings"),
+            (Kind::Polysynth, "Soft brass"),
+            (Kind::Wavetable, "Reed lead"),
+            (Kind::Phase, "Hollow lead"),
+            (Kind::Polysynth, "Sync lead"),
+            (Kind::Polysynth, "Warm pad"),
+            (Kind::Wavetable, "Moving pad"),
+            (Kind::Polysynth, "Pluck"),
+            (Kind::Fm, "Metal strike"),
+            (Kind::Polysynth, "Wind"),
+        ];
+        let (kind, name) = FAMILIES[usize::from(program.min(127)) / 8];
+        let all = instruments::factory(kind);
+        if let Some(p) = all.into_iter().find(|p| p.name == name) {
+            self.seq.play_with(p);
+        }
+    }
+}
+
+/// Put a device back on a track. Instruments and note effects are read before
+/// the track exists, with its notes.
+pub fn restore(l: &mut Lane, unit: Unit, on: bool, state: &Value) -> Result<()> {
+    let get = |name: &str| state.get(name).cloned().unwrap_or(Value::Null);
+    match unit {
+        Unit::NoteFx | Unit::Instrument | Unit::Plugin | Unit::Envelope => {}
+        Unit::Modular => {
+            let mut p: modular::Patch = serde_json::from_value(get("patch"))?;
+            ensure!(p.valid(), "Invalid modular patch");
+            p.enabled = on;
+            l.modular = p;
+        }
+        Unit::Sound => l.sound = effects(state, on)?,
+        Unit::Insert(_) => {
+            let mut d: Device = serde_json::from_value(get("device"))?;
+            d.enabled = on;
+            let mut test = l.clone();
+            test.chain.push(d);
+            ensure!(test.valid_studio_settings(), "Invalid insert settings");
+            *l = test;
+        }
+        Unit::Quick => {
+            let cutoff: f64 = serde_json::from_value(get("cutoff"))?;
+            ensure!((30. ..=20000.).contains(&cutoff), "Invalid filter settings");
+            (l.fx, l.cutoff) = (serde_json::from_value(get("fx"))?, cutoff);
+        }
+        Unit::Motion => {
+            let mut test = l.clone();
+            test.depth = serde_json::from_value(get("tremolo"))?;
+            test.pan_depth = serde_json::from_value(get("pan"))?;
+            test.period = serde_json::from_value(get("period"))?;
+            ensure!(test.valid_studio_settings(), "Invalid motion settings");
+            *l = test;
+        }
+        Unit::Room => {
+            let send: f64 = serde_json::from_value(get("send"))?;
+            ensure!((0. ..=1.).contains(&send), "Invalid room send");
+            l.send = send;
+        }
+        Unit::Sidechain => l.routing.dynamics = dynamics(state)?,
+    }
+    Ok(())
+}
+pub fn effects(state: &Value, on: bool) -> Result<sound::Patch> {
+    let patch = state.get("patch").cloned().unwrap_or(Value::Null);
+    let mut p: sound::Patch = serde_json::from_value(patch)?;
+    ensure!(p.valid(), "Invalid effect settings");
+    p.enabled = on;
+    Ok(p)
+}
+pub fn dynamics(state: &Value) -> Result<routing::Dynamics> {
+    let d = state.get("dynamics").cloned().unwrap_or(Value::Null);
+    let d: routing::Dynamics = serde_json::from_value(d)?;
+    ensure!(d.valid(), "Invalid sidechain settings");
+    Ok(d)
+}
+
+/// A setting of one of the exchange format's own devices.
+pub type Setting = (&'static str, f64);
+/// Equalizers, compressors, gates and limiters that every program knows, as a
+/// module. Settings outside its range are held at the end of it.
+pub fn known(kind: sound::Kind, settings: &[Setting]) -> sound::Module {
+    let mut m = sound::Module::new(kind);
+    for (name, value) in settings {
+        let i = kind.specs().iter().position(|s| s.name == *name);
+        if let Some((i, spec)) = i.and_then(|i| Some((i, kind.specs().get(i)?))) {
+            m.params[i] = spec.value(spec.norm(*value as f32));
+        }
+    }
+    m
+}
+/// The plain value that an insert's knob had, for other programs to show.
+pub fn shown(s: &Session, owner: Owner, p: &Param) -> Option<(String, f32)> {
+    let info = automation::info(s, owner, p)?;
+    let value = automation::read(s, owner, p)?;
+    let name = match p {
+        Param::Insert { knob, .. } if *knob != Knob::Amount => info.name,
+        _ => info.label(),
+    };
+    Some((name, value))
+}

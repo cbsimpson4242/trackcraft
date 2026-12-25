@@ -100,11 +100,12 @@ impl Studio {
             );
             self.mix.classes = list;
             let midi = self.now.session.tracks[track].sequence().is_ok();
-            let index = self
-                .mix
-                .classes
+            let waiting = self.now.session.tracks[track].lane.plugin.as_ref();
+            let classes = &self.mix.classes;
+            let index = classes
                 .iter()
-                .position(|p| p.instrument() == midi)
+                .position(|p| waiting.is_some_and(|w| w.id() == p.id()))
+                .or_else(|| classes.iter().position(|p| p.instrument() == midi))
                 .unwrap_or(0);
             self.apply_class(track, index)?;
         }
@@ -125,7 +126,9 @@ impl Studio {
         self.mix.class = index;
         let label = plugin.name();
         self.change(|s, _, _| {
-            s.tracks[track].lane.plugin = Some(plugin);
+            // An imported project may have settings waiting for this plug-in.
+            let old = s.tracks[track].lane.plugin.take();
+            s.tracks[track].lane.plugin = Some(plugin.resuming(old.as_ref()));
             s.tracks[track].lane.bypass = false;
             Ok(())
         })?;
