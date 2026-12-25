@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Convolution reverb. Impulses are worked out from a few numbers here or
+//! come from a file of the user's, which is then stored with the sound.
+use super::{
+    conv::{Convolver, Kernel},
+    kit::{bessel, choice, on, Cell, Dice, Tape},
+    *,
+};
+use serde::{de::Error, Deserializer, Serializer};
+use std::sync::{Mutex, Weak};
+
+/// Longest impulse taken from a file, in frames, and after stretching.
+pub const LONGEST: usize = RATE as usize * 10;
+const STRETCHED: usize = RATE as usize * 20;
+/// Built-in impulses, all made by `generate`. The last is the user's own.
+pub const IMPULSES: &[&str] = &[
+    "Ambience",
+    "Room",
+    "Chamber",
+    "Hall",
+    "Cathedral",
+    "Plate",
+    "Spring",
+    "Bloom",
+    "File",
+];
+pub const FILE: usize = IMPULSES.len() - 1;
+
+pub(super) const SPECS: &[Spec] = &[
+    lin("Mix", 0., 1., 0.3, Percent),
+    pick("Impulse", IMPULSES, 3).fixed(),
+    lin("Start", 0., 0.95, 0., Percent).fixed(),
+    lin("End", 0.05, 1., 1., Percent).fixed(),
+    log("Stretch", 0.25, 4., 1., Percent).fixed(),
+    lin("Reverse", 0., 1., 0., Switch).fixed(),
+    lin("Fade", 0., 1., 0., Percent).fixed(),
+    lin("Pre-delay", 0., 500., 0., Ms),
+    lin("Width", 0., 1.5, 1., Percent),
+    log("Low cut", 20., 2000., 20., Hz),
+    log("High cut", 1000., 20000., 20000., Hz),
+    lin("Gain", -24., 24., 0., Db),
+];
+
+/// A recording of a space: interleaved stereo at the engine's rate.
+#[derive(Clone)]
+pub struct Impulse {
+    pub name: String,
+    pcm: Arc<[f32]>,
+}
+impl std::fmt::Debug for Impulse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Impulse {:?}, {} frames", self.name, self.frames())
+    }
+}
+impl PartialEq for Impulse {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && (Arc::ptr_eq(&self.pcm, &other.pcm) || self.pcm[..] == other.pcm[..])
+    }
+}
+/// Frames that share one scale in a stored impulse. Sixteen bits then serve
+/// the end of a tail as well as its beginning.
+const GROUP: usize = 512;
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    name: String,
+    frames: usize,
+    /// Base64: for each group its scale, then its samples in 16 bits.
+    pcm: String,
+}
+impl Serialize for Impulse {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut bytes = Vec::with_capacity(self.pcm.len() * 2 + self.pcm.len() / GROUP * 2 + 8);
+        for group in self.pcm.chunks(GROUP * 2) {
+            let top = group.iter().fold(0f32, |a, x| a.max(x.abs()));
+            bytes.extend(top.to_le_bytes());
+            for x in group {
+                let v = if top > 0. { x / top * 32767. } else { 0. };
+                bytes.extend((v.round() as i16).to_le_bytes());
+            }
+        }
+        Stored {
+            name: self.name.clone(),
+            frames: self.frames(),
+            pcm: encode(&bytes),
+        }
+        .serialize(s)
+    }
+}
+impl<'de> Deserialize<'de> for Impulse {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let stored = Stored::deserialize(d)?;
+        let bad = || D::Error::custom("Damaged impulse");
+        if !(1..=LONGEST).contains(&stored.frames) || stored.name.chars().count() > 80 {
+            return Err(bad());
+        }
+        let bytes = decode(&stored.pcm).ok_or_else(bad)?;
+        let mut pcm = Vec::with_capacity(stored.frames * 2);
+        let mut rest = &bytes[..];
+        while pcm.len() < stored.frames * 2 {
+            let n = (stored.frames * 2 - pcm.len()).min(GROUP * 2);
+            let (head, tail) = rest.split_at_checked(4 + n * 2).ok_or_else(bad)?;
+            let top = f32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+            if !(0. ..=RAIL).contains(&top) {
+                return Err(bad());
+            }
+            let samples = head[4..].chunks_exact(2);
+            pcm.extend(samples.map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32767. * top));
+            rest = tail;
+        }
+        if !rest.is_empty() {
+            return Err(bad());
+        }
+        Ok(Self {
+            name: stored.name,
+            pcm: pcm.into(),
+        })
+    }
+}
+const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+fn encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for part in bytes.chunks(3) {
+        let n = part
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= part.len() {
+                DIGITS[(n >> (18 - 6 * i)) as usize & 63] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+fn decode(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim_end_matches('=').as_bytes();
+    let mut values = [255u8; 256];
+    for (i, d) in DIGITS.iter().enumerate() {
+        values[*d as usize] = i as u8;
+    }
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    for part in text.chunks(4) {
+        let mut n = 0u32;
+        for (i, c) in part.iter().enumerate() {
+            let v = values[*c as usize];
+            if v == 255 {
+                return None;
+            }
+            n |= (v as u32) << (18 - 6 * i);
+        }
+        if part.len() == 1 {
+            return None;
+        }
+        out.extend(&n.to_be_bytes()[1..part.len()]);
+    }
+    Some(out)
+}
+
+impl Impulse {
+    /// From interleaved stereo at 48 kHz. Silence before the first sound and
+    /// anything past the longest length is cut off.
+    pub fn new(name: &str, pcm: &[f32]) -> Result<Self> {
+        let top = pcm.iter().fold(0f32, |a, x| a.max(x.abs()));
+        ensure!(
+            top.is_finite() && top > 1e-6,
+            "This file holds no impulse to use"
+        );
+        let first = pcm.iter().position(|x| x.abs() > top * 1e-3).unwrap_or(0) / 2;
+        let end = (pcm.len() / 2).min(first + LONGEST);
+        // Kept near full scale, so the stored form loses nothing.
+        let pcm: Vec<f32> = pcm[first * 2..end * 2].iter().map(|x| x / top).collect();
+        Ok(Self {
+            name: name.chars().take(80).collect(),
+            pcm: pcm.into(),
+        })
+    }
+    pub fn frames(&self) -> usize {
+        self.pcm.len() / 2
+    }
+    pub fn pcm(&self) -> &[f32] {
+        &self.pcm
+    }
+}
+
+/// The impulse a module uses, trimmed, turned round, stretched and faded.
+pub fn shape(m: &Module) -> Vec<f32> {
+    let p = &m.params;
+    let which = choice(p[1]);
+    let made;
+    let source: &[f32] = match &m.impulse {
+        Some(i) if which == FILE => i.pcm(),
+        _ if which >= FILE => return vec![],
+        _ => {
+            made = air(generate(which));
+            &made
+        }
+    };
+    let frames = source.len() / 2;
+    let from = (p[2] as f64 * frames as f64) as usize;
+    let to = ((p[3] as f64 * frames as f64) as usize).clamp(from + 1, frames.max(from + 1));
+    let mut cut = source[from.min(frames) * 2..to.min(frames) * 2].to_vec();
+    let n = cut.len() / 2;
+    // Cut edges get a short fade, so trimming never clicks.
+    let edge = (n / 2).min(96);
+    for i in 0..edge {
+        let g = i as f32 / edge as f32;
+        for ch in 0..2 {
+            if from > 0 {
+                cut[i * 2 + ch] *= g;
+            }
+            if to < frames {
+                cut[(n - 1 - i) * 2 + ch] *= g;
+            }
+        }
+    }
+    let mut out = if p[4] == 1. {
+        cut
+    } else {
+        stretch(&cut, p[4] as f64)
+    };
+    let n = out.len() / 2;
+    if p[6] > 0. {
+        // From untouched to sixty decibels down at the end.
+        for (i, f) in out.chunks_exact_mut(2).enumerate() {
+            let g = amp(-60. * p[6] * i as f32 / n as f32);
+            f[0] *= g;
+            f[1] *= g;
+        }
+    }
+    if on(p[5]) {
+        for i in 0..n / 2 {
+            out.swap(i * 2, (n - 1 - i) * 2);
+            out.swap(i * 2 + 1, (n - 1 - i) * 2 + 1);
+        }
+    }
+    // Noise comes out as loud as it went in.
+    let power: f64 = out.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / 2.;
+    let gain = (1. / power.max(1e-12).sqrt()) as f32;
+    out.iter_mut().for_each(|x| *x *= gain);
+    out
+}
+/// Longer and lower or shorter and higher, like tape, without aliases.
+fn stretch(x: &[f32], ratio: f64) -> Vec<f32> {
+    const REACH: f64 = 12.;
+    let frames = x.len() / 2;
+    let n = ((frames as f64 * ratio) as usize).clamp(1, STRETCHED);
+    let cut = ratio.min(1.);
+    let reach = REACH / cut;
+    // One side of the windowed sinc, in fine steps.
+    let table: Vec<f64> = (0..=REACH as usize * 256 + 1)
+        .map(|i| {
+            let t = i as f64 / 256.;
+            let a = std::f64::consts::PI * t;
+            let s = if t == 0. { 1. } else { a.sin() / a };
+            s * bessel(8. * (1. - (t / REACH).powi(2)).max(0.).sqrt()) / bessel(8.)
+        })
+        .collect();
+    let mut out = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let at = i as f64 / ratio;
+        let from = (at - reach).ceil().max(0.) as usize;
+        let to = ((at + reach).floor() as usize).min(frames - 1);
+        let mut sum = [0f64; 2];
+        for k in from..=to {
+            let t = (at - k as f64).abs() * cut * 256.;
+            let j = t as usize;
+            if j + 1 < table.len() {
+                let h = table[j] + (table[j + 1] - table[j]) * (t - j as f64);
+                sum[0] += h * x[k * 2] as f64;
+                sum[1] += h * x[k * 2 + 1] as f64;
+            }
+        }
+        out.extend(sum.map(|v| (v * cut) as f32));
+    }
+    out
+}
+
+/// No space holds a constant pressure, so take out what noise has of it.
+fn air(mut h: Vec<f32>) -> Vec<f32> {
+    let mut cells = [Cell::default(); 2];
+    cells
+        .iter_mut()
+        .for_each(|c| c.plain(true, 30., std::f64::consts::FRAC_1_SQRT_2));
+    for f in h.chunks_exact_mut(2) {
+        for (ch, x) in f.iter_mut().enumerate() {
+            *x = cells.iter_mut().fold(*x as f64, |x, c| c.run(ch, x)) as f32;
+        }
+    }
+    h
+}
+/// Built-in impulses: noise that decays faster the higher it is, behind a
+/// pattern of reflections, or an impulse sent through many allpasses.
+fn generate(which: usize) -> Vec<f32> {
+    struct Room {
+        /// Decay to -60 dB in the middle and in the treble, build-up of the
+        /// tail and first reflections, all in seconds, and how many of those.
+        decay: f64,
+        treble: f64,
+        rise: f64,
+        span: f64,
+        early: usize,
+        bright: f64,
+    }
+    let room = |decay, treble, rise, span, early, bright| Room {
+        decay,
+        treble,
+        rise,
+        span,
+        early,
+        bright,
+    };
+    let r = match which {
+        0 => room(0.3, 0.15, 0.002, 0.03, 14, 9000.),
+        1 => room(0.6, 0.3, 0.006, 0.05, 12, 7000.),
+        2 => room(1.2, 0.8, 0.01, 0.06, 16, 9000.),
+        3 => room(2.6, 1.1, 0.025, 0.11, 14, 7000.),
+        4 => room(6., 1.8, 0.08, 0.18, 12, 5000.),
+        5 => return plate(),
+        6 => return spring(),
+        _ => room(2.2, 1.2, 0.9, 0., 0, 8000.),
+    };
+    let n = (r.decay * 1.15 * RATE as f64) as usize;
+    let mut out = vec![0f32; n * 2];
+    for ch in 0..2 {
+        let mut dice = Dice::new(715 + which as u32 * 31 + ch as u32 * 7919);
+        let mut low = [0f64; 2];
+        for i in 0..n {
+            let t = i as f64 / RATE as f64;
+            // The cutoff falls so that the treble is gone in its own time.
+            let octaves = t * (1. / r.treble - 1. / r.decay) * 3.;
+            let hz = (r.bright / 2f64.powf(octaves)).max(250.);
+            let a = 1. - (-std::f64::consts::TAU * hz / RATE as f64).exp();
+            low[0] += (dice.roll() as f64 - low[0]) * a;
+            low[1] += (low[0] - low[1]) * a;
+            let rise = 1. - (-t / r.rise).exp();
+            let level = (-6.907_755 * t / r.decay).exp() * rise;
+            // Filtered noise is quieter, so make up for what was taken.
+            out[i * 2 + ch] = (low[1] * level / a.sqrt()) as f32;
+        }
+        for k in 0..r.early {
+            let share = (k as f64 + 0.5 + 0.4 * dice.roll() as f64) / r.early as f64;
+            let at = (share * share.sqrt() * r.span * RATE as f64) as usize;
+            let level = 1.6 * (-2.5 * share).exp() * dice.roll().signum() as f64;
+            // Walls take treble, so later reflections are duller.
+            for (j, h) in [0.2, 0.6, 0.2].into_iter().enumerate() {
+                let h = if share < 0.25 { [0., 1., 0.][j] } else { h };
+                out[(at + j).min(n - 1) * 2 + ch] += (level * h) as f32;
+            }
+        }
+    }
+    taper(&mut out);
+    out
+}
+fn taper(out: &mut [f32]) {
+    let n = out.len() / 2;
+    let edge = n / 10;
+    for i in 0..edge {
+        let g = (i as f32 / edge as f32).powi(2);
+        out[(n - 1 - i) * 2] *= g;
+        out[(n - 1 - i) * 2 + 1] *= g;
+    }
+}
+/// Highs run ahead of lows in a steel sheet: dense at once, bright, with a
+/// slight downward sweep.
+fn plate() -> Vec<f32> {
+    let n = RATE as usize * 2;
+    let mut out = vec![0f32; n * 2];
+    for ch in 0..2 {
+        let mut dice = Dice::new(4242 + ch as u32 * 977);
+        let mut x = vec![0f32; n];
+        for i in 0..n {
+            let t = i as f32 / RATE;
+            x[i] = dice.roll() * (-6.9 * t / 1.9).exp() * (1. - (-t / 0.0015).exp());
+        }
+        sweep(&mut x, 0.62, 90);
+        let mut high = 0f32;
+        for i in 0..n {
+            // A little less bass than treble.
+            high += (x[i] - high) * 0.012;
+            out[i * 2 + ch] = x[i] - high * 0.8;
+        }
+    }
+    taper(&mut out);
+    out
+}
+/// A chain of first order allpasses delays low frequencies more.
+fn sweep(x: &mut [f32], a: f32, count: usize) {
+    for _ in 0..count {
+        let mut z = 0f32;
+        for v in x.iter_mut() {
+            let y = -a * *v + z;
+            z = *v + a * y;
+            *v = y;
+        }
+    }
+}
+/// Echoes along a coil, each more smeared than the last.
+fn spring() -> Vec<f32> {
+    let n = RATE as usize * 5 / 2;
+    let mut out = vec![0f32; n * 2];
+    for ch in 0..2 {
+        for (k, (seconds, level)) in [(0.0331, 1.), (0.0413, 0.8), (0.0477, 0.6)]
+            .into_iter()
+            .enumerate()
+        {
+            let step = ((seconds + ch as f64 * 0.0013) * RATE as f64) as usize;
+            let mut x = vec![0f32; n];
+            let mut at = 0;
+            let mut sign = 1.;
+            while at < n {
+                let t = at as f32 / RATE;
+                x[at] = level as f32 * sign * (-6.9 * t / 2.2).exp();
+                sign = -sign;
+                at += step;
+            }
+            sweep(&mut x, 0.7, 60);
+            let mut low = [0f32; 2];
+            for i in 0..n {
+                low[0] += (x[i] - low[0]) * 0.42;
+                low[1] += (low[0] - low[1]) * 0.42;
+                let pan = if (k + ch) % 2 == 0 { 1. } else { 0.7 };
+                out[i * 2 + ch] += low[1] * pan;
+            }
+        }
+        // Later echoes have been along the coil more often.
+        let mut side: Vec<f32> = out.iter().skip(ch).step_by(2).copied().collect();
+        let copy = side.clone();
+        sweep(&mut side, 0.55, 220);
+        for i in 0..n {
+            let t = (i as f32 / RATE / 0.5).min(1.);
+            out[i * 2 + ch] = copy[i] * (1. - t) + side[i] * t;
+        }
+    }
+    taper(&mut out);
+    out
+}
+
+/// Kernels in use, so an edit elsewhere never works one out again.
+type Known = (Vec<u32>, Option<Arc<[f32]>>, Weak<Kernel>);
+static KNOWN: Mutex<Vec<Known>> = Mutex::new(vec![]);
+/// Called while a sound is prepared, never from the audio thread.
+fn kernel(m: &Module) -> Arc<Kernel> {
+    let key: Vec<u32> = m.params[1..7].iter().map(|v| v.to_bits()).collect();
+    let file = m.impulse.as_ref().filter(|_| choice(m.params[1]) == FILE);
+    let file = file.map(|i| i.pcm.clone());
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    known.retain(|k| k.2.strong_count() > 0);
+    let same = |k: &&Known| {
+        k.0 == key
+            && match (&k.1, &file) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    };
+    if let Some(found) = known.iter().find(same).and_then(|k| k.2.upgrade()) {
+        return found;
+    }
+    let made = Arc::new(Kernel::new(&shape(m)));
+    known.push((key, file, Arc::downgrade(&made)));
+    made
+}
+
+pub(super) struct Hall {
+    convolver: Box<Convolver>,
+    pre: Tape,
+    delay: f32,
+    cuts: [Cell; 2],
+    last: [f32; 2],
+    fresh: bool,
+}
+impl Hall {
+    pub fn new(m: &Module) -> Self {
+        Self {
+            convolver: Box::new(Convolver::new(kernel(m))),
+            pre: Tape::new(RATE as usize / 2 + 64),
+            delay: 0.,
+            cuts: Default::default(),
+            last: [0.; 2],
+            fresh: true,
+        }
+    }
+}
+impl Device for Hall {
+    fn tick(&mut self, p: &[f32], _: &Tick) {
+        if self.last != [p[9], p[10]] {
+            self.last = [p[9], p[10]];
+            let q = std::f64::consts::FRAC_1_SQRT_2;
+            self.cuts[0].plain(true, p[9] as f64, q);
+            self.cuts[1].cut(false, p[10] as f64, q);
+        }
+        if self.fresh {
+            self.delay = p[7];
+            self.fresh = false;
+        }
+    }
+    fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
+        let slow = pole(80.);
+        let (low, high) = (p.to[9] > 20.5, p.to[10] < 19_990.);
+        for (i, f) in buf.chunks_exact_mut(2).enumerate() {
+            self.delay += (p.to[7] - self.delay) * slow;
+            let mut x = [f[0], f[1]];
+            for ch in 0..2 {
+                let mut v = x[ch] as f64;
+                if low {
+                    v = self.cuts[0].run(ch, v);
+                }
+                if high {
+                    v = self.cuts[1].run(ch, v);
+                }
+                x[ch] = v as f32;
+            }
+            let d = self.delay * RATE / 1000.;
+            let fed = if d < 3. {
+                x
+            } else {
+                [0, 1].map(|ch| self.pre.read(d, ch))
+            };
+            self.pre.write(x);
+            let y = self.convolver.run(fed);
+            let gain = p.amp(11, i);
+            let side = (y[0] - y[1]) * 0.5 * p.get(8, i);
+            let middle = (y[0] + y[1]) * 0.5;
+            f[0] = (middle + side) * gain;
+            f[1] = (middle - side) * gain;
+        }
+        self.cuts.iter_mut().for_each(Cell::rest);
+    }
+}

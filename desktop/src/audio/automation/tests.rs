@@ -8,6 +8,8 @@ use hound::{WavReader, WavWriter};
 use std::path::Path;
 use tempfile::tempdir;
 
+mod devices;
+
 const LEN: u64 = 6000;
 const HOLD: Shape = Shape::Hold;
 const LINE: Shape = Shape::Linear;
@@ -84,7 +86,9 @@ fn rich() -> Result<Session> {
     use sound::{Kind, Module, Route, Source};
     let p = &mut l.sound;
     p.enabled = true;
-    for kind in Kind::ALL {
+    // A sound holds 32 modules. The kinds with files of their own have tests of
+    // their own below.
+    for kind in Kind::ALL.into_iter().filter(|k| !devices::own(*k)) {
         let mut m = Module::new(kind);
         // Away from neutral, so that every setting has something to do.
         let set: &[(usize, f32)] = match kind {

@@ -125,6 +125,8 @@ pub struct Item {
     pub name: String,
     pub value: String,
     pub used: bool,
+    /// Shown so that nobody looks for it in vain, but no curve can move it.
+    pub fixed: bool,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chooser {
@@ -198,10 +200,10 @@ pub(super) struct Finder {
 }
 pub(super) struct Editor {
     pub mode: usize,
-    bus: Option<u16>,
+    pub(super) bus: Option<u16>,
     /// The selected clip's own curves instead of its track's.
     clip: bool,
-    param: Param,
+    pub(super) param: Param,
     selected: Vec<u64>,
     copied: Vec<Point>,
     focus: Option<Control>,
@@ -332,6 +334,14 @@ impl Studio {
             .or_else(|| auto::read(&self.now.session, owner, param))
             .unwrap_or(0.)
     }
+    /// Where a parameter with a curve, or a hand on it, is now.
+    pub(super) fn curve_now(&self, owner: Owner, param: &Param) -> Option<f32> {
+        let s = &self.now.session;
+        let moves = || auto::points(s, owner, param).is_some_and(|p| !p.is_empty());
+        let held = self.hand_on(owner, param).is_some();
+        (held || moves() && auto::fixed(s, owner, param).is_none())
+            .then(|| self.curve_at(owner, param, self.cursor))
+    }
     /// The shape a new point gets: like the one before it.
     fn curve_shape(&self, points: &[Point], at: u64) -> Shape {
         if self.curve_scale().is_some_and(|s| s.steps() > 0) {
@@ -403,6 +413,9 @@ impl Studio {
         let name = auto::info(&self.now.session, owner, &param)
             .context("This control has no parameter to automate")?
             .label();
+        if let Some(why) = auto::fixed(&self.now.session, owner, &param) {
+            anyhow::bail!(why);
+        }
         if self.tab != Tab::Tools(10) {
             self.action(Action::Tab(Tab::Tools(10)))?;
         }
@@ -431,6 +444,23 @@ impl Studio {
         self.status = format!("{name}   •   Click the graph or press N to add a point");
         Ok(())
     }
+    /// The parameter of the control with the focus, or of the point of a graph
+    /// that the keys move.
+    pub(super) fn focused(&self) -> Option<(Owner, Param)> {
+        let tool = self.panel.focus.and_then(|i| self.parameter(Tool(i)));
+        tool.or_else(|| self.device_focus())
+    }
+    /// Why its curve cannot be shown now.
+    pub(super) fn focused_refusal(&self) -> Option<&'static str> {
+        let (owner, param) = self.focused()?;
+        let s = &self.now.session;
+        let new = auto::points(s, owner, &param).is_none();
+        auto::fixed(s, owner, &param).or_else(|| match new {
+            _ if !new => None,
+            true if self.live.running => Some(commands::LIVE),
+            _ => self.capturing().then_some(commands::TAKING),
+        })
+    }
     /// What a control on any page stands for.
     pub(super) fn parameter(&self, a: Action) -> Option<(Owner, Param)> {
         use auto::Knob;
@@ -448,6 +478,7 @@ impl Studio {
             Amount(n) => device(n, Knob::Amount),
             Feedback(n) => device(n, Knob::Feedback),
             Mix(n) => device(n, Knob::Mix),
+            Device(part) => self.device_param(part),
             Tool(i) => {
                 let track = |p| (Owner::Track(self.now.track), p);
                 match self.tab {
@@ -455,7 +486,7 @@ impl Studio {
                     Tab::Tools(3) => self.midi_param(i).map(track),
                     Tab::Tools(5) if self.routes => self.routing_param(i),
                     Tab::Tools(5) => self.mix_param(i).map(track),
-                    Tab::Tools(6) => self.sound_param(i).map(track),
+                    Tab::Tools(6) => self.sound_param(i),
                     Tab::Tools(11) => self.modular_param(i).map(track),
                     _ => None,
                 }
@@ -1203,7 +1234,7 @@ impl Studio {
                 self.finder_key(Key::Adjust(1))
             }
             Part::Turn(n) => self.finder_key(Key::Lane(n * d)),
-            Part::Focused => match self.panel.focus.and_then(|i| self.parameter(Tool(i))) {
+            Part::Focused => match self.focused() {
                 Some((owner, param)) => self.automate(owner, param),
                 None => {
                     self.action(Action::Tab(Tab::Tools(10)))?;
@@ -1437,7 +1468,11 @@ impl Studio {
                 .finder_list(&f.filter)
                 .into_iter()
                 .map(|(p, i)| Item {
-                    value: i.scale.show(self.curve_at(owner, &p, at)),
+                    value: match auto::fixed(s, owner, &p) {
+                        Some(_) => "Cannot move".into(),
+                        None => i.scale.show(self.curve_at(owner, &p, at)),
+                    },
+                    fixed: auto::fixed(s, owner, &p).is_some(),
                     used: lanes.contains(&p),
                     group: i.group,
                     name: i.name,

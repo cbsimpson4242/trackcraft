@@ -11,7 +11,7 @@
 //!
 //! Settings of the instrument collection are not listed one by one. They come
 //! from the lists the instruments keep themselves, and `SOUND` describes them.
-use super::{clip, envelope};
+use super::{clip, device, envelope};
 use crate::{
     audio::instruments::{Kind, Unit, KNOBS},
     bridge::Action,
@@ -594,14 +594,35 @@ const TABLE: &[(Sheet, &[Row])] = &[
     (
         Sheet::Sound,
         &[
-            ("Sound", "Page", "goes back one", "Modules, modulation, sources or library"),
+            ("Sound", "Page", "goes back one", "Modules, modulation, sources, library or device"),
             ("Sound", "Track sound", "=", "Turn the sound design of this track on or off"),
+            ("Sound", "Bus sound", "=", "Turn the effects of this bus on or off"),
+            ("Sound", "Sound of", "goes back one", "Show the sound of the track, or of the next bus"),
             ("Sound", "Module", "goes back one", "Select the next module"),
             ("Sound", "Parameter", "goes back one", "Select the next setting of this module"),
             ("Module", "Power", "=", "Turn this module on or off"),
             ("Module", "Type", "goes back one", "Change what this module does"),
             ("Module", "Move", "moves it earlier", "Move this module later in the chain"),
             ("Module", "Add or remove", "removes it", "Add a module after this one"),
+            ("Device", "Power", "=", "Turn this device on or off"),
+            ("Device", "Family", "goes back one", "Choose another kind of device: tone, dynamics, space and so on"),
+            ("Device", "Type", "goes back one", "Choose the next device of this family"),
+            ("Device", "Preset", "goes back one", "Load the next factory setting of this device"),
+            ("Chain", "Add or remove", "removes it", "Add a device after this one"),
+            ("Chain", "Move", "moves it earlier", "Move this device later in the chain"),
+            ("Chain", "Edit chain", "goes back one", "Choose the part of this split to work on"),
+            ("Chain", "Add inside", "=", "Add a device to the chosen part of this split"),
+            ("Slots", "Slot", "goes back one", "Choose a slot to save or load one device"),
+            ("Slots", "Save device", "=", "Store this device in an empty slot"),
+            ("Slots", "Load device", "=", "Replace this device with the stored one"),
+            ("Slots", "Impulse file", "takes the file away", "Choose the recording of a space for the convolver"),
+            ("Slots", "Split routing", "goes back one", "Parallel, mid/side, stereo or frequency bands"),
+            ("Graph", "Plot", "=", "@device.add-band"),
+            ("Graph", "Point", "puts it back", "@device.up"),
+            ("Graph", "Open device", "=", "@go.device"),
+            ("Graph", "Device power", "opens its page", "@sound.device.power"),
+            ("Graph", "Later devices", "goes the other way", "@device.row-next"),
+            ("Graph", "Earlier devices", "goes the other way", "@device.row-previous"),
             ("Value", "Coarse", "", "Change the setting in large steps"),
             ("Value", "Fine", "", "Change the setting in small steps"),
             ("Value", "Reset", "=", "Put this setting back to its default"),
@@ -916,6 +937,18 @@ fn table() -> &'static [Control] {
             let right = if choice { "goes back one" } else { "" };
             all.push(row(Sheet::Instrument, &(group, label, right, about)));
         }
+        // Settings of the sound devices, from the lists they keep themselves.
+        for (label, kinds, right) in device::settings() {
+            let first: Vec<_> = kinds.iter().take(3).map(|k| k.name()).collect();
+            let more = match kinds.len().saturating_sub(3) {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            // The table lives as long as the program.
+            let about = format!("Setting of {}{more}", first.join(", "));
+            let about = Box::leak(about.into_boxed_str());
+            all.push(row(Sheet::Sound, &(device::GROUP, label, right, about)));
+        }
         all
     })
 }
@@ -942,6 +975,18 @@ pub fn row_of(a: Action) -> Option<Control> {
             },
         ),
         Action::Curve => (Sheet::Automation, "Graph"),
+        Action::Device(part) => (
+            Sheet::Sound,
+            match part {
+                device::Part::Plot => "Plot",
+                device::Part::Handle(_) => "Point",
+                device::Part::Open(_) => "Open device",
+                device::Part::Power(_) => "Device power",
+                device::Part::Scroll(1) => "Later devices",
+                device::Part::Scroll(_) => "Earlier devices",
+                device::Part::Row => return None,
+            },
+        ),
         Action::Wave(part) => (
             Sheet::Audio,
             match part {

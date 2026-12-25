@@ -27,6 +27,13 @@ use trackcraft_native::{
     room::{Kernel, Room},
 };
 
+pub(super) mod align;
+#[cfg(test)]
+mod align_tests;
+mod edit;
+use align::Waits;
+pub use edit::{Place, Watched};
+
 pub const MAX_BUSES: usize = 32;
 pub const MAX_SENDS: usize = 16;
 pub const MAX_GAIN: f32 = 2.;
@@ -427,16 +434,20 @@ impl Strip {
         }
     }
     fn visit(&mut self, f: Visit) {
+        self.fader(f);
+        self.sends.iter_mut().flatten().for_each(&mut *f);
+        self.response.iter_mut().for_each(f);
+    }
+    /// What acts ahead of the taps behind the fader.
+    fn fader(&mut self, f: Visit) {
         f(&mut self.volume);
         f(&mut self.pan);
         self.mute.iter_mut().for_each(&mut *f);
         self.room.iter_mut().for_each(|r| f(&mut r.send));
-        self.sends.iter_mut().flatten().for_each(&mut *f);
-        self.response.iter_mut().for_each(f);
     }
-    fn matrix(&mut self, frame: u64) -> [f32; 4] {
-        let volume = self.volume.at(frame) as f64 * 2.;
-        let pan = self.pan.at(frame) as f64 * 2. - 1.;
+    fn matrix(&mut self, now: Now) -> [f32; 4] {
+        let volume = read(&mut self.volume, now) as f64 * 2.;
+        let pan = read(&mut self.pan, now) as f64 * 2. - 1.;
         if self.side != pan {
             self.side = pan;
             self.sides = pan_matrix(pan, 2);
@@ -444,11 +455,12 @@ impl Strip {
         self.sides.map(|x| (x * volume) as f32)
     }
     /// Close smoothly around mutes, ahead of every tap.
-    fn mute(&mut self, frame: u64) -> f32 {
+    fn mute(&mut self, now: Now) -> f32 {
         let Some(line) = &mut self.mute else {
             return 1.;
         };
-        let to = if line.hard(frame) >= 0.5 { 0. } else { 1. };
+        turn(line, now);
+        let to = if line.hard(now.0) >= 0.5 { 0. } else { 1. };
         let step = 1. / SOFT as f32;
         let gate = self.gate.map_or(to, |g| g + (to - g).clamp(-step, step));
         self.gate = Some(gate);
@@ -456,10 +468,26 @@ impl Strip {
     }
 }
 type Kern = std::sync::Arc<Kernel>;
-/// The timeline pieces of one block, each inside one tempo section.
-type Spans<'a> = &'a [(u64, usize, Section)];
-fn frames(spans: Spans<'_>) -> impl Iterator<Item = u64> + '_ {
-    spans.iter().flat_map(|&(at, n, _)| at..at + n as u64)
+/// A piece of the timeline inside one tempo section: where it starts, its
+/// length, the section, and how far the performance is ahead of it.
+pub(super) type Stretch = (u64, usize, Section, u64);
+/// The pieces of one block.
+type Spans<'a> = &'a [Stretch];
+/// A timeline frame, and how far the performance is ahead of it.
+#[derive(Clone, Copy)]
+struct Now(u64, u64);
+fn frames(spans: Spans<'_>) -> impl Iterator<Item = Now> + '_ {
+    spans
+        .iter()
+        .flat_map(|&(at, n, _, shift)| (at..at + n as u64).map(move |at| Now(at, shift)))
+}
+/// Let a line know when the timeline has started over.
+fn turn(line: &mut Line, now: Now) {
+    line.enter(now.0 + now.1, now.1, &automation::Scene::Arrangement);
+}
+fn read(line: &mut Line, now: Now) -> f32 {
+    turn(line, now);
+    line.at(now.0)
 }
 
 struct Node {
@@ -483,6 +511,9 @@ struct Node {
     level: [f32; 2],
     /// Deepest reduction in the last block, in dB.
     worst: f32,
+    waits: Waits,
+    /// How far the performance was ahead when the rack was last told.
+    shift: u64,
 }
 impl Node {
     fn matrix(&self) -> [f32; 4] {
@@ -498,7 +529,7 @@ impl Node {
             let wet = &mut hall.wet[..count * 2];
             wet.copy_from_slice(pre);
             for (w, at) in wet.chunks_exact_mut(2).zip(frames(spans)) {
-                let level = hall.send.at(at);
+                let level = read(&mut hall.send, at);
                 w[0] *= level;
                 w[1] *= level;
             }
@@ -566,12 +597,19 @@ pub(super) struct Router {
     tracks: usize,
     gains: [f32; BLOCK],
     silence: [f32; BLOCK * 2],
+    /// Frames the mix is behind the cursor.
+    pub lead: usize,
+    scratch: [f32; BLOCK * 2],
 }
 
 impl Router {
     /// None when nothing uses flexible routing, leaving the original mixer
     /// path untouched.
     pub fn new(s: &Session, bpm: u32) -> Result<Option<Self>> {
+        Self::wanted(s, bpm, false)
+    }
+    /// The same, or a router whether or not anything uses one.
+    pub fn wanted(s: &Session, bpm: u32, always: bool) -> Result<Option<Self>> {
         ensure!(
             s.routing.valid() && s.tracks.iter().all(|t| t.lane.routing.valid()),
             "Invalid routing"
@@ -585,7 +623,8 @@ impl Router {
             .map(|owner| automation::lines(s, owner))
             .collect();
         let strips = |l: &Vec<Line>| l.iter().any(|l| l.param.strip());
-        if s.routing.buses.is_empty()
+        if !always
+            && s.routing.buses.is_empty()
             && !lines.iter().any(strips)
             && links
                 .iter()
@@ -658,6 +697,8 @@ impl Router {
                 post: vec![0.; BLOCK * 2],
                 level: [0.; 2],
                 worst: 0.,
+                waits: Waits::default(),
+                shift: 0,
             });
         }
         let mut router = Self {
@@ -666,6 +707,8 @@ impl Router {
             tracks,
             gains: [1.; BLOCK],
             silence: [0.; BLOCK * 2],
+            lead: 0,
+            scratch: [0.; BLOCK * 2],
         };
         router.solo();
         Ok(Some(router))
@@ -722,7 +765,9 @@ impl Router {
                 if a.0 == b.0 {
                     a.1.resume(&mut b.1);
                 }
+                new.shift = old.shift;
             }
+            new.waits.adopt(&mut old.waits);
             if let (Some(a), Some(b)) = (&mut new.strip, &mut old.strip) {
                 if a.mute.is_some() {
                     a.gate = b.gate;
@@ -810,6 +855,8 @@ impl Router {
             } else {
                 n.post[..frames * 2].copy_from_slice(stem);
             }
+            n.waits.early[0].run(&mut n.pre[..frames * 2]);
+            n.waits.early[1].run(&mut n.post[..frames * 2]);
         }
         for n in buses {
             n.pre[..frames * 2].fill(0.);
@@ -837,17 +884,33 @@ impl Router {
     pub fn run(&mut self, spans: Spans<'_>, frames: usize) {
         for at in 0..self.order.len() {
             let i = self.order[at];
+            let keyed = self.nodes[i].links.key;
+            if let Some(k) = keyed.filter(|_| i >= self.tracks) {
+                // Devices that listen hear the key as late as their input.
+                let pre = self.nodes[i].dynamics.pre;
+                let key = &self.nodes[k];
+                let key = if pre { &key.pre } else { &key.post };
+                self.scratch[..frames * 2].copy_from_slice(&key[..frames * 2]);
+                let n = &mut self.nodes[i];
+                n.waits.hear.run(&mut self.scratch[..frames * 2]);
+                if let Some((_, rack)) = &mut n.rack {
+                    rack.hear(&self.scratch[..frames * 2]);
+                }
+            }
             let n = &mut self.nodes[i];
             if let Some((_, rack)) = &mut n.rack {
                 let mut rest = &mut n.pre[..frames * 2];
-                for &(start, count, section) in spans {
+                for &(start, count, section, shift) in spans {
+                    if n.shift != shift {
+                        n.shift = shift;
+                        rack.visit(&mut |l| turn(l, Now(start, shift)));
+                    }
                     let (chunk, tail) = std::mem::take(&mut rest).split_at_mut(count * 2);
                     rack.section(section);
                     rack.process(chunk, start);
                     rest = tail;
                 }
             }
-            let keyed = n.links.key;
             if let Some(k) = keyed {
                 self.detect(i, k, spans, frames);
             }
@@ -880,6 +943,12 @@ impl Router {
                 }
             }
             self.feed(i, spans, frames);
+            let n = &mut self.nodes[i];
+            if !n.waits.printed.is_empty() {
+                let heard: &[f32] = if n.open { &n.post } else { &self.silence };
+                n.waits.printed.copy_from_slice(heard);
+                n.waits.stem.run(&mut n.waits.printed[..frames * 2]);
+            }
         }
     }
     /// Fill `gains` for node `i` from the signal of node `k`.
@@ -900,14 +969,18 @@ impl Router {
         let mut first = true;
         let key = &self.nodes[k];
         let key = if d.pre { &key.pre } else { &key.post };
+        self.scratch[..frames * 2].copy_from_slice(&key[..frames * 2]);
+        self.nodes[i].waits.key.run(&mut self.scratch[..frames * 2]);
+        let key = &self.scratch;
         for (g, f) in self.gains.iter_mut().zip(key[..frames * 2].chunks_exact(2)) {
             if let Some(lines) = moving.as_mut().filter(|l| !l.is_empty()) {
                 // The gain reduction has its own smoothing.
-                let at = times.next().unwrap_or(0);
+                let Now(at, shift) = times.next().unwrap_or(Now(0, 0));
                 let first = std::mem::take(&mut first);
                 if first || at.is_multiple_of(TICK) {
                     for l in lines.iter_mut() {
                         if let Param::Sidechain(r) = l.param {
+                            turn(l, Now(at, shift));
                             let v = automation::response(r, l.at(at | (TICK - 1)));
                             *automation::response_mut(&mut d, r) = v;
                         }
@@ -932,6 +1005,12 @@ impl Router {
         // Lend the buffers out so another node can be written. Moves only.
         let pre = std::mem::take(&mut self.nodes[i].pre);
         let post = std::mem::take(&mut self.nodes[i].post);
+        if !self.nodes[i].waits.printed.is_empty() {
+            self.feed_late(i, spans, frames, &pre, &post);
+            self.nodes[i].pre = pre;
+            self.nodes[i].post = post;
+            return;
+        }
         if let (Out::Node(to), true) = (self.nodes[i].links.out, self.nodes[i].open) {
             for (y, x) in self.nodes[to].pre.iter_mut().zip(&post[..frames * 2]) {
                 *y += x;
@@ -952,7 +1031,7 @@ impl Router {
                     .chunks_exact_mut(2)
                     .zip(tap[..frames * 2].chunks_exact(2));
                 for ((y, x), at) in pairs.zip(self::frames(spans)) {
-                    let level = line.at(at) * MAX_GAIN;
+                    let level = read(line, at) * MAX_GAIN;
                     y[0] += x[0] * level;
                     y[1] += x[1] * level;
                 }
@@ -977,7 +1056,12 @@ impl Router {
     }
     /// What the node passes to its output: silence when soloed away.
     pub fn stem(&self, i: usize) -> &[f32] {
-        self.track(i)
+        let n = &self.nodes[i];
+        if n.waits.printed.is_empty() {
+            self.track(i)
+        } else {
+            &n.waits.printed
+        }
     }
     pub fn level(&self, i: usize) -> [f32; 2] {
         self.nodes[i].level

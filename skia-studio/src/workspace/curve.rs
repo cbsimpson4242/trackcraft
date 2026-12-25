@@ -473,7 +473,8 @@ fn chooser(d: &mut Draw<'_>, v: &View<'_>, p: &Page, c: &Chooser, x: f32, y: f32
         let used = d.measure(&value, 10.);
         d.right(ix + iw - 8., cy, 10., &value, if on { TEXT } else { DIM });
         let name = fit(d, &item.name, 11., iw - wide - used - 20.);
-        d.text(ix + wide, cy, 11., &name, TEXT);
+        let color = if item.fixed { DIM } else { TEXT };
+        d.text(ix + wide, cy, 11., &name, color);
         if item.used {
             d.circle(ix + wide - 7., cy, 2.5, HOT);
         }

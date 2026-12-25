@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Delay compensation where signals meet.
+//!
+//! A track reads its media further ahead by the latency of its own devices,
+//! so on its own it is never late. A bus cannot look ahead, and neither can a
+//! track whose devices listen to another channel: it waits a block for its
+//! key. Whatever is mixed with such a signal waits as long, every bus input,
+//! send, key and stem by the difference it needs. The finished mix is then a
+//! few blocks behind the cursor. `Graph::block` runs those ahead at the start
+//! and to their end after the song, so nothing outside sees the delay.
+use super::{Out, Router, Spans, BLOCK, MAX_GAIN};
+use crate::audio::{plugins::Host, sound::Wait, Frame, Graph, Source};
+use anyhow::Result;
+use trackcraft_native::transport::Transport;
+
+/// The waits around one node, all empty while nothing has a latency.
+#[derive(Default)]
+pub(super) struct Waits {
+    /// Before anything else, for a key that is later than the node itself.
+    pub early: [Wait; 2],
+    /// Towards the output and each send.
+    pub out: Wait,
+    pub sends: Vec<Wait>,
+    /// For the sidechain key of the dynamics, and that of the devices.
+    pub key: Wait,
+    pub hear: Wait,
+    /// What stems and the master read, in step with everything else.
+    pub stem: Wait,
+    pub printed: Vec<f32>,
+}
+
+impl Waits {
+    /// Take over what is under way where the same wait goes on.
+    pub fn adopt(&mut self, old: &mut Self) {
+        let ([a, b], [c, d]) = (&mut old.early, &mut self.early);
+        let pairs = [
+            (c, a),
+            (d, b),
+            (&mut self.out, &mut old.out),
+            (&mut self.key, &mut old.key),
+            (&mut self.hear, &mut old.hear),
+            (&mut self.stem, &mut old.stem),
+        ];
+        for (new, old) in pairs
+            .into_iter()
+            .chain(self.sends.iter_mut().zip(&mut old.sends))
+        {
+            if new.frames() == old.frames() {
+                std::mem::swap(new, old);
+            }
+        }
+    }
+}
+
+/// What a track's own processing asks for.
+struct Needs {
+    /// Devices that use the sidechain key.
+    listens: bool,
+    /// Latency of the sound devices, and of a hosted effect behind them.
+    rack: usize,
+    effect: usize,
+}
+
+impl Router {
+    /// Set up every wait for these tracks and hold those back that need it.
+    /// The mix gets at least `lead` frames behind the cursor, so that it can
+    /// take the place of one that already is.
+    pub fn line_up(&mut self, sources: &mut [Source], lead: usize) -> Ahead {
+        let needs = |s: &Source| Needs {
+            listens: s.rack.listens(),
+            rack: s.rack.latency(),
+            effect: s
+                .host
+                .as_ref()
+                .filter(|_| !s.instrument)
+                .map_or(0, Host::latency) as usize,
+        };
+        let holds = self.align(&sources.iter().map(needs).collect::<Vec<_>>(), lead);
+        for (source, hold) in sources.iter_mut().zip(holds) {
+            source.rack.hold(hold.unwrap_or(0));
+        }
+        Ahead {
+            blocks: vec![None; self.lead / BLOCK],
+            at: 0,
+            past: 0,
+        }
+    }
+    /// Give tracks whose devices listen the key for their next block.
+    pub fn pass_keys(&self, sources: &mut [Source], frames: usize) {
+        for (n, source) in self.nodes.iter().zip(sources) {
+            if let Some(k) = n.links.key.filter(|_| source.rack.listens()) {
+                let key = &self.nodes[k];
+                let key = if n.dynamics.pre { &key.pre } else { &key.post };
+                source.rack.hear(&key[..frames * 2]);
+            }
+        }
+    }
+    /// Work out every wait. Returns how many frames each track's devices have
+    /// to be held back for their key.
+    fn align(&mut self, tracks: &[Needs], ahead: usize) -> Vec<Option<usize>> {
+        let mut holds = vec![None; tracks.len()];
+        // How late each node takes its input and gives its output.
+        let mut input = vec![0usize; self.nodes.len()];
+        let mut output = vec![0usize; self.nodes.len()];
+        for &i in &self.order {
+            let key = self.nodes[i].links.key;
+            let late = key.map_or(0, |k| output[k]);
+            if let Some(needs) = tracks.get(i) {
+                if needs.listens && key.is_some() {
+                    // The key of this block is there for the next one.
+                    let hold = BLOCK + late + needs.effect;
+                    holds[i] = Some(hold);
+                    output[i] = hold + needs.rack;
+                } else {
+                    output[i] = late;
+                }
+                continue;
+            }
+            let rack = self.nodes[i].rack.as_mut();
+            let (listens, latency) = rack.map_or((false, 0), |r| (r.1.listens(), r.1.latency()));
+            for (j, n) in self.nodes.iter().enumerate() {
+                let feeds = n.links.out == Out::Node(i) || n.links.sends.iter().any(|s| s.0 == i);
+                if feeds {
+                    input[i] = input[i].max(output[j]);
+                }
+            }
+            let before = if listens { 0 } else { latency };
+            input[i] = input[i].max(late.saturating_sub(before));
+            output[i] = input[i] + latency;
+        }
+        let direct = (0..self.nodes.len()).filter(|&i| self.direct(i));
+        let lead = direct.map(|i| output[i]).max().unwrap_or(0);
+        self.lead = lead.next_multiple_of(BLOCK).max(ahead);
+        if self.lead == 0 && output.iter().all(|v| *v == 0) {
+            return holds;
+        }
+        for i in 0..self.nodes.len() {
+            let own = output[i];
+            let to = match self.nodes[i].links.out {
+                Out::Node(to) => input[to] - own,
+                _ => 0,
+            };
+            let sends = self.nodes[i].links.sends.iter();
+            let sends = sends.map(|s| Wait::new(input[s.0] - own)).collect();
+            let late = self.nodes[i].links.key.map_or(own, |k| output[k]);
+            let held = i < tracks.len() && holds[i].is_none();
+            let early = if held { own } else { 0 };
+            let n = &mut self.nodes[i];
+            n.waits = Waits {
+                early: [Wait::new(early), Wait::new(early)],
+                out: Wait::new(to),
+                sends,
+                key: Wait::new(own - late),
+                hear: Wait::new(input[i].saturating_sub(late)),
+                stem: Wait::new(self.lead.saturating_sub(own)),
+                printed: vec![0.; BLOCK * 2],
+            };
+            if let Some((_, rack)) = &mut n.rack {
+                rack.behind(input[i]);
+            }
+            if let Some(strip) = &mut n.strip {
+                strip.visit(&mut |l| l.behind(own));
+                if held {
+                    // The fader comes ahead of the wait.
+                    strip.fader(&mut |l| l.behind(0));
+                }
+            }
+        }
+        holds
+    }
+    /// As `feed`, with every way as long as it has to be. A way that is closed
+    /// carries silence, so nothing old waits in it.
+    pub(super) fn feed_late(
+        &mut self,
+        i: usize,
+        spans: Spans<'_>,
+        frames: usize,
+        pre: &[f32],
+        post: &[f32],
+    ) {
+        let mut buf = [0f32; BLOCK * 2];
+        let buf = &mut buf[..frames * 2];
+        for s in 0..=self.nodes[i].links.sends.len() {
+            let n = &mut self.nodes[i];
+            let (to, level, early, open) = match s.checked_sub(1) {
+                None => match n.links.out {
+                    Out::Node(to) => (to, 1., false, n.open),
+                    _ => continue,
+                },
+                Some(s) => {
+                    let (to, level, early) = n.links.sends[s];
+                    (to, level, early, n.open_sends[s])
+                }
+            };
+            if open {
+                buf.copy_from_slice(&if early { pre } else { post }[..frames * 2]);
+            } else {
+                buf.fill(0.);
+            }
+            let line = s.checked_sub(1).and_then(|s| {
+                let line = n.strip.as_mut()?.sends[s].as_mut()?;
+                (!line.still()).then_some(line)
+            });
+            let level = match line {
+                Some(line) => {
+                    for (f, at) in buf.chunks_exact_mut(2).zip(super::frames(spans)) {
+                        let level = super::read(line, at) * MAX_GAIN;
+                        f[0] *= level;
+                        f[1] *= level;
+                    }
+                    1.
+                }
+                None => level,
+            };
+            match s.checked_sub(1) {
+                None => n.waits.out.run(buf),
+                Some(s) => n.waits.sends[s].run(buf),
+            }
+            for (y, x) in self.nodes[to].pre.iter_mut().zip(&*buf) {
+                *y += x * level;
+            }
+        }
+    }
+}
+
+/// Blocks on their way through the waits, by how many frames of the song each
+/// holds. Empty places are still to be run ahead.
+#[derive(Default)]
+pub(in crate::audio) struct Ahead {
+    blocks: Vec<Option<usize>>,
+    at: usize,
+    /// Frames already run past the end of the song.
+    pub past: i64,
+}
+impl Ahead {
+    /// At the end of the song, a clock that goes on for one more block, and how
+    /// many of its frames still belong to the song. The cursor stops there.
+    pub fn run_on(&mut self, cursor: &mut Transport) -> Option<(Transport, usize)> {
+        if self.blocks.is_empty() {
+            return None;
+        }
+        let from = cursor.position();
+        let mut probe = cursor.clone();
+        let mut left = BLOCK;
+        while let Some(span) = probe.next_span(left) {
+            left -= (span.end - span.start) as usize;
+        }
+        if left == 0 {
+            return None;
+        }
+        let at = from + self.past;
+        self.past += left as i64;
+        *cursor = probe;
+        let mut clock = Transport::new(0..at + BLOCK as i64).ok()?;
+        clock.seek(at).ok()?;
+        Some((clock, BLOCK - left))
+    }
+}
+impl Ahead {
+    /// The song goes on after all, before its end was heard: what was run past
+    /// it belongs to the song. Returns how much that is.
+    pub fn go_on(&mut self) -> i64 {
+        if self.past > 0 {
+            for frames in self.blocks.iter_mut().flatten() {
+                *frames = BLOCK;
+            }
+        }
+        std::mem::take(&mut self.past)
+    }
+}
+impl Graph {
+    /// Frames of the mix that are under way behind the cursor.
+    pub(in crate::audio) fn lead(&self) -> usize {
+        self.ahead.blocks.len() * BLOCK
+    }
+    /// The next block of the finished mix and how many frames it holds.
+    pub(in crate::audio) fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
+        loop {
+            let frames = self.step(out)?;
+            let Ahead { blocks, at, .. } = &mut self.ahead;
+            let count = blocks.len();
+            let Some(slot) = blocks.get_mut(*at) else {
+                return Ok(frames);
+            };
+            *at = (*at + 1) % count;
+            if let Some(due) = slot.replace(frames) {
+                return Ok(due);
+            }
+        }
+    }
+    /// Go on from another graph at the same cursor. Blocks it had run ahead
+    /// need not be run again.
+    pub(in crate::audio) fn inherit(&mut self, old: &Graph) {
+        let n = old.ahead.blocks.len();
+        let past = (0..n).map(|i| old.ahead.blocks[(old.ahead.at + i) % n]);
+        let known: Vec<_> = past.flatten().collect();
+        let room = self.ahead.blocks.len();
+        let kept = known.len().min(room);
+        for (slot, frames) in self.ahead.blocks[room - kept..]
+            .iter_mut()
+            .zip(&known[known.len() - kept..])
+        {
+            *slot = Some(*frames);
+        }
+        self.ahead.past = old.ahead.past;
+        let at = self.cursor.position();
+        if self.ahead.past > 0 && (at as u64) < self.limit {
+            // Something was launched just before the end was heard.
+            let past = self.ahead.go_on();
+            let _ = self.cursor.seek((at + past).min(self.limit as i64));
+        }
+    }
+}

@@ -166,7 +166,7 @@ impl Studio {
     }
     /// As `take_hold`, at any place. `base` is what undo goes back to.
     fn hold(&mut self, base: Revision, owner: Owner, param: Param, v: f32, how: Hold, at: u64) {
-        if !self.armed() {
+        if !self.armed() || auto::fixed(&self.now.session, owner, &param).is_some() {
             return;
         }
         let Some(scale) = auto::info(&self.now.session, owner, &param).map(|i| i.scale) else {
@@ -246,7 +246,7 @@ impl Studio {
         }
     }
     /// The pointer let go. Latched values stay until playback stops.
-    pub(super) fn let_go(&mut self) {
+    pub(in crate::studio) fn let_go(&mut self) {
         if self.envelope.mode != 1 {
             return;
         }
@@ -422,6 +422,10 @@ impl Studio {
             return false;
         };
         let s = &self.now.session;
+        if auto::fixed(s, owner, &param).is_some() {
+            self.finish_write();
+            return false;
+        }
         let read = |s: &Session| auto::read(s, owner, &param);
         let (Some(old), Some(new)) = (read(&base.session), read(s)) else {
             return false;

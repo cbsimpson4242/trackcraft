@@ -639,7 +639,18 @@ impl Host {
         s: crate::session::Section,
         reset: bool,
     ) -> Result<()> {
-        self.frame = at;
+        self.moved(at, at, s, reset)
+    }
+    /// The same while curves are read at frame `now`, ahead of the sound that
+    /// arrives here from frame `at`.
+    pub(super) fn moved(
+        &mut self,
+        now: u64,
+        at: u64,
+        s: crate::session::Section,
+        reset: bool,
+    ) -> Result<()> {
+        self.frame = now;
         if reset {
             self.dials.iter_mut().for_each(Dial::renew);
         }

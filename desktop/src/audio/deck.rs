@@ -271,6 +271,11 @@ pub(super) struct Deck {
     rise: Option<u64>,
     even: bool,
     tails: Vec<Tail>,
+    /// What was playing before the last transitions, with the frames they came
+    /// on. Another graph reads some frames again to get devices in time.
+    past: VecDeque<(u64, State)>,
+    /// The last frames asked for had been decided before.
+    pub again: bool,
     pending: VecDeque<Launch>,
     take: Option<Take>,
     /// The file read before a change, for the hand-over away from it.
@@ -303,6 +308,8 @@ impl Deck {
             rise: None,
             even: false,
             tails: Vec::with_capacity(8),
+            past: VecDeque::with_capacity(8),
+            again: false,
             pending: VecDeque::with_capacity(8),
             take: None,
             spare: None,
@@ -363,6 +370,10 @@ impl Deck {
             (None, State::Playing(v)) => Some(v.slot),
             _ => None,
         }
+    }
+    /// The frame of the last transition, which may not have been heard yet.
+    pub fn turned(&self) -> u64 {
+        self.past.back().map_or(0, |p| p.0)
     }
     /// Whether anything is queued or launched on this track.
     pub fn busy(&self) -> bool {
@@ -513,6 +524,10 @@ impl Deck {
             self.begin_tail(e.frame, reel, false);
         }
         self.turns += 1;
+        if self.past.len() == self.past.capacity() {
+            self.past.pop_front();
+        }
+        self.past.push_back((e.frame, self.state.clone()));
         self.state = match (e.slot, e.clip) {
             (Some(slot), Some(clip)) => {
                 let motion = Motion::new(&clip, e.bpm);
@@ -601,6 +616,17 @@ impl Deck {
     /// Make every transition up to frame `at`, and return the next one or
     /// `limit`. Explicit launches win over next actions on the same frame.
     pub fn advance(&mut self, at: u64, limit: u64, mut notes: Option<&mut notes::Notes>) -> u64 {
+        self.again = at < self.time && self.past.back().is_some_and(|p| p.0 >= at);
+        if self.again {
+            // All of this was decided before. Only the notes are new to it.
+            let last = self.past.back().is_some_and(|p| p.0 == at);
+            if let Some(notes) = notes.filter(|_| self.past.iter().any(|p| p.0 == at)) {
+                let next = if last { self.following(at) } else { Next::New };
+                notes.transition(at, next);
+            }
+            let turns = self.past.iter().map(|p| p.0).filter(|f| *f > at);
+            return turns.fold(limit.min(self.time), u64::min);
+        }
         loop {
             let (mut turned, mut changed) = (false, false);
             while self.pending.front().is_some_and(|e| e.frame <= at) {
@@ -675,7 +701,10 @@ impl Deck {
         audio: bool,
         dst: &mut [f32],
     ) -> Result<()> {
+        let back = self.past.iter().find(|p| p.0 > from);
+        let state = back.map_or(&self.state, |p| &p.1);
         let rise = self.rise.map(|at| (at, self.even));
+        let rise = rise.filter(|r| r.0 <= from);
         if rise.is_some_and(|(at, _)| at + BLEND <= from) {
             self.rise = None;
         }
@@ -700,10 +729,11 @@ impl Deck {
             audio,
             dst,
         };
-        span.lay(&self.state, notes, ramps)?;
+        span.lay(state, notes, ramps)?;
         for tail in &mut self.tails {
             let end = (tail.since + BLEND).min(to);
-            if end <= from || matches!(tail.state, State::Stopped) || !audio {
+            let yet = tail.since > from;
+            if end <= from || yet || matches!(tail.state, State::Stopped) || !audio {
                 continue;
             }
             let ramps = |at: u64| -> Ramps {

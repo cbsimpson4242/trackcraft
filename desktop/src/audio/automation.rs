@@ -405,7 +405,7 @@ impl Scale {
     }
     pub fn plain(&self, norm: f32) -> f64 {
         let r = match self {
-            Scale::Sound(s) => return s.value(norm) as f64,
+            Scale::Sound(s) => return s.land(norm) as f64,
             Scale::Node(s) => return s.value(norm) as f64,
             Scale::Patch(p) => return p.plain(norm) as f64,
             Scale::Own(r) => r,
@@ -424,8 +424,7 @@ impl Scale {
     /// Discrete steps from one end to the other, zero for a continuous control.
     pub fn steps(&self) -> u32 {
         match self {
-            Scale::Sound(s) if s.unit == sound::Unit::Switch => 1,
-            Scale::Sound(_) => 0,
+            Scale::Sound(s) => s.steps(),
             Scale::Node(s) if s.whole() => (s.max - s.min) as u32,
             Scale::Node(_) => 0,
             Scale::Patch(p) if p.whole() => (p.max - p.min) as u32,
@@ -802,6 +801,26 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
             of(&host.name(), &p.name, plugin_scale(p))
         }
     }
+}
+
+/// Why a parameter cannot follow a curve, for the few that cannot: devices work
+/// their latency, tables and files out before they play.
+pub fn fixed(s: &Session, owner: Owner, param: &Param) -> Option<&'static str> {
+    let Param::Module {
+        module,
+        kind,
+        param,
+    } = param
+    else {
+        return None;
+    };
+    let patch = match owner.host() {
+        Owner::Track(i) | Owner::Clip(i, _) => &s.tracks.get(i)?.lane.sound,
+        Owner::Bus(id) => &s.routing.bus(id)?.effects,
+    };
+    let m = patch.module(patch.index_of(*module)?)?;
+    let still = m.kind == *kind && m.settled(*param as usize);
+    still.then_some("The device is built from this setting, so it cannot move while playing")
 }
 
 /// Every parameter of a track or bus in signal order.
@@ -1767,8 +1786,8 @@ pub struct Line {
     touch: Option<f32>,
     /// Position of the last point passed, plus one.
     seat: usize,
-    /// Frame and result of the last reading.
-    last: Option<(u64, f32)>,
+    /// Performance frame and result of the last reading.
+    last: Option<(i64, f32)>,
     /// The curve or the hand has changed since.
     moved: bool,
     /// Distance still to be covered after a jump, over `left` of `total`.
@@ -1779,6 +1798,10 @@ pub struct Line {
     /// frames are read on the timeline.
     runs: VecDeque<Run>,
     shift: u64,
+    /// How late the signal is where this line acts, behind devices with a
+    /// latency. Whoever reads the line gives the frame it is reading now, and
+    /// gets the value that belongs to the sound it is working on.
+    lag: u64,
     /// The performance frame where the timeline started over, and how far that
     /// had been ahead before.
     wrap: Option<(u64, u64)>,
@@ -1800,6 +1823,7 @@ impl Line {
             total: 1,
             runs: VecDeque::new(),
             shift: 0,
+            lag: 0,
             wrap: None,
             here: None,
         }
@@ -1841,6 +1865,10 @@ impl Line {
     pub fn rest(&self) -> f32 {
         self.rest
     }
+    /// The signal reaches this line so many frames after it was read.
+    pub(super) fn behind(&mut self, frames: usize) {
+        self.lag = frames as u64;
+    }
     pub fn set(&mut self, data: Data) {
         if data.plain != self.data.plain {
             // Carry on in the other units.
@@ -1860,16 +1888,12 @@ impl Line {
         self.data = data;
         self.seat = 0;
         self.here = None;
-        self.wrap = None;
         self.moved = true;
     }
     /// Back to the timeline.
     fn settle(&mut self) {
-        if !self.runs.is_empty() {
-            self.last = self.last.map(|(at, v)| (at.saturating_sub(self.shift), v));
-            self.runs.clear();
-            self.here = None;
-        }
+        self.runs.clear();
+        self.here = None;
     }
     /// The track plays this from performance frame `at` on, which is `shift`
     /// ahead of the timeline.
@@ -1878,9 +1902,6 @@ impl Line {
         if self.data.own.is_none() || self.runs.is_empty() && matches!(scene, Scene::Arrangement) {
             if shift != old {
                 // No jump, but the end of the loop next to its beginning.
-                self.last = self
-                    .last
-                    .map(|(at, v)| (at.wrapping_add(old).wrapping_sub(shift), v));
                 (self.shift, self.wrap) = (shift, Some((at, old)));
             }
             return;
@@ -1910,7 +1931,6 @@ impl Line {
         };
         if self.runs.is_empty() {
             // Until here the arrangement was read on the timeline.
-            self.last = self.last.map(|(at, v)| (at.wrapping_add(old), v));
             let mut laid = |from, shift| {
                 self.runs.push_back(Run {
                     from,
@@ -1946,6 +1966,9 @@ impl Line {
             _ => false,
         };
         self.shift = shift;
+        if shift != old {
+            self.wrap = Some((at, old));
+        }
         if self.runs.back().is_some_and(same) {
             return;
         }
@@ -1985,7 +2008,16 @@ impl Line {
         };
         let age = at.saturating_sub(*began);
         if motion.at(*entry, age).is_none() {
-            return flat((*began + clip.len - *entry).max(from), true, self.shift);
+            let from = (*began + clip.len - *entry).max(from);
+            // The arrangement below may have started over since.
+            return match self.wrap {
+                Some((wrap, before)) if at < wrap => Stretch {
+                    to: end.min(wrap),
+                    ..flat(from, true, before)
+                },
+                Some((wrap, _)) => flat(from.max(wrap), true, self.shift),
+                None => flat(from, true, self.shift),
+            };
         }
         let round = motion.turn((*entry, *entry, 0), age);
         let start = began + age - round.since;
@@ -2054,6 +2086,18 @@ impl Line {
         let on = !self.runs.is_empty();
         on.then(|| (frame + self.shift as i64).max(0) as u64)
     }
+    /// Performance frame of the sound that is here while `frame` is read.
+    fn heard(&self, frame: u64) -> i64 {
+        frame.wrapping_add(self.shift).wrapping_sub(self.lag) as i64
+    }
+    /// Timeline frame of a performance frame, in the lap it belongs to.
+    fn timeline(&self, at: i64) -> u64 {
+        let shift = match self.wrap {
+            Some((wrap, before)) if at < wrap as i64 => before,
+            _ => self.shift,
+        };
+        at.wrapping_sub(shift as i64).max(0) as u64
+    }
     /// Hold this value, 0 to 1, until released with None.
     pub fn touch(&mut self, value: Option<f32>) {
         let value = value.map(|v| match (&self.param, self.data.plain) {
@@ -2080,10 +2124,8 @@ impl Line {
             if self.data.own.is_some() {
                 self.runs.clear();
                 self.runs.extend(old.runs.iter().cloned());
-            } else if !old.runs.is_empty() {
-                self.last = old.last.map(|(at, v)| (at.saturating_sub(old.shift), v));
             }
-            (self.shift, self.here) = (old.shift, None);
+            (self.shift, self.wrap, self.here) = (old.shift, old.wrap, None);
             self.gap = old.gap;
             self.left = old.left;
             self.total = old.total;
@@ -2116,15 +2158,16 @@ impl Line {
             (None, None) => self.rest,
         }
     }
-    /// As `exact`, crossing held steps over `SOFT` frames.
-    fn soft(&self, i: usize, frame: u64) -> f32 {
+    /// As `exact`, crossing held steps over `SOFT` frames. `at` is the frame in
+    /// the performance.
+    fn soft(&self, i: usize, frame: u64, at: i64) -> f32 {
         let now = self.exact(i, frame);
         let p = &self.data.points;
         if self.data.plain {
             return now;
         }
         // What is left of every step taken a moment ago.
-        let mut rest = self.around(frame);
+        let mut rest = self.around(at);
         for j in (1..i).rev() {
             let since = frame - p[j].at;
             if since >= SOFT {
@@ -2138,11 +2181,11 @@ impl Line {
         now + rest
     }
     /// The same for the step from the end of a loop to its beginning.
-    fn around(&self, frame: u64) -> f32 {
+    fn around(&self, now: i64) -> f32 {
         let Some((at, old)) = self.wrap else {
             return 0.;
         };
-        let since = (frame + self.shift).wrapping_sub(at);
+        let since = now.wrapping_sub(at as i64) as u64;
         if since >= SOFT || self.data.points.is_empty() {
             return 0.;
         }
@@ -2157,7 +2200,7 @@ impl Line {
     /// The curve without regard to a hand on it or to where playback was.
     pub fn pure(&self, frame: u64) -> f32 {
         let i = self.data.points.partition_point(|p| p.at <= frame);
-        self.soft(i, frame)
+        self.soft(i, frame, frame.wrapping_add(self.shift) as i64)
     }
     /// Where the value is meant to be at any frame, in any order. A performance
     /// may have begun before the timeline did.
@@ -2167,21 +2210,23 @@ impl Line {
             None => self.pure(frame.max(0) as u64),
         })
     }
-    fn goal(&mut self, frame: u64, hard: bool) -> f32 {
+    fn goal(&mut self, now: i64, hard: bool) -> f32 {
         if let Some(v) = self.touch {
             return v;
         }
-        if let Some(at) = self.moment(frame as i64) {
+        if !self.runs.is_empty() {
+            let at = now.max(0) as u64;
             let near = |s: &Stretch| (s.from..s.to).contains(&at);
             let s = self.here.filter(near).unwrap_or_else(|| self.stretch(at));
             self.here = Some(s);
             return self.roam(s, at, hard);
         }
+        let frame = self.timeline(now);
         let i = self.seat(frame);
         if hard {
             self.exact(i, frame)
         } else {
-            self.soft(i, frame)
+            self.soft(i, frame, now)
         }
     }
     /// Value at a frame. Frames are read in order; anything else is a jump.
@@ -2193,15 +2238,16 @@ impl Line {
         self.run(frame, true)
     }
     fn run(&mut self, frame: u64, hard: bool) -> f32 {
-        let goal = self.goal(frame, hard);
-        let frame = self.moment(frame as i64).unwrap_or(frame);
+        let now = self.heard(frame);
+        let goal = self.goal(now, hard);
         let Some((then, value)) = self.last else {
-            self.last = Some((frame, goal));
+            self.last = Some((now, goal));
             self.moved = false;
             self.left = 0;
             return goal;
         };
-        let step = frame.wrapping_sub(then);
+        // Going back counts as a long way ahead.
+        let step = now.wrapping_sub(then) as u64;
         if step == 0 && !self.moved {
             return value;
         }
@@ -2223,7 +2269,7 @@ impl Line {
         } else {
             goal + self.gap * self.left as f32 / self.total as f32
         };
-        self.last = Some((frame, out));
+        self.last = Some((now, out));
         out
     }
     /// Value in plain units for the envelopes and strips.
@@ -2241,7 +2287,9 @@ impl Line {
         if self.touch.is_some() {
             return false;
         }
-        if let Some(at) = self.moment(frame as i64) {
+        let now = self.heard(frame);
+        if !self.runs.is_empty() {
+            let at = now.max(0) as u64;
             let s = self.stretch(at);
             let (p, here) = (self.read(&s), s.frame(at));
             let i = p.partition_point(|p| p.at <= here);
@@ -2251,6 +2299,7 @@ impl Line {
                 || i > 0 && p[i - 1].at == here
                 || held && p.get(i).is_some_and(|b| b.at == here + 1);
         }
+        let frame = self.timeline(now);
         let i = self.seat(frame);
         let p = &self.data.points;
         let here = i.checked_sub(1).is_some_and(|j| p[j].at == frame);
@@ -2278,6 +2327,7 @@ pub(super) fn lines(s: &Session, owner: Owner) -> Vec<Line> {
     params
         .into_iter()
         .filter(|p| !p.envelope() && info(s, owner, p).is_some())
+        .filter(|p| fixed(s, owner, p).is_none())
         .map(|p| Line::of(s, owner, p.clone()))
         .collect()
 }
@@ -2410,6 +2460,7 @@ pub(super) struct Envelope {
     tremolo: Line,
     sweep: Line,
     radians_per_beat: f64,
+    lag: u64,
 }
 impl Envelope {
     pub fn new(s: &Session, track: usize, lines: &mut Vec<Line>) -> Self {
@@ -2421,7 +2472,16 @@ impl Envelope {
             tremolo: one(lines, Param::Tremolo, l.depth),
             sweep: one(lines, Param::AutoPan, l.pan_depth),
             radians_per_beat: std::f64::consts::TAU / l.period as f64,
+            lag: 0,
         }
+    }
+    /// What arrives here was read so many frames ago.
+    pub fn behind(&mut self, frames: usize) {
+        self.lag = frames as u64;
+        self.visit(&mut |l| l.behind(frames));
+    }
+    pub fn late(&self) -> u64 {
+        self.lag
     }
     pub fn visit(&mut self, f: Visit) {
         [
@@ -2433,6 +2493,7 @@ impl Envelope {
         .into_iter()
         .for_each(f);
     }
+    /// `start` is the frame read now, and `section` the one of the sound.
     pub fn process(&mut self, dst: &mut [f32], start: u64, section: Section) {
         let motion = [&self.tremolo, &self.sweep];
         let modulated = motion.iter().any(|l| !l.still() || l.rest() != 0.);
@@ -2445,8 +2506,8 @@ impl Envelope {
             let mut pan = self.pan.within(frame, -1., 1.);
             if modulated {
                 // Absolute phase keeps seeks and loop wraps locked to the song.
-                let beats = section.beats
-                    + (frame - section.frame) as f64 * section.bpm as f64 / (60. * RATE as f64);
+                let here = frame as f64 - (section.frame + self.lag) as f64;
+                let beats = section.beats + here * section.bpm as f64 / (60. * RATE as f64);
                 let wave = (beats * self.radians_per_beat).sin() as f32;
                 gain *= 1. - self.tremolo.at(frame) * (1. - wave) * 0.5;
                 pan = (pan + self.sweep.at(frame) * wave).clamp(-1., 1.);

@@ -426,15 +426,13 @@ impl Laps {
 pub(super) fn finish_block(now: &mut u64, frames: usize, sources: &mut [Source]) {
     *now += frames as u64;
     for s in sources {
-        let delay = s.host.as_ref().map_or(0, plugins::Host::latency);
-        s.deck.catch_up(*now + delay as u64);
+        s.deck.catch_up(*now + s.ahead());
     }
 }
 
 impl Graph {
     fn delay(&self) -> u64 {
-        let hosts = self.sources.iter().filter_map(|s| s.host.as_ref());
-        hosts.map(plugins::Host::latency).max().unwrap_or(0) as u64
+        self.sources.iter().map(Source::ahead).max().unwrap_or(0)
     }
     /// Launch on the very first frame, before anything is rendered.
     pub(super) fn open_with(&mut self, opening: Opening, tx: &mpsc::Sender<Launch>) {
@@ -460,16 +458,24 @@ impl Graph {
         if !busy && self.limit == self.end || self.sources.iter().any(|s| s.deck.lap.is_some()) {
             return;
         }
-        let at = self.cursor.position() as u64;
+        // Blocks may have been run past the end already to get buses in time.
+        let past = if busy { self.ahead.past } else { 0 };
+        let at = (self.cursor.position() + past) as u64;
         let limit = self
             .sources
             .iter()
-            .filter(|s| s.deck.busy())
-            .map(|s| s.deck.needs().unwrap_or(MAX_FRAMES))
+            .map(|s| match s.deck.busy() {
+                true => s.deck.needs().unwrap_or(MAX_FRAMES),
+                // Devices with a latency have it read some time before.
+                false => s.deck.turned(),
+            })
             .fold(self.end, u64::max)
             .max(at)
             .min(MAX_FRAMES);
         if limit != self.limit {
+            if busy {
+                self.ahead.go_on();
+            }
             self.limit = limit;
             self.cursor = Transport::new(0..limit as i64).unwrap();
             self.cursor.seek(at as i64).unwrap();
@@ -612,6 +618,10 @@ pub fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
 impl Source {
     /// Tell what automation follows from performance frame `at` on.
     fn tell(&mut self, at: u64) {
+        if self.deck.again {
+            // What played here is known already.
+            return;
+        }
         let shift = self.deck.shift;
         let now = (self.deck.turns, shift);
         if self.told == Some(now) {
@@ -621,12 +631,17 @@ impl Source {
         let scene = self.deck.scene();
         self.visit(&mut |l| l.enter(at, shift, &scene));
     }
+    /// Frames of media read before they are heard: the latency of a hosted
+    /// plug-in and of the sound devices.
+    pub(super) fn ahead(&self) -> u64 {
+        let host = self.host.as_ref().map_or(0, plugins::Host::latency);
+        host as u64 + self.rack.ahead() as u64
+    }
     pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
-        let Some(host) = self.host.as_ref() else {
-            let jump = self.jumps(&span);
-            return self.process(span, dst, jump);
-        };
-        let delay = host.latency() as i64;
+        let delay = self.ahead() as i64;
+        if delay > 0 && self.host.is_none() {
+            return self.read_on(span, delay as u64, dst);
+        }
         let jump = self.jumps(&span);
         if jump {
             // Prime with exactly the declared latency at startup, seeks and loop wraps.
@@ -639,12 +654,58 @@ impl Source {
                 self.process(at..at + n, buf, at == span.start)?;
                 at += n;
             }
+            self.rack.rewind(delay as usize);
         }
         self.process(
             span.start + delay..span.end + delay,
             dst,
             jump && delay == 0,
         )
+    }
+    /// As `read` for sound devices with a latency. They hear the timeline just
+    /// as it will be played, also over the point where a loop starts over, so
+    /// the arrangement and whatever is launched on it stay exact. Only the
+    /// start and a new graph need a run-up.
+    fn read_on(&mut self, span: std::ops::Range<i64>, delay: u64, dst: &mut [f32]) -> Result<()> {
+        let from = span.start as u64 + self.deck.shift;
+        if self.played != Some(from + delay) {
+            let mut scratch = [0f32; BLOCK * 2];
+            let mut at = 0;
+            (self.next, self.played) = (None, None);
+            while at < delay {
+                let n = (delay - at).min(BLOCK as u64);
+                let buf = &mut scratch[..n as usize * 2];
+                buf.fill(0.);
+                self.follow(from + at, span.start as u64, buf)?;
+                at += n;
+            }
+            self.rack.rewind(delay as usize);
+        }
+        self.follow(from + delay, span.start as u64, dst)
+    }
+    /// Read on from performance frame `from`, while the cursor is at timeline
+    /// frame `cursor`.
+    fn follow(&mut self, mut from: u64, cursor: u64, dst: &mut [f32]) -> Result<()> {
+        let shift = self.deck.shift;
+        let lap = self.deck.lap;
+        let lap = lap.filter(|lap| lap.timeline(cursor + shift) == cursor);
+        let mut rest = dst;
+        while !rest.is_empty() {
+            let (at, room) = match lap {
+                Some(lap) => (lap.timeline(from), lap.wrap(from) - from),
+                None => (from - shift, u64::MAX),
+            };
+            let n = room.min(rest.len() as u64 / 2);
+            let (part, tail) = std::mem::take(&mut rest).split_at_mut(n as usize * 2);
+            rest = tail;
+            self.deck.shift = from - at;
+            let span = at as i64..(at + n) as i64;
+            let jump = self.jumps(&span);
+            self.process(span, part, jump)?;
+            from += n;
+        }
+        self.deck.shift = shift;
+        Ok(())
     }
     /// Whether these frames do not follow the last ones. A launched clip runs
     /// on when the arrangement below it loops.
@@ -678,19 +739,47 @@ impl Source {
                 notes.shift = self.deck.shift;
                 notes.begin(at as u64 + self.deck.shift, jump && at == span.start);
             }
-            if let Some(host) = &mut self.host {
-                let lapped = at == span.start && std::mem::take(&mut self.lapped);
-                if (jump && at == span.start) || at as u64 == section.frame || lapped {
-                    host.timing(at as u64, section, jump && at == span.start)?;
+            let first = at == span.start;
+            let lapped = first && std::mem::take(&mut self.lapped);
+            if let Some(host) = self.host.as_mut().filter(|_| self.instrument) {
+                if (jump && first) || at as u64 == section.frame || lapped {
+                    host.timing(at as u64, section, jump && first)?;
                 }
             }
             self.input(at..end, buf, section)?;
             if !self.instrument {
-                if let Some(host) = &mut self.host {
-                    host.process(buf)?;
-                }
+                self.effect(at as u64, buf, jump && first, lapped)?;
             }
             at = end;
+        }
+        Ok(())
+    }
+    /// Run a hosted effect on frames read from `at` on. Behind devices with a
+    /// latency they are some way into the past, and so is the song for it.
+    fn effect(&mut self, mut at: u64, buf: &mut [f32], jump: bool, lapped: bool) -> Result<()> {
+        let Some(host) = &mut self.host else {
+            return Ok(());
+        };
+        let late = self.rack.delay() as u64;
+        let mut first = true;
+        let mut rest = buf;
+        while !rest.is_empty() {
+            let here = at.saturating_sub(late);
+            let section = self.sections[self.sections.partition_point(|s| s.frame <= here) - 1];
+            let left = if section.end > MAX_FRAMES {
+                u64::MAX
+            } else {
+                section.end + late - at
+            };
+            let n = left.min(rest.len() as u64 / 2);
+            let (part, tail) = std::mem::take(&mut rest).split_at_mut(n as usize * 2);
+            rest = tail;
+            if (first && (jump || lapped)) || here == section.frame && at >= late {
+                host.moved(at, here, section, first && jump)?;
+            }
+            host.process(part)?;
+            first = false;
+            at += n;
         }
         Ok(())
     }
@@ -740,9 +829,26 @@ impl Source {
             self.notes.as_ref().map_or(&[], |n| n.events.as_slice()),
             span.start as u64,
         );
-        self.envelope.process(dst, span.start as u64, section);
+        if self.instrument && self.envelope.late() > 0 {
+            // The plug-in's sound comes late, and may be in an earlier tempo.
+            let late = self.envelope.late();
+            let mut at = start;
+            while at < end {
+                let here = at.saturating_sub(late);
+                let old = self.sections[self.sections.partition_point(|s| s.frame <= here) - 1];
+                let to = end.min(old.end.saturating_add(late));
+                let part = (at - start) as usize * 2..(to - start) as usize * 2;
+                self.envelope.process(&mut dst[part], at, old);
+                at = to;
+            }
+        } else {
+            self.envelope.process(dst, start, section);
+        }
         self.rack.section(section);
-        self.rack.process(dst, span.start as u64);
+        if let Some(notes) = &self.notes {
+            self.rack.play(&notes.events);
+        }
+        self.rack.process(dst, start);
         Ok(())
     }
 }

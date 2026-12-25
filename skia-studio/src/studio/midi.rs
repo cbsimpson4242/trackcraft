@@ -1077,6 +1077,10 @@ impl Studio {
                 self.release()?;
                 return self.grid_secondary(part);
             }
+            Some(Device(part)) => {
+                self.release()?;
+                return self.device_secondary(part);
+            }
             _ => return self.adjust_at(x, y, -1),
         };
         // The left button's gesture goes on.
@@ -1322,6 +1326,9 @@ impl Studio {
     /// Wheel movement: over the roll it scrolls or zooms the notes, elsewhere
     /// it zooms the arrangement.
     pub fn wheel(&mut self, x: f32, y: f32, across: f32, up: f32) -> Result<()> {
+        if let Some(done) = self.device_wheel(x, y, across, up) {
+            return done;
+        }
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Roll(p)) if !matches!(p, Part::Do(_)) => p,
             Some(Grid(part)) => return self.grid_wheel(part, across, up),

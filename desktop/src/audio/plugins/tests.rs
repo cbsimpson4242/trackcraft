@@ -822,3 +822,127 @@ fn editors_need_approval_a_display_and_an_editing_process() -> Result<()> {
     }
     Ok(())
 }
+
+/// Whatever comes behind a plug-in or a device with a latency follows its
+/// curves with the sound that is there, and so does a plug-in behind such a
+/// device.
+#[test]
+fn curves_around_latencies_act_when_their_sound_is_heard() -> Result<()> {
+    use crate::{
+        audio::{
+            automation::{self, Owner, Param, Point, Shape},
+            sound,
+            tests::render,
+        },
+        session::{self, Session},
+    };
+    const LEN: u64 = 9_000;
+    let track = Owner::Track(0);
+    let steps = |list: &[(u64, f32)]| -> Vec<Point> {
+        let point = |&(at, v): &(u64, f32)| Point::new(at, v, Shape::Hold);
+        list.iter().map(point).collect()
+    };
+    let patch = |kinds: &[sound::Kind]| -> Result<sound::Patch> {
+        let mut p = sound::Patch {
+            enabled: true,
+            ..Default::default()
+        };
+        for kind in kinds {
+            let mut m = sound::Module::new(*kind);
+            if *kind == sound::Kind::PitchPlus {
+                let at = kind.specs().iter().position(|s| s.name == "Pitch");
+                m.params[at.context("no pitch")?] = 0.;
+            }
+            p.insert(p.len().checked_sub(1), m)?;
+        }
+        Ok(p)
+    };
+    let gain_of = |module| Param::Module {
+        module,
+        kind: sound::Kind::Gain,
+        param: 0,
+    };
+
+    // An instrument that says it is 17 frames late. This one is not, so its
+    // sound comes that much early, and the steps behind it do not.
+    let dir = setup();
+    let plugin = Plugin::approve(&build(dir.path(), "clap", &["-DSYNTH=0"]))?;
+    let mut q = session::Sequence::new(120, 1);
+    q.notes = vec![session::Note {
+        tick: 0,
+        key: 64,
+        len: session::BAR,
+        velocity: 127,
+        expression: Default::default(),
+        ops: Default::default(),
+    }];
+    let mut s = Session {
+        master: 1.,
+        ..Session::default()
+    };
+    let key = session::sequence_track("Key".into(), q, session::Voice::Sine, 0, &[])?;
+    s.tracks.push(key);
+    let l = &mut s.tracks[0].lane;
+    l.volume = 1.;
+    l.clips[0].len = LEN;
+    l.plugin = Some(plugin);
+    l.sound = patch(&[sound::Kind::Gain])?;
+    let curve = steps(&[(0, 0.5), (1003, 0.25), (2200, 0.5)]);
+    automation::store(&mut s, track, &Param::Gain, curve)?;
+    let mix = render(&s)?;
+    let heard = |f: usize| mix[f * 2];
+    assert_eq!([heard(500), heard(1002)], [1., 1.]);
+    assert_eq!([heard(1003), heard(2199), heard(2200)], [0.5, 0.5, 1.]);
+    automation::remove(&mut s, track, &Param::Gain);
+    let db = |v: f32| sound::Kind::Gain.specs()[0].norm(v);
+    let curve = steps(&[(0, db(0.)), (3200, db(-60.))]);
+    automation::store(&mut s, track, &gain_of(0), curve)?;
+    let mix = render(&s)?;
+    // The rack looks at its settings every 16 frames of what comes in.
+    assert!((mix[3183 * 2] - 1.).abs() < 1e-4, "{}", mix[3183 * 2]);
+    assert!(mix[3216 * 2] < 0.9 && mix[3300 * 2] < 2e-3);
+
+    // An effect that delays, alone and behind a device that delays more.
+    let plugin = Plugin::approve(&build(dir.path(), "clap", &["-DACTUAL_DELAY"]))?;
+    let mut s = Session {
+        master: 1.,
+        ..Session::default()
+    };
+    s.tracks.push(session::create("Level".into(), |w| {
+        for n in 0..LEN {
+            let x = (n * 7919 % 601) as f32 / 1200.;
+            w.write_sample(x)?;
+            w.write_sample(-x)?;
+        }
+        Ok(())
+    })?);
+    let param = Param::Plugin {
+        plugin: plugin.id().into(),
+        id: 7,
+    };
+    let l = &mut s.tracks[0].lane;
+    l.volume = 1.;
+    l.plugin = Some(plugin);
+    let curve = vec![
+        Point::new(0, 0.25, Shape::Linear),
+        Point::new(3007, 0.5, Shape::Hold),
+        Point::new(5005, 0.125, Shape::Linear),
+    ];
+    automation::store(&mut s, track, &param, curve)?;
+    let curve = steps(&[(0, 0.5), (1003, 0.25), (7200, 0.5)]);
+    automation::store(&mut s, track, &Param::Gain, curve)?;
+    s.timing(session::Marker {
+        frame: 4_001,
+        bpm: 97,
+        meter: 4,
+    })?;
+    let plain = render(&s)?;
+    s.tracks[0].lane.sound = patch(&[sound::Kind::PitchPlus])?;
+    assert_eq!(s.tracks[0].lane.sound.latency(), 2048);
+    let late = render(&s)?;
+    assert_eq!(plain.len(), late.len());
+    for (i, (a, b)) in plain.iter().zip(&late).enumerate() {
+        assert!((a - b).abs() < 2e-3, "frame {}: {a} {b}", i / 2);
+    }
+    Ok(())
+}

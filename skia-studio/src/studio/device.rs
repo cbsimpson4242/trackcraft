@@ -1,0 +1,1193 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The device page of the Sound tools, and what the Devices tab knows about
+//! the modules it shows. Curves are worked out when a module changes, levels
+//! and spectra whenever its tap has something new.
+use super::*;
+use crate::audio::automation as auto;
+use crate::audio::sound::{
+    catalog, eq,
+    impulse::{self, Impulse},
+    picture::{self, Handle, Picture},
+    presets,
+    tap::{Tap, LEVELS, VIEW},
+    view, Spec, Unit,
+};
+use envelope::Hold;
+use std::sync::Arc;
+
+#[cfg(test)]
+#[path = "device_tests.rs"]
+mod tests;
+
+/// Parts of the page and of the Devices tab that take the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The graph, and a point in it that can be dragged.
+    Plot,
+    Handle(usize),
+    /// Open a module on the page, or switch it, by its place in the sound.
+    Open(usize),
+    Power(usize),
+    /// Move the row of devices.
+    Scroll(i32),
+    Row,
+}
+/// Keys of the page. Numbers are directions, and the switch makes fine steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    /// Choose the next point of the graph.
+    Point(i32),
+    Across(i32, bool),
+    Up(i32, bool),
+    /// The width of a point, where it has one.
+    Wide(i32, bool),
+    /// Switch on a free band of the equalizer.
+    Add,
+    /// Move the row of devices on the Devices tab.
+    Row(i32),
+}
+
+/// Controls before the parameters, in cards of four.
+pub const FIXED: usize = 16;
+pub const GROUP: &str = "Settings";
+/// Points in a curve.
+const POINTS: usize = 241;
+/// Most modules measured at once.
+const WATCHED: usize = 8;
+
+/// A module on screen.
+pub struct Shown {
+    /// Its place in the sound, in reading order, and how deep it is nested.
+    pub index: usize,
+    pub module: Module,
+    pub picture: Picture,
+    pub handles: Vec<Handle>,
+    pub about: String,
+    pub preset: Option<usize>,
+    pub levels: [f32; LEVELS],
+    pub spectrum: Option<view::Spectrum>,
+    /// The latest frames, for the views that draw them, once there are any.
+    pub frames: Vec<[f32; 4]>,
+    pub fresh: bool,
+    pub correlation: f32,
+    /// Peaks before and after, falling slowly.
+    pub peaks: [f32; 2],
+    bpm: u32,
+    tap: Arc<Tap>,
+    seen: u64,
+}
+impl Shown {
+    fn new(index: usize, module: Module, bpm: u32) -> Self {
+        let mut s = Self {
+            index,
+            picture: Picture::Live,
+            handles: vec![],
+            about: String::new(),
+            preset: None,
+            levels: [0.; LEVELS],
+            spectrum: None,
+            frames: vec![],
+            fresh: false,
+            correlation: 0.,
+            peaks: [0.; 2],
+            bpm,
+            tap: Default::default(),
+            seen: 0,
+            module,
+        };
+        s.work_out();
+        s
+    }
+    fn work_out(&mut self) {
+        let m = &self.module;
+        self.picture = picture::picture(m, self.bpm as f64, POINTS);
+        self.handles = picture::handles(m);
+        self.about = picture::about(m);
+        self.preset = presets::current(m);
+        let p = &m.params;
+        let size = match m.kind {
+            Kind::Spectrum => Some(2048 << (p[5].round() as usize).min(3)),
+            Kind::Freeze | Kind::Vocoder | Kind::Resonator => Some(4096),
+            _ if matches!(self.picture, Picture::Response { .. }) => Some(4096),
+            _ => None,
+        };
+        if size != self.spectrum.as_ref().map(view::Spectrum::size) {
+            self.spectrum = size.map(view::Spectrum::new);
+        }
+        let frames = match m.kind {
+            // Twice the time, to find where the wave begins.
+            Kind::Scope => ((p[0] * 48.) as usize * 2 + 2048).min(VIEW),
+            Kind::Vector => ((p[1] * 48.) as usize).min(VIEW),
+            _ => 0,
+        };
+        self.frames.resize(frames, [0.; 4]);
+    }
+    fn held(&self) -> bool {
+        let specs = self.module.kind.specs();
+        let hold = specs.iter().position(|s| s.name == "Hold");
+        hold.is_some_and(|i| self.module.params[i] >= 0.5 && s_switch(&specs[i]))
+    }
+    fn listen(&mut self, seconds: f32) {
+        let count = self.tap.count();
+        if count == self.seen {
+            return;
+        }
+        let new = (count - self.seen).min(2048) as usize;
+        self.seen = count;
+        let mut last = [[0f32; 4]; 2048];
+        let fall = (-seconds * 6.).exp();
+        self.peaks = self.peaks.map(|v| v * fall);
+        if self.tap.read(&mut last[..new]) {
+            for f in &last[..new] {
+                self.peaks[0] = self.peaks[0].max(f[0].abs()).max(f[1].abs());
+                self.peaks[1] = self.peaks[1].max(f[2].abs()).max(f[3].abs());
+            }
+        }
+        for (i, v) in self.levels.iter_mut().enumerate() {
+            let now = self.tap.read_level(i);
+            // Straight to a deeper reading, and slowly back.
+            let rate = if now.abs() > v.abs() {
+                1.
+            } else {
+                seconds * 8.
+            };
+            *v += (now - *v) * rate.min(1.);
+        }
+        if self.held() {
+            return;
+        }
+        let p = &self.module.params;
+        let kind = self.module.kind;
+        if let Some(s) = &mut self.spectrum {
+            let mean = |a: f32, b: f32| (a + b) * 0.5;
+            if kind == Kind::Spectrum {
+                let view = p[4].round() as usize;
+                let pick = |f: &[f32; 4]| match view {
+                    0 => [f[2], f[3]],
+                    1 => [mean(f[2], f[3]), mean(f[2], -f[3])],
+                    _ => [mean(f[2], f[3]), 0.],
+                };
+                s.update(&self.tap, pick, p[1], seconds);
+            } else {
+                let pick = |f: &[f32; 4]| [mean(f[0], f[1]), mean(f[2], f[3])];
+                s.update(&self.tap, pick, 120., seconds);
+            }
+        }
+        if !self.frames.is_empty() && self.tap.read(&mut self.frames) {
+            self.fresh = true;
+            if kind == Kind::Vector {
+                let now = view::correlation(&self.frames).unwrap_or(0.);
+                let rate = 1. - (-seconds * 1000. / p[3]).exp();
+                self.correlation += (now - self.correlation) * rate;
+            }
+        }
+    }
+    fn quiet(&mut self) {
+        self.levels = [0.; LEVELS];
+        self.peaks = [0.; 2];
+        if let Some(s) = self
+            .spectrum
+            .as_mut()
+            .filter(|_| self.module.kind != Kind::Spectrum)
+        {
+            s.clear();
+        }
+    }
+}
+fn s_switch(s: &Spec) -> bool {
+    s.unit == Unit::Switch
+}
+
+struct Grab {
+    handle: usize,
+    base: Revision,
+    from: (f32, f32),
+    start: Handle,
+    changed: bool,
+    /// Directions the pointer went in, far enough to mean it.
+    ways: [bool; 2],
+}
+#[derive(Default)]
+pub struct Viewer {
+    /// The page is open. Otherwise `shown` are the modules of the tab.
+    pub open: bool,
+    /// Which band, tap or voice the page shows.
+    pub set: usize,
+    /// First device of the row, and the last one it can start with, which the
+    /// drawing finds out.
+    pub scroll: usize,
+    pub limit: std::cell::Cell<usize>,
+    pub shown: Vec<Shown>,
+    pub playing: bool,
+    place: Option<Place>,
+    grab: Option<Grab>,
+    clock: Option<Instant>,
+    sent: Option<(usize, Vec<(u16, *const Tap)>)>,
+    /// The convolver an open file list is for.
+    wanted: Option<(Place, u16)>,
+}
+impl Viewer {
+    pub fn module(&self, index: usize) -> Option<&Shown> {
+        self.shown.iter().find(|s| s.index == index)
+    }
+    /// The parameter that setting `n` on the page changes. The first one may
+    /// choose the set instead.
+    pub fn param(&self, n: usize, sets: bool) -> Option<usize> {
+        let m = &self.shown.first()?.module;
+        let n = n.checked_sub(usize::from(sets))?;
+        visible(m, self.set).get(n).copied()
+    }
+    pub fn grabbed(&self) -> Option<usize> {
+        self.grab.as_ref().map(|g| g.handle)
+    }
+}
+
+/// The set a parameter belongs to, and its name without the number.
+fn split_name(name: &str) -> &str {
+    match name.split_once(' ') {
+        Some((n, rest)) if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() => rest,
+        _ => name,
+    }
+}
+/// Parameters on the page: all but those of other sets.
+fn visible(m: &Module, set: usize) -> Vec<usize> {
+    let n = m.params.len();
+    let Some((_, first, size, count)) = picture::sets(m) else {
+        return (0..n).collect();
+    };
+    let own = first + set.min(count - 1) * size;
+    // Sets are numbered, whatever comes after them is not.
+    let rest = (first..n).filter(|&i| split_name(m.kind.specs()[i].name) == m.kind.specs()[i].name);
+    (own..own + size).chain(0..first).chain(rest).collect()
+}
+/// The parameter behind setting `n` of the page, unless that chooses the set.
+pub(super) fn param(m: &Module, set: usize, n: usize) -> Option<usize> {
+    let n = n.checked_sub(usize::from(picture::sets(m).is_some()))?;
+    visible(m, set).get(n).copied()
+}
+/// Whether the page has a setting of this name for a device.
+pub(super) fn has(m: &Module, set: usize, label: &str) -> bool {
+    let specs = m.kind.specs();
+    picture::sets(m).is_some_and(|s| s.0 == label)
+        || visible(m, set)
+            .iter()
+            .any(|&n| split_name(specs[n].name) == label)
+}
+/// Headings and labels of every setting a device can show, with the kinds that
+/// have it, and what a right click does.
+pub fn settings() -> Vec<(&'static str, Vec<Kind>, &'static str)> {
+    let mut all: Vec<(&'static str, Vec<Kind>, &'static str)> = vec![];
+    let mut add = |name, kind, right| match all.iter_mut().find(|x| x.0 == name) {
+        Some(x) if x.1.contains(&kind) => {}
+        Some(x) => x.1.push(kind),
+        None => all.push((name, vec![kind], right)),
+    };
+    for kind in Kind::ALL {
+        if let Some((name, ..)) = picture::sets(&Module::new(kind)) {
+            add(name, kind, "goes back one");
+        }
+        for s in kind.specs() {
+            let right = match s.unit {
+                Unit::Choice(_) => "goes back one",
+                _ => "",
+            };
+            add(split_name(s.name), kind, right);
+        }
+    }
+    all
+}
+/// Give every module of a loaded device an address nothing else uses.
+fn fresh_ids(m: &mut Module, p: &Patch, used: &mut Vec<u16>) {
+    let id = (0..u16::MAX).find(|id| p.index_of(*id).is_none() && !used.contains(id));
+    m.id = id.unwrap_or_default();
+    used.push(m.id);
+    for m in m.chains.iter_mut().flatten() {
+        fresh_ids(m, p, used);
+    }
+}
+
+/// What the page's controls do to a copy of the sound. The first of them are
+/// the same for every device.
+pub(super) fn edit(
+    e: &mut Editor,
+    p: &mut Patch,
+    i: usize,
+    d: i32,
+    fine: bool,
+    dir: &Path,
+) -> Result<String> {
+    let f = e.focus(p);
+    if i == 4 && d > 0 {
+        p.enabled |= p.is_empty();
+        e.module = p.insert(f.module, Module::new(Kind::EqPlus))?;
+        (e.param, e.chain, e.set) = (0, 0, 0);
+        return Ok("Device added. Choose its family and type".into());
+    }
+    let at = f.module.context("Add a device first")?;
+    let m = p.module_mut(at).unwrap();
+    let retype = |e: &mut Editor, p: &mut Patch, kind: Kind| -> Result<String> {
+        let m = p.module_mut(at).unwrap();
+        ensure!(
+            m.chains.iter().all(Vec::is_empty),
+            "Remove the devices inside this split first"
+        );
+        let (id, on) = (m.id, m.on);
+        *m = Module {
+            id,
+            on,
+            ..Module::new(kind)
+        };
+        p.routes.retain(|r| r.module != id);
+        (e.param, e.chain, e.set) = (0, 0, 0);
+        Ok(catalog::title(kind).into())
+    };
+    let family = catalog::family(m.kind);
+    match i {
+        0 => m.on = !m.on,
+        1 => {
+            let next = cycle(family, d, catalog::FAMILIES.len());
+            return retype(e, p, catalog::FAMILIES[next].1[0]);
+        }
+        2 => {
+            let kind = step(catalog::FAMILIES[family].1, m.kind, d);
+            return retype(e, p, kind);
+        }
+        3 => {
+            let count = presets::list(m.kind).len();
+            ensure!(count > 0, "This device has no factory settings");
+            let next = match presets::current(m) {
+                Some(now) => cycle(now, d, count),
+                None if d > 0 => 0,
+                None => count - 1,
+            };
+            let name = presets::apply(m, next).context("Missing factory setting")?;
+            return Ok(format!("{name} loaded"));
+        }
+        4 => {
+            p.remove(at);
+            e.module = at.saturating_sub(1);
+            (e.param, e.chain, e.set) = (0, 0, 0);
+            return Ok("Device removed".into());
+        }
+        5 => e.module = p.shift(at, d).unwrap(),
+        6 | 7 => {
+            ensure!(m.kind.splits(), "Choose a split to work on its chains");
+            if i == 6 {
+                e.chain = cycle(f.chain, d, m.chains.len());
+            } else {
+                ensure!(d > 0, "Select a device inside to remove it");
+                e.module = p.nest(at, f.chain, Module::new(Kind::EqPlus))?;
+                (e.param, e.chain, e.set) = (0, 0, 0);
+                return Ok("Device added inside the split".into());
+            }
+        }
+        8 => e.slot = cycle(e.slot, d, SLOTS),
+        9 => {
+            let mut m = m.clone();
+            fresh_ids(&mut m, &Patch::default(), &mut vec![]);
+            let one = Patch {
+                enabled: true,
+                modules: vec![m],
+                ..Patch::default()
+            };
+            store(dir, e.slot % SLOTS, &one)?;
+            return Ok("Device saved in ~/Music/TrackCraft/Skia/Sounds".into());
+        }
+        10 => {
+            let mut one = recall(dir, e.slot % SLOTS)?;
+            ensure!(
+                one.modules.len() == 1,
+                "This slot holds a whole sound. Load it on the Library page"
+            );
+            let mut new = one.modules.remove(0);
+            ensure!(
+                m.chains.iter().all(Vec::is_empty),
+                "Remove the devices inside this split first"
+            );
+            let id = m.id;
+            let mut used = vec![id];
+            for m in new.chains.iter_mut().flatten() {
+                fresh_ids(m, p, &mut used);
+            }
+            (new.id, new.on) = (id, true);
+            let same = new.kind == p.module(at).unwrap().kind;
+            *p.module_mut(at).unwrap() = new;
+            if !same {
+                p.routes.retain(|r| r.module != id);
+            }
+            (e.param, e.chain, e.set) = (0, 0, 0);
+            return Ok("Device loaded".into());
+        }
+        // A plain split chooses its routing here, as on the Modules page.
+        11 if m.kind == Kind::Split => {
+            modules(e, p, 8, d)?;
+        }
+        11 => {
+            ensure!(m.kind == Kind::Convolver, "Only a convolver takes a file");
+            m.impulse = None;
+            m.params[1] = m.kind.specs()[1].default;
+            return Ok("File removed. A built-in impulse takes its place".into());
+        }
+        _ => {
+            let mut n = i - 12;
+            if let Some((_, _, _, count)) = picture::sets(m) {
+                if n == 0 {
+                    e.set = cycle(e.set.min(count - 1), d, count);
+                    e.param = visible(m, e.set)[0];
+                    return Ok(String::new());
+                }
+                n -= 1;
+            }
+            let param = *visible(m, e.set).get(n).context("Unknown control")?;
+            e.param = param;
+            let spec = &m.kind.specs()[param];
+            m.params[param] = spec.step(m.params[param], d, fine);
+        }
+    }
+    Ok(String::new())
+}
+
+impl Studio {
+    pub(super) fn device_tools(&self, p: &Patch, f: &Focus) -> Vec<Tool> {
+        let e = &self.sound;
+        let m = f.module.and_then(|i| p.module(i));
+        let none = || "None".to_string();
+        let used = library().is_ok_and(|d| slot_path(&d, e.slot % SLOTS).exists());
+        let split = m.filter(|m| m.kind.splits());
+        let on = m.is_some_and(|m| m.on);
+        let preset = m.map_or_else(none, |m| match presets::current(m) {
+            Some(i) => presets::list(m.kind)[i].0.into(),
+            None if presets::list(m.kind).is_empty() => none(),
+            None if m.params == Module::new(m.kind).params => "Default".into(),
+            None => "Own".into(),
+        });
+        let file = m.and_then(|m| m.impulse.as_ref());
+        let mut out = vec![
+            tool("Device", "Power", if on { "On" } else { "Off" }, on),
+            tool(
+                "Device",
+                "Family",
+                m.map_or("None", |m| catalog::FAMILIES[catalog::family(m.kind)].0),
+                false,
+            ),
+            tool("Device", "Type", m.map_or("None", |m| m.kind.name()), false),
+            tool("Device", "Preset", preset, false),
+            tool("Chain", "Add or remove", p.len(), false),
+            tool(
+                "Chain",
+                "Move",
+                f.module
+                    .map_or_else(none, |i| format!("{} of {}", i + 1, p.len())),
+                false,
+            ),
+            tool(
+                "Chain",
+                "Edit chain",
+                split.map_or_else(none, |m| match m.kind.parts().get(f.chain) {
+                    Some(name) => name.to_string(),
+                    None => (f.chain + 1).to_string(),
+                }),
+                false,
+            ),
+            tool(
+                "Chain",
+                "Add inside",
+                split
+                    .and_then(|m| m.chains.get(f.chain))
+                    .map_or_else(none, |c| c.len().to_string()),
+                false,
+            ),
+            tool("Slots", "Slot", e.slot % SLOTS + 1, false),
+            tool(
+                "Slots",
+                "Save device",
+                if used { "In use" } else { "Empty" },
+                false,
+            ),
+            tool(
+                "Slots",
+                "Load device",
+                if used { "Ready" } else { "Empty" },
+                false,
+            ),
+            match m {
+                Some(m) if m.kind == Kind::Split => {
+                    tool("Slots", "Split routing", m.routing.name(), false)
+                }
+                _ => tool(
+                    "Slots",
+                    "Impulse file",
+                    match (m, file) {
+                        (_, Some(i)) => i.name.clone(),
+                        (Some(m), None) if m.kind == Kind::Convolver => "Choose".into(),
+                        _ => none(),
+                    },
+                    file.is_some(),
+                ),
+            },
+        ];
+        let Some(m) = m else { return out };
+        if let Some((name, _, _, count)) = picture::sets(m) {
+            let set = e.set.min(count - 1);
+            out.push(tool(GROUP, name, format!("{} of {count}", set + 1), false));
+        }
+        let specs = m.kind.specs();
+        for n in visible(m, e.set) {
+            let routed = p
+                .routes
+                .iter()
+                .any(|r| r.module == m.id && r.param as usize == n);
+            out.push(tool(
+                GROUP,
+                split_name(specs[n].name),
+                specs[n].show(m.params[n]),
+                routed,
+            ));
+        }
+        out
+    }
+
+    /// Whether the page is what the keys and the pointer work on.
+    pub(super) fn device_open(&self) -> bool {
+        self.tab == Tab::Tools(6)
+            && self.sound.page % PAGES.len() == DEVICE
+            && self.panel.browser.is_none()
+            && !self.library_active()
+    }
+    /// Open the page for one module of the selected track.
+    pub fn open_device(&mut self, index: usize) -> Result<()> {
+        ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
+        self.action(Action::Tab(Tab::Tools(6)))?;
+        self.sound.bus = None;
+        self.sound.page = DEVICE;
+        self.sound.module = index;
+        (self.sound.param, self.sound.chain, self.sound.set) = (0, 0, 0);
+        self.status = "Left click raises, right click lowers, Ctrl makes fine steps".into();
+        Ok(())
+    }
+
+    /// Follow the selection, the session and what is playing.
+    pub(crate) fn device_tick(&mut self) {
+        let open = self.device_open();
+        let tab = self.tab == Tab::Devices;
+        let place = self.sound_place();
+        let bpm = self.now.session.section(self.cursor).bpm;
+        let mut wanted = vec![];
+        if let Some(p) = self.sound_patch().filter(|_| open || tab) {
+            if open {
+                wanted.extend(self.sound.focus(p).module);
+            } else {
+                let track = &self.now.session.tracks[self.now.track];
+                let chain = track.lane.chain.len();
+                let first = self.viewer.scroll.saturating_sub(chain);
+                wanted.extend((first..p.len()).take(WATCHED));
+            }
+        }
+        let mut patch = self.sound_patch().cloned();
+        if let Some(p) = &mut patch {
+            // Graphs show what is heard: settings where their curves are.
+            for &i in &wanted {
+                self.device_follow(p, i);
+            }
+        }
+        let v = &mut self.viewer;
+        v.open = open;
+        v.set = self.sound.set;
+        v.playing = self.play.is_some();
+        let same_place = v.place.replace(place) == Some(place);
+        let mut old = std::mem::take(&mut v.shown);
+        for index in wanted {
+            let Some(m) = patch.as_ref().and_then(|p| p.module(index)) else {
+                continue;
+            };
+            let found = old
+                .iter()
+                .position(|s| same_place && s.module.id == m.id && s.module.kind == m.kind);
+            let shown = match found {
+                Some(i) => {
+                    let mut s = old.swap_remove(i);
+                    s.index = index;
+                    if s.module != *m || s.bpm != bpm {
+                        s.module = m.clone();
+                        s.bpm = bpm;
+                        s.work_out();
+                    }
+                    s
+                }
+                None => Shown::new(index, m.clone(), bpm),
+            };
+            v.shown.push(shown);
+        }
+        let now = Instant::now();
+        let seconds = v
+            .clock
+            .replace(now)
+            .map_or(0.016, |t| now.duration_since(t).as_secs_f32())
+            .min(0.25);
+        let Some(play) = &self.play else {
+            if v.sent.take().is_some() {
+                v.shown.iter_mut().for_each(Shown::quiet);
+            }
+            return;
+        };
+        // The worker keeps what it was told, until playback starts anew.
+        let list: Vec<_> = v
+            .shown
+            .iter()
+            .map(|s| (s.module.id, Arc::as_ptr(&s.tap)))
+            .collect();
+        let sent = (std::ptr::from_ref(play.routing()) as usize, list);
+        if v.sent.as_ref() != Some(&sent) {
+            let all = v.shown.iter();
+            play.watch(all.map(|s| (place, s.module.id, s.tap.clone())).collect());
+            v.sent = Some(sent);
+        }
+        v.shown.iter_mut().for_each(|s| s.listen(seconds));
+    }
+
+    /// Put the settings of a module where their curves have them now.
+    fn device_follow(&self, p: &mut Patch, index: usize) {
+        let owner = self.sound_owner();
+        let Some(m) = p.module_mut(index) else {
+            return;
+        };
+        for n in 0..m.params.len() {
+            let param = address(m, n);
+            if let Some(v) = self.curve_now(owner, &param) {
+                m.params[n] = m.kind.specs()[n].land(v);
+            }
+        }
+    }
+    /// While playing, hand over new parameter values without building the
+    /// graph again. True if that was all there was to do.
+    pub(crate) fn sound_sync(&mut self) -> bool {
+        let (Some(play), Some(base)) = (&self.play, &self.live.base) else {
+            return false;
+        };
+        let new = &self.now.session;
+        if play.done() || base.tracks.len() != new.tracks.len() {
+            return false;
+        }
+        let mut work = vec![];
+        // The old session with the new values must be the new session.
+        let mut plain = new.clone();
+        let tracks = plain.tracks.iter_mut().zip(&base.tracks).enumerate();
+        for (i, (new, old)) in tracks {
+            if new.lane.sound != old.lane.sound {
+                let Some(changes) = new.lane.sound.changes(&old.lane.sound) else {
+                    return false;
+                };
+                work.push((Place::Track(i), changes));
+                new.lane.sound = old.lane.sound.clone();
+            }
+        }
+        let buses = plain.routing.buses.iter_mut().zip(&base.routing.buses);
+        for (i, (new, old)) in buses.enumerate() {
+            if new.effects != old.effects {
+                let Some(changes) = new.effects.changes(&old.effects) else {
+                    return false;
+                };
+                work.push((Place::Bus(i), changes));
+                new.effects = old.effects.clone();
+            }
+        }
+        if work.is_empty() || !unchanged(base, &plain) {
+            return false;
+        }
+        for (place, changes) in work {
+            play.set_sound(place, changes);
+        }
+        self.live.base = Some(self.now.session.clone());
+        true
+    }
+
+    // -------------------------------------------------------------- pointer
+
+    fn plot(&self) -> Option<Hit> {
+        let plot = Device(Part::Plot);
+        self.hits.iter().find(|h| h.action == plot).copied()
+    }
+    /// Frequency or level, and gain, under a place in the graph.
+    fn under(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        let h = self.plot()?;
+        let s = self.viewer.shown.first()?;
+        let (tx, ty) = ((x - h.x) / h.w, 1. - (y - h.y) / h.h);
+        Some(match &s.picture {
+            Picture::Response { range, .. } => {
+                let (low, high) = picture::RANGE;
+                (
+                    low * (high / low).powf(tx),
+                    range.0 + (range.1 - range.0) * ty,
+                )
+            }
+            Picture::Levels { low, .. } => (low * (1. - tx), low * (1. - ty)),
+            _ => return None,
+        })
+    }
+    /// `hand` if a curve can take what is done.
+    fn device_ready(&self, hand: bool) -> Result<()> {
+        let hand = hand && self.armed();
+        ensure!(
+            !self.live.running || hand,
+            "Stop the performance before editing"
+        );
+        ensure!(
+            !self.recording() && !self.midi_recording(),
+            "Stop recording first"
+        );
+        Ok(())
+    }
+    pub(crate) fn device_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
+        match part {
+            Part::Handle(i) => {
+                self.device_ready(true)?;
+                self.device_choose(i);
+                let start = self.viewer.shown.first().and_then(|s| s.handles.get(i));
+                let start = *start.context("Nothing to move here")?;
+                self.viewer.grab = Some(Grab {
+                    handle: i,
+                    base: self.now.clone(),
+                    from: (x, y),
+                    start,
+                    changed: false,
+                    ways: [false; 2],
+                });
+            }
+            Part::Plot => {
+                // A click on the empty graph puts the next free band there.
+                self.device_ready(false)?;
+                if let Some((hz, db)) = self.under(x, y) {
+                    self.device_band(hz, db)?;
+                }
+            }
+            Part::Open(i) => self.open_device(i)?,
+            Part::Power(i) => {
+                self.device_ready(false)?;
+                let mut p = self.sound_patch().context("Select a track")?.clone();
+                let m = p.module_mut(i).context("This device is gone")?;
+                m.on = !m.on;
+                self.sound_apply(p)?;
+            }
+            Part::Scroll(d) => self.device_scroll(d),
+            Part::Row => {}
+        }
+        Ok(())
+    }
+    /// Switch on the next free band of an equalizer.
+    fn device_band(&mut self, hz: f32, db: f32) -> Result<()> {
+        let focus = self.sound_patch().and_then(|p| {
+            let at = self.sound.focus(p).module?;
+            p.module(at).filter(|m| m.kind == Kind::EqPlus)?;
+            Some((p.clone(), at))
+        });
+        let Some((mut p, at)) = focus else {
+            return Ok(());
+        };
+        let m = p.module_mut(at).unwrap();
+        let free = (0..eq::BANDS).find(|b| m.params[eq::HEAD + b * eq::EACH] == 0.);
+        let band = free.context("All eight bands are in use")?;
+        let at = eq::HEAD + band * eq::EACH;
+        let specs = m.kind.specs();
+        m.params[at] = 1.;
+        m.params[at + 1] = hz.clamp(specs[at + 1].min, specs[at + 1].max);
+        m.params[at + 2] = db.clamp(specs[at + 2].min, specs[at + 2].max);
+        (m.params[at + 3], m.params[at + 5]) = (1., 0.);
+        self.sound.set = band;
+        self.sound.param = at + 2;
+        self.sound_apply(p)?;
+        self.status = format!("Band {} added. Drag it, or use the arrow keys", band + 1);
+        Ok(())
+    }
+    /// Right click: a handle goes back to rest, a row button the other way.
+    pub(crate) fn device_secondary(&mut self, part: Part) -> Result<()> {
+        self.device_release()?;
+        match part {
+            Part::Handle(i) => {
+                self.device_ready(false)?;
+                self.device_choose(i);
+                let mut p = self.sound_patch().context("Select a track")?.clone();
+                let at = self.sound.focus(&p).module.context("Add a device first")?;
+                let m = p.module_mut(at).unwrap();
+                let specs = m.kind.specs();
+                if m.kind == Kind::EqPlus {
+                    m.params[eq::HEAD + i * eq::EACH] = 0.;
+                } else if let Some(h) = picture::handles(m).get(i) {
+                    for n in [h.across, h.up].into_iter().flatten() {
+                        m.params[n] = specs[n].default;
+                    }
+                }
+                self.sound_apply(p)
+            }
+            Part::Scroll(d) => {
+                self.device_scroll(-d);
+                Ok(())
+            }
+            Part::Open(i) | Part::Power(i) => self.open_device(i),
+            _ => Ok(()),
+        }
+    }
+    fn device_choose(&mut self, handle: usize) {
+        let kind = self.viewer.shown.first().map(|s| s.module.kind);
+        if kind == Some(Kind::EqPlus) {
+            self.sound.set = handle;
+        }
+        if let Some(n) = self
+            .viewer
+            .shown
+            .first()
+            .and_then(|s| s.handles.get(handle)?.across)
+        {
+            self.sound.param = n;
+        }
+    }
+    fn device_scroll(&mut self, d: i32) {
+        let v = &mut self.viewer;
+        let last = v.limit.get();
+        v.scroll = (v.scroll.min(last) as i32 + d).clamp(0, last as i32) as usize;
+    }
+    /// Move a handle: values in the units of the graph. While curves are being
+    /// written they get the movement, and the settings stay where they are.
+    fn device_place(
+        &mut self,
+        h: &Handle,
+        (x, y): (Option<f32>, Option<f32>),
+        wide: f32,
+        how: Hold,
+    ) -> Result<()> {
+        let mut p = self.sound_patch().context("Select a track")?.clone();
+        let at = self.sound.focus(&p).module.context("Add a device first")?;
+        let place = self.sound_place();
+        // Steps are taken from what is shown, which a curve may have moved.
+        self.device_follow(&mut p, at);
+        let shown = p.module(at).context("This device is gone")?;
+        let specs = shown.kind.specs();
+        let m = shown;
+        let mut changes = vec![];
+        for (n, v) in [(h.across, x), (h.up, y)] {
+            if let (Some(n), Some(v)) = (n, v) {
+                let v = if v.is_finite() { v } else { m.params[n] };
+                // A de-esser draws its range downwards.
+                changes.push((n, v.clamp(specs[n].min, specs[n].max)));
+            }
+        }
+        if let Some(n) = h.wide.filter(|_| wide != 0.) {
+            changes.push((n, specs[n].value(specs[n].norm(m.params[n]) + wide)));
+        }
+        if self.armed() {
+            let owner = self.sound_owner();
+            let mut moves = vec![];
+            for (n, v) in changes {
+                let param = address(m, n);
+                if auto::fixed(&self.now.session, owner, &param).is_none() {
+                    moves.push((param, specs[n].norm(v)));
+                }
+            }
+            for (param, v) in moves {
+                self.take_hold(owner, param, v, how);
+            }
+            return Ok(());
+        }
+        let m = sound_mut(&mut self.now.session, place).and_then(|p| p.module_mut(at));
+        let m = m.context("This device is gone")?;
+        let mut moved = vec![];
+        for (n, v) in changes {
+            if m.params[n] != v {
+                m.params[n] = v;
+                moved.push((m.id, n, v));
+            }
+        }
+        if let Some(play) = self.play.as_ref().filter(|_| !moved.is_empty()) {
+            play.set_sound(place, moved);
+        }
+        Ok(())
+    }
+    pub(crate) fn device_motion(&mut self, x: f32, y: f32) -> bool {
+        let Some(g) = &self.viewer.grab else {
+            return false;
+        };
+        let (from, start, i) = (g.from, g.start, g.handle);
+        self.hover = Some(Device(Part::Handle(i)));
+        if !g.changed && (x - from.0).abs().max((y - from.1).abs()) < 2. {
+            return true;
+        }
+        let (Some(a), Some(b)) = (self.under(from.0, from.1), self.under(x, y)) else {
+            return true;
+        };
+        let levels = matches!(
+            self.viewer.shown.first().map(|s| &s.picture),
+            Some(Picture::Levels { .. })
+        );
+        // By how far the pointer went, so a handle never jumps to it.
+        let to = if levels {
+            start.x + b.0 - a.0
+        } else {
+            start.x * b.0 / a.0
+        };
+        let slow = if self.midi.roll.mods.shift { 0.2 } else { 1. };
+        let up = start.y + (b.1 - a.1) * slow;
+        let mut ways = [true; 2];
+        let armed = self.armed();
+        if let Some(g) = &mut self.viewer.grab {
+            g.changed = true;
+            g.ways[0] |= (x - from.0).abs() >= 4.;
+            g.ways[1] |= (y - from.1).abs() >= 4.;
+            if armed {
+                ways = g.ways;
+            }
+        }
+        let to = (ways[0].then_some(to), ways[1].then_some(up));
+        let _ = self.device_place(&start, to, 0., Hold::Drag);
+        true
+    }
+    pub(crate) fn device_release(&mut self) -> Result<()> {
+        if let Some(g) = self.viewer.grab.take() {
+            let place = self.sound_place();
+            if g.changed && self.envelope_writing() {
+                self.let_go();
+                return Ok(());
+            }
+            if g.changed && sound_of(&g.base.session, place) != sound_of(&self.now.session, place) {
+                self.commit(g.base);
+                // The engine has the values already.
+                return self.rebuild();
+            }
+        }
+        Ok(())
+    }
+    /// The wheel over the row of devices moves it, over the page it changes
+    /// what lies under it. None anywhere else.
+    pub(crate) fn device_wheel(
+        &mut self,
+        x: f32,
+        y: f32,
+        across: f32,
+        up: f32,
+    ) -> Option<Result<()>> {
+        let top = self.hit(x, y)?.action;
+        let inside = |h: &&Hit| x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h;
+        let row = |h: &Hit| h.action == Device(Part::Row);
+        if self.hits.iter().filter(inside).any(row) {
+            let d = if across.abs() > up.abs() { across } else { -up };
+            if d != 0. {
+                self.device_scroll(d.signum() as i32);
+            }
+            return Some(Ok(()));
+        }
+        if !self.device_open() {
+            return None;
+        }
+        let d = up.signum();
+        match top {
+            Device(Part::Handle(i)) if up != 0. => {
+                self.device_choose(i);
+                Some(self.device_nudge(i, 0., 0., d * 0.02))
+            }
+            Tool(i) if up != 0. && i >= FIXED => Some(self.adjust(i, d as i32)),
+            Device(_) => Some(Ok(())),
+            _ => None,
+        }
+    }
+
+    // ------------------------------------------------------------- keyboard
+
+    fn device_nudge(&mut self, i: usize, across: f32, up: f32, wide: f32) -> Result<()> {
+        self.device_ready(true)?;
+        let shown = self.viewer.shown.first();
+        let h = shown.and_then(|s| s.handles.get(i)).copied();
+        let h = h.context("Nothing to move on this graph")?;
+        let specs = shown.map(|s| s.module.kind.specs()).unwrap_or_default();
+        let x = h
+            .across
+            .filter(|_| across != 0.)
+            .map(|n| specs[n].value(specs[n].norm(h.x) + across));
+        let y = (up != 0.).then_some(h.y + up);
+        let base = self.now.clone();
+        self.device_place(&h, (x, y), wide, Hold::Brief)?;
+        let place = self.sound_place();
+        if sound_of(&base.session, place) != sound_of(&self.now.session, place) {
+            self.commit(base);
+            self.rebuild()?;
+        }
+        let mut p = self.sound_patch().context("Select a track")?.clone();
+        let at = self.sound.focus(&p).module;
+        if let Some(at) = at {
+            self.device_follow(&mut p, at);
+        }
+        if let Some(m) = at.and_then(|i| p.module(i)) {
+            let all = [h.across, h.up, h.wide].into_iter().flatten();
+            let text: Vec<_> = all
+                .map(|n| format!("{} {}", specs[n].name, specs[n].show(m.params[n])))
+                .collect();
+            self.status = text.join("   •   ");
+        }
+        Ok(())
+    }
+    /// The point of the graph that the keys move.
+    fn device_point(&self) -> Option<usize> {
+        let s = self
+            .viewer
+            .shown
+            .first()
+            .filter(|s| !s.handles.is_empty())?;
+        if s.module.kind == Kind::EqPlus {
+            return Some(self.sound.set.min(s.handles.len() - 1));
+        }
+        let of = |h: &Handle| h.across == Some(self.sound.param);
+        Some(s.handles.iter().position(of).unwrap_or(0))
+    }
+    /// Whether a graph with points is what the keys work on.
+    pub(in crate::studio) fn device_ready_for_keys(&self) -> bool {
+        self.device_open() && self.device_point().is_some()
+    }
+    /// One key of the page, or of the row on the Devices tab.
+    pub(in crate::studio) fn device_key(&mut self, k: Key) -> Result<()> {
+        if let Some(why) = self.device_refusal(k) {
+            anyhow::bail!(why);
+        }
+        let (now, count) = match (k, self.viewer.shown.first()) {
+            (Key::Row(d), _) => {
+                self.device_scroll(d);
+                return Ok(());
+            }
+            (_, Some(s)) => (self.device_point().unwrap_or(0), s.handles.len()),
+            _ => return Ok(()),
+        };
+        let size = |fine: bool| if fine { 0.2 } else { 1. };
+        match k {
+            Key::Point(d) => {
+                let next = cycle(now, d, count);
+                self.device_choose(next);
+                self.status = format!("Point {} of {count}", next + 1);
+                Ok(())
+            }
+            Key::Across(d, fine) => self.device_nudge(now, 0.01 * d as f32 * size(fine), 0., 0.),
+            Key::Up(d, fine) => self.device_nudge(now, 0., 0.5 * d as f32 * size(fine), 0.),
+            Key::Wide(d, fine) => self.device_nudge(now, 0., 0., 0.02 * d as f32 * size(fine)),
+            // Where the ear is most sensitive to a change.
+            Key::Add => self.device_band(1000., 0.),
+            Key::Row(_) => Ok(()),
+        }
+    }
+    /// Why a key cannot do its work now.
+    pub(in crate::studio) fn device_refusal(&self, k: Key) -> Option<&'static str> {
+        if let Key::Row(_) = k {
+            return None;
+        }
+        let Some(s) = self.viewer.shown.first().filter(|_| self.device_open()) else {
+            return Some("Add a device first");
+        };
+        if k == Key::Add {
+            if s.module.kind != Kind::EqPlus {
+                return Some("Only the equalizer has bands to add");
+            }
+            if (0..eq::BANDS).all(|b| s.module.params[eq::HEAD + b * eq::EACH] != 0.) {
+                return Some("All eight bands are in use");
+            }
+        } else if s.handles.is_empty() {
+            return Some("There is nothing to move on this graph");
+        }
+        if matches!(k, Key::Point(_)) {
+            return None;
+        }
+        if self.capturing() {
+            return Some(commands::TAKING);
+        }
+        // Points write curves over a performance. A new band is an edit.
+        let hand = self.armed() && k != Key::Add;
+        (self.live.running && !hand).then_some(commands::LIVE)
+    }
+    /// What automating a part of the graph means: the level of a point, or
+    /// whatever else it moves.
+    pub(in crate::studio) fn device_param(&self, part: Part) -> Option<(Owner, Param)> {
+        let Part::Handle(i) = part else {
+            return None;
+        };
+        let s = self.viewer.shown.first().filter(|_| self.device_open())?;
+        let h = s.handles.get(i)?;
+        let n = h.up.or(h.across)?;
+        Some((self.sound_owner(), address(&s.module, n)))
+    }
+    /// The parameter of the point that the keys move.
+    pub(in crate::studio) fn device_focus(&self) -> Option<(Owner, Param)> {
+        self.device_param(Part::Handle(self.device_point()?))
+    }
+
+    // -------------------------------------------------------- impulse files
+
+    /// List files for the convolver on the page.
+    pub(super) fn impulse_browse(&mut self) -> Result<()> {
+        self.device_ready(false)?;
+        let p = self.sound_patch().context("Select a track")?;
+        let m = self.sound.focus(p).module.and_then(|i| p.module(i));
+        let m = m.context("Add a device first")?;
+        ensure!(m.kind == Kind::Convolver, "Only a convolver takes a file");
+        self.viewer.wanted = Some((self.sound_place(), m.id));
+        self.browse(home()?)?;
+        self.status = "Choose an audio file for the convolver, up to ten seconds of it".into();
+        Ok(())
+    }
+    /// An audio file that was meant for a convolver: chosen from its list, or
+    /// dropped while it is on the page. False for all others.
+    pub(crate) fn impulse_drop(&mut self, path: &Path) -> Result<bool> {
+        let sound = |e: &std::ffi::OsStr| {
+            let e = e.to_string_lossy().to_ascii_lowercase();
+            !matches!(e.as_str(), "tcs" | "mid" | "midi")
+        };
+        if !path.extension().is_some_and(sound) {
+            return Ok(false);
+        }
+        let listed = self.viewer.wanted.filter(|_| self.panel.browser.is_some());
+        let open = || {
+            let p = self.sound_patch()?;
+            let m = p.module(self.sound.focus(p).module?)?;
+            (m.kind == Kind::Convolver).then_some((self.sound_place(), m.id))
+        };
+        let Some((place, id)) = listed.or_else(|| self.device_open().then(open).flatten()) else {
+            return Ok(false);
+        };
+        self.device_ready(false)?;
+        let t = session::import(path)?;
+        let mut wav = hound::WavReader::open(&t.media.path)?;
+        let most = impulse::LONGEST * 4;
+        let pcm = wav.samples::<f32>().take(most);
+        let pcm = pcm.collect::<hound::Result<Vec<_>>>()?;
+        let file = Impulse::new(&t.lane.name, &pcm)?;
+        let seconds = file.frames() as f64 / RATE as f64;
+        // The file list has taken the place of the page meanwhile.
+        let bus = match place {
+            Place::Bus(i) => Some(self.now.session.routing.buses[i].id),
+            Place::Track(_) => None,
+        };
+        self.panel.browser = None;
+        self.action(Action::Tab(Tab::Tools(6)))?;
+        self.sound.bus = bus;
+        ensure!(self.sound_place() == place, "Another track was selected");
+        let mut p = self.sound_patch().context("Select a track")?.clone();
+        let at = p.index_of(id).context("The convolver is gone")?;
+        let m = p.module_mut(at).unwrap();
+        m.params[1] = impulse::FILE as f32;
+        m.impulse = Some(file);
+        self.sound_apply(p)?;
+        self.viewer.wanted = None;
+        self.open_device(at)?;
+        self.sound.bus = bus;
+        self.status = format!("Impulse loaded, {seconds:.2} s, stored with the project");
+        Ok(true)
+    }
+}
+/// Whether two sessions would render the same.
+fn unchanged(a: &Session, b: &Session) -> bool {
+    let lane = |l: &session::Lane| session::Lane {
+        // Names never reach the engine.
+        name: String::new(),
+        ..l.clone()
+    };
+    (a.bpm, a.meter, &a.markers, a.quantum) == (b.bpm, b.meter, &b.markers, b.quantum)
+        && a.cycle == b.cycle
+        && (a.master, a.bus_gain, &a.extra_groups) == (b.master, b.bus_gain, &b.extra_groups)
+        && (&a.routing, &a.play, &a.launcher) == (&b.routing, &b.play, &b.launcher)
+        && a.tracks
+            .iter()
+            .zip(&b.tracks)
+            .all(|(a, b)| Arc::ptr_eq(&a.media, &b.media) && lane(&a.lane) == lane(&b.lane))
+}

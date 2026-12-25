@@ -1,0 +1,728 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What a module does, as curves worked out from its own parameters by the
+//! code that processes its sound wherever there is any to share. The screen
+//! only has to draw them.
+use super::{
+    catalog, colour, dynamics, echoes, eq,
+    kit::{choice, on},
+    rotary, spectral, tools, vocoder, *,
+};
+
+/// Lowest and highest frequency of every response.
+pub const RANGE: (f32, f32) = (20., 20_000.);
+
+/// A place that can be dragged: what moving across and up changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Handle {
+    pub x: f32,
+    pub y: f32,
+    pub across: Option<usize>,
+    pub up: Option<usize>,
+    /// What the wheel and the plus and minus keys change.
+    pub wide: Option<usize>,
+    pub on: bool,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Picture {
+    /// Gain in decibels over frequency, evenly spaced by pitch.
+    Response {
+        curves: Vec<Vec<f32>>,
+        range: (f32, f32),
+        /// Vertical lines, such as crossovers, in hertz.
+        lines: Vec<f32>,
+    },
+    /// Output over input, both in decibels from `low` to zero.
+    Levels { curve: Vec<f32>, low: f32 },
+    /// Output over input from minus to plus full scale.
+    Shape { curve: Vec<f32>, top: f32 },
+    /// Repeats: time in milliseconds, level and side.
+    Echoes {
+        taps: Vec<(f32, f32, f32)>,
+        span: f32,
+    },
+    /// Level in decibels over time in seconds.
+    Decay { curves: Vec<Vec<f32>>, seconds: f32 },
+    /// One or two waves between minus and plus one, over time in seconds.
+    Wave { curves: Vec<Vec<f32>>, seconds: f32 },
+    /// Where partials at the first frequencies end up.
+    Shift { from: Vec<f32>, to: Vec<f32> },
+    /// Share of the input's sides in each output: LL, RL, LR, RR.
+    Field([f32; 4]),
+    /// The parts of a split and how many modules each holds.
+    Parts(Vec<(String, usize)>),
+    /// Drawn from the live signal alone.
+    Live,
+}
+
+fn sweep(points: usize, f: impl Fn(f64) -> f64) -> Vec<f32> {
+    let (low, high) = (RANGE.0 as f64, RANGE.1 as f64);
+    (0..points)
+        .map(|i| f(low * (high / low).powf(i as f64 / (points - 1) as f64)) as f32)
+        .collect()
+}
+fn line(points: usize, from: f32, to: f32, f: impl Fn(f32) -> f32) -> Vec<f32> {
+    (0..points)
+        .map(|i| f(from + (to - from) * i as f32 / (points - 1) as f32))
+        .collect()
+}
+impl Svf {
+    /// Gain in decibels, from the coefficients in use.
+    fn db(&self, hz: f64) -> f64 {
+        let [a, b, _] = self.a.map(f64::from);
+        let g = b / a;
+        // From a = 1 / (1 + g (g + k)).
+        let k = (1. / a - 1.) / g - g;
+        let t = (std::f64::consts::PI * hz / RATE as f64).tan() / g;
+        let [m0, m1, m2] = self.m.map(f64::from);
+        // Band and low outputs over 1 + jkt - t^2.
+        let (dr, di) = (1. - t * t, k * t);
+        let (nr, ni) = (m0 * dr + m2, m0 * di + m1 * t);
+        20. * (nr.hypot(ni) / dr.hypot(di)).max(1e-10).log10()
+    }
+}
+
+/// Curves for one module at a tempo.
+pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
+    let p = &m.params;
+    let n = points.max(2);
+    let levels = |low: f32, f: &dyn Fn(f32) -> f32| Picture::Levels {
+        curve: line(n, low, 0., |x| x + f(x)),
+        low,
+    };
+    let shape = |f: &dyn Fn(f32) -> f32| {
+        let curve = line(n, -1., 1., f);
+        let top = curve.iter().fold(0f32, |a, v| a.max(v.abs()));
+        Picture::Shape {
+            curve,
+            top: top.max(1.),
+        }
+    };
+    let filter = |f: &dyn Fn(&mut Svf)| {
+        let mut svf = Svf::default();
+        f(&mut svf);
+        svf
+    };
+    // A slow movement: its value over a few of its own cycles.
+    let motion = |hz: f32, wave: &dyn Fn(f32, usize) -> f32| {
+        let seconds = 2. / hz.max(0.01);
+        Picture::Wave {
+            curves: (0..2)
+                .map(|side| line(n, 0., 2., |t| wave(t, side)))
+                .collect(),
+            seconds,
+        }
+    };
+    let turn = |t: f32| (std::f32::consts::TAU * t).sin();
+    let tempo = |sync: usize, hz: usize, beats: usize| {
+        if on(p[sync]) {
+            bpm as f32 / 60. / fx::division(p[beats])
+        } else {
+            p[hz]
+        }
+    };
+    match m.kind {
+        Kind::EqPlus => {
+            let c = eq::Curve::new(p);
+            let mut views = vec![eq::View::First];
+            if c.divided() {
+                views.push(eq::View::Second);
+            }
+            Picture::Response {
+                curves: views
+                    .into_iter()
+                    .map(|v| sweep(n, |hz| c.db(v, hz)))
+                    .collect(),
+                range: (-24., 24.),
+                lines: vec![],
+            }
+        }
+        Kind::Lowpass | Kind::Bandpass | Kind::Highpass => {
+            let svf = filter(&|f| f.pass(m.kind, p[1], p[2]));
+            Picture::Response {
+                curves: vec![sweep(n, |hz| svf.db(hz))],
+                range: (-36., 24.),
+                lines: vec![],
+            }
+        }
+        Kind::Eq => {
+            let bands = [
+                filter(&|f| f.shelf(false, p[1], p[2], p[3])),
+                filter(&|f| f.bell(p[4], p[5], p[6])),
+                filter(&|f| f.shelf(true, p[7], p[8], p[9])),
+            ];
+            Picture::Response {
+                curves: vec![sweep(n, |hz| bands.iter().map(|b| b.db(hz)).sum())],
+                range: (-24., 24.),
+                lines: vec![],
+            }
+        }
+        Kind::Split if m.routing == Routing::Bands => {
+            let low = filter(&|f| f.pass(Kind::Lowpass, p[1], 0.5));
+            // The high band is what the low one leaves: 1 - L.
+            let g = (std::f64::consts::PI * p[1] as f64 / RATE as f64).tan();
+            let high = |hz: f64| {
+                let t = (std::f64::consts::PI * hz / RATE as f64).tan() / g;
+                let (dr, di) = (1. - t * t, 2. * t);
+                20. * ((dr - 1.).hypot(di) / dr.hypot(di)).max(1e-10).log10()
+            };
+            Picture::Response {
+                curves: vec![sweep(n, |hz| low.db(hz)), sweep(n, high)],
+                range: (-36., 6.),
+                lines: vec![p[1]],
+            }
+        }
+        Kind::Multiband => {
+            let f = dynamics::crossings(p);
+            let count = 3 + choice(p[1]).min(1);
+            let linear = choice(p[2]) == 1;
+            // Gain under a crossover, or over it.
+            let edge = |f: f32, hz: f64, over: bool| {
+                if linear {
+                    // Long symmetric filters turn within some fifty hertz.
+                    let t = (hz - f as f64) / 18. * if over { -1. } else { 1. };
+                    return 20. * (0.5 - 0.5 * t.tanh()).max(1e-4).log10();
+                }
+                let warp = |hz: f64| (std::f64::consts::PI * hz / RATE as f64).tan();
+                let x = warp(hz) / warp(f as f64);
+                let x = if over { 1. / x } else { x };
+                -20. * (1. + x.powi(4)).log10()
+            };
+            let band = |b: usize, hz: f64| {
+                let mut db = 0.;
+                if b + 1 < count {
+                    db += edge(f[b], hz, false);
+                }
+                if b > 0 {
+                    db += edge(f[b - 1], hz, true);
+                }
+                let at = dynamics::FIRST + b * dynamics::STEP;
+                match choice(p[at + 5]) {
+                    2 => -60.,
+                    3 => db,
+                    _ => db + p[at + 4] as f64,
+                }
+            };
+            Picture::Response {
+                curves: (0..count).map(|b| sweep(n, |hz| band(b, hz))).collect(),
+                range: (-36., 18.),
+                lines: f[..count - 1].to_vec(),
+            }
+        }
+        Kind::FreqSplit => {
+            let f = spectral::crossings(p);
+            let curves = (0..spectral::PARTS)
+                .map(|b| {
+                    sweep(n, |hz| {
+                        let share = spectral::share(hz as f32, b, &f, p[4]);
+                        20. * (share as f64).max(1e-4).log10()
+                    })
+                })
+                .collect();
+            Picture::Response {
+                curves,
+                range: (-48., 6.),
+                lines: f.to_vec(),
+            }
+        }
+        Kind::DeEsser => {
+            let split = choice(p[6]) == 0;
+            let hz = p[1] as f64;
+            Picture::Response {
+                curves: vec![sweep(n, |x| {
+                    let deep = -p[3] as f64;
+                    if !split {
+                        return deep;
+                    }
+                    let g = 10f64.powf(deep / 20.);
+                    let x = (x / (hz * 0.8)).powi(4);
+                    10. * ((1. + g * g * x) / (1. + x)).log10()
+                })],
+                range: (-36., 6.),
+                lines: vec![p[1]],
+            }
+        }
+        Kind::Amp => {
+            let which = choice(p[10]);
+            let tone = colour::tone(p);
+            Picture::Response {
+                curves: vec![sweep(n, |hz| tone(hz) + colour::cabinet(which, hz))],
+                range: (-48., 24.),
+                lines: vec![],
+            }
+        }
+        Kind::Vocoder => {
+            let count = vocoder::count(p);
+            Picture::Response {
+                curves: vec![],
+                range: (-60., 0.),
+                lines: (0..count).map(|i| vocoder::centre(p, i)).collect(),
+            }
+        }
+        Kind::Compressor => levels(-60., &|x| {
+            let over = x - p[1];
+            let knee = p[5].max(1e-3);
+            let over = if 2. * over <= -knee {
+                0.
+            } else if 2. * over < knee {
+                (over + knee / 2.).powi(2) / (2. * knee)
+            } else {
+                over
+            };
+            p[6] - over * (1. - 1. / p[2])
+        }),
+        Kind::CompPlus => levels(-60., &|x| {
+            dynamics::gain(m.kind, p, x) + dynamics::makeup(p)
+        }),
+        Kind::UpDown => levels(-90., &|x| dynamics::gain(m.kind, p, x) + p[10]),
+        Kind::Expander => levels(-80., &|x| dynamics::gain(m.kind, p, x) + p[8]),
+        Kind::Gate => levels(-80., &|x| if x >= p[1] { 0. } else { p[3] }),
+        Kind::Limiter | Kind::TruePeak => levels(-48., &|x| (x + p[1]).min(p[0]) - x),
+        Kind::Drive => shape(&|x| (x * amp(p[1])).tanh() * amp(p[2])),
+        Kind::Saturator => shape(&|x| colour::saturate(p, x) * amp(p[5])),
+        Kind::Folder => shape(&|x| colour::fold(p, x) * amp(p[5])),
+        Kind::Crusher => shape(&|x| {
+            let levels = (p[1] - 1.).exp2();
+            (x * levels).round() / levels * amp(p[4])
+        }),
+        Kind::DelayPlus | Kind::DualDelay | Kind::PingPong | Kind::FourTap => {
+            let (taps, span) = repeats(m, bpm);
+            Picture::Echoes { taps, span }
+        }
+        Kind::Echo => {
+            let mut ms = if on(p[2]) {
+                fx::division(p[3]) * 60_000. / bpm as f32
+            } else {
+                p[1]
+            };
+            while ms > 4000. {
+                ms /= 2.;
+            }
+            let taps = (1..=64)
+                .map(|k| {
+                    let side = if p[7] > 0. {
+                        p[7] * if k % 2 == 1 { -1. } else { 1. }
+                    } else {
+                        0.
+                    };
+                    (ms * k as f32, p[4].powi(k - 1), side)
+                })
+                .take_while(|t| t.1 > 0.01)
+                .collect();
+            Picture::Echoes {
+                taps,
+                span: ms * 8.,
+            }
+        }
+        Kind::Reverb => {
+            // The longest comb and its feedback.
+            let seconds = 3. * 1700. / RATE / -(0.7 + 0.28 * p[1]).log10();
+            let late = p[3] / 1000.;
+            decay(n, late, &[seconds, seconds * (1. - 0.6 * p[2])])
+        }
+        Kind::ReverbPlus => {
+            let high = p[3] * (1. - 0.93 * p[4]);
+            decay(n, p[1] / 1000., &[p[3], high, p[3] * p[6]])
+        }
+        Kind::Convolver => {
+            let h = impulse::shape(m);
+            let frames = (h.len() / 2).max(1);
+            let seconds = frames as f32 / RATE;
+            let top = h.iter().fold(1e-9f32, |a, v| a.max(v.abs()));
+            let curve = (0..n)
+                .map(|i| {
+                    let from = i * frames / n;
+                    let to = ((i + 1) * frames / n).max(from + 1);
+                    let part = h.get(from * 2..to * 2).unwrap_or(&[]);
+                    let peak = part.iter().fold(0f32, |a, v| a.max(v.abs()));
+                    (20. * (peak / top).max(1e-4).log10()).max(-72.)
+                })
+                .collect();
+            Picture::Decay {
+                curves: vec![curve],
+                seconds,
+            }
+        }
+        Kind::Resonator => {
+            let partials = (0..echoes::VOICES).filter(|i| p[9 + i * 2] > -59.9);
+            let lines: Vec<f32> = partials.map(|i| echoes::pitch(p, i)).collect();
+            Picture::Response {
+                curves: vec![],
+                range: (-60., 6.),
+                lines,
+            }
+        }
+        Kind::Chorus => motion(p[1], &|t, s| p[2] * turn(t + s as f32 * p[5] * 0.25)),
+        Kind::Flanger => motion(p[1], &|t, s| p[2] * turn(t + s as f32 * p[5] * 0.5)),
+        Kind::Phaser => motion(tempo(2, 1, 3), &|t, s| {
+            p[5] * turn(t + s as f32 * p[8] * 0.5)
+        }),
+        Kind::Tremolo => motion(tempo(2, 1, 3), &|t, s| {
+            let bend = 0.01 + 12. * p[5] * p[5];
+            let wave = (turn(t + 0.25 + s as f32 * p[6] * 0.5) * bend).tanh() / bend.tanh();
+            1. - 2. * p[4] * (0.5 - 0.5 * wave)
+        }),
+        Kind::Rotary => {
+            let hz = rotary::speed(p);
+            motion(hz.max(0.1), &|t, s| {
+                let t = if hz > 0. { t } else { 0. };
+                let side = [-0.25, 0.25][s] * p[10];
+                p[9] * turn(t + 0.25 + side)
+            })
+        }
+        Kind::RingMod => motion(p[1], &|t, s| {
+            let wave = turn(t + s as f32 * p[3] * 0.25);
+            wave + (0.5 - 0.5 * wave) * p[2]
+        }),
+        Kind::Tone => {
+            let (curve, seconds) = signal(p, n);
+            Picture::Wave {
+                curves: vec![curve],
+                seconds,
+            }
+        }
+        Kind::Transient => {
+            // A hit and its tail, before and after.
+            let hit = |t: f32| (-t * 5.).exp();
+            let shaped = |t: f32| {
+                let onset = (-t * 40.).exp();
+                let tail = (t * 1.5).min(1.);
+                hit(t) * amp(p[1] * onset + p[2] * tail * 0.6 + p[3])
+            };
+            let curve = line(n, 0., 1., shaped);
+            let top = curve.iter().fold(1f32, |a, v| a.max(*v));
+            Picture::Wave {
+                curves: vec![
+                    curve.into_iter().map(|v| v / top).collect(),
+                    line(n, 0., 1., |t| hit(t) / top),
+                ],
+                seconds: 1.,
+            }
+        }
+        Kind::Pitch | Kind::PitchPlus | Kind::FreqShift => {
+            let from: Vec<f32> = (1..=8).map(|h| 220. * h as f32).collect();
+            let to = from.iter().map(|hz| {
+                if m.kind == Kind::FreqShift {
+                    (hz + p[1] + p[2]).abs()
+                } else {
+                    hz * ((p[1] + p[2] / 100.) / 12.).exp2()
+                }
+            });
+            Picture::Shift {
+                to: to.collect(),
+                from,
+            }
+        }
+        Kind::Gain | Kind::Tool | Kind::Stereo => Picture::Field(field(m)),
+        Kind::Freeze | Kind::Scope | Kind::Spectrum | Kind::Vector => Picture::Live,
+        Kind::Split | Kind::HarmonicSplit | Kind::TransientSplit | Kind::LoudSplit => {
+            let name = |i: usize| match (m.kind.parts().get(i), m.routing) {
+                (Some(name), _) => name.to_string(),
+                (None, Routing::MidSide) => ["Mid", "Side"][i.min(1)].into(),
+                (None, Routing::LeftRight) => ["Left", "Right"][i.min(1)].into(),
+                _ => format!("Chain {}", i + 1),
+            };
+            let chains = m.chains.iter().enumerate();
+            Picture::Parts(chains.map(|(i, c)| (name(i), c.len())).collect())
+        }
+    }
+}
+
+fn decay(points: usize, late: f32, times: &[f32]) -> Picture {
+    let longest = times.iter().fold(0f32, |a, v| a.max(*v));
+    let seconds = late + longest;
+    let curves = times
+        .iter()
+        .map(|time| {
+            line(points, 0., seconds, |t| {
+                if t < late {
+                    -72.
+                } else {
+                    (-60. * (t - late) / time.max(0.01)).max(-72.)
+                }
+            })
+        })
+        .collect();
+    Picture::Decay { curves, seconds }
+}
+
+/// Every repeat above a hundredth of the first, and a span that shows them.
+fn repeats(m: &Module, bpm: f64) -> (Vec<(f32, f32, f32)>, f32) {
+    let p = &m.params;
+    let times: Vec<f32> = echoes::times(m.kind, p, bpm)
+        .into_iter()
+        .map(|t| t as f32)
+        .collect();
+    let mut taps = vec![];
+    match m.kind {
+        Kind::DualDelay => {
+            for (side, (ms, g)) in [(times[0], p[4]), (times[1], p[7])].into_iter().enumerate() {
+                let own = g * (1. - p[8]);
+                for k in 0..64 {
+                    let level = own.powi(k);
+                    if level < 0.01 {
+                        break;
+                    }
+                    taps.push((ms * (k + 1) as f32, level, side as f32 * 2. - 1.));
+                }
+            }
+        }
+        Kind::FourTap => {
+            for round in 0..16 {
+                let level = p[2].powi(round);
+                if level < 0.01 {
+                    break;
+                }
+                for (t, ms) in times.iter().enumerate() {
+                    let gain = amp(p[5 + t * 4]) * level;
+                    if gain > 0.0015 {
+                        taps.push((ms + times[3] * round as f32, gain, p[6 + t * 4]));
+                    }
+                }
+            }
+        }
+        kind => {
+            let first = if kind == Kind::PingPong {
+                1. - 2. * choice(p[5]) as f32
+            } else {
+                0.
+            };
+            for k in 0..64 {
+                let level = p[4].powi(k);
+                if level < 0.01 {
+                    break;
+                }
+                let side = -first * if k % 2 == 0 { 1. } else { -1. };
+                taps.push((times[0] * (k + 1) as f32, level, side));
+            }
+        }
+    }
+    let longest = times.iter().fold(1f32, |a, v| a.max(*v));
+    let shown = taps.iter().filter(|t| t.1 > 0.05);
+    let last = shown.fold(longest, |a, t| a.max(t.0));
+    (taps, last.min(longest * 8.) * 1.08)
+}
+
+fn field(m: &Module) -> [f32; 4] {
+    let p = &m.params;
+    let (gain, balance, width) = match m.kind {
+        Kind::Tool => {
+            let g = [1, 2].map(|i| amp(p[0]) * if on(p[i]) { -1. } else { 1. });
+            let (w, b) = (p[3], p[4]);
+            let mid = (1. + w) * 0.5;
+            let side = (1. - w) * 0.5;
+            let (l, r) = ((1. - b).min(1.), (1. + b).min(1.));
+            let mut f = [
+                mid * g[0] * l,
+                side * g[1] * l,
+                side * g[0] * r,
+                mid * g[1] * r,
+            ];
+            if on(p[7]) {
+                f = [f[1], f[0], f[3], f[2]];
+            }
+            return f;
+        }
+        Kind::Stereo => {
+            let (a, b) = (amp(p[1]), amp(p[2]));
+            let (own, other) = ((a + b) * 0.5, (a - b) * 0.5);
+            let (sin, cos) = (p[5] * std::f32::consts::FRAC_PI_4).sin_cos();
+            return [
+                own * cos - other * sin,
+                other * cos - own * sin,
+                other * cos + own * sin,
+                own * cos + other * sin,
+            ];
+        }
+        _ => (amp(p[0]), p[1], p[2]),
+    };
+    let (own, other) = ((1. + width) * 0.5 * gain, (1. - width) * 0.5 * gain);
+    let (l, r) = ((1. - balance).min(1.), (1. + balance).min(1.));
+    [own * l, other * l, other * r, own * r]
+}
+
+/// Two cycles of a test signal, or a stretch of noise.
+fn signal(p: &[f32], points: usize) -> (Vec<f32>, f32) {
+    let kind = choice(p[1]);
+    let mut dice = kit::Dice::new(9);
+    let mut low = 0f32;
+    let level = (p[0] / 60. + 1.).clamp(0.05, 1.);
+    let wave = |t: f32| match kind {
+        1 => 1. - 4. * ((t + 0.25).fract() - 0.5).abs(),
+        2 => {
+            if t.fract() < 0.5 {
+                1.
+            } else {
+                -1.
+            }
+        }
+        3 => 2. * t.fract() - 1.,
+        6 => f32::from(t.fract() < 0.02),
+        // A sweep, compressed to what fits.
+        7 => (std::f32::consts::TAU * (12f32.powf(t / 2.) - 1.) * 0.9).sin(),
+        _ => (std::f32::consts::TAU * t).sin(),
+    };
+    let curve = line(points, 0., 2., |t| t)
+        .into_iter()
+        .map(|t| {
+            level
+                * match kind {
+                    4 => dice.roll(),
+                    5 => {
+                        low += (dice.roll() - low) * 0.35;
+                        low * 1.8
+                    }
+                    _ => wave(t),
+                }
+        })
+        .collect();
+    let seconds = match kind {
+        4 | 5 => 0.01,
+        7 => tools::SWEEP as f32,
+        _ => 2. / p[2],
+    };
+    (curve, seconds)
+}
+
+/// What can be dragged in a module's picture. `x` is a frequency in a
+/// response and an input level in a level curve, `y` the gain or output there.
+pub fn handles(m: &Module) -> Vec<Handle> {
+    let p = &m.params;
+    let handle = |x: f32, y: f32, across, up, wide| Handle {
+        x,
+        y,
+        across,
+        up,
+        wide,
+        on: true,
+    };
+    match m.kind {
+        Kind::EqPlus => (0..eq::BANDS)
+            .map(|b| {
+                let at = eq::HEAD + b * eq::EACH;
+                let kind = choice(p[at]);
+                let gains = (1..=3).contains(&kind);
+                Handle {
+                    x: p[at + 1],
+                    y: if gains { p[at + 2] } else { 0. },
+                    across: Some(at + 1),
+                    up: gains.then_some(at + 2),
+                    wide: Some(at + 3),
+                    on: kind > 0,
+                }
+            })
+            .collect(),
+        Kind::Eq => (0..3)
+            .map(|b| {
+                let at = 1 + b * 3;
+                handle(p[at], p[at + 1], Some(at), Some(at + 1), Some(at + 2))
+            })
+            .collect(),
+        Kind::Lowpass | Kind::Bandpass | Kind::Highpass => {
+            let up = 20. * p[2].log10();
+            let up = if m.kind == Kind::Bandpass { 0. } else { up };
+            vec![handle(p[1], up, Some(1), None, Some(2))]
+        }
+        Kind::DeEsser => vec![handle(p[1], -p[3], Some(1), None, Some(3))],
+        Kind::Split if m.routing == Routing::Bands => {
+            vec![handle(p[1], 0., Some(1), None, None)]
+        }
+        Kind::Multiband => (0..2 + choice(p[1]).min(1))
+            .map(|i| handle(p[3 + i], 0., Some(3 + i), None, None))
+            .collect(),
+        Kind::FreqSplit => (0..3)
+            .map(|i| handle(p[1 + i], 0., Some(1 + i), None, Some(4)))
+            .collect(),
+        Kind::CompPlus => vec![handle(p[1], p[1] + p[6], Some(1), None, Some(2))],
+        Kind::Compressor => vec![handle(p[1], p[1] + p[6], Some(1), None, Some(2))],
+        Kind::Expander => vec![handle(p[1], p[1] + p[8], Some(1), None, Some(2))],
+        Kind::UpDown => vec![
+            handle(p[1], p[1] + p[10], Some(1), None, Some(2)),
+            handle(p[3], p[3] + p[10], Some(3), None, Some(4)),
+        ],
+        Kind::Gate => vec![handle(p[1], p[1], Some(1), None, Some(3))],
+        _ => vec![],
+    }
+}
+/// Parameters that make no difference as the others stand.
+pub fn idle(m: &Module, n: usize) -> bool {
+    let p = &m.params;
+    let either = |sync: usize, free: usize, beats: usize| {
+        n == free && on(p[sync]) || n == beats && !on(p[sync])
+    };
+    match m.kind {
+        Kind::DelayPlus | Kind::PingPong => either(2, 1, 3),
+        Kind::DualDelay => either(1, 2, 3) || either(1, 5, 6),
+        Kind::FourTap => (0..4).any(|t| either(1, 3 + t * 4, 4 + t * 4)),
+        Kind::Echo => either(2, 1, 3),
+        Kind::Tremolo | Kind::Phaser => either(2, 1, 3),
+        Kind::EqPlus if n >= eq::HEAD => {
+            let at = eq::HEAD + (n - eq::HEAD) / eq::EACH * eq::EACH;
+            let kind = choice(p[at]);
+            match n - at {
+                0 => false,
+                2 => !(1..=3).contains(&kind),
+                4 => !(4..=5).contains(&kind),
+                _ => kind == 0,
+            }
+        }
+        Kind::Multiband => n == 5 && choice(p[1]) == 0 || n >= 27 && choice(p[1]) == 0,
+        Kind::CompPlus => n == 11 && choice(p[10]) == 0,
+        Kind::UpDown => n == 12 && choice(p[11]) == 0,
+        Kind::Expander => n == 10 && choice(p[9]) == 0,
+        Kind::Resonator => n >= 8 && n.is_multiple_of(2) && choice(p[2]) == 2,
+        Kind::Split => n == 1 && m.routing != Routing::Bands,
+        _ => false,
+    }
+}
+/// The few settings that say most about a module as it is set.
+pub fn telling(m: &Module, count: usize) -> Vec<usize> {
+    let specs = m.kind.specs();
+    let mut all: Vec<usize> = match m.kind {
+        // The gains of the bands in use.
+        Kind::EqPlus => (0..eq::BANDS)
+            .map(|b| eq::HEAD + b * eq::EACH)
+            .filter(|&at| m.params[at] > 0.)
+            .map(|at| {
+                let gains = (1. ..=3.).contains(&m.params[at]);
+                at + if gains { 2 } else { 1 }
+            })
+            .filter(|&n| specs[n].unit != Unit::Db || m.params[n] != 0.)
+            .collect(),
+        Kind::Multiband => vec![9, 15, 21],
+        _ => vec![],
+    };
+    if all.is_empty() {
+        all = (0..specs.len())
+            .filter(|&n| specs[n].name != "Mix" && !idle(m, n))
+            .collect();
+    }
+    all.truncate(count);
+    all
+}
+/// Parameters that come in sets, one of which is shown at a time: name of a
+/// set, where the first begins, size and how many are in use.
+pub fn sets(m: &Module) -> Option<(&'static str, usize, usize, usize)> {
+    Some(match m.kind {
+        Kind::EqPlus => ("Band", eq::HEAD, eq::EACH, eq::BANDS),
+        Kind::Multiband => {
+            let count = 3 + choice(m.params[1]).min(1);
+            ("Band", dynamics::FIRST, dynamics::STEP, count)
+        }
+        Kind::FourTap => ("Tap", 3, 4, 4),
+        Kind::Resonator => ("Voice", 8, 2, echoes::VOICES),
+        _ => return None,
+    })
+}
+/// One line about a device for the screen.
+pub fn about(m: &Module) -> String {
+    let late = m.latency();
+    let name = catalog::title(m.kind);
+    if late > 0 {
+        format!(
+            "{name}, {:.1} ms latency, compensated",
+            late as f32 / RATE * 1000.
+        )
+    } else {
+        name.into()
+    }
+}

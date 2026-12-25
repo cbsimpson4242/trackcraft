@@ -762,8 +762,7 @@ impl Studio {
                             (module, param) = (i.saturating_sub(1), 0);
                         }
                         9 | 10 => {
-                            let size = if k == 9 { 0.05 } else { 0.005 };
-                            m.params[n] = spec.value(spec.norm(m.params[n]) + d as f32 * size);
+                            m.params[n] = spec.step(m.params[n], d, k == 10);
                         }
                         11 => m.params[n] = spec.default,
                         12 => m.on = !m.on,
@@ -771,10 +770,7 @@ impl Studio {
                     }
                 }
             }
-            ensure!(
-                p.valid(),
-                "Limit reached: 32 modules, 4 reverbs and 4 nested levels"
-            );
+            ensure!(p.valid(), "Limit reached: 32 devices and 4 nested levels");
             Ok(())
         })?;
         (self.routing.module, self.routing.param) = (module, param);

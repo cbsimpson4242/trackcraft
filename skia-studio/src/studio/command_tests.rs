@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
 use crate::{
-    audio::instruments::{factory, Kind, KNOBS},
+    audio::{
+        instruments::{factory, Kind, KNOBS},
+        sound::{picture, Kind as Kinds, Module},
+    },
     session::{launcher::Mode as Launch, Clip as Region},
 };
 use crate::{
@@ -17,7 +20,7 @@ use sdl2::keyboard::{Keycode as K, Mod};
 /// Key handling as it was before the registry, word for word. The registry
 /// must give the same answers for every key it had one for.
 mod before {
-    use super::{clip, Clips, Curves as CurveKey, Note as Key, Piece as CurvePart};
+    use super::{clip, Clips, Curves as CurveKey, Note as Key, Piece as CurvePart, Points};
     use crate::bridge::Action;
     use sdl2::keyboard::{Keycode as K, Mod};
     pub fn shortcut(k: K, m: Mod) -> Option<Action> {
@@ -353,6 +356,32 @@ mod before {
             _ => return None,
         })
     }
+    /// Arrows and zoom keys while a graph can be edited, and Shift with the
+    /// arrows on the Devices tab. `row` is that tab. None leaves a key its
+    /// usual meaning. It was asked with what `shortcut` gave.
+    pub fn device_key(k: K, m: Mod, row: bool) -> Option<Points> {
+        use Action::*;
+        let a = shortcut(k, m)?;
+        let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+        let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+        if row {
+            return match a {
+                Previous if shift => Some(Points::Row(-1)),
+                Next if shift => Some(Points::Row(1)),
+                _ => None,
+            };
+        }
+        Some(match a {
+            Previous | Next if ctrl => Points::Point(if a == Next { 1 } else { -1 }),
+            Previous => Points::Across(-1, shift),
+            Next => Points::Across(1, shift),
+            ScrollUp => Points::Up(1, shift),
+            ScrollDown => Points::Up(-1, shift),
+            ZoomIn => Points::Wide(1, shift),
+            ZoomOut => Points::Wide(-1, shift),
+            _ => return None,
+        })
+    }
     /// The chain of checks around both tables.
     pub fn special(k: K, m: Mod) -> Option<&'static str> {
         let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
@@ -468,6 +497,18 @@ fn audio() -> Result<Studio> {
     assert_eq!(a.layers()[0], Context::Audio);
     Ok(a)
 }
+/// The device page with an equalizer on the first track.
+fn graph() -> Result<Studio> {
+    let mut a = fresh()?;
+    let p = &mut a.now.session.tracks[0].lane.sound;
+    p.enabled = true;
+    p.insert(None, Module::new(Kinds::EqPlus))?;
+    a.open_device(0)?;
+    a.refresh_tools(740.);
+    a.device_tick();
+    assert_eq!(a.layers()[0], Context::Device);
+    Ok(a)
+}
 fn notes() -> Result<Studio> {
     let mut a = fresh()?;
     a.action(Tab(Page::Notes))?;
@@ -488,6 +529,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
         "chooser",
         "audio",
         "instrument",
+        "device",
     ] {
         let a = match place {
             "devices" => fresh()?,
@@ -496,6 +538,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
             "launcher" => on(9)?,
             "instrument" => playing(Kind::Polysynth)?,
             "audio" => audio()?,
+            "device" => graph()?,
             "chooser" => {
                 let mut a = on(10)?;
                 a.curve_key(Curves::Choose, false)?;
@@ -515,6 +558,8 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                 let typing = place == "chooser";
                 let curves = before::curve_key(k, m, typing).filter(|_| typing || place == "curve");
                 let wave = before::wave_key(k, m).filter(|_| place == "audio");
+                let row = place == "devices";
+                let points = before::device_key(k, m, row).filter(|_| row || place == "device");
                 // Enter turned controls there with Ctrl as well, in small steps.
                 let enter = matches!(k, K::RETURN | K::KP_ENTER) && bits & CTRL != 0;
                 if let Some(note) = note {
@@ -534,6 +579,8 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                     assert!(matches!(run, Some(Run::Curve(n)) if *n == want), "{told}");
                 } else if let Some(want) = wave {
                     assert!(matches!(run, Some(Run::Wave(n)) if *n == want), "{told}");
+                } else if let Some(want) = points {
+                    assert!(matches!(run, Some(Run::Device(n)) if *n == want), "{told}");
                 } else if place == "instrument" && enter {
                     let want = match bits & SHIFT {
                         0 => "instrument.raise-finely",
@@ -551,6 +598,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "help.shortcuts",
                         "help.explain",
                         "automation.help",
+                        "device.add-band",
                     ];
                     assert!(new.contains(&id(i)), "{told}");
                     continue;
@@ -818,7 +866,7 @@ fn heavy(id: &str) -> bool {
 type State = (&'static str, fn() -> Result<Studio>);
 #[test]
 fn reasons_agree_with_what_the_actions_do() -> Result<()> {
-    let states: [State; 18] = [
+    let states: [State; 20] = [
         ("devices", fresh),
         ("notes", notes),
         ("picked", || {
@@ -888,6 +936,12 @@ fn reasons_agree_with_what_the_actions_do() -> Result<()> {
             Ok(a)
         }),
         ("instrument", || playing(Kind::Organ)),
+        ("device", graph),
+        ("performing over a device", || {
+            let mut a = graph()?;
+            a.live.running = true;
+            Ok(a)
+        }),
         ("a drum kit", || playing(Kind::Drums)),
         ("performing in the launcher", || {
             let mut a = on(9)?;
@@ -1047,11 +1101,34 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             look(&a);
         }
     }
+    // Every device has settings of its own, and buses have devices as well.
+    for kind in Kinds::ALL {
+        let mut a = graph()?;
+        a.now.session.routing.add("Group")?;
+        a.now.session.tracks[0].lane.sound.modules[0] = Module::new(kind);
+        a.refresh_tools(740.);
+        look(&a);
+        let sets = picture::sets(&Module::new(kind)).map_or(0, |s| s.3);
+        for _ in 0..sets {
+            a.adjust(16, 1)?;
+            a.refresh_tools(740.);
+            look(&a);
+        }
+        a.adjust(3, 1)?;
+        a.refresh_tools(740.);
+        look(&a);
+    }
     for mode in 1..=3 {
         let mut a = fresh()?;
         a.library_open(mode)?;
         a.refresh_tools(740.);
         look(&a);
+    }
+    use device::Part::{Handle, Open, Plot, Power, Scroll};
+    for part in [Plot, Handle(1), Open(0), Power(0), Scroll(1), Scroll(-1)] {
+        let row = controls::row_of(Device(part));
+        let id = row.and_then(|c| c.alias());
+        assert!(registry().find(id.unwrap()).is_some(), "{part:?}");
     }
     let dir = tempfile::tempdir()?;
     for i in 0..12 {
@@ -1063,8 +1140,11 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     look(&a);
     for c in controls::all() {
         // The library page is covered by its own tests, which have a folder.
-        // The last two draw their own controls, which are looked at there.
-        let own = matches!(c.sheet, Library | Automation | Audio) || c.label == "Root key";
+        // The last two draw their own controls, which are looked at there, and
+        // so are the parts of a device's graph.
+        let own = matches!(c.sheet, Library | Automation | Audio)
+            || c.label == "Root key"
+            || (c.sheet, c.group) == (Sound, "Graph");
         assert!(own || seen.contains(&c.id()), "{} is on no page", c.id());
     }
     Ok(())
@@ -1232,8 +1312,10 @@ fn palette_moves_by_keys_wheel_and_pointer() -> Result<()> {
     assert!(a.overlay());
     a.overlay_press(Spot::Backdrop, 1)?;
     assert!(!a.overlay());
-    // Typing nothing useful is safe.
+    // Typing nothing useful is safe. The mixer has other actions of its own
+    // than the page before.
     a.toggle_palette()?;
+    let count = spot(&a).2;
     a.type_text("zzzzqqq")?;
     assert_eq!(spot(&a).2, 0);
     for k in ["Down", "Page Down", "End", "Enter", "Shift+Enter"] {

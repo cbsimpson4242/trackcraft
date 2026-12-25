@@ -16,6 +16,7 @@
 use super::{
     clip::{self, Key as Audio, Knob as Dial, Slices},
     controls::{self, Sheet},
+    device::Key as Points,
     envelope::{Control, Key as Curves, Part as Piece},
     keymap::{Chord, Keymap, ALT, ANY, CTRL, SHIFT},
     launch::{Key as Clips, Knob},
@@ -37,6 +38,10 @@ pub enum Context {
     Curve,
     /// The editor of an audio clip.
     Audio,
+    /// The graph of the device page.
+    Device,
+    /// The row of devices on the Devices tab.
+    Devices,
     Library,
     /// Controls of one tool page.
     Sheet(Sheet),
@@ -54,6 +59,8 @@ impl Context {
             Self::Launcher => "Clip launcher",
             Self::Curve => "Automation page",
             Self::Audio => "Audio clip editor",
+            Self::Device => "Device graph",
+            Self::Devices => "Devices tab",
             Self::Library => "Library list",
             Self::Sheet(s) => s.name(),
             Self::Text => "Text fields",
@@ -69,6 +76,8 @@ impl Context {
             Self::Launcher => "Open the clip launcher first",
             Self::Curve => "Open the automation page first",
             Self::Audio => "Open Notes on an audio clip first",
+            Self::Device => "Open a device with points in its graph first",
+            Self::Devices => "Open the Devices tab first",
             Self::Library => "Open the library first",
             Self::Sheet(_) => "Open its page first",
             Self::Text | Self::Chooser | Self::List => "Only while typing",
@@ -114,6 +123,8 @@ pub enum Run {
     Curve(Curves),
     /// A key of the audio clip editor.
     Wave(Audio),
+    /// A key of the device page or of the row of devices.
+    Device(Points),
     /// A key of the clip launcher.
     Grid(Clips),
     /// A setting under the launcher's grid. 1 raises, -1 lowers.
@@ -257,6 +268,7 @@ fn build(r: &mut Rows) {
     launcher(r);
     curve(r);
     audio(r);
+    devices(r);
     library(r);
     page_controls(r);
     fixed(r);
@@ -364,6 +376,11 @@ fn pages(r: &mut Rows) {
     r.add("go.mix", &["F6"], "Go to Mix page", "Groups, room send, automation, inserts and plug-ins", tools(5));
     r.add("go.routing", &["Ctrl+F6"], "Go to buses and sends", "Buses, sends, sidechains, bus effects and meters", Call(Studio::open_routing));
     r.add("go.sound", &["F7"], "Go to Sound page", "Sound modules, modulation, LFOs and presets", tools(6));
+    r.add("go.device", &[], "Go to Device page", "Graph and every setting of the chosen device of this track", Call(|a| {
+        let (at, _) = a.sound_at();
+        a.open_device(at)
+    }))
+        .when(|a| a.now.session.tracks.is_empty().then_some(NO_TRACKS));
     r.add("go.help", &["F8"], "Go to Help page", "The most used actions and their keys", tools(7));
     r.add("go.time", &["F9"], "Go to Time page", "Tempo and meter sections, stored workspaces and recovery", tools(8));
     r.add("go.launcher", &["F10"], "Go to clip launcher", "Grid of clips and scenes", tools(9));
@@ -733,6 +750,32 @@ fn audio(r: &mut Rows) {
     r.add("audio.whole", &["F"], "Show whole clip", "Fit the clip in the editor", W(Audio::Whole)).loose(SHIFT);
     r.add("audio.help", &["H"], "Audio clip keys", "Show or hide the list of audio clip keys", W(Audio::Help)).loose(SHIFT);
 }
+/// The graph of the device page, and the row on the Devices tab. What each does
+/// is in `device.rs`, and so are the reasons why it cannot.
+#[rustfmt::skip]
+fn devices(r: &mut Rows) {
+    use Run::Device as D;
+    const REST: u8 = CTRL | ALT;
+    r.section("Device graph", Context::Device, REST);
+    r.add("device.next-point", &["Ctrl+Right"], "Next point of the graph", "Choose the next band or point, which the arrows then move", D(Points::Point(1))).loose(SHIFT_ALT);
+    r.add("device.previous-point", &["Ctrl+Left"], "Previous point of the graph", "Choose the band or point before", D(Points::Point(-1))).loose(SHIFT_ALT);
+    r.add("device.right", &["Right"], "Move point right", "Raise the frequency or threshold of the chosen point", D(Points::Across(1, false))).loose(ALT);
+    r.add("device.left", &["Left"], "Move point left", "Lower the frequency or threshold of the chosen point", D(Points::Across(-1, false))).loose(ALT);
+    r.add("device.right-fine", &["Shift+Right"], "Move point slightly right", "The same in small steps", D(Points::Across(1, true))).loose(ALT);
+    r.add("device.left-fine", &["Shift+Left"], "Move point slightly left", "The same in small steps", D(Points::Across(-1, true))).loose(ALT);
+    r.add("device.up", &["Up"], "Raise point", "Raise the level of the chosen point by half a decibel", D(Points::Up(1, false)));
+    r.add("device.down", &["Down"], "Lower point", "Lower the level of the chosen point by half a decibel", D(Points::Up(-1, false)));
+    r.add("device.up-fine", &["Shift+Up"], "Raise point slightly", "Raise the level of the chosen point by a tenth of a decibel", D(Points::Up(1, true)));
+    r.add("device.down-fine", &["Shift+Down"], "Lower point slightly", "Lower the level of the chosen point by a tenth of a decibel", D(Points::Up(-1, true)));
+    r.add("device.narrower", &["+", "="], "Narrower band", "Raise the Q of the chosen point, or its other setting", D(Points::Wide(1, false)));
+    r.add("device.wider", &["-"], "Wider band", "Lower the Q of the chosen point, or its other setting", D(Points::Wide(-1, false)));
+    r.add("device.narrower-fine", &["Shift++", "Shift+="], "Slightly narrower band", "The same in small steps", D(Points::Wide(1, true)));
+    r.add("device.wider-fine", &["Shift+-"], "Slightly wider band", "The same in small steps", D(Points::Wide(-1, true)));
+    r.add("device.add-band", &["Insert"], "Add equalizer band", "Switch on the next free band at 1 kHz, ready to be moved", D(Points::Add));
+    r.section("Devices tab", Context::Devices, REST);
+    r.add("device.row-next", &["Shift+Right"], "Later devices", "Scroll the row of devices to the right", D(Points::Row(1)));
+    r.add("device.row-previous", &["Shift+Left"], "Earlier devices", "Scroll the row of devices to the left", D(Points::Row(-1)));
+}
 fn library(r: &mut Rows) {
     r.section("Library", Context::Library, ANY);
     r.add(
@@ -971,6 +1014,8 @@ impl Studio {
             Page::Notes if self.wave_ready() => Some(Context::Audio),
             _ if self.grid_ready() => Some(Context::Launcher),
             _ if self.curve_ready() => Some(Context::Curve),
+            _ if self.device_ready_for_keys() => Some(Context::Device),
+            Page::Devices => Some(Context::Devices),
             _ => None,
         };
         let sheet = self.sheet().map(Context::Sheet);
@@ -1066,6 +1111,7 @@ impl Studio {
                 self.curve_key(k, false)
             }
             Run::Wave(k) => self.wave_command(k),
+            Run::Device(k) => self.device_key(k),
             Run::Grid(k) => self.grid_command(k),
             Run::Knob(knob, d) => self.grid_knob(knob, d),
             Run::Call(f) => f(self),
@@ -1088,6 +1134,7 @@ impl Studio {
             Run::Do(a) => self.refusal(a),
             Run::Curve(k) => self.curve_refusal(k),
             Run::Wave(k) => self.wave_refusal(k),
+            Run::Device(k) => self.device_refusal(k),
             Run::Note(k) => self.refusal_note(k),
             Run::Grid(Clips::Help | Clips::Escape) => None,
             Run::Grid(_) | Run::Knob(..) if self.capturing() => Some(TAKING),
@@ -1102,6 +1149,11 @@ impl Studio {
         let s = &self.now.session;
         if let Auto(Piece::Do(c)) = a {
             return self.control_refusal(c, 1);
+        }
+        if a == Auto(Piece::Focused) {
+            if let Some(why) = self.focused_refusal() {
+                return Some(why);
+            }
         }
         let live = matches!(
             a,
@@ -1217,6 +1269,7 @@ impl Studio {
                     _ => None,
                 };
             }
+            (Sheet::Sound, ..) => return self.sound_missing(group, label),
             (Sheet::Midi, "Instrument", "Preset" | "Listen") => true,
             (Sheet::Detail, "Touch", _) => true,
             (Sheet::Midi, "Instrument", "Voice" | "Attack" | "Release") => false,
