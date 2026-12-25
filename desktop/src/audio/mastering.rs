@@ -1,15 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Measure the actual render, including plug-ins. Cache it only for exports
-//! that need a second pass, so random sources are never rendered twice.
+//! Render a song, or part of it, to a finished file and measure that file.
+//!
+//! The engine runs once per export, including plug-ins, so random sources are
+//! never rendered twice. Normalization keeps that one render on disk.
 use super::*;
-use std::io::{Read, Seek, Write};
-use trackcraft_native::{
-    dsp::Meter,
-    sinks::{SampleFormat as Format, WavWriter as Writer},
+use std::{
+    io::{Read, Seek, Write},
+    ops::Range,
+    sync::atomic::AtomicU8,
 };
-#[derive(Clone, Copy)]
+use tempfile::NamedTempFile;
+use trackcraft_native::dsp::Meter;
+
+// Classic only exports the default mix.
+#[allow(dead_code)]
+mod delivery;
+mod flac;
+#[allow(unused_imports)]
+pub use super::stems::{render as render_stems, Summary as Stems};
+pub(super) use delivery::Printer;
+#[cfg(test)]
+pub use delivery::RATES;
+use delivery::{level, Level};
+pub use delivery::{Codecs, Dither, Format, Quality, Spec};
+
+#[derive(Clone, Copy, Debug)]
 pub struct Options {
-    pub bits: u16,
+    pub spec: Spec,
     pub target: Option<i32>,
     pub ceiling: i32,
     pub tail: u32,
@@ -18,7 +35,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            bits: 32,
+            spec: Spec::default(),
             target: None,
             ceiling: -1,
             tail: 0,
@@ -26,6 +43,7 @@ impl Default for Options {
         }
     }
 }
+/// Measurements of the delivered samples, after every other step.
 #[derive(Debug, Clone, Copy)]
 pub struct Report {
     pub integrated: f64,
@@ -33,123 +51,278 @@ pub struct Report {
     pub range: f64,
     pub gain: f64,
     pub clipped: u64,
+    /// At the delivered rate.
     pub frames: u64,
+    pub rate: u32,
 }
-fn measure(m: &mut Meter, frames: u64, gain: f64) -> Report {
-    // Drain the intersample peak interpolator at the final sample.
-    m.push(&[0.; 24]);
-    let r = m.result();
-    Report {
-        integrated: r.integrated,
-        peak: r.true_peak_db.unwrap_or(r.peak_db),
-        range: r.range,
-        gain,
-        clipped: r.clipped,
-        frames,
-    }
-}
-fn stream(
-    s: &Session,
-    opts: Options,
-    mut sink: impl FnMut(&[f32]) -> Result<()>,
-) -> Result<Report> {
-    let (from, to) = opts.range.unwrap_or((0, s.end()));
-    ensure!(
-        from < to && to <= s.end(),
-        "Choose a range inside the arrangement"
-    );
-    ensure!(
-        opts.tail <= 30 && (opts.tail == 0 || to == s.end()),
-        "Use tails at the end of the arrangement only"
-    );
-    let end = to + RATE as u64 * opts.tail as u64;
-    ensure!(end <= MAX_FRAMES, "Render exceeds the session length limit");
-    let mut g = Graph::new(s, 0, false)?;
-    g.cursor = Transport::new(0..end as i64).map_err(|_| anyhow!("Invalid export length"))?;
-    let mut buf = [[0.; 2]; BLOCK];
-    let mut meter = Meter::new(RATE, 2, true);
-    let mut pos = 0;
-    // Preroll preserves delay lines, sidechains and stateful plug-ins.
-    while pos < end {
-        let n = g.block(&mut buf)?;
-        ensure!(n > 0, "Unexpected end of mix");
-        let offset = from.saturating_sub(pos).min(n as u64) as usize;
-        if offset < n {
-            let samples = buf[offset..n].as_flattened();
-            ensure!(samples.iter().all(|x| x.is_finite()), "Invalid mix sample");
-            meter.push(samples);
-            sink(samples)?;
+impl Report {
+    fn new(l: Level, rate: u32, gain: f64) -> Self {
+        Self {
+            integrated: l.integrated,
+            peak: l.peak,
+            range: l.range,
+            gain,
+            clipped: l.clipped,
+            frames: l.frames,
+            rate,
         }
-        pos += n as u64;
     }
-    Ok(measure(&mut meter, end - from, 0.))
 }
-pub fn render(s: &Session, path: Option<&Path>, opts: Options) -> Result<Report> {
-    let fmt = match opts.bits {
-        16 => Format::S16,
-        24 => Format::S24,
-        32 => Format::F32,
-        _ => bail!("Select 16, 24 or 32 bits"),
-    };
-    ensure!(
-        (-12..=0).contains(&opts.ceiling) && opts.target.is_none_or(|t| (-36..=-6).contains(&t)),
-        "Invalid normalization levels"
-    );
-    let Some(path) = path else {
-        return stream(s, opts, |_| Ok(()));
-    };
-    ensure!(
-        path.extension().is_some_and(|s| s == "wav"),
-        "Choose a .wav file"
-    );
-    let mut result = None;
-    session::atomic_file(path, false, |file| {
-        let mut writer = Writer::new(BufWriter::new(file), RATE, 2, fmt)?;
-        result = Some(if let Some(target) = opts.target {
-            let dir = path
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            let mut temp = tempfile::tempfile_in(dir)?;
-            let mut out = BufWriter::new(&mut temp);
-            let first = stream(s, opts, |samples| {
-                for x in samples {
-                    out.write_all(&x.to_le_bytes())?;
-                }
-                Ok(())
-            })?;
-            out.flush()?;
-            drop(out);
-            ensure!(
-                first.integrated.is_finite(),
-                "Need at least 400 ms of measurable audio to normalize"
-            );
-            let db = (target as f64 - first.integrated).min(opts.ceiling as f64 - first.peak);
-            let gain = 10f64.powf(db / 20.) as f32;
-            temp.rewind()?;
-            let mut input = BufReader::new(temp);
-            let mut meter = Meter::new(RATE, 2, true);
-            let mut pcm = [0f32; BLOCK * 2];
-            let mut left = first.frames as usize;
-            while left > 0 {
-                let n = left.min(BLOCK);
-                for x in &mut pcm[..n * 2] {
-                    let mut b = [0; 4];
-                    input.read_exact(&mut b)?;
-                    *x = f32::from_le_bytes(b) * gain;
-                }
-                meter.push(&pcm[..n * 2]);
-                writer.write(&pcm[..n * 2])?;
-                left -= n;
-            }
-            measure(&mut meter, first.frames, db)
-        } else {
-            stream(s, opts, |pcm| writer.write(pcm).map_err(Into::into))?
-        });
-        writer.finish()?.flush()?;
+
+/// Shared with the window: how far a render is, and a way to stop it.
+#[derive(Default)]
+pub struct Progress {
+    stop: AtomicBool,
+    stage: AtomicU8,
+    percent: AtomicU8,
+}
+#[derive(Clone, Copy)]
+pub(super) enum Stage {
+    Render,
+    Write,
+    Check,
+}
+impl Progress {
+    pub fn cancel(&self) {
+        self.stop.store(true, Relaxed);
+    }
+    pub fn cancelled(&self) -> bool {
+        self.stop.load(Relaxed)
+    }
+    /// Record progress, and end the work here if it was cancelled.
+    pub(super) fn step(&self, stage: Stage, done: u64, total: u64) -> Result<()> {
+        ensure!(!self.cancelled(), "Export cancelled");
+        self.stage.store(stage as u8, Relaxed);
+        let percent = done.min(total) * 100 / total.max(1);
+        self.percent.store(percent as u8, Relaxed);
         Ok(())
+    }
+}
+impl std::fmt::Display for Progress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let stage = match self.stage.load(Relaxed) {
+            0 => "Rendering",
+            1 => "Writing",
+            _ => "Checking",
+        };
+        write!(f, "{stage} {}%", self.percent.load(Relaxed))
+    }
+}
+
+/// The requested frames and the converter they pass through, if any.
+pub(super) struct Plan {
+    from: u64,
+    to: u64,
+    kernel: Option<Arc<rate::Kernel>>,
+}
+impl Plan {
+    pub fn new(s: &Session, opts: &Options) -> Result<Self> {
+        opts.spec.check()?;
+        let (from, to) = opts.range.unwrap_or((0, s.end()));
+        ensure!(
+            from < to && to <= s.end(),
+            "Choose a range inside the arrangement"
+        );
+        ensure!(
+            opts.tail <= 30 && (opts.tail == 0 || to == s.end()),
+            "Use tails at the end of the arrangement only"
+        );
+        let to = to + RATE as u64 * opts.tail as u64;
+        ensure!(to <= MAX_FRAMES, "Render exceeds the session length limit");
+        let rate = opts.spec.rate;
+        Ok(Self {
+            from,
+            to,
+            kernel: (rate != RATE)
+                .then(|| rate::Kernel::new(RATE, rate))
+                .transpose()?,
+        })
+    }
+    /// Song frames either side of the range that shape its converted edges.
+    fn context(&self) -> u64 {
+        self.kernel.as_ref().map_or(0, |k| k.context() as u64)
+    }
+    pub fn feed(&self) -> Feed {
+        let lead = self.context().min(self.from) as usize;
+        Feed {
+            convert: self
+                .kernel
+                .clone()
+                .map(|k| rate::Converter::new(k, self.to - self.from, lead)),
+            pcm: vec![],
+        }
+    }
+    /// Run the song and offer the frames of the range, with their context.
+    pub fn play(
+        &self,
+        s: &Session,
+        progress: &Progress,
+        mut each: impl FnMut(&Graph, &[Frame; BLOCK], Range<usize>) -> Result<()>,
+    ) -> Result<()> {
+        let first = self.from - self.context().min(self.from);
+        let end = (self.to + self.context()).min(MAX_FRAMES);
+        let mut g = Graph::new(s, 0, false)?;
+        g.cursor = Transport::new(0..end as i64).map_err(|_| anyhow!("Invalid export length"))?;
+        let mut buf = [[0.; 2]; BLOCK];
+        let mut pos = 0;
+        // Preroll preserves delay lines, sidechains and stateful plug-ins.
+        while pos < end {
+            progress.step(Stage::Render, pos, end)?;
+            let n = g.block(&mut buf)?;
+            ensure!(n > 0, "Unexpected end of mix");
+            let offset = first.saturating_sub(pos).min(n as u64) as usize;
+            if offset < n {
+                each(&g, &buf, offset..n)?;
+            }
+            pos += n as u64;
+        }
+        Ok(())
+    }
+}
+/// Engine frames in, frames at the delivered rate out.
+pub(super) struct Feed {
+    convert: Option<rate::Converter>,
+    pcm: Vec<f32>,
+}
+impl Feed {
+    pub fn push<'a>(&'a mut self, pcm: &'a [f32]) -> Result<&'a [f32]> {
+        ensure!(pcm.iter().all(|x| x.is_finite()), "Invalid mix sample");
+        let Some(convert) = &mut self.convert else {
+            return Ok(pcm);
+        };
+        self.pcm.clear();
+        convert.push(pcm, &mut self.pcm);
+        Ok(&self.pcm)
+    }
+    /// What is still inside the converter once the song has ended.
+    pub fn finish(&mut self) -> &[f32] {
+        self.pcm.clear();
+        if let Some(convert) = &mut self.convert {
+            convert.finish(&mut self.pcm);
+        }
+        &self.pcm
+    }
+}
+
+fn deliver(
+    s: &Session,
+    path: Option<&Path>,
+    scratch: &Path,
+    opts: &Options,
+    progress: &Progress,
+) -> Result<Report> {
+    let plan = Plan::new(s, opts)?;
+    let rate = opts.spec.rate;
+    let mut feed = plan.feed();
+    let mut out = Printer::new(path, opts.spec, 0)?;
+    let Some(target) = opts.target else {
+        plan.play(s, progress, |_, mix, part| {
+            out.write(feed.push(mix[part].as_flattened())?)
+        })?;
+        out.write(feed.finish())?;
+        return Ok(Report::new(out.finish(progress)?, rate, 0.));
+    };
+    let mut temp = tempfile::tempfile_in(scratch)?;
+    let mut cache = BufWriter::with_capacity(1 << 17, &mut temp);
+    let mut meter = Meter::new(rate, 2, true);
+    let mut frames = 0;
+    let mut keep = |pcm: &[f32]| -> Result<()> {
+        meter.push(pcm);
+        frames += pcm.len() as u64 / 2;
+        for x in pcm {
+            cache.write_all(&x.to_le_bytes())?;
+        }
+        Ok(())
+    };
+    plan.play(s, progress, |_, mix, part| {
+        keep(feed.push(mix[part].as_flattened())?)
     })?;
-    result.context("Missing render measurements")
+    keep(feed.finish())?;
+    cache.flush()?;
+    drop(cache);
+    let first = level(&mut meter, frames);
+    ensure!(
+        first.integrated.is_finite(),
+        "Need at least 400 ms of measurable audio to normalize"
+    );
+    let db = (target as f64 - first.integrated).min(opts.ceiling as f64 - first.peak);
+    let gain = 10f64.powf(db / 20.) as f32;
+    temp.rewind()?;
+    let mut input = BufReader::with_capacity(1 << 17, temp);
+    let mut raw = [0; BLOCK * 8];
+    let mut pcm = [0f32; BLOCK * 2];
+    let mut done = 0;
+    while done < frames {
+        progress.step(Stage::Write, done, frames)?;
+        let n = (frames - done).min(BLOCK as u64) as usize;
+        input.read_exact(&mut raw[..n * 8])?;
+        for (x, b) in pcm.iter_mut().zip(raw[..n * 8].chunks_exact(4)) {
+            *x = f32::from_le_bytes([b[0], b[1], b[2], b[3]]) * gain;
+        }
+        out.write(&pcm[..n * 2])?;
+        done += n as u64;
+    }
+    Ok(Report::new(out.finish(progress)?, rate, db))
+}
+fn parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+impl Options {
+    /// Everything that can be refused before a long render starts.
+    pub(super) fn check(&self, codecs: &Codecs) -> Result<()> {
+        ensure!(
+            (-12..=0).contains(&self.ceiling)
+                && self.target.is_none_or(|t| (-36..=-6).contains(&t)),
+            "Invalid normalization levels"
+        );
+        self.spec.check()?;
+        codecs.check(self.spec.format)
+    }
+}
+/// Write a new file. It appears under its name only when it is complete, and
+/// never replaces another.
+pub fn render(s: &Session, path: &Path, opts: Options, progress: &Progress) -> Result<Report> {
+    render_with(s, path, opts, &Codecs::needed(opts.spec.format), progress)
+}
+fn render_with(
+    s: &Session,
+    path: &Path,
+    opts: Options,
+    codecs: &Codecs,
+    progress: &Progress,
+) -> Result<Report> {
+    opts.check(codecs)?;
+    let ext = opts.spec.format.extension();
+    ensure!(
+        path.extension().is_some_and(|s| s == ext),
+        "Choose a .{ext} file"
+    );
+    ensure!(!path.try_exists()?, "Choose a new file name");
+    let dir = parent(path);
+    let temp = NamedTempFile::new_in(dir)?;
+    let report = deliver(s, Some(temp.path()), dir, &opts, progress)?;
+    progress.step(Stage::Check, 1, 1)?;
+    // The error would otherwise keep the unfinished file alive.
+    temp.persist_noclobber(path)
+        .map_err(|e| e.error)
+        .with_context(|| format!("Could not create {}", path.display()))?;
+    File::open(dir)?.sync_all()?;
+    Ok(report)
+}
+/// Measure what an export with these settings delivers and keep nothing.
+/// Large temporary files go to `scratch`.
+pub fn analyze(s: &Session, scratch: &Path, opts: Options, progress: &Progress) -> Result<Report> {
+    opts.check(&Codecs::needed(opts.spec.format))?;
+    let temp = opts
+        .spec
+        .format
+        .lossy()
+        .then(|| NamedTempFile::new_in(scratch))
+        .transpose()?;
+    let path = temp.as_ref().map(|t| t.path());
+    deliver(s, path, scratch, &opts, progress)
 }
 /// Print the selected lane through its instruments and inserts, before
 /// the fader, room send and bus graph. Preserve the other tracks as-is.
@@ -205,8 +378,10 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    pub use delivery::tests::codecs;
+    use std::fs;
     #[test]
     fn bounce_reproduces_routed_track_without_doubling_processing() -> Result<()> {
         let d = tempfile::tempdir()?;
@@ -226,6 +401,55 @@ mod tests {
         assert!(mix.iter().zip(full).all(|(x, y)| (x - y).abs() < 1e-6));
         Ok(())
     }
+    fn long(dir: &Path) -> Result<Session> {
+        let mut s = super::super::tests::fixture(dir)?;
+        let c = s.tracks[0].lane.clips[0].clone();
+        for i in 1..25 {
+            s.tracks[0].lane.clips.push(session::Clip {
+                start: c.start + c.len * i,
+                ..c.clone()
+            });
+        }
+        Ok(s)
+    }
+    fn with(format: Format, rate: u32, bits: u16) -> Options {
+        Options {
+            spec: Spec {
+                format,
+                rate,
+                bits,
+                quality: *format.qualities().last().unwrap_or(&Quality::Kbps(320)),
+                ..Spec::default()
+            },
+            ..Options::default()
+        }
+    }
+    fn go(s: &Session, path: &Path, opts: Options) -> Result<Report> {
+        render(s, path, opts, &Progress::default())
+    }
+    fn ints(path: &Path) -> Result<Vec<i32>> {
+        Ok(WavReader::open(path)?
+            .samples::<i32>()
+            .collect::<hound::Result<_>>()?)
+    }
+    /// Read a file with FFmpeg as raw samples.
+    fn ffmpeg(path: &Path, kind: &str) -> Result<Vec<u8>> {
+        let out = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(trackcraft_native::util::ffmpeg_path(path)?)
+            .args(["-f", kind, "-c:a", &format!("pcm_{kind}"), "pipe:1"])
+            .output()?;
+        ensure!(out.status.success(), "FFmpeg could not read the file");
+        Ok(out.stdout)
+    }
+    fn installed() -> bool {
+        let found = trackcraft_native::util::which("ffmpeg").is_some();
+        if !found {
+            eprintln!("SKIPPED: FFmpeg is not installed");
+        }
+        found
+    }
+
     #[test]
     fn range_matches_full_mix_and_refuses_overwrites() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -236,43 +460,277 @@ mod tests {
             range: Some((155, 941)),
             ..Default::default()
         };
-        let r = render(&s, Some(&path), opts)?;
+        let r = go(&s, &path, opts)?;
         assert_eq!(r.frames, 786);
-        assert!(render(&s, Some(&path), opts).is_err());
+        assert!(go(&s, &path, opts).is_err());
         let pcm = WavReader::open(path)?
             .samples::<f32>()
             .collect::<Result<Vec<_>, _>>()?;
         assert_eq!(pcm, &full[310..1882]);
         Ok(())
     }
+
+    #[test]
+    fn converted_ranges_match_the_same_part_of_the_whole_song() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let s = long(dir.path())?;
+        for rate in RATES {
+            let read = |name: &str, range| -> Result<Vec<f32>> {
+                let path = dir.path().join(format!("{name}-{rate}.wav"));
+                let opts = Options {
+                    range,
+                    ..with(Format::Wav, rate, 32)
+                };
+                let r = go(&s, &path, opts)?;
+                let wav = WavReader::open(path)?;
+                assert_eq!((wav.spec().sample_rate, r.rate), (rate, rate));
+                assert_eq!(u64::from(wav.duration()), r.frames);
+                Ok(wav.into_samples().collect::<hound::Result<_>>()?)
+            };
+            let whole = read("whole", None)?;
+            let part = read("part", Some((8_000, 16_000)))?;
+            let frame = rate as usize / 6;
+            assert_eq!(part.len(), frame * 2);
+            // An abrupt start would ring here without the audio before it.
+            assert_eq!(part, &whole[frame * 2..frame * 4]);
+            let frames = (s.end() as f64 * f64::from(rate) / 48_000.).round();
+            assert_eq!(whole.len(), frames as usize * 2);
+        }
+        Ok(())
+    }
+
     #[test]
     fn tails_formats_and_peak_ceiling() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let mut s = super::super::tests::fixture(dir.path())?;
-        let c = s.tracks[0].lane.clips[0].clone();
-        for i in 1..33 {
-            s.tracks[0].lane.clips.push(session::Clip {
-                start: c.start + c.len * i,
-                ..c.clone()
-            });
-        }
-        for bits in [16, 24, 32] {
-            let path = dir.path().join(format!("out-{bits}.wav"));
-            let opts = Options {
-                bits,
+        let s = long(dir.path())?;
+        for (bits, dither, rate) in [
+            (16, Dither::Tpdf, 48_000),
+            (16, Dither::Shaped, 44_100),
+            (24, Dither::Off, 96_000),
+            (24, Dither::Tpdf, 192_000),
+            (32, Dither::Off, 48_000),
+        ] {
+            let path = dir.path().join(format!("out-{bits}-{rate}.wav"));
+            let mut opts = Options {
                 tail: 1,
                 target: Some(-6),
                 ceiling: -3,
-                ..Default::default()
+                ..with(Format::Wav, rate, bits)
             };
-            let r = render(&s, Some(&path), opts)?;
-            assert_eq!(r.frames, s.end() + u64::from(RATE));
-            assert!(r.peak <= -2.9999 && r.peak.is_finite() && r.integrated.is_finite());
+            opts.spec.dither = dither;
+            let r = go(&s, &path, opts)?;
+            let frames = (s.end() + u64::from(RATE)) * u64::from(rate);
+            assert_eq!(r.frames, (frames + 24_000) / 48_000);
+            // Rounding, dither and shaping may move the peak by a few steps.
+            assert!((-3.01..-2.99).contains(&r.peak), "{}", r.peak);
+            assert!(r.integrated.is_finite());
             assert_eq!(r.clipped, 0);
-            let wav = WavReader::open(path)?;
+            let wav = WavReader::open(&path)?;
             assert_eq!(wav.duration() as u64, r.frames);
             assert_eq!(wav.spec().bits_per_sample, bits);
+            // The report describes the file, not the mix that went into it.
+            let mut meter = Meter::new(rate, 2, true);
+            let pcm: Vec<f32> = if bits == 32 {
+                wav.into_samples().collect::<hound::Result<_>>()?
+            } else {
+                let step = 1. / (1u32 << (bits - 1)) as f32;
+                ints(&path)?.iter().map(|v| *v as f32 * step).collect()
+            };
+            meter.push(&pcm);
+            let file = level(&mut meter, 0);
+            assert_eq!((file.peak, file.integrated), (r.peak, r.integrated));
+            // Measuring without a file gives the same answer.
+            let a = analyze(&s, dir.path(), opts, &Progress::default())?;
+            assert_eq!(
+                (a.peak, a.integrated, a.gain),
+                (r.peak, r.integrated, r.gain)
+            );
         }
+        assert_eq!(fs::read_dir(dir.path())?.count(), 5);
+        Ok(())
+    }
+
+    #[test]
+    fn loudness_target_holds_after_conversion() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let s = long(dir.path())?;
+        for rate in [44_100, 176_400] {
+            let opts = Options {
+                target: Some(-36),
+                ..with(Format::Flac, rate, 24)
+            };
+            let path = dir.path().join(format!("quiet-{rate}.flac"));
+            let r = go(&s, &path, opts)?;
+            assert!((r.integrated + 36.).abs() < 0.001, "{}", r.integrated);
+            assert!(r.gain < 0. && r.peak < -1.);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn flac_holds_exactly_the_wav_samples() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let s = long(dir.path())?;
+        for (rate, bits, dither) in [
+            (44_100, 16, Dither::Tpdf),
+            (48_000, 24, Dither::Off),
+            (176_400, 24, Dither::Tpdf),
+            (192_000, 16, Dither::Shaped),
+        ] {
+            let mut opts = with(Format::Wav, rate, bits);
+            opts.spec.dither = dither;
+            let wav = dir.path().join(format!("{rate}.wav"));
+            let a = go(&s, &wav, opts)?;
+            opts.spec.format = Format::Flac;
+            let flac = dir.path().join(format!("{rate}.flac"));
+            let b = go(&s, &flac, opts)?;
+            assert_eq!((a.peak, a.integrated), (b.peak, b.integrated));
+            let pcm = ints(&wav)?;
+            assert!(flac::read(&fs::read(&flac)?)? == (rate, bits, pcm.clone()));
+            assert!(fs::metadata(&flac)?.len() < fs::metadata(&wav)?.len());
+            // A second opinion from a decoder that is not ours.
+            if installed() {
+                let mut raw = vec![];
+                flac::pack(&pcm, bits, &mut raw);
+                assert!(ffmpeg(&flac, &format!("s{bits}le"))? == raw, "{rate}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lossy_files_decode_to_the_right_length_rate_and_level() -> Result<()> {
+        let mut s = Session::demo()?;
+        for t in &mut s.tracks {
+            t.lane.clips[0].len = 36_000;
+        }
+        let dir = tempfile::tempdir()?;
+        // Names that a shell or an option parser would trip over.
+        let dir = dir.path().join("-i %d $(x); 'a' \"b\"");
+        fs::create_dir(&dir)?;
+        for format in [Format::Mp3, Format::Vorbis, Format::Opus] {
+            if !codecs(format) {
+                continue;
+            }
+            for &rate in format.rates() {
+                let source = analyze(&s, &dir, with(Format::Wav, rate, 32), &Progress::default())?;
+                // Every quality at the first rate, then the best at the others.
+                let all = format.qualities();
+                let some = if rate == format.rates()[0] {
+                    all
+                } else {
+                    &all[all.len() - 1..]
+                };
+                for &quality in some {
+                    let mut opts = with(format, rate, 24);
+                    opts.spec.quality = quality;
+                    let (name, ext) = (format.quality_name(quality), format.extension());
+                    let path = dir.join(format!("-y {rate} {name}.{ext}"));
+                    let r = go(&s, &path, opts)?;
+                    let frames = (s.end() * u64::from(rate) + 24_000) / 48_000;
+                    assert_eq!((r.frames, r.rate), (frames, rate));
+                    let info = trackcraft_native::media::probe(&path)?;
+                    assert_eq!((info.rate, info.channels), (rate, 2));
+                    let name = ["mp3", "vorbis", "opus"][format as usize - 2];
+                    assert_eq!(info.codec, name);
+                    let bytes = ffmpeg(&path, "f32le")?;
+                    let heard = bytes.len() as u64 / 8;
+                    assert!(heard.abs_diff(frames) <= u64::from(rate) / 20, "{heard}");
+                    // The report is the decoded file, close to the source.
+                    let near = (r.integrated - source.integrated).abs();
+                    assert!(near < 0.6, "{format:?} {rate} {quality:?}: {near}");
+                    assert_ne!(r.peak, source.peak);
+                }
+            }
+            let files = fs::read_dir(&dir)?.count();
+            let opts = with(format, format.rates()[0], 24);
+            analyze(&s, &dir, opts, &Progress::default())?;
+            assert_eq!(fs::read_dir(&dir)?.count(), files);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn refused_and_cancelled_exports_leave_nothing_behind() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let s = long(dir.path())?;
+        let kept = dir.path().join("kept.flac");
+        fs::write(&kept, "mine")?;
+        assert!(go(&s, &kept, with(Format::Flac, 48_000, 24)).is_err());
+        let path = dir.path().join("new.opus");
+        let error = go(&s, &path, with(Format::Opus, 44_100, 24)).unwrap_err();
+        assert!(error.to_string().contains("cannot hold 44.1 kHz"));
+        assert!(go(&s, &path, with(Format::Flac, 48_000, 24)).is_err());
+        // Without the encoder, refuse before rendering anything.
+        let opts = with(Format::Opus, 48_000, 24);
+        let none = Codecs::needed(Format::Wav);
+        let idle = Progress::default();
+        let error = render_with(&s, &path, opts, &none, &idle).unwrap_err();
+        assert!(error.to_string().contains("no Opus encoder"));
+        assert_eq!(idle.to_string(), "Rendering 0%");
+        for format in Format::ALL {
+            if format.lossy() && !codecs(format) {
+                continue;
+            }
+            let opts = Options {
+                target: Some(-20),
+                ..with(format, 48_000, 24)
+            };
+            let progress = Progress::default();
+            progress.cancel();
+            let path = dir.path().join("new").with_extension(format.extension());
+            assert!(render(&s, &path, opts, &progress).is_err());
+        }
+        assert_eq!(fs::read(&kept)?, b"mine");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
+    /// Interrupt a render that is under way and return how it ended.
+    fn interrupt(clips: u64, path: &Path, act: impl FnOnce(&Progress)) -> Result<Result<Report>> {
+        let mut s = Session::demo()?;
+        let clip = s.tracks[0].lane.clips[0].clone();
+        for i in 1..clips {
+            s.tracks[0].lane.clips.push(session::Clip {
+                start: clip.start + clip.len * i,
+                ..clip.clone()
+            });
+        }
+        let progress = Progress::default();
+        thread::scope(|scope| {
+            let job = scope.spawn(|| render(&s, path, with(Format::Wav, 48_000, 24), &progress));
+            while progress.percent.load(Relaxed) == 0 {
+                ensure!(!job.is_finished(), "Finished before the interruption");
+                thread::sleep(Duration::from_millis(1));
+            }
+            act(&progress);
+            Ok(job.join().unwrap())
+        })
+    }
+
+    #[test]
+    fn a_running_export_can_be_cancelled_at_once() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("long.wav");
+        let mut asked = None;
+        let result = interrupt(200, &path, |p| {
+            asked = Some(std::time::Instant::now());
+            p.cancel();
+        })?;
+        assert!(result.is_err());
+        assert!(asked.unwrap().elapsed() < Duration::from_secs(2));
+        assert_eq!(fs::read_dir(dir.path())?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_taken_during_the_render_is_not_replaced() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("late.wav");
+        let result = interrupt(20, &path, |_| fs::write(&path, "theirs").unwrap())?;
+        assert!(result.is_err());
+        assert_eq!(fs::read(&path)?, b"theirs");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
         Ok(())
     }
 }

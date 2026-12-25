@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Master export settings and loudness analysis, rendered off the UI thread.
+//! Export settings and loudness analysis, rendered off the UI thread. Ctrl+E
+//! and the stem exports use the same settings as this page.
 use super::*;
 use crate::{
-    audio::mastering::{render, Options, Report},
+    audio::mastering::{
+        analyze, render, render_stems, Codecs, Dither, Format, Options, Progress, Quality, Report,
+        Spec, Stems,
+    },
     bridge::Tool,
 };
+use std::sync::Arc;
 
-const BITS: [u16; 3] = [16, 24, 32];
 /// Name, LUFS target and true peak ceiling.
 const PRESETS: [(&str, i32, i32); 4] = [
     ("Streaming", -14, -1),
@@ -15,9 +19,17 @@ const PRESETS: [(&str, i32, i32); 4] = [
     ("Loud", -9, -1),
 ];
 
+/// Choices are kept as made. A format that cannot hold one uses the nearest it
+/// can, says so, and gives the choice back with the next format.
 #[derive(Clone, Copy, PartialEq)]
 struct Settings {
+    format: Format,
+    rate: u32,
     bits: u16,
+    /// For 16 and 24 bits.
+    dither: [Dither; 2],
+    /// For MP3, Vorbis and Opus.
+    quality: [Quality; 3],
     tail: u32,
     normalize: bool,
     target: i32,
@@ -29,7 +41,11 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            format: Format::Wav,
+            rate: RATE,
             bits: 24,
+            dither: [Dither::Tpdf, Dither::Off],
+            quality: [Quality::Kbps(320), Quality::Vbr(6), Quality::Kbps(160)],
             tail: 0,
             normalize: false,
             target: -14,
@@ -39,11 +55,80 @@ impl Default for Settings {
         }
     }
 }
+fn cycle<T: Copy + PartialEq>(list: &[T], now: T, d: i32) -> T {
+    let i = list.iter().position(|v| *v == now).unwrap_or(0) as i32;
+    list[(i + d).rem_euclid(list.len() as i32) as usize]
+}
+fn khz(rate: u32) -> String {
+    format!("{} kHz", f64::from(rate) / 1000.)
+}
 impl Settings {
     fn preset(&self) -> Option<usize> {
         PRESETS
             .iter()
             .position(|p| self.normalize && (p.1, p.2) == (self.target, self.ceiling))
+    }
+    /// The rate the file will have.
+    fn rate(&self) -> u32 {
+        let rates = self.format.rates();
+        if rates.contains(&self.rate) {
+            return self.rate;
+        }
+        // Stay in the 44.1 kHz family where the format allows it.
+        let family = |r: u32| r.is_multiple_of(11_025);
+        *rates
+            .iter()
+            .find(|r| family(**r) == family(self.rate))
+            .unwrap_or(&rates[0])
+    }
+    fn bits(&self) -> u16 {
+        if self.format == Format::Flac {
+            self.bits.min(24)
+        } else {
+            self.bits
+        }
+    }
+    /// Position in `dither`, when the file holds integers.
+    fn depth(&self) -> Option<usize> {
+        match self.bits() {
+            _ if self.format.lossy() => None,
+            16 => Some(0),
+            24 => Some(1),
+            _ => None,
+        }
+    }
+    /// Position in `quality` for lossy formats.
+    fn lossy(&self) -> Option<usize> {
+        [Format::Mp3, Format::Vorbis, Format::Opus]
+            .iter()
+            .position(|f| *f == self.format)
+    }
+    fn spec(&self) -> Spec {
+        Spec {
+            format: self.format,
+            rate: self.rate(),
+            bits: self.bits(),
+            dither: self.depth().map_or(Dither::Off, |i| self.dither[i]),
+            quality: self.quality[self.lossy().unwrap_or(0)],
+        }
+    }
+    /// The file to expect, and any choice this format cannot follow.
+    fn describe(&self) -> String {
+        let mut text = self.spec().to_string();
+        let name = self.format.name();
+        if self.rate() != self.rate {
+            let only = self.format.rates().iter().map(|r| khz(*r));
+            let only: Vec<_> = only.collect();
+            text += &format!(
+                " • {name} holds {} only, not {}",
+                only.join(" or "),
+                khz(self.rate)
+            );
+        }
+        if !self.format.lossy() && self.bits() != self.bits {
+            text += &format!(" • {name} has no {}-bit float", self.bits);
+        }
+        text
     }
     /// The requested part of an arrangement of `len` frames.
     fn range(&self, len: u64) -> Result<(u64, u64)> {
@@ -63,7 +148,7 @@ impl Settings {
     fn options(&self, len: u64) -> Result<Options> {
         let range = self.range(len)?;
         Ok(Options {
-            bits: self.bits,
+            spec: self.spec(),
             tail: if self.rings_out(len) { self.tail } else { 0 },
             target: self.normalize.then_some(self.target),
             ceiling: self.ceiling,
@@ -72,12 +157,26 @@ impl Settings {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Work {
+    Master,
+    Stems,
+    Analyze,
+}
+enum Done {
+    Report(Report),
+    Stems(Stems),
+}
 struct Worker {
-    handle: JoinHandle<Result<Report>>,
-    /// None while only analyzing.
+    handle: JoinHandle<Result<Done>>,
+    progress: Arc<Progress>,
+    work: Work,
+    /// The new file or folder. None while only analyzing.
     path: Option<PathBuf>,
     id: u64,
     settings: Settings,
+    /// The last progress shown, so that newer messages are left alone.
+    status: String,
 }
 struct Measured {
     report: Report,
@@ -90,10 +189,25 @@ pub(super) struct Editor {
     settings: Settings,
     worker: Option<Worker>,
     last: Option<Measured>,
+    /// Whether the encoders were looked up since the page opened.
+    looked: bool,
+    looking: Option<JoinHandle<Codecs>>,
+    codecs: Option<Codecs>,
+}
+impl Editor {
+    /// Why the selected format cannot be written here, once that is known.
+    fn missing(&self) -> Option<String> {
+        let codecs = self.codecs.as_ref()?;
+        let error = codecs.check(self.settings.format).err()?;
+        Some(error.to_string())
+    }
 }
 
 fn clock(frame: u64) -> String {
-    let tenths = frame * 10 / RATE as u64;
+    clock_at(frame, RATE)
+}
+fn clock_at(frame: u64, rate: u32) -> String {
+    let tenths = frame * 10 / u64::from(rate);
     format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
 }
 /// Silence has no finite loudness or peak.
@@ -112,7 +226,7 @@ fn summary(r: &Report) -> String {
         r.range,
         r.gain,
         r.clipped,
-        clock(r.frames)
+        clock_at(r.frames, r.rate)
     )
 }
 
@@ -124,7 +238,12 @@ impl Studio {
         let m = &self.mastering;
         let s = &m.settings;
         let len = self.now.session.end();
-        let running = m.worker.as_ref().map(|w| w.path.is_some());
+        let progress = m.worker.as_ref().map(|w| w.progress.to_string());
+        let run = |label: &str, work: Work, idle: &str| {
+            let on = m.worker.as_ref().is_some_and(|w| w.work == work);
+            let value = progress.clone().filter(|_| on);
+            tool("Export", label, value.unwrap_or(idle.into()), on)
+        };
         let fresh = m
             .last
             .as_ref()
@@ -145,46 +264,60 @@ impl Studio {
             )
         };
         let whole = s.start.is_none() && s.end.is_none();
+        let name = s.format.name();
         vec![
+            run("Export master", Work::Master, "Ctrl E"),
+            run("Export stems", Work::Stems, "New folder"),
+            run("Analyze only", Work::Analyze, "No file"),
             tool(
                 "Export",
-                "Export master",
-                if running == Some(true) {
-                    "Rendering…"
-                } else {
-                    "WAV"
-                },
-                running == Some(true),
+                "Cancel",
+                if progress.is_some() { "Stop" } else { "Idle" },
+                false,
             ),
             tool(
-                "Export",
-                "Analyze only",
-                if running == Some(false) {
-                    "Measuring…"
+                "Format",
+                "Format",
+                if m.missing().is_some() {
+                    format!("{name}, no encoder")
                 } else {
-                    "No file"
-                },
-                running == Some(false),
-            ),
-            tool(
-                "Export",
-                "Bit depth",
-                if s.bits == 32 {
-                    "32-bit float".into()
-                } else {
-                    format!("{}-bit", s.bits)
+                    name.into()
                 },
                 false,
             ),
             tool(
-                "Export",
-                "Effect tail",
-                if s.rings_out(len) {
-                    format!("{} s", s.tail)
+                "Format",
+                "Sample rate",
+                if s.format.rates().len() == 1 {
+                    format!("{} only", khz(s.rate()))
                 } else {
-                    "Song end only".into()
+                    khz(s.rate())
                 },
-                s.tail > 0 && s.rings_out(len),
+                false,
+            ),
+            match s.lossy() {
+                Some(i) => tool(
+                    "Format",
+                    "Quality",
+                    s.format.quality_name(s.quality[i]),
+                    false,
+                ),
+                None => tool(
+                    "Format",
+                    "Bit depth",
+                    if s.bits() == 32 {
+                        "32-bit float".into()
+                    } else {
+                        format!("{}-bit", s.bits())
+                    },
+                    false,
+                ),
+            },
+            tool(
+                "Format",
+                "Dither",
+                s.depth().map_or("Not needed", |i| s.dither[i].name()),
+                s.depth().is_some_and(|i| s.dither[i] != Dither::Off),
             ),
             tool(
                 "Loudness",
@@ -233,6 +366,16 @@ impl Studio {
                 if whole { "On" } else { "Reset" },
                 whole,
             ),
+            tool(
+                "Range",
+                "Effect tail",
+                if s.rings_out(len) {
+                    format!("{} s", s.tail)
+                } else {
+                    "Song end only".into()
+                },
+                s.tail > 0 && s.rings_out(len),
+            ),
             result("Integrated", |r| level(r.integrated, "LUFS")),
             result("True peak", |r| level(r.peak, "dBTP")),
             result("Loudness range", |r| format!("{:.1} LU", r.range)),
@@ -245,8 +388,20 @@ impl Studio {
         let len = self.now.session.end();
         let at = self.cursor;
         match k {
-            0 | 1 => return self.mastering_start(k == 0),
-            12..=15 => {
+            0 => return self.mastering_start(Work::Master),
+            1 => return self.mastering_start(Work::Stems),
+            2 => return self.mastering_start(Work::Analyze),
+            3 => {
+                let w = self
+                    .mastering
+                    .worker
+                    .as_ref()
+                    .context("No export is running")?;
+                w.progress.cancel();
+                self.status = "Cancelling…".into();
+                return Ok(());
+            }
+            17..=20 => {
                 let l = self
                     .mastering
                     .last
@@ -264,20 +419,30 @@ impl Studio {
         }
         // Edit a copy so a refused change leaves the settings alone.
         let mut s = self.mastering.settings;
+        let name = s.format.name();
         match k {
-            2 => {
-                let i = BITS.iter().position(|b| *b == s.bits).unwrap_or(1);
-                s.bits = BITS[(i as i32 + d).rem_euclid(3) as usize];
-            }
-            3 => {
-                ensure!(
-                    s.rings_out(len),
-                    "The tail needs a range that reaches the song end"
-                );
-                s.tail = (s.tail as i32 + d).clamp(0, 30) as u32;
-            }
-            4 => s.normalize = !s.normalize,
+            4 => s.format = cycle(&Format::ALL, s.format, d),
             5 => {
+                let rates = s.format.rates();
+                ensure!(
+                    rates.len() > 1,
+                    "{name} runs at {} only. Other formats offer more rates",
+                    khz(rates[0])
+                );
+                s.rate = cycle(rates, s.rate(), d);
+            }
+            6 => match s.lossy() {
+                Some(i) => s.quality[i] = cycle(s.format.qualities(), s.quality[i], d),
+                None => s.bits = cycle(s.format.depths(), s.bits(), d),
+            },
+            7 => {
+                let i = s
+                    .depth()
+                    .context("Dither is for 16-bit and 24-bit WAV or FLAC")?;
+                s.dither[i] = cycle(&Dither::ALL, s.dither[i], d);
+            }
+            8 => s.normalize = !s.normalize,
+            9 => {
                 let n = PRESETS.len() as i32;
                 let i = match s.preset() {
                     Some(i) => (i as i32 + d).rem_euclid(n),
@@ -287,28 +452,28 @@ impl Studio {
                 (_, s.target, s.ceiling) = PRESETS[i as usize];
                 s.normalize = true;
             }
-            6 | 7 => {
+            10 | 11 => {
                 ensure!(s.normalize, "Turn on Normalize first");
-                if k == 6 {
+                if k == 10 {
                     s.target = (s.target + d).clamp(-36, -6);
                 } else {
                     s.ceiling = (s.ceiling + d).clamp(-12, 0);
                 }
             }
-            8 => {
+            12 => {
                 ensure!(at < len, "Move the cursor before the song end");
                 s.start = (at > 0).then_some(at);
                 // Moving past the old end starts a new range.
                 s.end = s.end.filter(|end| *end > at);
             }
-            9 => {
+            13 => {
                 ensure!(
                     at > s.start.unwrap_or(0),
                     "Move the cursor after the range start"
                 );
                 s.end = (at < len).then_some(at);
             }
-            10 => {
+            14 => {
                 let c = self
                     .now
                     .session
@@ -319,73 +484,157 @@ impl Studio {
                 s.start = (c.start > 0).then_some(c.start);
                 s.end = (c.end() < len).then_some(c.end());
             }
-            11 => {
+            15 => {
                 s.start = None;
                 s.end = None;
             }
+            16 => {
+                ensure!(
+                    s.rings_out(len),
+                    "The tail needs a range that reaches the song end"
+                );
+                s.tail = (s.tail as i32 + d).clamp(0, 30) as u32;
+            }
             _ => anyhow::bail!("Unknown mastering control"),
         }
-        if matches!(k, 8..=11) {
+        if matches!(k, 12..=15) {
             let (start, end) = s.range(len)?;
             self.status = format!("Master range {} to {}", clock(start), clock(end));
         }
         self.mastering.settings = s;
+        if matches!(k, 4..=7) {
+            self.status = self.mastering.missing().unwrap_or_else(|| s.describe());
+        }
         Ok(())
     }
-    fn mastering_start(&mut self, export: bool) -> Result<()> {
+    pub(super) fn mastering_start(&mut self, work: Work) -> Result<()> {
         ensure!(
-            !self.busy() && !self.mastering_busy(),
-            "Wait for the current file to finish"
+            !self.mastering_busy(),
+            "An export is running. Ctrl+Shift+E can cancel it"
         );
+        ensure!(!self.busy(), "Wait for the current file to finish");
+        // Refuse impossible settings before making folders or names.
+        self.mastering.settings.options(self.now.session.end())?;
+        let path = output_path(match work {
+            Work::Stems => "stems",
+            _ => self.mastering.settings.format.extension(),
+        })?;
+        self.mastering_launch(work, path)
+    }
+    fn mastering_launch(&mut self, work: Work, path: PathBuf) -> Result<()> {
         let settings = self.mastering.settings;
         let options = settings.options(self.now.session.end())?;
-        let path = if export {
-            Some(output_path("wav")?)
-        } else {
-            None
-        };
         let session = self.now.session.clone();
-        let out = path.clone();
+        let progress = Arc::new(Progress::default());
+        let (out, shared) = (path.clone(), progress.clone());
+        let handle = std::thread::spawn(move || {
+            Ok(match work {
+                Work::Master => Done::Report(render(&session, &out, options, &shared)?),
+                Work::Stems => Done::Stems(render_stems(&session, &out, options, &shared)?),
+                Work::Analyze => {
+                    let scratch = out.parent().unwrap_or(Path::new("."));
+                    Done::Report(analyze(&session, scratch, options, &shared)?)
+                }
+            })
+        });
         self.mastering.worker = Some(Worker {
-            handle: std::thread::spawn(move || render(&session, out.as_deref(), options)),
-            path,
+            handle,
+            progress,
+            work,
+            path: (work != Work::Analyze).then_some(path),
             id: self.now.id,
             settings,
+            status: String::new(),
         });
-        self.status = if export {
-            "Rendering master…"
-        } else {
-            "Measuring loudness…"
-        }
-        .into();
+        self.status = String::new();
+        self.mastering_progress();
         Ok(())
     }
+    /// Keep the footer current from any page, unless it says something else.
+    fn mastering_progress(&mut self) {
+        let Some(w) = &mut self.mastering.worker else {
+            return;
+        };
+        if self.status == w.status {
+            w.status = format!(
+                "{} {} • {}",
+                match w.work {
+                    Work::Master => "Master",
+                    Work::Stems => "Stems",
+                    Work::Analyze => "Analysis",
+                },
+                w.settings.spec(),
+                w.progress
+            );
+            self.status.clone_from(&w.status);
+        }
+    }
+    /// Find the encoders once each time the page opens, away from the UI.
+    fn mastering_look(&mut self) {
+        let m = &mut self.mastering;
+        if !m.active {
+            m.looked = false;
+        } else if !m.looked && m.looking.is_none() {
+            m.looked = true;
+            m.looking = Some(std::thread::spawn(Codecs::find));
+        }
+        if let Some(found) = m.looking.take_if(|l| l.is_finished()) {
+            m.codecs = found.join().ok();
+            if m.active {
+                if let Some(why) = m.missing() {
+                    self.status = why;
+                }
+            }
+        }
+    }
     pub(super) fn mastering_tick(&mut self) -> Result<()> {
+        self.mastering_look();
+        self.mastering_progress();
         let Some(w) = self.mastering.worker.take_if(|w| w.handle.is_finished()) else {
             return Ok(());
         };
-        let report = w
+        let done = w
             .handle
             .join()
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("Mastering worker stopped")))
-            .context(if w.path.is_some() {
-                "Master export failed"
-            } else {
-                "Analysis failed"
-            })?;
-        self.status = match &w.path {
-            Some(p) => format!(
-                "Exported ~/Music/TrackCraft/Skia/{} • {}",
-                p.file_name().unwrap_or_default().to_string_lossy(),
-                summary(&report)
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("Mastering worker stopped")));
+        if done.is_err() && w.progress.cancelled() {
+            self.status = "Cancelled. No file was written".into();
+            return Ok(());
+        }
+        let done = done.context(match w.work {
+            Work::Master => "Export failed",
+            Work::Stems => "Stem export failed",
+            Work::Analyze => "Analysis failed",
+        })?;
+        let name = w.path.as_ref().and_then(|p| p.file_name());
+        let name = name.unwrap_or_default().to_string_lossy();
+        self.status = match &done {
+            Done::Report(r) if w.work == Work::Analyze => format!("Analyzed • {}", summary(r)),
+            Done::Report(r) => {
+                format!("Exported ~/Music/TrackCraft/Skia/{name} • {}", summary(r))
+            }
+            Done::Stems(s) => format!(
+                "Exported ~/Music/TrackCraft/Skia/{name} • {} stems • {} • Loudest {} at {} • \
+                 {} clipped{}",
+                s.files,
+                clock_at(s.frames, s.rate),
+                s.loudest,
+                level(s.peak, "dBTP"),
+                s.clipped,
+                if w.settings.normalize {
+                    " • Normalize applies to the master only"
+                } else {
+                    ""
+                }
             ),
-            None => format!("Analyzed • {}", summary(&report)),
         };
-        self.mastering.last = Some(Measured {
-            report,
-            id: w.id,
-            settings: w.settings,
-        });
+        if let Done::Report(report) = done {
+            self.mastering.last = Some(Measured {
+                report,
+                id: w.id,
+                settings: w.settings,
+            });
+        }
         Ok(())
     }
 }
@@ -393,71 +642,242 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::mastering::RATES;
+
+    fn finish(a: &mut Studio) -> Result<()> {
+        let began = Instant::now();
+        while a.mastering_busy() {
+            assert!(began.elapsed().as_secs() < 60, "The export did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            a.mastering_tick()?;
+        }
+        Ok(())
+    }
 
     #[test]
     fn settings_stay_in_range_and_follow_the_song() -> Result<()> {
         let mut a = Studio::new(None)?;
         let len = a.now.session.end();
         let tools = a.mastering_tools();
-        assert_eq!(tools.len(), 16);
-        for group in tools.chunks(4) {
-            assert!(group.iter().all(|t| t.group == group[0].group));
-        }
+        assert_eq!(tools.len(), 21);
+        let groups = tools.chunk_by(|a, b| a.group == b.group);
+        let sizes: Vec<_> = groups.map(<[Tool]>::len).collect();
+        assert_eq!(sizes, [4, 4, 4, 5, 4]);
         let o = a.mastering.settings.options(len)?;
-        assert_eq!((o.bits, o.tail, o.target, o.range), (24, 0, None, None));
-        assert!(a.mastering_tool(6, 1).is_err() && a.mastering_tool(16, 1).is_err());
+        assert_eq!((o.spec.format, o.spec.bits), (Format::Wav, 24));
+        assert_eq!((o.spec.rate, o.spec.dither), (48_000, Dither::Off));
+        assert_eq!((o.tail, o.target, o.range), (0, None, None));
+        assert!(a.mastering_tool(10, 1).is_err() && a.mastering_tool(21, 1).is_err());
 
-        a.mastering_tool(2, 1)?;
-        a.mastering_tool(3, 99)?;
-        a.mastering_tool(5, 1)?;
-        a.mastering_tool(6, 99)?;
-        a.mastering_tool(7, -99)?;
+        a.mastering_tool(6, 1)?;
+        a.mastering_tool(16, 99)?;
+        a.mastering_tool(9, 1)?;
+        a.mastering_tool(10, 99)?;
+        a.mastering_tool(11, -99)?;
         let o = a.mastering.settings.options(len)?;
         assert_eq!(
-            (o.bits, o.tail, o.target, o.ceiling),
+            (o.spec.bits, o.tail, o.target, o.ceiling),
             (32, 30, Some(-6), -12)
         );
 
         a.cursor = 48000;
-        a.mastering_tool(8, 1)?;
-        assert!(a.mastering_tool(9, 1).is_err());
+        a.mastering_tool(12, 1)?;
+        assert!(a.mastering_tool(13, 1).is_err());
         let o = a.mastering.settings.options(len)?;
         assert_eq!((o.tail, o.range), (30, Some((48000, len))));
         a.cursor = 96000;
-        a.mastering_tool(9, 1)?;
+        a.mastering_tool(13, 1)?;
         let o = a.mastering.settings.options(len)?;
         assert_eq!((o.tail, o.range), (0, Some((48000, 96000))));
-        assert!(a.mastering_tool(3, 1).is_err());
+        assert!(a.mastering_tool(16, 1).is_err());
         // The song shrank to the range end, then below its start.
         assert_eq!(a.mastering.settings.options(96000)?.tail, 30);
         assert!(a.mastering.settings.options(48000).is_err());
-        a.mastering_tool(11, 1)?;
+        a.mastering_tool(15, 1)?;
         assert!(a.mastering.settings.options(len)?.range.is_none());
         a.now.session.tracks.clear();
-        assert!(a.mastering_tool(1, 1).is_err() && !a.mastering_busy());
+        for k in 0..3 {
+            assert!(a.mastering_tool(k, 1).is_err() && !a.mastering_busy());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn formats_explain_their_limits_and_give_choices_back() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        let value = |a: &Studio, k: usize| a.mastering_tools()[k].value.clone();
+        // Up and down through every rate.
+        for want in ["88.2 kHz", "96 kHz", "176.4 kHz"] {
+            a.mastering_tool(5, 1)?;
+            assert_eq!(value(&a, 5), want);
+        }
+        a.mastering_tool(6, 1)?;
+        a.mastering_tool(4, 1)?;
+        assert_eq!(
+            (value(&a, 4), value(&a, 6)),
+            ("FLAC".into(), "24-bit".into())
+        );
+        assert!(a.status.contains("no 32-bit float"), "{}", a.status);
+        a.mastering_tool(4, 1)?;
+        // The same family of rates, said out loud.
+        assert_eq!(
+            (value(&a, 4), value(&a, 5)),
+            ("MP3".into(), "44.1 kHz".into())
+        );
+        assert!(a.status.contains("44.1 kHz or 48 kHz only, not 176.4 kHz"));
+        assert_eq!(
+            (value(&a, 6), value(&a, 7)),
+            ("320 kbps".into(), "Not needed".into())
+        );
+        a.mastering_tool(6, -1)?;
+        assert!(a.mastering_tool(7, 1).is_err());
+        a.mastering_tool(4, 2)?;
+        assert_eq!(
+            (value(&a, 4), value(&a, 5)),
+            ("Opus".into(), "48 kHz only".into())
+        );
+        assert!(a.status.contains("Opus holds 48 kHz only"));
+        let error = a.mastering_tool(5, 1).unwrap_err().to_string();
+        assert!(error.contains("48 kHz only"), "{error}");
+        // Nothing was lost on the way round.
+        a.mastering_tool(4, 1)?;
+        assert_eq!(value(&a, 5), "176.4 kHz");
+        assert_eq!(
+            (value(&a, 6), value(&a, 7)),
+            ("32-bit float".into(), "Not needed".into())
+        );
+        a.mastering_tool(6, 1)?;
+        assert_eq!(
+            (value(&a, 6), value(&a, 7)),
+            ("16-bit".into(), "TPDF".into())
+        );
+        a.mastering_tool(7, 1)?;
+        a.mastering_tool(6, 1)?;
+        assert_eq!(
+            (value(&a, 6), value(&a, 7)),
+            ("24-bit".into(), "Off".into())
+        );
+        a.mastering_tool(6, -1)?;
+        assert_eq!(value(&a, 7), "TPDF shaped");
+        a.mastering_tool(4, 2)?;
+        assert_eq!(value(&a, 6), "256 kbps");
+        // Every reachable combination is one the renderer accepts.
+        for _ in 0..Format::ALL.len() {
+            a.mastering_tool(4, 1)?;
+            for _ in 0..RATES.len() {
+                let _ = a.mastering_tool(5, -1);
+                for _ in 0..6 {
+                    a.mastering_tool(6, 1)?;
+                    a.mastering.settings.spec().check()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn missing_encoders_show_on_the_page() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        a.mastering.active = true;
+        a.mastering_tick()?;
+        let began = Instant::now();
+        while a.mastering.codecs.is_none() {
+            assert!(began.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            a.mastering_tick()?;
+        }
+        // Looked up once, and again when the page is next opened.
+        a.mastering_tick()?;
+        assert!(a.mastering.looking.is_none());
+        a.mastering.active = false;
+        a.mastering_tick()?;
+        assert!(!a.mastering.looked);
+        a.mastering.codecs = Some(Codecs::unavailable());
+        a.mastering_tool(4, 2)?;
+        assert_eq!(a.mastering_tools()[4].value, "MP3, no encoder");
+        assert!(a.status.contains("needs FFmpeg"), "{}", a.status);
+        a.mastering_tool(4, -1)?;
+        assert_eq!(a.mastering_tools()[4].value, "FLAC");
+        Ok(())
+    }
+
+    #[test]
+    fn exports_run_in_background_with_the_page_settings() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        let dir = tempfile::tempdir()?;
+        a.cursor = 96_000;
+        a.mastering_tool(13, 1)?;
+        a.mastering_tool(5, -1)?;
+        a.mastering_tool(4, 1)?;
+        a.mastering_tool(9, 1)?;
+        let file = dir.path().join("a.flac");
+        a.mastering_launch(Work::Master, file.clone())?;
+        assert!(a.status.starts_with("Master FLAC 24-bit 44.1 kHz"));
+        finish(&mut a)?;
+        assert!(a.status.starts_with("Exported") && a.status.contains("0:02.0"));
+        assert!(std::fs::read(&file)?.starts_with(b"fLaC"));
+        assert_eq!(a.mastering.last.as_ref().unwrap().report.frames, 88_200);
+        let folder = dir.path().join("a.stems");
+        a.mastering_launch(Work::Stems, folder.clone())?;
+        // A message from elsewhere is not overwritten by progress.
+        a.status = "Something else".into();
+        a.mastering_progress();
+        assert_eq!(a.status, "Something else");
+        finish(&mut a)?;
+        assert!(a.status.contains("6 stems") && a.status.contains("master only"));
+        assert_eq!(std::fs::read_dir(folder)?.count(), 6);
+        Ok(())
+    }
+
+    #[test]
+    fn a_running_export_reports_progress_and_can_be_cancelled() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        let dir = tempfile::tempdir()?;
+        assert!(a.mastering_tool(3, 1).is_err());
+        let clip = a.now.session.tracks[0].lane.clips[0].clone();
+        for i in 1..400 {
+            let mut c = clip.clone();
+            c.start += c.len * i;
+            a.now.session.tracks[0].lane.clips.push(c);
+        }
+        a.mastering_launch(Work::Master, dir.path().join("long.wav"))?;
+        let tools = a.mastering_tools();
+        assert!(tools[0].active && tools[0].value.ends_with('%'));
+        assert_eq!(
+            (tools[2].value.as_str(), tools[3].value.as_str()),
+            ("No file", "Stop")
+        );
+        for k in 0..3 {
+            assert!(a.mastering_tool(k, 1).is_err());
+        }
+        assert!(a.action(Export).is_err());
+        a.mastering_tool(3, 1)?;
+        let asked = Instant::now();
+        finish(&mut a)?;
+        assert!(asked.elapsed().as_secs() < 5);
+        assert!(a.status.starts_with("Cancelled"), "{}", a.status);
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
+        assert!(a.mastering.last.is_none());
         Ok(())
     }
 
     #[test]
     fn analysis_runs_in_background_and_goes_stale() -> Result<()> {
         let mut a = Studio::new(None)?;
+        let dir = tempfile::tempdir()?;
         a.cursor = 96000;
-        a.mastering_tool(9, 1)?;
-        assert!(a.mastering_tool(12, 1).is_err());
-        a.mastering_tool(1, 1)?;
-        assert!(a.mastering_busy() && a.mastering_tool(1, 1).is_err());
-        let began = Instant::now();
-        while a.mastering_busy() {
-            assert!(began.elapsed().as_secs() < 60, "Analysis did not finish");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            a.mastering_tick()?;
-        }
+        a.mastering_tool(13, 1)?;
+        assert!(a.mastering_tool(17, 1).is_err());
+        a.mastering_launch(Work::Analyze, dir.path().join("unused.wav"))?;
+        assert!(a.mastering_busy() && a.mastering_tool(2, 1).is_err());
+        finish(&mut a)?;
         assert!(a.status.starts_with("Analyzed"));
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
         assert_eq!(a.mastering.last.as_ref().unwrap().report.frames, 96000);
-        assert!(a.mastering_tools()[12].active);
-        a.mastering_tool(4, 1)?;
-        assert!(!a.mastering_tools()[12].active);
-        a.mastering_tool(12, 1)?;
+        assert!(a.mastering_tools()[17].active);
+        a.mastering_tool(8, 1)?;
+        assert!(!a.mastering_tools()[17].active);
+        a.mastering_tool(17, 1)?;
         assert!(a.status.starts_with("Outdated"));
         Ok(())
     }

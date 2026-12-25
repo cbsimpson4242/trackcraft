@@ -922,7 +922,8 @@ impl Studio {
                 self.looping = !self.looping;
                 self.rebuild()?;
             }
-            Save | Export => self.output(a == Save)?,
+            Export => self.mastering_start(mastering::Work::Master)?,
+            Save => self.output(true)?,
             Snap => self.snap = !self.snap,
             Tab(tab) => {
                 self.elastic.active = false;
