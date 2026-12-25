@@ -67,6 +67,7 @@ impl Studio {
     pub(super) fn replace_session(&mut self, mut next: Self) {
         next.library = std::mem::take(&mut self.library);
         next.desk = std::mem::take(&mut self.desk);
+        next.exchange = std::mem::take(&mut self.exchange);
         next.panel.io = self.panel.io.clone();
         next.panel.output_rate = self.panel.output_rate;
         next.panel.compensation = self.panel.compensation;
@@ -93,25 +94,7 @@ impl Studio {
                     .unwrap_or_default()
                     .to_string_lossy()
                     .starts_with('.')
-                    && (p.is_dir()
-                        || p.extension().is_some_and(|e| {
-                            matches!(
-                                e.to_ascii_lowercase().to_str(),
-                                Some(
-                                    "tcs"
-                                        | "mid"
-                                        | "midi"
-                                        | "wav"
-                                        | "flac"
-                                        | "mp3"
-                                        | "ogg"
-                                        | "opus"
-                                        | "aif"
-                                        | "aiff"
-                                        | "m4a"
-                                )
-                            )
-                        }))
+                    && (p.is_dir() || interchange::offered(p))
             })
             .collect();
         entries.sort_by_cached_key(|p| (!p.is_dir(), p.file_name().unwrap_or_default().to_owned()));
@@ -379,6 +362,7 @@ impl Studio {
         let s = &self.now.session;
         let key = |id: &str| self.key_text(id);
         match page {
+            0 if self.exchange.active => self.exchange_tools(),
             0 if self.mastering.active => self.mastering_tools(),
             0 => vec![
                 tool("Project", "New session", key("file.new"), false),
@@ -418,6 +402,9 @@ impl Studio {
                 tool("Timeline", "Snap", key("edit.snap"), self.snap),
                 tool("Timeline", "Loop", key("transport.loop"), self.looping),
                 tool("Timeline", "Fit", key("view.fit"), false),
+                tool("Exchange", "Import & export", key("file.exchange"), false),
+                tool("Exchange", "DAWproject", "Export", false),
+                tool("Exchange", "All MIDI", "Export", false),
             ],
             1 => vec![
                 tool(
@@ -541,6 +528,7 @@ impl Studio {
             return self.library_tool(i, d);
         }
         match (page, i) {
+            (0, k) if self.exchange.active => self.exchange_tool(k, d)?,
             (0, k) if self.mastering.active => self.mastering_tool(k, d)?,
             (0, 3) if d < 0 => self.open_mastering()?,
             (0, 4) if d > 0 => self.library_open(0)?,
@@ -681,6 +669,9 @@ impl Studio {
             (0, 14) => self.action(Snap)?,
             (0, 15) => self.action(Loop)?,
             (0, 16) => self.action(Fit)?,
+            (0, 17) => self.open_exchange()?,
+            (0, 18) => self.export_dawproject()?,
+            (0, 19) => self.export_midi()?,
             (1, 0) => self.toggle_record()?,
             (1, 2) => {
                 self.panel.compensation =

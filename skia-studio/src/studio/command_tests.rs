@@ -523,7 +523,12 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                     assert!(matches!(run, Some(Run::Grid(n)) if *n == want), "{told}");
                 } else if curves == Some(Curves::Typed) {
                     // Text goes to the filter by itself, and no key takes it.
-                    let new = ["help.palette", "help.shortcuts", "help.explain"];
+                    let new = [
+                        "help.palette",
+                        "help.shortcuts",
+                        "help.explain",
+                        "file.exchange",
+                    ];
                     assert!(now.is_none_or(|i| new.contains(&id(i))), "{told}");
                 } else if let Some(want) = curves {
                     // Either way of the Enter key takes the marked parameter.
@@ -551,6 +556,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "help.shortcuts",
                         "help.explain",
                         "automation.help",
+                        "file.exchange",
                     ];
                     assert!(new.contains(&id(i)), "{told}");
                     continue;
@@ -806,6 +812,11 @@ fn heavy(id: &str) -> bool {
             | "file.export"
             | "file.browse"
             | "file.library"
+            | "file.export-dawproject"
+            | "file.export-folder"
+            | "file.export-midi"
+            | "file.export-clips"
+            | "file.export-parts"
             | "track.bounce"
             | "help.write-keys"
             | "launcher.launch"
@@ -985,8 +996,8 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     };
     use Sheet::*;
     for sheet in [
-        Session, Master, Takes, Clip, Stretch, Midi, Detail, NoteFx, Launch, Mix, Buses, Sound,
-        Time, Patch,
+        Session, Master, Exchange, Takes, Clip, Stretch, Midi, Detail, NoteFx, Launch, Mix, Buses,
+        Sound, Time, Patch,
     ] {
         let mut a = fresh()?;
         a.desk.height = 740.;
@@ -1008,6 +1019,12 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
                 a.refresh_tools(740.);
                 look(&a);
             }
+        }
+        if sheet == Exchange {
+            a.exchange.last = Some(Default::default());
+            a.exchange.results = true;
+            a.refresh_tools(740.);
+            look(&a);
         }
         if sheet == Master {
             // Lossy formats offer quality instead of bit depth.
@@ -1073,6 +1090,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
 #[test]
 fn the_palette_leads_to_every_control() -> Result<()> {
     let mut a = notes()?;
+    a.exchange.last = Some(Default::default());
     a.desk.height = 740.;
     let undo = a.undo.len();
     for (i, c) in registry().list.iter().enumerate() {

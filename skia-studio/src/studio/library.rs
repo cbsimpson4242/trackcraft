@@ -33,7 +33,7 @@ impl Kind {
     fn of(path: &Path) -> Option<Self> {
         Some(
             match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-                "tcs" => Self::Project,
+                "tcs" | "dawproject" | "als" => Self::Project,
                 "mid" | "midi" => Self::Midi,
                 "wav" | "wave" | "flac" | "mp3" | "ogg" | "oga" | "opus" | "aif" | "aiff"
                 | "aifc" | "m4a" | "aac" => Self::Sample,
@@ -418,7 +418,10 @@ fn prepare(path: &Path, kind: Kind) -> Result<Session> {
                 path.metadata()?.len() <= PREVIEW_PROJECT,
                 "This project is too large to preview. Load it instead"
             );
-            s = Session::open(path)?;
+            s = match session::interchange::is_project(path) {
+                true => session::interchange::open(path, &Default::default())?.session,
+                false => Session::open(path)?,
+            };
             for t in &mut s.tracks {
                 t.lane.plugin = None;
             }
@@ -752,19 +755,7 @@ impl Studio {
     fn library_load(&mut self) -> Result<()> {
         let path = self.library_selection()?;
         self.library.quiet()?;
-        let project = Kind::of(&path) == Some(Kind::Project);
-        // Opening a project replaces the whole studio. Keep the library.
-        let library = std::mem::take(&mut self.library);
-        let result = self.drop_file(&path);
-        self.library = library;
-        result?;
-        if project {
-            self.library.open = false;
-            self.library.back = None;
-            self.library.saving = None;
-            self.status = format!("Opened {}", path.display());
-        }
-        Ok(())
+        self.drop_file(&path)
     }
     pub(super) fn library_tick(&mut self) -> Result<()> {
         if self.library.open && !self.library_active() {

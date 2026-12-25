@@ -12,6 +12,8 @@ use std::borrow::Cow;
 mod audio;
 #[path = "workspace/curve.rs"]
 mod curve;
+#[path = "workspace/exchange.rs"]
+mod exchange;
 #[path = "workspace/instrument.rs"]
 mod instrument;
 #[path = "workspace/launcher.rs"]
@@ -1954,6 +1956,7 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
                 return instrument::draw(d, v, s, w, y, h);
             }
         }
+        _ if v.results.is_some() => return exchange::draw(d, v, w, y, h),
         _ => {}
     }
     if v.tools.is_empty() {

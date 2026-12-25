@@ -238,7 +238,7 @@ fn run() -> Result<()> {
                     // No motion is reported while something is dragged in.
                     let (x, y) = pointer(&window);
                     app.motion(x / scale, y / scale);
-                    app.drop_file(Path::new(&filename))
+                    app.offer(Path::new(&filename))
                 }
                 // Every key goes through the registry in studio/commands.rs.
                 Event::KeyDown {

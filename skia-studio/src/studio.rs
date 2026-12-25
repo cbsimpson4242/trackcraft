@@ -22,6 +22,8 @@ mod edit;
 mod elastic;
 #[path = "studio/envelope.rs"]
 pub mod envelope;
+#[path = "studio/interchange.rs"]
+mod interchange;
 #[path = "studio/keymap.rs"]
 pub mod keymap;
 #[path = "studio/launch.rs"]
@@ -173,6 +175,7 @@ pub struct Studio {
     modular: modular::Editor,
     mastering: mastering::Editor,
     elastic: elastic::Editor,
+    exchange: interchange::Exchange,
     mix: mix::MixState,
     live: launch::Live,
     wave: clip::Wave,
@@ -214,6 +217,9 @@ impl Studio {
             }
             if p.extension().is_some_and(|s| s.eq_ignore_ascii_case("tcs")) {
                 (Session::open(p)?, name)
+            } else if session::interchange::is_project(p) {
+                let read = session::interchange::open(p, &Default::default())?;
+                (read.session, read.title)
             } else {
                 let mut t = session::import(p)?;
                 t.lane.chain = rack(0);
@@ -255,6 +261,7 @@ impl Studio {
             modular: Default::default(),
             mastering: Default::default(),
             elastic: Default::default(),
+            exchange: Default::default(),
             mix: Default::default(),
             live: Default::default(),
             wave: Default::default(),
@@ -303,6 +310,7 @@ impl Studio {
             dock_height: self.panel.dock,
             pages: PAGES,
             tools: &self.panel.tools,
+            results: self.results(),
             focus: self.panel.focus,
             session: &self.now.session,
             title: &self.title,
@@ -332,6 +340,7 @@ impl Studio {
     pub fn busy(&self) -> bool {
         self.bounce.is_some()
             || self.mastering_busy()
+            || self.exchange_writing()
             || self.job.is_some()
             || self.panel.recovery.is_some()
             || self.mix.pending.is_some()
@@ -339,6 +348,7 @@ impl Studio {
     pub fn animating(&self) -> bool {
         self.bounce.is_some()
             || self.mastering_busy()
+            || self.exchange_pending()
             || self.library_pending()
             || self.midi_active()
             || self.roll_active()
@@ -393,6 +403,7 @@ impl Studio {
             );
         }
         self.library_tick()?;
+        self.exchange_tick()?;
         self.mastering_tick()?;
         let decay = (-5.0 * self.meter_time.elapsed().as_secs_f32()).exp();
         self.meter_time = Instant::now();
@@ -822,40 +833,6 @@ impl Studio {
         self.status = "Stopped".into();
         Ok(())
     }
-    pub fn drop_file(&mut self, path: &Path) -> Result<()> {
-        ensure!(!self.live.running, "Stop the performance before importing");
-        ensure!(
-            !self.busy() && !self.recording(),
-            "Finish the current job or recording first"
-        );
-        self.release()?;
-        ensure!(!self.midi_recording(), "Stop MIDI recording first");
-        if self.inst_takes(path)? {
-            return Ok(());
-        }
-        if midi_path(path) {
-            return self.midi_drop(path);
-        }
-        if path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("tcs"))
-        {
-            ensure!(!self.dirty(), "Save this session before opening another");
-            let next = Self::new(Some(path))?;
-            self.replace_session(next);
-            return Ok(());
-        }
-        ensure!(
-            self.now.session.tracks.len() < session::MAX_TRACKS,
-            "Track limit reached"
-        );
-        let mut t = session::import(path)?;
-        t.lane.chain = rack(self.now.session.tracks.len());
-        for device in &mut t.lane.chain {
-            device.enabled = false;
-        }
-        self.add_track(t)
-    }
     fn add_track(&mut self, t: session::Track) -> Result<()> {
         ensure!(
             self.now.session.tracks.len() < session::MAX_TRACKS,
@@ -1042,6 +1019,7 @@ impl Studio {
                 self.envelope.leave();
                 self.elastic.active = false;
                 self.mastering.active = false;
+                self.exchange.active = false;
                 self.routes = false;
                 self.midi.close_fx();
                 // What was under the pointer may have left with the old page.

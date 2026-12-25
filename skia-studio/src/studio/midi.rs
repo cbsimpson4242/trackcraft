@@ -122,7 +122,7 @@ pub(super) struct MidiState {
     length: usize,
     grid: usize,
     // Last note added, as (tick, key). Velocity and length also adjust it.
-    last: Option<(u32, u8)>,
+    pub(super) last: Option<(u32, u8)>,
     input: Option<MidiInput>,
     pub(super) port: Option<PathBuf>,
     take: Option<Take>,
