@@ -1,0 +1,694 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Factory settings for the devices of the collection. Only what differs from
+//! a new device is listed.
+use super::*;
+
+type Preset = (&'static str, &'static [(&'static str, f32)]);
+
+pub fn list(kind: Kind) -> &'static [Preset] {
+    match kind {
+        Kind::EqPlus => &[
+            (
+                "Clear voice",
+                &[
+                    ("1 Type", 4.),
+                    ("1 Freq", 90.),
+                    ("1 Slope", 3.),
+                    ("3 Freq", 280.),
+                    ("3 Gain", -2.5),
+                    ("3 Q", 1.2),
+                    ("5 Freq", 3200.),
+                    ("5 Gain", 2.),
+                    ("6 Freq", 10000.),
+                    ("6 Gain", 3.),
+                ],
+            ),
+            (
+                "Kick shape",
+                &[
+                    ("2 Freq", 60.),
+                    ("2 Gain", 4.),
+                    ("3 Freq", 350.),
+                    ("3 Gain", -6.),
+                    ("3 Q", 1.),
+                    ("5 Freq", 3500.),
+                    ("5 Gain", 4.),
+                    ("5 Q", 1.4),
+                ],
+            ),
+            (
+                "Bass mono, wide air",
+                &[
+                    ("1 Type", 4.),
+                    ("1 Freq", 120.),
+                    ("1 Slope", 3.),
+                    ("1 Channel", 4.),
+                    ("6 Freq", 9000.),
+                    ("6 Gain", 2.5),
+                    ("6 Channel", 4.),
+                ],
+            ),
+            (
+                "Telephone",
+                &[
+                    ("1 Type", 4.),
+                    ("1 Freq", 400.),
+                    ("1 Slope", 4.),
+                    ("4 Gain", 5.),
+                    ("4 Freq", 1700.),
+                    ("8 Type", 5.),
+                    ("8 Freq", 3400.),
+                    ("8 Slope", 4.),
+                ],
+            ),
+        ],
+        Kind::CompPlus => &[
+            (
+                "Gentle bus",
+                &[
+                    ("Threshold", -20.),
+                    ("Ratio", 2.),
+                    ("Attack", 30.),
+                    ("Release", 200.),
+                    ("Knee", 12.),
+                    ("Character", 3.),
+                    ("Auto make-up", 1.),
+                    ("SC low cut", 90.),
+                ],
+            ),
+            (
+                "Drum smack",
+                &[
+                    ("Threshold", -24.),
+                    ("Ratio", 6.),
+                    ("Attack", 12.),
+                    ("Release", 70.),
+                    ("Character", 1.),
+                    ("Make-up", 6.),
+                    ("Mix", 0.6),
+                ],
+            ),
+            (
+                "Level voice",
+                &[
+                    ("Threshold", -26.),
+                    ("Ratio", 3.),
+                    ("Attack", 6.),
+                    ("Release", 150.),
+                    ("Character", 2.),
+                    ("Detector", 1.),
+                    ("Auto make-up", 1.),
+                ],
+            ),
+            (
+                "Pump to the key",
+                &[
+                    ("Key", 1.),
+                    ("Threshold", -32.),
+                    ("Ratio", 8.),
+                    ("Attack", 0.5),
+                    ("Release", 220.),
+                    ("Range", 18.),
+                ],
+            ),
+        ],
+        Kind::Multiband => &[
+            (
+                "Master glue",
+                &[
+                    ("Phase", 1.),
+                    ("1 Threshold", -22.),
+                    ("2 Threshold", -22.),
+                    ("3 Threshold", -24.),
+                    ("1 Ratio", 1.8),
+                    ("2 Ratio", 1.6),
+                    ("3 Ratio", 1.8),
+                ],
+            ),
+            (
+                "Tight bass",
+                &[
+                    ("Cross 1", 140.),
+                    ("1 Threshold", -28.),
+                    ("1 Ratio", 4.),
+                    ("1 Gain", 3.),
+                    ("2 Ratio", 1.),
+                    ("3 Ratio", 1.),
+                ],
+            ),
+            (
+                "Loud four",
+                &[
+                    ("Bands", 1.),
+                    ("1 Ratio", 4.),
+                    ("2 Ratio", 4.),
+                    ("3 Ratio", 4.),
+                    ("4 Ratio", 4.),
+                    ("1 Threshold", -30.),
+                    ("2 Threshold", -30.),
+                    ("3 Threshold", -32.),
+                    ("4 Threshold", -34.),
+                    ("Output", 8.),
+                ],
+            ),
+        ],
+        Kind::DeEsser => &[
+            (
+                "Soft voice",
+                &[("Frequency", 5500.), ("Threshold", -32.), ("Range", 6.)],
+            ),
+            (
+                "Any level",
+                &[("Relative", 1.), ("Threshold", -14.), ("Range", 10.)],
+            ),
+            (
+                "Cymbals",
+                &[
+                    ("Frequency", 8000.),
+                    ("Threshold", -30.),
+                    ("Attack", 3.),
+                    ("Release", 150.),
+                    ("Range", 8.),
+                ],
+            ),
+        ],
+        Kind::UpDown => &[
+            (
+                "Bring it closer",
+                &[("Up thresh", -30.), ("Up ratio", 2.5), ("Down ratio", 2.)],
+            ),
+            (
+                "Room up",
+                &[
+                    ("Up thresh", -24.),
+                    ("Up ratio", 4.),
+                    ("Up range", 18.),
+                    ("Down ratio", 1.),
+                    ("Attack", 1.),
+                    ("Release", 80.),
+                ],
+            ),
+            (
+                "Steady speech",
+                &[
+                    ("Detector", 1.),
+                    ("Down thresh", -20.),
+                    ("Down ratio", 4.),
+                    ("Up thresh", -32.),
+                    ("Output", 3.),
+                ],
+            ),
+        ],
+        Kind::Expander => &[
+            (
+                "Clean up",
+                &[("Threshold", -46.), ("Ratio", 1.6), ("Range", 18.)],
+            ),
+            (
+                "Tight drums",
+                &[
+                    ("Threshold", -28.),
+                    ("Ratio", 8.),
+                    ("Range", 60.),
+                    ("Attack", 0.1),
+                    ("Hold", 40.),
+                    ("Release", 90.),
+                    ("Look-ahead", 2.),
+                ],
+            ),
+            (
+                "Open with the key",
+                &[
+                    ("Key", 1.),
+                    ("Threshold", -30.),
+                    ("Ratio", 20.),
+                    ("Range", 80.),
+                    ("Hold", 10.),
+                    ("Release", 60.),
+                ],
+            ),
+        ],
+        Kind::TruePeak => &[
+            (
+                "Streaming",
+                &[("Ceiling", -1.), ("Shape", 2.), ("Release", 150.)],
+            ),
+            ("Safety", &[("Ceiling", -0.3), ("Look-ahead", 0.)]),
+            (
+                "Louder",
+                &[("Input", 6.), ("Shape", 2.), ("Look-ahead", 2.)],
+            ),
+        ],
+        Kind::ReverbPlus => &[
+            (
+                "Small room",
+                &[
+                    ("Size", 0.3),
+                    ("Decay", 0.5),
+                    ("Pre-delay", 2.),
+                    ("Early", 1.),
+                    ("Tail", 0.7),
+                    ("Damping", 0.6),
+                ],
+            ),
+            (
+                "Vocal plate",
+                &[
+                    ("Size", 0.55),
+                    ("Decay", 1.8),
+                    ("Pre-delay", 30.),
+                    ("Early", 0.),
+                    ("Diffusion", 1.),
+                    ("Low cut", 200.),
+                    ("Damping", 0.3),
+                ],
+            ),
+            (
+                "Concert hall",
+                &[
+                    ("Size", 1.3),
+                    ("Decay", 2.8),
+                    ("Pre-delay", 25.),
+                    ("Bass decay", 1.3),
+                    ("Damp freq", 4000.),
+                ],
+            ),
+            (
+                "Endless",
+                &[
+                    ("Size", 2.),
+                    ("Decay", 25.),
+                    ("Mod depth", 0.7),
+                    ("Mix", 0.45),
+                    ("Low cut", 150.),
+                ],
+            ),
+        ],
+        Kind::Convolver => &[
+            ("In the room", &[("Impulse", 1.), ("Mix", 0.35)]),
+            (
+                "Bright plate",
+                &[("Impulse", 5.), ("Low cut", 250.), ("Pre-delay", 15.)],
+            ),
+            (
+                "Surf spring",
+                &[("Impulse", 6.), ("Mix", 0.4), ("High cut", 6000.)],
+            ),
+            (
+                "Into the light",
+                &[("Impulse", 3.), ("Reverse", 1.), ("Mix", 0.5)],
+            ),
+        ],
+        Kind::DelayPlus => &[
+            (
+                "Tape eighths",
+                &[
+                    ("Length", 0.5),
+                    ("Drive", 6.),
+                    ("High cut", 4500.),
+                    ("Mod depth", 0.25),
+                    ("Feedback", 0.5),
+                ],
+            ),
+            (
+                "Slap",
+                &[("Sync", 0.), ("Time", 95.), ("Feedback", 0.), ("Mix", 0.25)],
+            ),
+            (
+                "Clear of the voice",
+                &[("Length", 1.), ("Ducking", 0.8), ("Feedback", 0.45)],
+            ),
+            (
+                "Cloud",
+                &[
+                    ("Length", 1.5),
+                    ("Diffusion", 1.),
+                    ("Feedback", 0.75),
+                    ("Mod depth", 0.4),
+                    ("Low cut", 250.),
+                ],
+            ),
+        ],
+        Kind::DualDelay => &[
+            (
+                "Three against four",
+                &[("L length", 0.75), ("R length", 1.), ("Crossfeed", 0.2)],
+            ),
+            (
+                "Wide double",
+                &[
+                    ("Sync", 0.),
+                    ("L time", 17.),
+                    ("R time", 27.),
+                    ("L feedback", 0.),
+                    ("R feedback", 0.),
+                    ("Mix", 0.5),
+                ],
+            ),
+            (
+                "Woven",
+                &[
+                    ("L length", 0.5),
+                    ("R length", 0.75),
+                    ("Crossfeed", 1.),
+                    ("Diffusion", 0.4),
+                ],
+            ),
+        ],
+        Kind::PingPong => &[
+            ("Eighth bounce", &[("Length", 0.5), ("Feedback", 0.55)]),
+            (
+                "Dark quarters",
+                &[("Length", 1.), ("High cut", 2500.), ("Drive", 5.)],
+            ),
+            (
+                "Dotted dub",
+                &[
+                    ("Length", 0.75),
+                    ("Feedback", 0.8),
+                    ("Drive", 12.),
+                    ("Low cut", 300.),
+                    ("High cut", 3000.),
+                ],
+            ),
+        ],
+        Kind::FourTap => &[
+            (
+                "Gallop",
+                &[
+                    ("1 Length", 0.25),
+                    ("2 Length", 0.75),
+                    ("3 Length", 1.),
+                    ("4 Length", 1.5),
+                ],
+            ),
+            (
+                "Fan out",
+                &[
+                    ("1 Pan", -0.3),
+                    ("2 Pan", 0.5),
+                    ("3 Pan", -0.75),
+                    ("4 Pan", 1.),
+                    ("1 Level", 0.),
+                    ("2 Level", -2.),
+                    ("3 Level", -4.),
+                    ("4 Level", -6.),
+                ],
+            ),
+            (
+                "Swell",
+                &[
+                    ("1 Level", -14.),
+                    ("2 Level", -9.),
+                    ("3 Level", -5.),
+                    ("4 Level", -2.),
+                    ("Feedback", 0.),
+                ],
+            ),
+        ],
+        Kind::Resonator => &[
+            (
+                "Sympathetic",
+                &[
+                    ("Key track", 2.),
+                    ("Decay", 3.),
+                    ("Mix", 0.35),
+                    ("4 Level", -6.),
+                ],
+            ),
+            (
+                "Tuned drums",
+                &[
+                    ("Decay", 0.4),
+                    ("Damping", 0.6),
+                    ("Mix", 0.6),
+                    ("Key track", 1.),
+                ],
+            ),
+            (
+                "Glass bells",
+                &[
+                    ("Model", 2.),
+                    ("Decay", 4.),
+                    ("Root", 72.),
+                    ("2 Pitch", 12.3),
+                    ("3 Pitch", 19.7),
+                    ("4 Pitch", 25.1),
+                    ("4 Level", -8.),
+                ],
+            ),
+        ],
+        Kind::Saturator => &[
+            (
+                "Warm up",
+                &[("Drive", 6.), ("Curve", 1.), ("Bias", 0.2), ("Output", -2.)],
+            ),
+            (
+                "Tape push",
+                &[
+                    ("Drive", 12.),
+                    ("Curve", 2.),
+                    ("Tone", -0.2),
+                    ("Output", -6.),
+                ],
+            ),
+            (
+                "Clip the peaks",
+                &[
+                    ("Drive", 6.),
+                    ("Curve", 3.),
+                    ("Oversample", 2.),
+                    ("Output", -6.),
+                ],
+            ),
+            (
+                "Broken",
+                &[
+                    ("Drive", 36.),
+                    ("Curve", 4.),
+                    ("Bias", 0.5),
+                    ("Tone", 0.4),
+                    ("Output", -14.),
+                ],
+            ),
+        ],
+        Kind::Folder => &[
+            ("One fold", &[("Fold", 0.3), ("Shape", 1.)]),
+            (
+                "West",
+                &[
+                    ("Fold", 0.65),
+                    ("Shape", 2.),
+                    ("Symmetry", 0.25),
+                    ("High cut", 7000.),
+                ],
+            ),
+            (
+                "Shards",
+                &[
+                    ("Fold", 1.),
+                    ("Shape", 0.),
+                    ("High cut", 12000.),
+                    ("Output", -10.),
+                ],
+            ),
+        ],
+        Kind::Amp => &[
+            (
+                "Clean combo",
+                &[
+                    ("Model", 0.),
+                    ("Gain", 14.),
+                    ("Cabinet", 1.),
+                    ("Treble", 2.),
+                ],
+            ),
+            (
+                "Rhythm stack",
+                &[
+                    ("Model", 1.),
+                    ("Gain", 30.),
+                    ("Cabinet", 3.),
+                    ("Middle", -2.),
+                    ("Tight", 110.),
+                ],
+            ),
+            (
+                "Singing lead",
+                &[
+                    ("Model", 2.),
+                    ("Gain", 34.),
+                    ("Cabinet", 3.),
+                    ("Middle", 4.),
+                    ("Pre mid", 4.),
+                    ("Sag", 0.5),
+                    ("Output", -10.),
+                ],
+            ),
+            (
+                "Bass rig",
+                &[
+                    ("Model", 3.),
+                    ("Gain", 18.),
+                    ("Cabinet", 4.),
+                    ("Bass", 3.),
+                    ("Tight", 30.),
+                ],
+            ),
+            (
+                "Kitchen radio",
+                &[("Model", 1.), ("Gain", 24.), ("Cabinet", 5.)],
+            ),
+        ],
+        Kind::Rotary => &[
+            ("Church", &[("Speed", 1.), ("Inertia", 2.)]),
+            ("Full spin", &[("Speed", 2.), ("Drive", 6.)]),
+            (
+                "Only a shimmer",
+                &[
+                    ("Speed", 2.),
+                    ("Tremble", 0.15),
+                    ("Doppler", 0.3),
+                    ("Drum", -12.),
+                    ("Mix", 0.6),
+                ],
+            ),
+        ],
+        Kind::Vocoder => &[
+            ("Robot", &[("Note", 45.), ("Bands", 16.), ("Unvoiced", 0.4)]),
+            (
+                "Sing along",
+                &[("Key track", 2.), ("Bands", 28.), ("Release", 30.)],
+            ),
+            (
+                "Whisper",
+                &[("Carrier", 2.), ("Bands", 32.), ("Release", 25.)],
+            ),
+            (
+                "Key as carrier",
+                &[("Carrier", 3.), ("Bands", 40.), ("Output", 10.)],
+            ),
+        ],
+        Kind::FreqSplit => &[
+            (
+                "Bass, body, air",
+                &[("Cross 1", 150.), ("Cross 2", 150.), ("Cross 3", 4000.)],
+            ),
+            (
+                "Sharp fourths",
+                &[
+                    ("Slope", 0.03),
+                    ("Cross 1", 250.),
+                    ("Cross 2", 1000.),
+                    ("Cross 3", 4000.),
+                    ("Window", 2.),
+                ],
+            ),
+            ("Gentle", &[("Slope", 1.5)]),
+        ],
+        Kind::HarmonicSplit => &[
+            ("Voice", &[("Lowest", 80.), ("Highest", 600.)]),
+            (
+                "Bass notes",
+                &[("Lowest", 40.), ("Highest", 250.), ("Window", 3.)],
+            ),
+            ("First partials", &[("Harmonics", 4.), ("Width", 0.3)]),
+        ],
+        Kind::TransientSplit => &[
+            ("Drums", &[("Window", 0.), ("Sharpness", 0.7)]),
+            ("Plucks", &[("Balance", 0.2)]),
+            ("Only the clicks", &[("Balance", -0.5), ("Sharpness", 1.)]),
+        ],
+        Kind::LoudSplit => &[
+            ("Lift the detail", &[("Threshold", -50.), ("Softness", 12.)]),
+            ("Hiss apart", &[("Threshold", -72.), ("Fall", 200.)]),
+            (
+                "Peaks only",
+                &[("Threshold", -28.), ("Rise", 1.), ("Fall", 40.)],
+            ),
+        ],
+        Kind::Freeze => &[
+            (
+                "Hold this",
+                &[
+                    ("Freeze", 1.),
+                    ("Blur", 0.),
+                    ("Scatter", 0.15),
+                    ("Window", 3.),
+                ],
+            ),
+            (
+                "Fog",
+                &[
+                    ("Blur", 0.7),
+                    ("Scatter", 1.),
+                    ("Smear", 0.3),
+                    ("Window", 3.),
+                ],
+            ),
+            ("Trail", &[("Blur", 0.3), ("Scatter", 0.4), ("Mix", 0.5)]),
+        ],
+        Kind::PitchPlus => &[
+            ("Octave down", &[("Pitch", -12.), ("Mix", 0.5)]),
+            ("Fifth above", &[("Pitch", 7.), ("Mix", 0.4)]),
+            ("Same voice, higher", &[("Pitch", 4.), ("Formants", 1.)]),
+            ("Thicken", &[("Pitch", 0.), ("Cents", 12.), ("Mix", 0.5)]),
+        ],
+        Kind::Tool => &[
+            ("Mono bass", &[("Mono below", 120.)]),
+            ("Mono check", &[("Width", 0.)]),
+            ("Flip the left", &[("Invert L", 1.)]),
+            ("Wider", &[("Width", 1.4), ("Mono below", 150.)]),
+        ],
+        Kind::Tone => &[
+            ("Line-up tone", &[("Level", -20.), ("Frequency", 1000.)]),
+            ("Pink noise", &[("Signal", 5.), ("Level", -20.)]),
+            ("Room sweep", &[("Signal", 7.), ("Level", -12.)]),
+        ],
+        Kind::Scope => &[
+            ("One cycle", &[("Time", 5.)]),
+            ("Beat", &[("Time", 300.), ("Trigger", 0.)]),
+            ("Quiet detail", &[("Zoom", 30.)]),
+        ],
+        Kind::Spectrum => &[
+            ("Mix balance", &[("Tilt", 4.5), ("Average", 1500.)]),
+            (
+                "Fast",
+                &[("Average", 30.), ("Window", 0.), ("Peak hold", 0.)],
+            ),
+            (
+                "Find the hum",
+                &[("Window", 3.), ("Range", 2.), ("Tilt", 0.)],
+            ),
+        ],
+        Kind::Vector => &[
+            ("Mix width", &[("Memory", 200.)]),
+            ("Trace", &[("Style", 1.), ("Memory", 20.)]),
+            ("Quiet detail", &[("Zoom", 18.)]),
+        ],
+        _ => &[],
+    }
+}
+/// Give a module one of its factory settings. Its address, chains, power and
+/// loaded impulse stay. The number wraps around.
+pub fn apply(m: &mut Module, i: usize) -> Option<&'static str> {
+    let all = list(m.kind);
+    let (name, set) = all.get(i.checked_rem(all.len())?)?;
+    let specs = m.kind.specs();
+    for (v, s) in m.params.iter_mut().zip(specs) {
+        *v = s.default;
+    }
+    for (param, v) in *set {
+        let i = specs.iter().position(|s| s.name == *param)?;
+        m.params[i] = *v;
+    }
+    Some(name)
+}
+/// Which factory setting a module has now.
+pub fn current(m: &Module) -> Option<usize> {
+    (0..list(m.kind).len()).find(|&i| {
+        let mut other = m.clone();
+        apply(&mut other, i);
+        other.params == m.params
+    })
+}

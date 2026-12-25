@@ -10,6 +10,7 @@ mod echoes;
 mod eq;
 mod space;
 mod spectral;
+mod tools;
 
 /// Every device added since the first rack.
 pub(super) fn added() -> impl Iterator<Item = Kind> {
@@ -267,6 +268,73 @@ fn stated_latency_holds_for_dry_signal_and_parallel_chains() {
             // Devices may mix the sides, so only silence the first chain.
             if kind == Kind::EqPlus {
                 assert_eq!(y[late..], x[..x.len() - late]);
+            }
+        }
+    }
+}
+
+/// The wet signal leaves a device as late as it says, found by comparing it
+/// with the input at every distance.
+#[test]
+fn measured_latency_equals_the_stated_one() {
+    let mut dice = Dice::new(21);
+    // Dull noise, which every one of these passes nearly unchanged.
+    let mut low = [0f32; 2];
+    let x: Vec<f32> = (0..30000)
+        .flat_map(|_| {
+            low[0] += (dice.roll() - low[0]) * 0.3;
+            low[1] += (low[0] - low[1]) * 0.3;
+            [low[1] * 0.2; 2]
+        })
+        .collect();
+    let effects = [
+        // These answer over time and have no one moment to measure.
+        Kind::ReverbPlus,
+        Kind::Convolver,
+        Kind::DelayPlus,
+        Kind::DualDelay,
+        Kind::PingPong,
+        Kind::FourTap,
+        Kind::Resonator,
+        Kind::Rotary,
+        Kind::Vocoder,
+        Kind::Tone,
+    ];
+    for kind in added().filter(|k| !effects.contains(k)) {
+        let mut plain = with(kind, &[]);
+        match kind {
+            Kind::PitchPlus => plain.params[1] = 0.,
+            Kind::Freeze => (plain.params[2], plain.params[4]) = (0., 0.),
+            Kind::Amp => plain.params[10] = 0.,
+            _ => {}
+        }
+        // Every setting that decides the latency, in every position.
+        let last = kind.specs().iter().filter(|s| s.fixed);
+        for spec in last {
+            let n = kind.specs().iter().position(|s| s == spec).unwrap();
+            for v in 0..=spec.max as usize {
+                let mut m = plain.clone();
+                m.params[n] = v as f32;
+                if kind == Kind::Amp && spec.name == "Cabinet" {
+                    continue;
+                }
+                let late = m.latency();
+                // Filters that turn the phase lean a few samples to one side.
+                let phase = kind.specs().iter().position(|s| s.name == "Phase");
+                let near = match (kind, phase.map(|i| m.params[i])) {
+                    (Kind::Multiband, Some(0.)) => 24,
+                    (Kind::Multiband, _) | (_, None | Some(0.)) => 1,
+                    _ => 8,
+                };
+                let y = render(&patch(vec![m]), &x);
+                let same = |d: usize| -> f64 {
+                    let pairs = y[d * 2..].iter().step_by(2).zip(x.iter().step_by(2));
+                    pairs.take(9000).map(|(a, b)| (a * b) as f64).sum::<f64>()
+                };
+                let from = late.saturating_sub(40);
+                let best = (from..late + 40).max_by(|a, b| same(*a).total_cmp(&same(*b)));
+                let off = best.unwrap().abs_diff(late);
+                assert!(off <= near, "{kind:?} {} {v}: {off}", spec.name);
             }
         }
     }

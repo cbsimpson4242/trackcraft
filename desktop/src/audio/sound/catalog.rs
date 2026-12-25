@@ -29,13 +29,27 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::LoudSplit => spectral::LOUD,
         Kind::Freeze => spectral::FREEZE,
         Kind::PitchPlus => spectral::PITCH,
+        Kind::Tool => tools::TOOL,
+        Kind::Tone => tools::TONE,
+        Kind::Scope => tools::SCOPE,
+        Kind::Spectrum => tools::SPECTRUM,
+        Kind::Vector => tools::VECTOR,
         _ => &[],
     }
 }
 /// Whether the rack blends in the dry signal. The others have no Mix, or
 /// need their own dry path.
 pub(super) fn blends(kind: Kind) -> bool {
-    !matches!(kind, Kind::Multiband | Kind::TruePeak)
+    !matches!(
+        kind,
+        Kind::Multiband
+            | Kind::TruePeak
+            | Kind::Tool
+            | Kind::Tone
+            | Kind::Scope
+            | Kind::Spectrum
+            | Kind::Vector
+    )
 }
 /// Whether a parameter only takes effect when the sound is prepared.
 pub(super) fn settled(kind: Kind, p: &[f32], n: usize) -> bool {
@@ -81,8 +95,8 @@ pub(super) fn listens(kind: Kind, p: &[f32]) -> bool {
     }
 }
 /// Whether the device makes sound of its own.
-pub(super) fn speaks(_: Kind) -> bool {
-    false
+pub(super) fn speaks(kind: Kind) -> bool {
+    kind == Kind::Tone
 }
 /// Share of one processor core a device may take, for the tests.
 #[cfg(test)]
@@ -114,7 +128,140 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::Vocoder => Box::new(vocoder::Vocoder::new(&m.params)),
         Kind::Freeze => Box::new(spectral::Freeze::new(&m.params)),
         Kind::PitchPlus => Box::new(spectral::Shifter::new(&m.params)),
+        Kind::Tool => Box::new(tools::Tool::new()),
+        Kind::Tone => Box::new(tools::Tone::new()),
+        Kind::Scope | Kind::Spectrum | Kind::Vector => Box::new(tools::Window),
         kind => unreachable!("{kind:?} has no device"),
+    }
+}
+
+/// The whole collection, sorted by what a device is for.
+pub const FAMILIES: [(&str, &[Kind]); 9] = [
+    (
+        "EQ and filter",
+        &[
+            Kind::EqPlus,
+            Kind::Eq,
+            Kind::Lowpass,
+            Kind::Bandpass,
+            Kind::Highpass,
+        ],
+    ),
+    (
+        "Dynamics",
+        &[
+            Kind::CompPlus,
+            Kind::Multiband,
+            Kind::UpDown,
+            Kind::DeEsser,
+            Kind::Expander,
+            Kind::TruePeak,
+            Kind::Compressor,
+            Kind::Limiter,
+            Kind::Gate,
+            Kind::Transient,
+        ],
+    ),
+    ("Reverb", &[Kind::ReverbPlus, Kind::Convolver, Kind::Reverb]),
+    (
+        "Delay",
+        &[
+            Kind::DelayPlus,
+            Kind::DualDelay,
+            Kind::PingPong,
+            Kind::FourTap,
+            Kind::Resonator,
+            Kind::Echo,
+        ],
+    ),
+    (
+        "Distortion",
+        &[
+            Kind::Saturator,
+            Kind::Folder,
+            Kind::Amp,
+            Kind::Drive,
+            Kind::Crusher,
+        ],
+    ),
+    (
+        "Modulation",
+        &[
+            Kind::Chorus,
+            Kind::Flanger,
+            Kind::Phaser,
+            Kind::Tremolo,
+            Kind::Rotary,
+            Kind::RingMod,
+        ],
+    ),
+    (
+        "Pitch and spectrum",
+        &[
+            Kind::PitchPlus,
+            Kind::Vocoder,
+            Kind::Freeze,
+            Kind::Pitch,
+            Kind::FreqShift,
+        ],
+    ),
+    (
+        "Split",
+        &[
+            Kind::Split,
+            Kind::FreqSplit,
+            Kind::HarmonicSplit,
+            Kind::TransientSplit,
+            Kind::LoudSplit,
+        ],
+    ),
+    (
+        "Tools",
+        &[
+            Kind::Tool,
+            Kind::Gain,
+            Kind::Stereo,
+            Kind::Tone,
+            Kind::Scope,
+            Kind::Spectrum,
+            Kind::Vector,
+        ],
+    ),
+];
+/// Position of a kind's family.
+pub fn family(kind: Kind) -> usize {
+    let found = FAMILIES.iter().position(|f| f.1.contains(&kind));
+    found.unwrap_or(FAMILIES.len() - 1)
+}
+/// The name in full, where there is room for it.
+pub fn title(kind: Kind) -> &'static str {
+    match kind {
+        Kind::EqPlus => "Equalizer",
+        Kind::CompPlus => "Compressor",
+        Kind::Multiband => "Multiband compressor",
+        Kind::UpDown => "Two-way dynamics",
+        Kind::TruePeak => "True-peak limiter",
+        Kind::ReverbPlus => "Modulated reverb",
+        Kind::Convolver => "Convolution reverb",
+        Kind::DelayPlus => "Delay",
+        Kind::DualDelay => "Dual delay",
+        Kind::PingPong => "Ping-pong delay",
+        Kind::FourTap => "Four-tap delay",
+        Kind::Resonator => "Resonator bank",
+        Kind::Folder => "Wavefolder",
+        Kind::Amp => "Amplifier and cabinet",
+        Kind::Rotary => "Rotary speaker",
+        Kind::FreqSplit => "Spectral band split",
+        Kind::HarmonicSplit => "Harmonic split",
+        Kind::TransientSplit => "Transient and tone split",
+        Kind::LoudSplit => "Loud and quiet split",
+        Kind::Freeze => "Spectral freeze",
+        Kind::PitchPlus => "Pitch shifter",
+        Kind::Tone => "Test tone",
+        Kind::Scope => "Oscilloscope",
+        Kind::Spectrum => "Spectrum analyser",
+        Kind::Vector => "Stereo view",
+        kind => kind.name(),
     }
 }
 

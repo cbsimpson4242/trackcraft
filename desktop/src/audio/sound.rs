@@ -14,7 +14,7 @@ use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-mod catalog;
+pub mod catalog;
 pub mod colour;
 mod conv;
 pub mod dynamics;
@@ -26,10 +26,12 @@ pub mod impulse;
 mod kit;
 mod link;
 mod over;
+pub mod presets;
 mod rotary;
 mod space;
 pub mod spectral;
 pub mod tap;
+pub mod tools;
 pub mod vocoder;
 use fx::{Fx, Tick};
 use kit::{Ramp, Wait};
@@ -240,6 +242,11 @@ pub enum Kind {
     LoudSplit,
     Freeze,
     PitchPlus,
+    Tool,
+    Tone,
+    Scope,
+    Spectrum,
+    Vector,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -250,7 +257,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 47] = [
+    pub const ALL: [Kind; 52] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -293,6 +300,11 @@ impl Kind {
         Kind::Vocoder,
         Kind::Freeze,
         Kind::PitchPlus,
+        Kind::Tool,
+        Kind::Tone,
+        Kind::Scope,
+        Kind::Spectrum,
+        Kind::Vector,
         Kind::FreqSplit,
         Kind::HarmonicSplit,
         Kind::TransientSplit,
@@ -348,6 +360,11 @@ impl Kind {
             Kind::LoudSplit => "Loudness",
             Kind::Freeze => "Freeze",
             Kind::PitchPlus => "Pitch+",
+            Kind::Tool => "Tool",
+            Kind::Tone => "Test tone",
+            Kind::Scope => "Scope",
+            Kind::Spectrum => "Spectrum",
+            Kind::Vector => "Vector",
         }
     }
     /// Positions are part of the file format.
