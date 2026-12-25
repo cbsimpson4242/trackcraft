@@ -82,7 +82,15 @@ pub struct Sequence {
     pub release: u16,
     #[serde(default)]
     pub sample: Option<Sample>,
+    /// Parts of a sampler's source as (first frame, frames), one per key from
+    /// its root up, each at its own pitch. Empty for one sound across the keys.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pads: Vec<(u32, u32)>,
 }
+/// Longest source that is cut into pads.
+pub const MAX_KIT: u64 = RATE as u64 * 240;
+/// Overlap between neighbouring pads, which fade into each other.
+pub const SEAM: u64 = 48;
 
 impl Sequence {
     pub fn new(bpm: u32, bars: u32) -> Self {
@@ -97,7 +105,14 @@ impl Sequence {
             attack: 2,
             release: 40,
             sample: None,
+            pads: vec![],
         }
+    }
+    /// The pad on a key, as (first frame, frames).
+    fn pad(&self, key: u8) -> Option<(u64, u64)> {
+        let i = key.checked_sub(self.sample?.root)?;
+        let p = self.pads.get(i as usize)?;
+        Some((p.0 as u64, p.1 as u64))
     }
     pub fn from_bar(bpm: u32, notes: &[(u8, u8, u8)]) -> Self {
         let mut s = Self::new(bpm, 1);
@@ -142,9 +157,18 @@ impl Sequence {
             })
             && self.attack <= 2000
             && self.release <= 5000
-            && self
-                .sample
-                .is_none_or(|s| (1..=MAX_SAMPLE).contains(&s.len) && s.root < 128)
+            && self.sample.is_none_or(|s| {
+                let most = if self.pads.is_empty() {
+                    MAX_SAMPLE
+                } else {
+                    MAX_KIT
+                };
+                let inside = |p: &(u32, u32)| p.1 > 0 && p.0 as u64 + p.1 as u64 <= s.len;
+                (1..=most).contains(&s.len)
+                    && s.root as usize + self.pads.len() <= 128
+                    && s.root < 128
+                    && self.pads.iter().all(inside)
+            })
             && (self.instrument != Instrument::Sampler || self.sample.is_some())
     }
     /// Sort, and fold notes that attack the same key at the same time.
@@ -305,6 +329,9 @@ fn strikes(seq: &Sequence, swing: u8, source: &[f32]) -> Result<Vec<Strike>> {
             let stop = match seq.instrument {
                 Instrument::Synth => gate + release,
                 Instrument::Drums => start + (RATE as f32 * 7. / decay(n.key) * stretch) as u64,
+                Instrument::Sampler if !seq.pads.is_empty() => {
+                    (gate + release).min(start + seq.pad(n.key).map_or(0, |p| p.1))
+                }
                 Instrument::Sampler => (gate + release)
                     .min(start + ((source.len() / 2) as f64 / ratio(n.key)).ceil() as u64),
             };
@@ -394,7 +421,11 @@ fn blocks(
         active.retain(|&k| {
             let s = &strikes[k];
             let delta = 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64;
-            let ratio = ratio(s.key);
+            let pad = seq
+                .pad(s.key)
+                .filter(|_| seq.instrument == Instrument::Sampler);
+            let ratio = if pad.is_some() { 1. } else { ratio(s.key) };
+            let skip = pad.map_or(0., |p| p.0 as f64);
             let pan = s.expression.pan as f32 / 100.;
             let tuning = 2f64.powf(s.expression.cents as f64 / 1200.);
             let bend = 2f64.powf(s.expression.slide as f64 / 1200.) - 1.;
@@ -435,7 +466,7 @@ fn blocks(
                             );
                             [(main * (1. - mix) + aux * mix) * 127. / 400.; 2]
                         } else {
-                            let p = time * ratio;
+                            let p = skip + time * ratio;
                             let (j, f) = (p as usize * 2, p.fract() as f32);
                             let get = |k: usize| source.get(k).copied().unwrap_or(0.);
                             [0, 1].map(|c| get(j + c) * (1. - f) + get(j + c + 2) * f)
@@ -451,8 +482,10 @@ fn blocks(
         for (n, y) in block[..(end - pos) as usize].iter().enumerate() {
             // Notes that ring past the last bar must still end in silence.
             let tail = ((total - pos - n as u64 - 1) as f32 / 480.).min(1.);
-            out.push(y[0].tanh() * tail);
-            out.push(y[1].tanh() * tail);
+            // Pads add up to the recording they were cut from.
+            let bound = |x: f32| if seq.pads.is_empty() { x.tanh() } else { x };
+            out.push(bound(y[0]) * tail);
+            out.push(bound(y[1]) * tail);
         }
         pos = end;
     }

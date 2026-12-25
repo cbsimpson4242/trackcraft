@@ -172,13 +172,6 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn warp_preserves_outer_bounds_and_original_media() -> Result<()> {
-    if std::process::Command::new("ffmpeg")
-        .arg("-version")
-        .output()
-        .is_err()
-    {
-        return Ok(());
-    }
     let mut s = Studio::new(None)?.now.session;
     let src = s.tracks[0].clone();
     let end = src.lane.clips[0].end();
@@ -190,7 +183,8 @@ fn warp_preserves_outer_bounds_and_original_media() -> Result<()> {
     s.warp(0, 0, end / 2, end / 2 + 480)?;
     assert_eq!(s.tracks[0].lane.clips[1].start, end / 2 + 480);
     assert_eq!(s.tracks[0].lane.clips[1].end(), end);
-    assert_ne!(s.tracks[0].media.path, src.media.path);
-    assert!(src.media.path.exists());
+    assert!(s.tracks[0].media.frames > src.media.frames);
+    let kept = s.tracks[0].media.samples(0, src.media.frames)?;
+    assert_eq!(kept, src.media.samples(0, src.media.frames)?);
     Ok(())
 }

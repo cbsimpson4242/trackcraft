@@ -13,7 +13,7 @@ use std::{
 use tempfile::{NamedTempFile, TempPath};
 use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
 
-mod edits;
+pub mod edits;
 pub mod elastic;
 pub mod level;
 mod media;
@@ -28,6 +28,7 @@ mod timing;
 mod warp_tests;
 #[cfg(test)]
 pub use edits::pattern;
+pub use edits::{Cut, Printed};
 pub use media::Reader;
 pub use timing::{Marker, Section};
 mod studio;
@@ -196,6 +197,9 @@ pub struct Session {
     pub master: f32,
     pub bus_gain: f32,
     pub extra_groups: Vec<f32>,
+    /// Part of the arrangement that looped playback repeats, instead of all of
+    /// it. Belongs to the running program and is not saved.
+    pub cycle: Option<(u64, u64)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -438,6 +442,7 @@ impl Default for Session {
             master: 0.8,
             bus_gain: 1.,
             extra_groups: vec![],
+            cycle: None,
         }
     }
 }
@@ -460,6 +465,15 @@ impl Session {
             .map(Clip::end)
             .max()
             .unwrap_or(0)
+    }
+
+    /// What looped playback repeats.
+    pub fn cycle_range(&self) -> (u64, u64) {
+        let end = self.end();
+        self.cycle
+            .map(|(a, b)| (a, b.min(end)))
+            .filter(|(a, b)| a + 256 <= *b)
+            .unwrap_or((0, end))
     }
 
     pub fn demo() -> Result<Self> {
@@ -578,6 +592,7 @@ impl Session {
             master: m.master,
             bus_gain: m.bus_gain,
             extra_groups: m.extra_groups,
+            cycle: None,
         };
         for (lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");
