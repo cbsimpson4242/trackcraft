@@ -66,6 +66,7 @@ impl Studio {
     }
     pub(super) fn replace_session(&mut self, mut next: Self) {
         next.library = std::mem::take(&mut self.library);
+        next.desk = std::mem::take(&mut self.desk);
         next.panel.io = self.panel.io.clone();
         next.panel.output_rate = self.panel.output_rate;
         next.panel.compensation = self.panel.compensation;
@@ -302,6 +303,7 @@ impl Studio {
             match hit.action {
                 Curve => return self.curve_press(hit, x, y, true),
                 Matrix(..) => return self.matrix(hit.action, true),
+                Overlay(spot) => return self.overlay_press(spot, d),
                 _ => {}
             }
         }
@@ -314,6 +316,7 @@ impl Studio {
         Ok(())
     }
     pub fn refresh_tools(&mut self, height: f32) {
+        self.desk.height = height;
         self.panel.limit = crate::workspace::dock(height, f32::MAX);
         self.panel.effective = crate::workspace::dock(height, self.panel.dock);
         if let Some(p) = &self.play {
@@ -366,14 +369,15 @@ impl Studio {
     fn page(&self, page: usize) -> Vec<Tool> {
         let p = &self.panel;
         let s = &self.now.session;
+        let key = |id: &str| self.key_text(id);
         match page {
             0 if self.mastering.active => self.mastering_tools(),
             0 => vec![
-                tool("Project", "New session", "Ctrl N", false),
-                tool("Project", "Open or import", "Ctrl I", false),
-                tool("Project", "Save copy", "Ctrl S", false),
-                tool("Project", "Export master", "Ctrl E", false),
-                tool("Library", "Library / sessions", "Ctrl B", false),
+                tool("Project", "New session", key("file.new"), false),
+                tool("Project", "Open or import", key("file.browse"), false),
+                tool("Project", "Save copy", key("file.save"), false),
+                tool("Project", "Export master", key("file.export"), false),
+                tool("Library", "Library / sessions", key("file.library"), false),
                 tool("Library", "Recovery", "Browse", false),
                 tool("Library", "Takes", "Browse", false),
                 tool("Library", "Demo", "Load", false),
@@ -403,12 +407,17 @@ impl Studio {
                     p.listen,
                 ),
                 tool("Timeline", "Tempo", s.bpm, false),
-                tool("Timeline", "Snap", "G", self.snap),
-                tool("Timeline", "Loop", "L", self.looping),
-                tool("Timeline", "Fit", "F", false),
+                tool("Timeline", "Snap", key("edit.snap"), self.snap),
+                tool("Timeline", "Loop", key("transport.loop"), self.looping),
+                tool("Timeline", "Fit", key("view.fit"), false),
             ],
             1 => vec![
-                tool("Capture", "Record / stop", "R", self.recording()),
+                tool(
+                    "Capture",
+                    "Record / stop",
+                    key("transport.record"),
+                    self.recording(),
+                ),
                 tool(
                     "Capture",
                     "Headphone thru",
@@ -463,24 +472,7 @@ impl Studio {
             5 if self.routes => self.routing_tools(),
             5 => self.mix_tools(),
             4 => self.launch_tools(),
-            7 => vec![
-                tool("Session", "New", "Ctrl N", false),
-                tool("Session", "Browse", "Ctrl I", false),
-                tool("Session", "Save copy", "Ctrl S", false),
-                tool("Session", "Render", "Ctrl E", false),
-                tool("Transport", "Play / pause", "Space", self.play.is_some()),
-                tool("Transport", "Record", "R", self.recording()),
-                tool("Transport", "Rewind", "Home", false),
-                tool("Transport", "Loop", "L", self.looping),
-                tool("Editing", "Undo", "Ctrl Z", false),
-                tool("Editing", "Redo", "Ctrl Y", false),
-                tool("Editing", "Split", "S", false),
-                tool("Editing", "Duplicate", "Ctrl D", false),
-                tool("Navigation", "Devices", "1", false),
-                tool("Navigation", "Mixer", "2", false),
-                tool("Navigation", "Notes", "3", false),
-                tool("Navigation", "Next control", "Tab", false),
-            ],
+            7 => self.quick_tools(),
             _ => vec![],
         }
     }
@@ -515,16 +507,17 @@ impl Studio {
             return Ok(());
         };
         ensure!(
-            !self.live.running || page == 4,
+            !self.live.running || matches!(page, 4 | 7),
             "Stop the performance before editing"
         );
         ensure!(i < self.panel.tools.len(), "Control changed");
         self.panel.focus = Some(i);
+        if page == 7 {
+            // These are actions, and make their own checks.
+            return self.perform(commands::index(commands::QUICK[i]));
+        }
         if self.recording() {
-            ensure!(
-                matches!((page, i), (1, 0) | (7, 4 | 5)),
-                "Stop recording first"
-            );
+            ensure!(matches!((page, i), (1, 0)), "Stop recording first");
             return self.toggle_record();
         }
         ensure!(
@@ -693,26 +686,6 @@ impl Studio {
                 self.pause()?;
                 self.cursor = self.panel.punch_in.unwrap_or(0);
             }
-            (7, _) => self.action(
-                [
-                    New,
-                    Browse,
-                    Save,
-                    Export,
-                    Play,
-                    Record,
-                    Stop,
-                    Loop,
-                    Undo,
-                    Redo,
-                    Split,
-                    Duplicate,
-                    Tab(Tab::Devices),
-                    Tab(Tab::Mixer),
-                    Tab(Tab::Notes),
-                    Focus(1),
-                ][i],
-            )?,
             _ => {}
         }
         Ok(())

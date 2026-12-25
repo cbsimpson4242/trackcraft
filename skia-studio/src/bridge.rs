@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use crate::{
     session::Session,
-    studio::roll::{self, Part},
+    studio::{
+        commands::Desk,
+        controls::Sheet,
+        roll::{self, Part},
+    },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -10,8 +14,24 @@ pub enum Tab {
     Notes,
     Tools(usize),
 }
+/// Parts of the command palette and the shortcuts page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    /// Outside the panel, and the panel where nothing else is.
+    Backdrop,
+    Panel,
+    Field,
+    /// Counted from the first row in view.
+    Row(u16),
+    Category(u16),
+    Button(u8),
+    Choice(u8),
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// Any registered action, by its position in the registry.
+    Command(u16),
+    Overlay(Spot),
     Matrix(usize, usize),
     Scene(usize),
     Return(usize),
@@ -78,6 +98,8 @@ pub struct Tool {
     pub active: bool,
 }
 pub struct View<'a> {
+    pub desk: &'a Desk,
+    pub sheet: Option<Sheet>,
     pub launch_slot: usize,
     pub launched: &'a [Option<usize>],
     pub auto_pan: bool,

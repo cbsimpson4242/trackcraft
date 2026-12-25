@@ -1,0 +1,927 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The command palette and the shortcuts page: what they list, how a search
+//! ranks it and what their keys do. `workspace/palette.rs` draws both.
+use super::{
+    commands::{index, registry, Context, Run, Step},
+    controls,
+    keymap::{locked, Bound, Chord, Clash},
+    *,
+};
+use crate::{
+    bridge::{Spot, Tab as Page},
+    workspace::palette::{editor_rows, palette_rows},
+};
+use anyhow::Context as _;
+
+const LONGEST: usize = 60;
+const RECENT: usize = 12;
+
+// ----------------------------------------------------------------- search
+
+fn starts(text: &[char], i: usize) -> bool {
+    i == 0 || !text[i - 1].is_alphanumeric() && text[i].is_alphanumeric()
+}
+/// How well one typed word fits a text: the start of a word beats the middle,
+/// then initials, then letters in order starting at a word.
+fn rate(word: &[char], text: &[char]) -> Option<i32> {
+    let n = word.len();
+    if n == 0 {
+        return Some(0);
+    }
+    let mut best = None;
+    for i in 0..(text.len() + 1).saturating_sub(n) {
+        if text[i..i + n] != *word {
+            continue;
+        }
+        let whole = text.get(i + n).is_none_or(|c| !c.is_alphanumeric());
+        let place = match i {
+            0 => 100,
+            _ if starts(text, i) => 80,
+            _ => 45,
+        };
+        best = best.max(Some(place + if whole { 10 } else { 0 }));
+    }
+    if best.is_some() || n < 2 {
+        return best;
+    }
+    let heads: Vec<char> = (0..text.len())
+        .filter(|&i| starts(text, i))
+        .map(|i| text[i])
+        .collect();
+    if heads.windows(n).any(|w| w == word) {
+        return Some(60);
+    }
+    let from = |start: usize| {
+        let (mut at, mut gaps) = (start, 0);
+        for c in &word[1..] {
+            let next = text[at + 1..].iter().position(|t| t == c)?;
+            gaps += next as i32;
+            at += next + 1;
+        }
+        Some(40 - gaps * 5)
+    };
+    (0..text.len())
+        .filter(|&i| text[i] == word[0] && starts(text, i))
+        .filter_map(from)
+        .max()
+        .filter(|s| *s > 0)
+}
+/// Score of a whole search against one entry, or None if a word fits nowhere.
+/// The name counts most, then the category, the keys and the description.
+pub fn score(query: &str, name: &str, category: &str, keys: &str, about: &str) -> Option<i32> {
+    let low = |s: &str| s.to_lowercase();
+    let chars = |s: &str| low(s).chars().collect::<Vec<_>>();
+    let query = low(query.trim());
+    let (name, category, about) = (chars(name), chars(category), chars(about));
+    if !query.is_empty() && low(keys).split(", ").any(|k| k == query) {
+        return Some(300);
+    }
+    let mut total = 0;
+    for word in query.split_whitespace() {
+        let word: Vec<char> = word.chars().collect();
+        let side = |text: &[char], most: i32| {
+            // Loose matches in long texts would find everything.
+            rate(&word, text)
+                .filter(|s| *s >= 80)
+                .map(|s| s * most / 110)
+        };
+        total += rate(&word, &name)
+            .max(side(&category, 40))
+            .max(side(&about, 20))?;
+    }
+    let query: Vec<char> = query.chars().collect();
+    if name.starts_with(&query) {
+        total += if name.len() == query.len() { 80 } else { 40 };
+    }
+    Some(total - name.len() as i32 / 8)
+}
+/// Text shared by both search fields.
+fn append(query: &mut String, text: &str) -> bool {
+    let room = LONGEST.saturating_sub(query.chars().count());
+    let new: String = text
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(room)
+        .collect();
+    query.push_str(&new);
+    !new.is_empty()
+}
+/// Keep a selected row in view with as little movement as possible.
+fn follow(top: &mut usize, at: usize, shown: usize, count: usize) {
+    *top = (*top)
+        .clamp((at + 1).saturating_sub(shown), at)
+        .min(count.saturating_sub(shown));
+}
+fn moved(at: usize, d: i32, count: usize) -> usize {
+    (at as i64 + d as i64).clamp(0, count.saturating_sub(1) as i64) as usize
+}
+
+// ---------------------------------------------------------------- palette
+
+#[derive(Clone, Debug, PartialEq)]
+enum Pick {
+    Command(usize),
+    /// A control on the page now on show, such as a preset, by heading and
+    /// label. Pages are redrawn while the palette is open.
+    Tool(&'static str, String),
+    Track(usize, String),
+    Marker(u64),
+    Scene(usize),
+}
+pub struct Entry {
+    pub name: String,
+    pub category: String,
+    pub about: String,
+    pub keys: String,
+    /// Why it cannot run now.
+    pub why: Option<&'static str>,
+    pick: Pick,
+}
+#[derive(Default)]
+pub struct Palette {
+    pub query: String,
+    pub rows: Vec<Entry>,
+    /// Selected row, and the first one in view.
+    pub at: usize,
+    pub top: usize,
+}
+
+impl Studio {
+    /// The palette or the shortcuts page is open and takes all input.
+    pub fn overlay(&self) -> bool {
+        self.desk.palette.is_some() || self.desk.editor.is_some()
+    }
+    pub(super) fn toggle_palette(&mut self) -> Result<()> {
+        self.release()?;
+        self.hover = None;
+        self.desk.editor = None;
+        if self.desk.palette.take().is_none() {
+            self.desk.palette = Some(Palette::default());
+            self.palette_list();
+        }
+        Ok(())
+    }
+    fn palette_shown(&self) -> usize {
+        palette_rows(self.desk.height)
+    }
+    /// Rebuild the list for what is typed and possible now.
+    fn palette_list(&mut self) {
+        let Some(p) = &self.desk.palette else { return };
+        let query = p.query.trim().to_string();
+        let mut rows = self.palette_entries(&query);
+        if !query.is_empty() {
+            let mut rated: Vec<_> = rows
+                .into_iter()
+                .filter_map(|e| {
+                    let s = score(&query, &e.name, &e.category, &e.keys, &e.about)?;
+                    let recent = match e.pick {
+                        Pick::Command(i) => self.desk.recent.contains(&i),
+                        _ => false,
+                    };
+                    let s = s + if recent { 8 } else { 0 };
+                    Some((s - if e.why.is_some() { 45 } else { 0 }, e))
+                })
+                .collect();
+            rated.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
+            rows = rated.into_iter().map(|x| x.1).collect();
+        }
+        if let Some(p) = &mut self.desk.palette {
+            (p.rows, p.at, p.top) = (rows, 0, 0);
+        }
+    }
+    /// Without a search: recent choices, the page on show, everything global,
+    /// then places to go. A search also looks at other pages.
+    fn palette_entries(&self, query: &str) -> Vec<Entry> {
+        let reg = registry();
+        let layers = self.layers_below();
+        let sheet = self.sheet();
+        let mut order: Vec<usize> = (0..reg.list.len())
+            .filter(|&i| {
+                let c = &reg.list[i];
+                let lower = matches!(c.run, Run::Control(.., -1));
+                let near = layers.contains(&c.context);
+                !c.context.fixed() && !lower && (near || !query.is_empty())
+            })
+            .collect();
+        let rank = |i: usize| {
+            let recent = self.desk.recent.iter().position(|r| *r == i);
+            let layer = layers.iter().position(|l| *l == reg.list[i].context);
+            (recent.unwrap_or(usize::MAX), layer.unwrap_or(usize::MAX))
+        };
+        order.sort_by_key(|&i| rank(i));
+        let split = order.partition_point(|&i| {
+            let global = reg.list[i].context == Context::Global;
+            !global || self.desk.recent.contains(&i)
+        });
+        let command = |&i: &usize| {
+            let c = &reg.list[i];
+            let mut about = c.about.to_string();
+            let why = self.palette_blocked(i);
+            if let Run::Control(s, group, label, _) = c.run {
+                match self.control(s, group, label) {
+                    Some(k) => {
+                        let value = &self.panel.tools[k].value;
+                        if value.contains(char::is_alphanumeric) {
+                            about = format!("{value}   •   {about}");
+                        }
+                    }
+                    // Other pages open with the control in focus, unchanged.
+                    None if why.is_none() => {
+                        about = match sheet == Some(s) {
+                            true => format!("On another section   •   {about}"),
+                            false => format!("On the {}   •   {about}", s.name()),
+                        };
+                    }
+                    None => {}
+                }
+            }
+            Entry {
+                name: c.name.to_string(),
+                category: c.category.into(),
+                about,
+                keys: self
+                    .desk
+                    .map
+                    .keys(i)
+                    .first()
+                    .map_or(String::new(), Chord::to_string),
+                why,
+                pick: Pick::Command(i),
+            }
+        };
+        let mut out: Vec<_> = order[..split].iter().map(command).collect();
+        out.extend(self.palette_tools());
+        out.extend(order[split..].iter().map(command));
+        out.extend(self.palette_places());
+        out
+    }
+    fn palette_blocked(&self, i: usize) -> Option<&'static str> {
+        let c = &registry().list[i];
+        match c.run {
+            Run::Control(s, ..) if self.sheet() == Some(s) => {
+                let live = self.live.running && s != controls::Sheet::Launch;
+                live.then_some("Stop the performance first")
+                    .or_else(|| self.taking().then_some("Stop recording first"))
+            }
+            _ => self.blocked_in(i, &self.layers_below()),
+        }
+    }
+    /// Controls on show whose names change with the song: presets, macros,
+    /// files, steps.
+    fn palette_tools(&self) -> Vec<Entry> {
+        let Some(sheet) = self.sheet() else {
+            return vec![];
+        };
+        let changing = |t: &&crate::bridge::Tool| {
+            let known = controls::find(sheet, t.group, &t.label);
+            !known.is_some_and(|c| c.named()) && !matches!(t.label.as_str(), "" | "-" | "—")
+        };
+        let tools = self.panel.tools.iter().filter(changing);
+        tools
+            .map(|t| {
+                let about = controls::find(sheet, t.group, &t.label);
+                let about = about.map_or("", |c| c.about());
+                Entry {
+                    name: format!("{}: {}", t.group, t.label),
+                    category: sheet.name().into(),
+                    about: match t.value.as_str() {
+                        "" => about.into(),
+                        value => format!("{value}   •   {about}"),
+                    },
+                    keys: String::new(),
+                    why: self.taking().then_some("Stop recording first"),
+                    pick: Pick::Tool(t.group, t.label.clone()),
+                }
+            })
+            .collect()
+    }
+    fn palette_places(&self) -> Vec<Entry> {
+        let s = &self.now.session;
+        let taking = self.taking().then_some("Stop recording first");
+        let live = self.live.running.then_some("Stop the performance first");
+        let mut out = vec![];
+        for (i, t) in s.tracks.iter().enumerate() {
+            out.push(Entry {
+                name: t.lane.name.clone(),
+                category: format!("Track {}", i + 1),
+                about: "Select this track and scroll to it".into(),
+                keys: String::new(),
+                why: taking,
+                pick: Pick::Track(i, t.lane.name.clone()),
+            });
+        }
+        let sections = if s.markers.is_empty() {
+            vec![]
+        } else {
+            s.sections()
+        };
+        for (i, a) in sections.iter().enumerate() {
+            out.push(Entry {
+                name: format!("Section {} at bar {}", i + 1, a.bar),
+                category: format!("Marker {}", i + 1),
+                about: format!("{} BPM, {}/4   •   Move the playhead there", a.bpm, a.meter),
+                keys: String::new(),
+                why: taking.or(live),
+                pick: Pick::Marker(a.frame),
+            });
+        }
+        for j in 0..if s.tracks.is_empty() { 0 } else { 16 } {
+            let n = s.tracks.iter().filter(|t| t.lane.slot(j).is_some()).count();
+            out.push(Entry {
+                name: format!("Scene {}", j + 1),
+                category: "Clip launcher".into(),
+                about: match n {
+                    0 => "Empty   •   Show it in the launcher".into(),
+                    1 => "1 clip   •   Show it in the launcher".into(),
+                    n => format!("{n} clips   •   Show it in the launcher"),
+                },
+                keys: String::new(),
+                why: None,
+                pick: Pick::Scene(j),
+            });
+        }
+        out
+    }
+    /// Run the selected row. The palette stays open on one that cannot run.
+    fn palette_run(&mut self, d: i32) -> Result<()> {
+        let Some(p) = &self.desk.palette else {
+            return Ok(());
+        };
+        let Some(pick) = p.rows.get(p.at).map(|e| e.pick.clone()) else {
+            return Ok(());
+        };
+        // The song may have moved on since the list was made.
+        let now = self.palette_entries("all");
+        let now = now.into_iter().find(|e| e.pick == pick);
+        let now = now.context("This is no longer available")?;
+        if let Some(why) = now.why {
+            if let Some(e) = self
+                .desk
+                .palette
+                .as_mut()
+                .and_then(|p| p.rows.get_mut(p.at))
+            {
+                e.why = Some(why);
+            }
+            anyhow::bail!("{}: {why}", now.name);
+        }
+        self.desk.palette = None;
+        self.hover = None;
+        match pick {
+            Pick::Command(i) => {
+                self.desk.recent.retain(|r| *r != i);
+                self.desk.recent.insert(0, i);
+                self.desk.recent.truncate(RECENT);
+                if let Run::Control(sheet, group, label, _) = registry().list[i].run {
+                    let here = self.control(sheet, group, label);
+                    let k = self.show_control(sheet, group, label)?;
+                    // Only a control already in view is used at once.
+                    return match here {
+                        Some(_) => self.adjust(k, d),
+                        None => Ok(()),
+                    };
+                }
+                self.perform(i)
+            }
+            Pick::Tool(group, label) => {
+                let tools = &self.panel.tools;
+                let k = tools
+                    .iter()
+                    .position(|t| t.group == group && t.label == label);
+                self.adjust(k.context("Control changed")?, d)
+            }
+            Pick::Track(i, name) => {
+                self.show_track(i)?;
+                self.status = format!("Track {} selected   •   {name}", i + 1);
+                Ok(())
+            }
+            Pick::Marker(frame) => {
+                self.release()?;
+                self.finish_write();
+                let play = self.play.is_some();
+                self.pause()?;
+                self.cursor = frame.min(self.now.session.end());
+                let last = self.now.session.end().saturating_sub(self.span);
+                self.start = frame.saturating_sub(self.span / 8).min(last);
+                self.status = "Playhead at the marker".into();
+                if play {
+                    self.start_playing()?;
+                }
+                Ok(())
+            }
+            Pick::Scene(j) => {
+                self.action(Tab(Page::Tools(9)))?;
+                self.live.slot = j;
+                self.status = format!("Scene {} chosen   •   Shift+Enter launches it", j + 1);
+                Ok(())
+            }
+        }
+    }
+
+    // ------------------------------------------------- input for both lists
+
+    pub(super) fn overlay_text(&mut self, text: &str) {
+        if let Some(p) = &mut self.desk.palette {
+            if append(&mut p.query, text) {
+                self.palette_list();
+            }
+        } else if let Some(e) = self.desk.editor.as_mut().filter(|e| e.typing()) {
+            if append(&mut e.query, text) {
+                (e.chord, e.focus) = (None, 0);
+                self.editor_list();
+            }
+        }
+    }
+    pub(super) fn overlay_step(&mut self, step: Step) -> Result<()> {
+        if self.desk.palette.is_none() {
+            return self.editor_step(step);
+        }
+        let shown = self.palette_shown();
+        let Some(p) = &mut self.desk.palette else {
+            return Ok(());
+        };
+        let count = p.rows.len();
+        match step {
+            // The ends meet, so Up reaches the last row in one press.
+            Step::Move(d) | Step::Focus(d) => {
+                p.at = (p.at as i64 + d as i64).rem_euclid(count.max(1) as i64) as usize
+            }
+            Step::Leaf(d) => p.at = moved(p.at, d * shown as i32, count),
+            Step::First => p.at = 0,
+            Step::Last => p.at = count.saturating_sub(1),
+            Step::Accept => return self.palette_run(1),
+            Step::Other => return self.palette_run(-1),
+            Step::Close => {
+                self.desk.palette = None;
+                return Ok(());
+            }
+            Step::Erase | Step::Wipe => {
+                if step == Step::Wipe {
+                    p.query.clear();
+                } else {
+                    p.query.pop();
+                }
+                self.palette_list();
+                return Ok(());
+            }
+            _ => return Ok(()),
+        }
+        follow(&mut p.top, p.at, shown, count);
+        Ok(())
+    }
+    /// A click on one of the lists. `d` is -1 for the right button.
+    pub fn overlay_press(&mut self, spot: Spot, d: i32) -> Result<()> {
+        let Some(p) = &mut self.desk.palette else {
+            return self.editor_press(spot, d);
+        };
+        match spot {
+            Spot::Row(i) => {
+                let i = p.top + i as usize;
+                if i < p.rows.len() {
+                    p.at = i;
+                    return self.palette_run(d);
+                }
+            }
+            Spot::Backdrop if d > 0 => self.desk.palette = None,
+            _ => {}
+        }
+        Ok(())
+    }
+    /// The wheel moves the view and takes the selected row along at its edge.
+    pub fn overlay_wheel(&mut self, up: f32) {
+        let by = -(up * 3.).round() as i32;
+        let height = self.desk.height;
+        let (top, at, count, shown) = match (&mut self.desk.palette, &mut self.desk.editor) {
+            (Some(p), _) => (&mut p.top, &mut p.at, p.rows.len(), palette_rows(height)),
+            (_, Some(e)) if matches!(e.mode, Mode::Browse) => {
+                (&mut e.top, &mut e.at, e.rows.len(), editor_rows(height))
+            }
+            _ => return,
+        };
+        *top = moved(*top, by, (count + 1).saturating_sub(shown));
+        *at = (*at).clamp(*top, (*top + shown).min(count.max(1)) - 1);
+    }
+}
+
+// --------------------------------------------------------- shortcuts page
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Browse,
+    /// The next key goes to this action, beside its others if `add`.
+    Capture {
+        command: usize,
+        add: bool,
+    },
+    /// The next key is looked up.
+    Find,
+    /// A key belongs to `other`. Without a key, the defaults are wanted back.
+    Ask {
+        command: usize,
+        chord: Option<Chord>,
+        add: bool,
+        other: usize,
+        at: usize,
+    },
+    ResetAll {
+        at: usize,
+    },
+}
+pub const BUTTONS: [&str; 8] = [
+    "Change key",
+    "Add key",
+    "Remove keys",
+    "Reset",
+    "Find by key",
+    "Reset all",
+    "Write key list",
+    "Close",
+];
+const SWAP: &str = "Swap keys";
+const TAKE: &str = "Use it here";
+const CANCEL: &str = "Cancel";
+
+pub struct Editor {
+    pub query: String,
+    /// Shown instead of a search: what this key does.
+    pub chord: Option<Chord>,
+    /// 0 is every category.
+    pub category: usize,
+    /// Registry positions.
+    pub rows: Vec<usize>,
+    pub at: usize,
+    pub top: usize,
+    pub mode: Mode,
+    /// 0 is the list, then the buttons.
+    pub focus: usize,
+    pub note: String,
+}
+impl Editor {
+    pub fn typing(&self) -> bool {
+        self.mode == Mode::Browse
+    }
+    pub fn selected(&self) -> Option<usize> {
+        self.rows.get(self.at).copied()
+    }
+    /// Answers to the question being asked.
+    pub fn choices(&self, map: &keymap::Keymap) -> Vec<&'static str> {
+        match self.mode {
+            Mode::Ask {
+                command,
+                add: false,
+                chord: Some(_),
+                ..
+            } if !map.keys(command).is_empty() => vec![SWAP, TAKE, CANCEL],
+            Mode::Ask { .. } => vec![TAKE, CANCEL],
+            Mode::ResetAll { .. } => vec!["Reset all", CANCEL],
+            _ => vec![],
+        }
+    }
+    fn answer(&mut self) -> Option<&mut usize> {
+        match &mut self.mode {
+            Mode::Ask { at, .. } | Mode::ResetAll { at } => Some(at),
+            _ => None,
+        }
+    }
+}
+
+impl Studio {
+    pub(super) fn toggle_shortcuts(&mut self) -> Result<()> {
+        self.release()?;
+        self.hover = None;
+        self.desk.palette = None;
+        if self.desk.editor.take().is_none() {
+            self.desk.editor = Some(Editor {
+                query: String::new(),
+                chord: None,
+                category: 0,
+                rows: vec![],
+                at: 0,
+                top: 0,
+                mode: Mode::Browse,
+                focus: 0,
+                note: String::new(),
+            });
+            self.editor_list();
+        }
+        Ok(())
+    }
+    /// Refill the list and stay on the same action if it is still there.
+    fn editor_list(&mut self) {
+        let map = &self.desk.map;
+        let Some(e) = &mut self.desk.editor else {
+            return;
+        };
+        let reg = registry();
+        let old = e.selected();
+        let names = reg.categories();
+        let wanted = e.category.checked_sub(1).map(|i| names[i]);
+        let inside = |i: &usize| wanted.is_none_or(|w| reg.list[*i].category == w);
+        e.rows = if let Some(chord) = e.chord {
+            let mut contexts: Vec<Context> = vec![];
+            for c in &reg.list {
+                if !contexts.contains(&c.context) {
+                    contexts.push(c.context);
+                }
+            }
+            let found = contexts.iter().filter_map(|c| map.find(&[*c], chord));
+            found.collect()
+        } else if e.query.trim().is_empty() {
+            (0..reg.list.len()).filter(inside).collect()
+        } else {
+            let mut rated: Vec<_> = (0..reg.list.len())
+                .filter(inside)
+                .filter_map(|i| {
+                    let c = &reg.list[i];
+                    let keys: Vec<_> = map.keys(i).iter().map(Chord::to_string).collect();
+                    let s = score(&e.query, &c.name, c.category, &keys.join(", "), &c.about)?;
+                    Some((std::cmp::Reverse(s), i))
+                })
+                .collect();
+            rated.sort();
+            rated.into_iter().map(|x| x.1).collect()
+        };
+        let same = old.and_then(|o| e.rows.iter().position(|r| *r == o));
+        let searching = !e.query.trim().is_empty();
+        e.at = same.filter(|_| !searching).unwrap_or(0);
+        let count = e.rows.len();
+        follow(&mut e.top, e.at, editor_rows(self.desk.height), count);
+    }
+    /// Keys while the page waits for one. True if the press was used up.
+    pub(super) fn capture(&mut self, chord: Chord, repeat: bool) -> bool {
+        let mode = match &self.desk.editor {
+            Some(e) if self.desk.palette.is_none() => e.mode,
+            _ => return false,
+        };
+        let (command, add) = match mode {
+            Mode::Capture { command, add } => (Some(command), add),
+            Mode::Find => (None, false),
+            _ => return false,
+        };
+        if repeat || chord.bare() {
+            return true;
+        }
+        let cancelled = chord.key == sdl2::keyboard::Keycode::ESCAPE;
+        if let Some(e) = &mut self.desk.editor {
+            e.mode = Mode::Browse;
+            if cancelled && command.is_some() {
+                e.note = "Cancelled. Nothing changed".into();
+                return true;
+            }
+            if command.is_none() && !cancelled {
+                (e.chord, e.category, e.query) = (Some(chord), 0, String::new());
+                e.note.clear();
+                self.editor_list();
+            }
+        }
+        if let Some(command) = command {
+            self.editor_bind(command, Some(chord), add, Clash::Ask);
+        }
+        true
+    }
+    /// Give an action a key, or its defaults back, and say what happened.
+    fn editor_bind(&mut self, command: usize, chord: Option<Chord>, add: bool, clash: Clash) {
+        let reg = registry();
+        let name = &reg.list[command].name;
+        let result = match chord {
+            Some(chord) => self.desk.map.bind(command, chord, add, clash),
+            None => self.desk.map.reset(command, clash),
+        };
+        let note = match result {
+            Ok(Bound::Taken(other)) => {
+                if let Some(e) = &mut self.desk.editor {
+                    e.mode = Mode::Ask {
+                        command,
+                        chord,
+                        add,
+                        other,
+                        at: 0,
+                    };
+                }
+                String::new()
+            }
+            Ok(Bound::Done) => match chord {
+                Some(k) => format!("{k} now runs {name}. {}", self.neighbours(command, k)),
+                None => format!("{name} has its default keys"),
+            },
+            Err(e) => format!("{e:#}"),
+        };
+        if let Some(e) = &mut self.desk.editor {
+            e.note = note;
+        }
+        self.editor_list();
+    }
+    /// The same key in other places is allowed. Say who wins where.
+    fn neighbours(&self, command: usize, chord: Chord) -> String {
+        let reg = registry();
+        let c = &reg.list[command];
+        let holds = |i: &usize| *i != command && self.desk.map.keys(*i).contains(&chord);
+        let mut others = (0..reg.list.len()).filter(holds).map(|i| &reg.list[i]);
+        if c.context == Context::Global {
+            let other = others.find(|o| !o.context.fixed());
+            other.map_or(String::new(), |o| {
+                format!("{} keeps it for {}", o.context.name(), o.name)
+            })
+        } else {
+            let other = others.find(|o| o.context == Context::Global);
+            other.map_or(String::new(), |o| {
+                format!("{} keeps it outside the {}", o.name, c.context.name())
+            })
+        }
+    }
+    fn editor_step(&mut self, step: Step) -> Result<()> {
+        let shown = editor_rows(self.desk.height);
+        let map = &self.desk.map;
+        let Some(e) = &mut self.desk.editor else {
+            return Ok(());
+        };
+        let choices = e.choices(map).len();
+        if let Some(at) = e.answer() {
+            match step {
+                Step::Move(d) | Step::Across(d) | Step::Focus(d) => {
+                    *at = (*at as i64 + d as i64).rem_euclid(choices as i64) as usize
+                }
+                Step::Accept => return self.editor_answer(),
+                Step::Close => {
+                    e.mode = Mode::Browse;
+                    e.note = "Cancelled. Nothing changed".into();
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+        let count = e.rows.len();
+        match step {
+            Step::Move(d) => (e.at, e.focus) = (moved(e.at, d, count), 0),
+            Step::Leaf(d) => (e.at, e.focus) = (moved(e.at, d * shown as i32, count), 0),
+            Step::First => (e.at, e.focus) = (0, 0),
+            Step::Last => (e.at, e.focus) = (count.saturating_sub(1), 0),
+            Step::Across(d) => {
+                let n = registry().categories().len() as i32 + 1;
+                (e.category, e.chord) = ((e.category as i32 + d).rem_euclid(n) as usize, None);
+                self.editor_list();
+                return Ok(());
+            }
+            Step::Focus(d) => {
+                let n = BUTTONS.len() as i32 + 1;
+                e.focus = (e.focus as i32 + d).rem_euclid(n) as usize;
+                return Ok(());
+            }
+            Step::Accept => {
+                let button = e.focus.saturating_sub(1);
+                return self.editor_button(button);
+            }
+            Step::Other => return self.editor_button(1),
+            Step::Clear => return self.editor_button(2),
+            Step::Reset => return self.editor_button(3),
+            Step::FindKey => return self.editor_button(4),
+            Step::Close => {
+                self.desk.editor = None;
+                return Ok(());
+            }
+            Step::Erase | Step::Wipe => {
+                if e.chord.take().is_none() {
+                    if step == Step::Wipe {
+                        e.query.clear();
+                    } else {
+                        e.query.pop();
+                    }
+                }
+                self.editor_list();
+                return Ok(());
+            }
+        }
+        follow(&mut e.top, e.at, shown, count);
+        Ok(())
+    }
+    fn editor_button(&mut self, k: usize) -> Result<()> {
+        let Some(e) = &mut self.desk.editor else {
+            return Ok(());
+        };
+        e.note.clear();
+        match k {
+            0..=3 => {
+                let Some(i) = e.selected() else {
+                    e.note = "Choose an action first".into();
+                    return Ok(());
+                };
+                let c = &registry().list[i];
+                if let Some(why) = locked(c) {
+                    e.note = why.into();
+                    return Ok(());
+                }
+                match k {
+                    2 => {
+                        let result = self.desk.map.clear(i);
+                        e.note = match result {
+                            Ok(()) => format!("{} has no key now", c.name),
+                            Err(err) => format!("{err:#}"),
+                        };
+                        self.editor_list();
+                    }
+                    3 => self.editor_bind(i, None, false, Clash::Ask),
+                    _ => {
+                        e.mode = Mode::Capture {
+                            command: i,
+                            add: k == 1,
+                        }
+                    }
+                }
+            }
+            4 => e.mode = Mode::Find,
+            // The safe answer comes first here.
+            5 => e.mode = Mode::ResetAll { at: 1 },
+            6 => {
+                let result = self.perform(index("help.write-keys"));
+                let note = result.map_or_else(|e| format!("{e:#}"), |_| self.status.clone());
+                if let Some(e) = &mut self.desk.editor {
+                    e.note = note;
+                }
+            }
+            _ => self.desk.editor = None,
+        }
+        Ok(())
+    }
+    fn editor_answer(&mut self) -> Result<()> {
+        let map = &mut self.desk.map;
+        let Some(e) = &mut self.desk.editor else {
+            return Ok(());
+        };
+        let choices = e.choices(map);
+        let mode = std::mem::replace(&mut e.mode, Mode::Browse);
+        match mode {
+            Mode::Ask {
+                command,
+                chord,
+                add,
+                at,
+                ..
+            } => match choices.get(at) {
+                Some(&SWAP) => self.editor_bind(command, chord, add, Clash::Swap),
+                Some(&TAKE) => self.editor_bind(command, chord, add, Clash::Take),
+                _ => e.note = "Cancelled. Nothing changed".into(),
+            },
+            Mode::ResetAll { at: 0 } => {
+                let result = map.reset_all();
+                e.note = result.map_or_else(
+                    |e| format!("{e:#}"),
+                    |_| "Every action has its default keys".into(),
+                );
+                self.editor_list();
+            }
+            _ => e.note = "Cancelled. Nothing changed".into(),
+        }
+        Ok(())
+    }
+    fn editor_press(&mut self, spot: Spot, d: i32) -> Result<()> {
+        let map = &self.desk.map;
+        let Some(e) = &mut self.desk.editor else {
+            return Ok(());
+        };
+        if d < 0 {
+            return Ok(());
+        }
+        if let Spot::Choice(i) = spot {
+            let known = e.choices(map).len();
+            if let Some(at) = e.answer().filter(|_| (i as usize) < known) {
+                *at = i as usize;
+                return self.editor_answer();
+            }
+            return Ok(());
+        }
+        // While a key or an answer is awaited, a click elsewhere cancels.
+        if !e.typing() {
+            if spot != Spot::Panel {
+                e.mode = Mode::Browse;
+                e.note = "Cancelled. Nothing changed".into();
+            }
+            return Ok(());
+        }
+        match spot {
+            Spot::Row(i) => {
+                let i = e.top + i as usize;
+                if i < e.rows.len() {
+                    // A click on the selected row changes its key.
+                    let again = e.at == i && e.focus == 0;
+                    (e.at, e.focus) = (i, 0);
+                    e.note.clear();
+                    if again {
+                        return self.editor_button(0);
+                    }
+                }
+            }
+            Spot::Category(i) => {
+                (e.category, e.chord, e.focus) = (i as usize, None, 0);
+                self.editor_list();
+            }
+            Spot::Button(i) => {
+                e.focus = i as usize + 1;
+                return self.editor_button(i as usize);
+            }
+            Spot::Field => e.focus = 0,
+            Spot::Backdrop => self.desk.editor = None,
+            _ => {}
+        }
+        Ok(())
+    }
+}

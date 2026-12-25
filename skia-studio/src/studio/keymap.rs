@@ -1,0 +1,591 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Key chords and the user's own shortcuts. The registry in `commands.rs` holds
+//! the defaults. This file resolves presses, changes bindings, keeps them in a
+//! small file and writes the key list. Only differences from the defaults are
+//! stored, so new defaults reach people who changed something else.
+use super::commands::{registry, Command, Context, Registry};
+use crate::session;
+use anyhow::{ensure, Context as _, Result};
+use sdl2::keyboard::{Keycode as K, Mod};
+use serde_json::{json, Map, Value};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::{Path, PathBuf},
+};
+
+pub const SHIFT: u8 = 1;
+pub const CTRL: u8 = 2;
+pub const ALT: u8 = 4;
+pub const ANY: u8 = SHIFT | CTRL | ALT;
+const VERSION: u64 = 1;
+const LARGEST: u64 = 1 << 20;
+/// Most keys one action may have.
+pub const MOST: usize = 6;
+
+/// A key with the modifiers held. Lock keys and left or right do not matter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Chord {
+    pub key: K,
+    pub mods: u8,
+}
+/// Keys without a printable character. Names are stored in the shortcut file.
+const NAMES: [(K, &str); 64] = [
+    (K::SPACE, "Space"),
+    (K::RETURN, "Enter"),
+    (K::KP_ENTER, "Keypad Enter"),
+    (K::TAB, "Tab"),
+    (K::ESCAPE, "Esc"),
+    (K::BACKSPACE, "Backspace"),
+    (K::DELETE, "Delete"),
+    (K::INSERT, "Insert"),
+    (K::HOME, "Home"),
+    (K::END, "End"),
+    (K::PAGEUP, "Page Up"),
+    (K::PAGEDOWN, "Page Down"),
+    (K::LEFT, "Left"),
+    (K::RIGHT, "Right"),
+    (K::UP, "Up"),
+    (K::DOWN, "Down"),
+    (K::F1, "F1"),
+    (K::F2, "F2"),
+    (K::F3, "F3"),
+    (K::F4, "F4"),
+    (K::F5, "F5"),
+    (K::F6, "F6"),
+    (K::F7, "F7"),
+    (K::F8, "F8"),
+    (K::F9, "F9"),
+    (K::F10, "F10"),
+    (K::F11, "F11"),
+    (K::F12, "F12"),
+    (K::F13, "F13"),
+    (K::F14, "F14"),
+    (K::F15, "F15"),
+    (K::F16, "F16"),
+    (K::F17, "F17"),
+    (K::F18, "F18"),
+    (K::F19, "F19"),
+    (K::F20, "F20"),
+    (K::F21, "F21"),
+    (K::F22, "F22"),
+    (K::F23, "F23"),
+    (K::F24, "F24"),
+    (K::KP_0, "Keypad 0"),
+    (K::KP_1, "Keypad 1"),
+    (K::KP_2, "Keypad 2"),
+    (K::KP_3, "Keypad 3"),
+    (K::KP_4, "Keypad 4"),
+    (K::KP_5, "Keypad 5"),
+    (K::KP_6, "Keypad 6"),
+    (K::KP_7, "Keypad 7"),
+    (K::KP_8, "Keypad 8"),
+    (K::KP_9, "Keypad 9"),
+    (K::KP_PLUS, "Keypad +"),
+    (K::KP_MINUS, "Keypad -"),
+    (K::KP_MULTIPLY, "Keypad *"),
+    (K::KP_DIVIDE, "Keypad /"),
+    (K::KP_PERIOD, "Keypad ."),
+    (K::KP_EQUALS, "Keypad ="),
+    (K::PAUSE, "Pause"),
+    (K::PRINTSCREEN, "Print Screen"),
+    (K::APPLICATION, "Menu"),
+    (K::AUDIOPLAY, "Media Play"),
+    (K::AUDIOSTOP, "Media Stop"),
+    (K::AUDIONEXT, "Media Next"),
+    (K::AUDIOPREV, "Media Previous"),
+    (K::AUDIOMUTE, "Media Mute"),
+];
+/// SDL marks keys without a character of their own with this bit.
+const SCANCODE: i32 = 1 << 30;
+
+impl Chord {
+    pub fn of(key: K, m: Mod) -> Self {
+        let mut mods = 0;
+        for (mask, bit) in [
+            (Mod::LSHIFTMOD | Mod::RSHIFTMOD, SHIFT),
+            (Mod::LCTRLMOD | Mod::RCTRLMOD, CTRL),
+            (Mod::LALTMOD | Mod::RALTMOD, ALT),
+        ] {
+            if m.intersects(mask) {
+                mods |= bit;
+            }
+        }
+        Self { key, mods }
+    }
+    /// Written like "Ctrl+Shift+Page Up".
+    pub fn parse(text: &str) -> Option<Self> {
+        let (mut rest, mut mods) = (text.trim(), 0);
+        'mods: loop {
+            for (name, bit) in [("Ctrl+", CTRL), ("Alt+", ALT), ("Shift+", SHIFT)] {
+                if let Some(next) = rest.strip_prefix(name).filter(|n| !n.is_empty()) {
+                    (rest, mods) = (next, mods | bit);
+                    continue 'mods;
+                }
+            }
+            break;
+        }
+        let named = NAMES.iter().find(|n| n.1.eq_ignore_ascii_case(rest));
+        let mut chars = rest.chars();
+        let key = match (named, chars.next(), chars.next()) {
+            (Some(n), ..) => n.0,
+            (_, Some(c), None) if !c.is_control() && !c.is_whitespace() => {
+                let mut low = c.to_lowercase();
+                K::from_i32(low.next()? as i32).filter(|_| low.next().is_none())?
+            }
+            _ => K::from_i32(rest.strip_prefix("Key ")?.parse().ok()?)?,
+        };
+        Some(Self { key, mods })
+    }
+    fn letter(self) -> Option<char> {
+        let code = self.key.into_i32();
+        let c = char::from_u32(code as u32).filter(|_| code & SCANCODE == 0)?;
+        (!c.is_control() && !c.is_whitespace()).then_some(c)
+    }
+    /// A modifier or lock key pressed by itself. Never a binding.
+    pub fn bare(self) -> bool {
+        matches!(
+            self.key,
+            K::LCTRL
+                | K::RCTRL
+                | K::LSHIFT
+                | K::RSHIFT
+                | K::LALT
+                | K::RALT
+                | K::LGUI
+                | K::RGUI
+                | K::MODE
+                | K::CAPSLOCK
+                | K::NUMLOCKCLEAR
+                | K::SCROLLLOCK
+        )
+    }
+    /// Would put a character into a text field.
+    pub fn types(self) -> bool {
+        let keypad = (K::KP_DIVIDE.into_i32()..=K::KP_PERIOD.into_i32())
+            .contains(&self.key.into_i32())
+            && self.key != K::KP_ENTER;
+        self.mods & (CTRL | ALT) == 0 && (self.letter().is_some() || self.key == K::SPACE || keypad)
+    }
+}
+impl fmt::Display for Chord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (bit, name) in [(CTRL, "Ctrl+"), (ALT, "Alt+"), (SHIFT, "Shift+")] {
+            if self.mods & bit != 0 {
+                f.write_str(name)?;
+            }
+        }
+        if let Some(n) = NAMES.iter().find(|n| n.0 == self.key) {
+            return f.write_str(n.1);
+        }
+        match self.letter() {
+            Some(c) => {
+                let mut up = c.to_uppercase();
+                match (up.next(), up.next()) {
+                    (Some(u), None) => write!(f, "{u}"),
+                    _ => write!(f, "{c}"),
+                }
+            }
+            None => write!(f, "Key {}", self.key.into_i32()),
+        }
+    }
+}
+/// Several keys in few words: "Ctrl+Left / Right", "Arrows", "A, B".
+pub fn brief(chords: &[Chord]) -> String {
+    let Some(first) = chords.first() else {
+        return String::new();
+    };
+    let plain = |c: &Chord| Chord { mods: 0, ..*c }.to_string();
+    if chords.len() == 1 || chords.iter().any(|c| c.mods != first.mods) {
+        let all: Vec<_> = chords.iter().map(Chord::to_string).collect();
+        return all.join(", ");
+    }
+    let held = first.to_string();
+    let held = held.strip_suffix(&plain(first)).unwrap_or_default();
+    let arrows = [K::LEFT, K::RIGHT, K::UP, K::DOWN];
+    if chords.len() == 4 && arrows.iter().all(|k| chords.iter().any(|c| c.key == *k)) {
+        return format!("{held}Arrows");
+    }
+    let all: Vec<_> = chords.iter().map(plain).collect();
+    match all.as_slice() {
+        [a, b] if a == "Page Up" && b == "Page Down" => format!("{held}Page Up / Down"),
+        _ if held.is_empty() => all.join(", "),
+        _ => format!("{held}{}", all.join(" / ")),
+    }
+}
+
+/// What to do with a key that already runs something else in the same place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clash {
+    /// Leave everything as it is and name the other action.
+    Ask,
+    /// The other action gets the key this one gives up.
+    Swap,
+    /// The other action loses the key.
+    Take,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bound {
+    Done,
+    /// The key belongs to this action, by registry position.
+    Taken(usize),
+}
+
+pub struct Keymap {
+    /// None keeps changes in memory, as tests do.
+    path: Option<PathBuf>,
+    /// The user's own choice for each action that differs from its defaults.
+    own: BTreeMap<String, Vec<Chord>>,
+    /// Entries for actions this version does not know, written back untouched.
+    stale: Map<String, Value>,
+    /// The file could not be fully understood. Keep a copy before replacing it.
+    keep: bool,
+    /// The last save failed, so this window knows more than the file.
+    unsaved: bool,
+    /// Keys in force for every action, free of clashes.
+    live: Vec<Vec<Chord>>,
+}
+impl Default for Keymap {
+    fn default() -> Self {
+        let mut map = Self {
+            path: None,
+            own: BTreeMap::new(),
+            stale: Map::new(),
+            keep: false,
+            unsaved: false,
+            live: vec![],
+        };
+        map.settle();
+        map
+    }
+}
+impl Keymap {
+    /// `$XDG_CONFIG_HOME/trackcraft/keys.json`, or the same under `~/.config`.
+    pub fn place(config: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+        let dir = config
+            .filter(|p| p.is_absolute())
+            .or_else(|| Some(home?.join(".config")))?;
+        Some(dir.join("trackcraft/keys.json"))
+    }
+    /// Never fails: whatever cannot be read falls back to the defaults. The
+    /// second value says so in words.
+    pub fn load(path: PathBuf) -> (Self, Option<String>) {
+        let mut map = Self {
+            path: Some(path),
+            ..Self::default()
+        };
+        let note = map.read();
+        map.settle();
+        (map, note)
+    }
+    fn read(&mut self) -> Option<String> {
+        let path = self.path.as_ref()?;
+        let data = match std::fs::metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.own.clear();
+                self.stale.clear();
+                self.keep = false;
+                return None;
+            }
+            Ok(m) if m.is_file() && m.len() <= LARGEST => std::fs::read(path).ok(),
+            _ => None,
+        };
+        let value = data.and_then(|d| serde_json::from_slice::<Value>(&d).ok());
+        let Some(Value::Object(keys)) = value.as_ref().and_then(|v| v.get("keys")) else {
+            self.keep = true;
+            return Some(format!(
+                "Shortcuts file unreadable, defaults in use: {}",
+                path.display()
+            ));
+        };
+        let newer = value.as_ref().and_then(|v| v.get("version")?.as_u64()) != Some(VERSION);
+        let (mut own, mut stale, mut bad) = (BTreeMap::new(), Map::new(), 0);
+        for (id, list) in keys {
+            let Some(i) = registry().find(id) else {
+                stale.insert(id.clone(), list.clone());
+                continue;
+            };
+            let Some(list) = list.as_array() else {
+                bad += 1;
+                continue;
+            };
+            let mut chords: Vec<Chord> = vec![];
+            for text in list {
+                let chord = text.as_str().and_then(Chord::parse);
+                match chord.filter(|c| refuse(&registry().list[i], *c).is_none()) {
+                    Some(c) if chords.contains(&c) || chords.len() == MOST => {}
+                    Some(c) => chords.push(c),
+                    None => bad += 1,
+                }
+            }
+            // A list with nothing usable left is damage, not a cleared key.
+            if !chords.is_empty() || list.is_empty() {
+                own.insert(id.clone(), chords);
+            }
+        }
+        (self.own, self.stale) = (own, stale);
+        self.keep = newer || bad > 0;
+        (bad > 0).then(|| format!("Skipped {bad} shortcuts that could not be read"))
+    }
+    /// Work out the keys in force. The user's keys come before defaults, so a
+    /// default added by a later version never takes a key away.
+    fn settle(&mut self) {
+        let reg = registry();
+        self.own
+            .retain(|id, keys| reg.find(id).is_some_and(|i| reg.list[i].defaults != *keys));
+        self.live = vec![vec![]; reg.list.len()];
+        for mine in [true, false] {
+            for (i, c) in reg.list.iter().enumerate() {
+                let keys = match self.own.get(c.id.as_ref()) {
+                    Some(keys) if mine => keys,
+                    None if !mine => &c.defaults,
+                    _ => continue,
+                };
+                for chord in keys {
+                    if holder(&self.live, reg, c.context, *chord).is_none() {
+                        self.live[i].push(*chord);
+                    }
+                }
+            }
+        }
+    }
+    pub fn keys(&self, i: usize) -> &[Chord] {
+        &self.live[i]
+    }
+    /// First key of an action, or nothing.
+    pub fn label(&self, id: &str) -> String {
+        let keys = registry().find(id).map_or(&[][..], |i| self.keys(i));
+        keys.first().map_or(String::new(), Chord::to_string)
+    }
+    /// First keys of several actions, shortened.
+    pub fn labels(&self, ids: &[&str]) -> String {
+        let first = |id: &&str| self.keys(registry().find(id)?).first().copied();
+        brief(&ids.iter().filter_map(first).collect::<Vec<_>>())
+    }
+    pub fn changed(&self, i: usize) -> bool {
+        self.own.contains_key(registry().list[i].id.as_ref())
+    }
+    pub fn changes(&self) -> usize {
+        self.own.len()
+    }
+    /// The action a press runs. Exact keys win in every layer, first layer
+    /// first. After that a default key still works with a modifier its action
+    /// ignores, as in Shift+Space.
+    pub fn find(&self, layers: &[Context], chord: Chord) -> Option<usize> {
+        let reg = registry();
+        let exact = |c: &Context| holder(&self.live, reg, *c, chord);
+        layers.iter().find_map(exact).or_else(|| {
+            layers.iter().find_map(|layer| {
+                let near = |i: &usize| {
+                    let c = &reg.list[*i];
+                    let fits = |k: &&Chord| {
+                        k.key == chord.key
+                            && k.mods & !chord.mods == 0
+                            && chord.mods & !k.mods & !c.loose == 0
+                            && c.defaults.contains(k)
+                    };
+                    let best = self.live[*i].iter().filter(fits);
+                    best.map(|k| k.mods.count_ones()).max()
+                };
+                (0..reg.list.len())
+                    .filter(|i| reg.list[*i].context == *layer)
+                    .filter_map(|i| Some((near(&i)?, std::cmp::Reverse(i))))
+                    .max()
+                    .map(|(_, i)| i.0)
+            })
+        })
+    }
+    /// Another action with this key in the same place.
+    fn rival(&self, i: usize, chord: Chord) -> Option<usize> {
+        holder(&self.live, registry(), registry().list[i].context, chord).filter(|n| *n != i)
+    }
+    /// Give action `i` a key, in place of its others or beside them.
+    pub fn bind(&mut self, i: usize, chord: Chord, add: bool, clash: Clash) -> Result<Bound> {
+        self.refresh();
+        let c = &registry().list[i];
+        if let Some(why) = refuse(c, chord) {
+            anyhow::bail!("{why}");
+        }
+        let old = self.live[i].clone();
+        ensure!(
+            !add || old.contains(&chord) || old.len() < MOST,
+            "An action has at most {MOST} keys"
+        );
+        if let Some(other) = self.rival(i, chord) {
+            if clash == Clash::Ask {
+                return Ok(Bound::Taken(other));
+            }
+            let mut theirs = self.live[other].clone();
+            let at = theirs.iter().position(|k| *k == chord);
+            // Adding a key gives none up, so there is nothing to hand over.
+            let spare = old
+                .iter()
+                .copied()
+                .find(|k| refuse(&registry().list[other], *k).is_none())
+                .filter(|_| clash == Clash::Swap && !add);
+            match (at, spare) {
+                (Some(at), Some(k)) => theirs[at] = k,
+                (Some(at), None) => drop(theirs.remove(at)),
+                _ => {}
+            }
+            self.set(other, theirs);
+        }
+        let mut keys = if add { old } else { vec![] };
+        if !keys.contains(&chord) {
+            keys.push(chord);
+        }
+        self.set(i, keys);
+        self.save()?;
+        Ok(Bound::Done)
+    }
+    pub fn clear(&mut self, i: usize) -> Result<()> {
+        self.refresh();
+        if let Some(why) = locked(&registry().list[i]) {
+            anyhow::bail!("{why}");
+        }
+        self.set(i, vec![]);
+        self.save()
+    }
+    /// Back to the defaults. A default key that now runs another action needs
+    /// `Clash::Take`, since there is nothing to swap it for.
+    pub fn reset(&mut self, i: usize, clash: Clash) -> Result<Bound> {
+        self.refresh();
+        let c = &registry().list[i];
+        for chord in &c.defaults {
+            let Some(other) = self.rival(i, *chord) else {
+                continue;
+            };
+            if clash == Clash::Ask {
+                return Ok(Bound::Taken(other));
+            }
+            let mut theirs = self.live[other].clone();
+            theirs.retain(|k| k != chord);
+            self.set(other, theirs);
+        }
+        self.own.remove(c.id.as_ref());
+        self.settle();
+        self.save()?;
+        Ok(Bound::Done)
+    }
+    pub fn reset_all(&mut self) -> Result<()> {
+        self.refresh();
+        self.own.clear();
+        self.settle();
+        self.save()
+    }
+    fn set(&mut self, i: usize, keys: Vec<Chord>) {
+        self.own.insert(registry().list[i].id.to_string(), keys);
+        self.settle();
+    }
+    /// Another window may have changed the file since. Take its keys first.
+    fn refresh(&mut self) {
+        if self.unsaved || !self.path.as_ref().is_some_and(|p| p.exists()) {
+            return;
+        }
+        let was = (self.own.clone(), self.stale.clone());
+        if self.read().is_some() {
+            // Unreadable now, but this window still knows good keys.
+            (self.own, self.stale) = (was.0, was.1);
+        }
+        self.settle();
+    }
+    fn save(&mut self) -> Result<()> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let mut keys = self.stale.clone();
+        for (id, chords) in &self.own {
+            let list: Vec<_> = chords.iter().map(Chord::to_string).collect();
+            keys.insert(id.clone(), json!(list));
+        }
+        let mut write = || -> Result<()> {
+            let dir = path.parent().context("Missing settings folder")?;
+            std::fs::create_dir_all(dir)?;
+            if self.keep && path.is_file() {
+                std::fs::copy(path, path.with_extension("json.bak"))?;
+                self.keep = false;
+            }
+            let data = json!({ "version": VERSION, "keys": keys });
+            session::atomic_file(path, true, |f| Ok(serde_json::to_writer_pretty(f, &data)?))
+        };
+        let result = write();
+        self.unsaved = result.is_err();
+        result.with_context(|| {
+            let path = path.display();
+            format!("Shortcut changed until you close TrackCraft, but not saved in {path}")
+        })
+    }
+    /// The whole key map as a Markdown document.
+    pub fn markdown(&self) -> String {
+        let reg = registry();
+        let clean = |s: &str| s.replace('|', "\\|");
+        let keys = |i: usize| {
+            let all: Vec<_> = self.keys(i).iter().map(|k| clean(&k.to_string())).collect();
+            all.join(", ")
+        };
+        let mut out = String::from("# TrackCraft shortcuts\n\n");
+        out += "Left click raises a control on a tool page and right click lowers it. ";
+        out += "Tab moves the focus, Enter raises and Shift+Enter lowers.\n";
+        let mut last = "";
+        for (i, c) in reg.list.iter().enumerate() {
+            if c.category != last {
+                last = c.category;
+                out += &format!("\n## {last}\n\n| Action | Keys | Where | What it does |\n");
+                out += "| --- | --- | --- | --- |\n";
+            }
+            out += &format!(
+                "| {} | {} | {} | {} |\n",
+                clean(&c.name),
+                keys(i),
+                clean(c.context.name()),
+                clean(&c.about),
+            );
+        }
+        out
+    }
+    pub fn write_list(&self, path: &Path) -> Result<()> {
+        use std::io::Write;
+        session::atomic_file(
+            path,
+            false,
+            |f| Ok(f.write_all(self.markdown().as_bytes())?),
+        )
+    }
+}
+fn holder(live: &[Vec<Chord>], reg: &Registry, context: Context, chord: Chord) -> Option<usize> {
+    let here =
+        |(i, keys): &(usize, &Vec<Chord>)| reg.list[*i].context == context && keys.contains(&chord);
+    live.iter().enumerate().find(here).map(|x| x.0)
+}
+/// Why an action keeps the keys it has.
+pub fn locked(c: &Command) -> Option<&'static str> {
+    c.context
+        .fixed()
+        .then_some("These keys are fixed so text fields and lists always work")
+}
+/// Why a key cannot be given to an action. Text fields must keep every key
+/// they need, and Esc must always lead out.
+pub fn refuse(c: &Command, chord: Chord) -> Option<&'static str> {
+    if c.defaults.contains(&chord) {
+        return None;
+    }
+    if let Some(why) = locked(c) {
+        return Some(why);
+    }
+    if chord.bare() {
+        return Some("Hold it together with another key");
+    }
+    if chord.key == K::ESCAPE {
+        return Some("Esc always cancels. Choose another key");
+    }
+    if c.typing {
+        if chord.types() {
+            return Some("This works while you type, so it needs Ctrl, Alt or a function key");
+        }
+        let used = |x: &Command| x.context.fixed() && x.defaults.contains(&chord);
+        if registry().list.iter().any(used) {
+            return Some("Text fields and lists need this key. Choose another");
+        }
+    }
+    None
+}

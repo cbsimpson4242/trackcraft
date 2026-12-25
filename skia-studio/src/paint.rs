@@ -83,6 +83,12 @@ impl Draw<'_> {
             self.canvas.draw_rect(rect, &p);
         }
     }
+    /// Darken what is already drawn. 255 is black.
+    pub fn veil(&mut self, x: f32, y: f32, w: f32, h: f32, strength: u8) {
+        let mut p = fill(0);
+        p.set_alpha(strength).set_anti_alias(false);
+        self.canvas.draw_rect(self.pixels(x, y, w, h, false), &p);
+    }
     /// Continuous vertical gradient.
     pub fn shade(&mut self, x: f32, y: f32, w: f32, h: f32, top: u32, bottom: u32) {
         if w <= 0. || h <= 0. {

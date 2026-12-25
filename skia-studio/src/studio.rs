@@ -10,12 +10,18 @@ use std::{
     thread::JoinHandle,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+#[path = "studio/commands.rs"]
+pub mod commands;
+#[path = "studio/controls.rs"]
+pub mod controls;
 #[path = "studio/edit.rs"]
 mod edit;
 #[path = "studio/elastic.rs"]
 mod elastic;
 #[path = "studio/envelope.rs"]
 mod envelope;
+#[path = "studio/keymap.rs"]
+pub mod keymap;
 #[path = "studio/launch.rs"]
 mod launch;
 #[path = "studio/library.rs"]
@@ -28,6 +34,8 @@ mod midi;
 mod mix;
 #[path = "studio/modular.rs"]
 mod modular;
+#[path = "studio/palette.rs"]
+pub mod palette;
 #[path = "studio/panels.rs"]
 mod panels;
 #[path = "studio/roll.rs"]
@@ -141,6 +149,7 @@ struct Bounce {
     worker: JoinHandle<Result<session::Track>>,
 }
 pub struct Studio {
+    desk: commands::Desk,
     bounce: Option<Bounce>,
     envelope: envelope::Editor,
     panel: Panel,
@@ -222,6 +231,7 @@ impl Studio {
         };
         let count = session.tracks.len();
         Self {
+            desk: Default::default(),
             envelope: Default::default(),
             panel: Panel::default(),
             midi: Default::default(),
@@ -269,6 +279,8 @@ impl Studio {
     }
     pub fn view(&self) -> View<'_> {
         View {
+            desk: &self.desk,
+            sheet: self.sheet(),
             launch_slot: self.live.slot,
             launched: &self.live.heard,
             auto_pan: self.envelope.pan,
@@ -501,6 +513,9 @@ impl Studio {
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
         if let Some(hit) = self.hit(x, y) {
+            if let Overlay(_) | Action::Command(_) = hit.action {
+                return self.action(hit.action);
+            }
             ensure!(
                 !self.live.running
                     || !matches!(
@@ -837,6 +852,11 @@ impl Studio {
         self.action(a)
     }
     pub fn action(&mut self, a: Action) -> Result<()> {
+        match a {
+            Action::Command(i) => return self.perform(i as usize),
+            Overlay(spot) => return self.overlay_press(spot, 1),
+            _ => {}
+        }
         ensure!(
             !self.live.running
                 || matches!(

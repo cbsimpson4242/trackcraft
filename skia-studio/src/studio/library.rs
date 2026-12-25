@@ -1109,6 +1109,8 @@ mod tests {
         a.library_open(0)?;
         assert!(a.library_active() && !a.library_typing());
         wait(&mut a)?;
+        a.refresh_tools(740.);
+        commands::tests::documented(&a);
         assert_eq!(a.library.entries.len(), 21);
         assert_eq!(a.library_tools().len(), 16);
         a.library_tool(2, -1)?;
