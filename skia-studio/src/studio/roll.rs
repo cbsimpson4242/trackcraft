@@ -9,6 +9,10 @@ use super::midi::notefx::Change;
 use crate::session::{notefx::Groove, Note, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP};
 use anyhow::{ensure, Context, Result};
 
+#[path = "roll/feel.rs"]
+pub mod feel;
+pub use feel::Way;
+
 /// Status line on opening the Notes tab.
 pub const INTRO: &str =
     "Drag to draw   •   Ctrl+drag to select   •   Right-click deletes   •   H lists every key";
@@ -102,6 +106,8 @@ pub enum Key {
     /// Open the operator page, or the note effects.
     Operators,
     Effects,
+    /// Something in the expression lane.
+    Feel(Way),
 }
 impl Key {
     /// Steps that build one gesture while their key is held.
@@ -110,7 +116,7 @@ impl Key {
         matches!(
             self,
             Nudge(_) | NudgeFine(_) | Transpose(_) | Length(_) | LengthFine(_) | Velocity(_)
-        )
+        ) || matches!(self, Feel(way) if way.held())
     }
     /// Safe to repeat while the key is held.
     pub fn repeats(self) -> bool {
@@ -118,13 +124,21 @@ impl Key {
         self.held()
             || matches!(
                 self,
-                Cursor(..) | Extend(..) | Pick(_) | Join(_) | Zoom(_) | Height(_) | Scroll(..)
+                Cursor(..)
+                    | Extend(..)
+                    | Pick(_)
+                    | Join(_)
+                    | Zoom(_)
+                    | Height(_)
+                    | Scroll(..)
+                    | Feel(Way::Pick(_) | Way::Join(_))
             )
     }
     /// Allowed while recording or launching scenes.
     pub fn views(self) -> bool {
         use Key::*;
         matches!(self, Zoom(_) | Height(_) | Scroll(..) | Fit | Help)
+            || matches!(self, Feel(way) if way.views())
     }
 }
 
@@ -133,6 +147,8 @@ impl Key {
 pub enum Part {
     Grid,
     Velocity,
+    /// The expression lane.
+    Feel,
     Keys,
     Ruler,
     TimeBar,
@@ -328,6 +344,8 @@ pub struct Roll {
     pub window: Option<(f64, f64)>,
     /// Groove the selected clip plays with, drawn as guide lines.
     pub groove: Option<Groove>,
+    /// The expression lane.
+    pub feel: feel::Feel,
     /// Scroll with playback until the user scrolls elsewhere.
     pub follow: bool,
 }
@@ -360,6 +378,7 @@ impl Default for Roll {
             playhead: None,
             window: None,
             groove: None,
+            feel: Default::default(),
             follow: true,
         }
     }
@@ -421,11 +440,12 @@ impl Roll {
         self.source
     }
     pub fn holding(&self) -> bool {
-        self.held.is_some()
+        self.held.is_some() || self.feel.holding()
     }
     pub fn unload(&mut self) {
         self.source = None;
         self.held = None;
+        self.feel.forget();
         self.notes.clear();
         self.picked.clear();
         self.hover = None;
@@ -439,6 +459,9 @@ impl Roll {
     pub fn load(&mut self, source: (u64, usize), notes: Vec<Note>, ticks: u32) {
         let same = self.source.is_some_and(|s| s.1 == source.1);
         self.held = None;
+        if !same || notes != self.notes {
+            self.feel.forget();
+        }
         self.hover = None;
         self.source = Some(source);
         self.ticks = ticks;
@@ -823,7 +846,7 @@ impl Roll {
                 None => Pointer::Draw,
             },
             Part::Velocity => Pointer::Level,
-            Part::Ruler => Pointer::Draw,
+            Part::Ruler | Part::Feel => Pointer::Draw,
             _ => Pointer::Hand,
         };
         match self.held.as_ref().map(|h| &h.gesture) {
@@ -852,6 +875,9 @@ impl Roll {
     /// and `grid` that of the note grid, which owns the time axis.
     pub fn press(&mut self, part: Part, area: Area, grid: Area, x: f32, y: f32) {
         self.held = None;
+        if part == Part::Feel {
+            return self.feel_press(area, grid, x, y);
+        }
         let f = self.frame(grid);
         let before = self.picked.clone();
         let at = (f.tick(x), f.key(y));
@@ -970,7 +996,7 @@ impl Roll {
                 }
                 Gesture::Pitch(self.middle)
             }
-            Part::Ruler | Part::Keyboard | Part::Do(_) => return,
+            Part::Ruler | Part::Keyboard | Part::Feel | Part::Do(_) => return,
         };
         self.held = Some(Held {
             gesture,
@@ -1014,6 +1040,9 @@ impl Roll {
         out
     }
     pub fn motion(&mut self, area: Area, grid: Area, x: f32, y: f32) {
+        if self.feel.holding() {
+            return self.feel_motion(area, grid, x, y);
+        }
         let f = self.frame(grid);
         let Some(mut h) = self.held.take() else {
             return;
@@ -1146,6 +1175,9 @@ impl Roll {
     }
     /// Drop the running gesture and restore the selection. False if there was none.
     pub fn cancel(&mut self) -> bool {
+        if self.feel_cancel() {
+            return true;
+        }
         let Some(h) = self.held.take() else {
             return false;
         };
@@ -1154,6 +1186,9 @@ impl Roll {
     }
     /// End the gesture. Returns a change only if any note differs.
     pub fn release(&mut self) -> Option<Edit> {
+        if self.feel.holding() {
+            return self.feel_release();
+        }
         let h = self.held.as_ref()?;
         let shift = |edit: Edit, roll: &Self, i: usize| {
             let n = roll.shown(i);
@@ -1417,6 +1452,7 @@ impl Roll {
     pub fn key(&mut self, k: Key, area: Area) -> Result<Option<Edit>> {
         let step = self.step() as i64;
         match k {
+            Key::Feel(way) => return self.feel_key(way),
             Key::Cursor(dt, dk) => {
                 self.anchor = None;
                 self.walk(dt, dk);

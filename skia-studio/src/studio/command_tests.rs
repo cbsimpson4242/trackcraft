@@ -705,7 +705,24 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "help.explain",
                         "automation.help",
                         "device.add-band",
+                        "go.ports",
+                        "go.mappings",
+                        "go.remotes",
+                        "go.track-midi",
+                        "transport.click",
+                        "midi.panic",
+                        "remote.take",
+                        "control.learn",
                     ];
+                    let feel = [
+                        "notes.lane-",
+                        "notes.point-",
+                        "notes.curve-",
+                        "notes.pitch-",
+                    ];
+                    if feel.iter().any(|p| id(i).starts_with(p)) {
+                        continue;
+                    }
                     assert!(new.contains(&id(i)), "{told}");
                     continue;
                 } else {
@@ -1169,9 +1186,19 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     use Sheet::*;
     for sheet in [
         Session, Master, Takes, Clip, Stretch, Midi, Detail, NoteFx, Launch, Mix, Buses, Sound,
-        Time, Patch,
+        Time, Patch, Ports, Mappings, Remotes, TrackMidi,
     ] {
         let mut a = fresh()?;
+        if sheet == Mappings {
+            use crate::session::control::{Goal, Mapping, Signal, Source};
+            let from = Source {
+                port: String::new(),
+                channel: None,
+                signal: Signal::Cc(1),
+            };
+            let m = Mapping::new(from, Goal::Master);
+            a.now.session.mappings.push(m);
+        }
         a.desk.height = 740.;
         a.open_sheet(sheet)?;
         assert_eq!(a.sheet(), Some(sheet));

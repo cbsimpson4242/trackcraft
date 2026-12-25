@@ -16,9 +16,10 @@ use super::{
     *,
 };
 use session::{
+    expression::Lane,
     launcher::{Lap, Round, BLEND},
     notefx::{Cue, Part, Pass, Plan, Song, Span},
-    sequence::{Moving, Second, Sequence, Strike, Tone},
+    sequence::{Expression, Moving, Second, Sequence, Strike, Tone},
     Clip, MAX_FRAMES,
 };
 use std::{
@@ -26,6 +27,66 @@ use std::{
     collections::{BinaryHeap, HashMap},
 };
 pub type Event = (u16, u8, u8);
+/// What a held note does at one frame of a block, for whoever plays notes with
+/// voices of its own. Pitch is in semitones, pressure from 0 to 1, timbre and
+/// pan from -1 to 1, and gain a factor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Touch {
+    pub at: u16,
+    pub key: u8,
+    pub lane: Lane,
+    pub value: f32,
+}
+/// Frames between two looks at the curves of a note, counted from its attack.
+const LOOK: u64 = 64;
+/// A note that is held, as far as its curves go.
+struct Feel {
+    key: u8,
+    start: u64,
+    glide: u64,
+    expression: Expression,
+    /// The last value sent of each lane.
+    sent: [Option<f32>; 5],
+    /// Everything before this frame has been sent.
+    since: u64,
+}
+impl Feel {
+    /// Add what happens until frame `to` of the block that begins at `base`.
+    fn tell(&mut self, whole: bool, base: u64, to: u64, out: &mut Vec<Touch>) {
+        let from = self.since.max(base);
+        self.since = to;
+        let x = &self.expression;
+        let lanes = Lane::ALL
+            .into_iter()
+            .filter(|&l| whole || x.curves.line(l).is_some());
+        for lane in lanes {
+            let mut at = from;
+            while at < to && out.len() < CROWD * 4 {
+                let t = at.saturating_sub(self.start) as f64 / self.glide.max(1) as f64;
+                let value = lane.plain(x.at(lane, t));
+                let step = if lane == Lane::Pitch { 0.01 } else { 0.002 };
+                let last = &mut self.sent[lane as usize];
+                let rest = lane.plain(lane.rest() as f32);
+                // A lane that is going to move is announced with the attack,
+                // so that whoever plays it can give the note a channel.
+                let news = match *last {
+                    None => x.curves.line(lane).is_some() || (value - rest).abs() >= step,
+                    Some(last) => (last - value).abs() >= step,
+                };
+                if news {
+                    *last = Some(value);
+                    out.push(Touch {
+                        at: (at - base) as u16,
+                        key: self.key,
+                        lane,
+                        value,
+                    });
+                }
+                at += LOOK - at.saturating_sub(self.start) % LOOK;
+            }
+        }
+    }
+}
 /// Most note events one block may carry to an instrument.
 const CROWD: usize = 2048;
 /// Voices one pass of a built-in instrument may sound at once.
@@ -46,11 +107,25 @@ pub(super) enum Next<'a> {
 pub(super) struct Notes {
     live: Option<Box<Live>>,
     notes: Vec<(u64, u64, u8, u8)>,
+    /// What each of them does, if any has a curve or `whole` is set.
+    moves: Vec<Expression>,
     held: Vec<(u64, u8)>,
     pub events: Vec<Event>,
-    /// What the notes of this block say beyond key and velocity, for patches.
-    pub touches: Vec<(u8, modular::Touch)>,
-    expression: Vec<session::sequence::Expression>,
+    /// What the notes of this block say beyond key and velocity, for patches:
+    /// tuning, slides and levels that they are set to without a curve.
+    pub tells: Vec<(u8, modular::Touch)>,
+    /// Movements of held notes in this block, in time order. An attack comes
+    /// ahead of those on its own frame.
+    pub touches: Vec<Touch>,
+    /// Attacks of this block that belong to notes from before it, as when
+    /// playback starts inside a note.
+    pub carried: Vec<(u16, u8)>,
+    feels: Vec<Feel>,
+    /// Attacks of this block with their first frame, length and expression.
+    struck: Vec<(u16, Feel)>,
+    /// Also send the older end points and settings. Plug-ins and patches
+    /// have never had them, and older projects sound as they did.
+    pub whole: bool,
     base: u64,
     chase: Option<u64>,
     /// Keys to let go with the next block, after the way of playing changed.
@@ -110,7 +185,7 @@ impl Notes {
                 let start = at(n.tick);
                 out.notes
                     .push((start, at(n.tick + n.len).max(start + 1), n.key, n.velocity));
-                out.expression.push(n.expression);
+                out.moves.push(n.expression);
             }
         }
         out
@@ -119,7 +194,13 @@ impl Notes {
     /// Frames count the performance, over loops and past the arrangement.
     pub fn begin(&mut self, start: u64, jump: bool) {
         self.events.clear();
+        self.tells.clear();
         self.touches.clear();
+        self.carried.clear();
+        self.struck.clear();
+        if jump {
+            self.feels.clear();
+        }
         self.base = start;
         self.chase = jump.then_some(start);
         let loose = self.loose.take();
@@ -165,7 +246,7 @@ impl Notes {
     /// Follow a track whose notes have changed. What sounds now goes on.
     pub fn follow(&mut self, next: Self) {
         match (&mut self.live, next.live) {
-            (None, None) => (self.notes, self.expression) = (next.notes, next.expression),
+            (None, None) => (self.notes, self.moves) = (next.notes, next.moves),
             (Some(live), Some(next)) => live.next = Some(next),
             (now, live) => {
                 // Written notes turn into played ones, or the other way round.
@@ -176,7 +257,8 @@ impl Notes {
                 *self = Self {
                     live,
                     notes: next.notes,
-                    expression: next.expression,
+                    moves: next.moves,
+                    whole: next.whole,
                     loose: Some(keys),
                     shift: self.shift,
                     ..Self::default()
@@ -228,23 +310,70 @@ impl Notes {
                 self.events.len() < 8192 && self.held.len() < 8192,
                 "Too many simultaneous note events"
             );
-            self.events
-                .push(((frame - self.base) as u16, key, velocity));
+            let at = (frame - self.base) as u16;
+            self.events.push((at, key, velocity));
             self.held.push((end, key));
-            if let Some(e) = self.expression.get(i).filter(|e| **e != Default::default()) {
-                self.touches.push((key, modular::Touch::of(*e, off - on)));
+            if on < offset {
+                self.carried.push((at, key));
+            }
+            let moves = self.moves.get(i).filter(|x| **x != Expression::default());
+            if let Some(&expression) = moves {
+                self.tells
+                    .push((key, modular::Touch::of(expression, off - on)));
+                // It may have begun before this, and even before the first
+                // frame of all.
+                let gone = offset.saturating_sub(on);
+                let part = gone as f64 / (off - on) as f64;
+                let feel = Feel {
+                    key,
+                    start: frame,
+                    glide: off - on - gone,
+                    expression: expression.part(part, 1.),
+                    sent: [None; 5],
+                    since: frame,
+                };
+                self.struck.push((at, feel));
             }
         }
         Ok(())
     }
     pub fn finish(&mut self, end: u64) {
         if let Some(live) = &mut self.live {
-            live.finish(self.base, end, &mut self.events, &mut self.touches);
+            let news = (&mut self.struck, &mut self.carried, &mut self.tells);
+            live.finish(self.base, end, &mut self.events, news);
+        } else {
+            self.flush(end, false);
+            self.events
+                .sort_unstable_by_key(|&(at, key, v)| (at, v != 0, key));
+        }
+        self.feel(end);
+    }
+    /// Follow the curves of the notes that are held in this block.
+    fn feel(&mut self, end: u64) {
+        if self.feels.is_empty() && self.struck.is_empty() {
             return;
         }
-        self.flush(end, false);
-        self.events
-            .sort_unstable_by_key(|&(at, key, v)| (at, v != 0, key));
+        let (base, whole) = (self.base, self.whole);
+        for &(at, key, velocity) in &self.events {
+            let now = base + at as u64;
+            // The key is let go, or struck again.
+            if let Some(i) = self.feels.iter().position(|f| f.key == key) {
+                let mut old = self.feels.remove(i);
+                old.tell(whole, base, now, &mut self.touches);
+            }
+            if velocity > 0 {
+                let mine = |s: &(u16, Feel)| (s.0, s.1.key) == (at, key);
+                if let Some(i) = self.struck.iter().rposition(mine) {
+                    let feel = self.struck.remove(i).1;
+                    self.feels.push(Feel { since: now, ..feel });
+                }
+            }
+        }
+        for f in &mut self.feels {
+            f.tell(whole, base, end, &mut self.touches);
+        }
+        self.struck.clear();
+        self.touches.sort_by_key(|t| t.at);
     }
 }
 
@@ -329,6 +458,7 @@ impl Player {
     fn same(&self, other: &Self, knobs: bool) -> bool {
         let part = |s: &Sequence| Sequence {
             patch: s.patch.clone().filter(|_| !knobs),
+            remotes: Default::default(),
             notes: vec![],
             ..s.clone()
         };
@@ -456,6 +586,13 @@ struct Live {
     owners: [Option<(u32, u64)>; 128],
     cues: Cues,
 }
+/// Attacks with what their notes do, those that began before, and what notes
+/// say to patches.
+type News<'a> = (
+    &'a mut Vec<(u16, Feel)>,
+    &'a mut Vec<(u16, u8)>,
+    &'a mut Vec<(u8, modular::Touch)>,
+);
 /// Frame, attack or release, key, velocity, pass and note.
 type Cues = Vec<(u64, bool, u8, u8, u32, u64)>;
 /// What a new pass needs to know besides its span.
@@ -890,13 +1027,8 @@ impl Live {
         }
         self.running.push(r);
     }
-    fn finish(
-        &mut self,
-        base: u64,
-        end: u64,
-        events: &mut Vec<Event>,
-        touches: &mut Vec<(u8, modular::Touch)>,
-    ) {
+    fn finish(&mut self, base: u64, end: u64, events: &mut Vec<Event>, news: News) {
+        let (struck, carried, tells) = news;
         let (base, end) = (base + EPOCH, end + EPOCH);
         let jumped = std::mem::take(&mut self.jumped);
         if let Some(shift) = self.arranged.filter(|_| jumped) {
@@ -938,10 +1070,24 @@ impl Live {
                 }
                 events.push((at, key, velocity));
                 *owner = me;
-                let mut all = self.running.iter().filter(|r| r.serial == serial);
-                let voice = all.find_map(|r| r.voices.iter().find(|v| v.id == id));
-                if let Some((e, glide)) = voice.and_then(|v| v.strike.expression()) {
-                    touches.push((key, modular::Touch::of(e, glide)));
+                let running = self.running.iter().find(|r| r.serial == serial);
+                let voice = running.and_then(|r| r.voices.iter().find(|v| v.id == id));
+                if let Some((expression, start, glide)) = voice.map(|v| v.strike.feel()) {
+                    if start < frame.max(base) {
+                        carried.push((at, key));
+                    }
+                    if expression != Expression::default() {
+                        tells.push((key, modular::Touch::of(expression, glide)));
+                        let feel = Feel {
+                            key,
+                            start: start.saturating_sub(EPOCH),
+                            glide,
+                            expression,
+                            sent: [None; 5],
+                            since: 0,
+                        };
+                        struck.push((at, feel));
+                    }
                 }
             } else if !on && *owner == me {
                 events.push((at, key, 0));
@@ -1128,6 +1274,8 @@ fn level(c: &Clip, frame: u64) -> f32 {
     }
 }
 
+#[cfg(test)]
+mod curve_tests;
 #[cfg(test)]
 mod patch_tests;
 #[cfg(test)]

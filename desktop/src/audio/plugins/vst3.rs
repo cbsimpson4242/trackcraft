@@ -4,6 +4,7 @@
 use super::{
     editor::{self, View},
     helper::{fits, Bus, Clock, Effect, Library, Note, LAYOUT, MAX_BUSES},
+    spread::Spread,
     *,
 };
 use std::{
@@ -51,7 +52,12 @@ const ATTRIBUTES: Uid = uid(0x1E5F0AEB, 0xCC7F4533, 0xA2544011, 0x38AD5EE4);
 const PLUG_VIEW: Uid = uid(0x5BC32507, 0xD06049EA, 0xA6151B52, 0x2B755B29);
 const PLUG_FRAME: Uid = uid(0x367FAF01, 0xAFA94693, 0x8D4DA2A0, 0xED0882A3);
 const RUN_LOOP: Uid = uid(0x18C35366, 0x97764F1A, 0x9C5B8385, 0x7A871389);
+const NOTE_EXPRESSION: Uid = uid(0xB7F8F859, 0x41234872, 0x91169581, 0x4F3721A3);
+const MIDI_MAPPING: Uid = uid(0xDF0FF9F7, 0x49B74669, 0xB63AB732, 0x7ADBF5E5);
 const X11: &CStr = c"X11EmbedWindowID";
+/// Numbers of channel pressure and pitch bend among the MIDI controllers.
+const AFTERTOUCH: i16 = 128;
+const BEND: i16 = 129;
 
 #[repr(C)]
 struct Unknown {
@@ -210,6 +216,46 @@ struct Connection {
     disconnect: unsafe extern "C" fn(This, This) -> Code,
     notify: unsafe extern "C" fn(This, This) -> Code,
 }
+/// Kinds of note expression a plugin knows, by index.
+#[repr(C)]
+struct Expressions {
+    base: Unknown,
+    count: unsafe extern "C" fn(This, i32, i16) -> i32,
+    info: unsafe extern "C" fn(This, i32, i16, i32, *mut ExpressionInfo) -> Code,
+    to_text: unsafe extern "C" fn(This, i32, i16, u32, f64, *mut u16) -> Code,
+    from_text: unsafe extern "C" fn(This, i32, i16, u32, *const u16, *mut f64) -> Code,
+}
+#[repr(C)]
+struct ExpressionInfo {
+    id: u32,
+    title: [u16; 128],
+    short: [u16; 128],
+    units: [u16; 128],
+    unit: i32,
+    /// Default, minimum and maximum.
+    values: [f64; 3],
+    steps: i32,
+    param: u32,
+    flags: i32,
+}
+/// The parameter behind a MIDI controller of one channel.
+#[repr(C)]
+struct Mapping {
+    base: Unknown,
+    parameter: unsafe extern "C" fn(This, i32, i16, i16, *mut u32) -> Code,
+}
+/// How the movement of single notes reaches a plugin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Feel {
+    /// Note expressions of these kinds: volume, pan, tuning and brightness.
+    Notes([bool; 4]),
+    /// Every note on a channel of its own, each with its own parameters for
+    /// bend, pressure and brightness.
+    Channels,
+    /// Only pressure, which every plugin may be told about.
+    Pressure,
+}
+
 #[repr(C)]
 struct PlugView {
     base: Unknown,
@@ -696,6 +742,8 @@ struct Event {
 union EventData {
     on: NoteOn,
     off: NoteOff,
+    pressure: PolyPressure,
+    expression: Expression,
     full: [u64; 3],
 }
 #[repr(C)]
@@ -716,6 +764,21 @@ struct NoteOff {
     velocity: f32,
     id: i32,
     tuning: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PolyPressure {
+    channel: i16,
+    pitch: i16,
+    pressure: f32,
+    id: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Expression {
+    what: u32,
+    id: i32,
+    value: f64,
 }
 const _: () = assert!(size_of::<Event>() == 48);
 static EVENTS_VTABLE: EventsVtable = EventsVtable {
@@ -743,8 +806,9 @@ unsafe extern "C" fn events_get(this: This, i: i32, out: *mut Event) -> Code {
 unsafe extern "C" fn events_add(_: This, _: *mut Event) -> Code {
     FALSE
 }
-fn event(note: &Note, clock: &Clock) -> Event {
-    let (channel, pitch) = (0, note.key.into());
+/// `id` ties expressions to their note, or is -1.
+fn event(note: &Note, channel: i16, id: i32, clock: &Clock) -> Event {
+    let pitch = note.key.into();
     // Zeroed first, so that the unused part of the union is defined.
     let mut data = EventData { full: [0; 3] };
     let on = note.velocity > 0;
@@ -755,25 +819,57 @@ fn event(note: &Note, clock: &Clock) -> Event {
             tuning: 0.,
             velocity: f32::from(note.velocity) / 127.,
             length: 0,
-            id: -1,
+            id,
         };
     } else {
         data.off = NoteOff {
             channel,
             pitch,
             velocity: 0.,
-            id: -1,
+            id,
             tuning: 0.,
         };
     }
+    placed(note.at, if on { 0 } else { 1 }, data, clock)
+}
+fn placed(at: u16, kind: u16, data: EventData, clock: &Clock) -> Event {
     Event {
         bus: 0,
-        offset: note.at.into(),
-        beats: clock.beats() + f64::from(note.at) * clock.bpm / (60. * 48000.),
+        offset: at.into(),
+        beats: clock.beats() + f64::from(at) * clock.bpm / (60. * 48000.),
         flags: 0,
-        kind: if on { 0 } else { 1 },
+        kind,
         data,
     }
+}
+/// One movement of a note, if the plugin has a use for it.
+fn expressed(t: &Touch, channel: i16, known: [bool; 4], clock: &Clock) -> Option<Event> {
+    let value = t.value as f64;
+    let mut data = EventData { full: [0; 3] };
+    let id = t.key.into();
+    let (what, value) = match t.lane {
+        Lane::Pressure => {
+            data.pressure = PolyPressure {
+                channel,
+                pitch: t.key.into(),
+                pressure: t.value.clamp(0., 1.),
+                id: if known == [false; 4] { -1 } else { id },
+            };
+            return Some(placed(t.at, 3, data, clock));
+        }
+        Lane::Gain => (0, value / 4.),
+        Lane::Pan => (1, (value + 1.) / 2.),
+        Lane::Pitch => (2, value / 240. + 0.5),
+        Lane::Timbre => (5, (value + 1.) / 2.),
+    };
+    known[what.min(3)].then(|| {
+        data.expression = Expression {
+            what: what as u32,
+            id,
+            value: value.clamp(0., 1.),
+        };
+        placed(t.at, 4, data, clock)
+    })
 }
 
 // Component and controller talk through messages allocated by the host.
@@ -1087,6 +1183,9 @@ pub struct Vst3 {
     active: bool,
     /// Parameter changes within the next block: id, frame and value.
     changes: Vec<(u32, i32, f64)>,
+    feel: Feel,
+    touches: Vec<Touch>,
+    spread: Spread,
     view: Option<Com<PlugView>>,
     /// The view was given a window.
     attached: bool,
@@ -1116,6 +1215,9 @@ impl Vst3 {
             instrument: false,
             active: false,
             changes: vec![],
+            feel: Feel::Pressure,
+            touches: vec![],
+            spread: Spread::default(),
             view: None,
             attached: false,
             _module: module,
@@ -1126,11 +1228,58 @@ impl Vst3 {
         let count = |media| unsafe { (p.component.v().bus_count)(p.component.0, media, 0) };
         p.instrument = count(EVENT) > 0 && (count(AUDIO) == 0 || p._module.instrument(&id));
         p.arrange()?;
+        p.feel = p.feeling();
         for &(id, value) in changes {
             p.set(id, value);
         }
         p.start()?;
         Ok(p)
+    }
+
+    /// What the plugin says about notes that move.
+    fn feeling(&self) -> Feel {
+        let Some(e) = self.controller.as_ref().filter(|_| self.instrument) else {
+            return Feel::Pressure;
+        };
+        if let Some(x) = e.query::<Expressions>(&NOTE_EXPRESSION) {
+            let mut known = [false; 4];
+            let count = unsafe { (x.v().count)(x.0, 0, 0) }.clamp(0, 64);
+            for i in 0..count {
+                let mut info = ExpressionInfo {
+                    id: u32::MAX,
+                    title: [0; 128],
+                    short: [0; 128],
+                    units: [0; 128],
+                    unit: -1,
+                    values: [0.; 3],
+                    steps: 0,
+                    param: 0,
+                    flags: 0,
+                };
+                if unsafe { (x.v().info)(x.0, 0, 0, i, &mut info) } == OK {
+                    match info.id {
+                        0..=2 => known[info.id as usize] = true,
+                        5 => known[3] = true,
+                        _ => {}
+                    }
+                }
+            }
+            if known != [false; 4] {
+                return Feel::Notes(known);
+            }
+        }
+        // One bend for all channels is that of a plugin with one sound. Its
+        // notes would all move together.
+        match (self.mapped(1, BEND), self.mapped(2, BEND)) {
+            (Some(a), Some(b)) if a != b => Feel::Channels,
+            _ => Feel::Pressure,
+        }
+    }
+    fn mapped(&self, channel: i16, controller: i16) -> Option<u32> {
+        let m = self.controller.as_ref()?.query::<Mapping>(&MIDI_MAPPING)?;
+        let mut id = 0;
+        let found = unsafe { (m.v().parameter)(m.0, 0, channel, controller, &mut id) };
+        (found == OK).then_some(id)
     }
 
     fn processor(&self) -> Result<&Com<Processor>> {
@@ -1325,6 +1474,10 @@ fn buffers(buses: &mut [Bus]) -> Vec<Buffers> {
 }
 
 impl Effect for Vst3 {
+    fn express(&mut self, touches: &[Touch]) {
+        self.touches.extend_from_slice(touches);
+    }
+
     fn instrument(&self) -> bool {
         self.instrument
     }
@@ -1341,8 +1494,53 @@ impl Effect for Vst3 {
         }
         let mut events = Events {
             vtable: &EVENTS_VTABLE,
-            list: notes.iter().map(|n| event(n, clock)).collect(),
+            list: vec![],
         };
+        let touches = std::mem::take(&mut self.touches);
+        let moving = self.spread.on() || !touches.is_empty();
+        if self.feel == Feel::Channels && moving {
+            let mut all = vec![];
+            self.spread.run(notes, &touches, |at, data| {
+                all.push((at, [data[0], data[1], data.get(2).copied().unwrap_or(0)]));
+            });
+            for (at, [status, a, b]) in all {
+                let channel = (status & 15).into();
+                let (controller, value) = match status >> 4 {
+                    0x8 | 0x9 => {
+                        let velocity = if status >> 4 == 9 { b } else { 0 };
+                        let note = Note {
+                            at,
+                            key: a,
+                            velocity,
+                        };
+                        events.list.push(event(&note, channel, -1, clock));
+                        continue;
+                    }
+                    0xb => (a.into(), b as f64 / 127.),
+                    0xd => (AFTERTOUCH, a as f64 / 127.),
+                    _ => (BEND, ((b as u16) << 7 | a as u16) as f64 / 16383.),
+                };
+                if let Some(id) = self.mapped(channel, controller) {
+                    self.changes.push((id, at.into(), value));
+                }
+            }
+        } else {
+            let known = match self.feel {
+                Feel::Notes(known) => known,
+                _ => [false; 4],
+            };
+            let id = |key: u8| if known == [false; 4] { -1 } else { key.into() };
+            let list = &mut events.list;
+            // An attack comes ahead of what its note starts with.
+            let mut touches = touches.iter().peekable();
+            for n in notes {
+                while let Some(t) = touches.next_if(|t| t.at < n.at) {
+                    list.extend(expressed(t, 0, known, clock));
+                }
+                list.push(event(n, 0, id(n.key), clock));
+            }
+            list.extend(touches.filter_map(|t| expressed(t, 0, known, clock)));
+        }
         let edits = std::mem::take(&mut *EDITS.lock().unwrap_or_else(|e| e.into_inner()));
         let edits = edits.into_iter().map(|(id, value)| (id, 0, value));
         let mut changes = Changes {

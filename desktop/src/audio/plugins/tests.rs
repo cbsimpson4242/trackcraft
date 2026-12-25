@@ -261,6 +261,185 @@ fn instruments_play_sample_accurate_notes() -> Result<()> {
     Ok(())
 }
 
+/// The ways a plugin can be told what single notes do.
+const FEELING: [(&str, &[&str]); 6] = [
+    ("clap", &["-DSYNTH=0"]),
+    ("clap", &["-DSYNTH=1"]),
+    ("vst3", &["-DSYNTH=0", "-DFEEL=1"]),
+    ("vst3", &["-DSYNTH=0", "-DFEEL=2"]),
+    ("vst3", &["-DSYNTH=0", "-DFEEL=1", "-DSINGLE"]),
+    ("vst3", &["-DSYNTH=0"]),
+];
+fn touch(at: u16, key: u8, lane: Lane, value: f32) -> Touch {
+    Touch {
+        at,
+        key,
+        lane,
+        value,
+    }
+}
+#[test]
+fn single_notes_move_in_every_kind_of_instrument() -> Result<()> {
+    for (kind, flags) in FEELING {
+        let dir = setup();
+        let found = Plugin::approve_all(&build(dir.path(), kind, flags))?;
+        let mut host = Host::open(found.last().unwrap())?;
+        let mut play = |frames: usize, notes: &[(u16, u8, u8)], touches: &[Touch]| {
+            let mut pcm = vec![0.; frames * 2];
+            host.process_touched(&mut pcm, notes, touches).unwrap();
+            pcm.chunks_exact(2)
+                .map(|f| [f[0], f[1]])
+                .collect::<Vec<_>>()
+        };
+        let name = format!("{kind} {flags:?}");
+        let near = |x: [f32; 2], y: [f32; 2]| {
+            let apart = (x[0] - y[0]).abs().max((x[1] - y[1]).abs());
+            assert!(apart < 1e-3, "{name}: {x:?}, not {y:?}");
+        };
+        // Which of them the plugin has a use for at all.
+        let midi = flags.contains(&"-DSYNTH=1") || flags.contains(&"-DFEEL=2");
+        let plain = kind == "vst3" && flags.len() == 1;
+        let key = |k: f32| k / 128.;
+        // A key held before anything moves.
+        near(play(64, &[(0, 32, 127)], &[])[60], [1., key(32.)]);
+        let block = play(
+            256,
+            &[(10, 64, 127)],
+            &[
+                // What the note starts with comes with its attack.
+                touch(10, 64, Lane::Pitch, 12.),
+                touch(100, 64, Lane::Pitch, -24.),
+                touch(100, 32, Lane::Pressure, 0.5),
+                touch(200, 64, Lane::Pressure, 1.),
+            ],
+        );
+        let tuned = |by: f32| if plain { 64. } else { 64. + by };
+        near(block[9], [1., key(32.)]);
+        near(block[10], [2., key(32. + tuned(12.))]);
+        near(block[99], [2., key(32. + tuned(12.))]);
+        // The other key was struck before the channels were spread, and has
+        // none of its own in a plugin that needs one.
+        let press = if midi { 1. } else { 1.5 };
+        near(block[100], [1. + press, key(32. * press + tuned(-24.))]);
+        near(
+            block[255],
+            [2. + press, key(32. * press + 2. * tuned(-24.))],
+        );
+        // Let go and struck again: at rest, on whatever channel.
+        let block = play(64, &[(0, 32, 0), (0, 64, 0), (0, 65, 127)], &[]);
+        near(block[0], [1., key(65.)]);
+        if !midi && !plain {
+            let block = play(
+                64,
+                &[],
+                &[
+                    touch(0, 65, Lane::Gain, 0.5),
+                    touch(16, 65, Lane::Pan, 1.),
+                    touch(32, 65, Lane::Pan, -1.),
+                    touch(48, 65, Lane::Pan, 0.),
+                ],
+            );
+            near(block[15], [0.5, key(32.5)]);
+            near(block[31], [0., key(32.5)]);
+            near(block[47], [0.5, 0.]);
+            near(block[48], [0.5, key(32.5)]);
+            play(8, &[], &[touch(0, 65, Lane::Gain, 1.)]);
+        }
+        if !plain {
+            let block = play(8, &[], &[touch(4, 65, Lane::Timbre, 1.)]);
+            near(block[7], [2., key(65.) + 1.]);
+        }
+        // Several notes at once stay apart, and a seek lets go of them all.
+        let notes = [(0, 65, 0), (0, 40, 127), (0, 50, 127), (0, 60, 127)];
+        let block = play(
+            16,
+            &notes,
+            &[
+                touch(0, 40, Lane::Pitch, 1.),
+                touch(0, 50, Lane::Pitch, 2.),
+                touch(8, 60, Lane::Pitch, 4.),
+            ],
+        );
+        let by = if plain { 0. } else { 3. };
+        near(block[0], [3., key(150. + by)]);
+        near(block[8], [3., key(150. + if plain { 0. } else { 7. })]);
+        host.locate(0, 120.)?;
+        let mut pcm = [0.; 8];
+        host.process_notes(&mut pcm, &[])?;
+        assert_eq!(pcm, [0.; 8], "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_track_sends_the_curves_of_its_notes_to_its_plugin() -> Result<()> {
+    use crate::{
+        audio::Graph,
+        session::{self, expression::LIFE, Session},
+    };
+    for (kind, flags) in FEELING.into_iter().take(4) {
+        let dir = setup();
+        let plugin = Plugin::approve(&build(dir.path(), kind, flags))?;
+        let plugin = match kind {
+            "clap" => Plugin::approve_all(plugin.path())?.pop().unwrap(),
+            _ => plugin,
+        };
+        let mut q = session::Sequence::new(120, 1);
+        q.notes = vec![session::Note {
+            tick: 0,
+            key: 64,
+            len: session::BAR,
+            velocity: 127,
+            expression: Default::default(),
+            ops: Default::default(),
+        }];
+        // Up an octave over the first half, and down two over the second.
+        let bend = vec![(0, 0), (LIFE / 2, 1200), (LIFE, -1200)];
+        q.notes[0].expression.draw(Lane::Pitch, bend);
+        // An older end point stays out, as it always did.
+        q.notes[0].expression.pressure = -80;
+        for live in [false, true] {
+            let mut q = q.clone();
+            if live {
+                q.fx = session::notefx::Chain(vec![session::notefx::Device::new(
+                    session::notefx::Kind::Transpose,
+                )]);
+            }
+            let v = session::Voice::Sine;
+            let mut t = session::sequence_track("Key".into(), q, v, 0, &[])?;
+            (t.lane.volume, t.lane.plugin) = (1., Some(plugin.clone()));
+            let s = Session {
+                master: 1.,
+                tracks: vec![t],
+                ..Session::default()
+            };
+            for start in [0u64, 30_000, 70_011] {
+                let mut graph = Graph::new(&s, start, false)?;
+                let mut buf = [[0.; 2]; super::super::BLOCK];
+                let mut at = start;
+                while at < start + 20_000 {
+                    let n = graph.block(&mut buf)?;
+                    for (i, y) in buf[..n].iter().enumerate().step_by(37) {
+                        // The fixture says that it is 17 frames late.
+                        let t = (at + i as u64 + 17) as f32 / 96_000.;
+                        let want = if t < 0.5 {
+                            t * 24.
+                        } else {
+                            12. - (t - 0.5) * 48.
+                        };
+                        let got = y[1] / y[0] * 128. - 64.;
+                        let apart = (got - want).abs();
+                        assert!(apart < 0.06, "{kind} {flags:?}: {got}, not {want} at {t}");
+                        assert!((y[0] - 1.).abs() < 1e-6);
+                    }
+                    at += n as u64;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn effects_refuse_notes_and_keep_their_document() -> Result<()> {
     for kind in ["clap", "vst3"] {

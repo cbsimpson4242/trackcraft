@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "name": "Mackie Control",
+  "match": ["Mackie", "MCU Pro", "X-Touch", "Platform M"],
+  "protocol": "mackie",
+  "notes": false,
+  "follow": true
+}

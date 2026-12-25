@@ -874,3 +874,25 @@ fn full_session_speed() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn listening_passes_on_one_input_or_the_first_pair() {
+    for (only, want) in [
+        (None, [0.1, 0.2]),
+        (Some(2), [0.3; 2]),
+        (Some(9), [0.1, 0.2]),
+    ] {
+        let (tx, mut speaker, _) = monitor(RATE, RATE);
+        let (mut capture, _) = Recording::capture(RATE, 0, 4, Some(tx));
+        capture.tx.clear();
+        capture.only = only;
+        capture.take(&[0.1f32, 0.2, 0.3, 0.4].repeat(64));
+        let mut heard = [0f32; 128];
+        speaker.fill(&mut heard);
+        // Monitoring is half as loud, as it is while recording.
+        for pair in heard.chunks(2) {
+            assert!((pair[0] - want[0] / 2.).abs() < 1e-6, "{only:?}");
+            assert!((pair[1] - want[1] / 2.).abs() < 1e-6, "{only:?}");
+        }
+    }
+}

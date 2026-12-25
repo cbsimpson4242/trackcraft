@@ -394,3 +394,123 @@ fn the_editor_sees_levels_and_traces() {
     s.go(4, &[]);
     assert!(tap.read(3, 0).is_none());
 }
+
+/// What the curves of a held note do to a patch without an Expression node, and
+/// that a patch which has one takes over what it is wired for.
+#[test]
+fn curves_of_notes_move_voices_smoothly_and_alike_in_any_block() {
+    use crate::{audio::notes, session::expression::Lane};
+    let wide = |p: &Patch| Engine::wide(p, 120, true).unwrap();
+    // Movements by absolute frame, on key 69.
+    let run = |p: &Patch, events: &[(usize, u8, u8)], moves: &[(usize, Lane, f32)], block| {
+        let mut e = wide(p);
+        let mut out = vec![0.; 48_000 * 2];
+        for (i, b) in out.chunks_mut(block * 2).enumerate() {
+            let at = i * block;
+            let here = |f: usize| (at..at + b.len() / 2).contains(&f);
+            let list: Vec<_> = events
+                .iter()
+                .filter(|v| here(v.0))
+                .map(|v| ((v.0 - at) as u16, v.1, v.2))
+                .collect();
+            let moves: Vec<_> = moves
+                .iter()
+                .filter(|m| here(m.0))
+                .map(|m| notes::Touch {
+                    at: (m.0 - at) as u16,
+                    key: 69,
+                    lane: m.1,
+                    value: m.2,
+                })
+                .collect();
+            e.follow(&moves);
+            e.process(b, &list, at as u64);
+        }
+        out
+    };
+    let on = [(100, 69, 100)];
+    let moves = [
+        (100, Lane::Pitch, 0.),
+        (100, Lane::Gain, 1.),
+        (100, Lane::Pan, 0.),
+        (12_000, Lane::Pitch, 12.),
+        (12_000, Lane::Gain, 0.5),
+        (12_000, Lane::Pan, -1.),
+        (24_000, Lane::Pressure, 1.),
+        (36_000, Lane::Pan, 0.5),
+    ];
+    let p = sine();
+    let x = run(&p, &on, &moves, 256);
+    let still = run(&p, &on, &[], 256);
+    assert_eq!(x[..12_000 * 2], still[..12_000 * 2], "lanes at rest");
+    near(pitch(&x[13_000 * 2..23_000 * 2]), 880., 3.);
+    let side = |from: usize, to: usize, ch: usize| {
+        let part = x[from * 2..to * 2].iter().skip(ch).step_by(2);
+        part.fold(0f32, |m, v| m.max(v.abs()))
+    };
+    near(side(13_000, 23_000, 0), 0.25, 0.005);
+    assert_eq!(side(13_000, 23_000, 1), 0.);
+    near(side(25_000, 35_000, 0), 0.5, 0.01);
+    near(side(37_000, 47_000, 0), 0.25, 0.005);
+    near(side(37_000, 47_000, 1), 0.5, 0.01);
+    // No step where the level falls by half.
+    let step = |x: &[f32]| x.windows(3).fold(0f32, |m, w| m.max((w[2] - w[0]).abs()));
+    let worst = step(&x[11_990 * 2..12_100 * 2]);
+    assert!(worst < step(&x[13_000 * 2..14_000 * 2]) * 2.5, "{worst}");
+    for block in [1, 37, 512] {
+        assert_eq!(run(&p, &on, &moves, block), x, "blocks of {block}");
+    }
+
+    // The patch puts pitch where it wants to, so the note stays in tune, and
+    // pressure still sets the level.
+    let mut own = p.clone();
+    own.add(Node::new(Kind::Expression)).unwrap();
+    let id = own.nodes.last().unwrap().id;
+    own.connect(Cable {
+        from: id,
+        output: 0,
+        to: 3,
+        input: 0,
+        amount: 0.1,
+    })
+    .unwrap();
+    let up = [(100, Lane::Pitch, 12.), (100, Lane::Pressure, 1.)];
+    let x = run(&own, &on, &up, 256);
+    near(pitch(&x[24_000 * 2..]), 440., 60.);
+    let part = &x[24_000 * 2..];
+    let mean = part.iter().sum::<f32>() / part.len() as f32;
+    near(mean, 0.2, 0.01);
+
+    // One voice falls back to the key that is still down, and to its curve.
+    let mut mono = p.clone();
+    mono.voices = 1;
+    let events = [(100, 69, 100), (10_000, 60, 100), (20_000, 60, 0)];
+    let x = run(&mono, &events, &[(100, Lane::Gain, 0.25)], 256);
+    let level = |a: usize, b: usize| peak(&x[a * 2..b * 2]);
+    near(level(5_000, 9_000), 0.125, 0.005);
+    near(level(12_000, 19_000), 0.5, 0.01);
+    near(level(22_000, 40_000), 0.125, 0.005);
+
+    // Nothing is allocated for any of it.
+    let mut e = wide(&p);
+    let mut out = [0.; 512];
+    let many: Vec<_> = (0..256)
+        .map(|at| notes::Touch {
+            at,
+            key: 69,
+            lane: Lane::Pan,
+            value: at as f32 / 256.,
+        })
+        .collect();
+    let taken = crate::audio::device_tests::allocations(|| {
+        for i in 0..40u64 {
+            e.follow(&many);
+            e.process(
+                &mut out,
+                if i == 0 { &[(0, 69, 100)] } else { &[] },
+                i * 256,
+            );
+        }
+    });
+    assert_eq!(taken, 0);
+}

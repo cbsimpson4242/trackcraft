@@ -21,6 +21,9 @@ pub struct Device {
     pub amount: f64,
     pub feedback: f64,
     pub mix: f64,
+    /// Pages of remote controls, where they are not the usual one.
+    #[serde(default, skip_serializing_if = "super::control::Book::is_empty")]
+    pub remotes: super::control::Book,
 }
 
 fn unused(id: &u16) -> bool {
@@ -40,6 +43,7 @@ impl Device {
             },
             feedback: 32.,
             mix: 24.,
+            remotes: Default::default(),
         }
     }
     fn valid(&self) -> bool {
@@ -49,7 +53,8 @@ impl Device {
             Fx::Delay => 0.0625..=2.,
             Fx::Dry => return false,
         };
-        range.contains(&self.amount)
+        self.remotes.valid()
+            && range.contains(&self.amount)
             && (0.0..=85.).contains(&self.feedback)
             && (0.0..=100.).contains(&self.mix)
     }

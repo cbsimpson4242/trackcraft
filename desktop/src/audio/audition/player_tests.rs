@@ -293,3 +293,63 @@ fn a_turned_knob_keeps_notes_sounding_and_frees_nothing_here() -> Result<()> {
     assert_eq!(power(&run(&mut keys)), 0.);
     Ok(())
 }
+
+#[test]
+fn notes_of_a_zone_bend_apart_while_they_are_played() -> Result<()> {
+    use crate::session::expression::Lane;
+    let mut seq = sequence(false);
+    seq.play_with(Patch::new(Kind::Organ).with(&[
+        ("low.bar16", 0.),
+        ("low.bar5", 0.),
+        ("speaker.speed", 0.),
+        ("percussion.click", 0.),
+    ]));
+    let mut collected = instrument_track("A".into(), seq, 0, vec![])?;
+    let mut plain = sequence_track("B".into(), sequence(false), session::Voice::Sine, 0, &[])?;
+    for t in [&mut collected, &mut plain] {
+        (t.lane.volume, t.lane.pan) = (1., 0.);
+        let (mut cue, mut keys) = Cue::pair(RATE);
+        assert!(cue.voice(Some(t), 1.)?);
+        // The same key on two channels of the second port in use.
+        for channel in [17, 18] {
+            cue.send(On {
+                channel,
+                key: 57,
+                velocity: 100,
+            })?;
+        }
+        let mut out: Vec<Frame> = vec![];
+        for block in 0..600 {
+            for (channel, to) in [(17, 700), (18, -1200)] {
+                if block < 100 {
+                    cue.send(Express {
+                        channel,
+                        key: 57,
+                        lane: Lane::Pitch,
+                        value: (to * block / 99) as i16,
+                    })?;
+                }
+            }
+            let mut buf = [[0f32; 2]; 64];
+            let none = allocations(|| {
+                keys.drain();
+                buf.iter_mut().for_each(|y| *y = keys.frame());
+            });
+            assert_eq!(none, 0);
+            out.extend(buf);
+        }
+        let strength = |hertz: f64| {
+            let (mut re, mut im) = (0., 0.);
+            let part = &out[out.len() - 24_000..];
+            for (i, y) in part.iter().enumerate() {
+                let w = std::f64::consts::TAU * hertz * i as f64 / RATE as f64;
+                (re, im) = (re + y[0] as f64 * w.cos(), im + y[0] as f64 * w.sin());
+            }
+            re.hypot(im) / 12_000.
+        };
+        let [up, down, rest] = [329.63, 110., 220.].map(strength);
+        assert!(up > 0.02 && down > 0.02, "{}: {up} {down}", t.lane.name);
+        assert!(rest < up.min(down) * 0.3, "{}: {rest}", t.lane.name);
+    }
+    Ok(())
+}

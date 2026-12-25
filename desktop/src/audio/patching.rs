@@ -4,6 +4,7 @@
 //! gives the old one back. Nothing else in the mix is touched.
 use super::{modular::*, *};
 use rtrb::RingBuffer;
+use session::expression::Lane;
 use std::cell::RefCell;
 
 /// Versions one track may retire between two looks into its bin.
@@ -52,6 +53,13 @@ pub(super) fn feed(sources: &mut [Source], mixer: &BlockMixer, router: Option<&r
     }
 }
 
+/// Whether notes of a track move from side to side while they sound.
+pub(super) fn pans(t: &session::Track) -> bool {
+    let line = |n: &session::Note| n.expression.curves.line(Lane::Pan).is_some();
+    let notes = t.lane.sequence.as_ref().map(|s| &s.notes);
+    notes.is_some_and(|all| all.iter().any(line))
+}
+
 /// A change to one track's patch.
 pub(super) enum Change {
     Whole(Box<Engine>, Option<usize>),
@@ -60,8 +68,9 @@ pub(super) enum Change {
 impl Change {
     /// The patch of a track as a session has it, with its curves.
     pub(super) fn of(s: &Session, track: usize) -> Result<Self> {
-        let patch = &s.tracks.get(track).context("Choose a track")?.lane.modular;
-        let mut engine = Box::new(Engine::new(patch, s.bpm)?);
+        let t = s.tracks.get(track).context("Choose a track")?;
+        let patch = &t.lane.modular;
+        let mut engine = Box::new(Engine::wide(patch, s.bpm, pans(t))?);
         engine.bind(automation::lines(s, automation::Owner::Track(track)));
         Ok(Self::Whole(engine, key(s, patch)))
     }

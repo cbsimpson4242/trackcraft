@@ -13,7 +13,10 @@ use super::{
     tap::{Probe, Tap},
     *,
 };
-use crate::audio::automation::{Line, Param, Visit, TICK};
+use crate::audio::{
+    automation::{Line, Param, Visit, TICK},
+    notes,
+};
 use rtrb::Producer;
 use std::sync::Arc;
 
@@ -31,6 +34,11 @@ const FADE: usize = 480;
 const BLOCK: usize = 512;
 /// Frames a setting takes to a value sent while playing.
 const GLIDE: usize = 240;
+/// Frames a held note takes to the next point of a curve, which is as far apart
+/// as they come.
+const SMOOTH: usize = 64;
+/// Movements of notes that one block may carry.
+const MOVES: usize = 4096;
 /// Settings of one node that may move at the same time.
 const GLIDES: usize = 4;
 
@@ -250,6 +258,49 @@ impl Touch {
     }
 }
 
+/// Semitones, pressure, timbre, gain and pan of a note that has no curves.
+const STILL: [f32; 5] = [0., 0., 0., 1., 0.];
+/// Where the curves of a held note are. They move in straight lines from one
+/// point to the next.
+#[derive(Clone, Copy)]
+struct Feel {
+    now: [f32; 5],
+    to: [f32; 5],
+    left: [u16; 5],
+    /// Lanes that have a curve, as bits. The note's own settings stand for the
+    /// others.
+    bent: u8,
+}
+impl Feel {
+    const NONE: Self = Self {
+        now: STILL,
+        to: STILL,
+        left: [0; 5],
+        bent: 0,
+    };
+    fn head(&mut self, lane: usize, value: f32, frames: usize) {
+        (self.to[lane], self.left[lane]) = (value, frames as u16);
+        if frames == 0 {
+            self.now[lane] = value;
+        }
+        self.bent |= 1 << lane;
+    }
+    /// One frame further.
+    fn step(&mut self) {
+        for k in 0..5 {
+            if self.left[k] > 0 {
+                self.now[k] += (self.to[k] - self.now[k]) / self.left[k] as f32;
+                self.left[k] -= 1;
+            }
+        }
+    }
+}
+impl Default for Feel {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Voice {
     active: bool,
@@ -271,6 +322,7 @@ struct Voice {
     offset: f32,
     gain: Frame,
     touch: Touch,
+    feel: Feel,
     /// Frames since the note started.
     age: f32,
 }
@@ -284,6 +336,10 @@ pub(super) struct Lane {
     pub open: bool,
     /// Pitch, pressure, timbre and pan of the note.
     pub touch: [Buf; 4],
+    /// Level and place that curves give to the whole voice, if they do.
+    shaped: bool,
+    level: Buf,
+    sides: [Buf; 2],
     pub velocity: f32,
     pub release: f32,
     pub random: f32,
@@ -297,6 +353,9 @@ impl Lane {
         life: [0.; N],
         open: false,
         touch: [[0.; N]; 4],
+        shaped: false,
+        level: [1.; N],
+        sides: [[1.; N]; 2],
         velocity: 0.,
         release: 0.,
         random: 0.,
@@ -400,6 +459,14 @@ pub struct Engine {
     touches: [Touch; 128],
     /// Some node reads them.
     touchy: bool,
+    /// Movements of notes in the next block, and where they are for every key.
+    moved: Vec<notes::Touch>,
+    feels: [[f32; 5]; 128],
+    bent: [u8; 128],
+    /// Lanes that the patch takes from its Expression nodes, as bits. They are
+    /// left to it. Of the others, pitch moves the note, and pressure, gain and
+    /// pan set the level of its voices.
+    own: u8,
     now: Now,
     /// Frames in the last run, for signals that arrive late.
     before: usize,
@@ -496,9 +563,10 @@ fn groups(count: usize, plan: &Plan) -> Vec<(Vec<usize>, bool)> {
     .collect()
 }
 /// By node position, whether it has to work on both sides.
-fn sides(p: &Patch, plan: &Plan, voiced: &[bool]) -> Vec<bool> {
-    // Copies of a wide stack are panned where voices are summed.
-    let spread = p.stack > 1 && p.spread > 0.;
+fn sides(p: &Patch, plan: &Plan, voiced: &[bool], pans: bool) -> Vec<bool> {
+    // Copies of a wide stack and notes with a curve of pan are placed where
+    // voices are summed.
+    let spread = p.stack > 1 && p.spread > 0. || pans;
     let mut out: Vec<bool> = p
         .nodes
         .iter()
@@ -524,7 +592,13 @@ fn sides(p: &Patch, plan: &Plan, voiced: &[bool]) -> Vec<bool> {
 }
 
 impl Engine {
+    #[cfg(test)]
     pub fn new(patch: &Patch, bpm: u32) -> Result<Self> {
+        Self::wide(patch, bpm, false)
+    }
+    /// `pans` makes room for notes that move from side to side, which costs
+    /// work and changes nothing for others.
+    pub fn wide(patch: &Patch, bpm: u32, pans: bool) -> Result<Self> {
         patch.check()?;
         ensure!(bpm > 0, "Tempo must be above zero");
         let active = patch.active();
@@ -556,6 +630,10 @@ impl Engine {
             last: None,
             touches: [Touch::default(); 128],
             touchy: false,
+            moved: Vec::with_capacity(if active { MOVES } else { 0 }),
+            feels: [STILL; 128],
+            bent: [0; 128],
+            own: 0,
             now: Now {
                 frame: 0,
                 start: 0.,
@@ -590,7 +668,7 @@ impl Engine {
         }
         let plan = patch.plan().context("Loop without a delay")?;
         let voiced = patch.voices_of(&plan);
-        let stereo = sides(patch, &plan, &voiced);
+        let stereo = sides(patch, &plan, &voiced, pans);
         let mut place = vec![0; patch.nodes.len()];
         let mut base = 0;
         for (group, looped) in groups(patch.nodes.len(), &plan) {
@@ -627,6 +705,10 @@ impl Engine {
         for p in &mut out.procs {
             p.wires.sort_by_key(|w| w.input);
             p.keyed |= p.patched & 1 == 0;
+            if p.kind == Kind::Expression && p.on {
+                // Its outputs are pitch, pressure, timbre and pan.
+                out.own |= p.used as u8 & 7 | (p.used as u8 >> 3 & 1) << 4;
+            }
         }
         let ends = plan.order.iter().map(|&i| place[i]);
         out.ends = ends
@@ -741,6 +823,8 @@ impl Engine {
         self.outs.fill([0.; N]);
         self.voices.fill(Voice::default());
         self.held = [0; 128];
+        (self.feels, self.bent) = ([STILL; 128], [0; 128]);
+        self.moved.clear();
         self.serial = 0;
         self.last = None;
         self.now.since = 0;
@@ -798,6 +882,7 @@ impl Engine {
         self.serial = old.serial;
         self.last = old.last;
         self.touches = old.touches;
+        (self.feels, self.bent) = (old.feels, old.bent);
         self.now.since = old.now.since;
         (self.now.bpm, self.now.origin) = (old.now.bpm, old.now.origin);
         (self.now.meter, self.now.bar) = (old.now.meter, old.now.bar);
@@ -899,6 +984,30 @@ impl Engine {
             (v.touch, v.age) = (touch, 0.);
         }
     }
+    /// What held notes do in the block that `process` gets next, in the order
+    /// of its frames.
+    pub(in crate::audio) fn follow(&mut self, moves: &[notes::Touch]) {
+        if !self.active {
+            return;
+        }
+        let room = self.moved.capacity() - self.moved.len();
+        self.moved
+            .extend_from_slice(&moves[..moves.len().min(room)]);
+        if let Some(old) = &mut self.old {
+            old.follow(moves);
+        }
+    }
+    fn feel(&mut self, t: notes::Touch) {
+        let (key, lane) = (t.key as usize & 127, t.lane as usize);
+        self.feels[key][lane] = t.value;
+        self.bent[key] |= 1 << lane;
+        let frames = SMOOTH * self.times;
+        for v in self.voices.iter_mut().filter(|v| v.gate && v.key == t.key) {
+            // Where a note begins there is nothing to smooth.
+            let frames = if v.age == 0. { 0 } else { frames };
+            v.feel.head(lane, t.value, frames);
+        }
+    }
     /// Let go of a key at some speed, 0 to 1.
     pub fn release(&mut self, key: u8, velocity: f32) {
         for v in self.voices.iter_mut().filter(|v| v.key == key) {
@@ -919,9 +1028,17 @@ impl Engine {
                 let newest = (0..128u8).max_by_key(|&k| self.held[k as usize]);
                 let newest = newest.filter(|&k| self.held[k as usize] > 0);
                 if let (true, true, Some(k)) = (v.gate, v.key == key, newest) {
+                    let (feels, bent) = (self.feels[k as usize], self.bent[k as usize]);
                     for v in &mut self.voices {
                         v.key = k;
                         v.target = pitch(k);
+                        // It moves on to where that key's curves are.
+                        for lane in 0..5 {
+                            if (v.feel.bent | bent) & 1 << lane != 0 {
+                                v.feel.head(lane, feels[lane], SMOOTH * self.times);
+                            }
+                        }
+                        v.feel.bent = bent;
                     }
                     self.last = Some(pitch(k));
                     return;
@@ -936,6 +1053,7 @@ impl Engine {
         }
         self.serial += 1;
         self.held[key as usize] = self.serial;
+        (self.feels[key as usize], self.bent[key as usize]) = (STILL, 0);
         for copy in 0..self.stack as u8 {
             self.start(key, velocity, copy, frame);
         }
@@ -990,6 +1108,7 @@ impl Engine {
             offset,
             gain,
             touch: self.touches[key as usize],
+            feel: Feel::NONE,
             age: 0.,
         };
     }
@@ -1031,6 +1150,7 @@ impl Engine {
         }
         self.now.tempo = self.now.bpm as f64 / (60. * RATE as f64);
         let mut events = events.iter().peekable();
+        let mut moved = 0;
         let frames = pcm.len() / 2;
         let grid = N / self.times;
         let mut i = 0;
@@ -1039,10 +1159,17 @@ impl Engine {
             while let Some(&(_, key, velocity)) = events.next_if(|e| e.0 as usize <= i) {
                 self.note(key, velocity, at);
             }
+            while let Some(&t) = self.moved.get(moved).filter(|t| t.at as usize <= i) {
+                moved += 1;
+                self.feel(t);
+            }
             // Runs end at fixed frames, wherever the block began.
             let mut n = (frames - i).min(grid - (at % grid as u64) as usize);
             if let Some(e) = events.peek() {
                 n = n.min(e.0 as usize - i);
+            }
+            if let Some(t) = self.moved.get(moved) {
+                n = n.min(t.at as usize - i);
             }
             if !self.calm() {
                 n = 1;
@@ -1063,6 +1190,7 @@ impl Engine {
             self.run(&mut pcm[i * 2..(i + n) * 2], whole);
             i += n;
         }
+        self.moved.clear();
         // An offset past the end still counts, or a release could be lost.
         let end = frame.wrapping_add(frames as u64);
         for &(_, key, velocity) in events {
@@ -1205,17 +1333,40 @@ impl Engine {
             if self.touchy {
                 let t = &v.touch;
                 for i in 0..n {
-                    let at = v.age / self.times as f32;
+                    let at = (v.age + i as f32) / self.times as f32;
                     let x = if t.frames > 0. {
                         (at / t.frames).min(1.)
                     } else {
                         1.
                     };
-                    v.age += 1.;
                     l.touch[0][i] = t.bend + t.slide * x;
                     l.touch[1][i] = t.pressure * x;
                     l.touch[2][i] = t.timbre;
                     l.touch[3][i] = t.pan;
+                }
+            }
+            v.age += n as f32;
+            // Curves of pressure, gain and pan that the patch leaves alone.
+            l.shaped = v.feel.bent & !self.own & 0b11010 != 0;
+            if v.feel.bent != 0 {
+                let (bent, own) = (v.feel.bent, self.own);
+                for i in 0..n {
+                    let [pitch, pressure, timbre, gain, pan] = v.feel.now;
+                    if bent & !own & 1 != 0 {
+                        l.pitch[i] += pitch / 12.;
+                    }
+                    let push = if own & 2 == 0 { pressure } else { 0. };
+                    l.level[i] = gain * (1. + push);
+                    let pan_out = if own & 16 == 0 { pan } else { 0. };
+                    l.sides[0][i] = 1. - pan_out.max(0.);
+                    l.sides[1][i] = 1. + pan_out.min(0.);
+                    let values = [pitch / 12., pressure, timbre, pan];
+                    for (k, (lane, x)) in [0, 1, 2, 4].into_iter().zip(values).enumerate() {
+                        if bent & 1 << lane != 0 {
+                            l.touch[k][i] = x;
+                        }
+                    }
+                    v.feel.step();
                 }
             }
             l.open = v.gate;
@@ -1381,7 +1532,22 @@ impl Engine {
                     if w.voiced && !p.voiced {
                         for &s in &self.live {
                             let x = &self.outs[from + s * w.width];
-                            let life = &self.lanes[s].life;
+                            let lane = &self.lanes[s];
+                            let life = &lane.life;
+                            if lane.shaped {
+                                let amount = w.amount * self.voices[s].gain[ch];
+                                let level = |i: usize| {
+                                    let side = if chans > 1 { lane.sides[ch][i] } else { 1. };
+                                    amount * life[i] * lane.level[i] * side
+                                };
+                                if w.late {
+                                    let last = if a == 0 { self.before } else { a };
+                                    to[a] += x[last - 1] * level(a);
+                                } else {
+                                    (a..b).for_each(|i| to[i] += x[i] * level(i));
+                                }
+                                continue;
+                            }
                             let amount = if self.stack > 1 {
                                 w.amount * self.voices[s].gain[ch]
                             } else {

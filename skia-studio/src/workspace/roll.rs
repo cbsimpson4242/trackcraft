@@ -3,8 +3,8 @@
 //! its `Frame` with this module, so what is drawn is exactly what can be grabbed.
 use super::*;
 use crate::{
-    session::PPQ,
-    studio::roll::{level, place, plural, Area, Frame, Key, Part, Roll, Zone},
+    session::{expression::Lane, PPQ},
+    studio::roll::{level, place, plural, Area, Frame, Key, Part, Roll, Way, Zone},
 };
 
 const GUTTER: f32 = 52.;
@@ -15,7 +15,7 @@ const THUMB: f32 = 9.;
 const CLOSE: f64 = 6.;
 
 /// Key list, shown over the notes. Keys come from the registry.
-const KEYS: [Line; 40] = [
+const KEYS: [Line; 48] = [
     (
         &["notes.left", "notes.right", "notes.up", "notes.down"],
         "Move the note cursor",
@@ -96,6 +96,48 @@ const KEYS: [Line; 40] = [
         "Coarser or finer grid",
     ),
     (&["edit.snap"], "Snap to grid"),
+    (
+        &["notes.lane-next", "notes.lane-previous"],
+        "Expression lanes",
+    ),
+    (
+        &["notes.point-next", "notes.point-previous"],
+        "Next or previous point",
+    ),
+    (
+        &["notes.point-join-next", "notes.point-join-previous"],
+        "Add next or previous point",
+    ),
+    (
+        &["notes.point-add", "notes.point-remove", "notes.curve-clear"],
+        "Add, remove, clear points",
+    ),
+    (
+        &[
+            "notes.point-raise",
+            "notes.point-lower",
+            "notes.point-earlier",
+            "notes.point-later",
+        ],
+        "Move points",
+    ),
+    (
+        &[
+            "notes.point-raise-fine",
+            "notes.point-lower-fine",
+            "notes.point-earlier-fine",
+            "notes.point-later-fine",
+        ],
+        "Move points finely",
+    ),
+    (
+        &["notes.curve-larger", "notes.curve-smaller"],
+        "Scale the curve",
+    ),
+    (
+        &["notes.pitch-wider", "notes.pitch-closer"],
+        "Range of the pitch lane",
+    ),
     (&["notes.zoom-in", "notes.zoom-out"], "Zoom time"),
     (&["notes.taller", "notes.shorter"], "Zoom keys"),
     (&["notes.scroll-left", "notes.scroll-right"], "Scroll time"),
@@ -146,9 +188,19 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let gw = (w - x - THUMB - PANE - 34.).max(60.);
     let foot = y + h - 6. - THUMB;
     let lane_h = (h * 0.21).clamp(30., 72.);
+    // The expression lane takes its room from the notes.
+    let feel = roll.feel.lane.map(|_| {
+        let h = (h * 0.27).clamp(40., 110.);
+        Area {
+            x,
+            y: foot - 3. - h,
+            w: gw,
+            h,
+        }
+    });
     let lane = Area {
         x,
-        y: foot - 3. - lane_h,
+        y: feel.map_or(foot, |a| a.y) - 3. - lane_h,
         w: gw,
         h: lane_h,
     };
@@ -175,6 +227,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     rows(d, roll, &f, c, drums, root);
     notes(d, roll, &f, c, drums);
     velocities(d, roll, &f, lane, c, v.playing);
+    if let Some(a) = feel {
+        expression(d, roll, &f, a, c, v.playing);
+    }
     overlay(d, roll, &f);
     playhead(d, roll, &f, grid, v.playing);
     keyboard(d, v, &f, c, drums, root);
@@ -188,6 +243,43 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
 
     put(d, Part::Grid, grid);
     put(d, Part::Velocity, lane);
+    // The way to the expression lane, below the word for the velocities.
+    let more = Area {
+        x: 12.,
+        y: lane.y + lane.h - 15.,
+        w: GUTTER - 4.,
+        h: 15.,
+    };
+    let action = Action::Roll(Part::Do(Key::Feel(Way::Lane(1))));
+    let on = feel.is_some();
+    key(
+        d,
+        more.x,
+        more.y,
+        more.w,
+        more.h,
+        on,
+        0x4A1F1B,
+        heat(v, action),
+    );
+    let ink = if on { HOT } else { TEXT };
+    d.center(
+        more.x + more.w / 2.,
+        more.y + more.h / 2.,
+        9.,
+        "Curves",
+        ink,
+    );
+    d.hit(action, more.x, more.y, more.w, more.h);
+    if let Some(a) = feel {
+        put(d, Part::Feel, a);
+        let label = Area {
+            x: 12.,
+            w: GUTTER - 2.,
+            ..a
+        };
+        put(d, Part::Do(Key::Feel(Way::Lane(1))), label);
+    }
     put(d, Part::Ruler, head);
     let time = Area {
         x,
@@ -334,6 +426,144 @@ fn notes(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool) {
     }
     if let Some(n) = roll.ghost() {
         note(d, f, &n, c, drums, true, None);
+    }
+    if f.row >= 8. {
+        for i in 0..roll.notes().len() {
+            let n = roll.shown(i);
+            if seen(&n) {
+                bend(d, roll, f, i, &n);
+            }
+        }
+    }
+    d.restore();
+}
+/// What a note does with its pitch, over the rows it goes through. A semitone
+/// is a row.
+fn bend(d: &mut Draw<'_>, roll: &Roll, f: &Frame, i: usize, n: &Note) {
+    let points = roll.feel_pitch(i);
+    if points.iter().all(|p| p.1 == 0) {
+        return;
+    }
+    let (x, w) = f.bar(n);
+    let middle = f.y(n.key as i32) + f.row / 2.;
+    let place = |p: &(u16, i16)| {
+        let t = p.0 as f32 / u16::MAX as f32;
+        (x + t * w, middle - p.1 as f32 / 100. * f.row)
+    };
+    let ends = [(0, points[0].1), (u16::MAX, points[points.len() - 1].1)];
+    let first = ends.iter().take(1);
+    let way = first.chain(&points).chain(ends.iter().skip(1));
+    let way: Vec<_> = way.map(place).collect();
+    for (ink, wide) in [(INK, 3.5), (HOT, 1.5)] {
+        for s in way.windows(2) {
+            d.line(s[0].0, s[0].1, s[1].0, s[1].1, wide, ink);
+        }
+    }
+}
+/// The curves of the selected notes in the lane that is shown.
+fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing: bool) {
+    let Some(lane) = roll.feel.lane else { return };
+    let (ux, uy) = d.unit();
+    d.text(14., a.y + 8., 10., lane.name(), TEXT);
+    let (low, high) = roll.feel_range();
+    let brief = |v: i16| match lane {
+        Lane::Pitch => format!("{:+}", v / 100),
+        Lane::Pan if v < 0 => "L".into(),
+        Lane::Pan => "R".into(),
+        _ => format!("{}%", v / 10),
+    };
+    if a.h >= 56. {
+        d.right(a.x - 4., a.y + 22., 9., &brief(high), MID);
+        d.right(a.x - 4., a.y + a.h - 6., 9., &brief(low), MID);
+    }
+    d.clip(a.x, a.y, a.w, a.h);
+    d.rect(a.x, a.y, a.w, a.h, 0., 0x0A0A0B);
+    let end = f.x(roll.ticks() as f64).min(a.x + a.w);
+    d.rect(a.x, a.y, end - a.x, a.h, 0., 0x17171A);
+    each_line(roll, f, |tick, x| {
+        if tick.is_multiple_of(PPQ) {
+            d.rect(x, a.y, 1., a.h, 0., mix(line_ink(tick), WELL, 0.35));
+        }
+    });
+    let shown = roll.feel_notes();
+    // Where the notes are, so it is plain what a line belongs to.
+    for &i in &shown {
+        let n = roll.shown(i);
+        let (x, w) = f.bar(&n);
+        let (l, r) = (d.px(x), d.px(x + w));
+        d.rect(l, a.y, r - l, a.h, 0., mix(0x17171A, c, 0.14));
+        d.rect(l, a.y, ux, a.h, 0., mix(0x17171A, c, 0.5));
+        d.rect(r - ux, a.y, ux, a.h, 0., mix(0x17171A, c, 0.3));
+    }
+    let rest = d.py(roll.feel_y(&a, lane.rest()));
+    d.rect(a.x, rest, end - a.x, uy, 0., 0x4A4A52);
+    playhead(d, roll, f, a, playing);
+    if shown.is_empty() {
+        let middle = a.x + a.w / 2.;
+        d.center(
+            middle,
+            a.y + a.h / 2.,
+            11.,
+            "Select notes to see and draw what they do",
+            MID,
+        );
+    }
+    for &i in &shown {
+        let points = roll.feel_curve(i);
+        let Some((first, last)) = points.first().zip(points.last()) else {
+            continue;
+        };
+        let place = |p: (u16, i16)| (f.x(roll.feel_tick(i, p.0)), roll.feel_y(&a, p.1));
+        let ends = [(0, first.1), (u16::MAX, last.1)].map(place);
+        let mut from = ends[0];
+        let way = points.iter().map(|p| place(*p)).chain([ends[1]]);
+        for to in way {
+            d.line(from.0, from.1, to.0, to.1, 1.5, mix(c, 0xFFFFFF, 0.45));
+            from = to;
+        }
+        // Crowded points of a recording stay a line until there is room.
+        let room = (ends[1].0 - ends[0].0) / points.len() as f32;
+        for p in &points {
+            let on = roll.feel_chosen((i, p.0));
+            if room < 5. && !on {
+                continue;
+            }
+            let (x, y) = place(*p);
+            let (x, y) = (d.px(x), d.py(y));
+            let size = if on { 4. } else { 3. };
+            let (w, h) = ((2. * size) * ux, (2. * size) * uy);
+            d.rect(
+                x - w / 2.,
+                y - h / 2.,
+                w,
+                h,
+                0.,
+                if on { HOT } else { TEXT },
+            );
+            d.rect(
+                x - w / 2. + ux,
+                y - h / 2. + uy,
+                w - 2. * ux,
+                h - 2. * uy,
+                0.,
+                INK,
+            );
+            if on {
+                d.rect(x - ux, y - uy, 2. * ux, 2. * uy, 0., HOT);
+            }
+        }
+    }
+    if let Some([p, q]) = roll.feel.frame() {
+        let (l, r) = (d.px(p.0.min(q.0)), d.px(p.0.max(q.0)));
+        let (t, b) = (d.py(p.1.min(q.1)), d.py(p.1.max(q.1)));
+        for (x, y, w, h) in [
+            (l, t, r - l, uy),
+            (l, b - uy, r - l, uy),
+            (l, t, ux, b - t),
+            (r - ux, t, ux, b - t),
+        ] {
+            d.rect(x, y, w, h, 0., TEXT);
+        }
     }
     d.restore();
 }
@@ -911,6 +1141,12 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             _ => String::new(),
         },
         Part::Velocity => "Drag a bar, or drag across bars for a ramp".into(),
+        Part::Feel => match roll.feel_says().filter(|_| roll.holding()) {
+            Some(says) => says,
+            None => {
+                "Draw a curve, drag points, Ctrl+drag to choose several, right-click removes".into()
+            }
+        },
         Part::Keys => match roll.point {
             Some((_, key)) => format!("Hear {}", name(key)),
             None => "Hear this key".into(),
@@ -927,6 +1163,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             Key::Help => "Show or hide the key list",
             Key::Operators => "Chance, repeats and conditions of the selected notes",
             Key::Effects => "Arpeggiator, chords, echo and other note effects",
+            Key::Feel(_) => "Next expression lane, right-click for the one before",
             _ => "Use this control",
         }
         .into(),

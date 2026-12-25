@@ -15,14 +15,20 @@ use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
 
 #[allow(dead_code)]
 pub mod bank;
+#[allow(dead_code)] // Classic keeps these but has no controllers.
+pub mod control;
 pub mod edits;
 pub mod elastic;
+#[allow(dead_code)] // Classic plays curves but does not edit them.
+pub mod expression;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
 pub mod level;
 mod media;
 #[allow(dead_code)]
 mod midi;
+#[allow(dead_code)]
+pub mod mpe;
 #[allow(dead_code)]
 pub mod notefx;
 pub mod onsets;
@@ -39,8 +45,8 @@ pub use timing::{Marker, Section};
 mod studio;
 #[allow(unused_imports)]
 pub use midi::{
-    midi_inputs, read_midi, read_sequence, write_midi, write_sequence, Beat, LiveMidi, MidiInput,
-    Recorder,
+    midi_inputs, read_midi, read_sequence, read_sequence_as, write_midi, write_sequence,
+    write_sequence_as, Beat, LiveMidi, MidiInput, Parser as Parsed, Recorder, CHANNELS,
 };
 #[allow(unused_imports)]
 pub use sequence::{
@@ -190,6 +196,9 @@ pub struct Lane {
     /// they are bent. Left out when empty, as before this field existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<crate::audio::automation::Curve>,
+    /// Where its notes come from and go to.
+    #[serde(default, skip_serializing_if = "control::Midi::is_default")]
+    pub midi: control::Midi,
 }
 
 pub struct Media {
@@ -228,11 +237,15 @@ pub struct Session {
     /// Part of the arrangement that looped playback repeats, instead of all of
     /// it. Belongs to the running program and is not saved.
     pub cycle: Option<(u64, u64)>,
+    /// Controllers that belong to this project.
+    pub mappings: Vec<control::Mapping>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mappings: Vec<control::Mapping>,
     #[serde(default, skip_serializing_if = "notefx::Play::is_default")]
     play: notefx::Play,
     #[serde(default, skip_serializing_if = "launcher::Launcher::is_default")]
@@ -302,6 +315,7 @@ impl Track {
             duck: false,
             automation: vec![],
             curves: vec![],
+            midi: Default::default(),
         };
         Self {
             lane,
@@ -482,6 +496,7 @@ impl Default for Session {
             bus_gain: 1.,
             extra_groups: vec![],
             cycle: None,
+            mappings: vec![],
         }
     }
 }
@@ -565,6 +580,7 @@ impl Session {
         );
         let (samples, banked) = bank::Listing::new(&self.tracks);
         let mut manifest = Manifest {
+            mappings: self.mappings.clone(),
             samples,
             play: self.play,
             launcher: self.launcher.clone(),
@@ -624,6 +640,7 @@ impl Session {
                 && m.routing.valid()
                 && m.play.valid()
                 && m.launcher.valid()
+                && control::valid(&m.mappings)
                 && timing::valid(&m.markers)
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
                 && m.extra_groups.len() < MAX_GROUPS
@@ -644,6 +661,7 @@ impl Session {
             bus_gain: m.bus_gain,
             extra_groups: m.extra_groups,
             cycle: None,
+            mappings: m.mappings,
         };
         for (lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");
@@ -653,6 +671,7 @@ impl Session {
                     && (-1.0..=1.0).contains(&lane.pan)
                     && lane.valid_studio_settings()
                     && lane.routing.valid()
+                    && lane.midi.valid()
                     && lane.modular.valid()
                     && lane.sound.valid()
                     && lane.plugin.as_ref().is_none_or(|p| p.params().len() <= 256

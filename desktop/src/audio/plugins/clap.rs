@@ -3,6 +3,7 @@
 use super::{
     editor::{self, View},
     helper::{fits, text, Bus, Clock, Effect, Library, Note, EDITING, LAYOUT, MAX_BUSES},
+    spread::Spread,
     *,
 };
 use std::{
@@ -115,9 +116,29 @@ struct MidiEvent {
     port: u16,
     data: [u8; 3],
 }
+#[repr(C)]
+struct ExpressionEvent {
+    header: Header,
+    what: i32,
+    note_id: i32,
+    port: i16,
+    channel: i16,
+    key: i16,
+    value: f64,
+}
 enum Played {
     Note(NoteEvent),
     Midi(MidiEvent),
+    Expression(ExpressionEvent),
+}
+impl Played {
+    fn header(&self) -> &Header {
+        match self {
+            Self::Note(e) => &e.header,
+            Self::Midi(e) => &e.header,
+            Self::Expression(e) => &e.header,
+        }
+    }
 }
 /// One block's events, each kind in time order.
 #[derive(Default)]
@@ -133,10 +154,7 @@ impl Events {
         self.order.clear();
         let mut param = 0;
         for (i, note) in self.notes.iter().enumerate() {
-            let time = match note {
-                Played::Note(e) => e.header.time,
-                Played::Midi(e) => e.header.time,
-            };
+            let time = note.header().time;
             while self
                 .params
                 .get(param)
@@ -483,10 +501,7 @@ unsafe extern "C" fn event_at(list: *const InputEvents, i: u32) -> *const Header
     match events.order.get(i as usize) {
         None => null(),
         Some(&(false, p)) => (&raw const events.params[p]).cast(),
-        Some(&(true, n)) => match &events.notes[n] {
-            Played::Note(e) => (e as *const NoteEvent).cast(),
-            Played::Midi(e) => (e as *const MidiEvent).cast(),
-        },
+        Some(&(true, n)) => events.notes[n].header(),
     }
 }
 unsafe extern "C" fn discard(_: *const OutputEvents, _: *const Header) -> Bool {
@@ -568,6 +583,9 @@ pub struct Clap {
     instrument: bool,
     /// Index and dialect of the first usable note input.
     notes: Option<(u16, u32)>,
+    touches: Vec<Touch>,
+    /// Channels of notes that move, for a plugin that only takes MIDI.
+    spread: Spread,
     active: bool,
     running: bool,
     /// Set while the plugin's editor exists.
@@ -587,6 +605,8 @@ impl Clap {
             events: Events::default(),
             instrument: false,
             notes: None,
+            touches: vec![],
+            spread: Spread::default(),
             active: false,
             running: false,
             gui: None,
@@ -766,15 +786,54 @@ fn played(note: &Note, port: u16, dialect: u32) -> Played {
             velocity: f64::from(note.velocity) / 127.,
         })
     } else {
-        Played::Midi(MidiEvent {
-            header: header(size_of::<MidiEvent>(), 10),
-            port,
-            data: [if on { 0x90 } else { 0x80 }, note.key, note.velocity],
-        })
+        let status = if on { 0x90 } else { 0x80 };
+        Played::Midi(midi(note.at, port, [status, note.key, note.velocity]))
     }
+}
+fn midi(at: u16, port: u16, data: [u8; 3]) -> MidiEvent {
+    MidiEvent {
+        header: Header {
+            size: size_of::<MidiEvent>() as u32,
+            time: at.into(),
+            space: 0,
+            kind: 10,
+            flags: 0,
+        },
+        port,
+        data,
+    }
+}
+fn expressed(t: &Touch, port: u16) -> Played {
+    let value = t.value as f64;
+    let (what, value) = match t.lane {
+        Lane::Gain => (0, value.clamp(1e-6, 4.)),
+        Lane::Pan => (1, (value + 1.) / 2.),
+        Lane::Pitch => (2, value.clamp(-120., 120.)),
+        Lane::Timbre => (5, (value + 1.) / 2.),
+        Lane::Pressure => (6, value.clamp(0., 1.)),
+    };
+    Played::Expression(ExpressionEvent {
+        header: Header {
+            size: size_of::<ExpressionEvent>() as u32,
+            time: t.at.into(),
+            space: 0,
+            kind: 4,
+            flags: 0,
+        },
+        what,
+        note_id: -1,
+        port: port as i16,
+        channel: 0,
+        key: t.key.into(),
+        value,
+    })
 }
 
 impl Effect for Clap {
+    fn express(&mut self, touches: &[Touch]) {
+        self.touches.extend_from_slice(touches);
+    }
+
     fn instrument(&self) -> bool {
         self.instrument
     }
@@ -795,7 +854,24 @@ impl Effect for Clap {
         if let Some((port, dialect)) = self.notes {
             let list = &mut self.events.notes;
             list.clear();
-            list.extend(notes.iter().map(|n| played(n, port, dialect)));
+            let touches = std::mem::take(&mut self.touches);
+            if dialect == MIDI_NOTES && (self.spread.on() || !touches.is_empty()) {
+                self.spread.run(notes, &touches, |at, data| {
+                    let mut e = midi(at, port, [0; 3]);
+                    e.data[..data.len()].copy_from_slice(data);
+                    list.push(Played::Midi(e));
+                });
+            } else {
+                // An attack comes ahead of what its note starts with.
+                let mut touches = touches.iter().peekable();
+                for n in notes {
+                    while let Some(t) = touches.next_if(|t| t.at < n.at) {
+                        list.push(expressed(t, port));
+                    }
+                    list.push(played(n, port, dialect));
+                }
+                list.extend(touches.map(|t| expressed(t, port)));
+            }
         }
         let fixed = (1i64 << 31) as f64;
 

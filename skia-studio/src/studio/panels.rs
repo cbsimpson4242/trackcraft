@@ -67,6 +67,7 @@ impl Studio {
     pub(super) fn replace_session(&mut self, mut next: Self) {
         next.library = std::mem::take(&mut self.library);
         next.desk = std::mem::take(&mut self.desk);
+        next.control = std::mem::take(&mut self.control);
         next.panel.io = self.panel.io.clone();
         next.panel.output_rate = self.panel.output_rate;
         next.panel.compensation = self.panel.compensation;
@@ -231,6 +232,7 @@ impl Studio {
                 }
                 tracks.push(track);
             }
+            self.returned(&mut tracks);
             let base = self.now.clone();
             self.now.track = self.now.session.tracks.len();
             self.now.clip = 0;

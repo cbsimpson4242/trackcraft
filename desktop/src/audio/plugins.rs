@@ -15,15 +15,21 @@
 //! Instruments receive sample-accurate notes on one channel. Their mono or stereo
 //! main output is heard and further outputs are discarded.
 //!
+//! Notes with curves are followed while they are held, as note expressions, or
+//! as channels of their own in a plugin that takes MIDI or maps it.
+//!
 //! Limits: 48 kHz, blocks of 1 to 256 frames, stereo main output, and for effects
-//! a stereo main input. There are no note expressions, MIDI controllers or
-//! sidechain feeds. Automated parameters arrive with their frame within the
+//! a stereo main input. There are no MIDI controllers or sidechain feeds. Automated parameters arrive with their frame within the
 //! block, at most sixteen frames apart while they move.
 //! [`Plugin::edit`] shows a plugin's own editor in an X11 window that belongs to
 //! another child. Floating CLAP editors and display scaling are not supported.
 //! Latency is reported but not compensated, tails end with the arrangement, at
 //! most 256 parameters are listed and plugin state is limited to 1 MiB.
-use super::automation::{Dial, Line, Visit};
+use super::{
+    automation::{Dial, Line, Visit},
+    notes::Touch,
+};
+use crate::session::{control::Book, expression::Lane};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -43,6 +49,7 @@ use std::{
 mod clap;
 mod editor;
 mod helper;
+mod spread;
 #[cfg(test)]
 mod tests;
 mod vst3;
@@ -56,6 +63,8 @@ const MAX_MESSAGE: usize = 4 << 20;
 const MAX_CLASSES: usize = 64;
 /// Note events in one block.
 const MAX_NOTES: usize = 4096;
+/// Movements of notes in one block.
+const MAX_TOUCHES: usize = 16384;
 /// Parameter changes in one block.
 const MAX_CHANGES: usize = MAX_PARAMS * MAX_FRAMES;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 20 });
@@ -102,6 +111,9 @@ pub struct Plugin {
     /// Makes sound from notes. Left out of effects, so their documents are unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     instrument: bool,
+    /// Pages of remote controls, where they are not the usual ones.
+    #[serde(default, skip_serializing_if = "Book::is_empty")]
+    pub remotes: Book,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -212,6 +224,7 @@ impl Plugin {
         let mut host = Host::open(self)?;
         host.process(&mut [0.; 2 * MAX_FRAMES])?;
         host.snapshot(self.path.clone(), self.id.clone(), self.label.clone())
+            .map(|p| self.lend(p))
     }
 
     /// Shows the plugin's own editor in a separate window and returns the edited
@@ -234,6 +247,15 @@ impl Plugin {
             host.process(&mut [0.; 2 * MAX_FRAMES])?;
         }
         host.snapshot(self.path.clone(), self.id.clone(), self.label.clone())
+            .map(|p| self.lend(p))
+    }
+
+    /// Its own pages for another state of it.
+    fn lend(&self, p: Plugin) -> Plugin {
+        Plugin {
+            remotes: self.remotes.clone(),
+            ..p
+        }
     }
 
     fn inspect(path: &Path, only: Option<&str>, first: bool) -> Result<Vec<Plugin>> {
@@ -544,6 +566,17 @@ impl Host {
     /// An instrument replaces `pcm`. Pass silence: the few instruments with a
     /// stereo main input, such as vocoders, process what `pcm` contains.
     pub fn process_notes(&mut self, pcm: &mut [f32], events: &[(u16, u8, u8)]) -> Result<()> {
+        self.process_touched(pcm, events, &[])
+    }
+
+    /// As [`Self::process_notes`], with what the held notes do meanwhile, in
+    /// time order.
+    pub fn process_touched(
+        &mut self,
+        pcm: &mut [f32],
+        events: &[(u16, u8, u8)],
+        touches: &[Touch],
+    ) -> Result<()> {
         ensure!(
             pcm.len().is_multiple_of(2) && (1..=MAX_FRAMES).contains(&(pcm.len() / 2)),
             "Plugin blocks must have 1 to 256 stereo frames"
@@ -567,6 +600,24 @@ impl Host {
         let message = &mut self.message;
         message.clear();
         let frames = pcm.len() / 2;
+        // Whatever moves goes ahead of all that, before the operation it is
+        // meant for.
+        let touches = &touches[..touches.len().min(MAX_TOUCHES)];
+        let touched = !touches.is_empty() && self.instrument;
+        if touched {
+            message.extend((touches.len() as u32).to_ne_bytes());
+            for t in touches {
+                message.extend(t.at.to_ne_bytes());
+                message.extend([t.key, t.lane as u8]);
+                message.extend(t.value.to_ne_bytes());
+            }
+            message.push(if self.dials.is_empty() {
+                helper::PROCESS
+            } else {
+                helper::AUTOMATE
+            });
+        }
+        let head = message.len();
         let op = if self.dials.is_empty() {
             helper::PROCESS
         } else {
@@ -582,9 +633,10 @@ impl Host {
                     }
                 }
             }
-            message[..4].copy_from_slice(&count.to_ne_bytes());
+            message[head..head + 4].copy_from_slice(&count.to_ne_bytes());
             helper::AUTOMATE
         };
+        let op = if touched { helper::EXPRESS } else { op };
         self.frame += frames as u64;
         message.extend((events.len() as u32).to_ne_bytes());
         let mut add = |&(at, key, velocity): &(u16, u8, u8)| {
@@ -674,6 +726,7 @@ impl Host {
             params,
             state,
             instrument: self.instrument,
+            remotes: Book::default(),
         })
     }
 }

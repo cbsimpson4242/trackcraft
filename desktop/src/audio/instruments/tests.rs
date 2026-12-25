@@ -1056,7 +1056,12 @@ fn notes_follow_their_expression() {
     let p = plain(Kind::Polysynth).with(&[("osc1.shape", 0.), ("touch.timbre_cutoff", 0.)]);
     let with = |p: &Patch, lane: Lane, from: f32, to: f32, frames: u32| {
         let mut curves = still();
-        curves[lane as usize] = Curve { from, to, frames };
+        curves[lane as usize] = Curve {
+            from,
+            to,
+            frames,
+            path: None,
+        };
         let act = Act::On {
             key: 69,
             velocity: 100,
@@ -1099,6 +1104,7 @@ fn notes_follow_their_expression() {
             from: 0.,
             to: -12.,
             frames: 2_400,
+            path: None,
         },
     );
     let events = [

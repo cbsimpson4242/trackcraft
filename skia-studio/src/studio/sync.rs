@@ -15,7 +15,6 @@ use crate::session::{launcher::Lap, Beat, Section};
 use audio::performance::{Clock, Waiting};
 use std::{
     collections::VecDeque,
-    fs::File,
     io::Write,
     sync::{mpsc, Arc, Mutex},
     time::Duration,
@@ -44,7 +43,7 @@ fn frame_of(map: &[Section], beat: f64) -> f64 {
 
 /// The audio clock seen through its callbacks. They come in blocks and a
 /// little late now and then, so a second-order loop follows their average.
-struct Glide {
+pub(super) struct Glide {
     frame: f64,
     /// Seconds after `base` when that frame was due.
     at: f64,
@@ -55,7 +54,7 @@ struct Glide {
 }
 impl Glide {
     const NOMINAL: f64 = 1. / RATE as f64;
-    fn new(frame: f64, at: Instant) -> Self {
+    pub fn new(frame: f64, at: Instant) -> Self {
         Self {
             frame,
             at: 0.,
@@ -65,7 +64,7 @@ impl Glide {
             heard: at,
         }
     }
-    fn update(&mut self, frame: f64, at: Instant) {
+    pub fn update(&mut self, frame: f64, at: Instant) {
         let n = frame - self.frame;
         if n == 0. {
             return;
@@ -88,9 +87,18 @@ impl Glide {
         let rate = self.per_frame + w * w * error / n;
         self.per_frame = rate.clamp(Self::NOMINAL * 0.99, Self::NOMINAL * 1.01);
     }
-    fn when(&self, frame: f64) -> Instant {
+    pub fn when(&self, frame: f64) -> Instant {
         let t = self.at + (frame - self.frame) * self.per_frame;
         self.base + Duration::from_secs_f64(t.max(0.))
+    }
+    /// The frame that is due at some moment.
+    pub fn frame_at(&self, at: Instant) -> f64 {
+        let t = at.saturating_duration_since(self.base).as_secs_f64();
+        self.frame + (t - self.at) / self.per_frame
+    }
+    /// The device still asks for audio.
+    pub fn alive(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.heard).as_millis() < 250
     }
 }
 
@@ -215,7 +223,7 @@ impl Sync {
     pub fn enabled(&self) -> bool {
         self.orders.is_some()
     }
-    fn open(&mut self, port: impl Write + Send + 'static) -> Result<()> {
+    pub fn open(&mut self, port: impl Write + Send + 'static) -> Result<()> {
         self.disconnect();
         let (tx, rx) = mpsc::channel();
         let failed = self.failed.clone();
@@ -439,9 +447,12 @@ impl Follower {
 
 impl Studio {
     pub(super) fn sync_toggle(&mut self) -> Result<()> {
-        use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
         if self.sync.enabled() {
             self.sync.disconnect();
+            for s in self.control.ports.setups.values_mut() {
+                s.roles.clock_out = false;
+            }
+            self.control_store();
             self.status = "MIDI clock and pad feedback off".into();
             return Ok(());
         }
@@ -449,24 +460,17 @@ impl Studio {
             !self.following(),
             "Turn off Clock in first, or two clocks chase each other"
         );
-        let path = self
-            .midi
-            .port
-            .as_ref()
-            .context("Choose a duplex MIDI port on F4 first")?;
-        ensure!(
-            path.metadata()?.file_type().is_char_device(),
-            "MIDI port disconnected"
-        );
-        let port: File = std::fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(0o4000)
-            .open(path)
-            .context("Port has no writable MIDI output")?;
-        self.sync.open(port)?;
-        if let Some(p) = &self.play {
-            self.sync.play(p.clock());
+        let ports = &mut self.control.ports;
+        if !ports.setups.values().any(|s| s.roles.clock_out) {
+            // The port that the notes come from, as it always was.
+            let notes = ports.with_role(|r| r.notes);
+            let first = notes.into_iter().next();
+            let port = first.context("Choose a duplex MIDI port on F4 first")?;
+            ports.setup_mut(&port).roles.clock_out = true;
+            self.control_store();
         }
+        self.control_connect()?;
+        ensure!(self.sync.enabled(), "Port has no writable MIDI output");
         self.status = "MIDI clock on • channel 16 CC 16–31 shows active scenes".into();
         Ok(())
     }
@@ -491,6 +495,10 @@ impl Studio {
     }
     pub(super) fn follow_toggle(&mut self) -> Result<()> {
         if self.sync.follower.take().is_some() {
+            for s in self.control.ports.setups.values_mut() {
+                s.roles.clock_in = false;
+            }
+            self.control_store();
             self.status = "Clock in off • the transport is its own again".into();
             return Ok(());
         }
@@ -498,16 +506,28 @@ impl Studio {
             !self.sync.enabled(),
             "Turn off the clock output first, or two clocks chase each other"
         );
-        self.midi_ready()?;
+        let ports = &self.control.ports;
+        if ports.with_role(|r| r.clock_in).is_empty() {
+            // From the port that the notes come from, as it always was.
+            self.midi_ready()?;
+            let ports = &mut self.control.ports;
+            let first = ports.with_role(|r| r.notes).into_iter().next();
+            let port = first.context("Choose a MIDI input on F4 first")?;
+            ports.setup_mut(&port).roles.clock_in = true;
+            self.control_store();
+        }
         // Whatever came before is old news.
         self.midi_beats();
+        self.follow_begin();
+        self.status =
+            "Clock in on • start, stop, tempo and position come from the MIDI input".into();
+        Ok(())
+    }
+    pub(super) fn follow_begin(&mut self) {
         self.sync.follower = Some(Follower {
             lag: 0.05,
             ..Follower::default()
         });
-        self.status =
-            "Clock in on • start, stop, tempo and position come from the MIDI input".into();
-        Ok(())
     }
     fn follow_tick(&mut self) -> Result<()> {
         if self.sync.follower.is_none() {

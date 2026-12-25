@@ -7,6 +7,7 @@ use super::*;
 use session::{
     notefx::{Act, Chain, Engine, Event, Time, PPQ_TIME},
     LiveMidi::{self, *},
+    CHANNELS,
 };
 mod player;
 #[cfg(test)]
@@ -38,8 +39,8 @@ struct Bank {
     fall: f32,
     voices: [Voice; 32],
     count: usize,
-    pedal: [bool; 16],
-    bend: [i16; 16],
+    pedal: [bool; CHANNELS],
+    bend: [i16; CHANNELS],
     player: Option<Box<Player>>,
 }
 impl Bank {
@@ -58,8 +59,8 @@ impl Bank {
             fall: pole(0.004),
             voices: Default::default(),
             count: 0,
-            pedal: [false; 16],
-            bend: [0; 16],
+            pedal: [false; CHANNELS],
+            bend: [0; CHANNELS],
             player: None,
         }
     }
@@ -76,7 +77,7 @@ impl Bank {
                     .find(|v| v.ch == channel && v.key == key && v.held)
                 {
                     v.held = false;
-                    v.released = !self.pedal[channel as usize];
+                    v.released = !self.pedal[channel as usize % CHANNELS];
                 }
             }
             On {
@@ -95,13 +96,13 @@ impl Bank {
                     held: true,
                     ..Voice::default()
                 };
-                v.tune(self.bend[channel as usize], self.rate);
+                v.tune(self.bend[channel as usize % CHANNELS], self.rate);
                 self.voices[self.count] = v;
                 self.count += 1;
             }
             _ => {
                 if let Bend { channel, value } = msg {
-                    self.bend[channel as usize] = value;
+                    self.bend[channel as usize % CHANNELS] = value;
                 }
                 if let Control {
                     channel,
@@ -109,7 +110,7 @@ impl Bank {
                     value,
                 } = msg
                 {
-                    self.pedal[channel as usize] = value >= 64;
+                    self.pedal[channel as usize % CHANNELS] = value >= 64;
                 }
                 for v in &mut self.voices[..self.count] {
                     match msg {
@@ -121,6 +122,19 @@ impl Bank {
                         } if v.ch == channel && key.is_none_or(|k| v.key == k) => {
                             v.pressure = value as f32 / 127.
                         }
+                        Express {
+                            channel,
+                            key,
+                            lane,
+                            value,
+                        } if v.ch == channel && v.key == key => match lane {
+                            instruments::Lane::Pitch => {
+                                let key = key as f32 - 69. + value as f32 / 100.;
+                                v.inc = 440. / self.rate * 2f32.powf(key / 12.);
+                            }
+                            instruments::Lane::Pressure => v.pressure = value as f32 / 1000.,
+                            _ => {}
+                        },
                         Control {
                             channel,
                             control: 64,
@@ -190,7 +204,7 @@ struct Effects {
     now: Time,
     serial: u64,
     keys: Vec<Key>,
-    pedal: [bool; 16],
+    pedal: [bool; CHANNELS],
     input: Vec<Event>,
     sounding: Vec<(u64, u8, u8)>,
 }
@@ -203,7 +217,7 @@ impl Effects {
             now: 0,
             serial: 0,
             keys: Vec::with_capacity(KEYS),
-            pedal: [false; 16],
+            pedal: [false; CHANNELS],
             input: Vec::with_capacity(KEYS * 8),
             sounding: Vec::with_capacity(SOUNDING),
         }
@@ -238,7 +252,7 @@ impl Effects {
                 let Some(i) = self.keys.iter().position(mine) else {
                     return Some(msg);
                 };
-                if self.pedal[channel as usize & 15] {
+                if self.pedal[channel as usize % CHANNELS] {
                     self.keys[i].sustained = true;
                 } else {
                     let id = self.keys[i].id;
@@ -274,7 +288,7 @@ impl Effects {
                 control: 64,
                 value,
             } => {
-                self.pedal[channel as usize & 15] = value >= 64;
+                self.pedal[channel as usize % CHANNELS] = value >= 64;
                 if value < 64 {
                     self.lift(|k| k.sustained && k.channel == channel);
                 }
@@ -359,7 +373,7 @@ impl Bank {
             None => self.event(msg),
         }
     }
-    fn pedals(&self) -> [bool; 16] {
+    fn pedals(&self) -> [bool; CHANNELS] {
         self.player.as_ref().map_or(self.pedal, |p| p.pedal)
     }
 }
@@ -426,7 +440,7 @@ impl Reader {
             } else if let Some(next) = &mut next {
                 // The effects hold sustained keys from here on.
                 next.pedal = bank.pedals();
-                for channel in 0..16 {
+                for channel in 0..CHANNELS as u8 {
                     bank.play(pedal(channel, false));
                 }
             }
@@ -454,7 +468,7 @@ impl Reader {
                 fx.keys.clear();
                 fx.input.clear();
                 fx.sounding.clear();
-                fx.pedal = [false; 16];
+                fx.pedal = [false; CHANNELS];
                 fx.engine.reset();
             }
             return;

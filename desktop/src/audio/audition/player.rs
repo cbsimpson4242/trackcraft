@@ -25,7 +25,7 @@ pub struct Player {
     now: u64,
     serial: u64,
     keys: Vec<Down>,
-    pub(super) pedal: [bool; 16],
+    pub(super) pedal: [bool; CHANNELS],
     /// Follows the volume of the track. None before the first frame.
     level: Option<Frame>,
 }
@@ -39,7 +39,7 @@ impl Player {
             now: 0,
             serial: 0,
             keys: Vec::with_capacity(KEYS),
-            pedal: [false; 16],
+            pedal: [false; CHANNELS],
             level: None,
         }
     }
@@ -57,7 +57,7 @@ impl Player {
     pub(super) fn reset(&mut self) {
         self.host.reset();
         self.keys.clear();
-        self.pedal = [false; 16];
+        self.pedal = [false; CHANNELS];
         self.chunk = [[0.; 2]; CHUNK];
     }
     fn tell(&mut self, channel: u8, id: u64, act: Do) {
@@ -92,7 +92,7 @@ impl Player {
                 let Some(i) = self.keys.iter().position(mine) else {
                     return;
                 };
-                if self.pedal[channel as usize & 15] {
+                if self.pedal[channel as usize % CHANNELS] {
                     self.keys[i].sustained = true;
                 } else {
                     let id = self.keys[i].id;
@@ -145,6 +145,7 @@ impl Player {
                     from: 0.,
                     to: value as f32 / 127.,
                     frames: 240,
+                    path: None,
                 };
                 for i in 0..self.keys.len() {
                     let k = &self.keys[i];
@@ -154,12 +155,27 @@ impl Player {
                     }
                 }
             }
+            Express {
+                channel,
+                key,
+                lane,
+                value,
+            } => {
+                let curve = Curve::flat(lane.plain(value as f32));
+                for i in 0..self.keys.len() {
+                    let k = &self.keys[i];
+                    if (k.channel, k.key) == (channel, key) {
+                        let id = k.id;
+                        self.tell(channel, id, Do::Shape(lane, curve));
+                    }
+                }
+            }
             Control {
                 channel,
                 control: 64,
                 value,
             } => {
-                self.pedal[channel as usize & 15] = value >= 64;
+                self.pedal[channel as usize % CHANNELS] = value >= 64;
                 if value < 64 {
                     self.lift(|k| k.sustained && k.channel == channel);
                 }

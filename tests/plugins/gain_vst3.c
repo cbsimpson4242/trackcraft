@@ -5,7 +5,11 @@
  * -DHANG spins once the normalized gain is above 0.75. -DSYNTH=0 makes an
  * instrument without audio input: every held key adds its velocity times the
  * gain on the left, and that times key / 128 on the right. It keeps its keys
- * when it is deactivated. -DSYNTH=1 adds a mono audio input. -DEDITOR adds an
+ * when it is deactivated. -DSYNTH=1 adds a mono audio input. With -DFEEL=1 its
+ * keys follow note expressions: tuning moves the key, volume and pressure set
+ * its level, pan turns down the other side, and brightness above a half adds as
+ * much to both. With -DFEEL=2 bend, pressure and brightness are parameters of
+ * each channel instead, found through the MIDI mapping. -DEDITOR adds an
  * editor, see editor.h. Between the points of a parameter queue the gain moves
  * in straight lines, as the format defines it. */
 #define _GNU_SOURCE
@@ -141,6 +145,8 @@ typedef struct {
         struct { int16_t channel, pitch; float tuning, velocity; int32_t length, noteId; } noteOn;
         struct { int16_t channel, pitch; float velocity; int32_t noteId; float tuning; } noteOff;
         struct { uint32_t size, type; const uint8_t *bytes; } data;
+        struct { int16_t channel, pitch; float pressure; int32_t noteId; } polyPressure;
+        struct { uint32_t typeId; int32_t noteId; double value; } expression;
         struct { uint32_t typeId; int32_t noteId; uint32_t textLen; const uint16_t *text; } text;
     };
 } Event;
@@ -186,14 +192,27 @@ typedef struct { BASE
 #endif
 #ifndef LAYOUT_ONLY
 #define V(type, p) (*(const type *const *)(p))
+#ifndef FEEL
+#define FEEL 0
+#endif
+static const uid feel_id = UID(0xB7F8F859u, 0x41234872u, 0x91169581u, 0x4F3721A3u), map_id = UID(0xDF0FF9F7u, 0x49B74669u, 0xB63AB732u, 0x7ADBF5E5u);
+typedef struct { uint32_t typeId; uint16_t title[128], shortTitle[128], units[128]; int32_t unitId; double normal, least, most; int32_t steps; uint32_t param; int32_t flags; } FeelInfo;
+typedef struct { BASE
+    int32_t (*getCount)(void *, int32_t, int16_t);
+    int32_t (*getInfo)(void *, int32_t, int16_t, int32_t, FeelInfo *);
+    int32_t (*toText)(void *, int32_t, int16_t, uint32_t, double, uint16_t *);
+    int32_t (*fromText)(void *, int32_t, int16_t, uint32_t, const uint16_t *, double *);
+} FeelV;
+typedef struct { BASE int32_t (*getAssignment)(void *, int32_t, int16_t, int16_t, uint32_t *); } MapV;
 
 /* The host contract is checked with a crash, which the tests would notice. */
 static void need(int ok) { if (!ok) abort(); }
 
 /* One object type serves both classes; `edit` tells them apart. */
 struct object {
-    const ComponentV *component; const ProcessorV *processor; const ControllerV *controller; const ConnectionV *connection;
+    const ComponentV *component; const ProcessorV *processor; const ControllerV *controller; const ConnectionV *connection; const FeelV *feeling; const MapV *map;
     int refs, edit, ready, active, greeted, listening; void *host, *peer, *handler; double gain, own, held[128];
+    struct { double volume, pan, tuning, brightness, pressure; } feel[128]; int channel[128];
 };
 #define FROM(field, p) ((struct object *)((char *)(p) - offsetof(struct object, field)))
 
@@ -208,6 +227,8 @@ static int32_t query(struct object *o, const uid id, void **out) {
     if ((!o->edit || both) && !memcmp(id, processor_id, 16)) *out = &o->processor;
     if ((o->edit || both) && !memcmp(id, controller_id, 16)) *out = &o->controller;
     if (!both && !memcmp(id, connection_id, 16)) *out = &o->connection;
+    if (FEEL == 1 && (o->edit || both) && !memcmp(id, feel_id, 16)) *out = &o->feeling;
+    if (FEEL == 2 && (o->edit || both) && !memcmp(id, map_id, 16)) *out = &o->map;
     if (!*out) return -1;
     o->refs++;
     return 0;
@@ -272,8 +293,15 @@ static int32_t p_can(void *p, int32_t size) { (void)p; return size; }
 static uint32_t p_latency(void *p) { (void)p; return 17; }
 static int32_t p_setup(void *p, Setup *s) { need(!FROM(processor, p)->active); return s->sampleRate != 48000 || s->maxSamplesPerBlock != 256; }
 static int32_t p_processing(void *p, uint8_t on) { (void)on; need(FROM(processor, p)->active); return 3; }
+#ifdef SYNTH
+static void rest(struct object *o, int i) { o->feel[i].volume = 1; o->feel[i].pan = o->feel[i].brightness = .5; o->feel[i].tuning = o->feel[i].pressure = 0; }
+#endif
 static int32_t p_process(void *p, Data *d) {
     struct object *o = FROM(processor, p);
+#ifdef SYNTH
+    static double moved[16][3][256];
+    if (FEEL == 2) for (int c = 0; c < 16; c++) for (int k = 0; k < 3; k++) for (int i = 0; i < 256; i++) moved[c][k][i] = -1;
+#endif
     need(o->active && d->numInputs == INPUTS && d->numOutputs == 1 && d->processContext->tempo > 0 && d->processContext->sampleRate == 48000);
     puts("console output must not reach the protocol");
     double gains[256];
@@ -283,6 +311,17 @@ static int32_t p_process(void *p, Data *d) {
     for (int32_t i = 0; i < V(ChangesV, changes)->getParameterCount(changes); i++) {
         void *q = V(ChangesV, changes)->getParameterData(changes, i);
         int32_t offset = 0, from = -1, points = V(QueueV, q)->getPointCount(q);
+#ifdef SYNTH
+        uint32_t own = V(QueueV, q)->getParameterId(q) - 1000;
+        if (FEEL == 2 && own < 64) {
+            for (int32_t k = 0; k < points; k++) {
+                double value = 0;
+                need(own / 4 && own % 4 < 3 && !V(QueueV, q)->getPoint(q, k, &offset, &value) && value >= 0 && value <= 1);
+                moved[own / 4][own % 4][offset] = value;
+            }
+            continue;
+        }
+#endif
         if (V(QueueV, q)->getParameterId(q) != 7) continue;
         double to = 0;
         need(points > 0 && V(QueueV, q)->getPoint(q, points, &offset, &to) != 0 && V(QueueV, q)->getPoint(q, -1, &offset, &to) != 0);
@@ -308,19 +347,48 @@ static int32_t p_process(void *p, Data *d) {
     V(EventsV, events)->release(events);
     int32_t next = 0, count = V(EventsV, events)->getEventCount(events), last = 0;
     for (int32_t i = 0; i < d->numSamples; i++) {
+        if (FEEL == 2) for (int c = 0; c < 16; c++) {
+            if (moved[c][0][i] >= 0) o->feel[c].tuning = (moved[c][0][i] * 16383 - 8192) / 8192 * 48;
+            if (moved[c][1][i] >= 0) o->feel[c].pressure = moved[c][1][i];
+            if (moved[c][2][i] >= 0) o->feel[c].brightness = moved[c][2][i] * 127 == 64 ? .5 : moved[c][2][i];
+        }
         for (; next < count; next++) {
             Event e;
             need(V(EventsV, events)->getEvent(events, next, &e) == 0);
             need(e.busIndex == 0 && e.sampleOffset >= last && e.sampleOffset < d->numSamples && e.ppqPosition >= d->processContext->projectTimeMusic);
             if (e.sampleOffset > i) break;
             last = e.sampleOffset;
-            need(e.type <= 1 && e.noteOn.channel == 0 && e.noteOn.pitch >= 0 && e.noteOn.pitch < 128);
-            if (e.type) need(e.noteOff.noteId == -1 && e.noteOff.velocity == 0);
-            else need(e.noteOn.noteId == -1 && e.noteOn.velocity > 0 && e.noteOn.tuning == 0);
+            if (e.type == 3 && FEEL != 2) {
+                int k = e.polyPressure.pitch;
+                need(!e.polyPressure.channel && o->held[k] > 0 && e.polyPressure.noteId == (FEEL ? k : -1));
+                o->feel[k].pressure = e.polyPressure.pressure;
+                continue;
+            }
+            if (e.type == 4) {
+                int k = e.expression.noteId;
+                double v = e.expression.value;
+                need(FEEL == 1 && k >= 0 && k < 128 && o->held[k] > 0 && v >= 0 && v <= 1);
+                if (e.expression.typeId == 0) o->feel[k].volume = v * 4;
+                else if (e.expression.typeId == 1) o->feel[k].pan = v;
+                else if (e.expression.typeId == 2) o->feel[k].tuning = (v - .5) * 240;
+                else { need(e.expression.typeId == 5); o->feel[k].brightness = v; }
+                continue;
+            }
+            need(e.type <= 1 && (FEEL == 2 || e.noteOn.channel == 0) && e.noteOn.pitch >= 0 && e.noteOn.pitch < 128);
+            if (e.type) need(e.noteOff.noteId == (FEEL == 1 ? e.noteOff.pitch : -1) && e.noteOff.velocity == 0);
+            else need(e.noteOn.noteId == (FEEL == 1 ? e.noteOn.pitch : -1) && e.noteOn.velocity > 0 && e.noteOn.tuning == 0);
             o->held[e.noteOn.pitch] = e.type ? 0 : e.noteOn.velocity;
+            o->channel[e.noteOn.pitch] = e.noteOn.channel;
+            if (!e.type && FEEL != 2) rest(o, e.noteOn.pitch);
         }
         double left = 0, right = 0;
-        for (int k = 0; k < 128; k++) { left += o->held[k]; right += o->held[k] * k / 128; }
+        for (int k = 0; k < 128; k++) {
+            if (!o->held[k]) continue;
+            int f = FEEL == 2 ? o->channel[k] : k;
+            double level = o->held[k] * o->feel[f].volume * (1 + o->feel[f].pressure), pan = 2 * o->feel[f].pan - 1, bright = 2 * o->feel[f].brightness - 1;
+            left += level * (pan > 0 ? 1 - pan : 1) + (bright > 0 ? bright : 0);
+            right += level * (k + o->feel[f].tuning) / 128 * (pan < 0 ? 1 + pan : 1) + (bright > 0 ? bright : 0);
+        }
         d->outputs[0].channelBuffers32[0][i] = (float)(left * gains[i] * 4);
         d->outputs[0].channelBuffers32[1][i] = (float)(right * gains[i] * 4);
     }
@@ -497,6 +565,28 @@ static int32_t n_notify(void *p, void *m) {
 }
 static const ConnectionV connection_v = {connection_query, connection_add, connection_release, n_connect, n_disconnect, n_notify};
 
+REFS(feeling)
+static int32_t x_count(void *p, int32_t bus, int16_t channel) { (void)p; need(!bus && !channel); return 4; }
+static int32_t x_info(void *p, int32_t bus, int16_t channel, int32_t i, FeelInfo *o) {
+    (void)p;
+    need(!bus && !channel && i >= 0 && i < 4);
+    o->typeId = i < 3 ? i : 5;
+    return 0;
+}
+static int32_t x_text(void *p, int32_t b, int16_t c, uint32_t id, double v, uint16_t *o) { (void)p; (void)b; (void)c; (void)id; (void)v; *o = 0; return 3; }
+static int32_t x_value(void *p, int32_t b, int16_t c, uint32_t id, const uint16_t *s, double *o) { (void)p; (void)b; (void)c; (void)id; (void)s; (void)o; return 3; }
+static const FeelV feel_v = {feeling_query, feeling_add, feeling_release, x_count, x_info, x_text, x_value};
+REFS(map)
+static int32_t m_get(void *p, int32_t bus, int16_t channel, int16_t cc, uint32_t *id) {
+    (void)p;
+    need(!bus && channel >= 0 && channel < 16);
+    int k = cc == 129 ? 0 : cc == 128 ? 1 : cc == 74 ? 2 : -1;
+    if (k < 0 || !channel) return 1;
+    *id = 1000 + channel * 4 + k;
+    return 0;
+}
+static const MapV map_v = {map_query, map_add, map_release, m_get};
+
 static int32_t f_query(void *p, const uid id, void **out) {
     int ok = !memcmp(id, unknown_id, 16) || !memcmp(id, factory_id, 16) || !memcmp(id, factory2_id, 16);
     *out = ok ? p : NULL;
@@ -526,7 +616,8 @@ static int32_t f_create(void *p, const char *cid, const char *id, void **out) {
     *out = NULL;
     if (!edit && memcmp(cid, effect_class, 16)) return -1;
     struct object *o = calloc(1, sizeof *o);
-    o->component = &component_v; o->processor = &processor_v; o->controller = &controller_v; o->connection = &connection_v;
+    o->component = &component_v; o->processor = &processor_v; o->controller = &controller_v; o->connection = &connection_v; o->feeling = &feel_v; o->map = &map_v;
+    for (int i = 0; i < 128; i++) { o->feel[i].volume = 1; o->feel[i].pan = o->feel[i].brightness = .5; }
     o->refs = 1;
     o->edit = edit;
     o->gain = .25;

@@ -630,6 +630,12 @@ impl Studio {
 
     // --------------------------------------------------------------- input
 
+    /// The track that a take or an overdub is on, or the selected one.
+    pub(super) fn live_listener(&self) -> usize {
+        let dub = self.live.dub.as_ref().map(|d| d.track);
+        let take = self.live.take.as_ref().map(|t| t.track);
+        dub.or(take).unwrap_or(self.now.track)
+    }
     /// One message from the controller while clips play.
     pub(super) fn live_midi(&mut self, at: Instant, message: LiveMidi) {
         if let Some(dub) = &mut self.live.dub {

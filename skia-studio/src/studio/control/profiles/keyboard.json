@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "name": "Keyboard with 8 knobs and 8 faders",
+  "notes": true,
+  "follow": true,
+  "controls": [
+    { "send": { "cc": 21 }, "count": 8, "do": "remote.value" },
+    { "send": { "cc": 41 }, "count": 8, "do": "track.volume" },
+    { "send": { "cc": 49 }, "do": "master.volume" },
+    { "send": { "cc": 51 }, "count": 8, "do": "track.mute", "light": { "off": 0, "on": 127 } },
+    { "send": { "cc": 102 }, "do": "device.previous" },
+    { "send": { "cc": 103 }, "do": "device.next" },
+    { "send": { "cc": 104 }, "do": "remote.previous" },
+    { "send": { "cc": 105 }, "do": "remote.next" },
+    { "send": { "cc": 106 }, "do": "bank.previous" },
+    { "send": { "cc": 107 }, "do": "bank.next" },
+    { "send": { "cc": 113 }, "do": "transport.loop", "light": { "off": 0, "on": 127 } },
+    { "send": { "cc": 114 }, "do": "transport.stop" },
+    { "send": { "cc": 115 }, "do": "transport.play", "light": { "off": 0, "on": 127 } },
+    { "send": { "cc": 117 }, "do": "transport.record", "light": { "off": 0, "on": 127 } }
+  ]
+}

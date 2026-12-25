@@ -1,0 +1,13 @@
+// The mapping that MIDI pads had before there were profiles: keys 36 to 51
+// launch the first sixteen scenes, and controllers 16 to 31 on channel 16 say
+// which ones play.
+{
+  "format": 1,
+  "name": "Scene keys 36 to 51",
+  "notes": true,
+  "follow": false,
+  "controls": [
+    { "send": { "note": 36 }, "count": 16, "do": "scene.launch",
+      "light": { "off": 0, "on": 127, "to": { "cc": 16, "channel": 16 } } }
+  ]
+}

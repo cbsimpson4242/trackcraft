@@ -161,6 +161,9 @@ pub struct Patch {
     pub detune: f32,
     #[serde(skip_serializing_if = "is_default")]
     pub spread: f32,
+    /// Pages of remote controls, where they are not the usual ones.
+    #[serde(skip_serializing_if = "crate::session::control::Book::is_empty")]
+    pub remotes: crate::session::control::Book,
 }
 fn is_default<T: Default + PartialEq>(x: &T) -> bool {
     *x == T::default()
@@ -181,6 +184,7 @@ impl Default for Patch {
             stack: 1,
             detune: 0.,
             spread: 0.,
+            remotes: Default::default(),
         }
     }
 }
@@ -213,6 +217,7 @@ impl Patch {
                 && (0. ..=1.).contains(&self.spread),
             "Voice settings are out of range"
         );
+        ensure!(self.remotes.valid(), "Remote controls are out of range");
         ensure!(
             (1..=MAX_STACK).contains(&self.stack) && self.slots() <= MAX_SLOTS,
             "Voices times stack may reach {MAX_SLOTS}"
