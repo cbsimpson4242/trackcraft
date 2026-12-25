@@ -444,9 +444,17 @@ impl Deck {
         if cue.next.is_none() && self.follow == 0 {
             return None;
         }
-        let due = v.at + v.motion.plays(v.from, cue.plays);
+        let due = v.at + v.motion.plays(v.from, cue.plays as u64);
         let at = self.timeline(due);
         Some((due - at) + settle(&self.sections, at)).map(|d| d.max(v.at + 1))
+    }
+    fn due_after(&self, v: &Voice, at: u64) -> Option<u64> {
+        let due = self.due(v)?;
+        if due > at {
+            return Some(due);
+        }
+        let round = v.motion.round(v.from, at - v.at);
+        Some(v.at + v.motion.plays(v.from, round)).filter(|d| *d > at)
     }
     fn random(&mut self, n: usize) -> usize {
         // SplitMix64: any seed will do, and tests can repeat it.
@@ -619,6 +627,20 @@ impl Deck {
         Ok(())
     }
 
+    /// Where a clip of the old bank is now. Scenes may have been added, moved
+    /// or removed around it, and a playing clip goes with its slot.
+    fn home(&self, old: &[Option<Arc<Clip>>], slot: usize, clip: &Clip) -> usize {
+        let holds = |c: Option<&Arc<Clip>>| c.is_some_and(|c| **c == *clip);
+        if holds(self.slot(slot)) {
+            return slot;
+        }
+        let before = |k: usize| old.get(k).and_then(Option::as_ref);
+        // Only a place where it is new. A copy that was there is another clip.
+        (0..self.bank.len())
+            .filter(|&k| holds(self.slot(k)) && !holds(before(k)))
+            .min_by_key(|k| k.abs_diff(slot))
+            .unwrap_or(slot)
+    }
     /// Change the slots under whatever plays. `old` is the file that was read
     /// until now, if there is a new one. `same` promises that the new one still
     /// holds the same audio in the same place.
@@ -639,21 +661,24 @@ impl Deck {
             // A hand-over still under way may need what the new file lacks.
             self.tails.retain(|t| t.reel.is_some());
         }
-        self.bank = bank;
+        let bank = std::mem::replace(&mut self.bank, bank);
         self.follow = follow;
         self.take = take;
-        for i in (0..self.pending.len()).rev() {
-            let Some(j) = self.pending[i].slot else {
-                continue;
-            };
-            match self.slot(j).cloned() {
-                Some(clip) => self.pending[i].clip = Some(clip),
-                None => {
-                    let mut e = self.pending.remove(i).unwrap();
+        for mut e in std::mem::take(&mut self.pending) {
+            if let (Some(j), Some(clip)) = (e.slot, &e.clip) {
+                let j = self.home(&bank, j, clip);
+                if self.slot(j).is_none() {
                     e.void = true;
                     self.tell(&e);
+                    continue;
+                }
+                let new = self.event(Some(j), false, e.frame, self.position(e.frame));
+                if new != e {
+                    self.tell(&new);
+                    e = new;
                 }
             }
+            self.pending.push_back(e);
         }
         let at = self.time;
         let State::Playing(v) = &self.state else {
@@ -663,6 +688,16 @@ impl Deck {
             return;
         };
         let mut v = v.clone();
+        let home = self.home(&bank, v.slot, &v.clip);
+        let moved = home != v.slot;
+        if moved {
+            // The same sound under another number, for whoever shows it.
+            let mut e = self.event(Some(home), false, at, None);
+            v.from = v.position(at).unwrap_or(v.clip.len);
+            (v.at, v.slot) = (at, home);
+            (e.from, e.hard) = (v.from, true);
+            self.tell(&e);
+        }
         let Some(clip) = self.slot(v.slot).cloned() else {
             let e = self.event(None, true, at, None);
             self.tell(&e);
@@ -682,8 +717,11 @@ impl Deck {
             }
             v.motion = motion;
             v.clip = clip;
-            // Changed next actions count from the launch, but not backwards.
-            v.due = self.due(&v).filter(|d| *d > at);
+            if !moved {
+                // Changed next actions count from the launch, and one whose
+                // time has passed comes with the end of this round.
+                v.due = self.due_after(&v, at);
+            }
             self.state = State::Playing(v);
             return;
         }

@@ -773,6 +773,38 @@ fn slots_change_under_a_playing_clip_without_a_step() -> Result<()> {
 }
 
 #[test]
+fn next_actions_changed_while_playing_come_with_the_end_of_a_round() -> Result<()> {
+    let mut s = session(120, 900_000, 24_000, vec![Some(clip(0, 24_000)); 2])?;
+    s.set_launch_quantum(Quantum::Quarter);
+    let mut rig = Rig::new(&s, 0, false)?;
+    let edit = |s: &mut Session, change: &dyn Fn(&mut Cue)| -> Result<Command> {
+        s.edit_slot(0, 0, |c| c.set_cue(change))?;
+        let t = &s.tracks[0];
+        let bank = performance::Bank::new(0, Some(t), t)?;
+        Ok(Command::Bank(Box::new(bank)))
+    };
+    rig.send(Command::Press(0, 0));
+    // In the third round a next action after one play is long overdue.
+    rig.run(24_000 + 2 * 24_000 + 5_000)?;
+    let late = edit(&mut s, &|c| c.next = Some(After::Next))?;
+    rig.send(late);
+    rig.run(110_000)?;
+    let begin = (Some(0), false, 24_000);
+    assert_eq!(rig.steps(), [begin, (Some(1), false, 96_000)]);
+    // One that is still ahead keeps counting from the launch, and a change of
+    // the loop goes on in the same place.
+    rig.send(Command::Press(0, 0));
+    let ahead = edit(&mut s, &|c| c.plays = 3)?;
+    rig.send(ahead);
+    rig.run(250_000)?;
+    assert_eq!(
+        rig.steps(),
+        [(Some(0), false, 120_000), (Some(1), false, 192_000)]
+    );
+    Ok(())
+}
+
+#[test]
 fn launched_rendering_takes_nothing_from_the_heap() -> Result<()> {
     let mut s = tones()?;
     s.set_launch_quantum(Quantum::Off);

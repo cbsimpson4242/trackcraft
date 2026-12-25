@@ -332,10 +332,7 @@ impl Motion {
             return Some(step(pos, self.a - pos, (0, self.b)));
         }
         let t = pos - self.a;
-        let k = match self.lock {
-            Some((whole, bpm)) => (t * bpm + (bpm - 1) / 2) / whole,
-            None => t / (self.b - self.a),
-        };
+        let k = self.lap(t);
         let (start, end) = (self.cycle(k), self.cycle(k + 1));
         let p = t - start;
         let bounds = if k == 0 {
@@ -356,14 +353,27 @@ impl Motion {
         })
     }
     /// Frames from `from` until the clip has played `n` times.
-    pub fn plays(&self, from: u64, n: u16) -> u64 {
-        let n = n.max(1) as u64;
+    pub fn plays(&self, from: u64, n: u64) -> u64 {
+        let n = n.max(1);
         if self.looped {
             (self.a + self.cycle(n)).saturating_sub(from).max(1)
         } else {
             (self.len + (n - 1) * (self.len - self.entry))
                 .saturating_sub(from)
                 .max(1)
+        }
+    }
+    /// Which time round it is after `age` frames, counting from one.
+    pub fn round(&self, from: u64, age: u64) -> u64 {
+        if !self.looped {
+            return (from + age).saturating_sub(self.entry) / (self.len - self.entry) + 1;
+        }
+        self.lap((from + age).saturating_sub(self.a)) + 1
+    }
+    fn lap(&self, t: u64) -> u64 {
+        match self.lock {
+            Some((whole, bpm)) => (t * bpm + (bpm - 1) / 2) / whole,
+            None => t / (self.b - self.a),
         }
     }
     /// A position taken over from another clip, folded into this one.
@@ -1120,7 +1130,7 @@ mod tests {
                                 let begun = (from.max(a) - a) as f64 - (a.max(from) - from) as f64;
                                 assert!((age as f64 + begun - exact).abs() <= 0.5);
                             }
-                            assert_eq!(age, m.plays(from, cycles as u16));
+                            assert_eq!(age, m.plays(from, cycles));
                             Some(a)
                         }
                         Some(_) => Some(step.pos + step.run),
