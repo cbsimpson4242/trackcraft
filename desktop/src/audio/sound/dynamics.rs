@@ -299,6 +299,11 @@ pub(super) struct Dynamics {
     last: [f32; 4],
     /// Deepest change since the last look, and the level heard.
     shown: [f32; 2],
+    /// Automatic make-up in decibels and share of the detector's signal, both
+    /// on their way to what is set.
+    auto: f32,
+    listen: f32,
+    fresh: bool,
 }
 impl Dynamics {
     pub fn new(kind: Kind, p: &[f32]) -> Self {
@@ -312,6 +317,9 @@ impl Dynamics {
             rates: Rates::default(),
             last: [f32::NAN; 4],
             shown: [0., -120.],
+            auto: 0.,
+            listen: 0.,
+            fresh: true,
         }
     }
     /// Positions of attack and of the detector's block.
@@ -352,7 +360,9 @@ impl Device for Dynamics {
         let link = q[side + 2];
         let (low, high) = (q[side + 3] > 20.5, q[side + 4] < 19_990.);
         let external = choice(q[side + 5]) == 1;
-        let listen = on(q[side + 6]);
+        let listen = f32::from(on(q[side + 6]));
+        let glide = if self.fresh { 1. } else { pole(8.) };
+        self.fresh = false;
         let level_at = |i: usize| match self.kind {
             Kind::CompPlus => p.get(6, i),
             Kind::UpDown => p.get(10, i),
@@ -393,7 +403,9 @@ impl Device for Dynamics {
             let k = [key[i * 2], key[i * 2 + 1]];
             let mut level = [0, 1].map(|ch| self.detect[ch].level(k[ch], window));
             let loudest = level[0].max(level[1]);
-            let output = amp(level_at(i) + auto);
+            self.auto = flush(self.auto + (auto - self.auto) * glide);
+            self.listen = flush(self.listen + (listen - self.listen) * glide);
+            let output = amp(level_at(i) + self.auto);
             for ch in 0..2 {
                 level[ch] += (loudest - level[ch]) * link;
                 let mut target = gain(self.kind, &now, level[ch]);
@@ -416,11 +428,8 @@ impl Device for Dynamics {
                 } else {
                     self.ride[ch].to(target, &self.rates);
                 }
-                f[ch] = if listen {
-                    k[ch]
-                } else {
-                    f[ch] * amp(self.ride[ch].now) * output
-                };
+                let y = f[ch] * amp(self.ride[ch].now) * output;
+                f[ch] = y + (k[ch] - y) * self.listen;
             }
             let deepest = if self.ride[0].now.abs() > self.ride[1].now.abs() {
                 self.ride[0].now
@@ -453,6 +462,7 @@ pub(super) struct Ess {
     body: [f32; 2],
     last: f32,
     shown: f32,
+    listen: f32,
 }
 impl Ess {
     pub fn new(p: &[f32]) -> Self {
@@ -465,6 +475,7 @@ impl Ess {
             body: [0.; 2],
             last: 0.,
             shown: 0.,
+            listen: 0.,
         }
     }
 }
@@ -505,6 +516,7 @@ impl Device for Ess {
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let own = [level[i * 2], level[i * 2 + 1]];
             let loudest = own[0].max(own[1]);
+            self.listen = flush(self.listen + (f32::from(listen) - self.listen) * pole(8.));
             for ch in 0..2 {
                 let level = own[ch] + (loudest - own[ch]) * q[8];
                 let target = -(over(level, p.get(2, i), 6.) * 0.8).min(p.get(3, i));
@@ -517,15 +529,14 @@ impl Device for Ess {
                 let v1 = a * s[0] + g * a * v3;
                 let v2 = s[1] + g * a * s[0] + g * g * a * v3;
                 *s = [2. * v1 - s[0], 2. * v2 - s[1]];
-                f[ch] = if listen {
-                    key[i * 2 + ch]
-                } else if wide {
+                let y = if wide {
                     (x * gain) as f32
                 } else {
                     // Fixed poles and this middle gain keep the shelf smooth
                     // however fast its height moves. At unity it is the input.
                     (gain * x + (((2. * gain).sqrt()) - k * gain) * v1 + (1. - gain) * v2) as f32
                 };
+                f[ch] = y + (key[i * 2 + ch] - y) * self.listen;
             }
             self.shown = self.shown.min(self.ride[0].now).min(self.ride[1].now);
         }

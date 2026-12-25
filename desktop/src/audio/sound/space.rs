@@ -269,16 +269,15 @@ impl Device for Space {
                 out[0] += if n & 2 == 0 { y[n] } else { -y[n] };
                 out[1] += if (n ^ (n >> 2)) & 1 == 0 { y[n] } else { -y[n] };
             }
-            if frozen {
-                // Nothing is lost and nothing comes in.
-            } else {
+            // Frozen, nothing is lost and nothing comes in.
+            if !frozen || self.input > 1e-4 {
                 let [middle, high, bass] = &self.gains;
                 let [a, b] = self.tone;
                 for n in 0..LINES {
                     self.treble[n] += (y[n] - self.treble[n]) * a;
                     let v = self.treble[n] * middle[n] + (y[n] - self.treble[n]) * high[n];
                     self.bass[n] += (v - self.bass[n]) * b;
-                    y[n] = v + self.bass[n] * bass[n];
+                    y[n] += (v + self.bass[n] * bass[n] - y[n]) * self.input;
                 }
             }
             mix(&mut y);

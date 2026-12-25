@@ -347,12 +347,11 @@ struct Voice {
     line: Tape,
     low: [f32; 2],
     bell: Cell,
-    /// Delay in frames, loop gain and damping, moving and wanted.
-    now: [f32; 3],
-    aim: [f32; 3],
+    /// Delay in frames, loop gain, damping and input, moving and wanted.
+    now: [f32; 4],
+    aim: [f32; 4],
     /// What the bell is tuned to.
     tuned: [f32; 2],
-    feed: f32,
 }
 pub(super) struct Bank {
     voices: Box<[Voice; VOICES]>,
@@ -367,10 +366,9 @@ impl Bank {
             line: Tape::new(4096),
             low: [0.; 2],
             bell: Cell::default(),
-            now: [0.; 3],
-            aim: [0.; 3],
+            now: [0.; 4],
+            aim: [0.; 4],
             tuned: [0.; 2],
-            feed: 0.,
         };
         let mut cut = Cell::default();
         cut.plain(true, 25., std::f64::consts::FRAC_1_SQRT_2);
@@ -412,8 +410,8 @@ impl Bank {
             };
             let late = (a * w.sin()).atan2(1. - a * w.cos()) / w;
             let g = 10f64.powf(-lost * (1. - share));
-            v.aim = [(period - late as f32).max(3.), g as f32, a as f32];
-            v.feed = (2. * lost as f32).max(1e-5).sqrt();
+            let feed = (2. * lost as f32).max(1e-5).sqrt();
+            v.aim = [(period - late as f32).max(3.), g as f32, a as f32, feed];
             let tuned = [hz, p[4]];
             if v.tuned != tuned {
                 v.tuned = tuned;
@@ -464,7 +462,7 @@ impl Device for Bank {
                     let y = [0, 1].map(|ch| {
                         let y = v.line.read(v.now[0], ch);
                         v.low[ch] = flush(y + (v.low[ch] - y) * v.now[2]);
-                        feed[ch] = x[ch] * v.feed + v.low[ch] * v.now[1] * turn;
+                        feed[ch] = x[ch] * v.now[3] + v.low[ch] * v.now[1] * turn;
                         y
                     });
                     v.line.write(feed);

@@ -398,6 +398,64 @@ fn busy() -> f64 {
     t.seconds as f64 + t.nanos as f64 * 1e-9
 }
 
+/// Every setting that can move while a sound plays is moved a third of its
+/// range at once. A step would show as treble that neither the old nor the
+/// new setting makes from a low tone.
+#[test]
+fn no_parameter_of_any_added_device_steps() {
+    let x: Vec<f32> = sine(110., 0.25, 24000);
+    // Bends of the wave, which a click multiplies.
+    let rough = |y: &[f32]| {
+        let left: Vec<f32> = y.iter().step_by(2).copied().collect();
+        let bends = left
+            .windows(4)
+            .map(|w| (w[3] - 3. * w[2] + 3. * w[1] - w[0]).abs());
+        bends.fold(0f32, f32::max)
+    };
+    let skip = [
+        // Noise, bands of pitched pulses and new spectra are rough by nature.
+        Kind::Tone,
+        Kind::Vocoder,
+        Kind::Freeze,
+    ];
+    let mut bad = vec![];
+    for kind in added().filter(|k| !skip.contains(k)) {
+        let m = with(kind, &[]);
+        for (n, spec) in kind.specs().iter().enumerate() {
+            // Delays move like tape, which bends the pitch meanwhile.
+            let bends = matches!(spec.unit, Unit::Bars) || spec.name.contains("ime");
+            if spec.stepped() || bends || catalog::settled(kind, &m.params, n) {
+                continue;
+            }
+            let from = spec.norm(spec.default);
+            let to = if from < 0.5 { from + 0.33 } else { from - 0.33 };
+            let to = if spec.unit == Unit::Switch {
+                1. - from
+            } else {
+                to
+            };
+            let to = spec.value(to);
+            let mut rack = Rack::new(&patch(vec![m.clone()]), 120).unwrap();
+            let mut y = x.clone();
+            for (i, b) in y.chunks_mut(512).enumerate() {
+                if i == 40 {
+                    rack.set(0, n, to);
+                }
+                rack.process(b, i as u64 * 256);
+            }
+            let mut new = m.clone();
+            new.params[n] = to;
+            let settled = |m: &Module| rough(&render(&patch(vec![m.clone()]), &x)[16000..]);
+            let usual = settled(&m).max(settled(&new)).max(2e-4);
+            let moving = rough(&y[40 * 512..40 * 512 + 16000]);
+            if moving > usual * 6. {
+                bad.push(format!("{kind:?} {}: {moving:.5} {usual:.5}", spec.name));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
 /// Processor time for a second of audio, stated for each device.
 #[test]
 fn added_devices_stay_within_their_budget() {

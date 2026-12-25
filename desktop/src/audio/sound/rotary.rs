@@ -85,7 +85,6 @@ impl Device for Rotary {
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let q = p.to;
         let turn = [pole(q[4] * 1000. * 0.4), pole(q[4] * 1000. * 1.3)];
-        let spread = q[10] * PI * 0.5;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let mut x = (f[0] + f[1]) * 0.5;
             let drive = p.get(11, i);
@@ -94,6 +93,7 @@ impl Device for Rotary {
                 let warm = (x * d).tanh() / d.sqrt();
                 x += (warm - x) * (drive / 3.).min(1.);
             }
+            let spread = p.get(10, i) * PI * 0.5;
             let mut out = [0f32; 2];
             for (n, r) in self.rotors.iter_mut().enumerate() {
                 let aim = self.aim * [1., 0.88][n];
@@ -122,7 +122,7 @@ impl Device for Rotary {
                 }
                 r.tape.write([part, part]);
             }
-            let output = p.amp(12, i) * (1. + (1. - FRAC_1_SQRT_2) * q[9]);
+            let output = p.amp(12, i) * (1. + (1. - FRAC_1_SQRT_2) * p.get(9, i));
             f[0] = out[0] * output;
             f[1] = out[1] * output;
         }

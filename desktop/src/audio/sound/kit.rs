@@ -167,8 +167,12 @@ pub(super) struct Cell {
     k: f64,
     /// Gains of the high, middle and low outputs.
     mix: [f64; 3],
-    a: [f64; 3],
-    m: [f64; 3],
+    /// Coefficients wanted, and for each channel those in use, on their way
+    /// there over the length of a tick.
+    aim: [f64; 6],
+    now: [[f64; 6]; 2],
+    left: [u8; 2],
+    ready: bool,
     state: [[f64; 2]; 2],
 }
 impl Cell {
@@ -176,11 +180,13 @@ impl Cell {
         (self.g, self.k, self.mix) = (g, k, mix);
         let [h, b, l] = mix;
         let a = 1. / (1. + g * (g + k));
-        self.a = [a, g * a, g * g * a];
-        self.m = [h, b - k * h, l - h];
-    }
-    pub fn reset(&mut self) {
-        self.state = [[0.; 2]; 2];
+        self.aim = [a, g * a, g * g * a, h, b - k * h, l - h];
+        if self.ready {
+            self.left = [TICK as u8; 2];
+        } else {
+            self.now = [self.aim; 2];
+            self.ready = true;
+        }
     }
     fn tuned(hz: f64) -> f64 {
         2. * PI * hz / RATE as f64
@@ -391,12 +397,20 @@ impl Cell {
     }
     #[inline]
     pub fn run(&mut self, ch: usize, x: f64) -> f64 {
+        if self.left[ch] > 0 {
+            let share = 1. / self.left[ch] as f64;
+            self.left[ch] -= 1;
+            for (now, aim) in self.now[ch].iter_mut().zip(self.aim) {
+                *now += (aim - *now) * share;
+            }
+        }
         let s = &mut self.state[ch];
+        let [a, b, c, m0, m1, m2] = self.now[ch];
         let v3 = x - s[1];
-        let v1 = self.a[0] * s[0] + self.a[1] * v3;
-        let v2 = s[1] + self.a[1] * s[0] + self.a[2] * v3;
+        let v1 = a * s[0] + b * v3;
+        let v2 = s[1] + b * s[0] + c * v3;
         *s = [2. * v1 - s[0], 2. * v2 - s[1]];
-        self.m[0] * x + self.m[1] * v1 + self.m[2] * v2
+        m0 * x + m1 * v1 + m2 * v2
     }
     /// Clear what has decayed below any use, before it becomes a denormal.
     pub fn rest(&mut self) {

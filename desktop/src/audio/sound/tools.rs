@@ -91,7 +91,7 @@ impl Device for Tool {
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let q = p.to;
         let aims = [q[5] > 20.5, on(q[6]), on(q[7]), on(q[1]), on(q[2])].map(f32::from);
-        let glide = if self.fresh { 1. } else { pole(4.) };
+        let glide = if self.fresh { 1. } else { pole(10.) };
         self.fresh = false;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             for (now, aim) in self.fades.iter_mut().zip(aims) {

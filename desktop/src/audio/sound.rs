@@ -1264,6 +1264,13 @@ impl Proc {
         };
         if !self.mods.is_empty() || self.moving {
             self.from.copy_from_slice(&self.to);
+            // About 2 ms, so square and stepped sources do not click. The
+            // devices with files of their own take 6 ms.
+            let glide = if matches!(self.dsp, Dsp::Device(_)) {
+                0.055
+            } else {
+                0.15
+            };
             let specs = self.kind.specs();
             for (i, spec) in specs.iter().enumerate() {
                 let mut hit = false;
@@ -1273,8 +1280,7 @@ impl Proc {
                     target += m.depth * t.sources[m.source];
                 }
                 if hit {
-                    // About 2 ms, so square and stepped sources do not click.
-                    let rate = if t.snap || spec.stepped() { 1. } else { 0.15 };
+                    let rate = if t.snap || spec.stepped() { 1. } else { glide };
                     self.norm[i] += (target.clamp(0., 1.) - self.norm[i]) * rate;
                     self.to[i] = spec.value(self.norm[i]);
                 } else if self.moving {
@@ -1284,7 +1290,7 @@ impl Proc {
                         self.norm[i] = self.base[i];
                         self.to[i] = self.rest[i];
                     } else {
-                        self.norm[i] += left * 0.15;
+                        self.norm[i] += left * glide;
                         self.to[i] = spec.value(self.norm[i]);
                     }
                 }
