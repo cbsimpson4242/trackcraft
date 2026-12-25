@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use crate::{
     session::Session,
-    studio::roll::{self, Part},
+    studio::{
+        launch,
+        roll::{self, Part},
+    },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -12,10 +15,7 @@ pub enum Tab {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    Matrix(usize, usize),
-    Scene(usize),
-    Return(usize),
-    Bank(i32),
+    Grid(launch::Part), // clip launcher
     Curve,
     AutoPan,
     WriteMode,
@@ -78,8 +78,7 @@ pub struct Tool {
     pub active: bool,
 }
 pub struct View<'a> {
-    pub launch_slot: usize,
-    pub launched: &'a [Option<usize>],
+    pub live: &'a launch::Live,
     pub auto_pan: bool,
     pub write_mode: usize,
     pub roll: &'a roll::Roll,

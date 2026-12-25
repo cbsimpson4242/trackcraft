@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
-use crate::audio::Launch;
 use std::process::Command;
 
 impl Clip {
@@ -22,7 +21,8 @@ impl Clip {
         let ramp = |(a, b): (u64, u64)| {
             (frame.saturating_sub(a) as f32 / (b - a).saturating_sub(1).max(1) as f32).min(1.)
         };
-        self.fade_in.map_or(1., ramp) * (1. - self.fade_out.map_or(0., ramp))
+        let gain = self.fade_in.map_or(1., ramp) * (1. - self.fade_out.map_or(0., ramp));
+        self.blend.iter().fold(gain, |g, e| g * e.gain(frame))
     }
 }
 
@@ -200,71 +200,6 @@ impl Session {
             }
             _ => bail!("Unknown edit"),
         }
-        Ok(())
-    }
-
-    pub fn capture(&mut self, events: &[Launch], end: u64) -> Result<()> {
-        ensure!(
-            end <= self.end() && events.windows(2).all(|w| w[0].frame <= w[1].frame),
-            "Invalid performance range"
-        );
-        let mut next = self.clone();
-        let mut count = 0;
-        for (i, t) in next.tracks.iter_mut().enumerate() {
-            let original = &self.tracks[i].lane.clips;
-            let mut clips = Vec::new();
-            let mut add = |part: Clip| -> Result<()> {
-                count += 1;
-                ensure!(count <= 32000, "Performance too dense to capture");
-                clips.push(part);
-                Ok(())
-            };
-            let mut from = 0;
-            let mut active: Option<usize> = None;
-            let mut changed = false;
-            for e in events
-                .iter()
-                .filter(|e| e.track == i && e.frame < end)
-                .chain(std::iter::once(&Launch {
-                    track: i,
-                    slot: None,
-                    frame: end,
-                }))
-            {
-                if let Some(slot) = active {
-                    let c = self.tracks[i]
-                        .lane
-                        .slot(slot)
-                        .context("Missing launch clip")?;
-                    while from < e.frame {
-                        let len = c.len.min(e.frame - from);
-                        add(Clip {
-                            start: from,
-                            len,
-                            ..c.clone()
-                        })?;
-                        from += len;
-                    }
-                } else {
-                    for part in original.iter().filter_map(|c| c.slice(from, e.frame)) {
-                        add(part)?;
-                    }
-                }
-                active = e.slot;
-                changed |= active.is_some();
-                from = e.frame;
-            }
-            if changed {
-                for part in original.iter().filter_map(|c| c.slice(end, MAX_FRAMES)) {
-                    add(part)?;
-                }
-                t.lane
-                    .slots
-                    .get_or_insert_with(|| original.iter().take(16).cloned().map(Some).collect());
-                t.lane.clips = clips;
-            }
-        }
-        *self = next;
         Ok(())
     }
 }

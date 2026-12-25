@@ -423,7 +423,7 @@ fn hosted_and_modular_instruments_get_the_same_notes() -> Result<()> {
             for c in &t.lane.clips {
                 let (a, b) = (at.max(c.start), end.min(c.end()));
                 if a < b {
-                    n.clip(c, a, b, c.offset + a - c.start, None)?;
+                    n.clip(c, a, b, c.offset + a - c.start, 0)?;
                 }
             }
             n.finish(end);

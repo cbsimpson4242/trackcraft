@@ -1,0 +1,901 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! One track's side of the launcher: what it plays now, what waits for its
+//! launch point, and the short hand-over between the two.
+//!
+//! A deck counts performance frames. They run on without end, while the
+//! timeline below them may loop or be over. `shift` is the distance between
+//! the two. Transitions happen on exact frames, also inside a block, and also
+//! while the track is muted, so nothing depends on what can be heard.
+use super::{notes::Next, *};
+use session::{
+    launcher::{boundary, settle, After, Edge, Mode, Motion, Quantum, Round, BLEND},
+    Clip, Section,
+};
+use std::collections::VecDeque;
+
+/// One transition of one track. Without a slot the track stops when `stop` is
+/// set, and otherwise returns to the arrangement.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Launch {
+    pub track: usize,
+    pub slot: Option<usize>,
+    pub frame: u64,
+    pub stop: bool,
+    /// Where the clip starts to play, and the tempo it keeps.
+    pub from: u64,
+    pub bpm: u32,
+    /// Where in the clip the current play of its notes began, and the plays
+    /// before that one. A launch starts to count from nothing.
+    pub open: u64,
+    pub cycle: u32,
+    /// Takes the place of the clip before it, as if it had been playing in its
+    /// stead. That one's notes and their tails are not heard any more.
+    pub joins: bool,
+    /// Nothing was playing before, so there is nothing to fade from.
+    pub hard: bool,
+    /// Takes back an earlier announcement for the same frame.
+    pub void: bool,
+    pub clip: Option<Arc<Clip>>,
+}
+impl Launch {
+    fn turn(&self) -> (u64, u64, u32) {
+        (self.from, self.open, self.cycle)
+    }
+    /// Go on from a position that another clip has reached.
+    fn join(&mut self, motion: &Motion, at: At) {
+        self.from = motion.adopt(at.pos);
+        self.open = motion.open(self.from, at.cycle);
+        (self.cycle, self.joins) = (at.cycle, true);
+    }
+}
+/// How far a clip has got: the position in it, and how often it had played.
+#[derive(Clone, Copy)]
+struct At {
+    pos: u64,
+    cycle: u32,
+    open: u64,
+}
+fn reached(motion: &Motion, turn: (u64, u64, u32), age: u64) -> Option<At> {
+    let step = motion.at(turn.0, age)?;
+    let round = motion.turn(turn, age);
+    Some(At {
+        pos: step.pos,
+        cycle: round.cycle,
+        open: round.from,
+    })
+}
+
+/// An audio file of 48 kHz stereo floats, read in order where possible.
+pub(super) struct Reel {
+    file: BufReader<File>,
+    /// Byte where the samples start, and the frame read next.
+    data: u64,
+    pos: u64,
+}
+impl Reel {
+    pub fn new(file: BufReader<File>, data: u64) -> Self {
+        Self { file, data, pos: 0 }
+    }
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut file = WavReader::open(path)?.into_inner();
+        let data = file.stream_position()?;
+        Ok(Self::new(file, data))
+    }
+    fn seek(&mut self, frame: u64) -> Result<()> {
+        if self.pos != frame {
+            self.file.seek(SeekFrom::Start(self.data + frame * 8))?;
+            self.pos = frame;
+        }
+        Ok(())
+    }
+    /// Add a clip from source frame `offset` on, through its own fades and up
+    /// to two ramps.
+    fn lay(&mut self, clip: &Clip, offset: u64, dst: &mut [f32], ramps: Ramps) -> Result<()> {
+        self.seek(offset)?;
+        let mut bytes = [0; BLOCK * 8];
+        let mut at = offset;
+        for dst in dst.chunks_mut(BLOCK * 2) {
+            let bytes = &mut bytes[..dst.len() * 4];
+            self.file.read_exact(bytes).context("Truncated audio")?;
+            add(clip, at, at - offset, bytes, dst, ramps);
+            at += dst.len() as u64 / 2;
+        }
+        self.pos = at;
+        Ok(())
+    }
+}
+fn add(clip: &Clip, at: u64, done: u64, bytes: &[u8], dst: &mut [f32], ramps: Ramps) {
+    let frames = bytes.as_chunks::<4>().0.chunks_exact(2);
+    for (i, (pair, frame)) in dst.chunks_exact_mut(2).zip(frames).enumerate() {
+        let i = i as u64;
+        let mut gain = clip.gain(at + i);
+        for ramp in ramps.iter().flatten() {
+            gain *= ramp.gain(done + i);
+        }
+        pair[0] += f32::from_le_bytes(frame[0]) * gain;
+        pair[1] += f32::from_le_bytes(frame[1]) * gain;
+    }
+}
+
+/// Part of a hand-over, `age` frames after it began.
+#[derive(Clone, Copy)]
+pub(super) struct Ramp {
+    pub age: u64,
+    pub out: bool,
+    /// For two versions of the same sound, which add up in amplitude.
+    pub even: bool,
+}
+type Ramps = [Option<Ramp>; 2];
+impl Ramp {
+    pub fn gain(self, i: u64) -> f32 {
+        let frame = self.age + i;
+        if !self.even {
+            return Edge {
+                at: 0,
+                out: self.out,
+            }
+            .gain(frame);
+        }
+        let x = ((frame as f32 + 0.5) / BLEND as f32).min(1.);
+        if self.out {
+            1. - x
+        } else {
+            x
+        }
+    }
+}
+
+/// A recording that is still being written, played before it joins the track.
+pub(super) struct Take {
+    pub slot: usize,
+    pub reel: Reel,
+    /// Source frame of the clip that frame `skip` of the file belongs to.
+    pub base: u64,
+    pub skip: i64,
+}
+impl Take {
+    /// Like `Reel::lay`. Frames that are not in the file yet stay silent.
+    fn lay(&mut self, clip: &Clip, offset: u64, dst: &mut [f32], ramps: Ramps) -> Result<()> {
+        let first = offset as i64 - self.base as i64 + self.skip;
+        let lead = (-first).clamp(0, dst.len() as i64 / 2) as u64;
+        let mut at = lead;
+        let mut bytes = [0; BLOCK * 8];
+        for dst in dst[lead as usize * 2..].chunks_mut(BLOCK * 2) {
+            let bytes = &mut bytes[..dst.len() * 4];
+            bytes.fill(0);
+            self.reel.seek((first + at as i64) as u64)?;
+            let mut got = 0;
+            while got < bytes.len() {
+                match self.reel.file.read(&mut bytes[got..])? {
+                    0 => break,
+                    n => got += n,
+                }
+            }
+            if got < bytes.len() {
+                // The reader must look at the file again next time.
+                self.reel.pos = u64::MAX;
+            } else {
+                self.reel.pos += got as u64 / 8;
+            }
+            add(clip, offset + at, at, bytes, dst, ramps);
+            at += dst.len() as u64 / 2;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct Voice {
+    slot: usize,
+    clip: Arc<Clip>,
+    motion: Motion,
+    /// Launched on this frame, from this position.
+    at: u64,
+    from: u64,
+    /// See `Launch`.
+    open: u64,
+    cycle: u32,
+    joined: bool,
+    /// When its next action comes, if it has one.
+    due: Option<u64>,
+}
+impl Voice {
+    fn turn(&self) -> (u64, u64, u32) {
+        (self.from, self.open, self.cycle)
+    }
+    fn position(&self, frame: u64) -> Option<At> {
+        reached(&self.motion, self.turn(), frame.saturating_sub(self.at))
+    }
+    /// The play of its notes that sounds at `frame`, with the frame where it
+    /// started, and those before it back to the launch.
+    fn rounds(&self, frame: u64) -> impl Iterator<Item = (i64, Round)> + '_ {
+        let at = |age| (age, self.motion.turn(self.turn(), age));
+        let all = std::iter::successors(Some(at(frame - self.at)), move |(age, r)| {
+            Some(at(age.checked_sub(r.since + 1)?))
+        });
+        all.map(|(age, r)| ((self.at + age) as i64 - r.since as i64, r))
+    }
+}
+#[derive(Clone)]
+enum State {
+    Arrangement,
+    Stopped,
+    Playing(Voice),
+}
+struct Tail {
+    state: State,
+    since: u64,
+    rise: Option<u64>,
+    /// The file it reads, where the track has a new one.
+    reel: Option<Reel>,
+    even: bool,
+}
+
+pub(super) struct Deck {
+    track: usize,
+    /// Performance frames minus timeline frames.
+    pub shift: u64,
+    /// Everything before this frame has been decided.
+    time: u64,
+    /// The first frame of this playback.
+    pub begin: u64,
+    /// Length of the loop the timeline runs in.
+    pub lap: Option<u64>,
+    bank: Vec<Option<Arc<Clip>>>,
+    follow: u8,
+    pub quantum: Quantum,
+    sections: Arc<[Section]>,
+    state: State,
+    rise: Option<u64>,
+    even: bool,
+    tails: Vec<Tail>,
+    pending: VecDeque<Launch>,
+    take: Option<Take>,
+    /// The file read before a change, for the hand-over away from it.
+    spare: Option<Reel>,
+    pub seed: u64,
+    pub report: Option<mpsc::Sender<Launch>>,
+}
+/// Slots as the engine keeps them.
+pub(super) fn bank(lane: &session::Lane) -> Vec<Option<Arc<Clip>>> {
+    (0..lane.slot_count().min(session::launcher::MAX_SCENES))
+        .map(|j| lane.slot(j).map(|c| Arc::new(c.clone())))
+        .collect()
+}
+impl Deck {
+    pub fn new(track: usize, s: &Session, start: u64, cycle: bool, map: Arc<[Section]>) -> Self {
+        let lane = &s.tracks[track].lane;
+        Self {
+            track,
+            shift: 0,
+            time: start,
+            begin: start,
+            lap: cycle.then(|| s.end()),
+            bank: bank(lane),
+            follow: lane.follow,
+            quantum: s.launch_quantum(),
+            sections: map,
+            state: State::Arrangement,
+            rise: None,
+            even: false,
+            tails: Vec::with_capacity(8),
+            pending: VecDeque::with_capacity(8),
+            take: None,
+            spare: None,
+            seed: track as u64,
+            report: None,
+        }
+    }
+    fn tell(&self, e: &Launch) {
+        if let Some(tx) = &self.report {
+            let _ = tx.send(e.clone());
+        }
+    }
+    /// Timeline frame of a performance frame.
+    fn timeline(&self, frame: u64) -> u64 {
+        self.lap.map_or(frame, |lap| frame % lap)
+    }
+    /// The next launch point after a performance frame. The loop point counts
+    /// as one, since the bars start over there.
+    pub fn boundary(&self, after: u64, q: Quantum) -> u64 {
+        after_lap(&self.sections, self.lap, after, q)
+    }
+    pub fn launched(&self) -> bool {
+        !matches!(self.state, State::Arrangement)
+    }
+    fn slot(&self, i: usize) -> Option<&Arc<Clip>> {
+        self.bank.get(i)?.as_ref()
+    }
+    pub fn mode(&self, i: usize) -> Option<Mode> {
+        self.slot(i).map(|c| c.cue().mode)
+    }
+    /// Quantization of a launch, or of leaving what plays now.
+    pub fn quantum_of(&self, slot: Option<usize>) -> Quantum {
+        let clip = match (slot, &self.state) {
+            (Some(j), _) => self.slot(j),
+            (None, State::Playing(v)) => Some(&v.clip),
+            _ => None,
+        };
+        clip.and_then(|c| c.cue().quantum).unwrap_or(self.quantum)
+    }
+    /// The slot that plays once everything queued has happened.
+    pub fn destined(&self) -> Option<usize> {
+        match (self.pending.back(), &self.state) {
+            (Some(e), _) => e.slot,
+            (None, State::Playing(v)) => Some(v.slot),
+            _ => None,
+        }
+    }
+    /// Whether anything is queued or launched on this track.
+    pub fn busy(&self) -> bool {
+        self.launched() || !self.pending.is_empty()
+    }
+    /// Until when this track needs the transport, if it knows an end.
+    pub fn needs(&self) -> Option<u64> {
+        let returns = |e: &Launch| e.slot.is_none() && !e.stop;
+        match self.pending.back() {
+            Some(e) if returns(e) => Some(e.frame),
+            Some(_) => None,
+            None if self.launched() => None,
+            None => Some(0),
+        }
+    }
+    /// Where the clip that plays at `frame` has got to by then.
+    fn position(&self, frame: u64) -> Option<At> {
+        if let Some(e) = self.pending.iter().rev().find(|e| e.frame < frame) {
+            let motion = Motion::new(e.clip.as_ref()?, e.bpm);
+            return reached(&motion, e.turn(), frame - e.frame);
+        }
+        match &self.state {
+            State::Playing(v) => v.position(frame),
+            _ => None,
+        }
+    }
+    /// The event for a transition, with everything needed to print it.
+    fn event(&self, slot: Option<usize>, stop: bool, frame: u64, replaced: Option<At>) -> Launch {
+        let clip = slot.and_then(|j| self.slot(j)).cloned();
+        let at = self.timeline(frame);
+        let section = self.sections[self.sections.partition_point(|s| s.frame <= at) - 1];
+        let mut e = Launch {
+            track: self.track,
+            slot,
+            frame,
+            stop,
+            bpm: section.bpm,
+            hard: frame <= self.begin,
+            ..Launch::default()
+        };
+        if let Some(c) = &clip {
+            let motion = Motion::new(c, section.bpm);
+            e.from = motion.entry();
+            e.open = e.from;
+            if let Some(at) = replaced.filter(|_| c.cue().legato) {
+                e.join(&motion, at);
+            }
+        }
+        e.clip = clip;
+        e
+    }
+    /// Replace whatever is queued by one transition.
+    pub fn queue(&mut self, slot: Option<usize>, stop: bool, frame: u64) {
+        self.cancel(Some(frame));
+        let e = self.event(slot, stop, frame, self.position(frame));
+        self.tell(&e);
+        self.pending.push_back(e);
+    }
+    /// Queue behind what already waits, for a recording that knows its plan.
+    pub fn plan(&mut self, slot: Option<usize>, stop: bool, frame: u64) {
+        while self.pending.back().is_some_and(|e| e.frame >= frame) {
+            self.drop_last(Some(frame));
+        }
+        let e = self.event(slot, stop, frame, self.position(frame));
+        self.tell(&e);
+        self.pending.push_back(e);
+    }
+    fn drop_last(&mut self, except: Option<u64>) {
+        if let Some(mut e) = self.pending.pop_back() {
+            if Some(e.frame) != except {
+                e.void = true;
+                self.tell(&e);
+            }
+        }
+    }
+    /// Forget everything queued. An event for frame `except` follows, so its
+    /// predecessor there needs no word of its own.
+    pub fn cancel(&mut self, except: Option<u64>) {
+        while !self.pending.is_empty() {
+            self.drop_last(except);
+        }
+    }
+
+    /// Give up the slots of a deck that never played.
+    pub fn surrender(&mut self) -> (Vec<Option<Arc<Clip>>>, u8) {
+        (std::mem::take(&mut self.bank), self.follow)
+    }
+    fn begin_tail(&mut self, at: u64, reel: Option<Reel>, even: bool) {
+        if self.tails.len() == self.tails.capacity() {
+            self.tails.remove(0);
+        }
+        self.tails.push(Tail {
+            state: self.state.clone(),
+            since: at,
+            rise: self.rise.filter(|_| !self.even),
+            reel,
+            even,
+        });
+        self.rise = Some(at);
+        self.even = even;
+    }
+    /// Make one transition. False if it changes nothing.
+    fn enter(&mut self, mut e: Launch, frame: u64) -> bool {
+        let reel = self.spare.take();
+        let same = |s: &State| match s {
+            State::Arrangement => e.slot.is_none() && !e.stop,
+            State::Stopped => e.stop,
+            State::Playing(_) => false,
+        };
+        if same(&self.state) {
+            return false;
+        }
+        let was = (e.turn(), e.frame);
+        if let Some(c) = e.clip.clone().filter(|_| e.slot.is_some()) {
+            let motion = Motion::new(&c, e.bpm);
+            let entry = motion.entry();
+            if c.cue().legato {
+                // A next action may have come between queueing and now.
+                if let State::Playing(v) = &self.state {
+                    match v.position(e.frame) {
+                        Some(at) => e.join(&motion, at),
+                        None => {
+                            (e.from, e.open, e.cycle, e.joins) = (entry, entry, 0, false);
+                        }
+                    }
+                }
+            }
+            if e.frame < frame {
+                // Announced too late. Join in where it would be by now.
+                (e.from, e.open, e.cycle) = reached(&motion, e.turn(), frame - e.frame)
+                    .map_or((entry, entry, 0), |at| (at.pos, at.open, at.cycle));
+            }
+        }
+        e.frame = e.frame.max(frame);
+        if was != (e.turn(), e.frame) {
+            if was.1 != e.frame {
+                self.tell(&Launch {
+                    void: true,
+                    frame: was.1,
+                    ..e.clone()
+                });
+            }
+            self.tell(&e);
+        }
+        if e.hard {
+            self.rise = None;
+        } else {
+            self.begin_tail(e.frame, reel, false);
+        }
+        self.state = match (e.slot, e.clip) {
+            (Some(slot), Some(clip)) => {
+                let motion = Motion::new(&clip, e.bpm);
+                let mut v = Voice {
+                    slot,
+                    motion,
+                    at: e.frame,
+                    from: e.from,
+                    open: e.open,
+                    cycle: e.cycle,
+                    joined: e.joins,
+                    due: None,
+                    clip,
+                };
+                v.due = self.due(&v);
+                State::Playing(v)
+            }
+            (Some(_), None) => State::Stopped,
+            _ if e.stop => State::Stopped,
+            _ => State::Arrangement,
+        };
+        true
+    }
+    fn due(&self, v: &Voice) -> Option<u64> {
+        let cue = v.clip.cue();
+        if cue.next.is_none() && self.follow == 0 {
+            return None;
+        }
+        let due = v.at + v.motion.plays(v.from, cue.plays as u64);
+        let at = self.timeline(due);
+        Some((due - at) + settle(&self.sections, at)).map(|d| d.max(v.at + 1))
+    }
+    fn due_after(&self, v: &Voice, at: u64) -> Option<u64> {
+        let due = self.due(v)?;
+        if due > at {
+            return Some(due);
+        }
+        let round = v.motion.round(v.from, at - v.at);
+        Some(v.at + v.motion.plays(v.from, round)).filter(|d| *d > at)
+    }
+    fn random(&mut self, n: usize) -> usize {
+        // SplitMix64: any seed will do, and tests can repeat it.
+        self.seed = self.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut x = self.seed;
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((x ^ (x >> 31)) % n as u64) as usize
+    }
+    /// Resolve the next action of the clip that has played long enough. None
+    /// lets it go on.
+    fn successor(&mut self) -> Option<(Option<usize>, bool)> {
+        let State::Playing(v) = &self.state else {
+            return None;
+        };
+        let j = v.slot;
+        let Some(next) = v.clip.cue().next else {
+            // The older track setting: the next filled slot, then return.
+            let later = (j + 1)..self.bank.len();
+            let slot = (self.follow == 2)
+                .then(|| later.into_iter().find(|&n| self.slot(n).is_some()))
+                .flatten();
+            return Some((slot, false));
+        };
+        let filled = |i: &usize| self.slot(*i).is_some();
+        let lo = (0..j).rev().take_while(filled).last().unwrap_or(j);
+        let hi = (j + 1..self.bank.len()).take_while(filled).last();
+        let hi = hi.unwrap_or(j);
+        let slot = match next {
+            After::Stop => return Some((None, true)),
+            After::Return => return Some((None, false)),
+            After::Next => (j < hi).then_some(j + 1)?,
+            After::Previous => (j > lo).then(|| j - 1)?,
+            After::First => lo,
+            After::Last => hi,
+            After::RoundRobin if j == hi => lo,
+            After::RoundRobin => j + 1,
+            After::Random => lo + self.random(hi - lo + 1),
+            After::Other if lo == hi => return None,
+            After::Other => {
+                let pick = lo + self.random(hi - lo);
+                pick + usize::from(pick >= j)
+            }
+        };
+        Some((Some(slot), false))
+    }
+    /// Make every transition up to frame `at`, and return the next one or
+    /// `limit`. Explicit launches win over next actions on the same frame.
+    pub fn advance(&mut self, at: u64, limit: u64, mut notes: Option<&mut notes::Notes>) -> u64 {
+        loop {
+            let (mut turned, mut changed) = (false, false);
+            while self.pending.front().is_some_and(|e| e.frame <= at) {
+                let e = self.pending.pop_front().unwrap();
+                changed |= self.enter(e, at);
+                turned = true;
+            }
+            let due = match &self.state {
+                State::Playing(v) => v.due,
+                _ => None,
+            };
+            if due.is_some_and(|d| d <= at) {
+                match self.successor() {
+                    Some((slot, stop)) => {
+                        // Nothing queued lies between, so this is what plays.
+                        let old = match &self.state {
+                            State::Playing(v) => v.position(at),
+                            _ => None,
+                        };
+                        let e = self.event(slot, stop, at, old);
+                        self.tell(&e);
+                        changed |= self.enter(e, at);
+                        turned = true;
+                    }
+                    None => {
+                        if let State::Playing(v) = &mut self.state {
+                            v.due = None;
+                        }
+                    }
+                }
+            }
+            if turned {
+                if let Some(notes) = notes.as_deref_mut().filter(|_| changed) {
+                    notes.transition(at, self.following(at));
+                }
+                continue;
+            }
+            let due = due.filter(|d| *d > at);
+            let next = self.pending.front().map(|e| e.frame);
+            let until = due.into_iter().chain(next).fold(limit, u64::min);
+            self.time = self.time.max(until);
+            return until.max(at + 1).min(limit);
+        }
+    }
+    /// What the notes go on with after a transition at `at`.
+    fn following(&self, at: u64) -> Next<'_> {
+        let v = match &self.state {
+            State::Arrangement => return Next::Back(self.shift),
+            State::Playing(v) if v.joined && v.at == at => v,
+            _ => return Next::New,
+        };
+        v.rounds(at)
+            .next()
+            .map_or(Next::New, |r| Next::Joins(&v.clip, r))
+    }
+    /// Go through the transitions of frames that were not rendered.
+    pub fn catch_up(&mut self, end: u64) {
+        while self.time < end {
+            let at = self.time;
+            self.time = self.advance(at, end, None).max(at + 1);
+        }
+        self.tails.retain(|t| t.since + BLEND > end);
+    }
+    /// Add frames `from..to` to `dst`. No transition lies between them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mix(
+        &mut self,
+        (from, to): (u64, u64),
+        clips: &[Clip],
+        reel: &mut Reel,
+        notes: Option<&mut notes::Notes>,
+        audio: bool,
+        dst: &mut [f32],
+    ) -> Result<()> {
+        let rise = self.rise.map(|at| (at, self.even));
+        if rise.is_some_and(|(at, _)| at + BLEND <= from) {
+            self.rise = None;
+        }
+        let ramps = |at: u64| -> Ramps {
+            let ramp = rise.filter(|(since, _)| at < since + BLEND);
+            [
+                ramp.map(|(since, even)| Ramp {
+                    age: at.saturating_sub(since),
+                    out: false,
+                    even,
+                }),
+                None,
+            ]
+        };
+        let mut span = Span {
+            range: (from, to),
+            shift: self.shift,
+            lap: self.lap.unwrap_or(0),
+            clips,
+            reel,
+            take: self.take.as_mut(),
+            audio,
+            dst,
+        };
+        span.lay(&self.state, notes, ramps)?;
+        for tail in &mut self.tails {
+            let end = (tail.since + BLEND).min(to);
+            if end <= from || matches!(tail.state, State::Stopped) || !audio {
+                continue;
+            }
+            let ramps = |at: u64| -> Ramps {
+                [
+                    tail.rise.map(|since| Ramp {
+                        age: at.saturating_sub(since),
+                        out: false,
+                        even: false,
+                    }),
+                    Some(Ramp {
+                        age: at.saturating_sub(tail.since),
+                        out: true,
+                        even: tail.even,
+                    }),
+                ]
+            };
+            let old = tail.reel.is_some();
+            Span {
+                range: (from, end),
+                shift: self.shift,
+                lap: 0,
+                clips,
+                reel: tail.reel.as_mut().unwrap_or(&mut *span.reel),
+                take: if old { None } else { span.take.as_deref_mut() },
+                audio,
+                dst: &mut span.dst[..(end - from) as usize * 2],
+            }
+            .lay(&tail.state, None, ramps)?;
+        }
+        self.tails.retain(|t| t.since + BLEND > to);
+        Ok(())
+    }
+
+    /// Where a clip of the old bank is now. Scenes may have been added, moved
+    /// or removed around it, and a playing clip goes with its slot.
+    fn home(&self, old: &[Option<Arc<Clip>>], slot: usize, clip: &Clip) -> usize {
+        let holds = |c: Option<&Arc<Clip>>| c.is_some_and(|c| **c == *clip);
+        if holds(self.slot(slot)) {
+            return slot;
+        }
+        let before = |k: usize| old.get(k).and_then(Option::as_ref);
+        // Only a place where it is new. A copy that was there is another clip.
+        (0..self.bank.len())
+            .filter(|&k| holds(self.slot(k)) && !holds(before(k)))
+            .min_by_key(|k| k.abs_diff(slot))
+            .unwrap_or(slot)
+    }
+    /// Change the slots under whatever plays. `old` is the file that was read
+    /// until now, if there is a new one. `same` promises that the new one still
+    /// holds the same audio in the same place.
+    pub fn install(
+        &mut self,
+        bank: Vec<Option<Arc<Clip>>>,
+        follow: u8,
+        take: Option<Take>,
+        old: Option<Reel>,
+        same: bool,
+    ) {
+        // A take that joins its track goes on with the same samples, and the
+        // old file never held them.
+        let taken = self.take.as_ref().map(|t| t.slot);
+        let joins = matches!(&self.state, State::Playing(v) if Some(v.slot) == taken);
+        let (old, same) = (old.filter(|_| !joins), same || joins);
+        if old.is_some() && !same {
+            // A hand-over still under way may need what the new file lacks.
+            self.tails.retain(|t| t.reel.is_some());
+        }
+        let bank = std::mem::replace(&mut self.bank, bank);
+        self.follow = follow;
+        self.take = take;
+        for mut e in std::mem::take(&mut self.pending) {
+            if let (Some(j), Some(clip)) = (e.slot, &e.clip) {
+                let j = self.home(&bank, j, clip);
+                if self.slot(j).is_none() {
+                    e.void = true;
+                    self.tell(&e);
+                    continue;
+                }
+                let new = self.event(Some(j), false, e.frame, self.position(e.frame));
+                if new != e {
+                    self.tell(&new);
+                    e = new;
+                }
+            }
+            self.pending.push_back(e);
+        }
+        let at = self.time;
+        let State::Playing(v) = &self.state else {
+            if old.is_some() && !same && at > self.begin {
+                self.begin_tail(at, old, true);
+            }
+            return;
+        };
+        let mut v = v.clone();
+        let home = self.home(&bank, v.slot, &v.clip);
+        let moved = home != v.slot;
+        if moved {
+            // The same sound under another number, for whoever shows it.
+            let mut e = self.event(Some(home), false, at, None);
+            match v.position(at) {
+                Some(p) => (v.from, v.open, v.cycle) = (p.pos, p.open, p.cycle),
+                None => v.from = v.clip.len,
+            }
+            // For the notes nothing begins here: it is still the same play.
+            (v.at, v.slot, v.joined) = (at, home, false);
+            (e.from, e.open, e.cycle, e.hard) = (v.from, v.open, v.cycle, true);
+            self.tell(&e);
+        }
+        let Some(clip) = self.slot(v.slot).cloned() else {
+            let e = self.event(None, true, at, None);
+            self.tell(&e);
+            self.pending.push_front(e);
+            self.spare = old;
+            return;
+        };
+        let bpm = {
+            let at = self.timeline(v.at);
+            self.sections[self.sections.partition_point(|s| s.frame <= at) - 1].bpm
+        };
+        let motion = Motion::new(&clip, bpm);
+        let region = |c: &Clip| (c.offset, c.len, c.fade_in, c.fade_out, c.silent);
+        if region(&clip) == region(&v.clip) && motion == v.motion {
+            if old.is_some() && !same {
+                self.begin_tail(at, old, true);
+            }
+            v.motion = motion;
+            v.clip = clip;
+            if !moved {
+                // Changed next actions count from the launch, and one whose
+                // time has passed comes with the end of this round.
+                v.due = self.due_after(&v, at);
+            }
+            self.state = State::Playing(v);
+            return;
+        }
+        // Another part of the audio. Go on from the same position in it.
+        let position = v.position(at);
+        let mut e = self.event(Some(v.slot), false, at, None);
+        if let Some(position) = position {
+            e.join(&motion, position);
+        }
+        self.tell(&e);
+        self.pending.push_front(e);
+        self.spare = old;
+    }
+}
+/// See `Deck::boundary`.
+pub(super) fn after_lap(map: &[Section], lap: Option<u64>, after: u64, q: Quantum) -> u64 {
+    let at = lap.map_or(after, |lap| after % lap);
+    let next = boundary(map, at, q);
+    after - at + lap.map_or(next, |lap| next.min(lap))
+}
+
+/// One stretch of frames and what it can read from.
+struct Span<'a> {
+    range: (u64, u64),
+    shift: u64,
+    /// Length of the loop the timeline runs in, or zero.
+    lap: u64,
+    clips: &'a [Clip],
+    reel: &'a mut Reel,
+    take: Option<&'a mut Take>,
+    audio: bool,
+    dst: &'a mut [f32],
+}
+impl Span<'_> {
+    fn lay(
+        &mut self,
+        state: &State,
+        mut notes: Option<&mut notes::Notes>,
+        ramps: impl Fn(u64) -> Ramps,
+    ) -> Result<()> {
+        let (from, to) = self.range;
+        let part = |a: u64, b: u64| (a - from) as usize * 2..(b - from) as usize * 2;
+        if let Some(notes) = notes.as_deref_mut() {
+            notes.arranged(matches!(state, State::Arrangement).then_some(self.shift));
+        }
+        match state {
+            State::Stopped => {}
+            State::Arrangement => {
+                for c in self.clips.iter().filter(|c| !c.silent) {
+                    let (start, end) = (c.start + self.shift, c.end() + self.shift);
+                    let (a, b) = (from.max(start), to.min(end));
+                    if a >= b {
+                        continue;
+                    }
+                    let offset = c.offset + a - start;
+                    if let Some(notes) = notes.as_deref_mut() {
+                        if c.sounds_notes() {
+                            notes.clip(c, a, b, offset, self.shift)?;
+                        }
+                    }
+                    if self.audio {
+                        self.reel
+                            .lay(c, offset, &mut self.dst[part(a, b)], ramps(a))?;
+                    }
+                }
+            }
+            State::Playing(v) if !v.clip.silent => {
+                let mut at = from;
+                while at < to {
+                    let age = at.saturating_sub(v.at);
+                    let Some(step) = v.motion.at(v.from, age) else {
+                        break;
+                    };
+                    let end = to.min(at + step.run);
+                    let offset = v.clip.offset + step.pos;
+                    if let Some(notes) = notes.as_deref_mut().filter(|_| !step.held) {
+                        if notes.live() {
+                            notes.play(&v.clip, v.rounds(at.max(v.at)), at, self.lap);
+                            at = end;
+                            continue;
+                        }
+                        if step.wrapped {
+                            notes.transition(at, Next::New);
+                        }
+                        let (a, b) = step.bounds;
+                        let bounds = (v.clip.offset + a, v.clip.offset + b);
+                        notes.span(bounds, at, end, offset)?;
+                    }
+                    let dst = &mut self.dst[part(at, end)];
+                    match self.take.as_mut().filter(|t| t.slot == v.slot) {
+                        _ if !self.audio => {}
+                        Some(take) => take.lay(&v.clip, offset, dst, ramps(at))?,
+                        None => self.reel.lay(&v.clip, offset, dst, ramps(at))?,
+                    }
+                    at = end;
+                }
+            }
+            State::Playing(_) => {}
+        }
+        Ok(())
+    }
+}

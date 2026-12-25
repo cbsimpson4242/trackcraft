@@ -1,19 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::*;
-use std::{cell::RefCell, collections::VecDeque};
+//! Launching clips while the transport runs, and reading each track's audio.
+use super::{
+    deck::{after_lap, bank, Launch, Reel, Take},
+    *,
+};
+use session::{
+    launcher::{Mode, Quantum},
+    Section,
+};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Launch {
-    pub track: usize,
-    pub slot: Option<usize>,
-    pub frame: u64,
-}
+/// Transitions another thread may miss before the oldest are forgotten.
+const TAPPED: usize = 8192;
 
 // The worker has rendered ahead of the speakers. Only expose transitions
 // once the device has consumed audio on the far side of the boundary.
 pub(super) struct Feedback {
     rx: mpsc::Receiver<Launch>,
-    pending: RefCell<VecDeque<Launch>>,
+    pending: RefCell<Waiting>,
+}
+/// Announced transitions in order of their frames.
+#[derive(Default)]
+pub struct Waiting(VecDeque<Launch>);
+impl Waiting {
+    pub fn push(&mut self, event: Launch) {
+        self.0
+            .retain(|e| e.frame != event.frame || e.track != event.track);
+        if !event.void {
+            let at = self.0.partition_point(|e| e.frame <= event.frame);
+            self.0.insert(at, event);
+        }
+    }
+    /// Take what happened before frame `at`.
+    pub fn take(&mut self, at: u64) -> impl Iterator<Item = Launch> + '_ {
+        let n = self.0.partition_point(|e| e.frame < at);
+        self.0.drain(..n)
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &Launch> {
+        self.0.iter()
+    }
 }
 
 impl Feedback {
@@ -25,96 +54,491 @@ impl Feedback {
     }
     fn heard(&self, at: u64) -> Vec<Launch> {
         let mut pending = self.pending.borrow_mut();
-        for event in self.rx.try_iter() {
-            pending.retain(|e| e.frame != event.frame || e.track != event.track);
-            let at = pending.partition_point(|e| e.frame <= event.frame);
-            pending.insert(at, event);
-        }
-        let n = pending.iter().take_while(|e| e.frame < at).count();
-        pending.drain(..n).collect()
+        self.rx.try_iter().for_each(|e| pending.push(e));
+        pending.take(at).collect()
     }
 }
+
+/// Shared by the worker, the editor and the MIDI clock.
+#[derive(Default)]
+pub struct Board {
+    /// Performance frame up to which audio is rendered.
+    horizon: AtomicU64,
+    /// Rendering ends, also while a device or a test still holds the queue.
+    pub(super) halted: AtomicBool,
+    tap: Mutex<VecDeque<Launch>>,
+}
+impl Board {
+    /// Pass on what the last block announced.
+    pub(super) fn publish(
+        &self,
+        graph: &Graph,
+        news: &mpsc::Receiver<Launch>,
+        tx: &mpsc::Sender<Launch>,
+    ) {
+        self.horizon.store(graph.now, Relaxed);
+        for e in news.try_iter() {
+            if let Ok(mut tap) = self.tap.lock() {
+                if tap.len() == TAPPED {
+                    tap.pop_front();
+                }
+                tap.push_back(e.clone());
+            }
+            let _ = tx.send(e);
+        }
+    }
+    /// Announcements for the one thread that follows along.
+    pub fn drain(&self) -> Vec<Launch> {
+        self.tap
+            .lock()
+            .map(|mut t| t.drain(..).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// New slots for one track that keeps playing. `same` promises that whatever
+/// the old file held is still in the new one.
+pub struct Bank {
+    track: usize,
+    slots: Vec<Option<Arc<session::Clip>>>,
+    clips: Vec<session::Clip>,
+    follow: u8,
+    reel: Option<Reel>,
+    /// How the track plays its notes now, unless it has none.
+    notes: Option<notes::Notes>,
+    take: Option<Take>,
+    same: bool,
+}
+impl Bank {
+    /// Opens the track's file again only where it is another one. `s` has the
+    /// settings that all tracks share.
+    pub(super) fn new(
+        track: usize,
+        old: Option<&session::Track>,
+        new: &session::Track,
+        s: &Session,
+    ) -> Result<Self> {
+        let kept = old.is_some_and(|t| Arc::ptr_eq(&t.media, &new.media));
+        let plugin = new.lane.plugin.as_ref().filter(|_| !new.lane.bypass);
+        let hosted = plugin.is_some_and(plugins::Plugin::instrument);
+        let notes = notes::Notes::prepare(s, new, hosted, s.sections().into())?;
+        Ok(Self {
+            track,
+            slots: bank(&new.lane),
+            clips: new.lane.clips.clone(),
+            follow: new.lane.follow,
+            reel: (!kept).then(|| Reel::open(&new.media.path)).transpose()?,
+            notes,
+            take: None,
+            same: old.is_some_and(|t| new.continues(t)),
+        })
+    }
+}
+pub enum Command {
+    Launch(Option<usize>, Option<usize>),
+    /// A slot was pressed, or let go.
+    Press(usize, usize),
+    Release(usize, usize),
+    /// Back to the arrangement, or silent, on one track or every launched one.
+    Return(Option<usize>),
+    Halt(Option<usize>),
+    /// One transition on a frame that was chosen before.
+    Plan {
+        track: usize,
+        slot: Option<usize>,
+        stop: bool,
+        frame: u64,
+    },
+    Cancel(usize),
+    Quantum(Quantum),
+    Bank(Box<Bank>),
+}
+
+/// A slot to launch together with the transport, on one track or on all.
+pub type Opening = Option<(Option<usize>, usize)>;
 
 impl Playback {
-    pub fn launch(&self, track: Option<usize>, slot: Option<usize>) -> Result<()> {
-        ensure!(!self.cycle && !self.done(), "Launch during linear playback");
-        ensure!(
-            self.slots
-                .iter()
-                .enumerate()
-                .any(|(i, bank)| track.is_none_or(|t| t == i)
-                    && slot.is_none_or(|j| bank.get(j) == Some(&true))),
-            "Empty slot"
-        );
-        ensure!(
-            mapped(&self.sections, self.position(), self.quantum) < self.end,
-            "No launch boundary before arrangement end"
-        );
+    pub fn configured(s: &Session, start: u64, cycle: bool, config: &AudioConfig) -> Result<Self> {
+        Self::opened(s, start, cycle, config, None)
+    }
+    #[cfg(test)]
+    pub(super) fn prepare(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        rate: u32,
+        buffer: usize,
+    ) -> Result<(Self, Speaker)> {
+        Self::prime(s, start, cycle, rate, buffer, None)
+    }
+    fn command(&self, c: Command) -> Result<()> {
+        ensure!(!self.done(), "Playback has stopped");
         self.changes
-            .send(Update::Launch(track, slot))
+            .send(Update::Live(c))
             .map_err(|_| anyhow!("Playback already rendered"))
     }
+    fn filled(&self, track: Option<usize>, slot: usize) -> bool {
+        let slots = self.slots.borrow();
+        let mut banks = slots.iter().enumerate();
+        banks.any(|(i, bank)| track.is_none_or(|t| t == i) && bank.get(slot) == Some(&true))
+    }
+    pub fn launch(&self, track: Option<usize>, slot: Option<usize>) -> Result<()> {
+        ensure!(slot.is_none_or(|j| self.filled(track, j)), "Empty slot");
+        self.command(Command::Launch(track, slot))
+    }
+    /// Press or let go of one slot, as its launch mode has it.
+    pub fn press(&self, track: usize, slot: usize, down: bool) -> Result<()> {
+        ensure!(self.filled(Some(track), slot), "Empty slot");
+        self.command(if down {
+            Command::Press(track, slot)
+        } else {
+            Command::Release(track, slot)
+        })
+    }
+    pub fn give_back(&self, track: Option<usize>) -> Result<()> {
+        self.command(Command::Return(track))
+    }
+    pub fn halt(&self, track: Option<usize>) -> Result<()> {
+        self.command(Command::Halt(track))
+    }
+    pub fn cancel(&self, track: usize) -> Result<()> {
+        self.command(Command::Cancel(track))
+    }
+    pub fn plan(&self, track: usize, slot: Option<usize>, stop: bool, frame: u64) -> Result<()> {
+        self.command(Command::Plan {
+            track,
+            slot,
+            stop,
+            frame,
+        })
+    }
+    pub fn set_quantum(&self, q: Quantum) -> Result<()> {
+        self.command(Command::Quantum(q))
+    }
+    /// The next launch point at least `ahead` frames past what is rendered.
+    pub fn next_boundary(&self, q: Quantum, ahead: u64) -> u64 {
+        let from = self.board.horizon.load(Relaxed).max(self.start) + ahead;
+        self.boundary_after(from, q)
+    }
+    /// The next launch point after a chosen frame.
+    pub fn boundary_after(&self, frame: u64, q: Quantum) -> u64 {
+        after_lap(&self.sections, self.lap(), frame, q)
+    }
+    /// Whether another state of the session can take over without a restart.
+    pub fn carries(&self, s: &Session) -> bool {
+        !self.done()
+            && self.end == s.end()
+            && self.bpm == s.bpm
+            && self.slots.borrow().len() == s.tracks.len()
+            && self.sections == s.sections()
+    }
+    /// Give a track new slots, clips, notes and audio without interrupting it.
+    pub fn bank(
+        &self,
+        track: usize,
+        old: &session::Track,
+        new: &session::Track,
+        s: &Session,
+    ) -> Result<()> {
+        let bank = Bank::new(track, Some(old), new, s)?;
+        self.install(track, new, bank)
+    }
+    /// The same with one slot that plays from a recording in progress.
+    pub fn bank_take(
+        &self,
+        track: usize,
+        t: &session::Track,
+        slot: usize,
+        path: &Path,
+        skip: i64,
+        s: &Session,
+    ) -> Result<()> {
+        let clip = t.lane.slot(slot).context("Empty slot")?;
+        let mut bank = Bank::new(track, Some(t), t, s)?;
+        bank.take = Some(Take {
+            slot,
+            reel: Reel::open(path)?,
+            base: clip.offset,
+            skip,
+        });
+        self.install(track, t, bank)
+    }
+    fn install(&self, track: usize, t: &session::Track, bank: Bank) -> Result<()> {
+        let filled = filled_slots(&t.lane);
+        *self
+            .slots
+            .borrow_mut()
+            .get_mut(track)
+            .context("Choose a track")? = filled;
+        self.command(Command::Bank(Box::new(bank)))
+    }
     pub fn drain_launches(&self) -> Vec<Launch> {
-        self.feedback.heard(self.position())
+        self.feedback.heard(self.performed())
+    }
+    /// What has been announced but not heard yet, in order.
+    pub fn queued(&self) -> Vec<Launch> {
+        self.feedback.pending.borrow().iter().cloned().collect()
+    }
+    /// Frames played, counting on over loops and past the arrangement's end.
+    /// Starts at the frame where playback began.
+    pub fn performed(&self) -> u64 {
+        let at = self.start + elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
+        self.limited(at)
+    }
+    pub(super) fn limited(&self, at: u64) -> u64 {
+        if self.cycle {
+            at
+        } else {
+            at.min(self.end.max(self.board.horizon.load(Relaxed)))
+        }
+    }
+    /// Length of the loop, when the arrangement repeats.
+    pub fn lap(&self) -> Option<u64> {
+        self.cycle.then_some(self.end)
+    }
+    /// A handle on the running clock for other threads.
+    pub fn clock(&self) -> Clock {
+        Clock {
+            stats: self.stats.clone(),
+            board: self.board.clone(),
+            sections: self.sections.clone().into(),
+            rate: self.rate,
+            start: self.start,
+            end: self.end,
+            lap: self.lap(),
+        }
+    }
+}
+pub(super) fn filled_slots(lane: &session::Lane) -> Vec<bool> {
+    (0..lane.slot_count())
+        .map(|j| lane.slot(j).is_some())
+        .collect()
+}
+
+/// The frames a device has consumed, with the moment it asked for them.
+#[derive(Clone)]
+pub struct Clock {
+    stats: Arc<Stats>,
+    pub board: Arc<Board>,
+    pub sections: Arc<[Section]>,
+    rate: u32,
+    pub start: u64,
+    pub end: u64,
+    pub lap: Option<u64>,
+}
+impl Clock {
+    /// Performance frame and when it was current. None before the first
+    /// callback. The frame keeps its fraction at any device rate.
+    pub fn read(&self) -> Option<(f64, std::time::Instant)> {
+        let (frames, at) = self.stats.pulse.read()?;
+        let frames = frames as f64 * RATE as f64 / self.rate as f64;
+        Some((self.start as f64 + frames, at))
+    }
+    /// The performance frame at some moment near now.
+    pub fn frame_at(&self, at: std::time::Instant) -> Option<f64> {
+        let (frame, then) = self.read()?;
+        let ahead = at.saturating_duration_since(then).as_secs_f64();
+        let behind = then.saturating_duration_since(at).as_secs_f64();
+        // A device that stopped asking does not run on for long.
+        Some((frame + (ahead.min(0.25) - behind) * RATE as f64).max(self.start as f64))
+    }
+    pub fn done(&self) -> bool {
+        self.stats.finished.load(Relaxed) || self.stats.failed.load(Relaxed)
+    }
+    /// Timeline frame of a performance frame.
+    pub fn timeline(&self, frame: u64) -> u64 {
+        self.lap.map_or(frame, |lap| frame % lap)
+    }
+}
+impl Recording {
+    /// Timeline frames received by some moment near now.
+    pub fn taken_at(&self, at: std::time::Instant) -> Option<f64> {
+        let (frames, then) = self.stats.pulse.read()?;
+        let ahead = at.saturating_duration_since(then).as_secs_f64().min(0.25);
+        Some(frames as f64 * RATE as f64 / self.rate as f64 + ahead * RATE as f64)
     }
 }
 
-fn mapped(map: &[session::Section], at: u64, q: u32) -> u64 {
-    let section = map[map.partition_point(|s| s.frame <= at) - 1];
-    (section.frame + boundary(at - section.frame, section.bpm, q)).min(section.end)
+/// Tells tracks which lap of the loop a span belongs to.
+pub(super) struct Laps {
+    at: u64,
+    last: Option<(usize, u64)>,
 }
-fn boundary(at: u64, bpm: u32, quantum: u32) -> u64 {
-    if quantum == 0 {
-        return at;
+impl Laps {
+    pub fn new(at: u64) -> Self {
+        Self { at, last: None }
     }
-    let minute = RATE as u64 * 60 * quantum as u64;
-    let bpm = bpm as u64;
-    // First rounded grid point strictly after at, including nonintegral BPM periods.
-    (((at * bpm + (bpm - 1) / 2) / minute + 1) * minute + bpm / 2) / bpm
+    /// Performance minus timeline frames. Spans come in order, each for every
+    /// audible track in turn.
+    pub fn shift(&mut self, track: usize, span: &std::ops::Range<i64>) -> u64 {
+        if let Some((_, len)) = self.last.filter(|(t, _)| track <= *t) {
+            self.at += len;
+        }
+        self.last = Some((track, (span.end - span.start) as u64));
+        self.at - span.start as u64
+    }
+}
+/// Count a finished block, also for tracks that did not render.
+pub(super) fn finish_block(now: &mut u64, frames: usize, sources: &mut [Source]) {
+    *now += frames as u64;
+    for s in sources {
+        let delay = s.host.as_ref().map_or(0, plugins::Host::latency);
+        s.deck.catch_up(*now + delay as u64);
+    }
 }
 
 impl Graph {
+    fn delay(&self) -> u64 {
+        let hosts = self.sources.iter().filter_map(|s| s.host.as_ref());
+        hosts.map(plugins::Host::latency).max().unwrap_or(0) as u64
+    }
+    /// Launch on the very first frame, before anything is rendered.
+    pub(super) fn open_with(&mut self, opening: Opening, tx: &mpsc::Sender<Launch>) {
+        let Some((track, slot)) = opening else { return };
+        for (i, s) in self.sources.iter_mut().enumerate() {
+            let deck = &mut s.deck;
+            if track.is_none_or(|t| t == i) && deck.mode(slot).is_some() {
+                deck.report = Some(tx.clone());
+                deck.queue(Some(slot), false, deck.begin);
+            }
+        }
+    }
+    /// Seed the random next actions.
+    pub(super) fn seed(&mut self, seed: u64) {
+        for (i, s) in self.sources.iter_mut().enumerate() {
+            s.deck.seed = seed.wrapping_add((i as u64).wrapping_mul(0xA076_1D64_78BD_642F));
+        }
+    }
+    /// Run on past the arrangement while clips are launched, and end with it
+    /// once every track is back.
+    pub(super) fn open_end(&mut self) {
+        let busy = self.sources.iter().any(|s| s.deck.busy());
+        if !busy && self.limit == self.end || self.sources.iter().any(|s| s.deck.lap.is_some()) {
+            return;
+        }
+        let at = self.cursor.position() as u64;
+        let limit = self
+            .sources
+            .iter()
+            .filter(|s| s.deck.busy())
+            .map(|s| s.deck.needs().unwrap_or(MAX_FRAMES))
+            .fold(self.end, u64::max)
+            .max(at)
+            .min(MAX_FRAMES);
+        if limit != self.limit {
+            self.limit = limit;
+            self.cursor = Transport::new(0..limit as i64).unwrap();
+            self.cursor.seek(at as i64).unwrap();
+        }
+    }
     pub(super) fn queue(
         &mut self,
         track: Option<usize>,
         slot: Option<usize>,
         tx: &mpsc::Sender<Launch>,
     ) {
-        let delay = self
-            .sources
-            .iter()
-            .filter_map(|s| s.host.as_ref().map(plugins::Host::latency))
-            .max()
-            .unwrap_or(0);
-        let frame = mapped(
-            &self.sections,
-            self.cursor.position() as u64 + delay as u64,
-            self.quantum,
-        );
-        if frame >= self.end {
-            return;
-        }
+        self.launch(track, slot, false, tx);
+    }
+    fn launch(
+        &mut self,
+        track: Option<usize>,
+        slot: Option<usize>,
+        stop: bool,
+        tx: &mpsc::Sender<Launch>,
+    ) {
+        let after = self.now + self.delay();
         for (i, source) in self.sources.iter_mut().enumerate() {
-            if track.is_some_and(|t| t != i)
-                || slot.is_some_and(|j| match &source.slots {
-                    Some(bank) => bank.get(j).is_none_or(Option::is_none),
-                    None => j >= source.clips.len(),
-                })
-            {
+            let deck = &mut source.deck;
+            if track.is_some_and(|t| t != i) || slot.is_some_and(|j| deck.mode(j).is_none()) {
                 continue;
             }
-            let event = Launch {
-                track: i,
-                slot,
-                frame,
-            };
-            if source.pending.back().is_some_and(|e| e.frame == frame) {
-                source.pending.pop_back();
+            let frame = deck.boundary(after, deck.quantum_of(slot));
+            if deck.lap.is_none() && frame >= MAX_FRAMES {
+                continue;
             }
-            source.feedback = Some((i, tx.clone()));
-            source.pending.push_back(event);
-            let _ = tx.send(event);
+            deck.report = Some(tx.clone());
+            deck.queue(slot, stop, frame);
         }
+    }
+    pub(super) fn command(&mut self, c: Command, tx: &mpsc::Sender<Launch>) {
+        match c {
+            Command::Launch(track, slot) => self.launch(track, slot, false, tx),
+            Command::Return(track) | Command::Halt(track) => {
+                let stop = matches!(c, Command::Halt(_));
+                for i in 0..self.sources.len() {
+                    let wanted = track.is_none_or(|t| t == i);
+                    if wanted && self.sources[i].deck.busy() {
+                        self.launch(Some(i), None, stop, tx);
+                    }
+                }
+            }
+            Command::Press(i, j) | Command::Release(i, j) => {
+                let Some(deck) = self.sources.get_mut(i).map(|s| &mut s.deck) else {
+                    return;
+                };
+                let mode = deck.mode(j);
+                let on = deck.destined() == Some(j);
+                match c {
+                    Command::Press(..) if on && mode == Some(Mode::Toggle) => {
+                        self.launch(Some(i), None, true, tx)
+                    }
+                    Command::Press(..) => self.launch(Some(i), Some(j), false, tx),
+                    _ if on && mode == Some(Mode::Gate) => {
+                        // Let go before it began: it never plays.
+                        deck.cancel(None);
+                        if deck.destined() == Some(j) {
+                            self.launch(Some(i), None, true, tx);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Command::Plan {
+                track,
+                slot,
+                stop,
+                frame,
+            } => {
+                if let Some(s) = self.sources.get_mut(track) {
+                    s.deck.report = Some(tx.clone());
+                    s.deck.plan(slot, stop, frame);
+                }
+            }
+            Command::Cancel(i) => {
+                if let Some(s) = self.sources.get_mut(i) {
+                    s.deck.cancel(None);
+                }
+            }
+            Command::Quantum(q) => self.sources.iter_mut().for_each(|s| s.deck.quantum = q),
+            Command::Bank(b) => {
+                let b = *b;
+                let Some(s) = self.sources.get_mut(b.track) else {
+                    return;
+                };
+                let old = b.reel.map(|new| std::mem::replace(&mut s.reel, new));
+                s.clips = b.clips;
+                match (&mut s.notes, b.notes) {
+                    (Some(now), Some(new)) => now.follow(new),
+                    (now, new) => *now = new,
+                }
+                s.deck.report = Some(tx.clone());
+                s.deck.install(b.slots, b.follow, b.take, old, b.same);
+            }
+        }
+    }
+    /// Go on from another graph of the same tracks. True if clips are launched
+    /// and the cursor may lie past the arrangement.
+    pub(super) fn adopt(&mut self, old: &mut Graph) -> bool {
+        self.now = old.now;
+        for (new, old) in self.sources.iter_mut().zip(&mut old.sources) {
+            std::mem::swap(&mut new.deck, &mut old.deck);
+            let (fresh, deck) = (&mut old.deck, &mut new.deck);
+            deck.quantum = fresh.quantum;
+            let (slots, follow) = fresh.surrender();
+            deck.install(slots, follow, None, None, false);
+        }
+        self.open_end();
+        self.limit > self.end
     }
 }
 
@@ -134,12 +558,11 @@ pub fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
 impl Source {
     pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let Some(host) = self.host.as_ref() else {
-            let jump = self.next != Some(span.start);
-            self.next = Some(span.end);
+            let jump = self.jumps(&span);
             return self.process(span, dst, jump);
         };
         let delay = host.latency() as i64;
-        let jump = self.next != Some(span.start);
+        let jump = self.jumps(&span);
         if jump {
             // Prime with exactly the declared latency at startup, seeks and loop wraps.
             let mut at = span.start;
@@ -156,9 +579,20 @@ impl Source {
             span.start + delay..span.end + delay,
             dst,
             jump && delay == 0,
-        )?;
+        )
+    }
+    /// Whether these frames do not follow the last ones. A launched clip runs
+    /// on when the arrangement below it loops.
+    fn jumps(&mut self, span: &std::ops::Range<i64>) -> bool {
+        let (from, to) = (
+            span.start as u64 + self.deck.shift,
+            span.end as u64 + self.deck.shift,
+        );
+        let follows = self.next == Some(span.start);
+        self.lapped = !follows && self.played == Some(from) && self.deck.launched();
         self.next = Some(span.end);
-        Ok(())
+        self.played = Some(to);
+        !follows && !self.lapped
     }
 
     fn process(&mut self, span: std::ops::Range<i64>, dst: &mut [f32], jump: bool) -> Result<()> {
@@ -176,10 +610,11 @@ impl Source {
             };
             let buf = &mut dst[(at - span.start) as usize * 2..(end - span.start) as usize * 2];
             if let Some(notes) = &mut self.notes {
-                notes.begin(at as u64, jump && at == span.start);
+                notes.begin(at as u64 + self.deck.shift, jump && at == span.start);
             }
             if let Some(host) = &mut self.host {
-                if (jump && at == span.start) || at as u64 == section.frame {
+                let lapped = at == span.start && std::mem::take(&mut self.lapped);
+                if (jump && at == span.start) || at as u64 == section.frame || lapped {
                     host.timing(at as u64, section, jump && at == span.start)?;
                 }
             }
@@ -199,105 +634,28 @@ impl Source {
         dst: &mut [f32],
         section: session::Section,
     ) -> Result<()> {
-        let mut at = span.start as u64;
-        while at < span.end as u64 {
-            while self.pending.front().is_some_and(|e| e.frame <= at) {
-                if let Some(notes) = &mut self.notes {
-                    notes.transition(at);
-                }
-                self.active = self.pending.pop_front().filter(|e| e.slot.is_some());
-            }
-            let until = self
-                .pending
-                .front()
-                .map_or(span.end as u64, |e| e.frame.min(span.end as u64));
-            let launched = self.active.filter(|l| l.slot.is_some()).map(|l| l.frame);
-            let mut mix = |clip: &session::Clip, a: u64, b: u64, offset: u64| -> Result<()> {
-                if clip.silent {
-                    return Ok(());
-                }
-                if let Some(notes) = &mut self.notes {
-                    notes.clip(clip, a, b, offset, launched)?;
-                    if notes.live() {
-                        return Ok(());
-                    }
-                }
-                if self.instrument {
-                    return Ok(());
-                }
-                if self.pos != offset {
-                    self.file.seek(SeekFrom::Start(self.data + offset * 8))?;
-                }
-                let first = (a - span.start as u64) as usize * 2;
-                let dst = &mut dst[first..first + (b - a) as usize * 2];
-                let mut bytes = [0; BLOCK * 8];
-                let mut at = offset;
-                for dst in dst.chunks_mut(BLOCK * 2) {
-                    let bytes = &mut bytes[..dst.len() * 4];
-                    self.file.read_exact(bytes).context("Truncated audio")?;
-                    let frames = bytes.as_chunks::<4>().0.chunks_exact(2);
-                    for (i, (pair, frame)) in dst.chunks_exact_mut(2).zip(frames).enumerate() {
-                        let gain = clip.gain(at + i as u64);
-                        pair[0] += f32::from_le_bytes(frame[0]) * gain;
-                        pair[1] += f32::from_le_bytes(frame[1]) * gain;
-                    }
-                    at += dst.len() as u64 / 2;
-                }
-                self.pos = at;
-                Ok(())
-            };
-            if let Some(Launch {
-                slot: Some(j),
-                frame,
-                ..
-            }) = self.active
-            {
-                let c = match &self.slots {
-                    Some(bank) => bank.get(j).and_then(Option::as_ref),
-                    None => self.clips.get(j),
-                }
-                .context("Launch slot unavailable")?;
-                // Resolve follow transitions on the audio timeline, even within a block.
-                // Explicit launches were applied above and win on ties.
-                if self.follow != 0 && at > frame && at - frame >= c.len {
-                    let slot = if self.follow == 2 {
-                        ((j + 1)..16).find(|&n| match &self.slots {
-                            Some(bank) => bank.get(n).is_some_and(Option::is_some),
-                            None => n < self.clips.len(),
-                        })
-                    } else {
-                        None
-                    };
-                    let (track, tx) = self.feedback.as_ref().context("Missing launch feedback")?;
-                    let event = Launch {
-                        track: *track,
-                        slot,
-                        frame: at,
-                    };
-                    let _ = tx.send(event);
-                    if let Some(notes) = &mut self.notes {
-                        notes.transition(at);
-                    }
-                    self.active = slot.map(|_| event);
-                    continue;
-                }
-                let phase = (at - frame) % c.len;
-                let end = until.min(at + c.len - phase);
-                mix(c, at, end, c.offset + phase)?;
-                at = end;
-            } else {
-                for c in &self.clips {
-                    let a = at.max(c.start);
-                    let b = until.min(c.end());
-                    if a < b {
-                        mix(c, a, b, c.offset + a - c.start)?;
-                    }
-                }
-                at = until;
-            }
+        let (start, end, shift) = (span.start as u64, span.end as u64, self.deck.shift);
+        // Hosted instruments and notes played live leave the stored audio out.
+        let live = self.notes.as_ref().is_some_and(notes::Notes::live);
+        let audio = !self.instrument && !live;
+        let mut at = start;
+        while at < end {
+            let range = (at + shift, end + shift);
+            let until = self.deck.advance(range.0, range.1, self.notes.as_mut());
+            let to = until - shift;
+            let dst = &mut dst[(at - start) as usize * 2..(to - start) as usize * 2];
+            self.deck.mix(
+                (range.0, until),
+                &self.clips,
+                &mut self.reel,
+                self.notes.as_mut(),
+                audio,
+                dst,
+            )?;
+            at = to;
         }
         if let Some(notes) = &mut self.notes {
-            notes.finish(span.end as u64);
+            notes.finish(end + shift);
             if self.instrument {
                 dst.fill(0.);
                 self.host
@@ -349,32 +707,34 @@ mod tests {
     fn feedback_only_reports_the_last_choice_after_audio_passes_the_boundary() {
         let (tx, rx) = mpsc::channel();
         let feedback = Feedback::new(rx);
+        let event = |slot| Launch {
+            frame: 123,
+            slot,
+            ..Launch::default()
+        };
         for slot in [Some(0), Some(1), None] {
-            tx.send(Launch {
-                frame: 123,
-                track: 0,
-                slot,
-            })
-            .unwrap();
+            tx.send(event(slot)).unwrap();
         }
         assert!(feedback.heard(123).is_empty());
-        assert_eq!(
-            feedback.heard(124),
-            vec![Launch {
-                frame: 123,
-                track: 0,
-                slot: None
-            }]
-        );
+        assert_eq!(feedback.heard(124), vec![event(None)]);
         assert!(feedback.heard(125).is_empty());
+        // A launch that was taken back is never heard.
+        tx.send(event(Some(2))).unwrap();
+        tx.send(Launch {
+            void: true,
+            ..event(Some(2))
+        })
+        .unwrap();
+        assert!(feedback.heard(200).is_empty());
     }
     #[test]
     fn beat_grid_does_not_drift() {
+        use session::launcher::grid_after;
         for bpm in 30..=300 {
             for n in [1, 2, 7, 100, 10000] {
                 let beat = |i: u64| (i * 60 * RATE as u64 + bpm as u64 / 2) / bpm as u64;
-                assert_eq!(boundary(beat(n) - 1, bpm, 1), beat(n));
-                assert_eq!(boundary(beat(n), bpm, 1), beat(n + 1));
+                assert_eq!(grid_after(beat(n) - 1, bpm, 4), beat(n));
+                assert_eq!(grid_after(beat(n), bpm, 4), beat(n + 1));
             }
         }
     }

@@ -484,6 +484,9 @@ impl Session {
             silent: c.silent,
             straight: c.straight,
             elastic: (!plain).then_some(new),
+            launch: c.launch.clone(),
+            blend: vec![],
+            turn: None,
         };
         let t = &mut self.tracks[track];
         if let Some(media) = media {

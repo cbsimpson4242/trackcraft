@@ -1,0 +1,1200 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The launcher as it is used: keys, pointer, takes and overdubs against a
+//! simulated device whose time the tests set themselves.
+use super::launch::{Key, Now, Part};
+use super::*;
+use crate::session::{Beat, LiveMidi, MidiInput};
+use audio::simulated::{Input, Output};
+use session::{
+    launcher::{After, Mode, Quantum},
+    Instrument, Track,
+};
+use std::time::Duration;
+
+/// Seconds of audio at 48 kHz, one frame at a time.
+fn track(name: &str, frames: u64, x: impl Fn(u64) -> f32) -> Result<Track> {
+    let mut t = session::create(name.into(), |w| {
+        for n in 0..frames {
+            w.write_sample(x(n))?;
+            w.write_sample(x(n))?;
+        }
+        Ok(())
+    })?;
+    t.lane.volume = 1.;
+    Ok(t)
+}
+fn mark(n: u64) -> f32 {
+    ((n % 60_000) + 1) as f32 / 131_072.
+}
+/// Two bars at 120 BPM: marked audio, silence, and a note track. Slot 1 of the
+/// first track holds one bar.
+fn studio() -> Result<Studio> {
+    let mut s = Session {
+        master: 1.,
+        ..Session::default()
+    };
+    s.tracks.push(track("Marks", 192_000, mark)?);
+    s.tracks.push(track("Voice", 192_000, |_| 0.)?);
+    let mut keys = session::Sequence::new(120, 2);
+    keys.instrument = Instrument::Synth;
+    let mut keys = session::sequence_track("Keys".into(), keys, Voice::Saw, 0, &[])?;
+    keys.lane.volume = 1.;
+    s.tracks.push(keys);
+    for (i, t) in s.tracks.iter_mut().enumerate() {
+        t.lane.slots = Some(vec![None; 16]);
+        if i == 0 {
+            t.lane.clips[0].silent = true;
+            let clip = session::Clip {
+                len: 96_000,
+                ..Default::default()
+            };
+            t.lane.slots.as_mut().unwrap()[0] = Some(clip);
+        }
+    }
+    s.set_launch_quantum(Quantum::Bar);
+    let mut app = Studio::from_session(s, "Test".into());
+    app.tab = Tab::Tools(9);
+    app.looping = false;
+    app.grid_tidy();
+    Ok(app)
+}
+/// Plays the project through a device that exists only here.
+struct Rig {
+    app: Studio,
+    out: Output,
+    began: Instant,
+    played: u64,
+    heard: Vec<f32>,
+    mic: Option<(Input, u64)>,
+}
+impl Rig {
+    fn new(mut app: Studio) -> Result<Self> {
+        let s = &app.now.session;
+        let (p, out) = Playback::simulated(s, app.cursor, app.looping, RATE)?;
+        app.live.base = Some(s.clone());
+        app.play = Some(p);
+        let began = Instant::now();
+        app.live.moment = Some(began);
+        out.settle();
+        Ok(Self {
+            app,
+            out,
+            began,
+            played: 0,
+            heard: vec![],
+            mic: None,
+        })
+    }
+    fn time(&self, frame: u64) -> Instant {
+        self.began + Duration::from_nanos(frame * 1_000_000_000 / RATE as u64)
+    }
+    /// Callbacks up to a frame, with a refresh of the editor after each.
+    fn run(&mut self, to: u64) -> Result<()> {
+        const BLOCK: u64 = 512;
+        while self.played < to && self.app.play.is_some() {
+            let at = self.time(self.played);
+            if let Some((mic, from)) = &mut self.mic {
+                // The input delivers what was played during the last block.
+                let first = self.played.saturating_sub(BLOCK).max(*from);
+                let data: Vec<f32> = (first..self.played).flat_map(|n| [sung(n); 2]).collect();
+                mic.record(&data, at);
+                mic.settle();
+            }
+            self.heard.extend(self.out.play(BLOCK as usize, at));
+            self.played += BLOCK;
+            self.app.live.moment = Some(at);
+            self.app.tick()?;
+        }
+        Ok(())
+    }
+    /// Refresh until background work is done, without letting time pass.
+    fn finish(&mut self) -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.app.live.take.is_some() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+            self.app.tick()?;
+        }
+        Ok(())
+    }
+    fn key(&mut self, k: Key) -> Result<()> {
+        self.app.grid_key(k, false)?;
+        self.out.settle();
+        Ok(())
+    }
+    fn at(&self, frame: u64) -> f32 {
+        self.heard[frame as usize]
+    }
+    fn state(&self, i: usize, j: usize) -> Now {
+        self.app.live.state(i, j)
+    }
+}
+/// A project with every state of the grid in view: a playing, a stopping and a
+/// queued clip, a take in progress, names, colours and an armed track.
+pub fn stage() -> Result<(Studio, Box<dyn std::any::Any>)> {
+    let mut app = studio()?;
+    let demo = Studio::new(None)?.now.session.tracks;
+    let s = &mut app.now.session;
+    let count = s.tracks.len();
+    for t in demo {
+        let i = s.tracks.len();
+        s.tracks.push(t);
+        s.tracks[i].lane.slots = None;
+        for j in 0..5 {
+            s.set_slot(i, (i + 2 * j) % 11, Some(j % 3))?;
+        }
+    }
+    for name in ["Intro", "Verse", "", "Chorus"] {
+        let j = name.len() % 5;
+        s.scenes_mut()[j].name = name.into();
+        s.scenes_mut()[j].color = (j * 2) as u8;
+    }
+    s.edit_slot(0, 0, |c| {
+        c.set_cue(|c| {
+            c.name = "Marked".into();
+            c.color = 7;
+            c.loop_start = 24_000;
+            c.loop_len = 48_000;
+        })
+    })?;
+    app.grid_tidy();
+    app.arm(2)?;
+    let mut rig = Rig::new(app)?;
+    rig.app
+        .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+    rig.app.action(Grid(Part::Cell(0, 0)))?;
+    rig.app
+        .action(Grid(Part::Play(count + 1, (count + 1) % 11)))?;
+    rig.app.action(Grid(Part::Play(count, count % 11)))?;
+    rig.app.action(Grid(Part::Cell(2, 3)))?;
+    rig.run(150_016)?;
+    rig.app.action(Grid(Part::Stop(count + 1)))?;
+    rig.app
+        .action(Grid(Part::Play(count + 2, (count + 2) % 11)))?;
+    rig.app.grid_secondary(Part::Cell(0, 0))?;
+    rig.run(152_064)?;
+    let Rig { app, out, .. } = rig;
+    Ok((app, Box::new(out)))
+}
+/// What a singer sings at each frame of the performance.
+fn sung(n: u64) -> f32 {
+    ((n * 7) % 50_000 + 1) as f32 / 131_072.
+}
+fn filled(app: &Studio, i: usize) -> Vec<usize> {
+    let s = &app.now.session;
+    let held = |j: &usize| s.tracks[i].lane.slot(*j).is_some();
+    (0..s.scene_count()).filter(held).collect()
+}
+
+#[test]
+fn slots_are_independent_of_the_arrangement() -> Result<()> {
+    let mut app = Studio::new(None)?;
+    let before = app.now.session.tracks[0].lane.clips.clone();
+    app.launch_tool(1, 1)?;
+    app.launch_tool(3, -1)?;
+    let lane = &app.now.session.tracks[0].lane;
+    assert_eq!(lane.clips, before);
+    assert_eq!(lane.slot(0).unwrap().len, before[0].len - 6_000);
+    app.live.events.push(audio::Launch {
+        slot: Some(0),
+        ..Default::default()
+    });
+    let len = lane.slot(0).unwrap().len;
+    app.finish_launch(len + 12, false)?;
+    assert_eq!(app.now.session.tracks[0].lane.clips[1].len, 12);
+    app.action(Undo)?;
+    assert_eq!(app.now.session.tracks[0].lane.clips, before);
+    Ok(())
+}
+
+#[test]
+fn a_performance_runs_past_the_end_and_prints_as_one_undo_step() -> Result<()> {
+    let mut app = studio()?;
+    app.action(Grid(Part::Chip(app.grid_chips().len() - 1)))?;
+    app.grid_key(Key::Escape, false)?;
+    assert!(app.live.capture);
+    let undo = app.undo.len();
+    let before = app.now.session.clone();
+    let mut rig = Rig::new(app)?;
+    rig.key(Key::Enter(false))?;
+    assert!(rig.app.performing());
+    rig.run(1_024)?;
+    assert_eq!(rig.state(0, 0), Now::Queued);
+    // Two bars of arrangement, and the clip goes on for ten.
+    rig.run(960_000)?;
+    assert_eq!(rig.state(0, 0), Now::Playing);
+    assert_eq!(rig.app.cursor, rig.played);
+    for n in (96_200..960_000).step_by(997) {
+        assert_eq!(rig.at(n), mark((n - 96_000) % 96_000), "frame {n}");
+    }
+    let end = rig.played;
+    rig.app.action(Play)?;
+    let app = &mut rig.app;
+    assert!(!app.performing() && app.play.is_none());
+    assert_eq!(app.now.session.end(), end);
+    assert_eq!(app.undo.len(), undo + 1);
+    assert_eq!(app.now.session.tracks[1].lane, before.tracks[1].lane);
+    app.action(Undo)?;
+    assert_eq!(app.now.session.end(), before.end());
+    assert_eq!(app.now.session.tracks[0].lane, before.tracks[0].lane);
+    Ok(())
+}
+
+#[test]
+fn a_loop_stays_on_below_a_performance() -> Result<()> {
+    let mut app = studio()?;
+    app.looping = true;
+    app.live.capture = true;
+    let mut rig = Rig::new(app)?;
+    rig.key(Key::Enter(false))?;
+    rig.run(500_000)?;
+    assert!(rig.app.looping && rig.app.play.is_some());
+    assert_eq!(rig.app.cursor, rig.played % 192_000);
+    assert_eq!(rig.at(400_000), mark(400_000 - 384_000));
+    rig.app.action(Play)?;
+    // Every lap is written out.
+    assert_eq!(rig.app.now.session.end(), rig.played);
+    let voice = &rig.app.now.session.tracks[1].lane.clips;
+    assert_eq!(voice.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn a_short_loop_mode_and_gate_follow_the_keys() -> Result<()> {
+    let mut rig = Rig::new(studio()?)?;
+    let set = |s: &mut Session, mode| {
+        s.edit_slot(0, 0, |c| {
+            c.set_cue(|c| {
+                c.mode = mode;
+                c.quantum = Some(Quantum::Off);
+            })
+        })
+    };
+    rig.app.grid_change("Gate", |s| set(s, Mode::Gate))?;
+    rig.key(Key::Enter(false))?;
+    rig.run(20_480)?;
+    assert_eq!(rig.state(0, 0), Now::Playing);
+    // Another key repeats nothing. Letting go stops.
+    rig.app.grid_key(Key::Enter(false), true)?;
+    rig.app.grid_key_up()?;
+    rig.app.grid_key_up()?;
+    rig.run(40_960)?;
+    assert_eq!(rig.state(0, 0), Now::Idle);
+    assert!(rig.app.live.owns(0));
+    rig.app.grid_change("Toggle", |s| set(s, Mode::Toggle))?;
+    rig.key(Key::Enter(false))?;
+    rig.run(61_440)?;
+    assert_eq!(rig.state(0, 0), Now::Playing);
+    rig.key(Key::Enter(false))?;
+    rig.run(81_920)?;
+    assert_eq!(rig.state(0, 0), Now::Idle);
+    // Back to the arrangement on the bar.
+    rig.key(Key::Back(false))?;
+    rig.run(100_000)?;
+    assert!(!rig.app.live.owns(0));
+    Ok(())
+}
+
+#[test]
+fn stop_keys_are_quantized_and_show_what_is_about_to_happen() -> Result<()> {
+    let mut app = studio()?;
+    app.now.session.put_slot(1, 3, Some(Default::default()))?;
+    app.now.session.tracks[1].lane.slots.as_mut().unwrap()[3] =
+        Some(app.now.session.tracks[1].lane.clips[0].clone());
+    let mut rig = Rig::new(app)?;
+    assert!(rig.key(Key::Stop(false)).is_err());
+    rig.app.action(Grid(Part::Play(0, 0)))?;
+    rig.app.action(Grid(Part::Play(1, 3)))?;
+    rig.run(100_352)?;
+    assert_eq!(
+        (rig.state(0, 0), rig.state(1, 3)),
+        (Now::Playing, Now::Playing)
+    );
+    rig.app.action(Grid(Part::Stop(0)))?;
+    rig.run(102_400)?;
+    assert_eq!(
+        (rig.state(0, 0), rig.state(1, 3)),
+        (Now::Stopping, Now::Playing)
+    );
+    rig.key(Key::Stop(true))?;
+    rig.run(192_000 + 4_096)?;
+    assert_eq!((rig.state(0, 0), rig.state(1, 3)), (Now::Idle, Now::Idle));
+    assert_eq!(rig.at(191_999), mark(95_999));
+    assert_eq!(rig.at(192_000 + 200), 0.);
+    // The transport stays for the next launch.
+    rig.run(400_000)?;
+    assert!(rig.app.play.is_some());
+    Ok(())
+}
+
+#[test]
+fn focus_moves_over_the_whole_project_and_stays_in_view() -> Result<()> {
+    let mut app = studio()?;
+    let plain = app.now.session.tracks[1].clone();
+    while app.now.session.tracks.len() < session::MAX_TRACKS {
+        app.now.session.tracks.push(plain.clone());
+    }
+    for _ in 16..70 {
+        let count = app.now.session.scene_count();
+        app.now.session.insert_scene(count)?;
+    }
+    app.grid_tidy();
+    let l = launch::Layout::default();
+    let seen = |a: &Studio| {
+        let (i, j) = (a.now.track, a.live.slot);
+        (a.live.left..a.live.left + l.cols).contains(&j)
+            && (a.live.head || (a.live.top..a.live.top + l.rows).contains(&i))
+    };
+    let mut go = |k: Key, n: usize, want: (usize, usize)| -> Result<()> {
+        for _ in 0..n {
+            app.grid_key(k, true)?;
+            assert!(seen(&app), "{k:?} at {:?}", (app.now.track, app.live.slot));
+        }
+        assert_eq!((app.now.track, app.live.slot), want, "{k:?}");
+        Ok(())
+    };
+    go(Key::Move(1, 0), 80, (0, 69))?;
+    go(Key::Move(0, 1), 300, (255, 69))?;
+    go(Key::Page(0, -1), 3, (255 - 3 * l.rows, 69))?;
+    go(Key::Page(-1, 0), 2, (255 - 3 * l.rows, 69 - 2 * l.cols))?;
+    go(Key::Page(0, -1), 100, (0, 69 - 2 * l.cols))?;
+    go(Key::Page(-1, 0), 100, (0, 0))?;
+    app.grid_key(Key::Edge(true), false)?;
+    assert_eq!(app.live.slot, 69);
+    // Above the first track lie the scenes, and one more step changes nothing.
+    for _ in 0..2 {
+        app.grid_key(Key::Move(0, -1), false)?;
+        assert!(app.live.head);
+    }
+    app.grid_key(Key::Move(0, 1), false)?;
+    assert!(!app.live.head && app.now.track == 0);
+    // Tab walks the settings and comes back to the grid.
+    let count = app.grid_chips().len();
+    for k in 0..count {
+        app.grid_key(Key::Tab(1), false)?;
+        assert_eq!(app.live.chip, Some(k));
+    }
+    app.grid_key(Key::Tab(1), false)?;
+    assert_eq!(app.live.chip, None);
+    app.grid_key(Key::Tab(-1), false)?;
+    assert_eq!(app.live.chip, Some(count - 1));
+    app.grid_key(Key::Escape, false)?;
+    assert_eq!(app.live.chip, None);
+    // The wheel scrolls both ways and never past the end.
+    app.grid_wheel(Part::Area, 0., -40.)?;
+    assert_eq!(app.live.top, 40);
+    app.grid_wheel(Part::Area, 0., -1000.)?;
+    assert_eq!(app.live.top, 256 - l.rows);
+    app.grid_wheel(Part::Across, 0., 1000.)?;
+    assert_eq!(app.live.left, 0);
+    app.grid_wheel(Part::Scene(3), 0., -1000.)?;
+    assert_eq!(app.live.left, 70 - l.cols);
+    Ok(())
+}
+
+#[test]
+fn slots_and_scenes_are_copied_cut_pasted_and_moved_by_keys() -> Result<()> {
+    let mut app = studio()?;
+    let steps = |a: &Studio| a.undo.len();
+    let first = app.now.session.tracks[0].lane.slot(0).cloned();
+    assert!(app.grid_key(Key::Paste, false).is_err());
+    app.grid_key(Key::Copy, false)?;
+    app.live.slot = 5;
+    app.grid_key(Key::Paste, false)?;
+    assert_eq!(filled(&app, 0), [0, 5]);
+    assert_eq!(app.now.session.tracks[0].lane.slot(5), first.as_ref());
+    // Duplicate takes the next free slot, and Alt+arrows carry it along.
+    app.live.slot = 0;
+    app.grid_key(Key::Duplicate, false)?;
+    assert_eq!((filled(&app, 0), app.live.slot), (vec![0, 1, 5], 1));
+    app.grid_key(Key::Carry(1, 0), false)?;
+    assert_eq!((filled(&app, 0), app.live.slot), (vec![0, 2, 5], 2));
+    assert_eq!(steps(&app), 3);
+    app.grid_key(Key::Carry(0, 1), false)?;
+    assert_eq!((filled(&app, 0), filled(&app, 1)), (vec![0, 5], vec![2]));
+    // The audio came along, behind what the track had.
+    let c = app.now.session.tracks[1].lane.slot(2).unwrap();
+    assert_eq!((c.offset, c.len), (192_000, 96_000));
+    // Audio does not turn into notes, and an occupied slot is not lost.
+    assert!(app.grid_key(Key::Carry(0, 1), false).is_err());
+    app.grid_key(Key::Carry(0, -1), false)?;
+    app.live.slot = 5;
+    app.grid_key(Key::Cut, false)?;
+    assert_eq!(filled(&app, 0), [0, 2]);
+    app.grid_key(Key::Paste, false)?;
+    app.grid_key(Key::Delete, false)?;
+    assert!(app.grid_key(Key::Delete, false).is_err());
+
+    // The same keys work on the whole scene from the row above.
+    app.live.slot = 2;
+    app.now.track = 0;
+    app.grid_key(Key::Move(0, -1), false)?;
+    app.grid_rename(None, 2, " Drop ")?;
+    app.grid_key(Key::Color(1), false)?;
+    app.grid_key(Key::Duplicate, false)?;
+    let s = &app.now.session;
+    assert_eq!((s.scene_count(), s.scene(3).name.as_str()), (17, "Drop"));
+    assert_eq!(filled(&app, 0), [0, 2, 3]);
+    app.grid_key(Key::Copy, false)?;
+    app.grid_key(Key::Delete, false)?;
+    app.live.slot = 0;
+    app.grid_key(Key::Paste, false)?;
+    let s = &app.now.session;
+    assert_eq!((s.scene_count(), app.live.slot), (17, 1));
+    assert_eq!((s.scene(1).name.as_str(), s.scene(1).color), ("Drop", 1));
+    assert_eq!(filled(&app, 0), [0, 1, 3]);
+    app.grid_key(Key::Carry(1, 0), false)?;
+    assert_eq!((filled(&app, 0), app.live.slot), (vec![0, 2, 3], 2));
+    app.grid_key(Key::Insert(false), false)?;
+    assert_eq!(filled(&app, 0), [0, 3, 4]);
+    app.grid_key(Key::Insert(true), false)?;
+    assert_eq!((app.now.session.scene_count(), app.live.slot), (19, 18));
+    // Everything was undoable, one step at a time.
+    for _ in 0..steps(&app) {
+        app.action(Undo)?;
+    }
+    assert_eq!(
+        (app.now.session.scene_count(), filled(&app, 0)),
+        (16, vec![0])
+    );
+    assert!(!app.dirty());
+    Ok(())
+}
+
+#[test]
+fn slots_go_to_the_arrangement_at_the_cursor_and_back() -> Result<()> {
+    let mut app = studio()?;
+    app.cursor = 48_000;
+    app.grid_key(Key::Arrange, false)?;
+    let clips = &app.now.session.tracks[0].lane.clips;
+    let placed: Vec<_> = clips.iter().map(|c| (c.start, c.offset, c.len)).collect();
+    assert_eq!(
+        placed,
+        [
+            (0, 0, 48_000),
+            (48_000, 0, 96_000),
+            (144_000, 144_000, 48_000)
+        ]
+    );
+    assert_eq!((app.now.clip, app.cursor), (1, 144_000));
+    app.live.slot = 7;
+    app.now.clip = 2;
+    app.grid_key(Key::Pin, false)?;
+    let c = app.now.session.tracks[0].lane.slot(7).unwrap();
+    assert_eq!((c.offset, c.len), (144_000, 48_000));
+    assert_eq!(app.undo.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn settings_step_both_ways_and_survive_reopening() -> Result<()> {
+    let mut app = studio()?;
+    let at = |a: &Studio, label: &str| {
+        let chips = a.grid_chips();
+        chips.iter().position(|c| c.label == label).unwrap()
+    };
+    let value = |a: &Studio, label: &str| a.grid_chips().swap_remove(at(a, label)).value;
+    // Keyboard: Tab to a setting, Enter raises it and Shift+Enter lowers it.
+    while app.live.chip != Some(at(&app, "Launch at")) {
+        app.grid_key(Key::Tab(1), false)?;
+    }
+    assert_eq!(value(&app, "Launch at"), "Default");
+    app.grid_key(Key::Enter(false), false)?;
+    app.grid_key(Key::Enter(false), false)?;
+    assert_eq!(value(&app, "Launch at"), "1/16");
+    for _ in 0..3 {
+        app.grid_key(Key::Enter(true), false)?;
+    }
+    assert_eq!(value(&app, "Launch at"), "8 bars");
+    // Pointer: left raises, right lowers, and the wheel does both.
+    let left = |a: &mut Studio, label: &str| a.action(Grid(Part::Chip(at(a, label))));
+    let right = |a: &mut Studio, label: &str| a.grid_secondary(Part::Chip(at(a, label)));
+    left(&mut app, "Mode")?;
+    assert_eq!(value(&app, "Mode"), "Gate");
+    right(&mut app, "Mode")?;
+    right(&mut app, "Mode")?;
+    assert_eq!(value(&app, "Mode"), "Toggle");
+    right(&mut app, "Loop for")?;
+    assert_eq!(value(&app, "Loop for"), "15/16");
+    left(&mut app, "Loop from")?;
+    assert_eq!(
+        (value(&app, "Loop from"), value(&app, "Loop for")),
+        ("1/16".into(), "15/16".into())
+    );
+    left(&mut app, "Start at")?;
+    left(&mut app, "Legato")?;
+    app.grid_wheel(Part::Chip(at(&app, "Then")), 0., 1.)?;
+    app.grid_wheel(Part::Chip(at(&app, "After")), 0., 1.)?;
+    assert_eq!(
+        (value(&app, "Then"), value(&app, "After")),
+        ("Next".into(), "2 plays".into())
+    );
+    left(&mut app, "Color")?;
+    app.grid_rename(Some(0), 0, "Hook")?;
+    left(&mut app, "Record for")?;
+    right(&mut app, "Default")?;
+    assert_eq!(value(&app, "Default"), "1/2");
+    let cue = app.now.session.tracks[0]
+        .lane
+        .slot(0)
+        .unwrap()
+        .cue()
+        .clone();
+    assert_eq!((cue.loop_start, cue.loop_len, cue.entry), (6_000, 0, 6_000));
+    assert_eq!((cue.next, cue.plays), (Some(After::Next), 2));
+    assert!(cue.legato && cue.name == "Hook" && cue.color == 1);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("launch.tcs");
+    app.now.session.save(&path, false)?;
+    let open = Session::open(&path)?;
+    assert_eq!(open.tracks[0].lane.slot(0).unwrap().cue(), &cue);
+    assert_eq!(open.launcher, app.now.session.launcher);
+    assert_eq!(open.launch_quantum(), Quantum::Half);
+    // An empty slot has other choices, and those of the project stay put.
+    app.live.slot = 9;
+    assert_eq!(value(&app, "Pin clip"), "Selected");
+    app.arm(0)?;
+    assert_eq!(value(&app, "Record"), "Into slot");
+    Ok(())
+}
+
+#[test]
+fn edits_while_playing_neither_restart_nor_interrupt() -> Result<()> {
+    let mut rig = Rig::new(studio()?)?;
+    rig.key(Key::Enter(false))?;
+    rig.run(120_832)?;
+    // Scenes, slots, names and settings change around the playing clip.
+    rig.key(Key::Duplicate)?;
+    rig.app.grid_rename(Some(0), 1, "Copy")?;
+    rig.run(130_048)?;
+    rig.app.live.slot = 0;
+    rig.app.live.head = true;
+    rig.key(Key::Insert(false))?;
+    rig.run(140_288)?;
+    assert_eq!(rig.state(0, 1), Now::Playing);
+    // Mixing in between does not make the next edit a restart.
+    rig.app.action(Mute(1))?;
+    rig.app.action(Undo)?;
+    assert!(!rig.app.now.session.tracks[1].lane.mute);
+    rig.app.action(Undo)?;
+    rig.app.action(Undo)?;
+    rig.app.action(Redo)?;
+    rig.run(300_032)?;
+    assert!(rig.app.performing());
+    // The clip went with its slot when a scene was inserted before it, and not
+    // one frame of it is missing.
+    for n in 96_200..300_032u64 {
+        assert_eq!(rig.at(n), mark((n - 96_000) % 96_000), "frame {n}");
+    }
+    // The arrangement itself waits for the end.
+    assert!(rig.app.action(Split).is_err());
+    assert!(rig.key(Key::Arrange).is_err());
+    Ok(())
+}
+
+#[test]
+fn notes_recorded_into_a_slot_loop_from_the_next_frame() -> Result<()> {
+    let mut app = studio()?;
+    app.now.session.launcher.take_bars = 1;
+    app.arm(2)?;
+    let mut rig = Rig::new(app)?;
+    // The controller is ready before the transport gets to the first bar.
+    rig.app
+        .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+    rig.app.now.track = 2;
+    rig.app.live.slot = 4;
+    rig.key(Key::Enter(false))?;
+    assert_eq!(rig.state(2, 4), Now::Armed);
+    rig.run(50_176)?;
+    let note = |rig: &mut Rig, frame: u64, key: u8, on: bool| {
+        let (at, channel) = (rig.time(frame), 0);
+        let message = if on {
+            LiveMidi::On {
+                channel,
+                key,
+                velocity: 100,
+            }
+        } else {
+            LiveMidi::Off { channel, key }
+        };
+        rig.app.live_midi(at, message);
+    };
+    // Too early to count, a little early for the first beat, on the second
+    // beat, and one held over the end.
+    note(&mut rig, 50_000, 40, true);
+    note(&mut rig, 52_000, 40, false);
+    rig.run(96_256)?;
+    note(&mut rig, 95_000, 60, true);
+    note(&mut rig, 108_000, 60, false);
+    rig.run(120_832)?;
+    assert_eq!(rig.state(2, 4), Now::Recording);
+    note(&mut rig, 120_000, 64, true);
+    note(&mut rig, 132_000, 64, false);
+    rig.run(180_224)?;
+    note(&mut rig, 180_000, 67, true);
+    rig.run(400_384)?;
+    assert_eq!(rig.state(2, 4), Now::Playing);
+    let t = &rig.app.now.session.tracks[2];
+    let clip = t.lane.slot(4).unwrap();
+    assert_eq!((clip.offset, clip.len), (192_000, 96_000));
+    let seq = t.sequence()?;
+    let got: Vec<_> = seq.notes.iter().map(|n| (n.tick, n.key, n.len)).collect();
+    let bar = session::BAR;
+    assert_eq!(
+        got,
+        [
+            (2 * bar, 60, 240),
+            (2 * bar + 480, 64, 240),
+            (2 * bar + 1_680, 67, 240)
+        ]
+    );
+    // What sounds is the track's own rendering of it, from the first frame
+    // after the take, and again a bar later. Old clips did not move.
+    assert_eq!(t.lane.clips[0].len, 192_000);
+    let sound = t.excerpt_frames(clip.offset, clip.len)?;
+    for n in 0..96_000u64 {
+        assert!(
+            (rig.at(192_000 + n) - sound[n as usize]).abs() < 0.02 || n < 128,
+            "{n}"
+        );
+        if n > 24_000 {
+            assert_eq!(rig.at(288_000 + n), sound[n as usize], "second pass {n}");
+        }
+    }
+    assert_eq!(rig.app.undo.len(), 1);
+    rig.app.action(Undo)?;
+    assert!(filled(&rig.app, 2).is_empty());
+    Ok(())
+}
+
+#[test]
+fn audio_recorded_into_a_slot_loops_in_place_without_a_gap() -> Result<()> {
+    for fixed in [true, false] {
+        let mut app = studio()?;
+        app.now.session.launcher.take_bars = if fixed { 2 } else { 0 };
+        app.arm(1)?;
+        app.now.track = 1;
+        let mut rig = Rig::new(app)?;
+        rig.run(10_240)?;
+        // The input opens some time after playback began.
+        let dir = tempfile::tempdir()?;
+        let (take, mic) = audio::Recording::simulated(dir.path(), RATE)?;
+        rig.mic = Some((mic, rig.played));
+        rig.app.take_audio(1, 2, take)?;
+        rig.out.settle();
+        rig.run(150_016)?;
+        assert_eq!(rig.state(1, 2), Now::Recording);
+        if !fixed {
+            // Pressing the slot again ends it at the next bar.
+            rig.run(230_400)?;
+            rig.app.action(Grid(Part::Cell(1, 2)))?;
+        }
+        rig.run(320_000)?;
+        rig.mic = None;
+        rig.finish()?;
+        rig.run(700_416)?;
+        assert_eq!(rig.state(1, 2), Now::Playing);
+        let t = &rig.app.now.session.tracks[1];
+        let clip = t.lane.slot(2).unwrap();
+        // It began on the bar at 96000 and lasted two.
+        assert_eq!((clip.offset, clip.len), (192_000, 192_000));
+        let kept = t.excerpt_frames(clip.offset, clip.len)?;
+        for n in 0..192_000u64 {
+            let want = sung(96_000 + n);
+            assert_eq!(kept[n as usize], want, "{fixed}: kept {n}");
+            if n >= 128 {
+                // Straight after the take, before its file was finished.
+                assert_eq!(rig.at(288_000 + n), want, "{fixed}: heard {n}");
+            }
+            assert_eq!(rig.at(480_000 + n), want, "{fixed}: again {n}");
+        }
+        assert_eq!(rig.app.undo.len(), 1);
+        // Stopping prints nothing unless asked, and the take stays.
+        rig.app.action(Play)?;
+        assert_eq!(filled(&rig.app, 1), [2]);
+        let path = dir.path().join("take.tcs");
+        rig.app.now.session.save(&path, false)?;
+        let open = Session::open(&path)?;
+        let c = open.tracks[1].lane.slot(2).unwrap();
+        assert_eq!(open.tracks[1].excerpt_frames(c.offset, c.len)?, kept);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_take_ends_for_another_clip_or_with_the_transport() -> Result<()> {
+    // Another clip on the same track takes over at the bar, and the take is
+    // kept without playing.
+    let mut app = studio()?;
+    app.arm(0)?;
+    let mut rig = Rig::new(app)?;
+    let dir = tempfile::tempdir()?;
+    let (take, mic) = audio::Recording::simulated(dir.path(), RATE)?;
+    rig.mic = Some((mic, 0));
+    rig.app.take_audio(0, 3, take)?;
+    rig.out.settle();
+    rig.run(150_016)?;
+    rig.app.action(Grid(Part::Play(0, 0)))?;
+    rig.run(260_096)?;
+    rig.mic = None;
+    rig.finish()?;
+    assert_eq!(
+        (rig.state(0, 0), rig.state(0, 3)),
+        (Now::Playing, Now::Idle)
+    );
+    assert_eq!(filled(&rig.app, 0), [0, 3]);
+    let t = &rig.app.now.session.tracks[0];
+    let c = t.lane.slot(3).unwrap();
+    assert_eq!(c.len, 96_000);
+    assert_eq!(t.excerpt_frames(c.offset, 1)?, [sung(96_000)]);
+
+    // The transport stops in the second bar: one whole bar remains.
+    let mut app = studio()?;
+    app.arm(1)?;
+    app.now.track = 1;
+    let mut rig = Rig::new(app)?;
+    let (take, mic) = audio::Recording::simulated(dir.path(), RATE)?;
+    rig.mic = Some((mic, 0));
+    rig.app.take_audio(1, 0, take)?;
+    rig.run(230_400)?;
+    rig.mic = None;
+    rig.app.action(Play)?;
+    let t = &rig.app.now.session.tracks[1];
+    let c = t.lane.slot(0).unwrap();
+    assert_eq!(c.len, 96_000);
+    assert_eq!(t.excerpt_frames(c.offset + 95_999, 1)?, [sung(191_999)]);
+
+    // Pressed again before it began, nothing happens at all.
+    let mut app = studio()?;
+    app.arm(1)?;
+    let mut rig = Rig::new(app)?;
+    let (take, _mic) = audio::Recording::simulated(dir.path(), RATE)?;
+    rig.app.take_audio(1, 0, take)?;
+    rig.app.take_finish(true)?;
+    assert!(rig.app.live.take.is_none() && rig.app.undo.is_empty());
+    rig.run(200_192)?;
+    assert!(!rig.app.live.owns(1));
+    Ok(())
+}
+
+#[test]
+fn overdubbed_notes_join_the_clip_as_it_goes_round() -> Result<()> {
+    let mut app = studio()?;
+    app.now.session.tracks[2].lane.slots.as_mut().unwrap()[0] = Some(session::Clip {
+        len: 96_000,
+        ..Default::default()
+    });
+    app.now.track = 2;
+    let mut rig = Rig::new(app)?;
+    rig.app
+        .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+    assert!(rig.key(Key::Overdub).is_err(), "nothing plays yet");
+    rig.key(Key::Enter(false))?;
+    rig.run(100_352)?;
+    rig.key(Key::Overdub)?;
+    assert!(rig.app.live.overdubbing());
+    let hit = |rig: &mut Rig, from: u64, to: u64, key: u8| -> Result<()> {
+        let on = LiveMidi::On {
+            channel: 0,
+            key,
+            velocity: 90,
+        };
+        rig.run(from)?;
+        rig.app.live_midi(rig.time(from), on);
+        rig.run(to)?;
+        let off = LiveMidi::Off { channel: 0, key };
+        rig.app.live_midi(rig.time(to), off);
+        rig.run(to + 2_048)
+    };
+    // On the second beat, on the third beat a cycle later, and one that is
+    // held over the loop point and ends there.
+    hit(&mut rig, 96_000 + 24_064, 96_000 + 30_208, 60)?;
+    hit(&mut rig, 192_000 + 48_128, 192_000 + 54_272, 62)?;
+    hit(&mut rig, 288_000 + 90_112, 384_000 + 6_144, 64)?;
+    let seq = rig.app.now.session.tracks[2].sequence()?;
+    let got: Vec<_> = seq.notes.iter().map(|n| (n.key, n.tick, n.len)).collect();
+    let near = |x: u32, y: u32| x.abs_diff(y) <= 3;
+    assert_eq!(got.len(), 3);
+    for ((key, tick, len), want) in
+        got.iter()
+            .zip([(60, 480, 122), (62, 960, 122), (64, 1_800, 120)])
+    {
+        assert!(
+            *key == want.0 && near(*tick, want.1) && near(*len, want.2),
+            "{got:?}"
+        );
+    }
+    // Still one bar of clip, one undo step for all of it, no restart.
+    assert_eq!(rig.app.undo.len(), 1);
+    assert!(rig.app.performing());
+    rig.run(600_064)?;
+    let t = &rig.app.now.session.tracks[2];
+    let sound = t.excerpt_frames(0, 96_000)?;
+    assert!(sound.iter().any(|x| x.abs() > 0.05));
+    for n in (0..96_000).step_by(7) {
+        assert_eq!(rig.at(480_000 + n), sound[n as usize], "{n}");
+    }
+    rig.key(Key::Overdub)?;
+    assert!(!rig.app.live.overdubbing());
+    rig.app.action(Undo)?;
+    assert!(rig.app.now.session.tracks[2].sequence()?.notes.is_empty());
+    Ok(())
+}
+
+#[test]
+fn controller_messages_reach_a_take_through_the_input_port() -> Result<()> {
+    let mut app = studio()?;
+    app.arm(2)?;
+    app.now.track = 2;
+    let mut rig = Rig::new(app)?;
+    let bytes: &[u8] = &[0x90, 60, 100, 0x80, 60, 0];
+    rig.app
+        .set_midi_input(MidiInput::start("Test".into(), bytes)?);
+    rig.key(Key::Enter(false))?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while rig.app.live.take.as_ref().unwrap().received() < 2 {
+        assert!(Instant::now() < deadline);
+        rig.app.tick()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn an_external_stop_ends_playback_and_two_clocks_never_chase() -> Result<()> {
+    let mut rig = Rig::new(studio()?)?;
+    let bytes: &[u8] = &[0xfa, 0xf8, 0xf8, 0xfc];
+    rig.app
+        .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+    rig.app.follow_toggle()?;
+    assert_eq!(rig.app.follow_text(), "Waiting");
+    assert!(rig.app.sync_toggle().is_err());
+    rig.run(4_096)?;
+    assert!(rig.app.play.is_some());
+    rig.app
+        .set_midi_input(MidiInput::start("Test".into(), bytes)?);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while rig.app.play.is_some() {
+        assert!(Instant::now() < deadline);
+        rig.app.tick()?;
+    }
+    rig.app.follow_toggle()?;
+    assert_eq!(rig.app.follow_text(), "Off");
+    Ok(())
+}
+
+#[test]
+fn a_stopped_transport_starts_together_with_the_clip() -> Result<()> {
+    let mut app = studio()?;
+    app.live.desk = Some(vec![]);
+    app.cursor = 30_000;
+    app.grid_key(Key::Enter(false), false)?;
+    let mut out = app.live.desk.as_mut().unwrap().pop().unwrap();
+    let mut heard = vec![];
+    for _ in 0..40 {
+        heard.extend(out.play(512, Instant::now()));
+        app.tick()?;
+    }
+    assert_eq!(app.live.state(0, 0), Now::Playing);
+    for (n, x) in heard.iter().enumerate() {
+        assert_eq!(*x, mark(n as u64));
+    }
+    // Space ends it, and a scene starts the same way.
+    app.action(Play)?;
+    app.launch(None, Some(0))?;
+    let mut out = app.live.desk.as_mut().unwrap().pop().unwrap();
+    assert_eq!(out.play(512, Instant::now())[0], mark(0));
+    Ok(())
+}
+
+#[test]
+fn slots_and_scenes_are_dragged_by_the_pointer() -> Result<()> {
+    let mut app = studio()?;
+    let hit = |part, i: usize| Hit {
+        action: Grid(part),
+        x: 100. * i as f32,
+        y: 500.,
+        w: 90.,
+        h: 30.,
+    };
+    let ruler = Hit {
+        action: Seek,
+        x: 0.,
+        y: 0.,
+        w: 800.,
+        h: 60.,
+    };
+    app.hits = vec![
+        ruler,
+        hit(Part::Cell(0, 0), 0),
+        hit(Part::Cell(0, 6), 1),
+        hit(Part::Cell(1, 1), 2),
+        hit(Part::Cell(2, 1), 3),
+        hit(Part::Scene(0), 4),
+        hit(Part::Scene(5), 5),
+    ];
+    let drag = |a: &mut Studio, from: f32, to: (f32, f32), ctrl: bool| -> Result<()> {
+        a.press(from, 510.)?;
+        a.motion(from + 30., 505.);
+        a.motion(to.0, to.1);
+        a.modifiers(false, ctrl, false);
+        let result = a.release();
+        a.modifiers(false, false, false);
+        result
+    };
+    let held = |a: &Studio| (filled(a, 0), filled(a, 1), filled(a, 2));
+    drag(&mut app, 50., (150., 510.), true)?;
+    assert_eq!(held(&app), (vec![0, 6], vec![], vec![]));
+    drag(&mut app, 150., (250., 510.), false)?;
+    assert_eq!(held(&app), (vec![0], vec![1], vec![]));
+    // Not onto notes, not outside, and not while the button is still down.
+    assert!(drag(&mut app, 250., (350., 510.), false).is_err());
+    drag(&mut app, 50., (700., 300.), false)?;
+    app.press(50., 510.)?;
+    app.motion(150., 510.);
+    app.grid_key(Key::Escape, false)?;
+    app.release()?;
+    assert_eq!(held(&app), (vec![0], vec![1], vec![]));
+    assert_eq!(app.undo.len(), 2);
+    // A scene goes to its new place whole, or as a copy.
+    drag(&mut app, 450., (550., 510.), false)?;
+    assert_eq!((held(&app), app.live.slot), ((vec![5], vec![0], vec![]), 5));
+    drag(&mut app, 550., (450., 510.), true)?;
+    assert_eq!(held(&app), (vec![0, 6], vec![1], vec![]));
+    assert_eq!(app.now.session.scene_count(), 17);
+    // Dropped on the timeline, a clip is written there.
+    drag(&mut app, 150., (400., 30.), false)?;
+    let c = &app.now.session.tracks[0].lane.clips[1];
+    assert_eq!((c.start, c.offset, c.len), (96_000, 0, 96_000));
+    assert_eq!(app.undo.len(), 5);
+    Ok(())
+}
+
+#[test]
+fn the_transport_follows_an_external_clock() -> Result<()> {
+    let mut app = studio()?;
+    app.now.session.bpm = 128;
+    for t in &mut app.now.session.tracks {
+        // Room to play for a while.
+        let mut late = t.lane.clips[0].clone();
+        late.start = 2_000_000;
+        t.lane.clips.push(late);
+    }
+    app.live.desk = Some(vec![]);
+    app.set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+    app.follow_toggle()?;
+    let base = Instant::now();
+    let time = |s: f64| base + Duration::from_secs_f64(s);
+    // Ticks at 119.98 BPM, read up to 2 ms late.
+    let period = 60. / 119.98 / 24.;
+    let tick = |k: u64| time(k as f64 * period + (k * 7 % 11) as f64 * 0.0002);
+    let (begin, end) = (60, 60 + 48 * 20);
+    let (mut k, mut n, mut playing) = (0u64, 0u64, vec![]);
+    // A refresh every 10 ms, and a device callback with each.
+    for step in 0..2_300u64 {
+        let now = time(step as f64 * 0.01);
+        app.live.moment = Some(now);
+        let mut beats = vec![];
+        while tick(k) <= now {
+            if k == begin {
+                beats.push((tick(k) - Duration::from_millis(1), Beat::Start));
+            }
+            if k == end {
+                beats.push((tick(k), Beat::Stop));
+            }
+            beats.push((tick(k), Beat::Tick));
+            k += 1;
+        }
+        app.follow_beats(beats)?;
+        if let Some(out) = app.live.desk.as_mut().unwrap().last_mut() {
+            if app.play.is_some() {
+                out.play(480, now);
+                n += 1;
+            }
+        }
+        app.tick()?;
+        if let Some(p) = &app.play {
+            let theirs = (step as f64 * 0.01 - begin as f64 * period) * 119.98 / 60.;
+            let ours = p.clock().frame_at(now).unwrap() / 24_000.;
+            playing.push((theirs, (ours - theirs) * 500.));
+        }
+    }
+    // It took over the tempo, stayed within hearing distance and stopped.
+    assert_eq!(app.now.session.bpm, 120);
+    assert!(app.play.is_none() && n > 1_900);
+    assert_eq!(app.status, "Stopped by the external clock");
+    let settled = playing.iter().filter(|(beat, _)| *beat > 4.);
+    let worst = settled.map(|(_, ms)| ms.abs()).fold(0., f64::max);
+    assert!(worst < 32., "{worst:.1} ms apart");
+    // It starts once, perhaps again to correct itself, and then only for the
+    // slow drift between the two crystals.
+    let starts = app.live.desk.as_ref().unwrap().len();
+    assert!((1..=4).contains(&starts), "{starts} starts");
+    Ok(())
+}
+
+/// The third track of `studio` with effects and conditions that play live, a
+/// bar of notes in its first slot, and a groove over everything.
+fn live_keys() -> Result<Studio> {
+    use session::notefx::{Chain, Device, Groove, Kind, Occurrence};
+    let mut app = studio()?;
+    let s = &mut app.now.session;
+    let mut seq = s.tracks[2].sequence()?;
+    let note = |tick, key, occurrence| session::Note {
+        tick,
+        key,
+        len: 120,
+        velocity: 100,
+        expression: Default::default(),
+        ops: session::notefx::Operators {
+            occurrence,
+            ..Default::default()
+        },
+    };
+    seq.notes = vec![
+        note(0, 40, Occurrence::First),
+        note(1_440, 45, Occurrence::NotFirst),
+    ];
+    seq.fx = Chain(vec![Device::new(Kind::Chord)]);
+    s.resequence(2, seq, Voice::Saw, 20)?;
+    s.play.groove = Groove {
+        on: true,
+        shuffle: 50,
+        ..Groove::default()
+    };
+    s.put_slot(
+        2,
+        0,
+        Some(session::Clip {
+            len: 96_000,
+            ..Default::default()
+        }),
+    )?;
+    app.now.track = 2;
+    Ok(app)
+}
+fn strike(rig: &mut Rig, key: u8, from: u64, to: u64) -> Result<()> {
+    let channel = 0;
+    rig.run(from)?;
+    rig.app.live_midi(
+        rig.time(from),
+        LiveMidi::On {
+            channel,
+            key,
+            velocity: 90,
+        },
+    );
+    rig.run(to)?;
+    rig.app
+        .live_midi(rig.time(to), LiveMidi::Off { channel, key });
+    rig.run(to + 2_048)
+}
+fn power(x: &[f32]) -> f32 {
+    x.iter().map(|v| v * v).sum()
+}
+
+#[test]
+fn notes_played_into_a_clip_with_effects_and_groove_land_where_they_were_played() -> Result<()> {
+    let mut app = live_keys()?;
+    app.live.capture = true;
+    app.now.session.launcher.take_bars = 1;
+    app.arm(2)?;
+    let mut rig = Rig::new(app)?;
+    rig.app
+        .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+    rig.key(Key::Enter(false))?;
+    rig.run(100_352)?;
+    rig.key(Key::Overdub)?;
+    // The second sixteenth. Swing moves it from 6000 to 7200 frames, and the
+    // groove, which puts 6000 at 9000, moves that to 9600.
+    let late = 9_600;
+    strike(&mut rig, 60, 2 * 96_000 + late, 2 * 96_000 + 20_000)?;
+    let seq = rig.app.now.session.tracks[2].sequence()?;
+    let n = seq.notes.iter().find(|n| n.key == 60).unwrap();
+    assert!(n.tick.abs_diff(120) <= 1, "{n:?}");
+    // The clip never stopped, and its plays count on: the first note stays
+    // out, the other one and the new one sound with their chord.
+    let heard = |rig: &Rig, at: u64| power(&rig.heard[at as usize..at as usize + 3_000]);
+    rig.run(5 * 96_000)?;
+    assert!(rig.app.performing() && rig.app.live.overdubbing());
+    assert!(heard(&rig, 96_000) > 1.);
+    for bar in [3, 4] {
+        let at = bar * 96_000;
+        assert_eq!(heard(&rig, at + 3_000), 0., "bar {bar}");
+        assert!(heard(&rig, at + late) > 1. && heard(&rig, at + 72_000) > 1.);
+    }
+    rig.key(Key::Overdub)?;
+
+    // A take goes through the same groove, and through the track's effects.
+    rig.app.live.slot = 3;
+    rig.key(Key::Enter(false))?;
+    let start = 6 * 96_000;
+    strike(&mut rig, 64, start + late, start + 20_000)?;
+    rig.run(start + 3 * 96_000)?;
+    assert_eq!(rig.state(2, 3), Now::Playing);
+    let t = &rig.app.now.session.tracks[2];
+    let (seq, clip) = (t.sequence()?, t.lane.slot(3).unwrap());
+    let first = clip.offset / 96_000 * session::BAR as u64;
+    let n = seq.notes.iter().find(|n| n.key == 64).unwrap();
+    assert!((n.tick as u64 - first).abs_diff(120) <= 1, "{n:?}");
+    assert_eq!(seq.fx.0.len(), 1);
+    assert_eq!(heard(&rig, start + 96_000 + 3_000), 0.);
+    assert!(heard(&rig, start + 96_000 + late) > 1.);
+
+    // What was heard since the last edit is what the capture prints.
+    let from = rig.played as usize;
+    rig.run(start + 5 * 96_000)?;
+    rig.app.action(Play)?;
+    let s = &rig.app.now.session;
+    assert_eq!(s.end(), rig.played);
+    let (_play, mut out) = Playback::simulated(s, from as u64, false, RATE)?;
+    let printed: Vec<_> = (0..180).flat_map(|_| out.play(512, rig.time(0))).collect();
+    assert!(power(&printed) > 1.);
+    for (n, x) in printed.iter().enumerate() {
+        assert!((x - rig.heard[from + n]).abs() < 1e-4, "frame {}", from + n);
+    }
+    Ok(())
+}
+
+#[test]
+fn note_effects_and_groove_change_while_clips_play() -> Result<()> {
+    use session::notefx::{Chain, Kind};
+    let mut rig = Rig::new(live_keys()?)?;
+    rig.key(Key::Enter(false))?;
+    rig.run(3 * 96_000 + 80_000)?;
+    let chord = power(&rig.heard[3 * 96_000 + 72_000..][..6_000]);
+    // Another chord, straight timing, and at last no live notes at all. Each
+    // time the clip goes on in the same place and in the same play.
+    let edit = |rig: &mut Rig, change: &dyn Fn(&mut Session)| {
+        rig.app.grid_change("Edit", |s| {
+            change(s);
+            Ok(())
+        })
+    };
+    edit(&mut rig, &|s| {
+        let seq = s.tracks[2].lane.sequence.as_mut().unwrap();
+        assert_eq!(seq.fx.0[0].kind, Kind::Chord);
+        seq.fx = Chain::default();
+    })?;
+    rig.run(5 * 96_000)?;
+    assert_eq!(rig.state(2, 0), Now::Playing);
+    let single = power(&rig.heard[4 * 96_000 + 72_000..][..6_000]);
+    assert!(single > 1. && single < chord * 0.8, "{single} {chord}");
+    assert_eq!(power(&rig.heard[4 * 96_000 + 3_000..][..60_000]), 0.);
+    edit(&mut rig, &|s| {
+        s.play.groove.on = false;
+        let seq = s.tracks[2].lane.sequence.as_mut().unwrap();
+        for n in &mut seq.notes {
+            n.ops = Default::default();
+        }
+    })?;
+    rig.run(7 * 96_000)?;
+    assert!(rig.app.performing());
+    assert_eq!(rig.state(2, 0), Now::Playing);
+    // Both notes play in every round now, from the stored audio.
+    let t = &rig.app.now.session.tracks[2];
+    let sound = t.excerpt_frames(0, 96_000)?;
+    for (n, (x, y)) in rig.heard[6 * 96_000..].iter().zip(&sound).enumerate() {
+        assert!((x - y).abs() < 1e-6, "{n}");
+    }
+    Ok(())
+}

@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 use studio::{
+    launch::grid_key,
     roll::{Key, Pointer},
     Studio,
 };
@@ -377,7 +378,23 @@ fn run() -> Result<()> {
                     Some(key) => app.roll_key(key, repeat),
                     None => Ok(()),
                 },
-                Event::KeyUp { .. } => app.roll_key_up(),
+                Event::KeyDown {
+                    keycode: Some(k),
+                    keymod: m,
+                    repeat,
+                    ..
+                } if app.grid_ready() && grid_key(k, m).is_some() => match grid_key(k, m) {
+                    Some(key) => app.grid_key(key, repeat),
+                    None => Ok(()),
+                },
+                Event::KeyUp { keycode, .. } => {
+                    let r = app.roll_key_up();
+                    if matches!(keycode, Some(K::RETURN | K::KP_ENTER)) {
+                        r.and(app.grid_key_up())
+                    } else {
+                        r
+                    }
+                }
                 Event::KeyDown {
                     keycode: Some(k),
                     keymod: m,
@@ -472,6 +489,7 @@ fn run() -> Result<()> {
             ) => 3,
             Some(Action::Clip(..)) => 4,
             Some(Action::Seek) => 5,
+            Some(Action::Grid(studio::launch::Part::Area)) => 0,
             Some(_) => 1,
             None => 0,
         };
@@ -715,6 +733,228 @@ mod pixel_tests {
             find(&app, Part::Grid);
         }
         Ok(())
+    }
+
+    /// Every state in view, at a large, a dense and the smallest window.
+    #[test]
+    fn launcher_grid_draws_sharp_and_takes_input_at_every_size() -> Result<()> {
+        use studio::launch::{Key, Now, Part};
+        for (window, density) in [((1440, 900), 1), ((1440, 900), 2), ((860, 560), 1)] {
+            let (mut app, _device) = studio::launch_tests::stage()?;
+            app.keyboard(Action::Tab(bridge::Tab::Tools(9)))?;
+            let plain = frame(&mut app, window, density)?;
+            let v = Viewport::new(window, (window.0 * density, window.1 * density));
+            let find = |app: &Studio, part| {
+                let found = app.hits.iter().find(|h| h.action == Action::Grid(part));
+                *found.unwrap_or_else(|| panic!("missing {part:?}"))
+            };
+            // Everything that can be pointed at lies inside the window.
+            for h in &app.hits {
+                if let Action::Grid(part) = h.action {
+                    assert!(h.x >= 0. && h.x + h.w <= v.width + 0.01, "{part:?}");
+                    assert!(h.y + h.h <= v.height, "{part:?}");
+                    let small = matches!(part, Part::Across | Part::Down);
+                    assert!(small || h.w >= 14. && h.h >= 14., "{part:?}");
+                }
+            }
+            for part in [Part::Across, Part::Down, Part::StopAll, Part::Chip(15)] {
+                find(&app, part);
+            }
+            let live = &app.view().live;
+            let states: Vec<_> = (0..5)
+                .flat_map(|i| (0..9).map(move |j| (i, j)))
+                .map(|(i, j)| live.state(i, j))
+                .collect();
+            for now in [Now::Playing, Now::Stopping, Now::Recording, Now::Idle] {
+                assert!(states.contains(&now), "no slot is {now:?}");
+            }
+            // The focused slot has a rim of whole white pixels, and only it.
+            let at = |b: &skia_safe::Bitmap, x: f32, y: f32| {
+                b.get_color(((x * v.sx).round() as i32, (y * v.sy).round() as i32))
+            };
+            let rim = |b: &skia_safe::Bitmap, app: &Studio, part| {
+                let h = find(app, part);
+                let c = at(b, h.x + h.w / 2., h.y);
+                c.r() > 230 && c.g() > 230 && c.b() > 230
+            };
+            assert!(rim(&plain, &app, Part::Cell(0, 0)));
+            assert!(!rim(&plain, &app, Part::Cell(0, 1)));
+
+            // Dragged slots follow the pointer without moving the view, and
+            // land where they are dropped as one undo step.
+            let (from, to) = (Part::Cell(3, 4), Part::Cell(3, 7));
+            let (a, b) = (find(&app, from), find(&app, to));
+            let held = app.view().session.tracks[3].lane.slot(4).cloned();
+            let there = app.view().session.tracks[3].lane.slot(7).cloned();
+            app.press(a.x + a.w - 8., a.y + 8.)?;
+            for k in 1..=8 {
+                let t = k as f32 / 8.;
+                let x = a.x + a.w - 8. + (b.x - a.x) * t;
+                app.motion(x, a.y + 8. + 20. * (1. - t) * t);
+                std::thread::sleep(Duration::from_millis(20));
+                frame(&mut app, window, density)?;
+                assert_eq!((app.view().live.top, app.view().live.left), (0, 0));
+            }
+            app.release()?;
+            let lane = &app.view().session.tracks[3].lane;
+            assert_eq!(lane.slot(7), held.as_ref());
+            assert_eq!(lane.slot(4), there.as_ref());
+            assert!(app.performing(), "editing does not stop the music");
+            // Held at the edge, the grid scrolls towards the rest.
+            app.press(b.x + b.w - 8., b.y + 8.)?;
+            let area = find(&app, Part::Area);
+            for _ in 0..3 {
+                app.motion(area.x + area.w - 1., b.y + 8.);
+                std::thread::sleep(Duration::from_millis(130));
+                frame(&mut app, window, density)?;
+            }
+            assert!(app.view().live.left > 0);
+            app.grid_key(Key::Escape, false)?;
+            assert_eq!(app.view().session.tracks[3].lane.slot(7), held.as_ref());
+
+            // Bars scroll by pointer, and focus brings itself back into view.
+            let bar = find(&app, Part::Down);
+            app.press(bar.x + 3., bar.y + bar.h - 1.)?;
+            app.release()?;
+            assert!(app.view().live.top > 0);
+            frame(&mut app, window, density)?;
+            app.grid_key(Key::Move(1, 0), false)?;
+            let moved = frame(&mut app, window, density)?;
+            assert!(rim(&moved, &app, Part::Cell(3, 8)));
+            // A setting takes the focus and shows it.
+            app.grid_key(Key::Tab(1), false)?;
+            let tabbed = frame(&mut app, window, density)?;
+            assert!(!rim(&tabbed, &app, Part::Cell(3, 8)));
+            let chip = find(&app, Part::Chip(0));
+            let ring = at(&tabbed, chip.x + chip.w / 2., chip.y - 1.6);
+            assert!(ring.r() > 200, "{ring:?}");
+            // The key list covers the grid, and any key gives it back.
+            app.grid_key(Key::Help, false)?;
+            frame(&mut app, window, density)?;
+            assert!(!app
+                .hits
+                .iter()
+                .any(|h| h.action == Action::Grid(Part::Area)));
+            app.action(find(&app, Part::Help).action)?;
+            frame(&mut app, window, density)?;
+            find(&app, Part::Area);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn grid_keys_leave_transport_file_and_page_keys_alone() {
+        use studio::launch::Key;
+        let none = Mod::NOMOD;
+        let (ctrl, shift, alt) = (Mod::LCTRLMOD, Mod::LSHIFTMOD, Mod::LALTMOD);
+        for (k, m) in [
+            (K::SPACE, none),
+            (K::HOME, none),
+            (K::R, none),
+            (K::L, none),
+            (K::G, none),
+            (K::F, none),
+            (K::NUM_1, none),
+            (K::NUM_3, none),
+            (K::F1, none),
+            (K::F10, none),
+            (K::MINUS, none),
+            (K::S, ctrl),
+            (K::E, ctrl),
+            (K::Z, ctrl),
+            (K::Z, ctrl | shift),
+            (K::Y, ctrl),
+            (K::N, ctrl),
+            (K::I, ctrl),
+            (K::B, ctrl),
+            (K::F2, ctrl),
+        ] {
+            assert_eq!(grid_key(k, m), None, "{k} with {m:?}");
+        }
+        for (k, m, want) in [
+            (K::LEFT, none, Key::Move(-1, 0)),
+            (K::DOWN, Mod::NUMMOD, Key::Move(0, 1)),
+            (K::UP, alt, Key::Carry(0, -1)),
+            (K::PAGEDOWN, none, Key::Page(0, 1)),
+            (K::PAGEUP, shift, Key::Page(-1, 0)),
+            (K::HOME, ctrl, Key::Edge(false)),
+            (K::END, ctrl, Key::Edge(true)),
+            (K::TAB, shift, Key::Tab(-1)),
+            (K::RETURN, none, Key::Enter(false)),
+            (K::RETURN, shift, Key::Enter(true)),
+            (K::BACKSPACE, none, Key::Delete),
+            (K::C, ctrl, Key::Copy),
+            (K::X, ctrl, Key::Cut),
+            (K::V, ctrl, Key::Paste),
+            (K::D, ctrl, Key::Duplicate),
+            (K::INSERT, none, Key::Insert(false)),
+            (K::INSERT, shift, Key::Insert(true)),
+            (K::X, none, Key::Stop(false)),
+            (K::X, shift, Key::Stop(true)),
+            (K::B, shift, Key::Back(true)),
+            (K::C, shift, Key::Color(-1)),
+            (K::H, none, Key::Help),
+            (K::ESCAPE, none, Key::Escape),
+        ] {
+            assert_eq!(grid_key(k, m), Some(want));
+        }
+    }
+
+    /// The piano roll and the launcher grid are never shown together, so they
+    /// may share letters. What they take from the keys that work everywhere is
+    /// meant to be taken.
+    #[test]
+    fn the_roll_and_the_grid_take_no_other_global_keys() {
+        let (ctrl, shift, alt) = (Mod::LCTRLMOD, Mod::LSHIFTMOD, Mod::LALTMOD);
+        let mut keys: Vec<K> = (b' '..=b'z')
+            .filter_map(|c| K::from_i32(c as i32))
+            .collect();
+        keys.extend([
+            K::TAB,
+            K::RETURN,
+            K::ESCAPE,
+            K::BACKSPACE,
+            K::DELETE,
+            K::INSERT,
+            K::HOME,
+            K::END,
+            K::PAGEUP,
+            K::PAGEDOWN,
+            K::LEFT,
+            K::RIGHT,
+            K::UP,
+            K::DOWN,
+        ]);
+        let pages = [
+            K::F1,
+            K::F2,
+            K::F3,
+            K::F4,
+            K::F5,
+            K::F6,
+            K::F7,
+            K::F8,
+            K::F9,
+            K::F10,
+            K::F11,
+            K::F12,
+        ];
+        keys.extend(pages);
+        let mods = [Mod::NOMOD, ctrl, shift, ctrl | shift, alt];
+        let arrows = [K::LEFT, K::RIGHT, K::UP, K::DOWN];
+        let moves = [K::TAB, K::RETURN, K::BACKSPACE, K::DELETE];
+        for (k, m) in keys.iter().flat_map(|k| mods.map(|m| (*k, m))) {
+            let held = m.intersects(ctrl);
+            // Handled before the shortcuts: windows, library, bounce, render.
+            let window = held && [K::B, K::S, K::E, K::F2, K::F4, K::F6].contains(&k);
+            if shortcut(k, m).is_none() && !window {
+                continue;
+            }
+            let own = arrows.contains(&k) || !held && moves.contains(&k) || held && k == K::D;
+            let zoom = [K::MINUS, K::EQUALS, K::PLUS].contains(&k) || k == K::F && !held;
+            assert!(roll_key(k, m).is_none() || own || zoom, "roll: {k} {m:?}");
+            assert!(grid_key(k, m).is_none() || own, "grid: {k} {m:?}");
+        }
     }
 
     #[test]

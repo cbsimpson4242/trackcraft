@@ -38,20 +38,30 @@ type Frame = [f32; 2];
 #[cfg(test)]
 mod device_tests;
 #[cfg(test)]
+mod launch_tests;
+#[cfg(test)]
+#[allow(dead_code)] // Classic has no tests of its editor.
+pub mod simulated;
+#[cfg(test)]
 mod tests;
 
 pub mod audition;
+#[allow(dead_code)] // Classic launches clips but does not edit them live.
+mod deck;
 pub mod mastering;
 pub mod modular;
 mod notes;
-mod performance;
+#[allow(dead_code)]
+pub mod performance;
 pub mod plugins;
+mod pulse;
 pub mod rate;
 pub mod resample;
 pub mod routing;
 pub mod sound;
 mod stems;
-pub use performance::{automation as curve_value, Launch};
+pub use deck::Launch;
+pub use performance::automation as curve_value;
 use resample::{elapsed, Resampler, RATES};
 struct Source {
     synth: modular::Engine,
@@ -59,7 +69,10 @@ struct Source {
     notes: Option<notes::Notes>,
     rack: sound::Rack,
     host: Option<plugins::Host>,
+    /// Where the last frames ended, on the timeline and in the performance.
     next: Option<i64>,
+    played: Option<u64>,
+    lapped: bool,
     sections: Arc<[session::Section]>,
     /// Position in the graph's `groups`.
     group: usize,
@@ -67,21 +80,14 @@ struct Source {
     post: [f32; BLOCK],
     pan_curve: Vec<(u64, f32)>,
     stepped: bool,
-    follow: u8,
-    feedback: Option<(usize, mpsc::Sender<Launch>)>,
-    slots: Option<Vec<Option<session::Clip>>>,
     depth: f32,
     pan_depth: f32,
     radians_per_beat: f64,
-    active: Option<Launch>,
-    pending: std::collections::VecDeque<Launch>,
+    deck: deck::Deck,
     automation: Vec<(u64, f32)>,
     bus: bool,
     duck: bool,
-    /// Stereo float samples from byte `data` on, now at frame `pos`.
-    file: BufReader<File>,
-    data: u64,
-    pos: u64,
+    reel: deck::Reel,
     clips: Vec<session::Clip>,
 }
 
@@ -89,8 +95,10 @@ pub struct Graph {
     router: Option<routing::Router>,
     spans: Vec<(u64, usize, session::Section)>,
     sections: Vec<session::Section>,
-    quantum: u32,
     end: u64,
+    /// Where the cursor stops, and performance frames rendered so far.
+    limit: u64,
+    now: u64,
     /// The numbered groups in use, so unused ones cost nothing per sample.
     groups: Vec<Group>,
     routed: bool,
@@ -219,7 +227,7 @@ impl Graph {
         let mut tracks = vec![];
         let mut sources = vec![];
         let map: Arc<[session::Section]> = s.sections().into();
-        for t in &s.tracks {
+        for (i, t) in s.tracks.iter().enumerate() {
             let lane = &t.lane;
             let mut devices = vec![];
             if lane.fx != Fx::Dry {
@@ -313,26 +321,22 @@ impl Graph {
                 rack: sound::Rack::new(&lane.sound, s.bpm)?,
                 host,
                 next: None,
+                played: None,
+                lapped: false,
+                deck: deck::Deck::new(i, s, start, cycle, map.clone()),
                 sections: map.clone(),
                 group: numbers.binary_search(&lane.group).unwrap_or(0),
                 gain: s.group_gain(lane.group),
                 post: [1.; BLOCK],
                 pan_curve: lane.pan_curve.clone(),
                 stepped: lane.stepped,
-                follow: lane.follow,
-                feedback: None,
                 depth: lane.depth,
                 pan_depth: lane.pan_depth,
-                slots: lane.slots.clone(),
                 radians_per_beat: std::f64::consts::TAU / lane.period as f64,
-                active: None,
-                pending: Default::default(),
                 automation: lane.automation.clone(),
                 bus: lane.bus,
                 duck: lane.duck,
-                file,
-                data,
-                pos: 0,
+                reel: deck::Reel::new(file, data),
                 clips: lane.clips.clone(),
             });
         }
@@ -358,9 +362,9 @@ impl Graph {
             router,
             spans: Vec::with_capacity(BLOCK),
             end,
-
+            limit: end,
+            now: start,
             sections: s.sections(),
-            quantum: s.quantum,
             groups: vec![Group::EMPTY; numbers.len()],
             routed: sources.iter().any(|s| s.bus),
             mixer,
@@ -371,14 +375,18 @@ impl Graph {
     }
 
     fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
+        self.open_end();
+        let mut laps = performance::Laps::new(self.now);
         let sources = &mut self.sources;
         let mut clock = self.cursor.clone();
-        let pcm = self
-            .mixer
-            .process_timeline(&mut self.cursor, |track, span, dst| -> Result<()> {
-                sources[track].read(span, dst)
-            })?;
+        let pcm =
+            self.mixer
+                .process_timeline(&mut self.cursor, |track, span, dst| -> Result<()> {
+                    sources[track].deck.shift = laps.shift(track, &span);
+                    sources[track].read(span, dst)
+                })?;
         let frames = pcm.len() / 2;
+        performance::finish_block(&mut self.now, frames, sources);
         if let Some(router) = &mut self.router {
             router.load(&self.mixer, frames);
             if self.routed {
@@ -456,6 +464,7 @@ pub fn export(s: &Session, path: &Path) -> Result<()> {
 
 #[derive(Default)]
 struct Stats {
+    pulse: pulse::Pulse,
     /// Device frames, at the device's own rate.
     frames: AtomicU64,
     peak: AtomicU32,
@@ -643,6 +652,8 @@ impl Speaker {
         }
     }
     fn fill<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
+        let total = self.stats.frames.load(Relaxed);
+        self.stats.pulse.beat(total);
         if let Some(k) = &mut self.keys {
             k.drain();
         }
@@ -700,7 +711,7 @@ impl Speaker {
 enum Update {
     Curve(usize, Vec<(u64, f32)>, Vec<(u64, f32)>, bool),
     Replace(Box<Graph>, Session),
-    Launch(Option<usize>, Option<usize>),
+    Live(performance::Command),
     Strip(usize, Controls),
     Master(f32),
 }
@@ -709,9 +720,9 @@ pub struct Playback {
     rate: u32,
     pub cue: audition::Cue,
     feedback: performance::Feedback,
-    slots: Vec<Vec<bool>>,
+    board: Arc<performance::Board>,
+    slots: std::cell::RefCell<Vec<Vec<bool>>>,
     sections: Vec<session::Section>,
-    quantum: u32,
     peaks: Arc<[AtomicU32]>,
     routing: Arc<routing::Meters>,
     bpm: u32,
@@ -727,33 +738,47 @@ impl Playback {
     pub fn start(s: &Session, start: u64, cycle: bool) -> Result<Self> {
         Self::configured(s, start, cycle, &AudioConfig::default())
     }
-    pub fn configured(s: &Session, start: u64, cycle: bool, config: &AudioConfig) -> Result<Self> {
+    /// Start with clips that launch on the first frame, if there are any.
+    pub fn opened(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        config: &AudioConfig,
+        opening: performance::Opening,
+    ) -> Result<Self> {
         let (d, c, format) = device(false, config)?;
         let buffer = match c.buffer_size {
             cpal::BufferSize::Fixed(n) => n as usize,
             cpal::BufferSize::Default => 0,
         };
-        let (mut p, speaker) = Self::prepare(s, start, cycle, c.sample_rate.0, buffer)?;
+        let (mut p, speaker) = Self::prime(s, start, cycle, c.sample_rate.0, buffer, opening)?;
         // ALSA can invoke the callback during construction, before play().
         p.stream = Some(speaker.open(&d, &c, format)?);
         p.stream.as_ref().unwrap().play()?;
         Ok(p)
     }
     /// Everything but the device: start rendering and fill the queue.
-    fn prepare(
+    fn prime(
         s: &Session,
         start: u64,
         cycle: bool,
         rate: u32,
         buffer: usize,
+        opening: performance::Opening,
     ) -> Result<(Self, Speaker)> {
         let mut graph = Graph::new(s, start, cycle)?;
+        let clock = std::time::SystemTime::UNIX_EPOCH.elapsed();
+        graph.seed(clock.map_or(0, |t| t.as_nanos() as u64));
         let mut convert = Resampler::new(RATE, rate);
         let room = convert.as_ref().map_or(BLOCK, |r| r.most(BLOCK));
         let queue = (4096 * speed(rate)).max(buffer * 4);
         let (mut tx, rx) = RingBuffer::new(queue);
         let stats = Arc::new(Stats::default());
-        let (events, feedback) = mpsc::channel();
+        let (events, news) = mpsc::channel();
+        let (tell, feedback) = mpsc::channel();
+        let board = Arc::new(performance::Board::default());
+        let shared = board.clone();
+        graph.open_with(opening, &events);
         let (changes, updates) = mpsc::channel();
         let (ready, primed) = mpsc::sync_channel(1);
         let peaks: Arc<[AtomicU32]> = (0..s.tracks.len()).map(|_| AtomicU32::new(0)).collect();
@@ -765,7 +790,7 @@ impl Playback {
             let mut _media = snapshot;
             let mut buf = [[0.; 2]; BLOCK];
             let mut startup = Some(ready);
-            while !tx.is_abandoned() {
+            while !tx.is_abandoned() && !shared.halted.load(Relaxed) {
                 if tx.slots() < room {
                     thread::sleep(Duration::from_millis(1));
                     continue;
@@ -782,11 +807,11 @@ impl Playback {
                         Update::Strip(i, v) => {
                             graph.set_controls(i, v);
                         }
-                        Update::Launch(track, slot) => graph.queue(track, slot, &events),
+                        Update::Live(command) => graph.command(command, &events),
                         Update::Master(v) => graph.master = v,
                         Update::Replace(mut replacement, media) => {
                             let frame = graph.cursor.position();
-                            if frame < replacement.end as i64 {
+                            if replacement.adopt(&mut graph) || frame < replacement.end as i64 {
                                 replacement
                                     .cursor
                                     .seek(frame)
@@ -803,6 +828,7 @@ impl Playback {
                     }
                 }
                 let n = graph.block(&mut buf)?;
+                shared.publish(&graph, &news, &tell);
                 if n > 0 {
                     for (i, peak) in meters.iter().enumerate() {
                         peak.fetch_max(graph.track_peak(i).to_bits(), Relaxed);
@@ -852,16 +878,13 @@ impl Playback {
             peaks,
             routing,
             sections: s.sections(),
-            quantum: s.quantum,
+            board,
             slots: s
                 .tracks
                 .iter()
-                .map(|t| {
-                    (0..t.lane.slot_count())
-                        .map(|j| t.lane.slot(j).is_some())
-                        .collect()
-                })
-                .collect(),
+                .map(|t| performance::filled_slots(&t.lane))
+                .collect::<Vec<_>>()
+                .into(),
             bpm: s.bpm,
             stream: None,
             stats,
@@ -886,20 +909,14 @@ impl Playback {
             || self.cycle != cycle
             || self.end != s.end()
             || self.bpm != s.bpm
-            || self.quantum != s.quantum
             || self.sections != s.sections()
-            || self.slots.len() != s.tracks.len()
-            || s.tracks.iter().zip(&self.slots).any(|(t, slots)| {
-                t.lane.slot_count() != slots.len()
-                    || slots
-                        .iter()
-                        .enumerate()
-                        .any(|(i, v)| *v != t.lane.slot(i).is_some())
-            })
+            || self.slots.borrow().len() != s.tracks.len()
         {
             return Ok(false);
         }
         let next = Graph::new(s, 0, cycle)?;
+        let filled = s.tracks.iter().map(|t| performance::filled_slots(&t.lane));
+        *self.slots.borrow_mut() = filled.collect();
         Ok(self
             .changes
             .send(Update::Replace(Box::new(next), s.clone()))
@@ -940,7 +957,7 @@ impl Playback {
         if self.cycle {
             at % self.end
         } else {
-            at.min(self.end)
+            self.limited(at)
         }
     }
     pub fn done(&self) -> bool {
@@ -964,6 +981,7 @@ impl Playback {
     }
     pub fn stop(&mut self) -> Result<()> {
         self.stream.take();
+        self.board.halted.store(true, Relaxed);
         if let Some(w) = self.worker.take() {
             w.join().map_err(|_| anyhow!("Playback worker failed"))??;
         }
@@ -1022,6 +1040,7 @@ impl Capture {
             peak = peak.max(l.abs()).max(r.abs());
         }
         stats.advance(data.len() / ch, peak);
+        stats.pulse.beat(stats.frames.load(Relaxed));
     }
     fn open(self, d: &Device, c: &StreamConfig, format: SampleFormat) -> Result<Stream> {
         match format {
@@ -1044,6 +1063,8 @@ impl Capture {
     }
 }
 
+/// Frames of a take between moments when all of it can be read.
+const FLUSH: u32 = 2048;
 struct TakeFile<'a> {
     file: &'a File,
     wav: WavWriter<BufWriter<&'a File>>,
@@ -1060,6 +1081,10 @@ impl TakeFile<'_> {
         }
         self.wav.write_sample(l)?;
         self.wav.write_sample(r)?;
+        if self.wav.duration().is_multiple_of(FLUSH) {
+            // The launcher may already be playing the start of this take.
+            self.wav.flush()?;
+        }
         if self.wav.duration().is_multiple_of(RATE) {
             self.wav.flush()?;
             self.file.sync_data()?;
@@ -1091,7 +1116,11 @@ fn write_take(
                     out.put(frame)?;
                 }
             }
-            (Err(_), _) if rx.is_abandoned() && rx.slots() == 0 => break,
+            (Err(_), _)
+                if (rx.is_abandoned() || stats.finished.load(Relaxed)) && rx.slots() == 0 =>
+            {
+                break
+            }
             (Err(_), _) => thread::sleep(Duration::from_millis(2)),
         }
     }
@@ -1256,6 +1285,7 @@ impl Recording {
     }
     pub fn stop(&mut self) -> Result<()> {
         self.stream.take();
+        self.stats.finished.store(true, Relaxed);
         let mut result = Ok(());
         for w in self.workers.drain(..) {
             let finished = w

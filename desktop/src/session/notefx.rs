@@ -1575,6 +1575,14 @@ impl Timing {
         let tick = self.groove.map_or(tick, |g| g.shift(tick));
         (tick * self.scale).round() as u64
     }
+    /// The tick that sounds at `frame`, between ticks. Notes recorded there
+    /// are heard where they were played.
+    #[allow(dead_code)] // Classic records no notes into slots.
+    pub fn tick(&self, frame: u64) -> f64 {
+        let tick = frame as f64 / self.scale;
+        let tick = self.groove.map_or(tick, |g| g.unshift(tick));
+        unstretch(tick, STEP as f64, self.swing)
+    }
     /// First time that falls on `frame` or later.
     fn time(&self, frame: u64) -> Time {
         let tick = frame as f64 / self.scale;
@@ -1619,7 +1627,7 @@ pub struct Plan {
 /// One play of part of a sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
-    /// Timeline frame where it starts.
+    /// Frame where it starts, on whatever clock the notes are asked for.
     pub start: u64,
     /// Source frames it plays.
     pub from: u64,
@@ -1628,10 +1636,100 @@ pub struct Span {
     pub cycle: u32,
     /// Leave the project's groove out.
     pub straight: bool,
+    pub song: Song,
 }
 impl Span {
     pub fn end(&self) -> u64 {
         self.start + self.to - self.from
+    }
+}
+/// Where a pass lies in the song, which decides about fills.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Song {
+    /// Timeline frame where the pass starts. A clip that takes over the
+    /// position of another may have started before the timeline, in theory.
+    pub at: i64,
+    /// Length of the loop the timeline runs in, or zero.
+    pub lap: u64,
+}
+impl Song {
+    fn frame(self, after: i64) -> u64 {
+        let at = self.at + after;
+        if self.lap > 0 {
+            at.rem_euclid(self.lap as i64) as u64
+        } else {
+            at.max(0) as u64
+        }
+    }
+}
+
+/// Which play of its notes a printed clip holds. The arrangement works this
+/// out from what lies next to each other, but a launched clip counts from its
+/// launch, may begin in the middle and may end early. Like fades, this belongs
+/// to the source and survives moves, trims and splits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Turn {
+    /// Source frames of the whole play.
+    pub from: u64,
+    pub to: u64,
+    pub cycle: u32,
+    /// Set if fills came from another place in the song than the clip's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song: Option<Song>,
+    /// Frames after the start of the play when all of it fell silent, tails
+    /// included, because something else took over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hush: Option<u64>,
+}
+impl Turn {
+    pub(super) fn valid(&self) -> bool {
+        self.from < self.to
+            && self.to <= MAX_FRAMES
+            && self.hush.is_none_or(|h| h <= 2 * MAX_FRAMES)
+            && self
+                .song
+                .is_none_or(|s| s.at.unsigned_abs() <= 2 * MAX_FRAMES && s.lap <= MAX_FRAMES)
+    }
+    /// A clip that was made longer than its play is a clip like any other.
+    fn covers(&self, c: &Clip) -> bool {
+        self.from <= c.offset && c.offset + c.len <= self.to
+    }
+}
+
+/// One play of a sequence in an arrangement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    /// Timeline frame where the play starts, heard or not.
+    pub start: i64,
+    pub turn: Turn,
+    pub straight: bool,
+    pub silent: bool,
+    /// The frames its clips cover. Notes end with the last one.
+    pub begin: u64,
+    pub end: u64,
+    pub clips: Vec<Clip>,
+    /// Its place was printed, not worked out.
+    printed: bool,
+}
+impl Part {
+    /// The span on a clock that is `shift` ahead of the timeline.
+    pub fn span(&self, shift: u64) -> Span {
+        Span {
+            start: (self.start + shift as i64) as u64,
+            from: self.turn.from,
+            to: self.turn.to,
+            cycle: self.turn.cycle,
+            straight: self.straight,
+            song: self.song(),
+        }
+    }
+    fn song(&self) -> Song {
+        self.turn.song.unwrap_or(Song {
+            at: self.start,
+            lap: 0,
+        })
     }
 }
 
@@ -1682,6 +1780,20 @@ impl Plan {
             .for_each(|n| n.ops = Operators::default());
         Self::new(&seq, swing, Play::default(), sections)
     }
+    /// Whether both play the same notes the same way.
+    pub fn same(&self, other: &Self) -> bool {
+        let swing = |p: &Self| p.straight.swing;
+        (&self.notes, &self.fx, self.play, self.seed, self.bpm)
+            == (&other.notes, &other.fx, other.play, other.seed, other.bpm)
+            && swing(self) == swing(other)
+            && self.groovy.is_some() == other.groovy.is_some()
+            && self.sections == other.sections
+    }
+    /// Whether it matters where in the song a pass lies.
+    pub fn fills(&self) -> bool {
+        let fill = |n: &Note| matches!(n.ops.occurrence, Occurrence::Fill | Occurrence::NotFill);
+        self.play.fill >= 2 && self.notes.iter().any(fill)
+    }
     /// Frames a pass can go on after its last source frame.
     pub fn tail(&self) -> u64 {
         let longest = self.notes.iter().map(|n| n.len).max().unwrap_or(0) as Time * SUB;
@@ -1693,47 +1805,86 @@ impl Plan {
         self.straight.frame(tail + 4 * PPQ as Time * SUB)
     }
     /// Groups the clips of a lane into passes. A split clip stays one pass.
-    /// Repeats that follow each other without a gap count up.
-    pub fn spans(clips: &[Clip]) -> Vec<(Span, Vec<Clip>)> {
+    /// Repeats that follow each other without a gap count up, and printed clips
+    /// say for themselves which play they are.
+    pub fn parts(clips: &[Clip]) -> Vec<Part> {
+        Self::places(clips).0
+    }
+    /// The same, with the part of each clip. Silent clips keep their turn. The
+    /// end of a printed hand-over has no notes and belongs to no part.
+    pub fn places(clips: &[Clip]) -> (Vec<Part>, Vec<Option<usize>>) {
         const GAP: u64 = RATE as u64 / 100;
-        let mut order: Vec<_> = clips.iter().collect();
-        order.sort_by_key(|c| (c.start, c.offset));
-        let mut out: Vec<(Span, Vec<Clip>)> = vec![];
+        let mut order: Vec<_> = (0..clips.len())
+            .filter(|&i| clips[i].sounds_notes())
+            .collect();
+        order.sort_by_key(|&i| (clips[i].start, clips[i].offset));
+        let mut out: Vec<Part> = vec![];
+        let mut places = vec![None; clips.len()];
         // Source ranges played since the last gap, with their count.
         let mut seen: Vec<(u64, u64, u32)> = vec![];
         let mut end = 0;
-        for c in order {
+        for i in order {
+            let c = &clips[i];
             if c.start > end + GAP {
                 seen.clear();
             }
             end = end.max(c.end());
             let (from, to) = (c.offset, c.offset + c.len);
-            let tail = out.last_mut().filter(|(s, parts)| {
-                let last = parts.last().map(|c| c.silent);
-                (s.end(), s.to, s.straight, last) == (c.start, from, c.straight, Some(c.silent))
-                    && seen.last().is_some_and(|x| (x.0, x.1) == (s.from, s.to))
+            let turn = c.turn.filter(|t| t.covers(c));
+            let start = c.start as i64 - c.offset as i64;
+            let joins = out.last().is_some_and(|p| {
+                (p.end, p.straight, p.silent) == (c.start, c.straight, c.silent)
+                    && p.start - p.turn.from as i64 == start
+                    && match turn {
+                        Some(t) => {
+                            // Rounds that keep a tempo differ by a frame.
+                            p.printed
+                                && p.turn.to.abs_diff(t.to) <= 1
+                                && (p.turn.from, p.turn.cycle, p.turn.song)
+                                    == (t.from, t.cycle, t.song)
+                        }
+                        None => !p.printed,
+                    }
             });
-            if let Some((s, parts)) = tail {
-                s.to = to;
-                parts.push(c.clone());
-                seen.last_mut().unwrap().1 = to;
+            if joins {
+                places[i] = Some(out.len() - 1);
+                let p = out.last_mut().unwrap();
+                p.end = c.end();
+                match turn {
+                    Some(t) => p.turn.hush = p.turn.hush.or(t.hush),
+                    None => p.turn.to = to,
+                }
+                p.clips.push(c.clone());
+                if let Some(s) = seen.last_mut() {
+                    s.1 = to;
+                }
                 continue;
             }
-            let before = seen.iter().filter(|s| s.0 < to && from < s.1);
-            let cycle = before.map(|s| s.2 + 1).max().unwrap_or(0);
+            let turn = turn.unwrap_or_else(|| {
+                let before = seen.iter().filter(|s| s.0 < to && from < s.1);
+                Turn {
+                    from,
+                    to,
+                    cycle: before.map(|s| s.2 + 1).max().unwrap_or(0),
+                    song: None,
+                    hush: None,
+                }
+            });
             seen.retain(|s| (s.0, s.1) != (from, to));
-            seen.push((from, to, cycle));
-            let span = Span {
-                start: c.start,
-                from,
-                to,
-                cycle,
+            seen.push((from, to, turn.cycle));
+            places[i] = Some(out.len());
+            out.push(Part {
+                start: start + turn.from as i64,
+                turn,
                 straight: c.straight,
-            };
-            out.push((span, vec![c.clone()]));
+                silent: c.silent,
+                begin: c.start,
+                end: c.end(),
+                clips: vec![c.clone()],
+                printed: c.turn.is_some_and(|t| t.covers(c)),
+            });
         }
-        out.retain(|(_, parts)| !parts[0].silent);
-        out
+        (out, places)
     }
     pub fn pass(&self, span: Span) -> Pass {
         let timing = self.groovy.filter(|_| !span.straight);
@@ -1779,8 +1930,8 @@ impl Plan {
             let id = hash(n.tick as u64, n.key as u64);
             let fill = || {
                 let at = timing.frame(n.tick as Time * SUB) as i64;
-                let at = at + span.start as i64 - span.from as i64;
-                self.play.fills(&self.sections, at.max(0) as u64)
+                let at = span.song.frame(at - span.from as i64);
+                self.play.fills(&self.sections, at)
             };
             let on = below(hash(hash(seed, 0xC4A2), id), 100) < o.chance as u64
                 && o.recurs(span.cycle)
@@ -2315,6 +2466,10 @@ mod tests {
             to: 96_000,
             cycle,
             straight: false,
+            song: Song {
+                at: 96_000 * cycle as i64,
+                lap: 0,
+            },
         }
     }
     /// Attacks of one pass as (tick, key, velocity), at 120 BPM.
@@ -2512,9 +2667,10 @@ mod tests {
             ..Clip::default()
         };
         let list = |clips: &[Clip]| -> Vec<_> {
-            let all = Plan::spans(clips);
+            let all = Plan::parts(clips);
             all.iter()
-                .map(|(s, _)| (s.start, s.end(), s.cycle))
+                .filter(|p| !p.silent)
+                .map(|p| (p.start, p.end, p.turn.cycle))
                 .collect()
         };
         // Twice in a row with the first one split, a gap, then once more.

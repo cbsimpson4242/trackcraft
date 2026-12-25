@@ -995,6 +995,10 @@ impl Studio {
     pub fn secondary(&mut self, x: f32, y: f32) -> Result<()> {
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Roll(part)) => part,
+            Some(Grid(part)) => {
+                self.release()?;
+                return self.grid_secondary(part);
+            }
             _ => return self.adjust_at(x, y, -1),
         };
         // The left button's gesture goes on.
@@ -1242,6 +1246,7 @@ impl Studio {
     pub fn wheel(&mut self, x: f32, y: f32, across: f32, up: f32) -> Result<()> {
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Roll(p)) if !matches!(p, Part::Do(_)) => p,
+            Some(Grid(part)) => return self.grid_wheel(part, across, up),
             _ if up == 0. => return Ok(()),
             _ => return self.action(if up > 0. { ZoomIn } else { ZoomOut }),
         };
@@ -1390,6 +1395,22 @@ impl Studio {
         Ok(())
     }
 
+    /// Open a port unless one is open.
+    pub(super) fn midi_ready(&mut self) -> Result<()> {
+        match self.midi.input {
+            Some(_) => Ok(()),
+            None => self.midi_open(),
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn set_midi_input(&mut self, input: MidiInput) {
+        self.midi.input = Some(input);
+    }
+    /// Transport messages of another device since the last call.
+    pub(super) fn midi_beats(&self) -> Vec<(Instant, session::Beat)> {
+        let input = self.midi.input.as_ref();
+        input.map(MidiInput::beats).unwrap_or_default()
+    }
     // Open the first port, or the one after the current port.
     fn midi_silence(&mut self) {
         self.midi.monitor = false;
@@ -1622,12 +1643,11 @@ impl Studio {
                     ..
                 } = message
                 {
-                    self.live.slot = (key - 36) as usize;
-                    self.launch_tool(6, 1)?;
+                    self.launch_pad((key - 36) as usize)?;
                 }
             }
             if self.live.running {
-                continue;
+                self.live_midi(at, message);
             }
             if self.midi.monitor {
                 if let Some(cue) = self
@@ -1640,6 +1660,9 @@ impl Studio {
                         self.status = e.to_string();
                     }
                 }
+            }
+            if self.live.running {
+                continue;
             }
             if let Some(take) = &mut self.midi.take {
                 let tick = take.tick(at);

@@ -17,9 +17,14 @@ mod elastic;
 #[path = "studio/envelope.rs"]
 mod envelope;
 #[path = "studio/launch.rs"]
-mod launch;
+pub mod launch;
+#[cfg(test)]
+#[path = "studio/launch_tests.rs"]
+pub mod launch_tests;
 #[path = "studio/library.rs"]
 mod library;
+#[path = "studio/looper.rs"]
+mod looper;
 #[path = "studio/mastering.rs"]
 mod mastering;
 #[path = "studio/midi.rs"]
@@ -269,12 +274,11 @@ impl Studio {
     }
     pub fn view(&self) -> View<'_> {
         View {
-            launch_slot: self.live.slot,
-            launched: &self.live.heard,
+            live: &self.live,
             auto_pan: self.envelope.pan,
             write_mode: self.envelope.mode,
             roll: &self.midi.roll,
-            recording: self.recording() || self.midi_recording(),
+            recording: self.recording() || self.midi_recording() || self.live.taping(),
             input_peak: self.panel.peak,
             dock_height: self.panel.dock,
             pages: PAGES,
@@ -402,38 +406,50 @@ impl Studio {
             }
         }
         self.write_tick();
-        self.sync_tick();
+        self.grid_drift();
+        self.sync_tick()?;
+        self.take_tick()?;
         self.roll_tick();
         self.midi_tick()
     }
     fn pause(&mut self) -> Result<()> {
         self.finish_write();
         self.sync.stop();
+        self.dub_end();
         if let Some(mut p) = self.play.take() {
+            let clock = p.clock();
             let result = p.stop();
             self.cursor = p.position();
             self.live.listen(&p);
-            self.finish_launch()?;
+            let take = self.take_stop(p.performed(), &clock);
+            self.finish_launch(p.performed(), p.lap().is_some())?;
+            take?;
             result?;
         }
         Ok(())
     }
     fn start_playing(&mut self) -> Result<()> {
+        self.start_with(None)
+    }
+    fn start_with(&mut self, opening: audio::performance::Opening) -> Result<()> {
         self.midi.idle_cue = None;
         self.midi.roll.follow = true;
         if self.cursor >= self.now.session.end() {
             self.cursor = 0
         }
-        self.play = Some(
-            Playback::configured(&self.now.session, self.cursor, self.looping, &self.panel.io)
-                .context("Check the audio output")?,
-        );
+        self.play = Some(self.open_output(opening)?);
+        self.sync.play(self.play.as_ref().unwrap().clock());
+        self.live.base = Some(self.now.session.clone());
         self.status = "Playing   •   Space to pause".into();
         Ok(())
     }
     fn rebuild(&mut self) -> Result<()> {
+        if self.live_sync()? {
+            return Ok(());
+        }
         if let Some(p) = &self.play {
             if p.replace_graph(&self.now.session, self.looping)? {
+                self.live.base = Some(self.now.session.clone());
                 return Ok(());
             }
         }
@@ -459,6 +475,7 @@ impl Studio {
         self.peaks.resize(s.tracks.len(), 0.);
         self.cursor = self.cursor.min(s.end());
         self.start = self.start.min(s.end().saturating_sub(self.span));
+        self.grid_tidy();
     }
     fn commit(&mut self, base: Revision) {
         if self.undo.len() == HISTORY {
@@ -516,6 +533,9 @@ impl Studio {
                     ),
                 "Stop the performance before editing"
             );
+            if let Grid(part) = hit.action {
+                return self.grid_press(part, x, y);
+            }
             if hit.action == Resize {
                 self.panel.resize = Some((y, self.panel.effective));
                 return Ok(());
@@ -577,6 +597,9 @@ impl Studio {
     pub fn motion(&mut self, x: f32, y: f32) {
         if let Some((from, base)) = self.panel.resize {
             self.panel.dock = (base + from - y).clamp(216., self.panel.limit);
+            return;
+        }
+        if self.grid_motion(x, y) {
             return;
         }
         self.hover = self.hit(x, y).map(|h| h.action);
@@ -673,6 +696,7 @@ impl Studio {
     }
     pub fn release(&mut self) -> Result<()> {
         self.panel.resize = None;
+        self.grid_release()?;
         if let Some(d) = self.drag.take() {
             let a = d.hit.action;
             if matches!(a, Roll(p) if p != Part::Ruler) {
@@ -811,23 +835,7 @@ impl Studio {
         Ok(())
     }
     pub fn keyboard(&mut self, a: Action) -> Result<()> {
-        let i = self.now.track;
-        let slot = self.live.slot;
         let a = match (self.tab, a) {
-            (Tab::Tools(9), Previous) => Bank(-1),
-            (Tab::Tools(9), Next) => Bank(1),
-            (Tab::Tools(9), Activate(d)) if d < 0 => Scene(slot),
-            (Tab::Tools(9), Activate(_)) => Matrix(i, slot),
-            (Tab::Tools(9), Delete) => {
-                self.release()?;
-                return self.matrix(Matrix(i, slot), true);
-            }
-            (Tab::Tools(9), Focus(d)) if !self.now.session.tracks.is_empty() => {
-                let track =
-                    (i as i32 + d).rem_euclid(self.now.session.tracks.len() as i32) as usize;
-                self.first = self.first.min(track).max(track.saturating_sub(5));
-                Select(track)
-            }
             (Tab::Tools(10), Focus(_)) => AutoPan,
             (Tab::Tools(10), Activate(d)) if d < 0 => AutoShape,
             (Tab::Tools(10), Activate(_)) => WriteMode,
@@ -842,10 +850,7 @@ impl Studio {
                 || matches!(
                     a,
                     Play | Stop
-                        | Matrix(..)
-                        | Scene(_)
-                        | Return(_)
-                        | Bank(_)
+                        | Grid(_)
                         | Mute(_)
                         | Solo(_)
                         | Tab(_)
@@ -861,7 +866,9 @@ impl Studio {
                         | Previous
                         | Next
                 )
-                || matches!(a, Roll(Part::Do(k)) if k.views()),
+                || matches!(a, Roll(Part::Do(k)) if k.views())
+                || a == Undo && self.live_can_restore(self.undo.last())
+                || a == Redo && self.live_can_restore(self.redo.last()),
             "Stop the performance before editing"
         );
         if self.midi_recording() {
@@ -922,11 +929,12 @@ impl Studio {
             }
             Curve => {}
             AutoPan | WriteMode | AutoShape | AutoClear => self.edit_curve(a)?,
-            Matrix(_, _) | Scene(_) | Return(_) | Bank(_) => self.matrix(a, false)?,
+            Grid(part) => self.grid_do(part)?,
             Play => {
                 if self.play.is_some() {
-                    self.pause()?;
-                    self.status = "Paused".into()
+                    // Stopping may have more to say, about a take or a print.
+                    self.status = "Paused".into();
+                    self.pause()?
                 } else {
                     self.start_playing()?
                 }
@@ -955,6 +963,9 @@ impl Studio {
                 self.panel.tools.clear();
                 if tab == Tab::Notes {
                     self.status = roll::INTRO.into();
+                }
+                if tab == Tab::Tools(9) {
+                    self.status = launch::INTRO.into();
                 }
             }
             Fit => {

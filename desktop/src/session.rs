@@ -15,6 +15,8 @@ use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
 
 mod edits;
 pub mod elastic;
+#[allow(dead_code)] // Classic offers only part of it.
+pub mod launcher;
 #[allow(dead_code)]
 mod midi;
 #[allow(dead_code)]
@@ -28,7 +30,7 @@ pub use timing::{Marker, Section};
 mod studio;
 #[allow(unused_imports)]
 pub use midi::{
-    midi_inputs, read_midi, read_sequence, write_midi, write_sequence, LiveMidi, MidiInput,
+    midi_inputs, read_midi, read_sequence, write_midi, write_sequence, Beat, LiveMidi, MidiInput,
     Recorder,
 };
 #[allow(unused_imports)]
@@ -78,6 +80,13 @@ pub struct Clip {
     /// Leave the project's groove out of this clip.
     #[serde(default, skip_serializing_if = "sequence::is_false")]
     pub straight: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<Box<launcher::Cue>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blend: Vec<launcher::Edge>,
+    /// Which play of its notes this is, where the arrangement cannot tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<notefx::Turn>,
 }
 impl Clip {
     pub fn end(&self) -> u64 {
@@ -179,6 +188,7 @@ pub struct Track {
 #[derive(Clone)]
 pub struct Session {
     pub play: notefx::Play,
+    pub launcher: launcher::Launcher,
     pub routing: crate::audio::routing::Routing,
     pub markers: Vec<Marker>,
     pub meter: u8,
@@ -195,6 +205,8 @@ pub struct Session {
 struct Manifest {
     #[serde(default, skip_serializing_if = "notefx::Play::is_default")]
     play: notefx::Play,
+    #[serde(default, skip_serializing_if = "launcher::Launcher::is_default")]
+    launcher: launcher::Launcher,
     #[serde(
         default,
         skip_serializing_if = "crate::audio::routing::Routing::is_default"
@@ -424,6 +436,7 @@ impl Default for Session {
         Self {
             tracks: vec![],
             play: Default::default(),
+            launcher: Default::default(),
             routing: Default::default(),
             meter: 4,
             markers: vec![],
@@ -506,6 +519,7 @@ impl Session {
         );
         let mut manifest = Manifest {
             play: self.play,
+            launcher: self.launcher.clone(),
             routing: self.routing.clone(),
             meter: self.meter,
             markers: self.markers.clone(),
@@ -560,6 +574,7 @@ impl Session {
                 && (0.0..=2.0).contains(&m.bus_gain)
                 && m.routing.valid()
                 && m.play.valid()
+                && m.launcher.valid()
                 && timing::valid(&m.markers)
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
                 && m.extra_groups.len() < MAX_GROUPS
@@ -569,6 +584,7 @@ impl Session {
         );
         let mut session = Self {
             play: m.play,
+            launcher: m.launcher,
             routing: m.routing,
             meter: m.meter,
             markers: m.markers,
@@ -641,7 +657,8 @@ impl Session {
                             .all(|(a, b)| a < b && b <= media.frames)
                         && c.len <= available
                         && c.offset <= available - c.len
-                        && c.start <= MAX_FRAMES - c.len,
+                        && c.start <= MAX_FRAMES - c.len
+                        && c.valid_launch(),
                     "Invalid clip placement"
                 );
             }

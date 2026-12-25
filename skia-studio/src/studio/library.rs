@@ -122,6 +122,8 @@ enum Field {
     /// Position and name when the prompt opened.
     Track(usize, String),
     Project,
+    /// Track and slot of a clip, or a scene without a track.
+    Launch(Option<usize>, usize),
 }
 struct Edit {
     field: Field,
@@ -499,9 +501,13 @@ impl Studio {
         let l = &self.library;
         l.scan.is_some() || l.wanted.is_some() || l.preview.is_some() || l.saving.is_some()
     }
-    /// Opens the library (0), Save As (1), rename track (2) or rename project (3).
+    /// Opens the library (0), Save As (1), rename track (2), rename project (3)
+    /// or rename the focused clip or scene (4).
     pub fn library_open(&mut self, mode: usize) -> Result<()> {
-        ensure!(!self.live.running, "Stop the performance first");
+        ensure!(
+            !self.live.running || mode == 4,
+            "Stop the performance first"
+        );
         ensure!(
             !self.recording() && !self.midi_recording(),
             "Stop recording first"
@@ -534,6 +540,14 @@ impl Studio {
                 self.title.clone(),
                 "Type a project name • Backspace edits • Enter renames • Esc cancels",
             ),
+            4 => {
+                let (track, j, name) = self.grid_label();
+                (
+                    Some(Field::Launch(track, j)),
+                    name,
+                    "Type a name • Backspace edits • Enter keeps it, also empty • Esc cancels",
+                )
+            }
             _ => anyhow::bail!("Unknown library page"),
         };
         if !self.library_active() {
@@ -581,6 +595,8 @@ impl Studio {
             let (group, label, confirm) = match e.field {
                 Field::SaveAs => ("Save as", "File", "Save"),
                 Field::Track(..) => ("Rename track", "Name", "Rename"),
+                Field::Launch(Some(_), _) => ("Rename clip", "Name", "Rename"),
+                Field::Launch(..) => ("Rename scene", "Name", "Rename"),
                 _ => ("Rename project", "Name", "Rename"),
             };
             return vec![
@@ -1023,6 +1039,10 @@ impl Studio {
                 } else {
                     self.status = "Name unchanged".into();
                 }
+            }
+            Field::Launch(track, j) => {
+                self.library_close()?;
+                self.grid_rename(track, j, &text)?;
             }
             Field::Project => {
                 let name = clean_name(&text)?;
