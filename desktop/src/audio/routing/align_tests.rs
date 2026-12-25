@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Latency, sidechain keys and live edits through whole sessions.
 use super::{super::Graph, *};
-use crate::audio::sound::{tap::Tap, Kind, Module, Patch};
+use crate::audio::sound::{impulse, presets, tap::Tap, Kind, Module, Patch};
 use hound::WavWriter;
 use std::sync::Arc;
 
@@ -356,5 +356,71 @@ fn running_sounds_take_new_values_and_show_themselves() -> Result<()> {
     let router = graph.router.as_ref().unwrap();
     let kept = &router.nodes[router.tracks].rack.as_ref().unwrap().0;
     assert_eq!(*kept, s.routing.buses[0].effects);
+    Ok(())
+}
+
+#[test]
+fn every_device_survives_the_project_file_and_sounds_the_same() -> Result<()> {
+    let mut s = song()?;
+    s.tracks.truncate(1);
+    // Every kind there is, with one factory setting each, four to a track.
+    let mut sounds = vec![];
+    for kinds in Kind::ALL.chunks(4) {
+        let mut p = Patch {
+            enabled: true,
+            ..Patch::default()
+        };
+        for kind in kinds {
+            let mut m = Module::new(*kind);
+            presets::apply(&mut m, 1);
+            p.insert(None, m)?;
+        }
+        sounds.push(p);
+    }
+    let mut noise = 1u32;
+    let pcm: Vec<f32> = (0..4_000)
+        .map(|i| {
+            noise = noise.wrapping_mul(1664525).wrapping_add(1013904223);
+            noise as i32 as f32 / i32::MAX as f32 * (-(i as f32) / 900.).exp()
+        })
+        .collect();
+    for p in &mut sounds {
+        let at = (0..p.len()).find(|&i| p.module(i).unwrap().kind == Kind::Convolver);
+        if let Some(m) = at.and_then(|i| p.module_mut(i)) {
+            m.impulse = Some(impulse::Impulse::new("Box", &pcm)?);
+            m.params[1] = impulse::FILE as f32;
+        }
+    }
+    let track = s.tracks[0].clone();
+    s.tracks = vec![track; sounds.len()];
+    for (t, p) in s.tracks.iter_mut().zip(sounds) {
+        t.lane.sound = p;
+        t.lane.volume = 0.1;
+    }
+    let dir = tempfile::tempdir()?;
+    let (one, two) = (dir.path().join("one.tcs"), dir.path().join("two.tcs"));
+    s.save(&one, false)?;
+    let first = Session::open(&one)?;
+    first.save(&two, false)?;
+    let second = Session::open(&two)?;
+    // An impulse is rounded once, when it is stored, and never again.
+    for (a, b) in s.tracks.iter().zip(&first.tracks) {
+        let plain = |p: &Patch| {
+            let mut p = p.clone();
+            for i in 0..p.len() {
+                p.module_mut(i).unwrap().impulse = None;
+            }
+            p
+        };
+        assert_eq!(plain(&a.lane.sound), plain(&b.lane.sound));
+    }
+    for (a, b) in first.tracks.iter().zip(&second.tracks) {
+        assert_eq!(a.lane.sound, b.lane.sound);
+    }
+    let (a, b, c) = (render(&s)?, render(&first)?, render(&second)?);
+    assert_eq!(b, c);
+    assert_eq!(a.len(), LEN);
+    assert!(a.iter().zip(&b).all(|(a, b)| (a[0] - b[0]).abs() < 1e-3));
+    assert!(a.iter().any(|f| f[0].abs() > 1e-3));
     Ok(())
 }

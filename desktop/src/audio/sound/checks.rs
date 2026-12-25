@@ -194,7 +194,7 @@ fn added_devices_stay_finite_at_every_extreme() {
     x[1001] = f32::NAN;
     x[1002] = f32::NEG_INFINITY;
     for kind in added() {
-        for _ in 0..24 {
+        for _ in 0..if cfg!(debug_assertions) { 4 } else { 24 } {
             let m = random(kind, &mut dice);
             let mut p = patch(vec![m]);
             for param in 0..kind.specs().len().min(MAX_ROUTES) {
@@ -226,6 +226,7 @@ fn added_devices_stay_finite_at_every_extreme() {
 
 /// Silence in gives silence out in the end, without denormals on the way.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn added_devices_fall_silent() {
     for kind in added().filter(|k| !catalog::speaks(*k)) {
         let mut x = noise(48000 * 20);
@@ -402,6 +403,7 @@ fn busy() -> f64 {
 /// range at once. A step would show as treble that neither the old nor the
 /// new setting makes from a low tone.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn no_parameter_of_any_added_device_steps() {
     let x: Vec<f32> = sine(110., 0.25, 24000);
     // Bends of the wave, which a click multiplies.
