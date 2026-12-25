@@ -470,9 +470,11 @@ fn following_the_tempo_puts_beats_on_the_grid_and_keeps_them_there() -> Result<(
 
 #[test]
 fn thousands_of_markers_work_and_survive_a_project() -> Result<()> {
-    // Ten minutes at eight onsets a second, all of them late.
-    let at: Vec<u64> = (1..4800).map(|k| k * 6000 + 200 + k % 3 * 90).collect();
-    let mut s = clicks(&at, 4800 * 6000)?;
+    // Ten minutes at eight onsets a second, all of them late. Three minutes
+    // without optimization, which would take several more to test.
+    let count = if cfg!(debug_assertions) { 1440 } else { 4800 };
+    let at: Vec<u64> = (1..count).map(|k| k * 6000 + 200 + k % 3 * 90).collect();
+    let mut s = clicks(&at, count * 6000)?;
     s.elastic(
         0,
         0,
@@ -482,11 +484,20 @@ fn thousands_of_markers_work_and_survive_a_project() -> Result<()> {
         },
     )?;
     let w = Warp::of(&s.tracks[0].lane.clips[0])?;
-    assert!(w.markers().len() > 4700, "{}", w.markers().len());
+    assert!(
+        w.markers().len() as u64 > count - 100,
+        "{}",
+        w.markers().len()
+    );
     // One more edit renders two steps, not ten minutes.
-    let (_, t) = w.markers()[3000];
+    let (_, t) = w.markers()[count as usize / 2];
     let start = std::time::Instant::now();
-    let done = s.warped(0, 0, &[Edit::Move(3000, t + 700)], &Progress::default())?;
+    let done = s.warped(
+        0,
+        0,
+        &[Edit::Move(count as usize / 2, t + 700)],
+        &Progress::default(),
+    )?;
     assert_eq!(done.rendered, 12_000);
     s.adopt(done)?;
     println!("one marker of thousands: {:?}", start.elapsed());

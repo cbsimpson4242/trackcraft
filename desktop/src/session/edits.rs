@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#![allow(dead_code)] // Classic offers only part of this.
 use super::{
     elastic::{used, Edit, Warp},
     onsets::analyze,

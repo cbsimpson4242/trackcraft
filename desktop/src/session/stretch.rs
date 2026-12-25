@@ -7,6 +7,7 @@
 //! without a seam, parts render on any thread in any order, and an edit only
 //! renders the parts it changed. An attack at the start of a part therefore
 //! lands on its frame exactly.
+#![allow(dead_code)] // Classic offers only part of this.
 use super::*;
 use std::{
     f64::consts::{PI, TAU},

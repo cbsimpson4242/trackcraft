@@ -118,7 +118,10 @@ fn rise(x: &[f32], near: u64, reach: u64) -> u64 {
 
 #[test]
 fn a_stretched_sine_keeps_its_frequency_and_level() -> Result<()> {
-    for hz in [55., 440., 1234.5, 6000.] {
+    let all = [55., 1234.5, 440., 6000.];
+    // Every case takes seconds without optimization.
+    let few = if cfg!(debug_assertions) { 2 } else { 4 };
+    for hz in all.into_iter().take(few) {
         for (len, cents) in [
             (48_000, 0),
             (77_777, 0),

@@ -28,7 +28,6 @@ mod timing;
 mod warp_tests;
 #[cfg(test)]
 pub use edits::pattern;
-pub use edits::{Cut, Printed};
 pub use media::Reader;
 pub use timing::{Marker, Section};
 mod studio;

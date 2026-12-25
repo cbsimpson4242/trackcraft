@@ -24,7 +24,7 @@ const REACH: f32 = 6.;
 /// Most source frames read at once for drawing. Wider views use peaks.
 const DETAIL: u64 = 1 << 19;
 const GRIDS: [(f64, &str); 7] = [
-    (4., "1 bar"),
+    (4., "1/1"),
     (1., "1/4"),
     (0.5, "1/8"),
     (1. / 3., "1/8 T"),
@@ -109,6 +109,15 @@ impl Key {
             self,
             Self::Nudge(..) | Self::Level(..) | Self::Knob(..) | Self::Trim(..) | Self::Extend(_)
         )
+    }
+    /// Whether a step by this key and one by `next` make one edit.
+    fn continues(self, next: Self) -> bool {
+        match (self, next) {
+            (Self::Knob(a, ..), Self::Knob(b, ..)) => a == b,
+            (Self::Trim(a, _), Self::Trim(b, _)) => a == b,
+            (Self::Nudge(..) | Self::Level(..), Self::Nudge(..) | Self::Level(..)) => true,
+            _ => std::mem::discriminant(&self) == std::mem::discriminant(&next),
+        }
     }
     fn repeats(self) -> bool {
         self.held()
@@ -276,6 +285,8 @@ pub struct Wave {
     draft: Option<(Warp, Edit)>,
     /// The other end of a region made with the keyboard.
     anchor: Option<f64>,
+    /// The key whose repeats are being collected into one edit.
+    held: Option<Key>,
     clicks: u8,
     running: Option<Running>,
     queue: VecDeque<Task>,
@@ -309,6 +320,7 @@ impl Default for Wave {
             grab: None,
             draft: None,
             anchor: None,
+            held: None,
             clicks: 1,
             running: None,
             queue: VecDeque::new(),
@@ -326,12 +338,15 @@ impl Default for Wave {
 }
 impl Drop for Wave {
     fn drop(&mut self) {
-        // Nothing waits for these any more.
-        if let Some(r) = &self.running {
+        // Nothing waits for these any more. They stop within a moment, and their
+        // scratch files go with them.
+        if let Some(r) = self.running.take() {
             r.progress.cancel();
+            let _ = r.handle.join();
         }
-        if let Some(l) = &self.listen {
+        if let Some(l) = self.listen.take() {
             l.progress.cancel();
+            let _ = l.handle.join();
         }
     }
 }
@@ -720,11 +735,11 @@ impl Studio {
         self.wave.queue.clear();
         self.wave.draft = None;
         match &self.wave.running {
-            Some(r) => {
+            Some(r) if !r.progress.cancelled() => {
                 r.progress.cancel();
                 true
             }
-            None => false,
+            _ => false,
         }
     }
     /// Commit a new tempo map once the clips that follow it are ready.
@@ -861,6 +876,8 @@ impl Studio {
             self.wave.anchor = None;
             self.wave.cursor = 0.;
             self.wave.whole = true;
+            // What was under the pointer left with the clip.
+            self.hover = self.hover.filter(|h| !matches!(h, Wave(_)));
         }
         if let Ok(s) = self.wave_scene() {
             let len = s.w.len() as f64;
@@ -1671,9 +1688,11 @@ impl Studio {
         if self.drag.as_ref().is_some_and(|d| !held(d)) {
             return Ok(());
         }
-        if !k.held() {
+        // Another kind of change is another edit, even with Ctrl still down.
+        if !k.held() || self.wave.held.is_some_and(|h| !h.continues(k)) {
             self.wave_key_up()?;
         }
+        self.wave.held = k.held().then_some(k);
         let mut s = self.wave_scene()?;
         if let Some((w, _)) = &self.wave.draft {
             s.w = w.clone();
@@ -2259,6 +2278,16 @@ mod tests {
         a.wave.marker = None;
         tap(&mut a, Key::Pick(1))?;
         assert_eq!(a.wave.marker, Some(source));
+        // Another kind of step in the same breath is an edit of its own.
+        let at = map(&a).markers()[0].1;
+        a.wave_key(Key::Nudge(-1, false), false)?;
+        a.wave_key(Key::Knob(Knob::Pitch, 2, false), false)?;
+        a.wave_key_up()?;
+        settle(&mut a)?;
+        assert_eq!((map(&a).markers()[0].1, map(&a).cents()), (at - 240, 200));
+        assert_eq!(a.undo.len(), 4);
+        a.action(Undo)?;
+        a.action(Undo)?;
         tap(&mut a, Key::Remove)?;
         assert!(map(&a).markers().is_empty() && a.undo.len() == 3);
         assert!(a.wave_key(Key::Remove, false).is_err());

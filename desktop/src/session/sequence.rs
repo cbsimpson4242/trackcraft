@@ -483,7 +483,8 @@ fn blocks(
             // Notes that ring past the last bar must still end in silence.
             let tail = ((total - pos - n as u64 - 1) as f32 / 480.).min(1.);
             // Pads add up to the recording they were cut from.
-            let bound = |x: f32| if seq.pads.is_empty() { x.tanh() } else { x };
+            let pads = seq.instrument == Instrument::Sampler && !seq.pads.is_empty();
+            let bound = |x: f32| if pads { x } else { x.tanh() };
             out.push(bound(y[0]) * tail);
             out.push(bound(y[1]) * tail);
         }

@@ -4,6 +4,7 @@
 //! append-only scratch file, so rendering part of a clip again writes only that
 //! part, and earlier revisions keep reading what they always did. Projects
 //! still store each track as one plain WAV file.
+#![allow(dead_code)] // Classic offers only part of this.
 use super::*;
 use std::{
     io::Seek,
@@ -370,7 +371,7 @@ impl Build {
                 peaks: base.peaks.clone(),
                 layout: Layout {
                     base: Some(base),
-                    pieces: self.pieces,
+                    pieces: vec![],
                 },
                 _scratch: None,
             });
@@ -506,9 +507,27 @@ mod tests {
         assert_eq!(flat.path.metadata()?.len(), two.bytes);
         assert_eq!(left(&inspect(&flat.path, None)?)?, want);
         assert_eq!(inspect(&flat.path, None)?.peaks, peaks);
-        // Dropping what was added gives the original back.
+        // Dropping what was added gives the original back, to the byte.
         let back = Build::new(&two, 7000).finish()?;
         assert_eq!(left(&back)?, want[..7000]);
+        let back = Arc::new(Build::new(&two, 7000).finish()?);
+        let mut b = Build::new(&back, 7000);
+        b.reserve(5)?.write(0, &part(1., 5))?;
+        assert_eq!(
+            left(&b.finish()?)?[6998..],
+            [6998., 6999., 1., 2., 3., 4., 5.]
+        );
+        let mut whole = Build::new(&two, 0);
+        whole.reuse(0, 7000);
+        assert_eq!(whole.finish()?.frames, 7000);
+        let mut b = Build::new(&old, 10_000);
+        b.reserve(9)?.write(0, &part(1., 9))?;
+        let longer = Arc::new(b.finish()?);
+        let same = Arc::new(Build::new(&longer, 10_000).finish()?);
+        let mut file = tempfile::tempfile()?;
+        assert_eq!(same.store(&mut file)?, same.bytes);
+        assert_eq!(same.bytes, old.bytes);
+        assert_eq!(left(&same)?, left(&old)?);
         Ok(())
     }
 
