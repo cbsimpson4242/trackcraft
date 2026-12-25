@@ -147,7 +147,7 @@ impl Tape {
     /// One frame as it is heard, with the loop unrolled.
     fn frame(&self, x: &[f32], r: &Reel, i: i64) -> [f32; 2] {
         let get = |i: i64| {
-            let k = i as usize * 2;
+            let k = i.max(0) as usize * 2;
             match x.get(k..k + 2) {
                 Some(f) if i >= 0 => [f[0], f[1]],
                 _ => [0.; 2],
@@ -198,7 +198,7 @@ impl Tape {
             let near = first >= plain.0 as i64 && last < plain.1 as i64;
             if wide == 1. {
                 let w = t.between(place);
-                let from = first as usize * 2;
+                let from = first.max(0) as usize * 2;
                 match x.get(from..from + 4 * REACH).filter(|_| near) {
                     Some(x) => {
                         for (w, f) in w.iter().zip(x.chunks_exact(2)) {

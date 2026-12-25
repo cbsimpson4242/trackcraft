@@ -3,7 +3,7 @@
 //! the drum synths here, or a sound of the older fixed kit.
 use super::{
     dsp::{
-        hash, lerp, level, read, soften, step, tables, Decay, Filter, Mip, Noise, FS, REACH, TICK,
+        hash, lerp, level, read, soften, step, tables, Decay, Filter, Noise, FS, REACH, SIZE, TICK,
     },
     params::*,
     sampler::{Reel, Tape},
@@ -209,8 +209,7 @@ impl Sound {
     }
     /// A pulse without its harmonics above hearing.
     #[inline(always)]
-    fn pulse(saw: &Mip, phase: u32, share: f32) -> f32 {
-        let table = saw.at(level(share));
+    fn pulse(table: &[f32; SIZE + 1], phase: u32) -> f32 {
         read(table, phase) - read(table, phase.wrapping_add(1 << 31))
     }
 }
@@ -371,11 +370,12 @@ impl Voice for Sound {
                 let shares: [f32; 6] =
                     from_fn(|i| hertz(root * lerp(1., METAL[i], 0.6 + 0.8 * d.max(0.5))));
                 let steps = shares.map(step);
+                let saws = shares.map(|s| t.saw.at(level(s)));
                 let long = x.engine == 8;
                 for y in out.iter_mut() {
                     let mut metal = [0f32; 2];
                     for i in 0..6 {
-                        let z = Self::pulse(&t.saw, self.phase[i], shares[i]);
+                        let z = Self::pulse(saws[i], self.phase[i]);
                         self.phase[i] = self.phase[i].wrapping_add(steps[i]);
                         // Partials lean to both sides.
                         let side = if i % 2 == 0 { d } else { -d } * 0.5;
@@ -420,10 +420,11 @@ impl Voice for Sound {
             7 => {
                 let shares = [560., 560. * lerp(1.25, 1.7, a)].map(hertz);
                 let steps = shares.map(step);
+                let saws = shares.map(|s| t.saw.at(level(s)));
                 for y in out.iter_mut() {
                     let mut z = 0.;
                     for i in 0..2 {
-                        z += Self::pulse(&t.saw, self.phase[i], shares[i]);
+                        z += Self::pulse(saws[i], self.phase[i]);
                         self.phase[i] = self.phase[i].wrapping_add(steps[i]);
                     }
                     let level = self.decay[0].next() * lerp(1., 0.45, c) + self.decay[1].next() * c;

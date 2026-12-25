@@ -38,7 +38,7 @@ fn sequence(kind: Instrument) -> Sequence {
             len: 150 + 40 * i as u32,
             velocity: 60 + 8 * i as u8,
             expression: Expression {
-                pan: i as i8 * 20 - 70,
+                pan: [-70, -50, -30, -10, 10, 30, 50, 70][i],
                 cents: i as i16 * 9 - 30,
                 slide: if i % 3 == 1 { 700 } else { 0 },
                 pressure: i as i8 * 12 - 40,

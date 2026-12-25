@@ -63,7 +63,11 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
     if side <= 0. {
         return;
     }
-    let (x, y, h) = (left - 2., y + 8., h - 16.);
+    let (x, y, h) = (
+        left - 2.,
+        y + 8.,
+        if whole { h - 16. } else { row_height(v, h).1 },
+    );
     if whole {
         match s.page {
             Page::Pads => pads(d, v, s, x, y, side, h, accent),
@@ -72,7 +76,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
         return;
     }
     let n = pictures.len() as f32;
-    let each = ((h - 6. * (n - 1.)) / n).min(190.);
+    let each = (h - 6. * (n - 1.)) / n;
     for (i, picture) in pictures.iter().enumerate() {
         let y = y + i as f32 * (each + 6.);
         paint(d, s.patch, *picture, (x, y, side, each), accent);
@@ -294,7 +298,7 @@ fn pads(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, h
             .patch
             .get(&format!("pad{:02}.choke", pad + 1))
             .unwrap_or(0.);
-        if choke > 0. && bw > 60. {
+        if choke > 0. && bw > 74. {
             d.right(
                 px + bw - 6.,
                 py + bh / 2. + 9.,
@@ -380,6 +384,8 @@ fn zones(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, 
     }
     let columns = ww.max(1.) as usize;
     let peaks = &media.peaks;
+    // Quiet samples fill the picture too.
+    let top = peaks.iter().fold(0.01f32, |x, y| x.max(*y));
     for i in 0..columns {
         let span = |k: usize| k * peaks.len() / columns;
         let (a, b) = (span(i), span(i + 1).max(span(i) + 1).min(peaks.len()));
@@ -388,7 +394,7 @@ fn zones(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, 
             .unwrap_or(&[])
             .iter()
             .fold(0f32, |x, y| x.max(*y));
-        let tall = (peak.min(1.) * wh).max(1.);
+        let tall = (peak / top * wh).max(1.);
         let place = wx + i as f32;
         let inside = (at(z.start)..=at(z.end)).contains(&place);
         let ink = if inside { c } else { 0x3A3A40 };

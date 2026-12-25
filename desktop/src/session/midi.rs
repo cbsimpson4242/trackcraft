@@ -397,11 +397,7 @@ pub fn write_sequence(path: &Path, seq: &Sequence) -> Result<()> {
         seq.valid() && !seq.notes.is_empty(),
         "Add notes before exporting MIDI"
     );
-    let channel: u8 = if seq.instrument == Instrument::Drums {
-        9
-    } else {
-        0
-    };
+    let channel: u8 = if seq.percussive() { 9 } else { 0 };
     // Releases sort before attacks so a repeated key retriggers.
     let mut events: Vec<(u32, u8, u8)> = vec![];
     for n in seq.notes.iter().filter(|n| !n.ops.mute) {

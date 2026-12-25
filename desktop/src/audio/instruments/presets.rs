@@ -8,13 +8,9 @@ use super::{
 type Values = &'static [(&'static str, f32)];
 #[rustfmt::skip]
 const POLYSYNTH: &[(&str, Values)] = &[
-    ("Warm pad", &[
-        ("osc1.level", 60.), ("osc2.level", 60.), ("osc2.fine", 8.), ("osc2.shape", 300.), ("osc2.width", 35.),
-        ("unison.voices", 3.), ("unison.detune", 14.), ("unison.spread", 80.),
-        ("filter.cutoff", 1400.), ("filter.resonance", 10.), ("filter.envelope", 1.),
-        ("filter_env.attack", 900.), ("filter_env.decay", 2500.), ("filter_env.sustain", 50.),
-        ("amp_env.attack", 600.), ("amp_env.sustain", 85.), ("amp_env.release", 1400.),
-        ("lfo1.rate", 0.3), ("lfo1.restart", 0.), ("lfo1_to.shape", 12.),
+    ("Soft brass", &[
+        ("osc2.level", 70.), ("osc2.fine", 9.), ("filter.cutoff", 700.), ("filter.envelope", 2.5), ("filter.resonance", 5.),
+        ("filter_env.attack", 70.), ("filter_env.decay", 700.), ("filter_env.sustain", 45.), ("amp_env.attack", 35.), ("amp_env.sustain", 85.),
     ]),
     ("Deep bass", &[
         ("osc1.shape", 300.), ("osc1.width", 40.), ("osc1.tune", -12.), ("osc2.level", 50.), ("osc2.tune", -12.), ("osc2.fine", 6.),
@@ -35,9 +31,13 @@ const POLYSYNTH: &[(&str, Values)] = &[
         ("osc1.level", 0.), ("osc2.level", 90.), ("osc2.tune", 14.), ("mix.sync", 1.), ("lfo2.rate", 5.5), ("lfo2.fade", 400.), ("lfo2_to.pitch", 0.2),
         ("filter.cutoff", 5000.), ("filter.drive", 20.), ("filter.envelope", 1.), ("voice.mode", 1.), ("voice.glide", 40.), ("amp_env.release", 160.),
     ]),
-    ("Soft brass", &[
-        ("osc2.level", 70.), ("osc2.fine", 9.), ("filter.cutoff", 700.), ("filter.envelope", 2.5), ("filter.resonance", 5.),
-        ("filter_env.attack", 70.), ("filter_env.decay", 700.), ("filter_env.sustain", 45.), ("amp_env.attack", 35.), ("amp_env.sustain", 85.),
+    ("Warm pad", &[
+        ("osc1.level", 60.), ("osc2.level", 60.), ("osc2.fine", 8.), ("osc2.shape", 300.), ("osc2.width", 35.),
+        ("unison.voices", 3.), ("unison.detune", 14.), ("unison.spread", 80.),
+        ("filter.cutoff", 1400.), ("filter.resonance", 10.), ("filter.envelope", 1.),
+        ("filter_env.attack", 900.), ("filter_env.decay", 2500.), ("filter_env.sustain", 50.),
+        ("amp_env.attack", 600.), ("amp_env.sustain", 85.), ("amp_env.release", 1400.),
+        ("lfo1.rate", 0.3), ("lfo1.restart", 0.), ("lfo1_to.shape", 12.),
     ]),
     ("Wind", &[
         ("osc1.level", 0.), ("mix.noise", 100.), ("filter.mode", 2.), ("filter.cutoff", 900.), ("filter.resonance", 70.), ("filter.track", 100.),

@@ -22,6 +22,8 @@ pub enum Unit {
     Level,
     Key,
     Choice(&'static [&'static str]),
+    /// A hundred for each step from one of these to the next.
+    Blend(&'static [&'static str]),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Param {
@@ -138,6 +140,7 @@ impl Param {
         };
         let next = match self.unit {
             Unit::Percent => grid(&[(1e9, 5., 1.)]),
+            Unit::Blend(_) => grid(&[(1e9, 10., 1.)]),
             Unit::Cents => grid(&[(1e9, 5., 1.)]),
             Unit::Semitones => grid(&[(1e9, 1., 0.1)]),
             Unit::Octaves => grid(&[(1e9, 0.5, 0.1)]),
@@ -171,6 +174,15 @@ impl Param {
         };
         match self.unit {
             Unit::Percent => signed(x, "%"),
+            Unit::Blend(all) => {
+                let (i, part) = ((x / 100.) as usize, x % 100.);
+                let name = |i: usize| all.get(i).copied().unwrap_or("-");
+                if part == 0. {
+                    name(i).into()
+                } else {
+                    format!("{}-{} {part:.0}%", name(i), name(i + 1))
+                }
+            }
             Unit::Semitones => signed(x, " st"),
             Unit::Cents => signed(x, " ct"),
             Unit::Octaves => signed(x, " oct"),

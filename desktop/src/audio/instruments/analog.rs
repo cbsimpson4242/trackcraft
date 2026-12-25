@@ -15,7 +15,7 @@ use std::{array::from_fn, sync::OnceLock};
 
 const WIDE: usize = 8;
 
-const SHAPES: Unit = Unit::Percent;
+const SHAPES: Unit = Unit::Blend(&["Sine", "Tri", "Saw", "Pulse"]);
 const fn oscillator(level: f32, tune: f32) -> [Param; 5] {
     [
         // Sine, triangle, saw and pulse, with everything in between.
@@ -436,7 +436,7 @@ impl Set {
         let width = r.share();
         let n = self.unison;
         self.lines = from_fn(|u| {
-            if n == 1 {
+            if n == 1 || u >= n {
                 return (1., [1.; 2]);
             }
             let x = 2. * u as f32 / (n - 1) as f32 - 1.;

@@ -1709,6 +1709,10 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     let mut kind = match instrument(t) {
         _ if collected(t).is_some() => {
             let name = collected(t).unwrap_or_default();
+            let name = match name {
+                "FM synth" => name.into(),
+                _ => name.to_lowercase(),
+            };
             format!("Track {}, {name}", i + 1)
         }
         Some(Instrument::Patch) | None => format!("Track {}, audio", i + 1),
@@ -1932,6 +1936,13 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
     }
     cards(d, v, w, y, h);
 }
+/// Height of a control and of the cards that hold them.
+fn row_height(v: &View<'_>, h: f32) -> (f32, f32) {
+    let count = |t: &Tool| v.tools.iter().filter(|o| o.group == t.group).count();
+    let rows = v.tools.iter().map(count).max().unwrap_or(4).max(4) as f32;
+    let row = ((h - 48.) / rows).min(48.);
+    (row, rows * row + 32.)
+}
 /// The controls of a page over a width that starts at the left edge.
 fn cards(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     // Consecutive tools with one heading share a card, keeping their indices.
@@ -1944,10 +1955,7 @@ fn cards(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     let n = groups.len() as f32;
     let cw = ((w - 24. - 10. * (n - 1.)) / n).min(360.);
-    let (y, h) = (y + 8., h - 16.);
-    let rows = groups.iter().map(Vec::len).max().unwrap_or(4).max(4) as f32;
-    let row = ((h - 32.) / rows).min(48.);
-    let h = rows * row + 32.;
+    let (y, (row, h)) = (y + 8., row_height(v, h));
     for (g, group) in groups.iter().enumerate() {
         let x = 12. + g as f32 * (cw + 10.);
         card(d, x, y, cw, h, group[0].1.group);

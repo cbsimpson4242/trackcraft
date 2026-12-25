@@ -447,7 +447,10 @@ impl Studio {
                 out.push(tool(
                     "Keys",
                     "Fine tune",
-                    of(&|z| format!("{:+} ct", z.cents)),
+                    of(&|z| match z.cents {
+                        0 => "0 ct".into(),
+                        n => format!("{n:+} ct"),
+                    }),
                     z.is_some_and(|z| z.cents != 0),
                 ));
                 out.push(tool(
@@ -483,7 +486,13 @@ impl Studio {
                 out.push(tool(
                     "Range",
                     "Pan",
-                    of(&|z| format!("{:+.0}%", z.pan * 100.)),
+                    of(&|z| {
+                        if z.pan == 0. {
+                            "Centre".into()
+                        } else {
+                            format!("{:+.0}%", z.pan * 100.)
+                        }
+                    }),
                     z.is_some_and(|z| z.pan != 0.),
                 ));
                 out.push(tool(
