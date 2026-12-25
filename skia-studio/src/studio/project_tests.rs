@@ -21,7 +21,7 @@ fn titles(a: &Studio) -> Vec<String> {
 /// Refresh until background work is done.
 fn settle(a: &mut Studio) -> Result<()> {
     let limit = Instant::now() + Duration::from_secs(60);
-    while a.job.is_some() || a.panel.recovery.is_some() || a.leaving {
+    while a.job.is_some() || a.panel.recovery.is_some() || a.leaving || a.backing_up() {
         ensure!(Instant::now() < limit, "Timed out");
         a.tick()?;
         std::thread::sleep(Duration::from_millis(2));
@@ -492,7 +492,21 @@ fn snapshots_pile_up_are_thinned_and_come_back() -> Result<()> {
     a.tab_step(1)?;
     assert_eq!(a.now.session.bpm, 92);
     a.snapshot()?;
+    settle(&mut a)?;
     assert_eq!(a.versions().len(), 4);
+    // Unsaved work is kept as well when another project comes on show.
+    a.action(Mute(0))?;
+    a.tab_step(1)?;
+    a.tab_step(1)?;
+    settle(&mut a)?;
+    let newest = a.versions()[0].path.clone();
+    let kept = Session::open(&newest)?;
+    assert!(kept.tracks[0].lane.mute && kept.bpm == 92);
+    // Coming and going again writes nothing new.
+    a.tab_step(1)?;
+    a.tab_step(1)?;
+    settle(&mut a)?;
+    assert_eq!(a.versions()[0].path, newest);
 
     // The latest stay as they are, older ones a few minutes apart, and other
     // projects are never touched.

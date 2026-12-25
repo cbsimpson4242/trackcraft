@@ -724,8 +724,32 @@ fn drawing_hundreds_of_tracks_and_strips_stays_quick() -> Result<()> {
         // Raster drawing on the CPU, reading the pixels back and loading the
         // fonts are included. The window draws on the GPU.
         let limit = if cfg!(debug_assertions) { 400. } else { 60. };
-        println!("{kind:?}: {best:.1} ms");
+        println!("{kind:?}: {best:.1} ms with pixels");
         assert!(best < limit, "{kind:?} took {best:.1} ms");
+        // What the CPU does for a frame that the GPU then draws.
+        let fonts = fonts();
+        let mut least = f64::MAX;
+        for _ in 0..12 {
+            let mut recorder = skia_safe::PictureRecorder::new();
+            let canvas = recorder.begin_recording(skia_safe::Rect::from_wh(1920., 1080.), false);
+            let t = Instant::now();
+            a.tick()?;
+            a.refresh_tools(1080.);
+            let mut hits = vec![];
+            let mut d = crate::paint::Draw {
+                canvas,
+                fonts: &fonts,
+                hits: &mut hits,
+                sx: 1.,
+                sy: 1.,
+            };
+            crate::workspace::draw(&mut d, &a.view(), 1920., 1080.);
+            a.hits = hits;
+            least = least.min(t.elapsed().as_secs_f64() * 1000.);
+        }
+        println!("{kind:?}: {least:.1} ms of commands");
+        let limit = if cfg!(debug_assertions) { 160. } else { 16. };
+        assert!(least < limit, "{kind:?} took {least:.1} ms");
     }
     Ok(())
 }

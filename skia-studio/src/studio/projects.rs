@@ -79,6 +79,11 @@ impl Settings {
     }
 }
 
+struct Backup {
+    /// The project it is of, and that project's name.
+    of: (u64, String),
+    work: std::thread::JoinHandle<Result<()>>,
+}
 pub struct Shelf {
     slots: Vec<Slot>,
     pub at: usize,
@@ -95,6 +100,8 @@ pub struct Shelf {
     grab: Option<(usize, f32, bool)>,
     /// What checking a self-contained copy has found.
     report: Option<Arc<Mutex<Option<String>>>>,
+    /// Snapshots of projects that went out of sight, still being written.
+    backups: Vec<Backup>,
     /// Notes and templates are shown in place of the session page.
     pub page: bool,
     /// Size of the last file written or read, for the page.
@@ -112,6 +119,7 @@ impl Default for Shelf {
             closed: vec![],
             grab: None,
             report: None,
+            backups: vec![],
             page: false,
             size: None,
         }
@@ -263,6 +271,7 @@ impl Studio {
     fn swap(&mut self, mut next: Self) {
         self.pass_to(&mut next);
         let mut old = std::mem::replace(self, next);
+        self.back_up(&mut old);
         old.rest();
         let at = self.shelf.at;
         self.shelf.slots[at] = Slot::Open(Box::new(old));
@@ -485,6 +494,8 @@ impl Studio {
             self.closing = true;
             return Ok(false);
         }
+        // Nothing is unsaved by now, so a failed snapshot loses no work.
+        let _ = self.backups_tick(true);
         self.note_open();
         self.done = true;
         Ok(true)
@@ -503,6 +514,7 @@ impl Studio {
                 }
             }
         }
+        self.backups_tick(false)?;
         if self.job.is_some() {
             return Ok(());
         }
@@ -783,8 +795,11 @@ impl Studio {
     }
     /// The file of the next snapshot of this project.
     pub(super) fn next_version(&self) -> Result<PathBuf> {
+        self.version_path(&self.title)
+    }
+    fn version_path(&self, title: &str) -> Result<PathBuf> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let name = format!("Skia-{now}-{}.tcs", plain(&self.title));
+        let name = format!("Skia-{now}-{}.tcs", plain(title));
         Ok(self.place("Recovery")?.join(name))
     }
     /// Which snapshots of one project to let go: old ones that lie close
@@ -811,7 +826,10 @@ impl Studio {
     }
     /// Called once a snapshot has been written.
     pub(super) fn prune_versions(&self) {
-        for path in Self::stale(&self.versions(), &plain(&self.title)) {
+        self.prune_titled(&self.title);
+    }
+    fn prune_titled(&self, title: &str) {
+        for path in Self::stale(&self.versions(), &plain(title)) {
             let _ = fs::remove_file(path);
         }
     }
@@ -825,6 +843,55 @@ impl Studio {
         self.prune_versions();
         self.status = "Snapshot written   •   Snapshots lists them all".into();
         Ok(())
+    }
+    /// The timer only looks after the project on show, so unsaved work gets a
+    /// snapshot before it goes out of sight.
+    fn back_up(&mut self, old: &mut Self) {
+        // Tests without a folder of their own never write to the user's.
+        let nowhere = cfg!(test) && self.shelf.root.is_none();
+        if nowhere || !old.dirty() || old.panel.is_copied(old.now.id) {
+            return;
+        }
+        let (title, snapshot) = (old.title.clone(), old.now.session.clone());
+        let path = self.version_path(&title);
+        old.panel.copied(old.now.id);
+        self.shelf.backups.push(Backup {
+            of: (old.key, title),
+            work: std::thread::spawn(move || snapshot.save(&path?, true)),
+        });
+    }
+    #[cfg(test)]
+    pub(super) fn backing_up(&self) -> bool {
+        !self.shelf.backups.is_empty()
+    }
+    /// Look after the snapshots under way, and wait for them if asked to.
+    fn backups_tick(&mut self, wait: bool) -> Result<()> {
+        let mut result = Ok(());
+        for b in std::mem::take(&mut self.shelf.backups) {
+            if !wait && !b.work.is_finished() {
+                self.shelf.backups.push(b);
+                continue;
+            }
+            let (key, title) = b.of;
+            let done = b.work.join();
+            if let Err(e) = done.unwrap_or_else(|_| Err(anyhow::anyhow!("The writer stopped"))) {
+                // It is tried again when the project is next shown or left.
+                if self.key == key {
+                    self.panel.uncopied();
+                }
+                for s in &mut self.shelf.slots {
+                    if let Slot::Open(a) = s {
+                        if a.key == key {
+                            a.panel.uncopied();
+                        }
+                    }
+                }
+                result = Err(e.context(format!("No snapshot of {title}")));
+            } else {
+                self.prune_titled(&title);
+            }
+        }
+        result
     }
     /// Open a snapshot beside whatever is open now.
     pub(super) fn restore(&mut self, path: &Path) -> Result<()> {

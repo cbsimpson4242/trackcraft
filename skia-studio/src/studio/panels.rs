@@ -65,6 +65,12 @@ impl Panel {
     pub fn copied(&mut self, id: u64) {
         self.last_copy = Some(id);
     }
+    pub fn uncopied(&mut self) {
+        self.last_copy = None;
+    }
+    pub fn is_copied(&self, id: u64) -> bool {
+        self.last_copy == Some(id)
+    }
     /// The timer has run out.
     #[cfg(test)]
     pub fn hurry(&mut self) {
