@@ -68,7 +68,7 @@ impl Studio {
     fn change_inner(&mut self, edit: impl FnOnce(&mut Revision) -> Result<()>) -> Result<()> {
         ensure!(!self.recording(), "Stop recording first");
         // Tempo steps add up while the audio that follows them is on its way.
-        let mut draft = match self.wave.pending_tempo() {
+        let mut draft = match self.wave.pending_tempo(self.now.id) {
             Some(r) => r,
             None => self.now.clone(),
         };

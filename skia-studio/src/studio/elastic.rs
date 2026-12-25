@@ -36,7 +36,7 @@ impl Studio {
             .and_then(|t| t.lane.clips.get(self.now.clip))
             .context("Select an audio clip")?;
         let own = Warp::of(c)?;
-        let w = self.wave.drafted().cloned().unwrap_or(own);
+        let w = self.wave.drafted(c).cloned().unwrap_or(own);
         Ok((c.start, w, c.elastic.is_some()))
     }
     fn elastic_beats(&self, start: u64, w: &Warp) -> f64 {
@@ -130,7 +130,7 @@ impl Studio {
                 w.beats().is_some(),
             ),
             tool(
-                "Mode",
+                "Sound",
                 "Mode",
                 style.mode.name(),
                 style.mode != Mode::Stretch,
@@ -289,6 +289,11 @@ mod tests {
         let original = clip(&a);
         let path = a.now.session.tracks[0].media.path.clone();
         assert_eq!(a.elastic_tools().len(), 24);
+        // Six cards of four, which fit the smallest window.
+        assert!(a
+            .elastic_tools()
+            .chunk_by(|p, q| p.group == q.group)
+            .all(|g| g.len() == 4));
         assert!(a.elastic_tool(5, 1).is_err() && a.elastic_tool(24, 1).is_err());
 
         for at in [30000, 60000] {

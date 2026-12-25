@@ -226,8 +226,8 @@ struct Task {
     /// For the progress line, and for the status once it is done.
     doing: &'static str,
     done: String,
-    /// The map to show until then.
-    shown: Option<Warp>,
+    /// The clip as it was, and the map to show for it until then.
+    shown: Option<(Audio, Warp)>,
     /// An arrangement whose tempo its audio is being fitted to.
     tempo: Option<Revision>,
 }
@@ -236,7 +236,7 @@ struct Running {
     progress: Arc<Progress>,
     doing: &'static str,
     done: String,
-    shown: Option<Warp>,
+    shown: Option<(Audio, Warp)>,
     tempo: Option<Revision>,
 }
 
@@ -367,19 +367,29 @@ impl Wave {
     }
     /// The map to draw: a drag or a pending edit first, then the clip's own.
     pub fn map(&self, c: &Audio) -> Option<Warp> {
-        self.drafted().cloned().or_else(|| self.settled(c).ok())
+        self.drafted(c).cloned().or_else(|| self.settled(c).ok())
     }
-    /// Whether what is shown is not rendered yet.
-    pub fn drafted(&self) -> Option<&Warp> {
-        self.draft.as_ref().map(|d| &d.0).or_else(|| self.pending())
+    /// A map that is dragged or on its way, but not rendered yet.
+    pub fn drafted(&self, c: &Audio) -> Option<&Warp> {
+        self.draft
+            .as_ref()
+            .map(|d| &d.0)
+            .or_else(|| self.pending(c))
     }
-    fn pending(&self) -> Option<&Warp> {
-        let queued = self.queue.iter().rev().find_map(|t| t.shown.as_ref());
-        queued.or_else(|| self.running.as_ref()?.shown.as_ref())
+    fn pending(&self, c: &Audio) -> Option<&Warp> {
+        // Work on another clip, or on this one before it changed, is not its.
+        let own = |s: &&(Audio, Warp)| s.0 == *c;
+        let queued = self.queue.iter().rev().filter_map(|t| t.shown.as_ref());
+        let running = self.running.iter().filter_map(|r| r.shown.as_ref());
+        queued.chain(running).find(own).map(|s| &s.1)
     }
     /// Tempo changes that wait for their audio. Taking them stops that work,
     /// so a further step can start from where they were going.
-    pub(super) fn pending_tempo(&mut self) -> Option<Revision> {
+    /// None if the arrangement `id` is not the one they were made from.
+    pub(super) fn pending_tempo(&mut self, id: u64) -> Option<Revision> {
+        self.take_tempo().filter(|r| r.id == id)
+    }
+    fn take_tempo(&mut self) -> Option<Revision> {
         if let Some(t) = self.queue.iter_mut().rev().find(|t| t.tempo.is_some()) {
             let r = t.tempo.take();
             self.queue.retain(|t| t.doing != FITTING);
@@ -392,7 +402,7 @@ impl Wave {
     }
     /// The map once all edits under way are done.
     fn settled(&self, c: &Audio) -> Result<Warp> {
-        match self.pending() {
+        match self.pending(c) {
             Some(w) => Ok(w.clone()),
             None => Warp::of(c),
         }
@@ -725,6 +735,21 @@ impl Studio {
             return Err(e);
         }
         self.now = draft;
+        // Edits that wait were made on the clip as it has just become.
+        if let Some((old, _)) = r.shown {
+            let lanes = || base.session.tracks.iter().map(|t| &t.lane.clips);
+            let place = lanes()
+                .enumerate()
+                .find_map(|(i, c)| Some((i, c.iter().position(|c| *c == old)?)));
+            let new = place.and_then(|(i, j)| self.now.session.tracks.get(i)?.lane.clips.get(j));
+            for t in &mut self.wave.queue {
+                if let (Some((c, _)), Some(new)) = (&mut t.shown, new) {
+                    if *c == old {
+                        *c = new.clone();
+                    }
+                }
+            }
+        }
         self.commit(base);
         self.rebuild()?;
         self.status = r.done;
@@ -782,7 +807,8 @@ impl Studio {
                 (Err(_), Edit::Reset) => c.elastic.clone().context("Nothing to reset")?,
                 (w, _) => w?,
             };
-            Some(now.preview(&edit, c.start, &self.now.session)?)
+            let new = now.preview(&edit, c.start, &self.now.session)?;
+            Some((c.clone(), new))
         };
         let (track, clip) = (self.now.track, self.now.clip);
         self.wave_submit(Task {
@@ -1169,7 +1195,7 @@ impl Studio {
                 Ok(i)
             }
             Lane::Pitch => {
-                let w = self.wave.drafted().unwrap_or(&s.w).clone();
+                let w = self.wave.drafted(&s.c).unwrap_or(&s.w).clone();
                 let mut points = w.bend().to_vec();
                 let mut v = v.round() as i32;
                 let m = self.midi.roll.mods;
@@ -2295,9 +2321,9 @@ mod tests {
         let from = x(&a, 48_000.);
         a.press(from, y)?;
         a.motion(from + 30., y);
-        assert!(a.wave.drafted().is_some());
+        assert!(a.wave.drafted(&audio(&a)).is_some());
         a.wave_key(Key::Escape, false)?;
-        assert!(a.wave.drafted().is_none() && a.drag.is_none() && a.undo.len() == 3);
+        assert!(a.wave.drafted(&audio(&a)).is_none() && a.drag.is_none() && a.undo.len() == 3);
         Ok(())
     }
 
@@ -2451,6 +2477,15 @@ mod tests {
         // Another edit builds on it, each its own step.
         a.wave_warp(Edit::Add(240_000), "Stretching", "Two")?;
         a.wave_warp(Edit::Move(0, 250_000), "Stretching", "Three")?;
+        for _ in 0..20_000 {
+            // What is shown never falls back on the way.
+            let map = a.wave.map(&audio(&a)).unwrap();
+            assert_eq!(map.markers(), [(192_000, 250_000)]);
+            a.tick()?;
+            if !a.wave_active() {
+                break;
+            }
+        }
         settle(&mut a)?;
         assert_eq!(a.undo.len(), 3);
         assert_eq!(map(&a).markers(), [(192_000, 250_000)]);
@@ -2471,7 +2506,22 @@ mod tests {
             }
             settle(&mut a)?;
             assert_eq!((a.now.id, a.undo.len(), a.redo.len()), (id, steps, redo));
-            assert!(a.wave.drafted().is_none());
+            assert!(a.wave.drafted(&audio(&a)).is_none());
+        }
+        // Another clip is not shown or edited as if the change were its own.
+        a.action(Duplicate)?;
+        a.now.clip = 0;
+        a.wave_warp(Edit::Length(500_000), "Stretching", "First")?;
+        a.now.clip = 1;
+        let second = audio(&a);
+        assert_eq!(a.wave.map(&second).unwrap(), map(&a));
+        a.wave_warp(Edit::Add(second.start + 100_000), "Stretching", "Second")?;
+        settle(&mut a)?;
+        assert_eq!((audio(&a).len, map(&a).markers().len()), (second.len, 2));
+        a.now.clip = 0;
+        assert_eq!((audio(&a).len, map(&a).markers().len()), (500_000, 1));
+        for _ in 0..3 {
+            a.action(Undo)?;
         }
         // Mixing goes on meanwhile and is kept.
         a.wave_warp(Edit::Length(700_000), "Stretching", "Four")?;
@@ -2516,6 +2566,19 @@ mod tests {
         // Sixteen beats, wherever the steps were interrupted.
         assert!(audio(&a).len.abs_diff(16 * 48_000 * 60 / 125) < 3);
         assert!(a.undo.len() > steps && a.undo.len() <= steps + 5);
+        // A change in between starts over from the arrangement as it is.
+        let bpm = |a: &Studio| (a.now.session.bpm, a.now.session.tracks[0].lane.mute);
+        a.change(faster)?;
+        a.action(Mute(0))?;
+        a.change(faster)?;
+        for _ in 0..20_000 {
+            let _ = a.tick();
+            if !a.wave_active() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(bpm(&a).0 >= 126 && bpm(&a).1, "{:?}", bpm(&a));
         while a.undo.len() > steps {
             a.action(Undo)?;
         }

@@ -558,7 +558,9 @@ impl Studio {
                 _ => {}
             }
             match hit.action {
-                Clip(i, j) if self.midi.roll.mods.shift && i == self.now.track => {
+                Clip(i, j) | Left(i, j) | Right(i, j)
+                    if self.midi.roll.mods.shift && i == self.now.track && j != self.now.clip =>
+                {
                     self.wave_extend(j);
                     return Ok(());
                 }

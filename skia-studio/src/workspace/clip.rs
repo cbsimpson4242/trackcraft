@@ -238,7 +238,7 @@ fn wave(
     let (ux, uy) = d.unit();
     d.clip(a.x, a.y, a.w, a.h);
     d.rect(a.x, a.y, a.w, a.h, 0., 0x0A0A0B);
-    let draft = v.wave.drafted().is_some();
+    let draft = v.wave.drafted(c).is_some();
     let len = if draft { map.len() } else { c.len } as f64;
     let (l, r) = (f.x(0.), f.x(len));
     let (vl, vr) = (l.max(a.x), r.min(a.x + a.w));
