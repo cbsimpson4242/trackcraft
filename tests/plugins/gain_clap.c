@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Synthetic stereo gain used by the native plugin host tests. Optional modes:
- * -DCRASH aborts and -DHANG spins once the gain is above 3. */
+ * -DCRASH aborts and -DHANG spins once the gain is above 3. -DSYNTH=0 makes an
+ * instrument without audio input: every held key adds its velocity times the
+ * gain on the left, and that times key / 128 on the right. -DSYNTH=1 adds a mono
+ * audio input and accepts notes only as MIDI bytes. */
 #ifdef OFFICIAL
 #include <clap/clap.h>
 #else
@@ -26,6 +29,8 @@ typedef struct {
     clap_event_header_t header; uint32_t param_id; void *cookie;
     int32_t note_id; int16_t port_index, channel, key; double value;
 } clap_event_param_value_t;
+typedef struct { clap_event_header_t header; int32_t note_id; int16_t port_index, channel, key; double velocity; } clap_event_note_t;
+typedef struct { clap_event_header_t header; uint16_t port_index; uint8_t data[3]; } clap_event_midi_t;
 typedef struct {
     clap_event_header_t header; uint32_t flags; int64_t song_pos_beats, song_pos_seconds;
     double tempo, tempo_inc;
@@ -72,6 +77,12 @@ typedef struct {
     uint32_t (*count)(const clap_plugin_t *, bool);
     bool (*get)(const clap_plugin_t *, uint32_t, bool, clap_audio_port_info_t *);
 } clap_plugin_audio_ports_t;
+typedef struct { uint32_t id, supported_dialects, preferred_dialect; char name[256]; } clap_note_port_info_t;
+typedef struct {
+    uint32_t (*count)(const clap_plugin_t *, bool);
+    bool (*get)(const clap_plugin_t *, uint32_t, bool, clap_note_port_info_t *);
+} clap_plugin_note_ports_t;
+typedef struct { uint32_t (*supported_dialects)(const clap_host_t *); void (*rescan)(const clap_host_t *, uint32_t); } clap_host_note_ports_t;
 typedef struct {
     uint32_t id, flags; void *cookie; char name[256], module[1024];
     double min_value, max_value, default_value;
@@ -100,13 +111,19 @@ typedef struct {
 #include <stdlib.h>
 #include <string.h>
 
-/* A second, unusable class proves that the host skips non-stereo plugins. */
+/* The mono class proves that the host skips such effects. Mono instruments work. */
+#ifdef SYNTH
+#define INPUTS SYNTH
+static const char *const features[] = {"synthesizer", "instrument", NULL};
+#else
+#define INPUTS 2
 static const char *const features[] = {"audio-effect", "stereo", NULL};
+#endif
 static const clap_plugin_descriptor_t classes[] = {
     {{1, 2, 0}, "org.trackcraft.test.mono", "Test Mono", "TrackCraft", "", "", "", "1", "", features},
     {{1, 2, 0}, "org.trackcraft.test.gain", "Test Gain", "TrackCraft", "", "", "", "1", "", features},
 };
-struct gain { clap_plugin_t plugin; const clap_host_t *host; double gain; bool mono, active, running, called; float ring[2][17]; unsigned pos[2]; };
+struct gain { clap_plugin_t plugin; const clap_host_t *host; double gain; bool mono, active, running, called; float ring[2][17]; unsigned pos[2]; double held[128]; };
 static struct gain *self(const clap_plugin_t *p) { return p->plugin_data; }
 /* The host contract is checked with a crash, which the tests would notice. */
 static void need(bool ok) { if (!ok) abort(); }
@@ -115,17 +132,55 @@ static void on_audio(const clap_plugin_t *p, bool audio) {
     need(t && t->is_audio_thread(self(p)->host) == audio && t->is_main_thread(self(p)->host) != audio);
 }
 
-static uint32_t port_count(const clap_plugin_t *p, bool input) { (void)p; return input ? 2 : 1; }
+static uint32_t port_count(const clap_plugin_t *p, bool input) { (void)p; return input ? INPUTS : 1; }
 static bool port_get(const clap_plugin_t *p, uint32_t i, bool input, clap_audio_port_info_t *o) {
     if (i >= port_count(p, input)) return false;
     memset(o, 0, sizeof *o);
     o->id = i;
     o->channel_count = i || self(p)->mono ? 1 : 2;
+#ifdef SYNTH
+    if (input) o->channel_count = 1;
+#endif
     o->flags = !i;
     o->in_place_pair = UINT32_MAX;
     return true;
 }
 static const clap_plugin_audio_ports_t ports = {port_count, port_get};
+
+#ifdef SYNTH
+static uint32_t note_count(const clap_plugin_t *p, bool input) { (void)p; return input ? 2 : 0; }
+static bool note_get(const clap_plugin_t *p, uint32_t i, bool input, clap_note_port_info_t *o) {
+    if (i >= note_count(p, input)) return false;
+    memset(o, 0, sizeof *o);
+    o->id = i;
+    /* The first port speaks only MIDI 2, so the host has to choose the second. */
+    o->supported_dialects = !i ? 8 : SYNTH ? 2 : 3;
+    o->preferred_dialect = !i ? 8 : 2;
+    return true;
+}
+static const clap_plugin_note_ports_t note_ports = {note_count, note_get};
+static void play(struct gain *g, const clap_event_header_t *h) {
+    int key;
+    double velocity;
+    need(h->space_id == 0);
+    if (h->type == 5) return;
+    if (SYNTH) {
+        const clap_event_midi_t *e = (const void *)h;
+        need(h->type == 10 && h->size == sizeof *e && e->port_index == 1);
+        need(e->data[0] == 0x90 || (e->data[0] == 0x80 && !e->data[2]));
+        key = e->data[1];
+        velocity = e->data[2] / 127.;
+    } else {
+        const clap_event_note_t *e = (const void *)h;
+        need(h->type <= 1 && h->size == sizeof *e && e->port_index == 1 && e->channel == 0 && e->note_id == -1);
+        need((h->type == 0) == (e->velocity > 0));
+        key = e->key;
+        velocity = e->velocity;
+    }
+    need(key >= 0 && key < 128);
+    g->held[key] = velocity;
+}
+#endif
 
 static uint32_t param_count(const clap_plugin_t *p) { (void)p; return 1; }
 static bool param_info(const clap_plugin_t *p, uint32_t i, clap_param_info_t *o) {
@@ -167,6 +222,8 @@ static const clap_plugin_latency_t latency = {latency_get};
 static bool init(const clap_plugin_t *p) {
     on_audio(p, false);
     self(p)->host->request_callback(self(p)->host);
+    const clap_host_note_ports_t *n = self(p)->host->get_extension(self(p)->host, "clap.note-ports");
+    need(n && n->supported_dialects(self(p)->host) == 3);
     return true;
 }
 static void destroy(const clap_plugin_t *p) { need(!self(p)->active); free(self(p)); }
@@ -177,11 +234,11 @@ static bool activate(const clap_plugin_t *p, double rate, uint32_t lo, uint32_t 
 static void deactivate(const clap_plugin_t *p) { need(self(p)->active && !self(p)->running); self(p)->active = false; }
 static bool start(const clap_plugin_t *p) { on_audio(p, true); return self(p)->running = self(p)->active; }
 static void stop(const clap_plugin_t *p) { on_audio(p, true); self(p)->running = false; }
-static void reset(const clap_plugin_t *p) { on_audio(p, true); need(self(p)->active); memset(self(p)->ring, 0, sizeof self(p)->ring); }
+static void reset(const clap_plugin_t *p) { on_audio(p, true); need(self(p)->active); memset(self(p)->ring, 0, sizeof self(p)->ring); memset(self(p)->held, 0, sizeof self(p)->held); }
 static int32_t process(const clap_plugin_t *p, const clap_process_t *d) {
     struct gain *g = self(p);
     on_audio(p, true);
-    need(g->running && g->called && d->audio_inputs_count == 2 && d->audio_outputs_count == 1);
+    need(g->running && g->called && d->audio_inputs_count == INPUTS && d->audio_outputs_count == 1);
     need(d->transport && d->transport->tempo > 0 && d->transport->tsig_num == 4);
     puts("console output must not reach the protocol");
     flush(p, d->in_events, d->out_events);
@@ -191,6 +248,24 @@ static int32_t process(const clap_plugin_t *p, const clap_process_t *d) {
 #ifdef HANG
     if (g->gain > 3) for (volatile int i = 0;; i++) {}
 #endif
+#ifdef SYNTH
+    uint32_t next = 0, count = d->in_events->size(d->in_events), last = 0;
+    for (uint32_t i = 0; i < d->frames_count; i++) {
+        for (; next < count; next++) {
+            const clap_event_header_t *h = d->in_events->get(d->in_events, next);
+            need(h->time >= last && h->time < d->frames_count);
+            if (h->time > i) break;
+            last = h->time;
+            play(g, h);
+        }
+        double left = 0, right = 0;
+        for (int k = 0; k < 128; k++) { left += g->held[k]; right += g->held[k] * k / 128; }
+        d->audio_outputs[0].data32[0][i] = (float)(left * g->gain);
+        if (!g->mono) d->audio_outputs[0].data32[1][i] = (float)(right * g->gain);
+    }
+    need(next == count && !d->in_events->get(d->in_events, count));
+    if (SYNTH) for (uint32_t i = 0; i < d->frames_count; i++) need(d->audio_inputs[0].data32[0][i] == 0);
+#else
     for (uint32_t c = 0; c < 2; c++)
         for (uint32_t i = 0; i < d->frames_count; i++) {
             float sample = d->audio_inputs[0].data32[c][i] * (float)g->gain + d->audio_inputs[1].data32[0][i];
@@ -202,11 +277,15 @@ static int32_t process(const clap_plugin_t *p, const clap_process_t *d) {
             d->audio_outputs[0].data32[c][i] = sample;
 #endif
         }
+#endif
     return 1;
 }
 static const void *extension(const clap_plugin_t *p, const char *id) {
     (void)p;
     if (!strcmp(id, "clap.audio-ports")) return &ports;
+#ifdef SYNTH
+    if (!strcmp(id, "clap.note-ports")) return &note_ports;
+#endif
     if (!strcmp(id, "clap.params")) return &params;
     if (!strcmp(id, "clap.state")) return &state;
     if (!strcmp(id, "clap.latency")) return &latency;

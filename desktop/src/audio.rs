@@ -39,6 +39,7 @@ pub mod sound;
 mod stems;
 pub use performance::{automation as curve_value, Launch};
 struct Source {
+    instrument: bool,
     notes: Option<notes::Notes>,
     rack: sound::Rack,
     host: Option<plugins::Host>,
@@ -161,8 +162,21 @@ impl Graph {
                 host.as_ref().is_none_or(|p| p.latency() <= RATE * 2),
                 "Plugin latency exceeds two seconds"
             );
+            let instrument = !lane.bypass
+                && lane
+                    .plugin
+                    .as_ref()
+                    .is_some_and(plugins::Plugin::instrument);
+            if instrument {
+                ensure!(
+                    t.sequence().is_ok(),
+                    "Choose a MIDI track for {}",
+                    lane.name
+                );
+            }
             sources.push(Source {
-                notes: None,
+                instrument,
+                notes: instrument.then(|| notes::Notes::new(t)),
                 rack: sound::Rack::new(&lane.sound, s.bpm)?,
                 host,
                 next: None,

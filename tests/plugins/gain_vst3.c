@@ -2,7 +2,10 @@
  * Synthetic stereo gain used by the native plugin host tests, written against
  * the binary VST3 interface. The processor and controller are separate objects
  * that exchange a host message, or one object with -DSINGLE. -DCRASH aborts and
- * -DHANG spins once the normalized gain is above 0.75. */
+ * -DHANG spins once the normalized gain is above 0.75. -DSYNTH=0 makes an
+ * instrument without audio input: every held key adds its velocity times the
+ * gain on the left, and that times key / 128 on the right. It keeps its keys
+ * when it is deactivated. -DSYNTH=1 adds a mono audio input. */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -17,6 +20,7 @@ static const uid unknown_id = UID(0u, 0u, 0xC0000000u, 0x46u), factory_id = UID(
     base_id = UID(0x22888DDBu, 0x156E45AEu, 0x8358B348u, 0x08190625u), component_id = UID(0xE831FF31u, 0xF2D54301u, 0x928EBBEEu, 0x25697802u),
     processor_id = UID(0x42043F99u, 0xB7DA453Cu, 0xA569E79Du, 0x9AAEC33Du), controller_id = UID(0xDCD7BBE3u, 0x7742448Du, 0xA874AACCu, 0x979C759Eu),
     connection_id = UID(0x70A4156Fu, 0x6E6E4026u, 0x989148BFu, 0xAA60D8D1u), app_id = UID(0x58E595CCu, 0xDB2D4969u, 0x8B6AAF8Cu, 0x36A664E5u),
+    factory2_id = UID(0x0007B650u, 0xF24B4C0Bu, 0xA464EDB9u, 0xF00B2ABBu), events_id = UID(0x3A2C4214u, 0x346349FEu, 0xB2C4F397u, 0xB9695A44u),
     message_id = UID(0x936F033Bu, 0xC6C047DBu, 0xBB0882F8u, 0x13C1E613u);
 static const uid effect_class = UID(0x54524143u, 0x4B435241u, 0x46540001u, 0x1u), edit_class = UID(0x54524143u, 0x4B435241u, 0x46540001u, 0x2u);
 
@@ -24,11 +28,13 @@ static const uid effect_class = UID(0x54524143u, 0x4B435241u, 0x46540001u, 0x1u)
 typedef struct { BASE } UnknownV;
 typedef struct { char vendor[64], url[256], email[128]; int32_t flags; } FactoryInfo;
 typedef struct { uid cid; int32_t cardinality; char category[32], name[64]; } ClassInfo;
+typedef struct { uid cid; int32_t cardinality; char category[32], name[64]; uint32_t classFlags; char subCategories[128], vendor[64], version[64], sdkVersion[64]; } ClassInfo2;
 typedef struct { BASE
     int32_t (*getFactoryInfo)(void *, FactoryInfo *);
     int32_t (*countClasses)(void *);
     int32_t (*getClassInfo)(void *, int32_t, ClassInfo *);
     int32_t (*createInstance)(void *, const char *, const char *, void **);
+    int32_t (*getClassInfo2)(void *, int32_t, ClassInfo2 *);
 } FactoryV;
 typedef struct { BASE
     int32_t (*read)(void *, void *, int32_t, int32_t *);
@@ -126,6 +132,25 @@ typedef struct { BASE
     int32_t (*getPoint)(void *, int32_t, int32_t *, double *);
     int32_t (*addPoint)(void *, int32_t, double, int32_t *);
 } QueueV;
+typedef struct {
+    int32_t busIndex, sampleOffset; double ppqPosition; uint16_t flags, type;
+    union {
+        struct { int16_t channel, pitch; float tuning, velocity; int32_t length, noteId; } noteOn;
+        struct { int16_t channel, pitch; float velocity; int32_t noteId; float tuning; } noteOff;
+        struct { uint32_t size, type; const uint8_t *bytes; } data;
+        struct { uint32_t typeId; int32_t noteId; uint32_t textLen; const uint16_t *text; } text;
+    };
+} Event;
+typedef struct { BASE
+    int32_t (*getEventCount)(void *);
+    int32_t (*getEvent)(void *, int32_t, Event *);
+    int32_t (*addEvent)(void *, Event *);
+} EventsV;
+#ifdef SYNTH
+#define INPUTS SYNTH
+#else
+#define INPUTS 2
+#endif
 #ifndef LAYOUT_ONLY
 #define V(type, p) (*(const type *const *)(p))
 
@@ -135,7 +160,7 @@ static void need(int ok) { if (!ok) abort(); }
 /* One object type serves both classes; `edit` tells them apart. */
 struct object {
     const ComponentV *component; const ProcessorV *processor; const ControllerV *controller; const ConnectionV *connection;
-    int refs, edit, ready, active, greeted; void *host, *peer; double gain, own;
+    int refs, edit, ready, active, greeted, listening; void *host, *peer; double gain, own, held[128];
 };
 #define FROM(field, p) ((struct object *)((char *)(p) - offsetof(struct object, field)))
 
@@ -186,17 +211,17 @@ static int32_t c_initialize(void *p, void *h) { return initialize(FROM(component
 static int32_t c_terminate(void *p) { return terminate(FROM(component, p)); }
 static int32_t c_class(void *p, uid id) { (void)p; memcpy(id, edit_class, 16); return 0; }
 static int32_t c_mode(void *p, int32_t m) { (void)p; (void)m; return 3; }
-static int32_t c_count(void *p, int32_t media, int32_t dir) { (void)p; return media ? 0 : dir ? 1 : 2; }
+static int32_t c_count(void *p, int32_t media, int32_t dir) { (void)p; return media ? INPUTS < 2 && !dir : dir ? 1 : INPUTS; }
 static int32_t c_bus(void *p, int32_t media, int32_t dir, int32_t i, BusInfo *o) {
     if (i >= c_count(p, media, dir)) return 2;
     memset(o, 0, sizeof *o);
     o->direction = dir;
-    o->channelCount = i ? 1 : 2;
+    o->channelCount = i || (INPUTS < 2 && !dir) ? 1 : 2;
     o->busType = i;
     return 0;
 }
 static int32_t c_route(void *p, void *a, void *b) { (void)p; (void)a; (void)b; return 3; }
-static int32_t c_bus_on(void *p, int32_t media, int32_t dir, int32_t i, uint8_t on) { (void)p; (void)media; (void)dir; need(on == !i); return 0; }
+static int32_t c_bus_on(void *p, int32_t media, int32_t dir, int32_t i, uint8_t on) { (void)dir; need(on == !i); if (media) FROM(component, p)->listening = on; return 0; }
 static int32_t c_active(void *p, uint8_t on) { FROM(component, p)->active = on; return 0; }
 static int32_t c_set(void *p, void *s) { return take(s, &FROM(component, p)->gain); }
 static int32_t c_get(void *p, void *s) { return put(s, FROM(component, p)->gain); }
@@ -204,17 +229,19 @@ static const ComponentV component_v = {component_query, component_add, component
 
 static int32_t p_arrange(void *p, uint64_t *in, int32_t ins, uint64_t *out, int32_t outs) {
     (void)p;
-    need(ins == 2 && outs == 1 && in[0] == 3 && out[0] == 3 && in[1] == 1u << 19);
+    need(ins == INPUTS && outs == 1 && out[0] == 3);
+    if (INPUTS == 2) need(in[0] == 3 && in[1] == 1u << 19);
+    if (INPUTS == 1) need(in[0] == 1u << 19);
     return 1; /* Refused, although the fixed layout already fits. */
 }
-static int32_t p_arrangement(void *p, int32_t dir, int32_t i, uint64_t *o) { (void)p; (void)dir; *o = i ? 1u << 19 : 3; return 0; }
+static int32_t p_arrangement(void *p, int32_t dir, int32_t i, uint64_t *o) { (void)p; *o = i || (INPUTS < 2 && !dir) ? 1u << 19 : 3; return 0; }
 static int32_t p_can(void *p, int32_t size) { (void)p; return size; }
 static uint32_t p_latency(void *p) { (void)p; return 17; }
 static int32_t p_setup(void *p, Setup *s) { need(!FROM(processor, p)->active); return s->sampleRate != 48000 || s->maxSamplesPerBlock != 256; }
 static int32_t p_processing(void *p, uint8_t on) { (void)on; need(FROM(processor, p)->active); return 3; }
 static int32_t p_process(void *p, Data *d) {
     struct object *o = FROM(processor, p);
-    need(o->active && d->numInputs == 2 && d->numOutputs == 1 && d->processContext->tempo > 0 && d->processContext->sampleRate == 48000);
+    need(o->active && d->numInputs == INPUTS && d->numOutputs == 1 && d->processContext->tempo > 0 && d->processContext->sampleRate == 48000);
     puts("console output must not reach the protocol");
     void *changes = d->inputParameterChanges;
     for (int32_t i = 0; i < V(ChangesV, changes)->getParameterCount(changes); i++) {
@@ -228,9 +255,37 @@ static int32_t p_process(void *p, Data *d) {
 #ifdef HANG
     if (o->gain > .75) for (volatile int i = 0;; i++) {}
 #endif
+#ifdef SYNTH
+    void *events = d->inputEvents, *same = NULL;
+    need(o->listening && events && V(EventsV, events)->queryInterface(events, events_id, &same) == 0 && same == events);
+    V(EventsV, events)->release(events);
+    int32_t next = 0, count = V(EventsV, events)->getEventCount(events), last = 0;
+    for (int32_t i = 0; i < d->numSamples; i++) {
+        for (; next < count; next++) {
+            Event e;
+            need(V(EventsV, events)->getEvent(events, next, &e) == 0);
+            need(e.busIndex == 0 && e.sampleOffset >= last && e.sampleOffset < d->numSamples && e.ppqPosition >= d->processContext->projectTimeMusic);
+            if (e.sampleOffset > i) break;
+            last = e.sampleOffset;
+            need(e.type <= 1 && e.noteOn.channel == 0 && e.noteOn.pitch >= 0 && e.noteOn.pitch < 128);
+            if (e.type) need(e.noteOff.noteId == -1 && e.noteOff.velocity == 0);
+            else need(e.noteOn.noteId == -1 && e.noteOn.velocity > 0 && e.noteOn.tuning == 0);
+            o->held[e.noteOn.pitch] = e.type ? 0 : e.noteOn.velocity;
+        }
+        double left = 0, right = 0;
+        for (int k = 0; k < 128; k++) { left += o->held[k]; right += o->held[k] * k / 128; }
+        d->outputs[0].channelBuffers32[0][i] = (float)(left * o->gain * 4);
+        d->outputs[0].channelBuffers32[1][i] = (float)(right * o->gain * 4);
+    }
+    Event none;
+    need(next == count && V(EventsV, events)->getEvent(events, count, &none) != 0);
+#else
+    need(!d->inputEvents);
+    (void)events_id;
     for (int c = 0; c < 2; c++)
         for (int32_t i = 0; i < d->numSamples; i++)
             d->outputs[0].channelBuffers32[c][i] = d->inputs[0].channelBuffers32[c][i] * (float)(o->gain * 4) + d->inputs[1].channelBuffers32[0][i];
+#endif
     return 0;
 }
 static uint32_t p_tail(void *p) { (void)p; return 0; }
@@ -306,7 +361,7 @@ static int32_t n_notify(void *p, void *m) {
 static const ConnectionV connection_v = {connection_query, connection_add, connection_release, n_connect, n_disconnect, n_notify};
 
 static int32_t f_query(void *p, const uid id, void **out) {
-    int ok = !memcmp(id, unknown_id, 16) || !memcmp(id, factory_id, 16);
+    int ok = !memcmp(id, unknown_id, 16) || !memcmp(id, factory_id, 16) || !memcmp(id, factory2_id, 16);
     *out = ok ? p : NULL;
     return ok ? 0 : -1;
 }
@@ -320,6 +375,12 @@ static int32_t f_class(void *p, int32_t i, ClassInfo *o) {
     o->cardinality = 0x7FFFFFFF;
     strcpy(o->category, i ? "Audio Module Class" : "Component Controller Class");
     strcpy(o->name, "Test Gain");
+    return 0;
+}
+static int32_t f_class2(void *p, int32_t i, ClassInfo2 *o) {
+    memset(o, 0, sizeof *o);
+    f_class(p, i, (ClassInfo *)o);
+    strcpy(o->subCategories, INPUTS < 2 ? "Synth|Instrument" : "Fx");
     return 0;
 }
 static int32_t f_create(void *p, const char *cid, const char *id, void **out) {
@@ -336,7 +397,7 @@ static int32_t f_create(void *p, const char *cid, const char *id, void **out) {
     release(o);
     return code;
 }
-static const FactoryV factory_v = {f_query, f_refs, f_refs, f_info, f_count, f_class, f_create};
+static const FactoryV factory_v = {f_query, f_refs, f_refs, f_info, f_count, f_class, f_create, f_class2};
 static const FactoryV *factory = &factory_v;
 static int entered;
 EXPORT uint8_t ModuleEntry(void *handle) { entered = handle != NULL; return entered; }

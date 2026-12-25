@@ -2,7 +2,7 @@
 //! VST3 host for Linux. Interface layouts follow Steinberg's public C API; on
 //! Linux they are plain C vtables with big-endian interface ids.
 use super::{
-    helper::{Bus, Clock, Effect, Library},
+    helper::{fits, Bus, Clock, Effect, Library, Note, LAYOUT, MAX_BUSES},
     *,
 };
 use std::{
@@ -25,11 +25,15 @@ const INVALID: Code = 2;
 const UNIMPLEMENTED: Code = 3;
 const NO_INTERFACE: Code = -1;
 const STEREO: u64 = 3;
+const AUDIO: i32 = 0;
+const EVENT: i32 = 1;
 
 const fn uid(a: u32, b: u32, c: u32, d: u32) -> Uid {
     ((a as u128) << 96 | (b as u128) << 64 | (c as u128) << 32 | d as u128).to_be_bytes()
 }
 const UNKNOWN: Uid = uid(0, 0, 0xC0000000, 0x46);
+const FACTORY2: Uid = uid(0x0007B650, 0xF24B4C0B, 0xA464EDB9, 0xF00B2ABB);
+const EVENT_LIST: Uid = uid(0x3A2C4214, 0x346349FE, 0xB2C4F397, 0xB9695A44);
 const STREAM: Uid = uid(0xC3BF6EA2, 0x30994752, 0x9B6BF990, 0x1EE33E9B);
 const COMPONENT: Uid = uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
 const PROCESSOR: Uid = uid(0x42043F99, 0xB7DA453C, 0xA569E79D, 0x9AAEC33D);
@@ -62,6 +66,21 @@ struct ClassInfo {
     cardinality: i32,
     category: [u8; 32],
     name: [u8; 64],
+}
+#[repr(C)]
+struct Factory2 {
+    base: Factory,
+    class: unsafe extern "C" fn(This, i32, *mut ClassInfo2) -> Code,
+}
+#[repr(C)]
+struct ClassInfo2 {
+    base: ClassInfo,
+    flags: u32,
+    /// Separated by vertical bars, for example `Instrument|Synth`.
+    categories: [u8; 128],
+    vendor: [u8; 64],
+    version: [u8; 64],
+    sdk: [u8; 64],
 }
 #[repr(C)]
 struct Component {
@@ -239,6 +258,7 @@ query!(query_handler, COMPONENT_HANDLER);
 query!(query_stream, STREAM);
 query!(query_changes, PARAMETER_CHANGES);
 query!(query_queue, VALUE_QUEUE);
+query!(query_events, EVENT_LIST);
 query!(query_message, MESSAGE);
 query!(query_attributes, ATTRIBUTES);
 
@@ -491,6 +511,114 @@ unsafe extern "C" fn queue_add(_: This, _: i32, _: f64, _: *mut i32) -> Code {
     FALSE
 }
 
+#[repr(C)]
+struct EventsVtable {
+    base: Unknown,
+    count: unsafe extern "C" fn(This) -> i32,
+    get: unsafe extern "C" fn(This, i32, *mut Event) -> Code,
+    add: unsafe extern "C" fn(This, *mut Event) -> Code,
+}
+#[repr(C)]
+struct Events {
+    vtable: &'static EventsVtable,
+    list: Vec<Event>,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Event {
+    bus: i32,
+    offset: i32,
+    beats: f64,
+    flags: u16,
+    kind: u16,
+    data: EventData,
+}
+/// The kinds sent here. Padding gives it the size of the full C union.
+#[repr(C)]
+#[derive(Clone, Copy)]
+union EventData {
+    on: NoteOn,
+    off: NoteOff,
+    full: [u64; 3],
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NoteOn {
+    channel: i16,
+    pitch: i16,
+    tuning: f32,
+    velocity: f32,
+    length: i32,
+    id: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NoteOff {
+    channel: i16,
+    pitch: i16,
+    velocity: f32,
+    id: i32,
+    tuning: f32,
+}
+const _: () = assert!(size_of::<Event>() == 48);
+static EVENTS_VTABLE: EventsVtable = EventsVtable {
+    base: Unknown {
+        query: query_events,
+        add: fixed,
+        release: fixed,
+    },
+    count: events_count,
+    get: events_get,
+    add: events_add,
+};
+unsafe extern "C" fn events_count(this: This) -> i32 {
+    let list = &(*this.cast::<Events>()).list;
+    list.len() as i32
+}
+unsafe extern "C" fn events_get(this: This, i: i32, out: *mut Event) -> Code {
+    let list = &(*this.cast::<Events>()).list;
+    let Some(event) = list.get(i as usize) else {
+        return INVALID;
+    };
+    *out = *event;
+    OK
+}
+unsafe extern "C" fn events_add(_: This, _: *mut Event) -> Code {
+    FALSE
+}
+fn event(note: &Note, clock: &Clock) -> Event {
+    let (channel, pitch) = (0, note.key.into());
+    // Zeroed first, so that the unused part of the union is defined.
+    let mut data = EventData { full: [0; 3] };
+    let on = note.velocity > 0;
+    if on {
+        data.on = NoteOn {
+            channel,
+            pitch,
+            tuning: 0.,
+            velocity: f32::from(note.velocity) / 127.,
+            length: 0,
+            id: -1,
+        };
+    } else {
+        data.off = NoteOff {
+            channel,
+            pitch,
+            velocity: 0.,
+            id: -1,
+            tuning: 0.,
+        };
+    }
+    Event {
+        bus: 0,
+        offset: note.at.into(),
+        beats: clock.beats() + f64::from(note.at) * clock.bpm / (60. * 48000.),
+        flags: 0,
+        kind: if on { 0 } else { 1 },
+        data,
+    }
+}
+
 // Component and controller talk through messages allocated by the host.
 #[repr(C)]
 struct MessageVtable {
@@ -729,6 +857,27 @@ impl Module {
         }
     }
 }
+impl Module {
+    /// Whether the plugin calls itself an instrument.
+    fn instrument(&self, id: &Uid) -> bool {
+        let Some(f) = self
+            .factory
+            .as_ref()
+            .and_then(|f| f.query::<Factory2>(&FACTORY2))
+        else {
+            return false;
+        };
+        (0..unsafe { (f.v().base.count)(f.0) }.clamp(0, 1024)).any(|i| {
+            let mut info: ClassInfo2 = unsafe { std::mem::zeroed() };
+            let code = unsafe { (f.v().class)(f.0, i, &mut info) };
+            code == OK
+                && info.base.cid == *id
+                && ascii(&info.categories)
+                    .split('|')
+                    .any(|c| c == "Instrument")
+        })
+    }
+}
 impl Drop for Module {
     fn drop(&mut self) {
         self.factory.take();
@@ -777,6 +926,7 @@ pub struct Vst3 {
     links: Option<(Com<Connection>, Com<Connection>)>,
     inputs: Vec<Bus>,
     outputs: Vec<Bus>,
+    instrument: bool,
     active: bool,
     _module: Module,
 }
@@ -801,12 +951,15 @@ impl Vst3 {
             links: None,
             inputs: vec![],
             outputs: vec![],
+            instrument: false,
             active: false,
             _module: module,
         };
         p.processor = p.component.query(&PROCESSOR);
         p.connect_controller()?;
         p.restore(saved)?;
+        let count = |media| unsafe { (p.component.v().bus_count)(p.component.0, media, 0) };
+        p.instrument = count(EVENT) > 0 && (count(AUDIO) == 0 || p._module.instrument(&id));
         p.arrange()?;
         for &(id, value) in changes {
             p.set(id, value);
@@ -900,17 +1053,20 @@ impl Vst3 {
     }
 
     fn arrange(&mut self) -> Result<()> {
-        const MESSAGE: &str = "Choose an effect with stereo input and output";
         let (c, p) = (&self.component, self.processor()?);
         let mut layouts = [vec![], vec![]];
         unsafe {
             for (direction, list) in layouts.iter_mut().enumerate() {
-                let count = (c.v().bus_count)(c.0, 0, direction as i32);
-                ensure!((1..=16).contains(&count), MESSAGE);
+                let input = direction == 0;
+                let count = (c.v().bus_count)(c.0, AUDIO, direction as i32);
+                let least = if self.instrument && input { 0 } else { 1 };
+                ensure!((least..=MAX_BUSES as i32).contains(&count), LAYOUT);
                 for i in 0..count {
                     let mut speakers = 0;
                     (p.v().arrangement)(p.0, direction as i32, i, &mut speakers);
-                    list.push(if i == 0 { STEREO } else { speakers });
+                    // An instrument's input is its own business.
+                    let stereo = i == 0 && !(self.instrument && input);
+                    list.push(if stereo { STEREO } else { speakers });
                 }
             }
             let [a, b] = &mut layouts;
@@ -927,11 +1083,15 @@ impl Vst3 {
                 for i in 0..layouts[direction].len() {
                     let mut info: BusInfo = std::mem::zeroed();
                     ensure!(
-                        (c.v().bus)(c.0, 0, direction as i32, i as i32, &mut info) == OK,
+                        (c.v().bus)(c.0, AUDIO, direction as i32, i as i32, &mut info) == OK,
                         "The plugin's audio buses are unreadable"
                     );
-                    ensure!(i > 0 || info.channels == 2, MESSAGE);
-                    list.push(Bus::new(info.channels.max(0) as usize)?);
+                    let channels = info.channels.max(0) as usize;
+                    ensure!(
+                        i > 0 || fits(self.instrument, direction == 0, channels),
+                        LAYOUT
+                    );
+                    list.push(Bus::new(channels)?);
                 }
             }
             ensure!(
@@ -950,8 +1110,11 @@ impl Vst3 {
             );
             for (direction, list) in buses.iter().enumerate() {
                 for i in 0..list.len() as i32 {
-                    (c.v().activate_bus)(c.0, 0, direction as i32, i, (i == 0).into());
+                    (c.v().activate_bus)(c.0, AUDIO, direction as i32, i, (i == 0).into());
                 }
+            }
+            if self.instrument {
+                (c.v().activate_bus)(c.0, EVENT, 0, 0, 1);
             }
             [self.inputs, self.outputs] = buses;
         }
@@ -997,14 +1160,24 @@ fn buffers(buses: &mut [Bus]) -> Vec<Buffers> {
 }
 
 impl Effect for Vst3 {
-    fn process(&mut self, pcm: &mut [f32], clock: &Clock) -> Result<()> {
+    fn instrument(&self) -> bool {
+        self.instrument
+    }
+
+    fn process(&mut self, pcm: &mut [f32], notes: &[Note], clock: &Clock) -> Result<()> {
         if RESTART.swap(false, SeqCst) {
             self.stop();
             self.start()?;
         }
         self.inputs.iter_mut().for_each(Bus::clear);
         self.outputs.iter_mut().for_each(Bus::clear);
-        self.inputs[0].load(pcm);
+        if let Some(main) = self.inputs.first_mut() {
+            main.load(pcm);
+        }
+        let mut events = Events {
+            vtable: &EVENTS_VTABLE,
+            list: notes.iter().map(|n| event(n, clock)).collect(),
+        };
         let edits = std::mem::take(&mut *EDITS.lock().unwrap_or_else(|e| e.into_inner()));
         let mut changes = Changes {
             vtable: &CHANGES_VTABLE,
@@ -1038,11 +1211,19 @@ impl Effect for Vst3 {
             frames: (pcm.len() / 2) as i32,
             input_count: inputs.len() as i32,
             output_count: outputs.len() as i32,
-            inputs: inputs.as_mut_ptr(),
+            inputs: if inputs.is_empty() {
+                null_mut()
+            } else {
+                inputs.as_mut_ptr()
+            },
             outputs: outputs.as_mut_ptr(),
             changes: (&raw mut changes).cast(),
             output_changes: null_mut(),
-            events: null_mut(),
+            events: if self.instrument {
+                (&raw mut events).cast()
+            } else {
+                null_mut()
+            },
             output_events: null_mut(),
             context: &mut context,
         };

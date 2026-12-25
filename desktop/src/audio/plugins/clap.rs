@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! CLAP 1.x host. Declarations follow the ABI of the public CLAP headers.
 use super::{
-    helper::{text, Bus, Clock, Effect, Library},
+    helper::{fits, text, Bus, Clock, Effect, Library, Note, LAYOUT, MAX_BUSES},
     *,
 };
 use std::{
@@ -37,6 +37,13 @@ struct Descriptor {
     version: Version,
     id: *const c_char,
     name: *const c_char,
+    vendor: *const c_char,
+    url: *const c_char,
+    manual_url: *const c_char,
+    support_url: *const c_char,
+    revision: *const c_char,
+    description: *const c_char,
+    features: *const *const c_char,
 }
 #[repr(C)]
 struct Raw {
@@ -93,6 +100,31 @@ struct ParamValue {
     value: f64,
 }
 #[repr(C)]
+struct NoteEvent {
+    header: Header,
+    note_id: i32,
+    port: i16,
+    channel: i16,
+    key: i16,
+    velocity: f64,
+}
+#[repr(C)]
+struct MidiEvent {
+    header: Header,
+    port: u16,
+    data: [u8; 3],
+}
+enum Played {
+    Note(NoteEvent),
+    Midi(MidiEvent),
+}
+/// One block's events: parameters at its start, then notes in time order.
+#[derive(Default)]
+struct Events {
+    params: Vec<ParamValue>,
+    notes: Vec<Played>,
+}
+#[repr(C)]
 struct Transport {
     header: Header,
     flags: u32,
@@ -111,7 +143,7 @@ struct Transport {
 }
 #[repr(C)]
 struct InputEvents {
-    list: *const Vec<ParamValue>,
+    list: *const Events,
     size: unsafe extern "C" fn(*const InputEvents) -> u32,
     get: unsafe extern "C" fn(*const InputEvents, u32) -> *const Header,
 }
@@ -134,6 +166,20 @@ struct PortInfo {
     kind: *const c_char,
     pair: u32,
 }
+#[repr(C)]
+struct NotePorts {
+    count: unsafe extern "C" fn(*const Raw, Bool) -> u32,
+    get: unsafe extern "C" fn(*const Raw, u32, Bool, *mut NotePortInfo) -> Bool,
+}
+#[repr(C)]
+struct NotePortInfo {
+    id: u32,
+    dialects: u32,
+    preferred: u32,
+    name: [c_char; 256],
+}
+const CLAP_NOTES: u32 = 1;
+const MIDI_NOTES: u32 = 2;
 #[repr(C)]
 struct Params {
     count: unsafe extern "C" fn(*const Raw) -> u32,
@@ -207,6 +253,11 @@ struct HostPorts {
     rescan: unsafe extern "C" fn(*const ClapHost, u32),
 }
 #[repr(C)]
+struct HostNotePorts {
+    dialects: unsafe extern "C" fn(*const ClapHost) -> u32,
+    rescan: unsafe extern "C" fn(*const ClapHost, u32),
+}
+#[repr(C)]
 struct HostLog(unsafe extern "C" fn(*const ClapHost, i32, *const c_char));
 #[repr(C)]
 struct HostNotify(Notify);
@@ -222,6 +273,9 @@ unsafe extern "C" fn ignore_clear(_: *const ClapHost, _: u32, _: u32) {}
 unsafe extern "C" fn ignore_log(_: *const ClapHost, _: i32, _: *const c_char) {}
 unsafe extern "C" fn unsupported(_: *const ClapHost, _: u32) -> Bool {
     0
+}
+unsafe extern "C" fn dialects(_: *const ClapHost) -> u32 {
+    CLAP_NOTES | MIDI_NOTES
 }
 unsafe extern "C" fn restart(_: *const ClapHost) {
     RESTART.store(true, SeqCst);
@@ -248,6 +302,10 @@ static PORTS: HostPorts = HostPorts {
     supported: unsupported,
     rescan: ignore_flags,
 };
+static NOTE_PORTS: HostNotePorts = HostNotePorts {
+    dialects,
+    rescan: ignore_flags,
+};
 static LOG: HostLog = HostLog(ignore_log);
 static NOTIFY: HostNotify = HostNotify(ignore);
 static HOST: ClapHost = ClapHost {
@@ -270,6 +328,7 @@ unsafe extern "C" fn host_extension(_: *const ClapHost, id: *const c_char) -> *c
         b"clap.thread-check" => (&raw const THREADS).cast(),
         b"clap.params" => (&raw const PARAMS).cast(),
         b"clap.audio-ports" => (&raw const PORTS).cast(),
+        b"clap.note-ports" => (&raw const NOTE_PORTS).cast(),
         b"clap.log" => (&raw const LOG).cast(),
         b"clap.state" | b"clap.latency" => (&raw const NOTIFY).cast(),
         _ => null(),
@@ -277,13 +336,20 @@ unsafe extern "C" fn host_extension(_: *const ClapHost, id: *const c_char) -> *c
 }
 
 unsafe extern "C" fn event_count(list: *const InputEvents) -> u32 {
-    (*(*list).list).len() as u32
+    let events = &*(*list).list;
+    (events.params.len() + events.notes.len()) as u32
 }
 unsafe extern "C" fn event_at(list: *const InputEvents, i: u32) -> *const Header {
-    let events: &Vec<ParamValue> = &*(*list).list;
-    events
-        .get(i as usize)
-        .map_or(null(), |e| (e as *const ParamValue).cast())
+    let events = &*(*list).list;
+    let i = i as usize;
+    if let Some(e) = events.params.get(i) {
+        return (e as *const ParamValue).cast();
+    }
+    match events.notes.get(i - events.params.len()) {
+        Some(Played::Note(e)) => (e as *const NoteEvent).cast(),
+        Some(Played::Midi(e)) => (e as *const MidiEvent).cast(),
+        None => null(),
+    }
 }
 unsafe extern "C" fn discard(_: *const OutputEvents, _: *const Header) -> Bool {
     1
@@ -360,7 +426,10 @@ pub struct Clap {
     fx: *const Raw,
     inputs: Vec<Bus>,
     outputs: Vec<Bus>,
-    events: Vec<ParamValue>,
+    events: Events,
+    instrument: bool,
+    /// Index and dialect of the first usable note input.
+    notes: Option<(u16, u32)>,
     active: bool,
     running: bool,
     _module: Module,
@@ -375,7 +444,9 @@ impl Clap {
             fx,
             inputs: vec![],
             outputs: vec![],
-            events: vec![],
+            events: Events::default(),
+            instrument: false,
+            notes: None,
             active: false,
             running: false,
             _module: module,
@@ -384,6 +455,8 @@ impl Clap {
             unsafe { ((*fx).init)(fx) } != 0,
             "The plugin failed to initialize"
         );
+        p.notes = p.note_port();
+        p.instrument = p.notes.is_some() && (p.featured(b"instrument") || p.port_count(true) == 0);
         p.inputs = p.buses(true)?;
         p.outputs = p.buses(false)?;
         if !saved.is_empty() {
@@ -405,11 +478,13 @@ impl Clap {
         for &(id, value) in changes {
             p.set(id, value);
         }
-        if let (false, Some(params)) = (p.events.is_empty(), p.extension::<Params>(c"clap.params"))
-        {
+        if let (false, Some(params)) = (
+            p.events.params.is_empty(),
+            p.extension::<Params>(c"clap.params"),
+        ) {
             let (input, output) = events(&p.events);
             unsafe { ((*params).flush)(fx, &input, &output) };
-            p.events.clear();
+            p.events.params.clear();
         }
         p.start()?;
         Ok(p)
@@ -420,15 +495,47 @@ impl Clap {
         (!p.is_null()).then_some(p)
     }
 
+    fn featured(&self, wanted: &[u8]) -> bool {
+        unsafe {
+            let Some(d) = (*self.fx).desc.as_ref().filter(|d| !d.features.is_null()) else {
+                return false;
+            };
+            (0..64)
+                .map(|i| *d.features.add(i))
+                .take_while(|p| !p.is_null())
+                .any(|p| CStr::from_ptr(p).to_bytes() == wanted)
+        }
+    }
+
+    fn note_port(&self) -> Option<(u16, u32)> {
+        let ports = self.extension::<NotePorts>(c"clap.note-ports")?;
+        let count = unsafe { ((*ports).count)(self.fx, 1) }.min(64);
+        (0..count).find_map(|i| {
+            let mut info: NotePortInfo = unsafe { std::mem::zeroed() };
+            if unsafe { ((*ports).get)(self.fx, i, 1, &mut info) } == 0 {
+                return None;
+            }
+            [CLAP_NOTES, MIDI_NOTES]
+                .into_iter()
+                .find(|d| info.dialects & d != 0)
+                .map(|d| (i as u16, d))
+        })
+    }
+
+    fn port_count(&self, input: bool) -> u32 {
+        self.extension::<Ports>(c"clap.audio-ports")
+            .map_or(0, |p| unsafe { ((*p).count)(self.fx, input.into()) })
+    }
+
     fn buses(&self, input: bool) -> Result<Vec<Bus>> {
+        if self.instrument && input && self.port_count(true) == 0 {
+            return Ok(vec![]);
+        }
         let ports = self
             .extension::<Ports>(c"clap.audio-ports")
             .context("The plugin has no audio ports")?;
         let count = unsafe { ((*ports).count)(self.fx, input.into()) };
-        ensure!(
-            (1..=16).contains(&count),
-            "Choose an effect with stereo input and output"
-        );
+        ensure!((1..=MAX_BUSES).contains(&(count as usize)), LAYOUT);
         (0..count)
             .map(|i| {
                 let mut info: PortInfo = unsafe { std::mem::zeroed() };
@@ -437,8 +544,8 @@ impl Clap {
                     "The plugin's audio ports are unreadable"
                 );
                 ensure!(
-                    i > 0 || info.channels == 2,
-                    "Choose an effect with stereo input and output"
+                    i > 0 || fits(self.instrument, input, info.channels as usize),
+                    LAYOUT
                 );
                 Bus::new(info.channels as usize)
             })
@@ -471,7 +578,7 @@ impl Clap {
     }
 }
 
-fn events(list: &Vec<ParamValue>) -> (InputEvents, OutputEvents) {
+fn events(list: &Events) -> (InputEvents, OutputEvents) {
     (
         InputEvents {
             list,
@@ -498,8 +605,39 @@ fn buffers(buses: &mut [Bus]) -> Vec<Buffer> {
         .collect()
 }
 
+fn played(note: &Note, port: u16, dialect: u32) -> Played {
+    let header = |size: usize, kind| Header {
+        size: size as u32,
+        time: note.at.into(),
+        space: 0,
+        kind,
+        flags: 0,
+    };
+    let on = note.velocity > 0;
+    if dialect == CLAP_NOTES {
+        Played::Note(NoteEvent {
+            header: header(size_of::<NoteEvent>(), if on { 0 } else { 1 }),
+            note_id: -1,
+            port: port as i16,
+            channel: 0,
+            key: note.key.into(),
+            velocity: f64::from(note.velocity) / 127.,
+        })
+    } else {
+        Played::Midi(MidiEvent {
+            header: header(size_of::<MidiEvent>(), 10),
+            port,
+            data: [if on { 0x90 } else { 0x80 }, note.key, note.velocity],
+        })
+    }
+}
+
 impl Effect for Clap {
-    fn process(&mut self, pcm: &mut [f32], clock: &Clock) -> Result<()> {
+    fn instrument(&self) -> bool {
+        self.instrument
+    }
+
+    fn process(&mut self, pcm: &mut [f32], notes: &[Note], clock: &Clock) -> Result<()> {
         if CALLBACK.swap(false, SeqCst) {
             unsafe { ((*self.fx).on_main_thread)(self.fx) };
         }
@@ -509,7 +647,14 @@ impl Effect for Clap {
         }
         self.inputs.iter_mut().for_each(Bus::clear);
         self.outputs.iter_mut().for_each(Bus::clear);
-        self.inputs[0].load(pcm);
+        if let Some(main) = self.inputs.first_mut() {
+            main.load(pcm);
+        }
+        if let Some((port, dialect)) = self.notes {
+            let list = &mut self.events.notes;
+            list.clear();
+            list.extend(notes.iter().map(|n| played(n, port, dialect)));
+        }
         let fixed = (1i64 << 31) as f64;
 
         let transport = Transport {
@@ -542,7 +687,11 @@ impl Effect for Clap {
             steady_time: clock.steady,
             frames: (pcm.len() / 2) as u32,
             transport: &transport,
-            inputs: inputs.as_ptr(),
+            inputs: if inputs.is_empty() {
+                null()
+            } else {
+                inputs.as_ptr()
+            },
             outputs: outputs.as_mut_ptr(),
             input_count: inputs.len() as u32,
             output_count: outputs.len() as u32,
@@ -552,15 +701,16 @@ impl Effect for Clap {
         AUDIO.store(true, SeqCst);
         let status = unsafe { ((*self.fx).process)(self.fx, &process) };
         AUDIO.store(false, SeqCst);
-        self.events.clear();
+        self.events.params.clear();
+        self.events.notes.clear();
         ensure!(status != 0, "The plugin reported a processing error");
         self.outputs[0].store(pcm);
         Ok(())
     }
 
     fn set(&mut self, id: u32, value: f64) {
-        self.events.retain(|e| e.id != id);
-        self.events.push(ParamValue {
+        self.events.params.retain(|e| e.id != id);
+        self.events.params.push(ParamValue {
             header: Header {
                 size: size_of::<ParamValue>() as u32,
                 time: 0,

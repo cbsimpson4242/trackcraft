@@ -45,8 +45,18 @@ impl Clock {
     }
 }
 
+/// A key pressed, or released when the velocity is zero.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Note {
+    pub at: u16,
+    pub key: u8,
+    pub velocity: u8,
+}
+
 pub trait Effect {
-    fn process(&mut self, pcm: &mut [f32], clock: &Clock) -> Result<()>;
+    /// Notes are in time order and only sent to instruments.
+    fn process(&mut self, pcm: &mut [f32], notes: &[Note], clock: &Clock) -> Result<()>;
+    fn instrument(&self) -> bool;
     fn set(&mut self, id: u32, value: f64);
     fn reset(&mut self) -> Result<()>;
     fn latency(&mut self) -> u32;
@@ -85,6 +95,18 @@ pub unsafe fn text(p: *const c_char) -> String {
     }
 }
 
+/// Large samplers declare dozens of outputs.
+pub const MAX_BUSES: usize = 64;
+pub const LAYOUT: &str = "Choose an instrument, or an effect with stereo input and output";
+/// Whether the main bus suits the kind of plugin.
+pub fn fits(instrument: bool, input: bool, channels: usize) -> bool {
+    match (instrument, input) {
+        (true, true) => true,
+        (true, false) => matches!(channels, 1 | 2),
+        (false, _) => channels == 2,
+    }
+}
+
 /// Planar buffers for one plugin bus.
 pub struct Bus {
     pub data: Vec<Vec<f32>>,
@@ -101,16 +123,22 @@ impl Bus {
     pub fn clear(&mut self) {
         self.data.iter_mut().for_each(|c| c.fill(0.));
     }
+    /// Only a stereo bus takes the track's audio; others stay silent.
     pub fn load(&mut self, pcm: &[f32]) {
+        if self.data.len() != 2 {
+            return;
+        }
         for (i, frame) in pcm.chunks_exact(2).enumerate() {
             self.data[0][i] = frame[0];
             self.data[1][i] = frame[1];
         }
     }
+    /// A mono bus is heard on both sides.
     pub fn store(&self, pcm: &mut [f32]) {
+        let (left, right) = (&self.data[0], &self.data[self.data.len() - 1]);
         for (i, frame) in pcm.chunks_exact_mut(2).enumerate() {
-            frame[0] = self.data[0][i];
-            frame[1] = self.data[1][i];
+            frame[0] = left[i];
+            frame[1] = right[i];
         }
     }
     pub fn pointers(&mut self) -> *mut *mut f32 {
@@ -146,6 +174,7 @@ pub fn run() {
     let mut state = State {
         effect: None,
         scanned: None,
+        keys: Keys::default(),
         clock: Clock {
             meter: 4,
             start: 0,
@@ -192,7 +221,53 @@ struct State {
     effect: Option<Box<dyn Effect>>,
     /// Unloaded after the reply, because some plugins crash while unloading.
     scanned: Option<Box<dyn std::any::Any>>,
+    keys: Keys,
     clock: Clock,
+}
+
+/// Keys the plugin still holds. Not every plugin silences its voices when it is
+/// reset, so a seek also releases them at the start of the next block.
+#[derive(Default)]
+struct Keys {
+    held: u128,
+    notes: Vec<Note>,
+}
+impl Keys {
+    fn release(&mut self) {
+        let held = std::mem::take(&mut self.held);
+        self.notes
+            .extend((0..128).filter(|k| held >> k & 1 != 0).map(|key| Note {
+                at: 0,
+                key,
+                velocity: 0,
+            }));
+    }
+    fn read(&mut self, data: &[u8], frames: usize) -> Result<()> {
+        let mut last = 0;
+        for e in data.chunks_exact(4) {
+            let note = Note {
+                at: u16::from_ne_bytes([e[0], e[1]]),
+                key: e[2],
+                velocity: e[3],
+            };
+            ensure!(
+                note.at >= last
+                    && usize::from(note.at) < frames
+                    && note.key < 128
+                    && note.velocity < 128,
+                "Invalid plugin note"
+            );
+            last = note.at;
+            let bit = 1 << note.key;
+            if note.velocity > 0 {
+                self.held |= bit;
+            } else {
+                self.held &= !bit;
+            }
+            self.notes.push(note);
+        }
+        Ok(())
+    }
 }
 impl State {
     fn serve(&mut self, op: u8, data: &[u8]) -> Result<Vec<u8>> {
@@ -231,13 +306,23 @@ impl State {
                     &request.changes,
                 )?)
             };
-            let latency = effect.latency();
+            let mut reply = effect.latency().to_ne_bytes().to_vec();
+            reply.push(effect.instrument().into());
             self.effect = Some(effect);
-            return Ok(latency.to_ne_bytes().to_vec());
+            return Ok(reply);
         }
         let effect = self.effect.as_mut().context("No plugin is open")?;
         match op {
             PROCESS => {
+                let (count, rest) = data.split_at_checked(4).context("Invalid plugin block")?;
+                let count = u32::from_ne_bytes(count.try_into()?) as usize;
+                ensure!(
+                    count == 0 || count <= MAX_NOTES && effect.instrument(),
+                    "Invalid plugin notes"
+                );
+                let (notes, data) = rest
+                    .split_at_checked(count * 4)
+                    .context("Invalid plugin block")?;
                 let mut pcm: Vec<f32> = data
                     .chunks_exact(4)
                     .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
@@ -246,7 +331,9 @@ impl State {
                     data.len().is_multiple_of(8) && (1..=MAX_FRAMES).contains(&(pcm.len() / 2)),
                     "Invalid plugin block"
                 );
-                effect.process(&mut pcm, &self.clock)?;
+                self.keys.read(notes, pcm.len() / 2)?;
+                effect.process(&mut pcm, &self.keys.notes, &self.clock)?;
+                self.keys.notes.clear();
                 ensure!(
                     pcm.iter().all(|x| x.is_finite()),
                     "The plugin produced invalid audio"
@@ -286,6 +373,7 @@ impl State {
                 self.clock.first_bar = bar;
                 if reset {
                     effect.reset()?;
+                    self.keys.release();
                 }
                 Ok(vec![])
             }

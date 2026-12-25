@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Linux CLAP and VST3 stereo inserts.
+//! Linux CLAP and VST3 stereo inserts and instruments.
 //!
 //! Plugin code never runs in this process. Every instance (and every scan)
 //! lives in its own child: this executable started with [`HELPER`], speaking a
@@ -12,8 +12,12 @@
 //! approval list, written by [`Plugin::approve`] after an explicit user action,
 //! holds that path and the binary is unchanged since then.
 //!
-//! Limits: 48 kHz, blocks of 1 to 256 frames, stereo main input and output. There
-//! are no plugin editors, notes, sidechain feeds or audio-rate automation.
+//! Instruments receive sample-accurate notes on one channel. Their mono or stereo
+//! main output is heard and further outputs are discarded.
+//!
+//! Limits: 48 kHz, blocks of 1 to 256 frames, stereo main output, and for effects
+//! a stereo main input. There are no plugin editors, note expressions, MIDI
+//! controllers, sidechain feeds or audio-rate automation.
 //! Latency is reported but not compensated, tails end with the arrangement, at
 //! most 256 parameters are listed and plugin state is limited to 1 MiB.
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -45,6 +49,8 @@ const MAX_PARAMS: usize = 256;
 const MAX_STATE: usize = 1 << 20;
 const MAX_MESSAGE: usize = 4 << 20;
 const MAX_CLASSES: usize = 64;
+/// Note events in one block.
+const MAX_NOTES: usize = 4096;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 20 });
 const BLOCK_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -86,6 +92,9 @@ pub struct Plugin {
     /// Base64 of the plugin's own opaque state.
     #[serde(default)]
     state: String,
+    /// Makes sound from notes. Left out of effects, so their documents are unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    instrument: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -118,6 +127,10 @@ impl Plugin {
     }
     pub fn params(&self) -> &[Param] {
         &self.params
+    }
+    /// True for a plugin played with [`Host::process_notes`].
+    pub fn instrument(&self) -> bool {
+        self.instrument
     }
 
     /// Stores a parameter value for the next [`Host::open`]. Mirror it with
@@ -153,17 +166,17 @@ impl Plugin {
         Ok(mark)
     }
 
-    /// Runs the plugin in a child and, if a stereo effect works, approves its
+    /// Runs the plugin in a child and, if an effect or instrument works, approves its
     /// binary. Call only for an explicit user choice, away from the UI thread:
     /// a misbehaving plugin can take until the timeout.
     pub fn approve(path: &Path) -> Result<Plugin> {
         Self::inspect(path, None, true)?
             .into_iter()
             .next()
-            .context("No stereo effect found")
+            .context("No stereo effect or instrument found")
     }
 
-    /// As [`Self::approve`], returning every stereo effect in the file.
+    /// As [`Self::approve`], returning every usable plugin in the file.
     pub fn approve_all(path: &Path) -> Result<Vec<Plugin>> {
         Self::inspect(path, None, false)
     }
@@ -197,7 +210,7 @@ impl Plugin {
         let classes: Vec<Class> = serde_json::from_slice(reply)?;
         drop(link);
         let mut found = vec![];
-        let mut problem = anyhow!("No matching effect found");
+        let mut problem = anyhow!("No matching plugin found");
         for class in classes {
             if only.is_some_and(|id| id != class.id) {
                 continue;
@@ -223,7 +236,7 @@ impl Plugin {
             }
         }
         if found.is_empty() {
-            return Err(problem.context("The file has no usable stereo effect"));
+            return Err(problem.context("The file has no usable stereo effect or instrument"));
         }
         ensure!(
             Mark::of(&path)? == mark,
@@ -397,7 +410,8 @@ fn update_approvals(edit: impl FnOnce(&mut Vec<Mark>)) -> Result<()> {
 pub struct Host {
     link: Link,
     latency: u32,
-    pcm: Vec<u8>,
+    instrument: bool,
+    message: Vec<u8>,
 }
 
 #[allow(dead_code)]
@@ -409,7 +423,7 @@ impl Host {
             plugin.params.len() <= MAX_PARAMS && plugin.state.len() <= MAX_STATE.div_ceil(3) * 4,
             "The saved plugin settings are too large"
         );
-        Self::start(&OpenRequest {
+        let host = Self::start(&OpenRequest {
             mark,
             id: plugin.id.clone(),
             state: plugin.state.clone(),
@@ -420,17 +434,26 @@ impl Host {
                 .map(|p| (p.id, p.value))
                 .collect(),
         })
-        .with_context(|| format!("Cannot open {}", plugin.label))
+        .with_context(|| format!("Cannot open {}", plugin.label))?;
+        ensure!(
+            host.instrument || !plugin.instrument,
+            "{} is not an instrument",
+            plugin.label
+        );
+        Ok(host)
     }
 
     fn start(request: &OpenRequest) -> Result<Self> {
         let mut link = Link::spawn()?;
         let reply = link.request(helper::OPEN, &serde_json::to_vec(request)?, OPEN_TIMEOUT)?;
-        let latency = u32::from_ne_bytes(reply.try_into()?);
+        let (latency, instrument) = reply.split_at_checked(4).context("Invalid plugin reply")?;
+        let latency = u32::from_ne_bytes(latency.try_into()?);
+        let instrument = instrument == [1];
         Ok(Self {
             link,
             latency,
-            pcm: Vec::with_capacity(MAX_FRAMES * 8),
+            instrument,
+            message: Vec::with_capacity(MAX_FRAMES * 8 + 1024),
         })
     }
 
@@ -442,17 +465,55 @@ impl Host {
     /// Processes 1 to 256 interleaved stereo frames in place. On error `pcm` is
     /// unchanged, the child is gone and every later call fails.
     pub fn process(&mut self, pcm: &mut [f32]) -> Result<()> {
+        self.process_notes(pcm, &[])
+    }
+
+    /// As [`Self::process`], playing `events` on an instrument. Each is a frame
+    /// offset within this block, a key and a velocity, both 0 to 127; velocity
+    /// zero releases the key. Events at one offset keep their order. Keys sound
+    /// until released, or until [`Self::locate`] releases all of them.
+    ///
+    /// An instrument replaces `pcm`. Pass silence: the few instruments with a
+    /// stereo main input, such as vocoders, process what `pcm` contains.
+    pub fn process_notes(&mut self, pcm: &mut [f32], events: &[(u16, u8, u8)]) -> Result<()> {
         ensure!(
             pcm.len().is_multiple_of(2) && (1..=MAX_FRAMES).contains(&(pcm.len() / 2)),
             "Plugin blocks must have 1 to 256 stereo frames"
         );
-        self.pcm.clear();
-        self.pcm.extend(pcm.iter().flat_map(|x| x.to_ne_bytes()));
+        ensure!(
+            events.is_empty() || self.instrument,
+            "Only instruments play notes"
+        );
+        ensure!(events.len() <= MAX_NOTES, "Too many notes in one block");
+        ensure!(
+            events
+                .iter()
+                .all(|&(at, key, velocity)| usize::from(at) < pcm.len() / 2
+                    && key < 128
+                    && velocity < 128),
+            "Invalid plugin note"
+        );
+        // Block layout: event count, events in time order, interleaved audio.
+        let message = &mut self.message;
+        message.clear();
+        message.extend((events.len() as u32).to_ne_bytes());
+        let mut add = |&(at, key, velocity): &(u16, u8, u8)| {
+            message.extend(at.to_ne_bytes());
+            message.extend([key, velocity]);
+        };
+        if events.is_sorted_by_key(|e| e.0) {
+            events.iter().for_each(&mut add);
+        } else {
+            let mut sorted = events.to_vec();
+            sorted.sort_by_key(|e| e.0);
+            sorted.iter().for_each(&mut add);
+        }
+        message.extend(pcm.iter().flat_map(|x| x.to_ne_bytes()));
         let reply = self
             .link
-            .request(helper::PROCESS, &self.pcm, BLOCK_TIMEOUT)?;
+            .request(helper::PROCESS, &self.message, BLOCK_TIMEOUT)?;
         ensure!(
-            reply.len() == self.pcm.len(),
+            reply.len() == pcm.len() * 4,
             "Plugin returned a partial block"
         );
         for (x, bytes) in pcm.iter_mut().zip(reply.chunks_exact(4)) {
@@ -471,7 +532,7 @@ impl Host {
             .map(drop)
     }
 
-    /// Clears delay lines and sets the musical position. Use at start, after a
+    /// Clears delay lines, releases every key and sets the musical position. Use at start, after a
     /// seek and when a loop wraps; later blocks advance the position.
     pub fn locate(&mut self, frame: u64, bpm: f64) -> Result<()> {
         ensure!(bpm.is_finite() && bpm > 0., "Invalid plugin tempo");
@@ -507,6 +568,7 @@ impl Host {
             label,
             params,
             state,
+            instrument: self.instrument,
         })
     }
 }

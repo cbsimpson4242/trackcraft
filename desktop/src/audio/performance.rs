@@ -175,12 +175,16 @@ impl Source {
             if let Some(notes) = &mut self.notes {
                 notes.begin(at as u64, jump && at == span.start);
             }
-            self.input(at..end, buf, section)?;
             if let Some(host) = &mut self.host {
                 if (jump && at == span.start) || at as u64 == section.frame {
                     host.timing(at as u64, section, jump && at == span.start)?;
                 }
-                host.process(buf)?;
+            }
+            self.input(at..end, buf, section)?;
+            if !self.instrument {
+                if let Some(host) = &mut self.host {
+                    host.process(buf)?;
+                }
             }
             at = end;
         }
@@ -210,6 +214,9 @@ impl Source {
                 }
                 if let Some(notes) = &mut self.notes {
                     notes.clip(clip, a, b, offset)?;
+                }
+                if self.instrument {
+                    return Ok(());
                 }
                 if self.pos != offset {
                     self.wav.seek(offset as u32)?;
@@ -280,6 +287,13 @@ impl Source {
         }
         if let Some(notes) = &mut self.notes {
             notes.finish(span.end as u64);
+            if self.instrument {
+                dst.fill(0.);
+                self.host
+                    .as_mut()
+                    .context("Missing instrument host")?
+                    .process_notes(dst, &notes.events)?;
+            }
         }
         let modulated = self.depth != 0. || self.pan_depth != 0.;
         if !self.automation.is_empty() || !self.pan_curve.is_empty() || modulated {

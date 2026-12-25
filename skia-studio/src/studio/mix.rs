@@ -38,6 +38,10 @@ impl Studio {
                     && self.drag.is_none(),
                 "Approved. Track changed, insert skipped"
             );
+            ensure!(
+                !plugin.instrument() || self.now.session.tracks[self.now.track].sequence().is_ok(),
+                "Create a MIDI sequence before inserting an instrument"
+            );
             self.mix.param = 0;
             self.change(|s, i, _| {
                 s.tracks[i].lane.plugin = Some(plugin);
@@ -244,7 +248,7 @@ impl Studio {
                 } else {
                     m.target = (self.now.id, self.now.track);
                     m.pending = Some(std::thread::spawn(move || Plugin::approve(&path)));
-                    self.status = "Checking stereo effect in a helper process…".into();
+                    self.status = "Checking plugin in a helper process…".into();
                 }
             }
             (true, 6) => {
