@@ -674,12 +674,40 @@ pub fn idle(m: &Module, n: usize) -> bool {
         _ => false,
     }
 }
+/// The few settings that say most about a module as it is set.
+pub fn telling(m: &Module, count: usize) -> Vec<usize> {
+    let specs = m.kind.specs();
+    let mut all: Vec<usize> = match m.kind {
+        // The gains of the bands in use.
+        Kind::EqPlus => (0..eq::BANDS)
+            .map(|b| eq::HEAD + b * eq::EACH)
+            .filter(|&at| m.params[at] > 0.)
+            .map(|at| {
+                let gains = (1. ..=3.).contains(&m.params[at]);
+                at + if gains { 2 } else { 1 }
+            })
+            .filter(|&n| specs[n].unit != Unit::Db || m.params[n] != 0.)
+            .collect(),
+        Kind::Multiband => vec![9, 15, 21],
+        _ => vec![],
+    };
+    if all.is_empty() {
+        all = (0..specs.len())
+            .filter(|&n| specs[n].name != "Mix" && !idle(m, n))
+            .collect();
+    }
+    all.truncate(count);
+    all
+}
 /// Parameters that come in sets, one of which is shown at a time: name of a
-/// set, where the first begins, size and count.
-pub fn sets(kind: Kind) -> Option<(&'static str, usize, usize, usize)> {
-    Some(match kind {
+/// set, where the first begins, size and how many are in use.
+pub fn sets(m: &Module) -> Option<(&'static str, usize, usize, usize)> {
+    Some(match m.kind {
         Kind::EqPlus => ("Band", eq::HEAD, eq::EACH, eq::BANDS),
-        Kind::Multiband => ("Band", dynamics::FIRST, dynamics::STEP, dynamics::SPLITS),
+        Kind::Multiband => {
+            let count = 3 + choice(m.params[1]).min(1);
+            ("Band", dynamics::FIRST, dynamics::STEP, count)
+        }
         Kind::FourTap => ("Tap", 3, 4, 4),
         Kind::Resonator => ("Voice", 8, 2, echoes::VOICES),
         _ => return None,
@@ -691,7 +719,7 @@ pub fn about(m: &Module) -> String {
     let name = catalog::title(m.kind);
     if late > 0 {
         format!(
-            "{name}, {:.1} ms late and made up for",
+            "{name}, {:.1} ms latency, compensated",
             late as f32 / RATE * 1000.
         )
     } else {

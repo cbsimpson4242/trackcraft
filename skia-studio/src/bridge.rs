@@ -2,7 +2,7 @@
 use crate::{
     session::Session,
     studio::{
-        launch,
+        device, launch,
         roll::{self, Part},
     },
 };
@@ -15,7 +15,8 @@ pub enum Tab {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    Grid(launch::Part), // clip launcher
+    Grid(launch::Part),   // clip launcher
+    Device(device::Part), // sound devices
     Curve,
     AutoPan,
     WriteMode,
@@ -79,6 +80,7 @@ pub struct Tool {
 }
 pub struct View<'a> {
     pub live: &'a launch::Live,
+    pub device: &'a device::Viewer,
     pub auto_pan: bool,
     pub write_mode: usize,
     pub roll: &'a roll::Roll,

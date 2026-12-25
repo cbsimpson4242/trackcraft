@@ -83,6 +83,16 @@ impl Draw<'_> {
             self.canvas.draw_rect(rect, &p);
         }
     }
+    /// Lay some of the panel's dark over what is there.
+    pub fn veil(&mut self, x: f32, y: f32, w: f32, h: f32, alpha: f32) {
+        if w <= 0. || h <= 0. {
+            return;
+        }
+        let rect = self.pixels(x, y, w, h, false);
+        let mut p = fill(0x121214);
+        p.set_alpha_f(alpha).set_anti_alias(false);
+        self.canvas.draw_rect(rect, &p);
+    }
     /// Continuous vertical gradient.
     pub fn shade(&mut self, x: f32, y: f32, w: f32, h: f32, top: u32, bottom: u32) {
         if w <= 0. || h <= 0. {
@@ -182,6 +192,12 @@ impl Draw<'_> {
     }
     pub fn poly(&mut self, pts: &[(f32, f32)], c: u32) {
         self.shape(pts, fill(c), true)
+    }
+    /// A filled shape that lets what lies below show through.
+    pub fn glaze(&mut self, pts: &[(f32, f32)], c: u32, alpha: f32) {
+        let mut p = fill(c);
+        p.set_alpha_f(alpha);
+        self.shape(pts, p, true)
     }
     pub fn clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.canvas.save();

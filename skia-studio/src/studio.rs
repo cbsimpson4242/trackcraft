@@ -46,6 +46,7 @@ mod sync;
 #[path = "studio/timeline.rs"]
 mod timeline;
 pub use midi::notefx::Change;
+pub use sound::device;
 use panels::*;
 use roll::Part;
 fn midi_path(p: &Path) -> bool {
@@ -153,6 +154,7 @@ pub struct Studio {
     timeline: timeline::Settings,
     sync: sync::Sync,
     sound: sound::Editor,
+    viewer: device::Viewer,
     library: library::Library,
     routing: routing::Editor,
     routes: bool,
@@ -233,6 +235,7 @@ impl Studio {
             timeline: Default::default(),
             sync: Default::default(),
             sound: Default::default(),
+            viewer: Default::default(),
             library: Default::default(),
             routing: Default::default(),
             routes: false,
@@ -275,6 +278,7 @@ impl Studio {
     pub fn view(&self) -> View<'_> {
         View {
             live: &self.live,
+            device: &self.viewer,
             auto_pan: self.envelope.pan,
             write_mode: self.envelope.mode,
             roll: &self.midi.roll,
@@ -406,6 +410,7 @@ impl Studio {
             }
         }
         self.write_tick();
+        self.device_tick();
         self.grid_drift();
         self.sync_tick()?;
         self.take_tick()?;
@@ -444,7 +449,7 @@ impl Studio {
         Ok(())
     }
     fn rebuild(&mut self) -> Result<()> {
-        if self.live_sync()? {
+        if self.live_sync()? || self.sound_sync() {
             return Ok(());
         }
         if let Some(p) = &self.play {
@@ -536,6 +541,9 @@ impl Studio {
             if let Grid(part) = hit.action {
                 return self.grid_press(part, x, y);
             }
+            if let Device(part) = hit.action {
+                return self.device_press(part, x, y);
+            }
             if hit.action == Resize {
                 self.panel.resize = Some((y, self.panel.effective));
                 return Ok(());
@@ -599,7 +607,7 @@ impl Studio {
             self.panel.dock = (base + from - y).clamp(216., self.panel.limit);
             return;
         }
-        if self.grid_motion(x, y) {
+        if self.grid_motion(x, y) || self.device_motion(x, y) {
             return;
         }
         self.hover = self.hit(x, y).map(|h| h.action);
@@ -697,6 +705,7 @@ impl Studio {
     pub fn release(&mut self) -> Result<()> {
         self.panel.resize = None;
         self.grid_release()?;
+        self.device_release()?;
         if let Some(d) = self.drag.take() {
             let a = d.hit.action;
             if matches!(a, Roll(p) if p != Part::Ruler) {
@@ -751,6 +760,9 @@ impl Studio {
         Ok(())
     }
     pub fn drop_file(&mut self, path: &Path) -> Result<()> {
+        if self.impulse_drop(path)? {
+            return Ok(());
+        }
         ensure!(!self.live.running, "Stop the performance before importing");
         ensure!(
             !self.busy() && !self.recording(),
@@ -835,6 +847,9 @@ impl Studio {
         Ok(())
     }
     pub fn keyboard(&mut self, a: Action) -> Result<()> {
+        if let Some(done) = self.device_key(a) {
+            return done;
+        }
         let a = match (self.tab, a) {
             (Tab::Tools(10), Focus(_)) => AutoPan,
             (Tab::Tools(10), Activate(d)) if d < 0 => AutoShape,

@@ -177,6 +177,7 @@ impl Spec {
         match self.unit {
             Unit::Db => format!("{v:.1} dB"),
             Unit::Hz if v >= 1000. => format!("{:.2} kHz", v / 1000.),
+            Unit::Hz if v < 20. => format!("{v:.2} Hz"),
             Unit::Hz => format!("{v:.0} Hz"),
             Unit::Ms => format!("{v:.1} ms"),
             Unit::Percent => format!("{:.1}%", v * 100.),

@@ -259,9 +259,11 @@ fn every_device_has_a_picture_and_sound_handles() {
                 assert!(h.x.is_finite() && h.y.is_finite());
             }
             assert!((0..specs.len()).filter(|n| !picture::idle(&m, *n)).count() > 0);
-            if let Some((_, first, size, count)) = picture::sets(kind) {
+            if let Some((_, first, size, count)) = picture::sets(&m) {
                 assert!(first + size * count <= specs.len());
             }
+            let few = picture::telling(&m, 3);
+            assert!(few.len() <= 3 && !few.is_empty() && few.iter().all(|n| *n < specs.len()));
             assert!(!picture::about(&m).is_empty());
         }
     }

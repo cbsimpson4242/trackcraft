@@ -146,7 +146,7 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
 /// The whole collection, sorted by what a device is for.
 pub const FAMILIES: [(&str, &[Kind]); 9] = [
     (
-        "EQ and filter",
+        "EQ, filter",
         &[
             Kind::EqPlus,
             Kind::Eq,
@@ -204,7 +204,7 @@ pub const FAMILIES: [(&str, &[Kind]); 9] = [
         ],
     ),
     (
-        "Pitch and spectrum",
+        "Pitch, FFT",
         &[
             Kind::PitchPlus,
             Kind::Vocoder,

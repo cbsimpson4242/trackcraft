@@ -4,12 +4,17 @@
 use super::*;
 use crate::{
     audio::sound::{
-        Clock, Kind, Module, Patch, Route, Routing, Shape, Source, MAX_CHAINS, PRESETS,
+        Clock, Kind, Module, Patch, Route, Routing, Shape, Source, MAX_CHAINS, MAX_PRESET, PRESETS,
     },
     bridge::Tool,
 };
 
-const PAGES: [&str; 4] = ["Modules", "Modulation", "Sources", "Library"];
+#[path = "device.rs"]
+pub mod device;
+
+const PAGES: [&str; 5] = ["Modules", "Modulation", "Sources", "Library", "Device"];
+/// The page with a graph and every parameter of one module.
+const DEVICE: usize = 4;
 const CLOCKS: [(Clock, &str); 17] = [
     (Clock::Hz(0.05), "0.05 Hz"),
     (Clock::Hz(0.1), "0.1 Hz"),
@@ -43,6 +48,8 @@ pub(super) struct Editor {
     lfo: usize,
     slot: usize,
     copied: Option<Patch>,
+    /// Band, tap or voice shown on the device page.
+    set: usize,
 }
 
 /// An editor's position resolved against an actual patch.
@@ -131,7 +138,7 @@ fn recall(dir: &Path, slot: usize) -> Result<Patch> {
     let mut data = vec![];
     // Bounded, as the file may have been replaced since it was saved.
     std::fs::File::open(path)?
-        .take((1 << 20) + 1)
+        .take(MAX_PRESET as u64 + 1)
         .read_to_end(&mut data)?;
     Patch::from_json(&data)
 }
@@ -169,11 +176,12 @@ impl Studio {
             tool("Sound", "Parameter", spec.map_or("None", |s| s.name), false),
         ];
         out.extend(match page {
+            DEVICE => self.device_tools(p, &f),
             0 => {
                 let value = module
                     .zip(spec)
                     .map_or_else(none, |(m, s)| s.show(m.params[f.param]));
-                let split = module.filter(|m| m.kind == Kind::Split);
+                let split = module.filter(|m| m.kind.splits());
                 let on = module.is_some_and(|m| m.on);
                 let routed = module.is_some_and(|m| {
                     p.routes
@@ -375,12 +383,19 @@ impl Studio {
             .context("Select a track to design its sound")?
             .clone();
         let d = d.signum();
+        let split = |f: Focus| p.module(f.module?).filter(|m| m.kind == Kind::Split);
+        let plain = split(self.sound.focus(&p)).is_none();
+        if self.sound.page % PAGES.len() == DEVICE && i == 15 && d > 0 && plain {
+            return self.impulse_browse();
+        }
+        let fine = self.midi.roll.mods.ctrl;
         let e = &mut self.sound;
         e.page %= PAGES.len();
         if i == 0 {
             e.page = cycle(e.page, d, PAGES.len());
             return Ok(());
         }
+        let long;
         let note = match i {
             1 => {
                 p.enabled = !p.enabled;
@@ -395,7 +410,7 @@ impl Studio {
             2 => {
                 let at = e.focus(&p).module.context("Add a module first")?;
                 e.module = cycle(at, d, p.len());
-                (e.param, e.chain) = (0, 0);
+                (e.param, e.chain, e.set) = (0, 0, 0);
                 return Ok(());
             }
             3 => {
@@ -404,6 +419,10 @@ impl Studio {
                 let n = m.context("Add a module first")?.params.len();
                 e.param = cycle(f.param, d, n);
                 return Ok(());
+            }
+            _ if e.page == DEVICE => {
+                long = device::edit(e, &mut p, i - 4, d, fine, &library()?)?;
+                &long
             }
             4..=15 => match e.page {
                 0 => modules(e, &mut p, i - 4, d)?,
@@ -421,10 +440,7 @@ impl Studio {
     }
 
     fn sound_apply(&mut self, p: Patch) -> Result<()> {
-        ensure!(
-            p.valid(),
-            "Limit reached: 32 modules, 4 reverbs and 4 nested levels"
-        );
+        ensure!(p.valid(), "Limit reached: 32 devices and 4 nested levels");
         if self.sound_patch() == Some(&p) {
             return Ok(());
         }
@@ -479,10 +495,7 @@ fn modules(e: &mut Editor, p: &mut Patch, i: usize, d: i32) -> Result<&'static s
             (e.param, e.chain) = (0, 0);
             return Ok("Module removed");
         }
-        4 | 5 => {
-            let size = if i == 4 { 0.05 } else { 0.005 };
-            *value = spec.value(spec.norm(*value) + d as f32 * size);
-        }
+        4 | 5 => *value = spec.step(*value, d, i == 5),
         6 => *value = spec.default,
         7 => {
             let id = m.id;
@@ -496,7 +509,11 @@ fn modules(e: &mut Editor, p: &mut Patch, i: usize, d: i32) -> Result<&'static s
             return Ok("Choose a source and depth");
         }
         _ => {
-            ensure!(m.kind == Kind::Split, "Select a split module");
+            ensure!(m.kind.splits(), "Select a split module");
+            ensure!(
+                m.kind == Kind::Split || i > 9,
+                "The parts of this split are fixed"
+            );
             match i {
                 8 => {
                     let next = step(&Routing::ALL, m.routing, d);
@@ -682,13 +699,19 @@ mod tests {
     /// Sixteen controls in four cards, all within the panel's text limits.
     fn check(a: &Studio) {
         let tools = a.sound_tools();
-        assert_eq!(tools.len(), 16);
-        for card in tools.chunks(4) {
+        if a.sound.page == DEVICE {
+            assert!(tools.len() >= device::FIXED);
+        } else {
+            assert_eq!(tools.len(), 16);
+        }
+        for card in tools[..16].chunks(4) {
             assert!(card.iter().all(|t| t.group == card[0].group));
         }
         for t in &tools {
             assert!(t.label.chars().count() <= 16, "{}", t.label);
-            assert!(t.value.chars().count() <= 12, "{}: {}", t.label, t.value);
+            // Factory settings have longer names, which a narrow key shortens.
+            let most = if t.label == "Preset" { 20 } else { 12 };
+            assert!(t.value.chars().count() <= most, "{}: {}", t.label, t.value);
         }
     }
 
@@ -712,7 +735,7 @@ mod tests {
             for p in 0..PAGES.len() {
                 for i in 0..16 {
                     // Library file controls are tested against a private folder.
-                    if p == 3 && (8..12).contains(&i) {
+                    if p == 3 && (8..12).contains(&i) || p == DEVICE && (13..15).contains(&i) {
                         continue;
                     }
                     for d in [1, -1] {
@@ -726,6 +749,7 @@ mod tests {
                             lfo: 99,
                             slot: 99,
                             copied: None,
+                            set: 99,
                         };
                         check(&a);
                         for _ in 0..3 {
@@ -737,6 +761,7 @@ mod tests {
                 }
             }
         }
+        a.sound.page = 0;
         assert!(a.sound_tool(16, 1).is_err());
         // Selection can outlive its track.
         a.now.track = 99;

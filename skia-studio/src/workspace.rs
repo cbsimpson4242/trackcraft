@@ -9,6 +9,8 @@ use std::borrow::Cow;
 
 #[path = "workspace/curve.rs"]
 mod curve;
+#[path = "workspace/device.rs"]
+mod device;
 #[path = "workspace/launcher.rs"]
 mod launcher;
 #[path = "workspace/roll.rs"]
@@ -1811,9 +1813,8 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let end = tabs(d, v, w, y);
     if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer && w - end > 88.) {
         let mut label = t.lane.name.clone();
-        let count = t.lane.chain.len();
-        if v.tab == Tab::Devices && count > 3 {
-            label = format!("3 of {count} devices, {label}");
+        if let Some(range) = device::range(v, w).filter(|_| v.tab == Tab::Devices) {
+            label = format!("{range}, {label}");
         }
         let name = fit(d, &label, 11., (w - end - 48.).min(320.));
         let x = w - 14. - d.measure(&name, 11.);
@@ -1887,6 +1888,7 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
     match page {
         LAUNCHER => return launcher::draw(d, v, w, y, h),
         CURVE => return curve::draw(d, v, w, y, h),
+        _ if v.device.open => return device::draw(d, v, w, y, h),
         _ => {}
     }
     if v.tools.is_empty() {
@@ -2043,40 +2045,11 @@ fn amount(dev: &Device) -> (f32, String) {
 }
 
 fn devices(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
-    let Some((_, t)) = current(v) else {
+    if current(v).is_none() {
         empty(d, w, y, h, "No track to shape yet", START);
         return;
-    };
-    let chain = &t.lane.chain;
-    if chain.is_empty() {
-        empty(
-            d,
-            w,
-            y,
-            h,
-            "No devices on this track",
-            "Select a track with a device chain to shape its sound.",
-        );
-        return;
     }
-    let weight = |fx| match fx {
-        Fx::Filter => 3.3,
-        Fx::Drive => 2.3,
-        _ => 4.2f32,
-    };
-    let total: f32 = chain.iter().take(3).map(|x| weight(x.fx)).sum();
-    let gaps = 24. + 12. * (chain.len().min(3) - 1) as f32;
-    let unit = ((w - gaps) / total).min(190.);
-    let mut x = 12.;
-    for (k, dev) in chain.iter().take(3).enumerate() {
-        let cw = unit * weight(dev.fx);
-        if k > 0 {
-            // Signal path between units.
-            d.rect(x - 12., y + h / 2. - 1., 12., 2., 0., FAINT);
-        }
-        device(d, v, k, dev, x, y + 9., cw, h - 18.);
-        x += cw + 12.;
-    }
+    device::row(d, v, w, y, h);
 }
 #[allow(clippy::too_many_arguments)]
 fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32, w: f32, h: f32) {
@@ -2514,6 +2487,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             },
             Action::Roll(part) => roll::describe(v, part),
             Action::Grid(part) => launcher::describe(v, part),
+            Action::Device(part) => device::describe(v, part),
             a => hint(a).into(),
         };
         let text = fit(d, &text, 11., w * 0.55 - 150.);
