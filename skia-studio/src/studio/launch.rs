@@ -27,6 +27,48 @@ impl Live {
     }
 }
 impl Studio {
+    pub(super) fn matrix(&mut self, a: Action, clear: bool) -> Result<()> {
+        ensure!(
+            !self.recording() && !self.midi_recording(),
+            "Stop recording first"
+        );
+        match a {
+            Matrix(i, j) => {
+                let t = self.now.session.tracks.get(i).context("Select a track")?;
+                ensure!(j < 16, "Invalid scene");
+                let filled = t.lane.slot(j).is_some();
+                if clear || !filled {
+                    ensure!(!self.live.running, "Stop playback to edit slots");
+                    ensure!(
+                        clear || self.now.track == i,
+                        "Select a clip on this track first"
+                    );
+                    self.change(|s, _, c| s.set_slot(i, j, (!clear).then_some(c)))?;
+                } else {
+                    if self.now.track != i {
+                        self.now.clip = 0;
+                    }
+                    self.now.track = i;
+                    self.live.slot = j;
+                    self.launch_tool(4, 1)?;
+                }
+            }
+            Return(i) => {
+                ensure!(i < self.now.session.tracks.len(), "Choose a track");
+                self.now.track = i;
+                self.now.clip = 0;
+                self.launch_tool(5, 1)?;
+            }
+            Scene(j) => {
+                ensure!(j < 16, "Choose a scene");
+                self.live.slot = j;
+                self.launch_tool(6, 1)?;
+            }
+            Bank(d) => self.launch_tool(0, d)?,
+            _ => {}
+        }
+        Ok(())
+    }
     pub fn performing(&self) -> bool {
         self.live.running
     }

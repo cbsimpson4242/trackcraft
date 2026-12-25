@@ -3,7 +3,8 @@ use super::*;
 use crate::bridge::Tool;
 use std::{fs, time::Duration};
 pub(super) const PAGES: &[&str] = &[
-    "Session", "Takes", "Clip", "MIDI", "Launch", "Mix", "Sound", "Help", "Time",
+    "Session", "Takes", "Clip", "MIDI", "Launch", "Mix", "Sound", "Help", "Time", "Grid", "Auto",
+    "Patch",
 ];
 pub(super) fn tool(group: &'static str, label: &str, value: impl ToString, active: bool) -> Tool {
     Tool {
@@ -184,6 +185,7 @@ impl Studio {
         }
         if !self.dirty()
             || self.busy()
+            || self.envelope_writing()
             || self.drag.is_some()
             || self.panel.last_copy == Some(self.now.id)
         {
@@ -292,6 +294,13 @@ impl Studio {
     }
     pub fn adjust_at(&mut self, x: f32, y: f32, d: i32) -> Result<()> {
         self.release()?;
+        if let Some(hit) = self.hit(x, y) {
+            match hit.action {
+                Curve => return self.curve_press(hit, x, y, true),
+                Matrix(..) => return self.matrix(hit.action, true),
+                _ => {}
+            }
+        }
         if let Some(Hit {
             action: Tool(i), ..
         }) = self.hit(x, y)

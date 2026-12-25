@@ -12,6 +12,8 @@ use std::{
 };
 #[path = "studio/edit.rs"]
 mod edit;
+#[path = "studio/envelope.rs"]
+mod envelope;
 #[path = "studio/launch.rs"]
 mod launch;
 #[path = "studio/midi.rs"]
@@ -120,6 +122,7 @@ struct Drag {
 type OutputJob = JoinHandle<Result<(PathBuf, Option<u64>)>>;
 
 pub struct Studio {
+    envelope: envelope::Editor,
     panel: Panel,
     midi: midi::MidiState,
     timeline: timeline::Settings,
@@ -193,6 +196,7 @@ impl Studio {
         };
         let count = session.tracks.len();
         Self {
+            envelope: Default::default(),
             panel: Panel::default(),
             midi: Default::default(),
             timeline: Default::default(),
@@ -232,6 +236,10 @@ impl Studio {
     }
     pub fn view(&self) -> View<'_> {
         View {
+            launch_slot: self.live.slot,
+            launched: &self.live.heard,
+            auto_pan: self.envelope.pan,
+            write_mode: self.envelope.mode,
             midi_window: self.midi_window(),
             recording: self.recording() || self.midi_recording(),
             input_peak: self.panel.peak,
@@ -324,10 +332,12 @@ impl Studio {
                     .min(self.now.session.end().saturating_sub(self.span));
             }
         }
+        self.write_tick();
         self.sync_tick();
         self.midi_tick()
     }
     fn pause(&mut self) -> Result<()> {
+        self.finish_write();
         self.sync.stop();
         if let Some(mut p) = self.play.take() {
             let result = p.stop();
@@ -462,6 +472,7 @@ impl Studio {
                     self.now.track = i;
                     self.now.clip = j;
                 }
+                Curve => return self.curve_press(hit, x, y, false),
                 Seek => self.cursor = self.at(x),
                 Volume(_) | Pan(_) | Master | Amount(_) | Feedback(_) | Mix(_) => {}
                 a => return self.action(a),
@@ -489,6 +500,10 @@ impl Studio {
             return;
         }
         let a = d.hit.action;
+        if a == Curve {
+            self.curve_motion(x, y);
+            return;
+        }
         let k = self.now.track;
         let dt = dx as f64 * self.span as f64 / self.ruler().map_or(1., |h| h.w.max(1.)) as f64;
         let travel = if d.hit.h > 130. && matches!(a, Volume(_) | Master) {
@@ -566,6 +581,15 @@ impl Studio {
         self.panel.resize = None;
         if let Some(d) = self.drag.take() {
             let a = d.hit.action;
+            if a == Curve {
+                if d.changed {
+                    self.commit(d.base);
+                }
+                if self.envelope.mode == 1 {
+                    self.finish_write();
+                }
+                return Ok(());
+            }
             if a == Seek || (!d.changed && matches!(a, Clip(..))) {
                 let target = if a == Seek { self.cursor } else { self.at(d.x) };
                 if self.play.is_some() {
@@ -666,6 +690,10 @@ impl Studio {
                 || matches!(
                     a,
                     Play | Stop
+                        | Matrix(..)
+                        | Scene(_)
+                        | Return(_)
+                        | Bank(_)
                         | Mute(_)
                         | Solo(_)
                         | Tab(_)
@@ -704,6 +732,23 @@ impl Studio {
         let i = self.now.track;
         let j = self.now.clip;
         let end = self.now.session.end().max(1);
+        if !matches!(
+            a,
+            WriteMode
+                | AutoPan
+                | AutoClear
+                | AutoShape
+                | ZoomIn
+                | ZoomOut
+                | Fit
+                | ScrollUp
+                | ScrollDown
+        ) {
+            self.finish_write();
+            if matches!(a, Tab(_) | Undo | Redo | Select(_)) {
+                self.envelope.mode = 0;
+            }
+        }
         match a {
             Note(step, pitch) if !self.now.session.tracks.is_empty() => {
                 return self.midi_note(step, pitch)
@@ -724,6 +769,9 @@ impl Studio {
             {
                 anyhow::bail!("Record or import a track first")
             }
+            Curve => {}
+            AutoPan | WriteMode | AutoShape | AutoClear => self.edit_curve(a)?,
+            Matrix(_, _) | Scene(_) | Return(_) | Bank(_) => self.matrix(a, false)?,
             Play => {
                 if self.play.is_some() {
                     self.pause()?;

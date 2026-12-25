@@ -37,7 +37,7 @@ mod performance;
 pub mod plugins;
 pub mod sound;
 mod stems;
-pub use performance::Launch;
+pub use performance::{automation as curve_value, Launch};
 struct Source {
     notes: Option<notes::Notes>,
     rack: sound::Rack,
@@ -422,6 +422,7 @@ fn output<T: SizedSample + FromSample<f32>>(
 }
 
 enum Update {
+    Curve(usize, Vec<(u64, f32)>, Vec<(u64, f32)>, bool),
     Replace(Box<Graph>, Session),
     Launch(Option<usize>, Option<usize>),
     Strip(usize, Controls),
@@ -468,6 +469,13 @@ impl Playback {
                 }
                 for msg in updates.try_iter() {
                     match msg {
+                        Update::Curve(i, g, p, stepped) => {
+                            if let Some(t) = graph.sources.get_mut(i) {
+                                t.automation = g;
+                                t.pan_curve = p;
+                                t.stepped = stepped;
+                            }
+                        }
                         Update::Strip(i, v) => {
                             graph.mixer.set_controls(i, v);
                         }
@@ -574,6 +582,14 @@ impl Playback {
             .changes
             .send(Update::Replace(Box::new(next), s.clone()))
             .is_ok())
+    }
+    pub fn curve(&self, i: usize, l: &session::Lane) {
+        let _ = self.changes.send(Update::Curve(
+            i,
+            l.automation.clone(),
+            l.pan_curve.clone(),
+            l.stepped,
+        ));
     }
     pub fn update(&self, s: &Session) {
         let _ = self.changes.send(Update::Master(s.master));

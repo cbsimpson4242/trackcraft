@@ -2742,6 +2742,7 @@ fn hint(a: Action) -> &'static str {
         Action::ScrollDown => "Show later tracks",
         Action::Previous => "Scroll the timeline left",
         Action::Next => "Scroll the timeline right",
+        _ => "Edit",
     }
 }
 fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {

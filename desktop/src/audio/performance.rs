@@ -118,7 +118,7 @@ impl Graph {
     }
 }
 
-fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
+pub fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
     let i = points.partition_point(|&(x, _)| x <= frame);
     if stepped && i > 0 {
         return points[i - 1].1;

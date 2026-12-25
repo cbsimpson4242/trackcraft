@@ -9,6 +9,15 @@ pub enum Tab {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Matrix(usize, usize),
+    Scene(usize),
+    Return(usize),
+    Bank(i32),
+    Curve,
+    AutoPan,
+    WriteMode,
+    AutoShape,
+    AutoClear,
     Tool(usize),
     Record,
     Resize,
@@ -66,6 +75,10 @@ pub struct Tool {
     pub active: bool,
 }
 pub struct View<'a> {
+    pub launch_slot: usize,
+    pub launched: &'a [Option<usize>],
+    pub auto_pan: bool,
+    pub write_mode: usize,
     pub midi_window: (u32, u8),
     pub recording: bool,
     pub input_peak: f32,
