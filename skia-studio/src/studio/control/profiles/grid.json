@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "name": "Grid of 8 by 8 pads",
+  "notes": false,
+  "follow": false,
+  "grids": [
+    {
+      "rows": 8, "columns": 8,
+      "send": { "note": 92 }, "across": 1, "down": -8,
+      "tracks": "columns",
+      "colors": {
+        "empty": 0, "armed": 7, "loaded": 13, "queued": 23,
+        "playing": 21, "recording": 5, "stopping": 9
+      }
+    }
+  ],
+  "controls": [
+    { "send": { "note": 100 }, "count": 8, "do": "grid.scene", "light": { "off": 0, "on": 21, "wait": 23 } },
+    { "send": { "note": 108 }, "count": 8, "do": "grid.stop", "light": { "off": 0, "on": 5 } },
+    { "send": { "cc": 104 }, "do": "grid.up", "light": { "off": 0, "on": 3 } },
+    { "send": { "cc": 105 }, "do": "grid.down", "light": { "off": 0, "on": 3 } },
+    { "send": { "cc": 106 }, "do": "grid.left", "light": { "off": 0, "on": 3 } },
+    { "send": { "cc": 107 }, "do": "grid.right", "light": { "off": 0, "on": 3 } }
+  ]
+}

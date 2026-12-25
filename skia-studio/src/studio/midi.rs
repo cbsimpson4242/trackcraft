@@ -3,9 +3,12 @@
 use super::roll::{Area, Edit, Key, Roll};
 use super::*;
 use crate::audio::automation::{self as auto, Owner, Param, Tone};
+#[cfg(test)]
+use crate::session::MidiInput;
 use crate::session::{
-    midi_inputs, read_sequence, sequence_track, write_sequence, Instrument, LiveMidi, MidiInput,
-    Recorder, Sequence, BAR, MAX_BARS, MAX_NOTES, STEP,
+    mpe::{Zone, Zones},
+    read_sequence_as, sequence_track, write_sequence_as, Instrument, LiveMidi, Recorder, Sequence,
+    BAR, MAX_BARS, MAX_NOTES, STEP,
 };
 use crate::{audio::instruments::Patch, bridge::Tool};
 use std::time::Duration;
@@ -123,15 +126,17 @@ pub(super) struct MidiState {
     grid: usize,
     // Last note added, as (tick, key). Velocity and length also adjust it.
     last: Option<(u32, u8)>,
-    input: Option<MidiInput>,
-    pub(super) port: Option<PathBuf>,
     take: Option<Take>,
     target: usize,
     learning: bool,
     /// Learned in place of `target`.
     learn: Option<(Target, String)>,
-    /// An instrument setting that still has to be rendered.
-    setting: Option<(usize, Param, f32)>,
+    /// Instrument settings that still have to be rendered.
+    setting: Vec<(usize, Param, f32)>,
+    /// The parameter a control has moved last, for one undo step.
+    moved: Option<(u64, Owner, Param)>,
+    /// How files are read: as they say, always with a zone, or never.
+    pub(super) reading: usize,
     pub(super) map: Vec<(u8, Target)>,
     // One undo step per continuous controller move.
     gesture: Option<(u64, Target)>,
@@ -157,13 +162,13 @@ impl Default for MidiState {
             length: 1,
             grid: 3,
             last: None,
-            input: None,
-            port: None,
             take: None,
             target: 0,
             learning: false,
             learn: None,
-            setting: None,
+            setting: vec![],
+            moved: None,
+            reading: 0,
             map: vec![(7, Target::Volume), (10, Target::Pan), (74, Target::Cutoff)],
             gesture: None,
             busy: false,
@@ -173,6 +178,14 @@ impl Default for MidiState {
 }
 
 impl MidiState {
+    pub(super) fn learning_done(&mut self) {
+        (self.learning, self.learn) = (false, None);
+    }
+    /// A setting that a control has given but nothing has rendered yet.
+    pub(super) fn pending(&self, owner: Owner, param: &Param) -> Option<f32> {
+        let mine = |s: &&(usize, Param, f32)| Owner::Track(s.0) == owner && s.1 == *param;
+        self.setting.iter().find(mine).map(|s| s.2)
+    }
     pub(super) fn close_fx(&mut self) {
         self.fx.page = None;
         self.inst.close();
@@ -253,10 +266,13 @@ impl Studio {
     }
     /// Keep frames coming while hardware or a pending change needs attention.
     pub(super) fn midi_active(&self) -> bool {
-        self.midi.input.is_some() || self.midi.rebuild_at.is_some() || self.midi.inst.loading()
+        self.control.ports.active() || self.midi.rebuild_at.is_some() || self.midi.inst.loading()
     }
 
     pub(super) fn midi_tools(&self) -> Vec<Tool> {
+        if let Some(tools) = self.control_tools() {
+            return tools;
+        }
         if self.now.session.tracks.is_empty() {
             return vec![tool("Instrument", "New sequence", "Create", false)];
         }
@@ -297,6 +313,11 @@ impl Studio {
         let groove = self.now.session.play.groove;
         let target = &TARGETS[m.target];
         let mapped = m.map.iter().find(|x| x.1 == target.0);
+        let port = self.control.ports.listening();
+        let bound = match self.aimed(&target.0, 0.) {
+            Some((owner, param, _)) => self.mapped_text(owner, &param),
+            None => None,
+        };
         vec![
             tool("Sequence", "New sequence", "+ / Detail", false),
             tool("Sequence", "Bars", shown(bars.to_string()), bars > 1),
@@ -350,10 +371,9 @@ impl Studio {
             tool(
                 "MIDI",
                 "MIDI input",
-                m.input.as_ref().map_or("Off".into(), |i| {
-                    i.name.chars().take(12).collect::<String>()
-                }),
-                m.input.is_some(),
+                port.as_ref()
+                    .map_or("Off".into(), |n| n.chars().take(12).collect::<String>()),
+                port.is_some(),
             ),
             tool(
                 "MIDI",
@@ -370,9 +390,10 @@ impl Studio {
             tool(
                 "MIDI",
                 "CC learn",
-                match (m.learning, mapped) {
-                    (true, _) => "Move a knob".to_string(),
-                    (false, Some((cc, _))) => format!("{} {cc}", target.1),
+                match (m.learning, bound, mapped) {
+                    (true, ..) => "Move a knob".to_string(),
+                    (_, Some(control), _) => format!("{} {control}", target.1),
+                    (_, _, Some((cc, _))) => format!("{} {cc}", target.1),
                     _ => target.1.to_string(),
                 },
                 m.learning,
@@ -635,18 +656,30 @@ impl Studio {
         }
         self.midi_apply(status, |s, i| s.resequence(i, seq, voice, swing))
     }
-    /// Render an instrument setting that a controller moved.
-    fn midi_setting(&mut self, track: usize, param: &Param, v: f32) -> Result<()> {
-        if track != self.now.track {
-            return Ok(());
+    /// Render the instrument settings that controllers have moved.
+    fn midi_settings(&mut self) -> Result<()> {
+        let mut all = std::mem::take(&mut self.midi.setting);
+        while let Some(track) = all.first().map(|s| s.0) {
+            let mut draft = self.now.session.clone();
+            for (_, param, v) in all.extract_if(.., |s| s.0 == track) {
+                // It may have gone in the meantime.
+                let _ = auto::write(&mut draft, Owner::Track(track), &param, v);
+            }
+            let Some(t) = draft.tracks.get(track) else {
+                continue;
+            };
+            let seq = t.sequence()?;
+            // Edits go to the selected track.
+            let selected = std::mem::replace(&mut self.now.track, track);
+            let clip = std::mem::take(&mut self.now.clip);
+            let done = self.midi_edit("Instrument updated", |s| {
+                *s = seq;
+                Ok(())
+            });
+            (self.now.track, self.now.clip) = (selected, clip);
+            done?;
         }
-        let mut draft = self.now.session.clone();
-        auto::write(&mut draft, Owner::Track(track), param, v)?;
-        let seq = draft.tracks[track].sequence()?;
-        self.midi_edit("Instrument updated", |s| {
-            *s = seq;
-            Ok(())
-        })
+        Ok(())
     }
     fn midi_sound(&mut self, voice: Voice, swing: u8) -> Result<()> {
         let lane = &self.now.session.tracks[self.now.track].lane;
@@ -693,6 +726,9 @@ impl Studio {
             index == 13 || self.midi.take.is_none(),
             "Stop MIDI recording first"
         );
+        if self.control_page().is_some() && self.midi.take.is_none() {
+            return self.control_tool(index, delta);
+        }
         self.roll_sync();
         let d = delta.signum();
         let i = self.now.track;
@@ -813,10 +849,15 @@ impl Studio {
             })?,
             12 if d < 0 => {
                 self.midi_silence();
-                self.sync.disconnect();
-                self.midi.input = None;
-                self.midi.port = None;
+                for s in self.control.ports.setups.values_mut() {
+                    if s.roles.notes {
+                        s.roles = Default::default();
+                    }
+                }
+                self.control_store();
+                self.control_connect()?;
                 self.midi.learning = false;
+                self.control_cancel_learn();
                 self.status = "MIDI input closed".into();
             }
             12 => self.midi_open()?,
@@ -825,9 +866,7 @@ impl Studio {
                     self.midi_silence();
                     self.status = "MIDI cue off".into();
                 } else {
-                    if self.midi.input.is_none() {
-                        self.midi_open()?;
-                    }
+                    self.midi_ready()?;
                     if self.play.is_none() {
                         self.midi.idle_cue = Some(audio::audition::Cue::open(&self.panel.io)?);
                     }
@@ -853,11 +892,12 @@ impl Studio {
                 self.midi.target = cycle(self.midi.target, TARGETS.len(), 1);
             }
             14 => {
-                if !self.midi.learning && self.midi.input.is_none() {
-                    self.midi_open()?
+                if !self.midi.learning {
+                    self.midi_ready()?
                 }
                 self.midi.learning = !self.midi.learning;
                 self.midi.learn = None;
+                self.control_cancel_target();
                 self.status = if self.midi.learning {
                     format!("Move a controller for {}", TARGETS[self.midi.target].1)
                 } else {
@@ -868,9 +908,11 @@ impl Studio {
                 let seq = self.now.session.tracks[i].sequence()?;
                 ensure!(!seq.notes.is_empty(), "Add notes before exporting MIDI");
                 let path = output_path("mid")?;
-                write_sequence(&path, &seq)?;
+                let zone = (d < 0).then(Zone::default);
+                write_sequence_as(&path, &seq, zone)?;
+                let how = if d < 0 { "MPE" } else { "MIDI" };
                 self.status = format!(
-                    "MIDI exported   •   {}",
+                    "{how} exported   •   {}",
                     path.file_name().unwrap_or_default().to_string_lossy()
                 );
             }
@@ -1086,6 +1128,22 @@ impl Studio {
         self.release()?;
         match part {
             Part::Do(Key::Grid(d)) => self.roll_command(Key::Grid(-d)),
+            Part::Do(Key::Feel(roll::Way::Lane(d))) => {
+                self.roll_command(Key::Feel(roll::Way::Lane(-d)))
+            }
+            Part::Feel => {
+                ensure!(
+                    !self.live.running && !self.recording() && !self.midi_recording(),
+                    "Finish recording or launching before editing"
+                );
+                self.roll_sync();
+                let rect = self.roll_part(Part::Feel).map(area).unwrap_or_default();
+                let grid = self.roll_grid();
+                match self.midi.roll.feel_erase(rect, grid, x, y) {
+                    Some(edit) => self.roll_apply(edit),
+                    None => Ok(()),
+                }
+            }
             Part::Grid => {
                 ensure!(
                     !self.live.running && !self.recording() && !self.midi_recording(),
@@ -1213,6 +1271,11 @@ impl Studio {
                 self.status = format!("Copied {}", roll::plural(self.midi.roll.clipboard()))
             }
             Key::All | Key::Escape => self.status = format!("{} selected", roll::plural(count)),
+            Key::Feel(_) => {
+                let hidden = "Expression lane hidden   •   K shows it again";
+                let says = self.midi.roll.feel_says();
+                self.status = says.unwrap_or_else(|| hidden.into());
+            }
             Key::Cursor(..)
             | Key::Extend(..)
             | Key::Edge(_)
@@ -1331,7 +1394,7 @@ impl Studio {
         let grid = self.roll_grid();
         let roll = &mut self.midi.roll;
         let m = roll.mods;
-        let time = matches!(part, Part::Velocity | Part::TimeBar) || m.shift;
+        let time = matches!(part, Part::Velocity | Part::Feel | Part::TimeBar) || m.shift;
         let mut sideways = across;
         if m.alt || (m.ctrl && m.shift) {
             roll.stretch(grid, up * 2., y);
@@ -1460,7 +1523,8 @@ impl Studio {
         self.release()?;
         ensure!(self.midi.take.is_none(), "Stop MIDI recording first");
         let bpm = self.now.session.bpm;
-        let file = read_sequence(path, bpm)?;
+        let zones = [None, Some(Zones::mpe()), Some(Zones::default())][self.midi.reading % 3];
+        let file = read_sequence_as(path, bpm, zones)?;
         ensure!(
             self.now.session.tracks.len() + file.parts.len() <= session::MAX_TRACKS,
             "Track limit reached"
@@ -1492,19 +1556,38 @@ impl Studio {
 
     /// Open a port unless one is open.
     pub(super) fn midi_ready(&mut self) -> Result<()> {
-        match self.midi.input {
-            Some(_) => Ok(()),
-            None => self.midi_open(),
+        if self.control.ports.listening().is_some() {
+            return Ok(());
         }
+        self.midi_open()
     }
     #[cfg(test)]
     pub(super) fn set_midi_input(&mut self, input: MidiInput) {
-        self.midi.input = Some(input);
+        self.control.ports.adopt(input);
     }
     /// Transport messages of another device since the last call.
     pub(super) fn midi_beats(&self) -> Vec<(Instant, session::Beat)> {
-        let input = self.midi.input.as_ref();
-        input.map(MidiInput::beats).unwrap_or_default()
+        self.control.ports.beats()
+    }
+    /// Let go of whatever the monitor holds, but go on listening.
+    pub(super) fn midi_hush(&mut self) {
+        let cue = self.play.as_ref().map(|p| &p.cue);
+        if let Some(cue) = cue.or(self.midi.idle_cue.as_ref()) {
+            cue.silence();
+        }
+    }
+    /// The master fader, moved by a control.
+    pub(super) fn midi_master(&mut self, v: f32) -> Result<()> {
+        let fresh = self.midi.gesture != Some((self.now.id, Target::Master));
+        let base = (fresh || self.saved == self.now.id).then(|| self.now.clone());
+        self.now.session.master = v.clamp(0., 1.5);
+        if let Some(base) = base {
+            self.commit(base);
+            self.midi.gesture = Some((self.now.id, Target::Master));
+        }
+        self.update_mix();
+        self.status = format!("Master   •   {:.0}%", self.now.session.master * 100.);
+        Ok(())
     }
     // Open the first port, or the one after the current port.
     fn midi_silence(&mut self) {
@@ -1515,22 +1598,29 @@ impl Studio {
         }
     }
     fn midi_open(&mut self) -> Result<()> {
-        let ports = midi_inputs();
-        ensure!(!ports.is_empty(), "No MIDI input found in /dev/snd");
-        let now = self
-            .midi
-            .port
-            .as_ref()
-            .and_then(|p| ports.iter().position(|x| x == p));
-        let port = ports[now.map_or(0, |k| (k + 1) % ports.len())].clone();
-        // Release the old port first. The same one may be opened again.
+        let ports = &mut self.control.ports;
+        ports.refresh();
+        let all: Vec<_> = ports.known.iter().filter(|p| p.input).cloned().collect();
+        ensure!(!all.is_empty(), "No MIDI input found in /dev/snd");
+        let notes = |id: &str| ports.setups.get(id).is_some_and(|s| s.roles.notes);
+        let used: Vec<_> = (0..all.len()).filter(|&i| notes(&all[i].id)).collect();
+        if used.len() > 1 {
+            // Nobody wants to lose what was set up there with one click.
+            return self.open_control(super::control::pages::Kind::Ports);
+        }
+        let next = &all[used.first().map_or(0, |i| (i + 1) % all.len())];
+        for s in ports.setups.values_mut().filter(|s| s.roles.notes) {
+            s.roles = Default::default();
+        }
+        let roles = &mut ports.setup_mut(&next.id).roles;
+        (roles.notes, roles.surface) = (true, true);
         self.midi_silence();
-        self.sync.disconnect();
-        self.midi.input = None;
-        self.midi.port = Some(port.clone());
-        let input = MidiInput::open(&port)?;
-        self.status = format!("MIDI input {} is ready", input.name);
-        self.midi.input = Some(input);
+        self.control_store();
+        self.control_connect()?;
+        if let Some(why) = self.control.ports.trouble(&next.id) {
+            anyhow::bail!("{why}");
+        }
+        self.status = format!("MIDI input {} is ready", next.name);
         Ok(())
     }
 
@@ -1539,20 +1629,17 @@ impl Studio {
             self.now.session.tracks.len() < session::MAX_TRACKS,
             "Track limit reached"
         );
-        if self.midi.input.is_none() {
-            self.midi_open()?
-        }
+        self.midi_ready()?;
         self.pause()?;
         // Notes past a loop point would land away from what was heard.
         let looping = std::mem::replace(&mut self.looping, false);
         let synced = self.start_playing().is_ok();
-        if let Some(input) = &self.midi.input {
-            input.drain();
-            input.overflowed();
-        }
+        self.control_messages();
+        self.control.ports.overflowed();
         self.midi.learning = false;
+        self.control_cancel_learn();
         self.midi.take = Some(Take {
-            recorder: Recorder::default(),
+            recorder: Recorder::bending(self.bend_range()),
             began: Instant::now(),
             anchor: self.cursor,
             bpm: self.now.session.section(self.cursor).bpm,
@@ -1570,17 +1657,15 @@ impl Studio {
     }
 
     fn midi_finish(&mut self) -> Result<()> {
-        let events = self
-            .midi
-            .input
-            .as_ref()
-            .map(MidiInput::drain)
-            .unwrap_or_default();
+        let events = self.control_messages();
         let Some(mut take) = self.midi.take.take() else {
             return Ok(());
         };
         self.looping |= take.looping;
-        for (at, message) in events {
+        for (at, message, slot) in events {
+            if !self.hears(self.now.track, slot, message) {
+                continue;
+            }
             let tick = take.tick(at);
             if take.recorder.event(tick, message).is_err() {
                 break;
@@ -1597,7 +1682,7 @@ impl Studio {
         let limit = MAX_BARS * BAR;
         let end = notes.iter().map(|(_, n)| n.tick + n.len).max().unwrap_or(1);
         let mut seq = Sequence::new(take.bpm, end.min(limit).div_ceil(BAR));
-        if notes.iter().all(|n| n.0 == 9) {
+        if notes.iter().all(|n| n.0 % 16 == 9) {
             seq.instrument = Instrument::Drums;
         }
         seq.notes = notes.into_iter().map(|n| n.1).collect();
@@ -1615,13 +1700,26 @@ impl Studio {
         if let Err(e) = add(self, seq.clone()) {
             // Never lose a performance to a render or session limit.
             let path = output_path("mid")?;
-            write_sequence(&path, &seq)?;
+            write_sequence_as(&path, &seq, None)?;
             return Err(e.context(format!("Take kept at {}", path.display())));
         }
         self.midi.last = None;
         playback.context("MIDI take retained despite playback error")?;
         self.status = format!("Recorded {count} MIDI notes on a new track");
         Ok(())
+    }
+
+    /// Whether a track listens to a message from an open port.
+    fn hears(&self, track: usize, slot: usize, m: LiveMidi) -> bool {
+        let port = self.control.ports.id_of(slot);
+        let t = self.now.session.tracks.get(track);
+        t.is_none_or(|t| t.lane.midi.input.hears(port, m.channel()))
+    }
+    /// Semitones that a full wheel bends the instrument that is heard.
+    pub(super) fn bend_range(&self) -> f32 {
+        let t = self.now.session.tracks.get(self.now.track);
+        let patch = t.and_then(|t| t.lane.sequence.as_ref()?.patch.as_ref());
+        patch.and_then(|p| p.bend_range()).unwrap_or(2.)
     }
 
     /// Learn a controller for a parameter, or forget it again.
@@ -1636,20 +1734,56 @@ impl Studio {
             self.midi.learn = None;
             if forget {
                 self.midi.map.retain(|m| m.1 != target);
+                if let Target::Param { param, .. } = &target {
+                    self.unmap(owner, param);
+                }
                 self.status = format!("No controller moves {name}");
             } else {
+                self.control_cancel_learn();
                 self.status = "Controller learning cancelled".into();
             }
             return Ok(());
         }
-        ensure!(self.midi.input.is_some(), "Choose a MIDI input on F4 first");
+        ensure!(
+            self.control.ports.active(),
+            "Choose a MIDI input on F4 first"
+        );
+        if let Target::Param { bus, param } = &target {
+            // On whichever track is selected then, as it always was.
+            let goal = match bus {
+                Some(id) => session::control::Goal::Bus(*id, param.clone()),
+                None => session::control::Goal::Selected(param.clone()),
+            };
+            self.control_learn_goal(goal, name.clone())?;
+        }
         self.midi.learning = true;
         self.status = format!("Move a controller for {name}");
         self.midi.learn = Some((target, name));
         Ok(())
     }
+    /// Any kind of control can be bound to the targets of this page, too.
+    fn control_cancel_target(&mut self) {
+        use session::control::Goal;
+        let on = self.midi.learning;
+        self.control_cancel_learn();
+        self.midi.learning = on;
+        let (target, name) = &TARGETS[self.midi.target];
+        if !on {
+            return;
+        }
+        let (goal, high) = match target {
+            Target::Volume => (Goal::Selected(Param::Volume), 0.5),
+            Target::Pan => (Goal::Selected(Param::Balance), 1.),
+            Target::Master => (Goal::Master, 1. / 1.5),
+            _ => match self.aimed(&Target::Cutoff, 0.) {
+                Some((_, param, _)) => (Goal::Selected(param), 1.),
+                None => return,
+            },
+        };
+        self.control_learn_target(goal, name, high);
+    }
     pub(super) fn midi_ready_to_learn(&self) -> bool {
-        self.midi.learning || self.midi.input.is_some()
+        self.midi.learning || self.control.ports.active()
     }
     /// The controller of a parameter, and whether one is being learned.
     pub(super) fn learned(&self, owner: Owner, param: &Param) -> (String, bool) {
@@ -1659,7 +1793,9 @@ impl Studio {
             return ("Move a knob".into(), true);
         }
         let cc = self.midi.map.iter().find(|m| m.1 == target);
-        (cc.map_or("Learn".into(), |m| format!("CC {}", m.0)), false)
+        let cc = cc.map(|m| format!("CC {}", m.0));
+        let text = self.mapped_text(owner, param).or(cc);
+        (text.unwrap_or("Learn".into()), false)
     }
     #[cfg(test)]
     pub(super) fn midi_learned_for_test(&mut self, cc: u8, owner: Owner, param: Param) {
@@ -1667,6 +1803,9 @@ impl Studio {
     }
     /// The parameter behind a control of the F4 page.
     pub(super) fn midi_param(&self, i: usize) -> Option<Param> {
+        if self.control_page().is_some() {
+            return self.control_param(i);
+        }
         // The pages for note effects put other controls in the same places.
         if self.midi.fx.page.is_some() {
             return None;
@@ -1709,18 +1848,28 @@ impl Studio {
             self.status = "This controller's parameter is not on the selected track".into();
             return Ok(());
         };
+        self.param_moved(owner, param, v)
+    }
+    /// A control outside of the screen sets a parameter. Moves of one control
+    /// are one undo step.
+    pub(super) fn param_moved(&mut self, owner: Owner, param: Param, v: f32) -> Result<()> {
         if let (Owner::Track(i), true) = (owner, param.played()) {
-            self.midi.setting = Some((i, param, v));
+            let setting = &mut self.midi.setting;
+            setting.retain(|s| (s.0, &s.1) != (i, &param));
+            if let Some(info) = auto::info(&self.now.session, owner, &param) {
+                self.status = format!("{}   •   {}", info.label(), info.scale.show(v));
+            }
+            setting.push((i, param, v));
             self.midi.rebuild_at = Some(Instant::now() + REST);
             return Ok(());
         }
-        let gesture = Some((self.now.id, target));
-        let fresh = self.midi.gesture != gesture || self.saved == self.now.id;
+        let gesture = Some((self.now.id, owner, param.clone()));
+        let fresh = self.midi.moved != gesture || self.saved == self.now.id;
         let base = fresh.then(|| self.now.clone());
         auto::write(&mut self.now.session, owner, &param, v)?;
         if let Some(base) = base {
             self.commit(base);
-            self.midi.gesture = gesture.map(|g| (self.now.id, g.1));
+            self.midi.moved = gesture.map(|g| (self.now.id, g.1, g.2));
         }
         if let Some(i) = auto::info(&self.now.session, owner, &param) {
             self.status = format!("{}   •   {}", i.label(), i.scale.show(v));
@@ -1810,6 +1959,7 @@ impl Studio {
         let busy = self.busy();
         if busy && !self.midi.busy {
             self.midi.gesture = None;
+            self.midi.moved = None;
         }
         self.midi.busy = busy;
         if let (Some(take), Some(play)) = (&mut self.midi.take, &self.play) {
@@ -1825,16 +1975,11 @@ impl Studio {
                 take.aligned = true;
             }
         }
-        let (events, connected, lost) = match &self.midi.input {
-            Some(input) => {
-                // Check first, so the final messages are still collected.
-                let connected = input.connected();
-                (input.drain(), connected, input.overflowed())
-            }
-            None => (vec![], true, false),
-        };
+        let events = self.control_messages();
+        let connected = self.control.lost.take().is_none();
+        let lost = self.control.ports.overflowed();
         let mut full = None;
-        if lost || !connected || self.midi.idle_cue.as_ref().is_some_and(|c| c.failed()) {
+        if lost || self.midi.idle_cue.as_ref().is_some_and(|c| c.failed()) {
             self.midi_silence();
         }
         if self.midi.monitor && self.play.is_none() && self.midi.idle_cue.is_none() {
@@ -1864,7 +2009,7 @@ impl Studio {
                 cue.effects(chain, seed, bpm);
             }
         }
-        for (at, message) in events {
+        for (at, message, slot) in events {
             if self.live.pads && !self.midi_recording() && !self.recording() && self.drag.is_none()
             {
                 if let LiveMidi::On {
@@ -1876,10 +2021,12 @@ impl Studio {
                     self.launch_pad((key - 36) as usize)?;
                 }
             }
-            if self.live.running {
+            let mine = self.hears(self.now.track, slot, message);
+            if self.live.running && self.hears(self.live_listener(), slot, message) {
                 self.live_midi(at, message);
             }
-            if self.midi.monitor {
+            if self.midi.monitor && mine {
+                self.control.external.thru(self.now.track, message);
                 if let Some(cue) = self
                     .play
                     .as_mut()
@@ -1894,7 +2041,7 @@ impl Studio {
             if self.live.running {
                 continue;
             }
-            if let Some(take) = &mut self.midi.take {
+            if let Some(take) = self.midi.take.as_mut().filter(|_| mine) {
                 let tick = take.tick(at);
                 if let Err(e) = take.recorder.event(tick, message) {
                     full.get_or_insert(e);
@@ -1906,7 +2053,7 @@ impl Studio {
                 value,
             } = message
             {
-                if self.sync.enabled() && channel == 15 && (16..32).contains(&control) {
+                if self.sync.enabled() && channel % 16 == 15 && (16..32).contains(&control) {
                     continue;
                 }
                 self.midi_control(control, value, at.elapsed())?;
@@ -1929,17 +2076,13 @@ impl Studio {
                 self.midi.rebuild_at = None;
                 if !self.live.running {
                     self.rebuild()?;
-                    if let Some((i, param, v)) = self.midi.setting.take() {
-                        self.midi_setting(i, &param, v)?;
-                    }
+                    self.midi_settings()?;
                 }
             }
         }
-        if !connected && self.midi.take.is_none() {
-            self.midi_silence();
-            self.sync.disconnect();
-            self.midi.input = None;
+        if !connected {
             self.midi.learning = false;
+            self.control_cancel_learn();
             anyhow::bail!("MIDI input disconnected. Recorded notes are kept");
         }
         if let Some(e) = full {
@@ -2046,7 +2189,7 @@ mod tests {
         let path = dir.path().join("in.mid");
         let mut seq = Sequence::new(90, 3);
         seq.toggle(BAR * 2, 50, BAR, 70)?;
-        write_sequence(&path, &seq)?;
+        write_sequence_as(&path, &seq, None)?;
         a.midi_drop(&path)?;
         assert_eq!(sequence(&a).notes, seq.notes);
         assert_eq!((sequence(&a).bars, sequence(&a).bpm), (3, 120));

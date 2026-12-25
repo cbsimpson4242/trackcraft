@@ -14,6 +14,8 @@ use std::{
 pub mod clip;
 #[path = "studio/commands.rs"]
 pub mod commands;
+#[path = "studio/control.rs"]
+mod control;
 #[path = "studio/controls.rs"]
 pub mod controls;
 #[path = "studio/edit.rs"]
@@ -160,6 +162,7 @@ struct Bounce {
 }
 pub struct Studio {
     desk: commands::Desk,
+    control: control::Control,
     bounce: Option<Bounce>,
     envelope: envelope::Editor,
     panel: Panel,
@@ -243,6 +246,7 @@ impl Studio {
         let count = session.tracks.len();
         Self {
             desk: Default::default(),
+            control: Default::default(),
             envelope: Default::default(),
             panel: Panel::default(),
             midi: Default::default(),
@@ -437,6 +441,7 @@ impl Studio {
     fn pause(&mut self) -> Result<()> {
         self.finish_write();
         self.sync.stop();
+        self.control.external.stop();
         self.dub_end();
         if let Some(mut p) = self.play.take() {
             let clock = p.clock();
@@ -462,6 +467,7 @@ impl Studio {
         }
         self.play = Some(self.open_output(opening)?);
         self.sync.play(self.play.as_ref().unwrap().clock());
+        self.control_play();
         self.live.base = Some(self.now.session.clone());
         self.status = "Playing   •   Space to pause".into();
         Ok(())
@@ -1044,6 +1050,7 @@ impl Studio {
                 self.mastering.active = false;
                 self.routes = false;
                 self.midi.close_fx();
+                self.control.page.open = None;
                 // What was under the pointer may have left with the old page.
                 self.hover = self.hover.filter(|h| matches!(h, Tab(_)));
                 if self.tab == Tab::Notes && [roll::INTRO, clip::INTRO].contains(&&*self.status) {

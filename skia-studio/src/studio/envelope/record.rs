@@ -152,7 +152,7 @@ impl Studio {
         self.envelope.pass.is_some()
     }
     /// The value a hand is giving a parameter.
-    pub(super) fn hand_on(&self, owner: Owner, param: &Param) -> Option<f32> {
+    pub(in crate::studio) fn hand_on(&self, owner: Owner, param: &Param) -> Option<f32> {
         let hands = &self.envelope.pass.as_ref()?.hands;
         let on = |h: &&Hand| h.owner == owner && h.param == *param;
         hands.iter().find(on).map(|h| h.value)

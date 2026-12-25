@@ -1,0 +1,98 @@
+// A TrackCraft controller profile.
+//
+// Copy this file to   ~/.config/trackcraft/controllers/my-controller.json
+// (or $XDG_CONFIG_HOME/trackcraft/controllers), change it, and choose it for
+// your port on the MIDI ports page. "Reload profiles" there reads it again.
+// Lines that begin with // are comments. Anything that a build does not know
+// is left out, and the ports page says how much that was.
+{
+  // Always 1. A file with a higher number needs a newer TrackCraft.
+  "format": 1,
+  "name": "Example controller",
+
+  // The profile is suggested for ports whose name contains one of these.
+  "match": ["Example Controller", "EXCTRL"],
+
+  // Keys that nothing below uses go on to the instrument.
+  "notes": true,
+
+  // The window of eight tracks: true moves it to the selected track, false
+  // leaves it to the bank buttons.
+  "follow": true,
+
+  // Messages that are sent when the port opens and closes, as hexadecimal
+  // bytes. Many controllers need one to switch to a mode for programs.
+  "hello": ["F0 7E 7F 06 01 F7"],
+  "goodbye": [],
+
+  "controls": [
+    // Eight knobs that send controllers 21 to 28 on channel 1. "count" makes
+    // several of one entry: the number goes up by one each time, and so does
+    // the place in the window or on the page. "step" sets another distance,
+    // and "per": "channel" counts channels in place of numbers.
+    { "send": { "cc": 21, "channel": 1 }, "count": 8, "do": "remote.value" },
+
+    // Faders. "takeover" is "pickup" unless you say "jump", which suits
+    // motors, or "scale". "light": "value" sends the position back to motors
+    // or rings of lights.
+    { "send": { "cc": 41 }, "count": 8, "do": "track.volume", "takeover": "scale" },
+    { "send": { "cc": 49 }, "do": "master.volume" },
+
+    // A knob without end. "reading" is "absolute", "twos" (1 up, 127 down),
+    // "offset" (65 up, 63 down), "signed" (1 up, 65 down), "toggle" or "hold".
+    { "send": { "cc": 60 }, "do": "jog", "reading": "signed" },
+
+    // Other messages: "fine" is a pair of controllers with 14 bits, named by
+    // the first; then "nrpn", "note", and "bend" or "pressure" with a channel.
+    { "send": { "bend": 1 }, "do": "track.pan", "index": 0 },
+
+    // Buttons with lights. "off" and "on" are the values for the light, which
+    // answers on the button's own number unless "to" names another message.
+    { "send": { "note": 16 }, "count": 8, "do": "track.mute",
+      "light": { "off": 0, "on": 127 } },
+    { "send": { "note": 24 }, "count": 8, "do": "track.solo",
+      "light": { "off": 0, "on": 127, "to": { "cc": 80 } } },
+    { "send": { "note": 94 }, "do": "transport.play", "light": { "on": 127 } },
+    { "send": { "note": 93 }, "do": "transport.stop" },
+
+    // Any action of the shortcuts page works by its lasting name.
+    { "send": { "note": 100 }, "do": "command.go.mixer" }
+  ],
+
+  // Everything that "do" can be:
+  //   transport.play  transport.stop  transport.record  transport.loop
+  //   transport.click  edit.undo  edit.redo  jog
+  //   master.volume
+  //   track.volume  track.pan  track.send.1 (to 8)  track.mute  track.solo
+  //   track.arm  track.select            on the window of eight tracks
+  //   bank.next  bank.previous  bank.right  bank.left
+  //   remote.value                       on the device in focus
+  //   remote.next  remote.previous  device.next  device.previous
+  //   grid.scene  grid.stop  grid.stop-all
+  //   grid.left  grid.right  grid.up  grid.down
+  //   command.<name>
+
+  // Pads that show and launch clips. "first" is the pad at the top left, and
+  // "across" and "down" are the distances to its neighbours.
+  "grids": [
+    {
+      "rows": 8, "columns": 8,
+      "send": { "note": 81, "channel": 1 },
+      "across": 1, "down": -10,
+      // Tracks go from left to right, or from top to bottom with "rows".
+      "tracks": "columns",
+      // The velocity that gives a pad its colour. An entry can also be
+      // { "value": 21, "channel": 3 } for devices that blink by channel.
+      "colors": {
+        "empty": 0, "armed": 7, "loaded": 1,
+        "queued": { "value": 21, "channel": 2 },
+        "playing": { "value": 21, "channel": 3 },
+        "recording": 5, "stopping": 9
+      }
+    }
+  ],
+
+  // Knobs for single parameters, as "Save in profile" on the mappings page
+  // writes them.
+  "mappings": []
+}

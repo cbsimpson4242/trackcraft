@@ -608,7 +608,7 @@ impl Studio {
         self.play.as_ref().context("Start the transport first")
     }
     /// Press or let go of a filled slot, as its launch mode has it.
-    fn slot_press(&mut self, i: usize, j: usize, down: bool) -> Result<()> {
+    pub(super) fn slot_press(&mut self, i: usize, j: usize, down: bool) -> Result<()> {
         let mut begun = false;
         if down {
             begun = self.live_start(Some((Some(i), j)))?;
@@ -650,7 +650,7 @@ impl Studio {
         self.live_status(&what);
         Ok(())
     }
-    fn halt(&mut self, track: Option<usize>) -> Result<()> {
+    pub(super) fn halt(&mut self, track: Option<usize>) -> Result<()> {
         let busy = |i| self.live.owns(i) || self.live.waiting(i).is_some() || self.taking(i);
         let any = match track {
             Some(i) => busy(i),
@@ -674,7 +674,7 @@ impl Studio {
         }
     }
     /// What Enter or a click does to a slot.
-    fn slot_act(&mut self, i: usize, j: usize) -> Result<()> {
+    pub(super) fn slot_act(&mut self, i: usize, j: usize) -> Result<()> {
         self.grid_focus(i, j);
         if self.live.take.as_ref().is_some_and(|t| t.is(i, j)) {
             return self.take_finish(true);

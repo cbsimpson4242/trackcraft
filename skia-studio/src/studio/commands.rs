@@ -19,7 +19,7 @@ use super::{
     envelope::{Control, Key as Curves, Part as Piece},
     keymap::{Chord, Keymap, ALT, ANY, CTRL, SHIFT},
     launch::{Key as Clips, Knob},
-    roll::Key as Note,
+    roll::{Key as Note, Way},
     *,
 };
 use crate::bridge::Tab as Page;
@@ -251,6 +251,7 @@ fn build(r: &mut Rows) {
     tracks(r);
     views(r);
     pages(r);
+    controllers(r);
     focus(r);
     help(r);
     notes(r);
@@ -271,6 +272,7 @@ fn transport(r: &mut Rows) {
     r.add("transport.stop", &["Home"], "Stop and rewind", "Stop and return to the start of the song", Do(Stop));
     r.add("transport.record", &["R"], "Record audio", "Start or finish a take on new tracks", Do(Record));
     r.add("transport.loop", &["L"], "Loop", "Repeat the arrangement while playing", Do(Loop));
+    r.add("transport.click", &["Ctrl+Shift+M"], "Metronome", "Hear every beat while playing. It stays out of exports", Run::Call(Studio::toggle_click));
 }
 #[rustfmt::skip]
 fn files(r: &mut Rows) {
@@ -360,6 +362,14 @@ fn pages(r: &mut Rows) {
         .when(|a| a.midi_recording().then_some(TAKING));
     r.add("go.instrument", &["Shift+F4"], "Go to instrument pages", "Sound settings, pads, samples and presets of this track's instrument", Call(Studio::open_instrument))
         .when(|a| a.midi_recording().then_some(TAKING).or_else(|| a.unplayed()));
+    r.add("go.ports", &["Ctrl+F9"], "Go to MIDI ports", "Every port with its roles, MPE zones and controller profile", Call(|a| a.open_control(control::pages::Kind::Ports)))
+        .when(|a| a.midi_recording().then_some(TAKING));
+    r.add("go.mappings", &["Ctrl+F5"], "Go to mappings", "Knobs, faders and buttons that move parameters", Call(|a| a.open_control(control::pages::Kind::Mappings)))
+        .when(|a| a.midi_recording().then_some(TAKING));
+    r.add("go.remotes", &["Ctrl+F7"], "Go to remote controls", "Eight knobs for the device in focus, page by page", Call(|a| a.open_control(control::pages::Kind::Remote)))
+        .when(|a| a.midi_recording().then_some(TAKING));
+    r.add("go.track-midi", &["Ctrl+F3"], "Go to track MIDI", "Where the notes of this track come from, and an instrument outside that plays them", Call(|a| a.open_control(control::pages::Kind::Track)))
+        .when(|a| a.midi_recording().then_some(TAKING));
     r.add("go.launch", &["F5"], "Go to Launch page", "Scenes, slot length, follow actions, MIDI pads and clock", tools(4));
     r.add("go.mix", &["F6"], "Go to Mix page", "Groups, room send, automation, inserts and plug-ins", tools(5));
     r.add("go.routing", &["Ctrl+F6"], "Go to buses and sends", "Buses, sends, sidechains, bus effects and meters", Call(Studio::open_routing));
@@ -370,6 +380,28 @@ fn pages(r: &mut Rows) {
     r.add("go.automation", &["F11"], "Go to automation page", "Curves for every parameter of a track, a clip or a bus", tools(10));
     r.add("go.automate", &["A"], "Automate focused control", "Show the curve of the control with the focus, or choose a parameter", Do(Auto(Piece::Focused)));
     r.add("go.patch", &["F12"], "Go to Patch page", "Modular instruments and effects", tools(11));
+}
+#[rustfmt::skip]
+fn controllers(r: &mut Rows) {
+    use Run::Call;
+    fn devices(a: &Studio) -> Option<&'static str> {
+        let t = a.now.session.tracks.get(a.now.track);
+        match t {
+            None => Some(NO_TRACKS),
+            Some(t) => control::remote::places(&t.lane).is_empty().then_some("This track has no devices"),
+        }
+    }
+    r.section("Controllers", Context::Global, 0);
+    r.add("midi.panic", &["Ctrl+Shift+P"], "All notes off", "Let go of every note, here and on instruments outside", Call(Studio::panic));
+    r.add("remote.next-page", &[], "Next remote page", "Put the eight knobs on the next page of the device", Call(|a| a.remote_turn(1))).when(devices);
+    r.add("remote.previous-page", &[], "Previous remote page", "Put the eight knobs on the page before", Call(|a| a.remote_turn(-1))).when(devices);
+    r.add("remote.next-device", &[], "Next remote device", "Put the eight knobs on the next device of the track", Call(|a| a.remote_device(1))).when(devices);
+    r.add("remote.previous-device", &[], "Previous remote device", "Put the eight knobs on the device before", Call(|a| a.remote_device(-1))).when(devices);
+    r.add("remote.take", &["Ctrl+Shift+A"], "Add focused control to remotes", "Put the control with the focus on a free knob of its device", Call(Studio::remote_take))
+        .when(|a| recording_or_live(a).or_else(|| a.focused_parameter().is_none().then_some("Move the focus to a control with a parameter first")));
+    r.add("control.learn", &["Ctrl+L"], "Learn focused control", "Bind the next knob that moves to the control with the focus", Call(Studio::learn_focused))
+        .when(|a| a.focused_parameter().is_none().then_some("Move the focus to a control with a parameter first")
+            .or_else(|| (!a.midi_ready_to_learn()).then_some("Choose a MIDI input on F4 first")));
 }
 #[rustfmt::skip]
 fn focus(r: &mut Rows) {
@@ -477,6 +509,30 @@ fn notes(r: &mut Rows) {
     r.add("notes.repeats-down", &["Shift+E"], "Fewer repeats", "Take away a repeat", N(Note::Operate(Change::Repeats(-1))));
     r.add("notes.condition-next", &["O"], "Next playing condition", "Play the selected notes on a first pass, a fill and so on", N(Note::Operate(Change::When(1))));
     r.add("notes.condition-previous", &["Shift+O"], "Previous playing condition", "Go back one playing condition", N(Note::Operate(Change::When(-1))));
+
+    r.section("Notes: expression", here, 0);
+    let w = |way| N(Note::Feel(way));
+    r.add("notes.lane-next", &["K"], "Next expression lane", "Show pitch, pressure, timbre, gain or pan of the selected notes over their life, or hide the lane", w(Way::Lane(1)));
+    r.add("notes.lane-previous", &["Shift+K"], "Previous expression lane", "Go through the expression lanes the other way", w(Way::Lane(-1)));
+    r.add("notes.point-next", &["W"], "Next point", "Choose the next point in the expression lane", w(Way::Pick(1)));
+    r.add("notes.point-previous", &["Shift+W"], "Previous point", "Choose the point before", w(Way::Pick(-1)));
+    r.add("notes.point-join-next", &["Alt+W"], "Add next point", "Keep the chosen points and add the next one", w(Way::Join(1)));
+    r.add("notes.point-join-previous", &["Alt+Shift+W"], "Add previous point", "Keep the chosen points and add the one before", w(Way::Join(-1)));
+    r.add("notes.point-add", &["U"], "Add point", "Add a point at the note cursor, or halfway from the chosen point to the next one", w(Way::Add));
+    r.add("notes.point-remove", &["Shift+U"], "Remove points", "Remove the chosen points from the curve", w(Way::Remove));
+    r.add("notes.curve-clear", &["Alt+U"], "Clear curve", "Remove the whole curve of the selected notes in this lane", w(Way::Clear));
+    r.add("notes.point-raise", &["B"], "Raise points", "Raise the chosen points, or the whole curve. Pitch moves by a semitone", w(Way::Raise(1)));
+    r.add("notes.point-lower", &["Shift+B"], "Lower points", "Lower the chosen points, or the whole curve", w(Way::Raise(-1)));
+    r.add("notes.point-raise-fine", &["Alt+B"], "Raise points slightly", "Raise the chosen points by 5 cents or a small step", w(Way::RaiseFine(1)));
+    r.add("notes.point-lower-fine", &["Alt+Shift+B"], "Lower points slightly", "Lower the chosen points by 5 cents or a small step", w(Way::RaiseFine(-1)));
+    r.add("notes.point-later", &["Z"], "Move points later", "Move the chosen points by a quarter of the grid", w(Way::Shift(1)));
+    r.add("notes.point-earlier", &["Shift+Z"], "Move points earlier", "Move the chosen points back by a quarter of the grid", w(Way::Shift(-1)));
+    r.add("notes.point-later-fine", &["Alt+Z"], "Move points slightly later", "Move the chosen points 5 ticks later", w(Way::ShiftFine(1)));
+    r.add("notes.point-earlier-fine", &["Alt+Shift+Z"], "Move points slightly earlier", "Move the chosen points 5 ticks earlier", w(Way::ShiftFine(-1)));
+    r.add("notes.curve-larger", &["X"], "Larger movement", "Scale the chosen points, or the whole curve, away from its rest", w(Way::Scale(1)));
+    r.add("notes.curve-smaller", &["Shift+X"], "Smaller movement", "Scale the chosen points, or the whole curve, towards its rest", w(Way::Scale(-1)));
+    r.add("notes.pitch-wider", &["Y"], "Wider pitch lane", "Show a larger range of pitch in the expression lane", w(Way::Span(1)));
+    r.add("notes.pitch-closer", &["Shift+Y"], "Closer pitch lane", "Show a smaller range of pitch in the expression lane", w(Way::Span(-1)));
 
     r.section("Notes: tools and view", here, 0);
     r.add("notes.grid-coarser", &["["], "Coarser note grid", "Use longer grid steps", N(Note::Grid(-1))).loose(SHIFT);
@@ -935,6 +991,12 @@ impl Studio {
             1 => Sheet::Takes,
             2 if self.elastic.active => Sheet::Stretch,
             2 => Sheet::Clip,
+            3 if self.control_page().is_some() => match self.control_page()? {
+                control::pages::Kind::Ports => Sheet::Ports,
+                control::pages::Kind::Mappings => Sheet::Mappings,
+                control::pages::Kind::Remote => Sheet::Remotes,
+                control::pages::Kind::Track => Sheet::TrackMidi,
+            },
             3 => match first {
                 Some("Note effects") => Sheet::NoteFx,
                 Some("Instrument") if self.panel.tools[0].label == "Page" => Sheet::Instrument,
@@ -1251,6 +1313,7 @@ impl Studio {
             Note::Paste if roll.clipboard() == 0 => Some("Copy notes first"),
             Note::Toggle if !roll.notes().iter().any(under) => Some("No note at the note cursor"),
             Note::Ramp if roll.count() < 2 => Some("Select two or more notes first"),
+            Note::Feel(way) => roll.feel_refusal(way),
             Note::Nudge(_)
             | Note::NudgeFine(_)
             | Note::Transpose(_)
@@ -1326,6 +1389,10 @@ impl Studio {
             Sheet::Master => self.open_mastering()?,
             Sheet::NoteFx => self.open_note_effects()?,
             Sheet::Instrument => self.open_instrument()?,
+            Sheet::Ports => self.open_control(control::pages::Kind::Ports)?,
+            Sheet::Mappings => self.open_control(control::pages::Kind::Mappings)?,
+            Sheet::Remotes => self.open_control(control::pages::Kind::Remote)?,
+            Sheet::TrackMidi => self.open_control(control::pages::Kind::Track)?,
             Sheet::Buses => self.open_routing()?,
             _ => {
                 self.action(Tab(Page::Tools(sheet.page())))?;

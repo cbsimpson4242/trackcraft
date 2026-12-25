@@ -124,6 +124,8 @@ enum Field {
     Project,
     /// Track and slot of a clip, or a scene without a track.
     Launch(Option<usize>, usize),
+    /// A page of remote controls, or one of its knobs.
+    Remote(bool),
 }
 struct Edit {
     field: Field,
@@ -548,6 +550,11 @@ impl Studio {
                     "Type a name • Backspace edits • Enter keeps it, also empty • Esc cancels",
                 )
             }
+            5 | 6 => (
+                Some(Field::Remote(mode == 6)),
+                self.remote_label(mode == 6),
+                "Type a name • Backspace edits • Enter renames • Esc cancels",
+            ),
             _ => anyhow::bail!("Unknown library page"),
         };
         if !self.library_active() {
@@ -597,6 +604,8 @@ impl Studio {
                 Field::Track(..) => ("Rename track", "Name", "Rename"),
                 Field::Launch(Some(_), _) => ("Rename clip", "Name", "Rename"),
                 Field::Launch(..) => ("Rename scene", "Name", "Rename"),
+                Field::Remote(false) => ("Rename page", "Name", "Rename"),
+                Field::Remote(true) => ("Rename knob", "Name", "Rename"),
                 _ => ("Rename project", "Name", "Rename"),
             };
             return vec![
@@ -1043,6 +1052,10 @@ impl Studio {
             Field::Launch(track, j) => {
                 self.library_close()?;
                 self.grid_rename(track, j, &text)?;
+            }
+            Field::Remote(knob) => {
+                self.library_close()?;
+                self.remote_rename(knob, &text)?;
             }
             Field::Project => {
                 let name = clean_name(&text)?;
