@@ -60,7 +60,7 @@ impl Studio {
         let m = &self.mix;
         let mut out = vec![tool(
             "Mix",
-            "Page",
+            "Page / Ctrl F6",
             if m.inserts { "Inserts" } else { "Routing" },
             false,
         )];

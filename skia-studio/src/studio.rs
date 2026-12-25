@@ -24,6 +24,8 @@ mod midi;
 mod mix;
 #[path = "studio/panels.rs"]
 mod panels;
+#[path = "studio/routing.rs"]
+mod routing;
 #[path = "studio/sound.rs"]
 mod sound;
 #[path = "studio/sync.rs"]
@@ -131,6 +133,8 @@ pub struct Studio {
     sync: sync::Sync,
     sound: sound::Editor,
     library: library::Library,
+    routing: routing::Editor,
+    routes: bool,
     mix: mix::MixState,
     live: launch::Live,
     now: Revision,
@@ -206,6 +210,8 @@ impl Studio {
             sync: Default::default(),
             sound: Default::default(),
             library: Default::default(),
+            routing: Default::default(),
+            routes: false,
             mix: Default::default(),
             live: Default::default(),
             now: Revision {
@@ -690,6 +696,12 @@ impl Studio {
         self.status = "Track added".into();
         Ok(())
     }
+    pub fn open_routing(&mut self) -> Result<()> {
+        self.action(Action::Tab(Tab::Tools(5)))?;
+        self.routes = true;
+        self.status = "Buses and sends   •   Page changes section   •   F6 closes routing".into();
+        Ok(())
+    }
     pub fn keyboard(&mut self, a: Action) -> Result<()> {
         let i = self.now.track;
         let slot = self.live.slot;
@@ -820,6 +832,7 @@ impl Studio {
             Save | Export => self.output(a == Save)?,
             Snap => self.snap = !self.snap,
             Tab(tab) => {
+                self.routes = false;
                 self.tab = tab;
                 self.panel.browser = None;
                 self.panel.focus = None;

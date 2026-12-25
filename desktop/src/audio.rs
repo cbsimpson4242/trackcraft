@@ -35,6 +35,7 @@ mod tests;
 mod notes;
 mod performance;
 pub mod plugins;
+pub mod routing;
 pub mod sound;
 mod stems;
 pub use performance::{automation as curve_value, Launch};
@@ -67,6 +68,8 @@ struct Source {
 }
 
 pub struct Graph {
+    router: Option<routing::Router>,
+    spans: Vec<(u64, usize, session::Section)>,
     sections: Vec<session::Section>,
     quantum: u32,
     end: u64,
@@ -78,7 +81,55 @@ pub struct Graph {
     master: f32,
 }
 
+/// Numbered groups and their ducking, from post-fader track signals.
+fn group_gains<'a>(
+    sources: &mut [Source],
+    envelope: &mut [f32; session::MAX_TRACKS],
+    frames: usize,
+    stem: impl Fn(usize) -> &'a [f32],
+) {
+    for i in 0..frames {
+        let mut groups = [[0f32; 2]; session::MAX_TRACKS];
+        for (j, source) in sources.iter().enumerate().filter(|(_, s)| s.bus) {
+            let stem = stem(j);
+            for ch in 0..2 {
+                groups[source.group][ch] += stem[2 * i + ch] * source.gain;
+            }
+        }
+        for (pair, env) in groups.iter().zip(envelope.iter_mut()) {
+            let peak = pair[0].abs().max(pair[1].abs());
+            let rate = if peak > *env { 0.01 } else { 0.0002 };
+            *env += rate * (peak - *env);
+        }
+        for source in sources.iter_mut() {
+            source.post[i] = if source.bus {
+                source.gain
+            } else if source.duck {
+                1. / (1. + 6. * envelope[source.group])
+            } else {
+                1.
+            };
+        }
+    }
+}
+
 impl Graph {
+    fn set_controls(&mut self, track: usize, controls: Controls) {
+        match &mut self.router {
+            Some(router) => router.set_controls(&mut self.mixer, track, controls),
+            None => {
+                self.mixer.set_controls(track, controls);
+            }
+        }
+    }
+    fn track_peak(&self, track: usize) -> f32 {
+        if let Some(router) = &self.router {
+            let [l, r] = router.level(track);
+            return l.max(r);
+        }
+        let stem = self.mixer.stem(track).unwrap();
+        stem.iter().fold(0f32, |max, v| max.max(v.abs()))
+    }
     pub fn new(s: &Session, start: u64, cycle: bool) -> Result<Self> {
         let end = s.end();
         ensure!(start < end, "Move the cursor inside the arrangement");
@@ -215,8 +266,14 @@ impl Graph {
             ceiling_db: None,
             range: None,
         };
-        let mixer = BlockMixer::prepare(&p, RATE, BLOCK, &vec![2; s.tracks.len()], 2, 1.)?;
+        let mut mixer = BlockMixer::prepare(&p, RATE, BLOCK, &vec![2; s.tracks.len()], 2, 1.)?;
+        let router = routing::Router::new(s, s.bpm)?;
+        if let Some(router) = &router {
+            router.prepare(&mut mixer);
+        }
         Ok(Self {
+            router,
+            spans: Vec::with_capacity(BLOCK),
             end,
 
             sections: s.sections(),
@@ -232,12 +289,48 @@ impl Graph {
 
     fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
         let sources = &mut self.sources;
+        let mut clock = self.cursor.clone();
         let pcm = self
             .mixer
             .process_timeline(&mut self.cursor, |track, span, dst| -> Result<()> {
                 sources[track].read(span, dst)
             })?;
         let frames = pcm.len() / 2;
+        if let Some(router) = &mut self.router {
+            router.load(&self.mixer, frames);
+            if self.routed {
+                group_gains(sources, &mut self.envelope, frames, |i| router.track(i));
+                for (i, source) in sources.iter().enumerate() {
+                    router.scale(i, &source.post);
+                }
+            }
+            // Bus effects follow the same loops and tempo sections as tracks.
+            self.spans.clear();
+            let mut left = frames;
+            while let Some(mut span) = clock.next_span(left) {
+                left -= (span.end - span.start) as usize;
+                while span.start < span.end {
+                    let at = span.start as u64;
+                    let section =
+                        self.sections[self.sections.partition_point(|s| s.frame <= at) - 1];
+                    let end = (span.end as u64).min(section.end);
+                    self.spans.push((at, (end - at) as usize, section));
+                    span.start = end as i64;
+                }
+            }
+            router.run(&self.spans, frames);
+            for (i, dst) in out.iter_mut().take(frames).enumerate() {
+                *dst = [0.; 2];
+                for j in (0..router.len()).filter(|&j| router.direct(j)) {
+                    let stem = router.stem(j);
+                    dst[0] += stem[2 * i];
+                    dst[1] += stem[2 * i + 1];
+                }
+                dst[0] *= self.master;
+                dst[1] *= self.master;
+            }
+            return Ok(frames);
+        }
         if !self.routed {
             for (dst, src) in out.iter_mut().zip(pcm.chunks_exact(2)) {
                 *dst = [src[0] * self.master, src[1] * self.master];
@@ -245,32 +338,16 @@ impl Graph {
             return Ok(frames);
         }
         // Post-fader key sums and gains are shared with the stem writer.
+        let mixer = &self.mixer;
+        group_gains(sources, &mut self.envelope, frames, |i| {
+            mixer.stem(i).unwrap()
+        });
         for (i, dst) in out.iter_mut().take(frames).enumerate() {
-            let mut groups = [[0f32; 2]; session::MAX_TRACKS];
-            for (j, source) in sources.iter().enumerate().filter(|(_, s)| s.bus) {
-                let stem = self.mixer.stem(j).unwrap();
-                for ch in 0..2 {
-                    groups[source.group][ch] += stem[2 * i + ch] * source.gain;
-                }
-            }
-            for (pair, env) in groups.iter().zip(&mut self.envelope) {
-                let peak = pair[0].abs().max(pair[1].abs());
-                let rate = if peak > *env { 0.01 } else { 0.0002 };
-                *env += rate * (peak - *env);
-            }
             *dst = [0.; 2];
-            for (j, source) in sources.iter_mut().enumerate() {
-                let stem = self.mixer.stem(j).unwrap();
-                let gain = if source.bus {
-                    source.gain
-                } else if source.duck {
-                    1. / (1. + 6. * self.envelope[source.group])
-                } else {
-                    1.
-                };
-                source.post[i] = gain;
+            for (j, source) in sources.iter().enumerate() {
+                let stem = mixer.stem(j).unwrap();
                 for ch in 0..2 {
-                    dst[ch] += stem[2 * i + ch] * gain;
+                    dst[ch] += stem[2 * i + ch] * source.post[i];
                 }
             }
             for channel in dst {
@@ -448,6 +525,7 @@ pub struct Playback {
     sections: Vec<session::Section>,
     quantum: u32,
     peaks: Arc<[AtomicU32]>,
+    routing: Arc<routing::Meters>,
     bpm: u32,
     stream: Option<Stream>,
     stats: Arc<Stats>,
@@ -471,6 +549,8 @@ impl Playback {
         let (ready, primed) = mpsc::sync_channel(1);
         let peaks: Arc<[AtomicU32]> = (0..s.tracks.len()).map(|_| AtomicU32::new(0)).collect();
         let meters = peaks.clone();
+        let routing = Arc::new(routing::Meters::default());
+        let routes = routing.clone();
         let snapshot = s.clone();
         let worker = thread::spawn(move || -> Result<()> {
             let mut _media = snapshot;
@@ -491,7 +571,7 @@ impl Playback {
                             }
                         }
                         Update::Strip(i, v) => {
-                            graph.mixer.set_controls(i, v);
+                            graph.set_controls(i, v);
                         }
                         Update::Launch(track, slot) => graph.queue(track, slot, &events),
                         Update::Master(v) => graph.master = v,
@@ -502,6 +582,11 @@ impl Playback {
                                     .cursor
                                     .seek(frame)
                                     .map_err(|_| anyhow!("Replacement cursor outside project"))?;
+                                if let (Some(new), Some(old)) =
+                                    (&mut replacement.router, &mut graph.router)
+                                {
+                                    new.adopt(old);
+                                }
                                 graph = *replacement;
                                 _media = media;
                             }
@@ -511,14 +596,9 @@ impl Playback {
                 let n = graph.block(&mut buf)?;
                 if n > 0 {
                     for (i, peak) in meters.iter().enumerate() {
-                        let value = graph
-                            .mixer
-                            .stem(i)
-                            .unwrap()
-                            .iter()
-                            .fold(0f32, |max, v| max.max(v.abs()));
-                        peak.fetch_max(value.to_bits(), Relaxed);
+                        peak.fetch_max(graph.track_peak(i).to_bits(), Relaxed);
                     }
+                    routes.publish(graph.router.as_ref());
                 }
                 for &frame in &buf[..n] {
                     tx.push(frame).expect("reserved block");
@@ -537,6 +617,7 @@ impl Playback {
         let mut p = Self {
             feedback: performance::Feedback::new(feedback),
             peaks,
+            routing,
             sections: s.sections(),
             quantum: s.quantum,
             slots: s
@@ -635,6 +716,11 @@ impl Playback {
         self.peaks
             .get(i)
             .map_or(0., |p| f32::from_bits(p.swap(0, Relaxed)))
+    }
+    /// Bus levels and sidechain gain reduction.
+    #[allow(dead_code)]
+    pub fn routing(&self) -> &routing::Meters {
+        &self.routing
     }
     pub fn meter(&self) -> (f32, u64) {
         (

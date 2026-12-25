@@ -81,6 +81,11 @@ pub enum Fx {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Lane {
+    #[serde(
+        default,
+        skip_serializing_if = "crate::audio::routing::Channel::is_default"
+    )]
+    pub routing: crate::audio::routing::Channel,
     #[serde(default)]
     pub sound: crate::audio::sound::Patch,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,6 +161,7 @@ pub struct Track {
 
 #[derive(Clone)]
 pub struct Session {
+    pub routing: crate::audio::routing::Routing,
     pub markers: Vec<Marker>,
     pub meter: u8,
     pub quantum: u32,
@@ -169,6 +175,11 @@ pub struct Session {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    #[serde(
+        default,
+        skip_serializing_if = "crate::audio::routing::Routing::is_default"
+    )]
+    routing: crate::audio::routing::Routing,
     #[serde(default)]
     markers: Vec<Marker>,
     #[serde(default = "common_time")]
@@ -193,6 +204,7 @@ impl Track {
             ..Clip::default()
         };
         let lane = Lane {
+            routing: Default::default(),
             has_appended_audio: false,
             sound: Default::default(),
             plugin: None,
@@ -390,6 +402,7 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             tracks: vec![],
+            routing: Default::default(),
             meter: 4,
             markers: vec![],
             bpm: 120,
@@ -470,6 +483,7 @@ impl Session {
             "Use a .tcs project filename"
         );
         let mut manifest = Manifest {
+            routing: self.routing.clone(),
             meter: self.meter,
             markers: self.markers.clone(),
             bpm: self.bpm,
@@ -521,6 +535,7 @@ impl Session {
                 && (30..=300).contains(&m.bpm)
                 && (0.0..=1.5).contains(&m.master)
                 && (0.0..=2.0).contains(&m.bus_gain)
+                && m.routing.valid()
                 && timing::valid(&m.markers)
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
                 && m.extra_groups.len() < MAX_TRACKS
@@ -529,6 +544,7 @@ impl Session {
             "Bad project settings"
         );
         let mut session = Self {
+            routing: m.routing,
             meter: m.meter,
             markers: m.markers,
             tracks: vec![],
@@ -545,6 +561,7 @@ impl Session {
                     && (0.0..=2.0).contains(&lane.volume)
                     && (-1.0..=1.0).contains(&lane.pan)
                     && lane.valid_studio_settings()
+                    && lane.routing.valid()
                     && lane.sound.valid()
                     && lane.group < MAX_TRACKS as u8
                     && lane.plugin.as_ref().is_none_or(|p| p.params().len() <= 256
@@ -608,6 +625,7 @@ impl Session {
             });
         }
         ensure!(input.read(&mut buf)? == 0, "Unexpected data after session");
+        crate::audio::routing::check(&session)?;
         Ok(session)
     }
 }

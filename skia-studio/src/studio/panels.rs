@@ -450,6 +450,7 @@ impl Studio {
             3 => self.midi_tools(),
             8 => self.timeline_tools(),
             6 => self.sound_tools(),
+            5 if self.routes => self.routing_tools(),
             5 => self.mix_tools(),
             4 => self.launch_tools(),
             7 => vec![
@@ -545,6 +546,8 @@ impl Studio {
             (3, k) => self.midi_tool(k, d)?,
             (8, k) => self.timeline_tool(k, d)?,
             (6, k) => self.sound_tool(k, d)?,
+            (5, k) if self.routes => self.routing_tool(k, d)?,
+            (5, 0) if d < 0 => self.open_routing()?,
             (5, k) => self.mix_tool(k, d)?,
             (4, k) => self.launch_tool(k, d)?,
             (0, 0) => self.new_session()?,

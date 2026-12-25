@@ -1,0 +1,1221 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Flexible mixer routing. `Routing` is the serializable set of buses,
+//! `Channel` one track's place in it, and `Router` their prepared runtime.
+//!
+//! A bus is a group when tracks or other buses output to it and a return when
+//! they send to it; it can be both. Outputs, sends and sidechain keys together
+//! form an acyclic graph, so every key is heard sample for sample without a
+//! block of delay, and playback and export agree. A `Router` allocates when it
+//! is built, never while processing.
+//!
+//! Signal order for a track is source, plugin, sound, inserts, room, sidechain
+//! dynamics, fader; for a bus it is inputs, effects, sidechain dynamics,
+//! fader. "Pre" taps sit just before the fader. Mute silences every tap. Solo
+//! silences what is not needed to hear the soloed channels, but never a key.
+#![allow(dead_code)] // Classic loads and plays routings but has no editor.
+use super::{sound, BLOCK};
+use crate::session::{Section, Session, RATE};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use trackcraft_native::{
+    dsp::pan_matrix,
+    mixer::{BlockMixer, Controls},
+};
+
+pub const MAX_BUSES: usize = 32;
+pub const MAX_SENDS: usize = 16;
+pub const MAX_GAIN: f32 = 2.;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Output {
+    #[default]
+    Master,
+    Bus(u16),
+    /// Heard only through sends or as a sidechain key.
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Send {
+    pub bus: u16,
+    pub level: f32,
+    pub pre: bool,
+}
+
+/// Tracks are identified by their `Channel::id`, which survives reordering.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Key {
+    #[default]
+    None,
+    Track(u16),
+    Bus(u16),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    /// Turn down while the key is above the threshold.
+    #[default]
+    Compress,
+    /// Turn down while the key is below the threshold.
+    Gate,
+}
+
+/// Gain control driven by another channel. Does nothing without a key.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Dynamics {
+    pub key: Key,
+    pub pre: bool,
+    pub mode: Mode,
+    pub threshold_db: f32,
+    pub ratio: f32,
+    /// Most gain reduction that can be applied.
+    pub range_db: f32,
+    pub attack_ms: f32,
+    pub release_ms: f32,
+}
+impl Default for Dynamics {
+    fn default() -> Self {
+        Self {
+            key: Key::None,
+            pre: false,
+            mode: Mode::Compress,
+            threshold_db: -24.,
+            ratio: 4.,
+            range_db: 24.,
+            attack_ms: 5.,
+            release_ms: 120.,
+        }
+    }
+}
+impl Dynamics {
+    // Range checks also reject NaN.
+    pub fn valid(&self) -> bool {
+        !matches!(self.key, Key::Track(0) | Key::Bus(0))
+            && (-60. ..=0.).contains(&self.threshold_db)
+            && (1. ..=20.).contains(&self.ratio)
+            && (0. ..=60.).contains(&self.range_db)
+            && (0.1..=200.).contains(&self.attack_ms)
+            && (1. ..=2000.).contains(&self.release_ms)
+    }
+    /// Steady gain reduction in dB for a key level in dBFS.
+    fn target(&self, level_db: f32) -> f32 {
+        let over = level_db - self.threshold_db;
+        match self.mode {
+            Mode::Compress => over.max(0.) * (1. - 1. / self.ratio),
+            Mode::Gate => (-over).max(0.) * (self.ratio - 1.),
+        }
+        .min(self.range_db)
+    }
+}
+
+fn valid_sends(sends: &[Send]) -> bool {
+    sends.len() <= MAX_SENDS
+        && sends.iter().enumerate().all(|(i, s)| {
+            s.bus != 0
+                && (0. ..=MAX_GAIN).contains(&s.level)
+                && sends[..i].iter().all(|x| x.bus != s.bus)
+        })
+}
+
+/// One track's routing. The default is the plain path to the master, along
+/// with whatever the older numbered groups do to it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Channel {
+    /// Zero until another channel uses this track as a sidechain key.
+    pub id: u16,
+    pub output: Output,
+    pub sends: Vec<Send>,
+    pub dynamics: Dynamics,
+}
+impl Channel {
+    pub fn valid(&self) -> bool {
+        self.output != Output::Bus(0) && valid_sends(&self.sends) && self.dynamics.valid()
+    }
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Bus {
+    /// Unique and never zero.
+    pub id: u16,
+    pub name: String,
+    pub output: Output,
+    pub gain: f32,
+    pub pan: f32,
+    pub mute: bool,
+    pub solo: bool,
+    pub sends: Vec<Send>,
+    pub effects: sound::Patch,
+    pub dynamics: Dynamics,
+}
+impl Default for Bus {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            name: String::new(),
+            output: Output::Master,
+            gain: 1.,
+            pan: 0.,
+            mute: false,
+            solo: false,
+            sends: vec![],
+            effects: Default::default(),
+            dynamics: Default::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Routing {
+    pub buses: Vec<Bus>,
+}
+impl Routing {
+    /// Bus references must resolve and must not loop. A sidechain key naming a
+    /// track may outlive that track and is then ignored.
+    pub fn valid(&self) -> bool {
+        let known = |id| self.index(id).is_some();
+        self.buses.len() <= MAX_BUSES
+            && self.buses.iter().enumerate().all(|(i, b)| {
+                b.id != 0
+                    && self.index(b.id) == Some(i)
+                    && b.name.chars().count() <= 80
+                    && match b.output {
+                        Output::Bus(id) => known(id),
+                        _ => true,
+                    }
+                    && match b.dynamics.key {
+                        Key::Bus(id) => known(id),
+                        _ => true,
+                    }
+                    && b.sends.iter().all(|s| known(s.bus))
+                    && valid_sends(&b.sends)
+                    && b.dynamics.valid()
+                    && b.effects.valid()
+                    && (0. ..=MAX_GAIN).contains(&b.gain)
+                    && (-1. ..=1.).contains(&b.pan)
+            })
+            && plan(self, &[]).is_ok()
+    }
+    pub fn is_default(&self) -> bool {
+        self.buses.is_empty()
+    }
+    pub fn index(&self, id: u16) -> Option<usize> {
+        self.buses.iter().position(|b| b.id == id)
+    }
+    pub fn bus(&self, id: u16) -> Option<&Bus> {
+        self.buses.iter().find(|b| b.id == id)
+    }
+    /// Add an empty bus feeding the master. Returns its identifier.
+    pub fn add(&mut self, name: &str) -> Result<u16> {
+        ensure!(self.buses.len() < MAX_BUSES, "Up to {MAX_BUSES} buses");
+        let id = (1..=u16::MAX).find(|id| self.index(*id).is_none()).unwrap();
+        self.buses.push(Bus {
+            id,
+            name: name.chars().take(80).collect(),
+            ..Bus::default()
+        });
+        Ok(id)
+    }
+}
+
+/// Reject loops that only appear once tracks and buses are put together.
+pub fn check(s: &Session) -> Result<()> {
+    let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
+    plan(&s.routing, &channels).map(|_| ())
+}
+
+/// Remove a bus. Whatever fed it now feeds its former output.
+pub fn remove_bus(s: &mut Session, id: u16) -> Result<()> {
+    let at = s.routing.index(id).context("Choose a bus")?;
+    let output = s.routing.buses.remove(at).output;
+    let repair = |out: &mut Output, sends: &mut Vec<Send>, dynamics: &mut Dynamics| {
+        if *out == Output::Bus(id) {
+            *out = output;
+        }
+        sends.retain(|s| s.bus != id);
+        if dynamics.key == Key::Bus(id) {
+            dynamics.key = Key::None;
+        }
+    };
+    for b in &mut s.routing.buses {
+        repair(&mut b.output, &mut b.sends, &mut b.dynamics);
+    }
+    for t in &mut s.tracks {
+        let c = &mut t.lane.routing;
+        repair(&mut c.output, &mut c.sends, &mut c.dynamics);
+    }
+    Ok(())
+}
+
+/// The sidechain key for a track, giving the track an identity if needed.
+pub fn track_key(s: &mut Session, track: usize) -> Result<Key> {
+    let now = s.tracks.get(track).context("Choose a track")?;
+    let taken = |id: u16, s: &Session| {
+        s.tracks
+            .iter()
+            .enumerate()
+            .any(|(i, t)| i != track && t.lane.routing.id == id)
+    };
+    let mut id = now.lane.routing.id;
+    if id == 0 || taken(id, s) {
+        // Skip identities that removed tracks have left behind in keys, so a
+        // stale key can never attach itself to a different track.
+        let stale = |id| {
+            let key = Key::Track(id);
+            s.tracks.iter().any(|t| t.lane.routing.dynamics.key == key)
+                || s.routing.buses.iter().any(|b| b.dynamics.key == key)
+        };
+        id = (1..=u16::MAX)
+            .find(|&id| !taken(id, s) && !stale(id))
+            .context("No free track identity")?;
+        s.tracks[track].lane.routing.id = id;
+    }
+    Ok(Key::Track(id))
+}
+
+/// Destination by node position: tracks first, then buses.
+#[derive(Clone, Copy, PartialEq)]
+enum Out {
+    Master,
+    Node(usize),
+    Off,
+}
+struct Links {
+    out: Out,
+    /// Destination, level and pre-fader tap.
+    sends: Vec<(usize, f32, bool)>,
+    key: Option<usize>,
+}
+
+/// Resolve references and find an order in which every input and key of a
+/// node is ready before the node itself. A track's reference to a missing bus
+/// falls back to the master, or is ignored for a send or key.
+fn plan(routing: &Routing, channels: &[&Channel]) -> Result<(Vec<Links>, Vec<usize>)> {
+    let first = channels.len();
+    let node = |id| routing.index(id).map(|i| first + i);
+    let link = |output: Output, sends: &[Send], d: &Dynamics| Links {
+        out: match output {
+            Output::Master => Out::Master,
+            Output::Off => Out::Off,
+            Output::Bus(id) => node(id).map_or(Out::Master, Out::Node),
+        },
+        sends: sends
+            .iter()
+            .filter_map(|s| Some((node(s.bus)?, s.level, s.pre)))
+            .collect(),
+        key: match d.key {
+            Key::None => None,
+            Key::Bus(id) => node(id),
+            Key::Track(id) => channels.iter().position(|c| id != 0 && c.id == id),
+        },
+    };
+    let links: Vec<_> = channels
+        .iter()
+        .map(|c| link(c.output, &c.sends, &c.dynamics))
+        .chain(
+            routing
+                .buses
+                .iter()
+                .map(|b| link(b.output, &b.sends, &b.dynamics)),
+        )
+        .collect();
+    let mut needs = vec![vec![]; links.len()];
+    for (i, l) in links.iter().enumerate() {
+        if let Out::Node(to) = l.out {
+            needs[to].push(i);
+        }
+        for s in &l.sends {
+            needs[s.0].push(i);
+        }
+        needs[i].extend(l.key);
+    }
+    let mut done = vec![false; links.len()];
+    let mut order = Vec::with_capacity(links.len());
+    while order.len() < links.len() {
+        let next = (0..links.len())
+            .find(|&i| !done[i] && needs[i].iter().all(|&n| done[n]))
+            .context("This routing would feed back into itself")?;
+        done[next] = true;
+        order.push(next);
+    }
+    Ok((links, order))
+}
+
+struct Node {
+    /// Bus identifier, zero for a track.
+    id: u16,
+    links: Links,
+    /// Fader handled here. Otherwise the mixer has already applied it.
+    fader: bool,
+    controls: Controls,
+    /// Fader matrix at the end of the last block, for smooth live changes.
+    gain: Option<[f32; 4]>,
+    rack: Option<(sound::Patch, sound::Rack)>,
+    dynamics: Dynamics,
+    /// Current gain reduction in dB.
+    reduction: f32,
+    open: bool,
+    open_sends: Vec<bool>,
+    pre: Vec<f32>,
+    post: Vec<f32>,
+    level: [f32; 2],
+    /// Deepest reduction in the last block, in dB.
+    worst: f32,
+}
+impl Node {
+    fn matrix(&self) -> [f32; 4] {
+        pan_matrix(self.controls.pan, 2).map(|x| (x * self.controls.volume) as f32)
+    }
+    fn fade(&mut self, frames: usize) {
+        let to = self.matrix();
+        let from = self.gain.replace(to).unwrap_or(to);
+        for (i, (y, x)) in self
+            .post
+            .chunks_exact_mut(2)
+            .zip(self.pre.chunks_exact(2))
+            .take(frames)
+            .enumerate()
+        {
+            let t = (i + 1) as f32 / frames as f32;
+            let m = |k: usize| {
+                if from[k] == to[k] {
+                    to[k]
+                } else {
+                    from[k] + (to[k] - from[k]) * t
+                }
+            };
+            y[0] = m(0) * x[0] + m(1) * x[1];
+            y[1] = m(2) * x[0] + m(3) * x[1];
+        }
+    }
+}
+
+pub(super) struct Router {
+    nodes: Vec<Node>,
+    order: Vec<usize>,
+    tracks: usize,
+    gains: [f32; BLOCK],
+    silence: [f32; BLOCK * 2],
+}
+
+impl Router {
+    /// None when nothing uses flexible routing, leaving the original mixer
+    /// path untouched.
+    pub fn new(s: &Session, bpm: u32) -> Result<Option<Self>> {
+        ensure!(
+            s.routing.valid() && s.tracks.iter().all(|t| t.lane.routing.valid()),
+            "Invalid routing"
+        );
+        let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
+        let (links, order) = plan(&s.routing, &channels)?;
+        if s.routing.buses.is_empty()
+            && links
+                .iter()
+                .all(|l| l.out == Out::Master && l.sends.is_empty() && l.key.is_none())
+        {
+            return Ok(None);
+        }
+        // Only tracks tapped before their fader need it moved out of the mixer.
+        let tracks = channels.len();
+        let mut early: Vec<_> = links.iter().map(|l| l.sends.iter().any(|s| s.2)).collect();
+        let dynamics: Vec<_> = channels
+            .iter()
+            .map(|c| c.dynamics)
+            .chain(s.routing.buses.iter().map(|b| b.dynamics))
+            .collect();
+        for (l, d) in links.iter().zip(&dynamics) {
+            if let (Some(k), true) = (l.key, d.pre) {
+                early[k] = true;
+            }
+        }
+        let mut nodes = Vec::with_capacity(links.len());
+        for (i, links) in links.into_iter().enumerate() {
+            let (controls, rack) = if i < tracks {
+                let l = &s.tracks[i].lane;
+                (
+                    Controls {
+                        volume: l.volume,
+                        pan: l.pan,
+                        mute: l.mute,
+                        solo: l.solo,
+                    },
+                    None,
+                )
+            } else {
+                let b = &s.routing.buses[i - tracks];
+                (
+                    Controls {
+                        volume: b.gain as f64,
+                        pan: b.pan as f64,
+                        mute: b.mute,
+                        solo: b.solo,
+                    },
+                    Some((b.effects.clone(), sound::Rack::new(&b.effects, bpm)?)),
+                )
+            };
+            nodes.push(Node {
+                id: i.checked_sub(tracks).map_or(0, |b| s.routing.buses[b].id),
+                open: true,
+                open_sends: vec![true; links.sends.len()],
+                links,
+                fader: i >= tracks || early[i],
+                controls,
+                gain: None,
+                rack,
+                dynamics: dynamics[i],
+                reduction: 0.,
+                pre: vec![0.; BLOCK * 2],
+                post: vec![0.; BLOCK * 2],
+                level: [0.; 2],
+                worst: 0.,
+            });
+        }
+        let mut router = Self {
+            nodes,
+            order,
+            tracks,
+            gains: [1.; BLOCK],
+            silence: [0.; BLOCK * 2],
+        };
+        router.solo();
+        Ok(Some(router))
+    }
+
+    /// Hand the mixer what it still does for each track: everything except
+    /// solo, and the fader where this router needs the signal ahead of it.
+    pub fn prepare(&self, mixer: &mut BlockMixer) {
+        for (i, n) in self.nodes[..self.tracks].iter().enumerate() {
+            mixer.set_controls(i, Self::strip(n));
+        }
+    }
+    fn strip(n: &Node) -> Controls {
+        let mut c = Controls {
+            solo: false,
+            ..n.controls
+        };
+        if n.fader {
+            (c.volume, c.pan) = (1., 0.);
+        }
+        c
+    }
+    pub fn set_controls(&mut self, mixer: &mut BlockMixer, i: usize, c: Controls) {
+        if i >= self.tracks {
+            return;
+        }
+        let solo = self.nodes[i].controls.solo != c.solo;
+        self.nodes[i].controls = c;
+        mixer.set_controls(i, Self::strip(&self.nodes[i]));
+        if solo {
+            self.solo();
+        }
+    }
+
+    /// Keep tails, envelopes and fader ramps across an edit where the same
+    /// processor continues.
+    pub fn adopt(&mut self, old: &mut Self) {
+        let mut pairs: Vec<_> = (0..self.tracks.min(old.tracks)).map(|i| (i, i)).collect();
+        for i in self.tracks..self.nodes.len() {
+            let id = self.nodes[i].id;
+            pairs.extend(old.nodes.iter().position(|n| id == n.id).map(|j| (i, j)));
+        }
+        for (i, j) in pairs {
+            let (new, old) = (&mut self.nodes[i], &mut old.nodes[j]);
+            if new.links.key.is_some() && old.links.key.is_some() {
+                new.reduction = old.reduction;
+            }
+            new.gain = old.gain;
+            if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
+                if a.0 == b.0 {
+                    std::mem::swap(&mut a.1, &mut b.1);
+                }
+            }
+        }
+    }
+
+    /// Work out which outputs and sends are heard while anything is soloed.
+    fn solo(&mut self) {
+        let any = self.nodes.iter().any(|n| n.controls.solo);
+        let count = self.nodes.len();
+        // Soloing a group solos what is in it.
+        let heard: Vec<bool> = (0..count)
+            .map(|mut i| loop {
+                if self.nodes[i].controls.solo {
+                    break true;
+                }
+                match self.nodes[i].links.out {
+                    Out::Node(to) => i = to,
+                    _ => break false,
+                }
+            })
+            .collect();
+        // Leads to a soloed bus, so must be fed even if not heard directly.
+        let mut wanted = heard.clone();
+        for &i in self.order.iter().rev() {
+            let l = &self.nodes[i].links;
+            wanted[i] |=
+                l.sends.iter().any(|s| wanted[s.0]) || matches!(l.out, Out::Node(to) if wanted[to]);
+        }
+        // Holds soloed signal, so must pass it on.
+        let mut holds = heard;
+        for &i in &self.order {
+            let n = &mut self.nodes[i];
+            n.open = !any || holds[i] || matches!(n.links.out, Out::Node(to) if wanted[to]);
+            for (open, s) in n.open_sends.iter_mut().zip(&n.links.sends) {
+                *open = !any || holds[i] || wanted[s.0];
+            }
+            if holds[i] {
+                if let Out::Node(to) = n.links.out {
+                    holds[to] = true;
+                }
+                for s in &n.links.sends {
+                    holds[s.0] = true;
+                }
+            }
+        }
+    }
+
+    /// Take this block's track signals from the mixer.
+    pub fn load(&mut self, mixer: &BlockMixer, frames: usize) {
+        let (tracks, buses) = self.nodes.split_at_mut(self.tracks);
+        for (i, n) in tracks.iter_mut().enumerate() {
+            let stem = &mixer.stem(i).unwrap()[..frames * 2];
+            n.pre[..frames * 2].copy_from_slice(stem);
+            if n.fader {
+                n.fade(frames);
+            } else {
+                n.post[..frames * 2].copy_from_slice(stem);
+            }
+        }
+        for n in buses {
+            n.pre[..frames * 2].fill(0.);
+        }
+    }
+    /// A track's post-fader signal as the older groups should see it.
+    pub fn track(&self, i: usize) -> &[f32] {
+        let n = &self.nodes[i];
+        if n.open {
+            &n.post
+        } else {
+            &self.silence
+        }
+    }
+    /// Apply the older group gain or ducking to a track.
+    pub fn scale(&mut self, i: usize, gains: &[f32; BLOCK]) {
+        for (f, g) in self.nodes[i].post.chunks_exact_mut(2).zip(gains) {
+            f[0] *= g;
+            f[1] *= g;
+        }
+    }
+
+    /// Run dynamics, buses and sends. `spans` are the timeline pieces of this
+    /// block, each inside one tempo section.
+    pub fn run(&mut self, spans: &[(u64, usize, Section)], frames: usize) {
+        for at in 0..self.order.len() {
+            let i = self.order[at];
+            let n = &mut self.nodes[i];
+            if let Some((_, rack)) = &mut n.rack {
+                let mut rest = &mut n.pre[..frames * 2];
+                for &(start, count, section) in spans {
+                    let (chunk, tail) = std::mem::take(&mut rest).split_at_mut(count * 2);
+                    rack.section(section);
+                    rack.process(chunk, start);
+                    rest = tail;
+                }
+            }
+            let keyed = n.links.key;
+            if let Some(k) = keyed {
+                self.detect(i, k, frames);
+            }
+            let n = &mut self.nodes[i];
+            if keyed.is_some() {
+                for (f, g) in n.pre.chunks_exact_mut(2).zip(&self.gains[..frames]) {
+                    f[0] *= g;
+                    f[1] *= g;
+                }
+                if i < self.tracks {
+                    for (f, g) in n.post.chunks_exact_mut(2).zip(&self.gains[..frames]) {
+                        f[0] *= g;
+                        f[1] *= g;
+                    }
+                }
+            }
+            if i >= self.tracks {
+                n.fade(frames);
+                if n.controls.mute {
+                    n.pre[..frames * 2].fill(0.);
+                    n.post[..frames * 2].fill(0.);
+                }
+            }
+            n.level = [0.; 2];
+            if n.open || n.open_sends.contains(&true) {
+                for f in n.post[..frames * 2].chunks_exact(2) {
+                    n.level[0] = n.level[0].max(f[0].abs());
+                    n.level[1] = n.level[1].max(f[1].abs());
+                }
+            }
+            self.feed(i, frames);
+        }
+    }
+    /// Fill `gains` for node `i` from the signal of node `k`.
+    fn detect(&mut self, i: usize, k: usize, frames: usize) {
+        let d = self.nodes[i].dynamics;
+        let mut reduction = self.nodes[i].reduction;
+        let mut worst = 0f32;
+        let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).exp();
+        // Attack is the reaction to a key, so it opens a gate.
+        let (mut up, mut down) = (pole(d.attack_ms), pole(d.release_ms));
+        if d.mode == Mode::Gate {
+            std::mem::swap(&mut up, &mut down);
+        }
+        let key = &self.nodes[k];
+        let key = if d.pre { &key.pre } else { &key.post };
+        for (g, f) in self.gains.iter_mut().zip(key[..frames * 2].chunks_exact(2)) {
+            let peak = f[0].abs().max(f[1].abs()).max(1e-6);
+            let target = d.target(20. * peak.log10());
+            reduction += (target - reduction) * if target > reduction { up } else { down };
+            if reduction < 1e-6 {
+                reduction = 0.;
+            }
+            worst = worst.max(reduction);
+            *g = 10f32.powf(-reduction / 20.);
+        }
+        self.nodes[i].reduction = reduction;
+        self.nodes[i].worst = worst;
+    }
+    fn feed(&mut self, i: usize, frames: usize) {
+        // Lend the buffers out so another node can be written. Moves only.
+        let pre = std::mem::take(&mut self.nodes[i].pre);
+        let post = std::mem::take(&mut self.nodes[i].post);
+        if let (Out::Node(to), true) = (self.nodes[i].links.out, self.nodes[i].open) {
+            for (y, x) in self.nodes[to].pre.iter_mut().zip(&post[..frames * 2]) {
+                *y += x;
+            }
+        }
+        for s in 0..self.nodes[i].links.sends.len() {
+            if !self.nodes[i].open_sends[s] {
+                continue;
+            }
+            let (to, level, early) = self.nodes[i].links.sends[s];
+            let tap = if early { &pre } else { &post };
+            for (y, x) in self.nodes[to].pre.iter_mut().zip(&tap[..frames * 2]) {
+                *y += x * level;
+            }
+        }
+        self.nodes[i].pre = pre;
+        self.nodes[i].post = post;
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+    /// Is this node one of the parts whose sum is the master?
+    pub fn direct(&self, i: usize) -> bool {
+        self.nodes[i].links.out == Out::Master
+    }
+    /// What the node passes to its output: silence when soloed away.
+    pub fn stem(&self, i: usize) -> &[f32] {
+        self.track(i)
+    }
+    pub fn level(&self, i: usize) -> [f32; 2] {
+        self.nodes[i].level
+    }
+    pub fn reduction(&self, i: usize) -> f32 {
+        self.nodes[i].worst
+    }
+    pub fn tracks(&self) -> usize {
+        self.tracks
+    }
+}
+
+/// Levels published by the playback worker with a steady fall, so readers of
+/// any frame rate see the same meter and never consume it.
+pub struct Meters {
+    buses: [[AtomicU32; 3]; MAX_BUSES],
+    tracks: [AtomicU32; crate::session::MAX_TRACKS],
+}
+impl Default for Meters {
+    fn default() -> Self {
+        Self {
+            buses: std::array::from_fn(|_| Default::default()),
+            tracks: std::array::from_fn(|_| Default::default()),
+        }
+    }
+}
+impl Meters {
+    fn hold(cell: &AtomicU32, value: f32) {
+        let fall = (-(BLOCK as f32) / (RATE as f32 * 0.25)).exp();
+        let held = f32::from_bits(cell.load(Relaxed)) * fall;
+        let next = if held < 1e-5 { value } else { value.max(held) };
+        cell.store(next.to_bits(), Relaxed);
+    }
+    pub(super) fn publish(&self, router: Option<&Router>) {
+        let tracks = router.map_or(0, Router::tracks);
+        for (i, cell) in self.tracks.iter().enumerate() {
+            let on = router.filter(|_| i < tracks);
+            Self::hold(cell, on.map_or(0., |r| r.reduction(i)));
+        }
+        for (i, cells) in self.buses.iter().enumerate() {
+            let on = router.filter(|r| tracks + i < r.len());
+            let [l, r] = on.map_or([0.; 2], |r| r.level(tracks + i));
+            let gr = on.map_or(0., |r| r.reduction(tracks + i));
+            for (cell, v) in cells.iter().zip([l, r, gr]) {
+                Self::hold(cell, v);
+            }
+        }
+    }
+    /// Left peak, right peak and gain reduction in dB, by bus position.
+    pub fn bus(&self, i: usize) -> [f32; 3] {
+        self.buses.get(i).map_or([0.; 3], |b| {
+            [0, 1, 2].map(|k| f32::from_bits(b[k].load(Relaxed)))
+        })
+    }
+    /// Sidechain gain reduction of a track in dB.
+    pub fn track(&self, i: usize) -> f32 {
+        self.tracks
+            .get(i)
+            .map_or(0., |t| f32::from_bits(t.load(Relaxed)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::{export, Graph};
+    use hound::{WavReader, WavWriter};
+    use std::{collections::BTreeMap, path::Path};
+    use tempfile::tempdir;
+
+    const LEN: usize = 6000;
+
+    /// Three tracks at constant, exactly representable levels.
+    fn fixture() -> Result<Session> {
+        let dir = tempdir()?;
+        let mut s = Session {
+            master: 1.,
+            ..Session::default()
+        };
+        for (i, level) in [0.5, 0.25, 0.125].into_iter().enumerate() {
+            let path = dir.path().join(format!("{i}.wav"));
+            let mut wav = WavWriter::create(&path, crate::session::spec())?;
+            for _ in 0..LEN {
+                wav.write_sample(level)?;
+                wav.write_sample(-level / 2.)?;
+            }
+            wav.finalize()?;
+            let mut t = crate::session::import(&path)?;
+            t.lane.volume = 1.;
+            s.tracks.push(t);
+        }
+        Ok(s)
+    }
+    fn render(s: &Session) -> Result<Vec<[f32; 2]>> {
+        let mut graph = Graph::new(s, 0, false)?;
+        let mut out = vec![];
+        let mut block = [[0.; 2]; BLOCK];
+        loop {
+            let n = graph.block(&mut block)?;
+            if n == 0 {
+                return Ok(out);
+            }
+            out.extend(&block[..n]);
+        }
+    }
+    fn send(bus: u16, level: f32, pre: bool) -> Send {
+        Send { bus, level, pre }
+    }
+    /// The whole render is one constant left level.
+    fn level(s: &Session) -> Result<f32> {
+        let out = render(s)?;
+        assert_eq!(out.len(), LEN);
+        assert!(
+            out.iter().all(|f| (f[0] - out[0][0]).abs() < 1e-6),
+            "not constant"
+        );
+        Ok(out[0][0])
+    }
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 1e-6, "{a} is not {b}");
+    }
+
+    #[test]
+    fn unused_routing_leaves_the_legacy_render_bit_exact() -> Result<()> {
+        let mut s = fixture()?;
+        s.master = 0.57;
+        s.bus_gain = 0.64;
+        s.tracks[0].lane.bus = true;
+        s.tracks[0].lane.pan = 0.3;
+        s.tracks[1].lane.duck = true;
+        s.tracks[1].lane.send = 0.2;
+        s.tracks[2].lane.volume = 0.71;
+        let before = render(&s)?;
+        assert!(Router::new(&s, 120)?.is_none());
+        s.tracks[2].lane.routing.id = 9;
+        assert!(Router::new(&s, 120)?.is_none());
+        // An idle bus runs the new path without moving a single sample.
+        s.routing.add("Idle")?;
+        assert!(Router::new(&s, 120)?.is_some());
+        assert_eq!(before, render(&s)?);
+        s.tracks[1].lane.solo = true;
+        let solo = render(&s)?;
+        s.routing.buses.clear();
+        assert_eq!(solo, render(&s)?);
+        Ok(())
+    }
+
+    #[test]
+    fn nested_groups_multiply_and_off_is_silent() -> Result<()> {
+        let mut s = fixture()?;
+        let outer = s.routing.add("Outer")?;
+        let inner = s.routing.add("Inner")?;
+        s.routing.buses[0].gain = 0.5;
+        s.routing.buses[1].gain = 0.25;
+        s.routing.buses[1].output = Output::Bus(outer);
+        s.tracks[0].lane.routing.output = Output::Bus(inner);
+        s.tracks[1].lane.routing.output = Output::Bus(outer);
+        near(level(&s)?, 0.5 * 0.125 + 0.25 * 0.5 + 0.125);
+        s.tracks[2].lane.routing.output = Output::Off;
+        near(level(&s)?, 0.0625 + 0.125);
+        s.routing.buses[1].mute = true;
+        near(level(&s)?, 0.125);
+        s.routing.buses[0].pan = 1.;
+        assert!(render(&s)?.iter().all(|f| f[0].abs() < 1e-6));
+        Ok(())
+    }
+
+    #[test]
+    fn sends_tap_before_or_after_the_fader() -> Result<()> {
+        let mut s = fixture()?;
+        s.tracks.truncate(1);
+        let first = s.routing.add("Return")?;
+        let second = s.routing.add("Second")?;
+        s.tracks[0].lane.volume = 0.5;
+        s.tracks[0].lane.routing.sends = vec![send(first, 0.5, false)];
+        near(level(&s)?, 0.25 + 0.125);
+        s.tracks[0].lane.routing.sends[0].pre = true;
+        near(level(&s)?, 0.25 + 0.25);
+        s.tracks[0].lane.volume = 0.;
+        near(level(&s)?, 0.25);
+        // A return can feed another return, also ahead of its own fader.
+        s.routing.buses[0].gain = 0.;
+        s.routing.buses[0].sends = vec![send(second, 2., true)];
+        near(level(&s)?, 0.5);
+        s.tracks[0].lane.mute = true;
+        near(level(&s)?, 0.);
+        Ok(())
+    }
+
+    #[test]
+    fn solo_keeps_the_path_and_the_sends_of_what_is_soloed() -> Result<()> {
+        let mut s = fixture()?;
+        let group = s.routing.add("Group")?;
+        let verb = s.routing.add("Return")?;
+        for t in &mut s.tracks[..2] {
+            t.lane.routing.output = Output::Bus(group);
+        }
+        s.tracks[0].lane.routing.sends = vec![send(verb, 0.5, false)];
+        s.tracks[2].lane.routing.sends = vec![send(verb, 1., false)];
+        near(level(&s)?, 0.75 + 0.25 + 0.125 + 0.125);
+        s.tracks[0].lane.solo = true;
+        near(level(&s)?, 0.5 + 0.25);
+        s.tracks[0].lane.solo = false;
+        s.routing.buses[0].solo = true;
+        near(level(&s)?, 0.75 + 0.25);
+        s.routing.buses[0].solo = false;
+        s.routing.buses[1].solo = true;
+        near(level(&s)?, 0.25 + 0.125);
+        Ok(())
+    }
+
+    #[test]
+    fn sidechain_compresses_gates_and_survives_reordering() -> Result<()> {
+        let mut s = fixture()?;
+        // Key silent for the first half, then full.
+        s.tracks[0].lane.clips[0].start = 3000;
+        s.tracks[0].lane.clips[0].len = 3000;
+        s.tracks[0].lane.routing.output = Output::Off;
+        s.tracks.truncate(2);
+        let key = track_key(&mut s, 0)?;
+        assert_eq!(track_key(&mut s, 0)?, key);
+        let set = Dynamics {
+            key,
+            threshold_db: -26.0206,
+            ratio: 2.,
+            attack_ms: 0.1,
+            release_ms: 1.,
+            ..Dynamics::default()
+        };
+        s.tracks[1].lane.routing.dynamics = set;
+        // The key is 20 dB over, so half of that comes off.
+        let out = render(&s)?;
+        assert!(out[..3000].iter().all(|f| f[0] == 0.25));
+        assert!(out[3000][0] < 0.25, "reacts on the key's first frame");
+        assert!((out[LEN - 1][0] - 0.25 * 10f32.powf(-0.5)).abs() < 1e-4);
+        // Soloing the ducked track still ducks it.
+        s.tracks[1].lane.solo = true;
+        assert_eq!(out, render(&s)?);
+        s.tracks[1].lane.solo = false;
+        s.tracks.swap(0, 1);
+        assert_eq!(out, render(&s)?);
+        s.tracks.swap(0, 1);
+        // Post-fader keys follow the fader and pre-fader keys do not.
+        s.tracks[0].lane.volume = 0.;
+        assert!(render(&s)?.iter().all(|f| f[0] == 0.25));
+        s.tracks[1].lane.routing.dynamics.pre = true;
+        assert_eq!(out, render(&s)?);
+        s.tracks[0].lane.volume = 1.;
+        s.tracks[1].lane.routing.dynamics = Dynamics {
+            mode: Mode::Gate,
+            ratio: 20.,
+            range_db: 60.,
+            ..set
+        };
+        let out = render(&s)?;
+        assert!(out[2999][0] < 0.0003 && out[LEN - 1][0] > 0.249);
+        // A bus can hold the dynamics, and a removed key simply lets go.
+        let bus = s.routing.add("Bass")?;
+        s.tracks[1].lane.routing = Channel {
+            output: Output::Bus(bus),
+            ..Channel::default()
+        };
+        s.routing.buses[0].dynamics = set;
+        assert!(render(&s)?[LEN - 1][0] < 0.08);
+        s.tracks.remove(0);
+        assert!(s.routing.valid());
+        near(level(&s)?, 0.25);
+        // The next key is a new identity, not the one left behind.
+        assert_ne!(track_key(&mut s, 0)?, key);
+        Ok(())
+    }
+
+    #[test]
+    fn loops_and_bad_values_are_refused() -> Result<()> {
+        let mut s = fixture()?;
+        let a = s.routing.add("A")?;
+        let b = s.routing.add("B")?;
+        s.routing.buses[0].output = Output::Bus(b);
+        assert!(s.routing.valid());
+        s.routing.buses[1].sends = vec![send(a, 0.5, false)];
+        assert!(!s.routing.valid() && Graph::new(&s, 0, false).is_err());
+        s.routing.buses[1].sends.clear();
+        s.routing.buses[0].dynamics.key = Key::Bus(a);
+        assert!(!s.routing.valid());
+        s.routing.buses[0].dynamics.key = Key::None;
+        // Each half is fine alone; together the track would key itself.
+        s.tracks[0].lane.routing.output = Output::Bus(a);
+        s.tracks[0].lane.routing.dynamics.key = Key::Bus(b);
+        assert!(s.routing.valid() && s.tracks[0].lane.routing.valid());
+        assert!(check(&s).is_err() && Graph::new(&s, 0, false).is_err());
+        s.tracks[0].lane.routing = Channel::default();
+        check(&s)?;
+
+        type Edit = fn(&mut Bus);
+        let bad: [Edit; 8] = [
+            |b| b.id = 0,
+            |b| b.gain = f32::NAN,
+            |b| b.gain = 2.1,
+            |b| b.pan = -1.1,
+            |b| b.output = Output::Bus(77),
+            |b| b.dynamics.ratio = 0.5,
+            |b| b.name = "x".repeat(81),
+            |b| b.sends = vec![send(b.id + 1, f32::INFINITY, false)],
+        ];
+        for edit in bad {
+            let mut r = s.routing.clone();
+            edit(&mut r.buses[0]);
+            assert!(!r.valid(), "{r:?}");
+        }
+        let c = Channel {
+            sends: vec![send(a, 0.1, false); 2],
+            ..Channel::default()
+        };
+        assert!(!c.valid());
+        assert!(serde_json::from_str::<Routing>(r#"{"buses":[{"typo":1}]}"#).is_err());
+        assert_eq!(serde_json::from_str::<Channel>("{}")?, Channel::default());
+        while s.routing.add("More").is_ok() {}
+        assert!(s.routing.buses.len() == MAX_BUSES && s.routing.valid());
+        Ok(())
+    }
+
+    #[test]
+    fn removing_a_group_reparents_what_fed_it() -> Result<()> {
+        let mut s = fixture()?;
+        let outer = s.routing.add("Outer")?;
+        let inner = s.routing.add("Inner")?;
+        s.routing.buses[1].output = Output::Bus(outer);
+        s.tracks[0].lane.routing.output = Output::Bus(inner);
+        s.tracks[1].lane.routing.sends = vec![send(inner, 1., false)];
+        s.tracks[1].lane.routing.dynamics.key = Key::Bus(inner);
+        remove_bus(&mut s, inner)?;
+        assert_eq!(s.tracks[0].lane.routing.output, Output::Bus(outer));
+        assert_eq!(s.tracks[1].lane.routing, Channel::default());
+        assert!(s.routing.valid() && remove_bus(&mut s, inner).is_err());
+        // A stray reference from a track plays through the master.
+        s.tracks[0].lane.routing.output = Output::Bus(500);
+        near(level(&s)?, 0.875);
+        Ok(())
+    }
+
+    /// Everything at once, with state in the effects and dynamics.
+    fn busy() -> Result<Session> {
+        let mut s = Session::demo()?;
+        s.master = 0.6;
+        for t in &mut s.tracks {
+            for c in &mut t.lane.clips {
+                c.len = 48_123;
+            }
+        }
+        let drums = s.routing.add("Drums")?;
+        let all = s.routing.add("All")?;
+        let verb = s.routing.add("Verb")?;
+        s.routing.buses[0].output = Output::Bus(all);
+        s.routing.buses[0].effects = sound::Patch::preset(0);
+        s.routing.buses[1].pan = -0.2;
+        s.routing.buses[1].sends = vec![send(verb, 0.2, true)];
+        s.routing.buses[2].effects = sound::Patch::preset(2);
+        s.tracks[0].lane.routing.output = Output::Bus(drums);
+        s.tracks[3].lane.routing.output = Output::Bus(drums);
+        s.tracks[1].lane.routing.output = Output::Bus(all);
+        s.tracks[2].lane.routing.sends = vec![send(verb, 0.4, true)];
+        s.tracks[0].lane.bus = true;
+        s.bus_gain = 0.8;
+        s.tracks[2].lane.duck = true;
+        let key = track_key(&mut s, 0)?;
+        s.tracks[1].lane.routing.dynamics.key = key;
+        s.routing.buses[2].dynamics.key = key;
+        s.timing(crate::session::Marker {
+            frame: 20_001,
+            bpm: 97,
+            meter: 3,
+        })?;
+        Ok(s)
+    }
+    fn read(dir: &Path) -> Result<BTreeMap<String, Vec<f32>>> {
+        let mut all = BTreeMap::new();
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.is_file() {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                let wav = WavReader::open(&path)?.into_samples::<f32>();
+                all.insert(name, wav.collect::<hound::Result<_>>()?);
+            }
+        }
+        Ok(all)
+    }
+
+    #[test]
+    fn stems_sum_to_the_master_and_the_project_reopens_identically() -> Result<()> {
+        let s = busy()?;
+        let dir = tempdir()?;
+        let master: Vec<f32> = render(&s)?.into_iter().flatten().collect();
+        assert!(master.iter().any(|x| x.abs() > 0.05));
+        let folder = dir.path().join("mix.stems");
+        export(&s, &folder)?;
+        let top = read(&folder)?;
+        let names: Vec<_> = top.keys().map(String::as_str).collect();
+        assert_eq!(names, ["03 Chords.wav", "B02 All.wav", "B03 Verb.wav"]);
+        for (i, x) in master.iter().enumerate() {
+            let sum: f32 = top.values().map(|v| v[i]).sum();
+            assert!((x - sum).abs() < 1e-5, "sample {i}: {x} {sum}");
+        }
+        let inside = read(&folder.join("Grouped"))?;
+        assert_eq!(inside.len(), 4);
+        assert!(inside
+            .values()
+            .all(|v| v.len() == master.len() && v.iter().any(|x| *x != 0.)));
+
+        let path = dir.path().join("mix.tcs");
+        s.save(&path, false)?;
+        let open = Session::open(&path)?;
+        assert_eq!(open.routing, s.routing);
+        for (a, b) in open.tracks.iter().zip(&s.tracks) {
+            assert_eq!(a.lane, b.lane);
+        }
+        let again: Vec<f32> = render(&open)?.into_iter().flatten().collect();
+        assert!(again == master);
+        Ok(())
+    }
+
+    #[test]
+    fn looping_blocks_stay_finite_and_meter_every_bus() -> Result<()> {
+        let s = busy()?;
+        let mut graph = Graph::new(&s, s.end() - 100, true)?;
+        let mut block = [[0.; 2]; BLOCK];
+        let meters = Meters::default();
+        for _ in 0..400 {
+            assert_eq!(graph.block(&mut block)?, BLOCK);
+            assert!(block.iter().flatten().all(|x| x.is_finite()));
+            meters.publish(graph.router.as_ref());
+        }
+        for i in 0..3 {
+            assert!(meters.bus(i)[0] > 0.001 && meters.bus(i)[1] > 0.001);
+        }
+        assert!(meters.track(1) > 0.5 && meters.bus(2)[2] > 0.5);
+        assert_eq!(meters.track(0), 0.);
+        assert_eq!((meters.bus(3), meters.bus(99)), ([0.; 3], [0.; 3]));
+        let held = meters.bus(0)[0];
+        meters.publish(None);
+        assert!(meters.bus(0)[0] > 0.9 * held && meters.bus(0)[0] < held);
+        Ok(())
+    }
+
+    #[test]
+    fn live_faders_ramp_and_edits_keep_reverb_tails() -> Result<()> {
+        let mut s = fixture()?;
+        s.tracks.truncate(1);
+        let bus = s.routing.add("Return")?;
+        s.tracks[0].lane.routing.sends = vec![send(bus, 1., true)];
+        s.routing.buses[0].gain = 0.;
+        let mut graph = Graph::new(&s, 0, false)?;
+        let mut block = [[0.; 2]; BLOCK];
+        graph.block(&mut block)?;
+        let mut c = Controls {
+            volume: 0.,
+            pan: 0.,
+            mute: false,
+            solo: false,
+        };
+        graph.set_controls(0, c);
+        graph.block(&mut block)?;
+        assert!(block.windows(2).all(|w| (w[0][0] - w[1][0]).abs() < 0.003));
+        near(block[BLOCK - 1][0], 0.);
+        graph.block(&mut block)?;
+        assert!(block.iter().all(|f| f[0] == 0.));
+        c.volume = 1.;
+        graph.set_controls(0, c);
+        graph.block(&mut block)?;
+        near(block[BLOCK - 1][0], 0.5);
+
+        // The same reverb continues when an unrelated setting changes.
+        s.routing.buses[0].gain = 1.;
+        s.routing.buses[0].effects = sound::Patch::preset(2);
+        s.tracks[0].lane.routing.output = Output::Off;
+        let mut graph = Graph::new(&s, 0, false)?;
+        for _ in 0..15 {
+            graph.block(&mut block)?;
+        }
+        let edited = |keep: bool, graph: &mut Graph| -> Result<f32> {
+            let mut s = s.clone();
+            s.tracks[0].lane.mute = true;
+            s.routing.buses[0].gain = 0.9;
+            let mut next = Graph::new(&s, 15 * BLOCK as u64, false)?;
+            if keep {
+                let old = graph.router.as_mut().unwrap();
+                next.router.as_mut().unwrap().adopt(old);
+            }
+            let mut block = [[0.; 2]; BLOCK];
+            next.block(&mut block)?;
+            Ok(block.iter().map(|f| f[0].abs()).fold(0., f32::max))
+        };
+        assert_eq!(edited(false, &mut graph)?, 0.);
+        assert!(edited(true, &mut graph)? > 0.001);
+        Ok(())
+    }
+}
