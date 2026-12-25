@@ -33,6 +33,15 @@ pub struct Expression {
     pub cents: i16,
     pub slide: i16,
     pub pressure: i8,
+    /// Brightness for instruments that have one, and how hard the key is
+    /// leaned on by the end. Omitted when unused, like the operators.
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub timbre: i8,
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub touch: i8,
+}
+fn nothing(x: &i8) -> bool {
+    *x == 0
 }
 impl Expression {
     pub(super) fn valid(self) -> bool {
@@ -40,6 +49,8 @@ impl Expression {
             && self.cents.unsigned_abs() <= 200
             && self.slide.unsigned_abs() <= 1200
             && self.pressure.unsigned_abs() <= 100
+            && self.timbre.unsigned_abs() <= 100
+            && (0..=100).contains(&self.touch)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -278,6 +289,16 @@ pub(crate) struct Strike {
     inside: bool,
     pub key: u8,
     gain: f32,
+    /// A live bend: frames gained so far, more per frame, and since when.
+    bend: (f64, f64, u64),
+}
+impl Strike {
+    /// Bend by so many semitones from a frame on.
+    pub fn bend(&mut self, at: u64, semitones: f32) {
+        let (gained, rate, since) = self.bend;
+        let gained = gained + (at - since) as f64 * rate;
+        self.bend = (gained, 2f64.powf(semitones as f64 / 12.) - 1., at);
+    }
 }
 
 fn noise(i: u64, key: u8) -> f32 {
@@ -288,7 +309,7 @@ fn noise(i: u64, key: u8) -> f32 {
 }
 
 // Exponential decay rate per second for General MIDI percussion keys.
-fn decay(key: u8) -> f32 {
+pub(crate) fn decay(key: u8) -> f32 {
     match key {
         35 | 36 => 11.,
         37 | 42 | 44 => 60.,
@@ -298,7 +319,7 @@ fn decay(key: u8) -> f32 {
         _ => 9.,
     }
 }
-fn drum(key: u8, i: u64) -> f32 {
+pub(crate) fn drum(key: u8, i: u64) -> f32 {
     use std::f32::consts::TAU;
     let t = i as f32 / RATE as f32;
     let hiss = || (noise(i + 1, key) - noise(i, key)) * 0.5;
@@ -383,6 +404,7 @@ impl<'a> Tone<'a> {
             inside: self.inside && self.kind != Instrument::Drums && cue.until.is_some(),
             key: cue.key,
             gain: cue.velocity as f32 / 127.,
+            bend: (0., 0., cue.frame),
         };
         // A fade inside the note has to know where the note will end.
         if let Some(until) = cue.until.filter(|_| s.inside) {
@@ -413,6 +435,10 @@ impl<'a> Tone<'a> {
             let t = (i as f64 / duration).min(1.);
             // Integral of a linear frequency ramp. Sustain the final pitch on release.
             let time = tuning * (i as f64 * (1. + bend * t) - 0.5 * duration * bend * t * t);
+            let time = match s.bend {
+                (0., 0., _) => time,
+                (gained, rate, since) => time + gained + (at - since) as f64 * rate,
+            };
             let mut env = s.gain;
             if !s.inside || s.stop < s.gate {
                 env *= ((s.stop - at) as f32 / 48.).min(1.);

@@ -41,6 +41,7 @@ mod device_tests;
 mod tests;
 
 pub mod audition;
+pub mod instruments;
 pub mod mastering;
 pub mod modular;
 mod notes;

@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The instrument collection.
+//!
+//! Every instrument is a list of parameters with stable ids and a kind of
+//! voice. The rest is shared. [`Allocator`] turns note events into orders for
+//! voices: it steals, chokes, glides and lets notes ring. A [`Voice`] follows
+//! its orders and nothing else, so it sounds the same wherever it plays:
+//!
+//! * [`Host`] plays voices from live events, in the audio callback or in the
+//!   mixing thread. It frees and allocates nothing after it is built.
+//! * [`Score`] knows all events beforehand. It renders voices on several
+//!   threads, and only those that an edit has changed.
+//!
+//! Everything runs at 48 kHz. A voice looks at slow changes every
+//! [`dsp::TICK`] frames of its own life, and starts and ends on any frame, so
+//! the size of a block changes nothing.
+use crate::session::{self, sequence::Sequence, RATE};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ops::Deref,
+    sync::{Arc, OnceLock},
+};
+
+mod analog;
+mod classic;
+mod drums;
+pub mod dsp;
+mod operators;
+mod organ;
+mod params;
+mod presets;
+mod sampler;
+mod score;
+mod voices;
+pub mod zones;
+pub use drums::{place as pad_place, ENGINES, KNOBS, PADS, SAMPLE};
+pub use params::{Group, Layout, Param, Unit};
+pub use presets::factory;
+pub use sampler::{key_of, Zone, MAX_ZONES};
+pub use score::Score;
+pub use voices::{Act, Curve, Curves, Event, Host, Lane, MAX_VOICES};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    Polysynth,
+    Fm,
+    Wavetable,
+    Phase,
+    Organ,
+    Sampler,
+    Drums,
+}
+impl Kind {
+    pub const ALL: [Self; 7] = [
+        Self::Polysynth,
+        Self::Fm,
+        Self::Wavetable,
+        Self::Phase,
+        Self::Organ,
+        Self::Sampler,
+        Self::Drums,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Polysynth => "Polysynth",
+            Self::Fm => "FM synth",
+            Self::Wavetable => "Wavetable",
+            Self::Phase => "Phase synth",
+            Self::Organ => "Organ",
+            Self::Sampler => "Multi sampler",
+            Self::Drums => "Drum machine",
+        }
+    }
+    /// Every parameter in order. The order may grow; ids stay.
+    pub fn layout(self) -> &'static Layout {
+        static ALL: [OnceLock<Layout>; 7] = [const { OnceLock::new() }; 7];
+        ALL[self as usize].get_or_init(|| match self {
+            Self::Polysynth => Layout::new(analog::POLYSYNTH),
+            Self::Wavetable => Layout::new(analog::WAVETABLE),
+            Self::Fm => Layout::new(operators::FM),
+            Self::Phase => Layout::new(operators::PHASE),
+            Self::Organ => Layout::new(organ::GROUPS),
+            Self::Sampler => Layout::new(sampler::GROUPS),
+            Self::Drums => drums::layout(),
+        })
+    }
+}
+
+/// One pad of the drum machine, apart from its parameters.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pad {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Position of its sample in the track's bank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<u16>,
+}
+
+/// An instrument with its settings, as a project keeps it. Samples are kept
+/// beside the track and named here by position.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Stored", into = "Stored")]
+pub struct Patch {
+    pub kind: Kind,
+    pub name: String,
+    values: Vec<f32>,
+    pub zones: Vec<Zone>,
+    pub pads: Vec<Pad>,
+}
+/// Only values that differ from their defaults are written, by id.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    kind: Kind,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    name: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    values: BTreeMap<String, f32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    zones: Vec<Zone>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pads: Vec<Pad>,
+}
+impl From<Patch> for Stored {
+    fn from(p: Patch) -> Self {
+        let layout = p.kind.layout();
+        let values = (0..layout.len())
+            .filter(|&i| p.values[i] != layout.param(i).default)
+            .map(|i| (layout.id(i), p.values[i]))
+            .collect();
+        Self {
+            kind: p.kind,
+            name: p.name,
+            values,
+            zones: p.zones,
+            pads: p.pads,
+        }
+    }
+}
+impl TryFrom<Stored> for Patch {
+    type Error = anyhow::Error;
+    fn try_from(s: Stored) -> Result<Self> {
+        let mut p = Self::new(s.kind);
+        for (id, value) in s.values {
+            let i = s.kind.layout().find(&id);
+            let i = i.with_context(|| format!("Unknown instrument parameter {id}"))?;
+            ensure!(
+                s.kind.layout().param(i).holds(value),
+                "Instrument parameter {id} is out of range"
+            );
+            p.values[i] = value;
+        }
+        (p.name, p.zones, p.pads) = (s.name, s.zones, s.pads);
+        ensure!(
+            p.name.chars().count() <= 80
+                && p.zones.len() <= MAX_ZONES
+                && p.zones.iter().all(Zone::valid)
+                && p.pads.len() <= PADS
+                && p.pads.iter().all(|x| x.name.chars().count() <= 80),
+            "Bad instrument settings"
+        );
+        Ok(p)
+    }
+}
+impl Patch {
+    pub fn new(kind: Kind) -> Self {
+        let layout = kind.layout();
+        Self {
+            kind,
+            name: String::new(),
+            values: (0..layout.len()).map(|i| layout.param(i).default).collect(),
+            zones: vec![],
+            pads: vec![],
+        }
+    }
+    pub fn values(&self) -> &[f32] {
+        &self.values
+    }
+    pub fn at(&self, i: usize) -> f32 {
+        self.values.get(i).copied().unwrap_or(0.)
+    }
+    /// Keeps the value inside the range of the parameter.
+    pub fn put(&mut self, i: usize, value: f32) {
+        if let Some(x) = self.values.get_mut(i) {
+            *x = self.kind.layout().param(i).fit(value);
+        }
+    }
+    pub fn get(&self, id: &str) -> Option<f32> {
+        self.kind.layout().find(id).map(|i| self.values[i])
+    }
+    /// False if there is no such parameter.
+    pub fn set(&mut self, id: &str, value: f32) -> bool {
+        let i = self.kind.layout().find(id);
+        i.inspect(|&i| self.put(i, value)).is_some()
+    }
+    pub(crate) fn with(mut self, values: &[(&str, f32)]) -> Self {
+        for (id, value) in values {
+            assert!(self.set(id, *value), "{id}");
+        }
+        self
+    }
+    pub fn pad(&self, i: usize) -> Pad {
+        self.pads.get(i).cloned().unwrap_or_default()
+    }
+    pub fn pad_mut(&mut self, i: usize) -> &mut Pad {
+        if self.pads.len() <= i {
+            self.pads.resize(i + 1, Pad::default());
+        }
+        &mut self.pads[i]
+    }
+    /// The first key of the drum machine, which plays pad 1.
+    pub fn base(&self) -> u8 {
+        self.get("kit.base").unwrap_or(36.) as u8
+    }
+    /// The pad a key plays.
+    pub fn pad_of(&self, key: u8) -> Option<usize> {
+        let i = key.checked_sub(self.base())? as usize;
+        (self.kind == Kind::Drums && i < PADS).then_some(i)
+    }
+    /// What a pad is called: its own name, or what it plays.
+    pub fn pad_name(&self, i: usize) -> String {
+        let pad = self.pad(i);
+        if !pad.name.is_empty() {
+            return pad.name;
+        }
+        let engine = self.get(&format!("pad{:02}.engine", i + 1)).unwrap_or(0.);
+        ENGINES[engine as usize % ENGINES.len()].into()
+    }
+    /// Samples that are used, for a check against the bank.
+    fn samples(&self) -> impl Iterator<Item = u16> + '_ {
+        let pads = self.pads.iter().filter_map(|p| p.sample);
+        self.zones.iter().map(|z| z.sample).chain(pads)
+    }
+    /// Whether this patch can play from sources of these lengths in frames.
+    pub fn fits(&self, sources: &[u64]) -> bool {
+        self.samples().all(|i| (i as usize) < sources.len())
+            && self
+                .zones
+                .iter()
+                .all(|z| z.end <= sources[z.sample as usize])
+    }
+}
+
+/// Interleaved stereo frames of one sample, in memory or in its file.
+#[derive(Clone)]
+pub enum Wave {
+    Memory(Arc<[f32]>),
+    File(Arc<dyn Deref<Target = [f32]> + Send + Sync>),
+}
+impl Deref for Wave {
+    type Target = [f32];
+    fn deref(&self) -> &[f32] {
+        match self {
+            Self::Memory(x) => x,
+            Self::File(x) => x,
+        }
+    }
+}
+
+/// Settings in the units that voices work with.
+#[allow(clippy::large_enum_variant)]
+enum Set {
+    Analog(analog::Set),
+    Operators(operators::Set),
+    Organ(organ::Set),
+    Sampler(sampler::Set),
+    Drums(Box<drums::Set>),
+    Classic(Box<classic::Set>),
+}
+/// A patch made ready to play.
+pub struct Program {
+    kind: Option<Kind>,
+    values: Vec<f32>,
+    /// Sets this track's random choices apart from other tracks.
+    pub seed: u32,
+    bpm: f32,
+    waves: Vec<Wave>,
+    set: Set,
+}
+impl Program {
+    pub fn new(patch: &Patch, waves: Vec<Wave>, seed: u32, bpm: u32) -> Result<Self> {
+        let frames: Vec<_> = waves.iter().map(|w| w.len() as u64 / 2).collect();
+        ensure!(patch.fits(&frames), "Missing sample for this instrument");
+        dsp::tables();
+        let (values, bpm) = (patch.values.clone(), bpm as f32);
+        let set = match patch.kind {
+            Kind::Polysynth => Set::Analog(analog::Set::new(false)),
+            Kind::Wavetable => Set::Analog(analog::Set::new(true)),
+            Kind::Fm => Set::Operators(operators::Set::new(false)),
+            Kind::Phase => Set::Operators(operators::Set::new(true)),
+            Kind::Organ => Set::Organ(Default::default()),
+            Kind::Sampler => Set::Sampler(sampler::Set::new(&patch.zones)),
+            Kind::Drums => Set::Drums(Box::new(drums::Set::new(&patch.pads))),
+        };
+        let mut out = Self {
+            kind: Some(patch.kind),
+            values,
+            seed,
+            bpm,
+            waves,
+            set,
+        };
+        out.refresh();
+        Ok(out)
+    }
+    /// One of the three instruments that came before the collection.
+    pub(crate) fn classic(seq: &Sequence, voice: session::Voice, source: Wave) -> Self {
+        Self {
+            kind: None,
+            values: vec![],
+            seed: 0,
+            bpm: seq.bpm as f32,
+            waves: vec![source],
+            set: Set::Classic(Box::new(classic::Set::new(seq, voice))),
+        }
+    }
+    pub fn kind(&self) -> Option<Kind> {
+        self.kind
+    }
+    /// Turn one parameter while voices play. Allocates nothing, except for a
+    /// wavetable that nothing has used yet.
+    pub fn set(&mut self, i: usize, value: f32) {
+        let Some(kind) = self.kind else { return };
+        if let Some(x) = self.values.get_mut(i) {
+            *x = kind.layout().param(i).fit(value);
+            self.refresh();
+        }
+    }
+    fn refresh(&mut self) {
+        let mut r = params::Reader::new(&self.values, self.bpm);
+        match &mut self.set {
+            Set::Analog(s) => s.read(&mut r),
+            Set::Operators(s) => s.read(&mut r),
+            Set::Organ(s) => s.read(&mut r),
+            Set::Sampler(s) => s.read(&mut r),
+            Set::Drums(s) => s.read(&mut r),
+            Set::Classic(_) => {}
+        }
+    }
+    fn rules(&self) -> voices::Rules {
+        match &self.set {
+            Set::Analog(s) => s.rules,
+            Set::Operators(s) => s.rules,
+            Set::Organ(s) => s.rules(),
+            Set::Sampler(s) => s.rules,
+            _ => voices::Rules {
+                bend: 2.,
+                ..Default::default()
+            },
+        }
+    }
+    /// What happens to the sum of all voices.
+    pub fn finish(&self, out: &mut [[f32; 2]]) {
+        let soft = match &self.set {
+            Set::Drums(s) => s.soft,
+            Set::Classic(_) => true,
+            _ => false,
+        };
+        if soft {
+            out.iter_mut().for_each(|y| *y = y.map(f32::tanh));
+        }
+    }
+    /// Longest time a note rings after its key comes up.
+    pub fn tail(&self) -> u64 {
+        match &self.set {
+            Set::Classic(s) => s.tail(&self.waves[0]),
+            Set::Drums(s) => s.tail(&self.waves),
+            Set::Sampler(s) => s.tail(&self.waves),
+            Set::Analog(s) => s.amp.release as u64 + 1,
+            Set::Operators(s) => s.tail(),
+            Set::Organ(s) => s.release as u64 + 1,
+        }
+    }
+}
+
+/// Whether a source file can be used from where it is. Longer ones are read
+/// through the page cache instead of a copy in memory.
+pub fn copied(frames: u64) -> bool {
+    frames <= RATE as u64 * 60
+}
+
+/// Ids and settings for tools that list or automate parameters.
+pub fn list(patch: &Patch) -> impl Iterator<Item = (String, &'static Param, f32)> + '_ {
+    let layout = patch.kind.layout();
+    (0..layout.len()).map(move |i| (layout.id(i), layout.param(i), patch.values[i]))
+}
+
+type Index = HashMap<String, usize>;
+
+#[cfg(test)]
+mod tests;

@@ -42,6 +42,7 @@ fn sequence(kind: Instrument) -> Sequence {
                 cents: i as i16 * 9 - 30,
                 slide: if i % 3 == 1 { 700 } else { 0 },
                 pressure: i as i8 * 12 - 40,
+                ..Default::default()
             },
             ops: Default::default(),
         })
