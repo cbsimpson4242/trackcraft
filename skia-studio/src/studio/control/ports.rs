@@ -671,6 +671,10 @@ pub mod memory {
             let mut all = self.0.lock().unwrap();
             all.get_mut(id).unwrap().sent.extend(bytes);
         }
+        /// Bytes from the device that nobody has read yet.
+        pub fn pending(&self, id: &str) -> usize {
+            self.0.lock().unwrap()[id].sent.len()
+        }
         /// Every byte the device has been sent since the last call.
         pub fn take(&self, id: &str) -> Vec<u8> {
             self.packets(id).into_iter().flat_map(|p| p.1).collect()

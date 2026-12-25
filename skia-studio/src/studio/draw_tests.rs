@@ -322,3 +322,208 @@ fn every_layout_and_panel_works_at_every_size() -> Result<()> {
     }
     Ok(())
 }
+
+/// The inspector and the mixer list the newer devices and the patch, switch
+/// them, and open the page of each, whichever layout is on show.
+#[test]
+fn newer_devices_and_patches_are_listed_switched_and_opened() -> Result<()> {
+    use crate::audio::automation::{Owner, Param};
+    use crate::audio::{
+        modular,
+        sound::{self, Kind as Sound},
+    };
+    use inspector::Field;
+    let kinds = [Sound::EqPlus, Sound::Split, Sound::DelayPlus];
+    for kind in [Kind::Arrange, Kind::Edit, Kind::Mix] {
+        for size in ALL {
+            let mut a = stage()?;
+            let t = 2;
+            let mut rack = sound::Patch {
+                enabled: true,
+                ..Default::default()
+            };
+            for kind in kinds {
+                rack.insert(None, sound::Module::new(kind))?;
+            }
+            rack.nest(1, 0, sound::Module::new(Sound::Saturator))?;
+            let l = &mut a.now.session.tracks[t].lane;
+            assert!(l.folder != 0, "it lies in a folder");
+            l.modular = modular::Patch::preset(3);
+            l.sound = rack;
+            let bus = a.now.session.routing.buses[0].id;
+            let effects = &mut a.now.session.routing.buses[0].effects;
+            effects.enabled = true;
+            effects.insert(None, sound::Module::new(Sound::ReverbPlus))?;
+            a.show_track(t)?;
+            a.arrange.on = arrange::On::Tracks;
+            a.layout_show(kind)?;
+            look(&mut a, size);
+            inside(&a, size);
+            // Every device has a row, those inside splits as well.
+            let l = &a.now.session.tracks[t].lane;
+            let ids: Vec<u16> = (0..4).map(|i| l.sound.module(i).unwrap().id).collect();
+            let place = |a: &Studio, f: Field| {
+                let found = a.inspector.rows.iter().position(|r| r.field == f);
+                found.unwrap_or_else(|| panic!("no row for {f:?}"))
+            };
+            for (k, &id) in ids.iter().enumerate() {
+                a.inspector.at = place(&a, Field::Module(id));
+                a.inspector.focus = true;
+                a.inspect_adjust(1, false)?;
+                assert!(!a.now.session.tracks[t].lane.sound.module(k).unwrap().on);
+                a.action(Undo)?;
+                look(&mut a, size);
+                a.inspector.at = place(&a, Field::Module(id));
+                a.inspector.focus = true;
+                a.perform(commands::index("inspector.open"))?;
+                look(&mut a, size);
+                inside(&a, size);
+                assert!(a.device_open(), "{kind:?} {k}");
+                assert_eq!(a.viewer.shown[0].module.id, id);
+                assert!(a
+                    .hits
+                    .iter()
+                    .any(|h| h.action == Device(device::Part::Plot)));
+                a.layout_show(kind)?;
+                a.show_track(t)?;
+                a.arrange.on = arrange::On::Tracks;
+                look(&mut a, size);
+            }
+            a.inspector.at = place(&a, Field::Patch);
+            a.inspector.focus = true;
+            a.inspect_adjust(1, false)?;
+            assert!(!a.now.session.tracks[t].lane.modular.enabled);
+            a.action(Undo)?;
+            look(&mut a, size);
+            a.inspector.at = place(&a, Field::Patch);
+            a.inspector.focus = true;
+            a.inspect_open()?;
+            look(&mut a, size);
+            inside(&a, size);
+            let canvas = Action::Patch(patch::Part::Canvas);
+            assert!(a.patch_ready() && a.hits.iter().any(|h| h.action == canvas));
+
+            // The same from the mixer, for the track and for the folder's bus.
+            a.layout_show(kind)?;
+            a.action(Action::Tab(Tab::Mixer))?;
+            look(&mut a, size);
+            let n = |a: &Studio, lane: fn(&mixer::Lane, u16) -> bool, id: u16| {
+                let mut all = a.mixer.strips.iter();
+                all.position(|s| lane(&s.lane, id)).unwrap()
+            };
+            let mine = |l: &mixer::Lane, id: u16| *l == mixer::Lane::Track(id as usize);
+            let its = |l: &mixer::Lane, id: u16| matches!(l, mixer::Lane::Folder(_, b) if *b == id);
+            let at = n(&a, mine, t as u16);
+            let names: Vec<&str> = a.mixer.strips[at]
+                .inserts
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect();
+            let want = ["Patch", kinds[0].name(), kinds[1].name(), kinds[2].name()];
+            assert_eq!(names[..4], want);
+            a.mixer_select(at)?;
+            a.mixer.spot = mixer::Spot::Insert(0);
+            a.mixer_do(mixer::Key::Bypass)?;
+            assert!(!a.now.session.tracks[t].lane.modular.enabled);
+            a.action(Undo)?;
+            a.mixer.spot = mixer::Spot::Insert(3);
+            a.mixer_do(mixer::Key::Open)?;
+            look(&mut a, size);
+            assert!(a.device_open());
+            assert_eq!(a.viewer.shown[0].module.kind, Sound::DelayPlus);
+            a.action(Action::Tab(Tab::Mixer))?;
+            look(&mut a, size);
+            a.mixer_select(at)?;
+            a.mixer.spot = mixer::Spot::Insert(0);
+            a.mixer_do(mixer::Key::Open)?;
+            assert!(a.patch_ready());
+            a.action(Action::Tab(Tab::Mixer))?;
+            look(&mut a, size);
+            // The strip with the keys lends its parameter to learning.
+            let at = n(&a, mine, t as u16);
+            a.mixer_select(at)?;
+            a.mixer.spot = mixer::Spot::Pan;
+            assert!(a.mixer_ready());
+            let learned = a.focused_parameter();
+            assert_eq!(learned, Some((Owner::Track(t), Param::Balance)));
+            let at = n(&a, its, bus);
+            a.mixer_select(at)?;
+            a.mixer.spot = mixer::Spot::Volume;
+            assert_eq!(
+                a.focused_parameter(),
+                Some((Owner::Bus(bus), Param::Volume))
+            );
+            a.mixer.spot = mixer::Spot::Insert(0);
+            a.mixer_do(mixer::Key::Open)?;
+            look(&mut a, size);
+            inside(&a, size);
+            assert_eq!(a.viewer.shown[0].module.kind, Sound::ReverbPlus);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn newer_pages_fit_every_layout_with_and_without_the_inspector() -> Result<()> {
+    use crate::audio::{
+        modular,
+        sound::{self, Kind as Sound},
+    };
+    use control::pages::Kind as Page;
+    for size in ALL {
+        let mut a = stage()?;
+        let t = 2;
+        let l = &mut a.now.session.tracks[t].lane;
+        l.modular = modular::Patch::preset(0);
+        l.sound.enabled = true;
+        l.sound.insert(None, sound::Module::new(Sound::EqPlus))?;
+        a.show_track(t)?;
+        for kind in [Kind::Arrange, Kind::Edit] {
+            a.layout_show(kind)?;
+            for side in [true, false] {
+                if a.layout.side_open() != side {
+                    a.layout_side()?;
+                }
+                for page in [Page::Ports, Page::Mappings, Page::Remote, Page::Track] {
+                    a.open_control(page)?;
+                    look(&mut a, size);
+                    inside(&a, size);
+                    assert!(a.hits.iter().any(|h| matches!(h.action, Tool(_))));
+                }
+                a.open_device(0)?;
+                look(&mut a, size);
+                inside(&a, size);
+                find(&a, Device(device::Part::Plot));
+                a.action(Action::Tab(Tab::Tools(11)))?;
+                a.patch.full = false;
+                for full in [false, true] {
+                    if full {
+                        a.patch_key(patch::Key::Full, false)?;
+                    }
+                    look(&mut a, size);
+                    look(&mut a, size);
+                    inside(&a, size);
+                    find(&a, Action::Patch(patch::Part::Canvas));
+                    // Whole or not, the row of projects stays.
+                    let tab = find(&a, Action::Project(Row::Tab(0)));
+                    assert!(tab.y + tab.h <= crate::workspace::TOP);
+                }
+                a.patch_key(patch::Key::Full, false)?;
+                a.action(Action::Tab(Tab::Notes))?;
+                look(&mut a, size);
+                inside(&a, size);
+                a.action(Action::Tab(Tab::Devices))?;
+                look(&mut a, size);
+                inside(&a, size);
+            }
+        }
+        // In the mixer's own layout none of them has the keys.
+        a.action(Action::Tab(Tab::Tools(11)))?;
+        a.patch_key(patch::Key::Load, false)?;
+        a.layout_show(Kind::Mix)?;
+        look(&mut a, size);
+        inside(&a, size);
+        assert!(!a.patch_ready() && !a.typing() && a.mixer_ready());
+    }
+    Ok(())
+}

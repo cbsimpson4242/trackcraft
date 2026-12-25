@@ -66,7 +66,12 @@ impl Rig {
     }
     fn send_from(&mut self, id: &str, bytes: &[u8]) -> Result<()> {
         self.desk.send(id, bytes);
-        // The input thread looks every two milliseconds.
+        // The input thread looks every two milliseconds, or later on a machine
+        // that is busy with other things.
+        let began = Instant::now();
+        while self.desk.pending(id) > 0 && began.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
         std::thread::sleep(Duration::from_millis(12));
         self.tick()
     }
@@ -1648,5 +1653,231 @@ fn a_recorded_return_keeps_the_input_it_is_on() -> Result<()> {
     for k in [14, 15] {
         assert!(a.control_tool(k, 1).is_err());
     }
+    Ok(())
+}
+
+// ------------------------------------------------------------ several projects
+
+/// Ports, what was learned for every project and the clock belong to the
+/// program. What was learned for one project stays there, and comes back with
+/// it.
+#[test]
+fn tabs_share_the_ports_and_keep_the_mappings_of_their_projects() -> Result<()> {
+    let ports = [("keys", "Keys"), ("clock", "Clock"), ("synth", "Synth")];
+    let mut r = Rig::new(Studio::new(None)?, &ports)?;
+    r.control.ports.setup_mut("keys").roles.surface = true;
+    r.control.ports.setup_mut("clock").roles.clock_out = true;
+    r.control.ports.setup_mut("synth").roles.instrument = true;
+    r.tick()?;
+    let learn = |r: &mut Rig, scope, cc: u8, p: Param| -> Result<()> {
+        r.control.scope = scope;
+        r.learn(Owner::Track(0), p, 1)?;
+        r.send_from("keys", &[0xb0, cc, 9])?;
+        r.control.fresh = None;
+        let spots = r.mapping_spots();
+        let new = spots.iter().rfind(|s| s.scope == scope).unwrap().clone();
+        r.mapping_change(&new, |m| m.takeover = Takeover::Jump);
+        Ok(())
+    };
+    learn(&mut r, Scope::Project, 20, Param::Volume)?;
+    learn(&mut r, Scope::Global, 21, Param::Room)?;
+    r.send_from("keys", &[0xb0, 20, 100])?;
+    let set = 100. / 127.;
+    near(at(&r, 0, &Param::Volume), set);
+    let opened = r.control.opened.clone();
+    let has_clock = |bytes: &[u8]| bytes.contains(&0xf8);
+    r.play()?;
+    r.run(10_000)?;
+    r.pause()?;
+    assert!(has_clock(&r.back_from("clock")));
+    // Something is being learned here when the other project comes.
+    r.learn(Owner::Track(0), Param::Tremolo, 1)?;
+
+    r.action(New)?;
+    assert_eq!((r.tab_count(), r.now.session.tracks.len()), (2, 0));
+    assert!(
+        r.control_learning().is_none() && r.learned(Owner::Track(0), &Param::Tremolo).0 == "Learn"
+    );
+    r.tick()?;
+    let mut t = Studio::new(None)?.now.session.tracks[0].clone();
+    // It has notes for an instrument outside.
+    t = session::Track {
+        lane: session::Lane {
+            midi: session::control::Midi {
+                output: Some(Output {
+                    port: "synth".into(),
+                    ..Output::default()
+                }),
+                ..Default::default()
+            },
+            ..outside(vec![note(0, 60, BAR)], Output::default())?
+                .now
+                .session
+                .tracks[0]
+                .lane
+                .clone()
+        },
+        ..t
+    };
+    r.add_track(t)?;
+    r.tick()?;
+    assert_eq!(r.control.opened, opened, "every port stayed open");
+    assert!(r.control.ports.active() && r.sync.enabled());
+    // The control of the other project does nothing here, and the one that
+    // works everywhere does.
+    assert!(r.now.session.mappings.is_empty());
+    let before = at(&r, 0, &Param::Volume);
+    r.send_from("keys", &[0xb0, 20, 3, 0xb0, 21, 127])?;
+    assert_eq!(at(&r, 0, &Param::Volume), before);
+    near(at(&r, 0, &Param::Room), 1.);
+    learn(&mut r, Scope::Project, 20, Param::Balance)?;
+    r.send_from("keys", &[0xb0, 20, 127])?;
+    near(at(&r, 0, &Param::Balance), 1.);
+    // It leads the clock and plays the instrument from here.
+    r.play()?;
+    r.run(48_000)?;
+    assert!(has_clock(&r.back_from("clock")));
+    assert!(keys(&r.back_from("synth")).contains(&(0, 60, 100)));
+
+    // Back again, in the middle of it: the note is let go, the first project
+    // is as it was, and its own mapping works again.
+    r.tab_step(-1)?;
+    r.tick()?;
+    r.run(480)?;
+    let last = keys(&r.back_from("synth"));
+    assert_eq!(last.last().map(|k| k.2), Some(0), "{last:?}");
+    near(at(&r, 0, &Param::Volume), set);
+    assert_eq!(r.now.session.mappings.len(), 1);
+    r.send_from("keys", &[0xb0, 20, 64])?;
+    near(at(&r, 0, &Param::Volume), 64. / 127.);
+    assert_eq!(r.control.global.len(), 1);
+    assert_eq!(r.control.opened, opened);
+    // The mapping is in the file of the project it was learned in.
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("a.tcs");
+    r.now.session.save(&path, false)?;
+    r.open_project(&path)?;
+    assert_eq!((r.tab_count(), r.now.session.mappings.len()), (3, 1));
+    r.send_from("keys", &[0xb0, 20, 0])?;
+    near(at(&r, 0, &Param::Volume), 0.);
+    // Closing tabs leaves everything open, too.
+    r.saved = r.now.id;
+    let here = r.tabs().iter().position(|t| t.shown).unwrap();
+    r.tab_close(here)?;
+    r.tick()?;
+    assert_eq!((r.tab_count(), r.control.opened.clone()), (2, opened));
+    Ok(())
+}
+
+/// From a note to the files, as a person would go: a note that bends on one of
+/// the newer instruments, inside a folder, a device that a learned knob moves,
+/// another project in between, and then the mix and its stems.
+#[test]
+fn a_bent_note_a_learned_knob_and_a_look_elsewhere_end_in_stems_that_add_up() -> Result<()> {
+    use crate::audio::{
+        instruments::{Kind as Instrument, Patch},
+        sound::{Kind as Sound, Module},
+    };
+    let mut r = Rig::new(Studio::new(None)?, &[("keys", "Keys")])?;
+    r.control.ports.setup_mut("keys").roles.surface = true;
+    r.tick()?;
+    let mut n = note(0, 57, BAR);
+    n.expression
+        .draw(Lane::Pitch, vec![(0, 0), (LIFE / 4, 0), (LIFE / 2, 1200)]);
+    let mut seq = session::Sequence::new(120, 1);
+    seq.notes = vec![n];
+    seq.play_with(Patch::new(Instrument::Wavetable).with(&[
+        ("amp_env.attack", 0.),
+        ("amp_env.sustain", 100.),
+        ("filter.cutoff", 20_000.),
+        ("filter.envelope", 0.),
+    ]));
+    let t = session::sequence::instrument_track("Bend".into(), seq, 0, vec![])?;
+    r.add_track(t)?;
+    let i = r.now.track;
+    let base = r.now.clone();
+    let l = &mut r.now.session.tracks[i].lane;
+    l.sound.enabled = true;
+    l.sound.insert(None, Module::new(Sound::Saturator))?;
+    let id = l.sound.module(0).context("device")?.id;
+    r.commit(base);
+    r.pick_tracks(vec![3, i]);
+    r.group_tracks()?;
+    let place = |r: &Rig| {
+        let mut all = r.now.session.tracks.iter();
+        all.position(|t| t.lane.name == "Bend")
+            .expect("it is there")
+    };
+    let i = place(&r);
+    assert!(r.now.session.tracks[i].lane.folder != 0);
+    r.show_track(i)?;
+    let all = remote::params(&r.now.session, i, Place::Module(id));
+    let name = |p: &Param| auto::info(&r.now.session, Owner::Track(i), p).map(|x| x.name);
+    let level = all.iter().find(|p| name(p).as_deref() == Some("Output"));
+    let level = level.or(all.last()).context("a setting")?.clone();
+    r.learn(Owner::Track(i), level.clone(), 1)?;
+    r.send_from("keys", &[0xb0, 70, 9])?;
+    let spot = r.mapping_spots()[0].clone();
+    r.mapping_change(&spot, |m| m.takeover = Takeover::Jump);
+    r.play()?;
+    r.run(4_800)?;
+    r.send_from("keys", &[0xb0, 70, 50])?;
+    near(at(&r, i, &level), 50. / 127.);
+    r.run(4_800)?;
+
+    r.action(New)?;
+    r.tick()?;
+    r.send_from("keys", &[0xb0, 70, 100])?;
+    r.tab_step(-1)?;
+    assert_eq!(place(&r), i);
+    near(at(&r, i, &level), 50. / 127.);
+    r.send_from("keys", &[0xb0, 70, 64])?;
+    near(at(&r, i, &level), 64. / 127.);
+
+    let dir = tempfile::tempdir()?;
+    let (wav, stems) = (dir.path().join("mix.wav"), dir.path().join("mix.stems"));
+    audio::export(&r.now.session, &wav)?;
+    audio::export(&r.now.session, &stems)?;
+    let read = |p: &Path| -> Result<Vec<f32>> {
+        let mut r = hound::WavReader::open(p)?;
+        Ok(r.samples::<f32>().collect::<hound::Result<_>>()?)
+    };
+    let mix = read(&wav)?;
+    let mut sum = vec![0f32; mix.len()];
+    let mut own = vec![];
+    for folder in [stems.clone(), stems.join("Grouped")] {
+        for file in std::fs::read_dir(&folder)? {
+            let path = file?.path();
+            if !path.is_file() {
+                continue;
+            }
+            let pcm = read(&path)?;
+            if folder == stems {
+                sum.iter_mut().zip(&pcm).for_each(|(a, x)| *a += x);
+            }
+            if path.to_string_lossy().contains("Bend") {
+                own = pcm;
+            }
+        }
+    }
+    let worst = sum.iter().zip(&mix).map(|(a, b)| (a - b).abs());
+    let worst = worst.fold(0f32, f32::max);
+    println!("the stems differ from the mix by {worst:e}");
+    assert!(worst < 2e-5 && mix.iter().any(|x| x.abs() > 0.05));
+    // The note goes up an octave between a quarter and half of its bar.
+    let hertz = |from: usize, to: usize| {
+        let left: Vec<f32> = own[from * 2..to * 2].iter().step_by(2).copied().collect();
+        // The lowest partial by the distance at which the wave repeats.
+        let like = |lag: usize| {
+            let pairs = left.iter().zip(&left[lag..]);
+            pairs.map(|(a, b)| a * b).sum::<f32>()
+        };
+        let best = (60..400).max_by(|a, b| like(*a).total_cmp(&like(*b)));
+        RATE as f32 / best.unwrap() as f32
+    };
+    let (low, high) = (hertz(8_000, 20_000), hertz(60_000, 72_000));
+    println!("from {low:.1} to {high:.1} Hz");
+    assert!((low / 220. - 1.).abs() < 0.02 || (low / 110. - 1.).abs() < 0.02);
+    assert!((high / low - 2.).abs() < 0.05, "{low} to {high}");
     Ok(())
 }

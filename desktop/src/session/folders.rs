@@ -1030,6 +1030,138 @@ mod tests {
         assert_eq!(wave(&s), wave(&t));
         Ok(())
     }
+    /// Everything the newer devices do inside nested folders: automation, a
+    /// device that comes late, a patch that hears another track, and a slot
+    /// that is launched. The stems of it all add up.
+    #[test]
+    fn newer_devices_play_alike_in_folders_and_their_stems_add_up() -> Result<()> {
+        use crate::audio::{
+            automation::{self as auto, Owner, Param, Point, Shape},
+            modular::{Cable, Kind as Node, Node as Unit, Patch},
+            sound::{Kind, Module},
+        };
+        let mut s = session(5);
+        let line = |a: f32, b: f32| {
+            vec![
+                Point::new(0, a, Shape::Linear),
+                Point::new(4_000, b, Shape::Hold),
+            ]
+        };
+        for (i, kind) in [
+            (1, Kind::PitchPlus),
+            (2, Kind::EqPlus),
+            (2, Kind::DelayPlus),
+        ] {
+            let p = &mut s.tracks[i].lane.sound;
+            p.enabled = true;
+            p.insert(None, Module::new(kind))?;
+        }
+        assert!(s.tracks[1].lane.sound.latency() > 0);
+        let m = s.tracks[2].lane.sound.module(1).context("no delay")?;
+        let still = |k: &usize| !m.settled(*k);
+        let param = Param::Module {
+            module: m.id,
+            kind: m.kind,
+            param: (0..m.params.len()).rfind(still).context("no setting")? as u8,
+        };
+        auto::store(&mut s, Owner::Track(2), &param, line(0.1, 0.9))?;
+        // Track 3 passes on what track 0 plays, through a moving filter.
+        let Key::Track(heard) = routing::track_key(&mut s, 0)? else {
+            bail!("no key");
+        };
+        let mut p = Patch {
+            enabled: true,
+            ..Patch::default()
+        };
+        for kind in [Node::Sidechain, Node::Filter, Node::Output] {
+            p.add(Unit::new(kind))?;
+        }
+        p.nodes[0].params[0] = heard as f32;
+        for (from, to) in [(0, 1), (1, 2)] {
+            p.connect(Cable {
+                from,
+                output: 0,
+                to,
+                input: 0,
+                amount: 1.,
+            })?;
+        }
+        s.tracks[3].lane.modular = p;
+        let cutoff = Param::Node {
+            node: 1,
+            kind: Node::Filter,
+            param: 1,
+        };
+        assert!(auto::info(&s, Owner::Track(3), &cutoff).is_some());
+        auto::store(&mut s, Owner::Track(3), &cutoff, line(0.3, 0.8))?;
+        let plain = wave(&s);
+        assert!(plain.iter().any(|x| x.abs() > 0.05));
+
+        let (outer, _) = s.fold_tracks(&[1, 2, 3], "outer")?;
+        let (inner, _) = s.fold_tracks(&[2, 3], "inner")?;
+        close(&wave(&s), &plain);
+        // Its patch is heard where it is now, too, and so is a copy of it all.
+        let bus = s.folder(outer).context("no folder")?.bus;
+        auto::store(&mut s, Owner::Bus(bus), &Param::Volume, line(0.2, 0.5))?;
+        let effects = &mut s.routing.buses[0].effects;
+        effects.enabled = true;
+        effects.insert(None, Module::new(Kind::Chorus))?;
+        let mix = wave(&s);
+        assert!(mix != plain);
+        let sum = |s: &Session| -> Result<Vec<f32>> {
+            let dir = tempfile::tempdir()?;
+            let folder = dir.path().join("all.stems");
+            audio::export(s, &folder)?;
+            let mut sum: Vec<f32> = vec![];
+            for file in std::fs::read_dir(&folder)? {
+                let path = file?.path();
+                if path.is_file() {
+                    let mut r = WavReader::open(path)?;
+                    let pcm: Vec<f32> = r.samples::<f32>().collect::<hound::Result<_>>()?;
+                    sum.resize(pcm.len(), 0.);
+                    sum.iter_mut().zip(pcm).for_each(|(a, x)| *a += x);
+                }
+            }
+            Ok(sum)
+        };
+        close(&sum(&s)?, &mix);
+        // Launched from inside a folder, a slot plays its track's devices.
+        s.set_slot(2, 0, Some(0))?;
+        let play = |track| -> Result<f32> {
+            use crate::audio::{performance::Opening, Playback};
+            let opening: Opening = Some((Some(track), 0));
+            let (p, mut out) = Playback::simulated_with(&s, 0, true, RATE, opening)?;
+            let mut top = 0f32;
+            for _ in 0..24 {
+                let pcm = out.play(512, std::time::Instant::now());
+                top = pcm.iter().fold(top, |m, x| m.max(x.abs()));
+            }
+            drop(p);
+            Ok(top)
+        };
+        assert!(play(2)? > 0.01);
+
+        // As many tracks as there can be, in folders of eight.
+        let one = s.tracks[0].clone();
+        let mut all = Session {
+            tracks: vec![one; MAX_TRACKS],
+            ..Session::default()
+        };
+        for t in &mut all.tracks {
+            (t.lane.volume, t.lane.routing.id) = (0.05, 0);
+        }
+        for k in 0..16 {
+            let mine: Vec<usize> = (k * 16..k * 16 + 16).collect();
+            all.fold_tracks(&mine, &format!("f{k}"))?;
+        }
+        all.tracks[255].lane.sound = s.tracks[2].lane.sound.clone();
+        assert_eq!((all.tracks.len(), all.folders.len()), (256, 16));
+        let mix = wave(&all);
+        close(&sum(&all)?, &mix);
+        assert!(all.lift_tracks(&[0], &[])?.tracks.len() == 1);
+        let _ = inner;
+        Ok(())
+    }
     #[test]
     fn copies_count_up() {
         let taken = ["Bass", "Bass 2"];

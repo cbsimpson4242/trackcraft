@@ -579,3 +579,167 @@ fn notes_and_collected_copies() -> Result<()> {
     let _ = Region::default();
     Ok(())
 }
+
+/// The newer devices, a patch that hears another track, curves on both and on
+/// the notes, and pages of knobs: whole tracks take all of it along, and so do
+/// copied devices and clips.
+#[test]
+fn newer_devices_patches_and_note_curves_are_carried_along() -> Result<()> {
+    use crate::audio::{
+        modular,
+        sound::{self, Kind},
+    };
+    use session::expression::{Lane, LIFE};
+    let dir = tempfile::tempdir()?;
+    let mut a = songs(dir.path())?;
+    a.file = Some("/x/From.tcs".into());
+    let keys_at = 4;
+    let s = &mut a.now.session;
+    s.tracks.truncate(6);
+    let mut seq = session::Sequence::new(120, 2);
+    seq.notes = (0..4)
+        .map(|k| session::Note {
+            tick: k * session::BAR / 2,
+            key: 50 + k as u8 * 5,
+            len: session::BAR / 4,
+            velocity: 100,
+            expression: Default::default(),
+            ops: Default::default(),
+        })
+        .collect();
+    s.tracks[keys_at] = session::sequence_track("Lead".into(), seq, Voice::Saw, 0, &[])?;
+    // A rack with a device inside a split, a route, and a page of knobs.
+    let mut rack = sound::Patch {
+        enabled: true,
+        ..Default::default()
+    };
+    rack.insert(None, sound::Module::new(Kind::EqPlus))?;
+    let split = rack.insert(None, sound::Module::new(Kind::Split))?;
+    rack.nest(split, 0, sound::Module::new(Kind::Saturator))?;
+    let inner = rack.module(2).context("nested")?.clone();
+    rack.routes.push(sound::Route {
+        source: sound::Source::Lfo1,
+        module: inner.id,
+        param: 0,
+        depth: 0.1,
+    });
+    rack.remotes.0.push(session::control::Page {
+        module: inner.id,
+        name: "Mine".into(),
+        slots: Default::default(),
+    });
+    let knob = |m: &sound::Module, param: usize| Param::Module {
+        module: m.id,
+        kind: m.kind,
+        param: param as u8,
+    };
+    let bite = knob(&inner, 0);
+    // Its patch hears the first track.
+    audio::routing::track_key(s, 0)?;
+    let heard = s.tracks[0].lane.routing.id;
+    let mut patch = modular::Patch::preset(0);
+    patch.add(modular::Node::new(modular::Kind::Sidechain))?;
+    let ear = patch.nodes.last().context("node")?.id;
+    patch.nodes.last_mut().context("node")?.params[0] = heard as f32;
+    let node = &patch.nodes[2];
+    let turn = Param::Node {
+        node: node.id,
+        kind: node.kind,
+        param: 1,
+    };
+    let l = &mut s.tracks[keys_at].lane;
+    (l.sound, l.modular) = (rack, patch);
+    let line = vec![
+        Point::new(0, 0.2, Shape::Linear),
+        Point::new(90_000, 0.7, Shape::Linear),
+    ];
+    for p in [&bite, &turn] {
+        auto::store(s, Owner::Track(keys_at), p, line.clone())?;
+    }
+    let seq = s.tracks[keys_at].lane.sequence.as_mut().context("notes")?;
+    for n in &mut seq.notes {
+        n.expression.draw(Lane::Pitch, vec![(0, 0), (LIFE, 200)]);
+        n.expression.draw(Lane::Pan, vec![(0, -500), (LIFE, 500)]);
+    }
+    a.tidy();
+    let want = a.now.session.tracks[keys_at].lane.clone();
+    let ear_of = |l: &session::Lane| l.modular.node(ear).map(|n| n.params[0] as u16);
+
+    // Two whole tracks. The patch goes on hearing the copy of the first.
+    a.pick_tracks(vec![0, keys_at]);
+    a.copy_tracks()?;
+    a.action(New)?;
+    a.shelf.root = Some(dir.path().into());
+    a.paste_copied_tracks()?;
+    let there = &a.now.session.tracks;
+    let id = there[0].lane.routing.id;
+    assert!(id != 0 && ear_of(&there[1].lane) == Some(id));
+    let l = &there[1].lane;
+    assert_eq!((&l.sound, &l.curves), (&want.sound, &want.curves));
+    assert_eq!(l.sequence, want.sequence);
+    let song = render(&a.now.session)?;
+    assert!(song.iter().any(|x| x.abs() > 0.01));
+
+    // The one with the patch alone hears nothing here, rather than whoever
+    // has the same number.
+    a.tab_step(-1)?;
+    a.pick_tracks(vec![keys_at]);
+    a.copy_tracks()?;
+    a.tab_step(1)?;
+    a.paste_copied_tracks()?;
+    let at = a.now.track;
+    assert_eq!(ear_of(&a.now.session.tracks[at].lane), Some(0));
+
+    // Devices go behind those that are there, under addresses of their own.
+    a.tab_step(-1)?;
+    a.show_track(keys_at)?;
+    a.copy_devices()?;
+    a.tab_step(1)?;
+    a.show_track(0)?;
+    let own = sound::Module::new(Kind::Gain);
+    a.now.session.tracks[0].lane.sound.insert(None, own)?;
+    a.paste_copied_devices()?;
+    let l = &a.now.session.tracks[0].lane;
+    let kinds: Vec<Kind> = (0..l.sound.len())
+        .filter_map(|i| Some(l.sound.module(i)?.kind))
+        .collect();
+    let all = [Kind::Gain, Kind::EqPlus, Kind::Split, Kind::Saturator];
+    assert_eq!(kinds, all);
+    let mut ids: Vec<u16> = (0..4).map(|i| l.sound.module(i).unwrap().id).collect();
+    let deepest = ids[3];
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 4);
+    assert_eq!(l.sound.remotes.0[0].module, deepest);
+    assert_eq!(l.modular.nodes.len(), want.modular.nodes.len());
+    assert!(l.sound.valid() && l.modular.valid());
+    let twice = a.paste_copied_devices().unwrap_err();
+    assert!(twice.to_string().contains("patch already"), "{twice}");
+
+    // Clips of notes bring what the notes do.
+    a.tab_step(-1)?;
+    a.pick_clips(vec![(keys_at, 0)]);
+    a.arrange.focus = true;
+    keys(&mut a, "Ctrl+C")?;
+    a.action(New)?;
+    a.shelf.root = Some(dir.path().into());
+    a.arrange.focus = true;
+    keys(&mut a, "Ctrl+V")?;
+    let l = &a.now.session.tracks[0].lane;
+    assert_eq!((&l.sound, ear_of(l)), (&want.sound, Some(0)));
+    let notes = &l.sequence.as_ref().context("notes")?.notes;
+    assert!(notes
+        .iter()
+        .all(|n| n.expression.curves.line(Lane::Pan).is_some()));
+
+    // And all of it is in the file.
+    a.tab_show(1)?;
+    let path = dir.path().join("b.tcs");
+    a.now.session.save(&path, false)?;
+    let back = Session::open(&path)?;
+    for (x, y) in back.tracks.iter().zip(&a.now.session.tracks) {
+        assert_eq!(x.lane, y.lane);
+    }
+    near(&render(&back)?, &render(&a.now.session)?, 0.);
+    Ok(())
+}
