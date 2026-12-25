@@ -48,7 +48,7 @@ pub(super) fn pole64(ms: f64) -> f64 {
 
 /// Fixed delay for interleaved stereo. Of no length it does nothing.
 #[derive(Default)]
-pub(super) struct Wait {
+pub(in crate::audio) struct Wait {
     data: Box<[f32]>,
     at: usize,
 }

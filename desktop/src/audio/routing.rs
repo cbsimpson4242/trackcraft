@@ -23,6 +23,13 @@ use trackcraft_native::{
     mixer::{BlockMixer, Controls},
 };
 
+pub(super) mod align;
+#[cfg(test)]
+mod align_tests;
+mod edit;
+use align::Waits;
+pub use edit::{Place, Watched};
+
 pub const MAX_BUSES: usize = 32;
 pub const MAX_SENDS: usize = 16;
 pub const MAX_GAIN: f32 = 2.;
@@ -369,6 +376,7 @@ struct Node {
     level: [f32; 2],
     /// Deepest reduction in the last block, in dB.
     worst: f32,
+    waits: Waits,
 }
 impl Node {
     fn matrix(&self) -> [f32; 4] {
@@ -404,6 +412,9 @@ pub(super) struct Router {
     tracks: usize,
     gains: [f32; BLOCK],
     silence: [f32; BLOCK * 2],
+    /// Frames the mix is behind the cursor.
+    lead: usize,
+    scratch: [f32; BLOCK * 2],
 }
 
 impl Router {
@@ -476,6 +487,7 @@ impl Router {
                 post: vec![0.; BLOCK * 2],
                 level: [0.; 2],
                 worst: 0.,
+                waits: Waits::default(),
             });
         }
         let mut router = Self {
@@ -484,6 +496,8 @@ impl Router {
             tracks,
             gains: [1.; BLOCK],
             silence: [0.; BLOCK * 2],
+            lead: 0,
+            scratch: [0.; BLOCK * 2],
         };
         router.solo();
         Ok(Some(router))
@@ -537,6 +551,7 @@ impl Router {
                     std::mem::swap(&mut a.1, &mut b.1);
                 }
             }
+            new.waits.adopt(&mut old.waits);
         }
     }
 
@@ -593,6 +608,8 @@ impl Router {
             } else {
                 n.post[..frames * 2].copy_from_slice(stem);
             }
+            n.waits.early[0].run(&mut n.pre[..frames * 2]);
+            n.waits.early[1].run(&mut n.post[..frames * 2]);
         }
         for n in buses {
             n.pre[..frames * 2].fill(0.);
@@ -620,6 +637,19 @@ impl Router {
     pub fn run(&mut self, spans: &[(u64, usize, Section)], frames: usize) {
         for at in 0..self.order.len() {
             let i = self.order[at];
+            let keyed = self.nodes[i].links.key;
+            if let Some(k) = keyed.filter(|_| i >= self.tracks) {
+                // Devices that listen hear the key as late as their input.
+                let pre = self.nodes[i].dynamics.pre;
+                let key = &self.nodes[k];
+                let key = if pre { &key.pre } else { &key.post };
+                self.scratch[..frames * 2].copy_from_slice(&key[..frames * 2]);
+                let n = &mut self.nodes[i];
+                n.waits.hear.run(&mut self.scratch[..frames * 2]);
+                if let Some((_, rack)) = &mut n.rack {
+                    rack.hear(&self.scratch[..frames * 2]);
+                }
+            }
             let n = &mut self.nodes[i];
             if let Some((_, rack)) = &mut n.rack {
                 let mut rest = &mut n.pre[..frames * 2];
@@ -630,7 +660,6 @@ impl Router {
                     rest = tail;
                 }
             }
-            let keyed = n.links.key;
             if let Some(k) = keyed {
                 self.detect(i, k, frames);
             }
@@ -662,6 +691,12 @@ impl Router {
                 }
             }
             self.feed(i, frames);
+            let n = &mut self.nodes[i];
+            if !n.waits.printed.is_empty() {
+                let heard: &[f32] = if n.open { &n.post } else { &self.silence };
+                n.waits.printed.copy_from_slice(heard);
+                n.waits.stem.run(&mut n.waits.printed[..frames * 2]);
+            }
         }
     }
     /// Fill `gains` for node `i` from the signal of node `k`.
@@ -677,6 +712,9 @@ impl Router {
         }
         let key = &self.nodes[k];
         let key = if d.pre { &key.pre } else { &key.post };
+        self.scratch[..frames * 2].copy_from_slice(&key[..frames * 2]);
+        self.nodes[i].waits.key.run(&mut self.scratch[..frames * 2]);
+        let key = &self.scratch;
         for (g, f) in self.gains.iter_mut().zip(key[..frames * 2].chunks_exact(2)) {
             let peak = f[0].abs().max(f[1].abs()).max(1e-6);
             let target = d.target(20. * peak.log10());
@@ -694,6 +732,12 @@ impl Router {
         // Lend the buffers out so another node can be written. Moves only.
         let pre = std::mem::take(&mut self.nodes[i].pre);
         let post = std::mem::take(&mut self.nodes[i].post);
+        if !self.nodes[i].waits.printed.is_empty() {
+            self.feed_late(i, frames, &pre, &post);
+            self.nodes[i].pre = pre;
+            self.nodes[i].post = post;
+            return;
+        }
         if let (Out::Node(to), true) = (self.nodes[i].links.out, self.nodes[i].open) {
             for (y, x) in self.nodes[to].pre.iter_mut().zip(&post[..frames * 2]) {
                 *y += x;
@@ -722,7 +766,12 @@ impl Router {
     }
     /// What the node passes to its output: silence when soloed away.
     pub fn stem(&self, i: usize) -> &[f32] {
-        self.track(i)
+        let n = &self.nodes[i];
+        if n.waits.printed.is_empty() {
+            self.track(i)
+        } else {
+            &n.waits.printed
+        }
     }
     pub fn level(&self, i: usize) -> [f32; 2] {
         self.nodes[i].level

@@ -94,6 +94,14 @@ pub(super) fn listens(kind: Kind, p: &[f32]) -> bool {
         _ => false,
     }
 }
+/// Whether the device follows the notes of its track.
+pub(super) fn follows(kind: Kind, p: &[f32]) -> bool {
+    match kind {
+        Kind::Resonator => kit::choice(p[2]) > 0,
+        Kind::Vocoder => kit::choice(p[4]) > 0,
+        _ => false,
+    }
+}
 /// Whether the device makes sound of its own.
 pub(super) fn speaks(kind: Kind) -> bool {
     kind == Kind::Tone

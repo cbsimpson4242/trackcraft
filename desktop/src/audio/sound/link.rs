@@ -33,9 +33,22 @@ impl Patch {
     pub fn listens(&self) -> bool {
         self.enabled && self.modules.iter().any(Module::listens)
     }
+    /// Whether any module follows the notes of its track.
+    pub fn follows(&self) -> bool {
+        fn any(list: &[Module]) -> bool {
+            list.iter().any(|m| {
+                m.on && (catalog::follows(m.kind, &m.params) || m.chains.iter().any(|c| any(c)))
+            })
+        }
+        self.enabled && any(&self.modules)
+    }
     /// The changes that lead from `old` to this patch, if a running rack can
     /// make them all without being built again.
     pub fn changes(&self, old: &Self) -> Option<Vec<(u16, usize, f32)>> {
+        // The engine only brings a key or notes to where they are used.
+        if self.listens() != old.listens() || self.follows() != old.follows() {
+            return None;
+        }
         let mut out = vec![];
         let mut plain = self.clone();
         for i in 0..self.len() {
@@ -67,8 +80,18 @@ impl Rack {
         self.held = Wait::new(frames);
         self.notes.late = frames;
     }
-    pub(in crate::audio) fn held(&self) -> usize {
-        self.held.frames()
+    /// The signal arrives this late, so modulation has to run as late.
+    pub(in crate::audio) fn behind(&mut self, frames: usize) {
+        self.late = frames;
+    }
+    /// How much further ahead the engine must read for this sound to be on
+    /// time. One that waits for a key cannot be, and others wait for it.
+    pub(in crate::audio) fn ahead(&self) -> usize {
+        if self.held.frames() > 0 {
+            0
+        } else {
+            self.latency
+        }
     }
     /// Whether any module uses the sidechain key.
     pub(in crate::audio) fn listens(&self) -> bool {
@@ -107,10 +130,13 @@ impl Rack {
         }
     }
     /// Show these modules, and no others.
-    pub(in crate::audio) fn watch(&mut self, taps: &[(u16, Arc<Tap>)]) {
+    pub(in crate::audio) fn watch<'a>(
+        &mut self,
+        taps: impl Iterator<Item = (u16, &'a Arc<Tap>)> + Clone,
+    ) {
         for p in &mut self.modules {
             p.each(&mut |p| {
-                let found = taps.iter().find(|t| t.0 == p.id);
+                let found = taps.clone().find(|t| t.0 == p.id);
                 p.tap = found.map(|t| t.1.clone());
             });
         }

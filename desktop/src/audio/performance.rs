@@ -382,15 +382,13 @@ impl Laps {
 pub(super) fn finish_block(now: &mut u64, frames: usize, sources: &mut [Source]) {
     *now += frames as u64;
     for s in sources {
-        let delay = s.host.as_ref().map_or(0, plugins::Host::latency);
-        s.deck.catch_up(*now + delay as u64);
+        s.deck.catch_up(*now + s.ahead());
     }
 }
 
 impl Graph {
     fn delay(&self) -> u64 {
-        let hosts = self.sources.iter().filter_map(|s| s.host.as_ref());
-        hosts.map(plugins::Host::latency).max().unwrap_or(0) as u64
+        self.sources.iter().map(Source::ahead).max().unwrap_or(0)
     }
     /// Launch on the very first frame, before anything is rendered.
     pub(super) fn open_with(&mut self, opening: Opening, tx: &mpsc::Sender<Launch>) {
@@ -556,12 +554,14 @@ pub fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
 }
 
 impl Source {
+    /// Frames of media read before they are heard: the latency of a hosted
+    /// plug-in and of the sound devices.
+    fn ahead(&self) -> u64 {
+        let host = self.host.as_ref().map_or(0, plugins::Host::latency);
+        host as u64 + self.rack.ahead() as u64
+    }
     pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
-        let Some(host) = self.host.as_ref() else {
-            let jump = self.jumps(&span);
-            return self.process(span, dst, jump);
-        };
-        let delay = host.latency() as i64;
+        let delay = self.ahead() as i64;
         let jump = self.jumps(&span);
         if jump {
             // Prime with exactly the declared latency at startup, seeks and loop wraps.
@@ -574,6 +574,7 @@ impl Source {
                 self.process(at..at + n, buf, at == span.start)?;
                 at += n;
             }
+            self.rack.rewind(delay as usize);
         }
         self.process(
             span.start + delay..span.end + delay,
@@ -695,6 +696,9 @@ impl Source {
             }
         }
         self.rack.section(section);
+        if let Some(notes) = &self.notes {
+            self.rack.play(&notes.events);
+        }
         self.rack.process(dst, span.start as u64);
         Ok(())
     }

@@ -55,7 +55,8 @@ impl Notes {
                 ..Self::default()
             }));
         }
-        Ok((hosted || t.lane.modular.active()).then(|| Self::new(t)))
+        let wanted = hosted || t.lane.modular.active() || t.lane.sound.follows();
+        Ok(wanted.then(|| Self::new(t)))
     }
     /// The notes are played here, so the rendered audio must stay silent.
     pub fn live(&self) -> bool {

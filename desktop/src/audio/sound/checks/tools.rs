@@ -131,7 +131,7 @@ fn views_pass_every_bit_and_fill_their_tap() {
         let plain = render(&patch(vec![with(Kind::Gain, &[(0, 6.)])]), &x);
         let tap = Arc::new(Tap::default());
         let mut rack = Rack::new(&p, 120).unwrap();
-        rack.watch(&[(1, tap.clone())]);
+        rack.watch([(1, &tap)].into_iter());
         let mut y = x.clone();
         for (i, b) in y.chunks_mut(512).enumerate() {
             rack.process(b, i as u64 * 256);
@@ -143,7 +143,7 @@ fn views_pass_every_bit_and_fill_their_tap() {
         for (f, y) in seen.iter().zip(y[4000..].chunks(2)) {
             assert_eq!(*f, [y[0], y[1], y[0], y[1]]);
         }
-        rack.watch(&[]);
+        rack.watch([].into_iter());
         rack.process(&mut [0.; 64], 3000);
         assert_eq!(tap.count(), 3000);
     }
@@ -151,7 +151,7 @@ fn views_pass_every_bit_and_fill_their_tap() {
     let m = named(Kind::TruePeak, &[("Input", 12.), ("Look-ahead", 2.)]);
     let tap = Arc::new(Tap::default());
     let mut rack = Rack::new(&patch(vec![m]), 120).unwrap();
-    rack.watch(&[(0, tap.clone())]);
+    rack.watch([(0, &tap)].into_iter());
     let mut y = sine(300., 0.8, 9600);
     rack.process(&mut y, 0);
     let mut seen = vec![[0.; 4]; 2000];

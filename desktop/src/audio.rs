@@ -106,6 +106,8 @@ pub struct Graph {
     cursor: Transport,
     sources: Vec<Source>,
     master: f32,
+    /// Blocks run ahead to make up for latency on buses.
+    ahead: routing::align::Ahead,
 }
 
 /// A numbered group's sum over one block, and what it does to ducked tracks.
@@ -354,9 +356,11 @@ impl Graph {
             range: None,
         };
         let mut mixer = BlockMixer::prepare(&p, RATE, BLOCK, &vec![2; s.tracks.len()], 2, 1.)?;
-        let router = routing::Router::new(s, s.bpm)?;
-        if let Some(router) = &router {
+        let mut router = routing::Router::new(s, s.bpm)?;
+        let mut ahead = Default::default();
+        if let Some(router) = &mut router {
             router.prepare(&mut mixer);
+            ahead = router.line_up(&mut sources);
         }
         Ok(Self {
             router,
@@ -371,17 +375,22 @@ impl Graph {
             cursor,
             sources,
             master: s.master,
+            ahead,
         })
     }
 
-    fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
+    /// Render one block at the cursor. `block` lines it up with the song.
+    fn step(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
         self.open_end();
         let mut laps = performance::Laps::new(self.now);
         let sources = &mut self.sources;
-        let mut clock = self.cursor.clone();
+        // Past the end the sources and buses run on until nothing is under way.
+        let mut beyond = self.ahead.run_on(&mut self.cursor);
+        let cursor = beyond.as_mut().map_or(&mut self.cursor, |b| &mut b.0);
+        let mut clock = cursor.clone();
         let pcm =
             self.mixer
-                .process_timeline(&mut self.cursor, |track, span, dst| -> Result<()> {
+                .process_timeline(cursor, |track, span, dst| -> Result<()> {
                     sources[track].deck.shift = laps.shift(track, &span);
                     sources[track].read(span, dst)
                 })?;
@@ -410,6 +419,7 @@ impl Graph {
                 }
             }
             router.run(&self.spans, frames);
+            router.pass_keys(sources, frames);
             for (i, dst) in out.iter_mut().take(frames).enumerate() {
                 *dst = [0.; 2];
                 for j in (0..router.len()).filter(|&j| router.direct(j)) {
@@ -420,7 +430,7 @@ impl Graph {
                 dst[0] *= self.master;
                 dst[1] *= self.master;
             }
-            return Ok(frames);
+            return Ok(beyond.map_or(frames, |b| b.1));
         }
         if !self.routed {
             for (dst, src) in out.iter_mut().zip(pcm.chunks_exact(2)) {
@@ -714,6 +724,8 @@ enum Update {
     Live(performance::Command),
     Strip(usize, Controls),
     Master(f32),
+    Sound(routing::Place, Vec<(u16, usize, f32)>),
+    Watch(routing::Watched),
 }
 pub struct Playback {
     /// Device rate. `stats` counts frames of it.
@@ -790,6 +802,7 @@ impl Playback {
             let mut _media = snapshot;
             let mut buf = [[0.; 2]; BLOCK];
             let mut startup = Some(ready);
+            let mut watched = routing::Watched::new();
             while !tx.is_abandoned() && !shared.halted.load(Relaxed) {
                 if tx.slots() < room {
                     thread::sleep(Duration::from_millis(1));
@@ -809,6 +822,11 @@ impl Playback {
                         }
                         Update::Live(command) => graph.command(command, &events),
                         Update::Master(v) => graph.master = v,
+                        Update::Sound(place, changes) => graph.set_sound(place, &changes),
+                        Update::Watch(all) => {
+                            graph.watch(&all);
+                            watched = all;
+                        }
                         Update::Replace(mut replacement, media) => {
                             let frame = graph.cursor.position();
                             if replacement.adopt(&mut graph) || frame < replacement.end as i64 {
@@ -821,6 +839,8 @@ impl Playback {
                                 {
                                     new.adopt(old);
                                 }
+                                replacement.inherit(&graph);
+                                replacement.watch(&watched);
                                 graph = *replacement;
                                 _media = media;
                             }

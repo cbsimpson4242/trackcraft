@@ -34,7 +34,8 @@ pub mod tap;
 pub mod tools;
 pub mod vocoder;
 use fx::{Fx, Tick};
-use kit::{Ramp, Wait};
+use kit::Ramp;
+pub(super) use kit::Wait;
 pub use link::latency;
 use link::{Cue, KeyRing, NoteLog};
 use tap::Tap;
@@ -1498,6 +1499,8 @@ pub struct Rack {
     latency: usize,
     /// Holds the whole sound back until its sidechain key has arrived.
     held: Wait,
+    /// How late the signal already is when it gets here.
+    late: usize,
     /// The follower at the last ticks, for modules behind a latency.
     trail: Box<[f32]>,
     ticks: usize,
@@ -1512,6 +1515,7 @@ impl Rack {
         Ok(Self {
             latency,
             held: Wait::default(),
+            late: 0,
             trail: vec![0.; (latency / TICK + 2).next_power_of_two()].into(),
             ticks: 0,
             key: (active && patch.listens()).then(|| Box::new(KeyRing::new(latency))),
@@ -1550,7 +1554,7 @@ impl Rack {
     }
     /// Everything a module `lag` frames behind the input needs to know.
     fn tick(&self, at: u64, lag: usize, snap: bool, jumped: bool) -> Tick {
-        let frame = at.saturating_sub((self.held.frames() + lag) as u64);
+        let frame = at.saturating_sub((self.late + self.held.frames() + lag) as u64);
         let mut sources = self.sources(frame);
         if lag > 0 {
             let past = self.ticks.wrapping_sub(lag / TICK) & (self.trail.len() - 1);
