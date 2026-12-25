@@ -28,7 +28,7 @@ unsafe impl GlobalAlloc for Counted {
 }
 #[global_allocator]
 static COUNTED: Counted = Counted;
-fn allocations(f: impl FnOnce()) -> u64 {
+pub(super) fn allocations(f: impl FnOnce()) -> u64 {
     let before = ALLOCATIONS.with(Cell::get);
     f();
     ALLOCATIONS.with(Cell::get) - before

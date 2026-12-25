@@ -31,7 +31,7 @@ pub use midi::{
 };
 #[allow(unused_imports)]
 pub use sequence::{
-    sequence_track, Instrument, Note, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
+    sequence_track, Instrument, Live, Note, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
 };
 pub use studio::{synth, Device, Voice};
 
@@ -80,7 +80,7 @@ impl Clip {
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
 pub enum Fx {
     Dry,
     Filter,
@@ -154,6 +154,10 @@ pub struct Lane {
     pub duck: bool,
     #[serde(default)]
     pub automation: Vec<(u64, f32)>,
+    /// Curves for everything else. The two envelopes above move here once
+    /// they are bent. Left out when empty, as before this field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<crate::audio::automation::Curve>,
 }
 
 pub struct Media {
@@ -249,6 +253,7 @@ impl Track {
             bus: false,
             duck: false,
             automation: vec![],
+            curves: vec![],
         };
         Self {
             lane,
@@ -594,6 +599,7 @@ impl Session {
                         .automation
                         .iter()
                         .all(|&(x, y)| x <= MAX_FRAMES && (0.0..=2.).contains(&y))
+                    && crate::audio::automation::valid(&lane.curves)
                     && edits::valid_notes(&lane.notes)
                     && (30.0..=20000.0).contains(&lane.cutoff),
                 "Invalid track settings"

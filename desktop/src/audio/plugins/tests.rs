@@ -344,6 +344,35 @@ fn helper_rejects_malformed_blocks() -> Result<()> {
             .unwrap_err();
         assert!(error.to_string().contains("Invalid"), "{error}");
     }
+    // Changes come first, each with its frame, parameter and value.
+    let changed = |count: u32, list: &[(u16, f64)], frames: usize| {
+        let mut data = count.to_ne_bytes().to_vec();
+        for (at, value) in list {
+            data.extend(at.to_ne_bytes());
+            data.extend(7u32.to_ne_bytes());
+            data.extend(value.to_ne_bytes());
+        }
+        data.extend(message(0, &[], frames));
+        data
+    };
+    let good = changed(2, &[(0, 1.), (1, 2.)], 2);
+    let reply = host.link.request(helper::AUTOMATE, &good, BLOCK_TIMEOUT)?;
+    assert_eq!(reply.len(), 16);
+    for bad in [
+        vec![],
+        changed(u32::MAX, &[], 2),
+        changed(1, &[], 0),
+        changed(1, &[(2, 1.)], 2),
+        changed(1, &[(0, f64::NAN)], 2),
+        changed(2, &[(1, 1.), (0, 1.)], 2),
+    ] {
+        let mut host = Host::open(&effect)?;
+        let error = host
+            .link
+            .request(helper::AUTOMATE, &bad, BLOCK_TIMEOUT)
+            .unwrap_err();
+        assert!(error.to_string().contains("Invalid"), "{error}");
+    }
     Ok(())
 }
 
@@ -447,6 +476,140 @@ fn arranged_instruments_follow_mute_seek_and_pan() -> Result<()> {
         s.tracks[0].lane.clips[0].silent = true;
         Graph::new(&s, 200, false)?.block(&mut out)?;
         assert!(out.iter().flatten().all(|&x| x == 0.));
+    }
+    Ok(())
+}
+
+#[test]
+fn curves_reach_plugins_on_their_frame() -> Result<()> {
+    use crate::{
+        audio::{
+            automation::{self, Owner, Param, Point, Shape},
+            tests::render,
+        },
+        session::{self, Session},
+    };
+    let left =
+        |s: &Session| -> Result<Vec<f32>> { Ok(render(s)?.iter().step_by(2).copied().collect()) };
+    let track = Owner::Track(0);
+    const LEN: u64 = 5000;
+    // Gain 1, then down to a half in a line, held, up at once, and a bend.
+    let curve = [
+        (0, 0.25, Shape::Hold),
+        (700, 0.25, Shape::Linear),
+        (1900, 0.125, Shape::Hold),
+        (2700, 0.5, Shape::Hold),
+        (3001, 0.75, Shape::Curve(0.5)),
+        (4001, 0.25, Shape::Linear),
+    ]
+    .map(|(at, v, shape)| Point::new(at, v, shape));
+    for (format, flags) in [
+        ("clap", &["-DACTUAL_DELAY"][..]),
+        ("vst3", &[]),
+        ("vst3", &["-DSINGLE"]),
+        ("clap", &["-DSYNTH=0"]),
+        ("vst3", &["-DSYNTH=0"]),
+    ] {
+        let dir = setup();
+        let plugin = Plugin::approve(&build(dir.path(), format, flags))?;
+        let synth = plugin.instrument();
+        let mut s = Session {
+            master: 1.,
+            ..Session::default()
+        };
+        if synth {
+            // One key held from the start: its velocity is the signal.
+            let mut q = session::Sequence::new(120, 1);
+            q.notes = vec![session::Note {
+                tick: 0,
+                key: 64,
+                len: session::BAR,
+                velocity: 127,
+                expression: Default::default(),
+            }];
+            let v = session::Voice::Sine;
+            s.tracks
+                .push(session::sequence_track("Key".into(), q, v, 0, &[])?);
+        } else {
+            s.tracks.push(session::create("Level".into(), |w| {
+                for _ in 0..LEN * 2 {
+                    w.write_sample(0.5f32)?;
+                }
+                Ok(())
+            })?);
+        }
+        let l = &mut s.tracks[0].lane;
+        l.volume = 1.;
+        l.clips[0].len = LEN;
+        l.plugin = Some(plugin.clone());
+        let level = if synth { 1. } else { 0.5 };
+        let param = Param::Plugin {
+            plugin: plugin.id().into(),
+            id: 7,
+        };
+        assert!(automation::list(&s, track).contains(&param));
+        automation::store(&mut s, track, &param, curve.to_vec())?;
+        // The effect says that it delays by 17 frames, but only one does. The
+        // others are therefore heard that much early, gain and all.
+        let early = if flags.contains(&"-DACTUAL_DELAY") {
+            0
+        } else {
+            17
+        };
+        let gain = |f: u64| automation::value(&curve, f + early).unwrap() * 4.;
+        let whole = left(&s)?;
+        assert_eq!(whole.len() as u64, LEN);
+        for (f, x) in whole[..LEN as usize - 17].iter().enumerate() {
+            let f = f as u64;
+            // CLAP takes steps at most sixteen frames wide, VST3 draws the
+            // line between them. Holds and corners are exact in both.
+            let slope = (f.saturating_sub(16)..=f)
+                .map(|g| (gain(g) - gain(f)).abs())
+                .fold(0f32, f32::max);
+            let at = f + early;
+            let held = at <= 700 || (1900..3001).contains(&at) || at >= 4001;
+            let room = match format {
+                _ if held => 1e-6,
+                "clap" => slope,
+                _ => slope * 0.15,
+            };
+            let want = gain(f) * level;
+            assert!(
+                (x - want).abs() <= room * level + 1e-6,
+                "{format} {flags:?} frame {f}: {x} for {want}"
+            );
+        }
+        // From the middle of a line, a hold and a bend.
+        // Blocks fall elsewhere, and with them a step of the CLAP or so.
+        let near = if format == "clap" { 0.06 } else { 0.005 };
+        for from in [1000, 2500, 2690, 3500] {
+            let mut graph = crate::audio::Graph::new(&s, from, true)?;
+            let mut out = [[0.; 2]; crate::audio::BLOCK];
+            for block in 0..2 {
+                graph.block(&mut out)?;
+                for (i, f) in out.iter().enumerate() {
+                    let at = from as usize + block * out.len() + i;
+                    let d = (f[0] - whole[at]).abs();
+                    assert!(d < near, "{format} from {from}, frame {at}: {d}");
+                }
+            }
+        }
+        // Around the loop, with every value there again from its first frame.
+        let mut graph = crate::audio::Graph::new(&s, LEN - 100, true)?;
+        let mut out = [[0.; 2]; crate::audio::BLOCK];
+        graph.block(&mut out)?;
+        for (i, f) in out[100..].iter().enumerate() {
+            assert!((f[0] - whole[i]).abs() < 1e-6, "{format} loop frame {i}");
+        }
+        // Another plugin with a parameter of the same number is not meant.
+        let mut other = s.clone();
+        let p = other.tracks[0].lane.plugin.as_mut().unwrap();
+        p.id = "something.else".into();
+        assert!(automation::info(&other, track, &param).is_none());
+        // No plugin at all leaves the curve without effect.
+        other.tracks[0].lane.plugin = None;
+        assert!(left(&other)?.iter().any(|x| *x != 0.));
+        assert_eq!(automation::curves(&other, track).len(), 1);
     }
     Ok(())
 }

@@ -118,6 +118,8 @@ impl Graph {
     }
 }
 
+/// The older envelopes as they were first defined.
+#[allow(dead_code)]
 pub fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
     let i = points.partition_point(|&(x, _)| x <= frame);
     if stepped && i > 0 {
@@ -200,6 +202,9 @@ impl Source {
         section: session::Section,
     ) -> Result<()> {
         let mut at = span.start as u64;
+        if let Some(live) = &mut self.live {
+            live.begin(at, dst.len() / 2);
+        }
         while at < span.end as u64 {
             while self.pending.front().is_some_and(|e| e.frame <= at) {
                 if let Some(notes) = &mut self.notes {
@@ -221,11 +226,16 @@ impl Source {
                 if self.instrument {
                     return Ok(());
                 }
+                let first = (a - span.start as u64) as usize * 2;
+                let dst = &mut dst[first..first + (b - a) as usize * 2];
+                if let Some(live) = &mut self.live {
+                    if live.mix(clip, a, offset, dst) {
+                        return Ok(());
+                    }
+                }
                 if self.pos != offset {
                     self.file.seek(SeekFrom::Start(self.data + offset * 8))?;
                 }
-                let first = (a - span.start as u64) as usize * 2;
-                let dst = &mut dst[first..first + (b - a) as usize * 2];
                 let mut bytes = [0; BLOCK * 8];
                 let mut at = offset;
                 for dst in dst.chunks_mut(BLOCK * 2) {
@@ -308,28 +318,7 @@ impl Source {
             self.notes.as_ref().map_or(&[], |n| n.events.as_slice()),
             span.start as u64,
         );
-        let modulated = self.depth != 0. || self.pan_depth != 0.;
-        if !self.automation.is_empty() || !self.pan_curve.is_empty() || modulated {
-            for (i, pair) in dst.chunks_exact_mut(2).enumerate() {
-                let frame = span.start as u64 + i as u64;
-                let mut gain = automation(&self.automation, frame, self.stepped);
-                // Absolute phase keeps seeks and loop wraps locked to the song.
-                let mut pan = if self.pan_curve.is_empty() {
-                    0.
-                } else {
-                    automation(&self.pan_curve, frame, self.stepped)
-                };
-                if modulated {
-                    let beats = section.beats
-                        + (frame - section.frame) as f64 * section.bpm as f64 / (60. * RATE as f64);
-                    let wave = (beats * self.radians_per_beat).sin() as f32;
-                    gain *= 1. - self.depth * (1. - wave) * 0.5;
-                    pan = (pan + self.pan_depth * wave).clamp(-1., 1.);
-                }
-                pair[0] *= gain * (1. - pan.max(0.));
-                pair[1] *= gain * (1. + pan.min(0.));
-            }
-        }
+        self.envelope.process(dst, span.start as u64, section);
         self.rack.section(section);
         self.rack.process(dst, span.start as u64);
         Ok(())

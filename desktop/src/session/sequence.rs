@@ -6,6 +6,9 @@
 use super::*;
 use std::io::{Seek, SeekFrom};
 
+mod live;
+pub use live::Live;
+
 pub const PPQ: u32 = 480;
 pub const BAR: u32 = PPQ * 4;
 /// Ticks in one sixteenth-note grid step.
@@ -265,6 +268,10 @@ fn decay(key: u8) -> f32 {
         _ => 9.,
     }
 }
+/// Frames until a drum has died away.
+fn ringing(key: u8, stretch: f32) -> u64 {
+    (RATE as f32 * 7. / decay(key) * stretch) as u64
+}
 fn drum(key: u8, i: u64) -> f32 {
     use std::f32::consts::TAU;
     let t = i as f32 / RATE as f32;
@@ -304,7 +311,7 @@ fn strikes(seq: &Sequence, swing: u8, source: &[f32]) -> Result<Vec<Strike>> {
             let gate = seq.frame(n.tick + n.len, swing).clamp(start, total);
             let stop = match seq.instrument {
                 Instrument::Synth => gate + release,
-                Instrument::Drums => start + (RATE as f32 * 7. / decay(n.key) * stretch) as u64,
+                Instrument::Drums => start + ringing(n.key, stretch),
                 Instrument::Sampler => (gate + release)
                     .min(start + ((source.len() / 2) as f64 / ratio(n.key)).ceil() as u64),
             };
@@ -364,6 +371,109 @@ fn synthesize(
     }
     Ok(())
 }
+/// What one strike keeps from its attack to its end.
+struct Pitch {
+    /// Cycles per frame, or source frames per frame for a sampler.
+    delta: f64,
+    ratio: f64,
+    tuning: f64,
+    bend: f64,
+    duration: f64,
+    pan: f32,
+}
+impl Pitch {
+    fn new(s: &Strike, root: u8) -> Self {
+        Self {
+            delta: 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64,
+            ratio: 2f64.powf((s.key as f64 - root as f64) / 12.),
+            pan: s.expression.pan as f32 / 100.,
+            tuning: 2f64.powf(s.expression.cents as f64 / 1200.),
+            bend: 2f64.powf(s.expression.slide as f64 / 1200.) - 1.,
+            duration: (s.gate - s.start).max(1) as f64,
+        }
+    }
+    /// How far through the slide frame `i` is, and the time it has reached.
+    fn time(&self, i: u64) -> (f64, f64) {
+        let t = (i as f64 / self.duration).min(1.);
+        // Integral of a linear frequency ramp. Sustain the final pitch on release.
+        let slide = i as f64 * (1. + self.bend * t) - 0.5 * self.duration * self.bend * t * t;
+        (t, self.tuning * slide)
+    }
+}
+/// Instrument settings as one strike hears them on one frame.
+#[derive(Clone, Copy)]
+struct Setting {
+    /// Frames.
+    attack: f32,
+    release: f32,
+    /// Factor on the decay of drums.
+    stretch: f32,
+    mix: f32,
+    /// In hundredths of a cycle.
+    fm: f32,
+}
+/// One frame of one strike. `second` turns the main oscillator's phase into
+/// the second one's, and is only asked while that can be heard.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn sound(
+    kind: Instrument,
+    voice: Voice,
+    source: &[f32],
+    s: &Strike,
+    stop: u64,
+    p: &Pitch,
+    set: Setting,
+    at: u64,
+    second: impl FnOnce(f64) -> f64,
+) -> [f32; 2] {
+    let i = at - s.start;
+    let (t, time) = p.time(i);
+    let mut env = ((stop - at) as f32 / 48.).min(1.) * s.gain;
+    env *= 1. + t as f32 * s.expression.pressure as f32 / 100.;
+    let x = match kind {
+        Instrument::Drums => {
+            let t = i as f32 / RATE as f32;
+            env *= (-decay(s.key) / set.stretch * t).exp() * 0.7;
+            [drum(s.key, i); 2]
+        }
+        kind => {
+            env *= (i as f32 / set.attack).min(1.);
+            if at >= s.gate {
+                env *= 1. - (at - s.gate) as f32 / set.release;
+            }
+            if kind == Instrument::Synth {
+                let phase = time * p.delta;
+                let aux = if set.fm > 0. || set.mix > 0. {
+                    (second(phase) * std::f64::consts::TAU).sin() as f32
+                } else {
+                    0.
+                };
+                let turn = (phase.fract() as f32 + aux * set.fm / 100.).rem_euclid(1.);
+                let main = studio::oscillator(
+                    voice,
+                    turn,
+                    (p.delta * p.tuning * (1. + p.bend * t)).min(0.49) as f32,
+                );
+                [(main * (1. - set.mix) + aux * set.mix) * 127. / 400.; 2]
+            } else {
+                let p = time * p.ratio;
+                let (j, f) = (p as usize * 2, p.fract() as f32);
+                let get = |k: usize| source.get(k).copied().unwrap_or(0.);
+                [0, 1].map(|c| get(j + c) * (1. - f) + get(j + c + 2) * f)
+            }
+        }
+    };
+    [
+        x[0] * env * (1. - p.pan.max(0.)),
+        x[1] * env * (1. + p.pan.min(0.)),
+    ]
+}
+/// Notes that ring past the last bar must still end in silence.
+fn tail(total: u64, at: u64) -> f32 {
+    ((total - at - 1) as f32 / 480.).min(1.)
+}
+
 /// Render whole blocks between two frames. `from` must start a block. The
 /// result does not depend on where a render starts.
 fn blocks(
@@ -375,11 +485,15 @@ fn blocks(
 ) -> Vec<f32> {
     let mut out = Vec::with_capacity((to - from) as usize * 2);
     let total = seq.frames();
-    let attack = milliseconds(seq.attack).max(48) as f32;
-    let release = milliseconds(seq.release).max(240);
-    let stretch = (seq.release as f32 / 40.).clamp(0.25, 4.);
+    let set = Setting {
+        attack: milliseconds(seq.attack).max(48) as f32,
+        release: milliseconds(seq.release).max(240) as f32,
+        stretch: (seq.release as f32 / 40.).clamp(0.25, 4.),
+        mix: seq.osc_mix as f32 / 100.,
+        fm: seq.fm as f32,
+    };
     let root = seq.sample.map_or(60, |s| s.root);
-    let ratio = |key: u8| 2f64.powf((key as f64 - root as f64) / 12.);
+    let interval = 2f64.powf(seq.osc_interval as f64 / 12.);
     let mut block = vec![[0f32; 2]; BLOCK as usize];
     let mut next = strikes.partition_point(|s| s.start < from);
     let mut active: Vec<usize> = (0..next).filter(|&k| strikes[k].stop > from).collect();
@@ -393,64 +507,19 @@ fn blocks(
         }
         active.retain(|&k| {
             let s = &strikes[k];
-            let delta = 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64;
-            let ratio = ratio(s.key);
-            let pan = s.expression.pan as f32 / 100.;
-            let tuning = 2f64.powf(s.expression.cents as f64 / 1200.);
-            let bend = 2f64.powf(s.expression.slide as f64 / 1200.) - 1.;
-            let duration = (s.gate - s.start).max(1) as f64;
-            let interval = 2f64.powf(seq.osc_interval as f64 / 12.);
-            let mix = seq.osc_mix as f32 / 100.;
+            let pitch = Pitch::new(s, root);
+            let kind = seq.instrument;
             for at in s.start.max(pos)..s.stop.min(end) {
-                let i = at - s.start;
-                let t = (i as f64 / duration).min(1.);
-                // Integral of a linear frequency ramp. Sustain the final pitch on release.
-                let time = tuning * (i as f64 * (1. + bend * t) - 0.5 * duration * bend * t * t);
-                let mut env = ((s.stop - at) as f32 / 48.).min(1.) * s.gain;
-                env *= 1. + t as f32 * s.expression.pressure as f32 / 100.;
-                let x = match seq.instrument {
-                    Instrument::Drums => {
-                        let t = i as f32 / RATE as f32;
-                        env *= (-decay(s.key) / stretch * t).exp() * 0.7;
-                        [drum(s.key, i); 2]
-                    }
-                    kind => {
-                        env *= (i as f32 / attack).min(1.);
-                        if at >= s.gate {
-                            env *= 1. - (at - s.gate) as f32 / release as f32;
-                        }
-                        if kind == Instrument::Synth {
-                            let phase = time * delta;
-                            let aux = if seq.fm > 0 || seq.osc_mix > 0 {
-                                (phase * interval * std::f64::consts::TAU).sin() as f32
-                            } else {
-                                0.
-                            };
-                            let p =
-                                (phase.fract() as f32 + aux * seq.fm as f32 / 100.).rem_euclid(1.);
-                            let main = studio::oscillator(
-                                voice,
-                                p,
-                                (delta * tuning * (1. + bend * t)).min(0.49) as f32,
-                            );
-                            [(main * (1. - mix) + aux * mix) * 127. / 400.; 2]
-                        } else {
-                            let p = time * ratio;
-                            let (j, f) = (p as usize * 2, p.fract() as f32);
-                            let get = |k: usize| source.get(k).copied().unwrap_or(0.);
-                            [0, 1].map(|c| get(j + c) * (1. - f) + get(j + c + 2) * f)
-                        }
-                    }
-                };
+                let second = |phase| phase * interval;
+                let x = sound(kind, voice, source, s, s.stop, &pitch, set, at, second);
                 let y = &mut block[(at - pos) as usize];
-                y[0] += x[0] * env * (1. - pan.max(0.));
-                y[1] += x[1] * env * (1. + pan.min(0.));
+                y[0] += x[0];
+                y[1] += x[1];
             }
             s.stop > end
         });
         for (n, y) in block[..(end - pos) as usize].iter().enumerate() {
-            // Notes that ring past the last bar must still end in silence.
-            let tail = ((total - pos - n as u64 - 1) as f32 / 480.).min(1.);
+            let tail = tail(total, pos + n as u64);
             out.push(y[0].tanh() * tail);
             out.push(y[1].tanh() * tail);
         }

@@ -171,6 +171,9 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
     mono.volume = 1.;
     mono.pan = 0.;
     mono.routing = Default::default();
+    // Curves of the strip move on to the new track with its controls.
+    let (before, strip) = automation::printed(&l.curves);
+    mono.curves = before;
     let song = Session {
         tracks: vec![track],
         master: 1.,
@@ -205,6 +208,7 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
     dest.bus = l.bus;
     dest.duck = l.duck;
     dest.routing = l.routing.clone();
+    dest.curves = strip;
     Ok(printed)
 }
 

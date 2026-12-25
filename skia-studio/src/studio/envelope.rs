@@ -46,8 +46,9 @@ impl Studio {
     fn update_curve(&self) {
         if let Some(play) = &self.play {
             let i = self.now.track;
-            if let Some(t) = self.now.session.tracks.get(i) {
-                play.curve(i, &t.lane);
+            use audio::automation::{Owner, Param};
+            for p in [Param::Gain, Param::Pan] {
+                play.curve(&self.now.session, Owner::Track(i), &p);
             }
         }
     }

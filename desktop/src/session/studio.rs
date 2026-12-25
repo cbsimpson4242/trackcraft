@@ -13,6 +13,9 @@ pub enum Voice {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Device {
+    /// Stable automation address. Zero until something on it is automated.
+    #[serde(default, skip_serializing_if = "unused")]
+    pub id: u16,
     pub fx: Fx,
     pub enabled: bool,
     pub amount: f64,
@@ -20,9 +23,13 @@ pub struct Device {
     pub mix: f64,
 }
 
+fn unused(id: &u16) -> bool {
+    *id == 0
+}
 impl Device {
     pub fn new(fx: Fx) -> Self {
         Self {
+            id: 0,
             fx,
             enabled: true,
             amount: match fx {

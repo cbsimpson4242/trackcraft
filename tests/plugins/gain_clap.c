@@ -4,7 +4,7 @@
  * instrument without audio input: every held key adds its velocity times the
  * gain on the left, and that times key / 128 on the right. -DSYNTH=1 adds a mono
  * audio input and accepts notes only as MIDI bytes. -DEDITOR adds an editor, see
- * editor.h. */
+ * editor.h. A gain changes on exactly the frame of its event. */
 #ifdef OFFICIAL
 #include <clap/clap.h>
 #else
@@ -287,13 +287,29 @@ static int32_t process(const clap_plugin_t *p, const clap_process_t *d) {
     /* Like many plugins, takes edits over only while processing. */
     if (g->edited) g->gain = g->edited;
 #endif
-    flush(p, d->in_events, d->out_events);
+    /* The gain on every frame. Events must be in time order. */
+    double gains[256];
+    uint32_t event = 0, events = d->in_events->size(d->in_events), before = 0;
+    need(d->frames_count <= 256);
+    for (uint32_t i = 0; i < d->frames_count; i++) {
+        for (; event < events; event++) {
+            const clap_event_param_value_t *e = (const void *)d->in_events->get(d->in_events, event);
+            need(e && e->header.time >= before && e->header.time < d->frames_count);
+            if (e->header.time > i) break;
+            before = e->header.time;
+            if (e->header.type != 5) continue;
+            need(e->header.size == sizeof *e && e->note_id == -1 && e->value >= 0 && e->value <= 4);
+            if (e->param_id == 7) g->gain = e->value;
+        }
+        gains[i] = g->gain;
 #ifdef CRASH
-    if (g->gain > 3) abort();
+        if (g->gain > 3) abort();
 #endif
 #ifdef HANG
-    if (g->gain > 3) for (volatile int i = 0;; i++) {}
+        if (g->gain > 3) for (volatile int k = 0;; k++) {}
 #endif
+    }
+    need(event == events);
 #ifdef SYNTH
     uint32_t next = 0, count = d->in_events->size(d->in_events), last = 0;
     for (uint32_t i = 0; i < d->frames_count; i++) {
@@ -306,15 +322,15 @@ static int32_t process(const clap_plugin_t *p, const clap_process_t *d) {
         }
         double left = 0, right = 0;
         for (int k = 0; k < 128; k++) { left += g->held[k]; right += g->held[k] * k / 128; }
-        d->audio_outputs[0].data32[0][i] = (float)(left * g->gain);
-        if (!g->mono) d->audio_outputs[0].data32[1][i] = (float)(right * g->gain);
+        d->audio_outputs[0].data32[0][i] = (float)(left * gains[i]);
+        if (!g->mono) d->audio_outputs[0].data32[1][i] = (float)(right * gains[i]);
     }
     need(next == count && !d->in_events->get(d->in_events, count));
     if (SYNTH) for (uint32_t i = 0; i < d->frames_count; i++) need(d->audio_inputs[0].data32[0][i] == 0);
 #else
     for (uint32_t c = 0; c < 2; c++)
         for (uint32_t i = 0; i < d->frames_count; i++) {
-            float sample = d->audio_inputs[0].data32[c][i] * (float)g->gain + d->audio_inputs[1].data32[0][i];
+            float sample = d->audio_inputs[0].data32[c][i] * (float)gains[i] + d->audio_inputs[1].data32[0][i];
 #ifdef ACTUAL_DELAY
             unsigned at = g->pos[c]++ % 17;
             d->audio_outputs[0].data32[c][i] = g->ring[c][at];

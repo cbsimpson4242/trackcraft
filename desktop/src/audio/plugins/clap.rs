@@ -119,11 +119,42 @@ enum Played {
     Note(NoteEvent),
     Midi(MidiEvent),
 }
-/// One block's events: parameters at its start, then notes in time order.
+/// One block's events, each kind in time order.
 #[derive(Default)]
 struct Events {
     params: Vec<ParamValue>,
     notes: Vec<Played>,
+    /// Both together in time order: whether it is a note, and its position.
+    order: Vec<(bool, usize)>,
+}
+impl Events {
+    /// Prepares `order`. A parameter goes ahead of a note on the same frame.
+    fn arrange(&mut self) {
+        self.order.clear();
+        let mut param = 0;
+        for (i, note) in self.notes.iter().enumerate() {
+            let time = match note {
+                Played::Note(e) => e.header.time,
+                Played::Midi(e) => e.header.time,
+            };
+            while self
+                .params
+                .get(param)
+                .is_some_and(|p| p.header.time <= time)
+            {
+                self.order.push((false, param));
+                param += 1;
+            }
+            self.order.push((true, i));
+        }
+        self.order
+            .extend((param..self.params.len()).map(|p| (false, p)));
+    }
+    fn clear(&mut self) {
+        self.params.clear();
+        self.notes.clear();
+        self.order.clear();
+    }
 }
 #[repr(C)]
 struct Transport {
@@ -445,19 +476,17 @@ unsafe extern "C" fn host_extension(_: *const ClapHost, id: *const c_char) -> *c
 }
 
 unsafe extern "C" fn event_count(list: *const InputEvents) -> u32 {
-    let events = &*(*list).list;
-    (events.params.len() + events.notes.len()) as u32
+    (*(*list).list).order.len() as u32
 }
 unsafe extern "C" fn event_at(list: *const InputEvents, i: u32) -> *const Header {
     let events = &*(*list).list;
-    let i = i as usize;
-    if let Some(e) = events.params.get(i) {
-        return (e as *const ParamValue).cast();
-    }
-    match events.notes.get(i - events.params.len()) {
-        Some(Played::Note(e)) => (e as *const NoteEvent).cast(),
-        Some(Played::Midi(e)) => (e as *const MidiEvent).cast(),
+    match events.order.get(i as usize) {
         None => null(),
+        Some(&(false, p)) => (&raw const events.params[p]).cast(),
+        Some(&(true, n)) => match &events.notes[n] {
+            Played::Note(e) => (e as *const NoteEvent).cast(),
+            Played::Midi(e) => (e as *const MidiEvent).cast(),
+        },
     }
 }
 unsafe extern "C" fn discard(_: *const OutputEvents, _: *const Header) -> Bool {
@@ -594,9 +623,10 @@ impl Clap {
             p.events.params.is_empty(),
             p.extension::<Params>(c"clap.params"),
         ) {
+            p.events.arrange();
             let (input, output) = events(&p.events);
             unsafe { ((*params).flush)(fx, &input, &output) };
-            p.events.params.clear();
+            p.events.clear();
         }
         p.start()?;
         Ok(p)
@@ -794,6 +824,7 @@ impl Effect for Clap {
         };
         let inputs = buffers(&mut self.inputs);
         let mut outputs = buffers(&mut self.outputs);
+        self.events.arrange();
         let (in_events, out_events) = events(&self.events);
         let process = Process {
             steady_time: clock.steady,
@@ -813,8 +844,7 @@ impl Effect for Clap {
         AUDIO.store(true, SeqCst);
         let status = unsafe { ((*self.fx).process)(self.fx, &process) };
         AUDIO.store(false, SeqCst);
-        self.events.params.clear();
-        self.events.notes.clear();
+        self.events.clear();
         ensure!(status != 0, "The plugin reported a processing error");
         self.outputs[0].store(pcm);
         Ok(())
@@ -822,10 +852,14 @@ impl Effect for Clap {
 
     fn set(&mut self, id: u32, value: f64) {
         self.events.params.retain(|e| e.id != id);
+        self.change(0, id, value);
+    }
+
+    fn change(&mut self, at: u16, id: u32, value: f64) {
         self.events.params.push(ParamValue {
             header: Header {
                 size: size_of::<ParamValue>() as u32,
-                time: 0,
+                time: at.into(),
                 space: 0,
                 kind: 5,
                 flags: 0,
