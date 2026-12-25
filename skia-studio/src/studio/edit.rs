@@ -33,18 +33,7 @@ impl Studio {
         self.change_inner(|r| edit(&mut r.session, r.track, r.clip))
     }
     pub(super) fn stems(&mut self) -> Result<()> {
-        ensure!(
-            !self.busy() && !self.now.session.tracks.is_empty(),
-            "Finish file work and choose a session with tracks"
-        );
-        let p = output_path("stems")?;
-        let s = self.now.session.clone();
-        self.status = "Rendering aligned stems…".into();
-        self.job = Some(std::thread::spawn(move || {
-            audio::export(&s, &p)?;
-            Ok((p, None))
-        }));
-        Ok(())
+        self.mastering_start(mastering::Work::Stems)
     }
     pub(super) fn clip_tools(&self) -> Vec<Tool> {
         let Some(t) = self.now.session.tracks.get(self.now.track) else {
