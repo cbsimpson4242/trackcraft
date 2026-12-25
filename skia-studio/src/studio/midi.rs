@@ -2,6 +2,7 @@
 //! Note tools, MIDI files and hardware input for the selected track.
 use super::roll::{Area, Edit, Key, Roll};
 use super::*;
+use crate::audio::automation::{self as auto, Owner, Param, Tone};
 use crate::session::{
     midi_inputs, read_sequence, sequence_track, write_sequence, Instrument, LiveMidi, MidiInput,
     Recorder, Sequence, BAR, MAX_BARS, MAX_NOTES, STEP,
@@ -33,7 +34,18 @@ const LENGTHS: [(u32, &str); 8] = [
     (BAR * 2, "2 bars"),
     (BAR * 4, "4 bars"),
 ];
+impl Target {
+    fn of(owner: Owner, param: Param) -> Self {
+        let bus = match owner {
+            Owner::Track(_) | Owner::Clip(..) => None,
+            Owner::Bus(id) => Some(id),
+        };
+        Target::Param { bus, param }
+    }
+}
 const VOICES: [Voice; 4] = [Voice::Sine, Voice::Triangle, Voice::Saw, Voice::Square];
+/// How long a controller rests before heavier settings are applied.
+const REST: Duration = Duration::from_millis(250);
 const TARGETS: [(Target, &str); 4] = [
     (Target::Volume, "Volume"),
     (Target::Pan, "Pan"),
@@ -41,12 +53,17 @@ const TARGETS: [(Target, &str); 4] = [
     (Target::Master, "Master"),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Target {
     Volume,
     Pan,
     Cutoff,
     Master,
+    /// Any parameter of the selected track, or of one bus.
+    Param {
+        bus: Option<u16>,
+        param: Param,
+    },
 }
 
 struct Take {
@@ -111,6 +128,10 @@ pub(super) struct MidiState {
     take: Option<Take>,
     target: usize,
     learning: bool,
+    /// Learned in place of `target`.
+    learn: Option<(Target, String)>,
+    /// An instrument setting that still has to be rendered.
+    setting: Option<(usize, Param, f32)>,
     pub(super) map: Vec<(u8, Target)>,
     // One undo step per continuous controller move.
     gesture: Option<(u64, Target)>,
@@ -141,6 +162,8 @@ impl Default for MidiState {
             take: None,
             target: 0,
             learning: false,
+            learn: None,
+            setting: None,
             map: vec![(7, Target::Volume), (10, Target::Pan), (74, Target::Cutoff)],
             gesture: None,
             busy: false,
@@ -272,7 +295,7 @@ impl Studio {
             s.notes.iter().filter(|n| !n.ops.is_default()).count()
         });
         let groove = self.now.session.play.groove;
-        let target = TARGETS[m.target];
+        let target = &TARGETS[m.target];
         let mapped = m.map.iter().find(|x| x.1 == target.0);
         vec![
             tool("Sequence", "New sequence", "+ / Detail", false),
@@ -612,6 +635,19 @@ impl Studio {
         }
         self.midi_apply(status, |s, i| s.resequence(i, seq, voice, swing))
     }
+    /// Render an instrument setting that a controller moved.
+    fn midi_setting(&mut self, track: usize, param: &Param, v: f32) -> Result<()> {
+        if track != self.now.track {
+            return Ok(());
+        }
+        let mut draft = self.now.session.clone();
+        auto::write(&mut draft, Owner::Track(track), param, v)?;
+        let seq = draft.tracks[track].sequence()?;
+        self.midi_edit("Instrument updated", |s| {
+            *s = seq;
+            Ok(())
+        })
+    }
     fn midi_sound(&mut self, voice: Voice, swing: u8) -> Result<()> {
         let lane = &self.now.session.tracks[self.now.track].lane;
         if (lane.voice, lane.swing) == (voice, swing) {
@@ -821,6 +857,7 @@ impl Studio {
                     self.midi_open()?
                 }
                 self.midi.learning = !self.midi.learning;
+                self.midi.learn = None;
                 self.status = if self.midi.learning {
                     format!("Move a controller for {}", TARGETS[self.midi.target].1)
                 } else {
@@ -887,7 +924,8 @@ impl Studio {
     }
     /// Whether the roll takes keys and wheel movement now.
     pub fn roll_ready(&self) -> bool {
-        self.tab == Tab::Notes && self.midi.roll.ready()
+        // An audio clip puts its own editor in the same place.
+        self.tab == Tab::Notes && !self.wave_shown() && self.midi.roll.ready()
     }
     pub(super) fn roll_active(&self) -> bool {
         self.midi.drifted.is_some() || self.midi.until.is_some()
@@ -1586,20 +1624,134 @@ impl Studio {
         Ok(())
     }
 
-    fn midi_control(&mut self, control: u8, value: u8) -> Result<()> {
+    /// Learn a controller for a parameter, or forget it again.
+    pub(super) fn learn(&mut self, owner: Owner, param: Param, d: i32) -> Result<()> {
+        let name = auto::info(&self.now.session, owner, &param)
+            .context("This parameter no longer exists")?
+            .label();
+        let target = Target::of(owner, param);
+        if d < 0 || self.midi.learning {
+            let forget = !self.midi.learning;
+            self.midi.learning = false;
+            self.midi.learn = None;
+            if forget {
+                self.midi.map.retain(|m| m.1 != target);
+                self.status = format!("No controller moves {name}");
+            } else {
+                self.status = "Controller learning cancelled".into();
+            }
+            return Ok(());
+        }
+        ensure!(self.midi.input.is_some(), "Choose a MIDI input on F4 first");
+        self.midi.learning = true;
+        self.status = format!("Move a controller for {name}");
+        self.midi.learn = Some((target, name));
+        Ok(())
+    }
+    pub(super) fn midi_ready_to_learn(&self) -> bool {
+        self.midi.learning || self.midi.input.is_some()
+    }
+    /// The controller of a parameter, and whether one is being learned.
+    pub(super) fn learned(&self, owner: Owner, param: &Param) -> (String, bool) {
+        let target = Target::of(owner, param.clone());
+        let now = self.midi.learn.as_ref();
+        if self.midi.learning && now.is_some_and(|l| l.0 == target) {
+            return ("Move a knob".into(), true);
+        }
+        let cc = self.midi.map.iter().find(|m| m.1 == target);
+        (cc.map_or("Learn".into(), |m| format!("CC {}", m.0)), false)
+    }
+    #[cfg(test)]
+    pub(super) fn midi_learned_for_test(&mut self, cc: u8, owner: Owner, param: Param) {
+        self.midi.map.push((cc, Target::of(owner, param)));
+    }
+    /// The parameter behind a control of the F4 page.
+    pub(super) fn midi_param(&self, i: usize) -> Option<Param> {
+        // The pages for note effects put other controls in the same places.
+        if self.midi.fx.page.is_some() {
+            return None;
+        }
+        if self.sheet() == Some(controls::Sheet::Instrument) {
+            return self.inst_target(i);
+        }
+        let tools = self.midi_tools();
+        let t = tools.get(i)?;
+        Some(Param::Instrument(match (t.group, t.label.as_str()) {
+            ("Instrument", "Attack") => Tone::Attack,
+            ("Instrument", "Release") => Tone::Release,
+            ("Synth", "Second sine") => Tone::SecondSine,
+            ("Synth", "Interval") => Tone::Interval,
+            ("Synth", "Phase mod") => Tone::PhaseMod,
+            _ => return None,
+        }))
+    }
+    /// What a target means now, with the value of a controller position.
+    fn aimed(&self, target: &Target, x: f32) -> Option<(Owner, Param, f32)> {
+        let track = Owner::Track(self.now.track);
+        let s = &self.now.session;
+        let lane = &s.tracks.get(self.now.track)?.lane;
+        Some(match target {
+            // The fader's range ends at unity here, as it always has.
+            Target::Volume => (track, Param::Volume, x / 2.),
+            Target::Pan => (track, Param::Balance, x),
+            Target::Master => return None,
+            Target::Cutoff => {
+                let at = lane.chain.iter().position(|d| d.fx == Fx::Filter)?;
+                (track, auto::device_param(lane, at, auto::Knob::Amount)?, x)
+            }
+            Target::Param { bus, param } => (bus.map_or(track, Owner::Bus), param.clone(), x),
+        })
+        .filter(|(owner, param, _)| auto::info(s, *owner, param).is_some())
+    }
+    /// A learned controller sets a parameter outside of writing.
+    fn midi_param_moved(&mut self, target: Target, x: f32) -> Result<()> {
+        let Some((owner, param, v)) = self.aimed(&target, x) else {
+            self.status = "This controller's parameter is not on the selected track".into();
+            return Ok(());
+        };
+        if let (Owner::Track(i), true) = (owner, param.played()) {
+            self.midi.setting = Some((i, param, v));
+            self.midi.rebuild_at = Some(Instant::now() + REST);
+            return Ok(());
+        }
+        let gesture = Some((self.now.id, target));
+        let fresh = self.midi.gesture != gesture || self.saved == self.now.id;
+        let base = fresh.then(|| self.now.clone());
+        auto::write(&mut self.now.session, owner, &param, v)?;
+        if let Some(base) = base {
+            self.commit(base);
+            self.midi.gesture = gesture.map(|g| (self.now.id, g.1));
+        }
+        if let Some(i) = auto::info(&self.now.session, owner, &param) {
+            self.status = format!("{}   •   {}", i.label(), i.scale.show(v));
+        }
+        let strip = matches!(param, Param::Volume | Param::Balance | Param::Mute);
+        if strip && matches!(owner, Owner::Track(_)) {
+            self.update_mix();
+        } else {
+            self.midi.rebuild_at = Some(Instant::now() + REST);
+        }
+        Ok(())
+    }
+
+    pub(super) fn midi_control(&mut self, control: u8, value: u8, ago: Duration) -> Result<()> {
         // Pedals and channel mode messages belong to notes, not to mixing.
         if self.now.session.tracks.is_empty() || control == 64 || control >= 120 {
             return Ok(());
         }
         if self.midi.learning {
-            let (target, name) = TARGETS[self.midi.target];
+            let (target, name) = self.midi.learn.take().unwrap_or_else(|| {
+                let (target, name) = &TARGETS[self.midi.target];
+                (target.clone(), name.to_string())
+            });
             self.midi.map.retain(|m| m.0 != control && m.1 != target);
             self.midi.map.push((control, target));
             self.midi.learning = false;
             self.status = format!("Controller {control} now moves {name}");
             return Ok(());
         }
-        let Some(&(_, target)) = self.midi.map.iter().find(|m| m.0 == control) else {
+        let found = self.midi.map.iter().find(|m| m.0 == control);
+        let Some(target) = found.map(|m| m.1.clone()) else {
             return Ok(());
         };
         // The mouse owns the session until its drag ends.
@@ -1607,7 +1759,23 @@ impl Studio {
             return Ok(());
         }
         let x = value.min(127) as f64 / 127.;
-        let fresh = self.midi.gesture != Some((self.now.id, target)) || self.saved == self.now.id;
+        if self.armed() {
+            let centred = ((value as f32 - 64.) / 63.).clamp(-1., 1.) / 2. + 0.5;
+            let v = if target == Target::Pan {
+                centred
+            } else {
+                x as f32
+            };
+            if let Some((owner, param, v)) = self.aimed(&target, v) {
+                self.controller(owner, param, v, ago);
+                return Ok(());
+            }
+        }
+        if matches!(target, Target::Param { .. }) {
+            return self.midi_param_moved(target, x as f32);
+        }
+        let gesture = Some((self.now.id, target.clone()));
+        let fresh = self.midi.gesture != gesture || self.saved == self.now.id;
         let base = fresh.then(|| self.now.clone());
         let s = &mut self.now.session;
         let lane = &mut s.tracks[self.now.track].lane;
@@ -1622,12 +1790,13 @@ impl Studio {
                 };
                 d.amount = (30. * (20000f64 / 30.).powf(x)).clamp(30., 20000.);
                 // Playback restarts once, after the knob rests.
-                self.midi.rebuild_at = Some(Instant::now() + Duration::from_millis(250));
+                self.midi.rebuild_at = Some(Instant::now() + REST);
             }
+            Target::Param { .. } => {}
         }
         if let Some(base) = base {
             self.commit(base);
-            self.midi.gesture = Some((self.now.id, target));
+            self.midi.gesture = Some((self.now.id, target.clone()));
         }
         if target != Target::Cutoff {
             self.update_mix();
@@ -1740,7 +1909,7 @@ impl Studio {
                 if self.sync.enabled() && channel == 15 && (16..32).contains(&control) {
                     continue;
                 }
-                self.midi_control(control, value)?;
+                self.midi_control(control, value, at.elapsed())?;
             }
         }
         let now = Instant::now();
@@ -1760,6 +1929,9 @@ impl Studio {
                 self.midi.rebuild_at = None;
                 if !self.live.running {
                     self.rebuild()?;
+                    if let Some((i, param, v)) = self.midi.setting.take() {
+                        self.midi_setting(i, &param, v)?;
+                    }
                 }
             }
         }
@@ -1887,18 +2059,18 @@ mod tests {
         let mut a = Studio::new(None)?;
         let volume = a.now.session.tracks[0].lane.volume;
         for v in [10, 60, 127] {
-            a.midi_control(7, v)?;
+            a.midi_control(7, v, Duration::ZERO)?;
         }
         assert_eq!(a.undo.len(), 1);
         assert_eq!(a.now.session.tracks[0].lane.volume, 1.);
         a.action(Undo)?;
         assert_eq!(a.now.session.tracks[0].lane.volume, volume);
         a.midi.learning = true;
-        a.midi_control(20, 1)?;
+        a.midi_control(20, 1, Duration::ZERO)?;
         assert_eq!(a.now.session.tracks[0].lane.volume, volume);
-        a.midi_control(20, 0)?;
+        a.midi_control(20, 0, Duration::ZERO)?;
         assert_eq!(a.now.session.tracks[0].lane.volume, 0.);
-        a.midi_control(7, 127)?;
+        a.midi_control(7, 127, Duration::ZERO)?;
         assert_eq!(a.now.session.tracks[0].lane.volume, 0.);
         Ok(())
     }

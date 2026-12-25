@@ -8,7 +8,7 @@
 //! while the track is muted, so nothing depends on what can be heard.
 use super::{notes::Next, *};
 use session::{
-    launcher::{boundary, settle, After, Edge, Mode, Motion, Quantum, Round, BLEND},
+    launcher::{boundary, settle, After, Edge, Lap, Mode, Motion, Quantum, Round, BLEND},
     Clip, Section,
 };
 use std::collections::VecDeque;
@@ -65,56 +65,57 @@ fn reached(motion: &Motion, turn: (u64, u64, u32), age: u64) -> Option<At> {
     })
 }
 
-/// An audio file of 48 kHz stereo floats, read in order where possible.
+/// What a track's clips play from: its stored audio, or its notes as they are
+/// written while settings of its instrument move.
 pub(super) struct Reel {
-    file: BufReader<File>,
-    /// Byte where the samples start, and the frame read next.
-    data: u64,
-    pos: u64,
+    media: session::Reader,
+    live: Option<session::Live>,
 }
 impl Reel {
-    pub fn new(file: BufReader<File>, data: u64) -> Self {
-        Self { file, data, pos: 0 }
+    pub fn new(media: session::Reader, live: Option<session::Live>) -> Self {
+        Self { media, live }
     }
-    pub fn open(path: &Path) -> Result<Self> {
-        let mut file = WavReader::open(path)?.into_inner();
-        let data = file.stream_position()?;
-        Ok(Self::new(file, data))
-    }
-    fn seek(&mut self, frame: u64) -> Result<()> {
-        if self.pos != frame {
-            self.file.seek(SeekFrom::Start(self.data + frame * 8))?;
-            self.pos = frame;
+    pub fn visit(&mut self, f: automation::Visit) {
+        if let Some(live) = &mut self.live {
+            live.visit(f);
         }
-        Ok(())
     }
-    /// Add a clip from source frame `offset` on, through its own fades and up
-    /// to two ramps.
-    fn lay(&mut self, clip: &Clip, offset: u64, dst: &mut [f32], ramps: Ramps) -> Result<()> {
-        self.seek(offset)?;
-        let mut bytes = [0; BLOCK * 8];
-        let mut at = offset;
-        for dst in dst.chunks_mut(BLOCK * 2) {
-            let bytes = &mut bytes[..dst.len() * 4];
-            self.file.read_exact(bytes).context("Truncated audio")?;
-            add(clip, at, at - offset, bytes, dst, ramps);
-            at += dst.len() as u64 / 2;
+    /// Go on from the settings of another one.
+    pub fn follow(&mut self, old: &mut Self) {
+        if let (Some(new), Some(old)) = (&mut self.live, &mut old.live) {
+            new.follow(old);
         }
-        self.pos = at;
+    }
+    /// The settings that everything laid until the next call takes.
+    pub fn begin(&mut self, (from, to): (u64, u64), shift: u64) {
+        if let Some(live) = &mut self.live {
+            live.begin(from, shift, (to - from) as usize);
+        }
+    }
+    /// Add a clip from source frame `offset` on, which is performance frame
+    /// `at`, through its own level and up to two ramps.
+    fn lay(
+        &mut self,
+        clip: &Clip,
+        at: u64,
+        offset: u64,
+        dst: &mut [f32],
+        ramps: Ramps,
+    ) -> Result<()> {
+        let mut scratch = [0.; BLOCK * 2];
+        for (i, dst) in dst.chunks_mut(BLOCK * 2).enumerate() {
+            let done = (i * BLOCK) as u64;
+            let shape = |i: u64, gain: f32| faded(ramps, done + i, gain);
+            let live = self.live.as_mut();
+            if !live.is_some_and(|l| l.lay(clip, at + done, offset + done, dst, shape)) {
+                clip.lay(&mut self.media, offset + done, dst, &mut scratch, shape)?;
+            }
+        }
         Ok(())
     }
 }
-fn add(clip: &Clip, at: u64, done: u64, bytes: &[u8], dst: &mut [f32], ramps: Ramps) {
-    let frames = bytes.as_chunks::<4>().0.chunks_exact(2);
-    for (i, (pair, frame)) in dst.chunks_exact_mut(2).zip(frames).enumerate() {
-        let i = i as u64;
-        let mut gain = clip.gain(at + i);
-        for ramp in ramps.iter().flatten() {
-            gain *= ramp.gain(done + i);
-        }
-        pair[0] += f32::from_le_bytes(frame[0]) * gain;
-        pair[1] += f32::from_le_bytes(frame[1]) * gain;
-    }
+fn faded(ramps: Ramps, i: u64, gain: f32) -> f32 {
+    ramps.iter().flatten().fold(gain, |g, r| g * r.gain(i))
 }
 
 /// Part of a hand-over, `age` frames after it began.
@@ -148,37 +149,58 @@ impl Ramp {
 /// A recording that is still being written, played before it joins the track.
 pub(super) struct Take {
     pub slot: usize,
-    pub reel: Reel,
+    file: File,
+    /// Byte where the samples start.
+    data: u64,
     /// Source frame of the clip that frame `skip` of the file belongs to.
-    pub base: u64,
-    pub skip: i64,
+    base: u64,
+    skip: i64,
 }
 impl Take {
-    /// Like `Reel::lay`. Frames that are not in the file yet stay silent.
+    pub fn open(path: &Path, slot: usize, base: u64, skip: i64) -> Result<Self> {
+        let mut file = WavReader::open(path)?.into_inner();
+        let data = file.stream_position()?;
+        Ok(Self {
+            slot,
+            file: file.into_inner(),
+            data,
+            base,
+            skip,
+        })
+    }
+    /// Like `Reel::lay`.
     fn lay(&mut self, clip: &Clip, offset: u64, dst: &mut [f32], ramps: Ramps) -> Result<()> {
-        let first = offset as i64 - self.base as i64 + self.skip;
-        let lead = (-first).clamp(0, dst.len() as i64 / 2) as u64;
-        let mut at = lead;
-        let mut bytes = [0; BLOCK * 8];
-        for dst in dst[lead as usize * 2..].chunks_mut(BLOCK * 2) {
-            let bytes = &mut bytes[..dst.len() * 4];
-            bytes.fill(0);
-            self.reel.seek((first + at as i64) as u64)?;
+        let mut scratch = [0.; BLOCK * 2];
+        for (i, dst) in dst.chunks_mut(BLOCK * 2).enumerate() {
+            let done = (i * BLOCK) as u64;
+            let shape = |i: u64, gain: f32| faded(ramps, done + i, gain);
+            clip.lay(self, offset + done, dst, &mut scratch, shape)?;
+        }
+        Ok(())
+    }
+}
+/// Frames that are not in the file yet are silent.
+impl session::Frames for Take {
+    fn read(&mut self, at: u64, out: &mut [f32]) -> Result<()> {
+        use std::os::unix::fs::FileExt;
+        out.fill(0.);
+        let first = at as i64 - self.base as i64 + self.skip;
+        let lead = (-first).clamp(0, out.len() as i64 / 2) as usize;
+        let mut from = self.data + (first + lead as i64) as u64 * 8;
+        for out in out[lead * 2..].chunks_mut(BLOCK * 2) {
+            let mut bytes = [0; BLOCK * 8];
+            let bytes = &mut bytes[..out.len() * 4];
             let mut got = 0;
             while got < bytes.len() {
-                match self.reel.file.read(&mut bytes[got..])? {
+                match self.file.read_at(&mut bytes[got..], from + got as u64)? {
                     0 => break,
                     n => got += n,
                 }
             }
-            if got < bytes.len() {
-                // The reader must look at the file again next time.
-                self.reel.pos = u64::MAX;
-            } else {
-                self.reel.pos += got as u64 / 8;
+            for (x, b) in out.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                *x = f32::from_le_bytes(*b);
             }
-            add(clip, offset + at, at, bytes, dst, ramps);
-            at += dst.len() as u64 / 2;
+            from += got as u64;
         }
         Ok(())
     }
@@ -239,8 +261,8 @@ pub(super) struct Deck {
     time: u64,
     /// The first frame of this playback.
     pub begin: u64,
-    /// Length of the loop the timeline runs in.
-    pub lap: Option<u64>,
+    /// The loop the timeline runs in.
+    pub lap: Option<Lap>,
     bank: Vec<Option<Arc<Clip>>>,
     follow: u8,
     pub quantum: Quantum,
@@ -254,6 +276,8 @@ pub(super) struct Deck {
     /// The file read before a change, for the hand-over away from it.
     spare: Option<Reel>,
     pub seed: u64,
+    /// Counts what has played.
+    pub turns: u64,
     pub report: Option<mpsc::Sender<Launch>>,
 }
 /// Slots as the engine keeps them.
@@ -270,7 +294,7 @@ impl Deck {
             shift: 0,
             time: start,
             begin: start,
-            lap: cycle.then(|| s.end()),
+            lap: cycle.then(|| s.lap()),
             bank: bank(lane),
             follow: lane.follow,
             quantum: s.launch_quantum(),
@@ -283,6 +307,7 @@ impl Deck {
             take: None,
             spare: None,
             seed: track as u64,
+            turns: 0,
             report: None,
         }
     }
@@ -293,7 +318,7 @@ impl Deck {
     }
     /// Timeline frame of a performance frame.
     fn timeline(&self, frame: u64) -> u64 {
-        self.lap.map_or(frame, |lap| frame % lap)
+        self.lap.map_or(frame, |lap| lap.timeline(frame))
     }
     /// The next launch point after a performance frame. The loop point counts
     /// as one, since the bars start over there.
@@ -302,6 +327,19 @@ impl Deck {
     }
     pub fn launched(&self) -> bool {
         !matches!(self.state, State::Arrangement)
+    }
+    /// What automation has to follow now. It changes with `turns`.
+    pub fn scene(&self) -> automation::Scene {
+        match &self.state {
+            State::Arrangement => automation::Scene::Arrangement,
+            State::Playing(v) => automation::Scene::Clip {
+                clip: v.clip.clone(),
+                motion: v.motion,
+                at: v.at,
+                entry: v.from,
+            },
+            State::Stopped => automation::Scene::Rest,
+        }
     }
     fn slot(&self, i: usize) -> Option<&Arc<Clip>> {
         self.bank.get(i)?.as_ref()
@@ -474,6 +512,7 @@ impl Deck {
         } else {
             self.begin_tail(e.frame, reel, false);
         }
+        self.turns += 1;
         self.state = match (e.slot, e.clip) {
             (Some(slot), Some(clip)) => {
                 let motion = Motion::new(&clip, e.bpm);
@@ -654,7 +693,7 @@ impl Deck {
         let mut span = Span {
             range: (from, to),
             shift: self.shift,
-            lap: self.lap.unwrap_or(0),
+            lap: self.lap,
             clips,
             reel,
             take: self.take.as_mut(),
@@ -685,7 +724,7 @@ impl Deck {
             Span {
                 range: (from, end),
                 shift: self.shift,
-                lap: 0,
+                lap: None,
                 clips,
                 reel: tail.reel.as_mut().unwrap_or(&mut *span.reel),
                 take: if old { None } else { span.take.as_deref_mut() },
@@ -785,7 +824,10 @@ impl Deck {
             self.sections[self.sections.partition_point(|s| s.frame <= at) - 1].bpm
         };
         let motion = Motion::new(&clip, bpm);
-        let region = |c: &Clip| (c.offset, c.len, c.fade_in, c.fade_out, c.silent);
+        let region = |c: &Clip| {
+            let level = c.level.clone();
+            (c.offset, c.len, c.fade_in, c.fade_out, c.silent, level)
+        };
         if region(&clip) == region(&v.clip) && motion == v.motion {
             if old.is_some() && !same {
                 self.begin_tail(at, old, true);
@@ -812,18 +854,18 @@ impl Deck {
     }
 }
 /// See `Deck::boundary`.
-pub(super) fn after_lap(map: &[Section], lap: Option<u64>, after: u64, q: Quantum) -> u64 {
-    let at = lap.map_or(after, |lap| after % lap);
+pub(super) fn after_lap(map: &[Section], lap: Option<Lap>, after: u64, q: Quantum) -> u64 {
+    let at = lap.map_or(after, |lap| lap.timeline(after));
     let next = boundary(map, at, q);
-    after - at + lap.map_or(next, |lap| next.min(lap))
+    after - at + lap.map_or(next, |lap| next.min(lap.to))
 }
 
 /// One stretch of frames and what it can read from.
 struct Span<'a> {
     range: (u64, u64),
     shift: u64,
-    /// Length of the loop the timeline runs in, or zero.
-    lap: u64,
+    /// The loop the timeline runs in.
+    lap: Option<Lap>,
     clips: &'a [Clip],
     reel: &'a mut Reel,
     take: Option<&'a mut Take>,
@@ -859,7 +901,7 @@ impl Span<'_> {
                     }
                     if self.audio {
                         self.reel
-                            .lay(c, offset, &mut self.dst[part(a, b)], ramps(a))?;
+                            .lay(c, a, offset, &mut self.dst[part(a, b)], ramps(a))?;
                     }
                 }
             }
@@ -889,7 +931,7 @@ impl Span<'_> {
                     match self.take.as_mut().filter(|t| t.slot == v.slot) {
                         _ if !self.audio => {}
                         Some(take) => take.lay(&v.clip, offset, dst, ramps(at))?,
-                        None => self.reel.lay(&v.clip, offset, dst, ramps(at))?,
+                        None => self.reel.lay(&v.clip, at, offset, dst, ramps(at))?,
                     }
                     at = end;
                 }

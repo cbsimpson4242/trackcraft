@@ -103,7 +103,7 @@ impl Media {
         }
         let wave = match wave {
             Some(w) => w,
-            None => Wave::Memory(sequence::read_frames(&self.path, 0, self.frames)?.into()),
+            None => Wave::Memory(self.samples(0, self.frames)?.into()),
         };
         Ok(self.loaded.wave.get_or_init(|| wave).clone())
     }
@@ -116,7 +116,7 @@ impl Media {
         if let Some(w) = self.loaded.live.get() {
             return Ok(w.clone());
         }
-        let data = sequence::read_frames(&self.path, 0, self.frames.min(LIVE))?;
+        let data = self.samples(0, self.frames.min(LIVE))?;
         Ok(self
             .loaded
             .live
@@ -133,18 +133,21 @@ pub fn load(path: &Path) -> Result<(String, Arc<Media>)> {
     Ok((t.lane.name, t.media))
 }
 impl Track {
-    /// A clip as a sample of its own, with its fades, whatever its length.
+    /// A clip as a sample of its own, with its fades and level, whatever its
+    /// length.
     pub fn sample(&self, clip: usize) -> Result<Arc<Media>> {
         let c = self.lane.clips.get(clip).context("Select a clip")?;
         ensure!(!c.silent, "Select a clip that is not silenced");
         const PART: u64 = 1 << 16;
+        let mut media = self.media.reader()?;
+        let (mut block, mut scratch) =
+            (vec![0f32; PART as usize * 2], vec![0f32; PART as usize * 2]);
         let t = create(String::new(), |out| {
             for from in (0..c.len).step_by(PART as usize) {
-                let at = c.offset + from;
-                let data = sequence::read_frames(&self.media.path, at, PART.min(c.len - from))?;
-                for (i, x) in data.iter().enumerate() {
-                    out.write_sample(x * c.gain(at + i as u64 / 2))?;
-                }
+                let block = &mut block[..PART.min(c.len - from) as usize * 2];
+                block.fill(0.);
+                c.mix(&mut media, c.offset + from, block, &mut scratch)?;
+                block.iter().try_for_each(|x| out.write_sample(*x))?;
             }
             Ok(())
         })?;

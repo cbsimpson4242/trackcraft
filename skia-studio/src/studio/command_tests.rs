@@ -17,7 +17,7 @@ use sdl2::keyboard::{Keycode as K, Mod};
 /// Key handling as it was before the registry, word for word. The registry
 /// must give the same answers for every key it had one for.
 mod before {
-    use super::{Clips, Note as Key};
+    use super::{clip, Clips, Curves as CurveKey, Note as Key, Piece as CurvePart};
     use crate::bridge::Action;
     use sdl2::keyboard::{Keycode as K, Mod};
     pub fn shortcut(k: K, m: Mod) -> Option<Action> {
@@ -53,6 +53,7 @@ mod before {
             (false, K::L) => Loop,
             (false, K::S) => Split,
             (false, K::G) => Snap,
+            (false, K::A) => Auto(CurvePart::Focused),
             (false, K::F) => Fit,
             (false, K::DELETE | K::BACKSPACE) => Delete,
             (false, K::NUM_1) => Tab(crate::bridge::Tab::Devices),
@@ -208,6 +209,150 @@ mod before {
             _ => return None,
         })
     }
+    /// Keys of the automation page, tried before the shortcuts above. `typing`
+    /// is set while they filter its list of parameters.
+    pub fn curve_key(k: K, m: Mod, typing: bool) -> Option<CurveKey> {
+        use CurveKey::*;
+        let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+        let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+        let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
+        let sign = if shift { -1 } else { 1 };
+        match k {
+            K::TAB if !ctrl && !alt => return Some(Focus(sign)),
+            K::RETURN | K::KP_ENTER if !ctrl && !alt => return Some(Adjust(sign)),
+            K::ESCAPE => return Some(Escape),
+            K::PAGEUP | K::PAGEDOWN => {
+                let d = if k == K::PAGEUP { -1 } else { 1 };
+                return Some(match (ctrl, typing) {
+                    (true, _) => Owner(d),
+                    (false, true) => Lane(d * 8),
+                    (false, false) => Lane(d),
+                });
+            }
+            _ => {}
+        }
+        if typing {
+            return match k {
+                K::UP => Some(Lane(-1)),
+                K::DOWN => Some(Lane(1)),
+                K::BACKSPACE => Some(Erase),
+                // Page keys still leave.
+                _ if ctrl || (i32::from(K::F1)..=i32::from(K::F12)).contains(&k.into()) => None,
+                _ => Some(Typed),
+            };
+        }
+        let d = match k {
+            K::LEFT | K::DOWN => -1,
+            K::RIGHT | K::UP => 1,
+            _ => 0,
+        };
+        let across = matches!(k, K::LEFT | K::RIGHT);
+        Some(match (ctrl, alt, shift) {
+            (false, false, false) if across => Step(d),
+            (false, false, true) if across => Extend(d),
+            (true, false, false) if across => Shift(d),
+            (true, false, true) if across => ShiftFine(d),
+            (false, true, _) if across => Stretch(d),
+            (false, false, false) if d != 0 => Raise(d),
+            (false, false, true) if d != 0 => RaiseFine(d),
+            (true, false, _) if d != 0 => Grow(d),
+            (false, true, _) if d != 0 => Bend(d),
+            (true, false, false) => match k {
+                K::A => All,
+                K::C => Copy,
+                K::X => Cut,
+                K::V => Paste,
+                _ => return None,
+            },
+            (false, false, _) => match k {
+                K::N | K::INSERT => Insert,
+                K::DELETE | K::BACKSPACE => Delete,
+                K::A => Choose,
+                K::LEFTBRACKET => Scroll(-1),
+                K::RIGHTBRACKET => Scroll(1),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+    /// Keys for the audio clip editor, tried first while it is shown. Transport,
+    /// file, undo and page keys keep their usual meaning. Plain arrows move the
+    /// cursor, Shift marks a region, Ctrl moves what is selected and Alt trims.
+    pub fn wave_key(k: K, m: Mod) -> Option<clip::Key> {
+        use clip::{Key::*, Knob, Slices};
+        let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+        let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+        let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
+        let (dx, dy) = match k {
+            K::LEFT => (-1, 0),
+            K::RIGHT => (1, 0),
+            K::UP => (0, 1),
+            K::DOWN => (0, -1),
+            _ => (0, 0),
+        };
+        let back = if shift { -1 } else { 1 };
+        let cut = match (shift, alt) {
+            (true, _) => Slices::Markers,
+            (_, true) => Slices::Grid,
+            _ => Slices::Onsets,
+        };
+        Some(match (ctrl, alt) {
+            (false, false) if dx != 0 && shift => Extend(dx),
+            (false, false) if dx != 0 => Cursor(dx),
+            (false, false) if dy != 0 => Level(dy, shift),
+            (true, false) if dx != 0 => Nudge(dx, shift),
+            (true, false) if dy != 0 => Knob(Knob::Pitch, dy, shift),
+            (false, true) if dx != 0 => Trim(shift, dx),
+            (false, true) if dy != 0 => Knob(Knob::Gain, dy, shift),
+            (true, false) if !shift => match k {
+                K::HOME => Edge(false),
+                K::END => Edge(true),
+                _ => return None,
+            },
+            (false, true) => match k {
+                K::C => Slice(cut),
+                K::K => Kit(cut),
+                _ => return None,
+            },
+            (false, false) => match k {
+                K::TAB => Pick(back),
+                K::N => Onset(back),
+                K::RETURN | K::KP_ENTER => Add,
+                K::DELETE | K::BACKSPACE => Remove,
+                K::ESCAPE => Escape,
+                K::E => Lane(back),
+                K::M => Mode(back),
+                K::A => Option(back),
+                K::O => Knob(Knob::Sense, back, false),
+                K::COMMA => Knob(Knob::Pan, -1, false),
+                K::PERIOD => Knob(Knob::Pan, 1, false),
+                K::SEMICOLON => Knob(Knob::Strength, -1, false),
+                K::QUOTE => Knob(Knob::Strength, 1, false),
+                K::LEFTBRACKET => Grid(-1),
+                K::RIGHTBRACKET => Grid(1),
+                K::Q => Quantize,
+                K::W if shift => Fit,
+                K::W => Follow,
+                K::C => Slice(cut),
+                K::K => Kit(cut),
+                K::V => Reverse,
+                K::Z => Normalize(shift),
+                K::P => Loop,
+                K::J => Locate,
+                K::X if shift => Next,
+                K::X => Consolidate,
+                K::U => Crop,
+                K::PAGEUP => Scroll(-1),
+                K::PAGEDOWN => Scroll(1),
+                K::F => Whole,
+                K::H => Help,
+                K::MINUS | K::KP_MINUS => Zoom(-1),
+                K::EQUALS | K::PLUS | K::KP_PLUS => Zoom(1),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
     /// The chain of checks around both tables.
     pub fn special(k: K, m: Mod) -> Option<&'static str> {
         let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
@@ -305,6 +450,24 @@ fn sound(a: &mut Studio, engine: usize) -> Result<()> {
     a.refresh_tools(740.);
     Ok(())
 }
+/// The editor of the first audio clip.
+fn audio() -> Result<Studio> {
+    let mut a = fresh()?;
+    let plays = |t: &session::Track| t.sequence().is_err();
+    let i = a.now.session.tracks.iter().position(plays);
+    a.show_track(i.expect("an audio track"))?;
+    a.action(Tab(Page::Notes))?;
+    // Onsets arrive from the background.
+    for _ in 0..5_000 {
+        a.tick()?;
+        if a.wave.listened() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(a.layers()[0], Context::Audio);
+    Ok(a)
+}
 fn notes() -> Result<Studio> {
     let mut a = fresh()?;
     a.action(Tab(Page::Notes))?;
@@ -322,6 +485,8 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
         "notes",
         "launcher",
         "curve",
+        "chooser",
+        "audio",
         "instrument",
     ] {
         let a = match place {
@@ -330,6 +495,13 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
             "notes" => notes()?,
             "launcher" => on(9)?,
             "instrument" => playing(Kind::Polysynth)?,
+            "audio" => audio()?,
+            "chooser" => {
+                let mut a = on(10)?;
+                a.curve_key(Curves::Choose, false)?;
+                assert!(a.typing());
+                a
+            }
             _ => on(10)?,
         };
         for k in every_key() {
@@ -340,12 +512,28 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                 let run = now.map(|i| &registry().list[i].run);
                 let note = before::roll_key(k, m).filter(|_| place == "notes");
                 let clips = before::grid_key(k, m).filter(|_| place == "launcher");
+                let typing = place == "chooser";
+                let curves = before::curve_key(k, m, typing).filter(|_| typing || place == "curve");
+                let wave = before::wave_key(k, m).filter(|_| place == "audio");
                 // Enter turned controls there with Ctrl as well, in small steps.
                 let enter = matches!(k, K::RETURN | K::KP_ENTER) && bits & CTRL != 0;
                 if let Some(note) = note {
                     assert!(matches!(run, Some(Run::Note(n)) if *n == note), "{told}");
                 } else if let Some(want) = clips {
                     assert!(matches!(run, Some(Run::Grid(n)) if *n == want), "{told}");
+                } else if curves == Some(Curves::Typed) {
+                    // Text goes to the filter by itself, and no key takes it.
+                    let new = ["help.palette", "help.shortcuts", "help.explain"];
+                    assert!(now.is_none_or(|i| new.contains(&id(i))), "{told}");
+                } else if let Some(want) = curves {
+                    // Either way of the Enter key takes the marked parameter.
+                    let want = match want {
+                        Curves::Adjust(_) if typing => Curves::Adjust(1),
+                        want => want,
+                    };
+                    assert!(matches!(run, Some(Run::Curve(n)) if *n == want), "{told}");
+                } else if let Some(want) = wave {
+                    assert!(matches!(run, Some(Run::Wave(n)) if *n == want), "{told}");
                 } else if place == "instrument" && enter {
                     let want = match bits & SHIFT {
                         0 => "instrument.raise-finely",
@@ -355,22 +543,15 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                 } else if let Some(want) = before::special(k, m) {
                     assert_eq!(now.map(id), Some(want), "{told}");
                 } else if let Some(want) = before::shortcut(k, m) {
-                    // This page gives some actions a meaning of their own.
-                    let own = match place {
-                        "curve" => matches!(want, Activate(_) | Delete | Focus(_)),
-                        _ => false,
-                    };
-                    match run {
-                        Some(Run::Page(Focus(_))) if place == "curve" => {
-                            assert!(matches!(want, Focus(_)), "{told}")
-                        }
-                        Some(Run::Page(a)) => assert!(own && *a == want, "{told}"),
-                        Some(Run::Do(a)) => assert!(!own && *a == want, "{told}"),
-                        _ => panic!("{told}, was {want:?}"),
-                    }
+                    assert!(matches!(run, Some(Run::Do(a)) if *a == want), "{told}");
                 } else if let Some(i) = now {
                     // Keys that had no use before.
-                    let new = ["help.palette", "help.shortcuts", "help.explain"];
+                    let new = [
+                        "help.palette",
+                        "help.shortcuts",
+                        "help.explain",
+                        "automation.help",
+                    ];
                     assert!(new.contains(&id(i)), "{told}");
                     continue;
                 } else {
@@ -380,7 +561,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
             }
         }
     }
-    assert!(checked > 900, "only {checked} keys compared");
+    assert!(checked > 1_300, "only {checked} keys compared");
     Ok(())
 }
 
@@ -390,8 +571,8 @@ fn text_fields_keep_every_key_they_need() -> Result<()> {
     // A letter given to a global action must not leak out of a field.
     a.desk
         .map
-        .bind(index("transport.play"), chord("A"), false, Clash::Ask)?;
-    assert_eq!(a.resolve(chord("A")).map(id), Some("transport.play"));
+        .bind(index("transport.play"), chord("Y"), false, Clash::Ask)?;
+    assert_eq!(a.resolve(chord("Y")).map(id), Some("transport.play"));
     a.library_open(2)?;
     assert!(a.typing());
     for k in every_key() {
@@ -410,7 +591,7 @@ fn text_fields_keep_every_key_they_need() -> Result<()> {
         }
     }
     let name = a.now.session.tracks[0].lane.name.clone();
-    for c in ["A", "Space", "Delete", "Tab"] {
+    for c in ["A", "Y", "Space", "Delete", "Tab"] {
         a.key(chord(c), false)?;
     }
     assert!(a.play.is_none() && a.typing());
@@ -637,7 +818,7 @@ fn heavy(id: &str) -> bool {
 type State = (&'static str, fn() -> Result<Studio>);
 #[test]
 fn reasons_agree_with_what_the_actions_do() -> Result<()> {
-    let states: [State; 13] = [
+    let states: [State; 18] = [
         ("devices", fresh),
         ("notes", notes),
         ("picked", || {
@@ -662,6 +843,36 @@ fn reasons_agree_with_what_the_actions_do() -> Result<()> {
             Ok(a)
         }),
         ("curve", || on(10)),
+        ("a curve with points", || {
+            let mut a = on(10)?;
+            for at in [0, 24_000, 48_000] {
+                a.cursor = at;
+                a.curve_key(Curves::Insert, false)?;
+                a.curve_key(Curves::Raise(1), false)?;
+            }
+            a.curve_key(Curves::All, false)?;
+            a.curve_key(Curves::Copy, false)?;
+            Ok(a)
+        }),
+        ("performing over a curve", || {
+            let mut a = on(10)?;
+            a.live.running = true;
+            Ok(a)
+        }),
+        ("an audio clip", audio),
+        ("a marked audio clip", || {
+            let mut a = audio()?;
+            a.wave_key(Audio::Extend(1), false)?;
+            a.wave_key_up()?;
+            a.wave_key(Audio::Add, false)?;
+            a.wave_key_up()?;
+            Ok(a)
+        }),
+        ("performing over an audio clip", || {
+            let mut a = audio()?;
+            a.live.running = true;
+            Ok(a)
+        }),
         ("launcher", || on(9)),
         ("an empty slot", || {
             let mut a = on(9)?;
@@ -690,7 +901,8 @@ fn reasons_agree_with_what_the_actions_do() -> Result<()> {
             let known = matches!(
                 c.run,
                 Run::Do(_)
-                    | Run::Page(_)
+                    | Run::Curve(_)
+                    | Run::Wave(_)
                     | Run::Note(_)
                     | Run::Call(_)
                     | Run::Grid(_)
@@ -789,6 +1001,14 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             a.refresh_tools(740.);
             look(&a);
         }
+        if sheet == Stretch {
+            // Slices have gaps to fill, other modes have formants.
+            for _ in 0..4 {
+                a.adjust(16, 1)?;
+                a.refresh_tools(740.);
+                look(&a);
+            }
+        }
         if sheet == Master {
             // Lossy formats offer quality instead of bit depth.
             for _ in 0..6 {
@@ -843,7 +1063,8 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     look(&a);
     for c in controls::all() {
         // The library page is covered by its own tests, which have a folder.
-        let own = c.sheet == Library || c.label == "Root key";
+        // The last two draw their own controls, which are looked at there.
+        let own = matches!(c.sheet, Library | Automation | Audio) || c.label == "Root key";
         assert!(own || seen.contains(&c.id()), "{} is on no page", c.id());
     }
     Ok(())

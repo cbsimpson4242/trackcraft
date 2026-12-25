@@ -12,6 +12,7 @@
 //! The graph runs one frame at a time, so results do not depend on block size
 //! and a loop through a delay is exactly one frame longer than its setting.
 #![allow(dead_code)] // Classic loads patches but has no patch editor.
+use super::automation::{Line, Param, Visit, TICK};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
@@ -460,6 +461,12 @@ pub struct Patch {
     pub glide_ms: f32,
     pub nodes: Vec<Node>,
     pub cables: Vec<Cable>,
+    /// Highest address of a removed node, as in `sound::Patch`.
+    #[serde(skip_serializing_if = "unused")]
+    pub retired: u16,
+}
+fn unused(id: &u16) -> bool {
+    *id == 0
 }
 impl Default for Patch {
     fn default() -> Self {
@@ -469,6 +476,7 @@ impl Default for Patch {
             glide_ms: 0.,
             nodes: vec![],
             cables: vec![],
+            retired: 0,
         }
     }
 }
@@ -600,8 +608,15 @@ impl Patch {
             !node.kind.space() || self.nodes.iter().filter(|n| n.kind.space()).count() < MAX_SPACES,
             "A patch has up to {MAX_SPACES} delays and reverbs"
         );
-        node.id = (0..=u16::MAX)
-            .find(|&id| self.index_of(id).is_none())
+        let free = |id: &u16| self.index_of(*id).is_none();
+        let first = if self.retired > 0 {
+            self.retired.saturating_add(1)
+        } else {
+            0
+        };
+        node.id = (first..=u16::MAX)
+            .find(free)
+            .or_else(|| (0..=u16::MAX).find(free))
             .unwrap();
         self.nodes.push(node);
         Ok(self.nodes.len() - 1)
@@ -611,6 +626,7 @@ impl Patch {
         (i < self.nodes.len()).then(|| {
             let n = self.nodes.remove(i);
             self.cables.retain(|c| c.from != n.id && c.to != n.id);
+            self.retired = self.retired.max(n.id).max(1);
             n
         })
     }
@@ -659,6 +675,9 @@ impl Patch {
             i += 1;
         }
         let before = self.nodes.len();
+        for n in self.nodes.iter().filter(|n| !keep.contains(&n.id)) {
+            self.retired = self.retired.max(n.id).max(1);
+        }
         self.nodes.retain(|n| keep.contains(&n.id));
         self.cables.retain(|c| keep.contains(&c.to));
         before - self.nodes.len()
@@ -856,6 +875,7 @@ impl Patch {
         };
         Self {
             enabled: true,
+            retired: 0,
             voices,
             glide_ms,
             nodes: nodes
@@ -1001,8 +1021,29 @@ struct Wire {
     input: usize,
     amount: f32,
 }
+/// An automated parameter of one node.
+struct Moving {
+    param: usize,
+    line: Line,
+    /// Added on every frame until the end of the tick.
+    step: f32,
+    to: f32,
+}
+/// A setting as the node uses it.
+fn prepared(kind: Kind, s: &Spec, v: f32) -> f32 {
+    match (kind, s.unit) {
+        (Kind::Drive, Unit::Db) if s.name == "Drive" => v,
+        (Kind::Envelope, _) if s.name == "Attack" => 1000. / (v * RATE),
+        (Kind::Delay, Unit::Ms) => v * RATE / 1000.,
+        (_, Unit::Db) => amp(v),
+        (_, Unit::Ms) => reach(v),
+        _ => v,
+    }
+}
 /// A prepared node. `p` has levels as linear gains and times as coefficients.
 struct Proc {
+    id: u16,
+    moving: Vec<Moving>,
     kind: Kind,
     on: bool,
     voiced: bool,
@@ -1044,16 +1085,11 @@ impl Proc {
     fn new(n: &Node, voiced: bool, voices: usize) -> Self {
         let mut p = [0.; MAX_PARAMS];
         for ((to, v), s) in p.iter_mut().zip(&n.params).zip(n.kind.info().params) {
-            *to = match (n.kind, s.unit) {
-                (Kind::Drive, Unit::Db) if s.name == "Drive" => *v,
-                (Kind::Envelope, _) if s.name == "Attack" => 1000. / (v * RATE),
-                (Kind::Delay, Unit::Ms) => v * RATE / 1000.,
-                (_, Unit::Db) => amp(*v),
-                (_, Unit::Ms) => reach(*v),
-                _ => *v,
-            };
+            *to = prepared(n.kind, s, *v);
         }
         Self {
+            id: n.id,
+            moving: vec![],
             kind: n.kind,
             on: n.on,
             voiced,
@@ -1074,6 +1110,39 @@ impl Proc {
                 })),
                 _ => Space::None,
             },
+        }
+    }
+    /// Move automated settings to where they belong on this frame. Whole
+    /// numbers and choices change at once, the rest in straight lines from
+    /// one tick to the next.
+    fn turn(&mut self, frame: u64, first: bool, jumped: bool) {
+        let tick = frame.is_multiple_of(TICK) || jumped;
+        let specs = self.kind.info().params;
+        for m in &mut self.moving {
+            let spec = &specs[m.param];
+            let p = &mut self.p[m.param];
+            if spec.whole() {
+                *p = prepared(self.kind, spec, spec.value(m.line.at(frame)));
+                continue;
+            }
+            if tick {
+                if !jumped {
+                    *p = m.to;
+                }
+                let end = frame | (TICK - 1);
+                m.to = prepared(self.kind, spec, spec.value(m.line.at(end)));
+                if first {
+                    *p = m.to;
+                }
+                m.step = (m.to - *p) / (end - frame + 1) as f32;
+            }
+            *p += m.step;
+        }
+        if tick && self.kind == Kind::Filter {
+            // Its coefficients are only worked out again for a new key.
+            for c in &mut self.cells {
+                c.key[0] = f32::NAN;
+            }
         }
     }
     fn reset(&mut self) {
@@ -1389,6 +1458,9 @@ pub struct Engine {
     bpm: u32,
     /// Beats at `origin.1`, which moves with each tempo section.
     origin: (f64, f64),
+    /// Next frame expected, once running. Only kept while anything moves.
+    next: Option<u64>,
+    moves: bool,
 }
 impl Engine {
     pub fn new(patch: &Patch, bpm: u32) -> Result<Self> {
@@ -1434,7 +1506,33 @@ impl Engine {
             last: None,
             bpm,
             origin: (0., 0.),
+            next: None,
+            moves: false,
         })
+    }
+
+    /// Put curves on the settings of nodes.
+    pub(super) fn bind(&mut self, lines: impl IntoIterator<Item = Line>) {
+        for line in lines {
+            let Param::Node { node, param, .. } = line.param else {
+                continue;
+            };
+            if let Some(p) = self.procs.iter_mut().find(|p| p.id == node) {
+                let param = param as usize;
+                p.moving.push(Moving {
+                    param,
+                    line,
+                    step: 0.,
+                    to: p.p[param],
+                });
+                self.moves = true;
+            }
+        }
+    }
+    pub(super) fn visit(&mut self, f: Visit) {
+        for p in &mut self.procs {
+            p.moving.iter_mut().for_each(|m| f(&mut m.line));
+        }
     }
 
     /// Follow a tempo change, as `sound::Rack::section` does. Optional while
@@ -1551,6 +1649,15 @@ impl Engine {
                 beat: self.origin.0 + (at as f64 - self.origin.1) * tempo,
                 tempo,
             };
+            if self.moves {
+                let first = self.next.is_none();
+                // A jump begins a new line wherever it lands.
+                let jumped = self.next != Some(at);
+                for p in self.procs.iter_mut().filter(|p| !p.moving.is_empty()) {
+                    p.turn(at, first, jumped);
+                }
+                self.next = Some(at + 1);
+            }
             let y = self.frame([safe(f[0]), safe(f[1])], now);
             f.copy_from_slice(&y);
         }
@@ -2135,9 +2242,9 @@ mod tests {
         assert_eq!(p.remove(3).unwrap().id, 3);
         assert!(p.valid() && p.cables.iter().all(|c| c.from != 3 && c.to != 3));
         assert!(p.remove(50).is_none());
-        // Freed addresses are used again.
+        // A freed address stays free, as an automation curve may name it.
         let i = p.add(Node::new(Kind::Lfo)).unwrap();
-        assert_eq!(p.nodes[i].id, 3);
+        assert_eq!(p.nodes[i].id, 9);
         assert_eq!(p.tidy(), 1);
         assert!(p.valid() && p.index_of(3).is_none());
     }

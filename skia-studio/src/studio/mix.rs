@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
 use crate::{
-    audio::plugins::{self, Plugin},
+    audio::{
+        automation::{self as auto, Owner, Param, Point, Shape},
+        plugins::{self, Plugin},
+    },
     bridge::Tool,
 };
 
@@ -24,6 +27,34 @@ fn index(x: usize, d: i32, n: usize) -> usize {
     (x as i32 + d).rem_euclid(n.max(1) as i32) as usize
 }
 impl Studio {
+    /// The parameter that control `k` sets.
+    pub(super) fn mix_param(&self, k: usize) -> Option<Param> {
+        Some(match (self.mix.inserts, k) {
+            (false, 4) => Param::Room,
+            (false, 5) => Param::Tremolo,
+            (false, 6) => Param::AutoPan,
+            (true, 6 | 7) => {
+                let plugin = self.now.session.tracks.get(self.now.track)?;
+                let plugin = plugin.lane.plugin.as_ref()?;
+                Param::Plugin {
+                    plugin: plugin.id().into(),
+                    id: plugin.params().get(self.mix.param)?.id,
+                }
+            }
+            _ => return None,
+        })
+    }
+    /// The envelope that the automation controls work on.
+    fn mix_envelope(&self) -> (Owner, Param, Vec<Point>) {
+        let owner = Owner::Track(self.now.track);
+        let param = if self.mix.pan {
+            Param::Pan
+        } else {
+            Param::Gain
+        };
+        let points = auto::points(&self.now.session, owner, &param).unwrap_or_default();
+        (owner, param, points)
+    }
     pub(super) fn mix_tick(&mut self) -> Result<()> {
         if self.live.running
             || self.recording()
@@ -187,8 +218,12 @@ impl Studio {
                 ),
             ]);
         } else {
-            let points = if m.pan { &l.pan_curve } else { &l.automation };
-            let at = points.iter().find(|p| p.0 == self.cursor);
+            let (_, param, points) = self.mix_envelope();
+            let at = points.iter().find(|p| p.at == self.cursor);
+            let held = points.first().map_or(l.stepped, |p| p.shape == Shape::Hold);
+            let show = |v: f32| if m.pan { v * 2. - 1. } else { v * 2. };
+            let bent = points.iter().any(|p| matches!(p.shape, Shape::Curve(_)));
+            debug_assert!(param.envelope());
             out.extend([
                 tool("Mix", "Group", l.group + 1, false),
                 tool(
@@ -237,14 +272,18 @@ impl Studio {
                 tool(
                     "Automation",
                     "At cursor",
-                    at.map_or("Add point".into(), |p| format!("{:.2}", p.1)),
+                    at.map_or("Add point".into(), |p| format!("{:.2}", show(p.value))),
                     at.is_some(),
                 ),
                 tool(
                     "Automation",
                     "Curve",
-                    if l.stepped { "Hold" } else { "Linear" },
-                    l.stepped,
+                    match (bent, held) {
+                        (true, _) => "Curve",
+                        (_, true) => "Hold",
+                        _ => "Linear",
+                    },
+                    held,
                 ),
                 tool("Automation", "Points", points.len(), false),
                 tool("Edit", "Previous", "‹", false),
@@ -256,6 +295,7 @@ impl Studio {
         out
     }
     pub(super) fn mix_tool(&mut self, k: usize, d: i32) -> Result<()> {
+        let (owner, target, curve) = self.mix_envelope();
         let m = &mut self.mix;
         if k != 3 {
             m.confirm = None;
@@ -276,7 +316,7 @@ impl Studio {
         let ins = m.inserts;
         let dev = m.device;
         let param = m.param;
-        let points = if pan { &l.pan_curve } else { &l.automation };
+        let points: Vec<_> = curve.iter().map(|p| p.at).collect();
         match (ins, k) {
             (true, 1) => {
                 m.candidates = plugins::candidates()?;
@@ -358,12 +398,12 @@ impl Studio {
             (false, 8) => m.pan = !pan,
             (false, 11..=13) => {
                 let x = match k {
-                    11 => points.iter().min_by_key(|p| p.0.abs_diff(at)),
-                    12 => points.iter().rev().find(|p| p.0 < at),
-                    _ => points.iter().find(|p| p.0 > at),
+                    11 => points.iter().min_by_key(|p| p.abs_diff(at)),
+                    12 => points.iter().rev().find(|p| **p < at),
+                    _ => points.iter().find(|p| **p > at),
                 }
-                .context("No point in this direction")?
-                .0;
+                .copied()
+                .context("No point in this direction")?;
                 self.pause()?;
                 self.cursor = x.min(self.now.session.end());
                 self.start = self.cursor.saturating_sub(self.span / 2);
@@ -442,27 +482,30 @@ impl Studio {
                         (false, 5) => l.depth = (l.depth + d as f32 * 0.05).clamp(0., 1.),
                         (false, 6) => l.pan_depth = (l.pan_depth + d as f32 * 0.05).clamp(0., 1.),
                         (false, 7) => l.period = (l.period * 2f32.powi(d)).clamp(0.125, 16.),
-                        (false, 10) => l.stepped = !l.stepped,
-                        (false, 9 | 14 | 15) => {
-                            let pts = if pan {
-                                &mut l.pan_curve
-                            } else {
-                                &mut l.automation
-                            };
-                            if k == 15 {
-                                pts.clear();
-                            } else if k == 14 {
-                                pts.retain(|p| p.0 != at);
-                            } else {
-                                let base = if pan { 0. } else { 1. };
-                                match pts.binary_search_by_key(&at, |p| p.0) {
-                                    Ok(j) => {
-                                        pts[j].1 =
-                                            (pts[j].1 + d as f32 * 0.05).clamp(base - 1., base + 1.)
+                        (false, 9 | 10 | 14 | 15) => {
+                            let mut pts = curve;
+                            let held = pts.first().map_or(l.stepped, |p| p.shape == Shape::Hold);
+                            let shape = |held| if held { Shape::Hold } else { Shape::Linear };
+                            match k {
+                                15 => pts.clear(),
+                                14 => pts.retain(|p| p.at != at),
+                                10 => {
+                                    // Kept for the first points of an empty curve.
+                                    if pts.is_empty() {
+                                        l.stepped = !l.stepped;
                                     }
-                                    Err(j) => pts.insert(j, (at, base)),
+                                    pts.iter_mut().for_each(|p| p.shape = shape(!held));
                                 }
+                                _ => match pts.binary_search_by_key(&at, |p| p.at) {
+                                    // A twentieth of the plain unit, as ever.
+                                    Ok(j) => {
+                                        let v = pts[j].value + d as f32 * 0.025;
+                                        pts[j].value = v.clamp(0., 1.);
+                                    }
+                                    Err(j) => pts.insert(j, Point::new(at, 0.5, shape(held))),
+                                },
                             }
+                            auto::store(s, owner, &target, pts)?;
                         }
                         _ => anyhow::bail!("Unknown mix control"),
                     }

@@ -11,7 +11,11 @@
 //!
 //! Settings of the instrument collection are not listed one by one. They come
 //! from the lists the instruments keep themselves, and `SOUND` describes them.
-use crate::audio::instruments::{Kind, Unit, KNOBS};
+use super::{clip, envelope};
+use crate::{
+    audio::instruments::{Kind, Unit, KNOBS},
+    bridge::Action,
+};
 use std::{borrow::Cow, sync::OnceLock};
 
 /// One set of controls. Several can share a function key.
@@ -34,6 +38,10 @@ pub enum Sheet {
     Sound,
     Time,
     Patch,
+    /// Drawn by the automation page itself, not from a list of tools.
+    Automation,
+    /// The same for the editor of an audio clip on the Notes tab.
+    Audio,
 }
 impl Sheet {
     /// Tool page the sheet is drawn on, counted from zero.
@@ -47,7 +55,10 @@ impl Sheet {
             Self::Mix | Self::Buses => 5,
             Self::Sound => 6,
             Self::Time => 8,
+            Self::Automation => 10,
             Self::Patch => 11,
+            // Not a tool page.
+            Self::Audio => 12,
         }
     }
     pub fn name(self) -> &'static str {
@@ -69,6 +80,8 @@ impl Sheet {
             Self::Sound => "Sound pages",
             Self::Time => "Time page",
             Self::Patch => "Patch pages",
+            Self::Automation => "Automation page",
+            Self::Audio => "Audio clip editor",
         }
     }
     /// First part of a control's stable id.
@@ -91,6 +104,8 @@ impl Sheet {
             Self::Sound => "sound",
             Self::Time => "time",
             Self::Patch => "patch",
+            Self::Automation => "curves",
+            Self::Audio => "waveform",
         }
     }
 }
@@ -242,8 +257,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Edit", "Duplicate", "=", "@edit.duplicate"),
             ("Edit", "Slip source", "slips it back", "Slide the audio 10 ms inside its clip"),
             ("Edit", "Silence", "=", "Mute this clip and keep it in place"),
-            ("Blend", "Fade in", "=", "Start the clip with a 50 ms fade"),
-            ("Blend", "Fade out", "=", "End the clip with a 50 ms fade"),
+            ("Blend", "Fade in", "makes it shorter", "Fade the clip in over 50 ms, then 10 ms more each time"),
+            ("Blend", "Fade out", "makes it shorter", "Fade the clip out over 50 ms, then 10 ms more each time"),
             ("Blend", "Crossfade", "=", "Blend this clip with the ones it overlaps"),
             ("Blend", "Clear fades", "=", "Remove both fades"),
             ("Takes", "Comp group", "", "Tracks with the same number are takes of one part"),
@@ -254,6 +269,14 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Track", "Move later", "=", "Move every clip on the track one beat later"),
             ("Track", "Remove track", "=", "Delete the selected track. Undo brings it back"),
             ("Track", "Print stems", "=", "Render every track to its own file"),
+            ("Shape", "Fade in curve", "goes back one", "How the fade in rises"),
+            ("Shape", "Fade out curve", "goes back one", "How the fade out falls"),
+            ("Shape", "Gain", "", "Level of this clip before the track's effects"),
+            ("Shape", "Pan", "", "Place of this clip between left and right"),
+            ("Print", "Normalize", "aims for -14 LUFS", "Set the clip gain for a 0 dB peak"),
+            ("Print", "Reverse", "=", "Play the clip backwards. The recording is kept"),
+            ("Print", "Select next clip", "=", "Select the following clip too, for consolidating"),
+            ("Print", "Consolidate", "=", "Print the region, the selected clips or this clip into one"),
         ],
     ),
     (
@@ -262,7 +285,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Markers", "Back to clip", "=", "Return to the clip controls"),
             ("Markers", "Reset stretch", "=", "Play the clip at its original speed and pitch"),
             ("Markers", "Add marker", "=", "Pin the sound under the playhead to its time"),
-            ("Markers", "Remove marker", "=", "Delete the selected marker"),
+            ("Markers", "Remove marker", "removes all of them", "Delete the selected marker"),
             ("Move", "Marker", "goes back one", "Select the next marker"),
             ("Move", "To cursor", "=", "Move the selected marker to the playhead"),
             ("Move", "To nearest beat", "=", "Move the selected marker to the closest beat"),
@@ -275,6 +298,15 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Tempo", "Beats", "", "Number of beats in the recording"),
             ("Tempo", "Half / double", "halves them", "Double the number of beats"),
             ("Tempo", "Fit to tempo", "=", "Stretch to the song tempo and follow later changes"),
+            ("Sound", "Mode", "goes back one", "How the audio is stretched: by parts, slices, grains or speed"),
+            ("Sound", "Formants", "=", "Keep the character of a voice when its pitch changes"),
+            ("Sound", "Fill gaps", "goes back one", "What plays in the gaps after slices that moved apart"),
+            ("Sound", "Slice fade", "", "Fade at the end of every slice"),
+            ("Sound", "Sensitivity", "", "Listen for weaker attacks too"),
+            ("Onsets", "Follow tempo", "=", "Find the tempo of the recording and fit it to the project's"),
+            ("Onsets", "Quantize", "changes the strength", "Move attacks towards the grid"),
+            ("Onsets", "Slice to clips", "cuts on the grid", "Cut the clip into clips at its attacks"),
+            ("Onsets", "Slice to kit", "cuts on the grid", "Make a drum machine track with a pad for each attack"),
         ],
     ),
     (
@@ -670,6 +702,46 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Track", "Clear patch", "=", "Remove every node and cable"),
         ],
     ),
+    // Every control of these two stands for an action of its own.
+    (
+        Sheet::Automation,
+        &[
+            ("Curves", "Owner", "goes back one", "@automation.owner-next"),
+            ("Curves", "Curve list", "goes back one", "@automation.next"),
+            ("Curves", "Add curve", "=", "@automation.choose"),
+            ("Curves", "Remove", "=", "@automation.clear"),
+            ("Points", "Shape", "goes back one", "@automation.shape"),
+            ("Points", "Bend", "bends the other way", "@automation.bend-up"),
+            ("Points", "Value", "", "@automation.up"),
+            ("Points", "Spread", "gathers the values", "@automation.spread"),
+            ("Points", "Graph", "removes a point", "@automation.insert"),
+            ("Playback", "Mode", "goes back one", "@automation.mode"),
+            ("Playback", "MIDI", "forgets the controller", "@automation.learn"),
+        ],
+    ),
+    (
+        Sheet::Audio,
+        &[
+            ("Clip", "Edit", "goes back one", "@audio.lane-next"),
+            ("Clip", "Mode", "goes back one", "@audio.mode-next"),
+            ("Clip", "Gain", "", "@audio.gain-up"),
+            ("Clip", "Formants / gaps", "goes back one", "@audio.option-next"),
+            ("Clip", "Pan", "", "@audio.pan-right"),
+            ("Clip", "Pitch", "", "@audio.pitch-up"),
+            ("Clip", "Onsets", "", "@audio.onsets-more"),
+            ("Clip", "Grid", "makes it coarser", "@audio.grid-finer"),
+            ("Clip", "Strength", "", "@audio.strength-up"),
+            ("Clip", "Quantize", "=", "@audio.quantize"),
+            ("Clip", "Follow", "fits the length", "@audio.follow"),
+            ("Clip", "Slice", "cuts on the grid", "@audio.slice"),
+            ("Clip", "Reverse", "=", "@audio.reverse"),
+            ("Clip", "Make kit", "cuts on the grid", "@audio.kit"),
+            ("Clip", "Normalize", "aims for -14 LUFS", "@audio.normalize"),
+            ("Clip", "Consolidate", "=", "@audio.consolidate"),
+            ("Clip", "Loop region", "=", "@audio.loop"),
+            ("Clip", "Keys", "=", "@audio.help"),
+        ],
+    ),
     (
         Sheet::Files,
         &[
@@ -846,6 +918,61 @@ fn table() -> &'static [Control] {
         }
         all
     })
+}
+/// The row for a control that is drawn by the automation page or the clip
+/// editor.
+pub fn row_of(a: Action) -> Option<Control> {
+    use clip::{Key, Knob, Part as Wave};
+    use envelope::{Control as Curves, Part as Auto};
+    let (sheet, label) = match a {
+        Action::Auto(Auto::Do(c)) => (
+            Sheet::Automation,
+            match c {
+                Curves::Owner => "Owner",
+                Curves::Lanes => "Curve list",
+                Curves::Add => "Add curve",
+                Curves::Remove => "Remove",
+                Curves::Shape => "Shape",
+                Curves::Bend => "Bend",
+                Curves::Value => "Value",
+                Curves::Scale => "Spread",
+                Curves::Mode => "Mode",
+                Curves::Learn => "MIDI",
+                Curves::Graph => "Graph",
+            },
+        ),
+        Action::Curve => (Sheet::Automation, "Graph"),
+        Action::Wave(part) => (
+            Sheet::Audio,
+            match part {
+                Wave::Knob(Knob::Gain) => "Gain",
+                Wave::Knob(Knob::Pan) => "Pan",
+                Wave::Knob(Knob::Pitch) => "Pitch",
+                Wave::Knob(Knob::Sense) => "Onsets",
+                Wave::Knob(Knob::Strength) => "Strength",
+                Wave::Do(Key::Lane(_)) => "Edit",
+                Wave::Do(Key::Mode(_)) => "Mode",
+                Wave::Do(Key::Option(_)) => "Formants / gaps",
+                Wave::Do(Key::Grid(_)) => "Grid",
+                Wave::Do(Key::Quantize) => "Quantize",
+                Wave::Do(Key::Follow) => "Follow",
+                Wave::Do(Key::Slice(_)) => "Slice",
+                Wave::Do(Key::Reverse) => "Reverse",
+                Wave::Do(Key::Kit(_)) => "Make kit",
+                Wave::Do(Key::Normalize(_)) => "Normalize",
+                Wave::Do(Key::Consolidate) => "Consolidate",
+                Wave::Do(Key::Loop) => "Loop region",
+                Wave::Do(Key::Help) => "Keys",
+                _ => return None,
+            },
+        ),
+        _ => return None,
+    };
+    all().find(|c| c.sheet == sheet && c.label == label)
+}
+/// The action such a control stands for.
+pub fn action_of(a: Action) -> Option<&'static str> {
+    row_of(a)?.alias()
 }
 pub fn all() -> impl Iterator<Item = Control> {
     table().iter().copied()

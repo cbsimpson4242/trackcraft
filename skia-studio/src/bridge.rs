@@ -2,9 +2,10 @@
 use crate::{
     session::Session,
     studio::{
+        clip,
         commands::Desk,
         controls::Sheet,
-        launch,
+        envelope, launch,
         roll::{self, Part},
     },
 };
@@ -35,10 +36,8 @@ pub enum Action {
     Overlay(Spot),
     Grid(launch::Part), // clip launcher
     Curve,
-    AutoPan,
-    WriteMode,
-    AutoShape,
-    AutoClear,
+    /// The automation page around the graph.
+    Auto(envelope::Part),
     Tool(usize),
     /// A pad or zone on an instrument page.
     Cell(usize),
@@ -78,6 +77,9 @@ pub enum Action {
     Left(usize, usize),
     Right(usize, usize), // track, clip
     Roll(Part),          // piano roll
+    Wave(clip::Part),    // audio clip editor
+    FadeIn(usize, usize),
+    FadeOut(usize, usize), // handles on a clip
     ScrollUp,
     ScrollDown,
     Previous,
@@ -101,9 +103,9 @@ pub struct View<'a> {
     pub desk: &'a Desk,
     pub sheet: Option<Sheet>,
     pub live: &'a launch::Live,
-    pub auto_pan: bool,
-    pub write_mode: usize,
+    pub auto: &'a envelope::Page,
     pub roll: &'a roll::Roll,
+    pub wave: &'a clip::Wave,
     pub instrument: Option<crate::studio::Shown<'a>>,
     pub recording: bool,
     pub input_peak: f32,

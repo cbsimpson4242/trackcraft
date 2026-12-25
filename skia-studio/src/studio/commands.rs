@@ -14,14 +14,17 @@
 //! keys on, `Studio::perform` runs one from the palette, and `blocked_in` says
 //! why it cannot run now.
 use super::{
+    clip::{self, Key as Audio, Knob as Dial, Slices},
     controls::{self, Sheet},
-    keymap::{Chord, Keymap, ALT, ANY, SHIFT},
+    envelope::{Control, Key as Curves, Part as Piece},
+    keymap::{Chord, Keymap, ALT, ANY, CTRL, SHIFT},
     launch::{Key as Clips, Knob},
     roll::Key as Note,
     *,
 };
 use crate::bridge::Tab as Page;
 use anyhow::Context as _;
+use sdl2::keyboard::Keycode;
 use std::{borrow::Cow, collections::HashMap, sync::OnceLock};
 
 /// Where a key works. Contexts in force are searched in the order given by
@@ -32,11 +35,15 @@ pub enum Context {
     Notes,
     Launcher,
     Curve,
+    /// The editor of an audio clip.
+    Audio,
     Library,
     /// Controls of one tool page.
     Sheet(Sheet),
     // Fixed keys of text fields and lists.
     Text,
+    /// The list that finds a parameter to automate.
+    Chooser,
     List,
 }
 impl Context {
@@ -45,10 +52,12 @@ impl Context {
             Self::Global => "Everywhere",
             Self::Notes => "Piano roll",
             Self::Launcher => "Clip launcher",
-            Self::Curve => "Automation curve",
+            Self::Curve => "Automation page",
+            Self::Audio => "Audio clip editor",
             Self::Library => "Library list",
             Self::Sheet(s) => s.name(),
             Self::Text => "Text fields",
+            Self::Chooser => "Parameter list",
             Self::List => "Palette and shortcuts",
         }
     }
@@ -58,15 +67,22 @@ impl Context {
             Self::Global => "Not available now",
             Self::Notes => "Open Notes on a track with an instrument first",
             Self::Launcher => "Open the clip launcher first",
-            Self::Curve => "Open the automation curve first",
+            Self::Curve => "Open the automation page first",
+            Self::Audio => "Open Notes on an audio clip first",
             Self::Library => "Open the library first",
             Self::Sheet(_) => "Open its page first",
-            Self::Text | Self::List => "Only while typing",
+            Self::Text | Self::Chooser | Self::List => "Only while typing",
         }
     }
     /// These keys cannot be changed, so typing and Esc always work.
     pub fn fixed(self) -> bool {
-        matches!(self, Self::Text | Self::List)
+        matches!(self, Self::Text | Self::Chooser | Self::List)
+    }
+    /// A key that keeps its meaning elsewhere while this list takes the text:
+    /// pages and files stay in reach of the parameter list.
+    pub fn passes(self, chord: Chord) -> bool {
+        let page = (i32::from(Keycode::F1)..=i32::from(Keycode::F12)).contains(&chord.key.into());
+        self == Self::Chooser && (chord.mods & CTRL != 0 || page)
     }
 }
 
@@ -93,9 +109,11 @@ pub enum Step {
 pub enum Run {
     /// The same action a button gives.
     Do(Action),
-    /// An action the page on show translates, as `Studio::keyboard` does.
-    Page(Action),
     Note(Note),
+    /// A key of the automation page, or of its parameter list.
+    Curve(Curves),
+    /// A key of the audio clip editor.
+    Wave(Audio),
     /// A key of the clip launcher.
     Grid(Clips),
     /// A setting under the launcher's grid. 1 raises, -1 lowers.
@@ -238,6 +256,7 @@ fn build(r: &mut Rows) {
     notes(r);
     launcher(r);
     curve(r);
+    audio(r);
     library(r);
     page_controls(r);
     fixed(r);
@@ -331,7 +350,7 @@ fn pages(r: &mut Rows) {
     r.section("Go to", Context::Global, SHIFT_ALT);
     r.add("go.devices", &["1"], "Go to Devices", "Effects of the selected track", Do(Tab(Page::Devices)));
     r.add("go.mixer", &["2"], "Go to Mixer", "Faders, pan and meters of every track", Do(Tab(Page::Mixer)));
-    r.add("go.notes", &["3"], "Go to Notes", "Piano roll of the selected track", Do(Tab(Page::Notes)));
+    r.add("go.notes", &["3"], "Go to Notes", "Piano roll of the selected track, or the editor of its audio clip", Do(Tab(Page::Notes)));
     r.add("go.session", &["F1"], "Go to Session page", "Files, audio devices, tempo and export", tools(0));
     r.add("go.takes", &["F2"], "Go to Takes page", "Recording, punch points, inputs and warp anchors", tools(1));
     r.add("go.clip", &["F3"], "Go to Clip page", "Slip, fades, comping, stretch and track edits", tools(2));
@@ -348,7 +367,8 @@ fn pages(r: &mut Rows) {
     r.add("go.help", &["F8"], "Go to Help page", "The most used actions and their keys", tools(7));
     r.add("go.time", &["F9"], "Go to Time page", "Tempo and meter sections, stored workspaces and recovery", tools(8));
     r.add("go.launcher", &["F10"], "Go to clip launcher", "Grid of clips and scenes", tools(9));
-    r.add("go.automation", &["F11"], "Go to automation curve", "Draw gain and pan over time", tools(10));
+    r.add("go.automation", &["F11"], "Go to automation page", "Curves for every parameter of a track, a clip or a bus", tools(10));
+    r.add("go.automate", &["A"], "Automate focused control", "Show the curve of the control with the focus, or choose a parameter", Do(Auto(Piece::Focused)));
     r.add("go.patch", &["F12"], "Go to Patch page", "Modular instruments and effects", tools(11));
 }
 #[rustfmt::skip]
@@ -379,6 +399,20 @@ fn help(r: &mut Rows) {
         a.live.help = true;
         Ok(())
     }));
+    r.add("help.automation", &[], "Automation key list", "Open the automation page with the list of its keys", Call(|a| {
+        ensure!(!a.now.session.tracks.is_empty(), NO_TRACKS);
+        a.action(Tab(Page::Tools(10)))?;
+        a.envelope.help = true;
+        Ok(())
+    }))
+        .when(|a| a.now.session.tracks.is_empty().then_some(NO_TRACKS));
+    r.add("help.audio", &[], "Audio clip key list", "Open the editor of the selected audio clip with the list of its keys", Call(|a| {
+        ensure!(a.wave_clip().is_some(), "Select an audio clip first");
+        a.action(Tab(Page::Notes))?;
+        a.wave.help = true;
+        Ok(())
+    }))
+        .when(|a| a.wave_clip().is_none().then_some("Select an audio clip first"));
     r.add("help.write-keys", &[], "Write key list", "Save every action and its keys as a Markdown file in Music/TrackCraft/Skia", Call(Studio::write_key_list));
 }
 
@@ -546,17 +580,158 @@ const KNOBS: [Setting; 13] = [
     ("launcher.set.record-for", Some("launcher.set.record-for.lower"), Knob::TakeBars, "Slot recording length", "Length of a recording. An open end stops on the next launch"),
     ("launcher.set.print", None, Knob::Print, "Print performance on stop", "Write the performance into the arrangement when it stops"),
 ];
+/// Keys of the automation page. What each does is in `envelope.rs`, and so
+/// are the reasons why it cannot.
 #[rustfmt::skip]
 fn curve(r: &mut Rows) {
-    use Run::{Do, Page};
-    r.section("Automation curve", Context::Curve, ALT);
-    r.add("automation.target", &["Tab", "Shift+Tab"], "Gain or pan curve", "Switch between the gain and pan curves", Page(Focus(1)));
-    r.add("automation.mode", &["Enter", "Keypad Enter"], "Automation write mode", "Cycle read, touch, latch and write", Page(Activate(1)));
-    r.add("automation.shape", &["Shift+Enter", "Shift+Keypad Enter"], "Linear or held points", "Switch the shape between automation points", Page(Activate(-1)));
-    r.add("automation.remove", &["Delete", "Backspace"], "Remove automation point", "Points are removed with a right click", Page(Delete))
-        .loose(SHIFT_ALT)
-        .when(|_| Some("Right-click a point to remove it"));
-    r.add("automation.clear", &[], "Clear automation curve", "Remove every point from this curve", Do(AutoClear));
+    use Run::{Call, Curve as C, Do};
+    let here = Context::Curve;
+    r.section("Automation: find and select", here, 0);
+    r.add("automation.next-point", &["Right"], "Select next point", "Select the next point of the curve, from the playhead on", C(Curves::Step(1)));
+    r.add("automation.previous-point", &["Left"], "Select previous point", "Select the point before", C(Curves::Step(-1)));
+    r.add("automation.extend-next", &["Shift+Right"], "Add next point to selection", "Keep the selection and add the next point", C(Curves::Extend(1)));
+    r.add("automation.extend-previous", &["Shift+Left"], "Add previous point to selection", "Keep the selection and add the point before", C(Curves::Extend(-1)));
+    r.add("automation.all", &["Ctrl+A"], "Select all points", "Select every point of this curve", C(Curves::All));
+    r.add("automation.none", &["Esc"], "Select no points", "Clear the selection, close the key list and leave the controls", C(Curves::Escape)).loose(ANY);
+    r.add("automation.next", &["Page Down"], "Next curve", "Show the next curve of this track, clip or bus", C(Curves::Lane(1))).loose(SHIFT_ALT);
+    r.add("automation.previous", &["Page Up"], "Previous curve", "Show the curve before", C(Curves::Lane(-1))).loose(SHIFT_ALT);
+    r.add("automation.owner-next", &["Ctrl+Page Down"], "Curves of the next owner", "Go from the track to its selected clip, and on to the buses", C(Curves::Owner(1))).loose(SHIFT_ALT);
+    r.add("automation.owner-previous", &["Ctrl+Page Up"], "Curves of the previous owner", "Go through the track, its selected clip and the buses the other way", C(Curves::Owner(-1))).loose(SHIFT_ALT);
+    r.add("automation.focus-next", &["Tab"], "Next automation control", "Go through the controls of this page. Enter raises, Shift+Enter lowers", C(Curves::Focus(1)));
+    r.add("automation.focus-previous", &["Shift+Tab"], "Previous automation control", "Go through the controls of this page the other way", C(Curves::Focus(-1)));
+    r.add("automation.raise", &["Enter", "Keypad Enter"], "Raise automation control", "Use the control with the focus. Without one this changes the mode", C(Curves::Adjust(1)));
+    r.add("automation.lower", &["Shift+Enter", "Shift+Keypad Enter"], "Lower automation control", "Lower the control with the focus. Without one this changes the shape", C(Curves::Adjust(-1)));
+    r.add("automation.scroll-left", &["["], "Scroll curve left", "Move the view earlier in the song", C(Curves::Scroll(-1))).loose(SHIFT);
+    r.add("automation.scroll-right", &["]"], "Scroll curve right", "Move the view later in the song", C(Curves::Scroll(1))).loose(SHIFT);
+    r.add("automation.help", &["H"], "Automation keys", "Show or hide the list of automation keys", C(Curves::Help)).loose(SHIFT);
+
+    r.section("Automation: edit", here, 0);
+    r.add("automation.choose", &["A"], "Add automation curve", "Choose any parameter of this track, clip or bus from a list", C(Curves::Choose)).loose(SHIFT);
+    r.add("automation.insert", &["N", "Insert"], "Add point at playhead", "Add a point to the curve without changing it", C(Curves::Insert)).loose(SHIFT);
+    r.add("automation.remove", &["Delete", "Backspace"], "Remove points", "Delete the selected points", C(Curves::Delete)).loose(SHIFT);
+    r.add("automation.up", &["Up"], "Raise points", "Raise the selected points by a hundredth", C(Curves::Raise(1)));
+    r.add("automation.down", &["Down"], "Lower points", "Lower the selected points by a hundredth", C(Curves::Raise(-1)));
+    r.add("automation.up-fine", &["Shift+Up"], "Raise points slightly", "Raise the selected points by a thousandth", C(Curves::RaiseFine(1)));
+    r.add("automation.down-fine", &["Shift+Down"], "Lower points slightly", "Lower the selected points by a thousandth", C(Curves::RaiseFine(-1)));
+    r.add("automation.later", &["Ctrl+Right"], "Move points later", "Move the selected points a sixteenth later", C(Curves::Shift(1)));
+    r.add("automation.earlier", &["Ctrl+Left"], "Move points earlier", "Move the selected points a sixteenth earlier", C(Curves::Shift(-1)));
+    r.add("automation.later-fine", &["Ctrl+Shift+Right"], "Move points slightly later", "Move the selected points a millisecond later", C(Curves::ShiftFine(1)));
+    r.add("automation.earlier-fine", &["Ctrl+Shift+Left"], "Move points slightly earlier", "Move the selected points a millisecond earlier", C(Curves::ShiftFine(-1)));
+    r.add("automation.spread", &["Ctrl+Up"], "Spread values", "Move the selected values away from their middle", C(Curves::Grow(1))).loose(SHIFT);
+    r.add("automation.gather", &["Ctrl+Down"], "Gather values", "Move the selected values towards their middle", C(Curves::Grow(-1))).loose(SHIFT);
+    r.add("automation.longer", &["Alt+Right"], "Stretch points in time", "Move the selected points apart, from the first one on", C(Curves::Stretch(1))).loose(SHIFT);
+    r.add("automation.shorter", &["Alt+Left"], "Squeeze points in time", "Move the selected points together, towards the first one", C(Curves::Stretch(-1))).loose(SHIFT);
+    r.add("automation.bend-up", &["Alt+Up"], "Bend curve one way", "Bend the lines after the selected points", C(Curves::Bend(1))).loose(SHIFT);
+    r.add("automation.bend-down", &["Alt+Down"], "Bend curve the other way", "Bend the lines after the selected points the other way", C(Curves::Bend(-1))).loose(SHIFT);
+    r.add("automation.copy", &["Ctrl+C"], "Copy points", "Copy the selected points", C(Curves::Copy));
+    r.add("automation.cut", &["Ctrl+X"], "Cut points", "Copy the selected points and delete them", C(Curves::Cut));
+    r.add("automation.paste", &["Ctrl+V"], "Paste points", "Put the copied points at the playhead", C(Curves::Paste));
+
+    r.section("Automation: controls", here, 0);
+    let control = |c| Do(Auto(Piece::Do(c)));
+    r.add("automation.mode", &[], "Automation write mode", "Cycle read, touch, latch and write", control(Control::Mode));
+    r.add("automation.shape", &[], "Shape after points", "Line, hold or curve after the selected points", control(Control::Shape));
+    r.add("automation.clear", &[], "Remove automation curve", "Remove this curve with all of its points", control(Control::Remove));
+    r.add("automation.learn", &[], "Learn controller for curve", "Move this parameter with a MIDI controller", control(Control::Learn));
+    r.add("automation.forget", &[], "Forget controller of curve", "No controller moves this parameter any more", Call(|a| a.curve_part(Piece::Do(Control::Learn), -1)))
+        .when(|a| a.control_refusal(Control::Learn, -1));
+
+    r.section("Parameter list", Context::Chooser, 0);
+    r.add("choose.up", &["Up"], "Previous parameter", "Move up the list", C(Curves::Lane(-1))).loose(ANY);
+    r.add("choose.down", &["Down"], "Next parameter", "Move down the list", C(Curves::Lane(1))).loose(ANY);
+    r.add("choose.page-up", &["Page Up"], "Parameters up", "Move up by eight", C(Curves::Lane(-8))).loose(SHIFT_ALT);
+    r.add("choose.page-down", &["Page Down"], "Parameters down", "Move down by eight", C(Curves::Lane(8))).loose(SHIFT_ALT);
+    r.add("choose.next-device", &["Tab"], "Next device", "Go to the first parameter of the next device", C(Curves::Focus(1)));
+    r.add("choose.previous-device", &["Shift+Tab"], "Previous device", "Go to the first parameter of the device before", C(Curves::Focus(-1)));
+    r.add("choose.owner-next", &["Ctrl+Page Down"], "Parameters of the next owner", "Go from the track to its clip, and on to the buses", C(Curves::Owner(1))).loose(SHIFT_ALT);
+    r.add("choose.owner-previous", &["Ctrl+Page Up"], "Parameters of the previous owner", "Go through the track, its clip and the buses the other way", C(Curves::Owner(-1))).loose(SHIFT_ALT);
+    r.add("choose.accept", &["Enter", "Keypad Enter"], "Automate parameter", "Add a curve for the marked parameter and show it", C(Curves::Adjust(1))).loose(SHIFT);
+    r.add("choose.erase", &["Backspace"], "Delete a character of the filter", "Delete the last character", C(Curves::Erase)).loose(ANY);
+    r.add("choose.close", &["Esc"], "Close parameter list", "Go back to the curve and add nothing", C(Curves::Escape)).loose(ANY);
+}
+/// Keys of the audio clip editor. What each does is in `clip.rs`, and so are
+/// the reasons why it cannot.
+#[rustfmt::skip]
+fn audio(r: &mut Rows) {
+    use Run::Wave as W;
+    let here = Context::Audio;
+    r.section("Audio clip: find and select", here, 0);
+    r.add("audio.left", &["Left"], "Clip cursor left", "Move the cursor to the grid line before", W(Audio::Cursor(-1)));
+    r.add("audio.right", &["Right"], "Clip cursor right", "Move the cursor to the next grid line", W(Audio::Cursor(1)));
+    r.add("audio.start", &["Ctrl+Home"], "Clip cursor to start", "Move the cursor to the start of the clip", W(Audio::Edge(false)));
+    r.add("audio.end", &["Ctrl+End"], "Clip cursor to end", "Move the cursor to the end of the clip", W(Audio::Edge(true)));
+    r.add("audio.extend-left", &["Shift+Left"], "Mark region to the left", "Stretch the marked region to the grid line before", W(Audio::Extend(-1)));
+    r.add("audio.extend-right", &["Shift+Right"], "Mark region to the right", "Stretch the marked region to the next grid line", W(Audio::Extend(1)));
+    r.add("audio.next", &["Tab"], "Next marker or point", "Select the next warp marker, or the next point of an envelope", W(Audio::Pick(1)));
+    r.add("audio.previous", &["Shift+Tab"], "Previous marker or point", "Select the marker or point before", W(Audio::Pick(-1)));
+    r.add("audio.next-onset", &["N"], "Next onset", "Move the cursor to the next attack in the recording", W(Audio::Onset(1)));
+    r.add("audio.previous-onset", &["Shift+N"], "Previous onset", "Move the cursor to the attack before", W(Audio::Onset(-1)));
+    r.add("audio.next-clip", &["Shift+X"], "Add next clip to selection", "Select the following clip on this track too", W(Audio::Next));
+    r.add("audio.clear", &["Esc"], "Cancel or select nothing", "Cancel an edit, close the key list, or clear the selection and then the region", W(Audio::Escape)).loose(SHIFT);
+
+    r.section("Audio clip: warp and slice", here, 0);
+    r.add("audio.add", &["Enter", "Keypad Enter", "Shift+Enter", "Shift+Keypad Enter"], "Add marker or point", "Hold the sound under the cursor in time, or add a point to the envelope", W(Audio::Add));
+    r.add("audio.remove", &["Delete", "Backspace"], "Remove marker or point", "Remove the selected warp marker or envelope point", W(Audio::Remove)).loose(SHIFT);
+    r.add("audio.nudge-left", &["Ctrl+Left"], "Move marker earlier", "Move the selected marker or point 5 ms earlier", W(Audio::Nudge(-1, false)));
+    r.add("audio.nudge-right", &["Ctrl+Right"], "Move marker later", "Move the selected marker or point 5 ms later", W(Audio::Nudge(1, false)));
+    r.add("audio.fine-left", &["Ctrl+Shift+Left"], "Move marker slightly earlier", "Move the selected marker or point 1 ms earlier", W(Audio::Nudge(-1, true)));
+    r.add("audio.fine-right", &["Ctrl+Shift+Right"], "Move marker slightly later", "Move the selected marker or point 1 ms later", W(Audio::Nudge(1, true)));
+    r.add("audio.quantize", &["Q"], "Quantize onsets", "Move attacks towards the grid by the strength", W(Audio::Quantize)).loose(SHIFT);
+    r.add("audio.strength-down", &[";"], "Less quantize strength", "Quantize less strictly", W(Audio::Knob(Dial::Strength, -1, false))).loose(SHIFT);
+    r.add("audio.strength-up", &["'"], "More quantize strength", "Quantize more strictly", W(Audio::Knob(Dial::Strength, 1, false))).loose(SHIFT);
+    r.add("audio.onsets-more", &["O"], "More onsets", "Listen for weaker attacks too", W(Audio::Knob(Dial::Sense, 1, false)));
+    r.add("audio.onsets-fewer", &["Shift+O"], "Fewer onsets", "Listen for strong attacks only", W(Audio::Knob(Dial::Sense, -1, false)));
+    r.add("audio.follow", &["W"], "Follow project tempo", "Find the tempo of the recording and fit it to the project's", W(Audio::Follow));
+    r.add("audio.fit", &["Shift+W"], "Fit clip to tempo", "Keep the beats of this clip and take the project tempo", W(Audio::Fit));
+    r.add("audio.mode-next", &["M"], "Next stretch mode", "Stretch, raw, slice or grain", W(Audio::Mode(1)));
+    r.add("audio.mode-previous", &["Shift+M"], "Previous stretch mode", "Go back one stretch mode", W(Audio::Mode(-1)));
+    r.add("audio.option-next", &["A"], "Formants or gap filling", "Hold formants in Stretch mode, choose what fills gaps in Slice mode", W(Audio::Option(1)));
+    r.add("audio.option-previous", &["Shift+A"], "Formants or gap filling, back", "Go back one choice of gap filling", W(Audio::Option(-1)));
+    r.add("audio.slice", &["C"], "Slice clip at onsets", "Cut the clip into clips at its attacks", W(Audio::Slice(Slices::Onsets)));
+    r.add("audio.slice-grid", &["Alt+C"], "Slice clip on the grid", "Cut the clip into clips at grid lines", W(Audio::Slice(Slices::Grid)));
+    r.add("audio.slice-markers", &["Shift+C", "Alt+Shift+C"], "Slice clip at markers", "Cut the clip into clips at its warp markers", W(Audio::Slice(Slices::Markers)));
+    r.add("audio.kit", &["K"], "Drum kit from onsets", "Make a drum machine track with a pad for each attack, and notes that replay the clip", W(Audio::Kit(Slices::Onsets)));
+    r.add("audio.kit-grid", &["Alt+K"], "Drum kit from the grid", "Make a drum machine track with a pad for each grid step", W(Audio::Kit(Slices::Grid)));
+    r.add("audio.kit-markers", &["Shift+K", "Alt+Shift+K"], "Drum kit from markers", "Make a drum machine track with a pad for each part between markers", W(Audio::Kit(Slices::Markers)));
+
+    r.section("Audio clip: level and pitch", here, 0);
+    r.add("audio.lane-next", &["E"], "Edit warp, gain or pitch", "Choose what clicks on the waveform edit", W(Audio::Lane(1)));
+    r.add("audio.lane-previous", &["Shift+E"], "Edit pitch, gain or warp", "Choose what clicks on the waveform edit, the other way", W(Audio::Lane(-1)));
+    r.add("audio.point-up", &["Up"], "Raise envelope point", "Raise the selected point by 1 dB or a semitone", W(Audio::Level(1, false)));
+    r.add("audio.point-down", &["Down"], "Lower envelope point", "Lower the selected point by 1 dB or a semitone", W(Audio::Level(-1, false)));
+    r.add("audio.point-up-fine", &["Shift+Up"], "Raise envelope point slightly", "Raise the selected point by 0.1 dB or 10 cents", W(Audio::Level(1, true)));
+    r.add("audio.point-down-fine", &["Shift+Down"], "Lower envelope point slightly", "Lower the selected point by 0.1 dB or 10 cents", W(Audio::Level(-1, true)));
+    r.add("audio.gain-up", &["Alt+Up"], "Raise clip gain", "Make the clip 1 dB louder", W(Audio::Knob(Dial::Gain, 1, false)));
+    r.add("audio.gain-down", &["Alt+Down"], "Lower clip gain", "Make the clip 1 dB quieter", W(Audio::Knob(Dial::Gain, -1, false)));
+    r.add("audio.gain-up-fine", &["Alt+Shift+Up"], "Raise clip gain slightly", "Make the clip 0.1 dB louder", W(Audio::Knob(Dial::Gain, 1, true)));
+    r.add("audio.gain-down-fine", &["Alt+Shift+Down"], "Lower clip gain slightly", "Make the clip 0.1 dB quieter", W(Audio::Knob(Dial::Gain, -1, true)));
+    r.add("audio.pitch-up", &["Ctrl+Up"], "Raise clip pitch", "Raise the pitch by a semitone", W(Audio::Knob(Dial::Pitch, 1, false)));
+    r.add("audio.pitch-down", &["Ctrl+Down"], "Lower clip pitch", "Lower the pitch by a semitone", W(Audio::Knob(Dial::Pitch, -1, false)));
+    r.add("audio.pitch-up-fine", &["Ctrl+Shift+Up"], "Raise clip pitch slightly", "Raise the pitch by 10 cents", W(Audio::Knob(Dial::Pitch, 1, true)));
+    r.add("audio.pitch-down-fine", &["Ctrl+Shift+Down"], "Lower clip pitch slightly", "Lower the pitch by 10 cents", W(Audio::Knob(Dial::Pitch, -1, true)));
+    r.add("audio.pan-right", &["."], "Pan clip right", "Move the clip to the right", W(Audio::Knob(Dial::Pan, 1, false))).loose(SHIFT);
+    r.add("audio.pan-left", &[","], "Pan clip left", "Move the clip to the left", W(Audio::Knob(Dial::Pan, -1, false))).loose(SHIFT);
+    r.add("audio.normalize", &["Z"], "Normalize clip peak", "Set the clip gain for a 0 dB peak", W(Audio::Normalize(false)));
+    r.add("audio.normalize-loudness", &["Shift+Z"], "Normalize clip loudness", "Set the clip gain for -14 LUFS", W(Audio::Normalize(true)));
+
+    r.section("Audio clip: trim, loop and view", here, 0);
+    r.add("audio.end-left", &["Alt+Left"], "Clip end earlier", "Trim the end to the grid line before", W(Audio::Trim(false, -1)));
+    r.add("audio.end-right", &["Alt+Right"], "Clip end later", "Show more at the end, to the next grid line", W(Audio::Trim(false, 1)));
+    r.add("audio.start-left", &["Alt+Shift+Left"], "Clip start earlier", "Show more at the start, to the grid line before", W(Audio::Trim(true, -1)));
+    r.add("audio.start-right", &["Alt+Shift+Right"], "Clip start later", "Trim the start to the next grid line", W(Audio::Trim(true, 1)));
+    r.add("audio.reverse", &["V"], "Reverse clip", "Play the clip backwards. The recording is kept", W(Audio::Reverse)).loose(SHIFT);
+    r.add("audio.consolidate", &["X"], "Consolidate into one clip", "Print the region, the selected clips or this clip into one", W(Audio::Consolidate));
+    r.add("audio.crop", &["U"], "Crop clip to region", "Keep only the marked region", W(Audio::Crop)).loose(SHIFT);
+    r.add("audio.loop", &["P"], "Loop region", "Repeat the region, or the clip, while playing", W(Audio::Loop)).loose(SHIFT);
+    r.add("audio.locate", &["J"], "Playhead to clip cursor", "Move the playhead to the cursor", W(Audio::Locate)).loose(SHIFT);
+    r.add("audio.grid-coarser", &["["], "Coarser clip grid", "Use longer grid steps", W(Audio::Grid(-1))).loose(SHIFT);
+    r.add("audio.grid-finer", &["]"], "Finer clip grid", "Use shorter grid steps", W(Audio::Grid(1))).loose(SHIFT);
+    r.add("audio.scroll-left", &["Page Up"], "Scroll clip left", "Move the view earlier", W(Audio::Scroll(-1))).loose(SHIFT);
+    r.add("audio.scroll-right", &["Page Down"], "Scroll clip right", "Move the view later", W(Audio::Scroll(1))).loose(SHIFT);
+    r.add("audio.zoom-in", &["+", "=", "Keypad +"], "Zoom in on clip", "Show less time around the cursor", W(Audio::Zoom(1))).loose(SHIFT);
+    r.add("audio.zoom-out", &["-", "Keypad -"], "Zoom out of clip", "Show more time around the cursor", W(Audio::Zoom(-1))).loose(SHIFT);
+    r.add("audio.whole", &["F"], "Show whole clip", "Fit the clip in the editor", W(Audio::Whole)).loose(SHIFT);
+    r.add("audio.help", &["H"], "Audio clip keys", "Show or hide the list of audio clip keys", W(Audio::Help)).loose(SHIFT);
 }
 fn library(r: &mut Rows) {
     r.section("Library", Context::Library, ANY);
@@ -665,9 +840,9 @@ fn fixed(r: &mut Rows) {
     r.add("list.close", &["Esc"], "Close", "Close the palette or the shortcuts page", List(Step::Close));
 }
 
-const NO_TRACKS: &str = "Record or import a track first";
-const TAKING: &str = "Stop recording first";
-const LIVE: &str = "Stop the performance first";
+pub(super) const NO_TRACKS: &str = "Record or import a track first";
+pub(super) const TAKING: &str = "Stop recording first";
+pub(super) const LIVE: &str = "Stop the performance first";
 const BUSY: &str = "Wait for the current file to finish";
 fn recording_or_live(a: &Studio) -> Option<&'static str> {
     let live = a.live.running.then_some(LIVE);
@@ -679,13 +854,15 @@ fn prompts(a: &Studio) -> Option<&'static str> {
 }
 
 /// Actions on the F8 page, in cards by category.
-pub(super) const QUICK: [&str; 30] = [
+pub(super) const QUICK: [&str; 33] = [
     "help.palette",
     "help.shortcuts",
     "help.explain",
     "help.write-keys",
     "help.notes",
     "help.launcher",
+    "help.audio",
+    "help.automation",
     "transport.play",
     "transport.stop",
     "transport.record",
@@ -710,6 +887,7 @@ pub(super) const QUICK: [&str; 30] = [
     "go.note-effects",
     "go.instrument",
     "go.launcher",
+    "go.automation",
 ];
 
 /// Shortcuts, the overlays and what they remember.
@@ -773,12 +951,15 @@ impl Studio {
         })
     }
     /// Contexts whose keys work now, strongest first. The last is `Global`.
-    pub(super) fn layers(&self) -> Vec<Context> {
+    pub fn layers(&self) -> Vec<Context> {
         if self.overlay() {
             return vec![Context::List, Context::Global];
         }
         if self.library_typing() {
             return vec![Context::Text, Context::Global];
+        }
+        if self.choosing() {
+            return vec![Context::Chooser, Context::Global];
         }
         self.layers_below()
     }
@@ -787,8 +968,9 @@ impl Studio {
         let own = match self.tab {
             _ if self.library_active() => Some(Context::Library),
             Page::Notes if self.roll_ready() => Some(Context::Notes),
+            Page::Notes if self.wave_ready() => Some(Context::Audio),
             _ if self.grid_ready() => Some(Context::Launcher),
-            Page::Tools(10) => Some(Context::Curve),
+            _ if self.curve_ready() => Some(Context::Curve),
             _ => None,
         };
         let sheet = self.sheet().map(Context::Sheet);
@@ -802,13 +984,16 @@ impl Studio {
         match &self.desk.editor {
             _ if self.desk.palette.is_some() => true,
             Some(e) => e.typing(),
-            None => self.library_typing(),
+            None => self.library_typing() || self.choosing(),
         }
     }
     pub fn type_text(&mut self, text: &str) -> Result<()> {
         if self.overlay() {
             self.overlay_text(text);
             return Ok(());
+        }
+        if self.choosing() && !self.library_typing() {
+            return self.choose_text(text);
         }
         self.library_text(text)
     }
@@ -821,7 +1006,7 @@ impl Studio {
         // Fields and lists come first, and let only a few actions through.
         map.find(&layers[..1], chord).or_else(|| {
             let i = map.find(&layers[1..], chord);
-            i.filter(|i| registry().list[*i].typing)
+            i.filter(|i| registry().list[*i].typing || layers[0].passes(chord))
         })
     }
     /// One key press, from any page.
@@ -833,11 +1018,17 @@ impl Studio {
             return Ok(());
         };
         let c = &registry().list[i];
-        if repeat && !c.repeats && !matches!(c.run, Run::Note(_) | Run::Grid(_)) {
+        let own = matches!(
+            c.run,
+            Run::Note(_) | Run::Grid(_) | Run::Curve(_) | Run::Wave(_)
+        );
+        if repeat && !c.repeats && !own {
             return Ok(());
         }
         match c.run {
             Run::Note(k) => self.roll_key(k, repeat),
+            Run::Curve(k) => self.curve_key(k, repeat),
+            Run::Wave(k) => self.wave_key(k, repeat),
             Run::Grid(k) => {
                 if let (Clips::Enter(_), false) = (k, repeat) {
                     self.desk.held = Some(chord.key);
@@ -851,7 +1042,7 @@ impl Studio {
     }
     /// A key was let go, whatever it had done.
     pub fn key_up(&mut self, key: Option<sdl2::keyboard::Keycode>) -> Result<()> {
-        let notes = self.roll_key_up();
+        let notes = self.wave_key_up().and(self.roll_key_up());
         if self.desk.held.take_if(|held| Some(*held) == key).is_some() {
             return notes.and(self.grid_key_up());
         }
@@ -868,8 +1059,13 @@ impl Studio {
     pub fn perform(&mut self, i: usize) -> Result<()> {
         match registry().list[i].run {
             Run::Do(a) => self.action(a),
-            Run::Page(a) => self.keyboard(a),
             Run::Note(k) => self.roll_command(k),
+            Run::Curve(k) => {
+                // From the palette, over a parameter list that is still open.
+                self.envelope.finder = None;
+                self.curve_key(k, false)
+            }
+            Run::Wave(k) => self.wave_command(k),
             Run::Grid(k) => self.grid_command(k),
             Run::Knob(knob, d) => self.grid_knob(knob, d),
             Run::Call(f) => f(self),
@@ -890,9 +1086,8 @@ impl Studio {
         }
         let kind = match c.run {
             Run::Do(a) => self.refusal(a),
-            Run::Page(a) if a != Delete && self.now.session.tracks.is_empty() => Some(NO_TRACKS),
-            Run::Page(_) if self.capturing() => Some(TAKING),
-            Run::Page(_) if self.live.running && c.context == Context::Curve => Some(LIVE),
+            Run::Curve(k) => self.curve_refusal(k),
+            Run::Wave(k) => self.wave_refusal(k),
             Run::Note(k) => self.refusal_note(k),
             Run::Grid(Clips::Help | Clips::Escape) => None,
             Run::Grid(_) | Run::Knob(..) if self.capturing() => Some(TAKING),
@@ -905,9 +1100,13 @@ impl Studio {
     }
     fn refusal(&self, a: Action) -> Option<&'static str> {
         let s = &self.now.session;
+        if let Auto(Piece::Do(c)) = a {
+            return self.control_refusal(c, 1);
+        }
         let live = matches!(
             a,
             Play | Stop
+                | Auto(_)
                 | Tab(_)
                 | Focus(_)
                 | Activate(_)
@@ -927,7 +1126,10 @@ impl Studio {
         if self.live.running && !live && !back {
             return Some(LIVE);
         }
-        let take = matches!(a, Play | Stop | Record | Tab(_) | Focus(_) | Activate(_));
+        let take = matches!(
+            a,
+            Play | Stop | Record | Tab(_) | Focus(_) | Activate(_) | Auto(_)
+        );
         if self.capturing() {
             return (!take).then_some(TAKING);
         }
@@ -998,6 +1200,22 @@ impl Studio {
                     (knob && !patch.pad_knobs(pad).contains(&label))
                         .then_some("The chosen pad has no such control")
                 })
+            }
+            (Sheet::Stretch, "Sound", "Fill gaps" | "Formants") => {
+                use crate::session::stretch::Mode;
+                let slices = |c: &session::Clip| {
+                    let warp = c.elastic.as_ref();
+                    warp.is_some_and(|w| w.style().mode == Mode::Slice)
+                };
+                let t = self.now.session.tracks.get(self.now.track)?;
+                let on = t.lane.clips.get(self.now.clip).is_some_and(slices);
+                return match (label, on) {
+                    ("Fill gaps", false) => {
+                        Some("Only slices have gaps to fill. Choose Slice mode")
+                    }
+                    ("Formants", true) => Some("Slices keep their formants. Choose another mode"),
+                    _ => None,
+                };
             }
             (Sheet::Midi, "Instrument", "Preset" | "Listen") => true,
             (Sheet::Detail, "Touch", _) => true,
@@ -1239,8 +1457,15 @@ fn action_of(a: Action) -> Option<usize> {
         Grid(Spot::Help) => Some(Clips::Help),
         _ => None,
     };
+    // Controls of the automation page and the clip editor turn both ways. The
+    // table of controls names the action that a left click gives.
+    let turned = controls::action_of(a);
+    if turned.is_some() {
+        return turned.and_then(|id| registry().find(id));
+    }
     let same = |c: &Command| match c.run {
         Run::Do(b) => a == b,
+        Run::Wave(k) => a == Wave(clip::Part::Do(k)),
         Run::Note(k) => a == Roll(Part::Do(k)),
         Run::Grid(k) => clips == Some(k),
         _ => false,
@@ -1290,7 +1515,10 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
         return knob_action(v.live.chips.get(k)?.knob).map(of);
     }
     let Action::Tool(i) = a else {
-        return action_of(a).map(of);
+        let mut help = action_of(a).map(of)?;
+        help.extra
+            .extend(controls::row_of(a).and_then(|c| c.right()));
+        return Some(help);
     };
     let t = v.tools.get(i)?;
     if v.tab == Page::Tools(7) {

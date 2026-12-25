@@ -1652,12 +1652,26 @@ pub struct Song {
     pub at: i64,
     /// Length of the loop the timeline runs in, or zero.
     pub lap: u64,
+    /// Where that loop begins, unless it is the whole song.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub from: u64,
+}
+fn zero(x: &u64) -> bool {
+    *x == 0
 }
 impl Song {
+    pub fn new(at: i64, lap: Option<launcher::Lap>) -> Self {
+        Self {
+            at,
+            lap: lap.map_or(0, |l| l.len()),
+            from: lap.map_or(0, |l| l.from),
+        }
+    }
     fn frame(self, after: i64) -> u64 {
         let at = self.at + after;
-        if self.lap > 0 {
-            at.rem_euclid(self.lap as i64) as u64
+        let from = self.from as i64;
+        if self.lap > 0 && (from == 0 || at >= from) {
+            (from + (at - from).rem_euclid(self.lap as i64)) as u64
         } else {
             at.max(0) as u64
         }
@@ -1688,9 +1702,9 @@ impl Turn {
         self.from < self.to
             && self.to <= MAX_FRAMES
             && self.hush.is_none_or(|h| h <= 2 * MAX_FRAMES)
-            && self
-                .song
-                .is_none_or(|s| s.at.unsigned_abs() <= 2 * MAX_FRAMES && s.lap <= MAX_FRAMES)
+            && self.song.is_none_or(|s| {
+                s.at.unsigned_abs() <= 2 * MAX_FRAMES && s.lap <= MAX_FRAMES && s.from <= MAX_FRAMES
+            })
     }
     /// A clip that was made longer than its play is a clip like any other.
     fn covers(&self, c: &Clip) -> bool {
@@ -1726,23 +1740,38 @@ impl Part {
         }
     }
     fn song(&self) -> Song {
-        self.turn.song.unwrap_or(Song {
-            at: self.start,
-            lap: 0,
-        })
+        self.turn.song.unwrap_or(Song::new(self.start, None))
     }
 }
 
 impl Session {
     /// Edits that process a track's stored audio need notes that play just as
-    /// they are written. Everything else has to be bounced first.
+    /// they are written, with instrument settings that stand still. Everything
+    /// else has to be bounced first.
     pub fn written(&self, track: usize) -> Result<()> {
         let t = self.tracks.get(track).context("Select a track")?;
-        ensure!(
-            Plan::of(self, t, self.sections().into()).is_none(),
-            "Bounce this track first. Its note effects, operators or groove play live"
-        );
-        Ok(())
+        match self.played(t) {
+            None => Ok(()),
+            Some(why) => bail!("Bounce this track first. {why}"),
+        }
+    }
+    /// Why a track's stored audio is not what is heard of its notes, if so. This
+    /// holds alike for every instrument.
+    pub fn played(&self, t: &Track) -> Option<&'static str> {
+        let l = &t.lane;
+        let notes = t.sequence().is_ok();
+        let plugin = l.plugin.as_ref().filter(|_| !l.bypass);
+        if plugin.is_some_and(|p| p.instrument()) {
+            Some("A plug-in plays its notes")
+        } else if l.modular.active() && notes {
+            Some("Its modular patch plays its notes")
+        } else if Plan::of(self, t, self.sections().into()).is_some() {
+            Some("Its note effects, operators or groove play live")
+        } else if crate::audio::automation::moves(l) {
+            Some("Its instrument automation plays live")
+        } else {
+            None
+        }
     }
 }
 
@@ -2466,10 +2495,7 @@ mod tests {
             to: 96_000,
             cycle,
             straight: false,
-            song: Song {
-                at: 96_000 * cycle as i64,
-                lap: 0,
-            },
+            song: Song::new(96_000 * cycle as i64, None),
         }
     }
     /// Attacks of one pass as (tick, key, velocity), at 120 BPM.

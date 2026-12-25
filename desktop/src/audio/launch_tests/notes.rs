@@ -83,6 +83,18 @@ pub(super) fn assert_prints(
     cycle: bool,
     what: &str,
 ) -> Result<Session> {
+    assert_prints_within(s, rig, end, cycle, what, (BLEND, 2e-5))
+}
+/// The same with so many frames left out after a loop point, and with some
+/// other bound.
+pub(super) fn assert_prints_within(
+    s: &Session,
+    rig: &Rig,
+    end: u64,
+    cycle: bool,
+    what: &str,
+    (skip, bound): (u64, f32),
+) -> Result<Session> {
     let mut printed = s.clone();
     printed.capture_laps(&rig.events(), end, cycle)?;
     let mix: Vec<f32> = render(&printed)?.into_iter().step_by(2).collect();
@@ -92,10 +104,10 @@ pub(super) fn assert_prints(
         .enumerate()
     {
         let y = mix.get(n).copied().unwrap_or(0.);
-        if cycle && n as u64 % s.end() < BLEND {
+        if cycle && n as u64 % s.end() < skip {
             continue;
         }
-        assert!((x - y).abs() < 2e-5, "{what}, frame {n}: {x} {y}");
+        assert!((x - y).abs() < bound, "{what}, frame {n}: {x} {y}");
     }
     Ok(printed)
 }
@@ -666,6 +678,14 @@ pub(super) fn assert_random_play(
     any: &mut impl FnMut(u64) -> u64,
     what: &str,
 ) -> Result<()> {
+    assert_random_play_within(s, any, what, (BLEND, 2e-5))
+}
+pub(super) fn assert_random_play_within(
+    s: &mut Session,
+    any: &mut impl FnMut(u64) -> u64,
+    what: &str,
+    bound: (u64, f32),
+) -> Result<()> {
     let cycle = any(2) == 1;
     s.set_launch_quantum(Quantum::ALL[any(6) as usize]);
     let mut rig = Rig::new(s, 0, cycle)?;
@@ -685,7 +705,7 @@ pub(super) fn assert_random_play(
     let end = rig.heard.len() as u64 - any(2_000);
     let loud = rig.heard.iter().fold(0f32, |m, x| m.max(x.abs()));
     assert!(loud > 0.05, "{what} is silent");
-    assert_prints(s, &rig, end, cycle, &format!("{what}, {cycle}"))?;
+    assert_prints_within(s, &rig, end, cycle, &format!("{what}, {cycle}"), bound)?;
     Ok(())
 }
 

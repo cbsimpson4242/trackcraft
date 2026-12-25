@@ -6,7 +6,8 @@
  * instrument without audio input: every held key adds its velocity times the
  * gain on the left, and that times key / 128 on the right. It keeps its keys
  * when it is deactivated. -DSYNTH=1 adds a mono audio input. -DEDITOR adds an
- * editor, see editor.h. */
+ * editor, see editor.h. Between the points of a parameter queue the gain moves
+ * in straight lines, as the format defines it. */
 #define _GNU_SOURCE
 #include <stddef.h>
 #include <stdint.h>
@@ -275,18 +276,32 @@ static int32_t p_process(void *p, Data *d) {
     struct object *o = FROM(processor, p);
     need(o->active && d->numInputs == INPUTS && d->numOutputs == 1 && d->processContext->tempo > 0 && d->processContext->sampleRate == 48000);
     puts("console output must not reach the protocol");
+    double gains[256];
+    need(d->numSamples > 0 && d->numSamples <= 256);
+    for (int32_t i = 0; i < d->numSamples; i++) gains[i] = o->gain;
     void *changes = d->inputParameterChanges;
     for (int32_t i = 0; i < V(ChangesV, changes)->getParameterCount(changes); i++) {
         void *q = V(ChangesV, changes)->getParameterData(changes, i);
-        int32_t offset, last = V(QueueV, q)->getPointCount(q) - 1;
-        if (V(QueueV, q)->getParameterId(q) == 7) need(V(QueueV, q)->getPoint(q, last, &offset, &o->gain) == 0 && offset < d->numSamples);
+        int32_t offset = 0, from = -1, points = V(QueueV, q)->getPointCount(q);
+        if (V(QueueV, q)->getParameterId(q) != 7) continue;
+        double to = 0;
+        need(points > 0 && V(QueueV, q)->getPoint(q, points, &offset, &to) != 0 && V(QueueV, q)->getPoint(q, -1, &offset, &to) != 0);
+        for (int32_t k = 0; k < points; k++) {
+            need(V(QueueV, q)->getPoint(q, k, &offset, &to) == 0 && offset > from && offset < d->numSamples && to >= 0 && to <= 1);
+            for (int32_t n = from + 1; n <= offset; n++) gains[n] = o->gain + (to - o->gain) * (n - from) / (offset - from);
+            o->gain = to;
+            from = offset;
+        }
+        for (int32_t n = from + 1; n < d->numSamples; n++) gains[n] = o->gain;
     }
+    for (int32_t i = 0; i < d->numSamples; i++) {
 #ifdef CRASH
-    if (o->gain > .75) abort();
+        if (gains[i] > .75) abort();
 #endif
 #ifdef HANG
-    if (o->gain > .75) for (volatile int i = 0;; i++) {}
+        if (gains[i] > .75) for (volatile int k = 0;; k++) {}
 #endif
+    }
 #ifdef SYNTH
     void *events = d->inputEvents, *same = NULL;
     need(o->listening && events && V(EventsV, events)->queryInterface(events, events_id, &same) == 0 && same == events);
@@ -306,8 +321,8 @@ static int32_t p_process(void *p, Data *d) {
         }
         double left = 0, right = 0;
         for (int k = 0; k < 128; k++) { left += o->held[k]; right += o->held[k] * k / 128; }
-        d->outputs[0].channelBuffers32[0][i] = (float)(left * o->gain * 4);
-        d->outputs[0].channelBuffers32[1][i] = (float)(right * o->gain * 4);
+        d->outputs[0].channelBuffers32[0][i] = (float)(left * gains[i] * 4);
+        d->outputs[0].channelBuffers32[1][i] = (float)(right * gains[i] * 4);
     }
     Event none;
     need(next == count && V(EventsV, events)->getEvent(events, count, &none) != 0);
@@ -316,7 +331,7 @@ static int32_t p_process(void *p, Data *d) {
     (void)events_id;
     for (int c = 0; c < 2; c++)
         for (int32_t i = 0; i < d->numSamples; i++)
-            d->outputs[0].channelBuffers32[c][i] = d->inputs[0].channelBuffers32[c][i] * (float)(o->gain * 4) + d->inputs[1].channelBuffers32[0][i];
+            d->outputs[0].channelBuffers32[c][i] = d->inputs[0].channelBuffers32[c][i] * (float)(gains[i] * 4) + d->inputs[1].channelBuffers32[0][i];
 #endif
     return 0;
 }

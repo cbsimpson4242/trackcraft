@@ -69,6 +69,15 @@ const KIT: &[Param] = &[
 pub fn place(pad: usize, i: usize) -> usize {
     KIT.len() + pad * PAD.len() + i
 }
+/// The pad a parameter belongs to, and its position among those of a pad.
+pub fn spot(i: usize) -> Option<(usize, usize)> {
+    let i = i.checked_sub(KIT.len())?;
+    Some((i / PAD.len(), i % PAD.len()))
+}
+/// Which of the four knobs a parameter of a pad is.
+pub fn knob_at(k: usize) -> Option<usize> {
+    k.checked_sub(3).filter(|k| *k < 4)
+}
 pub fn layout() -> Layout {
     let mut groups = vec![Group {
         prefix: Cow::Borrowed("kit"),

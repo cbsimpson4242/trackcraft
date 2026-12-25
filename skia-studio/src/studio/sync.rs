@@ -11,7 +11,7 @@
 //! stop and song position move the transport, and its smoothed tempo sets the
 //! project's.
 use super::*;
-use crate::session::{Beat, Section};
+use crate::session::{launcher::Lap, Beat, Section};
 use audio::performance::{Clock, Waiting};
 use std::{
     collections::VecDeque,
@@ -97,8 +97,8 @@ impl Glide {
 /// Everything there is to send for one playback, in order of its frames.
 struct Score {
     map: Arc<[Section]>,
-    lap: Option<u64>,
-    /// Performance frame where the current lap began, and its next tick.
+    lap: Option<Lap>,
+    /// How far the performance is ahead of the timeline, and its next tick.
     lap_start: f64,
     tick: u64,
     /// The receiver has been told where the music is.
@@ -111,31 +111,37 @@ struct Score {
 /// Up to eight bytes that belong together, and the frame they are due.
 type Due = (f64, Vec<u8>);
 impl Score {
-    fn new(map: Arc<[Section]>, lap: Option<u64>, from: f64) -> Self {
-        let lap_start = lap.map_or(0., |lap| (from / lap as f64).floor() * lap as f64);
-        let at = beats(&map, from - lap_start) * PPQN;
-        // Song positions name sixteenths. Mid-song the first one that is still
-        // to come starts the receiver, together with its own tick.
-        let step = (at / PER_STEP as f64 - 1e-6).ceil().max(0.) as u64;
+    fn new(map: Arc<[Section]>, lap: Option<Lap>, from: f64) -> Self {
+        let whole = from.max(0.) as u64;
+        let lap_start = lap.map_or(0., |lap| (whole - lap.timeline(whole)) as f64);
         Self {
+            tick: Self::first(&map, from - lap_start),
             map,
             lap,
             lap_start,
-            tick: step * PER_STEP,
             located: false,
             playing: vec![],
             lit: 0,
             waiting: Waiting::default(),
         }
     }
+    /// Song positions name sixteenths. Mid-song the first one that is still to
+    /// come starts the receiver, together with its own tick.
+    fn first(map: &[Section], frame: f64) -> u64 {
+        let at = beats(map, frame) * PPQN;
+        (at / PER_STEP as f64 - 1e-6).ceil().max(0.) as u64 * PER_STEP
+    }
     fn next_tick(&mut self) -> f64 {
         let frame = frame_of(&self.map, self.tick as f64 / PPQN);
         match self.lap {
-            Some(lap) if frame >= lap as f64 - 0.5 => {
-                // Round the loop. The receiver starts over with the bars.
-                self.lap_start += lap as f64;
-                (self.tick, self.located) = (0, false);
-                self.lap_start
+            Some(lap) if frame >= lap.to as f64 - 0.5 => {
+                // Round the loop. The receiver starts over with its beginning.
+                self.lap_start += lap.len() as f64;
+                let tick = Self::first(&self.map, lap.from as f64);
+                (self.tick, self.located) = (tick, false);
+                // A loop between two sixteenths has no tick of its own.
+                let frame = frame_of(&self.map, tick as f64 / PPQN);
+                self.lap_start + frame.min(lap.to as f64 - 1.)
             }
             _ => self.lap_start + frame,
         }
@@ -156,6 +162,9 @@ impl Score {
                 }
             } else {
                 let step = (self.tick / PER_STEP).min(16383);
+                if self.lap_start > 0. {
+                    out.push(0xfc);
+                }
                 out.extend([0xf2, (step & 127) as u8, (step >> 7) as u8, 0xfb]);
             }
         }
@@ -568,7 +577,8 @@ impl Studio {
         let ahead = f.lag * RATE as f64;
         let mut frame = frame_of(&map, beat) + ahead;
         if self.looping {
-            frame %= s.end().max(1) as f64;
+            let whole = frame.max(0.) as u64;
+            frame -= (whole - s.lap().timeline(whole)) as f64;
         }
         self.pause()?;
         ensure!(
@@ -601,7 +611,7 @@ impl Studio {
         let mut off = ours - frame_of(&clock.sections, theirs);
         if let Some(lap) = clock.lap {
             // Round a loop only the distance within it counts.
-            let lap = lap as f64;
+            let lap = lap.len() as f64;
             off = (off + lap / 2.).rem_euclid(lap) - lap / 2.;
         }
         let off = off / RATE as f64;
@@ -724,7 +734,8 @@ mod tests {
             let want = if k < 36 { 1_000. } else { 48_000. / 36. };
             assert!((gap - want).abs() < 1e-6, "tick {k}: {gap}");
         }
-        let mut s = Score::new(m, Some(60_000), 0.);
+        let lap = |from, to| Some(Lap { from, to });
+        let mut s = Score::new(m.clone(), lap(0, 60_000), 0.);
         let out = play(&mut s, 180_001.);
         let again: Vec<_> = out.iter().filter(|d| d.1.len() > 1).collect();
         assert_eq!(again[0], &(0., vec![0xfa, 0xf8]));
@@ -733,6 +744,16 @@ mod tests {
             assert_eq!(**d, (at, vec![0xfc, 0xf2, 0, 0, 0xfb, 0xf8]));
         }
         assert_eq!(again.len(), 4);
+        // Part of the song: every round names the sixteenth it begins with.
+        let mut s = Score::new(m, lap(12_000, 36_000), 0.);
+        let out = play(&mut s, 80_000.);
+        let again: Vec<_> = out.iter().filter(|d| d.1.len() > 1).collect();
+        assert_eq!(again[0], &(0., vec![0xfa, 0xf8]));
+        for (k, d) in again[1..].iter().enumerate() {
+            let at = 36_000. + 24_000. * k as f64;
+            assert_eq!(**d, (at, vec![0xfc, 0xf2, 2, 0, 0xfb, 0xf8]));
+        }
+        assert_eq!(again.len(), 3);
         // Positions convert both ways on every section.
         let m = map(&[(0, 127), (100_000, 90), (300_001, 171)]);
         for frame in [0., 5_000.5, 100_000., 250_000., 300_001., 1e6] {

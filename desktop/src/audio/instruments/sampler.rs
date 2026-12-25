@@ -17,6 +17,9 @@ pub const MAX_ZONES: usize = 512;
 pub struct Zone {
     #[serde(default)]
     pub name: String,
+    /// Stable automation address. Zero until something in it is automated.
+    #[serde(default, skip_serializing_if = "unused")]
+    pub id: u16,
     /// Position in the track's bank.
     pub sample: u16,
     pub low: u8,
@@ -48,10 +51,14 @@ pub struct Zone {
     #[serde(default)]
     pub once: bool,
 }
+fn unused(id: &u16) -> bool {
+    *id == 0
+}
 impl Zone {
     pub fn new(name: String, sample: u16, frames: u64, root: u8) -> Self {
         Self {
             name,
+            id: 0,
             sample,
             low: 0,
             high: 127,
@@ -379,11 +386,15 @@ impl Set {
                 // A loop would never end by itself.
                 once: z.once && z.repeat.is_none(),
                 most: self.length(z, key, lowest),
-                ring: self.amp.0.release as u64 + 1,
+                ring: self.ring(),
             };
             n += 1;
         }
         n
+    }
+    /// Frames a note rings after its key.
+    pub fn ring(&self) -> u64 {
+        self.amp.0.release as u64 + 1
     }
     /// Whether some zones take turns.
     pub fn turns(&self) -> bool {
@@ -392,7 +403,7 @@ impl Set {
     pub fn tail(&self, _: &[Wave]) -> u64 {
         let once = self.zones.iter().filter(|z| z.once && z.repeat.is_none());
         let longest = once.map(|z| self.length(z, z.low, 0.)).max().unwrap_or(0);
-        longest.max(self.amp.0.release as u64 + 1)
+        longest.max(self.ring())
     }
 }
 
@@ -407,7 +418,8 @@ pub struct Sound {
     velocity: f32,
     speed: f64,
     gain: [f32; 2],
-    side: [f32; 2],
+    /// Level and pan of the zone at both ends of this tick.
+    side: [[f32; 2]; 2],
     frame: usize,
 }
 impl Voice for Sound {
@@ -420,8 +432,7 @@ impl Voice for Sound {
             let late = set.start + set.start_velocity * (1. - s.velocity) * 0.25;
             let room = z.repeat.map_or(z.end, |r| r.0) - z.start;
             tape.at = z.start as f64 + (room as f64 * late.min(0.99) as f64).floor();
-            let gain = 10f32.powf(z.gain / 20.);
-            side = [gain * (1. - z.pan.max(0.)), gain * (1. + z.pan.min(0.))];
+            side = z.side();
         }
         Self {
             zone,
@@ -433,7 +444,7 @@ impl Voice for Sound {
             velocity: s.velocity,
             speed: 1.,
             gain: [0.; 2],
-            side,
+            side: [side; 2],
             frame: 0,
         }
     }
@@ -474,6 +485,7 @@ impl Voice for Sound {
             * (1. + m.pressure * set.pressure_level)
             * (1. - set.to_level * (0.5 - 0.5 * lfo));
         self.gain = [if self.frame == 0 { gain } else { self.gain[1] }, gain];
+        self.side = [self.side[1], z.side()];
         self.frame = 0;
     }
     fn render(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]]) {
@@ -488,12 +500,22 @@ impl Voice for Sound {
         let [a, b] = self.gain;
         for (i, (y, e)) in out.iter_mut().zip(env).enumerate() {
             let gain = e * lerp(a, b, (self.frame + i) as f32 / TICK as f32);
-            *y = [y[0] * gain * self.side[0], y[1] * gain * self.side[1]];
+            let t = (self.frame + i) as f32 / TICK as f32;
+            let side = [0, 1].map(|c| lerp(self.side[0][c], self.side[1][c], t));
+            *y = [y[0] * gain * side[0], y[1] * gain * side[1]];
         }
         self.frame += out.len();
     }
 }
 impl Zone {
+    /// Factors for the left and right channel.
+    fn side(&self) -> [f32; 2] {
+        let gain = 10f32.powf(self.gain / 20.);
+        [
+            gain * (1. - self.pan.max(0.)),
+            gain * (1. + self.pan.min(0.)),
+        ]
+    }
     pub fn reel(&self) -> Reel {
         Reel {
             start: self.start,

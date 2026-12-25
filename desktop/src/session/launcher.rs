@@ -7,7 +7,7 @@ use super::{
     notefx::{Part, Plan, Song, Turn},
     *,
 };
-use crate::audio::Launch;
+use crate::audio::{automation, Launch};
 use std::io::{Seek, SeekFrom};
 
 /// Scenes a project shows until some are added or removed.
@@ -475,10 +475,43 @@ impl Clip {
             && self.launch.as_ref().is_none_or(|c| c.valid())
     }
     /// Forget what only made sense where this clip was printed.
-    fn unprinted(mut self) -> Self {
+    pub(super) fn unprinted(mut self) -> Self {
         self.blend.clear();
         self.turn = None;
         self
+    }
+    /// Whether this is the end of a printed hand-over, over which something
+    /// else plays already. Only its audio counts.
+    pub fn trails(&self) -> bool {
+        let falls = |e: &Edge| e.out && e.at <= self.offset as i64;
+        self.blend.iter().any(falls)
+    }
+    /// Take over what a copy of `old` says about its material, which lies
+    /// elsewhere now: `f` gives the place of each frame counted from the start
+    /// of the clip.
+    fn follow(&mut self, old: &Self, f: impl Fn(u64) -> u64) {
+        let place = |at: u64| f(at.clamp(old.offset, old.offset + old.len) - old.offset);
+        self.curves = automation::remap(old, place);
+        let points = &mut self.level.envelope;
+        // Its value holds beyond the ends, so nothing is lost there.
+        let range = old.offset..old.offset + old.len;
+        let ends = [old.offset, old.offset + old.len.max(1) - 1];
+        let mut kept: Vec<_> = points
+            .iter()
+            .filter(|p| range.contains(&p.0))
+            .copied()
+            .collect();
+        if !points.is_empty() {
+            kept.extend(ends.map(|at| (at, old.level.envelope_at(at))));
+            kept.sort_by_key(|p| p.0);
+            kept.dedup_by_key(|p| p.0);
+        }
+        *points = kept.into_iter().map(|(at, v)| (place(at), v)).collect();
+        points.dedup_by_key(|p| p.0);
+        self.brace = old
+            .brace
+            .map(|(a, b)| (place(a), place(b)))
+            .filter(|b| b.0 < b.1);
     }
     /// The end of a printed hand-over is there for its audio only, and so is
     /// the odd frame that keeps a loop in time.
@@ -505,6 +538,31 @@ pub fn grid_after(at: u64, bpm: u32, sixteenths: u64) -> u64 {
     }
     let (step, bpm) = (SIXTEENTH * sixteenths, bpm as u64);
     (((at * bpm + (bpm - 1) / 2) / step + 1) * step + bpm / 2) / bpm
+}
+/// Part of the timeline that playback repeats. What lies before it is played
+/// once on the way in, and performance frames count on over every wrap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lap {
+    pub from: u64,
+    pub to: u64,
+}
+impl Lap {
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(self) -> u64 {
+        self.to - self.from
+    }
+    /// Timeline frame of a performance frame.
+    pub fn timeline(self, frame: u64) -> u64 {
+        if frame < self.to {
+            frame
+        } else {
+            self.from + (frame - self.from) % self.len()
+        }
+    }
+    /// The frame where playback goes back next, after a performance frame.
+    pub fn wrap(self, frame: u64) -> u64 {
+        frame - self.timeline(frame) + self.to
+    }
 }
 /// The next launch point after `at`. Every section starts a grid of its own.
 pub fn boundary(map: &[Section], at: u64, q: Quantum) -> u64 {
@@ -535,21 +593,9 @@ pub(super) fn splice(
         keep == old.frames || keep < old.frames && keep.is_multiple_of(PEAK as u64),
         "Invalid splice"
     );
-    let reader = WavReader::open(&old.path)?;
-    ensure!(
-        reader.spec() == spec() && u64::from(reader.duration()) == old.frames,
-        "Track audio changed on disk"
-    );
-    let mut file = reader.into_inner();
-    let data = file.stream_position()?;
-    file.seek(SeekFrom::Start(0))?;
     let temp = NamedTempFile::new()?;
     let mut out = BufWriter::with_capacity(1 << 16, temp.as_file());
-    let head = data + keep * 8;
-    ensure!(
-        io::copy(&mut file.take(head), &mut out)? == head,
-        "Missing source audio"
-    );
+    let data = old.copy(keep, &mut out)?;
     let mut peaks = old.peaks[..(keep / PEAK as u64) as usize].to_vec();
     let mut at = keep as usize * 2;
     // The last window of a finished file already covers its shorter rest.
@@ -591,6 +637,7 @@ pub(super) fn splice(
         frames,
         bytes,
         peaks,
+        layout: Default::default(),
         _scratch: Some(temp.into_temp_path()),
         loaded: Default::default(),
     })
@@ -600,7 +647,11 @@ pub(super) fn splice(
 fn continues(new: &Arc<Media>, old: &Arc<Media>) -> bool {
     let whole = (old.frames / PEAK as u64) as usize;
     Arc::ptr_eq(new, old)
-        || new.frames >= old.frames && whole > 0 && new.peaks[..whole] == old.peaks[..whole]
+        || new.frames >= old.frames && {
+            // Renders behind one file share its places. Copies only look alike.
+            new.origin() == old.origin() && new.places(0, old.frames) == old.places(0, old.frames)
+                || whole > 0 && new.peaks[..whole] == old.peaks[..whole]
+        }
 }
 
 impl Track {
@@ -689,6 +740,8 @@ impl Track {
                 clip.offset = base;
                 clip.len = clip.len.min(self.source_frames() - base);
                 (clip.fade_in, clip.fade_out, clip.elastic) = (None, None, None);
+                let bpm = (old.bpm as f64, new.bpm as f64);
+                clip.follow(c, |at| base + (at as f64 * bpm.0 / bpm.1).round() as u64);
                 Ok(clip)
             }
             (_, Ok(_)) => bail!(
@@ -709,16 +762,33 @@ impl Track {
                 // A fade that lies outside the clip does not come along.
                 let real = |f: Option<(u64, u64)>| f.and_then(moved).filter(|(a, b)| a < b);
                 (clip.fade_in, clip.fade_out) = (real(c.fade_in), real(c.fade_out));
+                clip.follow(c, |at| base + at);
                 Ok(clip)
             }
         }
     }
     fn append_take_of(&self, from: &Track, c: &Clip) -> Result<Self> {
-        self.append_take(&from.media.path, c.offset as i64, c.len)
+        ensure!(!self.takes_notes(), "This track records notes");
+        let mut reader = from.media.reader()?;
+        let mut block = vec![0f32; 1 << 15];
+        let media = splice(&self.media, self.media.frames, |write| {
+            for at in (0..c.len).step_by(block.len() / 2) {
+                let n = (c.len - at).min(block.len() as u64 / 2) as usize * 2;
+                reader.read(c.offset + at, &mut block[..n])?;
+                block[..n].iter().try_for_each(|x| write(*x))?;
+            }
+            Ok(())
+        })?;
+        Ok(self.with_appended(media))
     }
 }
 
 impl Session {
+    /// What looped playback repeats.
+    pub fn lap(&self) -> Lap {
+        let (from, to) = self.cycle_range();
+        Lap { from, to }
+    }
     pub fn launch_quantum(&self) -> Quantum {
         // Classic changes only the setting in beats, and then that one counts.
         if let Some(q) = self.launcher.quantum.filter(|q| q.beats() == self.quantum) {
@@ -796,13 +866,11 @@ impl Session {
     pub fn paste_slot(&mut self, from: &Track, c: &Clip, track: usize, slot: usize) -> Result<()> {
         let count = self.scene_count();
         ensure!(slot < count, "Choose a slot from 1 to {count}");
-        let live = Plan::of(self, from, self.sections().into()).is_some();
+        let live = self.played(from);
         let t = self.tracks.get_mut(track).context("Choose a track")?;
-        ensure!(
-            !live || t.takes_notes(),
-            "Bounce {} first. Its note effects, operators or groove play live",
-            from.lane.name
-        );
+        if let Some(why) = live.filter(|_| !t.takes_notes()) {
+            bail!("Bounce {} first. {why}", from.lane.name);
+        }
         let clip = t.graft(from, c)?;
         self.put_slot(track, slot, Some(clip))
     }
@@ -1003,18 +1071,26 @@ struct Score {
     reach: u64,
     /// The loop the timeline ran in, if some notes ask where in the song they
     /// are. Later laps must not count as later bars.
-    lap: Option<u64>,
+    lap: Option<Lap>,
     /// One for each clip.
     heard: Vec<Option<Place>>,
     /// Clips before this one were already cut off by a loop wrap.
     settled: usize,
 }
 impl Score {
-    fn new(s: &Session, t: &Track, lap: Option<u64>) -> Result<Option<Self>> {
+    fn new(s: &Session, track: usize, lap: Option<Lap>) -> Result<Option<Self>> {
+        let t = &s.tracks[track];
         let Some(plan) = Plan::of(s, t, s.sections().into()) else {
             return Ok(None);
         };
-        let (ring, recalls) = t.sequence()?.ring(t.lane.voice, &t.bank)?;
+        let (ring, recalls) = match automation::ring(s, track)? {
+            // Whatever moves may make it recall more than it does now.
+            Some(ring) => (
+                ring,
+                t.lane.sequence.as_ref().is_some_and(|s| s.patch.is_some()),
+            ),
+            None => t.sequence()?.ring(t.lane.voice, &t.bank)?,
+        };
         Ok(Some(Self {
             // A loop wrap also ends what an instrument remembers of the notes
             // before it, however long they have been silent.
@@ -1032,8 +1108,8 @@ impl Score {
         let mut place = place;
         if let (Some(p), Some(lap)) = (&mut place, self.lap) {
             let end = p.start + (p.turn.to - p.turn.from) as i64;
-            if end > lap as i64 {
-                p.turn.song.get_or_insert(Song { at: p.start, lap });
+            if end > lap.to as i64 {
+                p.turn.song.get_or_insert(Song::new(p.start, Some(lap)));
             }
         }
         self.heard.push(place);
@@ -1144,26 +1220,37 @@ impl Session {
     /// The same for a performance over a looping arrangement when `cycle` is
     /// set. Frames then count on across laps, and every lap is written out.
     pub fn capture_laps(&mut self, events: &[Launch], end: u64, cycle: bool) -> Result<()> {
+        self.capture_written(events, end, cycle, &[])
+    }
+    /// The same with what was `written` to curves during the performance.
+    pub fn capture_written(
+        &mut self,
+        events: &[Launch],
+        end: u64,
+        cycle: bool,
+        written: &[automation::Written],
+    ) -> Result<()> {
         ensure!(
             end <= MAX_FRAMES && events.windows(2).all(|w| w[0].frame <= w[1].frame),
             "Invalid performance range"
         );
         let mut next = self.clone();
-        let lap = self.end();
-        let laps = if cycle && lap > 0 && end > lap {
-            end.div_ceil(lap)
+        let lap = self.lap();
+        let laps = if cycle && lap.to > lap.from && end > lap.to {
+            1 + (end - lap.to).div_ceil(lap.len())
         } else {
             1
         };
         if laps > 1 {
             next.markers = self.lap_markers(lap, laps, end)?;
+            automation::unroll(&mut next, lap, laps, end, written)?;
         }
         let scenes = self.scene_count();
         let mut count = 0;
         for (i, t) in next.tracks.iter_mut().enumerate() {
             let lane = &self.tracks[i].lane;
             let keys = self.tracks[i].takes_notes();
-            let mut score = Score::new(self, &self.tracks[i], (laps > 1).then_some(lap))?;
+            let mut score = Score::new(self, i, (laps > 1).then_some(lap))?;
             // Which play of its notes each clip of the arrangement is.
             let places: Vec<Option<Place>> = if score.is_some() {
                 let (parts, places) = Plan::places(&lane.clips);
@@ -1173,6 +1260,14 @@ impl Session {
                 vec![None; lane.clips.len()]
             };
             let (unrolled, moved): (Vec<Clip>, Vec<Option<Place>>);
+            // What lies behind the performance stays.
+            let later = |c: &Clip| c.slice(end, MAX_FRAMES);
+            let later: Vec<_> = lane
+                .clips
+                .iter()
+                .zip(&places)
+                .filter_map(|(c, place)| Some((later(c)?, *place)))
+                .collect();
             let (original, places) = if laps > 1 {
                 ensure!(
                     lane.clips.len() as u64 * laps <= MAX_PRINTED as u64,
@@ -1182,10 +1277,11 @@ impl Session {
                     .flat_map(|k| {
                         let all = lane.clips.iter().zip(&places);
                         all.filter_map(move |(c, place)| {
-                            let mut c = c.clone();
-                            c.start += k * lap;
+                            let begin = if k == 0 { 0 } else { lap.from };
+                            let mut c = c.slice(begin, lap.to)?;
+                            c.start += k * lap.len();
                             let place = place.map(|p| Place {
-                                start: p.start + (k * lap) as i64,
+                                start: p.start + (k * lap.len()) as i64,
                                 ..p
                             });
                             Some((c.slice(0, end)?, place))
@@ -1229,7 +1325,8 @@ impl Session {
                     None => c,
                 };
                 if laps > 1 && matches!(state, Heard::Arrangement) {
-                    let all = (since / lap + 1..=e.frame / lap).map(|k| k * lap);
+                    let all = (0..).map(|k| lap.wrap(since) + k * lap.len());
+                    let all = all.take_while(|&at| at <= e.frame);
                     wraps.extend(all.filter(|&at| at < end));
                 }
                 state.print(source, since, (since, e.frame), keys, |c, place| {
@@ -1265,23 +1362,22 @@ impl Session {
                 }
                 since = e.frame;
             }
-            if changed {
-                for (c, place) in original.iter().zip(places) {
-                    if let Some(c) = c.slice(end, MAX_FRAMES) {
-                        clips.push(c);
-                        if let Some(score) = &mut score {
-                            score.heard.push(*place);
-                        }
-                    }
-                }
-            } else if laps > 1 {
+            if !changed && laps == 1 {
+                continue;
+            }
+            if !changed {
                 clips = original.clone();
                 if let Some(score) = &mut score {
                     score.heard.clear();
                     places.iter().for_each(|p| score.add(*p));
                 }
-            } else {
-                continue;
+            }
+            automation::handed(&mut clips, i, written);
+            for (c, place) in later {
+                clips.push(c);
+                if let Some(score) = &mut score {
+                    score.heard.push(place);
+                }
             }
             // The slots stay as they are, also where they followed the clips.
             t.lane.slots.get_or_insert_with(|| {
@@ -1304,26 +1400,40 @@ impl Session {
         Ok(())
     }
     /// Tempo sections for a loop written out, unless plain bars line up.
-    fn lap_markers(&self, lap: u64, laps: u64, end: u64) -> Result<Vec<Marker>> {
-        let bar = grid_after(lap - 1, self.bpm, 4 * self.meter as u64);
-        if self.markers.is_empty() && bar.abs_diff(lap) <= 1 {
+    fn lap_markers(&self, lap: Lap, laps: u64, end: u64) -> Result<Vec<Marker>> {
+        let even = |at: u64| {
+            let bar = |at| grid_after(at, self.bpm, 4 * self.meter as u64);
+            at == 0 || bar(at - 1).abs_diff(at) <= 1
+        };
+        if self.markers.is_empty() && even(lap.from) && even(lap.to) {
             return Ok(vec![]);
         }
-        let first = Marker {
-            frame: 0,
-            bpm: self.bpm,
-            meter: self.meter,
-        };
-        let inside = self.markers.iter().filter(|m| m.frame < lap);
-        let all: Vec<Marker> = std::iter::once(&first).chain(inside).copied().collect();
         let mut out = vec![];
         for k in 0..laps {
-            for m in &all {
-                let frame = m.frame + k * lap;
+            let begin = if k == 0 { 0 } else { lap.from };
+            let s = self.section(begin);
+            let first = Marker {
+                frame: begin,
+                bpm: s.bpm,
+                meter: s.meter,
+            };
+            let inside = self.markers.iter();
+            let inside = inside.filter(|m| begin < m.frame && m.frame < lap.to);
+            for m in std::iter::once(&first).chain(inside) {
+                let frame = m.frame + k * lap.len();
                 if frame > 0 && frame < end {
                     out.push(Marker { frame, ..*m });
                 }
             }
+        }
+        if end < self.end() {
+            let s = self.section(end);
+            out.push(Marker {
+                frame: end,
+                bpm: s.bpm,
+                meter: s.meter,
+            });
+            out.extend(self.markers.iter().filter(|m| m.frame > end));
         }
         ensure!(
             timing::valid(&out),

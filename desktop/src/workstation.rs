@@ -264,19 +264,23 @@ fn run() -> Result<()> {
                     mouse_x,
                     mouse_y,
                     ..
-                } => app.wheel(
-                    mouse_x as f32 / scale,
-                    mouse_y as f32 / scale,
-                    x as f32,
-                    y as f32,
-                ),
+                } => {
+                    let at = (mouse_x as f32 / scale, mouse_y as f32 / scale);
+                    if app.wave_wheel(at.0, at.1, x as f32, y as f32) {
+                        Ok(())
+                    } else {
+                        app.wheel(at.0, at.1, x as f32, y as f32)
+                    }
+                }
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Left,
                     x,
                     y,
+                    clicks,
                     ..
                 } => {
                     sdl.mouse().capture(true);
+                    app.wave_clicks(clicks);
                     app.press(x as f32 / scale, y as f32 / scale)
                 }
                 Event::MouseMotion { x, y, .. } => {
@@ -299,15 +303,23 @@ fn run() -> Result<()> {
             report(&mut app, r)
         }
         let cursor = match app.hover {
-            _ if app.roll_pointer().is_some() => match app.roll_pointer() {
-                Some(Pointer::Hand) => 1,
-                Some(Pointer::Resize) => 2,
-                Some(Pointer::Level) => 3,
-                Some(Pointer::Move) => 4,
-                Some(Pointer::Draw) => 5,
-                Some(Pointer::Arrow) | None => 0,
-            },
-            Some(Action::Left(..) | Action::Right(..) | Action::Pan(_)) => 2,
+            _ if app.roll_pointer().or(app.wave_pointer()).is_some() => {
+                match app.roll_pointer().or(app.wave_pointer()) {
+                    Some(Pointer::Hand) => 1,
+                    Some(Pointer::Resize) => 2,
+                    Some(Pointer::Level) => 3,
+                    Some(Pointer::Move) => 4,
+                    Some(Pointer::Draw) => 5,
+                    Some(Pointer::Arrow) | None => 0,
+                }
+            }
+            Some(
+                Action::Left(..)
+                | Action::Right(..)
+                | Action::FadeIn(..)
+                | Action::FadeOut(..)
+                | Action::Pan(_),
+            ) => 2,
             Some(
                 Action::Resize
                 | Action::Volume(_)
@@ -388,6 +400,10 @@ mod pixel_tests {
     use super::*;
     use sdl2::keyboard::Keycode as K;
     use skia_safe::{surfaces, Color};
+    use studio::{
+        clip,
+        envelope::{Key as CurveKey, Part as CurvePart},
+    };
 
     #[test]
     fn input_and_rendering_agree_across_display_densities() {
@@ -783,8 +799,10 @@ mod pixel_tests {
             }
             let own = arrows.contains(&k) || !held && moves.contains(&k) || held && k == K::D;
             let zoom = [K::MINUS, K::EQUALS, K::PLUS].contains(&k) || k == K::F && !held;
+            // On the grid A arms a track. Its controls are not on a tool page.
+            let arms = k == K::A && !held;
             assert!(roll_key(k, m).is_none() || own || zoom, "roll: {k} {m:?}");
-            assert!(grid_key(k, m).is_none() || own, "grid: {k} {m:?}");
+            assert!(grid_key(k, m).is_none() || own || arms, "grid: {k} {m:?}");
         }
     }
 
@@ -978,9 +996,433 @@ mod pixel_tests {
             _ => None,
         }
     }
+    /// Default key of the automation page, or of its parameter list while
+    /// something is typed there. Everything that list leaves alone is text.
+    fn curve_key(k: K, m: Mod, typing: bool) -> Option<CurveKey> {
+        use studio::commands::Context;
+        let here = if typing {
+            Context::Chooser
+        } else {
+            Context::Curve
+        };
+        match run_of(here, k, m) {
+            Some(studio::commands::Run::Curve(key)) => Some(key),
+            None if typing && !here.passes(Chord::of(k, m)) => Some(CurveKey::Typed),
+            _ => None,
+        }
+    }
+    /// Default key of the audio clip editor.
+    fn wave_key(k: K, m: Mod) -> Option<studio::clip::Key> {
+        match run_of(studio::commands::Context::Audio, k, m)? {
+            studio::commands::Run::Wave(key) => Some(key),
+            _ => None,
+        }
+    }
     /// Default key that works everywhere.
     fn shortcut(k: K, m: Mod) -> Option<studio::commands::Run> {
         run_of(studio::commands::Context::Global, k, m)
+    }
+
+    /// Every control that a page draws by itself has a row in the table of
+    /// controls, and every row a control.
+    fn described(app: &Studio, sheet: studio::controls::Sheet, hidden: &[&str]) {
+        use studio::controls;
+        let own = |h: &&bridge::Hit| {
+            matches!(
+                h.action,
+                Action::Auto(CurvePart::Do(_))
+                    | Action::Curve
+                    | Action::Wave(clip::Part::Do(_) | clip::Part::Knob(_))
+            )
+        };
+        let mut seen = vec![];
+        for h in app.hits.iter().filter(own) {
+            let row = controls::row_of(h.action);
+            let row = row.unwrap_or_else(|| panic!("{:?} has no row", h.action));
+            assert_eq!(row.sheet, sheet);
+            // Its action is there, with a name and a way to run it.
+            let i = studio::commands::index(row.alias().expect("an action"));
+            assert!(!studio::commands::registry().list[i].about.is_empty());
+            let help = studio::commands::explain(&app.view(), h.action);
+            assert!(help.is_some_and(|h| !h.title.is_empty() && !h.about.is_empty()));
+            seen.push(row.label);
+        }
+        for c in controls::all().filter(|c| c.sheet == sheet) {
+            assert!(
+                seen.contains(&c.label) || hidden.contains(&c.label),
+                "{}",
+                c.id()
+            );
+        }
+    }
+
+    #[test]
+    fn automation_page_draws_and_takes_input_at_every_size() -> Result<()> {
+        use studio::envelope::{Control, Part};
+        for (window, density) in [((1440, 900), 1), ((1440, 900), 2), ((860, 560), 1)] {
+            let mut app = Studio::new(None)?;
+            app.keyboard(Action::Tab(bridge::Tab::Tools(10)))?;
+            let v = Viewport::new(window, window);
+            let inside = |app: &Studio| {
+                for h in &app.hits {
+                    assert!(h.x >= 0. && h.x + h.w <= v.width + 1., "{h:?}");
+                    assert!(h.y >= 0. && h.y + h.h <= v.height + 1., "{h:?}");
+                }
+            };
+            let find = |app: &Studio, action| {
+                let found = app.hits.iter().rfind(|h| h.action == action);
+                *found.unwrap_or_else(|| panic!("no {action:?}"))
+            };
+            let empty = frame(&mut app, window, density)?;
+            inside(&app);
+            // The list of curves shows its rows instead.
+            described(&app, studio::controls::Sheet::Automation, &["Curve list"]);
+            use Control::*;
+            for c in [Owner, Add, Remove, Shape, Bend, Value, Scale, Mode, Learn] {
+                let h = find(&app, Action::Auto(Part::Do(c)));
+                assert!(h.w > 60. && h.h >= 18., "{h:?}");
+                // Nothing lies over it.
+                let hit = app.hit(h.x + h.w / 2., h.y + h.h / 2.);
+                assert_eq!(hit.map(|h| h.action), Some(h.action));
+            }
+            // A click on the graph makes a point where it was made.
+            let g = find(&app, Action::Curve);
+            let (x, y) = (g.x + g.w * 0.4, g.y + g.h * 0.25);
+            app.press(x, y)?;
+            app.release()?;
+            let lane = &app.view().session.tracks[0].lane;
+            assert_eq!(lane.automation.len(), 1);
+            assert!((lane.automation[0].1 - 1.5).abs() < 0.01);
+            let after = frame(&mut app, window, density)?;
+            let v2 = Viewport::new(window, (window.0 * density, window.1 * density));
+            let at = |x: f32, y: f32| ((x * v2.sx) as i32, (y * v2.sy) as i32);
+            // The selected point is light, and the line runs level from it.
+            let c = after.get_color(at(x, y));
+            assert!(c.r() > 220 && c.g() > 220 && c.b() > 220, "{c:?}");
+            let far = at(g.x + g.w * 0.8, y);
+            assert_ne!(after.get_color(far), empty.get_color(far));
+
+            // The key list covers the graph until it is closed again.
+            app.key(Chord::of(K::H, Mod::NOMOD), false)?;
+            frame(&mut app, window, density)?;
+            inside(&app);
+            assert!(!app.hits.iter().any(|h| h.action == Action::Curve));
+            app.key(Chord::of(K::ESCAPE, Mod::NOMOD), false)?;
+            frame(&mut app, window, density)?;
+            find(&app, Action::Curve);
+
+            // The chooser covers the graph, filters, and adds what is picked.
+            app.curve_key(CurveKey::Choose, false)?;
+            frame(&mut app, window, density)?;
+            inside(&app);
+            assert!(!app.hits.iter().any(|h| h.action == Action::Curve));
+            assert!(app
+                .hits
+                .iter()
+                .any(|h| h.action == Action::Auto(Part::Pick(5))));
+            app.choose_text("mixer volume")?;
+            frame(&mut app, window, density)?;
+            let pick = find(&app, Action::Auto(Part::Pick(0)));
+            app.press(pick.x + 5., pick.y + 5.)?;
+            frame(&mut app, window, density)?;
+            assert!(!app.choosing());
+            find(&app, Action::Auto(Part::Lane(2)));
+            find(&app, Action::Curve);
+            assert_eq!(app.view().session.tracks[0].lane.curves.len(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn automation_keys_leave_transport_file_and_page_keys_alone() {
+        let none = Mod::NOMOD;
+        let (ctrl, shift, alt) = (Mod::LCTRLMOD, Mod::LSHIFTMOD, Mod::LALTMOD);
+        for (k, m) in [
+            (K::SPACE, none),
+            (K::HOME, none),
+            (K::R, none),
+            (K::L, none),
+            (K::G, none),
+            (K::F, none),
+            (K::NUM_2, none),
+            (K::F6, none),
+            (K::F11, none),
+            (K::PLUS, none),
+            (K::Z, ctrl),
+            (K::Z, ctrl | shift),
+            (K::S, ctrl),
+            (K::E, ctrl),
+            (K::D, ctrl),
+            (K::F6, ctrl),
+        ] {
+            assert_eq!(curve_key(k, m, false), None, "{k} with {m:?}");
+        }
+        for (k, m, want) in [
+            (K::TAB, shift, CurveKey::Focus(-1)),
+            (K::RETURN, none, CurveKey::Adjust(1)),
+            (K::LEFT, none, CurveKey::Step(-1)),
+            (K::RIGHT, shift, CurveKey::Extend(1)),
+            (K::RIGHT, ctrl, CurveKey::Shift(1)),
+            (K::LEFT, ctrl | shift, CurveKey::ShiftFine(-1)),
+            (K::UP, none, CurveKey::Raise(1)),
+            (K::DOWN, shift, CurveKey::RaiseFine(-1)),
+            (K::UP, ctrl, CurveKey::Grow(1)),
+            (K::RIGHT, alt, CurveKey::Stretch(1)),
+            (K::DOWN, alt, CurveKey::Bend(-1)),
+            (K::PAGEDOWN, none, CurveKey::Lane(1)),
+            (K::PAGEUP, ctrl, CurveKey::Owner(-1)),
+            (K::N, none, CurveKey::Insert),
+            (K::BACKSPACE, none, CurveKey::Delete),
+            (K::A, none, CurveKey::Choose),
+            (K::A, ctrl, CurveKey::All),
+            (K::V, ctrl, CurveKey::Paste),
+            (K::RIGHTBRACKET, none, CurveKey::Scroll(1)),
+        ] {
+            assert_eq!(curve_key(k, m, false), Some(want), "{k} with {m:?}");
+        }
+        // While typing, letters are text and only text.
+        for (k, m, want) in [
+            (K::SPACE, none, Some(CurveKey::Typed)),
+            (K::R, none, Some(CurveKey::Typed)),
+            (K::A, shift, Some(CurveKey::Typed)),
+            (K::UP, none, Some(CurveKey::Lane(-1))),
+            (K::PAGEDOWN, none, Some(CurveKey::Lane(8))),
+            (K::BACKSPACE, none, Some(CurveKey::Erase)),
+            (K::ESCAPE, none, Some(CurveKey::Escape)),
+            (K::RETURN, none, Some(CurveKey::Adjust(1))),
+            (K::F1, none, None),
+            (K::S, ctrl, None),
+        ] {
+            assert_eq!(curve_key(k, m, true), want, "{k} with {m:?}");
+        }
+    }
+
+    #[test]
+    fn clip_editor_draws_sharp_and_takes_input_at_every_size() -> Result<()> {
+        use clip::{Key, Knob, Part};
+        for (window, density) in [((1440, 900), 1), ((1440, 900), 2), ((1160, 740), 1)] {
+            let mut app = Studio::new(None)?;
+            app.keyboard(Action::Select(1))?;
+            app.keyboard(Action::Tab(bridge::Tab::Notes))?;
+            // Onsets arrive from the background.
+            for _ in 0..5000 {
+                app.tick()?;
+                if app.view().wave.listened() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let plain = frame(&mut app, window, density)?;
+            let v = Viewport::new(window, (window.0 * density, window.1 * density));
+            let find = |app: &Studio, part| {
+                let found = app.hits.iter().find(|h| h.action == Action::Wave(part));
+                *found.expect("missing part")
+            };
+            for part in [
+                Part::Ruler,
+                Part::Markers,
+                Part::Brace,
+                Part::Wave,
+                Part::Bar,
+                Part::Knob(Knob::Gain),
+                Part::Knob(Knob::Strength),
+                Part::Do(Key::Mode(1)),
+                Part::Do(Key::Loop),
+                Part::Do(Key::Help),
+            ] {
+                let h = find(&app, part);
+                assert!(h.w > 8. && h.h > 8. && h.x >= 0.);
+                assert!(h.x + h.w <= v.width && h.y + h.h <= v.height, "{part:?}");
+            }
+            described(&app, studio::controls::Sheet::Audio, &[]);
+            // Every row of the pane is reachable: none hides another.
+            let rows: Vec<_> = app
+                .hits
+                .iter()
+                .filter(|h| matches!(h.action, Action::Wave(Part::Do(_) | Part::Knob(_))))
+                .collect();
+            assert_eq!(rows.len(), 18);
+            for (i, a) in rows.iter().enumerate() {
+                for b in &rows[i + 1..] {
+                    let apart = a.x + a.w <= b.x
+                        || b.x + b.w <= a.x
+                        || a.y + a.h <= b.y
+                        || b.y + b.h <= a.y;
+                    assert!(apart);
+                }
+            }
+            // A double-click through the drawn hits sets a marker there. Its
+            // line is whole pixels wide at every density.
+            let area = find(&app, Part::Wave);
+            let strip = find(&app, Part::Markers);
+            let (x, y) = (area.x + area.w * 0.4, strip.y + strip.h / 2.);
+            app.wave_clicks(2);
+            app.press(x, y)?;
+            app.release()?;
+            let map = |app: &Studio| {
+                let v = app.view();
+                v.wave.map(&v.session.tracks[1].lane.clips[0]).unwrap()
+            };
+            assert_eq!(map(&app).markers().len(), 1);
+            app.wave_key(Key::Escape, false)?;
+            app.motion(5., 5.);
+            let marked = frame(&mut app, window, density)?;
+            let f = app.view().wave.frame(studio::roll::Area {
+                x: area.x,
+                y: area.y,
+                w: area.w,
+                h: area.h,
+            });
+            let at = f.x(map(&app).markers()[0].1 as f64);
+            let row = ((area.y + area.h * 0.5) * v.sy) as i32;
+            let col = (at * v.sx).round() as i32;
+            let changed: Vec<i32> = (col - 6..col + 7)
+                .filter(|c| marked.get_color((*c, row)) != plain.get_color((*c, row)))
+                .collect();
+            assert_eq!(changed.len() as u32, density, "{changed:?} around {col}");
+            // The key list replaces the waveform, and closes again.
+            app.wave_key(Key::Help, false)?;
+            frame(&mut app, window, density)?;
+            let wave = |h: &bridge::Hit| h.action == Action::Wave(Part::Wave);
+            assert!(!app.hits.iter().any(wave));
+            app.wave_key(Key::Escape, false)?;
+            frame(&mut app, window, density)?;
+            assert!(app.hits.iter().any(wave));
+            // Fade handles sit on the selected clip.
+            assert!(app.hits.iter().any(|h| h.action == Action::FadeIn(1, 0)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_editor_on_show_takes_keys() -> Result<()> {
+        use bridge::Tab;
+        let mut app = Studio::new(None)?;
+        // A new sequence opens the piano roll on its own track.
+        app.keyboard(Action::Tab(Tab::Tools(3)))?;
+        frame(&mut app, (1440, 900), 1)?;
+        app.keyboard(Action::Tool(0))?;
+        app.tick()?;
+        let notes = app.view().selected;
+        use studio::commands::Context;
+        // The registry looks at the same places, and never at two of them.
+        let ready = |app: &Studio| {
+            let now = (app.curve_ready(), app.roll_ready(), app.wave_ready());
+            let layers = app.layers();
+            let here = |c| layers.contains(&c);
+            let looked = [Context::Curve, Context::Notes, Context::Audio].map(here);
+            assert_eq!((looked[0], looked[1], looked[2]), now);
+            now
+        };
+        for (track, own) in [(notes, (false, true, false)), (1, (false, false, true))] {
+            app.keyboard(Action::Select(track))?;
+            for tab in (0..12)
+                .map(Tab::Tools)
+                .chain([Tab::Devices, Tab::Mixer, Tab::Notes])
+            {
+                app.keyboard(Action::Tab(tab))?;
+                let want = match tab {
+                    Tab::Tools(10) => (true, false, false),
+                    Tab::Notes => own,
+                    _ => (false, false, false),
+                };
+                // Before and after the first frame of the page.
+                assert_eq!(ready(&app), want, "{tab:?} of track {track}");
+                app.tick()?;
+                assert_eq!(ready(&app), want, "{tab:?} of track {track}");
+            }
+        }
+        // Another track under an open page: one lets go at once, the other
+        // takes over with the notes, before the next frame.
+        app.keyboard(Action::Select(notes))?;
+        assert_eq!(ready(&app), (false, false, false));
+        app.tick()?;
+        assert_eq!(ready(&app), (false, true, false));
+        // What each of them leaves alone keeps one meaning everywhere.
+        for (k, m) in [
+            (K::SPACE, Mod::NOMOD),
+            (K::HOME, Mod::NOMOD),
+            (K::R, Mod::NOMOD),
+            (K::L, Mod::NOMOD),
+            (K::S, Mod::NOMOD),
+            (K::G, Mod::NOMOD),
+            (K::NUM_1, Mod::NOMOD),
+            (K::NUM_3, Mod::NOMOD),
+            (K::F4, Mod::NOMOD),
+            (K::F11, Mod::NOMOD),
+            (K::Z, Mod::LCTRLMOD),
+            (K::Y, Mod::LCTRLMOD),
+            (K::S, Mod::LCTRLMOD),
+            (K::E, Mod::LCTRLMOD),
+            (K::B, Mod::LCTRLMOD),
+            (K::N, Mod::LCTRLMOD),
+        ] {
+            assert!(shortcut(k, m).is_some() || k == K::B);
+            assert_eq!(curve_key(k, m, false), None, "{k}");
+            assert_eq!(roll_key(k, m), None, "{k}");
+            assert_eq!(wave_key(k, m), None, "{k}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn clip_keys_leave_transport_file_and_page_keys_alone() {
+        use clip::{Key, Knob, Slices};
+        let none = Mod::NOMOD;
+        let (ctrl, shift, alt) = (Mod::LCTRLMOD, Mod::LSHIFTMOD, Mod::LALTMOD);
+        for (k, m) in [
+            (K::SPACE, none),
+            (K::HOME, none),
+            (K::R, none),
+            (K::L, none),
+            (K::S, none),
+            (K::G, none),
+            (K::NUM_1, none),
+            (K::NUM_3, none),
+            (K::F1, none),
+            (K::F12, none),
+            (K::S, ctrl),
+            (K::S, ctrl | shift),
+            (K::E, ctrl),
+            (K::E, ctrl | shift),
+            (K::Z, ctrl),
+            (K::Z, ctrl | shift),
+            (K::Y, ctrl),
+            (K::N, ctrl),
+            (K::O, ctrl),
+            (K::I, ctrl),
+            (K::B, ctrl),
+            (K::B, ctrl | shift),
+            (K::D, ctrl),
+            (K::F2, ctrl),
+            (K::F6, ctrl),
+        ] {
+            assert_eq!(wave_key(k, m), None, "{k} with {m:?}");
+        }
+        for (k, m, want) in [
+            (K::RIGHT, none, Key::Cursor(1)),
+            (K::LEFT, shift, Key::Extend(-1)),
+            (K::RIGHT, ctrl, Key::Nudge(1, false)),
+            (K::RIGHT, ctrl | shift, Key::Nudge(1, true)),
+            (K::UP, none, Key::Level(1, false)),
+            (K::UP, ctrl, Key::Knob(Knob::Pitch, 1, false)),
+            (K::DOWN, alt | shift, Key::Knob(Knob::Gain, -1, true)),
+            (K::LEFT, alt, Key::Trim(false, -1)),
+            (K::LEFT, alt | shift, Key::Trim(true, -1)),
+            (K::RETURN, none, Key::Add),
+            (K::DELETE, none, Key::Remove),
+            (K::TAB, shift, Key::Pick(-1)),
+            (K::HOME, ctrl, Key::Edge(false)),
+            (K::C, none, Key::Slice(Slices::Onsets)),
+            (K::C, alt, Key::Slice(Slices::Grid)),
+            (K::K, shift, Key::Kit(Slices::Markers)),
+            (K::W, shift, Key::Fit),
+            (K::Z, shift, Key::Normalize(true)),
+            (K::X, none, Key::Consolidate),
+            (K::F, Mod::NUMMOD, Key::Whole),
+        ] {
+            assert_eq!(wave_key(k, m), Some(want), "{k} with {m:?}");
+        }
     }
 
     #[test]

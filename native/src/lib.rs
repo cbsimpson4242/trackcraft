@@ -10,7 +10,7 @@ pub mod media;
 pub mod mixer;
 pub mod project;
 pub mod render;
-mod room;
+pub mod room;
 pub mod sinks;
 pub mod transport;
 pub mod util;

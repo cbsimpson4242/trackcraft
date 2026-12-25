@@ -4,8 +4,9 @@
 //! come from the instrument's own list, so a new one needs no code here.
 use super::*;
 use crate::{
-    audio::instruments::{
-        factory, zones, Kind, Patch, Zone, ENGINES, KNOBS, MAX_ZONES, PADS, SAMPLE,
+    audio::{
+        automation::Place,
+        instruments::{factory, zones, Kind, Patch, Zone, ENGINES, KNOBS, MAX_ZONES, PADS, SAMPLE},
     },
     bridge::Tool,
     session::{
@@ -767,6 +768,39 @@ impl Studio {
             Page::Presets => self.inst_presets(i, d, &sounds()?),
         }
     }
+    /// The parameter behind a control of these pages.
+    pub(super) fn inst_target(&self, i: usize) -> Option<Param> {
+        let s = self.inst()?;
+        let kind = s.patch.kind;
+        let at = |i: usize| crate::audio::instruments::pad_place(s.pad, i);
+        let place = match (s.page, i) {
+            (Page::Settings(_), _) => *self.inst_params(s).get(i.checked_sub(4)?)?,
+            (Page::Pads, 3..=5) => i - 3,
+            (Page::Pads, 8) => at(0),
+            (Page::Pads, 9) => at(9),
+            (Page::Pads, 12 | 13) => at(i - 11),
+            (Page::Pads, 14..=17) => {
+                let used = s.patch.pad_knobs(s.pad)[i - 14] != "-";
+                at(used.then_some(i - 11)?)
+            }
+            (Page::Pads, 18..=22) => at([7, 8, 10, 11, 12][i - 18]),
+            (Page::Zones, _) => {
+                let place = match i {
+                    10 => Place::Tune,
+                    14 => Place::Gain,
+                    15 => Place::Pan,
+                    _ => return None,
+                };
+                let lane = &self.now.session.tracks.get(self.now.track)?.lane;
+                return auto::zone_param(lane, s.zone, place);
+            }
+            _ => return None,
+        };
+        Some(Param::Patch {
+            kind,
+            id: kind.layout().id(place),
+        })
+    }
     fn inst_param(&mut self, i: usize, k: usize, d: i32, fine: bool) -> Result<()> {
         let mut said = String::new();
         self.inst_turn(i, "", |p| {
@@ -1481,6 +1515,76 @@ mod tests {
         assert_eq!((x.timbre, x.touch), (10, 10));
         a.midi_tool(14, 1)?;
         assert!(a.inst().is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn every_moving_control_shows_the_curve_of_its_setting() -> Result<()> {
+        use crate::{
+            audio::automation::{self as auto, Owner},
+            bridge::Hit,
+        };
+        for kind in Kind::ALL {
+            let mut a = studio(kind)?;
+            if kind == Kind::Sampler {
+                let tone: Vec<f32> = (0..9_600).map(|i| (i as f32 * 0.05).sin()).collect();
+                let media = bank::keep(&tone)?;
+                a.patch_edit("", |p, bank| {
+                    p.zones = vec![Zone::new("Tone".into(), 0, 4_800, 60)];
+                    *bank = vec![media];
+                    Ok(())
+                })?;
+            }
+            let track = Owner::Track(a.now.track);
+            let mut found = 0;
+            for page in 0..Page::all(kind).len() {
+                a.midi.inst.page = page;
+                a.refresh_tools(900.);
+                let count = a.panel.tools.len();
+                for i in 0..count {
+                    let t = &a.panel.tools[i];
+                    let Some((owner, p)) = a.parameter(Tool(i)) else {
+                        continue;
+                    };
+                    found += 1;
+                    assert!(owner == track && p.played(), "{kind:?} {}", t.label);
+                    // It is the setting that the control shows.
+                    let s = &a.now.session;
+                    let info = auto::info(s, owner, &p).context("no setting")?;
+                    let now = auto::read(s, owner, &p).context("no value")?;
+                    let own = matches!(p, auto::Param::Patch { .. });
+                    let same = info.scale.show(now) == t.value || info.name == t.label;
+                    assert!(
+                        same || !own,
+                        "{kind:?} {}: {} {}",
+                        t.label,
+                        t.value,
+                        info.name
+                    );
+                }
+                // The first one that moves: Ctrl steps, Alt opens its curve.
+                let first = (4..count).find(|i| a.parameter(Tool(*i)).is_some());
+                let Some(i) = first else { continue };
+                a.hits = vec![Hit {
+                    action: Tool(i),
+                    x: 0.,
+                    y: 0.,
+                    w: 10.,
+                    h: 10.,
+                }];
+                a.modifiers(false, true, false);
+                a.press(5., 5.)?;
+                a.release()?;
+                assert_eq!(a.tab, Tab::Tools(3), "Ctrl makes small steps");
+                a.modifiers(false, false, true);
+                a.press(5., 5.)?;
+                a.release()?;
+                a.modifiers(false, false, false);
+                assert_eq!(a.tab, Tab::Tools(10));
+                a.open_instrument()?;
+            }
+            assert!(found >= 10, "{kind:?}: {found}");
+        }
         Ok(())
     }
 }

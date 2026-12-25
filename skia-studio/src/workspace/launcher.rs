@@ -146,7 +146,14 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             Action::Grid(Part::Help),
             ["launcher.help", "launcher.leave"],
         );
-        roll::key_list(d, v, "Keys for clips and scenes", &KEYS, close, (w, y, h));
+        roll::key_list(
+            d,
+            v,
+            "Keys for clips and scenes",
+            &KEYS,
+            close,
+            (0., w, y, h),
+        );
         return;
     }
     let scenes = s.scene_count();

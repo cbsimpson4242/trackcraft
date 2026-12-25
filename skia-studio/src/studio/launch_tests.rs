@@ -1271,3 +1271,185 @@ fn takes_overdubs_and_prints_work_on_every_new_instrument() -> Result<()> {
     }
     Ok(())
 }
+
+// ------------------------------------------------ writing while clips play
+
+/// A steady signal, so that what is heard is the gain. Slot 1 brings a curve
+/// of its own, slot 2 has none.
+fn steady(looping: bool) -> Result<Studio> {
+    let mut app = studio()?;
+    let mut t = track("One", 480_000, |_| 0.5)?;
+    t.lane.clips[0].len = 96_000;
+    let clip = |offset| session::Clip {
+        offset,
+        len: 48_000,
+        ..Default::default()
+    };
+    let mut own = clip(100_000);
+    own.curves = vec![audio::automation::Curve {
+        param: Param::Gain,
+        label: String::new(),
+        points: vec![
+            Point::new(100_000, 0.1, Shape::Linear),
+            Point::new(147_999, 0.3, Shape::Linear),
+        ],
+    }];
+    let mut slots = vec![None; 16];
+    (slots[0], slots[1]) = (Some(own), Some(clip(200_000)));
+    t.lane.slots = Some(slots);
+    app.now.session.tracks[0] = t;
+    app.now.session.set_launch_quantum(Quantum::Off);
+    app.looping = looping;
+    app.live.capture = true;
+    app.envelope.mode = 2;
+    Ok(app)
+}
+use audio::automation::{self, Owner, Param, Point, Shape};
+use envelope::Hold;
+
+#[test]
+fn a_hand_writes_on_while_clips_and_takes_come_and_go() -> Result<()> {
+    for looping in [false, true] {
+        let mut rig = Rig::new(steady(looping)?)?;
+        let gain = Param::Gain;
+        // With a loop, the hand is there as the song starts over.
+        let late = if looping { 105_000 } else { 0 };
+        assert_eq!(rig.app.now.session.end(), 192_000);
+        rig.run(late + 20_000)?;
+        rig.key(Key::Enter(false))?;
+        rig.app.grid_key_up()?;
+        // Before the hand, the clip's own curve is heard.
+        rig.run(late + 60_000)?;
+        assert!(rig.app.armed() && !rig.app.envelope_writing());
+        let undo = rig.app.undo.len();
+        rig.app
+            .take_hold(Owner::Track(0), gain.clone(), 0.45, Hold::Drag);
+        assert!(rig.app.envelope_writing());
+        rig.run(late + 80_000)?;
+        // Moving over the grid, another clip, and a change to a slot.
+        rig.key(Key::Move(1, 0))?;
+        rig.key(Key::Enter(false))?;
+        rig.app.grid_key_up()?;
+        rig.app.grid_change("Renamed", |s| {
+            s.edit_slot(1, 3, |_| {}).unwrap_err();
+            s.edit_slot(0, 0, |c| c.set_cue(|c| c.name = "Mine".into()))
+        })?;
+        rig.out.settle();
+        assert!(rig.app.envelope_writing(), "writing goes on");
+        rig.run(late + 100_000)?;
+        rig.app.finish_write();
+        rig.out.settle();
+        // A step for the hand, one for the slot, and one for the hand again.
+        assert_eq!(rig.app.undo.len(), undo + 3);
+        rig.run(late + 150_000)?;
+        let slots = rig.app.now.session.tracks[0].lane.slots.clone();
+        // Nothing went into a slot. The track has it, below the clips.
+        let own = &slots.as_ref().unwrap()[0].as_ref().unwrap().curves[0].points;
+        assert_eq!((own.len(), own[0].value), (2, 0.1));
+        let points = automation::points(&rig.app.now.session, Owner::Track(0), &gain);
+        let points = points.unwrap();
+        let at = |x| automation::value(&points, x).unwrap();
+        assert!((at(late + 70_000) - 0.45).abs() < 1e-3);
+        assert!((at((late + 95_000) % 192_000) - 0.45).abs() < 1e-3);
+        rig.app.action(Play)?;
+        assert!(rig.app.play.is_none() && rig.app.status.starts_with("Performance printed"));
+        let s = &rig.app.now.session;
+        assert_eq!(s.tracks[0].lane.slots, slots);
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("mix.wav");
+        audio::export(s, &path)?;
+        let mix: Vec<f32> = hound::WavReader::open(&path)?
+            .into_samples()
+            .step_by(2)
+            .collect::<hound::Result<_>>()?;
+        // A hand is heard a little after it moved, by what is queued. Both ends
+        // of what it did, and the launches, are left out by that much.
+        let quiet = [
+            18_000..30_000,
+            58_000..70_000,
+            78_000..92_000,
+            98_000..112_000,
+        ];
+        let mut checked = 0;
+        let all = rig.heard.iter().enumerate();
+        for (n, x) in all.take(late as usize + 140_000) {
+            let since = n.checked_sub(late as usize);
+            let near = since.is_some_and(|k| quiet.iter().any(|q| q.contains(&k)));
+            if near || looping && n >= 192_000 && n % 192_000 < 700 {
+                continue;
+            }
+            checked += 1;
+            let y = mix[n];
+            assert!((x - y).abs() < 3e-3, "loop {looping}, {n}: {x} {y}");
+        }
+        assert!(checked > 80_000);
+        // Taken back step by step, the first curve is there again.
+        for _ in 0..4 {
+            rig.app.action(Undo)?;
+        }
+        let s = &rig.app.now.session;
+        assert!(automation::points(s, Owner::Track(0), &gain)
+            .unwrap()
+            .is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_audio_take_keeps_what_a_hand_wrote_meanwhile() -> Result<()> {
+    let mut rig = Rig::new(steady(false)?)?;
+    rig.run(10_000)?;
+    rig.key(Key::Enter(false))?;
+    rig.app.grid_key_up()?;
+    rig.run(20_000)?;
+    // A curve on the track that is about to get a take.
+    let volume = Param::Volume;
+    rig.app
+        .take_hold(Owner::Track(1), volume.clone(), 0.3, Hold::Drag);
+    rig.run(30_000)?;
+    let old = rig.app.now.session.tracks[1].clone();
+    let t = old.clone();
+    // What a take does once its audio is there.
+    let grown = {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("take.wav");
+        let mut w = hound::WavWriter::create(
+            &path,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: RATE,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )?;
+        (0..48_000).try_for_each(|_| w.write_sample(0.25f32))?;
+        w.finalize()?;
+        t.append_take(&path, 0, 24_000)?
+    };
+    rig.run(40_000)?;
+    let lane = rig.app.now.session.tracks[1].lane.clone();
+    rig.app.grid_change("Take kept in its slot", |s| {
+        let mut t = grown;
+        t.lane = session::Lane {
+            has_appended_audio: true,
+            ..lane
+        };
+        s.tracks[1] = t;
+        Ok(())
+    })?;
+    rig.out.settle();
+    assert!(rig.app.envelope_writing());
+    rig.run(60_000)?;
+    rig.app.finish_write();
+    let points = automation::points(&rig.app.now.session, Owner::Track(1), &volume);
+    let points = points.unwrap();
+    let at = |x| automation::value(&points, x).unwrap();
+    for x in [22_000, 35_000, 45_000, 58_000] {
+        assert!((at(x) - 0.3).abs() < 1e-3, "{x}: {}", at(x));
+    }
+    // The clip never stopped.
+    assert!(rig.app.performing());
+    assert_eq!(rig.state(0, 0), Now::Playing);
+    rig.app.action(Play)?;
+    Ok(())
+}

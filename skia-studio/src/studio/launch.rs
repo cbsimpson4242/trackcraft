@@ -6,7 +6,7 @@
 //! by track, and the transport never restarts for them.
 use super::looper::{Dub, Take};
 use super::*;
-use crate::bridge::Tool;
+use crate::{audio::automation as auto, bridge::Tool};
 use audio::Launch;
 use session::{
     launcher::{After, Cue, Mode, Motion, Quantum, Scene as Info, MAX_COLOR},
@@ -215,6 +215,8 @@ pub struct Live {
     pub(super) heard: Vec<Launch>,
     pub(super) announced: Vec<Launch>,
     pub(super) events: Vec<Launch>,
+    /// What was written to curves since the clips were launched.
+    pub(super) written: Vec<auto::Written>,
     overflow: bool,
     clipboard: Option<Clipboard>,
     /// A gate slot held down, and whether by the pointer.
@@ -253,6 +255,22 @@ impl Live {
             }
         }
         self.announced = play.queued();
+    }
+    /// Remember what a hand has done, for the print. More of the same movement
+    /// takes the place of what is known of it.
+    pub(super) fn note(&mut self, w: auto::Written) {
+        if !self.capture {
+            return;
+        }
+        let same = |x: &&mut auto::Written| {
+            (x.owner, &x.param, x.shift, x.from) == (w.owner, &w.param, w.shift, w.from)
+        };
+        let room = self.written.len() < 60_000;
+        match self.written.iter_mut().rev().find(same) {
+            Some(x) => *x = w,
+            None if room => self.written.push(w),
+            None => self.overflow = true,
+        }
     }
     pub fn armed(&self, track: usize) -> bool {
         self.armed.get(track) == Some(&true)
@@ -317,7 +335,30 @@ impl Live {
 /// Whether two states of a project differ only in what the launcher may change
 /// while clips play.
 fn launcher_only(a: &Session, b: &Session) -> bool {
+    // Points of curves reach the engine by themselves, if it has the curves.
+    let bare = |curves: &[auto::Curve]| -> Vec<auto::Curve> {
+        let bare = |c: &auto::Curve| auto::Curve {
+            points: vec![],
+            ..c.clone()
+        };
+        curves.iter().map(bare).collect()
+    };
+    let buses = |s: &Session| {
+        let mut r = s.routing.clone();
+        for b in &mut r.buses {
+            b.curves = bare(&b.curves);
+        }
+        r
+    };
+    let same_params = |a: &session::Lane, b: &session::Lane| {
+        let (a, b) = (auto::params(a), auto::params(b));
+        b.iter().all(|p| a.contains(p))
+    };
     let rest = |l: &session::Lane| session::Lane {
+        automation: vec![],
+        pan_curve: vec![],
+        stepped: false,
+        curves: bare(&l.curves),
         slots: None,
         sequence: None,
         notes: vec![],
@@ -334,10 +375,11 @@ fn launcher_only(a: &Session, b: &Session) -> bool {
     a.tracks.len() == b.tracks.len()
         && (a.bpm, a.meter, &a.markers) == (b.bpm, b.meter, &b.markers)
         && (a.bus_gain, &a.extra_groups) == (b.bus_gain, &b.extra_groups)
-        && a.routing == b.routing
+        && buses(a) == buses(b)
         && a.tracks.iter().zip(&b.tracks).all(|(x, y)| {
             let same = std::sync::Arc::ptr_eq(&x.media, &y.media);
-            (same || x.continues(y) || y.continues(x) || x.takes_notes() && y.takes_notes())
+            same_params(&x.lane, &y.lane)
+                && (same || x.continues(y) || y.continues(x) || x.takes_notes() && y.takes_notes())
                 && rest(&x.lane) == rest(&y.lane)
         })
 }
@@ -367,6 +409,16 @@ fn span_text(frames: u64, bpm: u32, meter: u8) -> String {
 impl Studio {
     pub(super) fn moment(&self) -> Instant {
         self.live.moment.unwrap_or_else(Instant::now)
+    }
+    /// How far the performance is ahead of a place on the timeline that is heard
+    /// about now.
+    pub(super) fn live_ahead(&self, at: u64) -> u64 {
+        let Some(p) = &self.play else { return 0 };
+        let Some(lap) = p.lap() else { return 0 };
+        // Both clocks may have moved on over the wrap since `at` was read.
+        let now = p.performed();
+        let round = (now + lap.len() / 2).saturating_sub(at) / lap.len();
+        round * lap.len()
     }
     pub fn performing(&self) -> bool {
         self.live.running
@@ -421,7 +473,13 @@ impl Studio {
     }
     fn grid_focus(&mut self, track: usize, slot: usize) {
         if self.now.track != track {
-            self.finish_write();
+            if !self.live.running {
+                self.finish_write();
+            } else if self.envelope.mode == 3 {
+                // It writes whatever curve is shown, and must not go astray.
+                self.finish_write();
+                self.envelope.mode = 0;
+            }
             self.now.track = track;
             self.now.clip = 0;
         }
@@ -457,6 +515,9 @@ impl Studio {
                 p.bank(i, old, new, s)?;
             }
         }
+        for (owner, param) in auto::changed(base, s) {
+            p.curve(s, owner, &param);
+        }
         p.update(s);
         if base.launch_quantum() != s.launch_quantum() {
             p.set_quantum(s.launch_quantum())?;
@@ -484,11 +545,19 @@ impl Studio {
             !self.recording() && !self.midi_recording(),
             "Stop recording first"
         );
-        self.finish_write();
+        // Whoever turns a knob goes on doing that while clips change.
+        let live = self.live.running;
+        if !live {
+            self.finish_write();
+        }
         let mut next = self.now.clone();
         change(&mut next.session)?;
         let base = std::mem::replace(&mut self.now, next);
-        self.commit(base);
+        if live {
+            self.commit_step(base);
+        } else {
+            self.commit(base);
+        }
         self.grid_tidy();
         self.rebuild()?;
         self.status = format!("{status} • Ctrl+Z to undo");
@@ -510,6 +579,9 @@ impl Studio {
         }
         if let Some(play) = &self.play {
             play.cue.silence();
+        }
+        if !self.live.running {
+            self.live.written.clear();
         }
         self.live.running = true;
         Ok(fresh && opening.is_some())
@@ -1574,6 +1646,7 @@ impl Studio {
         self.live.base = None;
         self.dub_end();
         let mut events = std::mem::take(&mut self.live.events);
+        let written = std::mem::take(&mut self.live.written);
         ensure!(
             !std::mem::take(&mut self.live.overflow),
             "Capture too dense. Arrangement unchanged"
@@ -1590,7 +1663,7 @@ impl Studio {
             }
             let shown = self.span == self.now.session.end();
             let end = end.min(MAX_FRAMES);
-            self.change(|s, _, _| s.capture_laps(&events, end, cycle))?;
+            self.change(|s, _, _| s.capture_written(&events, end, cycle, &written))?;
             if shown {
                 self.span = self.now.session.end();
             }

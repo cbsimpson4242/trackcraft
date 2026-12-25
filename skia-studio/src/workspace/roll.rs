@@ -824,7 +824,7 @@ fn help(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         Action::Roll(Part::Do(Key::Help)),
         ["notes.help", "notes.clear"],
     );
-    key_list(d, v, "Keys for notes", &KEYS, close, (w, y, h));
+    key_list(d, v, "Keys for notes", &KEYS, close, (0., w, y, h));
 }
 /// Actions that share a line of a key list, and what the line says. Drags are
 /// not actions, so a line without any stands as it is.
@@ -837,24 +837,24 @@ pub(super) fn key_list(
     title: &str,
     all: &[Line],
     (close, ids): (Action, [&str; 2]),
-    (w, y, h): (f32, f32, f32),
+    (x, w, y, h): (f32, f32, f32, f32),
 ) {
     let columns = if w >= 1150. { 4 } else { 3 };
     let count = all.len().div_ceil(columns);
-    d.bezel(12., y + 6., w - 24., h - 12., 5., EDGE, PANEL);
-    d.bold(24., y + 18., 11., title, TEXT);
+    d.bezel(x + 12., y + 6., w - 24., h - 12., 5., EDGE, PANEL);
+    d.bold(x + 24., y + 18., 11., title, TEXT);
     let map = &v.desk.map;
     let leave = match map.labels(&ids) {
         k if k.is_empty() => "Click to close".into(),
         k => format!("{} closes this list", k.replace(", ", " or ")),
     };
-    d.right(w - 24., y + 18., 11., &leave, MID);
+    d.right(x + w - 24., y + 18., 11., &leave, MID);
     let row = ((h - 40.) / count as f32).min(22.);
     let size = if row >= 14. { 11. } else { 10. };
     let cw = (w - 48.) / columns as f32;
     let keys: Vec<_> = all.iter().map(|(ids, _)| map.labels(ids)).collect();
     for (c, (keys, rows)) in keys.chunks(count).zip(all.chunks(count)).enumerate() {
-        let x = 24. + c as f32 * cw;
+        let x = x + 24. + c as f32 * cw;
         // Each column is as wide as its own keys need.
         let widest = keys.iter().map(|k| d.measure(k, size)).fold(60., f32::max);
         let lead = widest.min(cw * 0.55) + 10.;
@@ -874,7 +874,7 @@ pub(super) fn key_list(
             d.text(x + lead, cy, size, &label, MID);
         }
     }
-    d.hit(close, 12., y + 6., w - 24., h - 12.);
+    d.hit(close, x + 12., y + 6., w - 24., h - 12.);
 }
 
 /// Status line text for the part under the pointer or in use.

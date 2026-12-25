@@ -3,8 +3,9 @@
 //! its Page control chooses what the other three show.
 use super::*;
 use crate::{
-    audio::sound::{
-        Clock, Kind, Module, Patch, Route, Routing, Shape, Source, MAX_CHAINS, PRESETS,
+    audio::{
+        automation::Param,
+        sound::{Clock, Kind, Module, Patch, Route, Routing, Shape, Source, MAX_CHAINS, PRESETS},
     },
     bridge::Tool,
 };
@@ -140,6 +141,24 @@ impl Studio {
     fn sound_patch(&self) -> Option<&Patch> {
         let track = self.now.session.tracks.get(self.now.track)?;
         Some(&track.lane.sound)
+    }
+
+    /// The parameter that control `i` sets.
+    pub(super) fn sound_param(&self, i: usize) -> Option<Param> {
+        let p = self.sound_patch()?;
+        let f = self.sound.focus(p);
+        match (self.sound.page % PAGES.len(), i) {
+            (1, 12..=15) => Some(Param::Macro(i as u8 - 12)),
+            (_, 3) | (0, 8..=10) => {
+                let m = p.module(f.module?)?;
+                Some(Param::Module {
+                    module: m.id,
+                    kind: m.kind,
+                    param: f.param as u8,
+                })
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn sound_tools(&self) -> Vec<Tool> {

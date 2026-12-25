@@ -8,6 +8,8 @@ use crate::{
 };
 use std::borrow::Cow;
 
+#[path = "workspace/clip.rs"]
+mod audio;
 #[path = "workspace/curve.rs"]
 mod curve;
 #[path = "workspace/instrument.rs"]
@@ -238,20 +240,18 @@ fn instrument(t: &Track) -> Option<Instrument> {
         None => (!t.lane.notes.is_empty()).then_some(Instrument::Synth),
     }
 }
+/// Volume and pan of a track, from its curves where it has them.
+fn level_of(v: &View<'_>, i: usize) -> [f64; 2] {
+    let l = &v.session.tracks[i].lane;
+    let moving = v.auto.strips.get(i).copied().flatten();
+    moving.unwrap_or([l.volume, l.pan])
+}
 fn peak(v: &View<'_>, i: usize) -> f32 {
     v.peaks.get(i).copied().unwrap_or(0.)
 }
-/// Clip gain at a source frame, following both fades.
+/// Clip gain at a source frame, following fades and the gain envelope.
 fn fade(c: &Clip, src: f64) -> f32 {
-    let ramp = |(a, b): (u64, u64)| {
-        if b > a {
-            ((src - a as f64) / (b - a) as f64).clamp(0., 1.) as f32
-        } else {
-            1.
-        }
-    };
-    let out = c.fade_out.filter(|(a, b)| b > a).map_or(0., ramp);
-    c.fade_in.map_or(1., ramp) * (1. - out)
+    c.shade(src.max(0.) as u64)
 }
 /// Raised key cap. `lit` fills it with `accent`.
 #[allow(clippy::too_many_arguments)]
@@ -565,7 +565,7 @@ fn control(
 fn pan(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, cy: f32, w: f32, accent: u32) {
     let a = Action::Pan(i);
     let hot = heat(v, a);
-    let p = v.session.tracks[i].lane.pan.clamp(-1., 1.) as f32;
+    let p = level_of(v, i)[1].clamp(-1., 1.) as f32;
     d.hit(a, x - 4., cy - 9., w + 8., 18.);
     let (x, cy) = (d.px(x), d.py(cy));
     let mid = d.px(x + w / 2.);
@@ -951,6 +951,7 @@ fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f32) {
                 for (k, c) in t.lane.clips.iter().enumerate() {
                     clip(d, v, &axis, (i, k), t, c, score.as_ref(), ry + 2., row - 5.);
                 }
+                audio::extent(d, v, &axis, i, (ry, row - 1.));
                 d.restore();
             }
             None => d.rect(x, ry, HEAD, row, 0., BASE),
@@ -1374,7 +1375,7 @@ fn track_head(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Track, x: f32, y: f3
         x + 23.,
         b,
         8.5,
-        t.lane.volume as f32 / 2.,
+        level_of(v, i)[0] as f32 / 2.,
         0.,
         c,
         0,
@@ -1384,12 +1385,12 @@ fn track_head(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Track, x: f32, y: f3
         x + 38.,
         b,
         11.,
-        &db(t.lane.volume),
+        &db(level_of(v, i)[0]),
         if heat(v, vol) > 0. { TEXT } else { MID },
     );
     d.hit(vol, x + 10., b - 12., 78., 24.);
     pan(d, v, i, x + 96., b, 40., c);
-    d.right(x + HEAD - 8., b, 10., &pan_text(t.lane.pan), MID);
+    d.right(x + HEAD - 8., b, 10., &pan_text(level_of(v, i)[1]), MID);
 }
 
 /// Notes of one lane, summarised once per frame and shared by all its clips.
@@ -1581,11 +1582,17 @@ fn clip(
             }
         }
     }
-    for (span, rise) in [(c.fade_in, true), (c.fade_out, false)] {
+    let at = |f: u64| axis.at(c.start as f64 + f as f64 - c.offset as f64);
+    if on && !midi {
+        audio::ticks(d, v, c, (vl, vr), (wy, wh), &at);
+    }
+    for (span, rise, shape) in [
+        (c.fade_in, true, c.level.shape.0),
+        (c.fade_out, false, c.level.shape.1),
+    ] {
         if let Some((a, b)) = span.filter(|(a, b)| b > a) {
-            let at = |f: u64| axis.at(c.start as f64 + f as f64 - c.offset as f64);
-            let (p, q) = if rise { (wy + wh, wy) } else { (wy, wy + wh) };
-            d.line(at(a), p, at(b), q, 1.2, mix(hue, 0xFFFFFF, 0.55));
+            let ink = mix(hue, 0xFFFFFF, 0.55);
+            audio::curve(d, (at(a), at(b)), (wy, wh), rise, shape, ink);
         }
     }
     if vr - vl > 26. {
@@ -1642,6 +1649,7 @@ fn clip(
         let a0 = x0.max(axis.x);
         d.hit(a, a0, y, (x0 + grip).min(axis.x + axis.w) - a0, h);
     }
+    audio::handles(d, v, axis, (i, k), c, (y + bar + uy, h - bar), on);
 }
 /// One mirrored silhouette per clip, with a brighter core for depth.
 #[allow(clippy::too_many_arguments)]
@@ -1754,8 +1762,8 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
         cy,
         31.,
         "Volume",
-        t.lane.volume as f32 / 2.,
-        &db(t.lane.volume),
+        level_of(v, i)[0] as f32 / 2.,
+        &db(level_of(v, i)[0]),
         ("-inf", "+6"),
         c,
     );
@@ -1765,7 +1773,7 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     let py = y + 200.;
     d.text(12., py, 11., "Pan", MID);
     pan(d, v, i, 44., py, 92., c);
-    d.right(SIDE - 10., py, 11., &pan_text(t.lane.pan), TEXT);
+    d.right(SIDE - 10., py, 11., &pan_text(level_of(v, i)[1]), TEXT);
     latch(d, v, Action::Mute(i), 12., py + 18., 77., 24.);
     latch(d, v, Action::Solo(i), 95., py + 18., 77., 24.);
 
@@ -1790,7 +1798,7 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
         for (n, (label, value)) in [
             ("Start", bars(v, k.start)),
             ("Length", secs(k.len)),
-            ("Source in", secs(k.offset)),
+            ("Source in", secs(k.source_start())),
         ]
         .iter()
         .enumerate()
@@ -1864,6 +1872,7 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     match v.tab {
         Tab::Devices => devices(d, v, w, y, h),
         Tab::Mixer => mixer(d, v, w, y, h),
+        Tab::Notes if audio::shown(v) => audio::draw(d, v, w, y, h),
         Tab::Notes => roll::draw(d, v, w, y, h),
         Tab::Tools(page) => tools(d, v, page, w, y, h),
     }
@@ -1882,7 +1891,11 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
     let mut all = vec![
         (Tab::Devices, short(Tab::Devices), "Devices"),
         (Tab::Mixer, short(Tab::Mixer), "Mixer"),
-        (Tab::Notes, short(Tab::Notes), "Notes"),
+        (
+            Tab::Notes,
+            short(Tab::Notes),
+            if audio::shown(v) { "Audio" } else { "Notes" },
+        ),
     ];
     for (i, page) in v.pages.iter().enumerate() {
         all.push((Tab::Tools(i), short(Tab::Tools(i)), page));
@@ -2049,7 +2062,8 @@ fn devices(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         empty(d, w, y, h, "No track to shape yet", START);
         return;
     };
-    let chain = &t.lane.chain;
+    // Dials follow their curves.
+    let chain = v.auto.chain.as_ref().unwrap_or(&t.lane.chain);
     if chain.is_empty() {
         empty(
             d,
@@ -2394,14 +2408,14 @@ fn mixer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             x + 50.,
             fy,
             fh,
-            t.lane.volume as f32,
+            level_of(v, r)[0] as f32,
             2.,
             c,
         );
         meter(d, x + 75., fy - 4., 9., fh + 8., peak(v, r), c);
         let rx = x + 98.;
         let rw = sw - 108.;
-        let value = pan_text(t.lane.pan);
+        let value = pan_text(level_of(v, r)[1]);
         // The value wins when a narrow strip cannot hold both.
         if d.measure("Pan", 10.) + d.measure(&value, 10.) + 4. <= rw {
             d.text(rx, y + 42., 10., "Pan", DIM);
@@ -2411,7 +2425,7 @@ fn mixer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let kw = (rw - 4.) / 2.;
         latch(d, v, Action::Mute(r), rx, y + 76., kw, 22.);
         latch(d, v, Action::Solo(r), rx + kw + 4., y + 76., kw, 22.);
-        readout(d, rx, y + h - 48., rw, "Volume", &db(t.lane.volume));
+        readout(d, rx, y + h - 48., rw, "Volume", &db(level_of(v, r)[0]));
     }
     let x = w - 12. - sw;
     strip(d, x, y, sw, h, false, RED);
@@ -2479,18 +2493,19 @@ fn hint(a: Action) -> &'static str {
         Action::ToggleFx(_) => "Turn this device on or off",
         Action::Amount(_) | Action::Feedback(_) | Action::Mix(_) => "Drag up or down to adjust",
         Action::Seek => "Click or drag to move the playhead",
-        Action::Clip(..) => "Drag to move this clip",
+        Action::Clip(..) => "Drag to move this clip, Shift+click selects up to it",
+        Action::FadeIn(..) => "Drag to fade in, right-click for another curve",
+        Action::FadeOut(..) => "Drag to fade out, right-click for another curve",
         Action::Left(..) => "Drag to trim the start",
         Action::Right(..) => "Drag to trim the end",
         Action::ScrollUp => "Show earlier tracks",
         Action::ScrollDown => "Show later tracks",
         Action::Previous => "Scroll the timeline left",
         Action::Next => "Scroll the timeline right",
-        Action::Curve => "Click to add a point, drag to move it, right-click to delete it",
-        Action::AutoPan => "Switch between the gain and pan curves",
-        Action::WriteMode => "Change how fader moves are written: read, touch, latch or write",
-        Action::AutoShape => "Switch between linear and held points",
-        Action::AutoClear => "Remove every point from this curve",
+        Action::Curve => {
+            "Click adds or moves a point, Shift+drag selects, Alt+drag bends, right click deletes"
+        }
+        Action::Auto(part) => curve::describe(part),
         _ => "Use this control",
     }
 }
@@ -2506,6 +2521,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Roll(part) => roll::describe(v, part),
         Action::Grid(part) => launcher::describe(v, part),
         Action::Cell(i) => instrument::describe(v, i),
+        Action::Wave(part) => audio::describe(v, part),
         Action::Overlay(_) => String::new(),
         a => hint(a).into(),
     }
@@ -2529,8 +2545,16 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     key(d, bx, y + 3., bw, FOOT - 5., false, RED, heat(v, open));
     d.center(bx + bw / 2., cy, 11., &label, TEXT);
     d.hit(open, bx, y + 1., bw, FOOT - 1.);
-    d.right(bx - 12., cy, 11., "48 kHz stereo", DIM);
-    let right = bx - 24. - d.measure("48 kHz stereo", 11.);
+    // What fader moves do, while they are written.
+    let (state, color) = match v.auto.mode {
+        0 => ("48 kHz stereo".to_string(), DIM),
+        n => {
+            let what = if v.auto.writing { "writing" } else { "armed" };
+            (format!("{} {what}", curve::MODES[n]), HOT)
+        }
+    };
+    d.right(bx - 12., cy, 11., &state, color);
+    let right = bx - 24. - d.measure(&state, 11.);
     // Focus speaks up only while its page is showing.
     let page = matches!(v.tab, Tab::Tools(_));
     let focus = v.focus.filter(|_| page).map(Action::Tool);

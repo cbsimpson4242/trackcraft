@@ -611,7 +611,8 @@ struct QueueVtable {
 struct Queue {
     vtable: &'static QueueVtable,
     id: u32,
-    value: f64,
+    /// Frame and value in time order. Plugins draw straight lines between.
+    points: Vec<(i32, f64)>,
 }
 static CHANGES_VTABLE: ChangesVtable = ChangesVtable {
     base: Unknown {
@@ -650,15 +651,17 @@ unsafe extern "C" fn changes_add(_: This, _: *const u32, _: *mut i32) -> This {
 unsafe extern "C" fn queue_id(this: This) -> u32 {
     (*this.cast::<Queue>()).id
 }
-unsafe extern "C" fn queue_count(_: This) -> i32 {
-    1
+unsafe extern "C" fn queue_count(this: This) -> i32 {
+    let points = &(*this.cast::<Queue>()).points;
+    points.len() as i32
 }
 unsafe extern "C" fn queue_get(this: This, i: i32, offset: *mut i32, value: *mut f64) -> Code {
-    if i != 0 {
+    let points = &(*this.cast::<Queue>()).points;
+    let Some(&(at, v)) = usize::try_from(i).ok().and_then(|i| points.get(i)) else {
         return INVALID;
-    }
-    *offset = 0;
-    *value = (*this.cast::<Queue>()).value;
+    };
+    *offset = at;
+    *value = v;
     OK
 }
 unsafe extern "C" fn queue_add(_: This, _: i32, _: f64, _: *mut i32) -> Code {
@@ -1082,6 +1085,8 @@ pub struct Vst3 {
     outputs: Vec<Bus>,
     instrument: bool,
     active: bool,
+    /// Parameter changes within the next block: id, frame and value.
+    changes: Vec<(u32, i32, f64)>,
     view: Option<Com<PlugView>>,
     /// The view was given a window.
     attached: bool,
@@ -1110,6 +1115,7 @@ impl Vst3 {
             outputs: vec![],
             instrument: false,
             active: false,
+            changes: vec![],
             view: None,
             attached: false,
             _module: module,
@@ -1338,17 +1344,29 @@ impl Effect for Vst3 {
             list: notes.iter().map(|n| event(n, clock)).collect(),
         };
         let edits = std::mem::take(&mut *EDITS.lock().unwrap_or_else(|e| e.into_inner()));
+        let edits = edits.into_iter().map(|(id, value)| (id, 0, value));
         let mut changes = Changes {
             vtable: &CHANGES_VTABLE,
-            queues: edits
-                .into_iter()
-                .map(|(id, value)| Queue {
+            queues: vec![],
+        };
+        for (id, at, value) in edits.chain(self.changes.drain(..)) {
+            let queues = &mut changes.queues;
+            let found = queues.iter().position(|q| q.id == id);
+            let i = found.unwrap_or_else(|| {
+                queues.push(Queue {
                     vtable: &QUEUE_VTABLE,
                     id,
-                    value,
-                })
-                .collect(),
-        };
+                    points: vec![],
+                });
+                queues.len() - 1
+            });
+            let points = &mut queues[i].points;
+            // One point per frame. The curve is what counts.
+            if points.last().is_some_and(|p| p.0 == at) {
+                points.pop();
+            }
+            points.push((at, value));
+        }
         let mut context = Context3 {
             // Playing; project beats, tempo, bar, time signature, steady time.
             state: 1 << 1 | 1 << 9 | 1 << 10 | 1 << 11 | 1 << 13 | 1 << 17,
@@ -1398,6 +1416,10 @@ impl Effect for Vst3 {
         if let Some(e) = &self.controller {
             unsafe { (e.v().set)(e.0, id, value.clamp(0., 1.)) };
         }
+    }
+
+    fn change(&mut self, at: u16, id: u32, value: f64) {
+        self.changes.push((id, at.into(), value.clamp(0., 1.)));
     }
 
     fn reset(&mut self) -> Result<()> {

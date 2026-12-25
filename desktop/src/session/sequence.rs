@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Multi-bar polyphonic sequences. Like the classic one-bar pattern, a sequence
 //! is rendered to the lane's own WAV, so playback, export and older controls
-//! need no knowledge of notes. Only note effects, operators and groove make the
-//! engine play the notes itself, with the same `Tone`. A sampler's source follows the rendered part of
-//! that WAV and is never reachable from outside the session file.
+//! need no knowledge of notes. Only note effects, operators, groove and moving
+//! instrument settings make the engine play the notes itself, with the same
+//! `Tone`. A sampler's source follows the rendered part of that WAV and is
+//! never reachable from outside the session file.
 use super::{
     bank::{self, Bank},
     notefx::{Chain, Cue, Operators, Plan, Span},
@@ -14,6 +15,10 @@ use std::{
     collections::HashMap,
     io::{Seek, SeekFrom},
 };
+
+mod live;
+pub use live::Live;
+pub(crate) use live::{Moving, Second};
 
 pub const PPQ: u32 = 480;
 pub const BAR: u32 = PPQ * 4;
@@ -110,6 +115,10 @@ pub struct Sequence {
     pub inside: bool,
     #[serde(default)]
     pub sample: Option<Sample>,
+    /// Parts of a sampler's source as (first frame, frames), one per key from
+    /// its root up, each at its own pitch. Empty for one sound across the keys.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pads: Vec<(u32, u32)>,
     /// Effects between the notes and any instrument.
     #[serde(default, skip_serializing_if = "Chain::is_empty")]
     pub fx: Chain,
@@ -122,6 +131,11 @@ pub struct Sequence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<Box<Patch>>,
 }
+/// Longest source that is cut into pads.
+pub const MAX_KIT: u64 = RATE as u64 * 240;
+/// Overlap between neighbouring pads, which fade into each other.
+pub const SEAM: u64 = 48;
+
 pub(super) fn is_false(x: &bool) -> bool {
     !x
 }
@@ -143,6 +157,7 @@ impl Sequence {
             release: 40,
             inside: false,
             sample: None,
+            pads: vec![],
             fx: Chain::default(),
             seed: 0,
             straight: false,
@@ -175,8 +190,21 @@ impl Sequence {
             None => (Tone::new(self, voice, &[]).ring(), false),
         })
     }
+    /// The longest an older instrument can ring while its settings move.
+    pub(crate) fn reach(&self) -> u64 {
+        match self.instrument {
+            Instrument::Drums => RATE as u64 * 7 + 1,
+            _ => Moving::RELEASE,
+        }
+    }
     fn collected(&self) -> bool {
         self.instrument == Instrument::Patch
+    }
+    /// The pad on a key, as (first frame, frames).
+    fn pad(&self, key: u8) -> Option<(u64, u64)> {
+        let i = key.checked_sub(self.sample?.root)?;
+        let p = self.pads.get(i as usize)?;
+        Some((p.0 as u64, p.1 as u64))
     }
     /// A one-bar pattern as a sequence that sounds the same.
     pub fn from_bar(bpm: u32, notes: &[(u8, u8, u8)]) -> Self {
@@ -225,9 +253,18 @@ impl Sequence {
             })
             && self.attack <= 2000
             && self.release <= 5000
-            && self
-                .sample
-                .is_none_or(|s| (1..=MAX_SAMPLE).contains(&s.len) && s.root < 128)
+            && self.sample.is_none_or(|s| {
+                let most = if self.pads.is_empty() {
+                    MAX_SAMPLE
+                } else {
+                    MAX_KIT
+                };
+                let inside = |p: &(u32, u32)| p.1 > 0 && p.0 as u64 + p.1 as u64 <= s.len;
+                (1..=most).contains(&s.len)
+                    && s.root as usize + self.pads.len() <= 128
+                    && s.root < 128
+                    && self.pads.iter().all(inside)
+            })
             && (self.instrument != Instrument::Sampler || self.sample.is_some())
             && self.collected() == self.patch.is_some()
             && self.fx.valid()
@@ -343,7 +380,7 @@ impl Sequence {
 }
 
 /// A sounding note, in frames.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Strike {
     expression: Expression,
     pub start: u64,
@@ -358,6 +395,12 @@ pub(crate) struct Strike {
     gain: f32,
     /// A live bend: frames gained so far, more per frame, and since when.
     bend: (f64, f64, u64),
+    /// The instrument's settings as this note takes them: attack and decay
+    /// when it is struck, release when its key comes up. In frames, the decay
+    /// as a factor.
+    attack: f32,
+    release: u64,
+    stretch: f32,
 }
 impl Strike {
     /// Bend by so many semitones from a frame on.
@@ -386,6 +429,10 @@ pub(crate) fn decay(key: u8) -> f32 {
         _ => 9.,
     }
 }
+/// Frames until a drum has died away.
+fn ringing(key: u8, stretch: f32) -> u64 {
+    (RATE as f32 * 7. / decay(key) * stretch) as u64
+}
 pub(crate) fn drum(key: u8, i: u64) -> f32 {
     use std::f32::consts::TAU;
     let t = i as f32 / RATE as f32;
@@ -406,12 +453,46 @@ pub(crate) fn drum(key: u8, i: u64) -> f32 {
 fn milliseconds(x: u16) -> u64 {
     x as u64 * RATE as u64 / 1000
 }
+/// What one strike keeps from its attack to its end.
+struct Pitch {
+    /// Cycles per frame.
+    delta: f64,
+    /// Source frames per frame for a sampler, from its first one.
+    ratio: f64,
+    skip: f64,
+    tuning: f64,
+    bend: f64,
+    duration: f64,
+    pan: f32,
+}
+impl Pitch {
+    fn new(s: &Strike, (ratio, skip): (f64, f64)) -> Self {
+        Self {
+            delta: 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64,
+            ratio,
+            skip,
+            tuning: 2f64.powf(s.expression.cents as f64 / 1200.),
+            bend: 2f64.powf(s.expression.slide as f64 / 1200.) - 1.,
+            duration: s.glide.max(1) as f64,
+            pan: s.expression.pan as f32 / 100.,
+        }
+    }
+    /// How far through the slide frame `i` is, and the time it has reached.
+    fn time(&self, i: u64) -> (f64, f64) {
+        let t = (i as f64 / self.duration).min(1.);
+        // Integral of a linear frequency ramp. Sustain the final pitch on release.
+        let slide = i as f64 * (1. + self.bend * t) - 0.5 * self.duration * self.bend * t * t;
+        (t, self.tuning * slide)
+    }
+}
 /// How a built-in instrument sounds. Sampled renders and notes played live by
 /// the engine share this, and any stretch of a note comes out the same.
 pub(crate) struct Tone<'a> {
     kind: Instrument,
     voice: Voice,
     source: &'a [f32],
+    /// The sequence has the sampler's pads.
+    seq: &'a Sequence,
     attack: f32,
     release: u64,
     inside: bool,
@@ -420,14 +501,20 @@ pub(crate) struct Tone<'a> {
     root: f64,
     interval: f64,
     mix: f32,
-    fm: u8,
+    /// In hundredths of a cycle.
+    fm: f32,
+    /// Settings that are automated, in place of those above.
+    moving: Option<&'a Moving>,
+    /// Timeline frame of the frame that notes count from.
+    place: i64,
 }
 impl<'a> Tone<'a> {
-    pub fn new(seq: &Sequence, voice: Voice, source: &'a [f32]) -> Self {
+    pub fn new(seq: &'a Sequence, voice: Voice, source: &'a [f32]) -> Self {
         Self {
             kind: seq.instrument,
             voice,
             source,
+            seq,
             attack: milliseconds(seq.attack).max(48) as f32,
             release: milliseconds(seq.release).max(240),
             inside: seq.inside,
@@ -435,29 +522,71 @@ impl<'a> Tone<'a> {
             root: seq.sample.map_or(60, |s| s.root) as f64,
             interval: 2f64.powf(seq.osc_interval as f64 / 12.),
             mix: seq.osc_mix as f32 / 100.,
-            fm: seq.fm,
+            fm: seq.fm as f32,
+            moving: None,
+            place: 0,
         }
     }
-    fn ratio(&self, key: u8) -> f64 {
-        2f64.powf((key as f64 - self.root) / 12.)
+    /// Follow these settings along the timeline. Frame zero of the notes is
+    /// at timeline frame `place`.
+    pub fn moving(mut self, moving: Option<&'a Moving>, place: i64) -> Self {
+        (self.moving, self.place) = (moving, place);
+        self
+    }
+    /// A sampler whose keys play parts of a recording.
+    fn kit(&self) -> bool {
+        self.kind == Instrument::Sampler && !self.seq.pads.is_empty()
+    }
+    /// Speed and first frame of a sampler's source for a key.
+    fn cue(&self, key: u8) -> (f64, f64) {
+        match self.seq.pad(key).filter(|_| self.kit()) {
+            Some(p) => (1., p.0 as f64),
+            None => (2f64.powf((key as f64 - self.root) / 12.), 0.),
+        }
+    }
+    /// Bound what the notes add up to. Pads add up to the recording they were
+    /// cut from, and stay as they are.
+    pub fn bound(&self, x: f32) -> f32 {
+        if self.kit() {
+            x
+        } else {
+            x.tanh()
+        }
     }
     /// Longest time a note can ring after its gate.
     pub fn ring(&self) -> u64 {
-        match self.kind {
-            Instrument::Drums => (RATE as f32 * 7. / 4. * self.stretch) as u64 + 1,
+        match (self.kind, self.moving) {
+            (_, Some(_)) => self.seq.reach(),
+            (Instrument::Drums, _) => (RATE as f32 * 7. / 4. * self.stretch) as u64 + 1,
             _ => self.release,
         }
     }
+    /// Take the settings of the frame where a note is struck.
+    fn onset(&self, s: &mut Strike) {
+        (s.attack, s.stretch) = match self.moving {
+            Some(m) => m.onset(self.place + s.start as i64),
+            None => (self.attack, self.stretch),
+        };
+    }
+    /// Take the settings of the frame where its key comes up.
+    fn gate(&self, s: &mut Strike) {
+        s.release = match self.moving {
+            Some(m) if s.gate < u64::MAX => m.release(self.place + s.gate as i64),
+            _ => self.release,
+        };
+        s.stop = self.stop(s);
+    }
     fn stop(&self, s: &Strike) -> u64 {
-        let end = s
-            .gate
-            .saturating_add(if s.inside { 0 } else { self.release });
+        let end = s.gate.saturating_add(if s.inside { 0 } else { s.release });
         match self.kind {
             Instrument::Synth | Instrument::Patch => end,
-            Instrument::Drums => s.start + (RATE as f32 * 7. / decay(s.key) * self.stretch) as u64,
+            Instrument::Drums => s.start + ringing(s.key, s.stretch),
+            Instrument::Sampler if self.kit() => {
+                end.min(s.start + self.seq.pad(s.key).map_or(0, |p| p.1))
+            }
             Instrument::Sampler => {
                 let frames = (self.source.len() / 2) as f64;
-                end.min(s.start + (frames / self.ratio(s.key)).ceil() as u64)
+                end.min(s.start + (frames / self.cue(s.key).0).ceil() as u64)
             }
         }
     }
@@ -472,12 +601,16 @@ impl<'a> Tone<'a> {
             key: cue.key,
             gain: cue.velocity as f32 / 127.,
             bend: (0., 0., cue.frame),
+            attack: 0.,
+            release: 0,
+            stretch: 1.,
         };
         // A fade inside the note has to know where the note will end.
         if let Some(until) = cue.until.filter(|_| s.inside) {
             s.gate = until;
         }
-        s.stop = self.stop(&s);
+        self.onset(&mut s);
+        self.gate(&mut s);
         s
     }
     /// The key comes up at `frame`.
@@ -486,70 +619,122 @@ impl<'a> Tone<'a> {
             // Cut short, or held past its end. Fade from here instead.
             (s.gate, s.inside) = (frame, false);
         }
-        s.stop = self.stop(s);
+        self.gate(s);
     }
     /// Add the part of a note between `pos` and the end of `out`.
     pub fn add(&self, s: &Strike, pos: u64, out: &mut [[f32; 2]]) {
-        let end = pos + out.len() as u64;
-        let delta = 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64;
-        let ratio = self.ratio(s.key);
-        let pan = s.expression.pan as f32 / 100.;
-        let tuning = 2f64.powf(s.expression.cents as f64 / 1200.);
-        let bend = 2f64.powf(s.expression.slide as f64 / 1200.) - 1.;
-        let duration = s.glide.max(1) as f64;
-        for at in s.start.max(pos)..s.stop.min(end) {
-            let i = at - s.start;
-            let t = (i as f64 / duration).min(1.);
-            // Integral of a linear frequency ramp. Sustain the final pitch on release.
-            let time = tuning * (i as f64 * (1. + bend * t) - 0.5 * duration * bend * t * t);
-            let time = match s.bend {
-                (0., 0., _) => time,
-                (gained, rate, since) => time + gained + (at - since) as f64 * rate,
-            };
-            let mut env = s.gain;
-            if !s.inside || s.stop < s.gate {
-                env *= ((s.stop - at) as f32 / 48.).min(1.);
-            }
-            env *= 1. + t as f32 * s.expression.pressure as f32 / 100.;
-            let x = match self.kind {
-                Instrument::Drums => {
-                    let t = i as f32 / RATE as f32;
-                    env *= (-decay(s.key) / self.stretch * t).exp() * 0.7;
-                    [drum(s.key, i); 2]
-                }
-                kind => {
-                    env *= (i as f32 / self.attack).min(1.);
-                    if s.inside {
-                        env *= ((s.gate - at - 1) as f32 / self.release as f32).min(1.);
-                    } else if at >= s.gate {
-                        env *= 1. - (at - s.gate) as f32 / self.release as f32;
-                    }
-                    if kind == Instrument::Synth {
-                        let phase = time * delta;
-                        let aux = if self.fm > 0 || self.mix > 0. {
-                            (phase * self.interval * std::f64::consts::TAU).sin() as f32
-                        } else {
-                            0.
-                        };
-                        let p = (phase.fract() as f32 + aux * self.fm as f32 / 100.).rem_euclid(1.);
-                        let main = studio::oscillator(
-                            self.voice,
-                            p,
-                            (delta * tuning * (1. + bend * t)).min(0.49) as f32,
-                        );
-                        [(main * (1. - self.mix) + aux * self.mix) * 127. / 400.; 2]
-                    } else {
-                        let p = time * ratio;
-                        let (j, f) = (p as usize * 2, p.fract() as f32);
-                        let get = |k: usize| self.source.get(k).copied().unwrap_or(0.);
-                        [0, 1].map(|c| get(j + c) * (1. - f) + get(j + c + 2) * f)
-                    }
-                }
-            };
-            let y = &mut out[(at - pos) as usize];
-            y[0] += x[0] * env * (1. - pan.max(0.));
-            y[1] += x[1] * env * (1. + pan.min(0.));
+        self.carry(s, pos, out, &mut None);
+    }
+    /// As `add`, keeping the second oscillator from one part to the next.
+    /// Without it, or anywhere else in the note, its phase is worked out anew.
+    pub fn carry(&self, s: &Strike, pos: u64, out: &mut [[f32; 2]], second: &mut Option<Second>) {
+        let (from, to) = (s.start.max(pos), s.stop.min(pos + out.len() as u64));
+        if from >= to {
+            return;
         }
+        let p = Pitch::new(s, self.cue(s.key));
+        let out = &mut out[(from - pos) as usize..(to - pos) as usize];
+        let Some(m) = self.moving else {
+            for (at, y) in (from..to).zip(out) {
+                let x = self.sound(s, &p, at, [self.mix, self.fm], |phase| {
+                    phase * self.interval
+                });
+                y[0] += x[0];
+                y[1] += x[1];
+            }
+            return;
+        };
+        let mut x = (self.kind == Instrument::Synth && m.turning()).then(|| {
+            let kept = second.take().filter(|x| x.next == from);
+            kept.unwrap_or_else(|| m.enter(s, &p, self.place, from))
+        });
+        for (at, y) in (from..to).zip(out) {
+            let frame = self.place + at as i64;
+            let (values, rate) = m.here(frame);
+            if let Some(x) = x.as_mut().filter(|_| at > s.start) {
+                x.turn(frame, rate, || p.time(at - s.start).1 * p.delta);
+            }
+            let sound = self.sound(s, &p, at, values, |phase| match &x {
+                Some(x) => x.base + (phase - x.from) * x.rate,
+                None => phase * rate,
+            });
+            y[0] += sound[0];
+            y[1] += sound[1];
+        }
+        if let Some(mut x) = x {
+            x.next = to;
+            *second = Some(x);
+        }
+    }
+    /// One frame of one note. `second` turns the main oscillator's phase into
+    /// the second one's, and is only asked while that can be heard.
+    #[inline(always)]
+    fn sound(
+        &self,
+        s: &Strike,
+        p: &Pitch,
+        at: u64,
+        [mix, fm]: [f32; 2],
+        second: impl FnOnce(f64) -> f64,
+    ) -> [f32; 2] {
+        let i = at - s.start;
+        let (t, time) = p.time(i);
+        let time = match s.bend {
+            (0., 0., _) => time,
+            (gained, rate, since) => time + gained + (at - since) as f64 * rate,
+        };
+        let mut env = s.gain;
+        if !s.inside || s.stop < s.gate {
+            env *= ((s.stop - at) as f32 / 48.).min(1.);
+        }
+        env *= 1. + t as f32 * s.expression.pressure as f32 / 100.;
+        let x = match self.kind {
+            Instrument::Drums => {
+                let t = i as f32 / RATE as f32;
+                env *= (-decay(s.key) / s.stretch * t).exp() * 0.7;
+                [drum(s.key, i); 2]
+            }
+            kind => {
+                env *= (i as f32 / s.attack).min(1.);
+                if s.inside {
+                    env *= ((s.gate - at - 1) as f32 / s.release as f32).min(1.);
+                } else if at >= s.gate {
+                    env *= 1. - (at - s.gate) as f32 / s.release as f32;
+                }
+                if kind == Instrument::Synth {
+                    let phase = time * p.delta;
+                    let aux = if fm > 0. || mix > 0. {
+                        (second(phase) * std::f64::consts::TAU).sin() as f32
+                    } else {
+                        0.
+                    };
+                    let turn = (phase.fract() as f32 + aux * fm / 100.).rem_euclid(1.);
+                    let main = studio::oscillator(
+                        self.voice,
+                        turn,
+                        (p.delta * p.tuning * (1. + p.bend * t)).min(0.49) as f32,
+                    );
+                    [(main * (1. - mix) + aux * mix) * 127. / 400.; 2]
+                } else {
+                    let p = p.skip + time * p.ratio;
+                    let (j, f) = (p as usize * 2, p.fract() as f32);
+                    let get = |k: usize| self.source.get(k).copied().unwrap_or(0.);
+                    [0, 1].map(|c| get(j + c) * (1. - f) + get(j + c + 2) * f)
+                }
+            }
+        };
+        [
+            x[0] * env * (1. - p.pan.max(0.)),
+            x[1] * env * (1. + p.pan.min(0.)),
+        ]
+    }
+}
+/// Notes that ring past the last bar must still end in silence.
+fn tail(seq: &Sequence, at: u64) -> f32 {
+    if seq.inside {
+        1.
+    } else {
+        ((seq.frames() - at - 1) as f32 / 480.).min(1.)
     }
 }
 
@@ -663,14 +848,9 @@ fn blocks(
             strikes[k].stop > end
         });
         for (n, y) in block.iter().enumerate() {
-            // Notes that ring past the last bar must still end in silence.
-            let tail = if seq.inside {
-                1.
-            } else {
-                ((total - pos - n as u64 - 1) as f32 / 480.).min(1.)
-            };
-            out.push(y[0].tanh() * tail);
-            out.push(y[1].tanh() * tail);
+            let tail = tail(seq, pos + n as u64);
+            out.push(tone.bound(y[0]) * tail);
+            out.push(tone.bound(y[1]) * tail);
         }
         pos = end;
     }
@@ -872,6 +1052,7 @@ fn patch(
         path,
         frames: old.frames,
         peaks,
+        layout: Default::default(),
         _scratch: Some(temp.into_temp_path()),
         loaded: Default::default(),
     }))
@@ -894,7 +1075,7 @@ impl Track {
         after.tidy();
         let (voice, swing) = (self.lane.voice, self.lane.swing);
         let source = match before.sample {
-            Some(s) => read_frames(&self.media.path, before.frames(), s.len)?,
+            Some(s) => self.media.samples(before.frames(), s.len)?,
             None => vec![],
         };
         let old = before.frames();
@@ -998,19 +1179,16 @@ impl Track {
     /// Left channel of part of the track's audio.
     #[cfg(test)]
     pub fn excerpt_frames(&self, from: u64, len: u64) -> Result<Vec<f32>> {
-        let data = read_frames(&self.media.path, from, len)?;
+        let data = self.media.samples(from, len)?;
         Ok(data.into_iter().step_by(2).collect())
     }
     /// Copy a clip as sampler source, including its fades.
     pub fn excerpt(&self, clip: usize) -> Result<Vec<f32>> {
         let c = self.lane.clips.get(clip).context("Select a clip")?;
         ensure!(!c.silent, "Select a clip that is not silenced");
-        let mut data = read_frames(&self.media.path, c.offset, c.len.min(MAX_SAMPLE))?;
-        for (i, frame) in data.chunks_exact_mut(2).enumerate() {
-            let gain = c.gain(c.offset + i as u64);
-            frame[0] *= gain;
-            frame[1] *= gain;
-        }
+        let mut data = vec![0.; c.len.min(MAX_SAMPLE) as usize * 2];
+        let mut scratch = data.clone();
+        c.mix(&mut self.media.reader()?, c.offset, &mut data, &mut scratch)?;
         Ok(data)
     }
 }
@@ -1068,7 +1246,7 @@ impl Session {
             "Create a new sampler track to change its source"
         );
         let source = match previous.sample {
-            Some(s) => read_frames(&t.media.path, previous.frames(), s.len)?,
+            Some(s) => t.media.samples(previous.frames(), s.len)?,
             None => vec![],
         };
         // Editing a few notes of a long sequence only renders around them.

@@ -15,19 +15,26 @@ use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
 
 #[allow(dead_code)]
 pub mod bank;
-mod edits;
+pub mod edits;
 pub mod elastic;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
+pub mod level;
+mod media;
 #[allow(dead_code)]
 mod midi;
 #[allow(dead_code)]
 pub mod notefx;
+pub mod onsets;
 #[allow(dead_code)]
 pub(crate) mod sequence;
+pub mod stretch;
 mod timing;
 #[cfg(test)]
+mod warp_tests;
+#[cfg(test)]
 pub use edits::pattern;
+pub use media::{Frames, Reader};
 pub use timing::{Marker, Section};
 mod studio;
 #[allow(unused_imports)]
@@ -37,7 +44,7 @@ pub use midi::{
 };
 #[allow(unused_imports)]
 pub use sequence::{
-    sequence_track, Instrument, Note, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
+    sequence_track, Instrument, Live, Note, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
 };
 pub use studio::{synth, Device, Voice};
 
@@ -89,6 +96,15 @@ pub struct Clip {
     /// Which play of its notes this is, where the arrangement cannot tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<notefx::Turn>,
+    /// Automation that goes wherever the clip goes. Its times are source
+    /// frames, as those of the fades.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<crate::audio::automation::Curve>,
+    #[serde(default, skip_serializing_if = "level::Level::is_default")]
+    pub level: level::Level,
+    /// Marked region in media frames, for looping and range edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brace: Option<(u64, u64)>,
 }
 impl Clip {
     pub fn end(&self) -> u64 {
@@ -96,7 +112,7 @@ impl Clip {
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
 pub enum Fx {
     Dry,
     Filter,
@@ -170,6 +186,10 @@ pub struct Lane {
     pub duck: bool,
     #[serde(default)]
     pub automation: Vec<(u64, f32)>,
+    /// Curves for everything else. The two envelopes above move here once
+    /// they are bent. Left out when empty, as before this field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<crate::audio::automation::Curve>,
 }
 
 pub struct Media {
@@ -177,6 +197,8 @@ pub struct Media {
     pub frames: u64,
     bytes: u64,
     pub peaks: Vec<f32>,
+    /// Rendered audio behind the file at `path`.
+    layout: media::Layout,
     // Own the private scratch file through edits, undo and async renders.
     _scratch: Option<TempPath>,
     loaded: bank::Loaded,
@@ -203,6 +225,9 @@ pub struct Session {
     pub master: f32,
     pub bus_gain: f32,
     pub extra_groups: Vec<f32>,
+    /// Part of the arrangement that looped playback repeats, instead of all of
+    /// it. Belongs to the running program and is not saved.
+    pub cycle: Option<(u64, u64)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -276,6 +301,7 @@ impl Track {
             bus: false,
             duck: false,
             automation: vec![],
+            curves: vec![],
         };
         Self {
             lane,
@@ -347,6 +373,7 @@ fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
         frames,
         bytes: path.metadata()?.len(),
         peaks,
+        layout: Default::default(),
         _scratch: scratch,
         loaded: Default::default(),
     })
@@ -454,6 +481,7 @@ impl Default for Session {
             master: 0.8,
             bus_gain: 1.,
             extra_groups: vec![],
+            cycle: None,
         }
     }
 }
@@ -476,6 +504,15 @@ impl Session {
             .map(Clip::end)
             .max()
             .unwrap_or(0)
+    }
+
+    /// What looped playback repeats.
+    pub fn cycle_range(&self) -> (u64, u64) {
+        let end = self.end();
+        self.cycle
+            .map(|(a, b)| (a, b.min(end)))
+            .filter(|(a, b)| a + 256 <= *b)
+            .unwrap_or((0, end))
     }
 
     pub fn demo() -> Result<Self> {
@@ -554,10 +591,7 @@ impl Session {
             out.write_all(&(header.len() as u64).to_le_bytes())?;
             out.write_all(&header)?;
             for (t, (_, bytes)) in self.tracks.iter().zip(&manifest.tracks) {
-                ensure!(
-                    io::copy(&mut File::open(&t.media.path)?, out)? == *bytes,
-                    "Media changed during save"
-                );
+                ensure!(t.media.store(out)? == *bytes, "Media changed during save");
             }
             for m in &banked {
                 let copied = io::copy(&mut File::open(&m.path)?, out)?;
@@ -609,6 +643,7 @@ impl Session {
             master: m.master,
             bus_gain: m.bus_gain,
             extra_groups: m.extra_groups,
+            cycle: None,
         };
         for (lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");
@@ -637,6 +672,7 @@ impl Session {
                         .automation
                         .iter()
                         .all(|&(x, y)| x <= MAX_FRAMES && (0.0..=2.).contains(&y))
+                    && crate::audio::automation::valid(&lane.curves)
                     && edits::valid_notes(&lane.notes)
                     && (30.0..=20000.0).contains(&lane.cutoff),
                 "Invalid track settings"
@@ -665,6 +701,9 @@ impl Session {
             {
                 ensure!(
                     c.len > 0
+                        && crate::audio::automation::valid(&c.curves)
+                        && c.level.valid()
+                        && c.brace.is_none_or(|(a, b)| a < b)
                         && c.elastic.as_ref().is_none_or(|w| w.valid(c, media.frames))
                         && [c.fade_in, c.fade_out]
                             .into_iter()

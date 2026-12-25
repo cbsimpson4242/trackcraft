@@ -411,6 +411,8 @@ impl Allocator {
             self.stack.retain(|k| !mine(k.tag, k.id));
         }
         for h in self.list.iter_mut().filter(|h| mine(h.tag, h.id)) {
+            // The release may have moved since the note began.
+            h.ring = p.ring().unwrap_or(h.ring);
             if let Some(k) = self.stack.last().filter(|_| p.fluid() && !h.fading) {
                 // Back to the key that is still down.
                 (h.tag, h.id) = (k.tag, k.id);
@@ -564,6 +566,14 @@ impl Program {
                 .all(|(a, b)| a.len() == b.len())
             && sizes(self) == sizes(o)
     }
+    /// Frames every note rings after its key, if that is one setting.
+    fn ring(&self) -> Option<u64> {
+        match &self.set {
+            Set::Sampler(s) => Some(s.ring()),
+            Set::Drums(_) | Set::Classic(_) => None,
+            _ => Some(self.tail()),
+        }
+    }
     /// One voice can carry a whole phrase.
     fn fluid(&self) -> bool {
         !matches!(self.set, Set::Sampler(_) | Set::Drums(_) | Set::Classic(_))
@@ -596,6 +606,8 @@ impl Program {
     }
 }
 
+/// Level of both channels for a pass, at a frame of what is rendered.
+pub type Shape<'a> = &'a dyn Fn(u32, usize) -> [f32; 2];
 #[derive(Clone)]
 pub struct Voice {
     pub tag: u32,
@@ -714,12 +726,7 @@ impl Voice {
     }
     /// Add the next frames. `shape` scales single frames, counted from the
     /// start of `out`.
-    pub fn render(
-        &mut self,
-        p: &Program,
-        out: &mut [[f32; 2]],
-        shape: Option<&dyn Fn(u32, usize) -> f32>,
-    ) {
+    pub fn render(&mut self, p: &Program, out: &mut [[f32; 2]], shape: Option<Shape>) {
         let exact = matches!(self.core, Core::Classic(_));
         let mut i = 0;
         while i < out.len() && self.left > 0 {
@@ -743,22 +750,21 @@ impl Voice {
                     gain *= *left as f32 / *all as f32;
                     *left = left.saturating_sub(1);
                 }
+                let mut sides = [1.; 2];
                 if let Some(shape) = shape {
-                    gain *= match self.was {
-                        Some((tag, left)) => {
-                            let t = left as f32 / TURN as f32;
-                            lerp(shape(self.tag, i + j), shape(tag, i + j), t)
-                        }
-                        None => shape(self.tag, i + j),
-                    };
+                    sides = shape(self.tag, i + j);
+                    if let Some((tag, left)) = self.was {
+                        let (t, was) = (left as f32 / TURN as f32, shape(tag, i + j));
+                        sides = [0, 1].map(|c| lerp(sides[c], was[c], t));
+                    }
                 }
                 self.was = match self.was {
                     Some((tag, left)) if left > 1 => Some((tag, left - 1)),
                     _ => None,
                 };
                 let pan = lerp(l, r, t);
-                y[0] += x[0] * gain * (1. - pan.max(0.));
-                y[1] += x[1] * gain * (1. + pan.min(0.));
+                y[0] += x[0] * (gain * sides[0]) * (1. - pan.max(0.));
+                y[1] += x[1] * (gain * sides[1]) * (1. + pan.min(0.));
             }
             i += n;
             self.age += n as u64;
@@ -771,7 +777,6 @@ impl Voice {
     /// last seconds before the end of it are played out, so that filters and
     /// envelopes are where they should be.
     pub fn pass(&mut self, p: &Program, mut frames: u64) {
-        const PLAYED: u64 = 48_000 * 4;
         let mut waste = [[0f32; 2]; 256];
         while frames > 0 && !self.done() {
             if frames > PLAYED * 5 && self.age.is_multiple_of(TICK as u64) {
@@ -799,6 +804,10 @@ impl Voice {
     }
 }
 
+/// Frames of a wait that are always played out.
+const PLAYED: u64 = 48_000 * 4;
+/// Puts moving settings where they are at a frame.
+pub type Turn<'a> = Option<&'a dyn Fn(&mut Program, u64)>;
 /// Plays an instrument from events as they come.
 pub struct Host {
     pub program: Box<Program>,
@@ -858,7 +867,7 @@ impl Host {
         all.any(|(_, v)| v.tag == tag || v.was.is_some_and(|w| w.0 == tag))
     }
     /// Add what all voices play, before `Program::finish`.
-    pub fn render(&mut self, out: &mut [[f32; 2]], shape: Option<&dyn Fn(u32, usize) -> f32>) {
+    pub fn render(&mut self, out: &mut [[f32; 2]], shape: Option<Shape>) {
         for &i in &self.order {
             if let Some((_, v)) = &mut self.slots[i as usize] {
                 v.render(&self.program, out, shape);
@@ -875,9 +884,19 @@ impl Host {
     /// Take events from before frame `now` in order, after a seek. Voices
     /// that still ring are played up to there.
     pub fn chase(&mut self, events: &[Event], now: u64) {
-        let p = &self.program;
+        self.catch_up(events, now, None);
+    }
+    /// The same while settings move: `turn` puts them where they were at a
+    /// frame.
+    pub fn catch_up(&mut self, events: &[Event], now: u64, turn: Turn) {
+        // As often as while they are heard, so nothing ends up elsewhere.
+        const STEP: u64 = TICK as u64;
+        let p = &mut self.program;
         let mut told: Vec<(u64, u64, Order)> = vec![];
         for e in events {
+            if let Some(turn) = turn {
+                turn(p, e.at);
+            }
             let sink = &mut |serial, order| told.push((serial, e.at, order));
             self.allocator.event(p, e, sink);
         }
@@ -888,18 +907,40 @@ impl Host {
             let (serial, mut at, Order::Start(start)) = orders[0] else {
                 continue;
             };
+            if let Some(turn) = turn {
+                turn(p, at);
+            }
             let mut v = Voice::new(p, &start);
+            let pass = |v: &mut Voice, p: &mut Program, mut at: u64, to: u64| {
+                let Some(turn) = turn else {
+                    return v.pass(p, to.saturating_sub(at));
+                };
+                // What nobody hears of a long wait is estimated in one go.
+                if to.saturating_sub(at) > PLAYED * 6 {
+                    v.pass(p, to - PLAYED - at);
+                    at = to - PLAYED;
+                }
+                while at < to && !v.done() {
+                    let next = (at / STEP * STEP + STEP).min(to);
+                    turn(p, at);
+                    v.pass(p, next - at);
+                    at = next;
+                }
+            };
             for (_, next, order) in &orders[1..] {
-                v.pass(p, next - at);
+                pass(&mut v, p, at, *next);
                 v.order(p, order);
                 at = *next;
             }
-            v.pass(p, now.saturating_sub(at));
+            pass(&mut v, p, at, now);
             let free = self.slots.iter().position(Option::is_none);
             if let Some(i) = free.filter(|_| self.order.len() < POOL) {
                 self.slots[i] = Some((serial, v));
                 self.order.push(i as u8);
             }
+        }
+        if let Some(turn) = turn {
+            turn(&mut self.program, now);
         }
         self.sweep();
     }

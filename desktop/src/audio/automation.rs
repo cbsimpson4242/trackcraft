@@ -1,0 +1,2667 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Automation of every parameter in a project. A `Param` addresses one control
+//! relative to the track or bus that owns it, a `Curve` is what a project
+//! stores for it, and a `Line` its prepared runtime.
+//!
+//! Addresses name devices, modules and nodes by identity, never by position,
+//! together with what kind of device is meant. A curve therefore follows its
+//! device through any reordering, and one whose device is gone, or has become
+//! something else, resolves to nothing: it is kept and does nothing.
+//!
+//! Values are stored from 0 to 1. `Scale` turns them into the parameter's own
+//! unit. The older gain and pan envelopes stay in the lane's own fields in
+//! plain units for as long as they fit there, so earlier projects keep both
+//! their file format and their sound.
+//!
+//! A `Line` depends only on the timeline frame. Playback from anywhere, loops,
+//! exports and stems therefore agree. It never allocates while it runs.
+//!
+//! While clips are launched, the curves they bring act where they are heard: a
+//! line is told what its track plays, reads the launched clip's own curve and
+//! goes back to the track's between clips. A printed performance has the same
+//! clips in the arrangement, whose curves `laid` puts in the same places.
+#![allow(dead_code)] // Classic plays curves but only edits the gain envelope.
+use super::{instruments, modular, plugins, routing, sound, BLOCK};
+use crate::session::{
+    launcher::{Lap, Motion},
+    Clip, Fx, Instrument, Lane, Section, Session, MAX_FRAMES, RATE,
+};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::{collections::VecDeque, sync::Arc};
+use trackcraft_native::dsp::{lowpass, Effect};
+
+/// Most curves one track or bus can hold.
+pub const MAX_CURVES: usize = 4096;
+/// Processors with their own ramps read a line once in this many frames.
+pub const TICK: u64 = 16;
+/// Frames over which a held step or a jump in time is crossed.
+pub const SOFT: u64 = 64;
+/// Smaller steps than this between two curves are not crossed.
+const STEP: f32 = 1. / SOFT as f32 / 4.;
+/// Frames over which a control being moved reaches its new value.
+const GLIDE: u64 = 480;
+
+// ------------------------------------------------------------------- curves
+
+/// How a curve travels from one point to the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Shape {
+    Hold,
+    #[default]
+    Linear,
+    /// From -1, which leaves quickly and arrives slowly, to 1, the opposite.
+    Curve(f32),
+}
+impl Shape {
+    /// A curve amount, using the plain line where there is no bend.
+    pub fn bent(amount: f32) -> Self {
+        if amount.abs() < 0.005 {
+            Shape::Linear
+        } else {
+            Shape::Curve(amount.clamp(-1., 1.))
+        }
+    }
+    pub fn amount(self) -> f32 {
+        match self {
+            Shape::Curve(c) => c,
+            _ => 0.,
+        }
+    }
+}
+/// The curve family is closed under cutting: any part of one is another.
+fn weight(amount: f32) -> f32 {
+    (6. * amount).exp2()
+}
+fn ease(t: f32, amount: f32) -> f32 {
+    t / (t + (1. - t) * weight(amount))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Wire", into = "Wire")]
+pub struct Point {
+    pub at: u64,
+    /// 0 to 1 of the parameter's range.
+    pub value: f32,
+    /// The way to the next point.
+    pub shape: Shape,
+}
+impl Point {
+    pub fn new(at: u64, value: f32, shape: Shape) -> Self {
+        Self { at, value, shape }
+    }
+}
+/// Straight lines are by far the most common, and are stored without a shape.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Wire {
+    Line(u64, f32),
+    Bent(u64, f32, Shape),
+}
+impl From<Wire> for Point {
+    fn from(w: Wire) -> Self {
+        match w {
+            Wire::Line(at, value) => Self::new(at, value, Shape::Linear),
+            Wire::Bent(at, value, shape) => Self::new(at, value, shape),
+        }
+    }
+}
+impl From<Point> for Wire {
+    fn from(p: Point) -> Self {
+        match p.shape {
+            Shape::Linear => Wire::Line(p.at, p.value),
+            shape => Wire::Bent(p.at, p.value, shape),
+        }
+    }
+}
+
+/// Automation of one parameter, stored with its track or bus.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Curve {
+    pub param: Param,
+    /// The parameter's name when it was last known, for one that is gone.
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub points: Vec<Point>,
+}
+
+pub fn valid(curves: &[Curve]) -> bool {
+    curves.len() <= MAX_CURVES
+        && curves.iter().enumerate().all(|(i, c)| {
+            c.label.chars().count() <= 200
+                && curves[..i].iter().all(|x| x.param != c.param)
+                && c.points.windows(2).all(|w| w[0].at < w[1].at)
+                && c.points.iter().all(|p| {
+                    // Range checks also reject NaN.
+                    p.at <= MAX_FRAMES
+                        && (0. ..=1.).contains(&p.value)
+                        && match p.shape {
+                            Shape::Curve(c) => (-1. ..=1.).contains(&c),
+                            _ => true,
+                        }
+                })
+        })
+}
+
+fn between(a: &Point, b: &Point, frame: u64) -> f32 {
+    let t = || (frame - a.at) as f32 / (b.at - a.at) as f32;
+    match a.shape {
+        Shape::Hold => a.value,
+        Shape::Linear => a.value + (b.value - a.value) * t(),
+        Shape::Curve(c) => a.value + (b.value - a.value) * ease(t(), c),
+    }
+}
+/// Exact value at a frame. The ends extend to both sides.
+pub fn value(points: &[Point], frame: u64) -> Option<f32> {
+    let i = points.partition_point(|p| p.at <= frame);
+    match (i.checked_sub(1).map(|j| &points[j]), points.get(i)) {
+        (Some(a), Some(b)) => Some(between(a, b, frame)),
+        (Some(a), None) => Some(a.value),
+        (None, b) => b.map(|b| b.value),
+    }
+}
+/// Add a point on the curve without changing it. Returns its position.
+pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
+    let i = match points.binary_search_by_key(&at, |p| p.at) {
+        Ok(i) => return Some(i),
+        Err(i) => i,
+    };
+    let here = value(points, at)?;
+    let mut shape = Shape::Linear;
+    if let (Some(a), Some(b)) = (i.checked_sub(1).map(|j| points[j]), points.get(i)) {
+        shape = a.shape;
+        if let Shape::Curve(c) = a.shape {
+            // Both parts of the curve are curves of the same family.
+            let t = (at - a.at) as f32 / (b.at - a.at) as f32;
+            let k = weight(c);
+            let middle = t + (1. - t) * k;
+            points[i - 1].shape = Shape::bent((k / middle).log2() / 6.);
+            shape = Shape::bent(middle.log2() / 6.);
+        }
+    } else if let Some(last) = points.last().filter(|_| i > 0) {
+        shape = last.shape;
+    }
+    points.insert(i, Point::new(at, here, shape));
+    Some(i)
+}
+
+// --------------------------------------------------------------- parameters
+
+/// What `Param` is relative to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    /// By position.
+    Track(usize),
+    /// By identifier.
+    Bus(u16),
+    /// A clip of a track, both by position. Its curves act on the track's
+    /// parameters ahead of the fader, for as long as the clip plays, and take
+    /// the place of the track's own curves there. A copy in a slot does the
+    /// same while it is launched.
+    Clip(usize, usize),
+}
+impl Owner {
+    /// Whose parameters are meant.
+    pub fn host(self) -> Self {
+        match self {
+            Owner::Clip(i, _) => Owner::Track(i),
+            owner => owner,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Knob {
+    Amount,
+    Feedback,
+    Mix,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Response {
+    Threshold,
+    Ratio,
+    Range,
+    Attack,
+    Release,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tone {
+    Attack,
+    Release,
+    SecondSine,
+    Interval,
+    PhaseMod,
+}
+
+/// What moves in one zone of the sampler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Place {
+    Tune,
+    Gain,
+    Pan,
+}
+impl Place {
+    pub const ALL: [Self; 3] = [Self::Tune, Self::Gain, Self::Pan];
+}
+
+/// One parameter of a track or bus. Names are part of the file format.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Param {
+    /// The gain and pan envelopes ahead of a track's devices.
+    Gain,
+    Pan,
+    /// The mixer strip.
+    Volume,
+    Balance,
+    Mute,
+    /// The older shared room.
+    Room,
+    Tremolo,
+    AutoPan,
+    /// The send to this bus.
+    Send(u16),
+    Sidechain(Response),
+    /// A filter, drive or delay in the track's device chain.
+    Insert {
+        device: u16,
+        fx: Fx,
+        knob: Knob,
+    },
+    /// A module of the track's sound, or of a bus's effects.
+    Module {
+        module: u16,
+        kind: sound::Kind,
+        param: u8,
+    },
+    Macro(u8),
+    /// A node of the modular patch.
+    Node {
+        node: u16,
+        kind: modular::Kind,
+        param: u8,
+    },
+    /// The built-in synthesizer, drums or sampler.
+    Instrument(Tone),
+    /// A setting of an instrument of the collection, by its lasting name.
+    Patch {
+        kind: instruments::Kind,
+        id: String,
+    },
+    /// A setting of one zone of the sampler.
+    Zone {
+        zone: u16,
+        place: Place,
+    },
+    /// A hosted plug-in's parameter by the plug-in's own identifiers.
+    Plugin {
+        plugin: String,
+        id: u32,
+    },
+}
+impl Param {
+    /// Belongs to the mixer strip, after a bounce's tap.
+    pub fn strip(&self) -> bool {
+        matches!(
+            self,
+            Param::Volume
+                | Param::Balance
+                | Param::Mute
+                | Param::Room
+                | Param::Send(_)
+                | Param::Sidechain(_)
+        )
+    }
+    /// Belongs to the instrument that plays the track's notes. Its settings
+    /// are part of the rendered audio, so moving ones are played live.
+    pub fn played(&self) -> bool {
+        matches!(
+            self,
+            Param::Instrument(_) | Param::Patch { .. } | Param::Zone { .. }
+        )
+    }
+    /// One of the two curves every track has.
+    pub fn envelope(&self) -> bool {
+        matches!(self, Param::Gain | Param::Pan)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Taper {
+    Lin,
+    Log,
+    /// Finer near the start, and reaching zero.
+    Cube,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Unit {
+    Gain,
+    Pan,
+    Switch,
+    /// In hundredths.
+    Percent,
+    Db,
+    Hz,
+    Ms,
+    Beats,
+    Ratio,
+    Semitones,
+    Cents,
+    Number,
+}
+/// Range, unit and taper of a parameter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Scale {
+    Sound(&'static sound::Spec),
+    Node(&'static modular::Spec),
+    Patch(&'static instruments::Param),
+    Own(Range),
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Range {
+    min: f64,
+    max: f64,
+    taper: Taper,
+    unit: Unit,
+    /// Number of discrete steps, zero for a continuous control.
+    steps: u32,
+}
+const fn range(min: f64, max: f64, taper: Taper, unit: Unit) -> Scale {
+    Scale::Own(Range {
+        min,
+        max,
+        taper,
+        unit,
+        steps: 0,
+    })
+}
+const FADER: Scale = range(0., 2., Taper::Lin, Unit::Gain);
+const SIDES: Scale = range(-1., 1., Taper::Lin, Unit::Pan);
+const PART: Scale = range(0., 1., Taper::Lin, Unit::Percent);
+const SWITCH: Scale = Scale::Own(Range {
+    min: 0.,
+    max: 1.,
+    taper: Taper::Lin,
+    unit: Unit::Switch,
+    steps: 1,
+});
+impl Scale {
+    pub fn norm(&self, plain: f64) -> f32 {
+        let r = match self {
+            Scale::Sound(s) => return s.norm(plain as f32),
+            Scale::Node(s) => return s.norm(plain as f32),
+            Scale::Patch(p) => return p.norm(plain as f32),
+            Scale::Own(r) => r,
+        };
+        let v = plain.clamp(r.min, r.max);
+        let n = match r.taper {
+            _ if r.max <= r.min => 0.,
+            Taper::Lin => (v - r.min) / (r.max - r.min),
+            Taper::Log => (v / r.min).ln() / (r.max / r.min).ln(),
+            Taper::Cube => ((v - r.min) / (r.max - r.min)).cbrt(),
+        };
+        (n as f32).clamp(0., 1.)
+    }
+    pub fn plain(&self, norm: f32) -> f64 {
+        let r = match self {
+            Scale::Sound(s) => return s.value(norm) as f64,
+            Scale::Node(s) => return s.value(norm) as f64,
+            Scale::Patch(p) => return p.plain(norm) as f64,
+            Scale::Own(r) => r,
+        };
+        let mut n = norm.clamp(0., 1.) as f64;
+        if r.steps > 0 {
+            n = (n * r.steps as f64).round() / r.steps as f64;
+        }
+        let v = match r.taper {
+            Taper::Lin => r.min + (r.max - r.min) * n,
+            Taper::Log => r.min * (r.max / r.min).powf(n),
+            Taper::Cube => r.min + (r.max - r.min) * n * n * n,
+        };
+        v.clamp(r.min, r.max)
+    }
+    /// Discrete steps from one end to the other, zero for a continuous control.
+    pub fn steps(&self) -> u32 {
+        match self {
+            Scale::Sound(s) if s.unit == sound::Unit::Switch => 1,
+            Scale::Sound(_) => 0,
+            Scale::Node(s) if s.whole() => (s.max - s.min) as u32,
+            Scale::Node(_) => 0,
+            Scale::Patch(p) if p.whole() => (p.max - p.min) as u32,
+            Scale::Patch(_) => 0,
+            Scale::Own(r) => r.steps,
+        }
+    }
+    /// The value in the parameter's own unit.
+    pub fn show(&self, norm: f32) -> String {
+        let v = self.plain(norm);
+        let r = match self {
+            Scale::Sound(s) => return s.show(v as f32),
+            Scale::Node(s) => return s.show(v as f32),
+            Scale::Patch(p) => return p.show(v as f32),
+            Scale::Own(r) => r,
+        };
+        match r.unit {
+            Unit::Gain if v < 0.001 => "-inf dB".into(),
+            // Avoid printing negative zero at unity.
+            Unit::Gain => format!("{:.1} dB", (200. * v.log10()).round() / 10. + 0.),
+            Unit::Pan => match (v * 100.).round() as i32 {
+                0 => "C".into(),
+                n if n < 0 => format!("{} L", -n),
+                n => format!("{n} R"),
+            },
+            Unit::Switch => if v >= 0.5 { "On" } else { "Off" }.into(),
+            Unit::Percent => format!("{:.0}%", v * 100.),
+            Unit::Db => format!("{v:.1} dB"),
+            Unit::Hz if v >= 1000. => format!("{:.2} kHz", v / 1000.),
+            Unit::Hz => format!("{v:.0} Hz"),
+            Unit::Ms if v >= 1000. => format!("{:.2} s", v / 1000.),
+            Unit::Ms if v >= 100. => format!("{v:.0} ms"),
+            Unit::Ms => format!("{v:.1} ms"),
+            Unit::Beats => format!("{v:.2} beats"),
+            Unit::Ratio => format!("{v:.1}:1"),
+            Unit::Semitones => format!("{v:+.1} st"),
+            Unit::Cents => format!("{:+.0} ct", v),
+            Unit::Number => format!("{v:.3}"),
+        }
+    }
+}
+
+/// What an address resolves to in a project.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Info {
+    /// The device, or the part of the mixer.
+    pub group: String,
+    pub name: String,
+    pub scale: Scale,
+}
+impl Info {
+    pub fn label(&self) -> String {
+        format!("{} • {}", self.group, self.name)
+    }
+}
+
+fn plugin_scale(p: &plugins::Param) -> Scale {
+    Scale::Own(Range {
+        min: p.min,
+        max: p.max,
+        taper: Taper::Lin,
+        unit: Unit::Number,
+        steps: p.steps,
+    })
+}
+fn knob_scale(fx: Fx, knob: Knob) -> Option<(&'static str, Scale)> {
+    use Taper::*;
+    Some(match (fx, knob) {
+        (Fx::Filter, Knob::Amount) => ("Cutoff", range(30., 20000., Log, Unit::Hz)),
+        (Fx::Drive, Knob::Amount) => ("Drive", range(0., 24., Lin, Unit::Db)),
+        (Fx::Delay, Knob::Amount) => ("Time", range(0.0625, 2., Lin, Unit::Beats)),
+        (Fx::Delay, Knob::Feedback) => ("Feedback", range(0., 0.85, Lin, Unit::Percent)),
+        (Fx::Delay, Knob::Mix) => ("Mix", PART),
+        _ => return None,
+    })
+}
+fn response_scale(r: Response) -> (&'static str, Scale) {
+    use Taper::*;
+    match r {
+        Response::Threshold => ("Threshold", range(-60., 0., Lin, Unit::Db)),
+        Response::Ratio => ("Ratio", range(1., 20., Log, Unit::Ratio)),
+        Response::Range => ("Range", range(0., 60., Lin, Unit::Db)),
+        Response::Attack => ("Attack", range(0.1, 200., Log, Unit::Ms)),
+        Response::Release => ("Release", range(1., 2000., Log, Unit::Ms)),
+    }
+}
+fn tone_scale(t: Tone) -> (&'static str, Scale) {
+    use Taper::*;
+    match t {
+        Tone::Attack => ("Attack", range(0., 2000., Cube, Unit::Ms)),
+        Tone::Release => ("Release", range(0., 5000., Cube, Unit::Ms)),
+        Tone::SecondSine => ("Second sine", PART),
+        Tone::Interval => ("Interval", range(-24., 24., Lin, Unit::Semitones)),
+        Tone::PhaseMod => ("Phase mod", PART),
+    }
+}
+/// An instrument setting in milliseconds, semitones or as a share of one.
+pub fn tone(t: Tone, norm: f32) -> f64 {
+    tone_scale(t).1.plain(norm)
+}
+const RESPONSES: [Response; 5] = [
+    Response::Threshold,
+    Response::Ratio,
+    Response::Range,
+    Response::Attack,
+    Response::Release,
+];
+fn place_scale(p: Place) -> (&'static str, Scale) {
+    use Taper::*;
+    match p {
+        Place::Tune => ("Tune", range(-1200., 1200., Lin, Unit::Cents)),
+        Place::Gain => ("Gain", range(-60., 24., Lin, Unit::Db)),
+        Place::Pan => ("Pan", SIDES),
+    }
+}
+/// The instrument of the collection that plays a lane's notes.
+fn patch(l: &Lane) -> Option<&instruments::Patch> {
+    let printed = l.has_appended_audio || l.effect_print.is_some();
+    let s = l.sequence.as_ref().filter(|_| !printed)?;
+    s.patch.as_deref()
+}
+/// The identity of every zone of a sampler, as `device_ids`.
+fn zone_ids(l: &Lane, p: &instruments::Patch) -> Vec<u16> {
+    let used = stored(l).filter_map(|c| match c.param {
+        Param::Zone { zone, .. } => Some(zone),
+        _ => None,
+    });
+    identities(p.zones.iter().map(|z| z.id), used)
+}
+fn zone(l: &Lane, id: u16) -> Option<usize> {
+    let p = patch(l)?;
+    zone_ids(l, p).iter().position(|&z| z == id)
+}
+/// The address of a setting of a sampler's zone, by position.
+pub fn zone_param(l: &Lane, at: usize, place: Place) -> Option<Param> {
+    let zone = *zone_ids(l, patch(l)?).get(at)?;
+    Some(Param::Zone { zone, place })
+}
+/// What a pad of the drum machine is called, or a group of settings.
+fn patch_group(p: &instruments::Patch, i: usize) -> String {
+    let title = p.kind.layout().title(i);
+    match instruments::pad_at(p.kind, i) {
+        Some((pad, _)) => match p.pad_name(pad) {
+            Some(name) => format!("{title} {name}"),
+            None => title.into(),
+        },
+        None => title.into(),
+    }
+}
+/// A knob is called after what it does for the sound on its pad.
+fn patch_name(p: &instruments::Patch, i: usize) -> Option<String> {
+    let knob = instruments::pad_at(p.kind, i).and_then(|(pad, k)| {
+        let knob = instruments::knob_at(k)?;
+        Some(p.pad_knobs(pad)[knob])
+    });
+    match knob {
+        Some("-") => None,
+        Some(name) => Some(name.into()),
+        None => Some(p.kind.layout().param(i).name.into()),
+    }
+}
+/// What the lane's own instrument reacts to.
+fn tones(l: &Lane) -> &'static [Tone] {
+    let printed = l.has_appended_audio || l.effect_print.is_some();
+    match l.sequence.as_ref().filter(|_| !printed) {
+        None => &[],
+        Some(s) => match s.instrument {
+            Instrument::Patch => &[],
+            Instrument::Synth => &[
+                Tone::Attack,
+                Tone::Release,
+                Tone::SecondSine,
+                Tone::Interval,
+                Tone::PhaseMod,
+            ],
+            Instrument::Drums => &[Tone::Release],
+            Instrument::Sampler => &[Tone::Attack, Tone::Release],
+        },
+    }
+}
+
+/// The identity of every device in a chain. Devices get one stored when they
+/// are first automated; until then it follows from their place.
+fn device_ids(l: &Lane) -> Vec<u16> {
+    let used = stored(l).filter_map(|c| match c.param {
+        Param::Insert { device, .. } => Some(device),
+        _ => None,
+    });
+    identities(l.chain.iter().map(|d| d.id), used)
+}
+fn identities(ids: impl Iterator<Item = u16> + Clone, used: impl Iterator<Item = u16>) -> Vec<u16> {
+    let mut last = ids.clone().chain(used).max().unwrap_or(0);
+    ids.map(|id| {
+        if id == 0 {
+            last = last.saturating_add(1);
+            last
+        } else {
+            id
+        }
+    })
+    .collect()
+}
+/// Every clip a lane can play, in the arrangement and in its slots.
+fn played(l: &Lane) -> impl Iterator<Item = &Clip> {
+    l.clips.iter().chain(l.slots.iter().flatten().flatten())
+}
+/// Every curve stored with a lane and its clips.
+fn stored(l: &Lane) -> impl Iterator<Item = &Curve> {
+    l.curves.iter().chain(played(l).flat_map(|c| &c.curves))
+}
+/// The devices of a chain with their identities.
+pub(super) fn devices(l: &Lane) -> impl Iterator<Item = (u16, &crate::session::Device)> {
+    device_ids(l).into_iter().zip(&l.chain)
+}
+/// Store the identity of the device an address names, so that it lasts.
+pub fn settle(s: &mut Session, owner: Owner, param: &Param) {
+    if let (Owner::Track(i), Param::Zone { zone, .. }) = (owner.host(), param) {
+        let Some(t) = s.tracks.get_mut(i) else {
+            return;
+        };
+        let ids = patch(&t.lane).map(|p| zone_ids(&t.lane, p));
+        let ids = ids.filter(|ids| ids.contains(zone)).unwrap_or_default();
+        let patch = t.lane.sequence.as_mut().and_then(|s| s.patch.as_mut());
+        for (z, id) in patch.into_iter().flat_map(|p| &mut p.zones).zip(ids) {
+            z.id = id;
+        }
+    }
+    if let (Owner::Track(i), Param::Insert { device, .. }) = (owner.host(), param) {
+        let Some(t) = s.tracks.get_mut(i) else {
+            return;
+        };
+        let ids = device_ids(&t.lane);
+        if ids.contains(device) {
+            for (d, id) in t.lane.chain.iter_mut().zip(ids) {
+                d.id = id;
+            }
+        }
+    }
+}
+/// The device an address names. Zero is the single quick insert of old.
+fn device(l: &Lane, id: u16) -> Option<usize> {
+    device_ids(l).iter().position(|&d| d == id)
+}
+
+fn sound_info(patch: &sound::Patch, word: &str, id: u16, kind: sound::Kind, k: u8) -> Option<Info> {
+    let at = patch.index_of(id)?;
+    let m = patch.module(at).filter(|m| m.kind == kind)?;
+    let spec = m.kind.specs().get(k as usize)?;
+    Some(Info {
+        group: format!("{word} {} {}", at + 1, kind.name()),
+        name: spec.name.into(),
+        scale: Scale::Sound(spec),
+    })
+}
+fn send_info(s: &Session, sends: &[routing::Send], bus: u16) -> Option<Info> {
+    sends.iter().find(|x| x.bus == bus)?;
+    Some(Info {
+        group: "Sends".into(),
+        name: format!("To {}", s.routing.bus(bus)?.name),
+        scale: FADER,
+    })
+}
+
+/// Describe a parameter, or None once it no longer exists.
+pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
+    if matches!(owner, Owner::Clip(..)) && param.strip() {
+        return None;
+    }
+    let owner = owner.host();
+    let of = |group: &str, name: &str, scale| {
+        Some(Info {
+            group: group.into(),
+            name: name.into(),
+            scale,
+        })
+    };
+    let l = match owner {
+        Owner::Track(i) | Owner::Clip(i, _) => &s.tracks.get(i)?.lane,
+        Owner::Bus(id) => {
+            let b = s.routing.bus(id)?;
+            return match param {
+                Param::Volume => of("Mixer", "Volume", FADER),
+                Param::Balance => of("Mixer", "Pan", SIDES),
+                Param::Mute => of("Mixer", "Mute", SWITCH),
+                Param::Send(to) => send_info(s, &b.sends, *to),
+                Param::Sidechain(r) => {
+                    let (name, scale) = response_scale(*r);
+                    of("Sidechain", name, scale)
+                }
+                Param::Module {
+                    module,
+                    kind,
+                    param,
+                } => sound_info(&b.effects, "Effect", *module, *kind, *param),
+                Param::Macro(n) if *n < 4 => of("Effects", &format!("Macro {}", n + 1), PART),
+                _ => None,
+            };
+        }
+    };
+    match param {
+        Param::Gain => of("Envelope", "Gain", FADER),
+        Param::Pan => of("Envelope", "Pan", SIDES),
+        Param::Volume => of("Mixer", "Volume", FADER),
+        Param::Balance => of("Mixer", "Pan", SIDES),
+        Param::Mute => of("Mixer", "Mute", SWITCH),
+        Param::Room => of("Sends", "Room", PART),
+        Param::Tremolo => of("Motion", "Tremolo", PART),
+        Param::AutoPan => of("Motion", "Auto pan", PART),
+        Param::Send(bus) => send_info(s, &l.routing.sends, *bus),
+        Param::Sidechain(r) => {
+            let (name, scale) = response_scale(*r);
+            of("Sidechain", name, scale)
+        }
+        Param::Insert {
+            device: id,
+            fx,
+            knob,
+        } => {
+            let (name, scale) = knob_scale(*fx, *knob)?;
+            if *id == 0 {
+                let quick = l.fx == *fx && *fx == Fx::Filter;
+                return quick.then(|| of("Quick filter", name, scale))?;
+            }
+            let at = device(l, *id).filter(|&i| l.chain[i].fx == *fx)?;
+            of(&format!("Device {} {fx:?}", at + 1), name, scale)
+        }
+        Param::Module {
+            module,
+            kind,
+            param,
+        } => sound_info(&l.sound, "Sound", *module, *kind, *param),
+        Param::Macro(n) if *n < 4 => of("Sound", &format!("Macro {}", n + 1), PART),
+        Param::Macro(_) => None,
+        Param::Node { node, kind, param } => {
+            let at = l.modular.index_of(*node)?;
+            let n = Some(&l.modular.nodes[at]).filter(|n| n.kind == *kind)?;
+            let spec = n.kind.info().params.get(*param as usize)?;
+            of(
+                &format!("Patch {} {}", at + 1, kind.name()),
+                spec.name,
+                Scale::Node(spec),
+            )
+        }
+        Param::Instrument(t) => {
+            tones(l).iter().find(|x| *x == t)?;
+            let (name, scale) = tone_scale(*t);
+            of("Instrument", name, scale)
+        }
+        Param::Patch { kind, id } => {
+            let p = patch(l).filter(|p| p.kind == *kind)?;
+            let i = kind.layout().find(id)?;
+            // A knob without a use on its pad keeps its letter.
+            let name = patch_name(p, i);
+            let name = name.as_deref().unwrap_or(kind.layout().param(i).name);
+            of(
+                &patch_group(p, i),
+                name,
+                Scale::Patch(kind.layout().param(i)),
+            )
+        }
+        Param::Zone { zone: id, place } => {
+            let at = zone(l, *id)?;
+            let z = &patch(l)?.zones[at];
+            let (name, scale) = place_scale(*place);
+            of(
+                format!("Zone {} {}", at + 1, z.name).trim_end(),
+                name,
+                scale,
+            )
+        }
+        Param::Plugin { plugin, id } => {
+            let host = l.plugin.as_ref().filter(|p| p.id() == plugin)?;
+            let p = host.params().iter().find(|p| p.id == *id)?;
+            of(&host.name(), &p.name, plugin_scale(p))
+        }
+    }
+}
+
+/// Every parameter of a track or bus in signal order.
+pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
+    if let Owner::Clip(..) = owner {
+        let mut out = list(s, owner.host());
+        out.retain(|p| !p.strip());
+        return out;
+    }
+    let mut out = vec![];
+    fn sends(out: &mut Vec<Param>, sends: &[routing::Send]) {
+        out.extend(sends.iter().map(|s| Param::Send(s.bus)));
+    }
+    fn modules(out: &mut Vec<Param>, p: &sound::Patch) {
+        for m in (0..p.len()).filter_map(|i| p.module(i)) {
+            out.extend((0..m.params.len()).map(|k| Param::Module {
+                module: m.id,
+                kind: m.kind,
+                param: k as u8,
+            }));
+        }
+        if !p.is_empty() {
+            out.extend((0..4).map(Param::Macro));
+        }
+    }
+    match owner {
+        Owner::Bus(id) => {
+            let Some(b) = s.routing.bus(id) else {
+                return out;
+            };
+            out.extend([Param::Volume, Param::Balance, Param::Mute]);
+            sends(&mut out, &b.sends);
+            out.extend(RESPONSES.map(Param::Sidechain));
+            modules(&mut out, &b.effects);
+        }
+        Owner::Track(i) | Owner::Clip(i, _) => {
+            let Some(l) = s.tracks.get(i).map(|t| &t.lane) else {
+                return out;
+            };
+            out.extend([
+                Param::Gain,
+                Param::Pan,
+                Param::Volume,
+                Param::Balance,
+                Param::Mute,
+                Param::Room,
+            ]);
+            sends(&mut out, &l.routing.sends);
+            out.extend([Param::Tremolo, Param::AutoPan]);
+            out.extend(tones(l).iter().copied().map(Param::Instrument));
+            if let Some(p) = patch(l) {
+                // Pads without a sound come once they have one.
+                let used = |i: &usize| {
+                    let pad = instruments::pad_at(p.kind, *i);
+                    pad.is_none_or(|(pad, _)| p.pad_name(pad).is_some())
+                        && patch_name(p, *i).is_some()
+                };
+                let layout = p.kind.layout();
+                out.extend((0..layout.len()).filter(used).map(|i| Param::Patch {
+                    kind: p.kind,
+                    id: layout.id(i),
+                }));
+                let zones = zone_ids(l, p).into_iter();
+                out.extend(
+                    zones.flat_map(|zone| Place::ALL.map(|place| Param::Zone { zone, place })),
+                );
+            }
+            if let Some(p) = &l.plugin {
+                out.extend(p.params().iter().map(|x| Param::Plugin {
+                    plugin: p.id().into(),
+                    id: x.id,
+                }));
+            }
+            for n in &l.modular.nodes {
+                out.extend((0..n.params.len()).map(|k| Param::Node {
+                    node: n.id,
+                    kind: n.kind,
+                    param: k as u8,
+                }));
+            }
+            modules(&mut out, &l.sound);
+            let quick = (l.fx == Fx::Filter).then_some((0, Fx::Filter));
+            let chain = device_ids(l).into_iter().zip(l.chain.iter().map(|d| d.fx));
+            for (device, fx) in quick.into_iter().chain(chain) {
+                let knobs = [Knob::Amount, Knob::Feedback, Knob::Mix];
+                let knobs = knobs.into_iter().filter(|k| knob_scale(fx, *k).is_some());
+                out.extend(knobs.map(|knob| Param::Insert { device, fx, knob }));
+            }
+            out.extend(RESPONSES.map(Param::Sidechain));
+        }
+    }
+    out
+}
+
+fn response_of(d: &routing::Dynamics, r: Response) -> f32 {
+    match r {
+        Response::Threshold => d.threshold_db,
+        Response::Ratio => d.ratio,
+        Response::Range => d.range_db,
+        Response::Attack => d.attack_ms,
+        Response::Release => d.release_ms,
+    }
+}
+/// A sidechain setting in its own unit.
+pub(super) fn response(r: Response, norm: f32) -> f32 {
+    response_scale(r).1.plain(norm) as f32
+}
+pub(super) fn response_mut(d: &mut routing::Dynamics, r: Response) -> &mut f32 {
+    match r {
+        Response::Threshold => &mut d.threshold_db,
+        Response::Ratio => &mut d.ratio,
+        Response::Range => &mut d.range_db,
+        Response::Attack => &mut d.attack_ms,
+        Response::Release => &mut d.release_ms,
+    }
+}
+
+/// Where the control itself stands, 0 to 1, whatever its curve does.
+pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
+    let scale = info(s, owner, param)?.scale;
+    let sound = |p: &sound::Patch, id: u16, k: u8| {
+        let m = p.module(p.index_of(id)?)?;
+        m.params.get(k as usize).map(|v| *v as f64)
+    };
+    let send = |sends: &[routing::Send], bus: u16| {
+        let s = sends.iter().find(|s| s.bus == bus)?;
+        Some(s.level as f64)
+    };
+    let plain = match owner {
+        Owner::Bus(id) => {
+            let b = s.routing.bus(id)?;
+            match param {
+                Param::Volume => b.gain as f64,
+                Param::Balance => b.pan as f64,
+                Param::Mute => b.mute.into(),
+                Param::Send(to) => send(&b.sends, *to)?,
+                Param::Sidechain(r) => response_of(&b.dynamics, *r) as f64,
+                Param::Module { module, param, .. } => sound(&b.effects, *module, *param)?,
+                Param::Macro(n) => b.effects.macros[*n as usize] as f64,
+                _ => return None,
+            }
+        }
+        Owner::Track(i) | Owner::Clip(i, _) => {
+            let l = &s.tracks.get(i)?.lane;
+            match param {
+                Param::Gain => 1.,
+                Param::Pan => 0.,
+                Param::Volume => l.volume,
+                Param::Balance => l.pan,
+                Param::Mute => l.mute.into(),
+                Param::Room => l.send,
+                Param::Tremolo => l.depth as f64,
+                Param::AutoPan => l.pan_depth as f64,
+                Param::Send(to) => send(&l.routing.sends, *to)?,
+                Param::Sidechain(r) => response_of(&l.routing.dynamics, *r) as f64,
+                Param::Insert { device: 0, .. } => l.cutoff,
+                Param::Insert {
+                    device: id, knob, ..
+                } => {
+                    let d = &l.chain[device(l, *id)?];
+                    match knob {
+                        Knob::Amount => d.amount,
+                        Knob::Feedback => d.feedback / 100.,
+                        Knob::Mix => d.mix / 100.,
+                    }
+                }
+                Param::Module { module, param, .. } => sound(&l.sound, *module, *param)?,
+                Param::Macro(n) => l.sound.macros[*n as usize] as f64,
+                Param::Node { node, param, .. } => {
+                    let n = &l.modular.nodes[l.modular.index_of(*node)?];
+                    *n.params.get(*param as usize)? as f64
+                }
+                Param::Instrument(t) => {
+                    let s = l.sequence.as_ref()?;
+                    match t {
+                        Tone::Attack => s.attack.into(),
+                        Tone::Release => s.release.into(),
+                        Tone::SecondSine => s.osc_mix as f64 / 100.,
+                        Tone::Interval => s.osc_interval.into(),
+                        Tone::PhaseMod => s.fm as f64 / 100.,
+                    }
+                }
+                Param::Patch { id, .. } => patch(l)?.get(id)? as f64,
+                Param::Zone { zone: id, place } => {
+                    let z = &patch(l)?.zones[zone(l, *id)?];
+                    match place {
+                        Place::Tune => z.cents.into(),
+                        Place::Gain => z.gain.into(),
+                        Place::Pan => z.pan.into(),
+                    }
+                }
+                Param::Plugin { id, .. } => {
+                    let p = l.plugin.as_ref()?.params();
+                    p.iter().find(|p| p.id == *id)?.value
+                }
+            }
+        }
+    };
+    Some(scale.norm(plain))
+}
+
+/// Where a control is kept.
+enum Slot<'a> {
+    Double(&'a mut f64),
+    /// In hundredths.
+    Percent(&'a mut f64),
+    Single(&'a mut f32),
+    Switch(&'a mut bool),
+    Word(&'a mut u16),
+    Share(&'a mut u8),
+    Signed(&'a mut i8),
+    Cents(&'a mut i16),
+    Patch(&'a mut instruments::Patch, usize),
+    Plugin(&'a mut plugins::Plugin, u32),
+}
+impl Slot<'_> {
+    fn put(self, v: f64) -> Result<()> {
+        match self {
+            Slot::Double(x) => *x = v,
+            Slot::Percent(x) => *x = v * 100.,
+            Slot::Single(x) => *x = v as f32,
+            Slot::Switch(x) => *x = v >= 0.5,
+            Slot::Word(x) => *x = v.round() as u16,
+            Slot::Share(x) => *x = (v * 100.).round() as u8,
+            Slot::Signed(x) => *x = v.round() as i8,
+            Slot::Cents(x) => *x = v.round() as i16,
+            Slot::Patch(p, i) => p.put(i, v as f32),
+            Slot::Plugin(p, id) => p.set(id, v)?,
+        }
+        Ok(())
+    }
+    /// Take over the very number another one has.
+    fn copy(self, from: Slot) {
+        match (self, from) {
+            (Slot::Double(a), Slot::Double(b)) => *a = *b,
+            (Slot::Percent(a), Slot::Percent(b)) => *a = *b,
+            (Slot::Single(a), Slot::Single(b)) => *a = *b,
+            (Slot::Switch(a), Slot::Switch(b)) => *a = *b,
+            (Slot::Word(a), Slot::Word(b)) => *a = *b,
+            (Slot::Share(a), Slot::Share(b)) => *a = *b,
+            (Slot::Signed(a), Slot::Signed(b)) => *a = *b,
+            (Slot::Cents(a), Slot::Cents(b)) => *a = *b,
+            (Slot::Patch(a, i), Slot::Patch(b, _)) => a.put(i, b.at(i)),
+            (Slot::Plugin(a, id), Slot::Plugin(b, _)) => {
+                if let Some(p) = b.params().iter().find(|p| p.id == id) {
+                    let _ = a.set(id, p.value);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+fn module_slot(p: &mut sound::Patch, id: u16, k: u8) -> Option<Slot<'_>> {
+    let at = p.index_of(id)?;
+    let m = p.module_mut(at)?;
+    m.params.get_mut(k as usize).map(Slot::Single)
+}
+fn send_slot(sends: &mut [routing::Send], bus: u16) -> Option<Slot<'_>> {
+    let s = sends.iter_mut().find(|s| s.bus == bus)?;
+    Some(Slot::Single(&mut s.level))
+}
+fn bus_slot<'a>(b: &'a mut routing::Bus, param: &Param) -> Option<Slot<'a>> {
+    Some(match param {
+        Param::Volume => Slot::Single(&mut b.gain),
+        Param::Balance => Slot::Single(&mut b.pan),
+        Param::Mute => Slot::Switch(&mut b.mute),
+        Param::Send(to) => return send_slot(&mut b.sends, *to),
+        Param::Sidechain(r) => Slot::Single(response_mut(&mut b.dynamics, *r)),
+        Param::Module { module, param, .. } => {
+            return module_slot(&mut b.effects, *module, *param);
+        }
+        Param::Macro(n) => Slot::Single(b.effects.macros.get_mut(*n as usize)?),
+        _ => return None,
+    })
+}
+fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
+    Some(match param {
+        Param::Gain | Param::Pan => return None,
+        Param::Volume => Slot::Double(&mut l.volume),
+        Param::Balance => Slot::Double(&mut l.pan),
+        Param::Mute => Slot::Switch(&mut l.mute),
+        Param::Room => Slot::Double(&mut l.send),
+        Param::Tremolo => Slot::Single(&mut l.depth),
+        Param::AutoPan => Slot::Single(&mut l.pan_depth),
+        Param::Send(to) => return send_slot(&mut l.routing.sends, *to),
+        Param::Sidechain(r) => Slot::Single(response_mut(&mut l.routing.dynamics, *r)),
+        Param::Insert { device: 0, .. } => Slot::Double(&mut l.cutoff),
+        Param::Insert {
+            device: id, knob, ..
+        } => {
+            let at = device(l, *id)?;
+            let d = &mut l.chain[at];
+            match knob {
+                Knob::Amount => Slot::Double(&mut d.amount),
+                Knob::Feedback => Slot::Percent(&mut d.feedback),
+                Knob::Mix => Slot::Percent(&mut d.mix),
+            }
+        }
+        Param::Module { module, param, .. } => {
+            return module_slot(&mut l.sound, *module, *param);
+        }
+        Param::Macro(n) => Slot::Single(l.sound.macros.get_mut(*n as usize)?),
+        Param::Node { node, param, .. } => {
+            let at = l.modular.index_of(*node)?;
+            Slot::Single(l.modular.nodes[at].params.get_mut(*param as usize)?)
+        }
+        Param::Instrument(t) => {
+            let s = l.sequence.as_mut()?;
+            match t {
+                Tone::Attack => Slot::Word(&mut s.attack),
+                Tone::Release => Slot::Word(&mut s.release),
+                Tone::SecondSine => Slot::Share(&mut s.osc_mix),
+                Tone::Interval => Slot::Signed(&mut s.osc_interval),
+                Tone::PhaseMod => Slot::Share(&mut s.fm),
+            }
+        }
+        Param::Patch { kind, id } => {
+            let p = l.sequence.as_mut()?.patch.as_mut()?;
+            Slot::Patch(p, kind.layout().find(id)?)
+        }
+        Param::Zone { zone: id, place } => {
+            let at = zone(l, *id)?;
+            let z = &mut l.sequence.as_mut()?.patch.as_mut()?.zones[at];
+            match place {
+                Place::Tune => Slot::Cents(&mut z.cents),
+                Place::Gain => Slot::Single(&mut z.gain),
+                Place::Pan => Slot::Single(&mut z.pan),
+            }
+        }
+        Param::Plugin { id, .. } => Slot::Plugin(l.plugin.as_mut()?, *id),
+    })
+}
+
+/// Move the control itself. The envelopes have none.
+///
+/// Instrument settings are rendered into the track's audio, so the caller has
+/// to render the sequence again before a change to one is heard.
+pub fn write(s: &mut Session, owner: Owner, param: &Param, norm: f32) -> Result<()> {
+    let scale = info(s, owner, param)
+        .context("This parameter no longer exists")?
+        .scale;
+    ensure!(norm.is_finite(), "Parameters must be finite");
+    settle(s, owner, param);
+    let slot = match owner {
+        Owner::Track(i) | Owner::Clip(i, _) => lane_slot(&mut s.tracks[i].lane, param),
+        Owner::Bus(id) => {
+            let at = s.routing.index(id).context("Choose a bus")?;
+            bus_slot(&mut s.routing.buses[at], param)
+        }
+    };
+    slot.map_or(Ok(()), |x| x.put(scale.plain(norm)))
+}
+/// Give one control the exact setting it has in another session.
+pub fn restore(s: &mut Session, from: &Session, owner: Owner, param: &Param) {
+    match owner {
+        Owner::Track(i) | Owner::Clip(i, _) => {
+            let (Some(to), Some(t)) = (s.tracks.get_mut(i), from.tracks.get(i)) else {
+                return;
+            };
+            let mut old = t.lane.clone();
+            if let (Some(a), Some(b)) = (lane_slot(&mut to.lane, param), lane_slot(&mut old, param))
+            {
+                a.copy(b);
+            }
+        }
+        Owner::Bus(id) => {
+            let (Some(at), Some(b)) = (s.routing.index(id), from.routing.bus(id)) else {
+                return;
+            };
+            let mut old = b.clone();
+            let to = &mut s.routing.buses[at];
+            if let (Some(a), Some(b)) = (bus_slot(to, param), bus_slot(&mut old, param)) {
+                a.copy(b);
+            }
+        }
+    }
+}
+/// Set the knob of a device in a copy of a lane, for showing it.
+pub fn set_device(l: &mut Lane, param: &Param, norm: f32) {
+    if let Param::Insert { fx, knob, .. } = param {
+        if let (Some((_, scale)), Some(slot)) = (knob_scale(*fx, *knob), lane_slot(l, param)) {
+            let _ = slot.put(scale.plain(norm));
+        }
+    }
+}
+/// The address of a knob on a device of the chain, by position.
+pub fn device_param(l: &Lane, at: usize, knob: Knob) -> Option<Param> {
+    let fx = l.chain.get(at)?.fx;
+    knob_scale(fx, knob)?;
+    Some(Param::Insert {
+        device: device_ids(l)[at],
+        fx,
+        knob,
+    })
+}
+
+// ------------------------------------------------------------------ storage
+
+/// Curves stored with a track or bus, without the two older envelopes.
+pub fn curves(s: &Session, owner: Owner) -> &[Curve] {
+    match owner {
+        Owner::Track(i) => s.tracks.get(i).map_or(&[], |t| &t.lane.curves),
+        Owner::Bus(id) => s.routing.bus(id).map_or(&[], |b| &b.curves),
+        Owner::Clip(i, j) => {
+            let clip = s.tracks.get(i).and_then(|t| t.lane.clips.get(j));
+            clip.map_or(&[], |c| &c.curves)
+        }
+    }
+}
+fn curves_mut(s: &mut Session, owner: Owner) -> Option<&mut Vec<Curve>> {
+    match owner {
+        Owner::Track(i) => s.tracks.get_mut(i).map(|t| &mut t.lane.curves),
+        Owner::Bus(id) => {
+            let at = s.routing.index(id)?;
+            Some(&mut s.routing.buses[at].curves)
+        }
+        Owner::Clip(i, j) => Some(&mut s.tracks.get_mut(i)?.lane.clips.get_mut(j)?.curves),
+    }
+}
+/// The older envelope fields as points.
+fn older(l: &Lane, param: &Param) -> Vec<Point> {
+    let shape = if l.stepped {
+        Shape::Hold
+    } else {
+        Shape::Linear
+    };
+    let (points, scale) = match param {
+        Param::Gain => (&l.automation, FADER),
+        _ => (&l.pan_curve, SIDES),
+    };
+    points
+        .iter()
+        .map(|&(at, v)| Point::new(at, scale.norm(v as f64), shape))
+        .collect()
+}
+/// The part of a clip's curve that the clip shows, in source frames. The
+/// curve is cut where it goes on beyond one end, or at both ends if asked.
+fn shown(c: &Clip, points: &[Point], ends: bool) -> Vec<Point> {
+    let (first, last) = (c.offset, c.offset + c.len.max(1) - 1);
+    let mut out = points.to_vec();
+    if ends || points.first().is_some_and(|p| p.at < first) {
+        cut(&mut out, first);
+    }
+    if ends || points.last().is_some_and(|p| p.at > last) {
+        cut(&mut out, last);
+    }
+    out.retain(|p| (first..=last).contains(&p.at));
+    out
+}
+/// A clip's curves for other source frames, as after a stretch: every point
+/// goes where its sound went. `f` is only asked about frames the clip shows,
+/// and never goes back.
+pub fn remap(c: &Clip, f: impl Fn(u64) -> u64) -> Vec<Curve> {
+    let mut out = c.curves.clone();
+    for curve in &mut out {
+        let mut points = shown(c, &curve.points, false);
+        points.iter_mut().for_each(|p| p.at = f(p.at));
+        points.dedup_by_key(|p| p.at);
+        curve.points = points;
+    }
+    out
+}
+/// The same for a clip that turned around: `f` gives the frame where each one
+/// plays now, and never goes forward.
+pub fn mirror(c: &Clip, f: impl Fn(u64) -> u64) -> Vec<Curve> {
+    let mut out = c.curves.clone();
+    for curve in &mut out {
+        curve.points = turned(&shown(c, &curve.points, false), &f);
+    }
+    out
+}
+/// Points in the opposite order, with every way between two of them walked
+/// from its other end.
+fn turned(points: &[Point], f: impl Fn(u64) -> u64) -> Vec<Point> {
+    let mut out: Vec<Point> = Vec::with_capacity(points.len());
+    for (i, p) in points.iter().enumerate().rev() {
+        let at = f(p.at);
+        let before = i.checked_sub(1).map(|j| points[j]);
+        let shape = match before.map_or(p.shape, |b| b.shape) {
+            Shape::Curve(c) => Shape::bent(-c),
+            shape => shape,
+        };
+        out.push(Point::new(at, p.value, shape));
+        // A held value stood before its step and now follows it.
+        let stands = |b: &Point| b.shape == Shape::Hold && b.value != p.value;
+        if let Some(b) = before.filter(|b| stands(b) && f(b.at) > at + 1) {
+            out.push(Point::new(at + 1, b.value, Shape::Hold));
+        }
+    }
+    out.dedup_by_key(|p| p.at);
+    out
+}
+/// The curves of one clip that takes the place of everything a track's clips
+/// do between two frames. It begins at frame `at` of its source and sounds the
+/// same: where one of the old clips had a curve and another had none, the new
+/// one repeats what the track's own curve or control gives there.
+pub fn gathered(s: &Session, track: usize, (from, to): (u64, u64), at: u64) -> Vec<Curve> {
+    let Some(l) = s.tracks.get(track).map(|t| &t.lane) else {
+        return vec![];
+    };
+    let inside = |c: &&Clip| !c.silent && !c.trails() && c.start < to && c.end() > from;
+    let clips: Vec<&Clip> = l.clips.iter().filter(inside).collect();
+    let mut out: Vec<Curve> = vec![];
+    for curve in clips.iter().flat_map(|c| &c.curves) {
+        if curve.points.is_empty() || out.iter().any(|x| x.param == curve.param) {
+            continue;
+        }
+        let mut points = laid(s, track, &curve.param).unwrap_or_else(|| {
+            // Nothing takes this parameter now, but its points are kept.
+            let own = clips.iter().filter_map(|c| {
+                let x = c.curves.iter().find(|x| x.param == curve.param)?;
+                Some((c, shown(c, &x.points, true)))
+            });
+            let mut all: Vec<Point> = own
+                .flat_map(|(c, points)| {
+                    let place = |p: Point| Point {
+                        at: c.start + p.at - c.offset,
+                        ..p
+                    };
+                    points.into_iter().map(place)
+                })
+                .collect();
+            all.sort_by_key(|p| p.at);
+            all.dedup_by_key(|p| p.at);
+            all
+        });
+        cut(&mut points, from);
+        cut(&mut points, to - 1);
+        points.retain(|p| (from..to).contains(&p.at));
+        points.iter_mut().for_each(|p| p.at = at + p.at - from);
+        out.push(Curve {
+            points,
+            ..curve.clone()
+        });
+    }
+    out
+}
+/// End one stretch of points where the next one begins on the frame after. A
+/// step between them is a held one, so it is crossed softly.
+fn join(points: &mut [Point], next: &[Point]) {
+    if let (Some(a), Some(b)) = (points.last_mut(), next.first()) {
+        let step = (a.value - b.value).abs() > STEP;
+        a.shape = if step { Shape::Hold } else { Shape::Linear };
+    }
+}
+/// A track's curve with those of its clips laid over it, if any has one.
+fn laid(s: &Session, track: usize, param: &Param) -> Option<Vec<Point>> {
+    let l = &s.tracks.get(track)?.lane;
+    let mut clips = l
+        .clips
+        .iter()
+        .filter(|c| !c.silent && c.len > 0 && !c.trails())
+        .filter_map(|c| {
+            let curve = c.curves.iter().find(|x| x.param == *param)?;
+            (!curve.points.is_empty()).then_some((c, curve))
+        })
+        .peekable();
+    clips.peek()?;
+    let owner = Owner::Track(track);
+    let rest = read(s, owner, param)?;
+    let mut out = points(s, owner, param).unwrap_or_default();
+    for (c, curve) in clips {
+        if out.is_empty() {
+            out.push(Point::new(c.start.max(1) - 1, rest, Shape::Linear));
+        }
+        // Clips mostly come in order, so what lies after one is short.
+        let head = c.start.checked_sub(1).and_then(|at| cut(&mut out, at));
+        let after = cut(&mut out, c.end()).unwrap_or(out.len());
+        let tail = out.split_off(after);
+        out.truncate(head.map_or(0, |i| i + 1));
+        let mut inner = shown(c, &curve.points, true);
+        for p in &mut inner {
+            p.at = c.start + p.at - c.offset;
+        }
+        join(&mut out, &inner);
+        join(&mut inner, &tail);
+        out.extend(inner);
+        out.extend(tail);
+    }
+    Some(out)
+}
+/// The points of a curve, or None if there is no such curve. A track always
+/// has its gain and pan envelopes. Times are on the timeline, whoever has it.
+pub fn points(s: &Session, owner: Owner, param: &Param) -> Option<Vec<Point>> {
+    if let Owner::Clip(i, j) = owner {
+        let c = s.tracks.get(i)?.lane.clips.get(j)?;
+        let curve = c.curves.iter().find(|x| x.param == *param)?;
+        let mut out = shown(c, &curve.points, false);
+        for p in &mut out {
+            p.at = c.start + p.at - c.offset;
+        }
+        return Some(out);
+    }
+    if let Some(c) = curves(s, owner).iter().find(|c| c.param == *param) {
+        return Some(c.points.clone());
+    }
+    match owner {
+        Owner::Track(i) if param.envelope() => Some(older(&s.tracks.get(i)?.lane, param)),
+        _ => None,
+    }
+}
+/// Store a curve, adding it if needed.
+pub fn store(s: &mut Session, owner: Owner, param: &Param, mut points: Vec<Point>) -> Result<()> {
+    if let Owner::Clip(i, j) = owner {
+        ensure!(!param.strip(), "The mixer's curves belong to the track");
+        let clip = s.tracks.get(i).and_then(|t| t.lane.clips.get(j));
+        let c = clip.context("Select a clip")?;
+        let old = c.curves.iter().find(|x| x.param == *param);
+        // What the clip does not show stays as it is.
+        let range = c.offset..c.offset + c.len;
+        points.retain(|p| (c.start..c.end()).contains(&p.at));
+        for p in &mut points {
+            p.at = c.offset + p.at - c.start;
+        }
+        let hidden = old.iter().flat_map(|c| &c.points);
+        points.extend(hidden.filter(|p| !range.contains(&p.at)));
+        points.sort_by_key(|p| p.at);
+    }
+    if let (Owner::Track(i), true) = (owner, param.envelope()) {
+        let l = &mut s.tracks.get_mut(i).context("Choose a track")?.lane;
+        if store_older(l, param, &points) {
+            l.curves.retain(|c| c.param != *param);
+            return Ok(());
+        }
+        match param {
+            Param::Gain => l.automation.clear(),
+            _ => l.pan_curve.clear(),
+        }
+    }
+    settle(s, owner, param);
+    let label = info(s, owner, param).map(|i| i.label());
+    let list = curves_mut(s, owner).context("Choose a track or bus")?;
+    match list.iter_mut().find(|c| c.param == *param) {
+        Some(c) => {
+            c.points = points;
+            if let Some(label) = label {
+                c.label = label;
+            }
+        }
+        None => {
+            ensure!(
+                list.len() < MAX_CURVES,
+                "This is as many curves as fit here"
+            );
+            let label = label.context("This parameter no longer exists")?;
+            list.push(Curve {
+                param: param.clone(),
+                label: label.chars().take(200).collect(),
+                points,
+            });
+        }
+    }
+    Ok(())
+}
+/// Use the older fields if they can say the same thing: both envelopes share
+/// one switch between straight and held.
+fn store_older(l: &mut Lane, param: &Param, points: &[Point]) -> bool {
+    let other = match param {
+        Param::Gain => l.pan_curve.len(),
+        _ => l.automation.len(),
+    };
+    // The last point leads nowhere, so its shape only matters on its own.
+    let (Some(last), lead) = (points.last(), &points[..points.len().saturating_sub(1)]) else {
+        match param {
+            Param::Gain => l.automation.clear(),
+            _ => l.pan_curve.clear(),
+        }
+        return true;
+    };
+    let shape = match lead.first() {
+        Some(p) => p.shape,
+        None if other > 1 => {
+            if l.stepped {
+                Shape::Hold
+            } else {
+                Shape::Linear
+            }
+        }
+        None => last.shape,
+    };
+    let stepped = shape == Shape::Hold;
+    if matches!(shape, Shape::Curve(_))
+        || lead.iter().any(|p| p.shape != shape)
+        || (other > 1 && stepped != l.stepped)
+    {
+        return false;
+    }
+    let (list, scale) = match param {
+        Param::Gain => (&mut l.automation, FADER),
+        _ => (&mut l.pan_curve, SIDES),
+    };
+    let old = std::mem::take(list);
+    *list = points
+        .iter()
+        .map(|p| {
+            // Keep the exact old number where nothing moved.
+            let same = old
+                .binary_search_by_key(&p.at, |o| o.0)
+                .ok()
+                .map(|i| old[i].1)
+                .filter(|v| scale.norm(*v as f64) == p.value);
+            // New numbers are kept short, as they always were.
+            let plain = (scale.plain(p.value) * 1e6).round() / 1e6;
+            (p.at, same.unwrap_or(plain as f32))
+        })
+        .collect();
+    l.stepped = stepped;
+    true
+}
+/// Drop a curve. The envelopes stay, but empty.
+pub fn remove(s: &mut Session, owner: Owner, param: &Param) {
+    if let Some(list) = curves_mut(s, owner) {
+        list.retain(|c| c.param != *param);
+    }
+    if let (Owner::Track(i), true) = (owner, param.envelope()) {
+        if let Some(t) = s.tracks.get_mut(i) {
+            match param {
+                Param::Gain => t.lane.automation.clear(),
+                _ => t.lane.pan_curve.clear(),
+            }
+        }
+    }
+}
+/// What a hand did to a parameter during a performance, without a break and
+/// within one round of a loop. It is on the track's curve already. A print
+/// needs to know when that was.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Written {
+    pub owner: Owner,
+    pub param: Param,
+    /// How far the performance was ahead of the timeline.
+    pub shift: u64,
+    /// First and last timeline frame, and the movement between them.
+    pub from: u64,
+    pub to: u64,
+    pub trail: Vec<Point>,
+    /// The whole curve before and after.
+    pub before: Vec<Point>,
+    pub curve: Vec<Point>,
+}
+/// Put what a hand did into the printed clips of a track that have a curve of
+/// their own there. Theirs would come first, but it was the hand that was
+/// heard. The slots they come from keep what they have.
+pub fn handed(clips: &mut [Clip], track: usize, written: &[Written]) {
+    for w in written.iter().filter(|w| w.owner == Owner::Track(track)) {
+        let (from, to) = (w.from + w.shift, w.to + w.shift + 1);
+        for c in clips.iter_mut().filter(|c| !c.trails()) {
+            let (a, b) = (from.max(c.start), to.min(c.end()));
+            let (start, offset) = (c.start, c.offset);
+            let mine = |x: &&mut Curve| x.param == w.param && !x.points.is_empty();
+            let Some(curve) = c.curves.iter_mut().find(mine).filter(|_| a < b) else {
+                continue;
+            };
+            let place = |at: u64| offset + at - start;
+            let mut hand = w.trail.clone();
+            hand.iter_mut().for_each(|p| p.at += w.shift);
+            cut(&mut hand, a);
+            cut(&mut hand, b - 1);
+            hand.retain(|p| (a..b).contains(&p.at));
+            hand.iter_mut().for_each(|p| p.at = place(p.at));
+            let all = &mut curve.points;
+            if let Some(before) = place(a).checked_sub(1) {
+                cut(all, before);
+            }
+            let after = cut(all, place(b)).unwrap_or(all.len());
+            let tail = all.split_off(after);
+            all.retain(|p| p.at < place(a));
+            join(all, &hand);
+            join(&mut hand, &tail);
+            all.extend(hand);
+            all.extend(tail);
+        }
+    }
+}
+/// Write out the curves of tracks and buses for a loop that is written out in
+/// `laps` rounds up to `end`. Behind it they go on as before. A round sounds
+/// with what had been `written` by its end.
+pub fn unroll(s: &mut Session, lap: Lap, laps: u64, end: u64, written: &[Written]) -> Result<()> {
+    let tracks = (0..s.tracks.len()).map(Owner::Track);
+    let buses = s.routing.buses.iter().map(|b| Owner::Bus(b.id));
+    let owners: Vec<_> = tracks.chain(buses).collect();
+    let part = |points: &[Point], (from, to): (u64, u64), shift: u64| {
+        let mut out = points.to_vec();
+        cut(&mut out, from);
+        cut(&mut out, to - 1);
+        out.retain(|p| (from..to).contains(&p.at));
+        out.iter_mut().for_each(|p| p.at += shift);
+        out
+    };
+    for owner in owners {
+        let mut params: Vec<_> = curves(s, owner).iter().map(|c| c.param.clone()).collect();
+        if matches!(owner, Owner::Track(_)) {
+            for p in [Param::Gain, Param::Pan] {
+                if !params.contains(&p) {
+                    params.push(p);
+                }
+            }
+        }
+        for param in params {
+            let old = points(s, owner, &param).unwrap_or_default();
+            let mine = |w: &&Written| w.owner == owner && w.param == param;
+            let hands: Vec<_> = written.iter().filter(mine).collect();
+            // One value all the way is the same in every round.
+            if hands.is_empty() && old.iter().all(|p| p.value == old[0].value) {
+                continue;
+            }
+            let round = |shift: u64| match hands.iter().rev().find(|w| w.shift <= shift) {
+                Some(w) => &w.curve,
+                None => hands.first().map_or(&old, |w| &w.before),
+            };
+            let mut all: Vec<Point> = vec![];
+            for k in 0..laps {
+                let shift = k * lap.len();
+                let from = if k == 0 { 0 } else { lap.from };
+                let next = part(round(shift), (from, lap.to.min(end - shift)), shift);
+                join(&mut all, &next);
+                all.extend(next);
+            }
+            if end < s.end() {
+                let next = part(&old, (end, MAX_FRAMES), 0);
+                join(&mut all, &next);
+                all.extend(next);
+            }
+            // The first frame only needs a point if the curve has one there.
+            let first = old.first().map(|p| p.at);
+            if first.is_some_and(|at| at > 0) {
+                all.retain(|p| Some(p.at) >= first);
+            }
+            store(s, owner, &param, all)?;
+        }
+    }
+    Ok(())
+}
+/// Split curves at a bounce's tap: what is printed, and what the new track's
+/// mixer strip takes over.
+pub fn printed(curves: &[Curve]) -> (Vec<Curve>, Vec<Curve>) {
+    curves.iter().cloned().partition(|c| !c.param.strip())
+}
+
+// ------------------------------------------------------------------ runtime
+
+/// The points of a curve ready for playback, and whether they are in the
+/// plain units and with the hard steps of the older envelopes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Data {
+    /// The track's curve with those of its clips laid over it.
+    points: Vec<Point>,
+    plain: bool,
+    /// The track's curve alone, if some clip on it or in its slots has a curve
+    /// that takes its place.
+    own: Option<Vec<Point>>,
+}
+impl Data {
+    pub fn of(s: &Session, owner: Owner, param: &Param) -> Self {
+        let owner = owner.host();
+        if let Owner::Track(i) = owner {
+            let has = |c: &Clip| {
+                let mut all = c.curves.iter();
+                all.any(|x| x.param == *param && !x.points.is_empty())
+            };
+            if s.tracks.get(i).is_some_and(|t| played(&t.lane).any(has)) {
+                let own = points(s, owner, param).unwrap_or_default();
+                return Self {
+                    points: laid(s, i, param).unwrap_or_else(|| own.clone()),
+                    plain: false,
+                    own: Some(own),
+                };
+            }
+        }
+        if let Some(c) = curves(s, owner).iter().find(|c| c.param == *param) {
+            return Self {
+                points: c.points.clone(),
+                plain: false,
+                own: None,
+            };
+        }
+        let (Owner::Track(i), true) = (owner, param.envelope()) else {
+            return Self::default();
+        };
+        let Some(l) = s.tracks.get(i).map(|t| &t.lane) else {
+            return Self::default();
+        };
+        let shape = if l.stepped {
+            Shape::Hold
+        } else {
+            Shape::Linear
+        };
+        let list = match param {
+            Param::Gain => &l.automation,
+            _ => &l.pan_curve,
+        };
+        Self {
+            points: list
+                .iter()
+                .map(|&(at, v)| Point::new(at, v, shape))
+                .collect(),
+            plain: true,
+            own: None,
+        }
+    }
+}
+
+/// What a track plays from some moment on, as its lines see it.
+#[derive(Clone)]
+pub(super) enum Scene {
+    Arrangement,
+    /// Nothing, or a clip that is silent.
+    Rest,
+    /// A clip launched on performance frame `at` from position `entry`.
+    Clip {
+        clip: Arc<Clip>,
+        motion: Motion,
+        at: u64,
+        entry: u64,
+    },
+}
+#[derive(Clone)]
+enum What {
+    Laid,
+    Own,
+    Clip {
+        clip: Arc<Clip>,
+        curve: usize,
+        motion: Motion,
+        at: u64,
+        entry: u64,
+    },
+}
+/// Which points are read from performance frame `from` on.
+#[derive(Clone)]
+struct Run {
+    from: u64,
+    /// Performance minus timeline frames.
+    shift: u64,
+    what: What,
+}
+/// Performance frames over which one curve is read straight on.
+#[derive(Clone, Copy)]
+struct Stretch {
+    from: u64,
+    to: u64,
+    /// Position of the run.
+    run: usize,
+    /// The run's clip is over, and the track's own curve is back.
+    over: bool,
+    /// Frame of the curve, minus performance frame.
+    off: i64,
+}
+impl Stretch {
+    fn frame(&self, at: u64) -> u64 {
+        (at as i64 + self.off).max(0) as u64
+    }
+}
+/// Runs remembered, for notes that were struck a while ago.
+const RUNS: usize = 64;
+
+/// A parameter on the audio side: its curve, unless a hand is on it.
+pub struct Line {
+    pub param: Param,
+    data: Data,
+    /// Used while there are no points.
+    rest: f32,
+    touch: Option<f32>,
+    /// Position of the last point passed, plus one.
+    seat: usize,
+    /// Frame and result of the last reading.
+    last: Option<(u64, f32)>,
+    /// The curve or the hand has changed since.
+    moved: bool,
+    /// Distance still to be covered after a jump, over `left` of `total`.
+    gap: f32,
+    left: u64,
+    total: u64,
+    /// What the track has played since something was launched. Without any,
+    /// frames are read on the timeline.
+    runs: VecDeque<Run>,
+    shift: u64,
+    /// The performance frame where the timeline started over, and how far that
+    /// had been ahead before.
+    wrap: Option<(u64, u64)>,
+    /// The stretch read last.
+    here: Option<Stretch>,
+}
+impl Line {
+    pub fn new(param: Param, data: Data, rest: f32) -> Self {
+        Self {
+            param,
+            data,
+            rest,
+            touch: None,
+            seat: 0,
+            last: None,
+            moved: false,
+            gap: 0.,
+            left: 0,
+            total: 1,
+            runs: VecDeque::new(),
+            shift: 0,
+            wrap: None,
+            here: None,
+        }
+        .ready()
+    }
+    /// A line in the place of one that is taken out.
+    pub(super) fn blank(&self) -> Self {
+        Self::fixed(Param::Gain, self.rest)
+    }
+    /// Make room, so that a performance takes nothing from the heap.
+    fn ready(mut self) -> Self {
+        if self.data.own.is_some() {
+            self.runs.reserve(RUNS);
+        }
+        self
+    }
+    /// A control without a curve, which may still move.
+    pub fn fixed(param: Param, rest: f32) -> Self {
+        Self::new(param, Data::default(), rest)
+    }
+    /// The line for a parameter that may or may not have a curve.
+    fn of(s: &Session, owner: Owner, param: Param) -> Self {
+        let data = Data::of(s, owner, &param);
+        let rest = match (&param, data.plain) {
+            (Param::Gain, true) => 1.,
+            (Param::Pan, true) => 0.,
+            _ => read(s, owner, &param).unwrap_or(0.),
+        };
+        Self::new(param, data, rest)
+    }
+    /// Neither moving nor able to move by itself.
+    pub fn still(&self) -> bool {
+        self.data.points.is_empty()
+            && self.data.own.is_none()
+            && self.touch.is_none()
+            && self.left == 0
+            && !self.moved
+    }
+    pub fn rest(&self) -> f32 {
+        self.rest
+    }
+    pub fn set(&mut self, data: Data) {
+        if data.plain != self.data.plain {
+            // Carry on in the other units.
+            let turn = |v: f32| match (&self.param, data.plain) {
+                (Param::Gain, true) => v * 2.,
+                (Param::Gain, false) => v / 2.,
+                (_, true) => v * 2. - 1.,
+                (_, false) => (v + 1.) / 2.,
+            };
+            self.rest = turn(self.rest);
+            self.touch = self.touch.map(turn);
+            self.last = self.last.map(|(at, v)| (at, turn(v)));
+        }
+        if data.own.is_none() {
+            self.settle();
+        }
+        self.data = data;
+        self.seat = 0;
+        self.here = None;
+        self.wrap = None;
+        self.moved = true;
+    }
+    /// Back to the timeline.
+    fn settle(&mut self) {
+        if !self.runs.is_empty() {
+            self.last = self.last.map(|(at, v)| (at.saturating_sub(self.shift), v));
+            self.runs.clear();
+            self.here = None;
+        }
+    }
+    /// The track plays this from performance frame `at` on, which is `shift`
+    /// ahead of the timeline.
+    pub(super) fn enter(&mut self, at: u64, shift: u64, scene: &Scene) {
+        let old = self.shift;
+        if self.data.own.is_none() || self.runs.is_empty() && matches!(scene, Scene::Arrangement) {
+            if shift != old {
+                // No jump, but the end of the loop next to its beginning.
+                self.last = self
+                    .last
+                    .map(|(at, v)| (at.wrapping_add(old).wrapping_sub(shift), v));
+                (self.shift, self.wrap) = (shift, Some((at, old)));
+            }
+            return;
+        }
+        let what = match scene {
+            Scene::Arrangement => What::Laid,
+            Scene::Rest => What::Own,
+            Scene::Clip {
+                clip,
+                motion,
+                at,
+                entry,
+            } => {
+                let mut all = clip.curves.iter();
+                let mine = |c: &Curve| c.param == self.param && !c.points.is_empty();
+                match all.position(mine).filter(|_| !clip.silent) {
+                    Some(curve) => What::Clip {
+                        clip: clip.clone(),
+                        curve,
+                        motion: *motion,
+                        at: *at,
+                        entry: *entry,
+                    },
+                    None => What::Own,
+                }
+            }
+        };
+        if self.runs.is_empty() {
+            // Until here the arrangement was read on the timeline.
+            self.last = self.last.map(|(at, v)| (at.wrapping_add(old), v));
+            let mut laid = |from, shift| {
+                self.runs.push_back(Run {
+                    from,
+                    shift,
+                    what: What::Laid,
+                });
+            };
+            match self.wrap.take() {
+                Some((at, before)) => {
+                    laid(0, before);
+                    laid(at, old);
+                }
+                None => laid(0, old),
+            }
+        }
+        self.here = None;
+        let same = |r: &Run| match (&r.what, &what) {
+            (What::Laid, What::Laid) | (What::Own, What::Own) => r.shift == shift,
+            (
+                What::Clip {
+                    clip: a,
+                    at: x,
+                    entry: p,
+                    ..
+                },
+                What::Clip {
+                    clip: b,
+                    at: y,
+                    entry: q,
+                    ..
+                },
+            ) => Arc::ptr_eq(a, b) && (x, p) == (y, q),
+            _ => false,
+        };
+        self.shift = shift;
+        if self.runs.back().is_some_and(same) {
+            return;
+        }
+        while self.runs.back().is_some_and(|r| r.from >= at && at > 0) {
+            self.runs.pop_back();
+        }
+        if self.runs.len() == RUNS {
+            self.runs.pop_front();
+        }
+        self.runs.push_back(Run {
+            from: at,
+            shift,
+            what,
+        });
+    }
+    fn stretch(&self, at: u64) -> Stretch {
+        let run = self.runs.partition_point(|r| r.from <= at).max(1) - 1;
+        let r = &self.runs[run];
+        let end = self.runs.get(run + 1).map_or(u64::MAX, |r| r.from);
+        let from = if run == 0 { 0 } else { r.from };
+        let flat = |from, over, shift: u64| Stretch {
+            from,
+            to: end,
+            run,
+            over,
+            off: -(shift as i64),
+        };
+        let What::Clip {
+            clip,
+            motion,
+            at: began,
+            entry,
+            ..
+        } = &r.what
+        else {
+            return flat(from, false, r.shift);
+        };
+        let age = at.saturating_sub(*began);
+        if motion.at(*entry, age).is_none() {
+            return flat((*began + clip.len - *entry).max(from), true, self.shift);
+        }
+        let round = motion.turn((*entry, *entry, 0), age);
+        let start = began + age - round.since;
+        let to = start + round.to - round.from;
+        let (first, at, last) = if at < to {
+            (start, clip.offset + round.from, to)
+        } else {
+            // The odd frame that keeps a loop in time repeats the last one.
+            (to, clip.offset + round.to - 1, to + 1)
+        };
+        Stretch {
+            from: first.max(from),
+            to: last.min(end),
+            run,
+            over: false,
+            off: at as i64 - first as i64,
+        }
+    }
+    fn read(&self, s: &Stretch) -> &[Point] {
+        match &self.runs[s.run].what {
+            What::Clip { clip, curve, .. } if !s.over => &clip.curves[*curve].points,
+            What::Laid => &self.data.points,
+            _ => self.data.own.as_deref().unwrap_or(&[]),
+        }
+    }
+    /// The value in a stretch, as `exact`.
+    fn plainly(&self, s: &Stretch, at: u64) -> f32 {
+        value(self.read(s), s.frame(at)).unwrap_or(self.rest)
+    }
+    /// As `soft`, for a performance frame: every step within the curves and
+    /// between them is crossed as it will be once they are printed.
+    fn roam(&self, mut s: Stretch, at: u64, hard: bool) -> f32 {
+        let now = self.plainly(&s, at);
+        if hard {
+            return now;
+        }
+        let left = |since: u64| (SOFT - 1 - since) as f32 / SOFT as f32;
+        let mut rest = 0.;
+        loop {
+            let p = self.read(&s);
+            let first = s.frame(s.from);
+            let i = p.partition_point(|p| p.at <= s.frame(at.min(s.to - 1)));
+            for j in (1..i).rev() {
+                let since = (at as i64 + s.off - p[j].at as i64) as u64;
+                if p[j].at <= first || since >= SOFT {
+                    break;
+                }
+                if p[j - 1].shape == Shape::Hold {
+                    rest += (p[j - 1].value - p[j].value) * left(since);
+                }
+            }
+            let since = at - s.from;
+            if s.from == 0 || since >= SOFT {
+                return now + rest;
+            }
+            let before = self.stretch(s.from - 1);
+            let step = self.plainly(&before, s.from - 1) - self.plainly(&s, s.from);
+            if step.abs() > STEP {
+                rest += step * left(since);
+            }
+            s = before;
+        }
+    }
+    /// Performance frame of a timeline frame, once something was launched.
+    fn moment(&self, frame: i64) -> Option<u64> {
+        let on = !self.runs.is_empty();
+        on.then(|| (frame + self.shift as i64).max(0) as u64)
+    }
+    /// Hold this value, 0 to 1, until released with None.
+    pub fn touch(&mut self, value: Option<f32>) {
+        let value = value.map(|v| match (&self.param, self.data.plain) {
+            (Param::Gain, true) => v * 2.,
+            (Param::Pan, true) => v * 2. - 1.,
+            _ => v,
+        });
+        if self.touch != value {
+            self.touch = value;
+            self.moved = true;
+        }
+    }
+    /// The control itself was moved.
+    pub fn move_rest(&mut self, rest: f32) {
+        if self.rest != rest {
+            self.rest = rest;
+            self.moved = true;
+        }
+    }
+    /// Continue from another line for the same parameter without a click.
+    pub fn follow(&mut self, old: &Line) {
+        if self.data.plain == old.data.plain {
+            self.last = old.last;
+            if self.data.own.is_some() {
+                self.runs.clear();
+                self.runs.extend(old.runs.iter().cloned());
+            } else if !old.runs.is_empty() {
+                self.last = old.last.map(|(at, v)| (at.saturating_sub(old.shift), v));
+            }
+            (self.shift, self.here) = (old.shift, None);
+            self.gap = old.gap;
+            self.left = old.left;
+            self.total = old.total;
+            self.touch = old.touch;
+            self.moved = true;
+        }
+    }
+    fn seat(&mut self, frame: u64) -> usize {
+        let p = &self.data.points;
+        let fits = |i: usize| {
+            i.checked_sub(1).is_none_or(|j| p[j].at <= frame)
+                && p.get(i).is_none_or(|p| p.at > frame)
+        };
+        if !fits(self.seat) {
+            self.seat = if self.seat < p.len() && fits(self.seat + 1) {
+                self.seat + 1
+            } else {
+                p.partition_point(|p| p.at <= frame)
+            };
+        }
+        self.seat
+    }
+    /// The curve alone at a frame, whose last point passed is `i - 1`.
+    fn exact(&self, i: usize, frame: u64) -> f32 {
+        let p = &self.data.points;
+        match (i.checked_sub(1).map(|j| &p[j]), p.get(i)) {
+            (Some(a), Some(b)) => between(a, b, frame),
+            (Some(a), None) => a.value,
+            (None, Some(b)) => b.value,
+            (None, None) => self.rest,
+        }
+    }
+    /// As `exact`, crossing held steps over `SOFT` frames.
+    fn soft(&self, i: usize, frame: u64) -> f32 {
+        let now = self.exact(i, frame);
+        let p = &self.data.points;
+        if self.data.plain {
+            return now;
+        }
+        // What is left of every step taken a moment ago.
+        let mut rest = self.around(frame);
+        for j in (1..i).rev() {
+            let since = frame - p[j].at;
+            if since >= SOFT {
+                break;
+            }
+            if p[j - 1].shape == Shape::Hold {
+                let left = (SOFT - 1 - since) as f32 / SOFT as f32;
+                rest += (p[j - 1].value - p[j].value) * left;
+            }
+        }
+        now + rest
+    }
+    /// The same for the step from the end of a loop to its beginning.
+    fn around(&self, frame: u64) -> f32 {
+        let Some((at, old)) = self.wrap else {
+            return 0.;
+        };
+        let since = (frame + self.shift).wrapping_sub(at);
+        if since >= SOFT || self.data.points.is_empty() {
+            return 0.;
+        }
+        let read = |frame| value(&self.data.points, frame).unwrap_or(self.rest);
+        let step = read((at - 1).saturating_sub(old)) - read(at - self.shift);
+        if step.abs() > STEP {
+            step * (SOFT - 1 - since) as f32 / SOFT as f32
+        } else {
+            0.
+        }
+    }
+    /// The curve without regard to a hand on it or to where playback was.
+    pub fn pure(&self, frame: u64) -> f32 {
+        let i = self.data.points.partition_point(|p| p.at <= frame);
+        self.soft(i, frame)
+    }
+    /// Where the value is meant to be at any frame, in any order. A performance
+    /// may have begun before the timeline did.
+    pub fn aim(&self, frame: i64) -> f32 {
+        self.touch.unwrap_or_else(|| match self.moment(frame) {
+            Some(at) => self.roam(self.stretch(at), at, false),
+            None => self.pure(frame.max(0) as u64),
+        })
+    }
+    fn goal(&mut self, frame: u64, hard: bool) -> f32 {
+        if let Some(v) = self.touch {
+            return v;
+        }
+        if let Some(at) = self.moment(frame as i64) {
+            let near = |s: &Stretch| (s.from..s.to).contains(&at);
+            let s = self.here.filter(near).unwrap_or_else(|| self.stretch(at));
+            self.here = Some(s);
+            return self.roam(s, at, hard);
+        }
+        let i = self.seat(frame);
+        if hard {
+            self.exact(i, frame)
+        } else {
+            self.soft(i, frame)
+        }
+    }
+    /// Value at a frame. Frames are read in order; anything else is a jump.
+    pub fn at(&mut self, frame: u64) -> f32 {
+        self.run(frame, false)
+    }
+    /// As `at` for receivers with their own smoothing: held steps are exact.
+    pub fn hard(&mut self, frame: u64) -> f32 {
+        self.run(frame, true)
+    }
+    fn run(&mut self, frame: u64, hard: bool) -> f32 {
+        let goal = self.goal(frame, hard);
+        let frame = self.moment(frame as i64).unwrap_or(frame);
+        let Some((then, value)) = self.last else {
+            self.last = Some((frame, goal));
+            self.moved = false;
+            self.left = 0;
+            return goal;
+        };
+        let step = frame.wrapping_sub(then);
+        if step == 0 && !self.moved {
+            return value;
+        }
+        if self.moved {
+            self.moved = false;
+            (self.gap, self.left, self.total) = (value - goal, GLIDE, GLIDE);
+        } else if step > BLOCK as u64 {
+            // The older envelopes always jumped with the transport.
+            let soft = if self.data.plain || hard { 0 } else { SOFT };
+            (self.gap, self.left, self.total) = (value - goal, soft, SOFT);
+        } else {
+            self.left = self.left.saturating_sub(step);
+        }
+        if self.gap == 0. {
+            self.left = 0;
+        }
+        let out = if self.left == 0 {
+            goal
+        } else {
+            goal + self.gap * self.left as f32 / self.total as f32
+        };
+        self.last = Some((frame, out));
+        out
+    }
+    /// Value in plain units for the envelopes and strips.
+    fn within(&mut self, frame: u64, low: f32, high: f32) -> f32 {
+        let v = self.at(frame);
+        if self.data.plain {
+            v
+        } else {
+            low + v * (high - low)
+        }
+    }
+    /// A point stands exactly here, or a held value ends on the next frame.
+    /// Receivers that draw their own lines between values need both.
+    pub fn corner(&mut self, frame: u64) -> bool {
+        if self.touch.is_some() {
+            return false;
+        }
+        if let Some(at) = self.moment(frame as i64) {
+            let s = self.stretch(at);
+            let (p, here) = (self.read(&s), s.frame(at));
+            let i = p.partition_point(|p| p.at <= here);
+            let held = i > 0 && p[i - 1].shape == Shape::Hold;
+            return s.from == at
+                || s.to == at + 1
+                || i > 0 && p[i - 1].at == here
+                || held && p.get(i).is_some_and(|b| b.at == here + 1);
+        }
+        let i = self.seat(frame);
+        let p = &self.data.points;
+        let here = i.checked_sub(1).is_some_and(|j| p[j].at == frame);
+        let held = || i > 0 && p[i - 1].shape == Shape::Hold;
+        here || p.get(i).is_some_and(|b| b.at == frame + 1 && held())
+    }
+}
+
+fn track_of(s: &Session, owner: Owner) -> Option<&Lane> {
+    match owner {
+        Owner::Track(i) => s.tracks.get(i).map(|t| &t.lane),
+        _ => None,
+    }
+}
+/// Every curve of a track or bus that has something to act on.
+pub(super) fn lines(s: &Session, owner: Owner) -> Vec<Line> {
+    let mut params: Vec<_> = curves(s, owner).iter().map(|c| &c.param).collect();
+    if let Some(l) = track_of(s, owner) {
+        for c in played(l).flat_map(|c| &c.curves) {
+            if !params.contains(&&c.param) {
+                params.push(&c.param);
+            }
+        }
+    }
+    params
+        .into_iter()
+        .filter(|p| !p.envelope() && info(s, owner, p).is_some())
+        .map(|p| Line::of(s, owner, p.clone()))
+        .collect()
+}
+/// The settings of a track's own instrument move, on the track or in one of
+/// its clips or slots, so its rendered audio is not what is heard.
+pub fn plays_live(s: &Session, track: usize) -> bool {
+    s.tracks.get(track).is_some_and(|t| moves(&t.lane))
+}
+/// Parameters that a lane, its clips or its slots have curves for.
+pub fn params(l: &Lane) -> Vec<&Param> {
+    let mut out: Vec<&Param> = vec![];
+    for c in stored(l) {
+        if !out.contains(&&c.param) {
+            out.push(&c.param);
+        }
+    }
+    out
+}
+/// Curves of tracks and buses with other points in `new`.
+pub fn changed(old: &Session, new: &Session) -> Vec<(Owner, Param)> {
+    let tracks = (0..new.tracks.len()).map(Owner::Track);
+    let buses = new.routing.buses.iter().map(|b| Owner::Bus(b.id));
+    let mut out = vec![];
+    for owner in tracks.chain(buses) {
+        let mut all: Vec<_> = curves(new, owner).iter().map(|c| c.param.clone()).collect();
+        if matches!(owner, Owner::Track(_)) {
+            all.extend([Param::Gain, Param::Pan]);
+        }
+        all.retain(|p| points(old, owner, p) != points(new, owner, p));
+        out.extend(all.into_iter().map(|p| (owner, p)));
+    }
+    out
+}
+/// The same for a lane, whichever session it belongs to.
+pub fn moves(l: &Lane) -> bool {
+    let known = |p: &Param| match p {
+        Param::Instrument(t) => tones(l).contains(t),
+        Param::Patch { kind, id } => {
+            patch(l).is_some_and(|p| p.kind == *kind) && kind.layout().find(id).is_some()
+        }
+        Param::Zone { zone: id, .. } => zone(l, *id).is_some(),
+        _ => false,
+    };
+    stored(l).any(|c| !c.points.is_empty() && known(&c.param))
+}
+/// How long a note of a track can ring after its key while its settings move,
+/// if they do.
+pub fn ring(s: &Session, track: usize) -> Result<Option<u64>> {
+    if !plays_live(s, track) {
+        return Ok(None);
+    }
+    let t = &s.tracks[track];
+    let seq = t.sequence()?;
+    Ok(Some(match seq.program(&t.bank)? {
+        Some(p) => {
+            let spots = dials(s, track, lines(s, Owner::Track(track)));
+            p.longest(&spots.iter().map(|d| d.1).collect::<Vec<_>>())
+        }
+        None => seq.reach(),
+    }))
+}
+/// Take the lines one processor is responsible for.
+pub(super) fn take(lines: &mut Vec<Line>, mut wanted: impl FnMut(&Param) -> bool) -> Vec<Line> {
+    let mut out = vec![];
+    let mut i = 0;
+    while i < lines.len() {
+        if wanted(&lines[i].param) {
+            out.push(lines.remove(i));
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+/// The line for one parameter, standing still if it has no curve.
+pub(super) fn one(lines: &mut Vec<Line>, param: Param, rest: f32) -> Line {
+    let at = lines.iter().position(|l| l.param == param);
+    at.map_or_else(|| Line::fixed(param, rest), |i| lines.remove(i))
+}
+/// The settings of a track's own instrument, in the order of `Tone`.
+pub(super) fn tone_lines(s: &Session, track: usize, lines: &mut Vec<Line>) -> [Line; 5] {
+    [
+        Tone::Attack,
+        Tone::Release,
+        Tone::SecondSine,
+        Tone::Interval,
+        Tone::PhaseMod,
+    ]
+    .map(|t| {
+        let param = Param::Instrument(t);
+        let rest = read(s, Owner::Track(track), &param).unwrap_or_else(|| {
+            // Not used by this instrument, but never a surprise.
+            tone_scale(t).1.norm(0.)
+        });
+        one(lines, param, rest)
+    })
+}
+/// The moving settings of an instrument of the collection, with the places they
+/// belong to in its patch.
+pub(super) fn dials(s: &Session, track: usize, lines: Vec<Line>) -> Vec<(Line, instruments::Spot)> {
+    let Some(l) = s.tracks.get(track).map(|t| &t.lane) else {
+        return vec![];
+    };
+    let spot = |x: &Line| match &x.param {
+        Param::Patch { kind, id } => kind.layout().find(id).map(instruments::Spot::Value),
+        Param::Zone { zone: id, place } => Some(instruments::Spot::Zone(zone(l, *id)?, *place)),
+        _ => None,
+    };
+    let all = lines.into_iter();
+    all.filter_map(|x| Some((spot(&x)?, x)))
+        .map(|(spot, x)| (x, spot))
+        .collect()
+}
+/// A setting of a sampler's zone in its own unit.
+pub(crate) fn place(p: Place, norm: f32) -> f32 {
+    place_scale(p).1.plain(norm) as f32
+}
+/// Hand the state of a processor's lines to those of its replacement.
+pub(super) fn follow<'a>(new: &mut Line, old: impl IntoIterator<Item = &'a mut Line>) {
+    if let Some(old) = old.into_iter().find(|o| o.param == new.param) {
+        new.follow(old);
+    }
+}
+pub type Visit<'a> = &'a mut dyn FnMut(&mut Line);
+
+/// Gain and pan ahead of a track's devices, with its tremolo and auto pan.
+pub(super) struct Envelope {
+    gain: Line,
+    pan: Line,
+    tremolo: Line,
+    sweep: Line,
+    radians_per_beat: f64,
+}
+impl Envelope {
+    pub fn new(s: &Session, track: usize, lines: &mut Vec<Line>) -> Self {
+        let owner = Owner::Track(track);
+        let l = &s.tracks[track].lane;
+        Self {
+            gain: Line::of(s, owner, Param::Gain),
+            pan: Line::of(s, owner, Param::Pan),
+            tremolo: one(lines, Param::Tremolo, l.depth),
+            sweep: one(lines, Param::AutoPan, l.pan_depth),
+            radians_per_beat: std::f64::consts::TAU / l.period as f64,
+        }
+    }
+    pub fn visit(&mut self, f: Visit) {
+        [
+            &mut self.gain,
+            &mut self.pan,
+            &mut self.tremolo,
+            &mut self.sweep,
+        ]
+        .into_iter()
+        .for_each(f);
+    }
+    pub fn process(&mut self, dst: &mut [f32], start: u64, section: Section) {
+        let motion = [&self.tremolo, &self.sweep];
+        let modulated = motion.iter().any(|l| !l.still() || l.rest() != 0.);
+        if self.gain.still() && self.pan.still() && !modulated {
+            return;
+        }
+        for (i, pair) in dst.chunks_exact_mut(2).enumerate() {
+            let frame = start + i as u64;
+            let mut gain = self.gain.within(frame, 0., 2.);
+            let mut pan = self.pan.within(frame, -1., 1.);
+            if modulated {
+                // Absolute phase keeps seeks and loop wraps locked to the song.
+                let beats = section.beats
+                    + (frame - section.frame) as f64 * section.bpm as f64 / (60. * RATE as f64);
+                let wave = (beats * self.radians_per_beat).sin() as f32;
+                gain *= 1. - self.tremolo.at(frame) * (1. - wave) * 0.5;
+                pan = (pan + self.sweep.at(frame) * wave).clamp(-1., 1.);
+            }
+            pair[0] *= gain * (1. - pan.max(0.));
+            pair[1] *= gain * (1. + pan.min(0.));
+        }
+    }
+}
+
+/// Values that move in a straight line across each tick.
+struct Ramp<const N: usize> {
+    from: [f64; N],
+    to: [f64; N],
+}
+impl<const N: usize> Ramp<N> {
+    fn new(v: [f64; N]) -> Self {
+        Self { from: v, to: v }
+    }
+    fn next(&mut self, v: [f64; N]) {
+        self.from = std::mem::replace(&mut self.to, v);
+    }
+    /// `t` runs up to and including 1.
+    fn at(&self, t: f64) -> [f64; N] {
+        std::array::from_fn(|i| {
+            let (a, b) = (self.from[i], self.to[i]);
+            if a == b {
+                b
+            } else {
+                a + (b - a) * t
+            }
+        })
+    }
+}
+
+/// The filters, drives and delays of a track whose settings move. They leave
+/// the mixer and run just ahead of it, with the same processing.
+struct Insert {
+    effect: Effect,
+    knobs: [Line; 3],
+    scales: [Option<Scale>; 3],
+    /// Filter coefficients; drive; or feedback and mix.
+    ramp: Ramp<5>,
+    /// Where the delay time is heading, in frames.
+    goal: f64,
+    /// Seconds per beat.
+    beat: f64,
+    next: Option<u64>,
+}
+impl Insert {
+    fn targets(&mut self, frame: u64) -> [f64; 5] {
+        let mut v = [0.; 3];
+        for (i, v) in v.iter_mut().enumerate() {
+            if let Some(scale) = self.scales[i] {
+                *v = scale.plain(self.knobs[i].at(frame));
+            }
+        }
+        match &self.effect {
+            Effect::Filter { .. } => {
+                let (b, a) = lowpass(v[0], 1., RATE as f64);
+                [b[0], b[1], b[2], a[0], a[1]]
+            }
+            Effect::Drive { .. } => [10f64.powf(v[0] / 20.), 0., 0., 0., 0.],
+            Effect::Delay { .. } => {
+                self.goal = ((v[0] * self.beat).min(4.) * RATE as f64).max(128.);
+                [v[1], v[2], 0., 0., 0.]
+            }
+        }
+    }
+    fn run(&mut self, dst: &mut [f32], start: u64) {
+        if self.knobs.iter().all(Line::still) {
+            self.effect.process(dst, 2);
+            self.next = Some(start + dst.len() as u64 / 2);
+            return;
+        }
+        for (i, pair) in dst.chunks_exact_mut(2).enumerate() {
+            let frame = start + i as u64;
+            let jumped = self.next != Some(frame);
+            if jumped || frame.is_multiple_of(TICK) {
+                let targets = self.targets(frame | (TICK - 1));
+                self.ramp.next(targets);
+                if self.next.is_none() {
+                    self.ramp = Ramp::new(targets);
+                }
+            }
+            let v = self.ramp.at((frame % TICK + 1) as f64 / TICK as f64);
+            match &mut self.effect {
+                Effect::Filter { b, a, .. } => {
+                    *b = [v[0], v[1], v[2]];
+                    *a = [v[3], v[4]];
+                }
+                Effect::Drive { pre, .. } => *pre = v[0],
+                Effect::Delay {
+                    feedback,
+                    mix,
+                    delay,
+                    ..
+                } => {
+                    (*feedback, *mix) = (v[0], v[1]);
+                    if self.next.is_none() {
+                        *delay = self.goal;
+                    }
+                    // Time changes glide, as moving a tape head would.
+                    *delay += (self.goal - *delay) * 0.001;
+                    if (self.goal - *delay).abs() < 1e-3 {
+                        *delay = self.goal;
+                    }
+                }
+            }
+            self.effect.process(pair, 2);
+            self.next = Some(frame + 1);
+        }
+    }
+}
+pub(super) struct Inserts(Vec<Insert>);
+impl Inserts {
+    /// None leaves the devices to the mixer. `effects` prepares the enabled
+    /// ones with their identities.
+    pub fn new(
+        lane: &Lane,
+        effects: impl FnOnce() -> Vec<(u16, Fx, Effect)>,
+        bpm: u32,
+        lines: &mut Vec<Line>,
+    ) -> Option<Self> {
+        let mut mine = take(lines, |p| matches!(p, Param::Insert { .. }));
+        if mine.is_empty() {
+            return None;
+        }
+        let list = effects().into_iter().map(|(id, fx, mut effect)| {
+            let knobs = [Knob::Amount, Knob::Feedback, Knob::Mix];
+            let scales = knobs.map(|k| knob_scale(fx, k).map(|x| x.1));
+            let d = device(lane, id).filter(|_| id != 0).map(|i| &lane.chain[i]);
+            let plain = d.map_or([lane.cutoff, 0., 0.], |d| {
+                [d.amount, d.feedback / 100., d.mix / 100.]
+            });
+            let knobs = std::array::from_fn(|k| {
+                let param = Param::Insert {
+                    device: id,
+                    fx,
+                    knob: knobs[k],
+                };
+                one(&mut mine, param, scales[k].map_or(0., |s| s.norm(plain[k])))
+            });
+            if let Effect::Delay { buf, .. } = &mut effect {
+                // Room for any time a curve may ask for, now or later.
+                buf.fill(vec![0.; RATE as usize * 4 + 4]);
+            }
+            Insert {
+                effect,
+                knobs,
+                scales,
+                ramp: Ramp::new([0.; 5]),
+                goal: 0.,
+                beat: 60. / bpm as f64,
+                next: None,
+            }
+        });
+        Some(Self(list.collect()))
+    }
+    pub fn visit(&mut self, f: Visit) {
+        for i in &mut self.0 {
+            i.knobs.iter_mut().for_each(&mut *f);
+        }
+    }
+    pub fn process(&mut self, dst: &mut [f32], start: u64) {
+        for i in &mut self.0 {
+            i.run(dst, start);
+        }
+    }
+}
+
+// ----------------------------------------------------------- hosted plug-ins
+
+/// One parameter of a hosted plug-in with a curve.
+pub(super) struct Dial {
+    pub id: u32,
+    line: Line,
+    scale: Scale,
+    sent: Option<f64>,
+}
+impl Dial {
+    pub fn new(line: Line, plugin: &plugins::Plugin) -> Option<Self> {
+        let Param::Plugin { id, .. } = line.param else {
+            return None;
+        };
+        let p = plugin.params().iter().find(|p| p.id == id)?;
+        Some(Self {
+            id,
+            line,
+            scale: plugin_scale(p),
+            sent: None,
+        })
+    }
+    pub fn line(&mut self) -> &mut Line {
+        &mut self.line
+    }
+    /// The next value is sent whether or not it changed.
+    pub fn renew(&mut self) {
+        self.sent = None;
+    }
+    /// Whatever has to be told to the plug-in at a frame. The last one of a
+    /// block counts, as a line drawn between values cannot leave the block.
+    pub fn change(&mut self, frame: u64, last: bool) -> Option<f64> {
+        let corner = self.line.corner(frame);
+        if self.sent.is_some() && !corner && !last && !frame.is_multiple_of(TICK) {
+            return None;
+        }
+        let v = self.scale.plain(self.line.hard(frame));
+        if self.sent == Some(v) && !corner {
+            return None;
+        }
+        self.sent = Some(v);
+        Some(v)
+    }
+}
+
+#[cfg(test)]
+mod tests;

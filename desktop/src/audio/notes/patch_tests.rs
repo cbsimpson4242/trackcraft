@@ -324,7 +324,7 @@ fn long_samples_play_from_their_file() -> Result<()> {
     patch.zones = vec![zone];
     seq.play_with(patch);
     let t = instrument_track("Long".into(), seq, 0, vec![sample])?;
-    let x = read_frames(&t.media.path, 2_000, 1_000)?;
+    let x = session::sequence::read_frames(&t.media.path, 2_000, 1_000)?;
     let from = (RATE as usize * 100 + 2_000) * 2;
     assert!(apart(&x, &data[from..from + 2_000]) < 1e-4);
     Ok(())

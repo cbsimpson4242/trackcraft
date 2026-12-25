@@ -303,6 +303,10 @@ impl Studio {
             match hit.action {
                 Curve => return self.curve_press(hit, x, y, true),
                 Overlay(spot) => return self.overlay_press(spot, d),
+                Auto(part) => return self.curve_part(part, -1),
+                Wave(part) => return self.wave_secondary(part, x, y),
+                FadeIn(i, j) => return self.fade_shape(i, j, true),
+                FadeOut(i, j) => return self.fade_shape(i, j, false),
                 _ => {}
             }
         }
@@ -321,6 +325,7 @@ impl Studio {
         if let Some(p) = &self.play {
             self.panel.output_rate = Some(p.rate());
         }
+        self.curve_refresh();
         let Tab::Tools(page) = self.tab else {
             self.panel.tools.clear();
             return;
@@ -510,7 +515,9 @@ impl Studio {
             return Ok(());
         };
         ensure!(
-            !self.live.running || matches!(page, 4 | 7),
+            !self.live.running
+                || matches!(page, 4 | 7)
+                || self.armed() && self.parameter(Tool(i)).is_some(),
             "Stop the performance before editing"
         );
         ensure!(i < self.panel.tools.len(), "Control changed");
@@ -573,7 +580,7 @@ impl Studio {
                     15 => from + 480,
                     _ => self.cursor,
                 };
-                self.change(|s, t, c| s.warp(t, c, from, to))?;
+                self.wave_cut_and_warp(from, to)?;
                 self.panel.warp = None;
             }
             (11, k) => self.modular_tool(k, d)?,

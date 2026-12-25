@@ -14,6 +14,7 @@
 //! Everything runs at 48 kHz. A voice looks at slow changes every
 //! [`dsp::TICK`] frames of its own life, and starts and ends on any frame, so
 //! the size of a block changes nothing.
+use super::automation::{self, Place};
 use crate::session::{self, sequence::Sequence, RATE};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -36,12 +37,12 @@ mod sampler;
 mod score;
 mod voices;
 pub mod zones;
-pub use drums::{place as pad_place, ENGINES, KNOBS, PADS, SAMPLE};
+pub use drums::{knob_at, place as pad_place, ENGINES, KNOBS, PADS, SAMPLE};
 pub use params::{Group, Layout, Param, Unit};
 pub use presets::factory;
 pub use sampler::{key_of, Zone, MAX_ZONES};
 pub use score::Score;
-pub use voices::{still, Act, Curve, Curves, Event, Host, Lane, LAST, MAX_VOICES};
+pub use voices::{still, Act, Curve, Curves, Event, Host, Lane, Shape, LAST, MAX_VOICES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
@@ -90,6 +91,19 @@ impl Kind {
 }
 
 /// One pad of the drum machine, apart from its parameters.
+/// The pad of the drum machine a parameter belongs to, and its position there.
+pub fn pad_at(kind: Kind, i: usize) -> Option<(usize, usize)> {
+    drums::spot(i).filter(|_| kind == Kind::Drums)
+}
+/// Where a moving setting acts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spot {
+    /// By position in the layout.
+    Value(usize),
+    /// In a zone of the sampler, by position.
+    Zone(usize, Place),
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pad {
@@ -346,6 +360,55 @@ impl Program {
             *x = kind.layout().param(i).fit(value);
             self.refresh();
         }
+    }
+    /// Move settings, 0 to 1 of their range, while voices play.
+    pub(crate) fn turn(&mut self, all: impl Iterator<Item = (Spot, f32)>) {
+        let Some(kind) = self.kind else { return };
+        let mut moved = false;
+        for (spot, norm) in all {
+            match spot {
+                Spot::Value(i) => {
+                    let value = kind.layout().param(i).plain(norm);
+                    if let Some(x) = self.values.get_mut(i).filter(|x| **x != value) {
+                        (*x, moved) = (value, true);
+                    }
+                }
+                Spot::Zone(i, place) => {
+                    let Set::Sampler(s) = &mut self.set else {
+                        continue;
+                    };
+                    let Some(z) = s.zones.get_mut(i) else {
+                        continue;
+                    };
+                    let value = automation::place(place, norm);
+                    match place {
+                        Place::Tune => z.cents = value.round() as i16,
+                        Place::Gain => z.gain = value,
+                        Place::Pan => z.pan = value,
+                    }
+                }
+            }
+        }
+        if moved {
+            self.refresh();
+        }
+    }
+    /// Longest time a note rings after its key while these settings move.
+    pub(crate) fn longest(&self, dials: &[Spot]) -> u64 {
+        // Any one of them may lengthen it, at either end of its range.
+        let all = [0., 1.].map(|end| {
+            let mut p = self.clone();
+            p.turn(dials.iter().map(|d| (*d, end)));
+            p.tail()
+        });
+        let each = dials.iter().flat_map(|d| {
+            [0., 1.].map(|end| {
+                let mut p = self.clone();
+                p.turn(std::iter::once((*d, end)));
+                p.tail()
+            })
+        });
+        all.into_iter().chain(each).fold(self.tail(), u64::max)
     }
     fn refresh(&mut self) {
         let mut r = params::Reader::new(&self.values, self.bpm);

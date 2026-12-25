@@ -4,6 +4,7 @@ use super::*;
 use crate::audio::{mastering, stems, tests::render, Graph, Playback};
 use session::{
     notefx::{arp, Chain, Device, Groove, Kind, Occurrence, Operators, Play},
+    sequence::read_frames,
     sequence_track, Clip, Instrument, Note, Sample, BAR, STEP,
 };
 use std::fs;
@@ -700,5 +701,167 @@ fn a_hosted_instrument_plays_through_the_effects() -> Result<()> {
     let start = 13_000;
     let rest = from(&s, start, usize::MAX / 4, false)?;
     assert!(apart(&rest, &whole[start as usize * 2..]) < 1e-6);
+    Ok(())
+}
+
+/// Put a curve that moves on every setting of the built-in instrument.
+fn automate(s: &mut Session, track: usize) -> Result<usize> {
+    use automation::{list, store, Owner, Param, Point, Shape};
+    let owner = Owner::Track(track);
+    let tones: Vec<_> = list(s, owner)
+        .into_iter()
+        .filter(|p| matches!(p, Param::Instrument(_)))
+        .collect();
+    for (i, p) in tones.iter().enumerate() {
+        let shift = i as f32 * 0.05;
+        let points = vec![
+            Point::new(0, 0.1 + shift, Shape::Linear),
+            Point::new(40_000, 0.6 - shift, Shape::Hold),
+            Point::new(70_000, 0.3 + shift, Shape::Curve(0.5)),
+            Point::new(250_000, 0.55, Shape::Linear),
+        ];
+        store(s, owner, p, points)?;
+    }
+    Ok(tones.len())
+}
+fn of_kind(kind: Instrument) -> Result<Session> {
+    let mut seq = phrase();
+    seq.instrument = kind;
+    seq.osc_mix = 30;
+    seq.fm = 10;
+    seq.osc_interval = 7;
+    seq.release = 90;
+    seq.notes[0].expression.slide = 300;
+    let ramp: Vec<f32> = (0..18_000).map(|i| (i % 200) as f32 / 400.).collect();
+    let source: &[f32] = if kind == Instrument::Sampler {
+        let (len, root) = (9000, 60);
+        seq.sample = Some(Sample { len, root });
+        &ramp
+    } else {
+        &[]
+    };
+    let t = sequence_track("A".into(), seq, session::Voice::Saw, 25, source)?;
+    let mut s = Session {
+        tracks: vec![t],
+        ..Default::default()
+    };
+    repeat(&mut s, 2);
+    Ok(s)
+}
+
+#[test]
+fn moving_settings_reach_notes_with_and_without_effects() -> Result<()> {
+    use automation::{read, store, Owner, Param, Point, Shape, Tone};
+    let (at, sound) = (Owner::Track(0), Session::resequence);
+    for kind in [Instrument::Synth, Instrument::Drums, Instrument::Sampler] {
+        let mut s = of_kind(kind)?;
+        let still = render(&s)?;
+        assert!(automate(&mut s, 0)? >= 1);
+        assert!(apart(&render(&s)?, &still) > 0.01, "{kind:?} did not move");
+        assert!(s.written(0).is_err());
+        // An effect that changes nothing hands the notes to the other player,
+        // wherever on the curves the clip stands.
+        for start in [0, 40_010] {
+            let mut written = s.clone();
+            written.tracks[0].lane.clips.truncate(1);
+            written.tracks[0].lane.clips[0].start = start;
+            let mut played = written.clone();
+            let mut seq = s.tracks[0].sequence()?;
+            seq.fx = Chain(vec![Device::new(Kind::Transpose)]);
+            sound(&mut played, 0, seq, session::Voice::Saw, 25)?;
+            let (written, played) = (render(&written)?, render(&played)?);
+            // Written notes also fade over the last ten milliseconds of a bar.
+            let end = written.len() - 960;
+            let most = apart(&played[..end], &written[..end]);
+            assert!(most < 1e-4, "{kind:?} at {start}: {most}");
+        }
+        // Curves that stand still at the setting sound like no curves.
+        s.tracks[0].lane.curves.clear();
+        let plain = render(&s)?;
+        for t in [Tone::Attack, Tone::Release, Tone::Interval, Tone::PhaseMod] {
+            let param = Param::Instrument(t);
+            if let Some(v) = read(&s, at, &param) {
+                store(&mut s, at, &param, vec![Point::new(0, v, Shape::Linear)])?;
+            }
+        }
+        let most = apart(&render(&s)?, &plain);
+        assert!(most < 1e-3, "{kind:?} standing still: {most}");
+    }
+    Ok(())
+}
+
+#[test]
+fn automated_tracks_with_effects_agree_everywhere() -> Result<()> {
+    use automation::{list, store, Owner, Param, Point, Shape};
+    let mut s = busy(3)?;
+    let plain = render(&s)?;
+    s.play.groove.on = true;
+    s.play.groove.shuffle = 40;
+    s.tracks[0].lane.chain = vec![session::Device::new(session::Fx::Drive)];
+    assert_eq!(automate(&mut s, 0)?, 5);
+    let at = Owner::Track(0);
+    let drive = list(&s, at)
+        .into_iter()
+        .find(|p| matches!(p, Param::Insert { .. }))
+        .context("No drive")?;
+    let line = |a, x, b, y| {
+        vec![
+            Point::new(a, x, Shape::Linear),
+            Point::new(b, y, Shape::Hold),
+        ]
+    };
+    store(&mut s, at, &drive, line(0, 0.1, 200_000, 0.6))?;
+    // One clip has a curve of its own for the instrument.
+    let own = Owner::Clip(0, 1);
+    let release = Param::Instrument(automation::Tone::Release);
+    store(&mut s, own, &release, line(100_000, 0.6, 180_000, 0.1))?;
+
+    let first = render(&s)?;
+    assert!(first == render(&s)?, "a second render differs");
+    assert!(apart(&first, &plain) > 0.01);
+    let (p, mut speaker) = Playback::prepare(&s, 0, false, RATE, 0)?;
+    let mut heard = vec![];
+    while !p.done() {
+        let mut data = [0f32; 512];
+        while speaker.rx.slots() < 256 && !speaker.rx.is_abandoned() {
+            thread::yield_now();
+        }
+        speaker.fill(&mut data);
+        heard.extend(data);
+    }
+    let mut p = p;
+    p.stop()?;
+    let limited: Vec<_> = first.iter().map(|x| x.clamp(-1., 1.)).collect();
+    assert!(heard[..first.len()] == limited, "playback differs");
+
+    let dir = tempfile::tempdir()?;
+    let mix = dir.path().join("mix.wav");
+    crate::audio::export(&s, &mix)?;
+    assert!(floats(&mix)? == first, "export differs");
+    let mut two = s.clone();
+    two.tracks.insert(0, two.tracks[0].clone());
+    let folder = dir.path().join("mix.stems");
+    stems::write(&two, &folder)?;
+    let stem = floats(&folder.join("02 Lead.wav"))?;
+    assert!(apart(&stem, &first) < 1e-6, "stem differs");
+    let mut bounced = two.clone();
+    bounced.tracks = vec![mastering::bounce(&two, 1)?];
+    // Printed notes have nothing left to follow, and may be processed.
+    assert!(bounced.written(0).is_ok() && bounced.tracks[0].lane.curves.is_empty());
+    let most = apart(&render(&bounced)?, &first);
+    assert!(most < 1e-6, "bounce differs: {most}");
+
+    // Curves are crossed softly after a jump, and are the same from there on.
+    for start in [1, 47_777, 96_000, 100_003, 192_000, 240_123] {
+        let rest = from(&s, start, usize::MAX / 4, false)?;
+        let settled = 2 * 64;
+        let most = apart(&rest[settled..], &first[start as usize * 2 + settled..]);
+        assert!(most < 1e-4, "seek to {start}: {most}");
+    }
+    let path = dir.path().join("a.tcs");
+    s.save(&path, false)?;
+    let opened = Session::open(&path)?;
+    assert_eq!(opened.tracks[0].lane, s.tracks[0].lane);
+    assert!(render(&opened)? == first);
     Ok(())
 }

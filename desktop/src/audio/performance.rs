@@ -5,7 +5,8 @@ use super::{
     *,
 };
 use session::{
-    launcher::{Mode, Quantum},
+    launcher::{Lap, Mode, Quantum},
+    sequence::Moving,
     Section,
 };
 use std::{
@@ -121,17 +122,63 @@ impl Bank {
         let kept = old.is_some_and(|t| Arc::ptr_eq(&t.media, &new.media));
         let plugin = new.lane.plugin.as_ref().filter(|_| !new.lane.bypass);
         let hosted = plugin.is_some_and(plugins::Plugin::instrument);
-        let notes = notes::Notes::prepare(s, new, hosted, s.sections().into())?;
+        let mut notes = notes::Notes::prepare(s, new, hosted, s.sections().into())?;
+        // `s` may have another state of this track. Its settings are what
+        // moves, so they come from the one that is about to play.
+        let mut own;
+        let s = match s.tracks.get(track) {
+            Some(t) if std::ptr::eq(t, new) || t.lane == new.lane => s,
+            _ => {
+                own = s.clone();
+                *own.tracks.get_mut(track).context("Choose a track")? = new.clone();
+                &own
+            }
+        };
+        let mut lines = automation::lines(s, automation::Owner::Track(track));
+        let live = moving(s, track, hosted, &mut notes, &mut lines)?;
+        let was = old.is_some_and(|t| automation::moves(&t.lane));
+        let fresh = !kept || live.is_some() || was;
+        let reel = fresh.then(|| new.media.reader()).transpose()?;
+        let reel = reel.map(|media| Reel::new(media, live));
         Ok(Self {
             track,
             slots: bank(&new.lane),
             clips: new.lane.clips.clone(),
             follow: new.lane.follow,
-            reel: (!kept).then(|| Reel::open(&new.media.path)).transpose()?,
+            reel,
             notes,
             take: None,
             same: old.is_some_and(|t| new.continues(t)),
         })
+    }
+}
+/// Let the settings of a track's own instrument move. Notes that are played
+/// live take them along, unless a plug-in plays them. Others sound as they are
+/// written, which is what this returns a player for.
+pub(super) fn moving(
+    s: &Session,
+    track: usize,
+    hosted: bool,
+    notes: &mut Option<notes::Notes>,
+    lines: &mut Vec<automation::Line>,
+) -> Result<Option<session::Live>> {
+    let mut mine = automation::take(lines, automation::Param::played);
+    if mine.is_empty() || hosted {
+        return Ok(None);
+    }
+    let t = &s.tracks[track];
+    let collected = matches!(&t.lane.sequence, Some(s) if s.patch.is_some());
+    let moving = if collected {
+        Moving::dials(automation::dials(s, track, mine))
+    } else {
+        Moving::new(automation::tone_lines(s, track, &mut mine))
+    };
+    match notes.as_mut().filter(|n| n.turns()) {
+        Some(notes) => {
+            notes.steer(moving);
+            Ok(None)
+        }
+        None => session::Live::new(t, moving).map(Some),
     }
 }
 pub enum Command {
@@ -229,6 +276,7 @@ impl Playback {
         !self.done()
             && self.end == s.end()
             && self.bpm == s.bpm
+            && self.range == s.cycle_range()
             && self.slots.borrow().len() == s.tracks.len()
             && self.sections == s.sections()
     }
@@ -255,12 +303,7 @@ impl Playback {
     ) -> Result<()> {
         let clip = t.lane.slot(slot).context("Empty slot")?;
         let mut bank = Bank::new(track, Some(t), t, s)?;
-        bank.take = Some(Take {
-            slot,
-            reel: Reel::open(path)?,
-            base: clip.offset,
-            skip,
-        });
+        bank.take = Some(Take::open(path, slot, clip.offset, skip)?);
         self.install(track, t, bank)
     }
     fn install(&self, track: usize, t: &session::Track, bank: Bank) -> Result<()> {
@@ -292,9 +335,10 @@ impl Playback {
             at.min(self.end.max(self.board.horizon.load(Relaxed)))
         }
     }
-    /// Length of the loop, when the arrangement repeats.
-    pub fn lap(&self) -> Option<u64> {
-        self.cycle.then_some(self.end)
+    /// What repeats, when playback runs in a loop.
+    pub fn lap(&self) -> Option<Lap> {
+        let (from, to) = self.range;
+        self.cycle.then_some(Lap { from, to })
     }
     /// A handle on the running clock for other threads.
     pub fn clock(&self) -> Clock {
@@ -324,7 +368,7 @@ pub struct Clock {
     rate: u32,
     pub start: u64,
     pub end: u64,
-    pub lap: Option<u64>,
+    pub lap: Option<Lap>,
 }
 impl Clock {
     /// Performance frame and when it was current. None before the first
@@ -347,7 +391,7 @@ impl Clock {
     }
     /// Timeline frame of a performance frame.
     pub fn timeline(&self, frame: u64) -> u64 {
-        self.lap.map_or(frame, |lap| frame % lap)
+        self.lap.map_or(frame, |lap| lap.timeline(frame))
     }
 }
 impl Recording {
@@ -515,7 +559,10 @@ impl Graph {
                 let Some(s) = self.sources.get_mut(b.track) else {
                     return;
                 };
-                let old = b.reel.map(|new| std::mem::replace(&mut s.reel, new));
+                let old = b.reel.map(|mut new| {
+                    new.follow(&mut s.reel);
+                    std::mem::replace(&mut s.reel, new)
+                });
                 s.clips = b.clips;
                 match (&mut s.notes, b.notes) {
                     (Some(now), Some(new)) => now.follow(new),
@@ -523,6 +570,7 @@ impl Graph {
                 }
                 s.deck.report = Some(tx.clone());
                 s.deck.install(b.slots, b.follow, b.take, old, b.same);
+                s.told = None;
             }
         }
     }
@@ -536,12 +584,18 @@ impl Graph {
             deck.quantum = fresh.quantum;
             let (slots, follow) = fresh.surrender();
             deck.install(slots, follow, None, None, false);
+            // Curves go on from where they are, on the same parameters.
+            let mut lines = vec![];
+            old.visit(&mut |l| lines.push(std::mem::replace(l, l.blank())));
+            new.visit(&mut |l| automation::follow(l, &mut lines));
         }
         self.open_end();
         self.limit > self.end
     }
 }
 
+/// Points joined by lines, or held. The gain envelope of a clip reads this,
+/// and so did the older envelopes of a track.
 pub fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
     let i = points.partition_point(|&(x, _)| x <= frame);
     if stepped && i > 0 {
@@ -556,6 +610,17 @@ pub fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
 }
 
 impl Source {
+    /// Tell what automation follows from performance frame `at` on.
+    fn tell(&mut self, at: u64) {
+        let shift = self.deck.shift;
+        let now = (self.deck.turns, shift);
+        if self.told == Some(now) {
+            return;
+        }
+        self.told = Some(now);
+        let scene = self.deck.scene();
+        self.visit(&mut |l| l.enter(at, shift, &scene));
+    }
     pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let Some(host) = self.host.as_ref() else {
             let jump = self.jumps(&span);
@@ -610,6 +675,7 @@ impl Source {
             };
             let buf = &mut dst[(at - span.start) as usize * 2..(end - span.start) as usize * 2];
             if let Some(notes) = &mut self.notes {
+                notes.shift = self.deck.shift;
                 notes.begin(at as u64 + self.deck.shift, jump && at == span.start);
             }
             if let Some(host) = &mut self.host {
@@ -642,6 +708,8 @@ impl Source {
         while at < end {
             let range = (at + shift, end + shift);
             let until = self.deck.advance(range.0, range.1, self.notes.as_mut());
+            self.tell(range.0);
+            self.reel.begin((range.0, until), shift);
             let to = until - shift;
             let dst = &mut dst[(at - start) as usize * 2..(to - start) as usize * 2];
             self.deck.mix(
@@ -672,28 +740,7 @@ impl Source {
             self.notes.as_ref().map_or(&[], |n| n.events.as_slice()),
             span.start as u64,
         );
-        let modulated = self.depth != 0. || self.pan_depth != 0.;
-        if !self.automation.is_empty() || !self.pan_curve.is_empty() || modulated {
-            for (i, pair) in dst.chunks_exact_mut(2).enumerate() {
-                let frame = span.start as u64 + i as u64;
-                let mut gain = automation(&self.automation, frame, self.stepped);
-                // Absolute phase keeps seeks and loop wraps locked to the song.
-                let mut pan = if self.pan_curve.is_empty() {
-                    0.
-                } else {
-                    automation(&self.pan_curve, frame, self.stepped)
-                };
-                if modulated {
-                    let beats = section.beats
-                        + (frame - section.frame) as f64 * section.bpm as f64 / (60. * RATE as f64);
-                    let wave = (beats * self.radians_per_beat).sin() as f32;
-                    gain *= 1. - self.depth * (1. - wave) * 0.5;
-                    pan = (pan + self.pan_depth * wave).clamp(-1., 1.);
-                }
-                pair[0] *= gain * (1. - pan.max(0.));
-                pair[1] *= gain * (1. + pan.min(0.));
-            }
-        }
+        self.envelope.process(dst, span.start as u64, section);
         self.rack.section(section);
         self.rack.process(dst, span.start as u64);
         Ok(())

@@ -13,7 +13,10 @@
 //! fader. "Pre" taps sit just before the fader. Mute silences every tap. Solo
 //! silences what is not needed to hear the soloed channels, but never a key.
 #![allow(dead_code)] // Classic loads and plays routings but has no editor.
-use super::{sound, BLOCK};
+use super::{
+    automation::{self, follow, Curve, Line, Owner, Param, Visit, SOFT, TICK},
+    sound, BLOCK,
+};
 use crate::session::{Section, Session, RATE};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -21,6 +24,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use trackcraft_native::{
     dsp::pan_matrix,
     mixer::{BlockMixer, Controls},
+    room::{Kernel, Room},
 };
 
 pub const MAX_BUSES: usize = 32;
@@ -154,6 +158,8 @@ pub struct Bus {
     pub sends: Vec<Send>,
     pub effects: sound::Patch,
     pub dynamics: Dynamics,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<Curve>,
 }
 impl Default for Bus {
     fn default() -> Self {
@@ -168,14 +174,22 @@ impl Default for Bus {
             sends: vec![],
             effects: Default::default(),
             dynamics: Default::default(),
+            curves: vec![],
         }
     }
+}
+fn unused(id: &u16) -> bool {
+    *id == 0
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Routing {
     pub buses: Vec<Bus>,
+    /// Highest identifier of a removed bus. No new bus takes it, so curves
+    /// of sends to the old one never reach a different bus.
+    #[serde(skip_serializing_if = "unused")]
+    pub retired: u16,
 }
 impl Routing {
     /// Bus references must resolve and must not loop. A sidechain key naming a
@@ -199,13 +213,14 @@ impl Routing {
                     && valid_sends(&b.sends)
                     && b.dynamics.valid()
                     && b.effects.valid()
+                    && automation::valid(&b.curves)
                     && (0. ..=MAX_GAIN).contains(&b.gain)
                     && (-1. ..=1.).contains(&b.pan)
             })
             && plan(self, &[]).is_ok()
     }
     pub fn is_default(&self) -> bool {
-        self.buses.is_empty()
+        self.buses.is_empty() && self.retired == 0
     }
     pub fn index(&self, id: u16) -> Option<usize> {
         self.buses.iter().position(|b| b.id == id)
@@ -216,7 +231,11 @@ impl Routing {
     /// Add an empty bus feeding the master. Returns its identifier.
     pub fn add(&mut self, name: &str) -> Result<u16> {
         ensure!(self.buses.len() < MAX_BUSES, "Up to {MAX_BUSES} buses");
-        let id = (1..=u16::MAX).find(|id| self.index(*id).is_none()).unwrap();
+        let free = |id: &u16| self.index(*id).is_none();
+        let id = (self.retired.saturating_add(1)..=u16::MAX)
+            .find(free)
+            .or_else(|| (1..=u16::MAX).find(free))
+            .unwrap();
         self.buses.push(Bus {
             id,
             name: name.chars().take(80).collect(),
@@ -236,6 +255,7 @@ pub fn check(s: &Session) -> Result<()> {
 pub fn remove_bus(s: &mut Session, id: u16) -> Result<()> {
     let at = s.routing.index(id).context("Choose a bus")?;
     let output = s.routing.buses.remove(at).output;
+    s.routing.retired = s.routing.retired.max(id);
     let repair = |out: &mut Output, sends: &mut Vec<Send>, dynamics: &mut Dynamics| {
         if *out == Output::Bus(id) {
             *out = output;
@@ -292,6 +312,8 @@ struct Links {
     out: Out,
     /// Destination, level and pre-fader tap.
     sends: Vec<(usize, f32, bool)>,
+    /// The bus each of them goes to.
+    buses: Vec<u16>,
     key: Option<usize>,
 }
 
@@ -310,6 +332,11 @@ fn plan(routing: &Routing, channels: &[&Channel]) -> Result<(Vec<Links>, Vec<usi
         sends: sends
             .iter()
             .filter_map(|s| Some((node(s.bus)?, s.level, s.pre)))
+            .collect(),
+        buses: sends
+            .iter()
+            .map(|s| s.bus)
+            .filter(|&bus| node(bus).is_some())
             .collect(),
         key: match d.key {
             Key::None => None,
@@ -349,9 +376,96 @@ fn plan(routing: &Routing, channels: &[&Channel]) -> Result<(Vec<Links>, Vec<usi
     Ok((links, order))
 }
 
+/// Curves on a mixer strip.
+struct Strip {
+    volume: Line,
+    pan: Line,
+    mute: Option<Line>,
+    /// How far open the strip is while mute moves.
+    gate: Option<f32>,
+    room: Option<Hall>,
+    /// Aligned with the node's sends.
+    sends: Vec<Option<Line>>,
+    response: Vec<Line>,
+    /// Pan of `sides`, so that a resting pan costs nothing.
+    side: f64,
+    sides: [f64; 4],
+}
+/// The shared room of one track while the send to it moves.
+struct Hall {
+    send: Line,
+    room: Room,
+    wet: Vec<f32>,
+}
+impl Strip {
+    fn new(links: &Links, c: Controls, lines: &mut Vec<Line>, kernel: &mut Option<Kern>) -> Self {
+        let rest = |v: f64, min: f64, max: f64| ((v - min) / (max - min)) as f32;
+        let mut find = |param: Param| {
+            let at = lines.iter().position(|l| l.param == param)?;
+            Some(lines.remove(at))
+        };
+        let volume = rest(c.volume, 0., 2.);
+        let pan = rest(c.pan, -1., 1.);
+        Self {
+            volume: find(Param::Volume).unwrap_or_else(|| Line::fixed(Param::Volume, volume)),
+            pan: find(Param::Balance).unwrap_or_else(|| Line::fixed(Param::Balance, pan)),
+            mute: find(Param::Mute),
+            gate: None,
+            room: find(Param::Room).map(|send| Hall {
+                send,
+                room: Room::new(
+                    kernel
+                        .get_or_insert_with(|| Kernel::new(RATE, BLOCK))
+                        .clone(),
+                ),
+                wet: vec![0.; BLOCK * 2],
+            }),
+            sends: links.buses.iter().map(|&b| find(Param::Send(b))).collect(),
+            response: automation::take(lines, |p| matches!(p, Param::Sidechain(_))),
+            side: f64::NAN,
+            sides: [0.; 4],
+        }
+    }
+    fn visit(&mut self, f: Visit) {
+        f(&mut self.volume);
+        f(&mut self.pan);
+        self.mute.iter_mut().for_each(&mut *f);
+        self.room.iter_mut().for_each(|r| f(&mut r.send));
+        self.sends.iter_mut().flatten().for_each(&mut *f);
+        self.response.iter_mut().for_each(f);
+    }
+    fn matrix(&mut self, frame: u64) -> [f32; 4] {
+        let volume = self.volume.at(frame) as f64 * 2.;
+        let pan = self.pan.at(frame) as f64 * 2. - 1.;
+        if self.side != pan {
+            self.side = pan;
+            self.sides = pan_matrix(pan, 2);
+        }
+        self.sides.map(|x| (x * volume) as f32)
+    }
+    /// Close smoothly around mutes, ahead of every tap.
+    fn mute(&mut self, frame: u64) -> f32 {
+        let Some(line) = &mut self.mute else {
+            return 1.;
+        };
+        let to = if line.hard(frame) >= 0.5 { 0. } else { 1. };
+        let step = 1. / SOFT as f32;
+        let gate = self.gate.map_or(to, |g| g + (to - g).clamp(-step, step));
+        self.gate = Some(gate);
+        gate
+    }
+}
+type Kern = std::sync::Arc<Kernel>;
+/// The timeline pieces of one block, each inside one tempo section.
+type Spans<'a> = &'a [(u64, usize, Section)];
+fn frames(spans: Spans<'_>) -> impl Iterator<Item = u64> + '_ {
+    spans.iter().flat_map(|&(at, n, _)| at..at + n as u64)
+}
+
 struct Node {
     /// Bus identifier, zero for a track.
     id: u16,
+    strip: Option<Box<Strip>>,
     links: Links,
     /// Fader handled here. Otherwise the mixer has already applied it.
     fader: bool,
@@ -374,7 +488,55 @@ impl Node {
     fn matrix(&self) -> [f32; 4] {
         pan_matrix(self.controls.pan, 2).map(|x| (x * self.controls.volume) as f32)
     }
-    fn fade(&mut self, frames: usize) {
+    /// What moves ahead of the fader: mute, and the send to the room.
+    fn ahead(&mut self, spans: Spans<'_>, count: usize) {
+        let Some(strip) = &mut self.strip else {
+            return;
+        };
+        let pre = &mut self.pre[..count * 2];
+        if let Some(hall) = &mut strip.room {
+            let wet = &mut hall.wet[..count * 2];
+            wet.copy_from_slice(pre);
+            for (w, at) in wet.chunks_exact_mut(2).zip(frames(spans)) {
+                let level = hall.send.at(at);
+                w[0] *= level;
+                w[1] *= level;
+            }
+            for (y, x) in pre.iter_mut().zip(&*wet) {
+                *y -= x;
+            }
+            // Returns its input with the room added to it.
+            hall.room.mix(wet, 1.);
+            for (y, x) in pre.iter_mut().zip(&*wet) {
+                *y += x;
+            }
+        }
+        if strip.mute.is_some() {
+            for (f, at) in pre.chunks_exact_mut(2).zip(frames(spans)) {
+                let gate = strip.mute(at);
+                f[0] *= gate;
+                f[1] *= gate;
+            }
+        }
+    }
+    fn fade(&mut self, spans: Spans<'_>, frames: usize) {
+        if let Some(strip) = &mut self.strip {
+            if !(strip.volume.still() && strip.pan.still()) {
+                let times = self::frames(spans);
+                let pairs = self
+                    .post
+                    .chunks_exact_mut(2)
+                    .zip(self.pre.chunks_exact(2))
+                    .take(frames);
+                for ((y, x), at) in pairs.zip(times) {
+                    let m = strip.matrix(at);
+                    y[0] = m[0] * x[0] + m[1] * x[1];
+                    y[1] = m[2] * x[0] + m[3] * x[1];
+                    self.gain = Some(m);
+                }
+                return;
+            }
+        }
         let to = self.matrix();
         let from = self.gain.replace(to).unwrap_or(to);
         for (i, (y, x)) in self
@@ -416,16 +578,30 @@ impl Router {
         );
         let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
         let (links, order) = plan(&s.routing, &channels)?;
+        let tracks = channels.len();
+        let mut lines: Vec<_> = (0..tracks)
+            .map(Owner::Track)
+            .chain(s.routing.buses.iter().map(|b| Owner::Bus(b.id)))
+            .map(|owner| automation::lines(s, owner))
+            .collect();
+        let strips = |l: &Vec<Line>| l.iter().any(|l| l.param.strip());
         if s.routing.buses.is_empty()
+            && !lines.iter().any(strips)
             && links
                 .iter()
                 .all(|l| l.out == Out::Master && l.sends.is_empty() && l.key.is_none())
         {
             return Ok(None);
         }
-        // Only tracks tapped before their fader need it moved out of the mixer.
-        let tracks = channels.len();
-        let mut early: Vec<_> = links.iter().map(|l| l.sends.iter().any(|s| s.2)).collect();
+        // Only tracks tapped before their fader, or with a moving one, need it
+        // taken out of the mixer.
+        let ahead = [Param::Volume, Param::Balance, Param::Mute, Param::Room];
+        let mut early: Vec<_> = links
+            .iter()
+            .zip(&lines)
+            .map(|(l, c)| l.sends.iter().any(|s| s.2) || c.iter().any(|c| ahead.contains(&c.param)))
+            .collect();
+        let mut kernel = None;
         let dynamics: Vec<_> = channels
             .iter()
             .map(|c| c.dynamics)
@@ -451,6 +627,9 @@ impl Router {
                 )
             } else {
                 let b = &s.routing.buses[i - tracks];
+                let modules = |p: &Param| matches!(p, Param::Module { .. } | Param::Macro(_));
+                let mut rack = sound::Rack::new(&b.effects, bpm)?;
+                rack.bind(automation::take(&mut lines[i], modules));
                 (
                     Controls {
                         volume: b.gain as f64,
@@ -458,10 +637,13 @@ impl Router {
                         mute: b.mute,
                         solo: b.solo,
                     },
-                    Some((b.effects.clone(), sound::Rack::new(&b.effects, bpm)?)),
+                    Some((b.effects.clone(), rack)),
                 )
             };
+            let strip = strips(&lines[i])
+                .then(|| Box::new(Strip::new(&links, controls, &mut lines[i], &mut kernel)));
             nodes.push(Node {
+                strip,
                 id: i.checked_sub(tracks).map_or(0, |b| s.routing.buses[b].id),
                 open: true,
                 open_sends: vec![true; links.sends.len()],
@@ -512,6 +694,10 @@ impl Router {
         }
         let solo = self.nodes[i].controls.solo != c.solo;
         self.nodes[i].controls = c;
+        if let Some(strip) = &mut self.nodes[i].strip {
+            strip.volume.move_rest((c.volume / 2.) as f32);
+            strip.pan.move_rest(((c.pan + 1.) / 2.) as f32);
+        }
         mixer.set_controls(i, Self::strip(&self.nodes[i]));
         if solo {
             self.solo();
@@ -534,8 +720,17 @@ impl Router {
             new.gain = old.gain;
             if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
                 if a.0 == b.0 {
-                    std::mem::swap(&mut a.1, &mut b.1);
+                    a.1.resume(&mut b.1);
                 }
+            }
+            if let (Some(a), Some(b)) = (&mut new.strip, &mut old.strip) {
+                if a.mute.is_some() {
+                    a.gate = b.gate;
+                }
+                if let (Some(a), Some(b)) = (&mut a.room, &mut b.room) {
+                    std::mem::swap(&mut a.room, &mut b.room);
+                }
+                a.visit(&mut |new| b.visit(&mut |old| follow(new, [old])));
             }
         }
     }
@@ -582,14 +777,36 @@ impl Router {
         }
     }
 
+    /// Reach the lines of a track's strip, or of a bus.
+    pub fn visit(&mut self, owner: Owner, f: Visit) {
+        let node = match owner {
+            Owner::Track(i) if i < self.tracks => &mut self.nodes[i],
+            Owner::Track(_) | Owner::Clip(..) => return,
+            Owner::Bus(id) => {
+                let buses = &mut self.nodes[self.tracks..];
+                match buses.iter_mut().find(|n| n.id == id) {
+                    Some(n) => n,
+                    None => return,
+                }
+            }
+        };
+        if let Some(strip) = &mut node.strip {
+            strip.visit(f);
+        }
+        if let Some((_, rack)) = &mut node.rack {
+            rack.visit(f);
+        }
+    }
+
     /// Take this block's track signals from the mixer.
-    pub fn load(&mut self, mixer: &BlockMixer, frames: usize) {
+    pub fn load(&mut self, mixer: &BlockMixer, spans: Spans<'_>, frames: usize) {
         let (tracks, buses) = self.nodes.split_at_mut(self.tracks);
         for (i, n) in tracks.iter_mut().enumerate() {
             let stem = &mixer.stem(i).unwrap()[..frames * 2];
             n.pre[..frames * 2].copy_from_slice(stem);
             if n.fader {
-                n.fade(frames);
+                n.ahead(spans, frames);
+                n.fade(spans, frames);
             } else {
                 n.post[..frames * 2].copy_from_slice(stem);
             }
@@ -617,7 +834,7 @@ impl Router {
 
     /// Run dynamics, buses and sends. `spans` are the timeline pieces of this
     /// block, each inside one tempo section.
-    pub fn run(&mut self, spans: &[(u64, usize, Section)], frames: usize) {
+    pub fn run(&mut self, spans: Spans<'_>, frames: usize) {
         for at in 0..self.order.len() {
             let i = self.order[at];
             let n = &mut self.nodes[i];
@@ -632,7 +849,7 @@ impl Router {
             }
             let keyed = n.links.key;
             if let Some(k) = keyed {
-                self.detect(i, k, frames);
+                self.detect(i, k, spans, frames);
             }
             let n = &mut self.nodes[i];
             if keyed.is_some() {
@@ -648,7 +865,8 @@ impl Router {
                 }
             }
             if i >= self.tracks {
-                n.fade(frames);
+                n.ahead(spans, frames);
+                n.fade(spans, frames);
                 if n.controls.mute {
                     n.pre[..frames * 2].fill(0.);
                     n.post[..frames * 2].fill(0.);
@@ -661,23 +879,42 @@ impl Router {
                     n.level[1] = n.level[1].max(f[1].abs());
                 }
             }
-            self.feed(i, frames);
+            self.feed(i, spans, frames);
         }
     }
     /// Fill `gains` for node `i` from the signal of node `k`.
-    fn detect(&mut self, i: usize, k: usize, frames: usize) {
-        let d = self.nodes[i].dynamics;
+    fn detect(&mut self, i: usize, k: usize, spans: Spans<'_>, frames: usize) {
+        let mut strip = self.nodes[i].strip.take();
+        let mut moving = strip.as_mut().map(|s| &mut s.response);
+        let mut times = self::frames(spans);
+        let mut d = self.nodes[i].dynamics;
         let mut reduction = self.nodes[i].reduction;
         let mut worst = 0f32;
         let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).exp();
         // Attack is the reaction to a key, so it opens a gate.
-        let (mut up, mut down) = (pole(d.attack_ms), pole(d.release_ms));
-        if d.mode == Mode::Gate {
-            std::mem::swap(&mut up, &mut down);
-        }
+        let poles = |d: &Dynamics| match d.mode {
+            Mode::Compress => (pole(d.attack_ms), pole(d.release_ms)),
+            Mode::Gate => (pole(d.release_ms), pole(d.attack_ms)),
+        };
+        let (mut up, mut down) = poles(&d);
+        let mut first = true;
         let key = &self.nodes[k];
         let key = if d.pre { &key.pre } else { &key.post };
         for (g, f) in self.gains.iter_mut().zip(key[..frames * 2].chunks_exact(2)) {
+            if let Some(lines) = moving.as_mut().filter(|l| !l.is_empty()) {
+                // The gain reduction has its own smoothing.
+                let at = times.next().unwrap_or(0);
+                let first = std::mem::take(&mut first);
+                if first || at.is_multiple_of(TICK) {
+                    for l in lines.iter_mut() {
+                        if let Param::Sidechain(r) = l.param {
+                            let v = automation::response(r, l.at(at | (TICK - 1)));
+                            *automation::response_mut(&mut d, r) = v;
+                        }
+                    }
+                    (up, down) = poles(&d);
+                }
+            }
             let peak = f[0].abs().max(f[1].abs()).max(1e-6);
             let target = d.target(20. * peak.log10());
             reduction += (target - reduction) * if target > reduction { up } else { down };
@@ -687,10 +924,11 @@ impl Router {
             worst = worst.max(reduction);
             *g = 10f32.powf(-reduction / 20.);
         }
+        self.nodes[i].strip = strip;
         self.nodes[i].reduction = reduction;
         self.nodes[i].worst = worst;
     }
-    fn feed(&mut self, i: usize, frames: usize) {
+    fn feed(&mut self, i: usize, spans: Spans<'_>, frames: usize) {
         // Lend the buffers out so another node can be written. Moves only.
         let pre = std::mem::take(&mut self.nodes[i].pre);
         let post = std::mem::take(&mut self.nodes[i].post);
@@ -705,6 +943,23 @@ impl Router {
             }
             let (to, level, early) = self.nodes[i].links.sends[s];
             let tap = if early { &pre } else { &post };
+            // Lent out for the same reason.
+            let mut strip = self.nodes[i].strip.take();
+            let line = strip.as_mut().and_then(|x| x.sends[s].as_mut());
+            if let Some(line) = line.filter(|l| !l.still()) {
+                let pairs = self.nodes[to]
+                    .pre
+                    .chunks_exact_mut(2)
+                    .zip(tap[..frames * 2].chunks_exact(2));
+                for ((y, x), at) in pairs.zip(self::frames(spans)) {
+                    let level = line.at(at) * MAX_GAIN;
+                    y[0] += x[0] * level;
+                    y[1] += x[1] * level;
+                }
+                self.nodes[i].strip = strip;
+                continue;
+            }
+            self.nodes[i].strip = strip;
             for (y, x) in self.nodes[to].pre.iter_mut().zip(&tap[..frames * 2]) {
                 *y += x * level;
             }

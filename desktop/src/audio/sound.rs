@@ -7,6 +7,7 @@
 //! Modulators run from the absolute timeline frame, which makes playback,
 //! looping and offline export agree whatever the block size.
 #![allow(dead_code)] // Classic loads patches but has no patch editor.
+use super::automation::{follow, Line as Curve, Param, Visit, TICK as GRID};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +17,7 @@ use fx::{Fx, Tick};
 const RATE: f32 = 48000.;
 /// Modulation is evaluated on timeline multiples of this many frames.
 const TICK: usize = 16;
+const _: () = assert!(TICK as u64 == GRID);
 type Buf = [f32; TICK * 2];
 /// About +48 dBFS. Keeps extreme gain stages finite.
 const RAIL: f32 = 256.;
@@ -507,6 +509,13 @@ pub struct Patch {
     pub lfos: [Lfo; 2],
     pub follower: Follower,
     pub random: Random,
+    /// Highest address of a removed module. Nothing new takes it, so what
+    /// was meant for the old module never reaches a different one.
+    #[serde(skip_serializing_if = "unused")]
+    pub retired: u16,
+}
+fn unused(id: &u16) -> bool {
+    *id == 0
 }
 
 pub const PRESETS: [&str; 4] = ["Glue", "Wide motion", "Deep space", "Split bands"];
@@ -601,8 +610,15 @@ impl Patch {
     }
     fn adopt(&self, mut m: Module) -> Result<Module> {
         ensure!(self.len() < MAX_MODULES, "Patch is full");
-        m.id = (0..=u16::MAX)
-            .find(|&id| self.index_of(id).is_none())
+        let free = |id: &u16| self.index_of(*id).is_none();
+        let first = if self.retired > 0 {
+            self.retired.saturating_add(1)
+        } else {
+            0
+        };
+        m.id = (first..=u16::MAX)
+            .find(free)
+            .or_else(|| (0..=u16::MAX).find(free))
             .unwrap();
         Ok(m)
     }
@@ -632,6 +648,12 @@ impl Patch {
     pub fn remove(&mut self, i: usize) -> Option<Module> {
         let (list, at) = locate(&mut self.modules, i)?;
         let m = list.remove(at);
+        // Address zero is spared by counting from one.
+        fn highest(m: &Module) -> u16 {
+            let inner = m.chains.iter().flatten().map(highest).max();
+            m.id.max(inner.unwrap_or(0)).max(1)
+        }
+        self.retired = self.retired.max(highest(&m));
         self.prune();
         Some(m)
     }
@@ -945,7 +967,10 @@ struct Mod {
 /// One prepared module. `from` and `to` are the parameter values at the two
 /// ends of the current tick; audible gains are ramped between them.
 struct Proc {
+    id: u16,
     kind: Kind,
+    /// Automated parameters by position.
+    lines: Vec<(usize, Curve)>,
     base: Vec<f32>,
     norm: Vec<f32>,
     from: Vec<f32>,
@@ -984,7 +1009,9 @@ impl Proc {
             .map(|(&v, s)| s.norm(v))
             .collect();
         let mut p = Self {
+            id: m.id,
             kind: m.kind,
+            lines: vec![],
             norm: base.clone(),
             base,
             from: m.params.clone(),
@@ -1017,8 +1044,19 @@ impl Proc {
         }
     }
     fn tick(&mut self, t: &Tick) {
-        if !self.mods.is_empty() {
+        if !self.mods.is_empty() || !self.lines.is_empty() {
             self.from.copy_from_slice(&self.to);
+            for (i, line) in &mut self.lines {
+                // Where the curve will be as this tick ends. Modulation is
+                // smoothed on top, the curve itself never lags.
+                let v = line.at(t.frame | (GRID - 1));
+                self.norm[*i] += v - self.base[*i];
+                self.base[*i] = v;
+                if !self.mods.iter().any(|m| m.param == *i) {
+                    self.norm[*i] = v;
+                    self.to[*i] = self.kind.specs()[*i].value(v);
+                }
+            }
             let specs = self.kind.specs();
             for (i, spec) in specs.iter().enumerate() {
                 let mut hit = false;
@@ -1047,6 +1085,23 @@ impl Proc {
             }
             Dsp::Fx(fx) => fx.tick(&self.to, t),
             _ => {}
+        }
+    }
+    fn visit(&mut self, f: Visit) {
+        self.lines.iter_mut().for_each(|(_, l)| f(l));
+        if let Dsp::Split(_, _, chains) = &mut self.dsp {
+            for p in chains.iter_mut().flatten() {
+                p.visit(f);
+            }
+        }
+    }
+    fn find(&mut self, id: u16) -> Option<&mut Self> {
+        if self.id == id {
+            return Some(self);
+        }
+        match &mut self.dsp {
+            Dsp::Split(_, _, chains) => chains.iter_mut().flatten().find_map(|p| p.find(id)),
+            _ => None,
         }
     }
     /// Process frames of the current tick, beginning at frame `at` within it.
@@ -1204,6 +1259,7 @@ pub struct Rack {
     active: bool,
     modules: Vec<Proc>,
     macros: [f32; 4],
+    macro_lines: Vec<(usize, Curve)>,
     lfos: [(Lfo, f64); 2],
     random: (Random, f64),
     /// Attack, release, gain.
@@ -1225,6 +1281,7 @@ impl Rack {
                 vec![]
             },
             macros: patch.macros,
+            macro_lines: vec![],
             lfos: patch.lfos.map(|l| (l, l.clock.cycles_per_frame(bpm))),
             random: (patch.random, patch.random.clock.cycles_per_frame(bpm)),
             follow: [
@@ -1235,6 +1292,57 @@ impl Rack {
             envelope: 0.,
             next: None,
         })
+    }
+
+    /// Put curves on the parameters of modules and macros. A module that is
+    /// switched off has nothing for them to act on.
+    pub(super) fn bind(&mut self, lines: impl IntoIterator<Item = Curve>) {
+        for line in lines {
+            match line.param {
+                Param::Macro(n) => self.macro_lines.push((n as usize, line)),
+                Param::Module { module, param, .. } => {
+                    let found = self.modules.iter_mut().find_map(|p| p.find(module));
+                    if let Some(p) = found {
+                        p.lines.push((param as usize, line));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    pub(super) fn visit(&mut self, f: Visit) {
+        self.macro_lines.iter_mut().for_each(|(_, l)| f(l));
+        for p in &mut self.modules {
+            p.visit(f);
+        }
+    }
+    /// Carry on in the state of an earlier rack for the same patch, but with
+    /// the curves this one was given. False if that cannot be done.
+    pub(super) fn resume(&mut self, old: &mut Self) -> bool {
+        let count = |r: &mut Self| {
+            let mut n = 0;
+            r.visit(&mut |_| n += 1);
+            n
+        };
+        let mut same = count(self) == count(old);
+        self.visit(&mut |new| {
+            let mut found = false;
+            old.visit(&mut |l| found |= l.param == new.param);
+            same &= found;
+        });
+        if !same {
+            return false;
+        }
+        std::mem::swap(self, old);
+        self.visit(&mut |l| {
+            old.visit(&mut |new| {
+                if new.param == l.param {
+                    follow(new, [&mut *l]);
+                    std::mem::swap(new, l);
+                }
+            });
+        });
+        true
     }
 
     pub(super) fn section(&mut self, s: crate::session::Section) {
@@ -1288,6 +1396,9 @@ impl Rack {
             let (chunk, tail) = std::mem::take(&mut rest).split_at_mut(n * 2);
             rest = tail;
             if phase == 0 || jumped {
+                for (n, line) in &mut self.macro_lines {
+                    self.macros[*n] = line.at(at | (GRID - 1));
+                }
                 let tick = Tick {
                     sources: self.sources(at),
                     frame: at,

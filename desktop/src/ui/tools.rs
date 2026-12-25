@@ -628,7 +628,7 @@ impl Studio {
                 let beat = RATE as u64 * 60 / self.session.bpm.max(1) as u64;
                 self.tools.stretch = (self.tools.stretch.div_ceil(beat) * beat).max(beat);
             }
-            if button(ui, "Stretch", "Pitch-preserving, rendered with FFmpeg") {
+            if button(ui, "Stretch", "Keeps the pitch") {
                 if !self.ready() {
                     return;
                 }

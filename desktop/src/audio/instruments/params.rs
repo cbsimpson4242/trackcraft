@@ -110,7 +110,7 @@ impl Param {
     pub fn holds(&self, value: f32) -> bool {
         self.min <= value && value <= self.max && (!self.whole() || value.fract() == 0.)
     }
-    fn whole(&self) -> bool {
+    pub fn whole(&self) -> bool {
         matches!(
             self.unit,
             Unit::Count | Unit::Level | Unit::Key | Unit::Choice(_)
@@ -127,6 +127,32 @@ impl Param {
         } else {
             value
         }
+    }
+    /// Times are finest near zero, frequencies and ratios even by ear.
+    fn even(&self) -> bool {
+        self.min > 0. && matches!(self.unit, Unit::Hertz | Unit::Ratio)
+    }
+    /// Position in its range, 0 to 1, as automation stores it.
+    pub fn norm(&self, value: f32) -> f32 {
+        let v = (value as f64).clamp(self.min as f64, self.max as f64);
+        let (min, max) = (self.min as f64, self.max as f64);
+        let n = match self.unit {
+            _ if max <= min => 0.,
+            Unit::Milliseconds => ((v - min) / (max - min)).cbrt(),
+            _ if self.even() => (v / min).ln() / (max / min).ln(),
+            _ => (v - min) / (max - min),
+        };
+        (n as f32).clamp(0., 1.)
+    }
+    /// The value at a position in its range.
+    pub fn plain(&self, norm: f32) -> f32 {
+        let n = norm.clamp(0., 1.) as f64;
+        let (min, max) = (self.min as f64, self.max as f64);
+        self.fit(match self.unit {
+            Unit::Milliseconds => min + (max - min) * n * n * n,
+            _ if self.even() => min * (max / min).powf(n),
+            _ => min + (max - min) * n,
+        } as f32)
     }
     /// One step up or down. `fine` makes a small one.
     pub fn turn(&self, value: f32, d: i32, fine: bool) -> f32 {
@@ -249,6 +275,10 @@ impl Layout {
     pub fn param(&self, i: usize) -> &'static Param {
         let (g, k) = self.places[i];
         &self.groups[g].params[k]
+    }
+    /// Name of the group a parameter is in.
+    pub fn title(&self, i: usize) -> &str {
+        &self.groups[self.places[i].0].title
     }
     pub fn id(&self, i: usize) -> String {
         let (g, k) = self.places[i];

@@ -25,7 +25,7 @@ impl Set {
         seq.inside = false;
         Self { seq, voice }
     }
-    fn tone<'a>(&self, wave: &'a [f32]) -> Tone<'a> {
+    fn tone<'a>(&'a self, wave: &'a [f32]) -> Tone<'a> {
         Tone::new(&self.seq, self.voice, wave)
     }
     pub fn tail(&self, wave: &Wave) -> u64 {

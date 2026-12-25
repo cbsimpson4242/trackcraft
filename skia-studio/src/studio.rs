@@ -10,6 +10,8 @@ use std::{
     thread::JoinHandle,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+#[path = "studio/clip.rs"]
+pub mod clip;
 #[path = "studio/commands.rs"]
 pub mod commands;
 #[path = "studio/controls.rs"]
@@ -19,7 +21,7 @@ mod edit;
 #[path = "studio/elastic.rs"]
 mod elastic;
 #[path = "studio/envelope.rs"]
-mod envelope;
+pub mod envelope;
 #[path = "studio/keymap.rs"]
 pub mod keymap;
 #[path = "studio/launch.rs"]
@@ -173,6 +175,7 @@ pub struct Studio {
     elastic: elastic::Editor,
     mix: mix::MixState,
     live: launch::Live,
+    wave: clip::Wave,
     now: Revision,
     serial: u64,
     saved: u64,
@@ -254,6 +257,7 @@ impl Studio {
             elastic: Default::default(),
             mix: Default::default(),
             live: Default::default(),
+            wave: Default::default(),
             now: Revision {
                 session,
                 track: 0,
@@ -290,9 +294,9 @@ impl Studio {
             desk: &self.desk,
             sheet: self.sheet(),
             live: &self.live,
-            auto_pan: self.envelope.pan,
-            write_mode: self.envelope.mode,
+            auto: self.curve_page(),
             roll: &self.midi.roll,
+            wave: &self.wave,
             instrument: self.inst(),
             recording: self.recording() || self.midi_recording() || self.live.taping(),
             input_peak: self.panel.peak,
@@ -338,6 +342,7 @@ impl Studio {
             || self.library_pending()
             || self.midi_active()
             || self.roll_active()
+            || self.wave_active()
             || self.recording()
             || self.play.is_some()
             || self.master_peak > 0.001
@@ -425,6 +430,7 @@ impl Studio {
         self.grid_drift();
         self.sync_tick()?;
         self.take_tick()?;
+        self.wave_tick()?;
         self.roll_tick();
         self.midi_tick()
     }
@@ -450,6 +456,7 @@ impl Studio {
     fn start_with(&mut self, opening: audio::performance::Opening) -> Result<()> {
         self.midi.idle_cue = None;
         self.midi.roll.follow = true;
+        self.now.session.cycle = self.wave_cycle();
         if self.cursor >= self.now.session.end() {
             self.cursor = 0
         }
@@ -460,12 +467,17 @@ impl Studio {
         Ok(())
     }
     fn rebuild(&mut self) -> Result<()> {
-        if self.live_sync()? {
+        if !self.live.running {
+            // A performance keeps the loop that it began with.
+            self.now.session.cycle = self.wave_cycle();
+        }
+        if self.settled() || self.live_sync()? {
             return Ok(());
         }
         if let Some(p) = &self.play {
             if p.replace_graph(&self.now.session, self.looping)? {
                 self.live.base = Some(self.now.session.clone());
+                self.hold_on();
                 return Ok(());
             }
         }
@@ -494,6 +506,11 @@ impl Studio {
         self.grid_tidy();
     }
     fn commit(&mut self, base: Revision) {
+        if !self.absorb(&base) {
+            self.commit_step(base);
+        }
+    }
+    fn commit_step(&mut self, base: Revision) {
         if self.undo.len() == HISTORY {
             self.undo.remove(0);
         }
@@ -537,13 +554,26 @@ impl Studio {
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
             }
+            // Ctrl makes small steps on the instrument pages. Alt does it there.
+            let mods = self.midi.roll.mods;
+            let steps = self.sheet() == Some(controls::Sheet::Instrument);
+            let wanted = mods.alt || mods.ctrl && !steps;
+            if let (true, Some((owner, p))) = (wanted, self.parameter(hit.action)) {
+                return self.automate(owner, p);
+            }
+            // A knob may be turned while its moves are written to a curve.
+            let hand = self.armed() && self.parameter(hit.action).is_some();
             ensure!(
                 !self.live.running
+                    || hand
                     || !matches!(
                         hit.action,
                         Clip(..)
                             | Left(..)
                             | Right(..)
+                            | FadeIn(..)
+                            | FadeOut(..)
+                            | Wave(_)
                             | Amount(_)
                             | Mix(_)
                             | Feedback(_)
@@ -568,7 +598,7 @@ impl Studio {
             // Never use indices from a previous frame after its target is gone.
             let tracks = &self.now.session.tracks;
             match hit.action {
-                Left(i, j) | Right(i, j) | Clip(i, j)
+                Left(i, j) | Right(i, j) | Clip(i, j) | FadeIn(i, j) | FadeOut(i, j)
                     if tracks.get(i).is_none_or(|t| j >= t.lane.clips.len()) =>
                 {
                     return Ok(())
@@ -586,7 +616,14 @@ impl Studio {
                 _ => {}
             }
             match hit.action {
-                Clip(i, j) | Left(i, j) | Right(i, j) => {
+                Clip(i, j) | Left(i, j) | Right(i, j)
+                    if self.midi.roll.mods.shift && i == self.now.track && j != self.now.clip =>
+                {
+                    self.wave_extend(j);
+                    return Ok(());
+                }
+                Clip(i, j) | Left(i, j) | Right(i, j) | FadeIn(i, j) | FadeOut(i, j) => {
+                    self.wave.extent = None;
                     if self.now.track != i {
                         self.finish_write();
                         self.envelope.mode = 0;
@@ -596,11 +633,14 @@ impl Studio {
                 }
                 Curve => return self.curve_press(hit, x, y, false),
                 Roll(part) => return self.roll_press(part, hit, x, y),
+                Wave(part) => return self.wave_press(part, hit, x, y),
                 Seek => {
                     self.finish_write();
                     self.cursor = self.at(x);
                 }
-                Volume(_) | Pan(_) | Master | Amount(_) | Feedback(_) | Mix(_) => {}
+                Volume(_) | Pan(_) | Master | Amount(_) | Feedback(_) | Mix(_) => {
+                    self.seed(hit.action)
+                }
                 a => return self.action(a),
             }
             self.drag = Some(Drag {
@@ -624,10 +664,15 @@ impl Studio {
         self.hover = self.hit(x, y).map(|h| h.action);
         let Some(d) = &self.drag else {
             self.roll_hover(x, y);
+            self.wave_hover(x);
             return;
         };
         if matches!(d.hit.action, Roll(_)) {
             self.roll_motion(x, y);
+            return;
+        }
+        if matches!(d.hit.action, Wave(_)) {
+            self.wave_motion(x, y);
             return;
         }
         let dx = x - d.x;
@@ -678,6 +723,13 @@ impl Studio {
                 }
                 self.now.session.tracks[i].lane.clips[j] = out;
             }
+            FadeIn(i, j) | FadeOut(i, j) => {
+                let c = &base.tracks[i].lane.clips[j];
+                let least = dt / dx as f64 * 6.;
+                let least = if least.is_finite() { least } else { 0. };
+                let fade = self.dragged_fade(c, matches!(a, FadeIn(..)), dt, least);
+                self.now.session.tracks[i].lane.clips[j] = fade;
+            }
             Volume(i) => {
                 self.now.session.tracks[i].lane.volume =
                     (base.tracks[i].lane.volume + delta * 2.).clamp(0., 2.)
@@ -721,13 +773,14 @@ impl Studio {
             if matches!(a, Roll(p) if p != Part::Ruler) {
                 return self.roll_release();
             }
+            if matches!(a, Wave(_)) {
+                return self.wave_release(d);
+            }
             if a == Curve {
-                if d.changed {
-                    self.commit(d.base);
-                }
-                if self.envelope.mode == 1 {
-                    self.finish_write();
-                }
+                self.curve_release(d);
+                return Ok(());
+            }
+            if self.hand_released(&d) {
                 return Ok(());
             }
             let seek = matches!(a, Seek | Roll(_));
@@ -856,15 +909,17 @@ impl Studio {
         self.status = "Buses and sends   •   Page changes section   •   F6 closes routing".into();
         Ok(())
     }
+    /// What a key that works everywhere does on the page now on show. Tests use
+    /// it where the registry would go through `perform`.
+    #[cfg(test)]
     pub fn keyboard(&mut self, a: Action) -> Result<()> {
-        let a = match (self.tab, a) {
-            (Tab::Tools(10), Focus(_)) => AutoPan,
-            (Tab::Tools(10), Activate(d)) if d < 0 => AutoShape,
-            (Tab::Tools(10), Activate(_)) => WriteMode,
-            (Tab::Tools(10), Delete) => anyhow::bail!("Right-click a point to remove it"),
-            _ => a,
+        let k = match (self.tab, a) {
+            (Tab::Tools(10), Focus(d)) => envelope::Key::Focus(d),
+            (Tab::Tools(10), Activate(d)) => envelope::Key::Adjust(d),
+            (Tab::Tools(10), Delete) => envelope::Key::Delete,
+            _ => return self.action(a),
         };
-        self.action(a)
+        self.curve_key(k, false)
     }
     pub fn action(&mut self, a: Action) -> Result<()> {
         match a {
@@ -892,8 +947,10 @@ impl Studio {
                         | ScrollDown
                         | Previous
                         | Next
+                        | Auto(_)
                 )
                 || matches!(a, Roll(Part::Do(k)) if k.views())
+                || matches!(a, Wave(clip::Part::Do(k)) if k.views())
                 || a == Undo && self.live_can_restore(self.undo.last())
                 || a == Redo && self.live_can_restore(self.redo.last()),
             "Stop the performance before editing"
@@ -921,23 +978,29 @@ impl Studio {
         let end = self.now.session.end().max(1);
         if !matches!(
             a,
-            WriteMode
-                | AutoPan
-                | AutoClear
-                | AutoShape
+            Auto(_)
+                | Grid(_)
+                | Tab(_)
+                | Tool(_)
+                | Focus(_)
+                | Activate(_)
+                | Mute(_)
                 | ZoomIn
                 | ZoomOut
                 | Fit
+                | Previous
+                | Next
                 | ScrollUp
                 | ScrollDown
         ) {
             self.finish_write();
-            if matches!(a, Tab(_) | Undo | Redo | Select(_)) {
+            if matches!(a, Undo | Redo | Select(_)) {
                 self.envelope.mode = 0;
             }
         }
         match a {
             Roll(Part::Do(k)) => return self.roll_command(k),
+            Wave(clip::Part::Do(k)) => return self.wave_command(k),
             Record => self.toggle_record()?,
             Stop | Play if self.recording() => self.toggle_record()?,
             Focus(step) => self.move_focus(step),
@@ -956,7 +1019,7 @@ impl Studio {
                 anyhow::bail!("Record or import a track first")
             }
             Curve => {}
-            AutoPan | WriteMode | AutoShape | AutoClear => self.edit_curve(a)?,
+            Auto(part) => self.curve_part(part, 1)?,
             Grid(part) => self.grid_do(part)?,
             Play => {
                 if self.play.is_some() {
@@ -976,13 +1039,14 @@ impl Studio {
             Save => self.save_copy()?,
             Snap => self.snap = !self.snap,
             Tab(tab) => {
+                self.envelope.leave();
                 self.elastic.active = false;
                 self.mastering.active = false;
                 self.routes = false;
                 self.midi.close_fx();
                 // What was under the pointer may have left with the old page.
                 self.hover = self.hover.filter(|h| matches!(h, Tab(_)));
-                if self.tab == Tab::Notes && self.status == roll::INTRO {
+                if self.tab == Tab::Notes && [roll::INTRO, clip::INTRO].contains(&&*self.status) {
                     self.status.clear();
                 }
                 self.tab = tab;
@@ -990,7 +1054,12 @@ impl Studio {
                 self.panel.focus = None;
                 self.panel.tools.clear();
                 if tab == Tab::Notes {
-                    self.status = roll::INTRO.into();
+                    self.status = if self.wave_shown() {
+                        clip::INTRO
+                    } else {
+                        roll::INTRO
+                    }
+                    .into();
                 }
                 if tab == Tab::Tools(9) {
                     self.status = launch::INTRO.into();
@@ -1031,6 +1100,11 @@ impl Studio {
                 self.now.clip = 0;
             }
             Undo | Redo => {
+                // Unfinished clip edits go first: they were the last thing done.
+                if self.wave_cancel() {
+                    self.status = "Cancelled. Nothing changed".into();
+                    return Ok(());
+                }
                 let step = if a == Undo {
                     self.undo.pop()
                 } else {

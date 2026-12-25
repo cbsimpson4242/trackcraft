@@ -13,8 +13,10 @@ use cpal::{
     Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig,
     SupportedStreamConfigRange,
 };
+#[allow(unused_imports)] // For child modules and tests.
 use hound::{WavReader, WavWriter};
 use rtrb::{Consumer, Producer, RingBuffer};
+#[allow(unused_imports)]
 use std::{
     fs::File,
     io::{BufReader, BufWriter, Read, Seek, SeekFrom},
@@ -27,6 +29,7 @@ use std::{
     time::Duration,
 };
 use trackcraft_native::{
+    dsp::Effect,
     mixer::{BlockMixer, Controls},
     project::{Device as Insert, Project, Track},
     transport::Transport,
@@ -44,8 +47,11 @@ mod launch_tests;
 pub mod simulated;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod warp_tests;
 
 pub mod audition;
+pub mod automation;
 #[allow(dead_code)] // Classic launches clips but does not edit them live.
 mod deck;
 #[allow(dead_code, unused_imports)]
@@ -65,6 +71,9 @@ mod stems;
 pub use deck::Launch;
 pub use performance::automation as curve_value;
 use resample::{elapsed, Resampler, RATES};
+#[cfg(test)]
+#[allow(unused_imports)]
+pub use tests::Listener;
 struct Source {
     synth: modular::Engine,
     instrument: bool,
@@ -80,17 +89,44 @@ struct Source {
     group: usize,
     gain: f32,
     post: [f32; BLOCK],
-    pan_curve: Vec<(u64, f32)>,
-    stepped: bool,
-    depth: f32,
-    pan_depth: f32,
-    radians_per_beat: f64,
+    envelope: automation::Envelope,
+    /// Devices whose settings move, taken over from the mixer.
+    inserts: Option<automation::Inserts>,
     deck: deck::Deck,
-    automation: Vec<(u64, f32)>,
+    /// What automation was told last: what plays, and how far the performance
+    /// is ahead of the timeline.
+    told: Option<(u64, u64)>,
     bus: bool,
     duck: bool,
     reel: deck::Reel,
     clips: Vec<session::Clip>,
+}
+
+impl Source {
+    /// A track's signal as the mixer takes it.
+    fn pull(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
+        let start = span.start as u64;
+        self.read(span, dst)?;
+        if let Some(inserts) = &mut self.inserts {
+            inserts.process(dst, start);
+        }
+        Ok(())
+    }
+    fn visit(&mut self, f: automation::Visit) {
+        self.envelope.visit(f);
+        self.synth.visit(f);
+        self.rack.visit(f);
+        if let Some(host) = &mut self.host {
+            host.visit(f);
+        }
+        if let Some(inserts) = &mut self.inserts {
+            inserts.visit(f);
+        }
+        self.reel.visit(f);
+        if let Some(notes) = &mut self.notes {
+            notes.visit(f);
+        }
+    }
 }
 
 pub struct Graph {
@@ -200,6 +236,29 @@ impl Graph {
             }
         }
     }
+    /// Reach the running lines of one parameter.
+    fn line(
+        &mut self,
+        owner: automation::Owner,
+        param: &automation::Param,
+        mut act: impl FnMut(&mut automation::Line),
+    ) {
+        let mut f = |l: &mut automation::Line| {
+            if l.param == *param {
+                act(l);
+            }
+        };
+        if let automation::Owner::Track(i) = owner {
+            if let Some(s) = self.sources.get_mut(i) {
+                s.visit(&mut f);
+                // Another curve may have to follow what is launched.
+                s.told = None;
+            }
+        }
+        if let Some(router) = &mut self.router {
+            router.visit(owner, &mut f);
+        }
+    }
     fn track_peak(&self, track: usize) -> f32 {
         if let Some(router) = &self.router {
             let [l, r] = router.level(track);
@@ -224,14 +283,18 @@ impl Graph {
         let mut cursor = Transport::new(0..end as i64).unwrap();
         cursor.seek(start as i64).unwrap();
         if cycle {
-            cursor.set_loop(Some(0..end as i64)).unwrap();
+            let (from, to) = s.cycle_range();
+            cursor.set_loop(Some(from as i64..to as i64)).unwrap();
         }
         let mut tracks = vec![];
         let mut sources = vec![];
         let map: Arc<[session::Section]> = s.sections().into();
         for (i, t) in s.tracks.iter().enumerate() {
             let lane = &t.lane;
+            let owner = automation::Owner::Track(i);
+            let mut lines = automation::lines(s, owner);
             let mut devices = vec![];
+            let mut ids = vec![];
             if lane.fx != Fx::Dry {
                 let mut params = serde_json::Map::new();
                 params.insert("cutoff".into(), lane.cutoff.into());
@@ -246,8 +309,9 @@ impl Graph {
                     enabled: true,
                     params,
                 });
+                ids.push((0, lane.fx));
             }
-            for device in lane.chain.iter().filter(|d| d.enabled) {
+            for (id, device) in automation::devices(lane).filter(|(_, d)| d.enabled) {
                 let mut params = serde_json::Map::new();
                 let kind = match device.fx {
                     Fx::Dry => continue,
@@ -271,7 +335,19 @@ impl Graph {
                     enabled: true,
                     params,
                 });
+                ids.push((id, device.fx));
             }
+            let effects = || {
+                let made = devices
+                    .iter()
+                    .map(|d| Effect::new(d, RATE, s.bpm as f64, 2));
+                ids.iter().zip(made).map(|(d, e)| (d.0, d.1, e)).collect()
+            };
+            let inserts = automation::Inserts::new(lane, effects, s.bpm, &mut lines);
+            if inserts.is_some() {
+                devices.clear();
+            }
+            let room = lines.iter().any(|l| l.param == automation::Param::Room);
             tracks.push(Track {
                 name: lane.name.clone(),
                 volume: lane.volume,
@@ -283,23 +359,26 @@ impl Graph {
                 phase: false,
                 mono: false,
                 automation: vec![],
-                send: lane.send,
+                // A room send that moves is the router's to do.
+                send: if room { 0. } else { lane.send },
             });
-            let wav = WavReader::open(&t.media.path)?;
-            ensure!(
-                wav.spec() == session::spec() && u64::from(wav.duration()) == t.media.frames,
-                "Source changed: {}",
-                lane.name
-            );
-            // The header is behind it now. Blocks are read straight from here.
-            let mut file = wav.into_inner();
-            let data = file.stream_position()?;
-            let host = lane
+            let media = t
+                .media
+                .reader()
+                .with_context(|| format!("Source changed: {}", lane.name))?;
+            let mut host = lane
                 .plugin
                 .as_ref()
                 .filter(|_| !lane.bypass)
                 .map(plugins::Host::open)
                 .transpose()?;
+            if let (Some(host), Some(plugin)) = (&mut host, &lane.plugin) {
+                use automation::Param::Plugin;
+                host.bind(
+                    automation::take(&mut lines, |p| matches!(p, Plugin { .. })),
+                    plugin,
+                );
+            }
             ensure!(
                 host.as_ref().is_none_or(|p| p.latency() <= RATE * 2),
                 "Plugin latency exceeds two seconds"
@@ -316,11 +395,21 @@ impl Graph {
                     lane.name
                 );
             }
+            let mut notes = notes::Notes::prepare(s, t, instrument, map.clone())?;
+            let live = performance::moving(s, i, instrument, &mut notes, &mut lines)?;
+            let envelope = automation::Envelope::new(s, i, &mut lines);
+            let mut synth = modular::Engine::new(&lane.modular, s.bpm)?;
+            let node = |p: &automation::Param| matches!(p, automation::Param::Node { .. });
+            synth.bind(automation::take(&mut lines, node));
+            let mut rack = sound::Rack::new(&lane.sound, s.bpm)?;
+            rack.bind(lines);
             sources.push(Source {
                 instrument,
-                synth: modular::Engine::new(&lane.modular, s.bpm)?,
-                notes: notes::Notes::prepare(s, t, instrument, map.clone())?,
-                rack: sound::Rack::new(&lane.sound, s.bpm)?,
+                synth,
+                envelope,
+                inserts,
+                notes,
+                rack,
                 host,
                 next: None,
                 played: None,
@@ -330,15 +419,10 @@ impl Graph {
                 group: numbers.binary_search(&lane.group).unwrap_or(0),
                 gain: s.group_gain(lane.group),
                 post: [1.; BLOCK],
-                pan_curve: lane.pan_curve.clone(),
-                stepped: lane.stepped,
-                depth: lane.depth,
-                pan_depth: lane.pan_depth,
-                radians_per_beat: std::f64::consts::TAU / lane.period as f64,
-                automation: lane.automation.clone(),
                 bus: lane.bus,
                 duck: lane.duck,
-                reel: deck::Reel::new(file, data),
+                told: None,
+                reel: deck::Reel::new(media, live),
                 clips: lane.clips.clone(),
             });
         }
@@ -385,18 +469,11 @@ impl Graph {
             self.mixer
                 .process_timeline(&mut self.cursor, |track, span, dst| -> Result<()> {
                     sources[track].deck.shift = laps.shift(track, &span);
-                    sources[track].read(span, dst)
+                    sources[track].pull(span, dst)
                 })?;
         let frames = pcm.len() / 2;
         performance::finish_block(&mut self.now, frames, sources);
         if let Some(router) = &mut self.router {
-            router.load(&self.mixer, frames);
-            if self.routed {
-                group_gains(sources, &mut self.groups, frames, |i| router.track(i));
-                for (i, source) in sources.iter().enumerate() {
-                    router.scale(i, &source.post);
-                }
-            }
             // Bus effects follow the same loops and tempo sections as tracks.
             self.spans.clear();
             let mut left = frames;
@@ -409,6 +486,13 @@ impl Graph {
                     let end = (span.end as u64).min(section.end);
                     self.spans.push((at, (end - at) as usize, section));
                     span.start = end as i64;
+                }
+            }
+            router.load(&self.mixer, &self.spans, frames);
+            if self.routed {
+                group_gains(sources, &mut self.groups, frames, |i| router.track(i));
+                for (i, source) in sources.iter().enumerate() {
+                    router.scale(i, &source.post);
                 }
             }
             router.run(&self.spans, frames);
@@ -711,7 +795,9 @@ impl Speaker {
 }
 
 enum Update {
-    Curve(usize, Vec<(u64, f32)>, Vec<(u64, f32)>, bool),
+    Line(automation::Owner, automation::Param, automation::Data),
+    /// A hand on a parameter, or off it again.
+    Touch(automation::Owner, automation::Param, Option<f32>),
     Replace(Box<Graph>, Session),
     Live(performance::Command),
     Strip(usize, Controls),
@@ -735,6 +821,8 @@ pub struct Playback {
     start: u64,
     end: u64,
     cycle: bool,
+    /// What repeats while `cycle` is set.
+    range: (u64, u64),
 }
 impl Playback {
     pub fn start(s: &Session, start: u64, cycle: bool) -> Result<Self> {
@@ -799,12 +887,16 @@ impl Playback {
                 }
                 for msg in updates.try_iter() {
                     match msg {
-                        Update::Curve(i, g, p, stepped) => {
-                            if let Some(t) = graph.sources.get_mut(i) {
-                                t.automation = g;
-                                t.pan_curve = p;
-                                t.stepped = stepped;
-                            }
+                        Update::Line(owner, param, data) => {
+                            let mut data = Some(data);
+                            graph.line(owner, &param, |l| {
+                                if let Some(data) = data.take() {
+                                    l.set(data);
+                                }
+                            });
+                        }
+                        Update::Touch(owner, param, v) => {
+                            graph.line(owner, &param, |l| l.touch(v));
                         }
                         Update::Strip(i, v) => {
                             graph.set_controls(i, v);
@@ -892,9 +984,14 @@ impl Playback {
             stats,
             worker: Some(worker),
             changes,
-            start,
+            start: if cycle && start >= s.cycle_range().1 {
+                s.cycle_range().0
+            } else {
+                start
+            },
             end: s.end(),
             cycle,
+            range: s.cycle_range(),
         };
         if primed.recv_timeout(Duration::from_secs(3)).is_err() {
             drop(rx);
@@ -909,6 +1006,7 @@ impl Playback {
     pub fn replace_graph(&self, s: &Session, cycle: bool) -> Result<bool> {
         if self.done()
             || self.cycle != cycle
+            || self.range != s.cycle_range()
             || self.end != s.end()
             || self.bpm != s.bpm
             || self.sections != s.sections()
@@ -924,13 +1022,18 @@ impl Playback {
             .send(Update::Replace(Box::new(next), s.clone()))
             .is_ok())
     }
-    pub fn curve(&self, i: usize, l: &session::Lane) {
-        let _ = self.changes.send(Update::Curve(
-            i,
-            l.automation.clone(),
-            l.pan_curve.clone(),
-            l.stepped,
-        ));
+    /// Send the points of one curve without preparing a new graph. The curve
+    /// must have been there when the graph was made, if only without points.
+    pub fn curve(&self, s: &Session, owner: automation::Owner, param: &automation::Param) {
+        let owner = owner.host();
+        let data = automation::Data::of(s, owner, param);
+        let _ = self.changes.send(Update::Line(owner, param.clone(), data));
+    }
+    /// Hold a parameter at a value, 0 to 1, until released with None.
+    pub fn touch(&self, owner: automation::Owner, param: &automation::Param, value: Option<f32>) {
+        let _ = self
+            .changes
+            .send(Update::Touch(owner, param.clone(), value));
     }
     pub fn update(&self, s: &Session) {
         let _ = self.changes.send(Update::Master(s.master));
@@ -957,7 +1060,12 @@ impl Playback {
     pub fn position(&self) -> u64 {
         let at = self.start + elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
         if self.cycle {
-            at % self.end
+            let (from, to) = self.range;
+            if at < to {
+                at
+            } else {
+                from + (at - from) % (to - from)
+            }
         } else {
             self.limited(at)
         }
