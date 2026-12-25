@@ -12,6 +12,8 @@ use std::{
 };
 #[path = "studio/edit.rs"]
 mod edit;
+#[path = "studio/elastic.rs"]
+mod elastic;
 #[path = "studio/envelope.rs"]
 mod envelope;
 #[path = "studio/launch.rs"]
@@ -141,6 +143,7 @@ pub struct Studio {
     routes: bool,
     modular: modular::Editor,
     mastering: mastering::Editor,
+    elastic: elastic::Editor,
     mix: mix::MixState,
     live: launch::Live,
     now: Revision,
@@ -220,6 +223,7 @@ impl Studio {
             routes: false,
             modular: Default::default(),
             mastering: Default::default(),
+            elastic: Default::default(),
             mix: Default::default(),
             live: Default::default(),
             now: Revision {
@@ -545,11 +549,12 @@ impl Studio {
                 let t = &base.tracks[i];
                 let c = &t.lane.clips[j];
                 let mut out = c.clone();
+                let (min, max) = c.elastic_bounds().unwrap_or((0, t.source_frames()));
                 match a {
                     Left(..) => {
                         let start = self
                             .grid(c.start as f64 + dt)
-                            .clamp(c.start.saturating_sub(c.offset), c.end() - 1);
+                            .clamp(c.start.saturating_sub(c.offset - min), c.end() - 1);
                         out.offset = c.offset + start - c.start;
                         out.len = c.end() - start;
                         out.start = start;
@@ -560,8 +565,7 @@ impl Studio {
                             .saturating_sub(c.start)
                             .clamp(
                                 1,
-                                (t.source_frames().saturating_sub(c.offset).max(1))
-                                    .min(MAX_FRAMES - c.start),
+                                (max.saturating_sub(c.offset).max(1)).min(MAX_FRAMES - c.start),
                             )
                     }
                     _ => out.start = self.grid(c.start as f64 + dt).min(MAX_FRAMES - c.len),
@@ -859,6 +863,7 @@ impl Studio {
             Save | Export => self.output(a == Save)?,
             Snap => self.snap = !self.snap,
             Tab(tab) => {
+                self.elastic.active = false;
                 self.mastering.active = false;
                 self.routes = false;
                 self.tab = tab;

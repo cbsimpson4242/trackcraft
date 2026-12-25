@@ -447,6 +447,7 @@ impl Studio {
                 tool("Warp", "Nudge left", "10 ms", false),
                 tool("Warp", "Nudge right", "10 ms", false),
             ],
+            2 if self.elastic.active => self.elastic_tools(),
             2 => self.clip_tools(),
             3 => self.midi_tools(),
             11 => self.modular_tools(),
@@ -547,6 +548,8 @@ impl Studio {
                 self.panel.warp = None;
             }
             (11, k) => self.modular_tool(k, d)?,
+            (2, k) if self.elastic.active => self.elastic_tool(k, d)?,
+            (2, 10) if d < 0 => self.elastic.active = true,
             (2, k) => self.clip_tool(k, d)?,
             (3, k) => self.midi_tool(k, d)?,
             (8, k) => self.timeline_tool(k, d)?,
@@ -600,10 +603,10 @@ impl Studio {
                 self.status = "Use headphones for monitoring to prevent feedback".into()
             }
             (0, 12) | (1, 11) => {
-                let base = self.now.clone();
-                self.now.session.bpm = (self.now.session.bpm as i32 + d).clamp(30, 300) as u32;
-                self.commit(base);
-                self.rebuild()?;
+                self.change(|session, _, _| {
+                    session.bpm = (session.bpm as i32 + d).clamp(30, 300) as u32;
+                    Ok(())
+                })?;
             }
             (0, 13) => self.action(Snap)?,
             (0, 14) => self.action(Loop)?,

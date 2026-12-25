@@ -7,6 +7,11 @@ impl Studio {
         ensure!(!self.recording(), "Stop recording first");
         let mut draft = self.now.clone();
         edit(&mut draft)?;
+        if draft.session.bpm != self.now.session.bpm
+            || draft.session.markers != self.now.session.markers
+        {
+            draft.session.refit_audio()?;
+        }
         draft.track = draft
             .track
             .min(draft.session.tracks.len().saturating_sub(1));
@@ -94,13 +99,14 @@ impl Studio {
             let t = s.tracks.get_mut(i).context("Select a track")?;
             let available = t.source_frames();
             let c = &mut t.lane.clips[j];
+            let (lo, hi) = c.elastic_bounds().unwrap_or((0, available));
             let len = c.len;
             let beat = RATE as u64 * 60 / section.bpm as u64;
             match k {
                 0 => s.edit(i, j, "Group split", at)?,
                 2 => {
                     c.offset = (c.offset as i64 + d as i64 * 480)
-                        .clamp(0, (available.saturating_sub(len)) as i64)
+                        .clamp(lo as i64, (hi.saturating_sub(len)) as i64)
                         as u64
                 }
                 3 => c.silent = !c.silent,
@@ -125,7 +131,7 @@ impl Studio {
                     } else {
                         len * 9 / 10
                     };
-                    s.edit(i, j, "Stretch", frames)?;
+                    s.elastic(i, j, session::elastic::Edit::Length(frames))?;
                 }
                 12 | 13 => {
                     for part in &mut t.lane.clips {

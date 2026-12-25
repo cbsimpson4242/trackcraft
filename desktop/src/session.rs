@@ -14,6 +14,7 @@ use tempfile::{NamedTempFile, TempPath};
 use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
 
 mod edits;
+pub mod elastic;
 #[allow(dead_code)]
 mod midi;
 #[allow(dead_code)]
@@ -53,6 +54,8 @@ pub fn spec() -> WavSpec {
 #[derive(Clone, Default, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Clip {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elastic: Option<elastic::Warp>,
     pub start: u64,
     pub offset: u64,
     pub len: u64,
@@ -613,6 +616,7 @@ impl Session {
             {
                 ensure!(
                     c.len > 0
+                        && c.elastic.as_ref().is_none_or(|w| w.valid(c, media.frames))
                         && [c.fade_in, c.fade_out]
                             .into_iter()
                             .flatten()
