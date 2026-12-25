@@ -479,6 +479,7 @@ impl Session {
             fade_in,
             fade_out,
             silent: c.silent,
+            straight: c.straight,
             elastic: (!plain).then_some(new),
         };
         let t = &mut self.tracks[track];

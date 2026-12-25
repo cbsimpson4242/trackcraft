@@ -350,6 +350,51 @@ fn monitoring_crosses_device_rates_with_the_reported_delay() {
 }
 
 #[test]
+fn live_note_effects_run_in_the_callback_without_allocating() -> Result<()> {
+    use session::notefx::{Chain, Device, Kind};
+    // The largest chain, and the most notes it can be asked for.
+    let every: Vec<_> = Kind::ALL.into_iter().map(Device::new).collect();
+    let crowd = vec![
+        Device::new(Kind::Chord).with(5, 90).with(7, 90),
+        Device::new(Kind::Echo).with(0, 16).with(1, 0),
+        Device::new(Kind::Chord),
+        Device::new(Kind::Humanize),
+        Device::new(Kind::Repeats).with(0, 0),
+    ];
+    let (mut cue, keys) = audition::Cue::pair(RATE);
+    let (_tx, rx) = RingBuffer::new(8);
+    let mut speaker = Speaker::new(rx, Default::default());
+    speaker.keys = Some(keys);
+    let mut data = [0f32; 1024];
+    let mut loudest = 0f32;
+    for (round, chain) in [every, crowd, vec![]]
+        .into_iter()
+        .cycle()
+        .take(6)
+        .enumerate()
+    {
+        cue.effects(&Chain(chain), round as u64, 120);
+        for step in 0..60u8 {
+            let (channel, key) = (step % 3, 30 + step);
+            cue.play(session::LiveMidi::On {
+                channel,
+                key,
+                velocity: 90,
+            })?;
+            if step > 20 {
+                let key = key - 20;
+                let channel = (step - 20) % 3;
+                cue.play(session::LiveMidi::Off { channel, key })?;
+            }
+            assert_eq!(allocations(|| speaker.fill(&mut data)), 0);
+            loudest = data.iter().fold(loudest, |x, v| x.max(v.abs()));
+        }
+    }
+    assert!(loudest > 0.05);
+    Ok(())
+}
+
+#[test]
 fn the_cue_keeps_pitch_level_and_release_at_every_rate() -> Result<()> {
     let on = |velocity| session::LiveMidi::On {
         channel: 0,
@@ -675,6 +720,7 @@ fn edited_sequences_export_as_they_play() -> Result<()> {
         len: session::STEP * 2,
         velocity,
         expression: Default::default(),
+        ops: Default::default(),
     };
     let mut seq = session::Sequence::new(97, 24);
     seq.notes = (0..24 * 8)

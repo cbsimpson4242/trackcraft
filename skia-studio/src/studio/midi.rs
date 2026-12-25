@@ -315,6 +315,7 @@ impl Studio {
                     velocity,
                     len: STEP,
                     expression: Default::default(),
+                    ops: Default::default(),
                 })
         });
         let value = |v: Option<i32>| v.map_or("—".into(), |v| v.to_string());

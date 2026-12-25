@@ -905,6 +905,7 @@ impl Roll {
                             len: self.len.min(last),
                             velocity: self.velocity,
                             expression: Default::default(),
+                            ops: Default::default(),
                         },
                         cell: (tick, (tick + step).min(self.ticks)),
                     }
@@ -1417,6 +1418,7 @@ impl Roll {
                     len: self.len.min(self.ticks - tick),
                     velocity: self.velocity,
                     expression: Default::default(),
+                    ops: Default::default(),
                 };
                 self.reveal(area);
                 let edit = self.paste(&[note], tick, "Added")?;
@@ -1596,6 +1598,7 @@ mod tests {
             len,
             velocity,
             expression: Default::default(),
+            ops: Default::default(),
         }
     }
     /// Two bars with a chord, an off-grid note and a long note.

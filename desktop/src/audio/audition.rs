@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Low latency MIDI monitor. This separate cue never enters a take or export.
 use super::*;
-use session::LiveMidi::{self, *};
+use session::{
+    notefx::{Act, Chain, Engine, Event, Time, PPQ_TIME},
+    LiveMidi::{self, *},
+};
 #[derive(Default, Clone, Copy)]
 struct Voice {
     ch: u8,
@@ -151,34 +154,272 @@ impl Bank {
         (sum * 0.085).clamp(-0.5, 0.5)
     }
 }
+/// Device frames between two looks at the note effects.
+const STRIDE: u32 = 16;
+/// Keys that can be down at once.
+const KEYS: usize = 256;
+/// Notes the effects can keep sounding. The voices above hold fewer.
+const SOUNDING: usize = 1024;
+
+struct Key {
+    channel: u8,
+    key: u8,
+    velocity: u8,
+    id: u64,
+    since: Time,
+    /// Up again, but held by the pedal.
+    sustained: bool,
+}
+/// The selected track's note effects, between the keys and the voices. Built
+/// by the interface and run by the audio callback, where it frees and
+/// allocates nothing.
+struct Effects {
+    engine: Engine,
+    /// Engine time in one device frame.
+    pace: f64,
+    frames: u64,
+    now: Time,
+    serial: u64,
+    keys: Vec<Key>,
+    pedal: [bool; 16],
+    input: Vec<Event>,
+    sounding: Vec<(u64, u8, u8)>,
+}
+impl Effects {
+    fn new(chain: &Chain, seed: u64, bpm: u32, rate: u32) -> Self {
+        Self {
+            engine: Engine::new(chain, seed, bpm),
+            pace: bpm as f64 / 60. * PPQ_TIME as f64 / rate as f64,
+            frames: 0,
+            now: 0,
+            serial: 0,
+            keys: Vec::with_capacity(KEYS),
+            pedal: [false; 16],
+            input: Vec::with_capacity(KEYS * 8),
+            sounding: Vec::with_capacity(SOUNDING),
+        }
+    }
+    fn push(&mut self, e: Event) {
+        if self.input.len() < self.input.capacity() {
+            self.input.push(e);
+        }
+    }
+    fn lift(&mut self, done: impl Fn(&Key) -> bool) {
+        let mut i = 0;
+        while i < self.keys.len() {
+            if done(&self.keys[i]) {
+                let k = self.keys.remove(i);
+                // A tap shorter than one look still has to start first.
+                self.push(Event::off(self.now.max(k.since + 1), k.id));
+            } else {
+                i += 1;
+            }
+        }
+    }
+    /// Take what belongs to notes. Anything else goes on to the voices.
+    fn take(&mut self, msg: LiveMidi) -> Option<LiveMidi> {
+        match msg {
+            On {
+                channel,
+                key,
+                velocity: 0,
+            }
+            | Off { channel, key } => {
+                let mine = |k: &Key| (k.channel, k.key, k.sustained) == (channel, key, false);
+                let Some(i) = self.keys.iter().position(mine) else {
+                    return Some(msg);
+                };
+                if self.pedal[channel as usize & 15] {
+                    self.keys[i].sustained = true;
+                } else {
+                    let id = self.keys[i].id;
+                    self.lift(|k| k.id == id);
+                }
+                None
+            }
+            On {
+                channel,
+                key,
+                velocity,
+            } => {
+                self.lift(|k| (k.channel, k.key) == (channel, key));
+                if self.keys.len() < KEYS && self.input.len() + KEYS < self.input.capacity() {
+                    self.serial += 1;
+                    self.keys.push(Key {
+                        channel,
+                        key,
+                        velocity,
+                        id: self.serial,
+                        since: self.now,
+                        sustained: false,
+                    });
+                    self.push(Event {
+                        channel,
+                        ..Event::on(self.now, self.serial, key, velocity, 0)
+                    });
+                }
+                None
+            }
+            Control {
+                channel,
+                control: 64,
+                value,
+            } => {
+                self.pedal[channel as usize & 15] = value >= 64;
+                if value < 64 {
+                    self.lift(|k| k.sustained && k.channel == channel);
+                }
+                None
+            }
+            Control {
+                control: 120 | 123, ..
+            } => {
+                self.keys.clear();
+                self.input.clear();
+                self.engine.reset();
+                Some(msg)
+            }
+            _ => Some(msg),
+        }
+    }
+    /// Play the next `frames` device frames.
+    fn run(&mut self, frames: u32, mut sink: impl FnMut(LiveMidi)) {
+        self.frames += u64::from(frames);
+        let until = ((self.frames as f64 * self.pace) as Time).max(self.now + 1);
+        self.input.sort_unstable();
+        let n = self.input.partition_point(|e| e.at < until);
+        for e in self.engine.run(&self.input[..n], until) {
+            match e.act {
+                Act::On if self.sounding.len() < SOUNDING => {
+                    self.sounding.push((e.id, e.channel, e.key));
+                    sink(On {
+                        channel: e.channel,
+                        key: e.key,
+                        velocity: e.velocity,
+                    });
+                }
+                Act::Off => {
+                    if let Some(i) = self.sounding.iter().position(|s| s.0 == e.id) {
+                        let (_, channel, key) = self.sounding.remove(i);
+                        sink(Off { channel, key });
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.input.drain(..n);
+        self.now = until;
+    }
+}
+
 pub struct Cue {
-    tx: Producer<LiveMidi>,
+    /// Messages, and whether they pass through the note effects.
+    tx: Producer<(LiveMidi, bool)>,
+    rate: u32,
+    chain: Producer<Option<Box<Effects>>>,
+    /// Effects the callback no longer uses, freed here.
+    used: Consumer<Option<Box<Effects>>>,
+    current: (Chain, u64, u32),
     reset: Arc<AtomicBool>,
     stream: Option<Stream>,
     failed: Arc<AtomicBool>,
 }
 pub(super) struct Reader {
-    rx: Consumer<LiveMidi>,
+    rx: Consumer<(LiveMidi, bool)>,
+    chain: Consumer<Option<Box<Effects>>>,
+    used: Producer<Option<Box<Effects>>>,
+    effects: Option<Box<Effects>>,
+    wait: u32,
     reset: Arc<AtomicBool>,
     bank: Bank,
 }
 impl Reader {
+    /// Exchange the effects. Keys that are down go on under the new ones.
+    fn change(&mut self) {
+        while self.used.slots() > 0 {
+            let Ok(mut next) = self.chain.pop() else {
+                return;
+            };
+            let bank = &mut self.bank;
+            let pedal = |channel, down: bool| Control {
+                channel,
+                control: 64,
+                value: if down { 127 } else { 0 },
+            };
+            if let Some(old) = &mut self.effects {
+                for (_, channel, key) in old.sounding.drain(..) {
+                    bank.event(Off { channel, key });
+                }
+                for (channel, down) in (0..).zip(old.pedal) {
+                    match &mut next {
+                        Some(next) => next.pedal[channel as usize] = down,
+                        None => bank.event(pedal(channel, down)),
+                    }
+                }
+                for k in &old.keys {
+                    let (channel, key) = (k.channel, k.key);
+                    let on = On {
+                        channel,
+                        key,
+                        velocity: k.velocity,
+                    };
+                    let up = k.sustained.then_some(Off { channel, key });
+                    for msg in [Some(on), up].into_iter().flatten() {
+                        match &mut next {
+                            Some(next) => drop(next.take(msg)),
+                            None => bank.event(msg),
+                        }
+                    }
+                }
+            } else if let Some(next) = &mut next {
+                // The effects hold sustained keys from here on.
+                next.pedal = bank.pedal;
+                for channel in 0..16 {
+                    bank.event(pedal(channel, false));
+                }
+            }
+            std::mem::swap(&mut self.effects, &mut next);
+            let _ = self.used.push(next);
+            self.wait = 0;
+        }
+    }
     pub(super) fn drain(&mut self) {
+        self.change();
         let n = self.rx.slots();
         if self.reset.swap(false, Relaxed) {
             for _ in 0..n {
                 let _ = self.rx.pop();
             }
             self.bank = Bank::new(self.bank.rate as u32);
+            if let Some(fx) = &mut self.effects {
+                fx.keys.clear();
+                fx.input.clear();
+                fx.sounding.clear();
+                fx.pedal = [false; 16];
+                fx.engine.reset();
+            }
             return;
         }
         for _ in 0..n {
-            if let Ok(msg) = self.rx.pop() {
-                self.bank.event(msg);
+            if let Ok((msg, through)) = self.rx.pop() {
+                let msg = match &mut self.effects {
+                    Some(fx) if through => fx.take(msg),
+                    _ => Some(msg),
+                };
+                if let Some(msg) = msg {
+                    self.bank.event(msg);
+                }
             }
         }
     }
     pub(super) fn sample(&mut self) -> f32 {
+        if let Some(fx) = &mut self.effects {
+            if self.wait == 0 {
+                fx.run(STRIDE, |msg| self.bank.event(msg));
+                self.wait = STRIDE;
+            }
+            self.wait -= 1;
+        }
         self.bank.sample()
     }
 }
@@ -187,22 +428,56 @@ impl Cue {
     pub(super) fn pair(rate: u32) -> (Self, Reader) {
         let (tx, rx) = RingBuffer::new(512);
         let reset = Arc::new(AtomicBool::new(false));
+        let (chain, chains) = RingBuffer::new(4);
+        let (used, freed) = RingBuffer::new(8);
         (
             Self {
                 tx,
+                rate,
+                chain,
+                used: freed,
+                current: Default::default(),
                 reset: reset.clone(),
                 stream: None,
                 failed: Default::default(),
             },
             Reader {
                 rx,
+                chain: chains,
+                used,
+                effects: None,
+                wait: 0,
                 reset,
                 bank: Bank::new(rate),
             },
         )
     }
+    /// Set the note effects that `play` goes through, if they have changed.
+    #[allow(dead_code)] // Classic has no note effects.
+    pub fn effects(&mut self, chain: &Chain, seed: u64, bpm: u32) {
+        while self.used.pop().is_ok() {}
+        let same = (&self.current.0, self.current.1, self.current.2) == (chain, seed, bpm);
+        let off = |c: &Chain| !c.active();
+        if same || self.chain.is_full() || (off(chain) && off(&self.current.0)) {
+            return;
+        }
+        let next = chain
+            .active()
+            .then(|| Box::new(Effects::new(chain, seed, bpm, self.rate)));
+        if self.chain.push(next).is_ok() {
+            self.current = (chain.clone(), seed, bpm);
+        }
+    }
+    /// Hear a message as the selected track's instrument would get it.
+    #[allow(dead_code)]
+    pub fn play(&mut self, event: LiveMidi) -> Result<()> {
+        self.push(event, true)
+    }
     pub fn send(&mut self, event: LiveMidi) -> Result<()> {
-        if self.tx.push(event).is_err() {
+        self.push(event, false)
+    }
+    fn push(&mut self, event: LiveMidi, through: bool) -> Result<()> {
+        if self.tx.push((event, through)).is_err() {
             self.silence();
             bail!("Monitor overloaded. Keys reset");
         }
@@ -290,6 +565,168 @@ mod tests {
         assert!(cue.send(event).is_err());
         r.drain();
         assert_eq!(r.sample(), 0.);
+        Ok(())
+    }
+
+    use session::{
+        notefx::{arp, Device as Fx, Kind, Pass, Plan, Play, Span},
+        Note, Sequence,
+    };
+    fn on(key: u8) -> LiveMidi {
+        On {
+            channel: 0,
+            key,
+            velocity: 100,
+        }
+    }
+    fn off(key: u8) -> LiveMidi {
+        Off { channel: 0, key }
+    }
+    /// Every message the voices get, with its frame.
+    fn heard(
+        chain: &Chain,
+        seed: u64,
+        input: &[(u64, LiveMidi)],
+        frames: u64,
+    ) -> Vec<(u64, LiveMidi)> {
+        let mut fx = Effects::new(chain, seed, 120, RATE);
+        let mut out = vec![];
+        let mut input = input.iter().peekable();
+        for at in (0..frames).step_by(STRIDE as usize) {
+            while let Some((_, msg)) = input.next_if(|x| x.0 <= at) {
+                assert_eq!(fx.take(*msg), None);
+            }
+            fx.run(STRIDE, |msg| out.push((at, msg)));
+        }
+        out
+    }
+
+    #[test]
+    fn live_keys_get_the_notes_a_sequence_would() {
+        // The same three keys, played and written down.
+        let notes = [(0u32, 480u32, 60u8), (960, 1920, 64), (960, 1440, 67)];
+        let mut seq = Sequence::new(120, 1);
+        for (tick, end, key) in notes {
+            seq.notes.push(Note {
+                tick,
+                key,
+                len: end - tick,
+                velocity: 100,
+                expression: Default::default(),
+                ops: Default::default(),
+            });
+        }
+        let mut input = vec![];
+        for (tick, end, key) in notes {
+            input.push((tick as u64 * 50, on(key)));
+            input.push((end as u64 * 50, off(key)));
+        }
+        input.sort_by_key(|x| (x.0, matches!(x.1, On { .. })));
+        for fx in [
+            Fx::new(Kind::Arpeggiator).with(arp::MODE, 2),
+            Fx::new(Kind::Chord),
+            Fx::new(Kind::Echo),
+            Fx::new(Kind::Repeats).with(1, 3),
+            Fx::new(Kind::Transpose).with(1, 1),
+            Fx::new(Kind::Scale),
+            Fx::new(Kind::Velocity).with(3, 40),
+            Fx::new(Kind::Length),
+            Fx::new(Kind::Strum),
+            Fx::new(Kind::Filter).with(0, 62),
+        ] {
+            let kind = fx.kind;
+            seq.fx = Chain(vec![fx]);
+            let sections = Session::default().sections().into();
+            let mut pass: Pass = Plan::new(&seq, 0, Play::default(), sections).pass(Span {
+                start: 0,
+                from: 0,
+                to: 96_000,
+                cycle: 0,
+                straight: true,
+            });
+            let mut written = vec![];
+            pass.advance(150_000, |c| written.push(c));
+            written.retain(|c| c.on);
+            let mut live = heard(&seq.fx, 0, &input, 150_000);
+            live.retain(|x| matches!(x.1, On { .. }));
+            assert_eq!(written.len(), live.len(), "{kind:?}");
+            for (w, (at, msg)) in written.iter().zip(live) {
+                assert_eq!(
+                    msg,
+                    On {
+                        channel: 0,
+                        key: w.key,
+                        velocity: w.velocity
+                    }
+                );
+                // The callback looks every sixteen frames.
+                assert!(w.frame.abs_diff(at) <= 32, "{kind:?} {} {at}", w.frame);
+            }
+        }
+    }
+
+    #[test]
+    fn effects_change_under_held_keys_without_hanging_notes() -> Result<()> {
+        let (mut cue, mut r) = Cue::pair(RATE);
+        let arp = Chain(vec![Fx::new(Kind::Arpeggiator)]);
+        let run = |r: &mut Reader, frames: usize| {
+            for _ in 0..frames / 256 {
+                r.drain();
+                for _ in 0..256 {
+                    r.sample();
+                }
+            }
+        };
+        let pedal = |value| Control {
+            channel: 0,
+            control: 64,
+            value,
+        };
+        cue.effects(&arp, 0, 120);
+        cue.play(on(60))?;
+        cue.play(on(64))?;
+        run(&mut r, 12_000);
+        assert!(r.effects.is_some() && r.bank.count > 0);
+        // A second chain takes the keys over. One key is only sustained.
+        cue.play(pedal(127))?;
+        cue.play(off(64))?;
+        run(&mut r, 512);
+        cue.effects(&Chain(vec![Fx::new(Kind::Chord)]), 0, 120);
+        run(&mut r, 6_000);
+        let held = |r: &Reader| {
+            r.bank.voices[..r.bank.count]
+                .iter()
+                .filter(|v| v.held)
+                .count()
+        };
+        assert_eq!(held(&r), 6);
+        cue.play(pedal(0))?;
+        run(&mut r, 512);
+        assert_eq!(held(&r), 3);
+        // Without effects the key goes straight to the voices.
+        cue.effects(&Chain::default(), 0, 120);
+        run(&mut r, 512);
+        assert!(r.effects.is_none());
+        assert_eq!(held(&r), 1);
+        cue.play(off(60))?;
+        run(&mut r, 24_000);
+        assert_eq!(r.bank.count, 0);
+        // A tap within one block still sounds, and a preview skips the arp.
+        cue.effects(&arp, 1, 90);
+        cue.play(on(70))?;
+        cue.play(off(70))?;
+        cue.send(on(50))?;
+        r.drain();
+        let loud = (0..2_000).fold(0f32, |x, _| x.max(r.sample().abs()));
+        assert!(loud > 0.001);
+        assert_eq!(held(&r), 1);
+        cue.send(off(50))?;
+        // Silence stops a held arpeggio at once.
+        cue.play(on(60))?;
+        run(&mut r, 4_096);
+        cue.silence();
+        r.drain();
+        assert!((0..48_000).all(|_| r.sample() == 0.));
         Ok(())
     }
 }

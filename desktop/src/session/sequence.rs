@@ -3,8 +3,14 @@
 //! is rendered to the lane's own WAV, so playback, export and older controls
 //! need no knowledge of notes. A sampler's source follows the rendered part of
 //! that WAV and is never reachable from outside the session file.
-use super::*;
-use std::io::{Seek, SeekFrom};
+use super::{
+    notefx::{Chain, Cue, Operators, Plan, Play, Span},
+    *,
+};
+use std::{
+    collections::HashMap,
+    io::{Seek, SeekFrom},
+};
 
 pub const PPQ: u32 = 480;
 pub const BAR: u32 = PPQ * 4;
@@ -28,7 +34,7 @@ pub struct Expression {
     pub pressure: i8,
 }
 impl Expression {
-    fn valid(self) -> bool {
+    pub(super) fn valid(self) -> bool {
         self.pan.unsigned_abs() <= 100
             && self.cents.unsigned_abs() <= 200
             && self.slide.unsigned_abs() <= 1200
@@ -44,6 +50,9 @@ pub struct Note {
     pub velocity: u8,
     #[serde(default)]
     pub expression: Expression,
+    /// Conditions for playing. Omitted when unused so older builds can read it.
+    #[serde(default, skip_serializing_if = "Operators::is_default")]
+    pub ops: Operators,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,8 +89,26 @@ pub struct Sequence {
     /// Milliseconds. Release also scales the decay of drums.
     pub attack: u16,
     pub release: u16,
+    /// Fade out inside the note instead of after it, as one-bar patterns do.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub inside: bool,
     #[serde(default)]
     pub sample: Option<Sample>,
+    /// Effects between the notes and any instrument.
+    #[serde(default, skip_serializing_if = "Chain::is_empty")]
+    pub fx: Chain,
+    /// Sets this track's random choices apart from other tracks.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub seed: u32,
+    /// Leave the project's groove out.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub straight: bool,
+}
+pub(super) fn is_false(x: &bool) -> bool {
+    !x
+}
+fn is_zero(x: &u32) -> bool {
+    *x == 0
 }
 
 impl Sequence {
@@ -96,15 +123,22 @@ impl Sequence {
             instrument: Instrument::Synth,
             attack: 2,
             release: 40,
+            inside: false,
             sample: None,
+            fx: Chain::default(),
+            seed: 0,
+            straight: false,
         }
     }
+    /// A one-bar pattern as a sequence that sounds the same.
     pub fn from_bar(bpm: u32, notes: &[(u8, u8, u8)]) -> Self {
         let mut s = Self::new(bpm, 1);
+        (s.inside, s.release) = (true, 10);
         s.notes = notes
             .iter()
             .map(|&(step, key, velocity)| Note {
                 expression: Default::default(),
+                ops: Default::default(),
                 tick: step as u32 * STEP,
                 key,
                 len: STEP,
@@ -135,6 +169,7 @@ impl Sequence {
                 .all(|w| (w[0].tick, w[0].key) < (w[1].tick, w[1].key))
             && self.notes.iter().all(|n| {
                 n.expression.valid()
+                    && n.ops.valid()
                     && n.key < 128
                     && (1..128).contains(&n.velocity)
                     && n.len > 0
@@ -146,6 +181,7 @@ impl Sequence {
                 .sample
                 .is_none_or(|s| (1..=MAX_SAMPLE).contains(&s.len) && s.root < 128)
             && (self.instrument != Instrument::Sampler || self.sample.is_some())
+            && self.fx.valid()
     }
     /// Sort, and fold notes that attack the same key at the same time.
     pub fn tidy(&mut self) {
@@ -194,6 +230,7 @@ impl Sequence {
         ensure!(before < MAX_NOTES, "This sequence is full");
         self.notes.push(Note {
             expression: Default::default(),
+            ops: Default::default(),
             tick,
             key,
             len: len.min(self.ticks() - tick),
@@ -221,29 +258,24 @@ impl Sequence {
             })
         })
     }
-    // Swing delays each odd sixteenth, exactly as the classic bar does. Time
-    // between grid lines stretches with it so off-grid notes keep their order.
     pub(crate) fn frame(&self, tick: u32, swing: u8) -> u64 {
-        let pair = STEP * 2;
-        let (p, half) = ((tick % pair) as f64, STEP as f64);
-        let s = swing as f64 / 100.;
-        let warped = if p < half {
-            p * (1. + s)
-        } else {
-            half * (1. + s) + (p - half) * (1. - s)
-        };
-        let scale = RATE as f64 * 60. / (self.bpm as f64 * PPQ as f64);
-        (((tick - tick % pair) as f64 + warped) * scale).round() as u64
+        notefx::Timing::new(self.bpm, swing, None).frame(tick as notefx::Time * notefx::SUB)
     }
 }
 
-#[derive(PartialEq)]
-struct Strike {
+/// A sounding note, in frames.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Strike {
     expression: Expression,
-    start: u64,
+    pub start: u64,
+    /// The key comes up. `u64::MAX` until that is known.
     gate: u64,
-    stop: u64,
-    key: u8,
+    /// Silent from here on.
+    pub stop: u64,
+    /// Frames the expression takes to slide.
+    glide: u64,
+    inside: bool,
+    pub key: u8,
     gain: f32,
 }
 
@@ -285,40 +317,183 @@ fn drum(key: u8, i: u64) -> f32 {
 fn milliseconds(x: u16) -> u64 {
     x as u64 * RATE as u64 / 1000
 }
-/// When each note sounds, in order of attack.
-fn strikes(seq: &Sequence, swing: u8, source: &[f32]) -> Result<Vec<Strike>> {
+/// How a built-in instrument sounds. Sampled renders and notes played live by
+/// the engine share this, and any stretch of a note comes out the same.
+pub(crate) struct Tone<'a> {
+    kind: Instrument,
+    voice: Voice,
+    source: &'a [f32],
+    attack: f32,
+    release: u64,
+    inside: bool,
+    /// Scales the decay of drums.
+    stretch: f32,
+    root: f64,
+    interval: f64,
+    mix: f32,
+    fm: u8,
+}
+impl<'a> Tone<'a> {
+    pub fn new(seq: &Sequence, voice: Voice, source: &'a [f32]) -> Self {
+        Self {
+            kind: seq.instrument,
+            voice,
+            source,
+            attack: milliseconds(seq.attack).max(48) as f32,
+            release: milliseconds(seq.release).max(240),
+            inside: seq.inside,
+            stretch: (seq.release as f32 / 40.).clamp(0.25, 4.),
+            root: seq.sample.map_or(60, |s| s.root) as f64,
+            interval: 2f64.powf(seq.osc_interval as f64 / 12.),
+            mix: seq.osc_mix as f32 / 100.,
+            fm: seq.fm,
+        }
+    }
+    fn ratio(&self, key: u8) -> f64 {
+        2f64.powf((key as f64 - self.root) / 12.)
+    }
+    /// Longest time a note can ring after its gate.
+    pub fn ring(&self) -> u64 {
+        match self.kind {
+            Instrument::Drums => (RATE as f32 * 7. / 4. * self.stretch) as u64 + 1,
+            _ => self.release,
+        }
+    }
+    fn stop(&self, s: &Strike) -> u64 {
+        let end = s
+            .gate
+            .saturating_add(if s.inside { 0 } else { self.release });
+        match self.kind {
+            Instrument::Synth => end,
+            Instrument::Drums => s.start + (RATE as f32 * 7. / decay(s.key) * self.stretch) as u64,
+            Instrument::Sampler => {
+                let frames = (self.source.len() / 2) as f64;
+                end.min(s.start + (frames / self.ratio(s.key)).ceil() as u64)
+            }
+        }
+    }
+    pub fn strike(&self, cue: &Cue) -> Strike {
+        let mut s = Strike {
+            expression: cue.expression,
+            start: cue.frame,
+            gate: u64::MAX,
+            stop: 0,
+            glide: cue.glide,
+            inside: self.inside && self.kind != Instrument::Drums && cue.until.is_some(),
+            key: cue.key,
+            gain: cue.velocity as f32 / 127.,
+        };
+        // A fade inside the note has to know where the note will end.
+        if let Some(until) = cue.until.filter(|_| s.inside) {
+            s.gate = until;
+        }
+        s.stop = self.stop(&s);
+        s
+    }
+    /// The key comes up at `frame`.
+    pub fn release(&self, s: &mut Strike, frame: u64) {
+        if s.gate != frame {
+            // Cut short, or held past its end. Fade from here instead.
+            (s.gate, s.inside) = (frame, false);
+        }
+        s.stop = self.stop(s);
+    }
+    /// Add the part of a note between `pos` and the end of `out`.
+    pub fn add(&self, s: &Strike, pos: u64, out: &mut [[f32; 2]]) {
+        let end = pos + out.len() as u64;
+        let delta = 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64;
+        let ratio = self.ratio(s.key);
+        let pan = s.expression.pan as f32 / 100.;
+        let tuning = 2f64.powf(s.expression.cents as f64 / 1200.);
+        let bend = 2f64.powf(s.expression.slide as f64 / 1200.) - 1.;
+        let duration = s.glide.max(1) as f64;
+        for at in s.start.max(pos)..s.stop.min(end) {
+            let i = at - s.start;
+            let t = (i as f64 / duration).min(1.);
+            // Integral of a linear frequency ramp. Sustain the final pitch on release.
+            let time = tuning * (i as f64 * (1. + bend * t) - 0.5 * duration * bend * t * t);
+            let mut env = s.gain;
+            if !s.inside || s.stop < s.gate {
+                env *= ((s.stop - at) as f32 / 48.).min(1.);
+            }
+            env *= 1. + t as f32 * s.expression.pressure as f32 / 100.;
+            let x = match self.kind {
+                Instrument::Drums => {
+                    let t = i as f32 / RATE as f32;
+                    env *= (-decay(s.key) / self.stretch * t).exp() * 0.7;
+                    [drum(s.key, i); 2]
+                }
+                kind => {
+                    env *= (i as f32 / self.attack).min(1.);
+                    if s.inside {
+                        env *= ((s.gate - at - 1) as f32 / self.release as f32).min(1.);
+                    } else if at >= s.gate {
+                        env *= 1. - (at - s.gate) as f32 / self.release as f32;
+                    }
+                    if kind == Instrument::Synth {
+                        let phase = time * delta;
+                        let aux = if self.fm > 0 || self.mix > 0. {
+                            (phase * self.interval * std::f64::consts::TAU).sin() as f32
+                        } else {
+                            0.
+                        };
+                        let p = (phase.fract() as f32 + aux * self.fm as f32 / 100.).rem_euclid(1.);
+                        let main = studio::oscillator(
+                            self.voice,
+                            p,
+                            (delta * tuning * (1. + bend * t)).min(0.49) as f32,
+                        );
+                        [(main * (1. - self.mix) + aux * self.mix) * 127. / 400.; 2]
+                    } else {
+                        let p = time * ratio;
+                        let (j, f) = (p as usize * 2, p.fract() as f32);
+                        let get = |k: usize| self.source.get(k).copied().unwrap_or(0.);
+                        [0, 1].map(|c| get(j + c) * (1. - f) + get(j + c + 2) * f)
+                    }
+                }
+            };
+            let y = &mut out[(at - pos) as usize];
+            y[0] += x[0] * env * (1. - pan.max(0.));
+            y[1] += x[1] * env * (1. + pan.min(0.));
+        }
+    }
+}
+
+/// When each note sounds in the first play of the whole sequence, in order of
+/// attack. Note effects and operators apply, the project's groove does not.
+fn strikes(seq: &Sequence, voice: Voice, swing: u8, source: &[f32]) -> Result<Vec<Strike>> {
     ensure!(
         seq.valid() && swing <= 60 && source.len() as u64 == seq.sample.map_or(0, |s| s.len) * 2,
         "Choose valid sequence settings"
     );
     let total = seq.frames();
-    let release = milliseconds(seq.release).max(240);
-    let stretch = (seq.release as f32 / 40.).clamp(0.25, 4.);
-    let root = seq.sample.map_or(60, |s| s.root);
-    let ratio = |key: u8| 2f64.powf((key as f64 - root as f64) / 12.);
-    let mut strikes: Vec<Strike> = seq
-        .notes
-        .iter()
-        .map(|n| {
-            let start = seq.frame(n.tick, swing).min(total);
-            let gate = seq.frame(n.tick + n.len, swing).clamp(start, total);
-            let stop = match seq.instrument {
-                Instrument::Synth => gate + release,
-                Instrument::Drums => start + (RATE as f32 * 7. / decay(n.key) * stretch) as u64,
-                Instrument::Sampler => (gate + release)
-                    .min(start + ((source.len() / 2) as f64 / ratio(n.key)).ceil() as u64),
-            };
-            Strike {
-                expression: n.expression,
-                start,
-                gate,
-                stop: stop.min(total),
-                key: n.key,
-                gain: n.velocity as f32 / 127.,
-            }
+    let tone = Tone::new(seq, voice, source);
+    let mut strikes: Vec<Strike> = vec![];
+    let mut held = HashMap::new();
+    let sections = Session::default().sections().into();
+    Plan::new(seq, swing, Play::default(), sections)
+        .pass(Span {
+            start: 0,
+            from: 0,
+            to: total,
+            cycle: 0,
+            straight: true,
         })
-        .collect();
-    strikes.sort_by_key(|s| s.start);
+        .advance(total, |cue| {
+            if cue.on {
+                held.insert(cue.id, strikes.len());
+                strikes.push(tone.strike(&cue));
+            } else if let Some(i) = held.remove(&cue.id) {
+                tone.release(&mut strikes[i], cue.frame);
+            }
+        });
+    for s in &mut strikes {
+        if s.gate > total {
+            tone.release(s, total);
+        }
+        s.stop = s.stop.min(total);
+    }
+    strikes.sort_by_key(|s| (s.start, s.key));
     ensure!(
         strikes.iter().map(|s| s.stop - s.start).sum::<u64>() <= MAX_WORK,
         "Too many long notes for one track. Split them over several tracks"
@@ -375,82 +550,30 @@ fn blocks(
 ) -> Vec<f32> {
     let mut out = Vec::with_capacity((to - from) as usize * 2);
     let total = seq.frames();
-    let attack = milliseconds(seq.attack).max(48) as f32;
-    let release = milliseconds(seq.release).max(240);
-    let stretch = (seq.release as f32 / 40.).clamp(0.25, 4.);
-    let root = seq.sample.map_or(60, |s| s.root);
-    let ratio = |key: u8| 2f64.powf((key as f64 - root as f64) / 12.);
+    let tone = Tone::new(seq, voice, source);
     let mut block = vec![[0f32; 2]; BLOCK as usize];
     let mut next = strikes.partition_point(|s| s.start < from);
     let mut active: Vec<usize> = (0..next).filter(|&k| strikes[k].stop > from).collect();
     let mut pos = from;
     while pos < to {
         let end = (pos + BLOCK).min(total);
+        let block = &mut block[..(end - pos) as usize];
         block.fill([0.; 2]);
         while next < strikes.len() && strikes[next].start < end {
             active.push(next);
             next += 1;
         }
         active.retain(|&k| {
-            let s = &strikes[k];
-            let delta = 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64;
-            let ratio = ratio(s.key);
-            let pan = s.expression.pan as f32 / 100.;
-            let tuning = 2f64.powf(s.expression.cents as f64 / 1200.);
-            let bend = 2f64.powf(s.expression.slide as f64 / 1200.) - 1.;
-            let duration = (s.gate - s.start).max(1) as f64;
-            let interval = 2f64.powf(seq.osc_interval as f64 / 12.);
-            let mix = seq.osc_mix as f32 / 100.;
-            for at in s.start.max(pos)..s.stop.min(end) {
-                let i = at - s.start;
-                let t = (i as f64 / duration).min(1.);
-                // Integral of a linear frequency ramp. Sustain the final pitch on release.
-                let time = tuning * (i as f64 * (1. + bend * t) - 0.5 * duration * bend * t * t);
-                let mut env = ((s.stop - at) as f32 / 48.).min(1.) * s.gain;
-                env *= 1. + t as f32 * s.expression.pressure as f32 / 100.;
-                let x = match seq.instrument {
-                    Instrument::Drums => {
-                        let t = i as f32 / RATE as f32;
-                        env *= (-decay(s.key) / stretch * t).exp() * 0.7;
-                        [drum(s.key, i); 2]
-                    }
-                    kind => {
-                        env *= (i as f32 / attack).min(1.);
-                        if at >= s.gate {
-                            env *= 1. - (at - s.gate) as f32 / release as f32;
-                        }
-                        if kind == Instrument::Synth {
-                            let phase = time * delta;
-                            let aux = if seq.fm > 0 || seq.osc_mix > 0 {
-                                (phase * interval * std::f64::consts::TAU).sin() as f32
-                            } else {
-                                0.
-                            };
-                            let p =
-                                (phase.fract() as f32 + aux * seq.fm as f32 / 100.).rem_euclid(1.);
-                            let main = studio::oscillator(
-                                voice,
-                                p,
-                                (delta * tuning * (1. + bend * t)).min(0.49) as f32,
-                            );
-                            [(main * (1. - mix) + aux * mix) * 127. / 400.; 2]
-                        } else {
-                            let p = time * ratio;
-                            let (j, f) = (p as usize * 2, p.fract() as f32);
-                            let get = |k: usize| source.get(k).copied().unwrap_or(0.);
-                            [0, 1].map(|c| get(j + c) * (1. - f) + get(j + c + 2) * f)
-                        }
-                    }
-                };
-                let y = &mut block[(at - pos) as usize];
-                y[0] += x[0] * env * (1. - pan.max(0.));
-                y[1] += x[1] * env * (1. + pan.min(0.));
-            }
-            s.stop > end
+            tone.add(&strikes[k], pos, block);
+            strikes[k].stop > end
         });
-        for (n, y) in block[..(end - pos) as usize].iter().enumerate() {
+        for (n, y) in block.iter().enumerate() {
             // Notes that ring past the last bar must still end in silence.
-            let tail = ((total - pos - n as u64 - 1) as f32 / 480.).min(1.);
+            let tail = if seq.inside {
+                1.
+            } else {
+                ((total - pos - n as u64 - 1) as f32 / 480.).min(1.)
+            };
             out.push(y[0].tanh() * tail);
             out.push(y[1].tanh() * tail);
         }
@@ -460,7 +583,7 @@ fn blocks(
 }
 
 fn render(name: String, seq: Sequence, voice: Voice, swing: u8, source: &[f32]) -> Result<Track> {
-    let strikes = strikes(&seq, swing, source)?;
+    let strikes = strikes(&seq, voice, swing, source)?;
     let total = seq.frames();
     let mut t = create(name, |out| {
         synthesize(&seq, voice, source, &strikes, (0, total), |x| {
@@ -491,8 +614,8 @@ fn patch(
 ) -> Result<Option<Media>> {
     let total = after.frames();
     let (was, now) = (
-        strikes(before, swing, source)?,
-        strikes(after, swing, source)?,
+        strikes(before, voice, swing, source)?,
+        strikes(after, voice, swing, source)?,
     );
     // Both lists are in order of attack, so one pass finds what differs.
     let (mut i, mut j) = (0, 0);
@@ -576,7 +699,7 @@ pub fn sequence_track(
     render(name, seq, voice, swing, source)
 }
 
-fn read_frames(path: &Path, from: u64, len: u64) -> Result<Vec<f32>> {
+pub(crate) fn read_frames(path: &Path, from: u64, len: u64) -> Result<Vec<f32>> {
     let mut wav = WavReader::open(path)?;
     wav.seek(from as u32)?;
     let data = wav
@@ -674,8 +797,12 @@ impl Session {
             None => vec![],
         };
         // Editing a few notes of a long sequence only renders around them.
+        // Effects and seeds only change which notes sound.
         let settings = |s: &Sequence| Sequence {
             notes: vec![],
+            fx: Chain::default(),
+            seed: 0,
+            straight: false,
             ..s.clone()
         };
         if t.lane.sequence.is_some()
@@ -684,9 +811,9 @@ impl Session {
         {
             if let Some(media) = patch(&t.media, &previous, &seq, voice, swing, &source)? {
                 t.media = Arc::new(media);
-                t.lane.sequence = Some(seq);
-                return Ok(());
             }
+            t.lane.sequence = Some(seq);
+            return Ok(());
         }
         let old = t.source_frames();
         let next = render(t.lane.name.clone(), seq, voice, swing, &source)?;
@@ -734,6 +861,7 @@ mod tests {
     fn note(tick: u32, key: u8, len: u32) -> Note {
         Note {
             expression: Default::default(),
+            ops: Default::default(),
             tick,
             key,
             len,

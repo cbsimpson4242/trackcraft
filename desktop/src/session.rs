@@ -18,7 +18,9 @@ pub mod elastic;
 #[allow(dead_code)]
 mod midi;
 #[allow(dead_code)]
-mod sequence;
+pub mod notefx;
+#[allow(dead_code)]
+pub(crate) mod sequence;
 mod timing;
 #[cfg(test)]
 pub use edits::pattern;
@@ -73,6 +75,9 @@ pub struct Clip {
     pub fade_out: Option<(u64, u64)>,
     #[serde(default)]
     pub silent: bool,
+    /// Leave the project's groove out of this clip.
+    #[serde(default, skip_serializing_if = "sequence::is_false")]
+    pub straight: bool,
 }
 impl Clip {
     pub fn end(&self) -> u64 {
@@ -173,6 +178,7 @@ pub struct Track {
 
 #[derive(Clone)]
 pub struct Session {
+    pub play: notefx::Play,
     pub routing: crate::audio::routing::Routing,
     pub markers: Vec<Marker>,
     pub meter: u8,
@@ -187,6 +193,8 @@ pub struct Session {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    #[serde(default, skip_serializing_if = "notefx::Play::is_default")]
+    play: notefx::Play,
     #[serde(
         default,
         skip_serializing_if = "crate::audio::routing::Routing::is_default"
@@ -415,6 +423,7 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             tracks: vec![],
+            play: Default::default(),
             routing: Default::default(),
             meter: 4,
             markers: vec![],
@@ -496,6 +505,7 @@ impl Session {
             "Use a .tcs project filename"
         );
         let mut manifest = Manifest {
+            play: self.play,
             routing: self.routing.clone(),
             meter: self.meter,
             markers: self.markers.clone(),
@@ -549,6 +559,7 @@ impl Session {
                 && (0.0..=1.5).contains(&m.master)
                 && (0.0..=2.0).contains(&m.bus_gain)
                 && m.routing.valid()
+                && m.play.valid()
                 && timing::valid(&m.markers)
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
                 && m.extra_groups.len() < MAX_GROUPS
@@ -557,6 +568,7 @@ impl Session {
             "Bad project settings"
         );
         let mut session = Self {
+            play: m.play,
             routing: m.routing,
             meter: m.meter,
             markers: m.markers,

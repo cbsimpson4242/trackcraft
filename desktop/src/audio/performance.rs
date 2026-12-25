@@ -211,12 +211,16 @@ impl Source {
                 .pending
                 .front()
                 .map_or(span.end as u64, |e| e.frame.min(span.end as u64));
+            let launched = self.active.filter(|l| l.slot.is_some()).map(|l| l.frame);
             let mut mix = |clip: &session::Clip, a: u64, b: u64, offset: u64| -> Result<()> {
                 if clip.silent {
                     return Ok(());
                 }
                 if let Some(notes) = &mut self.notes {
-                    notes.clip(clip, a, b, offset)?;
+                    notes.clip(clip, a, b, offset, launched)?;
+                    if notes.live() {
+                        return Ok(());
+                    }
                 }
                 if self.instrument {
                     return Ok(());
@@ -300,6 +304,8 @@ impl Source {
                     .as_mut()
                     .context("Missing instrument host")?
                     .process_notes(dst, &notes.events)?;
+            } else {
+                notes.render(dst);
             }
         }
         self.synth.section(section);
