@@ -545,7 +545,8 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
             continue;
         }
         let mid = y + f.row / 2.;
-        let named = drum_name(key as u8).filter(|_| drums);
+        let track = current(v).filter(|_| drums);
+        let named = track.and_then(|(_, t)| hit_name(t, key as u8));
         let label = named.map_or_else(|| key_name(key as u8), String::from);
         if sharp && !drums {
             d.text(15., mid, 9., &label, ink_on(face));
@@ -688,7 +689,8 @@ fn pane(
         lines.push((
             "Plays",
             match kind {
-                Instrument::Synth => format!("{:?} synth", t.lane.voice),
+                _ if collected(t).is_some() => collected(t).unwrap_or_default().into(),
+                Instrument::Synth | Instrument::Patch => format!("{:?} synth", t.lane.voice),
                 Instrument::Drums => "Drum kit".into(),
                 Instrument::Sampler => "Sampler".into(),
             },
@@ -789,8 +791,7 @@ fn help(d: &mut Draw<'_>, w: f32, y: f32, h: f32) {
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let roll = v.roll;
     let name = |key: u8| {
-        let drums = current(v).is_some_and(|(_, t)| instrument(t) == Some(Instrument::Drums));
-        match drum_name(key).filter(|_| drums) {
+        match current(v).and_then(|(_, t)| hit_name(t, key)) {
             Some(n) => format!("{} {n}", key_name(key)),
             None => key_name(key),
         }

@@ -5,7 +5,7 @@ use super::{
     dsp::{hash, lerp, TICK},
     drums, operators, organ, sampler, Program, Set,
 };
-use crate::session::sequence::Expression;
+use crate::session::{notefx::Cue, sequence::Expression};
 
 /// Most notes an instrument sounds at once.
 pub const MAX_VOICES: usize = 64;
@@ -87,6 +87,25 @@ pub struct Event {
     pub id: u64,
 }
 impl Event {
+    /// From the note engine. `time` is the frame of the material.
+    pub(crate) fn of(cue: &Cue, tag: u32, time: u64) -> Self {
+        Self {
+            at: cue.frame,
+            act: if cue.on {
+                Act::On {
+                    key: cue.key,
+                    velocity: cue.velocity,
+                    time,
+                    curves: curves(&cue.expression, cue.glide),
+                }
+            } else {
+                Act::Off
+            },
+            channel: 0,
+            tag,
+            id: cue.id,
+        }
+    }
     /// Releases come first, so that a key can be struck again.
     pub fn order(&self) -> (u64, bool, u8, u32, u64) {
         let (on, key) = match self.act {
@@ -204,6 +223,18 @@ impl Allocator {
             wheels: [REST; 16],
             turns: [0; 128],
         }
+    }
+    fn clear(&mut self) {
+        self.list.clear();
+        self.stack.clear();
+        self.last = None;
+        self.wheels = [REST; 16];
+        self.turns = [0; 128];
+    }
+    /// Voices that sound at a frame.
+    fn ringing(&self, now: u64) -> Vec<u64> {
+        let all = self.list.iter().filter(|h| h.until > now);
+        all.map(|h| h.serial).collect()
     }
     /// Take events in order. `sink` gets orders with the serial of the voice.
     pub fn event(&mut self, p: &Program, e: &Event, sink: &mut impl FnMut(u64, Order)) {
@@ -745,10 +776,6 @@ impl Host {
     }
     /// The event happens on the frame that is rendered next.
     pub fn event(&mut self, e: &Event) {
-        self.play(e, 0);
-    }
-    /// The event happened `ago` frames before the frame rendered next.
-    pub fn play(&mut self, e: &Event, ago: u64) {
         let (p, slots, order) = (&self.program, &mut self.slots, &mut self.order);
         self.allocator.event(p, e, &mut |serial, o| {
             if let Order::Start(s) = &o {
@@ -756,11 +783,7 @@ impl Host {
                 let Some(i) = free.filter(|_| order.len() < order.capacity()) else {
                     return;
                 };
-                let mut v = Voice::new(p, s);
-                if ago > 0 {
-                    v.pass(p, ago);
-                }
-                slots[i] = Some((serial, v));
+                slots[i] = Some((serial, Voice::new(p, s)));
                 order.push(i as u8);
                 return;
             }
@@ -800,10 +823,40 @@ impl Host {
         }
         self.sweep();
     }
-    /// Advance every voice without a sound, for a seek.
-    pub fn pass(&mut self, frames: u64) {
-        for (_, v) in self.slots.iter_mut().flatten() {
-            v.pass(&self.program, frames);
+    /// Forget everything that happened.
+    pub fn reset(&mut self) {
+        self.allocator.clear();
+        self.slots.fill(None);
+        self.order.clear();
+    }
+    /// Take events from before frame `now` in order, after a seek. Voices
+    /// that still ring are played up to there.
+    pub fn chase(&mut self, events: &[Event], now: u64) {
+        let p = &self.program;
+        let mut told: Vec<(u64, u64, Order)> = vec![];
+        for e in events {
+            let sink = &mut |serial, order| told.push((serial, e.at, order));
+            self.allocator.event(p, e, sink);
+        }
+        let ringing = self.allocator.ringing(now);
+        told.retain(|x| ringing.binary_search(&x.0).is_ok());
+        told.sort_by_key(|x| x.0);
+        for orders in told.chunk_by(|a, b| a.0 == b.0) {
+            let (serial, mut at, Order::Start(start)) = orders[0] else {
+                continue;
+            };
+            let mut v = Voice::new(p, &start);
+            for (_, next, order) in &orders[1..] {
+                v.pass(p, next - at);
+                v.order(p, order);
+                at = *next;
+            }
+            v.pass(p, now.saturating_sub(at));
+            let free = self.slots.iter().position(Option::is_none);
+            if let Some(i) = free.filter(|_| self.order.len() < POOL) {
+                self.slots[i] = Some((serial, v));
+                self.order.push(i as u8);
+            }
         }
         self.sweep();
     }

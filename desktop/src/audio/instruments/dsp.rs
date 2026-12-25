@@ -375,6 +375,10 @@ impl Filter {
             if N == 1 {
                 state[1] = state[0];
             }
+            // Numbers too small to hear are also slow to work with.
+            for x in state.iter_mut().flatten().filter(|x| x.abs() < 1e-18) {
+                *x = 0.;
+            }
             self.state[i] = state;
             self.now[i].a = [a, b, c];
         }

@@ -210,9 +210,24 @@ fn drum_name(key: u8) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// What a key of this track strikes, if its instrument has names for them.
+fn hit_name(t: &Track, key: u8) -> Option<String> {
+    let s = t.lane.sequence.as_ref()?;
+    match &s.patch {
+        Some(p) => p.pad_of(key).and_then(|i| p.pad_name(i)),
+        None if s.percussive() => drum_name(key).map(String::from),
+        None => None,
+    }
+}
+/// The instrument from the collection that this track plays.
+fn collected(t: &Track) -> Option<&'static str> {
+    let patch = t.lane.sequence.as_ref()?.patch.as_ref()?;
+    Some(patch.kind.name())
+}
 /// What plays this lane's notes. None for a plain audio lane.
 fn instrument(t: &Track) -> Option<Instrument> {
     match &t.lane.sequence {
+        Some(s) if s.percussive() => Some(Instrument::Drums),
         Some(s) => Some(s.instrument),
         None => (!t.lane.notes.is_empty()).then_some(Instrument::Synth),
     }
@@ -1539,7 +1554,7 @@ fn clip(
             match score.kind {
                 // Drums are struck, so only the attack carries meaning.
                 Instrument::Drums => d.rect(x, ny, nw.min(3.), nh, 0., ink),
-                Instrument::Synth => d.rect(x, ny, nw, nh, 1., ink),
+                Instrument::Synth | Instrument::Patch => d.rect(x, ny, nw, nh, 1., ink),
                 // Sampler notes show a bright trigger and a softer body.
                 Instrument::Sampler => {
                     d.rect(x, ny, nw, nh, 1., mix(body, ink, 0.7));
@@ -1569,6 +1584,7 @@ fn clip(
             Some(Instrument::Drums) => "Drums",
             Some(Instrument::Sampler) => "Sampler",
             Some(Instrument::Synth) => "Synth",
+            Some(Instrument::Patch) => collected(t).unwrap_or(""),
             None => "",
         };
         let name = fit(d, &name, size, max);
@@ -1689,7 +1705,11 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     let name = fit_bold(d, &t.lane.name, 13., SIDE - 24.);
     d.bold(12., y + 21., 13., &name, TEXT);
     let mut kind = match instrument(t) {
-        None => format!("Track {}, audio", i + 1),
+        _ if collected(t).is_some() => {
+            let name = collected(t).unwrap_or_default();
+            format!("Track {}, {name}", i + 1)
+        }
+        Some(Instrument::Patch) | None => format!("Track {}, audio", i + 1),
         Some(Instrument::Drums) => format!("Track {}, drum kit", i + 1),
         Some(Instrument::Sampler) => format!("Track {}, sampler", i + 1),
         Some(Instrument::Synth) => {

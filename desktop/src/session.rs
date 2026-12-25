@@ -13,6 +13,8 @@ use std::{
 use tempfile::{NamedTempFile, TempPath};
 use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
 
+#[allow(dead_code)]
+pub mod bank;
 mod edits;
 pub mod elastic;
 #[allow(dead_code)]
@@ -168,12 +170,15 @@ pub struct Media {
     pub peaks: Vec<f32>,
     // Own the private scratch file through edits, undo and async renders.
     _scratch: Option<TempPath>,
+    loaded: bank::Loaded,
 }
 
 #[derive(Clone)]
 pub struct Track {
     pub lane: Lane,
     pub media: Arc<Media>,
+    /// Samples of its instrument.
+    pub bank: bank::Bank,
 }
 
 #[derive(Clone)]
@@ -213,6 +218,8 @@ struct Manifest {
     bpm: u32,
     master: f32,
     tracks: Vec<(Lane, u64)>,
+    #[serde(default, skip_serializing_if = "bank::Listing::is_empty")]
+    samples: bank::Listing,
 }
 
 impl Track {
@@ -261,6 +268,7 @@ impl Track {
         Self {
             lane,
             media: Arc::new(media),
+            bank: vec![],
         }
     }
 
@@ -328,6 +336,7 @@ fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
         bytes: path.metadata()?.len(),
         peaks,
         _scratch: scratch,
+        loaded: Default::default(),
     })
 }
 
@@ -504,7 +513,9 @@ impl Session {
             path.extension().is_some_and(|s| s == "tcs"),
             "Use a .tcs project filename"
         );
+        let (samples, banked) = bank::Listing::new(&self.tracks);
         let mut manifest = Manifest {
+            samples,
             play: self.play,
             routing: self.routing.clone(),
             meter: self.meter,
@@ -533,6 +544,10 @@ impl Session {
                     io::copy(&mut File::open(&t.media.path)?, out)? == *bytes,
                     "Media changed during save"
                 );
+            }
+            for m in &banked {
+                let copied = io::copy(&mut File::open(&m.path)?, out)?;
+                ensure!(copied == m.bytes, "Sample changed during save");
             }
             Ok(())
         })
@@ -648,8 +663,10 @@ impl Session {
             session.tracks.push(Track {
                 lane,
                 media: Arc::new(media),
+                bank: vec![],
             });
         }
+        m.samples.read(&mut input, &mut session.tracks)?;
         ensure!(input.read(&mut buf)? == 0, "Unexpected data after session");
         crate::audio::routing::check(&session)?;
         Ok(session)

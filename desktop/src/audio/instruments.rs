@@ -40,7 +40,7 @@ pub use params::{Group, Layout, Param, Unit};
 pub use presets::factory;
 pub use sampler::{key_of, Zone, MAX_ZONES};
 pub use score::Score;
-pub use voices::{Act, Curve, Curves, Event, Host, Lane, MAX_VOICES};
+pub use voices::{still, Act, Curve, Curves, Event, Host, Lane, MAX_VOICES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
@@ -220,19 +220,28 @@ impl Patch {
         let i = key.checked_sub(self.base())? as usize;
         (self.kind == Kind::Drums && i < PADS).then_some(i)
     }
-    /// What a pad is called: its own name, or what it plays.
-    pub fn pad_name(&self, i: usize) -> String {
-        let pad = self.pad(i);
-        if !pad.name.is_empty() {
-            return pad.name;
-        }
-        let engine = self.get(&format!("pad{:02}.engine", i + 1)).unwrap_or(0.);
-        ENGINES[engine as usize % ENGINES.len()].into()
+    /// What a pad is called: its own name, or what it plays. None if empty.
+    pub fn pad_name(&self, i: usize) -> Option<String> {
+        let engine = self.at(pad_place(i, 0)) as usize;
+        let own = self.pads.get(i).map(|p| p.name.clone());
+        let own = own.filter(|n| !n.is_empty());
+        (engine > 0).then(|| own.unwrap_or_else(|| ENGINES[engine % ENGINES.len()].into()))
     }
     /// Samples that are used, for a check against the bank.
     fn samples(&self) -> impl Iterator<Item = u16> + '_ {
         let pads = self.pads.iter().filter_map(|p| p.sample);
         self.zones.iter().map(|z| z.sample).chain(pads)
+    }
+    /// Renumber samples without gaps, and return which ones are left.
+    pub fn compact(&mut self) -> Vec<u16> {
+        let mut used: Vec<u16> = self.samples().collect();
+        used.sort_unstable();
+        used.dedup();
+        let place = |i: u16| used.binary_search(&i).unwrap_or(0) as u16;
+        self.zones.iter_mut().for_each(|z| z.sample = place(z.sample));
+        let pads = self.pads.iter_mut().filter_map(|p| p.sample.as_mut());
+        pads.for_each(|i| *i = place(*i));
+        used
     }
     /// Whether this patch can play from sources of these lengths in frames.
     pub fn fits(&self, sources: &[u64]) -> bool {

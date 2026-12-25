@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The callback must play what the track plays, without a single allocation.
+use super::*;
+use crate::audio::{
+    device_tests::allocations,
+    instruments::{factory, zones, Kind, Patch},
+};
+use session::{bank, sequence::instrument_track, sequence_track, Instrument, Note, Sample, Sequence};
+
+fn on(key: u8, velocity: u8) -> LiveMidi {
+    On {
+        channel: 0,
+        key,
+        velocity,
+    }
+}
+fn off(key: u8) -> LiveMidi {
+    Off { channel: 0, key }
+}
+/// Frames where keys go down and up, on whole blocks of 64.
+const PART: [(u64, u64, u8, u8); 4] = [
+    (0, 9_600, 48, 100),
+    (4_800, 24_000, 55, 70),
+    (14_400, 33_600, 60, 127),
+    (24_000, 28_800, 48, 40),
+];
+fn sequence(drums: bool) -> Sequence {
+    let mut seq = Sequence::new(150, 1);
+    // One tick is 40 frames at this tempo.
+    seq.notes = PART
+        .iter()
+        .map(|&(from, to, key, velocity)| Note {
+            tick: from as u32 / 40,
+            key: if drums { key - 12 } else { key },
+            len: (to - from) as u32 / 40,
+            velocity,
+            expression: Default::default(),
+            ops: Default::default(),
+        })
+        .collect();
+    seq.release = 300;
+    seq
+}
+/// The same part, played on keys.
+fn played(t: &session::Track, drums: bool, rate: u32) -> Result<Vec<Frame>> {
+    let (mut cue, mut keys) = Cue::pair(rate);
+    let mut t = t.clone();
+    (t.lane.volume, t.lane.pan) = (1., 0.);
+    assert!(cue.voice(Some(&t), 1.)?);
+    let mut out = vec![];
+    let down = if drums { 12 } else { 0 };
+    for block in 0..72_000 / 64 * rate as u64 / RATE as u64 {
+        let at = block * 64;
+        for &(from, to, key, velocity) in &PART {
+            if to == at {
+                cue.send(off(key - down))?;
+            }
+            if from == at {
+                cue.send(on(key - down, velocity))?;
+            }
+        }
+        let mut buf = [[0f32; 2]; 64];
+        let none = allocations(|| {
+            keys.drain();
+            buf.iter_mut().for_each(|y| *y = keys.frame());
+        });
+        assert_eq!(none, 0);
+        out.extend(buf);
+    }
+    Ok(out)
+}
+fn stored(t: &session::Track) -> Result<Vec<Frame>> {
+    let x = session::sequence::read_frames(&t.media.path, 0, 72_000)?;
+    Ok(x.chunks(2).map(|f| [f[0], f[1]]).collect())
+}
+fn apart(a: &[Frame], b: &[Frame]) -> f32 {
+    let gaps = a.iter().flatten().zip(b.iter().flatten());
+    gaps.map(|(a, b)| (a - b).abs()).fold(0., f32::max)
+}
+fn power(x: &[Frame]) -> f32 {
+    x.iter().flatten().map(|x| x * x).sum::<f32>().sqrt()
+}
+
+#[test]
+fn keys_play_what_the_track_would() -> Result<()> {
+    // The three older instruments, sample for sample.
+    let ramp: Vec<f32> = (0..90_000).map(|i| (i % 400) as f32 / 900.).collect();
+    for kind in [Instrument::Synth, Instrument::Drums, Instrument::Sampler] {
+        let mut seq = sequence(kind == Instrument::Drums);
+        seq.instrument = kind;
+        (seq.osc_mix, seq.osc_interval) = (30, 7);
+        let sampler = kind == Instrument::Sampler;
+        seq.sample = sampler.then_some(Sample {
+            len: 45_000,
+            root: 52,
+        });
+        let source: &[f32] = if sampler { &ramp } else { &[] };
+        let t = sequence_track("A".into(), seq, session::Voice::Saw, 0, source)?;
+        let (a, b) = (played(&t, kind == Instrument::Drums, RATE)?, stored(&t)?);
+        assert!(power(&a) > 10.);
+        assert!(apart(&a[..70_000], &b[..70_000]) < 1e-5, "{kind:?}");
+    }
+    for kind in Kind::ALL {
+        let mut seq = sequence(kind == Kind::Drums);
+        let mut patch = factory(kind).swap_remove(0);
+        let mut samples = vec![];
+        if kind == Kind::Sampler {
+            samples.push(bank::keep(&ramp)?);
+            patch.zones = zones::map(&[("x C3".into(), 45_000)]);
+        }
+        if kind == Kind::Organ {
+            // The speaker turns with the song, not with the first key.
+            patch.set("speaker.speed", 0.);
+        }
+        seq.play_with(patch);
+        let t = instrument_track("A".into(), seq, 0, samples)?;
+        let (a, b) = (played(&t, kind == Kind::Drums, RATE)?, stored(&t)?);
+        // Random starting points differ between keys and written notes.
+        if matches!(kind, Kind::Fm | Kind::Phase | Kind::Sampler) {
+            assert!(apart(&a[..70_000], &b[..70_000]) < 1e-5, "{kind:?}");
+        }
+        let level = 20. * (power(&a[..70_000]) / power(&b[..70_000])).log10();
+        assert!(level.abs() < 1., "{kind:?}: {level} dB apart");
+    }
+    Ok(())
+}
+
+#[test]
+fn other_device_rates_keep_pitch_and_level() -> Result<()> {
+    let mut seq = sequence(false);
+    seq.play_with(factory(Kind::Fm).swap_remove(0));
+    let t = instrument_track("A".into(), seq, 0, vec![])?;
+    let all = power(&played(&t, false, RATE)?[..20_000]) / 20_000f32.sqrt();
+    for rate in [44_100, 96_000] {
+        let x = played(&t, false, rate)?;
+        // Blocks of 64 last longer or shorter, so only the size is alike.
+        let n = 20_000 * rate as usize / RATE as usize;
+        let level = 20. * (power(&x[..n]) / (n as f32).sqrt() / all).log10();
+        assert!(level.abs() < 2.5, "{rate}: {level} dB");
+    }
+    Ok(())
+}
+
+#[test]
+fn bends_pressure_brightness_and_pedal_reach_the_instrument() -> Result<()> {
+    let run = |kind: Option<Kind>, messages: &[LiveMidi]| -> Result<Vec<Frame>> {
+        let mut seq = sequence(false);
+        let t = match kind {
+            Some(kind) => {
+                let patch = Patch::new(kind).with(&[("amp_env.sustain", 100.)]);
+                seq.play_with(patch.with(&[("filter.cutoff", 700.), ("touch.pressure_level", 50.)]));
+                instrument_track("A".into(), seq, 0, vec![])?
+            }
+            None => sequence_track("A".into(), seq, session::Voice::Sine, 0, &[])?,
+        };
+        let (mut cue, mut keys) = Cue::pair(RATE);
+        assert!(cue.voice(Some(&t), 1.)?);
+        cue.send(on(69, 100))?;
+        messages.iter().try_for_each(|m| cue.send(*m))?;
+        keys.drain();
+        Ok((0..30_000).map(|_| keys.frame()).collect())
+    };
+    let turns = |x: &[Frame]| {
+        let x = &x[6_000..];
+        let ups = x.windows(2).filter(|w| w[0][0] <= 0. && w[1][0] > 0.);
+        ups.count() as f32 * RATE as f32 / x.len() as f32
+    };
+    let bend = Bend {
+        channel: 0,
+        value: 8191,
+    };
+    for kind in [None, Some(Kind::Polysynth)] {
+        let plain = run(kind, &[])?;
+        // A full bend is two semitones.
+        let ratio = turns(&run(kind, &[bend])?) / turns(&plain);
+        assert!((ratio - 1.1225).abs() < 0.01, "{kind:?} {ratio}");
+        let press = Pressure {
+            channel: 0,
+            key: None,
+            value: 127,
+        };
+        let loud = power(&run(kind, &[press])?);
+        assert!(loud > power(&plain) * 1.15, "{kind:?}");
+        // The pedal keeps a key that has come up, until it comes up too.
+        let pedal = |value| Control {
+            channel: 0,
+            control: 64,
+            value,
+        };
+        let held = run(kind, &[pedal(127), off(69)])?;
+        assert!(power(&held[20_000..]) > power(&plain[20_000..]) * 0.9);
+        let gone = run(kind, &[pedal(127), off(69), pedal(0)])?;
+        assert_eq!(power(&gone[20_000..]), 0.);
+    }
+    let bright = Control {
+        channel: 0,
+        control: 74,
+        value: 127,
+    };
+    let kind = Some(Kind::Polysynth);
+    let edges = |x: &[Frame]| -> f32 {
+        let steps = x.windows(2).map(|w| (w[1][0] - w[0][0]).powi(2));
+        steps.sum::<f32>().sqrt()
+    };
+    assert!(edges(&run(kind, &[bright])?) > edges(&run(kind, &[])?) * 1.5);
+    // Another channel leaves this one alone.
+    let other = Bend {
+        channel: 3,
+        value: 8191,
+    };
+    assert!(run(kind, &[other])? == run(kind, &[])?);
+    Ok(())
+}
+
+#[test]
+fn tracks_the_callback_cannot_play_get_the_tone() -> Result<()> {
+    let (mut cue, mut keys) = Cue::pair(RATE);
+    let mut tone = |t: Option<&session::Track>| -> Result<(bool, usize)> {
+        let own = cue.voice(t, 1.)?;
+        cue.send(on(60, 100))?;
+        keys.drain();
+        assert!((0..4_800).any(|_| keys.frame()[0].abs() > 0.01));
+        let plain = keys.bank.count;
+        cue.send(off(60))?;
+        keys.drain();
+        (0..48_000).for_each(|_| drop(keys.frame()));
+        Ok((own, plain))
+    };
+    let synth = sequence_track("A".into(), sequence(false), session::Voice::Saw, 0, &[])?;
+    assert_eq!(tone(Some(&synth))?, (true, 0));
+    let mut modular = synth.clone();
+    modular.lane.modular = crate::audio::modular::Patch::preset(0);
+    modular.lane.modular.enabled = true;
+    assert_eq!(tone(Some(&modular))?, (false, 1));
+    let mut audio = synth.clone();
+    audio.lane.sequence = None;
+    assert_eq!(tone(Some(&audio))?, (false, 1));
+    assert_eq!(tone(Some(&synth))?, (true, 0));
+    assert_eq!(tone(None)?, (false, 1));
+    Ok(())
+}
+
+#[test]
+fn a_turned_knob_keeps_notes_sounding_and_frees_nothing_here() -> Result<()> {
+    let mut seq = sequence(false);
+    let patch = Patch::new(Kind::Polysynth).with(&[("amp_env.sustain", 100.)]);
+    seq.play_with(patch.clone());
+    let mut t = instrument_track("A".into(), seq, 0, vec![])?;
+    let (mut cue, mut keys) = Cue::pair(RATE);
+    cue.voice(Some(&t), 1.)?;
+    cue.send(on(60, 100))?;
+    keys.drain();
+    let run = |keys: &mut Reader| {
+        let mut x = vec![[0f32; 2]; 4_800];
+        assert_eq!(
+            allocations(|| {
+                keys.drain();
+                x.iter_mut().for_each(|y| *y = keys.frame());
+            }),
+            0
+        );
+        x
+    };
+    let level = power(&run(&mut keys));
+    for cutoff in [300., 9_000., 500.] {
+        let seq = t.lane.sequence.as_mut().unwrap();
+        seq.patch.as_mut().unwrap().set("filter.cutoff", cutoff);
+        assert!(cue.voice(Some(&t), 1.)?);
+        run(&mut keys);
+        let x = run(&mut keys);
+        assert!(power(&x) > level * 0.2, "{cutoff}");
+        assert_eq!(keys.bank.player.as_ref().unwrap().sounding(), 1);
+    }
+    cue.send(off(60))?;
+    run(&mut keys);
+    // A preview that is not told anything new costs nothing.
+    let same = cue.voicing.clone();
+    assert!(cue.voice(Some(&t), 1.)? && cue.voicing == same && cue.spent.pop().is_err());
+    // Another instrument takes its place, and silence stops everything.
+    let seq = t.lane.sequence.as_mut().unwrap();
+    seq.play_with(factory(Kind::Organ).remove(0));
+    cue.voice(Some(&t), 1.)?;
+    cue.send(on(50, 100))?;
+    assert!(power(&run(&mut keys)) > 1.);
+    cue.silence();
+    run(&mut keys);
+    assert_eq!(power(&run(&mut keys)), 0.);
+    Ok(())
+}

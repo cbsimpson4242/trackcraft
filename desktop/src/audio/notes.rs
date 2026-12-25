@@ -5,7 +5,7 @@
 //! built-in instruments play them from the track's rendered audio. All others
 //! go through `Live`, which feeds hosted, modular and built-in instruments from
 //! the same passes.
-use super::*;
+use super::{instruments::Host, *};
 use session::{
     notefx::{Cue, Pass, Plan, Span},
     sequence::{read_frames, Sequence, Strike, Tone},
@@ -154,6 +154,8 @@ struct Running {
     pass: Pass,
     /// None once something else was launched in its place.
     span: Option<Span>,
+    /// The span it began with.
+    material: Span,
     serial: u32,
     voices: Vec<Voice>,
     /// Clips with fades, which the built-in instruments follow.
@@ -164,6 +166,10 @@ struct Player {
     seq: Sequence,
     voice: session::Voice,
     source: Vec<f32>,
+    /// Plays instead, for an instrument of the collection.
+    host: Option<Host>,
+    /// Its events up to the end of this block.
+    events: Vec<instruments::Event>,
 }
 struct Live {
     plan: Plan,
@@ -192,8 +198,14 @@ impl Live {
             Some(x) => read_frames(&t.media.path, seq.frames(), x.len)?,
             None => vec![],
         };
+        let host = match hosted {
+            true => None,
+            false => seq.program(&t.bank)?.map(Host::new),
+        };
         let ring = if hosted {
             0
+        } else if let Some(host) = &host {
+            host.program.tail()
         } else {
             Tone::new(&seq, t.lane.voice, &source).ring()
         };
@@ -212,6 +224,8 @@ impl Live {
                 voice: t.lane.voice,
                 seq,
                 source,
+                host,
+                events: vec![],
             },
             hosted,
             spans,
@@ -227,6 +241,10 @@ impl Live {
         self.running.clear();
         self.owners = [None; 128];
         self.jumped = true;
+        self.player.events.clear();
+        if let Some(host) = &mut self.player.host {
+            host.reset();
+        }
     }
     fn close(&mut self, at: u64) {
         for r in &mut self.running {
@@ -273,6 +291,7 @@ impl Live {
         let mut r = Running {
             pass: self.plan.pass(span),
             span: Some(span),
+            material: span,
             serial: self.serial,
             voices: vec![],
             fades: if clips.iter().any(faded) {
@@ -286,7 +305,7 @@ impl Live {
             let mut to = span.start;
             while to < at {
                 to = (to + RATE as u64 / 8).min(at);
-                r.advance(to, &self.player, None);
+                r.advance(to, &mut self.player, None);
                 r.voices
                     .retain(|v| v.held || (!self.hosted && v.strike.stop > at));
             }
@@ -310,7 +329,7 @@ impl Live {
             }
         }
         for r in &mut self.running {
-            r.advance(end, &self.player, Some(&mut self.cues));
+            r.advance(end, &mut self.player, Some(&mut self.cues));
         }
         // Releases come first, so a key can be struck again.
         self.cues.sort_unstable();
@@ -336,17 +355,28 @@ impl Live {
     }
     /// Forget voices and passes that are silent from `end` on.
     fn sweep(&mut self, end: u64) {
+        let host = &self.player.host;
+        let rings = |r: &Running| host.as_ref().is_some_and(|h| h.rings(r.serial));
         for r in &mut self.running {
             r.voices
                 .retain(|v| v.held || (!self.hosted && v.strike.stop > end));
         }
         let over = |r: &Running| r.span.is_none_or(|s| s.end() <= end);
         self.running
-            .retain(|r| !(over(r) && r.pass.done() && r.voices.is_empty()));
+            .retain(|r| !(over(r) && r.pass.done() && r.voices.is_empty()) || rings(r));
     }
     fn render(&mut self, base: u64, dst: &mut [f32]) {
         let mut block = [[0f32; 2]; BLOCK];
         let block = &mut block[..dst.len() / 2];
+        if self.player.host.is_some() {
+            block.fill([0.; 2]);
+            self.host(base, block);
+            for (y, x) in dst.chunks_exact_mut(2).zip(&*block) {
+                y[0] += x[0];
+                y[1] += x[1];
+            }
+            return self.sweep(base + dst.len() as u64 / 2);
+        }
         let p = &self.player;
         let tone = Tone::new(&p.seq, p.voice, &p.source);
         for r in self.running.iter().filter(|r| !r.voices.is_empty()) {
@@ -362,9 +392,49 @@ impl Live {
         }
         self.sweep(base + dst.len() as u64 / 2);
     }
+    /// Play the collected events up to the end of this block.
+    fn host(&mut self, base: u64, out: &mut [[f32; 2]]) {
+        let Player { host, events, .. } = &mut self.player;
+        let Some(host) = host else { return };
+        events.sort_by_key(instruments::Event::order);
+        let past = events.partition_point(|e| e.at < base);
+        if past > 0 {
+            host.chase(&events[..past], base);
+        }
+        let running = &self.running;
+        let mut from = 0;
+        let mut next = events[past..].iter().peekable();
+        while from < out.len() {
+            while let Some(e) = next.next_if(|e| e.at <= base + from as u64) {
+                host.event(e);
+            }
+            let to = next.peek().map_or(out.len(), |e| (e.at - base) as usize);
+            let to = to.min(out.len());
+            let fade = |tag: u32, i: usize| {
+                let mine = running.iter().find(|r| r.serial == tag);
+                mine.map_or(1., |r| r.gain(base + (from + i) as u64))
+            };
+            let faded = running.iter().any(|r| !r.fades.is_empty());
+            let shape: &dyn Fn(u32, usize) -> f32 = &fade;
+            host.render(&mut out[from..to], faded.then_some(shape));
+            from = to;
+        }
+        host.program.finish(out);
+        // What starts on the first frame of the next block waits for it.
+        let done = events.len() - next.count();
+        events.drain(..done);
+    }
 }
 impl Running {
-    fn advance(&mut self, before: u64, p: &Player, mut cues: Option<&mut Cues>) {
+    fn advance(&mut self, before: u64, p: &mut Player, mut cues: Option<&mut Cues>) {
+        if p.host.is_some() {
+            let (serial, span) = (self.serial, self.material);
+            return self.pass.advance(before, |cue: Cue| {
+                let time = (cue.frame + span.from).saturating_sub(span.start);
+                p.events
+                    .push(instruments::Event::of(&cue, serial, time));
+            });
+        }
         let tone = Tone::new(&p.seq, p.voice, &p.source);
         let (voices, serial) = (&mut self.voices, self.serial);
         self.pass.advance(before, |cue: Cue| {
@@ -407,6 +477,8 @@ impl Running {
     }
 }
 
+#[cfg(test)]
+mod patch_tests;
 #[cfg(test)]
 mod play_tests;
 #[cfg(test)]

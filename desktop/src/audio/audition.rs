@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Low latency MIDI monitor. This separate cue never enters a take or export.
+//! It plays the selected track's built-in instrument. Tracks with a hosted
+//! plug-in or a modular patch, and tracks without notes, get a plain tone,
+//! because only the mixing engine can run those.
 use super::*;
 use session::{
     notefx::{Act, Chain, Engine, Event, Time, PPQ_TIME},
     LiveMidi::{self, *},
 };
+mod player;
+#[cfg(test)]
+mod player_tests;
+use player::{Player, Voicing};
 #[derive(Default, Clone, Copy)]
 struct Voice {
     ch: u8,
@@ -33,6 +40,7 @@ struct Bank {
     count: usize,
     pedal: [bool; 16],
     bend: [i16; 16],
+    player: Option<Box<Player>>,
 }
 impl Bank {
     fn new(rate: u32) -> Self {
@@ -52,6 +60,7 @@ impl Bank {
             count: 0,
             pedal: [false; 16],
             bend: [0; 16],
+            player: None,
         }
     }
     fn event(&mut self, msg: LiveMidi) {
@@ -320,11 +329,20 @@ pub struct Cue {
     /// Effects the callback no longer uses, freed here.
     used: Consumer<Option<Box<Effects>>>,
     current: (Chain, u64, u32),
+    /// Instruments for the callback, and those it is done with.
+    player: Producer<Option<Box<Player>>>,
+    spent: Consumer<Option<Box<Player>>>,
+    voicing: Option<Voicing>,
+    level: Arc<[AtomicU32; 2]>,
     reset: Arc<AtomicBool>,
     stream: Option<Stream>,
     failed: Arc<AtomicBool>,
 }
 pub(super) struct Reader {
+    players: Consumer<Option<Box<Player>>>,
+    spent: Producer<Option<Box<Player>>>,
+    level: Arc<[AtomicU32; 2]>,
+    volume: Frame,
     rx: Consumer<(LiveMidi, bool)>,
     chain: Consumer<Option<Box<Effects>>>,
     used: Producer<Option<Box<Effects>>>,
@@ -333,7 +351,41 @@ pub(super) struct Reader {
     reset: Arc<AtomicBool>,
     bank: Bank,
 }
+/// What sounds: the track's instrument, or the plain voices without one.
+impl Bank {
+    fn play(&mut self, msg: LiveMidi) {
+        match &mut self.player {
+            Some(p) => p.event(msg),
+            None => self.event(msg),
+        }
+    }
+    fn pedals(&self) -> [bool; 16] {
+        self.player.as_ref().map_or(self.pedal, |p| p.pedal)
+    }
+}
 impl Reader {
+    /// Exchange the instrument. Sounding notes go on if it is only a setting
+    /// that has changed.
+    fn instrument(&mut self) {
+        while self.spent.slots() > 0 {
+            let Ok(mut next) = self.players.pop() else {
+                return;
+            };
+            match (&mut self.bank.player, &mut next) {
+                (Some(old), Some(new)) => old.change(new),
+                (old, new) => {
+                    let pedal = old.as_ref().map_or(self.bank.pedal, |p| p.pedal);
+                    std::mem::swap(old, new);
+                    match old {
+                        Some(p) => p.pedal = pedal,
+                        None => self.bank.pedal = pedal,
+                    }
+                    self.bank.count = 0;
+                }
+            }
+            let _ = self.spent.push(next);
+        }
+    }
     /// Exchange the effects. Keys that are down go on under the new ones.
     fn change(&mut self) {
         while self.used.slots() > 0 {
@@ -348,12 +400,12 @@ impl Reader {
             };
             if let Some(old) = &mut self.effects {
                 for (_, channel, key) in old.sounding.drain(..) {
-                    bank.event(Off { channel, key });
+                    bank.play(Off { channel, key });
                 }
                 for (channel, down) in (0..).zip(old.pedal) {
                     match &mut next {
                         Some(next) => next.pedal[channel as usize] = down,
-                        None => bank.event(pedal(channel, down)),
+                        None => bank.play(pedal(channel, down)),
                     }
                 }
                 for k in &old.keys {
@@ -367,15 +419,15 @@ impl Reader {
                     for msg in [Some(on), up].into_iter().flatten() {
                         match &mut next {
                             Some(next) => drop(next.take(msg)),
-                            None => bank.event(msg),
+                            None => bank.play(msg),
                         }
                     }
                 }
             } else if let Some(next) = &mut next {
                 // The effects hold sustained keys from here on.
-                next.pedal = bank.pedal;
+                next.pedal = bank.pedals();
                 for channel in 0..16 {
-                    bank.event(pedal(channel, false));
+                    bank.play(pedal(channel, false));
                 }
             }
             std::mem::swap(&mut self.effects, &mut next);
@@ -384,13 +436,20 @@ impl Reader {
         }
     }
     pub(super) fn drain(&mut self) {
+        self.instrument();
         self.change();
+        self.volume = [0, 1].map(|i| f32::from_bits(self.level[i].load(Relaxed)));
         let n = self.rx.slots();
         if self.reset.swap(false, Relaxed) {
             for _ in 0..n {
                 let _ = self.rx.pop();
             }
+            let mut player = self.bank.player.take();
+            if let Some(p) = &mut player {
+                p.reset();
+            }
             self.bank = Bank::new(self.bank.rate as u32);
+            self.bank.player = player;
             if let Some(fx) = &mut self.effects {
                 fx.keys.clear();
                 fx.input.clear();
@@ -407,20 +466,27 @@ impl Reader {
                     _ => Some(msg),
                 };
                 if let Some(msg) = msg {
-                    self.bank.event(msg);
+                    self.bank.play(msg);
                 }
             }
         }
     }
+    #[cfg(test)]
     pub(super) fn sample(&mut self) -> f32 {
+        self.frame()[0]
+    }
+    pub(super) fn frame(&mut self) -> Frame {
         if let Some(fx) = &mut self.effects {
             if self.wait == 0 {
-                fx.run(STRIDE, |msg| self.bank.event(msg));
+                fx.run(STRIDE, |msg| self.bank.play(msg));
                 self.wait = STRIDE;
             }
             self.wait -= 1;
         }
-        self.bank.sample()
+        match &mut self.bank.player {
+            Some(p) => p.frame(self.volume),
+            None => [self.bank.sample(); 2],
+        }
     }
 }
 impl Cue {
@@ -430,6 +496,9 @@ impl Cue {
         let reset = Arc::new(AtomicBool::new(false));
         let (chain, chains) = RingBuffer::new(4);
         let (used, freed) = RingBuffer::new(8);
+        let (player, players) = RingBuffer::new(4);
+        let (spent, gone) = RingBuffer::new(8);
+        let level = Arc::new([1f32, 1.].map(|x| AtomicU32::new(x.to_bits())));
         (
             Self {
                 tx,
@@ -437,11 +506,19 @@ impl Cue {
                 chain,
                 used: freed,
                 current: Default::default(),
+                player,
+                spent: gone,
+                voicing: None,
+                level: level.clone(),
                 reset: reset.clone(),
                 stream: None,
                 failed: Default::default(),
             },
             Reader {
+                players,
+                spent,
+                level,
+                volume: [1.; 2],
                 rx,
                 chain: chains,
                 used,
@@ -467,6 +544,30 @@ impl Cue {
         if self.chain.push(next).is_ok() {
             self.current = (chain.clone(), seed, bpm);
         }
+    }
+    /// Play a track's own instrument from here on, at its place in the mix.
+    /// Returns false if it has none that can, and the plain tone is heard.
+    #[allow(dead_code)] // Classic only has the tone.
+    pub fn voice(&mut self, t: Option<&session::Track>, master: f32) -> Result<bool> {
+        while self.spent.pop().is_ok() {}
+        if let Some(lane) = t.map(|t| &t.lane) {
+            let (gain, pan) = (lane.volume as f32 * master, lane.pan as f32);
+            let sides = [gain * (1. - pan.max(0.)), gain * (1. + pan.min(0.))];
+            for (x, to) in self.level.iter().zip(sides) {
+                x.store(to.to_bits(), Relaxed);
+            }
+        }
+        let next = t.and_then(Voicing::of);
+        if next != self.voicing && !self.player.is_full() {
+            let player = match (&next, t) {
+                (Some(v), Some(t)) => Some(Box::new(v.player(t, self.rate)?)),
+                _ => None,
+            };
+            if self.player.push(player).is_ok() {
+                self.voicing = next;
+            }
+        }
+        Ok(self.voicing.is_some())
     }
     /// Hear a message as the selected track's instrument would get it.
     #[allow(dead_code)]
@@ -503,7 +604,10 @@ impl Cue {
                 move |data: &mut [T], _| {
                     keys.drain();
                     for frame in data.chunks_exact_mut(2) {
-                        frame.fill(T::from_sample(keys.sample()));
+                        let sound = keys.frame();
+                        for (y, x) in frame.iter_mut().zip(sound) {
+                            *y = T::from_sample(x.clamp(-1., 1.));
+                        }
                     }
                 },
                 move |_| failed.store(true, Relaxed),

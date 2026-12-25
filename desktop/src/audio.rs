@@ -41,6 +41,7 @@ mod device_tests;
 mod tests;
 
 pub mod audition;
+#[allow(dead_code, unused_imports)]
 pub mod instruments;
 pub mod mastering;
 pub mod modular;
@@ -657,8 +658,8 @@ impl Speaker {
                 }
                 None => [0., 0.],
             };
-            let cue = self.keys.as_mut().map_or(0., |k| k.sample());
-            for (x, s) in pair.iter_mut().zip(values) {
+            let cue = self.keys.as_mut().map_or([0.; 2], |k| k.frame());
+            for ((x, s), cue) in pair.iter_mut().zip(values).zip(cue) {
                 let s = s + cue;
                 peak = peak.max(s.abs());
                 *x = T::from_sample(s.clamp(-1., 1.));
