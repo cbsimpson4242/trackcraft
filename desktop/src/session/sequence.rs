@@ -27,7 +27,7 @@ pub struct Expression {
 impl Expression {
     fn valid(self) -> bool {
         self.pan.unsigned_abs() <= 100
-            && self.cents.unsigned_abs() <= 100
+            && self.cents.unsigned_abs() <= 200
             && self.slide.unsigned_abs() <= 1200
             && self.pressure.unsigned_abs() <= 100
     }

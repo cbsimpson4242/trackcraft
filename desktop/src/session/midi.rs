@@ -113,9 +113,29 @@ pub fn write_midi(path: &Path, bpm: u32, notes: &[(u8, u8, u8)]) -> Result<()> {
 /// Channel messages shared by files and hardware. Channels count from zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiveMidi {
-    On { channel: u8, key: u8, velocity: u8 },
-    Off { channel: u8, key: u8 },
-    Control { channel: u8, control: u8, value: u8 },
+    Bend {
+        channel: u8,
+        value: i16,
+    },
+    Pressure {
+        channel: u8,
+        key: Option<u8>,
+        value: u8,
+    },
+    On {
+        channel: u8,
+        key: u8,
+        velocity: u8,
+    },
+    Off {
+        channel: u8,
+        key: u8,
+    },
+    Control {
+        channel: u8,
+        control: u8,
+        value: u8,
+    },
 }
 
 struct Held {
@@ -130,6 +150,7 @@ struct Held {
 pub struct Recorder {
     held: Vec<Held>,
     pedal: u16,
+    bend: [i16; 16],
     notes: Vec<(u8, Note)>,
 }
 impl Recorder {
@@ -147,6 +168,26 @@ impl Recorder {
     }
     pub fn event(&mut self, tick: u32, message: LiveMidi) -> Result<()> {
         match message {
+            LiveMidi::Bend { channel, value } => {
+                let cents = (i32::from(value) * 200 / 8192).clamp(-200, 200) as i16;
+                self.bend[channel as usize] = cents;
+                for h in self.held.iter_mut().filter(|h| h.channel == channel) {
+                    h.note.expression.slide = cents - h.note.expression.cents;
+                }
+            }
+            LiveMidi::Pressure {
+                channel,
+                key,
+                value,
+            } => {
+                for h in self
+                    .held
+                    .iter_mut()
+                    .filter(|h| h.channel == channel && key.is_none_or(|k| k == h.note.key))
+                {
+                    h.note.expression.pressure = (i16::from(value) * 100 / 127) as i8;
+                }
+            }
             LiveMidi::On {
                 channel,
                 key,
@@ -167,7 +208,10 @@ impl Recorder {
                 self.held.push(Held {
                     channel,
                     note: Note {
-                        expression: Default::default(),
+                        expression: super::sequence::Expression {
+                            cents: self.bend[channel as usize],
+                            ..Default::default()
+                        },
                         tick,
                         key,
                         len: 1,
@@ -273,6 +317,20 @@ pub fn read_sequence(path: &Path, bpm: u32) -> Result<ImportedMidi> {
                         MidiMessage::NoteOff { key, .. } => LiveMidi::Off {
                             channel,
                             key: key.as_int(),
+                        },
+                        MidiMessage::PitchBend { bend } => LiveMidi::Bend {
+                            channel,
+                            value: bend.as_int(),
+                        },
+                        MidiMessage::Aftertouch { key, vel } => LiveMidi::Pressure {
+                            channel,
+                            key: Some(key.as_int()),
+                            value: vel.as_int(),
+                        },
+                        MidiMessage::ChannelAftertouch { vel } => LiveMidi::Pressure {
+                            channel,
+                            key: None,
+                            value: vel.as_int(),
                         },
                         MidiMessage::Controller { controller, value } => LiveMidi::Control {
                             channel,
@@ -436,6 +494,20 @@ impl Parser {
                 key: a,
                 velocity: b,
             }),
+            0xA => Some(LiveMidi::Pressure {
+                channel,
+                key: Some(a),
+                value: b,
+            }),
+            0xD => Some(LiveMidi::Pressure {
+                channel,
+                key: None,
+                value: a,
+            }),
+            0xE => Some(LiveMidi::Bend {
+                channel,
+                value: ((i16::from(b) << 7) | i16::from(a)) - 8192,
+            }),
             0xB => Some(LiveMidi::Control {
                 channel,
                 control: a,
@@ -595,6 +667,27 @@ mod tests {
         assert_eq!(read_sequence(&drums, 97)?.parts, [s]);
         std::fs::write(&path, b"invalid")?;
         assert!(read_sequence(&path, 97).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn bend_and_pressure_stay_on_their_midi_channel() -> Result<()> {
+        let mut p = Parser::default();
+        let mut r = Recorder::default();
+        for byte in [
+            0xe1, 0, 0, 0x91, 60, 80, 0x92, 60, 80, 0xd1, 64, 0xa1, 61, 127, 0xe1, 0, 96,
+        ] {
+            if let Some(event) = p.feed(byte) {
+                r.event(0, event)?;
+            }
+        }
+        let recorded = r.finish(60);
+        let x = recorded.iter().find(|x| x.0 == 1).unwrap().1.expression;
+        assert_eq!((x.cents, x.slide, x.pressure), (-200, 300, 50));
+        assert_eq!(
+            recorded.iter().find(|x| x.0 == 2).unwrap().1.expression,
+            Default::default()
+        );
         Ok(())
     }
 

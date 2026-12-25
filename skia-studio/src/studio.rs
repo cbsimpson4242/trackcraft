@@ -365,6 +365,7 @@ impl Studio {
         Ok(())
     }
     fn start_playing(&mut self) -> Result<()> {
+        self.midi.idle_cue = None;
         if self.cursor >= self.now.session.end() {
             self.cursor = 0
         }

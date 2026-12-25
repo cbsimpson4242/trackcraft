@@ -75,6 +75,8 @@ impl Take {
 }
 
 pub(super) struct MidiState {
+    monitor: bool,
+    pub(super) idle_cue: Option<audio::audition::Cue>,
     expression: bool,
     selected: usize,
     page: u32,
@@ -98,6 +100,8 @@ pub(super) struct MidiState {
 impl Default for MidiState {
     fn default() -> Self {
         Self {
+            monitor: false,
+            idle_cue: None,
             expression: false,
             selected: 0,
             page: 0,
@@ -226,9 +230,11 @@ impl Studio {
             ),
             tool(
                 "MIDI",
-                "Record MIDI",
+                "Record / cue",
                 if m.take.is_some() {
                     "Recording"
+                } else if m.monitor {
+                    "Cue on"
                 } else {
                     "Ready"
                 },
@@ -603,6 +609,7 @@ impl Studio {
                 Ok(())
             })?,
             12 if d < 0 => {
+                self.midi_silence();
                 self.sync.disconnect();
                 self.midi.input = None;
                 self.midi.port = None;
@@ -610,6 +617,22 @@ impl Studio {
                 self.status = "MIDI input closed".into();
             }
             12 => self.midi_open()?,
+            13 if d < 0 && self.midi.take.is_none() => {
+                if self.midi.monitor {
+                    self.midi_silence();
+                    self.status = "MIDI cue off".into();
+                } else {
+                    if self.midi.input.is_none() {
+                        self.midi_open()?;
+                    }
+                    if self.play.is_none() {
+                        self.midi.idle_cue = Some(audio::audition::Cue::open(&self.panel.io)?);
+                    }
+                    self.midi.monitor = true;
+                    self.status =
+                        "MIDI cue on   •   Monitor tone only   •   Right-click to turn off".into();
+                }
+            }
             13 => {
                 if self.midi.take.is_some() {
                     self.midi_finish()?
@@ -736,6 +759,13 @@ impl Studio {
     }
 
     // Open the first port, or the one after the current port.
+    fn midi_silence(&mut self) {
+        self.midi.monitor = false;
+        self.midi.idle_cue = None;
+        if let Some(play) = &self.play {
+            play.cue.silence();
+        }
+    }
     fn midi_open(&mut self) -> Result<()> {
         let ports = midi_inputs();
         ensure!(!ports.is_empty(), "No MIDI input found in /dev/snd");
@@ -746,6 +776,7 @@ impl Studio {
             .and_then(|p| ports.iter().position(|x| x == p));
         let port = ports[now.map_or(0, |k| (k + 1) % ports.len())].clone();
         // Release the old port first. The same one may be opened again.
+        self.midi_silence();
         self.sync.disconnect();
         self.midi.input = None;
         self.midi.port = Some(port.clone());
@@ -924,6 +955,18 @@ impl Studio {
             None => (vec![], true, false),
         };
         let mut full = None;
+        if lost || !connected || self.midi.idle_cue.as_ref().is_some_and(|c| c.failed()) {
+            self.midi_silence();
+        }
+        if self.midi.monitor && self.play.is_none() && self.midi.idle_cue.is_none() {
+            match audio::audition::Cue::open(&self.panel.io) {
+                Ok(c) => self.midi.idle_cue = Some(c),
+                Err(e) => {
+                    self.midi.monitor = false;
+                    self.status = format!("MIDI cue stopped • {e}");
+                }
+            }
+        }
         for (at, message) in events {
             if self.live.pads && !self.midi_recording() && !self.recording() && self.drag.is_none()
             {
@@ -939,6 +982,18 @@ impl Studio {
             }
             if self.live.running {
                 continue;
+            }
+            if self.midi.monitor {
+                if let Some(cue) = self
+                    .play
+                    .as_mut()
+                    .map(|p| &mut p.cue)
+                    .or(self.midi.idle_cue.as_mut())
+                {
+                    if let Err(e) = cue.send(message) {
+                        self.status = e.to_string();
+                    }
+                }
             }
             if let Some(take) = &mut self.midi.take {
                 let tick = take.tick(at);
@@ -979,6 +1034,7 @@ impl Studio {
             }
         }
         if !connected && self.midi.take.is_none() {
+            self.midi_silence();
             self.sync.disconnect();
             self.midi.input = None;
             self.midi.learning = false;

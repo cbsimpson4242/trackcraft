@@ -32,6 +32,7 @@ type Frame = [f32; 2];
 #[cfg(test)]
 mod tests;
 
+pub mod audition;
 pub mod modular;
 mod notes;
 mod performance;
@@ -477,12 +478,16 @@ fn output<T: SizedSample + FromSample<f32>>(
     c: &StreamConfig,
     mut rx: Consumer<Frame>,
     stats: Arc<Stats>,
+    mut keys: Option<audition::Reader>,
 ) -> Result<Stream> {
     let error = stats.clone();
     let mut drained = false;
     Ok(d.build_output_stream(
         c,
         move |data: &mut [T], _| {
+            if let Some(k) = &mut keys {
+                k.drain();
+            }
             let mut n = 0;
             let mut peak = 0f32;
             for pair in data.chunks_exact_mut(2) {
@@ -493,7 +498,9 @@ fn output<T: SizedSample + FromSample<f32>>(
                     }
                     Err(_) => [0., 0.],
                 };
+                let cue = keys.as_mut().map_or(0., |k| k.sample());
                 for (x, s) in pair.iter_mut().zip(values) {
+                    let s = s + cue;
                     peak = peak.max(s.abs());
                     *x = T::from_sample(s.clamp(-1., 1.));
                 }
@@ -523,6 +530,7 @@ enum Update {
     Master(f32),
 }
 pub struct Playback {
+    pub cue: audition::Cue,
     feedback: performance::Feedback,
     slots: Vec<Vec<bool>>,
     sections: Vec<session::Section>,
@@ -617,7 +625,9 @@ impl Playback {
             }
             Ok(())
         });
+        let (cue, keys) = audition::Cue::pair();
         let mut p = Self {
+            cue,
             feedback: performance::Feedback::new(feedback),
             peaks,
             routing,
@@ -648,9 +658,9 @@ impl Playback {
         }
         // ALSA can invoke the callback during construction, before play().
         let stream = match fmt {
-            SampleFormat::F32 => output::<f32>(&d, &c, rx, p.stats.clone()),
-            SampleFormat::I16 => output::<i16>(&d, &c, rx, p.stats.clone()),
-            _ => output::<i32>(&d, &c, rx, p.stats.clone()),
+            SampleFormat::F32 => output::<f32>(&d, &c, rx, p.stats.clone(), Some(keys)),
+            SampleFormat::I16 => output::<i16>(&d, &c, rx, p.stats.clone(), Some(keys)),
+            _ => output::<i32>(&d, &c, rx, p.stats.clone(), Some(keys)),
         }?;
         p.stream = Some(stream);
         p.stream.as_ref().unwrap().play()?;
@@ -833,9 +843,9 @@ impl Monitor {
         let (tx, rx) = RingBuffer::new(2048);
         let stats = Arc::new(Stats::default());
         let stream = match fmt {
-            SampleFormat::F32 => output::<f32>(&d, &c, rx, stats.clone()),
-            SampleFormat::I16 => output::<i16>(&d, &c, rx, stats.clone()),
-            _ => output::<i32>(&d, &c, rx, stats.clone()),
+            SampleFormat::F32 => output::<f32>(&d, &c, rx, stats.clone(), None),
+            SampleFormat::I16 => output::<i16>(&d, &c, rx, stats.clone(), None),
+            _ => output::<i32>(&d, &c, rx, stats.clone(), None),
         }
         .context("Monitor output unavailable. Disable monitoring or use a shared output")?;
         Ok((Self { stream, stats }, tx))

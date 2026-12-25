@@ -199,6 +199,9 @@ impl Studio {
                 Ok(())
             })?,
             4..=7 | 12..=15 => {
+                if let Some(play) = &self.play {
+                    play.cue.silence();
+                }
                 let track = (k == 4 || k == 5).then_some(self.now.track);
                 let slot = match k {
                     5 | 7 => None,
