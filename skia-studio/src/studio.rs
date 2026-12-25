@@ -942,6 +942,11 @@ impl Studio {
                 self.elastic.active = false;
                 self.mastering.active = false;
                 self.routes = false;
+                // What was under the pointer may have left with the old page.
+                self.hover = self.hover.filter(|h| matches!(h, Tab(_)));
+                if self.tab == Tab::Notes && self.status == roll::INTRO {
+                    self.status.clear();
+                }
                 self.tab = tab;
                 self.panel.browser = None;
                 self.panel.focus = None;
@@ -1088,6 +1093,21 @@ mod tests {
         a.release()?;
         let c = &a.now.session.tracks[0].lane.clips[0];
         assert_eq!((c.start, c.offset), (120000, 24000));
+        Ok(())
+    }
+    #[test]
+    fn hints_leave_with_their_page() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        a.action(Action::Tab(Tab::Notes))?;
+        assert_eq!(a.status, roll::INTRO);
+        a.hover = Some(Roll(Part::Grid));
+        a.action(Action::Tab(Tab::Tools(0)))?;
+        assert!(a.hover.is_none() && a.status.is_empty());
+        // Other messages stay, and so does the tab under the pointer.
+        a.status = "Exported".into();
+        a.hover = Some(Action::Tab(Tab::Mixer));
+        a.action(Action::Tab(Tab::Mixer))?;
+        assert!(a.hover.is_some() && a.status == "Exported");
         Ok(())
     }
     #[test]
