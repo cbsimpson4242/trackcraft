@@ -27,6 +27,10 @@ pub const RUN: u8 = 8;
 pub const DETACH: u8 = 9;
 /// As `PROCESS`, after parameter changes within the block.
 pub const AUTOMATE: u8 = 10;
+/// What held notes do within the block, ahead of one of the two above.
+pub const EXPRESS: u8 = 11;
+/// Frame, key, lane and value.
+pub const TOUCH: usize = 8;
 
 extern "C" {
     fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
@@ -75,6 +79,9 @@ pub struct Note {
 }
 
 pub trait Effect: View {
+    /// What held notes do within the next block, in time order. What a note
+    /// starts with comes on the frame of its attack.
+    fn express(&mut self, touches: &[Touch]);
     /// Notes are in time order and only sent to instruments.
     fn process(&mut self, pcm: &mut [f32], notes: &[Note], clock: &Clock) -> Result<()>;
     fn instrument(&self) -> bool;
@@ -345,6 +352,36 @@ impl State {
             return Ok(reply);
         }
         let effect = self.effect.as_mut().context("No plugin is open")?;
+        if op == EXPRESS {
+            let (count, rest) = data.split_at_checked(4).context("Invalid plugin block")?;
+            let count = u32::from_ne_bytes(count.try_into()?) as usize;
+            ensure!(count <= MAX_TOUCHES, "Invalid note expression");
+            let (touches, rest) = rest
+                .split_at_checked(count * TOUCH)
+                .context("Invalid note expression")?;
+            let touches = touches
+                .chunks_exact(TOUCH)
+                .map(|t| {
+                    let lane = Lane::ALL.get(t[3] as usize);
+                    let value = f32::from_ne_bytes(t[4..].try_into()?);
+                    ensure!(t[2] < 128 && value.is_finite(), "Invalid note expression");
+                    Ok(Touch {
+                        at: u16::from_ne_bytes([t[0], t[1]]),
+                        key: t[2],
+                        lane: *lane.context("Invalid note expression")?,
+                        value,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            ensure!(
+                touches.is_sorted_by_key(|t| t.at) && effect.instrument(),
+                "Invalid note expression"
+            );
+            effect.express(&touches);
+            let (&op, rest) = rest.split_first().context("Invalid plugin block")?;
+            ensure!(matches!(op, PROCESS | AUTOMATE), "Invalid plugin block");
+            return self.serve(op, rest);
+        }
         match op {
             PROCESS | AUTOMATE => {
                 let (changes, data) = if op == AUTOMATE {

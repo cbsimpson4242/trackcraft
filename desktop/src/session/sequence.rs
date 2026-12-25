@@ -471,6 +471,10 @@ pub(crate) struct Strike {
     stretch: f32,
 }
 impl Strike {
+    /// What the note does, from which frame on, and over how many.
+    pub fn feel(&self) -> (Expression, u64, u64) {
+        (self.expression, self.start, self.glide)
+    }
     /// Bend by so many semitones from a frame on.
     pub fn bend(&mut self, at: u64, semitones: f32) {
         let (gained, rate, since) = self.bend;

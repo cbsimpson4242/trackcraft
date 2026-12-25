@@ -464,6 +464,9 @@ pub struct Patch {
     /// Highest address of a removed node, as in `sound::Patch`.
     #[serde(skip_serializing_if = "unused")]
     pub retired: u16,
+    /// Pages of remote controls, where they are not the usual ones.
+    #[serde(skip_serializing_if = "crate::session::control::Book::is_empty")]
+    pub remotes: crate::session::control::Book,
 }
 fn unused(id: &u16) -> bool {
     *id == 0
@@ -477,6 +480,7 @@ impl Default for Patch {
             nodes: vec![],
             cables: vec![],
             retired: 0,
+            remotes: Default::default(),
         }
     }
 }
@@ -500,6 +504,7 @@ impl Patch {
             (1..=MAX_VOICES).contains(&self.voices) && (0. ..=MAX_GLIDE).contains(&self.glide_ms),
             "Voice settings are out of range"
         );
+        ensure!(self.remotes.valid(), "Remote controls are out of range");
         ensure!(
             self.nodes.len() <= MAX_NODES,
             "A patch has up to {MAX_NODES} nodes"
@@ -876,6 +881,7 @@ impl Patch {
         Self {
             enabled: true,
             retired: 0,
+            remotes: Default::default(),
             voices,
             glide_ms,
             nodes: nodes
@@ -1070,7 +1076,11 @@ struct Voice {
     target: f32,
     life: f32,
     serial: u64,
+    /// Semitones, pressure, timbre, gain and pan of its own.
+    feel: [f32; 5],
 }
+/// A voice whose note does nothing.
+const STILL: [f32; 5] = [0., 0., 0., 1., 0.];
 
 /// What every node may read on the current frame.
 #[derive(Clone, Copy)]
@@ -1461,6 +1471,8 @@ pub struct Engine {
     /// Next frame expected, once running. Only kept while anything moves.
     next: Option<u64>,
     moves: bool,
+    /// Movements of notes in the next block.
+    touches: Vec<super::notes::Touch>,
 }
 impl Engine {
     pub fn new(patch: &Patch, bpm: u32) -> Result<Self> {
@@ -1508,6 +1520,7 @@ impl Engine {
             origin: (0., 0.),
             next: None,
             moves: false,
+            touches: Vec::with_capacity(if active { 4096 } else { 0 }),
         })
     }
 
@@ -1552,6 +1565,16 @@ impl Engine {
         self.held = [0; 128];
         self.serial = 0;
         self.last = None;
+    }
+
+    /// What held notes do in the block that `process` gets next. The Note node
+    /// gives out their bend, and pressure and gain set the level of the voice.
+    pub(super) fn express(&mut self, touches: &[super::notes::Touch]) {
+        if self.active {
+            let room = self.touches.capacity() - self.touches.len();
+            self.touches
+                .extend_from_slice(&touches[..touches.len().min(room)]);
+        }
     }
 
     /// Whether notes are still sounding, tails of delays aside.
@@ -1625,6 +1648,7 @@ impl Engine {
             // A stolen voice comes back up from wherever its fade was.
             life: if v.active { v.life } else { 1. },
             serial: self.serial,
+            feel: STILL,
         };
         self.last = Some(target);
     }
@@ -1639,10 +1663,16 @@ impl Engine {
         }
         let tempo = self.bpm as f64 / (60. * RATE as f64);
         let mut events = events.iter().peekable();
+        let mut touch = 0;
         for (i, f) in pcm.chunks_exact_mut(2).enumerate() {
             let at = frame.wrapping_add(i as u64);
             while let Some(&(_, key, velocity)) = events.next_if(|e| e.0 as usize <= i) {
                 self.note(key, velocity, at);
+            }
+            while let Some(&t) = self.touches.get(touch).filter(|t| t.at as usize <= i) {
+                touch += 1;
+                let mine = self.voices.iter_mut().filter(|v| v.gate && v.key == t.key);
+                mine.for_each(|v| v.feel[t.lane as usize] = t.value);
             }
             let now = Now {
                 frame: at,
@@ -1661,6 +1691,7 @@ impl Engine {
             let y = self.frame([safe(f[0]), safe(f[1])], now);
             f.copy_from_slice(&y);
         }
+        self.touches.clear();
         // An offset past the end still counts, or a release could be lost.
         let end = frame.wrapping_add(pcm.len() as u64 / 2);
         for &(_, key, velocity) in events {
@@ -1680,11 +1711,9 @@ impl Engine {
         let silent = Voice::default();
         for (n, p) in self.procs.iter_mut().enumerate() {
             for slot in 0..if p.voiced { slots } else { 1 } {
-                let v = if p.voiced {
-                    &self.voices[slot]
-                } else {
-                    &silent
-                };
+                let mut own = if p.voiced { self.voices[slot] } else { silent };
+                own.pitch += own.feel[0] / 12.;
+                let v = &own;
                 if p.voiced && !v.active {
                     continue;
                 }
@@ -1702,7 +1731,11 @@ impl Engine {
                         (true, false) => {
                             for (v, o) in self.voices.iter().zip(source) {
                                 if v.active {
-                                    add(o[w.output], w.amount * v.life);
+                                    let level = v.feel[3] * (1. + v.feel[1]);
+                                    let pan = v.feel[4];
+                                    let [l, r] = o[w.output];
+                                    let placed = [l * (1. - pan.max(0.)), r * (1. + pan.min(0.))];
+                                    add(placed, w.amount * v.life * level);
                                 }
                             }
                         }

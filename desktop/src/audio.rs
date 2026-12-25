@@ -52,11 +52,14 @@ mod warp_tests;
 
 pub mod audition;
 pub mod automation;
+mod click;
 #[allow(dead_code)] // Classic launches clips but does not edit them live.
 mod deck;
 #[allow(dead_code, unused_imports)]
 pub mod instruments;
 pub mod mastering;
+#[allow(dead_code)] // Classic has no ports to send to.
+pub mod midiout;
 pub mod modular;
 mod notes;
 #[allow(dead_code)]
@@ -77,6 +80,8 @@ pub use tests::Listener;
 struct Source {
     synth: modular::Engine,
     instrument: bool,
+    /// An instrument outside of the computer plays the notes instead.
+    external: Option<midiout::Tap>,
     notes: Option<notes::Notes>,
     rack: sound::Rack,
     host: Option<plugins::Host>,
@@ -125,6 +130,9 @@ impl Source {
         self.reel.visit(f);
         if let Some(notes) = &mut self.notes {
             notes.visit(f);
+        }
+        if let Some(tap) = &mut self.external {
+            tap.visit(f);
         }
     }
 }
@@ -395,8 +403,17 @@ impl Graph {
                     lane.name
                 );
             }
-            let mut notes = notes::Notes::prepare(s, t, instrument, map.clone())?;
-            let live = performance::moving(s, i, instrument, &mut notes, &mut lines)?;
+            let out = lane.midi.output.as_ref().filter(|_| t.sequence().is_ok());
+            let hosted = instrument || out.is_some();
+            let mut notes = notes::Notes::prepare(s, t, hosted, map.clone())?;
+            let live = performance::moving(s, i, hosted, &mut notes, &mut lines)?;
+            let external = out.map(|o| {
+                let control = |p: &automation::Param| matches!(p, automation::Param::Control(_));
+                midiout::Tap::new(i, o, automation::take(&mut lines, control))
+            });
+            if let Some(notes) = notes.as_mut().filter(|_| external.is_some()) {
+                notes.whole = true;
+            }
             let envelope = automation::Envelope::new(s, i, &mut lines);
             let mut synth = modular::Engine::new(&lane.modular, s.bpm)?;
             let node = |p: &automation::Param| matches!(p, automation::Param::Node { .. });
@@ -405,6 +422,7 @@ impl Graph {
             rack.bind(lines);
             sources.push(Source {
                 instrument,
+                external,
                 synth,
                 envelope,
                 inserts,
@@ -802,6 +820,7 @@ enum Update {
     Live(performance::Command),
     Strip(usize, Controls),
     Master(f32),
+    Click(bool),
 }
 pub struct Playback {
     /// Device rate. `stats` counts frames of it.
@@ -876,6 +895,7 @@ impl Playback {
         let routing = Arc::new(routing::Meters::default());
         let routes = routing.clone();
         let snapshot = s.clone();
+        let mut click = click::Click::new(s, cycle);
         let worker = thread::spawn(move || -> Result<()> {
             let mut _media = snapshot;
             let mut buf = [[0.; 2]; BLOCK];
@@ -903,6 +923,7 @@ impl Playback {
                         }
                         Update::Live(command) => graph.command(command, &events),
                         Update::Master(v) => graph.master = v,
+                        Update::Click(on) => click.on = on,
                         Update::Replace(mut replacement, media) => {
                             let frame = graph.cursor.position();
                             if replacement.adopt(&mut graph) || frame < replacement.end as i64 {
@@ -921,8 +942,11 @@ impl Playback {
                         }
                     }
                 }
+                let began = graph.now;
                 let n = graph.block(&mut buf)?;
                 shared.publish(&graph, &news, &tell);
+                shared.collect(&mut graph);
+                click.add(began, &mut buf[..n]);
                 if n > 0 {
                     for (i, peak) in meters.iter().enumerate() {
                         peak.fetch_max(graph.track_peak(i).to_bits(), Relaxed);
@@ -1035,6 +1059,11 @@ impl Playback {
             .changes
             .send(Update::Touch(owner, param.clone(), value));
     }
+    /// Hear the beats, on this output only.
+    #[allow(dead_code)]
+    pub fn click(&self, on: bool) {
+        let _ = self.changes.send(Update::Click(on));
+    }
     pub fn update(&self, s: &Session) {
         let _ = self.changes.send(Update::Master(s.master));
         for (i, t) in s.tracks.iter().enumerate() {
@@ -1109,6 +1138,8 @@ impl Drop for Playback {
 /// discrete channel.
 struct Capture {
     tx: Vec<Producer<Frame>>,
+    /// The one channel that is monitored, instead of the first pair.
+    only: Option<usize>,
     monitor: Option<Producer<Frame>>,
     channels: usize,
     stats: Arc<Stats>,
@@ -1124,8 +1155,12 @@ impl Capture {
         }
         let mut peak = 0f32;
         for frame in data.chunks_exact(ch) {
-            let l = f32::from_sample(frame[0]);
-            let r = f32::from_sample(frame[ch.min(2) - 1]);
+            let (left, right) = match self.only.filter(|i| *i < ch) {
+                Some(i) => (i, i),
+                None => (0, ch.min(2) - 1),
+            };
+            let l = f32::from_sample(frame[left]);
+            let r = f32::from_sample(frame[right]);
             if !l.is_finite() || !r.is_finite() || tx.iter().any(|out| out.slots() == 0) {
                 stats.failed.store(true, Relaxed);
                 return;
@@ -1319,6 +1354,31 @@ impl Recording {
         take.stream.as_ref().unwrap().play()?;
         Ok(take)
     }
+    /// Only pass an input on to the output, `only` one channel of it or the
+    /// first pair. Nothing is written.
+    #[allow(dead_code)]
+    pub fn listen(config: &AudioConfig, only: Option<usize>) -> Result<Self> {
+        let (d, c, format) = device(true, config)?;
+        let rate = c.sample_rate.0;
+        let (monitor, feed) = Monitor::open(config, rate)?;
+        let (mut capture, _) = Self::capture(rate, 0, c.channels as usize, Some(feed));
+        capture.tx.clear();
+        capture.only = only;
+        let stats = capture.stats.clone();
+        let stream = capture.open(&d, &c, format)?;
+        monitor.stream.play()?;
+        stream.play()?;
+        Ok(Self {
+            rate,
+            monitor: Some(monitor),
+            start: 0,
+            path: PathBuf::new(),
+            paths: vec![],
+            stream: Some(stream),
+            workers: vec![],
+            stats,
+        })
+    }
     fn capture(
         rate: u32,
         split: u16,
@@ -1330,6 +1390,7 @@ impl Recording {
             .unzip();
         let capture = Capture {
             tx,
+            only: None,
             monitor,
             channels,
             stats: Default::default(),

@@ -283,3 +283,66 @@ fn a_clip_that_starts_inside_a_note_takes_its_part_of_the_curve() -> Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn a_modular_patch_follows_its_notes_too() -> Result<()> {
+    use crate::audio::modular::{Cable, Kind as Node, Node as Module, Patch};
+    let mut patch = Patch {
+        enabled: true,
+        ..Patch::default()
+    };
+    // Oscillator and envelope into an amplifier.
+    let nodes: [(Node, &[(usize, f32)]); 4] = [
+        (Node::Oscillator, &[(4, 0.5)]),
+        (Node::Envelope, &[(0, 1.), (2, 1.), (3, 50.)]),
+        (Node::Amp, &[]),
+        (Node::Output, &[]),
+    ];
+    for (kind, set) in nodes {
+        let mut n = Module::new(kind);
+        set.iter().for_each(|&(i, v)| n.params[i] = v);
+        patch.add(n)?;
+    }
+    let ids: Vec<u16> = patch.nodes.iter().map(|n| n.id).collect();
+    for (from, to, input) in [(0, 2, 0), (1, 2, 1), (2, 3, 0)] {
+        patch.connect(Cable {
+            from: ids[from],
+            output: 0,
+            to: ids[to],
+            input,
+            amount: 1.,
+        })?;
+    }
+    let play = |x: Expression, live: bool| -> Result<Vec<f32>> {
+        let mut s = session(track("Synth", x)?);
+        s.tracks[0].lane.modular = patch.clone();
+        if live {
+            s.tracks[0].lane.sequence.as_mut().unwrap().fx =
+                Chain(vec![Device::new(notefx::Kind::Transpose)]);
+        }
+        render(&s)
+    };
+    let curve = [(0., 0), (0.2, 0), (0.3, 700), (0.5, 700), (0.6, -500)];
+    for live in [false, true] {
+        let rest = play(Expression::default(), live)?;
+        let x = play(with(Lane::Pitch, &curve), live)?;
+        for (t, want) in [(0.15, 0.), (0.4, 700.), (0.8, -500.)] {
+            let found = cents(&x, (t * 96_000.) as usize, want);
+            assert!((found - want).abs() < 3., "{found} at {t}, live {live}");
+        }
+        let x = play(with(Lane::Gain, &[(0.2, 1000), (0.4, 250)]), live)?;
+        let part = rms(&x, 60_000) / rms(&rest, 60_000);
+        assert!((part - 0.25).abs() < 0.01, "{part}, live {live}");
+        let x = play(with(Lane::Pressure, &[(0.2, 0), (0.4, 1000)]), live)?;
+        let part = rms(&x, 60_000) / rms(&rest, 60_000);
+        assert!((part - 2.).abs() < 0.05, "{part}, live {live}");
+        // End points from before the curves stay out, as they always did.
+        let old = Expression {
+            slide: 700,
+            pressure: -50,
+            ..Default::default()
+        };
+        assert!(play(old, live)? == rest);
+    }
+    Ok(())
+}

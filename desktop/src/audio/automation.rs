@@ -299,6 +299,8 @@ pub enum Param {
         plugin: String,
         id: u32,
     },
+    /// A controller of the instrument outside that plays the track's notes.
+    Control(u8),
 }
 impl Param {
     /// Belongs to the mixer strip, after a bounce's tap.
@@ -349,6 +351,7 @@ enum Unit {
     Semitones,
     Cents,
     Number,
+    Whole,
 }
 /// Range, unit and taper of a parameter.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -464,6 +467,7 @@ impl Scale {
             Unit::Semitones => format!("{v:+.1} st"),
             Unit::Cents => format!("{:+.0} ct", v),
             Unit::Number => format!("{v:.3}"),
+            Unit::Whole => format!("{v:.0}"),
         }
     }
 }
@@ -609,7 +613,7 @@ fn tones(l: &Lane) -> &'static [Tone] {
 
 /// The identity of every device in a chain. Devices get one stored when they
 /// are first automated; until then it follows from their place.
-fn device_ids(l: &Lane) -> Vec<u16> {
+pub fn device_ids(l: &Lane) -> Vec<u16> {
     let used = stored(l).filter_map(|c| match c.param {
         Param::Insert { device, .. } => Some(device),
         _ => None,
@@ -801,6 +805,10 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
             let p = host.params().iter().find(|p| p.id == *id)?;
             of(&host.name(), &p.name, plugin_scale(p))
         }
+        Param::Control(cc) => {
+            external(l, *cc)?;
+            of("External", &format!("CC {cc}"), CONTROL)
+        }
     }
 }
 
@@ -874,6 +882,9 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
                     plugin: p.id().into(),
                     id: x.id,
                 }));
+            }
+            if let Some(o) = &l.midi.output {
+                out.extend(o.controls.iter().map(|c| Param::Control(c.0)));
             }
             for n in &l.modular.nodes {
                 out.extend((0..n.params.len()).map(|k| Param::Node {
@@ -997,6 +1008,7 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                     let p = l.plugin.as_ref()?.params();
                     p.iter().find(|p| p.id == *id)?.value
                 }
+                Param::Control(cc) => external(l, *cc)?.1.into(),
             }
         }
     };
@@ -1016,6 +1028,7 @@ enum Slot<'a> {
     Cents(&'a mut i16),
     Patch(&'a mut instruments::Patch, usize),
     Plugin(&'a mut plugins::Plugin, u32),
+    Data(&'a mut u8),
 }
 impl Slot<'_> {
     fn put(self, v: f64) -> Result<()> {
@@ -1030,6 +1043,7 @@ impl Slot<'_> {
             Slot::Cents(x) => *x = v.round() as i16,
             Slot::Patch(p, i) => p.put(i, v as f32),
             Slot::Plugin(p, id) => p.set(id, v)?,
+            Slot::Data(x) => *x = v.round() as u8,
         }
         Ok(())
     }
@@ -1044,6 +1058,7 @@ impl Slot<'_> {
             (Slot::Share(a), Slot::Share(b)) => *a = *b,
             (Slot::Signed(a), Slot::Signed(b)) => *a = *b,
             (Slot::Cents(a), Slot::Cents(b)) => *a = *b,
+            (Slot::Data(a), Slot::Data(b)) => *a = *b,
             (Slot::Patch(a, i), Slot::Patch(b, _)) => a.put(i, b.at(i)),
             (Slot::Plugin(a, id), Slot::Plugin(b, _)) => {
                 if let Some(p) = b.params().iter().find(|p| p.id == id) {
@@ -1132,8 +1147,26 @@ fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
             }
         }
         Param::Plugin { id, .. } => Slot::Plugin(l.plugin.as_mut()?, *id),
+        Param::Control(cc) => {
+            let out = l.midi.output.as_mut()?;
+            let found = out.controls.iter_mut().find(|c| c.0 == *cc);
+            Slot::Data(&mut found?.1)
+        }
     })
 }
+
+fn external(l: &Lane, cc: u8) -> Option<&(u8, u8)> {
+    let out = l.midi.output.as_ref()?;
+    out.controls.iter().find(|c| c.0 == cc)
+}
+/// A controller has 128 steps.
+const CONTROL: Scale = Scale::Own(Range {
+    min: 0.,
+    max: 127.,
+    taper: Taper::Lin,
+    unit: Unit::Whole,
+    steps: 127,
+});
 
 /// Move the control itself. The envelopes have none.
 ///

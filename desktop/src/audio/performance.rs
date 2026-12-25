@@ -68,6 +68,8 @@ pub struct Board {
     /// Rendering ends, also while a device or a test still holds the queue.
     pub(super) halted: AtomicBool,
     tap: Mutex<VecDeque<Launch>>,
+    /// Notes for instruments outside.
+    pub(super) midi: Mutex<VecDeque<midiout::Pulse>>,
 }
 impl Board {
     /// Pass on what the last block announced.
@@ -121,8 +123,12 @@ impl Bank {
     ) -> Result<Self> {
         let kept = old.is_some_and(|t| Arc::ptr_eq(&t.media, &new.media));
         let plugin = new.lane.plugin.as_ref().filter(|_| !new.lane.bypass);
-        let hosted = plugin.is_some_and(plugins::Plugin::instrument);
+        let external = new.lane.midi.output.is_some();
+        let hosted = plugin.is_some_and(plugins::Plugin::instrument) || external;
         let mut notes = notes::Notes::prepare(s, new, hosted, s.sections().into())?;
+        if let Some(notes) = notes.as_mut().filter(|_| external) {
+            notes.whole = true;
+        }
         // `s` may have another state of this track. Its settings are what
         // moves, so they come from the one that is about to play.
         let mut own;
@@ -580,6 +586,9 @@ impl Graph {
         self.now = old.now;
         for (new, old) in self.sources.iter_mut().zip(&mut old.sources) {
             std::mem::swap(&mut new.deck, &mut old.deck);
+            if let Some(tap) = &mut new.external {
+                tap.adopted = true;
+            }
             let (fresh, deck) = (&mut old.deck, &mut new.deck);
             deck.quantum = fresh.quantum;
             let (slots, follow) = fresh.surrender();
@@ -677,6 +686,9 @@ impl Source {
             if let Some(notes) = &mut self.notes {
                 notes.shift = self.deck.shift;
                 notes.begin(at as u64 + self.deck.shift, jump && at == span.start);
+                if let Some(tap) = self.external.as_mut().filter(|_| jump && at == span.start) {
+                    tap.jump(at as u64 + self.deck.shift);
+                }
             }
             if let Some(host) = &mut self.host {
                 let lapped = at == span.start && std::mem::take(&mut self.lapped);
@@ -703,7 +715,7 @@ impl Source {
         let (start, end, shift) = (span.start as u64, span.end as u64, self.deck.shift);
         // Hosted instruments and notes played live leave the stored audio out.
         let live = self.notes.as_ref().is_some_and(notes::Notes::live);
-        let audio = !self.instrument && !live;
+        let audio = !self.instrument && !live && self.external.is_none();
         let mut at = start;
         while at < end {
             let range = (at + shift, end + shift);
@@ -724,17 +736,23 @@ impl Source {
         }
         if let Some(notes) = &mut self.notes {
             notes.finish(end + shift);
+            if let Some(tap) = &mut self.external {
+                tap.take(start + shift, end + shift, shift, notes);
+            }
             if self.instrument {
                 dst.fill(0.);
                 self.host
                     .as_mut()
                     .context("Missing instrument host")?
-                    .process_notes(dst, &notes.events)?;
-            } else {
+                    .process_touched(dst, &notes.events, &notes.touches)?;
+            } else if self.external.is_none() {
                 notes.render(dst);
             }
         }
         self.synth.section(section);
+        if let Some(notes) = &self.notes {
+            self.synth.express(&notes.touches);
+        }
         self.synth.process(
             dst,
             self.notes.as_ref().map_or(&[], |n| n.events.as_slice()),

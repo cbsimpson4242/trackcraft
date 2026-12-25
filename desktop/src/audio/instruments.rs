@@ -15,7 +15,7 @@
 //! [`dsp::TICK`] frames of its own life, and starts and ends on any frame, so
 //! the size of a block changes nothing.
 use super::automation::{self, Place};
-use crate::session::{self, sequence::Sequence, RATE};
+use crate::session::{self, control::Book, sequence::Sequence, RATE};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -124,6 +124,8 @@ pub struct Patch {
     values: Vec<f32>,
     pub zones: Vec<Zone>,
     pub pads: Vec<Pad>,
+    /// Pages of remote controls, where they are not the usual ones.
+    pub remotes: Book,
 }
 /// Only values that differ from their defaults are written, by id.
 #[derive(Serialize, Deserialize)]
@@ -138,6 +140,8 @@ struct Stored {
     zones: Vec<Zone>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pads: Vec<Pad>,
+    #[serde(default, skip_serializing_if = "Book::is_empty")]
+    remotes: Book,
 }
 impl From<Patch> for Stored {
     fn from(p: Patch) -> Self {
@@ -152,6 +156,7 @@ impl From<Patch> for Stored {
             values,
             zones: p.zones,
             pads: p.pads,
+            remotes: p.remotes,
         }
     }
 }
@@ -169,8 +174,10 @@ impl TryFrom<Stored> for Patch {
             p.values[i] = value;
         }
         (p.name, p.zones, p.pads) = (s.name, s.zones, s.pads);
+        p.remotes = s.remotes;
         ensure!(
-            p.name.chars().count() <= 80
+            p.remotes.valid()
+                && p.name.chars().count() <= 80
                 && p.zones.len() <= MAX_ZONES
                 && p.zones.iter().all(Zone::valid)
                 && p.pads.len() <= PADS
@@ -189,6 +196,7 @@ impl Patch {
             values: (0..layout.len()).map(|i| layout.param(i).default).collect(),
             zones: vec![],
             pads: vec![],
+            remotes: Book::default(),
         }
     }
     pub fn values(&self) -> &[f32] {
@@ -216,6 +224,13 @@ impl Patch {
             assert!(self.set(id, *value), "{id}");
         }
         self
+    }
+    /// Semitones for a full wheel, for instruments that have a setting for it.
+    pub fn bend_range(&self) -> Option<f32> {
+        let layout = self.kind.layout();
+        let mut all = 0..layout.len();
+        let at = all.find(|&i| layout.param(i).name == "Bend range")?;
+        Some(self.values[at])
     }
     pub fn pad(&self, i: usize) -> Pad {
         self.pads.get(i).cloned().unwrap_or_default()

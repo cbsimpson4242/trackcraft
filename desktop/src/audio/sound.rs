@@ -513,6 +513,9 @@ pub struct Patch {
     /// was meant for the old module never reaches a different one.
     #[serde(skip_serializing_if = "unused")]
     pub retired: u16,
+    /// Pages of remote controls for its modules.
+    #[serde(skip_serializing_if = "crate::session::control::Book::is_empty")]
+    pub remotes: crate::session::control::Book,
 }
 fn unused(id: &u16) -> bool {
     *id == 0
@@ -555,7 +558,8 @@ impl Patch {
                 })
         }
         let f = &self.follower;
-        check(&self.modules, 1, &mut vec![], &mut [0; 2])
+        self.remotes.valid()
+            && check(&self.modules, 1, &mut vec![], &mut [0; 2])
             && self.routes.len() <= MAX_ROUTES
             && self.routes.iter().all(|r| {
                 (-1. ..=1.).contains(&r.depth)

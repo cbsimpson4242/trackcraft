@@ -197,6 +197,10 @@ impl Line {
         value(&self.points, i, t)
     }
 }
+/// The value of any points at a time. The ends extend to both sides.
+pub fn read(points: &[Point], t: u16) -> f32 {
+    value(points, points.partition_point(|p| p.0 <= t), t as f64)
+}
 fn value(points: &[Point], next: usize, t: f64) -> f32 {
     match (next.checked_sub(1).map(|i| points[i]), points.get(next)) {
         (Some(a), Some(b)) => {

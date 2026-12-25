@@ -204,7 +204,7 @@ pub struct Recorder {
     wheels: [Wheels; CHANNELS],
     notes: Vec<(u8, Note)>,
     /// Semitones for a full bend of a channel that has not set its own.
-    pub range: f32,
+    range: f32,
 }
 impl Default for Recorder {
     fn default() -> Self {
@@ -234,6 +234,13 @@ impl Held {
     }
 }
 impl Recorder {
+    /// For an instrument that bends so many semitones for a full wheel.
+    pub fn bending(range: f32) -> Self {
+        Self {
+            range,
+            ..Self::default()
+        }
+    }
     /// A lane of every note on a channel, or of one key.
     fn lane(&mut self, tick: u32, channel: u8, key: Option<u8>, k: usize, value: i16) {
         for h in &mut self.held {
@@ -760,7 +767,7 @@ impl Wire {
 
 /// Raw MIDI byte stream with running status and interleaved realtime bytes.
 #[derive(Default)]
-pub(crate) struct Parser {
+pub struct Parser {
     status: u8,
     data: [u8; 2],
     count: usize,
@@ -822,6 +829,9 @@ impl Parser {
     }
 }
 
+/// Longest exclusive message that is passed on. Dumps are of no use here.
+const EXCLUSIVE: usize = 1024;
+
 /// Raw ALSA MIDI ports, in a stable order.
 pub fn midi_inputs() -> Vec<PathBuf> {
     let mut ports: Vec<PathBuf> = std::fs::read_dir("/dev/snd")
@@ -841,6 +851,8 @@ pub struct MidiInput {
     pub name: String,
     events: Receiver<(Instant, LiveMidi)>,
     beats: Receiver<(Instant, Beat)>,
+    /// Whole exclusive messages, with their first and last byte.
+    system: Receiver<Vec<u8>>,
     stop: Arc<AtomicBool>,
     lost: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -873,6 +885,7 @@ impl MidiInput {
     pub fn start(name: String, mut port: impl Read + Send + 'static) -> Result<Self> {
         let (tx, events) = sync_channel(4096);
         let (pulse, beats) = sync_channel(4096);
+        let (long, system) = sync_channel(64);
         let stop = Arc::new(AtomicBool::new(false));
         let lost = Arc::new(AtomicBool::new(false));
         let (quit, full) = (stop.clone(), lost.clone());
@@ -881,6 +894,7 @@ impl MidiInput {
             .spawn(move || {
                 let mut parser = Parser::default();
                 let mut wire = Wire::default();
+                let mut exclusive: Vec<u8> = vec![];
                 let mut buf = [0; 256];
                 while !quit.load(Relaxed) {
                     match port.read(&mut buf) {
@@ -890,6 +904,22 @@ impl MidiInput {
                             for beat in buf[..n].iter().filter_map(|&b| wire.feed(b)) {
                                 // Nobody may be following. Old ones do not matter.
                                 let _ = pulse.try_send((now, beat));
+                            }
+                            for &b in &buf[..n] {
+                                // Realtime bytes may stand inside.
+                                match b {
+                                    0xf8.. => {}
+                                    0xf0 => exclusive = vec![b],
+                                    0xf7 if !exclusive.is_empty() => {
+                                        exclusive.push(b);
+                                        let _ = long.try_send(std::mem::take(&mut exclusive));
+                                    }
+                                    0x80.. => exclusive.clear(),
+                                    _ if (1..EXCLUSIVE).contains(&exclusive.len()) => {
+                                        exclusive.push(b)
+                                    }
+                                    _ => exclusive.clear(),
+                                }
                             }
                             for m in buf[..n].iter().filter_map(|&b| parser.feed(b)) {
                                 if tx.try_send((now, m)).is_err() {
@@ -909,6 +939,7 @@ impl MidiInput {
             name,
             events,
             beats,
+            system,
             stop,
             lost,
             worker: Some(worker),
@@ -920,6 +951,10 @@ impl MidiInput {
     /// Transport messages of another device since the last call.
     pub fn beats(&self) -> Vec<(Instant, Beat)> {
         self.beats.try_iter().collect()
+    }
+    /// Exclusive messages since the last call.
+    pub fn system(&self) -> Vec<Vec<u8>> {
+        self.system.try_iter().collect()
     }
     pub fn connected(&self) -> bool {
         self.worker.as_ref().is_some_and(|w| !w.is_finished())

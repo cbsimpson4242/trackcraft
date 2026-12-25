@@ -3,7 +3,10 @@
  * -DCRASH aborts and -DHANG spins once the gain is above 3. -DSYNTH=0 makes an
  * instrument without audio input: every held key adds its velocity times the
  * gain on the left, and that times key / 128 on the right. -DSYNTH=1 adds a mono
- * audio input and accepts notes only as MIDI bytes. -DEDITOR adds an editor, see
+ * audio input and accepts notes only as MIDI bytes. Keys follow what their note
+ * does: tuning moves the key, volume and pressure set its level, pan turns down
+ * the other side, and brightness above a half adds as much to both. Once MIDI
+ * says that channel 1 leads a zone, each member channel does this for its key. -DEDITOR adds an editor, see
  * editor.h. A gain changes on exactly the frame of its event. */
 #ifdef OFFICIAL
 #include <clap/clap.h>
@@ -162,6 +165,7 @@ static const clap_plugin_descriptor_t classes[] = {
     {{1, 2, 0}, "org.trackcraft.test.gain", "Test Gain", "TrackCraft", "", "", "", "1", "", features},
 };
 struct gain { clap_plugin_t plugin; const clap_host_t *host; double gain; bool mono, active, running, called; float ring[2][17]; unsigned pos[2]; double held[128];
+    struct { double volume, pan, tuning, brightness, pressure; } feel[128]; int channel[128]; uint8_t rpn[16][2]; bool zone;
 #ifdef EDITOR
     struct editor editor; bool created; double edited; uint32_t timer, idle;
 #endif
@@ -201,15 +205,48 @@ static bool note_get(const clap_plugin_t *p, uint32_t i, bool input, clap_note_p
     return true;
 }
 static const clap_plugin_note_ports_t note_ports = {note_count, note_get};
+static void rest(struct gain *g, int i) { g->feel[i].volume = 1; g->feel[i].pan = g->feel[i].brightness = .5; g->feel[i].tuning = g->feel[i].pressure = 0; }
+/* Channels of a zone. Their state is kept behind the keys' own, by channel. */
+static bool zone(struct gain *g, const uint8_t *m) {
+    int c = m[0] & 15;
+    if (m[0] >> 4 == 0xB && (m[1] == 100 || m[1] == 101)) { g->rpn[c][m[1] - 100] = m[2]; return true; }
+    if (m[0] >> 4 == 0xB && m[1] == 6) {
+        if (!g->rpn[c][1] && g->rpn[c][0] == 6) { need(!c && m[2] == 15); g->zone = true; for (int i = 0; i < 16; i++) rest(g, i); }
+        else need(!g->rpn[c][1] && !g->rpn[c][0] && m[2] == (c ? 48 : 2));
+        return true;
+    }
+    if (m[0] >> 4 == 0xB && m[1] == 38) return true;
+    if (!g->zone) return false;
+    if (m[0] >> 4 == 0xE) { g->feel[c].tuning = ((m[2] << 7 | m[1]) - 8192) / 8192. * 48; return true; }
+    if (m[0] >> 4 == 0xD) { g->feel[c].pressure = m[1] / 127.; return true; }
+    if (m[0] >> 4 == 0xB) { need(m[1] == 74); g->feel[c].brightness = m[2] == 64 ? .5 : m[2] / 127.; return true; }
+    /* A key from before the zone comes up on the first channel. */
+    need(c || m[0] >> 4 == 8);
+    if (m[0] >> 4 == 9) g->channel[m[1]] = c;
+    return false;
+}
 static void play(struct gain *g, const clap_event_header_t *h) {
     int key;
     double velocity;
     need(h->space_id == 0);
     if (h->type == 5) return;
+    if (h->type == 4) {
+        const struct { clap_event_header_t header; int32_t what, note_id; int16_t port, channel, key; double value; } *e = (const void *)h;
+        need(!SYNTH && h->size == sizeof *e && e->note_id == -1 && e->port == 1 && e->channel == 0);
+        need(e->key >= 0 && e->key < 128 && g->held[e->key] > 0);
+        if (e->what == 0) { need(e->value > 0 && e->value <= 4); g->feel[e->key].volume = e->value; }
+        if (e->what == 1) { need(e->value >= 0 && e->value <= 1); g->feel[e->key].pan = e->value; }
+        if (e->what == 2) { need(e->value >= -120 && e->value <= 120); g->feel[e->key].tuning = e->value; }
+        if (e->what == 5) { need(e->value >= 0 && e->value <= 1); g->feel[e->key].brightness = e->value; }
+        if (e->what == 6) { need(e->value >= 0 && e->value <= 1); g->feel[e->key].pressure = e->value; }
+        return;
+    }
     if (SYNTH) {
         const clap_event_midi_t *e = (const void *)h;
         need(h->type == 10 && h->size == sizeof *e && e->port_index == 1);
-        need(e->data[0] == 0x90 || (e->data[0] == 0x80 && !e->data[2]));
+        if (zone(g, e->data)) return;
+        need(g->zone || e->data[0] == 0x90 || (e->data[0] == 0x80 && !e->data[2]));
+        need((e->data[0] >> 4 == 9 && e->data[2]) || (e->data[0] >> 4 == 8 && !e->data[2]));
         key = e->data[1];
         velocity = e->data[2] / 127.;
     } else {
@@ -221,6 +258,7 @@ static void play(struct gain *g, const clap_event_header_t *h) {
     }
     need(key >= 0 && key < 128);
     g->held[key] = velocity;
+    if (!SYNTH && velocity) rest(g, key);
 }
 #endif
 
@@ -321,7 +359,14 @@ static int32_t process(const clap_plugin_t *p, const clap_process_t *d) {
             play(g, h);
         }
         double left = 0, right = 0;
-        for (int k = 0; k < 128; k++) { left += g->held[k]; right += g->held[k] * k / 128; }
+        for (int k = 0; k < 128; k++) {
+            if (!g->held[k]) continue;
+            int f = SYNTH ? g->channel[k] : k;
+            if (SYNTH && !g->zone) { left += g->held[k]; right += g->held[k] * k / 128; continue; }
+            double level = g->held[k] * g->feel[f].volume * (1 + g->feel[f].pressure), pan = 2 * g->feel[f].pan - 1, bright = 2 * g->feel[f].brightness - 1;
+            left += level * (pan > 0 ? 1 - pan : 1) + (bright > 0 ? bright : 0);
+            right += level * (k + g->feel[f].tuning) / 128 * (pan < 0 ? 1 + pan : 1) + (bright > 0 ? bright : 0);
+        }
         d->audio_outputs[0].data32[0][i] = (float)(left * gains[i]);
         if (!g->mono) d->audio_outputs[0].data32[1][i] = (float)(right * gains[i]);
     }
