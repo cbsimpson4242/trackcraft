@@ -1268,10 +1268,6 @@ impl Session {
                         }
                     }
                 }
-                t.lane.slots.get_or_insert_with(|| {
-                    let bank = lane.clips.iter().take(scenes);
-                    bank.cloned().map(Some).collect()
-                });
             } else if laps > 1 {
                 clips = original.clone();
                 if let Some(score) = &mut score {
@@ -1281,6 +1277,11 @@ impl Session {
             } else {
                 continue;
             }
+            // The slots stay as they are, also where they followed the clips.
+            t.lane.slots.get_or_insert_with(|| {
+                let bank = lane.clips.iter().take(scenes);
+                bank.cloned().map(Some).collect()
+            });
             if let Some(score) = &mut score {
                 wraps.iter().for_each(|&at| score.wrapped(&clips, at));
                 mark(&mut clips, &score.heard);

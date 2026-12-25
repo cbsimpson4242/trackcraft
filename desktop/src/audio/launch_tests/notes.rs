@@ -344,6 +344,8 @@ fn a_loop_that_is_written_out_keeps_its_own_fills_and_counts() -> Result<()> {
     let slots = vec![Some(clip(0, FULL))];
     let mut s = stage(vec![(seq.clone(), slots.clone()), (seq, slots)], 6)?;
     s.play.fill = 4;
+    // Slots that follow the arrangement stay with the clips they show now.
+    s.tracks[0].lane.slots = None;
     let mut rig = Rig::new(&s, 0, true)?;
     rig.run(7 * FULL)?;
     // Launched on one track, over the next loop point.
@@ -351,6 +353,12 @@ fn a_loop_that_is_written_out_keeps_its_own_fills_and_counts() -> Result<()> {
     rig.run(17 * FULL)?;
     let printed = assert_prints(&s, &rig, 17 * FULL, true, "laps")?;
     assert_eq!(printed.tracks[0].lane.clips.len(), 17);
+    let filled = |s: &Session| {
+        (0..16)
+            .filter(|&j| s.tracks[0].lane.slot(j).is_some())
+            .count()
+    };
+    assert_eq!((filled(&s), filled(&printed)), (6, 6));
     // What an arrangement would do anyway needs no marks.
     let marked = |i: usize| {
         let clips = &printed.tracks[i].lane.clips;
