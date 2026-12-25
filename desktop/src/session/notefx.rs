@@ -355,6 +355,11 @@ impl Play {
     pub(super) fn valid(&self) -> bool {
         self.groove.valid() && Self::FILLS.iter().any(|f| f.0 == self.fill)
     }
+    /// The groove a clip plays with, if any.
+    pub fn groove_of(&self, t: &Track, c: &Clip) -> Option<Groove> {
+        let straight = c.straight || t.lane.sequence.as_ref().is_some_and(|s| s.straight);
+        Some(self.groove).filter(|g| g.audible() && !straight)
+    }
     fn fills(&self, sections: &[Section], frame: u64) -> bool {
         if self.fill < 2 {
             return self.fill == 1;
@@ -1630,6 +1635,19 @@ impl Span {
     }
 }
 
+impl Session {
+    /// Edits that process a track's stored audio need notes that play just as
+    /// they are written. Everything else has to be bounced first.
+    pub fn written(&self, track: usize) -> Result<()> {
+        let t = self.tracks.get(track).context("Select a track")?;
+        ensure!(
+            Plan::of(self, t, self.sections().into()).is_none(),
+            "Bounce this track first. Its note effects, operators or groove play live"
+        );
+        Ok(())
+    }
+}
+
 impl Plan {
     /// The plan of a track whose notes need the engine, or None if they play
     /// just as they are written.
@@ -1654,6 +1672,15 @@ impl Plan {
             straight: Timing::new(seq.bpm, swing, None),
             groovy: groove.map(|g| Timing::new(seq.bpm, swing, Some(g))),
         }
+    }
+    /// Just the notes, for the audio kept with a track.
+    pub(super) fn written(seq: &Sequence, swing: u8, sections: Arc<[Section]>) -> Self {
+        let mut seq = seq.clone();
+        seq.fx = Chain::default();
+        seq.notes
+            .iter_mut()
+            .for_each(|n| n.ops = Operators::default());
+        Self::new(&seq, swing, Play::default(), sections)
     }
     /// Frames a pass can go on after its last source frame.
     pub fn tail(&self) -> u64 {
@@ -2412,12 +2439,15 @@ mod tests {
     fn groove_moves_and_accents_what_effects_play() {
         let steps: Vec<_> = (0..16).map(|i| (i * 120, 60, ops(|_| ()))).collect();
         let s = bar(&steps);
-        let mut play = Play::default();
-        play.groove = Groove {
+        let groove = Groove {
             on: true,
             shuffle: 50,
             accent: 40,
             ..Groove::default()
+        };
+        let mut play = Play {
+            groove,
+            ..Play::default()
         };
         let out = heard(&plan(&s, play), span(0));
         assert_eq!(

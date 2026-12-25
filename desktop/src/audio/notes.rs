@@ -282,9 +282,14 @@ impl Live {
             },
         };
         if at > span.start {
-            r.advance(at, &self.player, None);
-            r.voices
-                .retain(|v| v.held || (!self.hosted && v.strike.stop > at));
+            // Forget voices along the way, so a long run stays quick.
+            let mut to = span.start;
+            while to < at {
+                to = (to + RATE as u64 / 8).min(at);
+                r.advance(to, &self.player, None);
+                r.voices
+                    .retain(|v| v.held || (!self.hosted && v.strike.stop > at));
+            }
             // Instruments with voices of their own are told what is held here.
             for v in r.voices.iter().filter(|v| v.held) {
                 self.cues

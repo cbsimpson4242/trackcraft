@@ -107,11 +107,8 @@ fn live_voices_match_the_rendered_audio() -> Result<()> {
         seq.osc_mix = 30;
         seq.notes[0].expression.slide = 300;
         seq.notes[1].expression.pan = -40;
-        seq.fx = Chain(vec![
-            Device::new(Kind::Chord),
-            Device::new(Kind::Echo),
-            Device::new(Kind::Humanize),
-        ]);
+        // An effect that changes nothing.
+        seq.fx = Chain(vec![Device::new(Kind::Transpose)]);
         let source: &[f32] = if kind == Instrument::Sampler {
             seq.sample = Some(Sample {
                 len: 9000,
@@ -138,6 +135,67 @@ fn live_voices_match_the_rendered_audio() -> Result<()> {
         let most = apart(&live[..end], &file[..end]);
         assert!(most < 1e-4, "{kind:?}: {most}");
     }
+    Ok(())
+}
+
+#[test]
+fn effects_sound_like_the_same_notes_written_out() -> Result<()> {
+    let mut seq = phrase();
+    seq.notes = vec![note(0, 60, 960), note(0, 64, 960), note(960, 62, 960)];
+    seq.notes[2].ops.repeats = 4;
+    let mut spelled = seq.clone();
+    seq.fx = Chain(vec![
+        Device::new(Kind::Arpeggiator).with(arp::GATE, 100),
+        Device::new(Kind::Chord).with(2, 12).with(3, 60),
+    ]);
+    let steps = |i: u32| -> u8 {
+        if i < 8 {
+            [60, 64][i as usize % 2]
+        } else {
+            62
+        }
+    };
+    spelled.notes = (0..16)
+        .flat_map(|i| {
+            let at = |up, velocity| Note {
+                velocity,
+                ..note(i * STEP, steps(i) + up, STEP)
+            };
+            [at(0, 100), at(4, 100), at(12, 60)]
+        })
+        .collect();
+    let live = render(&session(seq, 1)?)?;
+    let file = render(&session(spelled, 1)?)?;
+    let end = live.len() - 960;
+    let most = apart(&live[..end], &file[..end]);
+    assert!(energy(&live) > 10. && most < 1e-4, "{most}");
+    Ok(())
+}
+
+#[test]
+fn stored_audio_stays_as_written_and_is_not_processed() -> Result<()> {
+    let mut s = busy(2)?;
+    let mut seq = s.tracks[0].sequence()?;
+    let path = s.tracks[0].media.path.clone();
+    // Effects, operators and seeds need no new audio.
+    seq.fx.0.pop();
+    seq.seed = 77;
+    seq.notes[0].ops.mute = true;
+    s.resequence(0, seq.clone(), session::Voice::Saw, 10)?;
+    assert_eq!(s.tracks[0].media.path, path);
+    assert_eq!(s.tracks[0].sequence()?, seq);
+    let error = s.warp(0, 0, 30_000, 31_000).unwrap_err().to_string();
+    assert!(error.contains("Bounce"), "{error}");
+    let fit = session::elastic::Edit::Length(100_000);
+    assert!(s.elastic(0, 0, fit).is_err());
+    seq.fx = Chain::default();
+    seq.notes
+        .iter_mut()
+        .for_each(|n| n.ops = Default::default());
+    s.resequence(0, seq, session::Voice::Saw, 10)?;
+    assert!(s.written(0).is_ok());
+    s.play.groove.on = true;
+    assert!(s.written(0).is_err());
     Ok(())
 }
 
@@ -597,5 +655,50 @@ fn projects_without_these_settings_keep_their_format() -> Result<()> {
         bad.save(&path, false)?;
         assert!(Session::open(&path).is_err(), "case {i}");
     }
+    Ok(())
+}
+
+/// The fixture synthesizer from the plugin tests: each held key adds its
+/// velocity on the left.
+#[test]
+fn a_hosted_instrument_plays_through_the_effects() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    crate::audio::plugins::use_config(&dir.path().join("config"));
+    let path = dir.path().join("Synth.clap");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/plugins/gain_clap.c");
+    let built = std::process::Command::new("cc")
+        .args(["-std=c11", "-O1", "-shared", "-fPIC", "-DSYNTH=0"])
+        .arg(source)
+        .arg("-o")
+        .arg(&path)
+        .status()?;
+    assert!(built.success());
+    let mut seq = Sequence::new(120, 1);
+    seq.notes = vec![note(0, 60, 480)];
+    seq.notes[0].velocity = 127;
+    seq.fx = Chain(vec![
+        Device::new(Kind::Arpeggiator).with(arp::GATE, 50),
+        Device::new(Kind::Echo).with(0, 1).with(1, 11).with(2, 50),
+    ]);
+    let mut s = session(seq, 1)?;
+    s.tracks[0].lane.swing = 0;
+    s.tracks[0].lane.plugin = Some(crate::audio::plugins::Plugin::approve(&path)?);
+    let whole = render(&s)?;
+    let on = |frame: usize| whole[frame * 2];
+    // The fixture reports 17 frames of latency that it does not have.
+    // Steps of 6000 frames that last 3000, echoed once at half the level.
+    let level = on(20);
+    assert!(level > 0.1);
+    for step in 0..4 {
+        for (at, want) in [(20, level), (2_960, level), (3_010, 0.), (5_960, 0.)] {
+            assert!((on(step * 6_000 + at) - want).abs() < 1e-6);
+            let echo = on(24_000 + step * 6_000 + at);
+            assert!((echo - want * 64. / 127.).abs() < 1e-6, "{echo} {want}");
+        }
+    }
+    assert_eq!(on(48_100), 0.);
+    let start = 13_000;
+    let rest = from(&s, start, usize::MAX / 4, false)?;
+    assert!(apart(&rest, &whole[start as usize * 2..]) < 1e-6);
     Ok(())
 }

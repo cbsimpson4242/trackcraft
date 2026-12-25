@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Multi-bar polyphonic sequences. Like the classic one-bar pattern, a sequence
 //! is rendered to the lane's own WAV, so playback, export and older controls
-//! need no knowledge of notes. A sampler's source follows the rendered part of
+//! need no knowledge of notes. Only note effects, operators and groove make the
+//! engine play the notes itself, with the same `Tone`. A sampler's source follows the rendered part of
 //! that WAV and is never reachable from outside the session file.
 use super::{
-    notefx::{Chain, Cue, Operators, Plan, Play, Span},
+    notefx::{Chain, Cue, Operators, Plan, Span},
     *,
 };
 use std::{
@@ -459,8 +460,8 @@ impl<'a> Tone<'a> {
     }
 }
 
-/// When each note sounds in the first play of the whole sequence, in order of
-/// attack. Note effects and operators apply, the project's groove does not.
+/// When each note sounds as written, in order of attack. Tracks with note
+/// effects, operators or groove play live, so the audio needs none of them.
 fn strikes(seq: &Sequence, voice: Voice, swing: u8, source: &[f32]) -> Result<Vec<Strike>> {
     ensure!(
         seq.valid() && swing <= 60 && source.len() as u64 == seq.sample.map_or(0, |s| s.len) * 2,
@@ -471,7 +472,7 @@ fn strikes(seq: &Sequence, voice: Voice, swing: u8, source: &[f32]) -> Result<Ve
     let mut strikes: Vec<Strike> = vec![];
     let mut held = HashMap::new();
     let sections = Session::default().sections().into();
-    Plan::new(seq, swing, Play::default(), sections)
+    Plan::written(seq, swing, sections)
         .pass(Span {
             start: 0,
             from: 0,
@@ -797,7 +798,7 @@ impl Session {
             None => vec![],
         };
         // Editing a few notes of a long sequence only renders around them.
-        // Effects and seeds only change which notes sound.
+        // These never change the rendered audio.
         let settings = |s: &Sequence| Sequence {
             notes: vec![],
             fx: Chain::default(),
