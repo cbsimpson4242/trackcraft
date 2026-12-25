@@ -848,7 +848,7 @@ impl Builder<'_> {
         jobs: Vec<Job>,
         clock: &Clock,
     ) -> Result<()> {
-        let mut player = Player::plain(s.bpm);
+        let mut player = Player::plain(usual(s, &jobs, clock));
         let mut own = false;
         let mut other = None;
         for g in &strip.gear {
@@ -1118,25 +1118,9 @@ impl Builder<'_> {
                 [] => create(name.into(), |out| {
                     (0..RATE * 4).try_for_each(|_| Ok(out.write_sample(0f32)?))
                 })?,
-                [one] => Track::whole(name.into(), one.2.clone()),
-                many => {
-                    let mut t = create(name.into(), |out| {
-                        let mut block = vec![0f32; 1 << 15];
-                        for (_, _, m) in many {
-                            let mut reader = m.reader()?;
-                            for at in (0..m.frames).step_by(block.len() / 2) {
-                                let n = (m.frames - at).min(block.len() as u64 / 2) as usize;
-                                reader.read(at, &mut block[..n * 2])?;
-                                for x in &block[..n * 2] {
-                                    out.write_sample(*x)?;
-                                }
-                            }
-                            self.progress.step(0)?;
-                        }
-                        Ok(())
-                    })?;
-                    t.lane.has_appended_audio = true;
-                    t
+                some => {
+                    let parts: Vec<_> = some.iter().map(|f| f.2.clone()).collect();
+                    decode::join(name.into(), &parts, self.progress)?
                 }
             };
             t.lane.name = match part {
@@ -1788,6 +1772,20 @@ enum Place {
     /// One of the older numbered groups.
     Group(u8),
     Gone,
+}
+/// The tempo that most of these clips play at. Their notes keep its grid.
+fn usual(s: &Session, jobs: &[Job], clock: &Clock) -> u32 {
+    let mut time: BTreeMap<u32, u64> = BTreeMap::new();
+    for j in jobs.iter().filter(|j| j.slot.is_none()) {
+        let from = frame_of(clock, j.piece.at);
+        let to = frame_of(clock, j.piece.at + j.piece.len);
+        for x in s.sections() {
+            let shared = to.min(x.end).saturating_sub(from.max(x.frame));
+            *time.entry(x.bpm).or_default() += shared;
+        }
+    }
+    let most = time.into_iter().max_by_key(|t| t.1);
+    most.filter(|t| t.1 > 0).map_or(s.bpm, |t| t.0)
 }
 fn has_instrument(strip: &Strip) -> bool {
     strip.gear.iter().any(|g| match &g.what {

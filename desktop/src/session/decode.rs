@@ -578,6 +578,49 @@ pub fn tracks(path: &Path, layout: Layout, progress: &Progress) -> Result<(Vec<T
     Ok((tracks.collect(), file))
 }
 
+/// Several pieces of audio on one track, one after another.
+pub fn join(name: String, parts: &[Arc<Media>], progress: &Progress) -> Result<Track> {
+    if let [one] = parts {
+        return Ok(Track::whole(name, one.clone()));
+    }
+    let total: u64 = parts.iter().map(|m| m.frames).sum();
+    ensure!(
+        (1..=MAX_MEDIA).contains(&total),
+        "One track holds up to three hours of audio"
+    );
+    let mut t = create(name, |out| {
+        let mut block = vec![0f32; 1 << 15];
+        for m in parts {
+            let mut reader = m.reader()?;
+            for at in (0..m.frames).step_by(block.len() / 2) {
+                let n = (m.frames - at).min(block.len() as u64 / 2) as usize;
+                reader.read(at, &mut block[..n * 2])?;
+                for x in &block[..n * 2] {
+                    out.write_sample(*x)?;
+                }
+                progress.step(0)?;
+            }
+        }
+        Ok(())
+    })?;
+    t.lane.has_appended_audio = true;
+    let mut at = 0;
+    t.lane.clips = parts
+        .iter()
+        .map(|m| {
+            let c = Clip {
+                start: at,
+                offset: at,
+                len: m.frames,
+                ..Clip::default()
+            };
+            at += m.frames;
+            c
+        })
+        .collect();
+    Ok(t)
+}
+
 /// The first seconds of a file, for listening before it is imported.
 pub fn excerpt(path: &Path, seconds: u64) -> Result<Track> {
     ensure!(path.is_file(), "Not a regular audio file");

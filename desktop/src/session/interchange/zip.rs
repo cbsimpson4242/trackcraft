@@ -20,7 +20,7 @@ const MAX_ENTRIES: u64 = 65_536;
 const MAX_DIRECTORY: u64 = 64 << 20;
 /// An archive may always unpack to this much, and beyond that to a multiple of
 /// its own size. Silence shrinks a thousandfold, so sizes alone prove nothing.
-const FREE: u64 = 4 << 30;
+const FREE: u64 = 1 << 30;
 const RATIO: u64 = 50;
 const WIDE: u64 = u32::MAX as u64;
 

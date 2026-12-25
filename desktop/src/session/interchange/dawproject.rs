@@ -28,6 +28,8 @@ mod tests;
 mod write;
 
 pub use read::read;
+#[cfg(test)]
+pub use tests::rich;
 pub use write::write;
 
 const EXTRA: &str = "trackcraft.json";

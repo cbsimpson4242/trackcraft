@@ -14,14 +14,21 @@ use super::{
 };
 use std::{collections::HashMap, fmt};
 
+mod als;
 mod dawproject;
+mod export;
+mod folder;
 mod inflate;
 mod rack;
+mod smf;
 mod song;
 mod xml;
 mod zip;
 
 pub use dawproject::write as write_dawproject;
+pub use export::{write_clips, write_parts};
+pub use folder::write as write_folder;
+pub use smf::{read as read_midi, write as write_midi, Music, Split};
 
 /// Colours of the clip launcher, which clips and scenes may choose from.
 const PALETTE: [u32; 12] = [
@@ -131,6 +138,8 @@ pub struct Imported {
     pub session: Session,
     pub title: String,
     pub report: Report,
+    /// Where it came from.
+    pub path: PathBuf,
 }
 
 /// Part of some audio as the bytes of a WAV file's samples.
@@ -157,15 +166,44 @@ fn frames(
     Ok(())
 }
 
-/// Whether a file is a project that `open` can read.
-pub fn is_project(path: &Path) -> bool {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    ["dawproject"].iter().any(|x| ext.eq_ignore_ascii_case(x))
+/// Kinds of projects that `open` reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Dawproject,
+    Live,
+    Folder,
 }
-/// Read a project of another program.
+fn kind(path: &Path) -> Option<Kind> {
+    let name = path.file_name()?.to_str()?;
+    if name == folder::PROJECT || path.is_dir() && path.join(folder::PROJECT).is_file() {
+        return Some(Kind::Folder);
+    }
+    let ext = path.extension()?;
+    if ext.eq_ignore_ascii_case("dawproject") {
+        Some(Kind::Dawproject)
+    } else if ext.eq_ignore_ascii_case("als") {
+        Some(Kind::Live)
+    } else {
+        None
+    }
+}
+/// Whether a file or folder is a project that `open` reads.
+pub fn is_project(path: &Path) -> bool {
+    kind(path).is_some()
+}
+/// Whether the format has no public description to hold the reader to.
+pub fn is_experimental(path: &Path) -> bool {
+    kind(path) == Some(Kind::Live)
+}
+/// Read a project of another program, or a project folder.
 pub fn open(path: &Path, progress: &Progress) -> Result<Imported> {
     let mut report = Report::default();
-    let (session, title) = dawproject::read(path, progress, &mut report)?;
+    let read = match kind(path).context("TrackCraft does not know this kind of project")? {
+        Kind::Dawproject => dawproject::read,
+        Kind::Live => als::read,
+        Kind::Folder => folder::read,
+    };
+    let (session, title) = read(path, progress, &mut report)?;
     report.contents(&session);
     let title = match title.trim() {
         "" => decode::stem(path),
@@ -175,5 +213,6 @@ pub fn open(path: &Path, progress: &Progress) -> Result<Imported> {
         session,
         title,
         report,
+        path: path.into(),
     })
 }

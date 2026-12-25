@@ -977,6 +977,8 @@ impl<'a> Read<'a> {
             None => after(at, stop.unwrap_or(from) - from, inside),
         };
         if len <= 0. || !len.is_finite() || at < 0. && !slot {
+            self.report
+                .lost(format!("Clip {name:?}, which has no place in the song"));
             return Ok(vec![]);
         }
         let mut shell = Piece::new(at, len, Body::Notes(Arc::new(vec![])));

@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! A project as a folder: `project.json` with everything a `.tcs` file says,
+//! the audio as WAV files with readable names, and a description to read.
+//! The audio can be changed in other programs as long as its length stays.
+use super::{super::*, frames, zip::inside, Report};
+use serde_json::Value;
+use std::{collections::HashMap, fs};
+use stretch::Progress;
+
+pub const PROJECT: &str = "project.json";
+const FORMAT: &str = "TrackCraft project folder";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Folder {
+    format: String,
+    version: u32,
+    title: String,
+    /// Files of the tracks and of the samples, in the order of the project.
+    audio: Vec<String>,
+    samples: Vec<String>,
+    project: Value,
+}
+
+fn file_name(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| match c {
+            c if c.is_alphanumeric() || " -_".contains(c) => c,
+            _ => '_',
+        })
+        .take(48)
+        .collect();
+    name.trim().into()
+}
+/// The project as its file would have it, up to the audio.
+fn header(s: &Session) -> Result<(Value, Vec<Arc<Media>>)> {
+    let (samples, banked) = bank::Listing::new(&s.tracks);
+    let manifest = Manifest {
+        samples,
+        play: s.play,
+        launcher: s.launcher.clone(),
+        routing: s.routing.clone(),
+        meter: s.meter,
+        markers: s.markers.clone(),
+        bpm: s.bpm,
+        quantum: s.quantum,
+        master: s.master,
+        bus_gain: s.bus_gain,
+        extra_groups: s.extra_groups.clone(),
+        tracks: s
+            .tracks
+            .iter()
+            .map(|t| (t.lane.clone(), t.media.bytes))
+            .collect(),
+    };
+    Ok((serde_json::to_value(&manifest)?, banked))
+}
+
+/// Write a new folder. Nothing that exists is changed.
+pub fn write(s: &Session, title: &str, path: &Path, progress: &Progress) -> Result<()> {
+    ensure!(!s.tracks.is_empty(), "Add a track before exporting");
+    ensure!(!path.try_exists()?, "Choose a new folder");
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let parent = parent.unwrap_or(Path::new("."));
+    let stage = tempfile::tempdir_in(parent)?;
+    let (project, banked) = header(s)?;
+    let digits = if s.tracks.len() > 99 { 3 } else { 2 };
+    let audio: Vec<String> = s
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let name = file_name(&t.lane.name);
+            format!("audio/{:0digits$} {name}.wav", i + 1).replace(" .wav", ".wav")
+        })
+        .collect();
+    let samples: Vec<String> = (1..=banked.len())
+        .map(|i| format!("samples/{i:04}.wav"))
+        .collect();
+    let media = s.tracks.iter().map(|t| &t.media).chain(&banked);
+    progress.begin(media.clone().map(|m| m.frames * 8).sum());
+    fs::create_dir(stage.path().join("audio"))?;
+    if !samples.is_empty() {
+        fs::create_dir(stage.path().join("samples"))?;
+    }
+    for (m, name) in media.zip(audio.iter().chain(&samples)) {
+        let mut out = BufWriter::with_capacity(1 << 18, File::create(stage.path().join(name))?);
+        out.write_all(&media::header(m.frames)?)?;
+        frames(m, 0, m.frames, progress, &mut |b| Ok(out.write_all(b)?))?;
+        out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+    }
+    let text = describe(s, title, &audio);
+    fs::write(stage.path().join("About this project.txt"), text)?;
+    let folder = Folder {
+        format: FORMAT.into(),
+        version: 1,
+        title: title.into(),
+        audio,
+        samples,
+        project,
+    };
+    let mut out = File::create(stage.path().join(PROJECT))?;
+    out.write_all(&serde_json::to_vec_pretty(&folder)?)?;
+    out.sync_all()?;
+    // Take the name first, then put the finished folder in its place.
+    fs::create_dir(path)?;
+    if let Err(e) = fs::rename(stage.path(), path) {
+        let _ = fs::remove_dir(path);
+        return Err(e.into());
+    }
+    let _ = stage.keep();
+    File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+fn describe(s: &Session, title: &str, audio: &[String]) -> String {
+    use std::fmt::Write;
+    let time = |f: u64| {
+        let t = f * 1000 / RATE as u64;
+        format!("{}:{:02}.{:03}", t / 60_000, t / 1000 % 60, t % 1000)
+    };
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{title}\n\nA TrackCraft project as a folder. Open project.json, or drop the folder on"
+    );
+    let _ = writeln!(
+        out,
+        "TrackCraft, to go on with it. All audio is 48 kHz, stereo, 32-bit float."
+    );
+    let _ = writeln!(
+        out,
+        "Files can be edited elsewhere if they keep their length.\n\nTempo and meter"
+    );
+    for x in s.sections() {
+        let _ = writeln!(out, "  {}  {} BPM, {}/4", time(x.frame), x.bpm, x.meter);
+    }
+    let _ = writeln!(out, "\nTracks");
+    for (t, file) in s.tracks.iter().zip(audio) {
+        let l = &t.lane;
+        let db = if l.volume > 0. {
+            20. * l.volume.log10()
+        } else {
+            f64::NEG_INFINITY
+        };
+        let kind = if t.sequence().is_ok() {
+            "notes, rendered"
+        } else {
+            "audio"
+        };
+        let _ = writeln!(out, "  {} ({kind}: {file})", l.name);
+        let _ = writeln!(
+            out,
+            "    {db:.1} dB, pan {:.0}{}{}",
+            l.pan * 100.,
+            if l.mute { ", muted" } else { "" },
+            if l.solo { ", solo" } else { "" }
+        );
+        for c in &l.clips {
+            let name = match c.cue().name.as_str() {
+                "" => String::new(),
+                n => format!(" \"{n}\""),
+            };
+            let _ = writeln!(
+                out,
+                "    {} to {}{name}, from {} in the file{}",
+                time(c.start),
+                time(c.end()),
+                time(c.offset),
+                if c.silent { ", silent" } else { "" }
+            );
+        }
+    }
+    if !s.routing.buses.is_empty() {
+        let _ = writeln!(out, "\nBuses");
+        for b in &s.routing.buses {
+            let _ = writeln!(out, "  {}", b.name);
+        }
+    }
+    out
+}
+
+/// Read a folder, or its `project.json`.
+pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Session, String)> {
+    let dir = if path.is_dir() {
+        path
+    } else {
+        path.parent().context("Missing folder")?
+    };
+    let dir = fs::canonicalize(if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    })?;
+    let list = dir.join(PROJECT);
+    ensure!(list.is_file(), "This folder holds no TrackCraft project");
+    ensure!(
+        list.metadata()?.len() <= MAX_HEADER * 4,
+        "The project description is too large"
+    );
+    let folder: Folder = serde_json::from_slice(&fs::read(&list)?).context("project.json")?;
+    ensure!(
+        folder.format == FORMAT,
+        "This folder holds no TrackCraft project"
+    );
+    ensure!(
+        folder.version == 1,
+        "This project folder is from a later version"
+    );
+    let mut m: Manifest = serde_json::from_value(folder.project).context("project.json")?;
+    let old = m.samples.sizes().to_vec();
+    ensure!(
+        folder.audio.len() == m.tracks.len() && folder.samples.len() == old.len(),
+        "The project description does not fit its files"
+    );
+    // Any file is read as audio, whatever program wrote it last.
+    let mut known: HashMap<&String, Arc<Media>> = HashMap::new();
+    for (name, bytes) in folder
+        .audio
+        .iter()
+        .zip(m.tracks.iter().map(|t| t.1))
+        .chain(folder.samples.iter().zip(old))
+    {
+        let file = fs::canonicalize(dir.join(inside(name)?))
+            .with_context(|| format!("{name} is missing"))?;
+        ensure!(file.starts_with(&dir), "{name} leads out of the folder");
+        let made = decode::decode(&file, Default::default(), progress).context(name.clone())?;
+        let media = made.parts[0].media.clone();
+        // A plain file of ours has eight bytes for each frame and a head.
+        let frames = bytes.saturating_sub(media::header(0)?.len() as u64) / 8;
+        ensure!(
+            media.frames == frames,
+            "{name} has {} frames instead of {frames}. Its length must stay",
+            media.frames
+        );
+        if made.info.bits < 32 || made.info.rate != RATE {
+            report.rough(format!(
+                "{name} came back with another format and was converted"
+            ));
+        }
+        known.insert(name, media);
+    }
+    let find = |name: &String| known.get(name).context("Missing audio");
+    for (t, name) in m.tracks.iter_mut().zip(&folder.audio) {
+        t.1 = find(name)?.bytes;
+    }
+    let sizes = folder.samples.iter().map(|n| Ok(find(n)?.bytes));
+    m.samples.resize(sizes.collect::<Result<_>>()?);
+    // From here on it is a project file like any other, with all its checks.
+    let temp = NamedTempFile::new()?;
+    let head = serde_json::to_vec(&m)?;
+    let mut out = temp.reopen()?;
+    out.write_all(MAGIC)?;
+    out.write_all(&(head.len() as u64).to_le_bytes())?;
+    out.write_all(&head)?;
+    for name in folder.audio.iter().chain(&folder.samples) {
+        find(name)?.store(&mut out)?;
+        progress.step(0)?;
+    }
+    drop(out);
+    Ok((Session::open(temp.path())?, folder.title))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_becomes_a_folder_and_returns() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Song folder");
+        let s = super::super::dawproject::rich()?;
+        let quiet = Progress::default();
+        write(&s, "My song", &path, &quiet)?;
+        assert!(write(&s, "My song", &path, &quiet).is_err());
+        let about = fs::read_to_string(path.join("About this project.txt"))?;
+        assert!(about.contains("My song") && about.contains("97 BPM, 3/4"));
+        assert!(path.join("audio/01 Kick _ _Snare_ _1_.wav").is_file());
+        for from in [path.clone(), path.join(PROJECT)] {
+            let got = super::super::open(&from, &quiet)?;
+            assert_eq!(got.title, "My song");
+            assert_eq!(got.session.tracks.len(), s.tracks.len());
+            for (a, b) in s.tracks.iter().zip(&got.session.tracks) {
+                assert_eq!(a.lane, b.lane);
+                assert_eq!(a.media.frames, b.media.frames);
+            }
+            assert_eq!(got.session.routing, s.routing);
+        }
+        // Audio that was changed elsewhere is heard, if its length is the same.
+        let file = path.join("audio/01 Kick _ _Snare_ _1_.wav");
+        let frames = s.tracks[0].media.frames;
+        let spec = |bits| WavSpec {
+            channels: 1,
+            sample_rate: RATE,
+            bits_per_sample: bits,
+            sample_format: SampleFormat::Int,
+        };
+        let mut wav = WavWriter::create(&file, spec(16))?;
+        (0..frames).try_for_each(|_| wav.write_sample(8_192i16))?;
+        wav.finalize()?;
+        let got = super::super::open(&path, &quiet)?;
+        assert_eq!(got.session.tracks[0].media.samples(77, 1)?, [0.25, 0.25]);
+        assert!(got.report.to_string().contains("converted"));
+        let mut wav = WavWriter::create(&file, spec(16))?;
+        (0..frames - 1).try_for_each(|_| wav.write_sample(0i16))?;
+        wav.finalize()?;
+        assert!(super::super::open(&path, &quiet).is_err());
+        Ok(())
+    }
+    #[test]
+    fn folders_cannot_reach_outside() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("p");
+        let quiet = Progress::default();
+        let mut s = Session::demo()?;
+        s.tracks.truncate(1);
+        write(&s, "x", &path, &quiet)?;
+        let secret = dir.path().join("secret.wav");
+        fs::rename(path.join("audio/01 Kick.wav"), &secret)?;
+        let text = fs::read_to_string(path.join(PROJECT))?;
+        for bad in [
+            "../secret.wav",
+            secret.to_str().unwrap(),
+            "audio/../../secret.wav",
+        ] {
+            fs::write(path.join(PROJECT), text.replace("audio/01 Kick.wav", bad))?;
+            let e = super::super::open(&path, &quiet).err().context("opened")?;
+            assert!(format!("{e:#}").contains("Unsafe"), "{e:#}");
+        }
+        // Not through a link either.
+        std::os::unix::fs::symlink(&secret, path.join("audio/01 Kick.wav"))?;
+        fs::write(path.join(PROJECT), &text)?;
+        let e = super::super::open(&path, &quiet).err().context("opened")?;
+        assert!(format!("{e:#}").contains("leads out"), "{e:#}");
+        for cut in (0..text.len()).step_by(211) {
+            fs::write(path.join(PROJECT), &text[..cut])?;
+            assert!(super::super::open(&path, &quiet).is_err());
+        }
+        Ok(())
+    }
+}

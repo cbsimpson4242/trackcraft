@@ -598,6 +598,7 @@ fn projects_of_other_programs_are_mapped() -> Result<()> {
         session: s,
         title,
         report,
+        ..
     } = super::super::open(&path, &Progress::default())?;
     assert_eq!((title.as_str(), s.bpm, s.meter), ("Song", 150, 3));
     // Everything keeps to the grid of the whole tempo.
@@ -856,7 +857,10 @@ fn vst_presets_keep_both_states() -> Result<()> {
 #[test]
 #[ignore = "Writes a file for checking with the published schema"]
 fn write_a_sample() -> Result<()> {
-    let to = std::env::var("TRACKCRAFT_SAMPLE")?;
+    let Ok(to) = std::env::var("TRACKCRAFT_SAMPLE") else {
+        eprintln!("Skipped: TRACKCRAFT_SAMPLE does not name a file");
+        return Ok(());
+    };
     write(
         &rich()?,
         "Sample",
