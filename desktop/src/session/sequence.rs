@@ -857,6 +857,8 @@ impl Session {
 }
 
 #[cfg(test)]
+mod compat;
+#[cfg(test)]
 mod tests {
     use super::*;
     fn note(tick: u32, key: u8, len: u32) -> Note {
