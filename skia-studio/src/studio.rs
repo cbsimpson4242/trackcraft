@@ -16,6 +16,8 @@ mod edit;
 mod envelope;
 #[path = "studio/launch.rs"]
 mod launch;
+#[path = "studio/library.rs"]
+mod library;
 #[path = "studio/midi.rs"]
 mod midi;
 #[path = "studio/mix.rs"]
@@ -128,6 +130,7 @@ pub struct Studio {
     timeline: timeline::Settings,
     sync: sync::Sync,
     sound: sound::Editor,
+    library: library::Library,
     mix: mix::MixState,
     live: launch::Live,
     now: Revision,
@@ -202,6 +205,7 @@ impl Studio {
             timeline: Default::default(),
             sync: Default::default(),
             sound: Default::default(),
+            library: Default::default(),
             mix: Default::default(),
             live: Default::default(),
             now: Revision {
@@ -276,7 +280,8 @@ impl Studio {
         self.job.is_some() || self.panel.recovery.is_some() || self.mix.pending.is_some()
     }
     pub fn animating(&self) -> bool {
-        self.midi_active()
+        self.library_pending()
+            || self.midi_active()
             || self.recording()
             || self.play.is_some()
             || self.master_peak > 0.001
@@ -301,6 +306,7 @@ impl Studio {
                 path.file_name().unwrap().to_string_lossy()
             );
         }
+        self.library_tick()?;
         let decay = (-5.0 * self.meter_time.elapsed().as_secs_f32()).exp();
         self.meter_time = Instant::now();
         for (i, m) in self.peaks.iter_mut().enumerate() {

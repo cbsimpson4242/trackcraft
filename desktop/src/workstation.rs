@@ -209,7 +209,16 @@ fn run() -> Result<()> {
     let mut pump = sdl.event_pump().map_err(|e| anyhow!(e))?;
     let mut redraw = true;
     let mut last = Instant::now();
+    let text_input = video.text_input();
+    text_input.stop();
     'running: loop {
+        if app.library_typing() != text_input.is_active() {
+            if app.library_typing() {
+                text_input.start()
+            } else {
+                text_input.stop()
+            }
+        }
         let mut events = Vec::new();
         if !redraw && !app.animating() {
             if let Some(e) = pump.wait_event_timeout(if app.busy() { 50 } else { 350 }) {
@@ -246,6 +255,20 @@ fn run() -> Result<()> {
                     }
                     Ok(())
                 }
+                Event::TextInput { text, .. } if app.library_typing() => app.library_text(&text),
+                Event::KeyDown {
+                    keycode: Some(K::ESCAPE),
+                    ..
+                } if app.library_active() => app.library_text("\u{1b}"),
+                Event::KeyDown {
+                    keycode: Some(k),
+                    repeat,
+                    ..
+                } if app.library_typing() => match k {
+                    K::BACKSPACE => app.library_text("\u{8}"),
+                    K::RETURN | K::KP_ENTER if !repeat => app.library_text("\n"),
+                    _ => Ok(()),
+                },
                 Event::DropFile { filename, .. } => app.drop_file(Path::new(&filename)),
                 Event::KeyDown {
                     keycode: Some(k),
@@ -253,7 +276,15 @@ fn run() -> Result<()> {
                     repeat: false,
                     ..
                 } => {
-                    if let Some(a) = shortcut(k, m) {
+                    let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+                    let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+                    if ctrl && k == K::B {
+                        app.library_open(0)
+                    } else if ctrl && shift && k == K::S {
+                        app.library_open(1)
+                    } else if ctrl && k == K::F2 {
+                        app.library_open(if shift { 3 } else { 2 })
+                    } else if let Some(a) = shortcut(k, m) {
                         app.keyboard(a)
                     } else {
                         Ok(())

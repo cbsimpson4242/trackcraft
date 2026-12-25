@@ -63,6 +63,7 @@ impl Studio {
         self.panel.recording.is_some()
     }
     pub(super) fn replace_session(&mut self, mut next: Self) {
+        next.library = std::mem::take(&mut self.library);
         next.panel.io = self.panel.io.clone();
         next.panel.compensation = self.panel.compensation;
         next.midi.map = self.midi.map.clone();
@@ -342,7 +343,11 @@ impl Studio {
             }
             list
         } else {
-            self.page(page)
+            if self.library_active() {
+                self.library_tools()
+            } else {
+                self.page(page)
+            }
         };
         if self
             .panel
@@ -361,7 +366,7 @@ impl Studio {
                 tool("Project", "Open or import", "Ctrl I", false),
                 tool("Project", "Save copy", "Ctrl S", false),
                 tool("Project", "Export WAV", "Ctrl E", false),
-                tool("Library", "My sessions", "Browse", false),
+                tool("Library", "Library / sessions", "Ctrl B", false),
                 tool("Library", "Recovery", "Browse", false),
                 tool("Library", "Takes", "Browse", false),
                 tool("Library", "Demo", "Load", false),
@@ -492,7 +497,11 @@ impl Studio {
         if self.panel.browser.is_some() {
             return self.file_button(i);
         }
+        if self.library_active() {
+            return self.library_tool(i, d);
+        }
         match (page, i) {
+            (0, 4) if d > 0 => self.library_open(0)?,
             (1, 8) => {
                 self.panel.io.channels = (self.panel.io.channels as i32 + d).rem_euclid(17) as u16
             }
