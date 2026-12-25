@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! CLAP 1.x host. Declarations follow the ABI of the public CLAP headers.
 use super::{
-    helper::{fits, text, Bus, Clock, Effect, Library, Note, LAYOUT, MAX_BUSES},
+    editor::{self, View},
+    helper::{fits, text, Bus, Clock, Effect, Library, Note, EDITING, LAYOUT, MAX_BUSES},
     *,
 };
 use std::{
     cell::Cell,
-    ffi::{c_char, c_void, CStr, CString},
-    os::unix::ffi::OsStrExt,
+    ffi::{c_char, c_int, c_ulong, c_void, CStr, CString},
+    os::{fd::RawFd, unix::ffi::OsStrExt},
     ptr::{null, null_mut},
-    sync::atomic::{AtomicBool, Ordering::SeqCst},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
 };
 
 /// C `bool`, read as a byte so that no plugin value is invalid in Rust.
@@ -220,6 +221,43 @@ struct Latency {
     get: unsafe extern "C" fn(*const Raw) -> u32,
 }
 
+#[repr(C)]
+struct Gui {
+    supported: unsafe extern "C" fn(*const Raw, *const c_char, Bool) -> Bool,
+    preferred: unsafe extern "C" fn(*const Raw, *mut *const c_char, *mut Bool) -> Bool,
+    create: unsafe extern "C" fn(*const Raw, *const c_char, Bool) -> Bool,
+    destroy: unsafe extern "C" fn(*const Raw),
+    set_scale: unsafe extern "C" fn(*const Raw, f64) -> Bool,
+    get_size: unsafe extern "C" fn(*const Raw, *mut u32, *mut u32) -> Bool,
+    can_resize: unsafe extern "C" fn(*const Raw) -> Bool,
+    resize_hints: unsafe extern "C" fn(*const Raw, *mut c_void) -> Bool,
+    adjust_size: unsafe extern "C" fn(*const Raw, *mut u32, *mut u32) -> Bool,
+    set_size: unsafe extern "C" fn(*const Raw, u32, u32) -> Bool,
+    set_parent: unsafe extern "C" fn(*const Raw, *const GuiWindow) -> Bool,
+    set_transient: unsafe extern "C" fn(*const Raw, *const GuiWindow) -> Bool,
+    suggest_title: unsafe extern "C" fn(*const Raw, *const c_char),
+    show: unsafe extern "C" fn(*const Raw) -> Bool,
+    hide: unsafe extern "C" fn(*const Raw) -> Bool,
+}
+/// The union of native handles is one pointer wide, as is an X11 window.
+#[repr(C)]
+struct GuiWindow {
+    api: *const c_char,
+    x11: c_ulong,
+}
+const X11: &CStr = c"x11";
+#[repr(C)]
+struct TimerSupport {
+    on_timer: unsafe extern "C" fn(*const Raw, u32),
+}
+#[repr(C)]
+struct FdSupport {
+    on_fd: unsafe extern "C" fn(*const Raw, c_int, u32),
+}
+const FD_READ: u32 = 1;
+const FD_WRITE: u32 = 2;
+const FD_ERROR: u32 = 4;
+
 // Host side. One plugin per process, so plain statics are enough.
 #[repr(C)]
 struct ClapHost {
@@ -262,6 +300,26 @@ struct HostLog(unsafe extern "C" fn(*const ClapHost, i32, *const c_char));
 #[repr(C)]
 struct HostNotify(Notify);
 
+#[repr(C)]
+struct HostGui {
+    hints_changed: Notify,
+    request_resize: unsafe extern "C" fn(*const ClapHost, u32, u32) -> Bool,
+    request_show: unsafe extern "C" fn(*const ClapHost) -> Bool,
+    request_hide: unsafe extern "C" fn(*const ClapHost) -> Bool,
+    closed: unsafe extern "C" fn(*const ClapHost, Bool),
+}
+#[repr(C)]
+struct HostTimers {
+    register: unsafe extern "C" fn(*const ClapHost, u32, *mut u32) -> Bool,
+    unregister: unsafe extern "C" fn(*const ClapHost, u32) -> Bool,
+}
+#[repr(C)]
+struct HostFds {
+    register: unsafe extern "C" fn(*const ClapHost, c_int, u32) -> Bool,
+    modify: unsafe extern "C" fn(*const ClapHost, c_int, u32) -> Bool,
+    unregister: unsafe extern "C" fn(*const ClapHost, c_int) -> Bool,
+}
+
 static RESTART: AtomicBool = AtomicBool::new(false);
 static CALLBACK: AtomicBool = AtomicBool::new(false);
 static AUDIO: AtomicBool = AtomicBool::new(false);
@@ -289,6 +347,54 @@ unsafe extern "C" fn is_main(_: *const ClapHost) -> Bool {
 unsafe extern "C" fn is_audio(_: *const ClapHost) -> Bool {
     (OWNER.get() && AUDIO.load(SeqCst)).into()
 }
+unsafe extern "C" fn gui_resize(_: *const ClapHost, width: u32, height: u32) -> Bool {
+    editor::request_size(width, height).into()
+}
+unsafe extern "C" fn gui_show(_: *const ClapHost) -> Bool {
+    1
+}
+/// An editor that hides itself is done.
+unsafe extern "C" fn gui_hide(_: *const ClapHost) -> Bool {
+    editor::request_close();
+    1
+}
+unsafe extern "C" fn gui_closed(_: *const ClapHost, _: Bool) {
+    editor::request_close();
+}
+unsafe extern "C" fn timer_register(_: *const ClapHost, period: u32, id: *mut u32) -> Bool {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    *id = NEXT.fetch_add(1, SeqCst);
+    editor::add_timer(*id as usize, period.into());
+    1
+}
+unsafe extern "C" fn timer_unregister(_: *const ClapHost, id: u32) -> Bool {
+    (editor::remove_timer(id as usize) > 0).into()
+}
+unsafe extern "C" fn fd_register(_: *const ClapHost, fd: c_int, flags: u32) -> Bool {
+    editor::add_watch(0, fd, flags & FD_READ != 0, flags & FD_WRITE != 0).into()
+}
+unsafe extern "C" fn fd_modify(host: *const ClapHost, fd: c_int, flags: u32) -> Bool {
+    (fd_unregister(host, fd) != 0 && fd_register(host, fd, flags) != 0).into()
+}
+unsafe extern "C" fn fd_unregister(_: *const ClapHost, fd: c_int) -> Bool {
+    (editor::remove_watch(0, Some(fd)) > 0).into()
+}
+static GUI: HostGui = HostGui {
+    hints_changed: ignore,
+    request_resize: gui_resize,
+    request_show: gui_show,
+    request_hide: gui_hide,
+    closed: gui_closed,
+};
+static TIMERS: HostTimers = HostTimers {
+    register: timer_register,
+    unregister: timer_unregister,
+};
+static FDS: HostFds = HostFds {
+    register: fd_register,
+    modify: fd_modify,
+    unregister: fd_unregister,
+};
 static THREADS: HostThreads = HostThreads {
     main: is_main,
     audio: is_audio,
@@ -331,6 +437,9 @@ unsafe extern "C" fn host_extension(_: *const ClapHost, id: *const c_char) -> *c
         b"clap.note-ports" => (&raw const NOTE_PORTS).cast(),
         b"clap.log" => (&raw const LOG).cast(),
         b"clap.state" | b"clap.latency" => (&raw const NOTIFY).cast(),
+        b"clap.gui" if EDITING.load(SeqCst) => (&raw const GUI).cast(),
+        b"clap.timer-support" if EDITING.load(SeqCst) => (&raw const TIMERS).cast(),
+        b"clap.posix-fd-support" if EDITING.load(SeqCst) => (&raw const FDS).cast(),
         _ => null(),
     }
 }
@@ -432,6 +541,8 @@ pub struct Clap {
     notes: Option<(u16, u32)>,
     active: bool,
     running: bool,
+    /// Set while the plugin's editor exists.
+    gui: Option<*const Gui>,
     _module: Module,
 }
 impl Clap {
@@ -449,6 +560,7 @@ impl Clap {
             notes: None,
             active: false,
             running: false,
+            gui: None,
             _module: module,
         };
         ensure!(
@@ -796,8 +908,94 @@ impl Effect for Clap {
     }
 }
 
+impl View for Clap {
+    fn prepare(&mut self) -> Result<(u32, u32)> {
+        let gui = self
+            .extension::<Gui>(c"clap.gui")
+            .context("The plugin has no editor")?;
+        unsafe {
+            ensure!(
+                ((*gui).supported)(self.fx, X11.as_ptr(), 0) != 0,
+                "The plugin's editor cannot be embedded in an X11 window"
+            );
+            ensure!(
+                ((*gui).create)(self.fx, X11.as_ptr(), 0) != 0,
+                "The plugin cannot create its editor"
+            );
+        }
+        self.gui = Some(gui);
+        self.size().context("The plugin's editor has no size")
+    }
+
+    fn embed(&mut self, window: c_ulong) -> Result<()> {
+        let gui = self.gui.context("The plugin has no editor")?;
+        let window = GuiWindow {
+            api: X11.as_ptr(),
+            x11: window,
+        };
+        ensure!(
+            unsafe { ((*gui).set_parent)(self.fx, &window) != 0 && ((*gui).show)(self.fx) != 0 },
+            "The plugin cannot show its editor"
+        );
+        Ok(())
+    }
+
+    fn size(&self) -> Option<(u32, u32)> {
+        let (mut width, mut height) = (0, 0);
+        let code = unsafe { ((*self.gui?).get_size)(self.fx, &mut width, &mut height) };
+        (code != 0).then_some((width, height))
+    }
+
+    fn resizable(&self) -> bool {
+        self.gui
+            .is_some_and(|g| unsafe { ((*g).can_resize)(self.fx) } != 0)
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        let Some(gui) = self.gui else {
+            return;
+        };
+        let (mut w, mut h) = (width, height);
+        unsafe {
+            if ((*gui).adjust_size)(self.fx, &mut w, &mut h) == 0 {
+                (w, h) = (width, height);
+            }
+            ((*gui).set_size)(self.fx, w, h);
+        }
+    }
+
+    fn timer(&mut self, key: usize) {
+        if let Some(t) = self.extension::<TimerSupport>(c"clap.timer-support") {
+            unsafe { ((*t).on_timer)(self.fx, key as u32) };
+        }
+    }
+
+    fn ready(&mut self, _: usize, fd: RawFd, events: i16) {
+        let mut flags = 0;
+        for (event, flag) in [
+            (editor::POLL_IN, FD_READ),
+            (editor::POLL_OUT, FD_WRITE),
+            (editor::POLL_FAILED, FD_ERROR),
+        ] {
+            if events & event != 0 {
+                flags |= flag;
+            }
+        }
+        if let Some(s) = self.extension::<FdSupport>(c"clap.posix-fd-support") {
+            unsafe { ((*s).on_fd)(self.fx, fd, flags) };
+        }
+    }
+
+    fn detach(&mut self) {
+        if let Some(gui) = self.gui.take() {
+            unsafe { ((*gui).destroy)(self.fx) };
+        }
+    }
+}
+
 impl Drop for Clap {
     fn drop(&mut self) {
+        self.detach();
         self.stop();
         unsafe { ((*self.fx).destroy)(self.fx) };
         // `_module` runs the entry's deinit afterwards.

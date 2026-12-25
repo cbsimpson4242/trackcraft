@@ -16,8 +16,10 @@
 //! main output is heard and further outputs are discarded.
 //!
 //! Limits: 48 kHz, blocks of 1 to 256 frames, stereo main output, and for effects
-//! a stereo main input. There are no plugin editors, note expressions, MIDI
-//! controllers, sidechain feeds or audio-rate automation.
+//! a stereo main input. There are no note expressions, MIDI controllers,
+//! sidechain feeds or audio-rate automation.
+//! [`Plugin::edit`] shows a plugin's own editor in an X11 window that belongs to
+//! another child. Floating CLAP editors and display scaling are not supported.
 //! Latency is reported but not compensated, tails end with the arrangement, at
 //! most 256 parameters are listed and plugin state is limited to 1 MiB.
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -37,6 +39,7 @@ use std::{
 };
 
 mod clap;
+mod editor;
 mod helper;
 #[cfg(test)]
 mod tests;
@@ -109,6 +112,8 @@ struct OpenRequest {
     id: String,
     state: String,
     changes: Vec<(u32, f64)>,
+    /// Needs a display; the plugin is told that it may show its editor.
+    editor: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -201,6 +206,28 @@ impl Plugin {
         host.snapshot(self.path.clone(), self.id.clone(), self.label.clone())
     }
 
+    /// Shows the plugin's own editor in a separate window and returns the edited
+    /// settings once the user closes it. Call only for an explicit user choice, on
+    /// a thread of its own: this blocks for as long as the user edits. Opening and
+    /// closing are limited in time.
+    ///
+    /// The window belongs to a fresh child process, which plays only silence, so a
+    /// running [`Host`] is unaffected until it is reopened with the result. On an
+    /// error, such as a crash, the settings in `self` remain valid.
+    pub fn edit(&self) -> Result<Plugin> {
+        let mut host = Host::launch(self, true)?;
+        host.show(&self.label)
+            .with_context(|| format!("Cannot show the editor of {}", self.label))?;
+        host.link.request(helper::RUN, &[], None)?;
+        host.link.request(helper::DETACH, &[], OPEN_TIMEOUT)?;
+        // The first block delivers the last edits to the sound. The second gives the
+        // plugin the main thread, should it have asked for it.
+        for _ in 0..2 {
+            host.process(&mut [0.; 2 * MAX_FRAMES])?;
+        }
+        host.snapshot(self.path.clone(), self.id.clone(), self.label.clone())
+    }
+
     fn inspect(path: &Path, only: Option<&str>, first: bool) -> Result<Vec<Plugin>> {
         let path = fs::canonicalize(path).context("Plugin not found")?;
         ensure!(path.to_str().is_some(), "The plugin path is not UTF-8");
@@ -221,6 +248,7 @@ impl Plugin {
                     id: class.id.clone(),
                     state: String::new(),
                     changes: vec![],
+                    editor: false,
                 })?;
                 host.process(&mut [0.; 2 * MAX_FRAMES])?;
                 host.snapshot(path.clone(), class.id.clone(), class.name.clone())
@@ -361,6 +389,10 @@ fn find(roots: &[PathBuf]) -> Vec<PathBuf> {
 thread_local! {
     static CONFIG: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
+#[cfg(test)]
+thread_local! {
+    static DISPLAY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
 /// Tests never see the user's approvals; each test thread names its own folder.
 #[cfg(test)]
 pub(crate) fn use_config(dir: &Path) {
@@ -418,6 +450,10 @@ pub struct Host {
 impl Host {
     /// Starts an approved plugin with its saved state and parameters.
     pub fn open(plugin: &Plugin) -> Result<Self> {
+        Self::launch(plugin, false)
+    }
+
+    fn launch(plugin: &Plugin, editor: bool) -> Result<Self> {
         let mark = plugin.check()?;
         ensure!(
             plugin.params.len() <= MAX_PARAMS && plugin.state.len() <= MAX_STATE.div_ceil(3) * 4,
@@ -433,6 +469,7 @@ impl Host {
                 .filter(|p| p.value != p.base)
                 .map(|p| (p.id, p.value))
                 .collect(),
+            editor,
         })
         .with_context(|| format!("Cannot open {}", plugin.label))?;
         ensure!(
@@ -455,6 +492,12 @@ impl Host {
             instrument,
             message: Vec::with_capacity(MAX_FRAMES * 8 + 1024),
         })
+    }
+
+    fn show(&mut self, title: &str) -> Result<()> {
+        self.link
+            .request(helper::EDIT, title.as_bytes(), OPEN_TIMEOUT)
+            .map(drop)
     }
 
     /// Delay in frames reported on opening. The host does not compensate it.
@@ -594,6 +637,11 @@ impl Link {
             command
                 .args(["--exact", &format!("{module}::tests::helper_entry")])
                 .env("TRACKCRAFT_PLUGIN_HELPER", "1");
+            // Tests never open windows on the user's desktop.
+            match DISPLAY.with(|d| d.borrow().clone()) {
+                Some(display) => command.env("DISPLAY", display),
+                None => command.env_remove("DISPLAY"),
+            };
         }
         // A plugin's console output cannot reach the protocol on descriptor 0.
         let child = command
@@ -611,12 +659,18 @@ impl Link {
         })
     }
 
-    fn request(&mut self, op: u8, data: &[u8], limit: Duration) -> Result<&[u8]> {
+    /// Without a limit, waits for the reply for as long as the child lives.
+    fn request(
+        &mut self,
+        op: u8,
+        data: &[u8],
+        limit: impl Into<Option<Duration>>,
+    ) -> Result<&[u8]> {
         ensure!(
             !self.failed,
             "The plugin stopped earlier. Restart playback to reload it"
         );
-        if let Err(e) = self.exchange(op, data, Instant::now() + limit) {
+        if let Err(e) = self.exchange(op, data, limit.into()) {
             self.failed = true;
             self.kill();
             return Err(e);
@@ -624,17 +678,19 @@ impl Link {
         Ok(&self.reply)
     }
 
-    fn exchange(&mut self, op: u8, data: &[u8], end: Instant) -> Result<()> {
+    fn exchange(&mut self, op: u8, data: &[u8], limit: Option<Duration>) -> Result<()> {
+        let end = Instant::now() + limit.unwrap_or(BLOCK_TIMEOUT);
         ensure!(data.len() <= MAX_MESSAGE, "Plugin request is too large");
         let mut head = [op, 0, 0, 0, 0];
         head[1..].copy_from_slice(&(data.len() as u32).to_ne_bytes());
         self.write(&head, end)?;
         self.write(data, end)?;
-        self.read(5, end)?;
+        self.read(5, limit.map(|_| end))?;
+        let end = limit.map_or_else(|| Instant::now() + BLOCK_TIMEOUT, |_| end);
         let status = self.reply[0];
         let size = u32::from_ne_bytes(self.reply[1..5].try_into().unwrap()) as usize;
         ensure!(size <= MAX_MESSAGE, "Plugin reply is too large");
-        self.read(size, end)?;
+        self.read(size, Some(end))?;
         if status != 0 {
             bail!("{}", String::from_utf8_lossy(&self.reply));
         }
@@ -655,11 +711,11 @@ impl Link {
         Ok(())
     }
 
-    fn read(&mut self, size: usize, end: Instant) -> Result<()> {
+    fn read(&mut self, size: usize, end: Option<Instant>) -> Result<()> {
         self.reply.resize(size, 0);
         let mut at = 0;
         while at < size {
-            self.socket.set_read_timeout(Some(left(end)?))?;
+            self.socket.set_read_timeout(end.map(left).transpose()?)?;
             match self.socket.read(&mut self.reply[at..]) {
                 Ok(0) => return Err(self.died()),
                 Ok(n) => at += n,

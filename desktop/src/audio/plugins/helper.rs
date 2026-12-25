@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Child process: loads one plugin and serves requests on descriptor 0 until the
 //! parent closes the connection.
-use super::*;
+use super::{
+    editor::{Editor, View},
+    *,
+};
 use std::{
     ffi::{c_char, c_int, c_void, CStr, CString},
-    os::{fd::AsFd, unix::ffi::OsStrExt},
+    os::{
+        fd::{AsFd, AsRawFd, RawFd},
+        unix::ffi::OsStrExt,
+    },
 };
 
 pub const SCAN: u8 = 1;
@@ -13,6 +19,12 @@ pub const PROCESS: u8 = 3;
 pub const SET: u8 = 4;
 pub const LOCATE: u8 = 5;
 pub const SNAPSHOT: u8 = 6;
+/// Opens the editor window, titled by the request's text.
+pub const EDIT: u8 = 7;
+/// Replies once the user closes the window, however long that takes.
+pub const RUN: u8 = 8;
+/// Destroys the editor.
+pub const DETACH: u8 = 9;
 
 extern "C" {
     fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
@@ -21,6 +33,9 @@ extern "C" {
     fn dup2(from: c_int, to: c_int) -> c_int;
     fn _exit(status: c_int) -> !;
 }
+
+/// Editor services are offered only to a plugin that is opened for editing.
+pub static EDITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Musical position of the current block.
 pub struct Clock {
@@ -34,6 +49,10 @@ pub struct Clock {
     pub steady: i64,
 }
 impl Clock {
+    pub fn advance(&mut self, frames: u64) {
+        self.frame = self.frame.saturating_add(frames);
+        self.steady += frames as i64;
+    }
     pub fn beats(&self) -> f64 {
         self.offset + (self.frame - self.start) as f64 * self.bpm / (60. * 48000.)
     }
@@ -53,7 +72,7 @@ pub struct Note {
     pub velocity: u8,
 }
 
-pub trait Effect {
+pub trait Effect: View {
     /// Notes are in time order and only sent to instruments.
     fn process(&mut self, pcm: &mut [f32], notes: &[Note], clock: &Clock) -> Result<()>;
     fn instrument(&self) -> bool;
@@ -160,7 +179,6 @@ pub fn run() {
         return;
     }
     if let Ok(null) = fs::File::open("/dev/null") {
-        use std::os::fd::AsRawFd;
         unsafe { dup2(null.as_raw_fd(), 0) };
     }
     // A hung plugin cannot notice end of file, so watch for a lost parent.
@@ -173,6 +191,8 @@ pub fn run() {
     });
     let mut state = State {
         effect: None,
+        editor: None,
+        parent: socket.as_raw_fd(),
         scanned: None,
         keys: Keys::default(),
         clock: Clock {
@@ -218,7 +238,11 @@ fn receive(socket: &mut UnixStream, data: &mut Vec<u8>) -> Option<u8> {
 }
 
 struct State {
+    /// Dropped before the window that its editor may still be in.
     effect: Option<Box<dyn Effect>>,
+    /// Present in a process that was started for editing.
+    editor: Option<Editor>,
+    parent: RawFd,
     /// Unloaded after the reply, because some plugins crash while unloading.
     scanned: Option<Box<dyn std::any::Any>>,
     keys: Keys,
@@ -291,6 +315,10 @@ impl State {
             let request: OpenRequest = serde_json::from_slice(data)?;
             verify(&request.mark)?;
             let saved = decode(&request.state)?;
+            if request.editor {
+                self.editor = Some(Editor::connect()?);
+                EDITING.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             let mut effect: Box<dyn Effect> = if kind(&request.mark.path) == Some("clap") {
                 Box::new(clap::Clap::open(
                     &request.mark,
@@ -338,9 +366,7 @@ impl State {
                     pcm.iter().all(|x| x.is_finite()),
                     "The plugin produced invalid audio"
                 );
-                let frames = pcm.len() as u64 / 2;
-                self.clock.frame = self.clock.frame.saturating_add(frames);
-                self.clock.steady += frames as i64;
+                self.clock.advance(pcm.len() as u64 / 2);
                 Ok(pcm.iter().flat_map(|x| x.to_ne_bytes()).collect())
             }
             SET => {
@@ -387,6 +413,21 @@ impl State {
                     params: effect.params()?,
                     state: encode(&state),
                 })?)
+            }
+            EDIT => {
+                let editor = self.editor.as_mut().context("Not started for editing")?;
+                editor.show(&String::from_utf8_lossy(data), effect.as_mut())?;
+                Ok(vec![])
+            }
+            RUN => {
+                let editor = self.editor.as_mut().context("Not started for editing")?;
+                editor.run(effect.as_mut(), &mut self.clock, self.parent)?;
+                Ok(vec![])
+            }
+            DETACH => {
+                effect.detach();
+                self.editor = None;
+                Ok(vec![])
             }
             _ => bail!("Unknown plugin request"),
         }

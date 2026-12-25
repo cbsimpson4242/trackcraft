@@ -3,7 +3,8 @@
  * -DCRASH aborts and -DHANG spins once the gain is above 3. -DSYNTH=0 makes an
  * instrument without audio input: every held key adds its velocity times the
  * gain on the left, and that times key / 128 on the right. -DSYNTH=1 adds a mono
- * audio input and accepts notes only as MIDI bytes. */
+ * audio input and accepts notes only as MIDI bytes. -DEDITOR adds an editor, see
+ * editor.h. */
 #ifdef OFFICIAL
 #include <clap/clap.h>
 #else
@@ -105,11 +106,48 @@ typedef struct { uint32_t (*get)(const clap_plugin_t *); } clap_plugin_latency_t
 typedef struct {
     bool (*is_main_thread)(const clap_host_t *); bool (*is_audio_thread)(const clap_host_t *);
 } clap_host_thread_check_t;
+typedef struct { const char *api; union { unsigned long x11; void *ptr; }; } clap_window_t;
+typedef struct { bool can_resize_horizontally, can_resize_vertically, preserve_aspect_ratio; uint32_t aspect_ratio_width, aspect_ratio_height; } clap_gui_resize_hints_t;
+typedef struct {
+    bool (*is_api_supported)(const clap_plugin_t *, const char *, bool);
+    bool (*get_preferred_api)(const clap_plugin_t *, const char **, bool *);
+    bool (*create)(const clap_plugin_t *, const char *, bool);
+    void (*destroy)(const clap_plugin_t *);
+    bool (*set_scale)(const clap_plugin_t *, double);
+    bool (*get_size)(const clap_plugin_t *, uint32_t *, uint32_t *);
+    bool (*can_resize)(const clap_plugin_t *);
+    bool (*get_resize_hints)(const clap_plugin_t *, clap_gui_resize_hints_t *);
+    bool (*adjust_size)(const clap_plugin_t *, uint32_t *, uint32_t *);
+    bool (*set_size)(const clap_plugin_t *, uint32_t, uint32_t);
+    bool (*set_parent)(const clap_plugin_t *, const clap_window_t *);
+    bool (*set_transient)(const clap_plugin_t *, const clap_window_t *);
+    void (*suggest_title)(const clap_plugin_t *, const char *);
+    bool (*show)(const clap_plugin_t *);
+    bool (*hide)(const clap_plugin_t *);
+} clap_plugin_gui_t;
+typedef struct {
+    void (*resize_hints_changed)(const clap_host_t *);
+    bool (*request_resize)(const clap_host_t *, uint32_t, uint32_t);
+    bool (*request_show)(const clap_host_t *);
+    bool (*request_hide)(const clap_host_t *);
+    void (*closed)(const clap_host_t *, bool);
+} clap_host_gui_t;
+typedef struct { void (*on_timer)(const clap_plugin_t *, uint32_t); } clap_plugin_timer_support_t;
+typedef struct { bool (*register_timer)(const clap_host_t *, uint32_t, uint32_t *); bool (*unregister_timer)(const clap_host_t *, uint32_t); } clap_host_timer_support_t;
+typedef struct { void (*on_fd)(const clap_plugin_t *, int, uint32_t); } clap_plugin_posix_fd_support_t;
+typedef struct {
+    bool (*register_fd)(const clap_host_t *, int, uint32_t); bool (*modify_fd)(const clap_host_t *, int, uint32_t);
+    bool (*unregister_fd)(const clap_host_t *, int);
+} clap_host_posix_fd_support_t;
 #define CLAP_EXPORT __attribute__((visibility("default")))
 #endif
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef EDITOR
+#include "editor.h"
+#endif
 
 /* The mono class proves that the host skips such effects. Mono instruments work. */
 #ifdef SYNTH
@@ -123,7 +161,11 @@ static const clap_plugin_descriptor_t classes[] = {
     {{1, 2, 0}, "org.trackcraft.test.mono", "Test Mono", "TrackCraft", "", "", "", "1", "", features},
     {{1, 2, 0}, "org.trackcraft.test.gain", "Test Gain", "TrackCraft", "", "", "", "1", "", features},
 };
-struct gain { clap_plugin_t plugin; const clap_host_t *host; double gain; bool mono, active, running, called; float ring[2][17]; unsigned pos[2]; double held[128]; };
+struct gain { clap_plugin_t plugin; const clap_host_t *host; double gain; bool mono, active, running, called; float ring[2][17]; unsigned pos[2]; double held[128];
+#ifdef EDITOR
+    struct editor editor; bool created; double edited; uint32_t timer, idle;
+#endif
+};
 static struct gain *self(const clap_plugin_t *p) { return p->plugin_data; }
 /* The host contract is checked with a crash, which the tests would notice. */
 static void need(bool ok) { if (!ok) abort(); }
@@ -241,6 +283,10 @@ static int32_t process(const clap_plugin_t *p, const clap_process_t *d) {
     need(g->running && g->called && d->audio_inputs_count == INPUTS && d->audio_outputs_count == 1);
     need(d->transport && d->transport->tempo > 0 && d->transport->tsig_num == 4);
     puts("console output must not reach the protocol");
+#ifdef EDITOR
+    /* Like many plugins, takes edits over only while processing. */
+    if (g->edited) g->gain = g->edited;
+#endif
     flush(p, d->in_events, d->out_events);
 #ifdef CRASH
     if (g->gain > 3) abort();
@@ -280,6 +326,71 @@ static int32_t process(const clap_plugin_t *p, const clap_process_t *d) {
 #endif
     return 1;
 }
+#ifdef EDITOR
+static const void *service(const clap_plugin_t *p, const char *id) { return self(p)->host->get_extension(self(p)->host, id); }
+#define GAIN(e) ((struct gain *)((char *)(e) - offsetof(struct gain, editor)))
+static int editor_resize(struct editor *e, unsigned width, unsigned height) {
+    const clap_plugin_t *p = &GAIN(e)->plugin;
+    const clap_host_gui_t *g = service(p, "clap.gui");
+    return g->request_resize(self(p)->host, width, height);
+}
+static void editor_gain(struct editor *e) { GAIN(e)->edited = 2; }
+static bool gui_supported(const clap_plugin_t *p, const char *api, bool floating) { on_audio(p, false); return !strcmp(api, "x11") && !floating; }
+static bool gui_preferred(const clap_plugin_t *p, const char **api, bool *floating) { (void)p; *api = "x11"; *floating = false; return true; }
+static bool gui_create(const clap_plugin_t *p, const char *api, bool floating) {
+    need(!self(p)->created && gui_supported(p, api, floating));
+    editor_prepare(&self(p)->editor);
+    return self(p)->created = true;
+}
+static void gui_destroy(const clap_plugin_t *p) {
+    struct gain *g = self(p);
+    on_audio(p, false);
+    need(g->created && g->active);
+    if (g->editor.display) {
+        const clap_host_timer_support_t *t = service(p, "clap.timer-support");
+        const clap_host_posix_fd_support_t *f = service(p, "clap.posix-fd-support");
+        need(t->unregister_timer(g->host, g->timer) && !t->unregister_timer(g->host, g->timer));
+        need(f->unregister_fd(g->host, g->editor.pipe[0]) && !f->unregister_fd(g->host, g->editor.pipe[0]));
+    }
+    editor_destroy(&g->editor);
+    g->created = false;
+}
+static bool gui_scale(const clap_plugin_t *p, double s) { (void)p; (void)s; return false; }
+static bool gui_size(const clap_plugin_t *p, uint32_t *w, uint32_t *h) { need(self(p)->created); *w = self(p)->editor.width; *h = self(p)->editor.height; return true; }
+static bool gui_can_resize(const clap_plugin_t *p) { (void)p; return EDITOR != 7; }
+static bool gui_hints(const clap_plugin_t *p, clap_gui_resize_hints_t *h) { (void)p; (void)h; return false; }
+static bool gui_adjust(const clap_plugin_t *p, uint32_t *w, uint32_t *h) { (void)w; (void)h; return gui_can_resize(p); }
+static bool gui_set_size(const clap_plugin_t *p, uint32_t w, uint32_t h) { need(gui_can_resize(p)); editor_on_size(&self(p)->editor, w, h); return true; }
+static bool gui_parent(const clap_plugin_t *p, const clap_window_t *w) {
+    struct gain *g = self(p);
+    need(g->created && !strcmp(w->api, "x11"));
+    if (!editor_attach(&g->editor, w->x11)) return false;
+    const clap_host_timer_support_t *t = service(p, "clap.timer-support");
+    const clap_host_posix_fd_support_t *f = service(p, "clap.posix-fd-support");
+    need(t && f && t->register_timer(g->host, 10, &g->timer) && t->register_timer(g->host, 1, &g->idle) && g->idle != g->timer);
+    /* Waiting to write to it would wake the plugin up at once. */
+    need(!f->register_fd(g->host, -1, 1) && f->register_fd(g->host, g->editor.pipe[0], 0) && f->modify_fd(g->host, g->editor.pipe[0], 1));
+    return true;
+}
+static bool gui_transient(const clap_plugin_t *p, const clap_window_t *w) { (void)p; (void)w; return false; }
+static void gui_title(const clap_plugin_t *p, const char *t) { (void)p; (void)t; }
+static bool gui_show(const clap_plugin_t *p) { need(self(p)->editor.display != NULL); return true; }
+static bool gui_hide(const clap_plugin_t *p) { (void)p; return true; }
+static const clap_plugin_gui_t gui = {gui_supported, gui_preferred, gui_create, gui_destroy, gui_scale, gui_size, gui_can_resize, gui_hints,
+    gui_adjust, gui_set_size, gui_parent, gui_transient, gui_title, gui_show, gui_hide};
+static void on_timer(const clap_plugin_t *p, uint32_t id) {
+    struct gain *g = self(p);
+    on_audio(p, false);
+    if (id == g->timer) { editor_tick(&g->editor); return; }
+    /* Fires once: a removed timer stays silent. */
+    need(id == g->idle);
+    g->idle = UINT32_MAX;
+    need(((const clap_host_timer_support_t *)service(p, "clap.timer-support"))->unregister_timer(g->host, id));
+}
+static const clap_plugin_timer_support_t timer_support = {on_timer};
+static void on_fd(const clap_plugin_t *p, int fd, uint32_t flags) { on_audio(p, false); need(flags == 1); editor_ready(&self(p)->editor, fd); }
+static const clap_plugin_posix_fd_support_t fd_support = {on_fd};
+#endif
 static const void *extension(const clap_plugin_t *p, const char *id) {
     (void)p;
     if (!strcmp(id, "clap.audio-ports")) return &ports;
@@ -289,6 +400,11 @@ static const void *extension(const clap_plugin_t *p, const char *id) {
     if (!strcmp(id, "clap.params")) return &params;
     if (!strcmp(id, "clap.state")) return &state;
     if (!strcmp(id, "clap.latency")) return &latency;
+#ifdef EDITOR
+    if (!strcmp(id, "clap.gui")) return &gui;
+    if (!strcmp(id, "clap.timer-support")) return &timer_support;
+    if (!strcmp(id, "clap.posix-fd-support")) return &fd_support;
+#endif
     return NULL;
 }
 static void on_main_thread(const clap_plugin_t *p) { on_audio(p, false); self(p)->called = true; }

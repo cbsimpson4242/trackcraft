@@ -2,13 +2,16 @@
 //! VST3 host for Linux. Interface layouts follow Steinberg's public C API; on
 //! Linux they are plain C vtables with big-endian interface ids.
 use super::{
+    editor::{self, View},
     helper::{fits, Bus, Clock, Effect, Library, Note, LAYOUT, MAX_BUSES},
     *,
 };
 use std::{
+    cell::Cell,
     collections::BTreeMap,
-    ffi::{c_char, c_void, CStr, CString},
+    ffi::{c_char, c_int, c_ulong, c_void, CStr, CString},
     marker::PhantomData,
+    os::fd::RawFd,
     ptr::{null, null_mut},
     sync::{
         atomic::{fence, AtomicBool, AtomicU32, Ordering::*},
@@ -45,6 +48,10 @@ const PARAMETER_CHANGES: Uid = uid(0xA4779663, 0x0BB64A56, 0xB44384A8, 0x466FEB9
 const VALUE_QUEUE: Uid = uid(0x01263A18, 0xED074F6F, 0x98C9D356, 0x4686F9BA);
 const MESSAGE: Uid = uid(0x936F033B, 0xC6C047DB, 0xBB0882F8, 0x13C1E613);
 const ATTRIBUTES: Uid = uid(0x1E5F0AEB, 0xCC7F4533, 0xA2544011, 0x38AD5EE4);
+const PLUG_VIEW: Uid = uid(0x5BC32507, 0xD06049EA, 0xA6151B52, 0x2B755B29);
+const PLUG_FRAME: Uid = uid(0x367FAF01, 0xAFA94693, 0x8D4DA2A0, 0xED0882A3);
+const RUN_LOOP: Uid = uid(0x18C35366, 0x97764F1A, 0x9C5B8385, 0x7A871389);
+const X11: &CStr = c"X11EmbedWindowID";
 
 #[repr(C)]
 struct Unknown {
@@ -203,13 +210,67 @@ struct Connection {
     disconnect: unsafe extern "C" fn(This, This) -> Code,
     notify: unsafe extern "C" fn(This, This) -> Code,
 }
+#[repr(C)]
+struct PlugView {
+    base: Unknown,
+    supported: unsafe extern "C" fn(This, *const c_char) -> Code,
+    attached: unsafe extern "C" fn(This, *mut c_void, *const c_char) -> Code,
+    removed: unsafe extern "C" fn(This) -> Code,
+    wheel: unsafe extern "C" fn(This, f32) -> Code,
+    key_down: unsafe extern "C" fn(This, u16, i16, i16) -> Code,
+    key_up: unsafe extern "C" fn(This, u16, i16, i16) -> Code,
+    size: unsafe extern "C" fn(This, *mut Rect) -> Code,
+    on_size: unsafe extern "C" fn(This, *mut Rect) -> Code,
+    on_focus: unsafe extern "C" fn(This, u8) -> Code,
+    set_frame: unsafe extern "C" fn(This, This) -> Code,
+    can_resize: unsafe extern "C" fn(This) -> Code,
+    constrain: unsafe extern "C" fn(This, *mut Rect) -> Code,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Rect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+impl Rect {
+    fn new(width: u32, height: u32) -> Self {
+        Self {
+            right: width as i32,
+            bottom: height as i32,
+            ..Self::default()
+        }
+    }
+    fn size(&self) -> Option<(u32, u32)> {
+        let width = self.right.checked_sub(self.left)?.try_into().ok()?;
+        let height = self.bottom.checked_sub(self.top)?.try_into().ok()?;
+        editor::valid(width, height).then_some((width, height))
+    }
+}
+#[repr(C)]
+struct TimerHandler {
+    base: Unknown,
+    on_timer: unsafe extern "C" fn(This),
+}
+#[repr(C)]
+struct EventHandler {
+    base: Unknown,
+    ready: unsafe extern "C" fn(This, c_int),
+}
 
 /// One owned reference to a plugin object whose vtable is `V`.
 struct Com<V>(This, PhantomData<V>);
 impl<V> Com<V> {
     /// Takes over the reference in `p`.
     unsafe fn own(p: This) -> Option<Self> {
-        (!p.is_null()).then_some(Self(p, PhantomData))
+        // Lazy: dropping a `Com` made from null would call through it.
+        (!p.is_null()).then(|| Self(p, PhantomData))
+    }
+    /// Adds a reference to the one the plugin holds in `p`.
+    unsafe fn share(p: This) -> Self {
+        ((**p.cast::<*const Unknown>()).add)(p);
+        Self(p, PhantomData)
     }
     fn v(&self) -> &V {
         unsafe { &**self.0.cast::<*const V>() }
@@ -346,6 +407,99 @@ unsafe extern "C" fn restart_component(_: This, flags: i32) -> Code {
         RESTART.store(true, SeqCst);
     }
     OK
+}
+
+#[repr(C)]
+struct FrameVtable {
+    base: Unknown,
+    resize: unsafe extern "C" fn(This, This, *mut Rect) -> Code,
+}
+static FRAME: &FrameVtable = &FrameVtable {
+    base: Unknown {
+        query: query_frame,
+        add: fixed,
+        release: fixed,
+    },
+    resize: frame_resize,
+};
+unsafe extern "C" fn query_frame(this: This, id: *const Uid, out: *mut This) -> Code {
+    if *id == RUN_LOOP {
+        *out = (&raw const LOOP).cast_mut().cast();
+        return OK;
+    }
+    answer(this, id, out, &PLUG_FRAME)
+}
+thread_local!(static RESIZING: Cell<bool> = const { Cell::new(false) });
+/// The window follows as soon as control returns to the editor's loop.
+unsafe extern "C" fn frame_resize(_: This, view: This, rect: *mut Rect) -> Code {
+    if view.is_null() || rect.is_null() {
+        return INVALID;
+    }
+    let mut rect = *rect;
+    let Some((width, height)) = rect.size() else {
+        return INVALID;
+    };
+    editor::request_size(width, height);
+    // Some views ask again from within `on_size`.
+    if !RESIZING.replace(true) {
+        let view = Com::<PlugView>::share(view);
+        (view.v().on_size)(view.0, &mut rect);
+        RESIZING.set(false);
+    }
+    OK
+}
+
+#[repr(C)]
+struct LoopVtable {
+    base: Unknown,
+    add_handler: unsafe extern "C" fn(This, This, c_int) -> Code,
+    remove_handler: unsafe extern "C" fn(This, This) -> Code,
+    add_timer: unsafe extern "C" fn(This, This, u64) -> Code,
+    remove_timer: unsafe extern "C" fn(This, This) -> Code,
+}
+query!(query_loop, RUN_LOOP);
+static LOOP: &LoopVtable = &LoopVtable {
+    base: Unknown {
+        query: query_loop,
+        add: fixed,
+        release: fixed,
+    },
+    add_handler: loop_add_handler,
+    remove_handler: loop_remove_handler,
+    add_timer: loop_add_timer,
+    remove_timer: loop_remove_timer,
+};
+/// Drops one reference per registration. The key is the handler's address.
+unsafe fn forget(handler: This, registrations: usize) -> Code {
+    for _ in 0..registrations {
+        drop(Com::<Unknown>::own(handler));
+    }
+    if registrations > 0 {
+        OK
+    } else {
+        FALSE
+    }
+}
+unsafe extern "C" fn loop_add_handler(_: This, handler: This, fd: c_int) -> Code {
+    if handler.is_null() || !editor::add_watch(handler as usize, fd, true, false) {
+        return INVALID;
+    }
+    std::mem::forget(Com::<Unknown>::share(handler));
+    OK
+}
+unsafe extern "C" fn loop_remove_handler(_: This, handler: This) -> Code {
+    forget(handler, editor::remove_watch(handler as usize, None))
+}
+unsafe extern "C" fn loop_add_timer(_: This, handler: This, milliseconds: u64) -> Code {
+    if handler.is_null() {
+        return INVALID;
+    }
+    editor::add_timer(handler as usize, milliseconds);
+    std::mem::forget(Com::<Unknown>::share(handler));
+    OK
+}
+unsafe extern "C" fn loop_remove_timer(_: This, handler: This) -> Code {
+    forget(handler, editor::remove_timer(handler as usize))
 }
 
 #[repr(C)]
@@ -928,6 +1082,9 @@ pub struct Vst3 {
     outputs: Vec<Bus>,
     instrument: bool,
     active: bool,
+    view: Option<Com<PlugView>>,
+    /// The view was given a window.
+    attached: bool,
     _module: Module,
 }
 impl Vst3 {
@@ -953,6 +1110,8 @@ impl Vst3 {
             outputs: vec![],
             instrument: false,
             active: false,
+            view: None,
+            attached: false,
             _module: module,
         };
         p.processor = p.component.query(&PROCESSOR);
@@ -1302,8 +1461,102 @@ impl Effect for Vst3 {
     }
 }
 
+impl View for Vst3 {
+    fn prepare(&mut self) -> Result<(u32, u32)> {
+        let e = self
+            .controller
+            .as_ref()
+            .context("The plugin has no editor")?;
+        let raw = unsafe { (e.v().create_view)(e.0, c"editor".as_ptr()) };
+        let view: Com<Unknown> = unsafe { Com::own(raw) }.context("The plugin has no editor")?;
+        // Some plugins return another interface of the view.
+        let view = view
+            .query::<PlugView>(&PLUG_VIEW)
+            .unwrap_or_else(|| Com(std::mem::ManuallyDrop::new(view).0, PhantomData));
+        ensure!(
+            unsafe { (view.v().supported)(view.0, X11.as_ptr()) } == OK,
+            "The plugin's editor cannot be embedded in an X11 window"
+        );
+        unsafe { (view.v().set_frame)(view.0, (&raw const FRAME).cast_mut().cast()) };
+        self.view = Some(view);
+        self.size().context("The plugin's editor has no size")
+    }
+
+    fn embed(&mut self, window: c_ulong) -> Result<()> {
+        let view = self.view.as_ref().context("The plugin has no editor")?;
+        // The window id itself travels in the pointer.
+        let window = window as usize as *mut c_void;
+        ensure!(
+            unsafe { (view.v().attached)(view.0, window, X11.as_ptr()) } == OK,
+            "The plugin cannot show its editor"
+        );
+        self.attached = true;
+        Ok(())
+    }
+
+    fn size(&self) -> Option<(u32, u32)> {
+        let view = self.view.as_ref()?;
+        let mut rect = Rect::default();
+        let code = unsafe { (view.v().size)(view.0, &mut rect) };
+        (code == OK).then(|| rect.size()).flatten()
+    }
+
+    fn resizable(&self) -> bool {
+        self.view
+            .as_ref()
+            .is_some_and(|v| unsafe { (v.v().can_resize)(v.0) } == OK)
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        let Some(view) = &self.view else {
+            return;
+        };
+        let mut rect = Rect::new(width, height);
+        unsafe {
+            let code = (view.v().constrain)(view.0, &mut rect);
+            if code != OK || rect.size().is_none() {
+                rect = Rect::new(width, height);
+            }
+            (view.v().on_size)(view.0, &mut rect);
+        }
+    }
+
+    fn timer(&mut self, key: usize) {
+        // Shared, because a handler may unregister itself.
+        unsafe {
+            let handler = Com::<TimerHandler>::share(key as This);
+            (handler.v().on_timer)(handler.0);
+        }
+    }
+
+    fn ready(&mut self, key: usize, fd: RawFd, _: i16) {
+        unsafe {
+            let handler = Com::<EventHandler>::share(key as This);
+            (handler.v().ready)(handler.0, fd);
+        }
+    }
+
+    fn detach(&mut self) {
+        let Some(view) = self.view.take() else {
+            return;
+        };
+        unsafe {
+            // The frame stays until the end: views unregister through it.
+            if std::mem::take(&mut self.attached) {
+                (view.v().removed)(view.0);
+            }
+            (view.v().set_frame)(view.0, null_mut());
+            drop(view);
+            for key in editor::clear() {
+                forget(key as This, 1);
+            }
+        }
+    }
+}
+
 impl Drop for Vst3 {
     fn drop(&mut self) {
+        self.detach();
         self.stop();
         unsafe {
             if let Some((a, b)) = self.links.take() {

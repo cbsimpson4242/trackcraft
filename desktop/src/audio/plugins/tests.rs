@@ -450,3 +450,209 @@ fn arranged_instruments_follow_mute_seek_and_pan() -> Result<()> {
     }
     Ok(())
 }
+
+/// A private X server, so that no window reaches the user's desktop.
+struct Screen(Child);
+impl Screen {
+    /// `None`, with a note, on computers without Xvfb. The editor tests that need
+    /// no window run everywhere.
+    fn open() -> Option<Self> {
+        let server = Command::new("Xvfb")
+            .args(["-displayfd", "1", "-screen", "0", "1024x768x24"])
+            .args(["-nolisten", "tcp"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn();
+        let mut server = match server {
+            Ok(server) => Self(server),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                eprintln!("SKIPPED: Xvfb is not installed");
+                return None;
+            }
+            Err(e) => panic!("{e}"),
+        };
+        let mut number = String::new();
+        let mut byte = [0];
+        let out = server.0.stdout.as_mut().unwrap();
+        while out.read(&mut byte).unwrap() == 1 && byte != *b"\n" {
+            number.push(byte[0] as char);
+        }
+        assert!(!number.is_empty(), "Xvfb did not start");
+        DISPLAY.with(|d| *d.borrow_mut() = Some(format!(":{number}")));
+        Some(server)
+    }
+}
+impl Drop for Screen {
+    fn drop(&mut self) {
+        // Asked politely, it removes its socket and lock file.
+        let group = format!("-{}", self.0.id());
+        let _ = Command::new("kill").args(["-TERM", "--", &group]).status();
+        let _ = self.0.wait();
+    }
+}
+
+const FORMATS: [(&str, &[&str]); 3] = [("clap", &[]), ("vst3", &[]), ("vst3", &["-DSINGLE"])];
+fn editable(dir: &TempDir, kind: &str, mode: u8, flags: &[&str]) -> Result<Plugin> {
+    let mode = format!("-DEDITOR={mode}");
+    let flags = [&[mode.as_str()], flags].concat();
+    Plugin::approve(&build(dir.path(), kind, &flags))
+}
+
+#[test]
+fn editors_return_the_edited_settings() -> Result<()> {
+    let Some(_screen) = Screen::open() else {
+        return Ok(());
+    };
+    // The fixture checks sizes, timers, descriptors and teardown on its own.
+    for (kind, flags) in FORMATS {
+        for (mode, more) in [(1, &[][..]), (7, &[]), (1, &["-DSYNTH=0"])] {
+            let dir = setup();
+            let flags = [flags, more].concat();
+            let plugin = editable(&dir, kind, mode, &flags)?;
+            let mut playing = Host::open(&plugin)?;
+            let edited = plugin.edit()?;
+            assert_eq!(edited.params()[0].value, gain(&plugin, 2.));
+            assert_eq!(edited.params()[0].base, gain(&plugin, 2.));
+            assert_ne!(edited.state, plugin.state);
+            assert_eq!(edited.name(), plugin.name());
+            assert_eq!(edited.instrument(), plugin.instrument());
+            assert!(edited.approved());
+            // The instance that plays keeps its settings until it is replaced.
+            if !plugin.instrument() {
+                let mut pcm = signal(64);
+                playing.process(&mut pcm)?;
+                assert_eq!(pcm, signal(64));
+                Host::open(&edited)?.process(&mut pcm)?;
+                assert_eq!(pcm, scaled(&signal(64), 2.));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_starts_from_unsaved_parameters() -> Result<()> {
+    let Some(_screen) = Screen::open() else {
+        return Ok(());
+    };
+    for (kind, flags) in FORMATS {
+        let dir = setup();
+        let mut plugin = editable(&dir, kind, 5, flags)?;
+        plugin.set(7, gain(&plugin, 0.5))?;
+        let mut host = Host::launch(&plugin, true)?;
+        host.show("Two\nlines and \u{e9}")?;
+        // A second window for one instance is refused.
+        assert!(host.show("again").is_err());
+
+        let mut host = Host::launch(&plugin, true)?;
+        host.show("")?;
+        host.link.request(helper::DETACH, &[], OPEN_TIMEOUT)?;
+        host.process(&mut [0.; 2])?;
+        let edited = host.snapshot(plugin.path.clone(), plugin.id.clone(), plugin.name())?;
+        assert_eq!(edited.params()[0].base, gain(&plugin, 0.5));
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_has_no_time_limit() -> Result<()> {
+    let Some(_screen) = Screen::open() else {
+        return Ok(());
+    };
+    let dir = setup();
+    let plugin = editable(&dir, "clap", 6, &[])?;
+    let start = Instant::now();
+    assert_eq!(plugin.edit()?.params()[0].value, gain(&plugin, 2.));
+    assert!(start.elapsed() > OPEN_TIMEOUT);
+    Ok(())
+}
+
+fn stuck_editor(mode: u8) -> Result<()> {
+    let Some(_screen) = Screen::open() else {
+        return Ok(());
+    };
+    for kind in ["clap", "vst3"] {
+        let dir = setup();
+        let plugin = editable(&dir, kind, mode, &[])?;
+        let start = Instant::now();
+        let error = format!("{:#}", plugin.edit().unwrap_err());
+        assert!(error.contains("in time"), "{error}");
+        assert!(start.elapsed() < OPEN_TIMEOUT * 2);
+        Host::open(&plugin)?.process(&mut signal(4))?;
+    }
+    Ok(())
+}
+#[test]
+fn an_editor_stuck_while_opening_is_ended() -> Result<()> {
+    stuck_editor(3)
+}
+#[test]
+fn an_editor_stuck_while_closing_is_ended() -> Result<()> {
+    stuck_editor(4)
+}
+
+#[test]
+fn failing_editors_are_contained() -> Result<()> {
+    let Some(_screen) = Screen::open() else {
+        return Ok(());
+    };
+    for kind in ["clap", "vst3"] {
+        for (mode, message) in [(2, "crashed"), (8, "cannot show its editor")] {
+            let dir = setup();
+            let plugin = editable(&dir, kind, mode, &[])?;
+            let error = format!("{:#}", plugin.edit().unwrap_err());
+            assert!(error.contains(message), "{error}");
+            Host::open(&plugin)?.process(&mut signal(4))?;
+        }
+        let dir = setup();
+        let plugin = Plugin::approve(&build(dir.path(), kind, &[]))?;
+        let error = format!("{:#}", plugin.edit().unwrap_err());
+        assert!(error.contains("has no editor"), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_open_editor_ends_with_its_connection() -> Result<()> {
+    let Some(_screen) = Screen::open() else {
+        return Ok(());
+    };
+    for kind in ["clap", "vst3"] {
+        let dir = setup();
+        let plugin = editable(&dir, kind, 5, &[])?;
+        let mut host = Host::launch(&plugin, true)?;
+        host.show("Gain")?;
+        let end = Instant::now() + BLOCK_TIMEOUT;
+        host.link.write(&[helper::RUN, 0, 0, 0, 0], end)?;
+        thread::sleep(Duration::from_millis(200));
+        assert!(host.link.child.try_wait()?.is_none());
+        // Checks for an orderly exit, which includes the editor's teardown.
+        drop(host);
+    }
+    Ok(())
+}
+
+#[test]
+fn editors_need_approval_a_display_and_an_editing_process() -> Result<()> {
+    for kind in ["clap", "vst3"] {
+        let dir = setup();
+        let plugin = editable(&dir, kind, 1, &[])?;
+        let error = format!("{:#}", plugin.edit().unwrap_err());
+        // Which one depends on the computer.
+        assert!(
+            error.contains("X11 display") || error.contains("libX11"),
+            "{error}"
+        );
+        for op in [helper::EDIT, helper::RUN] {
+            let mut host = Host::open(&plugin)?;
+            let error = host.link.request(op, &[], BLOCK_TIMEOUT).unwrap_err();
+            assert!(error.to_string().contains("editing"), "{error}");
+        }
+        plugin.revoke()?;
+        let error = format!("{:#}", plugin.edit().unwrap_err());
+        assert!(error.contains("not approved"), "{error}");
+    }
+    Ok(())
+}

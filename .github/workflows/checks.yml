@@ -10,7 +10,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libasound2-dev libsdl2-dev libgl-dev libfontconfig1-dev libfreetype-dev fonts-dejavu-core
+      - run: sudo apt-get update && sudo apt-get install -y xvfb ffmpeg libasound2-dev libsdl2-dev libgl-dev libfontconfig1-dev libfreetype-dev fonts-dejavu-core
       - run: python3 package.py
       - run: python3 -m unittest discover -s tools/tests -v
       - run: cargo test --locked --manifest-path native/Cargo.toml

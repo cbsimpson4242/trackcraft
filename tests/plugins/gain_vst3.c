@@ -5,7 +5,9 @@
  * -DHANG spins once the normalized gain is above 0.75. -DSYNTH=0 makes an
  * instrument without audio input: every held key adds its velocity times the
  * gain on the left, and that times key / 128 on the right. It keeps its keys
- * when it is deactivated. -DSYNTH=1 adds a mono audio input. */
+ * when it is deactivated. -DSYNTH=1 adds a mono audio input. -DEDITOR adds an
+ * editor, see editor.h. */
+#define _GNU_SOURCE
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -146,6 +148,36 @@ typedef struct { BASE
     int32_t (*getEvent)(void *, int32_t, Event *);
     int32_t (*addEvent)(void *, Event *);
 } EventsV;
+typedef struct { int32_t left, top, right, bottom; } Rect;
+typedef struct { BASE
+    int32_t (*isPlatformTypeSupported)(void *, const char *);
+    int32_t (*attached)(void *, void *, const char *);
+    int32_t (*removed)(void *);
+    int32_t (*onWheel)(void *, float);
+    int32_t (*onKeyDown)(void *, uint16_t, int16_t, int16_t);
+    int32_t (*onKeyUp)(void *, uint16_t, int16_t, int16_t);
+    int32_t (*getSize)(void *, Rect *);
+    int32_t (*onSize)(void *, Rect *);
+    int32_t (*onFocus)(void *, uint8_t);
+    int32_t (*setFrame)(void *, void *);
+    int32_t (*canResize)(void *);
+    int32_t (*checkSizeConstraint)(void *, Rect *);
+} ViewV;
+typedef struct { BASE int32_t (*resizeView)(void *, void *, Rect *); } FrameV;
+typedef struct { BASE
+    int32_t (*registerEventHandler)(void *, void *, int);
+    int32_t (*unregisterEventHandler)(void *, void *);
+    int32_t (*registerTimer)(void *, void *, uint64_t);
+    int32_t (*unregisterTimer)(void *, void *);
+} LoopV;
+typedef struct { BASE void (*onFDIsSet)(void *, int); } EventHandlerV;
+typedef struct { BASE void (*onTimer)(void *); } TimerHandlerV;
+typedef struct { BASE
+    int32_t (*beginEdit)(void *, uint32_t);
+    int32_t (*performEdit)(void *, uint32_t, double);
+    int32_t (*endEdit)(void *, uint32_t);
+    int32_t (*restartComponent)(void *, int32_t);
+} HandlerV;
 #ifdef SYNTH
 #define INPUTS SYNTH
 #else
@@ -160,7 +192,7 @@ static void need(int ok) { if (!ok) abort(); }
 /* One object type serves both classes; `edit` tells them apart. */
 struct object {
     const ComponentV *component; const ProcessorV *processor; const ControllerV *controller; const ConnectionV *connection;
-    int refs, edit, ready, active, greeted, listening; void *host, *peer; double gain, own, held[128];
+    int refs, edit, ready, active, greeted, listening; void *host, *peer, *handler; double gain, own, held[128];
 };
 #define FROM(field, p) ((struct object *)((char *)(p) - offsetof(struct object, field)))
 
@@ -319,8 +351,98 @@ static double e_plain(void *p, uint32_t id, double v) { (void)p; (void)id; retur
 static double e_normal(void *p, uint32_t id, double v) { (void)p; (void)id; return v / 4; }
 static double e_get(void *p, uint32_t id) { (void)id; return FROM(controller, p)->gain; }
 static int32_t e_set(void *p, uint32_t id, double v) { if (id != 7) return 2; FROM(controller, p)->gain = v; return 0; }
-static int32_t e_handler(void *p, void *h) { (void)p; (void)h; return 0; }
+static int32_t e_handler(void *p, void *h) { FROM(controller, p)->handler = h; return 0; }
+#ifdef EDITOR
+#include "editor.h"
+static const uid view_id = UID(0x5BC32507u, 0xD06049EAu, 0xA6151B52u, 0x2B755B29u), frame_id = UID(0x367FAF01u, 0xAFA94693u, 0x8D4DA2A0u, 0xED0882A3u),
+    loop_id = UID(0x18C35366u, 0x97764F1Au, 0x9C5B8385u, 0x7A871389u), fd_id = UID(0x561E65C9u, 0x13A0496Fu, 0x813A2C35u, 0x654D7983u),
+    timer_id = UID(0x10BDD94Fu, 0x41424774u, 0x821FAD8Fu, 0xECA72CA9u);
+struct view { const ViewV *view; const EventHandlerV *fd; const TimerHandlerV *timer, *idle; int refs; struct object *owner; void *frame, *loop; struct editor editor; };
+#define VIEW(field, p) ((struct view *)((char *)(p) - offsetof(struct view, field)))
+static uint32_t v_drop(struct view *v) {
+    int left = --v->refs;
+    if (!left) { need(!v->frame && !v->loop); struct object *o = v->owner; free(v); release(o); }
+    return left;
+}
+#define VIEW_REFS(field, id_) \
+    static int32_t field##_query(void *p, const uid id, void **out) { \
+        int ok = !memcmp(id, unknown_id, 16) || !memcmp(id, id_, 16); \
+        *out = ok ? p : NULL; VIEW(field, p)->refs += ok; return ok ? 0 : -1; } \
+    static uint32_t field##_add(void *p) { return ++VIEW(field, p)->refs; } \
+    static uint32_t field##_release(void *p) { return v_drop(VIEW(field, p)); }
+VIEW_REFS(view, view_id) VIEW_REFS(fd, fd_id) VIEW_REFS(timer, timer_id) VIEW_REFS(idle, timer_id)
+
+static int editor_resize(struct editor *e, unsigned width, unsigned height) {
+    struct view *v = VIEW(editor, e);
+    int before = e->resized;
+    Rect r = {0, 0, (int32_t)width, (int32_t)height};
+    if (V(FrameV, v->frame)->resizeView(v->frame, &v->view, &r)) return 0;
+    /* The host answers before it returns. */
+    need(e->resized == before + 1 && e->width == width && e->height == height);
+    return 1;
+}
+static void editor_gain(struct editor *e) {
+    struct object *o = VIEW(editor, e)->owner;
+    need(o->handler != NULL);
+    o->gain = .5;
+    need(!V(HandlerV, o->handler)->beginEdit(o->handler, 7) && !V(HandlerV, o->handler)->performEdit(o->handler, 7, .5) && !V(HandlerV, o->handler)->endEdit(o->handler, 7));
+}
+static void fd_ready(void *p, int fd) { editor_ready(&VIEW(fd, p)->editor, fd); }
+static const EventHandlerV fd_v = {fd_query, fd_add, fd_release, fd_ready};
+static void timer_tick(void *p) { editor_tick(&VIEW(timer, p)->editor); }
+static const TimerHandlerV timer_v = {timer_query, timer_add, timer_release, timer_tick};
+/* Fires once: a removed timer stays silent. */
+static void idle_tick(void *p) { struct view *v = VIEW(idle, p); need(!V(LoopV, v->loop)->unregisterTimer(v->loop, p) && V(LoopV, v->loop)->unregisterTimer(v->loop, p)); }
+static const TimerHandlerV idle_v = {idle_query, idle_add, idle_release, idle_tick};
+
+static int32_t v_supported(void *p, const char *type) { (void)p; return strcmp(type, "X11EmbedWindowID") != 0; }
+static int32_t v_attached(void *p, void *window, const char *type) {
+    struct view *v = VIEW(view, p);
+    need(v->frame && !v->loop && !v_supported(p, type));
+    if (!editor_attach(&v->editor, (XID)(uintptr_t)window)) return 1;
+    void *same = NULL;
+    need(!V(UnknownV, v->frame)->queryInterface(v->frame, frame_id, &same) && same == v->frame);
+    V(UnknownV, same)->release(same);
+    need(!V(UnknownV, v->frame)->queryInterface(v->frame, loop_id, &v->loop));
+    const LoopV *l = V(LoopV, v->loop);
+    need(l->registerEventHandler(v->loop, &v->fd, -1) && !l->registerEventHandler(v->loop, &v->fd, v->editor.pipe[0]));
+    need(!l->registerTimer(v->loop, &v->timer, 10) && !l->registerTimer(v->loop, &v->idle, 1));
+    need(v->refs == 4);
+    return 0;
+}
+static int32_t v_removed(void *p) {
+    struct view *v = VIEW(view, p);
+    const LoopV *l = V(LoopV, v->loop);
+    need(v->frame != NULL);
+    /* The timer is left behind on purpose; the host has to release it. */
+    need(!l->unregisterEventHandler(v->loop, &v->fd) && l->unregisterEventHandler(v->loop, &v->fd));
+    V(UnknownV, v->loop)->release(v->loop);
+    v->loop = NULL;
+    editor_destroy(&v->editor);
+    return 0;
+}
+static int32_t v_wheel(void *p, float d) { (void)p; (void)d; return 1; }
+static int32_t v_key(void *p, uint16_t k, int16_t c, int16_t m) { (void)p; (void)k; (void)c; (void)m; return 1; }
+static int32_t v_size(void *p, Rect *r) { struct editor *e = &VIEW(view, p)->editor; *r = (Rect){0, 0, (int32_t)e->width, (int32_t)e->height}; return 0; }
+static int32_t v_on_size(void *p, Rect *r) { editor_on_size(&VIEW(view, p)->editor, (unsigned)(r->right - r->left), (unsigned)(r->bottom - r->top)); return 0; }
+static int32_t v_focus(void *p, uint8_t on) { (void)p; (void)on; return 0; }
+static int32_t v_frame(void *p, void *f) { VIEW(view, p)->frame = f; return 0; }
+static int32_t v_can(void *p) { (void)p; return EDITOR == 7; }
+static int32_t v_limit(void *p, Rect *r) { (void)p; (void)r; return 3; }
+static const ViewV view_v = {view_query, view_add, view_release, v_supported, v_attached, v_removed, v_wheel, v_key, v_key, v_size, v_on_size, v_focus, v_frame, v_can, v_limit};
+static void *e_view(void *p, const char *n) {
+    need(!strcmp(n, "editor"));
+    struct view *v = calloc(1, sizeof *v);
+    v->view = &view_v; v->fd = &fd_v; v->timer = &timer_v; v->idle = &idle_v;
+    v->refs = 1;
+    v->owner = FROM(controller, p);
+    v->owner->refs++;
+    editor_prepare(&v->editor);
+    return &v->view;
+}
+#else
 static void *e_view(void *p, const char *n) { (void)p; (void)n; return NULL; }
+#endif
 static const ControllerV controller_v = {controller_query, controller_add, controller_release, e_initialize, e_terminate, e_follow, e_set_state, e_get_state, e_count, e_info, e_text, e_value, e_plain, e_normal, e_get, e_set, e_handler, e_view};
 
 static int32_t n_connect(void *p, void *other) {

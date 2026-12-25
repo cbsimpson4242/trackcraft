@@ -7,7 +7,10 @@ use crate::{
 
 #[derive(Default)]
 pub(super) struct MixState {
-    pub pending: Option<JoinHandle<Result<Plugin>>>,
+    pub pending: Option<JoinHandle<Result<Vec<Plugin>>>>,
+    editing: Option<(std::sync::Arc<session::Media>, Plugin)>,
+    classes: Vec<Plugin>,
+    class: usize,
     target: (u64, usize),
     candidates: Vec<PathBuf>,
     pick: usize,
@@ -22,33 +25,88 @@ fn index(x: usize, d: i32, n: usize) -> usize {
 }
 impl Studio {
     pub(super) fn mix_tick(&mut self) -> Result<()> {
-        if self.mix.pending.as_ref().is_some_and(|h| h.is_finished()) {
-            let plugin = self
-                .mix
-                .pending
-                .take()
-                .unwrap()
-                .join()
-                .map_err(|_| anyhow::anyhow!("Scan stopped"))??;
-            ensure!(
-                self.mix.target == (self.now.id, self.now.track)
-                    && !self.live.running
-                    && !self.recording()
-                    && !self.midi_recording()
-                    && self.drag.is_none(),
-                "Approved. Track changed, insert skipped"
-            );
-            ensure!(
-                !plugin.instrument() || self.now.session.tracks[self.now.track].sequence().is_ok(),
-                "Create a MIDI sequence before inserting an instrument"
-            );
-            self.mix.param = 0;
-            self.change(|s, i, _| {
-                s.tracks[i].lane.plugin = Some(plugin);
-                s.tracks[i].lane.bypass = false;
-                Ok(())
-            })?;
+        if self.live.running
+            || self.recording()
+            || self.midi_recording()
+            || self.drag.is_some()
+            || !self.mix.pending.as_ref().is_some_and(|h| h.is_finished())
+        {
+            return Ok(());
         }
+        let edit = self.mix.editing.take();
+        let mut list = self
+            .mix
+            .pending
+            .take()
+            .unwrap()
+            .join()
+            .map_err(|_| anyhow::anyhow!("Plug-in worker stopped"))??;
+        let (id, track) = self.mix.target;
+        if let Some((media, old)) = edit {
+            let mut candidates = self.now.session.tracks.iter().enumerate().filter(|(_, t)| {
+                std::sync::Arc::ptr_eq(&media, &t.media) && t.lane.plugin.as_ref() == Some(&old)
+            });
+            let index = candidates
+                .next()
+                .context("Insert changed while its editor was open. Current settings kept")?
+                .0;
+            ensure!(
+                candidates.next().is_none(),
+                "Ambiguous insert. Current settings kept"
+            );
+            let edited = list.pop().context("Editor returned no settings")?;
+            if edited != old {
+                self.change(|s, _, _| {
+                    s.tracks[index].lane.plugin = Some(edited);
+                    Ok(())
+                })?;
+                self.status = "Plug-in settings applied   •   Ctrl+Z to undo".into();
+            }
+        } else {
+            ensure!(
+                id == self.now.id && track < self.now.session.tracks.len(),
+                "Approved. Project changed, insert skipped"
+            );
+            self.mix.classes = list;
+            let midi = self.now.session.tracks[track].sequence().is_ok();
+            let index = self
+                .mix
+                .classes
+                .iter()
+                .position(|p| p.instrument() == midi)
+                .unwrap_or(0);
+            self.apply_class(track, index)?;
+        }
+        Ok(())
+    }
+    fn apply_class(&mut self, track: usize, index: usize) -> Result<()> {
+        let plugin = self
+            .mix
+            .classes
+            .get(index)
+            .context("Trust and run a plug-in file first")?
+            .clone();
+        ensure!(
+            !plugin.instrument() || self.now.session.tracks[track].sequence().is_ok(),
+            "Create a MIDI sequence before inserting an instrument"
+        );
+        self.mix.param = 0;
+        self.mix.class = index;
+        let label = plugin.name();
+        self.change(|s, _, _| {
+            s.tracks[track].lane.plugin = Some(plugin);
+            s.tracks[track].lane.bypass = false;
+            Ok(())
+        })?;
+        self.status = if self.mix.classes.len() > 1 {
+            format!(
+                "{label}   •   Class {} of {}   •   Right-click Trust & run to change",
+                index + 1,
+                self.mix.classes.len()
+            )
+        } else {
+            format!("Inserted {label}")
+        };
         Ok(())
     }
     pub(super) fn mix_tools(&self) -> Vec<Tool> {
@@ -121,7 +179,12 @@ impl Studio {
                 tool("Add", "Filter", "+", false),
                 tool("Add", "Drive", "+", false),
                 tool("Add", "Delay", "+", false),
-                tool("Add", "Plugin path", "Show", false),
+                tool(
+                    "Add",
+                    "Editor / path",
+                    if m.editing.is_some() { "Open" } else { "Show" },
+                    m.editing.is_some(),
+                ),
             ]);
         } else {
             let points = if m.pan { &l.pan_curve } else { &l.automation };
@@ -239,6 +302,13 @@ impl Studio {
                     .get(m.pick)
                     .context("Find plugins first")?
                     .clone();
+                if d < 0
+                    && m.classes.len() > 1
+                    && m.classes[0].path() == std::fs::canonicalize(&path)?
+                {
+                    let n = index(m.class, 1, m.classes.len());
+                    return self.apply_class(self.now.track, n);
+                }
                 if m.confirm.take().as_ref() != Some(&path) {
                     self.status = format!(
                         "Runs with your permissions. Confirm only if trusted • {}",
@@ -247,7 +317,7 @@ impl Studio {
                     m.confirm = Some(path);
                 } else {
                     m.target = (self.now.id, self.now.track);
-                    m.pending = Some(std::thread::spawn(move || Plugin::approve(&path)));
+                    m.pending = Some(std::thread::spawn(move || Plugin::approve_all(&path)));
                     self.status = "Checking plugin in a helper process…".into();
                 }
             }
@@ -259,6 +329,23 @@ impl Studio {
                 )
             }
             (true, 8) => m.device = index(dev, d, l.chain.len()),
+            (true, 15) if d > 0 => {
+                ensure!(
+                    m.pending.is_none(),
+                    "Close the plug-in editor or wait for scanning"
+                );
+                let plugin = l.plugin.clone().context("Insert a plug-in first")?;
+                ensure!(
+                    plugin.approved(),
+                    "Review and approve this file before editing"
+                );
+                m.editing = Some((
+                    self.now.session.tracks[self.now.track].media.clone(),
+                    plugin.clone(),
+                ));
+                m.pending = Some(std::thread::spawn(move || plugin.edit().map(|p| vec![p])));
+                self.status = "Close the plug-in window to apply edits".into();
+            }
             (true, 15) => {
                 self.status = l
                     .plugin
