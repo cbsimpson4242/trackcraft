@@ -256,6 +256,7 @@ mod tests {
             frame: 0,
             slot: Some(0),
             track: 0,
+            ..Default::default()
         });
         app.cursor = len + 12;
         app.finish_launch()?;

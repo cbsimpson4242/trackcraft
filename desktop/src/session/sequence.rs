@@ -235,6 +235,36 @@ impl Sequence {
         let scale = RATE as f64 * 60. / (self.bpm as f64 * PPQ as f64);
         (((tick - tick % pair) as f64 + warped) * scale).round() as u64
     }
+    /// The inverse of `frame`, between ticks.
+    pub(crate) fn tick_at(&self, frame: u64, swing: u8) -> f64 {
+        let scale = RATE as f64 * 60. / (self.bpm as f64 * PPQ as f64);
+        let (at, half) = (frame as f64 / scale, STEP as f64);
+        let s = swing as f64 / 100.;
+        let p = at % (half * 2.);
+        let late = half * (1. + s);
+        let even = if p < late {
+            p / (1. + s)
+        } else {
+            half + (p - late) / (1. - s)
+        };
+        at - p + even
+    }
+    /// Notes that sound between two ticks, counted from the first one.
+    pub(super) fn part(&self, from: u32, to: u32) -> Vec<Note> {
+        let sounding = |n: &&Note| n.tick < to && n.tick + n.len > from;
+        self.notes
+            .iter()
+            .filter(sounding)
+            .map(|n| {
+                let start = n.tick.max(from);
+                Note {
+                    tick: start - from,
+                    len: (n.tick + n.len).min(to) - start,
+                    ..*n
+                }
+            })
+            .collect()
+    }
 }
 
 #[derive(PartialEq)]
@@ -565,6 +595,48 @@ fn patch(
     }))
 }
 
+impl Track {
+    /// Add bars behind the last one with notes counted from their start, and
+    /// return the first new frame. Clips keep their place and sound the same.
+    /// Only the new part is rendered, to the samples a full render would give.
+    pub(super) fn extend(&mut self, bars: u32, notes: Vec<Note>) -> Result<u64> {
+        let before = self.sequence()?;
+        let mut after = before.clone();
+        after.bars += bars;
+        ensure!(after.bars <= MAX_BARS, "This track holds {MAX_BARS} bars");
+        let base = before.ticks();
+        after.notes.extend(notes.into_iter().map(|n| Note {
+            tick: base + n.tick,
+            ..n
+        }));
+        after.tidy();
+        let (voice, swing) = (self.lane.voice, self.lane.swing);
+        let source = match before.sample {
+            Some(s) => read_frames(&self.media.path, before.frames(), s.len)?,
+            None => vec![],
+        };
+        let old = before.frames();
+        if self.lane.sequence.is_none() {
+            // A classic pattern becomes a sequence, as with any longer edit.
+            let name = self.lane.name.clone();
+            self.media = render(name, after.clone(), voice, swing, &source)?.media;
+        } else {
+            let strikes = strikes(&after, swing, &source)?;
+            // Notes that rang into the old end may now ring on past it.
+            let cut = old.saturating_sub(480) / BLOCK * BLOCK;
+            let span = (cut, after.frames());
+            let media = launcher::splice(&self.media, cut, |write| {
+                synthesize(&after, voice, &source, &strikes, span, &mut *write)?;
+                source.iter().try_for_each(|x| write(*x))
+            })?;
+            self.media = Arc::new(media);
+        }
+        self.lane.sequence = Some(after);
+        self.lane.notes.clear();
+        Ok(old)
+    }
+}
+
 /// `source` is interleaved 48 kHz stereo and must match `seq.sample`.
 pub fn sequence_track(
     name: String,
@@ -635,6 +707,12 @@ impl Track {
         );
         let bpm = (RATE as f64 * 240. / self.media.frames as f64).round() as u32;
         Ok(Sequence::from_bar(bpm, &self.lane.notes))
+    }
+    /// Left channel of part of the track's audio.
+    #[cfg(test)]
+    pub fn excerpt_frames(&self, from: u64, len: u64) -> Result<Vec<f32>> {
+        let data = read_frames(&self.media.path, from, len)?;
+        Ok(data.into_iter().step_by(2).collect())
     }
     /// Copy a clip as sampler source, including its fades.
     pub fn excerpt(&self, clip: usize) -> Result<Vec<f32>> {

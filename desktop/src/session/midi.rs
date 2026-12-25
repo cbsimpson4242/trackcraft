@@ -257,6 +257,13 @@ impl Recorder {
         }
         Ok(())
     }
+    /// No key or pedal holds a note now.
+    pub fn idle(&self) -> bool {
+        self.held.is_empty()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.held.is_empty() && self.notes.is_empty()
+    }
     /// End held notes and return (channel, note) in time order.
     pub fn finish(mut self, tick: u32) -> Vec<(u8, Note)> {
         self.close(tick, |_| true);
@@ -454,6 +461,45 @@ pub fn write_sequence(path: &Path, seq: &Sequence) -> Result<()> {
     })
 }
 
+/// Transport of another device. A tick is a 24th of a beat, and positions
+/// count sixteenth notes from the start of the song.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beat {
+    Tick,
+    Start,
+    Continue,
+    Stop,
+    Position(u16),
+}
+/// Picks the transport out of the same byte stream. Realtime bytes may stand
+/// between any others.
+#[derive(Default)]
+struct Wire {
+    /// Data bytes of a song position still to come, and the first of them.
+    left: u8,
+    low: u8,
+}
+impl Wire {
+    fn feed(&mut self, byte: u8) -> Option<Beat> {
+        match byte {
+            0xF8 => return Some(Beat::Tick),
+            0xFA => return Some(Beat::Start),
+            0xFB => return Some(Beat::Continue),
+            0xFC => return Some(Beat::Stop),
+            0xF9.. => {}
+            0xF2 => self.left = 2,
+            0x80.. => self.left = 0,
+            _ if self.left == 2 => (self.low, self.left) = (byte, 1),
+            _ if self.left == 1 => {
+                self.left = 0;
+                return Some(Beat::Position((byte as u16) << 7 | self.low as u16));
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
 /// Raw MIDI byte stream with running status and interleaved realtime bytes.
 #[derive(Default)]
 struct Parser {
@@ -536,6 +582,7 @@ pub fn midi_inputs() -> Vec<PathBuf> {
 pub struct MidiInput {
     pub name: String,
     events: Receiver<(Instant, LiveMidi)>,
+    beats: Receiver<(Instant, Beat)>,
     stop: Arc<AtomicBool>,
     lost: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -567,6 +614,7 @@ impl MidiInput {
     /// `port` must never block. No data may read as WouldBlock or zero bytes.
     pub fn start(name: String, mut port: impl Read + Send + 'static) -> Result<Self> {
         let (tx, events) = sync_channel(4096);
+        let (pulse, beats) = sync_channel(4096);
         let stop = Arc::new(AtomicBool::new(false));
         let lost = Arc::new(AtomicBool::new(false));
         let (quit, full) = (stop.clone(), lost.clone());
@@ -574,12 +622,17 @@ impl MidiInput {
             .name("midi-input".into())
             .spawn(move || {
                 let mut parser = Parser::default();
+                let mut wire = Wire::default();
                 let mut buf = [0; 256];
                 while !quit.load(Relaxed) {
                     match port.read(&mut buf) {
                         Ok(0) => std::thread::sleep(Duration::from_millis(2)),
                         Ok(n) => {
                             let now = Instant::now();
+                            for beat in buf[..n].iter().filter_map(|&b| wire.feed(b)) {
+                                // Nobody may be following. Old ones do not matter.
+                                let _ = pulse.try_send((now, beat));
+                            }
                             for m in buf[..n].iter().filter_map(|&b| parser.feed(b)) {
                                 if tx.try_send((now, m)).is_err() {
                                     full.store(true, Relaxed);
@@ -597,6 +650,7 @@ impl MidiInput {
         Ok(Self {
             name,
             events,
+            beats,
             stop,
             lost,
             worker: Some(worker),
@@ -604,6 +658,10 @@ impl MidiInput {
     }
     pub fn drain(&self) -> Vec<(Instant, LiveMidi)> {
         self.events.try_iter().take(4096).collect()
+    }
+    /// Transport messages of another device since the last call.
+    pub fn beats(&self) -> Vec<(Instant, Beat)> {
+        self.beats.try_iter().collect()
     }
     pub fn connected(&self) -> bool {
         self.worker.as_ref().is_some_and(|w| !w.is_finished())
@@ -668,6 +726,27 @@ mod tests {
         std::fs::write(&path, b"invalid")?;
         assert!(read_sequence(&path, 97).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn transport_is_found_between_and_inside_other_messages() {
+        let mut wire = Wire::default();
+        let bytes = [
+            0xfa, 0xf8, 0x90, 60, 0xf8, 100, 0xf2, 5, 0xf8, 2, 0xfb, 0xf2, 9, 0x80, 60, 0, 0xfc,
+            0xfe, 7,
+        ];
+        let found: Vec<_> = bytes.iter().filter_map(|&b| wire.feed(b)).collect();
+        use Beat::*;
+        let want = [
+            Start,
+            Tick,
+            Tick,
+            Tick,
+            Position(2 * 128 + 5),
+            Continue,
+            Stop,
+        ];
+        assert_eq!(found, want);
     }
 
     #[test]

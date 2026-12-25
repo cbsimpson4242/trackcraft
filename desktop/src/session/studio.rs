@@ -59,7 +59,10 @@ impl Lane {
     }
     pub(super) fn valid_studio_settings(&self) -> bool {
         self.follow <= 2
-            && self.slots.as_ref().is_none_or(|bank| bank.len() <= 16)
+            && self
+                .slots
+                .as_ref()
+                .is_none_or(|bank| bank.len() <= launcher::MAX_SCENES)
             && self.chain.len() <= 8
             && self.chain.iter().all(Device::valid)
             && (0.0..=1.).contains(&self.depth)
@@ -75,23 +78,14 @@ impl Lane {
 
 impl Session {
     pub fn set_slot(&mut self, track: usize, slot: usize, clip: Option<usize>) -> Result<()> {
-        ensure!(slot < 16, "Choose a slot from 1 to 16");
-        let lane = &mut self.tracks.get_mut(track).context("Choose a track")?.lane;
+        let lane = &self.tracks.get(track).context("Choose a track")?.lane;
         let entry = clip
             .map(|i| {
-                lane.clips
-                    .get(i)
-                    .cloned()
-                    .context("Select a clip on this track")
+                let clip = lane.clips.get(i).cloned();
+                clip.context("Select a clip on this track")
             })
             .transpose()?;
-        // Freeze the other slots on the first manual edit. Never alter placements.
-        let bank = lane
-            .slots
-            .get_or_insert_with(|| lane.clips.iter().take(16).cloned().map(Some).collect());
-        bank.resize(16, None);
-        bank[slot] = entry;
-        Ok(())
+        self.put_slot(track, slot, entry)
     }
 
     pub fn revoice(

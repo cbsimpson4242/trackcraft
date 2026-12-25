@@ -46,8 +46,17 @@ impl Notes {
             }
         });
     }
+    /// Follow a track whose notes have changed. What sounds now goes on.
+    pub fn follow(&mut self, next: Self) {
+        self.notes = next.notes;
+    }
     pub fn clip(&mut self, c: &session::Clip, start: u64, stop: u64, offset: u64) -> Result<()> {
-        let chase = self.chase == Some(start) || offset == c.offset;
+        self.span((c.offset, c.offset + c.len), start, stop, offset)
+    }
+    /// Play frames from source frame `offset` on. Notes are held up to the end
+    /// of `bounds`, and ones that already sound are struck at its start.
+    pub fn span(&mut self, bounds: (u64, u64), start: u64, stop: u64, offset: u64) -> Result<()> {
+        let chase = self.chase == Some(start) || offset == bounds.0;
         let first = if chase {
             0
         } else {
@@ -61,7 +70,7 @@ impl Notes {
                 continue;
             }
             let frame = start + on.saturating_sub(offset);
-            let end = start + (off.min(c.offset + c.len) - offset);
+            let end = start + (off.min(bounds.1) - offset);
             ensure!(
                 self.events.len() < 8192 && self.held.len() < 8192,
                 "Too many simultaneous note events"
