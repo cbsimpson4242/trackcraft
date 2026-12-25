@@ -254,7 +254,7 @@ fn run() -> Result<()> {
                     ..
                 } => {
                     if let Some(a) = shortcut(k, m) {
-                        app.action(a)
+                        app.keyboard(a)
                     } else {
                         Ok(())
                     }

@@ -684,6 +684,32 @@ impl Studio {
         self.status = "Track added".into();
         Ok(())
     }
+    pub fn keyboard(&mut self, a: Action) -> Result<()> {
+        let i = self.now.track;
+        let slot = self.live.slot;
+        let a = match (self.tab, a) {
+            (Tab::Tools(9), Previous) => Bank(-1),
+            (Tab::Tools(9), Next) => Bank(1),
+            (Tab::Tools(9), Activate(d)) if d < 0 => Scene(slot),
+            (Tab::Tools(9), Activate(_)) => Matrix(i, slot),
+            (Tab::Tools(9), Delete) => {
+                self.release()?;
+                return self.matrix(Matrix(i, slot), true);
+            }
+            (Tab::Tools(9), Focus(d)) if !self.now.session.tracks.is_empty() => {
+                let track =
+                    (i as i32 + d).rem_euclid(self.now.session.tracks.len() as i32) as usize;
+                self.first = self.first.min(track).max(track.saturating_sub(5));
+                Select(track)
+            }
+            (Tab::Tools(10), Focus(_)) => AutoPan,
+            (Tab::Tools(10), Activate(d)) if d < 0 => AutoShape,
+            (Tab::Tools(10), Activate(_)) => WriteMode,
+            (Tab::Tools(10), Delete) => anyhow::bail!("Right-click a point to remove it"),
+            _ => a,
+        };
+        self.action(a)
+    }
     pub fn action(&mut self, a: Action) -> Result<()> {
         ensure!(
             !self.live.running

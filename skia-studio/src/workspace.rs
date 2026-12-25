@@ -7,6 +7,11 @@ use crate::{
 };
 use std::borrow::Cow;
 
+#[path = "workspace/curve.rs"]
+mod curve;
+#[path = "workspace/launcher.rs"]
+mod launcher;
+
 const INK: u32 = 0x070708;
 const WELL: u32 = 0x0C0C0E;
 const BASE: u32 = 0x121214;
@@ -41,6 +46,9 @@ const ARRANGE_MIN: f32 = 326.;
 /// Zero-based page opened by F4 and by F8.
 const MIDI: usize = 3;
 const HELP: usize = 7;
+/// Graphical pages opened by F10 and F11.
+const LAUNCHER: usize = 9;
+const CURVE: usize = 10;
 const START: &str = "Ctrl+I imports audio, R records, F4 opens MIDI, 3 shows notes.";
 const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -1798,7 +1806,7 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     d.rect(0., y, w, 1., 0., 0x3A3A3F);
     d.rect(0., y + 30., w, 1., 0., INK);
     let end = tabs(d, v, w, y);
-    if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer) {
+    if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer && w - end > 88.) {
         let mut label = t.lane.name.clone();
         let count = t.lane.chain.len();
         if v.tab == Tab::Devices && count > 3 {
@@ -1873,6 +1881,11 @@ fn card(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, title: &str) {
     d.bold(x + 10., y + 13., 11., &title, TEXT);
 }
 fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
+    match page {
+        LAUNCHER => return launcher::draw(d, v, w, y, h),
+        CURVE => return curve::draw(d, v, w, y, h),
+        _ => {}
+    }
     if v.tools.is_empty() {
         if page == HELP {
             shortcuts(d, w, y, h);
@@ -1970,7 +1983,7 @@ fn shortcuts(d: &mut Draw<'_>, w: f32, y: f32, h: f32) {
                 ("1 to 3", "Main panels"),
                 ("3", "Notes grid"),
                 ("F4", "MIDI tools"),
-                ("F1 to F9", "Tool pages"),
+                ("F1 to F12", "Tool pages"),
             ],
         ),
         (
@@ -2742,7 +2755,15 @@ fn hint(a: Action) -> &'static str {
         Action::ScrollDown => "Show later tracks",
         Action::Previous => "Scroll the timeline left",
         Action::Next => "Scroll the timeline right",
-        _ => "Edit",
+        Action::Scene(_) => "Launch this scene on every track",
+        Action::Return(_) => "Return this track to the arrangement",
+        Action::Bank(_) => "Choose another scene",
+        Action::Curve => "Click to add a point, drag to move it, right-click to delete it",
+        Action::AutoPan => "Switch between the gain and pan curves",
+        Action::WriteMode => "Change how fader moves are written: read, touch, latch or write",
+        Action::AutoShape => "Switch between linear and held points",
+        Action::AutoClear => "Remove every point from this curve",
+        _ => "Use this control",
     }
 }
 fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
@@ -2777,6 +2798,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
                     key_name(key)
                 )
             }
+            Action::Matrix(i, s) => launcher::describe(v, i, s),
             a => hint(a).into(),
         };
         let text = fit(d, &text, 11., w * 0.55 - 150.);
