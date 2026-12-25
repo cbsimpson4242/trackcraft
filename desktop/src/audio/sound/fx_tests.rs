@@ -135,13 +135,6 @@ fn echo_repeats_on_the_beat_and_bounces() {
     let mut b = x.clone();
     Rack::new(&p, 30).unwrap().process(&mut b, 0);
     assert!(b.iter().all(|v| v.is_finite()));
-    let mut p = Patch::default();
-    for _ in 0..MAX_ECHOES {
-        p.insert(None, Module::new(Kind::Echo)).unwrap();
-    }
-    assert!(p.valid());
-    p.insert(None, Module::new(Kind::Echo)).unwrap();
-    assert!(!p.valid());
 }
 
 #[test]

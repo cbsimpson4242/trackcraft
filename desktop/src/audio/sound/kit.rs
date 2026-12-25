@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Parts shared by the rack's devices: delays, filters that follow their
+//! analogue models up to the end of the band, oversampling and small helpers.
+//! Whatever needs memory takes it in `new`.
+use super::*;
+use std::f64::consts::PI;
+
+/// The values of a device's parameters across one tick.
+pub(super) struct Ramp<'a> {
+    pub from: &'a [f32],
+    pub to: &'a [f32],
+    /// Position of the first frame within the tick.
+    pub at: usize,
+}
+impl Ramp<'_> {
+    /// Parameter `p` as frame `i` of this call ends.
+    pub fn get(&self, p: usize, i: usize) -> f32 {
+        let (a, b) = (self.from[p], self.to[p]);
+        a + (b - a) * ((self.at + i + 1) as f32 / TICK as f32)
+    }
+    /// A decibel parameter as a gain.
+    pub fn amp(&self, p: usize, i: usize) -> f32 {
+        let (a, b) = (self.from[p], self.to[p]);
+        if a == b {
+            amp(b)
+        } else {
+            amp(self.get(p, i))
+        }
+    }
+}
+
+/// Round up to whole ticks, so every device starts its ticks where the
+/// timeline does whatever comes before it.
+pub(super) const fn whole(frames: usize) -> usize {
+    frames.div_ceil(TICK) * TICK
+}
+/// Position of a choice parameter.
+pub(super) fn choice(v: f32) -> usize {
+    v.max(0.).round() as usize
+}
+pub(super) fn on(v: f32) -> bool {
+    v >= 0.5
+}
+/// Coefficient of a one-pole follower that covers 63 percent in `ms`.
+pub(super) fn pole64(ms: f64) -> f64 {
+    1. - (-1000. / (ms.max(1e-3) * RATE as f64)).exp()
+}
+
+/// Fixed delay for interleaved stereo. Of no length it does nothing.
+#[derive(Default)]
+pub(super) struct Wait {
+    data: Box<[f32]>,
+    at: usize,
+}
+impl Wait {
+    pub fn new(frames: usize) -> Self {
+        Self {
+            data: vec![0.; frames * 2].into(),
+            at: 0,
+        }
+    }
+    pub fn frames(&self) -> usize {
+        self.data.len() / 2
+    }
+    pub fn run(&mut self, buf: &mut [f32]) {
+        let len = self.data.len();
+        if len == 0 {
+            return;
+        }
+        for x in buf {
+            std::mem::swap(x, &mut self.data[self.at]);
+            self.at += 1;
+            if self.at == len {
+                self.at = 0;
+            }
+        }
+    }
+}
+
+/// Stereo recording of the recent past, read at any distance.
+pub(super) struct Tape {
+    data: Box<[[f32; 2]]>,
+    mask: usize,
+    at: usize,
+}
+impl Tape {
+    /// Can be read up to `frames` back.
+    pub fn new(frames: usize) -> Self {
+        let n = (frames + 8).next_power_of_two();
+        Self {
+            data: vec![[0.; 2]; n].into(),
+            mask: n - 1,
+            at: 0,
+        }
+    }
+    pub fn longest(&self) -> f32 {
+        self.mask as f32 - 4.
+    }
+    pub fn write(&mut self, x: [f32; 2]) {
+        self.data[self.at & self.mask] = x.map(|x| flush(x.clamp(-RAIL, RAIL)));
+        self.at = self.at.wrapping_add(1);
+    }
+    /// The frame written `n` writes ago; 1 is the latest.
+    #[inline]
+    pub fn past(&self, n: usize) -> [f32; 2] {
+        self.data[self.at.wrapping_sub(n) & self.mask]
+    }
+    /// Before this frame's write: channel `ch` exactly `d` frames ago, from
+    /// two up. Whole distances are exact, others use a six point polynomial
+    /// that keeps treble through many passes.
+    #[inline]
+    pub fn read(&self, d: f32, ch: usize) -> f32 {
+        let d = d.clamp(3., self.longest());
+        let n = d as usize;
+        self.point(n, d - n as f32, ch)
+    }
+    /// As `read`, for distances too long for a single float.
+    #[inline]
+    pub fn far(&self, d: f64, ch: usize) -> f32 {
+        let d = d.clamp(3., self.longest() as f64);
+        let n = d as usize;
+        self.point(n, (d - n as f64) as f32, ch)
+    }
+    #[inline]
+    fn point(&self, n: usize, t: f32, ch: usize) -> f32 {
+        let y = |k: usize| self.past(n + k - 2)[ch];
+        if t == 0. {
+            return y(2);
+        }
+        lagrange([y(0), y(1), y(2), y(3), y(4), y(5)], t)
+    }
+}
+/// Six point Lagrange interpolation between the third and fourth value.
+#[inline]
+pub(super) fn lagrange(y: [f32; 6], t: f32) -> f32 {
+    let [a, b, c, d, e, f] = [t + 2., t + 1., t, t - 1., t - 2., t - 3.];
+    let (ab, cd, ef) = (a * b, c * d, e * f);
+    y[0] * (b * cd * ef) * (-1. / 120.)
+        + y[1] * (a * cd * ef) * (1. / 24.)
+        + y[2] * (ab * d * ef) * (-1. / 12.)
+        + y[3] * (ab * c * ef) * (1. / 12.)
+        + y[4] * (ab * cd * f) * (-1. / 24.)
+        + y[5] * (ab * cd * e) * (1. / 120.)
+}
+
+/// Squared magnitude of an analogue model, by frequency over its own.
+type Model<'a> = &'a dyn Fn(f64) -> f64;
+/// Which of a section's gains a fit may move.
+#[derive(Clone, Copy, PartialEq)]
+enum Free {
+    /// The high and middle outputs.
+    Two,
+    /// The high output alone: a high-pass must keep both zeros at nothing.
+    High,
+    /// None: the notch must stay at its frequency.
+    Notch,
+}
+
+/// Second order section as a trapezoidal state variable filter. Its
+/// coefficients may change at any time without instability. They start from the
+/// bilinear transform and are then fitted to the magnitude of the analogue
+/// model over the audible band, which leaves nothing of its cramped treble.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Cell {
+    /// Tuning and damping of the poles.
+    g: f64,
+    k: f64,
+    /// Gains of the high, middle and low outputs.
+    mix: [f64; 3],
+    a: [f64; 3],
+    m: [f64; 3],
+    state: [[f64; 2]; 2],
+}
+impl Cell {
+    fn set(&mut self, g: f64, k: f64, mix: [f64; 3]) {
+        (self.g, self.k, self.mix) = (g, k, mix);
+        let [h, b, l] = mix;
+        let a = 1. / (1. + g * (g + k));
+        self.a = [a, g * a, g * g * a];
+        self.m = [h, b - k * h, l - h];
+    }
+    pub fn reset(&mut self) {
+        self.state = [[0.; 2]; 2];
+    }
+    fn tuned(hz: f64) -> f64 {
+        2. * PI * hz / RATE as f64
+    }
+    /// Fit the section to a model by damped least squares on the error in
+    /// decibels. `pole` is where the analogue poles lie, `k` their damping and
+    /// `mix` their gains there. Cheap enough to follow modulation.
+    fn fit(&mut self, hz: f64, pole: f64, k: f64, mix: [f64; 3], free: Free, model: Model) {
+        const SIDES: [f64; 13] = [
+            0.02, 0.1, 0.3, 0.5, 0.7, 0.85, 0.94, 1., 1.06, 1.18, 1.4, 2., 4.,
+        ];
+        const N: usize = SIDES.len() + 7;
+        const DB: f64 = 4.342944819032518;
+        let (w, top) = (Self::tuned(hz), Self::tuned(20_300.));
+        let mut points = [(0f64, 0f64); N];
+        for (i, p) in points.iter_mut().enumerate() {
+            let x = match SIDES.get(i) {
+                Some(r) => (w * r).min(top),
+                None => {
+                    // From the last of those, or the middle, to the top.
+                    let from = (w * 5.).min(top * 0.4);
+                    from * (top / from).powf((i - SIDES.len()) as f64 / 6.)
+                }
+            };
+            // Far down a skirt the depth no longer matters.
+            *p = ((x / 2.).tan().powi(2), DB * model(x / w).max(1e-6).ln());
+        }
+        let zero = (w / 2.).tan().powi(2);
+        let [h, b, l] = mix;
+        let start = (Self::tuned(pole).min(2.75) / 2.).tan().powi(2);
+        // Logarithms of tuning, damping, high and middle gain.
+        let end = model(PI / w).sqrt().max(1e-6);
+        let h0 = if h > 0. { h } else { end };
+        let mut at = [start, k * k, h0, b.max(0.05)].map(f64::ln);
+        let count = match free {
+            Free::Two => 4,
+            Free::High => 3,
+            Free::Notch => 2,
+        };
+        // Squared error, normal matrix and gradient.
+        let look = |at: &[f64; 4], sums: Option<&mut [[f64; 5]; 4]>| {
+            let [g, k2, mut h, mut b] = at.map(f64::exp);
+            match free {
+                Free::Two => {}
+                Free::High => b = 0.,
+                Free::Notch => (h, b) = (l * g / zero, 0.),
+            }
+            let mut error = 0.;
+            let mut sums = sums;
+            for (t, want) in points {
+                let (z, y) = (l * g - h * t, b * b * g * t);
+                let (n, d) = (z * z + y, (g - t).powi(2) + k2 * g * t);
+                let e = DB * ((n + 1e-6 * d) / d).ln() - want;
+                error += e * e;
+                if let Some(m) = sums.as_deref_mut() {
+                    let (n, d) = (DB / (n + 1e-6 * d), DB / d);
+                    let tie = if free == Free::Notch {
+                        -2. * z * h * t
+                    } else {
+                        0.
+                    };
+                    let slope = [
+                        (2. * z * l * g + y + tie) * n - (2. * (g - t) * g + k2 * g * t) * d,
+                        -k2 * g * t * d,
+                        -2. * z * h * t * n,
+                        2. * y * n,
+                    ];
+                    for i in 0..count {
+                        for j in 0..count {
+                            m[i][j] += slope[i] * slope[j];
+                        }
+                        m[i][4] -= slope[i] * e;
+                    }
+                }
+            }
+            error
+        };
+        let mut damp = 1e-2;
+        let mut best = look(&at, None);
+        for _ in 0..40 {
+            let mut m = [[0f64; 5]; 4];
+            look(&at, Some(&mut m));
+            let mut improved = 0.;
+            for _ in 0..6 {
+                let mut a = m;
+                for (i, row) in a.iter_mut().enumerate().take(count) {
+                    row[i] = row[i] * (1. + damp) + 1e-9;
+                }
+                for i in 0..count {
+                    let row = a[i];
+                    for (j, other) in a.iter_mut().enumerate().take(count) {
+                        if j != i {
+                            let f = other[i] / row[i];
+                            other.iter_mut().zip(row).for_each(|(x, y)| *x -= f * y);
+                        }
+                    }
+                }
+                let mut next = at;
+                for i in 0..count {
+                    next[i] = (next[i] + (a[i][4] / a[i][i]).clamp(-1.5, 1.5)).clamp(-30., 12.);
+                }
+                let error = look(&next, None);
+                if error < best {
+                    (improved, best, at) = (best - error, error, next);
+                    damp *= 0.2;
+                    break;
+                }
+                damp *= 8.;
+            }
+            if improved < 1e-6 + best * 1e-4 || best < 1e-5 {
+                break;
+            }
+        }
+        let [g, k2, h, b] = at.map(f64::exp);
+        let mix = match free {
+            Free::Two => [h, b, l],
+            Free::High => [h, 0., l],
+            Free::Notch => [l * g / zero, 0., l],
+        };
+        self.set(g.sqrt(), k2.sqrt(), mix);
+    }
+    pub fn bell(&mut self, hz: f64, db: f64, q: f64) {
+        let a = 10f64.powf(db / 40.);
+        let model = |x: f64| {
+            let c = (1. - x * x).powi(2);
+            (c + (x * a / q).powi(2)) / (c + (x / (a * q)).powi(2))
+        };
+        self.fit(hz, hz, 1. / (a * q), [1., a / q, 1.], Free::Two, &model);
+    }
+    pub fn shelf(&mut self, high: bool, hz: f64, db: f64, q: f64) {
+        let a = 10f64.powf(db / 40.);
+        let model = |x: f64| {
+            // The high shelf is the low one read backwards.
+            let x2 = x * x;
+            let mid = a * x2 / (q * q);
+            let (n, d) = if high {
+                ((1. - a * x2).powi(2) + mid, (a - x2).powi(2) + mid)
+            } else {
+                ((a - x2).powi(2) + mid, (1. - a * x2).powi(2) + mid)
+            };
+            a * a * n / d
+        };
+        let (pole, ends) = if high {
+            (hz * a.sqrt(), [a * a, a / q, 1.])
+        } else {
+            (hz / a.sqrt(), [1., a / q, a * a])
+        };
+        self.fit(hz, pole, 1. / q, ends, Free::Two, &model);
+    }
+    /// One second order section of a cut filter.
+    pub fn cut(&mut self, high: bool, hz: f64, q: f64) {
+        let model = |x: f64| {
+            let d = (1. - x * x).powi(2) + (x / q).powi(2);
+            let n = if high { x.powi(4) } else { 1. };
+            n / d
+        };
+        if high {
+            self.fit(hz, hz, 1. / q, [1., 0., 0.], Free::High, &model);
+        } else {
+            self.fit(hz, hz, 1. / q, [0., 0., 1.], Free::Two, &model);
+        }
+    }
+    pub fn notch(&mut self, hz: f64, q: f64) {
+        let model = |x: f64| {
+            let c = (1. - x * x).powi(2);
+            c / (c + (x / q).powi(2))
+        };
+        self.fit(hz, hz, 1. / q, [1., 0., 1.], Free::Notch, &model);
+    }
+    pub fn band(&mut self, hz: f64, q: f64) {
+        let model = |x: f64| {
+            let b = (x / q).powi(2);
+            b / ((1. - x * x).powi(2) + b)
+        };
+        self.fit(hz, hz, 1. / q, [0., 1. / q, 0.], Free::Two, &model);
+    }
+    /// A cut filter of the first order. The spare pole and zero go to the fit.
+    pub fn slope(&mut self, high: bool, hz: f64) {
+        let model = |x: f64| {
+            let n = if high { x * x } else { 1. };
+            n / (1. + x * x)
+        };
+        let mix = if high { [1., 1., 0.] } else { [0., 1., 1.] };
+        self.fit(hz, hz, 2., mix, Free::Two, &model);
+    }
+    /// Second order allpass with the phase of two stacked cuts.
+    pub fn turn(&mut self, hz: f64, q: f64) {
+        let g = (PI * hz / RATE as f64).tan();
+        self.set(g, 1. / q, [1., -1. / q, 1.]);
+    }
+    /// Plain bilinear cut. Two of them and `turn` add up exactly.
+    pub fn plain(&mut self, high: bool, hz: f64, q: f64) {
+        let g = (PI * hz / RATE as f64).tan();
+        let ends = if high { [1., 0., 0.] } else { [0., 0., 1.] };
+        self.set(g, 1. / q, ends);
+    }
+    /// Squared magnitude at `w` radians per sample.
+    pub fn power(&self, w: f64) -> f64 {
+        let t = (w.min(PI - 1e-9) / 2.).tan().powi(2);
+        let ([h, b, l], g2) = (self.mix, self.g * self.g);
+        let n = (l * g2 - h * t).powi(2) + b * b * g2 * t;
+        n / ((g2 - t).powi(2) + self.k * self.k * g2 * t)
+    }
+    #[inline]
+    pub fn run(&mut self, ch: usize, x: f64) -> f64 {
+        let s = &mut self.state[ch];
+        let v3 = x - s[1];
+        let v1 = self.a[0] * s[0] + self.a[1] * v3;
+        let v2 = s[1] + self.a[1] * s[0] + self.a[2] * v3;
+        *s = [2. * v1 - s[0], 2. * v2 - s[1]];
+        self.m[0] * x + self.m[1] * v1 + self.m[2] * v2
+    }
+    /// Clear what has decayed below any use, before it becomes a denormal.
+    pub fn rest(&mut self) {
+        for x in self.state.iter_mut().flatten() {
+            if x.abs() < 1e-25 {
+                *x = 0.;
+            }
+        }
+    }
+}
+
+/// Butterworth sections for a slope of `order` times 6 dB per octave.
+/// Returns how many cells are used. `q` raises the sharpest one.
+pub(super) fn steep(cells: &mut [Cell; 4], high: bool, hz: f64, order: usize, q: f64) -> usize {
+    let order = order.clamp(1, 8);
+    let pairs = order / 2;
+    for (i, c) in cells.iter_mut().take(pairs).enumerate() {
+        let angle = PI * (2 * i + 1) as f64 / (2 * order) as f64;
+        // The first pair lies closest to the edge.
+        let sharp = 0.5 / angle.sin();
+        let boost = if i == 0 { q * 2f64.sqrt() } else { 1. };
+        c.cut(high, hz, sharp * boost);
+    }
+    if order % 2 == 1 {
+        cells[pairs].slope(high, hz);
+    }
+    order.div_ceil(2)
+}
+
+/// Zeroth order modified Bessel function, for Kaiser windows.
+pub(super) fn bessel(x: f64) -> f64 {
+    let (mut sum, mut term, q) = (1., 1., x * x / 4.);
+    for k in 1..100 {
+        term *= q / (k * k) as f64;
+        sum += term;
+        if term < 1e-15 * sum {
+            break;
+        }
+    }
+    sum
+}
+/// Low-pass of odd length with its delay in the middle and unity gain at zero.
+/// `cut` is in cycles per sample.
+pub(super) fn sinc(taps: usize, cut: f64, stop_db: f64) -> Vec<f64> {
+    let beta = if stop_db > 50. {
+        0.1102 * (stop_db - 8.7)
+    } else {
+        0.5842 * (stop_db - 21.).powf(0.4) + 0.07886 * (stop_db - 21.)
+    };
+    let mid = (taps - 1) as f64 / 2.;
+    let mut h: Vec<f64> = (0..taps)
+        .map(|i| {
+            let t = i as f64 - mid;
+            let r = t / (mid + 1.);
+            let x = 2. * PI * cut * t;
+            let s = if t == 0. { 1. } else { x.sin() / x };
+            s * bessel(beta * (1. - r * r).max(0.).sqrt())
+        })
+        .collect();
+    let sum: f64 = h.iter().sum();
+    h.iter_mut().for_each(|x| *x /= sum);
+    h
+}
+
+/// Repeatable white noise in -1..1.
+#[derive(Clone)]
+pub(super) struct Dice(u32);
+impl Dice {
+    pub fn new(seed: u32) -> Self {
+        Self(seed | 1)
+    }
+    pub fn roll(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 >> 8) as f32 / (1u32 << 23) as f32 - 1.
+    }
+}
+
+/// Follows a level up at once and falls at a steady rate.
+pub(super) fn hold(meter: &mut f32, level: f32) {
+    *meter = if level > *meter {
+        level
+    } else {
+        flush(*meter + (level - *meter) * 0.02)
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waiting_and_reading_back_are_exact() {
+        let x: Vec<f32> = (0..200).map(|i| i as f32).collect();
+        for n in [0, 1, 16, 48] {
+            let mut w = Wait::new(n);
+            assert_eq!(w.frames(), n);
+            let mut y = x.clone();
+            y.chunks_mut(14).for_each(|c| w.run(c));
+            assert!(y[..n * 2].iter().all(|v| *v == 0.));
+            assert_eq!(y[n * 2..], x[..200 - n * 2]);
+        }
+        let mut t = Tape::new(100);
+        for i in 0..100 {
+            t.write([i as f32, -(i as f32)]);
+        }
+        assert_eq!(t.read(10., 0), 90.);
+        assert_eq!(t.far(10., 1), -90.);
+        assert!((t.read(10.25, 0) - 89.75).abs() < 1e-4);
+    }
+
+    #[test]
+    fn interpolation_keeps_treble() {
+        for hz in [1000f64, 8000., 12000.] {
+            let w = 2. * PI * hz / RATE as f64;
+            for t in [0.25f32, 0.5, 0.9] {
+                let at = |k: i32| (w * k as f64 + 0.3).sin() as f32;
+                let y = lagrange([-2, -1, 0, 1, 2, 3].map(at), t);
+                let want = (w * t as f64 + 0.3).sin() as f32;
+                let limit = if hz < 9000. { 0.02 } else { 0.1 };
+                assert!((y - want).abs() < limit, "{hz} {t} {y} {want}");
+            }
+        }
+    }
+}

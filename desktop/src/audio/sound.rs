@@ -3,15 +3,31 @@
 //! graph; a `Rack` is its prepared runtime. Everything a rack needs is
 //! allocated by `Rack::new`, so `process` never allocates, locks or fails.
 //!
-//! Every processor has zero latency, so parallel chains always stay aligned.
+//! A device that has to look ahead states its latency. Dry signal and parallel
+//! chains wait for it here, and the engine reads that much further ahead, so
+//! everything stays aligned. Latencies are whole ticks.
 //! Modulators run from the absolute timeline frame, which makes playback,
 //! looping and offline export agree whatever the block size.
 #![allow(dead_code)] // Classic loads patches but has no patch editor.
+#![allow(clippy::needless_range_loop)] // Channels index several arrays at once.
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
+mod catalog;
+mod conv;
+pub mod dynamics;
+pub mod eq;
+mod fft;
 mod fx;
+mod kit;
+mod link;
+pub mod tap;
 use fx::{Fx, Tick};
+use kit::{Ramp, Wait};
+pub use link::latency;
+use link::{Cue, KeyRing, NoteLog};
+use tap::Tap;
 
 const RATE: f32 = 48000.;
 /// Modulation is evaluated on timeline multiples of this many frames.
@@ -24,9 +40,6 @@ pub const MAX_MODULES: usize = 32;
 pub const MAX_CHAINS: usize = 4;
 pub const MAX_DEPTH: usize = 4;
 pub const MAX_ROUTES: usize = 32;
-/// Reverbs and echoes own the only large buffers.
-pub const MAX_REVERBS: usize = 4;
-pub const MAX_ECHOES: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Unit {
@@ -41,6 +54,13 @@ pub enum Unit {
     Semitones,
     /// On from the middle of the range.
     Switch,
+    Seconds,
+    /// Snapped to a musical length of up to eight bars.
+    Bars,
+    /// A MIDI key, or a place between two.
+    Key,
+    /// One of a few named settings, by position.
+    Choice(&'static [&'static str]),
 }
 
 #[derive(Debug, PartialEq)]
@@ -51,6 +71,9 @@ pub struct Spec {
     pub default: f32,
     pub unit: Unit,
     log: bool,
+    /// Decides how the device is built: its latency, tables or band count.
+    /// Changing it prepares the sound again. Modulation leaves it alone.
+    pub fixed: bool,
 }
 const fn lin(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Spec {
     Spec {
@@ -60,6 +83,7 @@ const fn lin(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -
         default,
         unit,
         log: false,
+        fixed: false,
     }
 }
 const fn log(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Spec {
@@ -70,9 +94,52 @@ const fn log(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -
         default,
         unit,
         log: true,
+        fixed: false,
     }
 }
+const fn pick(name: &'static str, names: &'static [&'static str], default: usize) -> Spec {
+    lin(
+        name,
+        0.,
+        (names.len() - 1) as f32,
+        default as f32,
+        Choice(names),
+    )
+}
 impl Spec {
+    const fn fixed(self) -> Self {
+        Spec {
+            fixed: true,
+            ..self
+        }
+    }
+    /// The value `d` clicks away: a named setting, a switch, a key, or a
+    /// share of the range.
+    pub fn step(&self, value: f32, d: i32, fine: bool) -> f32 {
+        let d = d.signum() as f32;
+        match self.unit {
+            Unit::Choice(names) => {
+                let n = names.len() as f32;
+                (value.round() + d).rem_euclid(n)
+            }
+            Unit::Switch if self.min == 0. && self.max == 1. => {
+                if value >= 0.5 {
+                    0.
+                } else {
+                    1.
+                }
+            }
+            Unit::Key => (value + d * if fine { 0.1 } else { 1. }).clamp(self.min, self.max),
+            _ => {
+                let size = if fine { 0.005 } else { 0.05 };
+                self.value(self.norm(value) + d * size)
+            }
+        }
+    }
+    /// Values between two settings mean nothing.
+    fn stepped(&self) -> bool {
+        matches!(self.unit, Unit::Choice(_))
+    }
     pub fn norm(&self, value: f32) -> f32 {
         let v = value.clamp(self.min, self.max);
         if self.log {
@@ -106,6 +173,10 @@ impl Spec {
             }
             Unit::Semitones => format!("{v:+.1} st"),
             Unit::Switch => if v >= 0.5 { "On" } else { "Off" }.into(),
+            Unit::Seconds => format!("{v:.2} s"),
+            Unit::Bars => catalog::length(v),
+            Unit::Key => catalog::key(v),
+            Unit::Choice(names) => names[(v.round().max(0.) as usize).min(names.len() - 1)].into(),
         }
     }
 }
@@ -134,6 +205,13 @@ pub enum Kind {
     Pitch,
     Gate,
     Transient,
+    EqPlus,
+    CompPlus,
+    Multiband,
+    DeEsser,
+    UpDown,
+    Expander,
+    TruePeak,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -144,7 +222,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 22] = [
+    pub const ALL: [Kind; 29] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -166,6 +244,13 @@ impl Kind {
         Kind::Pitch,
         Kind::Gate,
         Kind::Transient,
+        Kind::EqPlus,
+        Kind::CompPlus,
+        Kind::Multiband,
+        Kind::DeEsser,
+        Kind::UpDown,
+        Kind::Expander,
+        Kind::TruePeak,
         Kind::Split,
     ];
     pub fn name(self) -> &'static str {
@@ -192,6 +277,13 @@ impl Kind {
             Kind::Pitch => "Pitch",
             Kind::Gate => "Gate",
             Kind::Transient => "Transient",
+            Kind::EqPlus => "EQ+",
+            Kind::CompPlus => "Comp+",
+            Kind::Multiband => "Multiband",
+            Kind::DeEsser => "De-esser",
+            Kind::UpDown => "Up/down",
+            Kind::Expander => "Expander",
+            Kind::TruePeak => "True peak",
         }
     }
     /// Positions are part of the file format.
@@ -267,11 +359,23 @@ impl Kind {
                 }
             }
             Kind::Split => const { &[MIX, log("Crossover", 40., 16000., 800., Hz)] },
-            _ => fx::specs(self),
+            _ => match fx::specs(self) {
+                [] => catalog::specs(self),
+                specs => specs,
+            },
         }
     }
+    /// Whether the rack blends the dry signal in by the first parameter.
     fn mixes(self) -> bool {
-        !matches!(self, Kind::Gain | Kind::Limiter)
+        !matches!(self, Kind::Gain | Kind::Limiter) && catalog::blends(self)
+    }
+    /// The chains this kind feeds, when they are fixed by what it does. A
+    /// plain split has its own choice of routings.
+    pub fn parts(self) -> &'static [&'static str] {
+        catalog::parts(self)
+    }
+    pub fn splits(self) -> bool {
+        self == Kind::Split || !self.parts().is_empty()
     }
 }
 
@@ -324,10 +428,9 @@ impl Module {
             kind,
             params: kind.specs().iter().map(|s| s.default).collect(),
             routing: Routing::Parallel,
-            chains: if kind == Kind::Split {
-                vec![vec![], vec![]]
-            } else {
-                vec![]
+            chains: match kind {
+                Kind::Split => vec![vec![]; 2],
+                _ => vec![vec![]; kind.parts().len()],
             },
         }
     }
@@ -513,12 +616,7 @@ pub const PRESETS: [&str; 4] = ["Glue", "Wide motion", "Deep space", "Split band
 
 impl Patch {
     pub fn valid(&self) -> bool {
-        fn check(
-            list: &[Module],
-            depth: usize,
-            ids: &mut Vec<u16>,
-            heavy: &mut [usize; 2],
-        ) -> bool {
+        fn check(list: &[Module], depth: usize, ids: &mut Vec<u16>) -> bool {
             (list.is_empty() || depth <= MAX_DEPTH)
                 && list.iter().all(|m| {
                     let specs = m.kind.specs();
@@ -526,27 +624,23 @@ impl Patch {
                         (1..=MAX_CHAINS).contains(&m.chains.len())
                             && (m.routing == Routing::Parallel || m.chains.len() == 2)
                     } else {
-                        m.chains.is_empty() && m.routing == Routing::Parallel
+                        m.chains.len() == m.kind.parts().len() && m.routing == Routing::Parallel
                     };
                     let fresh = ids.len() < MAX_MODULES && !ids.contains(&m.id);
                     ids.push(m.id);
-                    heavy[0] += usize::from(m.kind == Kind::Reverb);
-                    heavy[1] += usize::from(m.kind == Kind::Echo);
                     // Range checks also reject NaN.
                     fresh
                         && chains
-                        && heavy[0] <= MAX_REVERBS
-                        && heavy[1] <= MAX_ECHOES
                         && m.params.len() == specs.len()
                         && m.params
                             .iter()
                             .zip(specs)
                             .all(|(v, s)| (s.min..=s.max).contains(v))
-                        && m.chains.iter().all(|c| check(c, depth + 1, ids, heavy))
+                        && m.chains.iter().all(|c| check(c, depth + 1, ids))
                 })
         }
         let f = &self.follower;
-        check(&self.modules, 1, &mut vec![], &mut [0; 2])
+        check(&self.modules, 1, &mut vec![])
             && self.routes.len() <= MAX_ROUTES
             && self.routes.iter().all(|r| {
                 (-1. ..=1.).contains(&r.depth)
@@ -932,8 +1026,27 @@ enum Dsp {
     Reverb(Box<Reverb>),
     /// Current linear gain.
     Limiter(f32),
-    Split(Svf, Routing, Vec<Vec<Proc>>),
+    Split(Box<Divider>, Routing, Vec<Vec<Proc>>),
     Fx(Fx),
+    Device(Box<dyn Device>),
+}
+
+/// How a split makes its parts, and what keeps its chains in step.
+struct Divider {
+    low: Svf,
+    waits: Vec<Wait>,
+}
+
+/// A processor in a file of its own. `process` time is audio time: nothing
+/// here may allocate, lock or fail.
+trait Device: Send {
+    /// Follow the parameters `p`, once before the frames of each tick.
+    fn tick(&mut self, p: &[f32], t: &Tick);
+    /// Process frames of the current tick in place. The rack takes care of
+    /// the mix unless `catalog::blends` says otherwise.
+    fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue);
+    /// Show levels that only the device knows.
+    fn show(&mut self, _tap: &Tap) {}
 }
 
 struct Mod {
@@ -952,15 +1065,26 @@ struct Proc {
     to: Vec<f32>,
     mods: Vec<Mod>,
     dsp: Dsp,
+    id: u16,
+    /// The values as set, while `to` is on its way to them.
+    rest: Vec<f32>,
+    moving: bool,
+    /// Latency of everything before this module.
+    lag: usize,
+    /// Holds the dry signal back for the module's own latency.
+    wait: Wait,
+    tap: Option<Arc<Tap>>,
 }
 impl Proc {
-    fn chain(list: &[Module], routes: &[Route]) -> Vec<Self> {
-        list.iter()
-            .filter(|m| m.on)
-            .map(|m| Self::new(m, routes))
-            .collect()
+    fn chain(list: &[Module], routes: &[Route], mut lag: usize) -> Vec<Self> {
+        let mut out = vec![];
+        for m in list.iter().filter(|m| m.on) {
+            out.push(Self::new(m, routes, lag));
+            lag += m.latency();
+        }
+        out
     }
-    fn new(m: &Module, routes: &[Route]) -> Self {
+    fn new(m: &Module, routes: &[Route], lag: usize) -> Self {
         let svf = Svf::default();
         let dsp = match m.kind {
             Kind::Gain => Dsp::Gain,
@@ -970,12 +1094,24 @@ impl Proc {
             Kind::Compressor => Dsp::Compressor(0.),
             Kind::Reverb => Dsp::Reverb(Box::new(Reverb::new())),
             Kind::Limiter => Dsp::Limiter(1.),
-            Kind::Split => Dsp::Split(
-                svf,
-                m.routing,
-                m.chains.iter().map(|c| Self::chain(c, routes)).collect(),
-            ),
-            kind => Dsp::Fx(Fx::new(kind).expect("every other kind is an effect")),
+            kind if kind.splits() => {
+                let own = catalog::latency(kind, &m.params);
+                let slowest = m.latency() - own;
+                let chains = m.chains.iter();
+                let waits = chains.clone().map(|c| Wait::new(slowest - latency(c)));
+                Dsp::Split(
+                    Box::new(Divider {
+                        low: svf,
+                        waits: waits.collect(),
+                    }),
+                    m.routing,
+                    chains.map(|c| Self::chain(c, routes, lag + own)).collect(),
+                )
+            }
+            kind => match Fx::new(kind) {
+                Some(fx) => Dsp::Fx(fx),
+                None => Dsp::Device(catalog::build(m)),
+            },
         };
         let base: Vec<_> = m
             .params
@@ -989,9 +1125,16 @@ impl Proc {
             base,
             from: m.params.clone(),
             to: m.params.clone(),
+            id: m.id,
+            rest: m.params.clone(),
+            moving: false,
+            lag,
+            wait: Wait::new(m.latency()),
+            tap: None,
             mods: routes
                 .iter()
                 .filter(|r| r.module == m.id)
+                .filter(|r| !catalog::settled(m.kind, &m.params, r.param as usize))
                 .map(|r| Mod {
                     source: r.source as usize,
                     param: r.param as usize,
@@ -1012,12 +1155,20 @@ impl Proc {
                 peak.bell(p[4], p[5], p[6]);
                 high.shelf(true, p[7], p[8], p[9]);
             }
-            Dsp::Split(f, ..) => f.pass(Kind::Lowpass, p[1], 0.5),
+            Dsp::Split(f, ..) if self.kind == Kind::Split => f.low.pass(Kind::Lowpass, p[1], 0.5),
             _ => {}
         }
     }
-    fn tick(&mut self, t: &Tick) {
-        if !self.mods.is_empty() {
+    /// `late` gives the tick as it was some frames ago.
+    fn tick(&mut self, now: &Tick, late: &dyn Fn(usize) -> Tick) {
+        let then;
+        let t = if self.lag == 0 {
+            now
+        } else {
+            then = late(self.lag);
+            &then
+        };
+        if !self.mods.is_empty() || self.moving {
             self.from.copy_from_slice(&self.to);
             let specs = self.kind.specs();
             for (i, spec) in specs.iter().enumerate() {
@@ -1029,11 +1180,22 @@ impl Proc {
                 }
                 if hit {
                     // About 2 ms, so square and stepped sources do not click.
-                    let rate = if t.snap { 1. } else { 0.15 };
+                    let rate = if t.snap || spec.stepped() { 1. } else { 0.15 };
                     self.norm[i] += (target.clamp(0., 1.) - self.norm[i]) * rate;
                     self.to[i] = spec.value(self.norm[i]);
+                } else if self.moving {
+                    // The same glide towards a value set by hand.
+                    let left = self.base[i] - self.norm[i];
+                    if t.snap || spec.stepped() || left.abs() < 1e-4 {
+                        self.norm[i] = self.base[i];
+                        self.to[i] = self.rest[i];
+                    } else {
+                        self.norm[i] += left * 0.15;
+                        self.to[i] = spec.value(self.norm[i]);
+                    }
                 }
             }
+            self.moving &= self.from != self.to;
             if t.snap {
                 self.from.copy_from_slice(&self.to);
             }
@@ -1042,15 +1204,23 @@ impl Proc {
         match &mut self.dsp {
             Dsp::Split(_, _, chains) => {
                 for p in chains.iter_mut().flatten() {
-                    p.tick(t);
+                    p.tick(now, late);
                 }
             }
             Dsp::Fx(fx) => fx.tick(&self.to, t),
+            Dsp::Device(device) => device.tick(&self.to, t),
             _ => {}
         }
     }
+    /// Reach this module and everything inside it.
+    fn each(&mut self, f: &mut dyn FnMut(&mut Self)) {
+        f(self);
+        if let Dsp::Split(_, _, chains) = &mut self.dsp {
+            chains.iter_mut().flatten().for_each(|p| p.each(f));
+        }
+    }
     /// Process frames of the current tick, beginning at frame `at` within it.
-    fn run(&mut self, buf: &mut [f32], at: usize) {
+    fn run(&mut self, buf: &mut [f32], at: usize, cue: &Cue) {
         let (from, to) = (&self.from, &self.to);
         let time = |i: usize| (at + i + 1) as f32 / TICK as f32;
         let ramp = |a: f32, b: f32, i: usize| a + (b - a) * time(i);
@@ -1148,7 +1318,11 @@ impl Proc {
                 }
             }
             Dsp::Fx(fx) => fx.run(from, to, at, buf),
-            Dsp::Split(svf, routing, chains) => {
+            Dsp::Device(device) => {
+                device.run(&Ramp { from, to, at }, buf, &cue.behind(self.lag));
+            }
+            Dsp::Split(divider, routing, chains) => {
+                let Divider { low: svf, waits } = &mut **divider;
                 let mut low: Buf = [0.; TICK * 2];
                 if *routing == Routing::Bands {
                     for (i, x) in dry[..buf.len()].iter().enumerate() {
@@ -1175,14 +1349,16 @@ impl Proc {
                     }
                     let feed = &mut feed[..buf.len()];
                     for p in chain {
-                        p.run(feed, at);
+                        p.run(feed, at, cue);
                     }
+                    waits[n].run(feed);
                     for (y, x) in buf.iter_mut().zip(feed) {
                         *y += *x;
                     }
                 }
             }
         }
+        self.wait.run(&mut dry[..buf.len()]);
         if self.kind.mixes() && (from[0] < 1. || to[0] < 1.) {
             for (i, (f, d)) in buf.chunks_exact_mut(2).zip(dry.chunks_exact(2)).enumerate() {
                 let mix = ramp(from[0], to[0], i);
@@ -1191,8 +1367,14 @@ impl Proc {
                 }
             }
         }
-        for x in buf {
+        for x in buf.iter_mut() {
             *x = x.clamp(-RAIL, RAIL);
+        }
+        if let Some(tap) = &self.tap {
+            tap.write(&dry[..buf.len()], buf);
+            if let Dsp::Device(device) = &mut self.dsp {
+                device.show(tap);
+            }
         }
     }
 }
@@ -1210,17 +1392,32 @@ pub struct Rack {
     follow: [f32; 3],
     envelope: f32,
     next: Option<u64>,
+    latency: usize,
+    /// Holds the whole sound back until its sidechain key has arrived.
+    held: Wait,
+    /// The follower at the last ticks, for modules behind a latency.
+    trail: Box<[f32]>,
+    ticks: usize,
+    key: Option<Box<KeyRing>>,
+    notes: NoteLog,
 }
 impl Rack {
     pub fn new(patch: &Patch, bpm: u32) -> Result<Self> {
         ensure!(patch.valid() && bpm > 0, "Invalid sound patch");
         let active = patch.enabled && !patch.is_empty();
+        let latency = patch.latency();
         Ok(Self {
+            latency,
+            held: Wait::default(),
+            trail: vec![0.; (latency / TICK + 2).next_power_of_two()].into(),
+            ticks: 0,
+            key: (active && patch.listens()).then(|| Box::new(KeyRing::new(latency))),
+            notes: NoteLog::new(),
             active,
             origin: 0.,
             bpm: bpm as f64,
             modules: if active {
-                Proc::chain(&patch.modules, &patch.routes)
+                Proc::chain(&patch.modules, &patch.routes, 0)
             } else {
                 vec![]
             },
@@ -1247,6 +1444,23 @@ impl Rack {
             *rate = l.clock.cycles_per_frame(s.bpm);
         }
         self.random.1 = self.random.0.clock.cycles_per_frame(s.bpm);
+    }
+    /// Everything a module `lag` frames behind the input needs to know.
+    fn tick(&self, at: u64, lag: usize, snap: bool, jumped: bool) -> Tick {
+        let frame = at.saturating_sub((self.held.frames() + lag) as u64);
+        let mut sources = self.sources(frame);
+        if lag > 0 {
+            let past = self.ticks.wrapping_sub(lag / TICK) & (self.trail.len() - 1);
+            sources[2] = (self.trail[past] * self.follow[2]).min(1.);
+        }
+        Tick {
+            sources,
+            frame,
+            origin: self.origin,
+            bpm: self.bpm,
+            snap,
+            jumped,
+        }
     }
     fn sources(&self, frame: u64) -> [f32; 8] {
         let phase = |c| {
@@ -1282,23 +1496,22 @@ impl Rack {
         let first = self.next.is_none();
         let usable = buf.len() & !1;
         let mut rest = &mut buf[..usable];
+        self.held.run(rest);
+        let mut modules = std::mem::take(&mut self.modules);
         while !rest.is_empty() {
             let phase = (at % TICK as u64) as usize;
             let n = (TICK - phase).min(rest.len() / 2);
             let (chunk, tail) = std::mem::take(&mut rest).split_at_mut(n * 2);
             rest = tail;
             if phase == 0 || jumped {
-                let tick = Tick {
-                    sources: self.sources(at),
-                    frame: at,
-                    origin: self.origin,
-                    bpm: self.bpm,
-                    snap: first && jumped,
-                    jumped,
-                };
-                for p in &mut self.modules {
-                    p.tick(&tick);
+                let snap = first && jumped;
+                self.trail[self.ticks & (self.trail.len() - 1)] = self.envelope;
+                let tick = self.tick(at, 0, snap, jumped);
+                let late = |lag: usize| self.tick(at, lag, snap, jumped);
+                for p in &mut modules {
+                    p.tick(&tick, &late);
                 }
+                self.ticks = self.ticks.wrapping_add(1);
                 jumped = false;
             }
             for f in chunk.chunks_exact_mut(2) {
@@ -1314,15 +1527,23 @@ impl Rack {
                 let rate = self.follow[usize::from(peak <= self.envelope)];
                 self.envelope = flush(self.envelope + (peak - self.envelope) * rate);
             }
-            for p in &mut self.modules {
-                p.run(chunk, phase);
+            let cue = Cue::new(self.key.as_deref(), &self.notes);
+            for p in &mut modules {
+                p.run(chunk, phase, &cue);
             }
+            if let Some(key) = &mut self.key {
+                key.advance(n);
+            }
+            self.notes.advance(n);
             at += n as u64;
         }
+        self.modules = modules;
         self.next = Some(at);
     }
 }
 
+#[cfg(test)]
+mod checks;
 #[cfg(test)]
 #[path = "sound/fx_tests.rs"]
 mod fx_tests;
@@ -1677,12 +1898,13 @@ mod tests {
         p.nest(at, 1, Module::new(Kind::Gain)).unwrap();
         assert!(!p.valid());
         let mut p = Patch::default();
-        for _ in 0..MAX_REVERBS {
-            p.insert(None, Module::new(Kind::Reverb)).unwrap();
+        // Large buffers no longer limit how many of a kind there can be.
+        for kind in [Kind::Reverb, Kind::Echo] {
+            for _ in 0..8 {
+                p.insert(None, Module::new(kind)).unwrap();
+            }
         }
-        assert!(p.valid());
-        p.insert(None, Module::new(Kind::Reverb)).unwrap();
-        assert!(!p.valid());
+        assert!(p.valid() && Rack::new(&p, 120).is_ok());
         let mut p = Patch::default();
         for _ in 0..MAX_MODULES {
             p.insert(None, Module::new(Kind::Gain)).unwrap();

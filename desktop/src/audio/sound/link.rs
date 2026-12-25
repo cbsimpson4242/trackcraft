@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What connects a rack to the engine around it: latency, the sidechain key,
+//! the notes its track is playing, edits while it runs and the taps that show
+//! it on screen.
+use super::*;
+
+impl Module {
+    /// Frames between a signal entering and leaving this module.
+    pub fn latency(&self) -> usize {
+        let slowest = self.chains.iter().map(|c| latency(c)).max();
+        catalog::latency(self.kind, &self.params) + slowest.unwrap_or(0)
+    }
+    /// Takes the sidechain key of its channel.
+    pub fn listens(&self) -> bool {
+        self.on
+            && (catalog::listens(self.kind, &self.params)
+                || self.chains.iter().flatten().any(Module::listens))
+    }
+}
+/// Latency of modules one after another.
+pub fn latency(list: &[Module]) -> usize {
+    list.iter().filter(|m| m.on).map(Module::latency).sum()
+}
+impl Patch {
+    /// Frames between a signal entering and leaving the whole sound.
+    pub fn latency(&self) -> usize {
+        if self.enabled {
+            latency(&self.modules)
+        } else {
+            0
+        }
+    }
+    pub fn listens(&self) -> bool {
+        self.enabled && self.modules.iter().any(Module::listens)
+    }
+    /// The changes that lead from `old` to this patch, if a running rack can
+    /// make them all without being built again.
+    pub fn changes(&self, old: &Self) -> Option<Vec<(u16, usize, f32)>> {
+        let mut out = vec![];
+        let mut plain = self.clone();
+        for i in 0..self.len() {
+            let (new, was) = (plain.module_mut(i)?, old.module(i)?);
+            if new.kind != was.kind || new.id != was.id || new.params.len() != was.params.len() {
+                return None;
+            }
+            for n in 0..new.params.len() {
+                if new.params[n] != was.params[n] {
+                    if catalog::settled(new.kind, &was.params, n) {
+                        return None;
+                    }
+                    out.push((new.id, n, new.params[n]));
+                    new.params[n] = was.params[n];
+                }
+            }
+        }
+        (plain == *old).then_some(out)
+    }
+}
+
+impl Rack {
+    /// Frames between a signal entering and leaving, without `hold`.
+    pub fn latency(&self) -> usize {
+        self.latency
+    }
+    /// Wait this long before processing, so a key that arrives late lines up.
+    pub(in crate::audio) fn hold(&mut self, frames: usize) {
+        self.held = Wait::new(frames);
+        self.notes.late = frames;
+    }
+    pub(in crate::audio) fn held(&self) -> usize {
+        self.held.frames()
+    }
+    /// Whether any module uses the sidechain key.
+    pub(in crate::audio) fn listens(&self) -> bool {
+        self.key.is_some()
+    }
+    /// The key for the frames processed next.
+    pub(in crate::audio) fn hear(&mut self, key: &[f32]) {
+        if let Some(ring) = &mut self.key {
+            ring.write(key);
+        }
+    }
+    /// The last frames were only a run-up. The key for them is still to come.
+    pub(in crate::audio) fn rewind(&mut self, frames: usize) {
+        if let Some(ring) = &mut self.key {
+            ring.at = ring.at.wrapping_sub(frames);
+        }
+    }
+    /// Notes starting and ending in the frames processed next, by offset.
+    pub(in crate::audio) fn play(&mut self, events: &[(u16, u8, u8)]) {
+        if self.active {
+            self.notes.play(events);
+        }
+    }
+    /// Move a parameter while running. It glides there without clicks.
+    pub(in crate::audio) fn set(&mut self, module: u16, param: usize, value: f32) {
+        for p in &mut self.modules {
+            p.each(&mut |p| {
+                let specs = p.kind.specs();
+                let known = p.id == module && param < specs.len();
+                if known && !catalog::settled(p.kind, &p.rest, param) {
+                    p.rest[param] = value;
+                    p.base[param] = specs[param].norm(value);
+                    p.moving = true;
+                }
+            });
+        }
+    }
+    /// Show these modules, and no others.
+    pub(in crate::audio) fn watch(&mut self, taps: &[(u16, Arc<Tap>)]) {
+        for p in &mut self.modules {
+            p.each(&mut |p| {
+                let found = taps.iter().find(|t| t.0 == p.id);
+                p.tap = found.map(|t| t.1.clone());
+            });
+        }
+    }
+}
+
+/// The sidechain key, one block at a time, with enough history for modules
+/// that hear the signal late.
+pub(super) struct KeyRing {
+    data: Box<[[f32; 2]]>,
+    head: usize,
+    at: usize,
+}
+impl KeyRing {
+    pub fn new(latency: usize) -> Self {
+        Self {
+            data: vec![[0.; 2]; (latency + 2048).next_power_of_two()].into(),
+            head: 0,
+            at: 0,
+        }
+    }
+    fn write(&mut self, key: &[f32]) {
+        self.at = self.head;
+        let mask = self.data.len() - 1;
+        for f in key.chunks_exact(2) {
+            let clean = |x: f32| if x.is_finite() { x } else { 0. };
+            self.data[self.head & mask] = [clean(f[0]), clean(f[1])];
+            self.head = self.head.wrapping_add(1);
+        }
+    }
+    pub fn advance(&mut self, frames: usize) {
+        self.at = self.at.wrapping_add(frames);
+    }
+}
+
+/// The keys held at some moment, latest first.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Keys {
+    pub held: [u8; 8],
+    pub count: usize,
+    /// The latest key, also after it was let go. Zero before the first.
+    pub last: u8,
+}
+const LOG: usize = 256;
+pub(super) struct NoteLog {
+    log: Box<[(u64, Keys)]>,
+    count: usize,
+    now: u64,
+    late: usize,
+}
+impl NoteLog {
+    pub fn new() -> Self {
+        Self {
+            log: vec![(0, Keys::default()); LOG].into(),
+            count: 0,
+            now: 0,
+            late: 0,
+        }
+    }
+    fn play(&mut self, events: &[(u16, u8, u8)]) {
+        let mut keys = self.log[self.count % LOG].1;
+        for &(at, key, velocity) in events {
+            if let Some(i) = keys.held[..keys.count].iter().position(|k| *k == key) {
+                keys.held.copy_within(i + 1..keys.count, i);
+                keys.count -= 1;
+            }
+            if velocity > 0 {
+                keys.count = (keys.count + 1).min(keys.held.len());
+                let kept = keys.count - 1;
+                keys.held.copy_within(..kept, 1);
+                (keys.held[0], keys.last) = (key, key);
+            }
+            self.count += 1;
+            self.log[self.count % LOG] = (self.now + at as u64, keys);
+        }
+    }
+    pub fn advance(&mut self, frames: usize) {
+        self.now += frames as u64;
+    }
+    fn at(&self, lag: usize) -> Keys {
+        let then = self.now.saturating_sub((lag + self.late) as u64);
+        let known = self.count.min(LOG - 1);
+        (0..=known)
+            .map(|back| self.log[(self.count - back) % LOG])
+            .find(|entry| entry.0 <= then)
+            .map_or(Keys::default(), |entry| entry.1)
+    }
+}
+
+/// Everything besides the signal that a device can listen to.
+#[derive(Clone, Copy)]
+pub(super) struct Cue<'a> {
+    key: Option<&'a KeyRing>,
+    notes: &'a NoteLog,
+    lag: usize,
+}
+impl<'a> Cue<'a> {
+    pub fn new(key: Option<&'a KeyRing>, notes: &'a NoteLog) -> Self {
+        Self { key, notes, lag: 0 }
+    }
+    pub fn behind(self, lag: usize) -> Self {
+        Self { lag, ..self }
+    }
+    /// The sidechain key at frame `i` of this call. Silence without one.
+    pub fn key(&self, i: usize) -> [f32; 2] {
+        self.key.map_or([0.; 2], |k| {
+            k.data[k.at.wrapping_add(i).wrapping_sub(self.lag) & (k.data.len() - 1)]
+        })
+    }
+    pub fn keys(&self) -> Keys {
+        self.notes.at(self.lag)
+    }
+}
