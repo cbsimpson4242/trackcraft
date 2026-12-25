@@ -212,6 +212,7 @@ impl Recorder {
                             cents: self.bend[channel as usize],
                             ..Default::default()
                         },
+                        ops: Default::default(),
                         tick,
                         key,
                         len: 1,
@@ -384,7 +385,8 @@ pub fn read_sequence(path: &Path, bpm: u32) -> Result<ImportedMidi> {
     })
 }
 
-/// Write straight note times. Swing is a playback setting and stays out.
+/// Write straight note times. Swing, groove, note effects and operators are
+/// playback settings and stay out. So do muted notes.
 pub fn write_sequence(path: &Path, seq: &Sequence) -> Result<()> {
     ensure!(
         path.extension()
@@ -402,7 +404,7 @@ pub fn write_sequence(path: &Path, seq: &Sequence) -> Result<()> {
     };
     // Releases sort before attacks so a repeated key retriggers.
     let mut events: Vec<(u32, u8, u8)> = vec![];
-    for n in &seq.notes {
+    for n in seq.notes.iter().filter(|n| !n.ops.mute) {
         events.push((n.tick, n.velocity, n.key));
         events.push((n.tick + n.len, 0, n.key));
     }
@@ -644,6 +646,7 @@ mod tests {
         let path = dir.path().join("song.mid");
         let note = |tick, key, len, velocity| Note {
             expression: Default::default(),
+            ops: Default::default(),
             tick,
             key,
             len,

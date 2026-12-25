@@ -15,7 +15,7 @@ const THUMB: f32 = 9.;
 const CLOSE: f64 = 6.;
 
 /// Key list, shown over the notes. Mirrors `roll_key` in the desktop shell.
-const KEYS: [(&str, &str); 36] = [
+const KEYS: [(&str, &str); 41] = [
     ("Arrows", "Move the note cursor"),
     ("Page Up / Down", "Cursor by octaves"),
     ("Ctrl+Home / End", "Cursor to start or end"),
@@ -35,6 +35,11 @@ const KEYS: [(&str, &str); 36] = [
     ("Alt+Up / Down", "Velocity by 8"),
     ("+ Shift", "Velocity by 1"),
     ("V", "Velocity ramp, first to last"),
+    ("M", "Mute notes"),
+    ("C, Shift+C", "Less or more chance"),
+    ("E, Shift+E", "More or fewer repeats"),
+    ("O, Shift+O", "Condition for playing"),
+    ("I, Shift+I", "Operators, note effects"),
     ("Ctrl+D", "Duplicate after"),
     ("Ctrl+C, X, V", "Copy, cut, paste at cursor"),
     ("Q, Shift+Q", "Quantize starts, lengths"),
@@ -177,6 +182,32 @@ fn each_line(roll: &Roll, f: &Frame, mut draw: impl FnMut(u32, f32)) {
         draw(tick, f.x(tick as f64));
     }
 }
+/// Where the groove puts every second step, as dashed lines.
+fn guides(d: &mut Draw<'_>, roll: &Roll, f: &Frame) {
+    let Some(g) = roll.groove.filter(|g| g.shuffle > 0) else {
+        return;
+    };
+    let (a, step) = (f.area, g.rate as f64);
+    let (ux, uy) = d.unit();
+    if step * a.w as f64 / f.span < CLOSE {
+        return;
+    }
+    let ink = mix(WELL, HOT, 0.62);
+    let first = (f.start.max(0.) / step) as u32 / 2 * 2 + 1;
+    for k in (first..).step_by(2) {
+        let tick = k * g.rate;
+        let late = g.shift(tick as f64);
+        if tick >= roll.ticks() || late > f.start + f.span {
+            break;
+        }
+        let x = d.px(f.x(late));
+        let (mut y, dash) = (d.py(a.y), 6. * uy);
+        while y < a.y + a.h {
+            d.rect(x, y, ux, dash, 0., ink);
+            y += dash + 4. * uy;
+        }
+    }
+}
 fn line_ink(tick: u32) -> u32 {
     if tick.is_multiple_of(BAR) {
         0x5A5A62
@@ -220,6 +251,7 @@ fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Opt
     each_line(roll, f, |tick, x| {
         d.rect(x, a.y, 1., a.h, 0., line_ink(tick));
     });
+    guides(d, roll, f);
     let close = f.x(roll.ticks() as f64);
     if close <= a.x + a.w {
         d.rect(close, a.y, 2. * ux, a.h, 0., MID);
@@ -268,9 +300,18 @@ fn note(d: &mut Draw<'_>, f: &Frame, n: &Note, c: u32, drums: bool, on: bool, zo
     if zone.is_some() {
         face = mix(face, 0xFFFFFF, 0.16);
     }
+    let marked = !n.ops.is_default();
     if w < 6. || h < 6. {
         d.rect(left, top, w, h, 0., if on { TEXT } else { face });
+        if marked {
+            d.rect(left, top, 2. * ux, h, 0., HOT);
+        }
         return;
+    }
+    let rim = mix(face, 0xFFFFFF, 0.34);
+    if n.ops.mute {
+        // A muted note is an empty frame.
+        face = mix(WELL, face, 0.14);
     }
     // A selected note has a heavy light frame, with a dark inner line where
     // there is room, so it stands out by shape at any velocity.
@@ -284,7 +325,7 @@ fn note(d: &mut Draw<'_>, f: &Frame, n: &Note, c: u32, drums: bool, on: bool, zo
             (ex, ey)
         }
     } else {
-        d.rect(left, top, w, h, 0., mix(face, 0xFFFFFF, 0.34));
+        d.rect(left, top, w, h, 0., rim);
         (ux, uy)
     };
     let (iw, ih) = (w - 2. * edge.0, h - 2. * edge.1);
@@ -307,8 +348,36 @@ fn note(d: &mut Draw<'_>, f: &Frame, n: &Note, c: u32, drums: bool, on: bool, zo
             d.rect(x, top + (h - grip) / 2., 2. * ux, grip, 0., ink);
         }
     }
+    if n.ops.repeats > 1 && w / n.ops.repeats as f32 >= 3. {
+        for i in 1..n.ops.repeats {
+            let x = d.px(left + w * n.ops.share(i) as f32);
+            d.rect(x, top + edge.1, ux, ih, 0., mix(face, INK, 0.75));
+        }
+    }
+    let mut room = w - 12.;
+    if marked {
+        // A light badge with a dark rim, so it shows on any colour.
+        let size = if h >= 10. && w >= 12. { 4. } else { 2. };
+        let (x, y) = (left + w - edge.0, top + edge.1);
+        d.rect(
+            x - (size + 1.) * ux,
+            y,
+            (size + 1.) * ux,
+            (size + 1.) * uy,
+            0.,
+            INK,
+        );
+        d.rect(x - size * ux, y, size * ux, size * uy, 0., TEXT);
+        room -= size + 3.;
+    }
     if h >= 11. && w >= 34. {
-        let name = key_name(n.key);
+        let mut name = key_name(n.key);
+        if marked {
+            let full = format!("{name}  {}", n.ops.summary());
+            if d.measure(&full, 9.) <= room {
+                name = full;
+            }
+        }
         d.text(left + 7., top + h / 2., 9., &name, ink_on(face));
     }
 }
@@ -597,6 +666,9 @@ fn pane(
     if let Some(i) = roll.first() {
         let n = roll.shown(i);
         lines.push(("Key", key_name(n.key)));
+        if !n.ops.is_default() {
+            lines.push(("Plays", n.ops.summary()));
+        }
         lines.push(("Start", place(n.tick)));
         lines.push(("Length", length(n.len)));
         let (mut low, mut high) = (127, 0);
@@ -625,10 +697,18 @@ fn pane(
             lines.push(("Root key", key_name(root)));
         }
         lines.push(("Swing", format!("{} %", t.lane.swing)));
+        if let Some(g) = roll.groove {
+            lines.push(("Groove", format!("{} %", g.shuffle)));
+        }
+        if let Some(s) = t.lane.sequence.as_ref().filter(|s| s.fx.active()) {
+            let on = s.fx.0.iter().filter(|d| d.on);
+            let names: Vec<_> = on.map(|d| d.kind.name()).collect();
+            lines.push(("Effects", names.join(", ")));
+        }
     }
     // Controls always stay. A short panel drops the last details.
-    let (kh, gap) = (22., 4.);
-    let foot = y + h - 6. - 3. * kh - 2. * gap;
+    let (kh, gap) = if h < 240. { (18., 3.) } else { (22., 4.) };
+    let foot = y + h - 6. - 4. * kh - 3. * gap;
     let step = 17.;
     let mut ry = y + 22. + step / 2.;
     for (label, value) in &lines {
@@ -670,8 +750,14 @@ fn pane(
         "Preview off"
     };
     control(Key::Audition, right, 1., label, roll.audition);
-    control(Key::Help, x, 2., "Keys  H", false);
-    let (a, y) = (Action::Tab(Tab::Tools(MIDI)), foot + 2. * (kh + gap));
+    let marked = roll
+        .first()
+        .is_some_and(|i| !roll.shown(i).ops.is_default());
+    control(Key::Operators, x, 2., "Operators", marked);
+    let effects = t.lane.sequence.as_ref().is_some_and(|s| s.fx.active());
+    control(Key::Effects, right, 2., "Effects", effects);
+    control(Key::Help, x, 3., "Keys  H", false);
+    let (a, y) = (Action::Tab(Tab::Tools(MIDI)), foot + 3. * (kh + gap));
     key(d, right, y, half, kh, false, 0, heat(v, a));
     d.center(right + half / 2., y + kh / 2., 11., "MIDI  F4", TEXT);
     d.hit(a, right, y, half, kh);
@@ -710,8 +796,12 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         }
     };
     let tell = |n: Note| {
+        let ops = match n.ops.summary() {
+            s if s.is_empty() => s,
+            s => format!(", {s}"),
+        };
         format!(
-            "{} at {}, length {}, velocity {}",
+            "{} at {}, length {}, velocity {}{ops}",
             name(n.key),
             place(n.tick),
             length(n.len),
@@ -746,6 +836,8 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             Key::Quantize(..) => "Move selected starts to the grid, or all of them (Q)",
             Key::Audition => "Hear notes through the monitor tone while editing (Shift+P)",
             Key::Help => "Show or hide the key list (H)",
+            Key::Operators => "Chance, repeats and conditions of the selected notes (I)",
+            Key::Effects => "Arpeggiator, chords, echo and other note effects (Shift+I)",
             _ => "Use this control",
         }
         .into(),

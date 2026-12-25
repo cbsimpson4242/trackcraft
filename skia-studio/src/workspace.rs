@@ -1393,6 +1393,7 @@ fn score(t: &Track) -> Option<Score<'_>> {
                 .iter()
                 .map(|&(step, key, velocity)| Note {
                     expression: Default::default(),
+                    ops: Default::default(),
                     tick: step as u32 * STEP,
                     key,
                     len: STEP,

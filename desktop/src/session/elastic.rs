@@ -374,6 +374,9 @@ impl Session {
                     && !(t.lane.modular.active() && t.sequence().is_ok())),
             "Bounce the instrument to audio before warping"
         );
+        if edit != Edit::Reset {
+            self.written(track)?;
+        }
         let c = t.lane.clips.get(clip).context("Select a clip")?;
         let old = Warp::of(c).or_else(|e| match (&c.elastic, edit) {
             // Recover a clip dragged off its cache: keep the whole region.
@@ -479,6 +482,7 @@ impl Session {
             fade_in,
             fade_out,
             silent: c.silent,
+            straight: c.straight,
             elastic: (!plain).then_some(new),
         };
         let t = &mut self.tracks[track];

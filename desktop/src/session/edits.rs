@@ -106,6 +106,7 @@ impl Track {
 impl Session {
     /// Render both sides independently. The original media remains intact for undo.
     pub fn warp(&mut self, track: usize, index: usize, from: u64, to: u64) -> Result<()> {
+        self.written(track)?;
         let mut next = self.clone();
         let t = next.tracks.get_mut(track).context("Select a track")?;
         let c = t.lane.clips.get(index).context("Select a clip")?.clone();
@@ -167,7 +168,10 @@ impl Session {
                     }
                 }
             }
-            "Stretch" => self.tracks[track].stretch(clip, frames)?,
+            "Stretch" => {
+                self.written(track)?;
+                self.tracks[track].stretch(clip, frames)?
+            }
             "Fade in" | "Fade out" => {
                 ensure!(
                     (2..=c.len).contains(&frames),
@@ -289,6 +293,7 @@ impl Session {
     ) -> Result<()> {
         use std::process::Stdio;
         use std::time::{Duration, Instant};
+        self.written(track)?;
         let t = self.tracks.get_mut(track).context("Select a lane")?;
         for name in [library, label] {
             ensure!(

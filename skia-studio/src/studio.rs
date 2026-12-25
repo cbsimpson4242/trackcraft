@@ -40,6 +40,7 @@ mod sound;
 mod sync;
 #[path = "studio/timeline.rs"]
 mod timeline;
+pub use midi::notefx::Change;
 use panels::*;
 use roll::Part;
 fn midi_path(p: &Path) -> bool {
@@ -942,6 +943,7 @@ impl Studio {
                 self.elastic.active = false;
                 self.mastering.active = false;
                 self.routes = false;
+                self.midi.close_fx();
                 // What was under the pointer may have left with the old page.
                 self.hover = self.hover.filter(|h| matches!(h, Tab(_)));
                 if self.tab == Tab::Notes && self.status == roll::INTRO {

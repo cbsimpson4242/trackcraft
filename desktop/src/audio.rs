@@ -309,7 +309,7 @@ impl Graph {
             sources.push(Source {
                 instrument,
                 synth: modular::Engine::new(&lane.modular, s.bpm)?,
-                notes: (instrument || lane.modular.active()).then(|| notes::Notes::new(t)),
+                notes: notes::Notes::prepare(s, t, instrument, map.clone())?,
                 rack: sound::Rack::new(&lane.sound, s.bpm)?,
                 host,
                 next: None,
