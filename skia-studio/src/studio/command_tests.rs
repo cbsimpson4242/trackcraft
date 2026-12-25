@@ -476,6 +476,12 @@ fn notes() -> Result<Studio> {
     Ok(a)
 }
 
+/// Actions that came with projects in tabs, folders, markers and layouts. They
+/// use keys that did nothing before.
+fn later(id: &str) -> bool {
+    let groups = ["project.", "marker.", "track.", "view."];
+    groups.iter().any(|g| id.starts_with(g)) || ["edit.history", "file.new"].contains(&id)
+}
 #[test]
 fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
     let mut checked = 0;
@@ -524,7 +530,8 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                 } else if curves == Some(Curves::Typed) {
                     // Text goes to the filter by itself, and no key takes it.
                     let new = ["help.palette", "help.shortcuts", "help.explain"];
-                    assert!(now.is_none_or(|i| new.contains(&id(i))), "{told}");
+                    let known = |i| new.contains(&id(i)) || later(id(i));
+                    assert!(now.is_none_or(known), "{told}");
                 } else if let Some(want) = curves {
                     // Either way of the Enter key takes the marked parameter.
                     let want = match want {
@@ -552,7 +559,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "help.explain",
                         "automation.help",
                     ];
-                    assert!(new.contains(&id(i)), "{told}");
+                    assert!(new.contains(&id(i)) || later(id(i)), "{told}");
                     continue;
                 } else {
                     continue;
@@ -985,8 +992,8 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     };
     use Sheet::*;
     for sheet in [
-        Session, Master, Takes, Clip, Stretch, Midi, Detail, NoteFx, Launch, Mix, Buses, Sound,
-        Time, Patch,
+        Session, Master, Project, Takes, Clip, Stretch, Midi, Detail, NoteFx, Launch, Mix, Buses,
+        Sound, Time, Patch,
     ] {
         let mut a = fresh()?;
         a.desk.height = 740.;
@@ -1232,7 +1239,8 @@ fn palette_moves_by_keys_wheel_and_pointer() -> Result<()> {
     assert!(a.overlay());
     a.overlay_press(Spot::Backdrop, 1)?;
     assert!(!a.overlay());
-    // Typing nothing useful is safe.
+    // Typing nothing useful is safe. The mixer has keys of its own.
+    a.action(Tab(Page::Devices))?;
     a.toggle_palette()?;
     a.type_text("zzzzqqq")?;
     assert_eq!(spot(&a).2, 0);

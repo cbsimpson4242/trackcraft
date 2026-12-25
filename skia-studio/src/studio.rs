@@ -10,6 +10,8 @@ use std::{
     thread::JoinHandle,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+#[path = "studio/arrange.rs"]
+pub mod arrange;
 #[path = "studio/clip.rs"]
 pub mod clip;
 #[path = "studio/commands.rs"]
@@ -20,8 +22,14 @@ pub mod controls;
 mod edit;
 #[path = "studio/elastic.rs"]
 mod elastic;
+#[path = "studio/entry.rs"]
+pub mod entry;
 #[path = "studio/envelope.rs"]
 pub mod envelope;
+#[path = "studio/history.rs"]
+mod history;
+#[path = "studio/inspector.rs"]
+pub mod inspector;
 #[path = "studio/keymap.rs"]
 pub mod keymap;
 #[path = "studio/launch.rs"]
@@ -29,8 +37,12 @@ pub mod launch;
 #[cfg(test)]
 #[path = "studio/launch_tests.rs"]
 pub mod launch_tests;
+#[path = "studio/layout.rs"]
+pub mod layout;
 #[path = "studio/library.rs"]
 mod library;
+#[path = "studio/lists.rs"]
+pub mod lists;
 #[path = "studio/looper.rs"]
 mod looper;
 #[path = "studio/mastering.rs"]
@@ -39,22 +51,31 @@ mod mastering;
 mod midi;
 #[path = "studio/mix.rs"]
 mod mix;
+#[path = "studio/mixer.rs"]
+pub mod mixer;
 #[path = "studio/modular.rs"]
 mod modular;
 #[path = "studio/palette.rs"]
 pub mod palette;
 #[path = "studio/panels.rs"]
 mod panels;
+#[path = "studio/projects.rs"]
+pub mod projects;
 #[path = "studio/roll.rs"]
 pub mod roll;
 #[path = "studio/routing.rs"]
 mod routing;
+#[cfg(test)]
+#[path = "studio/shell_tests.rs"]
+pub mod shell_tests;
 #[path = "studio/sound.rs"]
 mod sound;
 #[path = "studio/sync.rs"]
 mod sync;
 #[path = "studio/timeline.rs"]
 mod timeline;
+#[path = "studio/tracks.rs"]
+mod tracks;
 pub use midi::{
     instrument::{Page as InstrumentPage, Shown},
     notefx::Change,
@@ -65,7 +86,6 @@ fn midi_path(p: &Path) -> bool {
     p.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"))
 }
-const HISTORY: usize = 32;
 
 fn rack(i: usize) -> Vec<Device> {
     let mut filter = Device::new(Fx::Filter);
@@ -158,7 +178,26 @@ struct Bounce {
     track: usize,
     worker: JoinHandle<Result<session::Track>>,
 }
+/// The project on show, with everything that edits it. `projects.rs` keeps the
+/// other open ones and moves what they share. Each file in `studio/` holds one
+/// part of it, and most of the fields below belong to one of those files.
 pub struct Studio {
+    /// Tells open projects apart.
+    key: u64,
+    /// File this project was opened from or saved to last.
+    file: Option<PathBuf>,
+    shelf: projects::Shelf,
+    layout: layout::Layout,
+    arrange: arrange::Arrange,
+    inspector: inspector::Inspector,
+    mixer: mixer::Mixer,
+    /// Words for the next undo step, where comparing would say less.
+    saying: Option<String>,
+    /// The window waits for open projects to be saved or let go.
+    closing: bool,
+    /// This tab closes once it is saved.
+    leaving: bool,
+    done: bool,
     desk: commands::Desk,
     bounce: Option<Bounce>,
     envelope: envelope::Editor,
@@ -179,8 +218,8 @@ pub struct Studio {
     now: Revision,
     serial: u64,
     saved: u64,
-    undo: Vec<Revision>,
-    redo: Vec<Revision>,
+    undo: history::History,
+    redo: history::History,
     title: String,
     pub status: String,
     tab: Tab,
@@ -241,7 +280,18 @@ impl Studio {
             span
         };
         let count = session.tracks.len();
-        Self {
+        let mut a = Self {
+            key: projects::new_key(),
+            file: None,
+            shelf: Default::default(),
+            layout: Default::default(),
+            arrange: Default::default(),
+            inspector: Default::default(),
+            mixer: Default::default(),
+            saying: None,
+            closing: false,
+            leaving: false,
+            done: false,
             desk: Default::default(),
             envelope: Default::default(),
             panel: Panel::default(),
@@ -267,8 +317,8 @@ impl Studio {
             title,
             serial: 0,
             saved: 0,
-            undo: vec![],
-            redo: vec![],
+            undo: Default::default(),
+            redo: Default::default(),
             tab: Tab::Devices,
             looping: true,
             snap: true,
@@ -287,11 +337,18 @@ impl Studio {
             meter_time: Instant::now(),
             bounce: None,
             job: None,
-        }
+        };
+        a.arrange_refresh();
+        a
     }
     pub fn view(&self) -> View<'_> {
         View {
             desk: &self.desk,
+            arrange: &self.arrange,
+            inspector: &self.inspector,
+            mixer: &self.mixer,
+            layout: &self.layout,
+            tabs: self.tabs(),
             sheet: self.sheet(),
             live: &self.live,
             auto: self.curve_page(),
@@ -344,6 +401,8 @@ impl Studio {
             || self.roll_active()
             || self.wave_active()
             || self.recording()
+            || self.arrange_active()
+            || self.mixer_active()
             || self.play.is_some()
             || self.master_peak > 0.001
             || self.peaks.iter().any(|v| *v > 0.001)
@@ -373,7 +432,6 @@ impl Studio {
             self.now.track = b.track + 1;
             self.now.clip = 0;
             self.now.session.tracks.insert(self.now.track, audio);
-            self.first = self.now.track.saturating_sub(5);
             self.commit(base);
             self.rebuild()?;
             self.status = "Bounced to audio   •   Original muted   •   Ctrl+Z to undo".into();
@@ -387,12 +445,14 @@ impl Studio {
                 .join()
                 .map_err(|_| anyhow::anyhow!("Output worker stopped"))??;
             self.saved = id;
+            self.wrote(&path);
             self.status = format!(
                 "Saved   •   ~/Music/TrackCraft/Skia/{}",
                 path.file_name().unwrap().to_string_lossy()
             );
         }
         self.library_tick()?;
+        self.projects_tick()?;
         self.mastering_tick()?;
         let decay = (-5.0 * self.meter_time.elapsed().as_secs_f32()).exp();
         self.meter_time = Instant::now();
@@ -426,6 +486,8 @@ impl Studio {
                     .min(self.now.session.end().saturating_sub(self.span));
             }
         }
+        self.mixer_tick(decay);
+        self.arrange_tick();
         self.write_tick();
         self.grid_drift();
         self.sync_tick()?;
@@ -456,7 +518,7 @@ impl Studio {
     fn start_with(&mut self, opening: audio::performance::Opening) -> Result<()> {
         self.midi.idle_cue = None;
         self.midi.roll.follow = true;
-        self.now.session.cycle = self.wave_cycle();
+        self.now.session.cycle = self.arrange.cycle.or(self.wave_cycle());
         if self.cursor >= self.now.session.end() {
             self.cursor = 0
         }
@@ -469,7 +531,7 @@ impl Studio {
     fn rebuild(&mut self) -> Result<()> {
         if !self.live.running {
             // A performance keeps the loop that it began with.
-            self.now.session.cycle = self.wave_cycle();
+            self.now.session.cycle = self.arrange.cycle.or(self.wave_cycle());
         }
         if self.settled() || self.live_sync()? {
             return Ok(());
@@ -499,11 +561,11 @@ impl Studio {
     }
     fn tidy(&mut self) {
         let s = &self.now.session;
-        self.first = self.first.min(s.tracks.len().saturating_sub(6));
         self.peaks.resize(s.tracks.len(), 0.);
         self.cursor = self.cursor.min(s.end());
         self.start = self.start.min(s.end().saturating_sub(self.span));
         self.grid_tidy();
+        self.arrange_refresh();
     }
     fn commit(&mut self, base: Revision) {
         if !self.absorb(&base) {
@@ -511,14 +573,32 @@ impl Studio {
         }
     }
     fn commit_step(&mut self, base: Revision) {
-        if self.undo.len() == HISTORY {
-            self.undo.remove(0);
+        let label = self.saying.take();
+        let label = label.unwrap_or_else(|| history::describe(&base.session, &self.now.session));
+        let more = base.session.tracks.len() != self.now.session.tracks.len();
+        if more {
+            // Whatever was added inside a folder belongs to it.
+            self.now.session.settle_folders();
         }
-        self.undo.push(base);
+        self.arrange_follow(&base.session);
+        self.undo.push(base, label);
         self.redo.clear();
         self.serial += 1;
         self.now.id = self.serial;
         self.tidy();
+        if more {
+            self.reveal_row(session::folders::Row::Track(self.now.track));
+        }
+    }
+    /// Keys go to the panel below the arrangement.
+    fn focus_panel(&mut self) {
+        self.arrange.focus = false;
+        self.inspector.focus = false;
+    }
+    /// The selected clip is the only one of its track.
+    fn last_clip(&self) -> bool {
+        let t = self.now.session.tracks.get(self.now.track);
+        t.is_some_and(|t| t.lane.clips.len() == 1)
     }
     pub fn hit(&self, x: f32, y: f32) -> Option<Hit> {
         self.hits
@@ -583,7 +663,34 @@ impl Studio {
                 "Stop the performance before editing"
             );
             if let Grid(part) = hit.action {
+                self.focus_panel();
                 return self.grid_press(part, x, y);
+            }
+            match hit.action {
+                Action::Project(part) => return self.tab_press(part, x),
+                Action::Inspect(part) => return self.inspect_press(part, x, y),
+                Strip(part) => return self.mixer_press(part, hit, x, y),
+                Action::Arrange(part) => {
+                    self.inspector.focus = false;
+                    return self.arrange_press(part, x, y);
+                }
+                Select(i) if !self.capturing() => {
+                    self.inspector.focus = false;
+                    return self.head_press(session::folders::Row::Track(i), x, y);
+                }
+                Clip(..) | Left(..) | Right(..) if self.midi.roll.mods.alt => {
+                    // Marks time over clips as well as beside them.
+                    self.inspector.focus = false;
+                    return self.arrange_press(arrange::Part::Field, x, y);
+                }
+                Clip(..) | Left(..) | Right(..) | FadeIn(..) | FadeOut(..) => {
+                    self.inspector.focus = false
+                }
+                Resize | Seek | Volume(_) | Pan(_) | Mute(_) | Solo(_) | Master | ToggleFx(_) => {}
+                Play | Stop | Loop | Record | Save | Export | Undo | Redo | Snap => {}
+                Split | Duplicate | Delete | Fit | ZoomIn | ZoomOut | Previous | Next => {}
+                ScrollUp | ScrollDown => {}
+                _ => self.focus_panel(),
             }
             if hit.action == Resize {
                 self.panel.resize = Some((y, self.panel.effective));
@@ -616,20 +723,13 @@ impl Studio {
                 _ => {}
             }
             match hit.action {
-                Clip(i, j) | Left(i, j) | Right(i, j)
-                    if self.midi.roll.mods.shift && i == self.now.track && j != self.now.clip =>
-                {
-                    self.wave_extend(j);
-                    return Ok(());
-                }
                 Clip(i, j) | Left(i, j) | Right(i, j) | FadeIn(i, j) | FadeOut(i, j) => {
-                    self.wave.extent = None;
-                    if self.now.track != i {
-                        self.finish_write();
-                        self.envelope.mode = 0;
+                    if !self.arrange_press_clip(hit.action, i, j) {
+                        return Ok(());
                     }
-                    self.now.track = i;
-                    self.now.clip = j;
+                    if matches!(hit.action, Clip(..)) {
+                        self.arrange_hold(hit.action, x, y);
+                    }
                 }
                 Curve => return self.curve_press(hit, x, y, false),
                 Roll(part) => return self.roll_press(part, hit, x, y),
@@ -658,7 +758,12 @@ impl Studio {
             self.panel.dock = (base + from - y).clamp(216., self.panel.limit);
             return;
         }
-        if self.grid_motion(x, y) {
+        if self.grid_motion(x, y)
+            || self.tab_motion(x, y)
+            || self.inspect_motion(x, y)
+            || self.mixer_motion(x, y)
+            || self.arrange_motion(x, y)
+        {
             return;
         }
         self.hover = self.hit(x, y).map(|h| h.action);
@@ -685,6 +790,10 @@ impl Studio {
             self.curve_motion(x, y);
             return;
         }
+        if matches!(a, Clip(..)) {
+            self.arrange_drag(x, y);
+            return;
+        }
         let k = self.now.track;
         let dt = dx as f64 * self.span as f64 / self.ruler().map_or(1., |h| h.w.max(1.)) as f64;
         let travel = if d.hit.h > 130. && matches!(a, Volume(_) | Master) {
@@ -696,7 +805,7 @@ impl Studio {
         let base = &d.base.session;
         match a {
             Seek => self.cursor = self.at(x),
-            Clip(i, j) | Left(i, j) | Right(i, j) => {
+            Left(i, j) | Right(i, j) => {
                 let t = &base.tracks[i];
                 let c = &t.lane.clips[j];
                 let mut out = c.clone();
@@ -710,7 +819,7 @@ impl Studio {
                         out.len = c.end() - start;
                         out.start = start;
                     }
-                    Right(..) => {
+                    _ => {
                         out.len = self
                             .grid(c.end() as f64 + dt)
                             .saturating_sub(c.start)
@@ -719,7 +828,6 @@ impl Studio {
                                 (max.saturating_sub(c.offset).max(1)).min(MAX_FRAMES - c.start),
                             )
                     }
-                    _ => out.start = self.grid(c.start as f64 + dt).min(MAX_FRAMES - c.len),
                 }
                 self.now.session.tracks[i].lane.clips[j] = out;
             }
@@ -767,7 +875,11 @@ impl Studio {
     }
     pub fn release(&mut self) -> Result<()> {
         self.panel.resize = None;
+        self.tab_release();
         self.grid_release()?;
+        if self.inspect_release()? || self.mixer_release()? || self.arrange_release()? {
+            return Ok(());
+        }
         if let Some(d) = self.drag.take() {
             let a = d.hit.action;
             if matches!(a, Roll(p) if p != Part::Ruler) {
@@ -780,7 +892,7 @@ impl Studio {
                 self.curve_release(d);
                 return Ok(());
             }
-            if self.hand_released(&d) {
+            if self.hand_released(&d) || self.arrange_drop(&d)? {
                 return Ok(());
             }
             let seek = matches!(a, Seek | Roll(_));
@@ -840,10 +952,7 @@ impl Studio {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("tcs"))
         {
-            ensure!(!self.dirty(), "Save this session before opening another");
-            let next = Self::new(Some(path))?;
-            self.replace_session(next);
-            return Ok(());
+            return self.open_project(path);
         }
         ensure!(
             self.now.session.tracks.len() < session::MAX_TRACKS,
@@ -865,7 +974,6 @@ impl Studio {
         self.now.track = self.now.session.tracks.len();
         self.now.clip = 0;
         self.now.session.tracks.push(t);
-        self.first = self.now.track.saturating_sub(5);
         self.commit(base);
         self.action(Fit)?;
         self.rebuild()?;
@@ -925,6 +1033,10 @@ impl Studio {
         match a {
             Action::Command(i) => return self.perform(i as usize),
             Overlay(spot) => return self.overlay_press(spot, 1),
+            Tab(tab) if tab != Tab::Mixer && self.layout.mixing() => {
+                // The page needs the panel that the mixer has taken.
+                self.layout_show(layout::Kind::Arrange)?;
+            }
             _ => {}
         }
         ensure!(
@@ -951,8 +1063,8 @@ impl Studio {
                 )
                 || matches!(a, Roll(Part::Do(k)) if k.views())
                 || matches!(a, Wave(clip::Part::Do(k)) if k.views())
-                || a == Undo && self.live_can_restore(self.undo.last())
-                || a == Redo && self.live_can_restore(self.redo.last()),
+                || a == Undo && self.live_can_restore(self.undo.last().as_ref())
+                || a == Redo && self.live_can_restore(self.redo.last().as_ref()),
             "Stop the performance before editing"
         );
         if self.midi_recording() {
@@ -975,7 +1087,7 @@ impl Studio {
         }
         let i = self.now.track;
         let j = self.now.clip;
-        let end = self.now.session.end().max(1);
+        let end = self.song();
         if !matches!(
             a,
             Auto(_)
@@ -1043,6 +1155,9 @@ impl Studio {
                 self.elastic.active = false;
                 self.mastering.active = false;
                 self.routes = false;
+                self.shelf.page = false;
+                self.arrange.focus = false;
+                self.inspector.focus = false;
                 self.midi.close_fx();
                 // What was under the pointer may have left with the old page.
                 self.hover = self.hover.filter(|h| matches!(h, Tab(_)));
@@ -1067,7 +1182,7 @@ impl Studio {
             }
             Fit => {
                 self.start = 0;
-                self.span = end;
+                self.span = self.song();
             }
             ZoomIn | ZoomOut => {
                 let previous = self.span;
@@ -1089,7 +1204,8 @@ impl Studio {
             Next => self.start = (self.start + self.span / 3).min(end.saturating_sub(self.span)),
             ScrollUp => self.first = self.first.saturating_sub(1),
             ScrollDown => {
-                self.first = (self.first + 1).min(self.now.session.tracks.len().saturating_sub(6))
+                self.arrange_refresh();
+                self.first = (self.first + 1).min(self.last_row())
             }
             Select(track) => {
                 ensure!(
@@ -1098,6 +1214,9 @@ impl Studio {
                 );
                 self.now.track = track;
                 self.now.clip = 0;
+                self.arrange.folder = None;
+                self.arrange.clips.clear();
+                self.arrange.tracks.clear();
             }
             Undo | Redo => {
                 // Unfinished clip edits go first: they were the last thing done.
@@ -1105,23 +1224,15 @@ impl Studio {
                     self.status = "Cancelled. Nothing changed".into();
                     return Ok(());
                 }
-                let step = if a == Undo {
-                    self.undo.pop()
-                } else {
-                    self.redo.pop()
-                };
-                if let Some(r) = step {
-                    let old = std::mem::replace(&mut self.now, r);
-                    if a == Undo {
-                        self.redo.push(old)
-                    } else {
-                        self.undo.push(old)
-                    }
-                    self.tidy();
-                    self.rebuild()?;
-                    self.status = if a == Undo { "Undo" } else { "Redo" }.into()
+                if let Some(what) = self.step_history(a == Undo, 1) {
+                    self.settle_history()?;
+                    let word = if a == Undo { "Undo" } else { "Redo" };
+                    self.status = format!("{word}   •   {what}");
                 }
             }
+            Split if self.grouped() => self.arrange_split()?,
+            Duplicate if self.grouped() => self.arrange_duplicate()?,
+            Delete if self.grouped() || self.last_clip() => self.arrange_delete("Delete")?,
             _ => {
                 let base = self.now.clone();
                 let s = &mut self.now.session;

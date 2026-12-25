@@ -2,10 +2,10 @@
 use crate::{
     session::Session,
     studio::{
-        clip,
+        arrange, clip,
         commands::Desk,
         controls::Sheet,
-        envelope, launch,
+        envelope, inspector, launch, layout, mixer, projects,
         roll::{self, Part},
     },
 };
@@ -38,6 +38,12 @@ pub enum Action {
     Curve,
     /// The automation page around the graph.
     Auto(envelope::Part),
+    /// The arrangement around its clips, the panel at the left, the mixer, and
+    /// the row of open projects.
+    Arrange(arrange::Part),
+    Inspect(inspector::Part),
+    Strip(mixer::Part),
+    Project(projects::Part),
     Tool(usize),
     /// A pad or zone on an instrument page.
     Cell(usize),
@@ -101,6 +107,11 @@ pub struct Tool {
 }
 pub struct View<'a> {
     pub desk: &'a Desk,
+    pub arrange: &'a arrange::Arrange,
+    pub inspector: &'a inspector::Inspector,
+    pub mixer: &'a mixer::Mixer,
+    pub layout: &'a layout::Layout,
+    pub tabs: Vec<projects::Label>,
     pub sheet: Option<Sheet>,
     pub live: &'a launch::Live,
     pub auto: &'a envelope::Page,

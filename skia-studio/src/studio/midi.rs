@@ -138,6 +138,15 @@ pub(super) struct MidiState {
     busy: bool,
     rebuild_at: Option<Instant>,
 }
+impl MidiState {
+    /// Keep what is connected when another project is shown.
+    pub(super) fn take_over(&mut self, from: &mut Self) {
+        self.monitor = from.monitor;
+        self.input = from.input.take();
+        self.port = from.port.take();
+        self.roll.take_copied(&mut from.roll);
+    }
+}
 impl Default for MidiState {
     fn default() -> Self {
         Self {
@@ -1028,7 +1037,7 @@ impl Studio {
         result
     }
     /// Render one finished edit and commit it as one undo step.
-    fn roll_apply(&mut self, edit: Edit) -> Result<()> {
+    pub(super) fn roll_apply(&mut self, edit: Edit) -> Result<()> {
         self.finish_write();
         ensure!(edit.notes.len() <= MAX_NOTES, "This sequence is full");
         let source = (self.now.id, self.now.track);

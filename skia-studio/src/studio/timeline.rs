@@ -13,6 +13,9 @@ struct Workspace {
     io: audio::AudioConfig,
     compensation: u64,
     map: Vec<(u8, midi::Target)>,
+    /// Panels and their sizes. Missing in workspaces from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<layout::Layout>,
 }
 impl Studio {
     fn profile(&self) -> Result<PathBuf> {
@@ -32,6 +35,7 @@ impl Studio {
             io: self.panel.io.clone(),
             compensation: self.panel.compensation,
             map: self.midi.map.clone(),
+            layout: Some(self.layout_kept()),
         };
         std::fs::create_dir_all(path.parent().context("Missing settings folder")?)?;
         session::atomic_file(path, true, |file| {
@@ -48,13 +52,17 @@ impl Studio {
                 && data.io.valid_rate()
                 && data.compensation <= RATE as u64
                 && (0.0..=8192.).contains(&data.dock)
+                && data.layout.as_ref().is_none_or(layout::Layout::valid)
                 && data.map.iter().all(|p| p.0 < 120 && p.0 != 64),
             "Invalid workspace"
         );
         self.panel.io = data.io;
         self.panel.output_rate = None;
         self.panel.compensation = data.compensation;
-        self.panel.dock = data.dock;
+        match data.layout {
+            Some(l) => self.layout_take(l),
+            None => self.panel.dock = data.dock,
+        }
         self.panel.listen = false;
         self.snap = data.snap;
         self.looping = data.looping;
@@ -147,21 +155,11 @@ impl Studio {
             13 => self.browse(folder("Takes")?)?,
             14 => self.browse(folder("Recovery")?)?,
             15 => {
-                ensure!(!self.busy() && !self.dirty(), "Save current work first");
-                let mut files: Vec<_> = std::fs::read_dir(folder("Recovery")?)?
-                    .flatten()
-                    .filter(|p| p.path().extension().is_some_and(|s| s == "tcs"))
-                    .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p.path())))
-                    .collect();
-                files.sort_unstable();
-                let (path, mut app) = files
-                    .into_iter()
-                    .rev()
-                    .find_map(|(_, p)| Some((p.clone(), Self::new(Some(&p)).ok()?)))
-                    .context("No readable recovery copy")?;
-                app.status = format!("Recovered {} • Ctrl+S saves a new copy", path.display());
-                app.saved = u64::MAX;
-                self.replace_session(app);
+                ensure!(!self.busy(), "Wait for the current file to finish");
+                let files = self.versions();
+                let good = files.iter().find(|v| Session::open(&v.path).is_ok());
+                let path = good.context("No readable recovery copy")?.path.clone();
+                self.restore(&path)?;
             }
             _ => {}
         }

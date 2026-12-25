@@ -60,26 +60,28 @@ pub(super) struct Panel {
     next: Option<Instant>,
     path: Option<PathBuf>,
 }
+impl Panel {
+    /// This state of the project is in a snapshot already.
+    pub fn copied(&mut self, id: u64) {
+        self.last_copy = Some(id);
+    }
+    /// The timer has run out.
+    #[cfg(test)]
+    pub fn hurry(&mut self) {
+        self.next = Some(Instant::now());
+    }
+}
 impl Studio {
     pub fn recording(&self) -> bool {
         self.panel.recording.is_some()
     }
-    pub(super) fn replace_session(&mut self, mut next: Self) {
-        next.library = std::mem::take(&mut self.library);
-        next.desk = std::mem::take(&mut self.desk);
-        next.panel.io = self.panel.io.clone();
-        next.panel.output_rate = self.panel.output_rate;
-        next.panel.compensation = self.panel.compensation;
-        next.midi.map = self.midi.map.clone();
-        next.panel.dock = self.panel.dock;
-        *self = next;
-    }
+    /// An empty project, or one from the chosen template, in a tab of its own.
     pub(super) fn new_session(&mut self) -> Result<()> {
-        ensure!(
-            !self.dirty() && !self.busy(),
-            "Save current work and wait for output first"
-        );
-        self.replace_session(Self::from_session(Session::default(), "Untitled".into()));
+        ensure!(!self.busy(), "Wait for output first");
+        if let Some(name) = self.shelf.settings.template.clone() {
+            return self.template_open(&name);
+        }
+        self.tab_open(Self::from_session(Session::default(), "Untitled".into()))?;
         self.tab = Tab::Tools(0);
         self.status = "Empty session  •  R record  •  Ctrl+I browse  •  Drop audio".into();
         Ok(())
@@ -151,6 +153,18 @@ impl Studio {
                 if path.is_dir() {
                     self.browse(path)?;
                 } else {
+                    if path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("tcs"))
+                    {
+                        // Another project is on show afterwards.
+                        let browser = self.panel.browser.take();
+                        let done = self.drop_file(&path);
+                        if done.is_err() {
+                            self.panel.browser = browser;
+                        }
+                        return done;
+                    }
                     self.drop_file(&path)?;
                     self.panel.browser = None;
                 }
@@ -187,6 +201,7 @@ impl Studio {
                 self.panel.last_copy = None;
                 return Err(e.context("Recovery failed"));
             }
+            self.prune_versions();
         }
         if !self.dirty()
             || self.busy()
@@ -202,15 +217,11 @@ impl Studio {
             return Ok(());
         }
         self.panel.next = Some(now + delay);
-        let path = match &self.panel.path {
-            Some(p) => p.clone(),
-            None => folder("Recovery")?.join(format!(
-                "Skia-{}.tcs",
-                SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
-            )),
+        let path = match self.panel.path.take() {
+            Some(p) => p,
+            None => self.next_version()?,
         };
         let snapshot = self.now.session.clone();
-        self.panel.path = Some(path.clone());
         self.panel.last_copy = Some(self.now.id);
         self.panel.recovery = Some(std::thread::spawn(move || snapshot.save(&path, true)));
         Ok(())
@@ -234,7 +245,6 @@ impl Studio {
             let base = self.now.clone();
             self.now.track = self.now.session.tracks.len();
             self.now.clip = 0;
-            self.first = self.now.track.saturating_sub(5);
             self.now.session.tracks.extend(tracks);
             self.commit(base);
             self.action(Fit)?;
@@ -305,6 +315,13 @@ impl Studio {
                 Overlay(spot) => return self.overlay_press(spot, d),
                 Auto(part) => return self.curve_part(part, -1),
                 Wave(part) => return self.wave_secondary(part, x, y),
+                Action::Arrange(part) => return self.arrange_secondary(part),
+                Strip(part) => return self.mixer_secondary(part),
+                Action::Inspect(inspector::Part::Row(k)) => {
+                    self.inspector.at = k;
+                    return self.inspect_adjust(d, false);
+                }
+                Action::Project(projects::Part::Tab(k)) => return self.tab_close(k),
                 FadeIn(i, j) => return self.fade_shape(i, j, true),
                 FadeOut(i, j) => return self.fade_shape(i, j, false),
                 _ => {}
@@ -320,8 +337,13 @@ impl Studio {
     }
     pub fn refresh_tools(&mut self, height: f32) {
         self.desk.height = height;
-        self.panel.limit = crate::workspace::dock(height, f32::MAX);
-        self.panel.effective = crate::workspace::dock(height, self.panel.dock);
+        let least = self.layout.least();
+        self.panel.limit = crate::workspace::dock(height, f32::MAX, least);
+        self.panel.effective = crate::workspace::dock(height, self.panel.dock, least);
+        self.arrange.room = crate::workspace::lanes(height, self.panel.effective);
+        self.arrange_refresh();
+        self.mixer_refresh();
+        self.inspect_refresh();
         if let Some(p) = &self.play {
             self.panel.output_rate = Some(p.rate());
         }
@@ -380,6 +402,7 @@ impl Studio {
         let key = |id: &str| self.key_text(id);
         match page {
             0 if self.mastering.active => self.mastering_tools(),
+            0 if self.shelf.page => self.project_tools(),
             0 => vec![
                 tool("Project", "New session", key("file.new"), false),
                 tool("Project", "Open or import", key("file.browse"), false),
@@ -542,6 +565,8 @@ impl Studio {
         }
         match (page, i) {
             (0, k) if self.mastering.active => self.mastering_tool(k, d)?,
+            (0, k) if self.shelf.page => self.project_tool(k, d)?,
+            (0, 0) if d < 0 => self.open_project_page()?,
             (0, 3) if d < 0 => self.open_mastering()?,
             (0, 4) if d > 0 => self.library_open(0)?,
             (1, 8) => {
@@ -602,8 +627,8 @@ impl Studio {
             (0, 5) => self.browse(folder("Recovery")?)?,
             (0, 6) | (1, 3) => self.browse(folder("Takes")?)?,
             (0, 7) => {
-                ensure!(!self.busy() && !self.dirty(), "Save first");
-                self.replace_session(Self::new(None)?)
+                let demo = Self::new(None)?;
+                self.tab_open(demo)?;
             }
             (0, 8 | 9) => {
                 ensure!(self.play.is_none(), "Stop before switching devices");
@@ -787,7 +812,11 @@ mod tests {
         app.refresh_tools(800.);
         app.action(Tool(4))?;
         assert_eq!(app.now.session.tracks.len(), 1);
-        assert!(app.action(New).is_err());
+        // Another one opens beside unsaved work, which stays as it is.
+        app.action(New)?;
+        assert!(app.now.session.tracks.is_empty() && app.tab_count() == 2);
+        app.tab_step(-1)?;
+        assert_eq!(app.now.session.tracks.len(), 1);
         let path = dir.path().join("recovery.tcs");
         app.panel.path = Some(path.clone());
         app.panel.next = Some(Instant::now());

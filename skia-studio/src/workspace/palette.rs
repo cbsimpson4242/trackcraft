@@ -7,6 +7,7 @@ use crate::{
     studio::{
         commands::{explain, registry, Help},
         keymap::{locked, Chord},
+        lists::Scope,
         palette::{Editor, Mode, Palette, BUTTONS},
     },
 };
@@ -126,7 +127,7 @@ fn palette(d: &mut Draw<'_>, v: &View<'_>, p: &Palette, w: f32, h: f32) {
     let (pw, ph) = ((w - 80.).min(720.), palette_height(h));
     let (x, y) = (d.px((w - pw) / 2.), d.py((h - ph) / 2.));
     panel(d, x, y, pw, ph);
-    let empty = "Find an action, control, track, marker or scene";
+    let empty = p.scope.hint();
     field(d, x + 10., y + 10., pw - 20., 32., &p.query, empty, true);
     let shown = palette_rows(h);
     let (left, width) = (x + 10., pw - 32.);
@@ -163,19 +164,15 @@ fn palette(d: &mut Draw<'_>, v: &View<'_>, p: &Palette, w: f32, h: f32) {
     if p.rows.is_empty() {
         let cy = top + LINE * 2.;
         d.center(x + pw / 2., cy, 13., "Nothing matches", TEXT);
-        d.center(
-            x + pw / 2.,
-            cy + 20.,
-            11.,
-            "Try fewer letters, or part of another word",
-            MID,
-        );
+        d.center(x + pw / 2., cy + 20., 11., p.scope.none(), MID);
     }
     let tall = shown as f32 * LINE;
     thumb(d, x + pw - 14., top, tall, p.top, shown, p.rows.len());
     let fy = y + ph - FOOTER / 2.;
     d.rect(x + 1., y + ph - FOOTER, pw - 2., 1., 0., RULE);
-    let help = if p.query.is_empty() {
+    let help = if p.scope != Scope::All {
+        "Enter chooses   •   Esc closes   •   Type to search this list"
+    } else if p.query.is_empty() {
         "Enter runs   •   Esc closes   •   Type to search every page"
     } else {
         "Enter runs   •   Shift+Enter lowers a control   •   Esc closes"
@@ -454,7 +451,7 @@ fn card(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let (cw, ch) = (room + 24., 16. + (titles.len() + lines.len()) as f32 * 16.);
     let x = (hit.x + hit.w / 2. - cw / 2.).min(w - cw - 8.).max(8.);
     // Over the arrangement rather than over the controls next to this one.
-    let dock = h - FOOT - dock(h, v.dock_height);
+    let dock = h - FOOT - dock(h, v.dock_height, v.layout.least());
     let above = hit.y.min(if hit.y > dock { dock } else { h }) - ch - 8.;
     let y = if above >= 8. {
         above

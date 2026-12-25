@@ -141,7 +141,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         help(d, v, w, y, h);
         return;
     }
-    let c = color(i);
+    let c = hue(v, i);
     let x = 12. + GUTTER;
     let gw = (w - x - THUMB - PANE - 34.).max(60.);
     let foot = y + h - 6. - THUMB;

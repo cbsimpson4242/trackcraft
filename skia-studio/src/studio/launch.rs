@@ -178,7 +178,7 @@ pub struct Chip {
 }
 
 #[derive(Clone)]
-enum Clipboard {
+pub enum Clipboard {
     Slot(Box<session::Track>, Box<Region>),
     Scene(Info, Vec<(usize, session::Track, Region)>),
 }
@@ -218,7 +218,7 @@ pub struct Live {
     /// What was written to curves since the clips were launched.
     pub(super) written: Vec<auto::Written>,
     overflow: bool,
-    clipboard: Option<Clipboard>,
+    pub(super) clipboard: Option<Clipboard>,
     /// A gate slot held down, and whether by the pointer.
     gate: Option<(usize, usize, bool)>,
     /// The session as the engine knows it.
@@ -364,8 +364,11 @@ fn launcher_only(a: &Session, b: &Session) -> bool {
         notes: vec![],
         has_appended_audio: false,
         follow: 0,
-        // Names never reach the engine, and the mixer has a way of its own.
+        // Names and looks never reach the engine, and the mixer has a way of
+        // its own.
         name: String::new(),
+        folder: 0,
+        look: Default::default(),
         volume: 0.,
         pan: 0.,
         mute: false,
@@ -740,10 +743,18 @@ impl Studio {
                     s.insert_scene(j + 1)?;
                     s.scenes_mut()[j + 1] = info;
                     for (i, from, clip) in &slots {
-                        // Its tracks may have gone since.
-                        if *i < s.tracks.len() {
-                            s.paste_slot(from, clip, *i, j + 1)?;
+                        // In another project a track may be missing, or play
+                        // something else. The clip brings its own then.
+                        let mut i = *i;
+                        if !s.fits(i, from) {
+                            let bare = session::transfer::Clips {
+                                lanes: vec![(0, from.clone(), vec![])],
+                                len: 0,
+                            };
+                            s.drop_clips(&bare, 0, usize::MAX)?;
+                            i = s.tracks.len() - 1;
                         }
+                        s.paste_slot(from, clip, i, j + 1)?;
                     }
                     Ok(())
                 })?;

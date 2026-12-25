@@ -3,8 +3,16 @@
 use crate::{
     bridge::{Action, Tab, Tool, View},
     paint::Draw,
-    session::{Clip, Device, Fx, Instrument, Note, Section, Track, BAR, PEAK, RATE, STEP},
-    studio::commands::{self, key_of},
+    session::{
+        folders::{Row, HUES},
+        launcher::MAX_COLOR,
+        Clip, Device, Fx, Instrument, Note, Section, Track, BAR, PEAK, RATE, STEP,
+    },
+    studio::{
+        arrange,
+        commands::{self, key_of},
+        mixer as strips,
+    },
 };
 use std::borrow::Cow;
 
@@ -12,14 +20,24 @@ use std::borrow::Cow;
 mod audio;
 #[path = "workspace/curve.rs"]
 mod curve;
+#[path = "workspace/entry.rs"]
+mod entry;
+#[path = "workspace/inspector.rs"]
+mod inspector;
 #[path = "workspace/instrument.rs"]
 mod instrument;
 #[path = "workspace/launcher.rs"]
 mod launcher;
+#[path = "workspace/mixer.rs"]
+mod mixer;
 #[path = "workspace/palette.rs"]
 pub mod palette;
 #[path = "workspace/roll.rs"]
 mod roll;
+#[path = "workspace/rows.rs"]
+mod rows;
+#[path = "workspace/tabs.rs"]
+mod tabs;
 
 const INK: u32 = 0x070708;
 const WELL: u32 = 0x0C0C0E;
@@ -38,20 +56,24 @@ const TINT: u32 = 0x2A1311;
 /// Track identity, shared by headers, clips, mixer and notes.
 const COLORS: [u32; 6] = [0xE08A4A, 0x3FAE9E, 0x6595DE, 0xA583DB, 0xD16F98, 0x93AD4C];
 
-const ROWS: usize = 6;
-const TOP: f32 = 52.;
+/// Row of open projects, and the transport below it.
+const PROJECTS: f32 = 26.;
+const HEADER: f32 = 52.;
+pub const TOP: f32 = PROJECTS + HEADER;
 const TOOLS: f32 = 36.;
-const RULER: f32 = 34.;
-const SIDE: f32 = 184.;
-const HEAD: f32 = 176.;
-const FOOT: f32 = 24.;
+/// Strips of the ruler: markers, bars, then time.
+const FLAGS: f32 = 15.;
+const BARS: f32 = 20.;
+const RULER: f32 = FLAGS + BARS + 14.;
+pub const HEAD: f32 = 176.;
+pub const FOOT: f32 = 24.;
 const SCROLL: f32 = 16.;
 /// Divider between the arrangement and the dock.
 const GRIP: f32 = 6.;
 /// Shortest dock that still holds every panel.
 const DOCK_MIN: f32 = 216.;
 /// Shortest arrangement that keeps six usable rows.
-const ARRANGE_MIN: f32 = 326.;
+pub const ARRANGE_MIN: f32 = 326.;
 /// Zero-based page opened by F4 and by F8.
 const MIDI: usize = 3;
 const HELP: usize = 7;
@@ -63,26 +85,52 @@ const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
 
+/// The whole window. The arrangement or the mixer lies between the header and
+/// the status line, the inspector at its left, and whatever covers it all is
+/// drawn last, so that its hits come first.
 pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     d.rect(0., 0., w, h, 0., INK);
-    let split = h - FOOT - dock(h, v.dock_height);
-    arrangement(d, v, SIDE + 1., TOP, w - SIDE - 1., split - TOP);
-    inspector(d, v, TOP, split - TOP);
-    lower(d, v, w, split + GRIP, h - FOOT - split - GRIP);
-    divider(d, v, w, split);
-    header(d, v, w);
+    let left = v.layout.left();
+    if v.layout.mixing() {
+        mixer::draw(d, v, left + 1., TOP, w - left - 1., h - FOOT - TOP);
+        inspector::draw(d, v, TOP, h - FOOT - TOP);
+    } else {
+        let split = h - FOOT - dock(h, v.dock_height, v.layout.least());
+        rows::arrangement(d, v, left + 1., TOP, w - left - 1., split - TOP);
+        inspector::draw(d, v, TOP, split - TOP);
+        lower(d, v, w, split + GRIP, h - FOOT - split - GRIP);
+        divider(d, v, w, split);
+    }
+    tabs::draw(d, v, w);
+    below(d, PROJECTS, |d| header(d, v, w));
     footer(d, v, w, h - FOOT);
+    entry::draw(d, v, w, h);
     palette::draw(d, v, w, h);
 }
-/// Dock height including its divider. Zero asks for the automatic size.
-pub fn dock(h: f32, want: f32) -> f32 {
-    let most = (h - FOOT - TOP - ARRANGE_MIN).max(DOCK_MIN);
+/// Draw something further down, by whole pixels so that it stays sharp.
+fn below(d: &mut Draw<'_>, by: f32, draw: impl FnOnce(&mut Draw<'_>)) {
+    let by = d.py(by);
+    let first = d.hits.len();
+    d.canvas.save();
+    d.canvas.translate((0., by));
+    draw(d);
+    d.canvas.restore();
+    d.hits[first..].iter_mut().for_each(|h| h.y += by);
+}
+/// Dock height including its divider. Zero asks for the automatic size. The
+/// arrangement keeps `least`.
+pub fn dock(h: f32, want: f32, least: f32) -> f32 {
+    let most = (h - FOOT - TOP - least).max(DOCK_MIN);
     let want = if want > 0. {
         want
     } else {
         (h * 0.33).clamp(273., 325.)
     };
     want.clamp(DOCK_MIN, most)
+}
+/// Height that is left for the rows of the arrangement.
+pub fn lanes(h: f32, dock: f32) -> f32 {
+    (h - FOOT - dock - TOP - TOOLS - RULER - SCROLL).max(22.)
 }
 fn divider(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     let hot = heat(v, Action::Resize);
@@ -104,6 +152,26 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
 }
 fn color(i: usize) -> u32 {
     COLORS[i % COLORS.len()]
+}
+/// A chosen colour. Zero goes by position, the last six are the colours that
+/// positions give, and those between are the colours of clips.
+fn tint(choice: u8, place: usize) -> u32 {
+    match choice {
+        0 => color(place),
+        n if n <= MAX_COLOR => launcher::swatch(n),
+        n => color((n - MAX_COLOR - 1) as usize % HUES as usize),
+    }
+}
+/// Colour of a track.
+fn hue(v: &View<'_>, i: usize) -> u32 {
+    let t = v.session.tracks.get(i);
+    tint(t.map_or(0, |t| t.lane.look.color), i)
+}
+fn clip_hue(v: &View<'_>, i: usize, c: &Clip) -> u32 {
+    match c.cue().color {
+        0 => hue(v, i),
+        n => launcher::swatch(n),
+    }
 }
 fn polar(cx: f32, cy: f32, r: f32, deg: f32) -> (f32, f32) {
     let (s, c) = deg.to_radians().sin_cos();
@@ -587,27 +655,6 @@ fn pan(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, cy: f32, w: f32, accent
     );
     d.rect(at, cy - 4., ux, 8., 0., 0x222226);
 }
-#[allow(clippy::too_many_arguments)]
-fn meter(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, peak: f32, accent: u32) {
-    let (x, y, w, h) = d.snap(x, y, w, h);
-    d.rect(x - 2., y - 2., w + 4., h + 4., 2., INK);
-    // Whole pixel pitch keeps every segment and gap identical.
-    let (pitch, uy) = ((4. * d.sy).round().max(2.) / d.sy, d.unit().1);
-    let n = (h / pitch + 0.01).floor().max(1.);
-    let at = meter_at(peak);
-    let mut i = 0.;
-    while i < n {
-        let t = (n - i) / n;
-        let on = at >= t - 0.5 / n && peak > 0.002;
-        let c = match on {
-            false => 0x232327,
-            true if t > 0.9 => TEXT,
-            true => mix(mix(accent, INK, 0.35), mix(accent, 0xFFFFFF, 0.25), t * t),
-        };
-        d.rect(x, y + i * pitch, w, pitch - uy, 0., c);
-        i += 1.;
-    }
-}
 /// Linear channel fader. `max` is full-scale gain, matching the drag range.
 #[allow(clippy::too_many_arguments)]
 fn fader(
@@ -677,9 +724,9 @@ fn fader(
 // ---------------------------------------------------------------- top bar
 
 fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
-    d.shade(0., 0., w, TOP - 1., 0x2A2A2E, 0x1B1B1E);
+    d.shade(0., 0., w, HEADER - 1., 0x2A2A2E, 0x1B1B1E);
     d.rect(0., 0., w, 1., 0., 0x3E3E43);
-    d.rect(0., TOP - 1., w, 1., 0., INK);
+    d.rect(0., HEADER - 1., w, 1., 0., INK);
     d.rect(12., 14., 24., 24., 5., INK);
     d.rect(12., 13., 24., 24., 5., HOT);
     d.rect(12., 14., 24., 23., 5., RED);
@@ -901,101 +948,6 @@ impl Axis {
     }
 }
 
-fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f32) {
-    let axis = Axis {
-        x: x + HEAD,
-        w: w - HEAD,
-        start: v.start as f64,
-        span: v.span.max(1) as f64,
-    };
-    toolbar(d, v, x, y, w);
-    let top = y + TOOLS;
-    let lanes = top + RULER;
-    let row = (h - TOOLS - RULER - SCROLL) / ROWS as f32;
-    let sections = v.session.sections();
-    ruler(d, v, &axis, &sections, x, top);
-
-    let first = v.first.min(v.session.tracks.len().saturating_sub(1));
-    d.rect(axis.x, lanes, axis.w, row * ROWS as f32, 0., WELL);
-    // Lane washes, then grid, then clips.
-    for r in 0..ROWS {
-        let ry = lanes + r as f32 * row;
-        if first + r == v.selected && v.selected < v.session.tracks.len() {
-            let wash = mix(WELL, color(v.selected), 0.07);
-            d.rect(axis.x, ry, axis.w, row - 1., 0., wash);
-        }
-    }
-    d.clip(axis.x, top, axis.w, lanes - top + row * ROWS as f32);
-    grid(d, &axis, &sections, lanes, row * ROWS as f32);
-    d.restore();
-    for r in 0..ROWS {
-        d.rect(
-            axis.x,
-            lanes + (r + 1) as f32 * row - 1.,
-            axis.w,
-            1.,
-            0.,
-            INK,
-        );
-    }
-    // Empty lane space and ruler share one horizontal scale.
-    d.hit(Action::Seek, axis.x, lanes, axis.w, row * ROWS as f32);
-    for r in 0..ROWS {
-        let ry = lanes + r as f32 * row;
-        let i = first + r;
-        match v.session.tracks.get(i) {
-            Some(t) => {
-                track_head(d, v, i, t, x, ry, row);
-                d.clip(axis.x, ry, axis.w, row);
-                let score = score(t);
-                for (k, c) in t.lane.clips.iter().enumerate() {
-                    clip(d, v, &axis, (i, k), t, c, score.as_ref(), ry + 2., row - 5.);
-                }
-                audio::extent(d, v, &axis, i, (ry, row - 1.));
-                d.restore();
-            }
-            None => d.rect(x, ry, HEAD, row, 0., BASE),
-        }
-    }
-    d.rect(axis.x - 1., top, 1., h - TOOLS, 0., INK);
-
-    let bottom = lanes + row * ROWS as f32;
-    if v.session.tracks.is_empty() {
-        welcome(d, v, axis.x + axis.w / 2., (lanes + bottom) / 2.);
-    }
-    let at = axis.at(v.cursor as f64);
-    if at >= axis.x && at <= axis.x + axis.w {
-        let px = d.px(at);
-        let ux = d.unit().0;
-        d.rect(px - ux, top + 10., 3. * ux, bottom - top - 10., 0., INK);
-        d.rect(px, top + 10., ux, bottom - top - 10., 0., HOT);
-        // The marker is centred on the hairline.
-        let m = px + ux / 2.;
-        d.poly(
-            &[
-                (m - 6., top + 3.),
-                (m + 6., top + 3.),
-                (m + 6., top + 8.),
-                (m, top + 14.),
-                (m - 6., top + 8.),
-            ],
-            INK,
-        );
-        d.poly(
-            &[
-                (m - 5., top + 4.),
-                (m + 5., top + 4.),
-                (m + 5., top + 7.5),
-                (m, top + 12.5),
-                (m - 5., top + 7.5),
-            ],
-            HOT,
-        );
-    }
-    d.hit(Action::Seek, axis.x, top, axis.w, RULER);
-    overview(d, v, &axis, x, bottom, first);
-}
-
 /// First steps for an empty session, over the lanes.
 fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
     let (w, h) = (392., 164.);
@@ -1039,6 +991,8 @@ fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
 }
 
 fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
+    let several = v.arrange.clips.len();
+    let timed = v.arrange.on == arrange::On::Time && v.arrange.range.is_some();
     d.shade(x, y, w, TOOLS - 1., 0x1F1F23, PANEL);
     d.rect(x, y + TOOLS - 1., w, 1., 0., INK);
     let (cy, h) = (y + 6., 23.);
@@ -1046,10 +1000,12 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
         .session
         .tracks
         .get(v.selected)
-        .and_then(|t| t.lane.clips.get(v.clip));
-    let has = clip.is_some();
+        .and_then(|t| t.lane.clips.get(v.clip))
+        .filter(|c| !c.is_blank());
+    let has = clip.is_some() || timed;
     // The engine splits inside a clip only.
-    let inside = clip.is_some_and(|c| c.start < v.cursor && v.cursor < c.end());
+    let inside =
+        several > 1 || timed || clip.is_some_and(|c| c.start < v.cursor && v.cursor < c.end());
     let mut at = x + 8.;
     for (a, label, bw, lit, on) in [
         (Action::Snap, "Snap", 64., v.snap, true),
@@ -1062,12 +1018,16 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     }
     let mut rx = x + w - 8. - 28. * 5. - 20.;
     if let Some(c) = clip {
-        let info = format!(
-            "Clip {}  {} to {}",
-            v.clip + 1,
-            bars(v, c.start),
-            bars(v, c.end())
-        );
+        let info = match v.arrange.range.filter(|_| timed) {
+            Some((a, b)) => format!("Marked  {} to {}", bars(v, a), bars(v, b)),
+            None if several > 1 => format!("{several} clips selected"),
+            None => format!(
+                "Clip {}  {} to {}",
+                v.clip + 1,
+                bars(v, c.start),
+                bars(v, c.end())
+            ),
+        };
         if d.measure(&info, 11.) < rx - at - 24. {
             d.text(at + 12., y + 17.5, 11., &info, MID);
         }
@@ -1199,42 +1159,10 @@ fn grid(d: &mut Draw<'_>, axis: &Axis, sections: &[Section], y: f32, h: f32) {
     });
 }
 fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], x: f32, y: f32) {
-    d.rect(x, y, HEAD, RULER, 0., PANEL);
-    let shown = v.session.tracks.len();
-    let first = v.first.min(shown.saturating_sub(1));
-    let last = (first + ROWS).min(shown);
-    d.text(x + 12., y + 12., 11., "Tracks", TEXT);
-    let count = if shown == 0 {
-        "None yet".into()
-    } else {
-        format!("{} to {last} of {shown}", first + 1)
-    };
-    d.text(x + 12., y + 25., 10., &count, DIM);
-    button(
-        d,
-        v,
-        Action::ScrollUp,
-        x + HEAD - 58.,
-        y + 6.,
-        24.,
-        21.,
-        "",
-        false,
-        first > 0,
-    );
-    button(
-        d,
-        v,
-        Action::ScrollDown,
-        x + HEAD - 32.,
-        y + 6.,
-        24.,
-        21.,
-        "",
-        false,
-        last < shown,
-    );
-
+    rows::corner(d, v, x, y);
+    rows::flags(d, v, axis, y);
+    // Bars and time lie below the strip of markers.
+    let y = y + FLAGS;
     let hot = heat(v, Action::Seek);
     d.shade(
         axis.x,
@@ -1244,9 +1172,11 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], x: f
         mix(0x29292D, 0x36363B, hot),
         0x202024,
     );
-    d.rect(axis.x, y + 20., axis.w, RULER - 20., 0., BASE);
-    d.rect(axis.x, y + RULER - 1., axis.w, 1., 0., INK);
-    d.clip(axis.x, y, axis.w, RULER);
+    let tall = RULER - FLAGS;
+    d.rect(axis.x, y + 20., axis.w, tall - 20., 0., BASE);
+    d.rect(axis.x, y + tall - 1., axis.w, 1., 0., INK);
+    rows::marked(d, v, axis, y + BARS, tall - BARS);
+    d.clip(axis.x, y, axis.w, tall);
     // Labels stay clear of the previous one and inside their own section.
     let mut clear = f32::NEG_INFINITY;
     lines(axis, sections, |i, l| {
@@ -1280,7 +1210,7 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], x: f
         };
         if i > 0 && l.beat == 0. {
             // Flagged line, still visible where its label has no room.
-            d.rect(x, y, 1., RULER - 1., 0., TEXT);
+            d.rect(x, y, 1., tall - 1., 0., TEXT);
             d.rect(x, y, 4., 3., 0., TEXT);
         }
         if x + 5. < clear || end + 2. > limit {
@@ -1317,82 +1247,6 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], x: f
     });
     d.restore();
 }
-fn overview(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, x: f32, y: f32, first: usize) {
-    d.rect(x, y, HEAD + axis.w, SCROLL, 0., BASE);
-    d.text(x + 12., y + 8., 10., "Overview", DIM);
-    let end = v.session.end().max(v.start + v.span).max(1) as f64;
-    let at = |f: f64| axis.x + (f / end) as f32 * axis.w;
-    let (a, b) = (at(axis.start), at(axis.start + axis.span));
-    d.rect(a, y + 1., b - a, SCROLL - 2., 0., 0x26262A);
-    for (r, t) in v.session.tracks.iter().skip(first).take(ROWS).enumerate() {
-        let c = mix(BASE, color(first + r), 0.75);
-        for k in &t.lane.clips {
-            let (l, e) = (at(k.start as f64), at(k.end() as f64));
-            d.rect(l, y + 2. + r as f32 * 2., (e - l - 0.5).max(0.5), 1., 0., c);
-        }
-    }
-    d.rect(a, y + 1., 1., SCROLL - 2., 0., MID);
-    d.rect(b - 1., y + 1., 1., SCROLL - 2., 0., MID);
-    d.rect(
-        at(v.cursor as f64).min(axis.x + axis.w - 1.),
-        y,
-        1.,
-        SCROLL,
-        0.,
-        HOT,
-    );
-}
-
-fn track_head(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Track, x: f32, y: f32, h: f32) {
-    let (c, on) = (color(i), i == v.selected);
-    let base = if on { mix(RAISED, c, 0.14) } else { PANEL };
-    let hot = heat(v, Action::Select(i));
-    d.shade(
-        x,
-        y,
-        HEAD,
-        h - 1.,
-        mix(base, 0xFFFFFF, 0.05 + hot * 0.06),
-        base,
-    );
-    d.rect(x, y + h - 1., HEAD, 1., 0., INK);
-    d.rect(x, y, if on { 6. } else { 4. }, h - 1., 0., c);
-    d.hit(Action::Select(i), x, y, HEAD, h - 1.);
-    let (a, b) = (y + h * 0.29, y + h * 0.71);
-    let name = fit(d, &t.lane.name, 12., HEAD - 78.);
-    let ink = if audible(v, t) { TEXT } else { DIM };
-    if on {
-        let name = fit_bold(d, &t.lane.name, 12., HEAD - 78.);
-        d.bold(x + 14., a, 12., &name, ink);
-    } else {
-        d.text(x + 14., a, 12., &name, ink);
-    }
-    latch(d, v, Action::Mute(i), x + HEAD - 56., a - 9., 22., 18.);
-    latch(d, v, Action::Solo(i), x + HEAD - 31., a - 9., 22., 18.);
-    let vol = Action::Volume(i);
-    dial(
-        d,
-        x + 23.,
-        b,
-        8.5,
-        level_of(v, i)[0] as f32 / 2.,
-        0.,
-        c,
-        0,
-        heat(v, vol),
-    );
-    d.text(
-        x + 38.,
-        b,
-        11.,
-        &db(level_of(v, i)[0]),
-        if heat(v, vol) > 0. { TEXT } else { MID },
-    );
-    d.hit(vol, x + 10., b - 12., 78., 24.);
-    pan(d, v, i, x + 96., b, 40., c);
-    d.right(x + HEAD - 8., b, 10., &pan_text(level_of(v, i)[1]), MID);
-}
-
 /// Notes of one lane, summarised once per frame and shared by all its clips.
 struct Score<'a> {
     notes: Cow<'a, [Note]>,
@@ -1506,13 +1360,19 @@ fn clip(
     if vr <= vl {
         return;
     }
-    let on = i == v.selected && k == v.clip;
-    let live = audible(v, t) && !c.silent;
-    let hue = if live {
-        color(i)
+    if c.is_blank() {
+        return;
+    }
+    let several = !v.arrange.clips.is_empty();
+    let first = i == v.selected && k == v.clip;
+    let on = if several {
+        v.arrange.picked(i, k)
     } else {
-        mix(color(i), 0x4A4A4F, 0.72)
+        first
     };
+    let live = audible(v, t) && !c.silent;
+    let hue = clip_hue(v, i, c);
+    let hue = if live { hue } else { mix(hue, 0x4A4A4F, 0.72) };
     let hot = heat(v, Action::Clip(i, k));
     // Keep rounded corners off-screen only as far as needed for huge clips.
     let (sl, sr) = (l.max(axis.x - 8.), (r - 1.).min(axis.x + axis.w + 8.));
@@ -1527,7 +1387,12 @@ fn clip(
     if w > 2. * bx {
         d.rect(sl + bx, sy + by, w - 2. * bx, sh - 2. * by, rad - 1., body);
     }
-    let bar = 15f32.min(h * 0.32);
+    // A low clip is all title.
+    let bar = if h < 25. {
+        h - 2. * by
+    } else {
+        15f32.min(h * 0.45)
+    };
     let cap = mix(hue, 0xFFFFFF, if on { 0.18 } else { hot * 0.12 });
     if w > 2. * bx {
         d.rect(sl + bx, sy + by, w - 2. * bx, bar, 1., cap);
@@ -1597,10 +1462,14 @@ fn clip(
     }
     if vr - vl > 26. {
         let max = vr - vl - 14.;
+        let own = match c.cue().name.as_str() {
+            "" => &t.lane.name,
+            name => name,
+        };
         let name = if c.silent {
-            format!("{} (muted)", t.lane.name)
+            format!("{own} (muted)")
         } else {
-            t.lane.name.clone()
+            own.to_string()
         };
         let size = if bar >= 14. { 11. } else { 10. };
         let tag = match score.map(|s| s.kind) {
@@ -1649,7 +1518,8 @@ fn clip(
         let a0 = x0.max(axis.x);
         d.hit(a, a0, y, (x0 + grip).min(axis.x + axis.w) - a0, h);
     }
-    audio::handles(d, v, axis, (i, k), c, (y + bar + uy, h - bar), on);
+    let alone = on && !several;
+    audio::handles(d, v, axis, (i, k), c, (y + bar + uy, h - bar), alone);
 }
 /// One mirrored silhouette per clip, with a brighter core for depth.
 #[allow(clippy::too_many_arguments)]
@@ -1708,136 +1578,6 @@ fn waveform(
     }
 }
 
-// -------------------------------------------------------------- inspector
-
-fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
-    d.shade(0., y, SIDE, h, 0x1F1F23, 0x161618);
-    d.rect(SIDE, y, 1., h, 0., INK);
-    let Some((i, t)) = current(v) else {
-        d.rect(0., y, SIDE, 3., 0., EDGE);
-        d.bold(12., y + 21., 13., "No track selected", TEXT);
-        for (n, line) in ["Volume, pan and clip", "details appear here."]
-            .iter()
-            .enumerate()
-        {
-            d.text(12., y + 42. + n as f32 * 16., 11., line, MID);
-        }
-        return;
-    };
-    let c = color(i);
-    d.rect(0., y, SIDE, 3., 0., c);
-    let name = fit_bold(d, &t.lane.name, 13., SIDE - 24.);
-    d.bold(12., y + 21., 13., &name, TEXT);
-    let mut kind = match instrument(t) {
-        _ if collected(t).is_some() => {
-            let name = collected(t).unwrap_or_default();
-            let name = match name {
-                "FM synth" => name.into(),
-                _ => name.to_lowercase(),
-            };
-            format!("Track {}, {name}", i + 1)
-        }
-        Some(Instrument::Patch) | None => format!("Track {}, audio", i + 1),
-        Some(Instrument::Drums) => format!("Track {}, drum kit", i + 1),
-        Some(Instrument::Sampler) => format!("Track {}, sampler", i + 1),
-        Some(Instrument::Synth) => {
-            let voice = format!("{:?}", t.lane.voice).to_lowercase();
-            format!("Track {}, {voice} synth", i + 1)
-        }
-    };
-    if let Some(s) = &t.lane.sequence {
-        kind += &format!(", {} bar{}", s.bars, if s.bars == 1 { "" } else { "s" });
-    }
-    let kind = fit(d, &kind, 11., SIDE - 24.);
-    d.text(12., y + 38., 11., &kind, MID);
-
-    // Post-insert channel meter.
-    let cy = y + 110.;
-    let vol = Action::Volume(i);
-    control(
-        d,
-        v,
-        vol,
-        74.,
-        cy,
-        31.,
-        "Volume",
-        level_of(v, i)[0] as f32 / 2.,
-        &db(level_of(v, i)[0]),
-        ("-inf", "+6"),
-        c,
-    );
-    meter(d, 148., cy - 40., 10., 96., peak(v, i), c);
-    d.center(153., cy + 66., 10., "Peak", DIM);
-
-    let py = y + 200.;
-    d.text(12., py, 11., "Pan", MID);
-    pan(d, v, i, 44., py, 92., c);
-    d.right(SIDE - 10., py, 11., &pan_text(level_of(v, i)[1]), TEXT);
-    latch(d, v, Action::Mute(i), 12., py + 18., 77., 24.);
-    latch(d, v, Action::Solo(i), 95., py + 18., 77., 24.);
-
-    let mut at = py + 54.;
-    let section = |d: &mut Draw<'_>, at: f32, label: &str, note: &str| {
-        let (y, uy) = (d.py(at), d.unit().1);
-        d.rect(0., y, SIDE, uy, 0., INK);
-        d.rect(0., y + uy, SIDE, uy, 0., RULE);
-        d.bold(12., at + 14., 11., label, TEXT);
-        d.right(SIDE - 10., at + 14., 11., note, DIM);
-    };
-    // A tall dock can leave too little height for clip details.
-    let fits = at + 76. <= y + h;
-    if let Some(k) = t.lane.clips.get(v.clip).filter(|_| fits) {
-        section(
-            d,
-            at,
-            "Clip",
-            &format!("{} of {}", v.clip + 1, t.lane.clips.len()),
-        );
-        let secs = |f: u64| format!("{:.3} s", f as f64 / RATE as f64);
-        for (n, (label, value)) in [
-            ("Start", bars(v, k.start)),
-            ("Length", secs(k.len)),
-            ("Source in", secs(k.source_start())),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let ry = at + 32. + n as f32 * 16.;
-            d.text(12., ry, 11., label, MID);
-            d.right(SIDE - 10., ry, 11., value, TEXT);
-        }
-        at += 76.;
-    }
-    // Device chain gets whatever height remains.
-    let room = ((y + h - at - 28.) / 24.).floor().max(0.) as usize;
-    let shown = t.lane.chain.len().min(3);
-    if shown > 0 && room >= shown {
-        section(d, at, "Device chain", "");
-        for (k, dev) in t.lane.chain.iter().take(3).enumerate() {
-            let ry = at + 26. + k as f32 * 24.;
-            let a = Action::ToggleFx(k);
-            let hot = heat(v, a);
-            d.rect(10., ry, SIDE - 20., 20., 3., mix(0x26262A, 0x3A3A40, hot));
-            lamp(d, 22., ry + 10., dev.enabled);
-            d.text(
-                34.,
-                ry + 10.,
-                11.,
-                fx_name(dev.fx),
-                if dev.enabled { TEXT } else { DIM },
-            );
-            d.right(
-                SIDE - 18.,
-                ry + 10.,
-                11.,
-                &amount(dev).1,
-                if dev.enabled { MID } else { DIM },
-            );
-            d.hit(a, 10., ry, SIDE - 20., 20.);
-        }
-    }
-}
 fn lamp(d: &mut Draw<'_>, x: f32, y: f32, on: bool) {
     d.circle(x, y, 5., INK);
     if on {
@@ -1866,12 +1606,12 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let name = fit(d, &label, 11., (w - end - 48.).min(320.));
         let x = w - 14. - d.measure(&name, 11.);
         d.text(x, y + 16., 11., &name, TEXT);
-        d.rect(x - 14., y + 12., 8., 8., 2., color(i));
+        d.rect(x - 14., y + 12., 8., 8., 2., hue(v, i));
     }
     let (y, h) = (y + 31., h - 31.);
     match v.tab {
         Tab::Devices => devices(d, v, w, y, h),
-        Tab::Mixer => mixer(d, v, w, y, h),
+        Tab::Mixer => mixer::draw(d, v, 0., y, w, h),
         Tab::Notes if audio::shown(v) => audio::draw(d, v, w, y, h),
         Tab::Notes => roll::draw(d, v, w, y, h),
         Tab::Tools(page) => tools(d, v, page, w, y, h),
@@ -2378,87 +2118,6 @@ fn echoes(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, accent
     }
 }
 
-fn mixer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
-    let first = v.first.min(v.session.tracks.len().saturating_sub(1));
-    let sw = ((w - 24. - 6. * 6. - 10.) / 7.).min(210.);
-    if v.session.tracks.is_empty() {
-        empty(d, w - sw - 24., y, h, "No channels to mix yet", START);
-    }
-    let (y, h) = (y + 8., h - 16.);
-    for (r, t) in v.session.tracks.iter().enumerate().skip(first).take(ROWS) {
-        let x = 12. + (r - first) as f32 * (sw + 6.);
-        let (c, on) = (color(r), r == v.selected);
-        strip(d, x, y, sw, h, on, c);
-        d.hit(Action::Select(r), x, y, sw, h);
-        let ink = if audible(v, t) { TEXT } else { DIM };
-        let name = fit(d, &t.lane.name, 11., sw - 38.);
-        d.text(x + 28., y + 15., 11., &name, ink);
-        d.text(
-            x + 10.,
-            y + 15.,
-            10.,
-            &(r + 1).to_string(),
-            mix(c, 0xFFFFFF, 0.2),
-        );
-        let (fy, fh) = (y + 44., h - 64.);
-        fader(
-            d,
-            v,
-            Action::Volume(r),
-            x + 50.,
-            fy,
-            fh,
-            level_of(v, r)[0] as f32,
-            2.,
-            c,
-        );
-        meter(d, x + 75., fy - 4., 9., fh + 8., peak(v, r), c);
-        let rx = x + 98.;
-        let rw = sw - 108.;
-        let value = pan_text(level_of(v, r)[1]);
-        // The value wins when a narrow strip cannot hold both.
-        if d.measure("Pan", 10.) + d.measure(&value, 10.) + 4. <= rw {
-            d.text(rx, y + 42., 10., "Pan", DIM);
-        }
-        d.right(rx + rw, y + 42., 10., &value, TEXT);
-        pan(d, v, r, rx, y + 58., rw, c);
-        let kw = (rw - 4.) / 2.;
-        latch(d, v, Action::Mute(r), rx, y + 76., kw, 22.);
-        latch(d, v, Action::Solo(r), rx + kw + 4., y + 76., kw, 22.);
-        readout(d, rx, y + h - 48., rw, "Volume", &db(level_of(v, r)[0]));
-    }
-    let x = w - 12. - sw;
-    strip(d, x, y, sw, h, false, RED);
-    d.bold(x + 10., y + 15., 11., "Master", TEXT);
-    let (fy, fh) = (y + 44., h - 64.);
-    let m = v.session.master;
-    fader(d, v, Action::Master, x + 50., fy, fh, m, 1.5, RED);
-    meter(d, x + 75., fy - 4., 13., fh + 8., v.master_peak, RED);
-    let (rx, rw) = (x + 98., sw - 108.);
-    readout(d, rx, y + 40., rw, "Peak", &db(v.master_peak as f64));
-    readout(d, rx, y + h - 48., rw, "Volume", &db(m as f64));
-}
-fn strip(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, on: bool, c: u32) {
-    let ((x, y, w, h), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
-    let (ix, iw) = (x + ux, w - 2. * ux);
-    d.rect(x, y + uy, w, h + uy, 5., INK);
-    let top = if on { mix(0x27272B, c, 0.12) } else { 0x242428 };
-    d.bezel(x, y, w, h, 5., if on { c } else { 0x3E3E43 }, 0x18181B);
-    d.rect(ix, y + uy, iw, 12., 4., top);
-    d.shade(ix, y + 6., iw, h - 12., top, 0x18181B);
-    d.rect(x + 4., y, w - 8., 3., 1., c);
-    d.rect(ix, y + 27., iw, 1., 0., 0x111113);
-}
-fn readout(d: &mut Draw<'_>, x: f32, y: f32, w: f32, label: &str, value: &str) {
-    d.text(x, y, 10., label, DIM);
-    d.bezel(x, y + 9., w, 20., 3., RULE, WELL);
-    let size = [11., 10.]
-        .into_iter()
-        .find(|&s| d.measure(value, s) <= w - 6.)
-        .unwrap_or(9.);
-    d.center(x + w / 2., y + 19., size, value, TEXT);
-}
-
 // ------------------------------------------------------------ status line
 
 fn hint(a: Action) -> &'static str {
@@ -2484,7 +2143,9 @@ fn hint(a: Action) -> &'static str {
         Action::New => "New project",
         Action::Browse => "Open files",
         Action::Tab(_) => "Show this panel",
-        Action::Select(_) => "Select this track",
+        Action::Select(_) => {
+            "Click selects, drag moves this track, Ctrl or Shift+click selects more"
+        }
         Action::Mute(_) => "Mute this track",
         Action::Solo(_) => "Solo this track",
         Action::Volume(_) => "Drag up or down to set track volume",
@@ -2493,7 +2154,9 @@ fn hint(a: Action) -> &'static str {
         Action::ToggleFx(_) => "Turn this device on or off",
         Action::Amount(_) | Action::Feedback(_) | Action::Mix(_) => "Drag up or down to adjust",
         Action::Seek => "Click or drag to move the playhead",
-        Action::Clip(..) => "Drag to move this clip, Shift+click selects up to it",
+        Action::Clip(..) => {
+            "Drag to move, also to other tracks. Ctrl+drag copies, Ctrl or Shift+click selects more"
+        }
         Action::FadeIn(..) => "Drag to fade in, right-click for another curve",
         Action::FadeOut(..) => "Drag to fade out, right-click for another curve",
         Action::Left(..) => "Drag to trim the start",
@@ -2506,6 +2169,10 @@ fn hint(a: Action) -> &'static str {
             "Click adds or moves a point, Shift+drag selects, Alt+drag bends, right click deletes"
         }
         Action::Auto(part) => curve::describe(part),
+        Action::Arrange(part) => rows::describe(part),
+        Action::Strip(part) => mixer::describe(part),
+        Action::Project(part) => tabs::describe(part),
+        Action::Inspect(part) => inspector::describe(part),
         _ => "Use this control",
     }
 }

@@ -23,6 +23,15 @@ pub(super) struct MixState {
     inserts: bool,
     pan: bool,
 }
+impl MixState {
+    /// Device of the chain that the insert controls work on.
+    pub fn device(&self) -> usize {
+        self.device
+    }
+    pub fn set_device(&mut self, k: usize) {
+        self.device = k;
+    }
+}
 fn index(x: usize, d: i32, n: usize) -> usize {
     (x as i32 + d).rem_euclid(n.max(1) as i32) as usize
 }

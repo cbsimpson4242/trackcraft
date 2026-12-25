@@ -89,6 +89,15 @@ impl Draw<'_> {
         p.set_alpha(strength).set_anti_alias(false);
         self.canvas.draw_rect(self.pixels(x, y, w, h, false), &p);
     }
+    /// Lay a colour over what is already drawn. 255 covers it.
+    pub fn wash(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, strength: u8) {
+        if w <= 0. || h <= 0. {
+            return;
+        }
+        let mut p = fill(c);
+        p.set_alpha(strength).set_anti_alias(false);
+        self.canvas.draw_rect(self.pixels(x, y, w, h, false), &p);
+    }
     /// Continuous vertical gradient.
     pub fn shade(&mut self, x: f32, y: f32, w: f32, h: f32, top: u32, bottom: u32) {
         if w <= 0. || h <= 0. {

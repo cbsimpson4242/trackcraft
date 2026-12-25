@@ -432,6 +432,13 @@ impl Studio {
         Ok(())
     }
     /// What a control on any page stands for.
+    /// The parameter with the keyboard focus, wherever that is.
+    fn focused_parameter(&self) -> Option<(Owner, Param)> {
+        if self.mixer_ready() {
+            return self.mixer_focused();
+        }
+        self.panel.focus.and_then(|i| self.parameter(Tool(i)))
+    }
     pub(super) fn parameter(&self, a: Action) -> Option<(Owner, Param)> {
         use auto::Knob;
         let device = |n: usize, knob| {
@@ -445,6 +452,7 @@ impl Studio {
             Volume(i) => Some((Owner::Track(i), Param::Volume)),
             Pan(i) => Some((Owner::Track(i), Param::Balance)),
             Mute(i) => Some((Owner::Track(i), Param::Mute)),
+            Strip(part) => self.mixer_param(part),
             Amount(n) => device(n, Knob::Amount),
             Feedback(n) => device(n, Knob::Feedback),
             Mix(n) => device(n, Knob::Mix),
@@ -1203,7 +1211,7 @@ impl Studio {
                 self.finder_key(Key::Adjust(1))
             }
             Part::Turn(n) => self.finder_key(Key::Lane(n * d)),
-            Part::Focused => match self.panel.focus.and_then(|i| self.parameter(Tool(i))) {
+            Part::Focused => match self.focused_parameter() {
                 Some((owner, param)) => self.automate(owner, param),
                 None => {
                     self.action(Action::Tab(Tab::Tools(10)))?;

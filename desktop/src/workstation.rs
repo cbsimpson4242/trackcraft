@@ -17,7 +17,7 @@ use bridge::Action;
 use sdl2::{
     event::{Event, WindowEvent},
     keyboard::Mod,
-    messagebox::*,
+    messagebox::{show_simple_message_box, MessageBoxFlag},
     mouse::{Cursor, MouseButton, SystemCursor},
     video::{GLProfile, Window},
 };
@@ -27,7 +27,9 @@ use std::{
     time::{Duration, Instant},
 };
 use studio::{
+    arrange, inspector,
     keymap::{Chord, Keymap},
+    mixer,
     roll::Pointer,
     Studio,
 };
@@ -84,37 +86,6 @@ fn pointer(w: &Window) -> (f32, f32) {
     let (left, top) = w.position();
     ((x - left) as f32, (y - top) as f32)
 }
-fn can_close(app: &mut Studio, w: &Window) -> bool {
-    if app.performing() {
-        app.status = "Press Space to finish the performance before closing".into();
-        return false;
-    }
-    if app.recording() || app.midi_recording() {
-        app.status = "Stop recording with R before closing".into();
-        return false;
-    }
-    if app.busy() {
-        app.status = "Finishing output. Close when complete.".into();
-        return false;
-    }
-    if !app.dirty() {
-        return true;
-    }
-    let buttons = [
-        ButtonData {
-            flags: MessageBoxButtonFlag::ESCAPEKEY_DEFAULT
-                | MessageBoxButtonFlag::RETURNKEY_DEFAULT,
-            button_id: 0,
-            text: "Keep editing",
-        },
-        ButtonData {
-            flags: MessageBoxButtonFlag::NOTHING,
-            button_id: 1,
-            text: "Discard changes",
-        },
-    ];
-    matches!(show_message_box(MessageBoxFlag::WARNING,&buttons,"TrackCraft","Unsaved changes. Keep editing and use Ctrl+S to save a copy, or discard?",w,None),Ok(ClickedButton::CustomButton(b)) if b.button_id==1)
-}
 fn report(app: &mut Studio, r: Result<()>) {
     if let Err(e) = r {
         eprintln!("{e:#}");
@@ -125,7 +96,12 @@ fn run() -> Result<()> {
     let path = std::env::args_os().nth(1).map(PathBuf::from);
     let mut app = Studio::new(path.as_deref())?;
     let folder = |name| std::env::var_os(name).map(PathBuf::from);
-    app.load_keys(Keymap::place(folder("XDG_CONFIG_HOME"), folder("HOME")));
+    let keys = Keymap::place(folder("XDG_CONFIG_HOME"), folder("HOME"));
+    app.open_shelf(
+        keys.as_ref().map(|p| p.with_file_name("projects.json")),
+        path.is_none(),
+    );
+    app.load_keys(keys);
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
     let video = sdl.video().map_err(|e| anyhow!(e))?;
     let attrs = video.gl_attr();
@@ -178,7 +154,7 @@ fn run() -> Result<()> {
     let mut last = Instant::now();
     let text_input = video.text_input();
     text_input.stop();
-    'running: loop {
+    loop {
         if app.typing() != text_input.is_active() {
             if app.typing() {
                 text_input.start()
@@ -221,12 +197,8 @@ fn run() -> Result<()> {
                     win_event: WindowEvent::Close,
                     ..
                 } => {
-                    let result = app.release();
-                    report(&mut app, result);
-                    if can_close(&mut app, &window) {
-                        break 'running;
-                    }
-                    Ok(())
+                    // Asks about unsaved projects first.
+                    app.quit().map(|_| ())
                 }
                 // Alt with a key is a shortcut. AltGr, on the right, types.
                 Event::TextInput { text, .. }
@@ -266,7 +238,9 @@ fn run() -> Result<()> {
                     ..
                 } => {
                     let at = (mouse_x as f32 / scale, mouse_y as f32 / scale);
-                    if app.wave_wheel(at.0, at.1, x as f32, y as f32) {
+                    if app.wave_wheel(at.0, at.1, x as f32, y as f32)
+                        || app.shell_wheel(at.0, at.1, x as f32, y as f32)
+                    {
                         Ok(())
                     } else {
                         app.wheel(at.0, at.1, x as f32, y as f32)
@@ -302,6 +276,9 @@ fn run() -> Result<()> {
             };
             report(&mut app, r)
         }
+        if app.finished() {
+            break;
+        }
         let cursor = match app.hover {
             _ if app.roll_pointer().or(app.wave_pointer()).is_some() => {
                 match app.roll_pointer().or(app.wave_pointer()) {
@@ -330,6 +307,18 @@ fn run() -> Result<()> {
             ) => 3,
             Some(Action::Clip(..)) => 4,
             Some(Action::Seek) => 5,
+            Some(
+                Action::Inspect(inspector::Part::Edge) | Action::Arrange(arrange::Part::Edge(_)),
+            ) => 2,
+            Some(
+                Action::Arrange(arrange::Part::Height(_)) | Action::Strip(mixer::Part::Volume(_)),
+            ) => 3,
+            Some(Action::Arrange(arrange::Part::Time)) => 5,
+            Some(
+                Action::Arrange(arrange::Part::Field | arrange::Part::Flags)
+                | Action::Inspect(inspector::Part::Panel)
+                | Action::Strip(mixer::Part::Master),
+            ) => 0,
             Some(Action::Grid(studio::launch::Part::Area)) => 0,
             Some(Action::Overlay(bridge::Spot::Backdrop | bridge::Spot::Panel)) => 0,
             Some(_) => 1,

@@ -31,6 +31,10 @@ pub(super) struct Editor {
     param: usize,
 }
 impl Editor {
+    /// Show the effects of a bus.
+    pub fn show(&mut self, bus: usize) {
+        (self.page, self.bus, self.module, self.param) = (3, bus, 0, 0);
+    }
     fn bus(&self, r: &Routing) -> Option<usize> {
         r.buses.len().checked_sub(1).map(|n| self.bus.min(n))
     }

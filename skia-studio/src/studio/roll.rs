@@ -1604,6 +1604,10 @@ impl Roll {
         }
         Ok(None)
     }
+    /// Copied notes go along to another project.
+    pub(super) fn take_copied(&mut self, from: &mut Self) {
+        self.clipboard = std::mem::take(&mut from.clipboard);
+    }
     pub fn clipboard(&self) -> usize {
         self.clipboard.len()
     }

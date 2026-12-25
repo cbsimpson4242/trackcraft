@@ -43,7 +43,13 @@ pub(super) struct Editor {
     route: usize,
     lfo: usize,
     slot: usize,
-    copied: Option<Patch>,
+    pub(super) copied: Option<Patch>,
+}
+impl Editor {
+    /// Show the modules, with this one selected.
+    pub fn show(&mut self, module: usize) {
+        (self.page, self.module, self.param) = (0, module, 0);
+    }
 }
 
 /// An editor's position resolved against an actual patch.

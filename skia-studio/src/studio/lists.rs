@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Lists that open like the command palette and are searched the same way:
+//! undo history, recent projects, templates, snapshots, tracks and markers.
+use super::*;
+use crate::studio::palette::{Entry, Pick};
+use session::folders::Row;
+
+/// What a palette lists. `All` is the command palette itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scope {
+    #[default]
+    All,
+    History,
+    Recent,
+    Templates,
+    Versions,
+    Tracks,
+    Flags,
+}
+impl Scope {
+    /// Shown in the empty search field.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::All => "Find an action, control, track, marker or scene",
+            Self::History => "Undo history   •   Enter goes back or ahead to a step",
+            Self::Recent => "Recent projects   •   Enter opens one",
+            Self::Templates => "Templates   •   Enter starts a new project from one",
+            Self::Versions => "Snapshots   •   Enter opens one in a new tab",
+            Self::Tracks => "Find a track or folder by name",
+            Self::Flags => "Markers   •   Enter moves the playhead there",
+        }
+    }
+    pub fn none(self) -> &'static str {
+        match self {
+            Self::Recent => "No projects were saved or opened yet",
+            Self::Templates => "Save a project as a template first",
+            Self::Versions => "Snapshots appear while there are unsaved changes",
+            Self::Flags => "Add a marker at the playhead first",
+            _ => "Try fewer letters, or part of another word",
+        }
+    }
+}
+
+impl Studio {
+    pub(super) fn show_list(&mut self, scope: Scope) -> Result<()> {
+        self.release()?;
+        self.hover = None;
+        self.desk.editor = None;
+        self.palette_open(scope);
+        Ok(())
+    }
+    pub(super) fn list_entries(&self, scope: Scope) -> Vec<Entry> {
+        let taking = self.capturing().then_some("Stop recording first");
+        let why = taking.or(self.live.running.then_some("Stop the performance first"));
+        let entry = |n: usize, name: String, category: String, about: String| Entry {
+            name,
+            category,
+            about,
+            keys: String::new(),
+            why,
+            pick: Pick::Listed(scope, n),
+        };
+        let s = &self.now.session;
+        match scope {
+            Scope::All => vec![],
+            Scope::History => {
+                let (all, at) = self.history();
+                let line = |(i, name): (usize, String)| {
+                    let about = match i.cmp(&at) {
+                        std::cmp::Ordering::Equal => "The project is here now".to_string(),
+                        std::cmp::Ordering::Less => {
+                            format!("{} back", arrange::count(at - i, "step"))
+                        }
+                        _ => format!("{} ahead, undone", arrange::count(i - at, "step")),
+                    };
+                    entry(i, name, format!("Step {i}"), about)
+                };
+                all.into_iter().enumerate().map(line).collect()
+            }
+            Scope::Recent => {
+                let line = |(i, p): (usize, &PathBuf)| {
+                    let gone = !p.is_file();
+                    let name = p.file_stem().unwrap_or_default().to_string_lossy();
+                    let mut e = entry(
+                        i,
+                        name.into_owned(),
+                        "Project".into(),
+                        p.display().to_string(),
+                    );
+                    e.why = e.why.or(gone.then_some("The file is gone"));
+                    e
+                };
+                self.recent_files().iter().enumerate().map(line).collect()
+            }
+            Scope::Templates => {
+                let own = self.shelf.settings.template.as_ref();
+                let line = |(i, (name, path)): (usize, (String, PathBuf))| {
+                    let note = match own == Some(&name) {
+                        true => "New projects start with it".into(),
+                        false => path.display().to_string(),
+                    };
+                    entry(i, name, "Template".into(), note)
+                };
+                self.templates().into_iter().enumerate().map(line).collect()
+            }
+            Scope::Versions => {
+                let line = |(i, v): (usize, projects::Version)| {
+                    let about = format!(
+                        "{}   •   {}",
+                        projects::ago(v.time),
+                        projects::bytes(v.bytes)
+                    );
+                    entry(i, v.title, "Snapshot".into(), about)
+                };
+                self.versions().into_iter().enumerate().map(line).collect()
+            }
+            Scope::Tracks => {
+                let rows = s.outline(true);
+                let line = |(i, l): (usize, &session::folders::Line)| {
+                    let (name, category, id) = match l.row {
+                        Row::Track(i) => {
+                            let t = &s.tracks[i].lane;
+                            (t.name.clone(), format!("Track {}", i + 1), t.folder)
+                        }
+                        Row::Folder(k) => {
+                            let f = &s.folders[k];
+                            (f.name.clone(), "Folder".into(), f.parent)
+                        }
+                    };
+                    let path = s.folder_path(id);
+                    let path = path.iter().filter_map(|id| s.folder(*id));
+                    let path: Vec<&str> = path.map(|f| f.name.as_str()).collect();
+                    let about = match path.is_empty() {
+                        true => "Select it and scroll to it".into(),
+                        false => format!("In {}", path.join(" / ")),
+                    };
+                    entry(i, name, category, about)
+                };
+                rows.iter().enumerate().map(line).collect()
+            }
+            Scope::Flags => {
+                let line = |(i, f): (usize, &session::range::Flag)| {
+                    let secs = f.frame / RATE as u64;
+                    let place = s.position(f.frame);
+                    let about = format!("At {place}   •   {}:{:02}", secs / 60, secs % 60);
+                    entry(i, f.name.clone(), format!("Marker {}", i + 1), about)
+                };
+                s.cues.iter().enumerate().map(line).collect()
+            }
+        }
+    }
+    /// The row to begin on.
+    pub(super) fn list_start(&self, scope: Scope) -> usize {
+        match scope {
+            Scope::History => self.undo.len(),
+            Scope::Tracks => {
+                let row = self.focus_row();
+                let rows = self.now.session.outline(true);
+                rows.iter().position(|l| l.row == row).unwrap_or(0)
+            }
+            Scope::Flags => {
+                let here = self.flag_here();
+                here.unwrap_or(0)
+            }
+            _ => 0,
+        }
+    }
+    /// Use one row of a list, by its place before any search.
+    pub(super) fn list_run(&mut self, scope: Scope, n: usize, name: &str) -> Result<()> {
+        let gone = "This is no longer available";
+        match scope {
+            Scope::All => Ok(()),
+            Scope::History => self.history_jump(n),
+            Scope::Recent => {
+                let path = self.recent_files().get(n).context(gone)?.clone();
+                self.open_project(&path)
+            }
+            Scope::Templates => self.template_open(name),
+            Scope::Versions => {
+                let all = self.versions();
+                let v = all.get(n).filter(|v| v.title == name).context(gone)?;
+                let path = v.path.clone();
+                self.restore(&path)
+            }
+            Scope::Tracks => {
+                let row = self.now.session.outline(true).get(n).context(gone)?.row;
+                // What is folded away comes into view.
+                let s = &mut self.now.session;
+                let around = match row {
+                    Row::Track(i) => s.tracks[i].lane.folder,
+                    Row::Folder(k) => s.folders[k].parent,
+                };
+                for id in s.folder_path(around) {
+                    if let Some(f) = s.folder_mut(id) {
+                        f.folded = false;
+                    }
+                }
+                self.arrange.filter.clear();
+                match row {
+                    Row::Track(i) => {
+                        self.arrange.folder = None;
+                        self.action(Select(i))?;
+                    }
+                    Row::Folder(k) => self.pick_folder(self.now.session.folders[k].id),
+                }
+                self.arrange.focus = true;
+                self.arrange.on = arrange::On::Tracks;
+                self.reveal_row(row);
+                self.status = format!("{name} selected");
+                Ok(())
+            }
+            Scope::Flags => {
+                let f = self.now.session.cues.get(n).context(gone)?.clone();
+                self.flag_go(&f)
+            }
+        }
+    }
+}
