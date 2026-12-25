@@ -118,7 +118,8 @@ impl Studio {
         self.panel.dock = self.layout.now().dock;
         match kind {
             Kind::Mix => self.arrange.focus = false,
-            Kind::Edit if !matches!(self.tab, Tab::Notes | Tab::Devices) => {
+            // The pages of a sound device and of the patch are editors, too.
+            Kind::Edit if !matches!(self.tab, Tab::Notes | Tab::Devices | Tab::Tools(6 | 11)) => {
                 self.action(Action::Tab(Tab::Notes))?
             }
             _ => {}

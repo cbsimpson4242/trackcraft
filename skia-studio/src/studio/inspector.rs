@@ -611,6 +611,15 @@ impl Studio {
                 };
                 row(D, Field::Amount, name, (value, false), true);
             }
+            if !t.lane.modular.nodes.is_empty() {
+                let p = &t.lane.modular;
+                let text = format!(
+                    "{}, {}",
+                    on_off(p.enabled),
+                    arrange::count(p.nodes.len(), "module")
+                );
+                row(D, Field::Patch, "Patch", (text, false), true);
+            }
             let sound = &t.lane.sound;
             if !sound.is_empty() {
                 let text = format!(
@@ -624,15 +633,6 @@ impl Studio {
                     let name = m.kind.name();
                     row(D, Field::Module(m.id), name, (on_off(m.on), false), false);
                 }
-            }
-            if !t.lane.modular.nodes.is_empty() {
-                let p = &t.lane.modular;
-                let text = format!(
-                    "{}, {}",
-                    on_off(p.enabled),
-                    arrange::count(p.nodes.len(), "module")
-                );
-                row(D, Field::Patch, "Patch", (text, false), true);
             }
             if let Some(p) = &t.lane.plugin {
                 let text = match t.lane.bypass {
@@ -785,7 +785,7 @@ impl Studio {
             // Clips and notes are edited in the same place.
             _ => self.action(Action::Tab(Tab::Notes))?,
         }
-        let key = self.key_text("view.inspect");
+        let key = self.desk.map.label("view.inspect");
         self.status = format!("{key} gives the keys back to the inspector");
         Ok(())
     }

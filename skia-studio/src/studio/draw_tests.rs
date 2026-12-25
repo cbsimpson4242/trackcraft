@@ -491,6 +491,8 @@ fn newer_pages_fit_every_layout_with_and_without_the_inspector() -> Result<()> {
                     assert!(a.hits.iter().any(|h| matches!(h.action, Tool(_))));
                 }
                 a.open_device(0)?;
+                // They stay when the panel gets tall or the layout comes back.
+                a.layout_show(kind)?;
                 look(&mut a, size);
                 inside(&a, size);
                 find(&a, Device(device::Part::Plot));
