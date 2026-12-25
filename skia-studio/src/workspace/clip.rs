@@ -22,7 +22,7 @@ const THUMB: f32 = 9.;
 const PANE: f32 = 268.;
 
 /// Key list, shown over the waveform. Keys come from the registry.
-const KEYS: [roll::Line; 45] = [
+const KEYS: [roll::Line; 44] = [
     (
         &["audio.left", "audio.right"],
         "Move the cursor by the grid",
@@ -117,7 +117,6 @@ const KEYS: [roll::Line; 45] = [
     (&["audio.whole"], "Show the whole clip"),
     (&["edit.snap"], "Snap to grid"),
     (&["audio.clear"], "Cancel, or select nothing"),
-    (&["go.automate"], "Automate the clip on its own page"),
     (&[], "Shift or Alt while dragging ignores the grid"),
 ];
 

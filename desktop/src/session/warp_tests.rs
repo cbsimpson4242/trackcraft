@@ -747,3 +747,38 @@ fn swing_and_pickups_keep_their_beat() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn clips_in_slots_follow_the_tempo_and_keep_their_launch_points() -> Result<()> {
+    let mut s = session(192_000, |i| hits(&[0, 48_000, 96_000, 144_000], |_| 1., i))?;
+    // Eight beats that follow the project, in the arrangement and in slots.
+    s.elastic(0, 0, Edit::Fit(8.))?;
+    let c = s.tracks[0].lane.clips[0].clone();
+    assert_eq!((s.bpm, c.len), (120, 192_000));
+    let mut part = c.clone();
+    part.set_cue(|q| {
+        (q.loop_start, q.loop_len, q.entry) = (48_000, 96_000, 24_000);
+    });
+    // A plain copy shares the render. One with other settings gets its own.
+    s.tracks[0].lane.slots = Some(vec![Some(c), None, Some(part)]);
+    assert_eq!(s.followers(), 3 * 192_000);
+    s.bpm = 90;
+    s.refit_audio()?;
+    let lane = &s.tracks[0].lane;
+    let clip = &lane.clips[0];
+    assert_eq!(clip.len, 256_000);
+    let sound = |c: &Clip| s.tracks[0].media.samples(c.offset, c.len);
+    for j in [0, 2] {
+        let slot = lane.slot(j).context("Lost a slot")?;
+        assert_eq!(slot.len, 256_000);
+        assert!(sound(slot)? == sound(clip)?);
+    }
+    assert!(lane.slot(1).is_none());
+    assert_eq!(lane.slot(0).map(|c| c.offset), Some(clip.offset));
+    let cue = lane.slot(2).context("Lost a slot")?.cue();
+    let near = |a: u64, b: u64| assert!(a.abs_diff(b) <= 2, "{a} is not {b}");
+    near(cue.loop_start, 64_000);
+    near(cue.loop_len, 128_000);
+    near(cue.entry, 32_000);
+    Ok(())
+}
