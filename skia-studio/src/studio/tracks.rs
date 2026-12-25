@@ -52,7 +52,7 @@ impl Studio {
         let Some(f) = self.now.session.folder(id) else {
             return;
         };
-        self.status = format!("Folder {} selected", f.name);
+        self.status = format!("{} selected", f.name);
         let a = &mut self.arrange;
         a.folder = Some(id);
         a.on = On::Tracks;
@@ -202,7 +202,7 @@ impl Studio {
     }
     pub(super) fn folder_name(&mut self, id: u16, name: &str) -> Result<()> {
         ensure!(!name.is_empty(), "Type a name first");
-        self.arrange_change("Rename folder", |s| {
+        self.arrange_mark("Rename folder", |s| {
             let f = s.folder_mut(id).context("This folder is gone")?;
             f.name = name.into();
             let bus = f.bus;
@@ -214,7 +214,7 @@ impl Studio {
     }
     pub(super) fn bus_name(&mut self, id: u16, name: &str) -> Result<()> {
         ensure!(!name.is_empty(), "Type a name first");
-        self.arrange_change("Rename bus", |s| {
+        self.arrange_mark("Rename bus", |s| {
             let b = s.routing.buses.iter_mut().find(|b| b.id == id);
             b.context("This bus is gone")?.name = name.into();
             Ok(())
@@ -602,7 +602,7 @@ impl Studio {
     }
     pub(super) fn set_color(&mut self, color: u8) -> Result<()> {
         let (tracks, folders) = self.chosen();
-        self.arrange_change("Track color", |s| {
+        self.arrange_mark("Track color", |s| {
             for i in tracks {
                 s.tracks[i].lane.look.color = color;
             }
@@ -618,7 +618,7 @@ impl Studio {
             !tracks.is_empty() || !folders.is_empty(),
             "Select a track first"
         );
-        self.arrange_change("Track height", |s| {
+        self.arrange_mark("Track height", |s| {
             for i in tracks {
                 s.tracks[i].lane.look.step_height(d);
             }

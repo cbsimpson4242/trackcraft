@@ -18,6 +18,9 @@ pub mod clip;
 pub mod commands;
 #[path = "studio/controls.rs"]
 pub mod controls;
+#[cfg(test)]
+#[path = "studio/draw_tests.rs"]
+mod draw_tests;
 #[path = "studio/edit.rs"]
 mod edit;
 #[path = "studio/elastic.rs"]
@@ -252,7 +255,10 @@ impl Studio {
                 return Ok(app);
             }
             if p.extension().is_some_and(|s| s.eq_ignore_ascii_case("tcs")) {
-                (Session::open(p)?, name)
+                let title = projects::unstamped(&name).to_string();
+                let mut app = Self::from_session(Session::open(p)?, title);
+                app.file = Some(std::fs::canonicalize(p)?);
+                return Ok(app);
             } else {
                 let mut t = session::import(p)?;
                 t.lane.chain = rack(0);
@@ -349,6 +355,7 @@ impl Studio {
             mixer: &self.mixer,
             layout: &self.layout,
             tabs: self.tabs(),
+            devices: [&self.panel.io.output, &self.panel.io.input].map(|d| d.as_deref()),
             sheet: self.sheet(),
             live: &self.live,
             auto: self.curve_page(),
@@ -636,6 +643,16 @@ impl Studio {
             }
             // Ctrl makes small steps on the instrument pages. Alt does it there.
             let mods = self.midi.roll.mods;
+            if let (Volume(i) | Pan(i), true) = (hit.action, mods.ctrl || mods.shift) {
+                // Beside the name of a track these keys select several.
+                let name = |h: &Hit| {
+                    let across = h.x <= hit.x && hit.x + hit.w <= h.x + h.w;
+                    h.action == Select(i) && across && h.y <= y && y < h.y + h.h
+                };
+                if !mods.alt && !self.capturing() && self.hits.iter().any(name) {
+                    return self.head_press(session::folders::Row::Track(i), x, y);
+                }
+            }
             let steps = self.sheet() == Some(controls::Sheet::Instrument);
             let wanted = mods.alt || mods.ctrl && !steps;
             if let (true, Some((owner, p))) = (wanted, self.parameter(hit.action)) {
@@ -665,6 +682,11 @@ impl Studio {
             if let Grid(part) = hit.action {
                 self.focus_panel();
                 return self.grid_press(part, x, y);
+            }
+            if let (Volume(_) | Pan(_) | Mute(_) | Solo(_), Some(n)) =
+                (hit.action, self.strip_under(x, y))
+            {
+                self.mixer_touch(n, hit.action)?;
             }
             match hit.action {
                 Action::Project(part) => return self.tab_press(part, x),
@@ -917,7 +939,7 @@ impl Studio {
 
     fn save_copy(&mut self) -> Result<()> {
         ensure!(!self.busy(), "Wait for the current file to finish");
-        let path = output_path("tcs")?;
+        let path = self.next_file()?;
         let id = self.now.id;
         let s = self.now.session.clone();
         self.status = "Saving project copy…".into();

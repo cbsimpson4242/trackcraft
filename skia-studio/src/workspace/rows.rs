@@ -133,11 +133,11 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
     playhead(d, v, &axis, top + FLAGS, bottom);
     overview(d, v, &axis, x, bottom, &places);
 }
-fn folder_hue(v: &View<'_>, k: usize) -> u32 {
+pub(super) fn folder_hue(v: &View<'_>, k: usize) -> u32 {
     let f = &v.session.folders[k];
     match f.look.color {
         // Folders without a colour of their own stay neutral.
-        0 => 0xB4B4BC,
+        0 => NEUTRAL,
         n => tint(n, k),
     }
 }
@@ -434,6 +434,8 @@ fn overview(
 
 // ------------------------------------------------------------------- heads
 
+/// Folders without a colour of their own.
+pub(super) const NEUTRAL: u32 = 0xB4B4BC;
 /// How far the names in a folder are moved in.
 const STEP_IN: f32 = 9.;
 /// The bands that show in which folders a row lies. Returns the left edge.
@@ -627,12 +629,14 @@ fn summary(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, k: usize, y: f32, h: f32
     }
     let n = tracks.len() as f32;
     let (top, room) = (y + 4., h - 9.);
-    // More tracks than lines share them.
-    let line = (room / n).max(2.);
+    // More tracks than lines share them. A few stay thin enough to read as a
+    // summary and not as clips.
+    let pitch = (room / n).min(12.);
+    let line = pitch.max(2.);
     let shade = if f.folded { 0.75 } else { 0.35 };
     for (r, i) in tracks.enumerate() {
         let t = &v.session.tracks[i];
-        let at = top + (r as f32 * room / n).min(room - line);
+        let at = top + (r as f32 * pitch).min(room - line);
         let live = audible(v, t);
         let mut last = f32::NEG_INFINITY;
         for c in t.lane.clips.iter().filter(|c| !c.is_blank()) {

@@ -78,11 +78,17 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     let mut first = i.top.min(i.rows.len() - 1);
     if i.focus {
         first = first.min(i.at);
-        while first < i.at && (first..=i.at).map(height).sum::<f32>() > room {
+        while first < i.at && TITLE + (first..=i.at).map(height).sum::<f32>() > room {
             first += 1;
         }
     }
-    while first > 0 && (first - 1..i.rows.len()).map(height).sum::<f32>() <= room {
+    // The first row in view has a title too, wherever its section began.
+    let from = |k: usize| {
+        let begins = k == 0 || i.rows[k - 1].section != i.rows[k].section;
+        let rest: f32 = (k..i.rows.len()).map(height).sum();
+        rest + if begins { 0. } else { TITLE }
+    };
+    while first > 0 && from(first - 1) <= room {
         first -= 1;
     }
     d.clip(0., top, w, room);
@@ -121,8 +127,12 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             |s| matches!(s.lane, strips::Lane::Folder(k, _) if v.session.folders[k].id == f.id),
         );
         let level = strip.map_or(0., |s| v.mixer.level(s.lane).peak);
-        let c = tint(f.look.color, 0);
-        (f.name.clone(), format!("Folder, {n} tracks"), c, level)
+        let c = match f.look.color {
+            0 => rows::NEUTRAL,
+            n => tint(n, 0),
+        };
+        let kind = format!("Folder, {n} track{}", if n == 1 { "" } else { "s" });
+        (f.name.clone(), kind, c, level)
     } else if let Some((i, t)) = current(v) {
         let mut kind = match instrument(t) {
             _ if collected(t).is_some() => {
@@ -183,6 +193,8 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
     if let Some(t) = r.color {
         let c = match t {
             Tint::Track(c, place) => tint(c, place),
+            Tint::Folder(0) => rows::NEUTRAL,
+            Tint::Folder(c) => tint(c, 0),
             Tint::Clip(0, track, place) => tint(track, place),
             Tint::Clip(c, ..) => launcher::swatch(c),
         };

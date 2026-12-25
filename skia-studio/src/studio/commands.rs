@@ -317,7 +317,7 @@ fn files(r: &mut Rows) {
 fn projects(r: &mut Rows) {
     use Run::Call;
     fn away(a: &Studio) -> Option<&'static str> {
-        recording_or_live(a).or_else(|| (a.bounce.is_some() || a.mastering_busy() || a.mix.pending.is_some()).then_some(BUSY))
+        recording_or_live(a).or_else(|| (a.bounce.is_some() || a.mastering_busy() || a.mix.pending.is_some() || a.job.is_some()).then_some(BUSY))
     }
     fn several(a: &Studio) -> Option<&'static str> {
         (a.tab_count() < 2).then_some("No other project is open")
@@ -615,6 +615,7 @@ fn arrangement(r: &mut Rows) {
     r.add("arrange.all", &["Ctrl+A"], "Select all clips", "Select every clip on the tracks in view", K(Lanes::All));
     r.add("arrange.in-range", &["Q"], "Select all in range", "Select every clip in the marked time", K(Lanes::InRange));
     r.add("arrange.none", &["Esc"], "Select nothing", "Drop a drag, or clear the selection and the marked time", K(Lanes::Escape)).loose(SHIFT);
+    r.add("arrange.help", &["H"], "List arrangement keys", "List the keys of the arrangement, and change them", Run::Call(|a| a.show_keys("Arrangement")));
     r.add("arrange.open", &["Enter", "Keypad Enter"], "Open clip", "Show the selected clip in its editor", K(Lanes::Open));
 
     r.section("Arrangement: clips", here, 0);
@@ -667,6 +668,7 @@ fn inspector(r: &mut Rows) {
         .repeats().when(|a| a.inspect_refusal(false));
     r.add("inspector.type", &["T"], "Type property", "Type a value for everything selected", Call(Studio::inspect_type))
         .when(|a| a.inspect_refusal(true));
+    r.add("inspector.help", &["H"], "List inspector keys", "List the keys of the inspector, and change them", Call(|a| a.show_keys("Inspector")));
     r.add("inspector.leave", &["Esc"], "Leave inspector", "Give the keys back to the arrangement", Call(Studio::inspect_leave));
 }
 /// Keys of the mixer. What each does is in `mixer.rs`, and so are the reasons
@@ -686,10 +688,12 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.up-fine", &["Shift+Up"], "Raise strip control finely", "Raise the control by a tenth of a step", K(Desk_::Fine(1)));
     r.add("mixer.down-fine", &["Shift+Down"], "Lower strip control finely", "Lower the control by a tenth of a step", K(Desk_::Fine(-1)));
     r.add("mixer.reset", &["0"], "Reset strip control", "Set a fader or send to 0 dB, or a pan to the middle", K(Desk_::Reset));
+    r.add("mixer.clear", &["Backspace"], "Clear clip marks", "Forget which strips were too loud, and measure loudness from now on", K(Desk_::Clear));
     r.add("mixer.mute", &["M"], "Mute strip", "Silence the track, folder or bus, or bring it back", K(Desk_::Mute));
     r.add("mixer.solo", &["O"], "Solo strip", "Hear only this strip and other solos", K(Desk_::Solo));
     r.add("mixer.arm", &["E"], "Arm strip", "Let empty launcher slots of this track record", K(Desk_::Arm));
-    r.add("mixer.fold", &["H"], "Fold strip", "Hide or show the strips in this folder", K(Desk_::Fold));
+    r.add("mixer.help", &["H"], "List mixer keys", "List the keys of the mixer, and change them", Run::Call(|a| a.show_keys("Mixer")));
+    r.add("mixer.fold", &["F"], "Fold strip", "Hide or show the strips in this folder", K(Desk_::Fold));
     r.add("mixer.bypass", &["B"], "Insert on or off", "Switch the insert with the focus", K(Desk_::Bypass));
     r.add("mixer.open", &["Ctrl+Up"], "Open insert", "Show the page that edits the insert with the focus", K(Desk_::Open));
     r.add("mixer.carry-up", &["Alt+Up"], "Move insert up", "Move the insert ahead of the one before it", K(Desk_::Carry(-1)));
@@ -1737,6 +1741,8 @@ fn quick_card(category: &'static str) -> &'static str {
     match category {
         "Tool pages" => "Transport",
         "Go to" => "Pages",
+        "Projects" => "Files",
+        "Layout" => "View",
         other => other,
     }
 }

@@ -91,6 +91,7 @@ pub struct Row {
 pub enum Tint {
     /// Colour of a track or folder, and the place it falls back to.
     Track(u8, usize),
+    Folder(u8),
     Clip(u8, u8, usize),
 }
 #[derive(Default)]
@@ -630,7 +631,7 @@ impl Studio {
         });
         let track = match self.focus_row() {
             Line::Track(i) => s.tracks.get(i).map(|t| Tint::Track(t.lane.look.color, i)),
-            Line::Folder(k) => Some(Tint::Track(s.folders[k].look.color, k)),
+            Line::Folder(k) => Some(Tint::Folder(s.folders[k].look.color)),
         };
         for r in &mut rows {
             r.on = r.value.starts_with("On") && !r.mixed;
@@ -911,16 +912,7 @@ impl Studio {
         };
         // These belong to the program, or have an editor that does the work.
         match (f, step) {
-            (Field::Input, Some(d)) => {
-                ensure!(self.play.is_none(), "Stop before switching devices");
-                let list = audio::devices(true)?;
-                let io = &mut self.panel.io;
-                let at = list.iter().position(|v| Some(v) == io.input.as_ref());
-                let at = at.map_or(0, |v| v + 1) as i32;
-                let next = (at + d).rem_euclid(list.len() as i32 + 1) as usize;
-                io.input = next.checked_sub(1).map(|j| list[j].clone());
-                return Ok(());
-            }
+            (Field::Input, Some(d)) => return self.device_step(true, d),
             (Field::Monitor, _) => {
                 self.panel.listen = match &change {
                     Change::Set(t) => switch(t)?,

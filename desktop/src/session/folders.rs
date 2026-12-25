@@ -939,6 +939,93 @@ mod tests {
         }
         Ok(())
     }
+    /// Names of everything that builds before folders wrote about a project and
+    /// a track. They refuse files with anything else.
+    const BEFORE: [&[&str]; 2] = [
+        &[
+            "play",
+            "launcher",
+            "routing",
+            "markers",
+            "meter",
+            "quantum",
+            "bus_gain",
+            "extra_groups",
+            "bpm",
+            "master",
+            "tracks",
+            "samples",
+        ],
+        &[
+            "modular",
+            "routing",
+            "sound",
+            "plugin",
+            "bypass",
+            "group",
+            "pan_curve",
+            "stepped",
+            "follow",
+            "has_appended_audio",
+            "slots",
+            "chain",
+            "depth",
+            "pan_depth",
+            "period",
+            "voice",
+            "swing",
+            "name",
+            "clips",
+            "volume",
+            "pan",
+            "mute",
+            "solo",
+            "fx",
+            "cutoff",
+            "notes",
+            "sequence",
+            "effect_print",
+            "send",
+            "comp_group",
+            "bus",
+            "duck",
+            "automation",
+            "curves",
+        ],
+    ];
+    fn header(path: &Path) -> serde_json::Value {
+        let all = std::fs::read(path).unwrap();
+        let n = u64::from_le_bytes(all[8..16].try_into().unwrap()) as usize;
+        serde_json::from_slice(&all[16..16 + n]).unwrap()
+    }
+    #[test]
+    fn earlier_builds_and_this_one_read_each_other() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (one, two) = (dir.path().join("a.tcs"), dir.path().join("b.tcs"));
+        let mut s = Session::demo()?;
+        s.tracks[0].lane.group = 3;
+        s.tracks[0].lane.bus = true;
+        let bus = s.routing.add("Verb")?;
+        let inner = s.routing.add("Inner")?;
+        s.routing.buses[1].output = Output::Bus(bus);
+        s.tracks[1].lane.routing.output = Output::Bus(inner);
+        s.save(&one, false)?;
+        let head = header(&one);
+        let keys = |v: &serde_json::Value| -> Vec<String> {
+            v.as_object().unwrap().keys().cloned().collect()
+        };
+        assert!(keys(&head).iter().all(|k| BEFORE[0].contains(&k.as_str())));
+        for t in head["tracks"].as_array().unwrap() {
+            assert!(keys(&t[0]).iter().all(|k| BEFORE[1].contains(&k.as_str())));
+        }
+        // Opened and saved again it is the same file, and sounds the same.
+        let t = Session::open(&one)?;
+        assert!(t.folders.is_empty() && t.cues.is_empty());
+        t.save(&two, false)?;
+        assert!(std::fs::read(&one)? == std::fs::read(&two)?);
+        assert_eq!(wave(&s), wave(&t));
+        Ok(())
+    }
     #[test]
     fn copies_count_up() {
         let taken = ["Bass", "Bass 2"];

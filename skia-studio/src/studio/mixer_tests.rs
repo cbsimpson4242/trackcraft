@@ -46,9 +46,15 @@ fn strips_follow_rows_folders_and_buses() -> Result<()> {
     click(&mut a, Strip(Part::Fold(1)))?;
     see(&mut a);
     assert_eq!((names(&a).len(), a.arrange.rows.len()), (6, 5));
-    keys(&mut a, "H")?;
+    keys(&mut a, "F")?;
     see(&mut a);
     assert_eq!(names(&a), all);
+    // H lists the keys of the mixer.
+    keys(&mut a, "H")?;
+    let e = a.desk.editor.as_ref().unwrap();
+    let first = &commands::registry().list[e.rows[0]];
+    assert_eq!((first.category, e.rows.len() > 15), ("Mixer", true));
+    keys(&mut a, "Esc")?;
     // A folder without a bus has a strip, but nothing to turn.
     a.folder_bus()?;
     see(&mut a);
@@ -93,6 +99,18 @@ fn faders_pans_and_switches_of_buses_by_pointer_and_keys() -> Result<()> {
     assert_eq!(a.mixer.at, a.mixer.strips.len());
     assert!((a.now.session.master - 0.57 * 1.122).abs() < 0.001);
     assert!(key(&mut a, "M").is_err() && key(&mut a, "E").is_err());
+    // A track's own fader gives its strip the focus, and right-click resets it.
+    see(&mut a);
+    let h = middle(find(&a, Volume(3)));
+    a.press(h.0, h.1)?;
+    a.release()?;
+    assert_eq!(
+        (a.now.track, a.mixer.at, a.mixer.spot),
+        (3, 4, Spot::Volume)
+    );
+    see(&mut a);
+    a.secondary(h.0, h.1)?;
+    assert_eq!(a.now.session.tracks[3].lane.volume, 1.);
     // Selecting a row of the arrangement moves the focus here as well.
     a.show_track(0)?;
     see(&mut a);
@@ -262,6 +280,10 @@ fn meters_hold_peaks_and_mark_clipping() -> Result<()> {
     assert!(!a.mixer.master.clip);
     click(&mut a, Strip(Part::Loud))?;
     assert_eq!(a.mixer.loud.integrated, f32::NEG_INFINITY);
+    a.mixer.master.clip = true;
+    a.mixer.loud.peak = 2.;
+    keys(&mut a, "Backspace")?;
+    assert!(!a.mixer.master.clip && a.mixer.loud.peak < 0.);
     a.pause()?;
     // The numbers stay after playback, the bars fall.
     for _ in 0..5 {

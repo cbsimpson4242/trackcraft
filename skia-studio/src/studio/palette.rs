@@ -669,6 +669,18 @@ impl Editor {
 }
 
 impl Studio {
+    /// The shortcuts page, on the first category with a name like this.
+    pub(super) fn show_keys(&mut self, category: &str) -> Result<()> {
+        self.desk.editor = None;
+        self.toggle_shortcuts()?;
+        let names = registry().categories();
+        let at = names.iter().position(|n| n.starts_with(category));
+        if let Some(e) = &mut self.desk.editor {
+            e.category = at.map_or(0, |i| i + 1);
+        }
+        self.editor_list();
+        Ok(())
+    }
     pub(super) fn toggle_shortcuts(&mut self) -> Result<()> {
         self.release()?;
         self.hover = None;

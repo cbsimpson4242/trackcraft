@@ -510,6 +510,18 @@ impl Studio {
         label: &str,
         edit: impl FnOnce(&mut Session) -> Result<T>,
     ) -> Result<T> {
+        let out = self.arrange_mark(label, edit)?;
+        self.rebuild()?;
+        self.status = format!("{label}   •   Ctrl+Z to undo");
+        Ok(out)
+    }
+    /// The same for changes that cannot be heard, such as names and colours.
+    /// The engine is left alone.
+    pub(super) fn arrange_mark<T>(
+        &mut self,
+        label: &str,
+        edit: impl FnOnce(&mut Session) -> Result<T>,
+    ) -> Result<T> {
         self.editable()?;
         self.release()?;
         self.finish_write();
@@ -532,7 +544,6 @@ impl Studio {
             self.span = self.song();
         }
         self.arrange_refresh();
-        self.rebuild()?;
         self.status = format!("{label}   •   Ctrl+Z to undo");
         Ok(out)
     }
@@ -735,7 +746,7 @@ impl Studio {
                 let most = session::launcher::MAX_COLOR as i32 + 1;
                 let now = self.now.session.tracks[c.0].lane.clips[c.1].cue().color;
                 let next = (now as i32 + d).rem_euclid(most) as u8;
-                self.arrange_change("Clip color", |s| {
+                self.arrange_mark("Clip color", |s| {
                     for (i, j) in clips {
                         s.tracks[i].lane.clips[j].set_cue(|c| c.color = next);
                     }
@@ -1110,7 +1121,7 @@ impl Studio {
     pub(super) fn arrange_name(&mut self, name: &str) -> Result<()> {
         let clips = self.picked();
         ensure!(!clips.is_empty(), "Select a clip first");
-        self.arrange_change("Rename clip", |s| {
+        self.arrange_mark("Rename clip", |s| {
             for (i, j) in clips {
                 s.tracks[i].lane.clips[j].set_cue(|c| c.name = name.into());
             }
@@ -1125,7 +1136,7 @@ impl Studio {
         let taken = self.now.session.cues.iter().any(|f| f.frame == at);
         ensure!(!taken, "There is a marker already");
         let n = self.now.session.cues.len() + 1;
-        self.arrange_change("Add marker", |s| s.add_flag(at, &format!("Marker {n}")))?;
+        self.arrange_mark("Add marker", |s| s.add_flag(at, &format!("Marker {n}")))?;
         self.arrange.flag = Some(at);
         Ok(())
     }
@@ -1186,7 +1197,7 @@ impl Studio {
     }
     pub(super) fn flag_name(&mut self, at: u64, name: &str) -> Result<()> {
         ensure!(!name.is_empty(), "Type a name first");
-        self.arrange_change("Rename marker", |s| {
+        self.arrange_mark("Rename marker", |s| {
             let f = s.cues.iter_mut().find(|f| f.frame == at);
             f.context("This marker is gone")?.name = name.into();
             Ok(())
@@ -1194,7 +1205,7 @@ impl Studio {
     }
     pub fn flag_remove(&mut self) -> Result<()> {
         let i = self.flag_here().context("Add a marker first")?;
-        self.arrange_change("Remove marker", |s| {
+        self.arrange_mark("Remove marker", |s| {
             s.cues.remove(i);
             Ok(())
         })
@@ -1203,7 +1214,7 @@ impl Studio {
     pub fn flag_move(&mut self) -> Result<()> {
         let i = self.flag_here().context("Add a marker first")?;
         let at = self.cursor;
-        self.arrange_change("Move marker", |s| s.move_flag(i, at))?;
+        self.arrange_mark("Move marker", |s| s.move_flag(i, at))?;
         self.arrange.flag = Some(at);
         Ok(())
     }
@@ -1227,6 +1238,8 @@ impl Studio {
     /// A press on a clip. True if the drag that follows is about clips.
     pub(super) fn arrange_press_clip(&mut self, a: Action, i: usize, j: usize) -> bool {
         let mods = self.midi.roll.mods;
+        // The one clip that is always selected counts once it was meant.
+        let meant = self.arrange.focus && self.arrange.on == On::Clips;
         self.arrange.focus = true;
         let whole = matches!(a, Clip(..));
         self.arrange.folder = None;
@@ -1263,8 +1276,9 @@ impl Studio {
         let kept = whole && (picked || mods.ctrl);
         self.arrange.toggled = (whole && mods.ctrl && picked).then_some((i, j));
         if whole && mods.ctrl && !picked {
-            let mut clips = self.picked();
+            let mut clips = if meant { self.picked() } else { vec![] };
             clips.push((i, j));
+            self.arrange.clips.clear();
             self.pick_clips(clips);
         }
         if !kept {
@@ -1787,7 +1801,7 @@ impl Studio {
             }
             Part::Height(row) => {
                 let row = self.arrange.rows.get(row).context("This row is gone")?.row;
-                self.arrange_change("Usual row height", |s| {
+                self.arrange_mark("Usual row height", |s| {
                     match row {
                         Row::Track(i) => s.tracks[i].lane.look.height = 0,
                         Row::Folder(k) => s.folders[k].look.height = 0,

@@ -9,7 +9,7 @@ use crate::audio::{
     levels::Loud,
     routing::{self, Bus, Output, Send, MAX_SENDS},
 };
-use session::folders::{Look, Row};
+use session::folders::Row;
 
 /// What a strip is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +41,8 @@ pub enum Part {
     Clip(u16),
     /// Loudness of the mix, which a click begins again.
     Loud,
+    /// The audio device that is heard, or with true the one recorded from.
+    Device(bool),
     Master,
     Bar,
 }
@@ -61,7 +63,6 @@ pub struct Insert {
 pub struct Strip {
     pub lane: Lane,
     pub name: String,
-    pub look: Look,
     pub depth: u8,
     pub folded: Option<bool>,
     pub gain: f64,
@@ -139,6 +140,8 @@ pub enum Key {
     Tap,
     Fold,
     Reset,
+    /// Clip marks, and the loudness of the mix.
+    Clear,
 }
 #[derive(Default)]
 pub struct Mixer {
@@ -166,6 +169,8 @@ struct Grab {
     changed: bool,
     /// An insert on its way to another place, and where that is.
     over: Option<u8>,
+    /// When the engine may get another graph.
+    next: Option<Instant>,
 }
 impl Mixer {
     pub fn level(&self, lane: Lane) -> Level {
@@ -212,10 +217,9 @@ impl Studio {
             };
             list.iter().filter_map(one).collect()
         };
-        let bus = |b: &Bus, lane, look, depth, folded, name: &str| Strip {
+        let bus = |b: &Bus, lane, depth, folded, name: &str| Strip {
             lane,
             name: name.into(),
-            look,
             depth,
             folded,
             gain: b.gain as f64,
@@ -246,7 +250,7 @@ impl Studio {
                     strips.push(Strip {
                         lane: Lane::Track(i),
                         name: l_.name.clone(),
-                        look: l_.look,
+
                         depth: l.depth,
                         folded: None,
                         gain: l_.volume,
@@ -269,13 +273,13 @@ impl Studio {
                     let own = s.routing.bus(f.bus);
                     let lane = Lane::Folder(k, own.map_or(0, |b| b.id));
                     let b = own.unwrap_or(&plain);
-                    strips.push(bus(b, lane, f.look, l.depth, Some(f.folded), &f.name));
+                    strips.push(bus(b, lane, l.depth, Some(f.folded), &f.name));
                 }
             }
         }
         for b in &s.routing.buses {
             if !s.folders.iter().any(|f| f.bus == b.id) {
-                strips.push(bus(b, Lane::Bus(b.id), Look::default(), 0, None, &b.name));
+                strips.push(bus(b, Lane::Bus(b.id), 0, None, &b.name));
             }
         }
         let m = &mut self.mixer;
@@ -362,6 +366,25 @@ impl Studio {
 
     // ------------------------------------------------------------- pointer
 
+    /// The strip that was drawn at a place.
+    pub(super) fn strip_under(&self, x: f32, y: f32) -> Option<usize> {
+        self.hits.iter().find_map(|h| match h.action {
+            Strip(Part::Select(n)) if x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h => {
+                Some(n as usize)
+            }
+            _ => None,
+        })
+    }
+    /// A control of a track was pressed on its strip, which gets the focus.
+    pub(super) fn mixer_touch(&mut self, n: usize, a: Action) -> Result<()> {
+        self.mixer_select(n)?;
+        match a {
+            Volume(_) => self.mixer.spot = Spot::Volume,
+            Pan(_) => self.mixer.spot = Spot::Pan,
+            _ => {}
+        }
+        Ok(())
+    }
     fn strip(&self, n: u16) -> Result<&Strip> {
         self.mixer
             .strips
@@ -466,6 +489,7 @@ impl Studio {
                     base: self.now.clone(),
                     changed: false,
                     over: None,
+                    next: None,
                 });
                 if part == Part::Bar {
                     self.mixer_motion(x, y);
@@ -478,23 +502,29 @@ impl Studio {
             Part::AddSend(_) => return self.mixer_do(Key::AddSend),
             Part::Power(..) => return self.mixer_do(Key::Bypass),
             Part::Fold(_) => return self.mixer_do(Key::Fold),
-            Part::Clip(_) => {
-                let m = &mut self.mixer;
-                m.tracks.iter_mut().for_each(|l| l.clip = false);
-                m.buses.iter_mut().for_each(|l| l.1.clip = false);
-                m.master.clip = false;
-                self.status = "Clip marks cleared".into();
-            }
-            Part::Loud => {
-                self.mixer.loud = Loud::default();
-                if let Some(p) = &self.play {
-                    p.levels().restart();
-                }
-                self.status = "Loudness starts again".into();
-            }
+            Part::Clip(_) => self.clear_marks(true, false),
+            Part::Loud => self.clear_marks(false, true),
+            Part::Device(input) => return self.device_step(input, 1),
             Part::Master => self.mixer.at = self.mixer.strips.len(),
         }
         Ok(())
+    }
+    /// Forget which strips went over full scale, and begin the loudness again.
+    fn clear_marks(&mut self, clips: bool, loud: bool) {
+        let m = &mut self.mixer;
+        if clips {
+            m.tracks.iter_mut().for_each(|l| l.clip = false);
+            m.buses.iter_mut().for_each(|l| l.1.clip = false);
+            m.master.clip = false;
+            self.status = "Clip marks cleared".into();
+        }
+        if loud {
+            m.loud = Loud::default();
+            if let Some(p) = &self.play {
+                p.levels().restart();
+            }
+            self.status = "Loudness starts again".into();
+        }
     }
     pub(super) fn mixer_motion(&mut self, x: f32, y: f32) -> bool {
         let Some(g) = &mut self.mixer.grab else {
@@ -544,7 +574,25 @@ impl Studio {
         };
         let v = (old + by * fine).clamp(0., 1.);
         let _ = auto::write(&mut self.now.session, owner, &param, v);
-        self.update_mix();
+        let level = matches!(param, Param::Volume | Param::Balance);
+        if level && matches!(owner, Owner::Track(_)) {
+            self.update_mix();
+            return true;
+        }
+        // Buses and sends are part of the graph. A new one follows the hand as
+        // often as it can be made without falling behind.
+        let g = self.mixer.grab.as_mut().unwrap();
+        let now = Instant::now();
+        if self.play.is_some() && !self.live.running && g.next.is_none_or(|t| now >= t) {
+            let done = self.rebuild();
+            let took = now.elapsed();
+            if let Some(g) = &mut self.mixer.grab {
+                g.next = Some(now + took * 6 + std::time::Duration::from_millis(60));
+            }
+            if done.is_err() {
+                return true;
+            }
+        }
         true
     }
     pub(super) fn mixer_release(&mut self) -> Result<bool> {
@@ -583,7 +631,7 @@ impl Studio {
         let n = match part {
             Part::Output(n) | Part::Group(n) | Part::Send(n, _) | Part::Insert(n, _) => n,
             Part::Volume(n) | Part::Pan(n) => n,
-            Part::Clip(_) | Part::Loud => return Ok(()),
+            Part::Device(input) => return self.device_step(input, -1),
             _ => return Ok(()),
         };
         self.strip(n)?;
@@ -669,7 +717,7 @@ impl Studio {
         let strip = self.mixer.strips.get(n).cloned();
         let views = matches!(
             k,
-            Key::Strip(_) | Key::Edge(_) | Key::Spot(_) | Key::Open | Key::Fold
+            Key::Strip(_) | Key::Edge(_) | Key::Spot(_) | Key::Open | Key::Fold | Key::Clear
         );
         if !views {
             ensure!(!self.capturing(), commands::TAKING);
@@ -739,6 +787,10 @@ impl Studio {
                 return self.fold_toggle(id);
             }
             Key::Reset => return self.mixer_reset(),
+            Key::Clear => {
+                self.clear_marks(true, true);
+                return Ok(());
+            }
             Key::AddSend => {
                 let s = strip.context("The master has no sends")?;
                 let owner = s.lane;
@@ -985,7 +1037,7 @@ impl Studio {
         let s = m.strips.get(m.at);
         let views = matches!(
             k,
-            Key::Strip(_) | Key::Edge(_) | Key::Spot(_) | Key::Open | Key::Fold
+            Key::Strip(_) | Key::Edge(_) | Key::Spot(_) | Key::Open | Key::Fold | Key::Clear
         );
         if !views && self.capturing() {
             return Some(commands::TAKING);

@@ -29,6 +29,8 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Fold(_) => "Fold or unfold this folder",
         Part::Clip(_) => "Highest peak. Red once it went over 0 dB. Click clears the marks",
         Part::Loud => "Loudness of the mix since playback began. Click begins again",
+        Part::Device(false) => "Audio output device. Click takes the next one",
+        Part::Device(true) => "Audio input device of every track. Click takes the next one",
         Part::Bar => "Scroll through the strips",
     }
 }
@@ -210,8 +212,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     let on = main || matches!(s.lane, Lane::Track(i) if v.arrange.tracks.contains(&i));
     let c = match s.lane {
         Lane::Track(i) => hue(v, i),
-        Lane::Folder(k, _) if s.look.color != 0 => tint(s.look.color, k),
-        Lane::Folder(..) => 0xB4B4BC,
+        Lane::Folder(k, _) => rows::folder_hue(v, k),
         Lane::Bus(_) => 0x7E8CA8,
     };
     let (y, w, h) = (p.y, WIDTH, p.h);
@@ -397,17 +398,17 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     at += 24.;
     // Fader and meters fill what is left, down to the keys.
     let keys_y = y + h - 26.;
-    let (fy, fh) = (at + 20., (keys_y - at - 34.).max(24.));
+    let (fy, fh) = (at + 29., (keys_y - at - 43.).max(24.));
     let level = m.level(s.lane);
     held(d, v, n, (x + w - 34., at, 28.), level);
     let value = db(gain[0]);
     d.text(ix, at + 8., 10., &value, TEXT);
     let act = track.map_or(part(Part::Volume(id)), Action::Volume);
     if focus(Spot::Volume) {
-        d.bezel(x + 28., fy - 13., 34., fh + 27., 4., TEXT, 0x18181B);
+        d.bezel(x + 27., fy - 12., 34., fh + 26., 4., TEXT, 0x18181B);
     }
-    fader(d, v, act, x + 45., fy, fh, gain[0] as f32, 2., c);
-    bars(d, x + w - 26., fy - 6., fh + 12., level, c);
+    fader(d, v, act, x + 44., fy, fh, gain[0] as f32, 2., c);
+    bars(d, x + w - 26., at + 18., fh + 22., level, c);
     // Mute, solo and arm.
     let kw = (iw - 6.) / 3.;
     let armed = track.is_some_and(|i| v.live.armed(i));
@@ -467,11 +468,23 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     d.hit(Action::Strip(Part::Master), x, y, MASTER, h);
     d.bold(x + 10., y + 15., 11., "Master", TEXT);
     let gain = v.session.master;
-    let (fy, fh) = (y + 54., (h - 74.).max(24.));
+    // The devices behind it all, where there is room for them.
+    let devices = h > 300.;
+    let foot = if devices { 2. * LINE + 8. } else { 0. };
+    if devices {
+        for (n, (input, label)) in [(true, "In"), (false, "Out")].into_iter().enumerate() {
+            let name = v.devices[usize::from(input)].unwrap_or("Default");
+            let a = Action::Strip(Part::Device(input));
+            let ly = y + h - foot + n as f32 * LINE;
+            let text = format!("{label}: {name}");
+            line(d, v, a, (x + 8., ly, MASTER - 16.), &text, None, false, MID);
+        }
+    }
+    let (fy, fh) = (y + 58., (h - 78. - foot).max(24.));
     d.text(x + 10., y + 35., 10., &db(gain as f64), TEXT);
     held(d, v, n, (x + 62., y + 27., 34.), m.master);
     if on && keys {
-        d.bezel(x + 31., fy - 13., 34., fh + 27., 4., TEXT, 0x18181B);
+        d.bezel(x + 31., fy - 12., 34., fh + 26., 4., TEXT, 0x18181B);
     }
     fader(d, v, Action::Master, x + 48., fy, fh, gain, 1.5, RED);
     bars(d, x + 74., fy - 6., fh + 12., m.master, RED);

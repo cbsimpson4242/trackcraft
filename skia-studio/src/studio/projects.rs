@@ -142,6 +142,18 @@ pub(super) fn ago(at: SystemTime) -> String {
         s => format!("{} ago", count((s / 86_400) as usize, "day")),
     }
 }
+/// The title of a project whose file name carries the time it was saved.
+pub(super) fn unstamped(name: &str) -> &str {
+    // Copies are saved as "Name-1700000000".
+    match name.rsplit_once('-') {
+        Some((title, n))
+            if !title.is_empty() && n.len() >= 9 && n.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            title
+        }
+        _ => name,
+    }
+}
 /// A project's name as part of a file name.
 fn plain(title: &str) -> String {
     let ok = |c: char| c.is_alphanumeric() || " -_.()".contains(c);
@@ -196,7 +208,10 @@ impl Studio {
         ensure!(!self.live.running, "Stop the performance first");
         ensure!(!self.capturing(), "Stop recording first");
         ensure!(
-            self.bounce.is_none() && !self.mastering_busy() && self.mix.pending.is_none(),
+            self.bounce.is_none()
+                && !self.mastering_busy()
+                && self.mix.pending.is_none()
+                && self.job.is_none(),
             "Wait for the current work to finish"
         );
         self.release()?;
@@ -261,7 +276,7 @@ impl Studio {
         let next = match &self.shelf.slots[k] {
             Slot::File(p) => {
                 let p = p.clone();
-                let next = self.read_project(&p);
+                let next = Self::new(Some(&p));
                 if next.is_err() {
                     self.shelf.slots.remove(k);
                     self.shelf.at -= usize::from(k < self.shelf.at);
@@ -343,11 +358,6 @@ impl Studio {
         self.arrive();
         Ok(())
     }
-    fn read_project(&self, path: &Path) -> Result<Self> {
-        let mut next = Self::new(Some(path))?;
-        next.file = Some(path.into());
-        Ok(next)
-    }
     /// Open a project file, or show the tab it is open in.
     pub fn open_project(&mut self, path: &Path) -> Result<()> {
         let path = fs::canonicalize(path).with_context(|| format!("No file {}", path.display()))?;
@@ -361,7 +371,7 @@ impl Studio {
             self.status = format!("{} is open already", self.title);
             return Ok(());
         }
-        let next = self.read_project(&path)?;
+        let next = Self::new(Some(&path))?;
         self.tab_open(next)?;
         self.shelf.size = path.metadata().ok().map(|m| m.len());
         self.remember(&path);
@@ -642,6 +652,15 @@ impl Studio {
         self.keep_settings();
         self.note_open();
     }
+    /// A new file for a copy of this project, named after it and the time.
+    pub(super) fn next_file(&self) -> Result<PathBuf> {
+        let dir = self.place("Skia")?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let title = plain(unstamped(&self.title));
+        let name = |n: u64| dir.join(format!("{title}-{n}.tcs"));
+        let free = (now..now + 1000).map(name).find(|p| !p.exists());
+        free.context("No free file name")
+    }
     /// A file of this project was written.
     pub(super) fn wrote(&mut self, path: &Path) {
         self.file = Some(path.into());
@@ -815,6 +834,7 @@ impl Studio {
             .filter(|t| !t.is_empty())
             .unwrap_or("Untitled".into());
         // It is in no file of its own yet.
+        next.file = None;
         next.saved = u64::MAX;
         self.tab_open(next)?;
         self.status = format!("Recovered {}   •   Save As keeps it", path.display());
@@ -834,7 +854,7 @@ impl Studio {
         Ok(())
     }
     pub(super) fn info_set(&mut self, n: usize, text: &str) -> Result<()> {
-        self.arrange_change("Project notes", |s| {
+        self.arrange_mark("Project notes", |s| {
             let text = text.to_string();
             match n {
                 0 => s.info.title = text,

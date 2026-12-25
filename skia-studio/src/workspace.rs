@@ -2148,7 +2148,9 @@ fn hint(a: Action) -> &'static str {
         }
         Action::Mute(_) => "Mute this track",
         Action::Solo(_) => "Solo this track",
-        Action::Volume(_) => "Drag up or down to set track volume",
+        Action::Volume(_) => {
+            "Drag up or down to set track volume. In the mixer, right-click sets 0 dB"
+        }
         Action::Pan(_) => "Drag left or right to pan",
         Action::Master => "Drag up or down to set master volume",
         Action::ToggleFx(_) => "Turn this device on or off",

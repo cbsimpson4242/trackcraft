@@ -342,6 +342,25 @@ fn closing_asks_saves_and_reopens() -> Result<()> {
     assert!(!a.quit()?);
     keys(&mut a, "Right Enter")?;
     assert!(a.finished());
+    // Saved on the way out, a project is in a file named after it.
+    let mut c = songs(dir.path())?;
+    c.title = "Night / Drive".into();
+    c.action(Mute(3))?;
+    c.action(New)?;
+    c.tab_close(0)?;
+    keys(&mut c, "Enter")?;
+    settle(&mut c)?;
+    c.tick()?;
+    assert_eq!((c.tab_count(), titles(&c)[0].as_str()), (1, "Untitled"));
+    let file = c.recent_files()[0].clone();
+    let name = file.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(
+        name.starts_with("Night  Drive-1") && file.starts_with(dir.path()),
+        "{name}"
+    );
+    keys(&mut c, "Ctrl+Shift+T")?;
+    assert_eq!(c.title, "Night  Drive");
+    assert!(c.now.session.tracks[3].lane.mute && !c.dirty());
     // The last tab leaves a new project behind.
     let mut b = songs(dir.path())?;
     b.tab_close(0)?;

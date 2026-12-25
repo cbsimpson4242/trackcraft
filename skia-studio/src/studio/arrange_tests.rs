@@ -117,6 +117,21 @@ fn clips_are_framed_clicked_moved_and_copied_together() -> Result<()> {
     assert_eq!(a.picked(), [(0, 0), (0, 1), (1, 0), (1, 1)]);
     hold(&mut a, "");
 
+    // A clip that only happens to be selected does not join in.
+    a.pick_none();
+    a.show_track(2)?;
+    a.arrange.focus = false;
+    hold(&mut a, "Ctrl");
+    click(&mut a, Clip(0, 1))?;
+    assert_eq!(a.picked(), [(0, 1)]);
+    // Names and knobs of tracks both take Ctrl for more tracks.
+    click(&mut a, Select(0))?;
+    click(&mut a, Volume(1))?;
+    assert_eq!(
+        (a.arrange.tracks.clone(), a.tab),
+        (vec![0, 1], Tab::Devices)
+    );
+    hold(&mut a, "");
     // With Ctrl held a drag leaves copies, also on another track.
     a.pick_clips(vec![(0, 0), (0, 1)]);
     see(&mut a);

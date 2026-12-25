@@ -317,6 +317,15 @@ impl Studio {
                 Wave(part) => return self.wave_secondary(part, x, y),
                 Action::Arrange(part) => return self.arrange_secondary(part),
                 Strip(part) => return self.mixer_secondary(part),
+                Volume(_) | Pan(_) => {
+                    if let Some(n) = self.strip_under(x, y) {
+                        let part = match hit.action {
+                            Volume(_) => mixer::Part::Volume(n as u16),
+                            _ => mixer::Part::Pan(n as u16),
+                        };
+                        return self.mixer_secondary(part);
+                    }
+                }
                 Action::Inspect(inspector::Part::Row(k)) => {
                     self.inspector.at = k;
                     return self.inspect_adjust(d, false);
@@ -533,6 +542,31 @@ impl Studio {
         self.panel.output_rate = Some(offer.negotiate(self.panel.io.rate)?);
         Ok(rates)
     }
+    /// The next audio device for the input or the output.
+    pub(super) fn device_step(&mut self, input: bool, d: i32) -> Result<()> {
+        ensure!(self.play.is_none(), "Stop before switching devices");
+        let list = audio::devices(input)?;
+        let slot = if input {
+            &mut self.panel.io.input
+        } else {
+            &mut self.panel.io.output
+        };
+        let pos = list
+            .iter()
+            .position(|v| Some(v) == slot.as_ref())
+            .map_or(0, |v| v + 1);
+        let next = (pos as i32 + d).rem_euclid(list.len() as i32 + 1) as usize;
+        *slot = next.checked_sub(1).map(|j| list[j].clone());
+        self.status = slot.clone().unwrap_or("Default device".into());
+        if !input {
+            self.midi.idle_cue = None;
+            let set = self.panel.io.rate;
+            if self.check_rate().is_ok() && set != self.panel.io.rate {
+                self.status += &format!(" • no {}, Rate set to Auto", audio::khz(set));
+            }
+        }
+        Ok(())
+    }
     pub(super) fn adjust(&mut self, i: usize, d: i32) -> Result<()> {
         let Tab::Tools(page) = self.tab else {
             return Ok(());
@@ -631,28 +665,7 @@ impl Studio {
                 self.tab_open(demo)?;
             }
             (0, 8 | 9) => {
-                ensure!(self.play.is_none(), "Stop before switching devices");
-                let input = i == 8;
-                let list = audio::devices(input)?;
-                let slot = if input {
-                    &mut self.panel.io.input
-                } else {
-                    &mut self.panel.io.output
-                };
-                let pos = list
-                    .iter()
-                    .position(|v| Some(v) == slot.as_ref())
-                    .map_or(0, |v| v + 1);
-                let next = (pos as i32 + d).rem_euclid(list.len() as i32 + 1) as usize;
-                *slot = next.checked_sub(1).map(|j| list[j].clone());
-                self.status = slot.clone().unwrap_or("Default device".into());
-                if !input {
-                    self.midi.idle_cue = None;
-                    let set = self.panel.io.rate;
-                    if self.check_rate().is_ok() && set != self.panel.io.rate {
-                        self.status += &format!(" • no {}, Rate set to Auto", audio::khz(set));
-                    }
-                }
+                self.device_step(i == 8, d)?;
             }
             (0, 10) => {
                 ensure!(self.play.is_none(), "Stop playback first");

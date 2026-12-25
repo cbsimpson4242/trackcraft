@@ -111,6 +111,8 @@ pub struct View<'a> {
     pub inspector: &'a inspector::Inspector,
     pub mixer: &'a mixer::Mixer,
     pub layout: &'a layout::Layout,
+    /// Audio devices in use, output and input. None is the default one.
+    pub devices: [Option<&'a str>; 2],
     pub tabs: Vec<projects::Label>,
     pub sheet: Option<Sheet>,
     pub live: &'a launch::Live,
