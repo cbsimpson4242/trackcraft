@@ -45,12 +45,14 @@ impl Studio {
         ensure!(
             data.io.channels <= 16
                 && matches!(data.io.buffer, 0 | 128 | 256 | 512 | 1024)
+                && data.io.valid_rate()
                 && data.compensation <= RATE as u64
                 && (0.0..=8192.).contains(&data.dock)
                 && data.map.iter().all(|p| p.0 < 120 && p.0 != 64),
             "Invalid workspace"
         );
         self.panel.io = data.io;
+        self.panel.output_rate = None;
         self.panel.compensation = data.compensation;
         self.panel.dock = data.dock;
         self.panel.listen = false;
@@ -187,12 +189,26 @@ mod tests {
         let file = dir.path().join("profile.json");
         a.panel.io.channels = 8;
         a.panel.dock = 345.;
+        a.panel.io.rate = 88_200;
         a.save_profile(&file)?;
         a.panel.io.channels = 0;
+        a.panel.io.rate = 0;
         a.panel.listen = true;
         a.restore_profile(&file)?;
         assert_eq!(a.panel.io.channels, 8);
+        assert_eq!(a.panel.io.rate, 88_200);
         assert!(!a.panel.listen);
+        // Profiles from before the device rate still load, and prefer 48 kHz.
+        let text = std::fs::read_to_string(&file)?;
+        let old: String = text.lines().filter(|l| !l.contains("rate")).collect();
+        let old = old.replace("\"channels\": 8,", "\"channels\": 8");
+        std::fs::write(&file, old)?;
+        a.restore_profile(&file)?;
+        assert_eq!((a.panel.io.channels, a.panel.io.rate), (8, 0));
+        // One no device can run at is refused and changes nothing.
+        std::fs::write(&file, text.replace("88200", "12345"))?;
+        assert!(a.restore_profile(&file).is_err());
+        assert_eq!(a.panel.io.rate, 0);
         a.timeline_tool(3, 1)?;
         assert_eq!(a.now.session.markers.len(), 1);
         a.action(Undo)?;
