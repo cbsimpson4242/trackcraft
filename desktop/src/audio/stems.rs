@@ -46,11 +46,15 @@ pub fn render(
     ensure!(!path.try_exists()?, "Choose a new stems folder");
     let plan = Plan::new(session, &opts)?;
     let router = routing::Router::new(session, session.bpm)?;
+    // Every stem keeps its file open beside the source it plays from.
+    allow_open_files();
     let stage = tempfile::tempdir_in(parent)?;
     let count = router
         .as_ref()
         .map_or(session.tracks.len(), routing::Router::len);
     let mut files = Vec::with_capacity(count);
+    // Names sort in track order, however many there are.
+    let digits = if session.tracks.len() > 99 { 3 } else { 2 };
     for i in 0..count {
         let (prefix, name, n) = match session.tracks.get(i) {
             Some(t) => ("", &t.lane.name, i + 1),
@@ -75,7 +79,7 @@ pub fn render(
             dir.push("Grouped");
             fs::create_dir_all(&dir)?;
         }
-        let name = format!("{prefix}{n:02} {}", name.trim());
+        let name = format!("{prefix}{n:0digits$} {}", name.trim());
         let file = format!("{name}.{}", opts.spec.format.extension());
         let printer = Printer::new(Some(&dir.join(file)), opts.spec, i as u64 + 1)?;
         files.push((name, plan.feed(), printer));

@@ -615,12 +615,180 @@ fn twelve_hours_are_playable_to_the_last_frame() -> Result<()> {
     let over = dir.path().join("over.tcs");
     s.save(&over, false)?;
     assert!(Session::open(&over).is_err());
-    // Formats that count bytes in 32 bits are refused before rendering.
-    for name in ["long.stems", "long-stems.stems"] {
-        let e = export(&s, &dir.path().join(name)).unwrap_err();
-        assert!(e.to_string().contains("three hours"), "{e:#}");
+    // A mix and its stems may last as long as the arrangement. A bounce becomes
+    // a source, so it keeps the limit of a source.
+    s.tracks[0].lane.clips[0].start = end - 5_000;
+    let stop = mastering::Progress::default();
+    stop.cancel();
+    for name in ["long.wav", "long.stems"] {
+        let path = dir.path().join(name);
+        let opts = mastering::Options::default();
+        let e = if name.ends_with("wav") {
+            mastering::render(&s, &path, opts, &stop).map(drop)
+        } else {
+            mastering::render_stems(&s, &path, opts, &stop).map(drop)
+        };
+        assert_eq!(e.unwrap_err().to_string(), "Export cancelled");
+        let opts = mastering::Options { tail: 1, ..opts };
+        let e = mastering::render_stems(&s, &path, opts, &stop).unwrap_err();
+        assert!(e.to_string().contains("length limit"), "{e:#}");
     }
-    assert!(mastering::bounce(&s, 0).is_err());
+    let e = mastering::bounce(&s, 0).err().unwrap();
+    assert!(e.to_string().contains("three hours"), "{e:#}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "renders twelve hours twice"]
+fn the_end_of_twelve_hours_exports_as_it_plays() -> Result<()> {
+    let end = session::MAX_FRAMES;
+    let mut s = song(5_000, noise)?;
+    s.tracks[0].lane.clips[0].start = end - 5_000;
+    let dir = tempdir()?;
+    let opts = mastering::Options {
+        range: Some((end - 6_000, end)),
+        ..Default::default()
+    };
+    let (mut p, mut speaker) = Playback::prepare(&s, end - 6_000, false, RATE, 0)?;
+    let heard = listen(&p, &mut speaker, usize::MAX);
+    p.stop()?;
+    let idle = mastering::Progress::default();
+    let mix = dir.path().join("end.wav");
+    assert_eq!(mastering::render(&s, &mix, opts, &idle)?.frames, 6_000);
+    assert!(floats(&mix)? == heard.as_flattened());
+    let folder = dir.path().join("end.stems");
+    mastering::render_stems(&s, &folder, opts, &idle)?;
+    assert!(floats(&folder.join("01 Source.wav"))? == heard.as_flattened());
+    Ok(())
+}
+
+fn floats(path: &Path) -> Result<Vec<f32>> {
+    let wav = WavReader::open(path)?;
+    Ok(wav.into_samples().collect::<hound::Result<_>>()?)
+}
+
+#[test]
+fn edited_sequences_export_as_they_play() -> Result<()> {
+    let note = |tick, key, velocity| session::Note {
+        tick,
+        key,
+        len: session::STEP * 2,
+        velocity,
+        expression: Default::default(),
+    };
+    let mut seq = session::Sequence::new(97, 24);
+    seq.notes = (0..24 * 8)
+        .map(|i| note(i * session::STEP * 2, 48 + (i * 7 % 24) as u8, 90))
+        .collect();
+    let voice = session::Voice::Saw;
+    let new = |seq: &session::Sequence| {
+        session::sequence_track("Lead".into(), seq.clone(), voice, 20, &[])
+    };
+    let mut s = Session {
+        tracks: vec![new(&seq)?, new(&seq)?],
+        master: 0.8,
+        bpm: 97,
+        ..Default::default()
+    };
+    // Change, remove and add a few notes, as the piano roll does. Only the
+    // parts around them render again.
+    seq.notes[40] = note(40 * session::STEP * 2, 90, 127);
+    seq.notes.remove(100);
+    seq.notes
+        .push(note(24 * session::BAR - session::STEP * 2 - 7, 30, 60));
+    seq.tidy();
+    let before = super::tests::render(&s)?;
+    s.resequence(0, seq.clone(), voice, 20)?;
+    let mut fresh = s.clone();
+    fresh.tracks[0].media = new(&seq)?.media;
+    let (mut p, mut speaker) = Playback::prepare(&s, 0, false, RATE, 0)?;
+    let heard = listen(&p, &mut speaker, usize::MAX);
+    p.stop()?;
+    let heard = heard.as_flattened();
+    assert!(heard != before && heard == super::tests::render(&fresh)?);
+    let dir = tempdir()?;
+    let mix = dir.path().join("mix.wav");
+    export(&s, &mix)?;
+    assert!(floats(&mix)? == heard);
+    let folder = dir.path().join("mix.stems");
+    export(&s, &folder)?;
+    let (a, b) = (
+        floats(&folder.join("01 Lead.wav"))?,
+        floats(&folder.join("02 Lead.wav"))?,
+    );
+    assert!(a != b && a.len() == heard.len() && b.len() == heard.len());
+    let sums = a.iter().zip(&b).map(|(a, b)| a + b);
+    assert!(sums.zip(heard).all(|(a, b)| (a - b).abs() < 1e-6));
+    Ok(())
+}
+
+/// Every stem of the largest session, in track order.
+fn largest_stems(spec: mastering::Spec, dir: &Path) -> Result<(Session, Vec<PathBuf>)> {
+    let s = large(session::MAX_TRACKS, false)?;
+    let opts = mastering::Options {
+        spec,
+        ..Default::default()
+    };
+    let folder = dir.join("all.stems");
+    let sum = mastering::render_stems(&s, &folder, opts, &Default::default())?;
+    let frames = (s.end() * u64::from(spec.rate) + 24_000) / 48_000;
+    assert_eq!((sum.files, sum.frames), (session::MAX_TRACKS, frames));
+    let mut paths = fs::read_dir(&folder)?
+        .map(|e| Ok(e?.path()))
+        .collect::<Result<Vec<_>>>()?;
+    paths.sort();
+    for (i, path) in paths.iter().enumerate() {
+        let name = format!("{:03} Track {}", i + 1, i + 1);
+        assert_eq!(path.file_stem().unwrap(), name.as_str());
+    }
+    assert_eq!(paths.len(), session::MAX_TRACKS);
+    Ok((s, paths))
+}
+
+#[test]
+fn stems_of_the_largest_session_add_up_at_another_rate() -> Result<()> {
+    let dir = tempdir()?;
+    let spec = mastering::Spec {
+        rate: 96_000,
+        ..Default::default()
+    };
+    let (s, paths) = largest_stems(spec, dir.path())?;
+    let opts = mastering::Options {
+        spec,
+        ..Default::default()
+    };
+    let mix = dir.path().join("mix.wav");
+    mastering::render(&s, &mix, opts, &Default::default())?;
+    let mix = floats(&mix)?;
+    let mut sum = vec![0f64; mix.len()];
+    for path in paths {
+        let stem = floats(&path)?;
+        assert_eq!(stem.len(), sum.len());
+        for (sum, x) in sum.iter_mut().zip(stem) {
+            *sum += f64::from(x);
+        }
+    }
+    assert!(mix.iter().any(|x| x.abs() > 0.01));
+    let same = |(a, b): (&f64, &f32)| (a - f64::from(*b)).abs() < 1e-5;
+    assert!(sum.iter().zip(&mix).all(same));
+    Ok(())
+}
+
+#[test]
+#[ignore = "runs 256 FFmpeg encoders at once"]
+fn the_largest_session_exports_lossy_stems() -> Result<()> {
+    let spec = mastering::Spec {
+        format: mastering::Format::Mp3,
+        ..Default::default()
+    };
+    if let Err(e) = mastering::Codecs::find().check(spec.format) {
+        eprintln!("SKIPPED: {e}");
+        return Ok(());
+    }
+    let dir = tempdir()?;
+    let began = Instant::now();
+    largest_stems(spec, dir.path())?;
+    println!("256 MP3 stems in {:.1} s", began.elapsed().as_secs_f64());
     Ok(())
 }
 

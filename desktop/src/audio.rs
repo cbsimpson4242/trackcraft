@@ -29,7 +29,6 @@ use std::{
 use trackcraft_native::{
     mixer::{BlockMixer, Controls},
     project::{Device as Insert, Project, Track},
-    sinks::{SampleFormat as Format, WavWriter as LongWriter},
     transport::Transport,
 };
 
@@ -442,33 +441,17 @@ impl Graph {
     }
 }
 
+/// The mix as the engine makes it, 48 kHz float up to the last clip, or a
+/// folder of stems. Any arrangement fits: long files turn into RF64.
 pub fn export(s: &Session, path: &Path) -> Result<()> {
     if path.extension().is_some_and(|x| x == "stems") {
-        ensure!(
-            s.end() <= MAX_MEDIA,
-            "Stems hold up to three hours. Export the mix or a shorter arrangement"
-        );
         return stems::write(s, path);
     }
     ensure!(
         path.extension().is_some_and(|x| x == "wav"),
         "Use .wav for the mix or .stems for separate tracks"
     );
-    let mut graph = Graph::new(s, 0, false)?;
-    let mut block = [[0.; 2]; BLOCK];
-    session::atomic_file(path, false, |file| {
-        // Turns into RF64 where the mix outgrows a plain WAV file.
-        let mut wav = LongWriter::new(BufWriter::new(file), RATE, 2, Format::F32)?;
-        loop {
-            let n = graph.block(&mut block)?;
-            if n == 0 {
-                break;
-            }
-            wav.write(block[..n].as_flattened())?;
-        }
-        wav.finish()?;
-        Ok(())
-    })
+    mastering::render(s, path, Default::default(), &Default::default()).map(drop)
 }
 
 #[derive(Default)]
