@@ -37,10 +37,17 @@ pub use studio::{synth, Device, Voice};
 
 pub const RATE: u32 = 48000;
 pub const PEAK: usize = 1024;
-pub const MAX_TRACKS: usize = 64;
-pub const MAX_FRAMES: u64 = RATE as u64 * 3600 * 3;
+pub const MAX_TRACKS: usize = 256;
+/// Numbered mix groups. Every value of a lane's `group` byte names one.
+pub const MAX_GROUPS: usize = u8::MAX as usize + 1;
+/// Longest arrangement.
+pub const MAX_FRAMES: u64 = RATE as u64 * 3600 * 12;
+/// Longest audio one track can hold. A WAV file counts its bytes in 32 bits,
+/// which stereo float at 48 kHz fills after three hours and six minutes.
+pub const MAX_MEDIA: u64 = RATE as u64 * 3600 * 3;
 const MAGIC: &[u8; 8] = b"TCSTUD01";
-const MAX_HEADER: u64 = 8 << 20;
+// Scales with the track limit. Projects from 64-track builds stay below 8 MiB.
+const MAX_HEADER: u64 = 32 << 20;
 
 pub fn spec() -> WavSpec {
     WavSpec {
@@ -287,7 +294,7 @@ fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
     let mut reader = WavReader::open(path)?;
     let frames = u64::from(reader.duration());
     ensure!(
-        reader.spec() == spec() && (1..=MAX_FRAMES).contains(&frames),
+        reader.spec() == spec() && (1..=MAX_MEDIA).contains(&frames),
         "Invalid or empty 48 kHz stereo media"
     );
     let mut peaks = Vec::new();
@@ -343,7 +350,7 @@ pub fn import(path: &Path) -> Result<Track> {
             let s = wav.spec();
             if s.sample_rate == RATE && matches!(s.channels, 1 | 2) {
                 ensure!(
-                    wav.duration() as u64 <= MAX_FRAMES,
+                    wav.duration() as u64 <= MAX_MEDIA,
                     "Source exceeds three hours"
                 );
                 let mut emit = |x: f32| -> Result<()> {
@@ -383,7 +390,7 @@ pub fn import(path: &Path) -> Result<Track> {
                 break;
             }
             ensure!(
-                out.duration() as u64 + n as u64 <= MAX_FRAMES,
+                out.duration() as u64 + n as u64 <= MAX_MEDIA,
                 "Source exceeds three hours"
             );
             for &x in &block[..n * 2] {
@@ -544,7 +551,7 @@ impl Session {
                 && m.routing.valid()
                 && timing::valid(&m.markers)
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
-                && m.extra_groups.len() < MAX_TRACKS
+                && m.extra_groups.len() < MAX_GROUPS
                 && m.extra_groups.iter().all(|x| (0.0..=2.).contains(x))
                 && m.tracks.len() <= MAX_TRACKS,
             "Bad project settings"
@@ -563,14 +570,13 @@ impl Session {
         for (lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");
             ensure!(
-                bytes <= MAX_FRAMES * 8 + 4096
+                bytes <= MAX_MEDIA * 8 + 4096
                     && (0.0..=2.0).contains(&lane.volume)
                     && (-1.0..=1.0).contains(&lane.pan)
                     && lane.valid_studio_settings()
                     && lane.routing.valid()
                     && lane.modular.valid()
                     && lane.sound.valid()
-                    && lane.group < MAX_TRACKS as u8
                     && lane.plugin.as_ref().is_none_or(|p| p.params().len() <= 256
                         && p.params().iter().all(|p| p.min <= p.value
                             && p.value <= p.max

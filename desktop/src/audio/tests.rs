@@ -183,7 +183,13 @@ fn capture_drains_final_frames_and_freezes_take() -> Result<()> {
         tx.push([0.25, -0.5]).unwrap();
     }
     drop(tx);
-    write_take(File::create(&path)?, rx, &Stats::default())?;
+    write_take(
+        File::create(&path)?,
+        rx,
+        &Stats::default(),
+        None,
+        session::MAX_MEDIA,
+    )?;
     let take = session::Track::take(&path, 375)?;
     fs::write(&path, b"external modification")?;
     assert_eq!(take.lane.clips[0].start, 375);

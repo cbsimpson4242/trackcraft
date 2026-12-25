@@ -15,19 +15,42 @@ struct Voice {
     released: bool,
 }
 impl Voice {
-    fn tune(&mut self, bend: i16) {
-        self.inc =
-            440. / RATE as f32 * 2f32.powf((self.key as f32 - 69. + bend as f32 / 4096.) / 12.);
+    fn tune(&mut self, bend: i16, rate: f32) {
+        self.inc = 440. / rate * 2f32.powf((self.key as f32 - 69. + bend as f32 / 4096.) / 12.);
     }
 }
-#[derive(Default)]
+/// Synthesized at the device's own rate, so a key is heard without the delay
+/// that converting it would add.
 struct Bank {
+    rate: f32,
+    /// Smoothing per device frame while a key rises and after its release.
+    rise: f32,
+    fall: f32,
     voices: [Voice; 32],
     count: usize,
     pedal: [bool; 16],
     bend: [i16; 16],
 }
 impl Bank {
+    fn new(rate: u32) -> Self {
+        // Tuned per timeline frame. Keep the same time at any rate.
+        let pole = |x: f32| {
+            if rate == RATE {
+                x
+            } else {
+                -(f32::ln_1p(-x) * RATE as f32 / rate as f32).exp_m1()
+            }
+        };
+        Self {
+            rate: rate as f32,
+            rise: pole(0.012),
+            fall: pole(0.004),
+            voices: Default::default(),
+            count: 0,
+            pedal: [false; 16],
+            bend: [0; 16],
+        }
+    }
     fn event(&mut self, msg: LiveMidi) {
         match msg {
             On {
@@ -60,7 +83,7 @@ impl Bank {
                     held: true,
                     ..Voice::default()
                 };
-                v.tune(self.bend[channel as usize]);
+                v.tune(self.bend[channel as usize], self.rate);
                 self.voices[self.count] = v;
                 self.count += 1;
             }
@@ -78,7 +101,7 @@ impl Bank {
                 }
                 for v in &mut self.voices[..self.count] {
                     match msg {
-                        Bend { channel, value } if v.ch == channel => v.tune(value),
+                        Bend { channel, value } if v.ch == channel => v.tune(value, self.rate),
                         Pressure {
                             channel,
                             key,
@@ -115,7 +138,7 @@ impl Bank {
             } else {
                 v.velocity * (1. + v.pressure)
             };
-            v.gain += (target - v.gain) * if v.released { 0.004 } else { 0.012 };
+            v.gain += (target - v.gain) * if v.released { self.fall } else { self.rise };
             sum += (v.phase * std::f32::consts::TAU).sin() * v.gain;
             v.phase = (v.phase + v.inc).fract();
             if v.released && v.gain < 1e-5 {
@@ -146,7 +169,7 @@ impl Reader {
             for _ in 0..n {
                 let _ = self.rx.pop();
             }
-            self.bank = Bank::default();
+            self.bank = Bank::new(self.bank.rate as u32);
             return;
         }
         for _ in 0..n {
@@ -160,7 +183,8 @@ impl Reader {
     }
 }
 impl Cue {
-    pub(super) fn pair() -> (Self, Reader) {
+    /// `rate` is the output device's.
+    pub(super) fn pair(rate: u32) -> (Self, Reader) {
         let (tx, rx) = RingBuffer::new(512);
         let reset = Arc::new(AtomicBool::new(false));
         (
@@ -173,7 +197,7 @@ impl Cue {
             Reader {
                 rx,
                 reset,
-                bank: Bank::default(),
+                bank: Bank::new(rate),
             },
         )
     }
@@ -192,7 +216,7 @@ impl Cue {
     }
     pub fn open(config: &AudioConfig) -> Result<Self> {
         let (d, c, fmt) = device(false, config)?;
-        let (mut cue, keys) = Self::pair();
+        let (mut cue, keys) = Self::pair(c.sample_rate.0);
         fn build<T: SizedSample + FromSample<f32>>(
             d: &Device,
             c: &StreamConfig,
@@ -227,7 +251,7 @@ mod tests {
     use super::*;
     #[test]
     fn pedal_pitch_release_and_overflow() -> Result<()> {
-        let (mut cue, mut r) = Cue::pair();
+        let (mut cue, mut r) = Cue::pair(RATE);
         let event = On {
             channel: 4,
             key: 69,

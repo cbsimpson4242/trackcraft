@@ -107,7 +107,7 @@ impl Studio {
         let y = |g: f32| plot.bottom() - g / 2. * plot.height();
         let frame = |p: Pos2| {
             let f = ((p.x - plot.left()) / plot.width()).clamp(0., 1.) as f64 * span;
-            self.grid(f as f32).min(MAX_FRAMES)
+            self.grid(f).min(MAX_FRAMES)
         };
         let gain = |p: Pos2| {
             let g = ((plot.bottom() - p.y) / plot.height()).clamp(0., 1.) * 2.;

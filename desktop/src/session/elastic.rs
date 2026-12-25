@@ -296,7 +296,7 @@ impl Warp {
                 self.cents = cents;
             }
             Edit::Length(frames) => {
-                ensure!((GAP..=MAX_FRAMES).contains(&frames), "Invalid clip length");
+                ensure!((GAP..=MAX_MEDIA).contains(&frames), "Invalid clip length");
                 self.scale(frames);
             }
             Edit::Fit(beats) => self.fit(start, beats, session)?,
@@ -445,7 +445,7 @@ impl Session {
             }
         }
         ensure!(
-            !render || end + pad <= MAX_FRAMES,
+            !render || end + pad <= MAX_MEDIA,
             "Track audio exceeds three hours"
         );
 
@@ -1015,7 +1015,7 @@ mod tests {
             Edit::Pitch(2401),
             Edit::Length(0),
             Edit::Length(20000),
-            Edit::Length(MAX_FRAMES),
+            Edit::Length(MAX_MEDIA),
             Edit::Fit(f64::NAN),
             Edit::Fit(0.),
             Edit::Fit(1000.),

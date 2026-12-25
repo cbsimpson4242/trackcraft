@@ -222,20 +222,24 @@ impl Source {
                     return Ok(());
                 }
                 if self.pos != offset {
-                    self.wav.seek(offset as u32)?;
+                    self.file.seek(SeekFrom::Start(self.data + offset * 8))?;
                 }
                 let first = (a - span.start as u64) as usize * 2;
-                let mut samples = self.wav.samples::<f32>();
-                for (i, pair) in dst[first..first + (b - a) as usize * 2]
-                    .chunks_exact_mut(2)
-                    .enumerate()
-                {
-                    let gain = clip.gain(offset + i as u64);
-                    for x in pair {
-                        *x += samples.next().context("Truncated audio")?? * gain;
+                let dst = &mut dst[first..first + (b - a) as usize * 2];
+                let mut bytes = [0; BLOCK * 8];
+                let mut at = offset;
+                for dst in dst.chunks_mut(BLOCK * 2) {
+                    let bytes = &mut bytes[..dst.len() * 4];
+                    self.file.read_exact(bytes).context("Truncated audio")?;
+                    let frames = bytes.as_chunks::<4>().0.chunks_exact(2);
+                    for (i, (pair, frame)) in dst.chunks_exact_mut(2).zip(frames).enumerate() {
+                        let gain = clip.gain(at + i as u64);
+                        pair[0] += f32::from_le_bytes(frame[0]) * gain;
+                        pair[1] += f32::from_le_bytes(frame[1]) * gain;
                     }
+                    at += dst.len() as u64 / 2;
                 }
-                self.pos = offset + b - a;
+                self.pos = at;
                 Ok(())
             };
             if let Some(Launch {

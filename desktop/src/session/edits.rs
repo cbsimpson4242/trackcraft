@@ -58,8 +58,7 @@ impl Track {
     fn stretch(&mut self, index: usize, frames: u64) -> Result<()> {
         let c = &self.lane.clips[index];
         ensure!(
-            (1..=MAX_FRAMES - self.media.frames).contains(&frames)
-                && c.start + frames <= MAX_FRAMES,
+            (1..=MAX_MEDIA - self.media.frames).contains(&frames) && c.start + frames <= MAX_FRAMES,
             "Stretch exceeds media or timeline limit"
         );
         let speed = c.len as f64 / frames as f64;
