@@ -30,6 +30,8 @@ mod mix;
 mod modular;
 #[path = "studio/panels.rs"]
 mod panels;
+#[path = "studio/roll.rs"]
+pub mod roll;
 #[path = "studio/routing.rs"]
 mod routing;
 #[path = "studio/sound.rs"]
@@ -39,6 +41,7 @@ mod sync;
 #[path = "studio/timeline.rs"]
 mod timeline;
 use panels::*;
+use roll::Part;
 fn midi_path(p: &Path) -> bool {
     p.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"))
@@ -269,7 +272,7 @@ impl Studio {
             launched: &self.live.heard,
             auto_pan: self.envelope.pan,
             write_mode: self.envelope.mode,
-            midi_window: self.midi_window(),
+            roll: &self.midi.roll,
             recording: self.recording() || self.midi_recording(),
             input_peak: self.panel.peak,
             dock_height: self.panel.dock,
@@ -313,6 +316,7 @@ impl Studio {
             || self.mastering_busy()
             || self.library_pending()
             || self.midi_active()
+            || self.roll_active()
             || self.recording()
             || self.play.is_some()
             || self.master_peak > 0.001
@@ -374,7 +378,8 @@ impl Studio {
         }
         self.master_peak *= decay;
         if let Some(p) = &self.play {
-            if !self.recording() && !self.drag.as_ref().is_some_and(|d| d.hit.action == Seek) {
+            let seeking = |d: &Drag| matches!(d.hit.action, Seek | Roll(Part::Ruler));
+            if !self.recording() && !self.drag.as_ref().is_some_and(seeking) {
                 self.cursor = p.position();
             }
             self.live.listen(p);
@@ -400,6 +405,7 @@ impl Studio {
         }
         self.write_tick();
         self.sync_tick();
+        self.roll_tick();
         self.midi_tick()
     }
     fn pause(&mut self) -> Result<()> {
@@ -416,6 +422,7 @@ impl Studio {
     }
     fn start_playing(&mut self) -> Result<()> {
         self.midi.idle_cue = None;
+        self.midi.roll.follow = true;
         if self.cursor >= self.now.session.end() {
             self.cursor = 0
         }
@@ -500,7 +507,14 @@ impl Studio {
                 !self.live.running
                     || !matches!(
                         hit.action,
-                        Clip(..) | Left(..) | Right(..) | Amount(_) | Mix(_) | Feedback(_) | Seek
+                        Clip(..)
+                            | Left(..)
+                            | Right(..)
+                            | Amount(_)
+                            | Mix(_)
+                            | Feedback(_)
+                            | Seek
+                            | Roll(_)
                     ),
                 "Stop the performance before editing"
             );
@@ -544,6 +558,7 @@ impl Studio {
                     self.now.clip = j;
                 }
                 Curve => return self.curve_press(hit, x, y, false),
+                Roll(part) => return self.roll_press(part, hit, x, y),
                 Seek => {
                     self.finish_write();
                     self.cursor = self.at(x);
@@ -567,7 +582,14 @@ impl Studio {
             return;
         }
         self.hover = self.hit(x, y).map(|h| h.action);
-        let Some(d) = &self.drag else { return };
+        let Some(d) = &self.drag else {
+            self.roll_hover(x, y);
+            return;
+        };
+        if matches!(d.hit.action, Roll(_)) {
+            self.roll_motion(x, y);
+            return;
+        }
         let dx = x - d.x;
         let dy = d.y - y;
         if !d.changed && dx.abs().max(dy.abs()) < 2. {
@@ -655,6 +677,9 @@ impl Studio {
         self.panel.resize = None;
         if let Some(d) = self.drag.take() {
             let a = d.hit.action;
+            if matches!(a, Roll(p) if p != Part::Ruler) {
+                return self.roll_release();
+            }
             if a == Curve {
                 if d.changed {
                     self.commit(d.base);
@@ -664,13 +689,14 @@ impl Studio {
                 }
                 return Ok(());
             }
-            if a == Seek || (!d.changed && matches!(a, Clip(..))) {
-                let target = if a == Seek { self.cursor } else { self.at(d.x) };
+            let seek = matches!(a, Seek | Roll(_));
+            if seek || (!d.changed && matches!(a, Clip(..))) {
+                let target = if seek { self.cursor } else { self.at(d.x) };
                 if self.play.is_some() {
                     self.pause()?;
                     self.cursor = target;
                     self.start_playing()?
-                } else if a != Seek {
+                } else if !seek {
                     self.cursor = self.at(d.x);
                 }
             } else if d.changed {
@@ -845,7 +871,8 @@ impl Studio {
                         | ScrollDown
                         | Previous
                         | Next
-                ),
+                )
+                || matches!(a, Roll(Part::Do(k)) if k.views()),
             "Stop the performance before editing"
         );
         if self.midi_recording() {
@@ -887,9 +914,7 @@ impl Studio {
             }
         }
         match a {
-            Note(step, pitch) if !self.now.session.tracks.is_empty() => {
-                return self.midi_note(step, pitch)
-            }
+            Roll(Part::Do(k)) => return self.roll_command(k),
             Record => self.toggle_record()?,
             Stop | Play if self.recording() => self.toggle_record()?,
             Focus(step) => self.move_focus(step),
@@ -932,6 +957,9 @@ impl Studio {
                 self.panel.browser = None;
                 self.panel.focus = None;
                 self.panel.tools.clear();
+                if tab == Tab::Notes {
+                    self.status = roll::INTRO.into();
+                }
             }
             Fit => {
                 self.start = 0;
@@ -1106,7 +1134,9 @@ mod tests {
         assert!(first != next);
         a.action(Undo)?;
         assert!(first == wave(&a, "restored")?);
-        a.action(Note(1, 61))?;
+        a.roll_sync();
+        a.midi.roll.cursor = (session::STEP, 61);
+        a.action(Roll(Part::Do(roll::Key::Insert)))?;
         a.action(Mute(1))?;
         a.action(Solo(0))?;
         a.action(ToggleFx(2))?;

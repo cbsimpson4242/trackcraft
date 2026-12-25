@@ -11,6 +11,8 @@ use std::borrow::Cow;
 mod curve;
 #[path = "workspace/launcher.rs"]
 mod launcher;
+#[path = "workspace/roll.rs"]
+mod roll;
 
 const INK: u32 = 0x070708;
 const WELL: u32 = 0x0C0C0E;
@@ -1821,7 +1823,7 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     match v.tab {
         Tab::Devices => devices(d, v, w, y, h),
         Tab::Mixer => mixer(d, v, w, y, h),
-        Tab::Notes => notes(d, v, w, y, h),
+        Tab::Notes => roll::draw(d, v, w, y, h),
         Tab::Tools(page) => tools(d, v, page, w, y, h),
     }
 }
@@ -1981,7 +1983,7 @@ fn shortcuts(d: &mut Draw<'_>, w: f32, y: f32, h: f32) {
                 ("+ / -", "Zoom"),
                 ("F", "Fit arrangement"),
                 ("1 to 3", "Main panels"),
-                ("3", "Notes grid"),
+                ("3, then H", "Notes and their keys"),
                 ("F4", "MIDI tools"),
                 ("F1 to F12", "Tool pages"),
             ],
@@ -2440,279 +2442,6 @@ fn readout(d: &mut Draw<'_>, x: f32, y: f32, w: f32, label: &str, value: &str) {
     d.center(x + w / 2., y + 19., size, value, TEXT);
 }
 
-fn notes(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
-    let Some((i, t)) = current(v) else {
-        empty(d, w, y, h, "No notes to edit yet", START);
-        return;
-    };
-    let lane = &t.lane;
-    let seq = lane.sequence.as_ref();
-    let Some(kind) = instrument(t) else {
-        let body = "Select a synth, drum or sampler track, or press F4 for MIDI tools.";
-        empty(d, w, y, h, "This track plays audio", body);
-        return;
-    };
-    // Same preconditions the session enforces before rendering notes again.
-    let long = seq.is_none() && t.media.frames > RATE as u64 * 8;
-    if lane.has_appended_audio || lane.effect_print.is_some() || long {
-        let body = "Select a track without added or printed audio, or press F4 for MIDI tools.";
-        empty(d, w, y, h, "These notes are printed to audio", body);
-        return;
-    }
-    let (bar, low) = v.midi_window;
-    let count = seq.map_or(1, |s| s.bars.max(1));
-    let (bar, low) = (bar.min(count - 1), low.min(116));
-    let shown = low..low + 12;
-    let drums = kind == Instrument::Drums;
-    let root = seq
-        .filter(|_| kind == Instrument::Sampler)
-        .and_then(|s| s.sample)
-        .map(|s| s.root);
-
-    // The bar's notes, then flags for keys held across either edge of it.
-    let mut cells: Vec<(f32, f32, u8, u8)> = match seq {
-        Some(s) => s.cells(bar).collect(),
-        None => lane
-            .notes
-            .iter()
-            .map(|n| (n.0 as f32, 1., n.1, n.2))
-            .collect(),
-    };
-    let total = seq.map_or(lane.notes.len(), |s| s.notes.len());
-    let inside = cells.len();
-    cells.retain(|n| shown.contains(&n.2));
-    let outside = inside - cells.len();
-    let (mut before, mut after) = ([false; 12], [false; 12]);
-    if let Some(s) = seq {
-        let (from, to) = (bar * BAR, (bar + 1) * BAR);
-        for n in s.notes.iter().filter(|n| shown.contains(&n.key)) {
-            let (k, end) = ((n.key - low) as usize, n.tick + n.len);
-            before[k] |= n.tick < from && end > from;
-            after[k] |= n.tick < to && end > to;
-        }
-    }
-
-    // Playhead as (bar, step), whether or not the transport is running.
-    let frames = seq.map_or(t.media.frames, |s| s.frames()).max(1);
-    let playhead = lane
-        .clips
-        .iter()
-        .find(|k| k.start <= v.cursor && v.cursor < k.end())
-        .map(|k| {
-            let pos = (k.offset + v.cursor - k.start) as f64 / frames as f64;
-            let pos = (pos * count as f64 * 16.).min(count as f64 * 16. - 0.001);
-            let s = pos as u32;
-            // Swing delays every odd step.
-            let late = s % 2 == 1 && pos.fract() < lane.swing as f64 / 100.;
-            let s = if late { s - 1 } else { s };
-            (s / 16, (s % 16) as u8)
-        });
-    let now = playhead
-        .filter(|p| v.playing && p.0 == bar)
-        .map(|(_, step)| step);
-
-    let c = color(i);
-    let side = 150.;
-    let (gx, gy) = (12. + 46., y + 22.);
-    let gw = w - gx - side - 24.;
-    let (cw, rh) = (gw / 16., (h - 30.) / 12.);
-    let (ux, uy) = d.unit();
-    d.rect(11., gy - 1., gx - 11. + gw + 1., rh * 12. + 2., 0., INK);
-    d.text(12., y + 12., 10., &format!("Bar {}", bar + 1), TEXT);
-    for s in 0..16u8 {
-        let x = gx + s as f32 * cw;
-        if now == Some(s) {
-            d.rect(x, y + 4., cw - 1., 15., 3., mix(WELL, c, 0.5));
-        }
-        let strong = s % 4 == 0;
-        d.center(
-            x + cw / 2.,
-            y + 12.,
-            10.,
-            &(s + 1).to_string(),
-            if strong || now == Some(s) { TEXT } else { DIM },
-        );
-    }
-    // Cells end one hairline before the next snapped edge.
-    let line = |d: &Draw<'_>, pitch: u8| {
-        let ry = gy + (low + 11 - pitch) as f32 * rh;
-        let top = d.py(ry);
-        (ry, top, d.py(ry + rh) - uy - top)
-    };
-    for pitch in shown.clone().rev() {
-        let (ry, top, ch) = line(d, pitch);
-        let mid = ry + (rh - 1.) / 2.;
-        let sharp = NAMES[pitch as usize % 12].contains('#');
-        if drums {
-            // Pads rather than piano keys.
-            d.rect(12., top, 45., ch, 2., 0x2E2E33);
-            d.rect(12., top, 3., ch, 1., c);
-            let label = drum_name(pitch).map_or_else(|| key_name(pitch), String::from);
-            let ink = if drum_name(pitch).is_some() {
-                TEXT
-            } else {
-                DIM
-            };
-            let label = fit(d, &label, 10., 38.);
-            d.right(54., mid, 10., &label, ink);
-        } else {
-            let at_root = root == Some(pitch);
-            let face = match (at_root, sharp) {
-                (true, _) => c,
-                (_, true) => 0x1C1C1F,
-                _ => 0xD6D6D3,
-            };
-            d.rect(12., top, 45., ch, 2., face);
-            if sharp && !at_root {
-                d.rect(12., top, 30., ch, 2., 0x37373C);
-            }
-            d.right(
-                if sharp { 38. } else { 52. },
-                mid,
-                10.,
-                &key_name(pitch),
-                match (at_root, sharp) {
-                    (true, _) => ink_on(c),
-                    (_, true) => MID,
-                    _ => 0x1A1A1D,
-                },
-            );
-        }
-        for s in 0..16u8 {
-            let a = Action::Note(s, pitch);
-            let x = gx + s as f32 * cw;
-            let mut base = if sharp && !drums { 0x141416 } else { 0x1D1D20 };
-            if s / 4 % 2 == 1 {
-                base = mix(base, 0xFFFFFF, 0.035);
-            }
-            if root == Some(pitch) {
-                base = mix(base, c, 0.1);
-            }
-            if now == Some(s) {
-                base = mix(base, c, 0.16);
-            }
-            let left = d.px(x);
-            let gap = if s % 4 == 3 { 2. * ux } else { ux };
-            let ww = d.px(x + cw) - gap - left;
-            d.rect(left, top, ww, ch, 1., mix(base, c, heat(v, a) * 0.4));
-            d.hit(a, x, ry, cw, rh);
-        }
-    }
-    // Notes sit over the grid at their real position and length.
-    for &(start, len, pitch, velocity) in &cells {
-        let (_, top, ch) = line(d, pitch);
-        let end = start + len;
-        let left = d.px(gx + start * cw);
-        let ww = (d.px(gx + end * cw) - ux - left).max(3. * ux);
-        let hot = (start as u8..end.ceil() as u8)
-            .map(|s| heat(v, Action::Note(s, pitch)))
-            .fold(0., f32::max);
-        let vel = velocity as f32 / 127.;
-        let ink = mix(mix(WELL, c, 0.55), c, vel);
-        let face = mix(ink, 0xFFFFFF, hot * 0.3);
-        let rad = if drums { 1. } else { 3f32.min(ww / 2.) };
-        d.rect(left, top, ww, ch, rad, mix(ink, 0xFFFFFF, 0.35));
-        d.rect(
-            left + ux,
-            top + uy,
-            ww - 2. * ux,
-            ch - 2. * uy,
-            (rad - 1.).max(0.),
-            face,
-        );
-        if drums {
-            // The strike matters; length does not change a drum's sound.
-            d.rect(left, top, 3f32.min(ww), ch, 0., mix(ink, 0xFFFFFF, 0.7));
-        }
-        // One scale for every length, so velocities compare at a glance.
-        let mark = ((cw - 10.) * vel).min(ww - 10.);
-        if mark > 0. {
-            d.rect(left + 5., top + ch - 4., mark, 2., 0., ink_on(face));
-        }
-        let k = (pitch - low) as usize;
-        let (held, runs) = (start == 0. && before[k], end >= 16. && after[k]);
-        if ww > 40. && ch >= 14. {
-            let x = left + if held { 13. } else { 6. };
-            d.text(
-                x,
-                top + ch / 2. - 1.5,
-                9.,
-                &velocity.to_string(),
-                ink_on(face),
-            );
-        }
-        // Arrows mark notes held from the last bar or into the next.
-        let cy = top + ch / 2.;
-        let mut arrow = |x: f32, dir: f32| {
-            let pts = [(x, cy - 3.5), (x + dir * 5., cy), (x, cy + 3.5)];
-            d.poly(&pts, ink_on(face));
-        };
-        if held && ww > 14. {
-            arrow(left + 8., -1.);
-        }
-        if runs && ww > 14. {
-            arrow(left + ww - 8., 1.);
-        }
-    }
-
-    let sx = gx + gw + 18.;
-    let sw = w - 14. - sx;
-    let title = if seq.is_some() {
-        "Sequence"
-    } else {
-        "Step pattern"
-    };
-    d.bold(sx, y + 12., 12., title, TEXT);
-    let mut rows = vec![(
-        "Plays",
-        match kind {
-            Instrument::Synth => format!("{:?} synth", lane.voice),
-            Instrument::Drums => "Drum kit".into(),
-            Instrument::Sampler => "Sampler".into(),
-        },
-    )];
-    if count > 1 {
-        rows.push(("Bar", format!("{} of {count}", bar + 1)));
-        let at = playhead.map_or("Outside".into(), |p| format!("Bar {}", p.0 + 1));
-        rows.push(("Playhead", at));
-        rows.push(("Notes", format!("{inside} of {total}")));
-    } else {
-        rows.push(("Notes", total.to_string()));
-    }
-    if outside > 0 {
-        rows.push(("Out of view", outside.to_string()));
-    }
-    if let Some(root) = root {
-        rows.push(("Root key", key_name(root)));
-    }
-    rows.push(("Swing", format!("{} %", lane.swing)));
-    rows.push((
-        "Range",
-        format!("{} to {}", key_name(low), key_name(low + 11)),
-    ));
-    // The way to the MIDI tools always stays; a short dock drops late rows.
-    let foot = y + h - 32.;
-    let step = ((foot - y - 24.) / rows.len() as f32).clamp(17., 22.);
-    let mut ry = y + 24. + step / 2.;
-    for (label, value) in &rows {
-        if ry + step / 2. > foot {
-            break;
-        }
-        let value = fit(d, value, 11., sw - d.measure(label, 11.) - 8.);
-        d.text(sx, ry, 11., label, MID);
-        d.right(w - 14., ry, 11., &value, TEXT);
-        d.rect(sx, ry + step / 2., sw, 1., 0., RULE);
-        ry += step;
-    }
-    if ry + 8. < foot {
-        d.text(sx, foot - 8., 11., "Click a step to toggle", MID);
-    }
-    let a = Action::Tab(Tab::Tools(MIDI));
-    key(d, sx, foot + 4., sw, 22., false, c, heat(v, a));
-    d.center(sx + sw / 2., foot + 15., 11., "F4  MIDI tools", TEXT);
-    d.hit(a, sx, foot + 4., sw, 22.);
-}
-
 // ------------------------------------------------------------ status line
 
 fn hint(a: Action) -> &'static str {
@@ -2750,7 +2479,6 @@ fn hint(a: Action) -> &'static str {
         Action::Clip(..) => "Drag to move this clip",
         Action::Left(..) => "Drag to trim the start",
         Action::Right(..) => "Drag to trim the end",
-        Action::Note(..) => "Add or remove this note",
         Action::ScrollUp => "Show earlier tracks",
         Action::ScrollDown => "Show later tracks",
         Action::Previous => "Scroll the timeline left",
@@ -2786,18 +2514,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
                 Some(t) => format!("{}, {}: {}", t.group, t.label, t.value),
                 None => String::new(),
             },
-            Action::Note(step, key) => {
-                let drums =
-                    current(v).is_some_and(|(_, t)| instrument(t) == Some(Instrument::Drums));
-                let drum = drum_name(key).filter(|_| drums);
-                let drum = drum.map_or(String::new(), |n| format!(" {n}"));
-                format!(
-                    "Bar {}, step {}, {}{drum}: add or remove",
-                    v.midi_window.0 + 1,
-                    step + 1,
-                    key_name(key)
-                )
-            }
+            Action::Roll(part) => roll::describe(v, part),
             Action::Matrix(i, s) => launcher::describe(v, i, s),
             a => hint(a).into(),
         };
