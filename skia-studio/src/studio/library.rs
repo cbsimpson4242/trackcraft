@@ -843,7 +843,7 @@ impl Studio {
                         .min()
                         .unwrap_or(0);
                     let p = Playback::configured(&s, start, false, &self.panel.io)
-                        .context("Check the default 48 kHz output")?;
+                        .context("Check the audio output")?;
                     self.library.preview = Some((p, start + RATE as u64 * PREVIEW));
                     self.status = format!("Previewing {name} • External plugins stay off");
                 }

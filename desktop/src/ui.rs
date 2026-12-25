@@ -496,7 +496,7 @@ impl Studio {
         if let Some(r) = &self.recording {
             self.cursor = r.position();
             self.peak = self.peak.max(r.peak());
-            let failed = r.failed() || self.cursor >= MAX_FRAMES;
+            let failed = r.failed() || r.full() || self.cursor >= MAX_FRAMES;
             if r.monitor_failed() {
                 self.fail("Monitor output lost • still recording");
             }
@@ -1027,8 +1027,8 @@ impl Studio {
         }
     }
 
-    fn grid(&self, frame: f32) -> u64 {
-        let beat = RATE as f32 * 60. / self.session.bpm as f32;
+    fn grid(&self, frame: f64) -> u64 {
+        let beat = RATE as f64 * 60. / self.session.bpm as f64;
         if self.snap {
             ((frame / beat).round() * beat).round() as u64
         } else {
@@ -1489,7 +1489,7 @@ impl Studio {
                     let playing = self.playback.is_some();
                     self.pause();
                     self.cursor = self
-                        .grid((pointer.x - left).max(0.) / scale)
+                        .grid(((pointer.x - left).max(0.) / scale) as f64)
                         .min(MAX_FRAMES);
                     if playing && self.cursor < self.session.end() {
                         self.play();
@@ -1497,7 +1497,7 @@ impl Studio {
                 } else if let Some(pointer) = scrub {
                     self.pause();
                     self.cursor = self
-                        .grid((pointer.x - left).max(0.) / scale)
+                        .grid(((pointer.x - left).max(0.) / scale) as f64)
                         .min(MAX_FRAMES);
                 }
                 if let Some((i, j, delta)) = drag.filter(|_| !self.pause()) {
@@ -1509,7 +1509,9 @@ impl Studio {
                         .and_then(|s| s.tracks.get(i))
                         .and_then(|t| t.lane.clips.get(j))
                     {
-                        let start = self.grid(c.start as f32 + delta).min(MAX_FRAMES - c.len);
+                        let start = self
+                            .grid(c.start as f64 + delta as f64)
+                            .min(MAX_FRAMES - c.len);
                         if let Some(clip) = self
                             .session
                             .tracks

@@ -39,6 +39,8 @@ pub(super) struct Browser {
 #[derive(Default)]
 pub(super) struct Panel {
     pub io: audio::AudioConfig,
+    /// Rate the output last ran at, or would now open with.
+    pub output_rate: Option<u32>,
     warp: Option<(u64, usize, usize, u64)>,
     pub dock: f32,
     pub effective: f32,
@@ -65,6 +67,7 @@ impl Studio {
     pub(super) fn replace_session(&mut self, mut next: Self) {
         next.library = std::mem::take(&mut self.library);
         next.panel.io = self.panel.io.clone();
+        next.panel.output_rate = self.panel.output_rate;
         next.panel.compensation = self.panel.compensation;
         next.midi.map = self.midi.map.clone();
         next.panel.dock = self.panel.dock;
@@ -158,7 +161,7 @@ impl Studio {
         if let Some(r) = &self.panel.recording {
             self.cursor = r.position().min(MAX_FRAMES);
             self.panel.peak = r.peak();
-            if r.failed() || self.cursor >= MAX_FRAMES {
+            if r.failed() || r.full() || self.cursor >= MAX_FRAMES {
                 return self.toggle_record();
             }
             if r.monitor_failed() {
@@ -313,6 +316,9 @@ impl Studio {
     pub fn refresh_tools(&mut self, height: f32) {
         self.panel.limit = crate::workspace::dock(height, f32::MAX);
         self.panel.effective = crate::workspace::dock(height, self.panel.dock);
+        if let Some(p) = &self.play {
+            self.panel.output_rate = Some(p.rate());
+        }
         let Tab::Tools(page) = self.tab else {
             self.panel.tools.clear();
             return;
@@ -389,6 +395,7 @@ impl Studio {
                     if p.io.buffer == 0 { 512 } else { p.io.buffer },
                     false,
                 ),
+                tool("Audio", "Rate", self.rate_text(), p.io.rate != 0),
                 tool(
                     "Audio",
                     "Monitor",
@@ -476,6 +483,32 @@ impl Studio {
             ],
             _ => vec![],
         }
+    }
+    /// The setting, and the rate the device really runs at when they differ.
+    fn rate_text(&self) -> String {
+        let p = &self.panel;
+        let output = p.output_rate;
+        let input = p.recording.as_ref().map(audio::Recording::rate);
+        let set = p.io.rate;
+        match (input, output) {
+            (Some(i), Some(o)) if i != o => {
+                format!("In {} • Out {}", audio::khz(i), audio::khz(o))
+            }
+            _ if set != 0 => audio::khz(set),
+            (Some(rate), _) | (_, Some(rate)) => format!("Auto • {}", audio::khz(rate)),
+            _ => "Auto".into(),
+        }
+    }
+    /// Ask the output what it can do. Keeps a chosen rate only if it is there.
+    fn check_rate(&mut self) -> Result<Vec<u32>> {
+        self.panel.output_rate = None;
+        let offer = audio::Offer::of(false, &self.panel.io)?;
+        let rates = offer.rates();
+        if !rates.contains(&self.panel.io.rate) {
+            self.panel.io.rate = 0;
+        }
+        self.panel.output_rate = Some(offer.negotiate(self.panel.io.rate)?);
+        Ok(rates)
     }
     pub(super) fn adjust(&mut self, i: usize, d: i32) -> Result<()> {
         let Tab::Tools(page) = self.tab else {
@@ -585,6 +618,13 @@ impl Studio {
                 let next = (pos as i32 + d).rem_euclid(list.len() as i32 + 1) as usize;
                 *slot = next.checked_sub(1).map(|j| list[j].clone());
                 self.status = slot.clone().unwrap_or("Default device".into());
+                if !input {
+                    self.midi.idle_cue = None;
+                    let set = self.panel.io.rate;
+                    if self.check_rate().is_ok() && set != self.panel.io.rate {
+                        self.status += &format!(" • no {}, Rate set to Auto", audio::khz(set));
+                    }
+                }
             }
             (0, 10) => {
                 ensure!(self.play.is_none(), "Stop playback first");
@@ -598,19 +638,46 @@ impl Studio {
                     _ => n / 2,
                 };
             }
-            (0, 11) | (1, 1) => {
+            (0, 11) => {
+                ensure!(self.play.is_none(), "Stop playback first");
+                // The cue may hold the device. It reopens at the new rate.
+                self.midi.idle_cue = None;
+                let set = self.panel.io.rate;
+                let known = self.check_rate();
+                let all = audio::resample::RATES.to_vec();
+                let rate = step_rate(set, d, known.as_ref().unwrap_or(&all));
+                self.panel.io.rate = rate;
+                let name = if rate == 0 {
+                    "Automatic rate".into()
+                } else {
+                    audio::khz(rate)
+                };
+                self.status = match known.and_then(|_| self.check_rate()) {
+                    Ok(_) => {
+                        let actual = self.panel.output_rate.unwrap_or(RATE);
+                        if actual == RATE {
+                            format!("{name} • device and timeline both at 48 kHz")
+                        } else {
+                            let actual = audio::khz(actual);
+                            format!("{name} • device at {actual}, timeline at 48 kHz")
+                        }
+                    }
+                    Err(e) => format!("{name} • could not check the output: {e:#}"),
+                };
+            }
+            (0, 12) | (1, 1) => {
                 self.panel.listen = !self.panel.listen;
                 self.status = "Use headphones for monitoring to prevent feedback".into()
             }
-            (0, 12) | (1, 11) => {
+            (0, 13) | (1, 11) => {
                 self.change(|session, _, _| {
                     session.bpm = (session.bpm as i32 + d).clamp(30, 300) as u32;
                     Ok(())
                 })?;
             }
-            (0, 13) => self.action(Snap)?,
-            (0, 14) => self.action(Loop)?,
-            (0, 15) => self.action(Fit)?,
+            (0, 14) => self.action(Snap)?,
+            (0, 15) => self.action(Loop)?,
+            (0, 16) => self.action(Fit)?,
             (1, 0) => self.toggle_record()?,
             (1, 2) => {
                 self.panel.compensation =
@@ -651,6 +718,12 @@ impl Studio {
         Ok(())
     }
 }
+/// Cycle through Auto and the rates on offer, lowest first.
+fn step_rate(now: u32, d: i32, offered: &[u32]) -> u32 {
+    let at = offered.iter().position(|&r| r == now).map_or(0, |i| i + 1);
+    let next = (at as i32 + d.signum()).rem_euclid(offered.len() as i32 + 1);
+    (next as usize).checked_sub(1).map_or(0, |i| offered[i])
+}
 fn point(p: Option<u64>) -> String {
     p.map_or("Set".into(), |x| format!("{:.2}s", x as f64 / RATE as f64))
 }
@@ -658,6 +731,67 @@ fn point(p: Option<u64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn device_rate_follows_the_tool_conventions_and_shows_what_runs() -> Result<()> {
+        let all = audio::resample::RATES;
+        // Up from Auto through every rate and back to Auto, then down.
+        let mut seen = vec![];
+        let mut rate = 0;
+        for _ in 0..=all.len() {
+            rate = step_rate(rate, 1, &all);
+            seen.push(rate);
+        }
+        assert_eq!(seen, [&all[..], &[0]].concat());
+        assert_eq!(step_rate(0, -1, &all), 192_000);
+        assert_eq!(step_rate(96_000, -1, &[44_100, 96_000]), 44_100);
+        assert_eq!(step_rate(44_100, -1, &[44_100, 96_000]), 0);
+        // A rate that has gone away counts as Auto. No rates leaves only Auto.
+        assert_eq!(step_rate(88_200, 1, &[44_100, 96_000]), 44_100);
+        assert_eq!(step_rate(48_000, 1, &[]), 0);
+
+        let mut app = Studio::new(None)?;
+        app.tab = Tab::Tools(0);
+        app.refresh_tools(800.);
+        let at = |app: &Studio, label: &str| {
+            let i = app.panel.tools.iter().position(|t| t.label == label);
+            i.unwrap()
+        };
+        let i = at(&app, "Rate");
+        assert_eq!(app.panel.tools[i].group, "Audio");
+        assert_eq!(app.panel.tools[i].value, "Auto");
+        app.panel.output_rate = Some(44_100);
+        app.refresh_tools(800.);
+        assert_eq!(app.panel.tools[i].value, "Auto • 44.1 kHz");
+        assert!(!app.panel.tools[i].active);
+        app.panel.io.rate = 96_000;
+        app.refresh_tools(800.);
+        assert_eq!(app.panel.tools[i].value, "96 kHz");
+        assert!(app.panel.tools[i].active);
+        // Keyboard focus reaches it, and neither button needs a device.
+        app.panel.focus = Some(i - 1);
+        app.move_focus(1);
+        assert_eq!(app.panel.focus, Some(i));
+        assert!(app.status.starts_with("Rate • 96 kHz"));
+        app.panel.io.rate = 0;
+        for d in [1, 1, -1, -1] {
+            app.adjust(i, d)?;
+            assert!(app.panel.io.valid_rate());
+        }
+        assert!(app.panel.io.rate == 0 && app.status.starts_with("Automatic rate"));
+        // The controls after it still do what they say.
+        app.refresh_tools(800.);
+        let (listen, snap, looping, bpm) =
+            (app.panel.listen, app.snap, app.looping, app.now.session.bpm);
+        for label in ["Monitor", "Snap", "Loop", "Tempo"] {
+            app.adjust(at(&app, label), 1)?;
+        }
+        assert!(app.panel.listen != listen && app.snap != snap && app.looping != looping);
+        assert_eq!(app.now.session.bpm, bpm + 1);
+        app.span = 1_000;
+        app.adjust(at(&app, "Fit"), 1)?;
+        assert_eq!(app.span, app.now.session.end());
+        Ok(())
+    }
     #[test]
     fn blank_session_browse_and_recover() -> Result<()> {
         let mut app = Studio::new(None)?;

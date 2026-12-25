@@ -121,7 +121,7 @@ impl Sequence {
     pub(super) fn valid(&self) -> bool {
         (30..=300).contains(&self.bpm)
             && (1..=MAX_BARS).contains(&self.bars)
-            && self.frames() + self.sample.map_or(0, |s| s.len.min(MAX_FRAMES)) <= MAX_FRAMES
+            && self.frames() + self.sample.map_or(0, |s| s.len.min(MAX_MEDIA)) <= MAX_MEDIA
             && self.osc_mix <= 100
             && self.osc_interval.unsigned_abs() <= 24
             && self.fm <= 100

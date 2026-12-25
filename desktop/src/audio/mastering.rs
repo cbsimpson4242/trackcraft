@@ -155,6 +155,10 @@ pub fn render(s: &Session, path: Option<&Path>, opts: Options) -> Result<Report>
 /// the fader, room send and bus graph. Preserve the other tracks as-is.
 pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
     ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
+    ensure!(
+        s.end() <= session::MAX_MEDIA,
+        "A bounce holds up to three hours"
+    );
     let src = s.tracks.get(i).context("Select a track")?;
     let l = &src.lane;
     let mut track = src.clone();
