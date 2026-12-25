@@ -579,7 +579,7 @@ const OTHER: &str = r##"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
               </Clip>
             </Clips>
           </Clip>
-          <Clip time="30" duration="2" name="Gone"><Audio channels="1" duration="1" sampleRate="44100"><File path="/home/user/secret.wav" external="true"/></Audio></Clip>
+          <Clip time="30" duration="2" name="Gone"><Audio channels="1" duration="1" sampleRate="44100"><File path="/somewhere/secret.wav" external="true"/></Audio></Clip>
           <Clip time="32" duration="2" name="Also gone"><Audio channels="1" duration="1" sampleRate="44100"><File path="../../etc/passwd"/></Audio></Clip>
         </Clips>
       </Lanes>

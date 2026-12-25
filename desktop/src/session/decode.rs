@@ -13,7 +13,7 @@
 //! channels belong are taken to use the usual order for up to eight channels.
 //! Beyond that, odd channels go left and even ones right, at equal power.
 #![allow(dead_code)] // Classic offers only part of this.
-use super::{media, stretch::Progress, *};
+use super::{stretch::Progress, *};
 use crate::audio::rate::{Converter, Kernel};
 use std::io::{Seek, SeekFrom};
 use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};

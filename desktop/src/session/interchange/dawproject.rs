@@ -18,7 +18,6 @@ use crate::audio::{
     plugins,
     routing::{self, Output},
 };
-use std::io::{Seek, SeekFrom};
 
 mod read;
 #[cfg(test)]

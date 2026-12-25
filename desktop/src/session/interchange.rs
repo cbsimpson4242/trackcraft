@@ -7,12 +7,8 @@
 //! a project names is run, and no path leads out of the archive or the folder
 //! that the user chose.
 #![allow(dead_code)] // Classic offers only part of this.
-use super::{
-    decode::{self, Layout},
-    stretch::Progress,
-    *,
-};
-use std::{collections::HashMap, fmt};
+use super::{stretch::Progress, *};
+use std::fmt;
 
 mod als;
 mod dawproject;
@@ -25,10 +21,14 @@ mod song;
 mod xml;
 mod zip;
 
-pub use dawproject::write as write_dawproject;
-pub use export::{write_clips, write_parts};
-pub use folder::write as write_folder;
-pub use smf::{read as read_midi, write as write_midi, Music, Split};
+// Classic has no page for these.
+#[allow(unused_imports)]
+pub use self::{
+    dawproject::write as write_dawproject,
+    export::{write_clips, write_parts},
+    folder::write as write_folder,
+    smf::{read as read_midi, write as write_midi, Music, Split},
+};
 
 /// Colours of the clip launcher, which clips and scenes may choose from.
 const PALETTE: [u32; 12] = [
