@@ -1,0 +1,753 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Piano roll drawing. The editing model lives in `studio/roll.rs` and shares
+//! its `Frame` with this module, so what is drawn is exactly what can be grabbed.
+use super::*;
+use crate::{
+    session::PPQ,
+    studio::roll::{level, place, plural, Area, Frame, Key, Part, Roll, Zone},
+};
+
+const GUTTER: f32 = 52.;
+const HEADING: f32 = 22.;
+const PANE: f32 = 150.;
+const THUMB: f32 = 9.;
+/// Closest spacing of grid lines that still reads as a grid.
+const CLOSE: f64 = 6.;
+
+/// Key list, shown over the notes. Mirrors `roll_key` in the desktop shell.
+const KEYS: [(&str, &str); 36] = [
+    ("Arrows", "Move the note cursor"),
+    ("Page Up / Down", "Cursor by octaves"),
+    ("Ctrl+Home / End", "Cursor to start or end"),
+    ("Tab, Shift+Tab", "Next or previous note"),
+    ("N, Shift+N", "Add next or previous note"),
+    ("Shift+arrows", "Select an area"),
+    ("Shift+Enter", "Select or skip this note"),
+    ("Ctrl+A, Esc", "Select all, or none"),
+    ("Enter", "Add a note"),
+    ("Delete", "Delete notes"),
+    ("Ctrl+Left / Right", "Move by the grid"),
+    ("+ Shift", "Move finely"),
+    ("Ctrl+Up / Down", "Transpose a semitone"),
+    ("+ Shift", "Transpose an octave"),
+    ("Alt+Left / Right", "Shorten or lengthen"),
+    ("+ Shift", "Change length finely"),
+    ("Alt+Up / Down", "Velocity by 8"),
+    ("+ Shift", "Velocity by 1"),
+    ("V", "Velocity ramp, first to last"),
+    ("Ctrl+D", "Duplicate after"),
+    ("Ctrl+C, X, V", "Copy, cut, paste at cursor"),
+    ("Q, Shift+Q", "Quantize starts, lengths"),
+    ("Alt+Q", "Quantize both"),
+    ("[ and ]", "Coarser or finer grid"),
+    ("G", "Snap to grid"),
+    ("+ and -", "Zoom time"),
+    ("Ctrl and + or -", "Zoom keys"),
+    ("Ctrl+Page keys", "Scroll time"),
+    ("Alt+Page keys", "Scroll keys"),
+    ("F", "Show everything"),
+    ("J", "Playhead to cursor"),
+    ("P, Shift+P", "Hear cursor, preview on/off"),
+    ("T", "Draw or select tool"),
+    ("Esc in a drag", "Cancel it"),
+    ("Shift or Alt drag", "Ignore the grid"),
+    ("Ctrl+drag", "Select an area"),
+];
+
+fn put(d: &mut Draw<'_>, part: Part, a: Area) {
+    d.hit(Action::Roll(part), a.x, a.y, a.w, a.h);
+}
+fn note_face(c: u32, velocity: u8) -> u32 {
+    let v = velocity as f32 / 127.;
+    mix(mix(WELL, c, 0.38), mix(c, 0xFFFFFF, 0.22), v)
+}
+fn length(ticks: u32) -> String {
+    let steps = (ticks as f64 / STEP as f64 * 100.).round() / 100.;
+    format!("{steps}/16")
+}
+
+pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
+    let Some((i, t)) = current(v) else {
+        empty(d, w, y, h, "No notes to edit yet", START);
+        return;
+    };
+    let roll = v.roll;
+    let Some(kind) = instrument(t) else {
+        let body = "Select a synth, drum or sampler track, or press F4 for MIDI tools.";
+        empty(d, w, y, h, "This track plays audio", body);
+        return;
+    };
+    if !roll.ready() {
+        let body = "Select a track without added or printed audio, or press F4 for MIDI tools.";
+        empty(d, w, y, h, "These notes are printed to audio", body);
+        return;
+    }
+    if roll.help {
+        help(d, w, y, h);
+        return;
+    }
+    let c = color(i);
+    let x = 12. + GUTTER;
+    let gw = (w - x - THUMB - PANE - 34.).max(60.);
+    let foot = y + h - 6. - THUMB;
+    let lane_h = (h * 0.21).clamp(30., 72.);
+    let lane = Area {
+        x,
+        y: foot - 3. - lane_h,
+        w: gw,
+        h: lane_h,
+    };
+    let top = y + 3. + HEADING;
+    let grid = Area {
+        x,
+        y: top,
+        w: gw,
+        h: (lane.y - 4. - top).max(20.),
+    };
+    let f = roll.frame(grid);
+    d.rect(
+        11.,
+        y + 2.,
+        x - 11. + gw + THUMB + 4.,
+        foot + THUMB + 1. - y - 2.,
+        0.,
+        INK,
+    );
+    let drums = kind == Instrument::Drums;
+    let root = t.lane.sequence.as_ref().and_then(|s| s.sample);
+    let root = root.filter(|_| kind == Instrument::Sampler).map(|s| s.root);
+
+    rows(d, roll, &f, c, drums, root);
+    notes(d, roll, &f, c, drums);
+    velocities(d, roll, &f, lane, c, v.playing);
+    overlay(d, roll, &f);
+    playhead(d, roll, &f, grid, v.playing);
+    keyboard(d, v, &f, c, drums, root);
+    let head = Area {
+        x,
+        y: y + 3.,
+        w: gw,
+        h: HEADING - 1.,
+    };
+    heading(d, v, &f, head, c);
+
+    put(d, Part::Grid, grid);
+    put(d, Part::Velocity, lane);
+    put(d, Part::Ruler, head);
+    let time = Area {
+        x,
+        y: foot,
+        w: gw,
+        h: THUMB,
+    };
+    let pitch = Area {
+        x: x + gw + 2.,
+        y: grid.y,
+        w: THUMB,
+        h: grid.h,
+    };
+    let (a, b) = roll.time_thumb();
+    thumb(d, v, Part::TimeBar, time, (a as f32, b as f32));
+    thumb(d, v, Part::PitchBar, pitch, roll.pitch_thumb(grid));
+    pane(d, v, t, kind, root, (w - 14. - PANE, y, PANE, h));
+}
+
+/// Spacing of grid lines in ticks: the snap grid, or coarser when zoomed out.
+fn spacing(roll: &Roll, f: &Frame) -> u32 {
+    let per = f.area.w as f64 / f.span;
+    let mut step = roll.grid;
+    for next in [PPQ, BAR] {
+        if step as f64 * per < CLOSE {
+            step = step.max(next);
+        }
+    }
+    while step as f64 * per < CLOSE && step < roll.ticks() {
+        step *= 2;
+    }
+    step
+}
+fn each_line(roll: &Roll, f: &Frame, mut draw: impl FnMut(u32, f32)) {
+    let step = spacing(roll, f);
+    let first = (f.start.max(0.) / step as f64).ceil() as u32;
+    for k in first.. {
+        let tick = k * step;
+        if tick >= roll.ticks() || tick as f64 > f.start + f.span {
+            break;
+        }
+        draw(tick, f.x(tick as f64));
+    }
+}
+fn line_ink(tick: u32) -> u32 {
+    if tick.is_multiple_of(BAR) {
+        0x5A5A62
+    } else if tick.is_multiple_of(PPQ) {
+        0x3A3A40
+    } else {
+        0x2A2A2F
+    }
+}
+fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Option<u8>) {
+    let a = f.area;
+    let (ux, uy) = d.unit();
+    d.clip(a.x, a.y, a.w, a.h);
+    d.rect(a.x, a.y, a.w, a.h, 0., 0x0A0A0B);
+    // What the selected clip plays is lit. The rest of the sequence is dimmer.
+    let end = f.x(roll.ticks() as f64).min(a.x + a.w);
+    let (from, to) = roll.window.map_or((a.x, end), |(p, q)| (f.x(p), f.x(q)));
+    let (from, to) = (from.clamp(a.x, end), to.clamp(a.x, end));
+    let pointed = roll.point.map(|p| p.1 as i32);
+    for key in f.keys() {
+        let sharp = NAMES[key as usize % 12].contains('#');
+        let mut base = if sharp && !drums { 0x141416 } else { 0x1E1E21 };
+        if root == Some(key as u8) {
+            base = mix(base, c, 0.12);
+        }
+        if pointed == Some(key) {
+            base = mix(base, 0xFFFFFF, 0.03);
+        }
+        let y = f.y(key);
+        for (l, r, lit) in [(a.x, from, false), (from, to, true), (to, end, false)] {
+            let base = if lit { base } else { mix(base, 0, 0.42) };
+            d.rect(l, y, r - l, f.row, 0., base);
+        }
+        // Octaves are always marked. Other rows need room for a rule.
+        if key % 12 == 0 || f.row >= 10. {
+            let ink = if key % 12 == 0 { 0x3E3E44 } else { 0x101012 };
+            let y = d.py(y + f.row) - uy;
+            d.rect(a.x, y, end - a.x, uy, 0., ink);
+        }
+    }
+    each_line(roll, f, |tick, x| {
+        d.rect(x, a.y, 1., a.h, 0., line_ink(tick));
+    });
+    let close = f.x(roll.ticks() as f64);
+    if close <= a.x + a.w {
+        d.rect(close, a.y, 2. * ux, a.h, 0., MID);
+    }
+    d.restore();
+}
+
+fn notes(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool) {
+    let a = f.area;
+    d.clip(a.x, a.y, a.w, a.h);
+    let keys = f.keys();
+    let (left, right) = (f.start, f.start + f.span);
+    let seen = |n: &Note| {
+        let (from, to) = (n.tick as f64, (n.tick + n.len) as f64);
+        from < right && to > left && keys.contains(&(n.key as i32))
+    };
+    let hover = roll.hover.filter(|_| !roll.holding());
+    // Selected notes go on top, in the same order hits are found.
+    for on in [false, true] {
+        for i in 0..roll.notes().len() {
+            if roll.picked(i) != on {
+                continue;
+            }
+            let n = roll.shown(i);
+            if seen(&n) {
+                let zone = hover.filter(|h| h.0 == i).map(|h| h.1);
+                note(d, f, &n, c, drums, on, zone);
+            }
+        }
+    }
+    if let Some(n) = roll.ghost() {
+        note(d, f, &n, c, drums, true, None);
+    }
+    d.restore();
+}
+fn note(d: &mut Draw<'_>, f: &Frame, n: &Note, c: u32, drums: bool, on: bool, zone: Option<Zone>) {
+    let (ux, uy) = d.unit();
+    let (x, w) = f.bar(n);
+    let left = d.px(x);
+    // Neighbours keep one dark pixel between them.
+    let w = (d.px(x + w) - ux - left).max(2. * ux);
+    let y = f.y(n.key as i32);
+    let top = d.py(y);
+    let h = (d.py(y + f.row) - uy - top).max(2. * uy);
+    let mut face = note_face(c, n.velocity);
+    if zone.is_some() {
+        face = mix(face, 0xFFFFFF, 0.16);
+    }
+    if w < 6. || h < 6. {
+        d.rect(left, top, w, h, 0., if on { TEXT } else { face });
+        return;
+    }
+    // A selected note has a heavy light frame, with a dark inner line where
+    // there is room, so it stands out by shape at any velocity.
+    let edge = if on {
+        d.rect(left, top, w, h, 0., TEXT);
+        let (ex, ey) = (2. * ux, if h >= 9. { 2. * uy } else { uy });
+        if h >= 16. {
+            d.rect(left + ex, top + ey, w - 2. * ex, h - 2. * ey, 0., INK);
+            (ex + ux, ey + uy)
+        } else {
+            (ex, ey)
+        }
+    } else {
+        d.rect(left, top, w, h, 0., mix(face, 0xFFFFFF, 0.34));
+        (ux, uy)
+    };
+    let (iw, ih) = (w - 2. * edge.0, h - 2. * edge.1);
+    d.rect(left + edge.0, top + edge.1, iw, ih, 0., face);
+    if drums {
+        // A drum's attack matters more than its length.
+        d.rect(left, top, 3. * ux, h, 0., mix(face, 0xFFFFFF, 0.7));
+    }
+    if zone.is_some() && w >= 14. {
+        let grip = (h - 6.).max(3.);
+        for (x, z) in [
+            (left + 3. * ux, Zone::Start),
+            (left + w - 5. * ux, Zone::End),
+        ] {
+            let ink = if zone == Some(z) {
+                INK
+            } else {
+                mix(face, INK, 0.5)
+            };
+            d.rect(x, top + (h - grip) / 2., 2. * ux, grip, 0., ink);
+        }
+    }
+    if h >= 11. && w >= 34. {
+        let name = key_name(n.key);
+        d.text(left + 7., top + h / 2., 9., &name, ink_on(face));
+    }
+}
+
+fn velocities(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing: bool) {
+    let (ux, uy) = d.unit();
+    d.text(14., a.y + 8., 10., "Velocity", MID);
+    let value = roll.focus().filter(|_| roll.holding());
+    if let Some(n) = value {
+        d.text(14., a.y + 22., 11., &n.velocity.to_string(), TEXT);
+    }
+    d.clip(a.x, a.y, a.w, a.h);
+    d.rect(a.x, a.y, a.w, a.h, 0., 0x0A0A0B);
+    let end = f.x(roll.ticks() as f64).min(a.x + a.w);
+    d.rect(a.x, a.y, end - a.x, a.h, 0., 0x17171A);
+    each_line(roll, f, |tick, x| {
+        if tick.is_multiple_of(PPQ) {
+            d.rect(x, a.y, 1., a.h, 0., mix(line_ink(tick), WELL, 0.35));
+        }
+    });
+    d.rect(a.x, a.y + a.h - level(&a, 64), end - a.x, 1., 0., 0x2E2E33);
+    playhead(d, roll, f, a, playing);
+    let base = d.py(a.y + a.h);
+    let bar = |d: &Draw<'_>, n: &Note| {
+        let x = d.px(f.x(n.tick as f64));
+        let top = d.py(base - level(&a, n.velocity));
+        (x, top)
+    };
+    let seen = |n: &Note| {
+        let x = f.x(n.tick as f64);
+        x > a.x - 8. && x < a.x + a.w
+    };
+    // Stems first, so every head in a chord stays visible.
+    for i in 0..roll.notes().len() {
+        let n = roll.shown(i);
+        if seen(&n) {
+            let (x, top) = bar(d, &n);
+            let ink = note_face(c, n.velocity);
+            let ink = if roll.picked(i) { TEXT } else { ink };
+            d.rect(x, top, 2. * ux, base - top, 0., ink);
+        }
+    }
+    let flag = |d: &mut Draw<'_>, (x, top): (f32, f32)| {
+        d.rect(x, top, 8. * ux, 5. * uy, 0., TEXT);
+        d.rect(x + ux, top + uy, 6. * ux, 3. * uy, 0., INK);
+    };
+    if let Some(n) = roll.ghost() {
+        let (x, top) = bar(d, &n);
+        d.rect(x, top, 2. * ux, base - top, 0., TEXT);
+        flag(d, (x, top));
+    }
+    for on in [false, true] {
+        for i in 0..roll.notes().len() {
+            let n = roll.shown(i);
+            if roll.picked(i) != on || !seen(&n) {
+                continue;
+            }
+            let (x, top) = bar(d, &n);
+            if on {
+                flag(d, (x, top));
+            } else {
+                let ink = mix(note_face(c, n.velocity), 0xFFFFFF, 0.3);
+                d.rect(x, top, 6. * ux, 3. * uy, 0., ink);
+            }
+        }
+    }
+    if let Some((p, q)) = roll.line() {
+        let at = |(tick, v): (f64, i32)| {
+            let v = v.clamp(1, 127) as u8;
+            (f.x(tick), base - level(&a, v))
+        };
+        let (p, q) = (at(p), at(q));
+        d.line(p.0, p.1, q.0, q.1, 1.5, HOT);
+    }
+    d.restore();
+}
+
+/// Note cursor and selection rectangle.
+fn overlay(d: &mut Draw<'_>, roll: &Roll, f: &Frame) {
+    let a = f.area;
+    let (ux, uy) = d.unit();
+    d.clip(a.x, a.y, a.w, a.h);
+    let (tick, key) = roll.cursor;
+    let (l, r) = (
+        d.px(f.x(tick as f64)),
+        d.px(f.x((tick + roll.grid).min(roll.ticks()) as f64)),
+    );
+    let (t, b) = (d.py(f.y(key as i32)), d.py(f.y(key as i32) + f.row));
+    // Corner brackets, so the cursor is never mistaken for a selected note.
+    let (cw, ch) = (((r - l) / 3.).clamp(2., 6.), ((b - t) / 3.).clamp(2., 5.));
+    for (x, dx) in [(l, 0.), (r - cw, cw - 2. * ux)] {
+        for (y, dy) in [(t, 0.), (b - ch, ch - 2. * uy)] {
+            d.rect(x, y + dy, cw, 2. * uy, 0., HOT);
+            d.rect(x + dx, y, 2. * ux, ch, 0., HOT);
+        }
+    }
+    if let Some(((p, q), (low, high))) = roll.band() {
+        let (l, r) = (d.px(f.x(p)), d.px(f.x(q)));
+        let (t, b) = (d.py(f.y(high)), d.py(f.y(low) + f.row));
+        for (x, y, w, h) in [
+            (l, t, r - l, uy),
+            (l, b - uy, r - l, uy),
+            (l, t, ux, b - t),
+            (r - ux, t, ux, b - t),
+        ] {
+            d.rect(x, y, w, h, 0., TEXT);
+        }
+    }
+    d.restore();
+}
+fn playhead(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, playing: bool) {
+    let Some(x) = roll.playhead.map(|p| f.x(p)) else {
+        return;
+    };
+    if x < a.x || x >= a.x + a.w {
+        return;
+    }
+    let (x, ux) = (d.px(x), d.unit().0);
+    // The dark edge stops at the note that starts here.
+    d.rect((x - ux).max(a.x), a.y, ux, a.h, 0., INK);
+    d.rect(
+        x,
+        a.y,
+        ux,
+        a.h,
+        0.,
+        mix(WELL, HOT, if playing { 1. } else { 0.65 }),
+    );
+}
+
+fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root: Option<u8>) {
+    let a = f.area;
+    let uy = d.unit().1;
+    let w = GUTTER - 2.;
+    d.clip(12., a.y, w, a.h);
+    let sounding = v.roll.sounding().map(i32::from);
+    let pointed = v.roll.point.map(|p| p.1 as i32);
+    for key in f.keys() {
+        let y = f.y(key);
+        let top = d.py(y);
+        let h = (d.py(y + f.row) - top - if f.row >= 8. { uy } else { 0. }).max(uy);
+        let sharp = NAMES[key as usize % 12].contains('#');
+        let lit = sounding == Some(key);
+        let mut face = match (root == Some(key as u8), drums, sharp) {
+            (true, ..) => c,
+            (_, true, _) => 0x2E2E33,
+            (_, _, true) => 0x3A3A3F,
+            _ => 0xD6D6D3,
+        };
+        if lit {
+            face = mix(c, 0xFFFFFF, 0.35);
+        } else if pointed == Some(key) {
+            face = mix(face, c, 0.45);
+        }
+        if sharp && !drums {
+            // A black key is short, with the white keys' joint behind its tip.
+            d.rect(12., top, w, h, 0., 0xB9B9B6);
+            d.rect(12. + w * 0.62, top + h / 2., w * 0.38, uy, 0., 0x55555A);
+            d.rect(12., top, w * 0.62, h, 0., face);
+        } else {
+            d.rect(12., top, w, h, 0., face);
+        }
+        // Small rows only name each C.
+        if f.row < 10. && (key % 12 != 0 || drums) {
+            continue;
+        }
+        let mid = y + f.row / 2.;
+        let named = drum_name(key as u8).filter(|_| drums);
+        let label = named.map_or_else(|| key_name(key as u8), String::from);
+        if sharp && !drums {
+            d.text(15., mid, 9., &label, ink_on(face));
+        } else {
+            let label = fit(d, &label, 9., w - 6.);
+            d.right(12. + w - 3., mid, 9., &label, ink_on(face));
+        }
+    }
+    d.restore();
+    let area = Area { x: 12., w, ..a };
+    put(d, Part::Keys, area);
+}
+
+fn heading(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
+    let roll = v.roll;
+    let (ux, uy) = d.unit();
+    d.text(14., a.y + a.h / 2., 10., "Bar", MID);
+    d.clip(a.x, a.y, a.w, a.h);
+    let hot = heat(v, Action::Roll(Part::Ruler));
+    d.rect(a.x, a.y, a.w, a.h, 0., mix(PANEL, 0xFFFFFF, hot * 0.06));
+    let per = a.w as f64 / f.span;
+    // Number bars, thinned when they crowd, and beats when there is room.
+    let mut step = if PPQ as f64 * per >= 42. { PPQ } else { BAR };
+    while step as f64 * per < 30. {
+        step *= 2;
+    }
+    let first = (f.start.max(0.) / step as f64) as u32;
+    for k in first.. {
+        let tick = k * step;
+        if tick >= roll.ticks() || tick as f64 > f.start + f.span {
+            break;
+        }
+        let x = d.px(f.x(tick as f64));
+        let bar = tick.is_multiple_of(BAR);
+        d.rect(x, a.y, ux, a.h - 5., 0., line_ink(tick));
+        let label = if bar {
+            (tick / BAR + 1).to_string()
+        } else {
+            format!("{}.{}", tick / BAR + 1, tick % BAR / PPQ + 1)
+        };
+        let ink = if bar { TEXT } else { DIM };
+        d.text(x + 4., a.y + 8., 10., &label, ink);
+    }
+    // The part of the sequence the selected clip plays, with solid ends.
+    if let Some((p, q)) = roll.window {
+        let (l, r) = (d.px(f.x(p)), d.px(f.x(q)));
+        let y = d.py(a.y + a.h) - 3. * uy;
+        d.rect(l, y, r - l, 3. * uy, 0., mix(PANEL, c, 0.75));
+        for x in [l, r - 3. * ux] {
+            d.rect(x, y - 4. * uy, 3. * ux, 7. * uy, 0., mix(c, 0xFFFFFF, 0.3));
+        }
+    }
+    let end = f.x(roll.ticks() as f64);
+    d.rect(end, a.y, a.x + a.w - end, a.h, 0., INK);
+    d.rect(end, a.y, 2. * ux, a.h, 0., MID);
+    let x = d.px(f.x(roll.cursor.0 as f64));
+    d.poly(
+        &[
+            (x, a.y + a.h - 9.),
+            (x + 6., a.y + a.h - 9.),
+            (x, a.y + a.h - 3.),
+        ],
+        HOT,
+    );
+    if let Some(x) = roll.playhead.map(|p| d.px(f.x(p))) {
+        let m = x + ux / 2.;
+        let y = a.y + a.h;
+        d.poly(&[(m - 5., y - 8.), (m + 5., y - 8.), (m, y - 1.)], TEXT);
+    }
+    d.restore();
+}
+/// Scroll bar. `share` is the visible part, from 0 to 1.
+fn thumb(d: &mut Draw<'_>, v: &View<'_>, part: Part, a: Area, share: (f32, f32)) {
+    let hot = heat(v, Action::Roll(part));
+    d.rect(a.x, a.y, a.w, a.h, 0., BASE);
+    let ink = mix(EDGE, TEXT, 0.12 + hot * 0.5);
+    let (p, q) = share;
+    if part == Part::TimeBar {
+        let w = ((q - p) * a.w).max(16.).min(a.w);
+        let x = (a.x + p * a.w).min(a.x + a.w - w);
+        d.rect(x, a.y + 2., w, a.h - 4., 2., ink);
+    } else {
+        let h = ((q - p) * a.h).max(16.).min(a.h);
+        let y = (a.y + p * a.h).min(a.y + a.h - h);
+        d.rect(a.x + 2., y, a.w - 4., h, 2., ink);
+    }
+    put(d, part, a);
+}
+
+/// Selection details and the main controls.
+fn pane(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    t: &Track,
+    kind: Instrument,
+    root: Option<u8>,
+    (x, y, w, h): (f32, f32, f32, f32),
+) {
+    let roll = v.roll;
+    let bars = roll.ticks() / BAR;
+    let title = if t.lane.sequence.is_some() {
+        "Sequence"
+    } else {
+        "Step pattern"
+    };
+    d.bold(x, y + 12., 12., title, TEXT);
+    let long = if bars == 1 {
+        "1 bar".into()
+    } else {
+        format!("{bars} bars")
+    };
+    d.right(x + w, y + 12., 11., &long, MID);
+
+    let mut lines: Vec<(&str, String)> = vec![];
+    let count = roll.count();
+    let total = roll.notes().len();
+    lines.push(("Selected", format!("{count} of {total}")));
+    if let Some(i) = roll.first() {
+        let n = roll.shown(i);
+        lines.push(("Key", key_name(n.key)));
+        lines.push(("Start", place(n.tick)));
+        lines.push(("Length", length(n.len)));
+        let (mut low, mut high) = (127, 0);
+        for k in (0..total).filter(|k| roll.picked(*k)) {
+            let v = roll.shown(k).velocity;
+            (low, high) = (low.min(v), high.max(v));
+        }
+        let loud = if low == high {
+            low.to_string()
+        } else {
+            format!("{low} to {high}")
+        };
+        lines.push(("Velocity", loud));
+    } else {
+        let (tick, key) = roll.cursor;
+        lines.push(("Cursor", format!("{} {}", key_name(key), place(tick))));
+        lines.push((
+            "Plays",
+            match kind {
+                Instrument::Synth => format!("{:?} synth", t.lane.voice),
+                Instrument::Drums => "Drum kit".into(),
+                Instrument::Sampler => "Sampler".into(),
+            },
+        ));
+        if let Some(root) = root {
+            lines.push(("Root key", key_name(root)));
+        }
+        lines.push(("Swing", format!("{} %", t.lane.swing)));
+    }
+    // Controls always stay. A short panel drops the last details.
+    let (kh, gap) = (22., 4.);
+    let foot = y + h - 6. - 3. * kh - 2. * gap;
+    let step = 17.;
+    let mut ry = y + 22. + step / 2.;
+    for (label, value) in &lines {
+        if ry + step / 2. > foot - 3. {
+            break;
+        }
+        let value = fit(d, value, 11., w - d.measure(label, 11.) - 8.);
+        d.text(x, ry, 11., label, MID);
+        d.right(x + w, ry, 11., &value, TEXT);
+        d.rect(x, ry + step / 2., w, 1., 0., RULE);
+        ry += step;
+    }
+    let half = (w - gap) / 2.;
+    let right = x + half + gap;
+    let mut control = |k: Key, x: f32, row: f32, label: &str, on: bool| {
+        let (a, y) = (Action::Roll(Part::Do(k)), foot + row * (kh + gap));
+        key(d, x, y, half, kh, on, 0x4A1F1B, heat(v, a));
+        let label = fit(d, label, 11., half - 8.);
+        let ink = if on { HOT } else { TEXT };
+        d.center(x + half / 2., y + kh / 2., 11., &label, ink);
+        d.hit(a, x, y, half, kh);
+    };
+    let tool = if roll.select { "Select" } else { "Draw" };
+    control(Key::Tool, x, 0., &format!("Tool {tool}"), roll.select);
+    let grid = match roll.grid {
+        480 => "1/4",
+        240 => "1/8",
+        160 => "1/8 T",
+        120 => "1/16",
+        80 => "1/16 T",
+        _ => "1/32",
+    };
+    let label = format!("{grid} {}", if roll.snap { "snap" } else { "free" });
+    control(Key::Grid(1), right, 0., &label, false);
+    control(Key::Quantize(true, false), x, 1., "Quantize", false);
+    let label = if roll.audition {
+        "Preview on"
+    } else {
+        "Preview off"
+    };
+    control(Key::Audition, right, 1., label, roll.audition);
+    control(Key::Help, x, 2., "Keys  H", false);
+    let (a, y) = (Action::Tab(Tab::Tools(MIDI)), foot + 2. * (kh + gap));
+    key(d, right, y, half, kh, false, 0, heat(v, a));
+    d.center(right + half / 2., y + kh / 2., 11., "MIDI  F4", TEXT);
+    d.hit(a, right, y, half, kh);
+}
+
+fn help(d: &mut Draw<'_>, w: f32, y: f32, h: f32) {
+    let columns = if w >= 1150. { 4 } else { 3 };
+    let count = KEYS.len().div_ceil(columns);
+    d.bezel(12., y + 6., w - 24., h - 12., 5., EDGE, PANEL);
+    d.bold(24., y + 18., 11., "Keys for notes", TEXT);
+    d.right(w - 24., y + 18., 11., "H or Esc closes this list", MID);
+    let row = ((h - 40.) / count as f32).min(22.);
+    let size = if row >= 14. { 11. } else { 10. };
+    let cw = (w - 48.) / columns as f32;
+    for (k, (keys, label)) in KEYS.iter().enumerate() {
+        let x = 24. + (k / count) as f32 * cw;
+        let cy = y + 30. + ((k % count) as f32 + 0.5) * row;
+        let lead = 118.;
+        let keys = fit(d, keys, size, lead - 6.);
+        d.text(x, cy, size, &keys, TEXT);
+        let label = fit(d, label, size, cw - lead - 10.);
+        d.text(x + lead, cy, size, &label, MID);
+    }
+    let a = Action::Roll(Part::Do(Key::Help));
+    d.hit(a, 12., y + 6., w - 24., h - 12.);
+}
+
+/// Status line text for the part under the pointer or in use.
+pub(super) fn describe(v: &View<'_>, part: Part) -> String {
+    let roll = v.roll;
+    let name = |key: u8| {
+        let drums = current(v).is_some_and(|(_, t)| instrument(t) == Some(Instrument::Drums));
+        match drum_name(key).filter(|_| drums) {
+            Some(n) => format!("{} {n}", key_name(key)),
+            None => key_name(key),
+        }
+    };
+    let tell = |n: Note| {
+        format!(
+            "{} at {}, length {}, velocity {}",
+            name(n.key),
+            place(n.tick),
+            length(n.len),
+            n.velocity
+        )
+    };
+    match part {
+        Part::Grid | Part::Keyboard | Part::Velocity if roll.holding() => match roll.focus() {
+            Some(n) => tell(n),
+            None => format!("{} selected", plural(roll.count())),
+        },
+        Part::Grid => match (roll.focus(), roll.point) {
+            (Some(n), _) => format!("{}: drag, or right-click to delete", tell(n)),
+            (_, Some((tick, key))) => {
+                let verb = if roll.select { "select" } else { "draw" };
+                format!("{} at {}: drag to {verb}", name(key), place(tick))
+            }
+            _ => String::new(),
+        },
+        Part::Velocity => "Drag a bar, or drag across bars for a ramp".into(),
+        Part::Keys => match roll.point {
+            Some((_, key)) => format!("Hear {}", name(key)),
+            None => "Hear this key".into(),
+        },
+        Part::Ruler => "Click or drag to move the playhead".into(),
+        Part::TimeBar => "Drag to scroll through time".into(),
+        Part::PitchBar => "Drag to scroll through keys".into(),
+        Part::Keyboard => String::new(),
+        Part::Do(k) => match k {
+            Key::Tool => "Switch between drawing and selecting (T)",
+            Key::Grid(_) => "Finer grid, right-click for coarser ([ and ])",
+            Key::Quantize(..) => "Move selected starts to the grid, or all of them (Q)",
+            Key::Audition => "Hear notes through the monitor tone while editing (Shift+P)",
+            Key::Help => "Show or hide the key list (H)",
+            _ => "Use this control",
+        }
+        .into(),
+    }
+}

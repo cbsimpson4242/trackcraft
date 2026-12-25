@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use crate::session::Session;
+use crate::{
+    session::Session,
+    studio::roll::{self, Part},
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Devices,
@@ -54,7 +57,7 @@ pub enum Action {
     Clip(usize, usize),
     Left(usize, usize),
     Right(usize, usize), // track, clip
-    Note(u8, u8),        // step 0..15, MIDI pitch
+    Roll(Part),          // piano roll
     ScrollUp,
     ScrollDown,
     Previous,
@@ -79,7 +82,7 @@ pub struct View<'a> {
     pub launched: &'a [Option<usize>],
     pub auto_pan: bool,
     pub write_mode: usize,
-    pub midi_window: (u32, u8),
+    pub roll: &'a roll::Roll,
     pub recording: bool,
     pub input_peak: f32,
     pub dock_height: f32,

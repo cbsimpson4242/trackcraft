@@ -26,7 +26,10 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use studio::Studio;
+use studio::{
+    roll::{Key, Pointer},
+    Studio,
+};
 
 /// SDL reports window coordinates for input but framebuffer pixels for OpenGL.
 /// Use the same per-axis scale for the canvas and all physical pixel alignment.
@@ -116,6 +119,88 @@ fn shortcut(k: K, m: Mod) -> Option<Action> {
         (_, K::RIGHT) => Next,
         (_, K::UP) => ScrollUp,
         (_, K::DOWN) => ScrollDown,
+        _ => return None,
+    })
+}
+/// Piano roll keys, tried before the shortcuts above while notes are shown.
+/// Transport, file, undo and page keys keep their usual meaning.
+/// Plain arrows move the note cursor, Shift selects, Ctrl moves notes and Alt
+/// shapes them. Adding Shift to Ctrl or Alt makes a fine step or an octave.
+fn roll_key(k: K, m: Mod) -> Option<Key> {
+    use Key::*;
+    let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+    let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+    let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
+    let (dx, dy) = match k {
+        K::LEFT => (-1, 0),
+        K::RIGHT => (1, 0),
+        K::UP => (0, 1),
+        K::DOWN => (0, -1),
+        K::PAGEUP => (0, 12),
+        K::PAGEDOWN => (0, -12),
+        _ => (0, 0),
+    };
+    let arrow = matches!(k, K::LEFT | K::RIGHT | K::UP | K::DOWN);
+    let page = matches!(k, K::PAGEUP | K::PAGEDOWN);
+    Some(match (ctrl, alt, shift) {
+        (false, false, false) if arrow || page => Cursor(dx, dy),
+        (false, false, true) if arrow || page => Extend(dx, dy),
+        (true, false, false) if page => Scroll(-3 * dy.signum(), 0),
+        (false, true, false) if page => Scroll(0, dy.signum() * 6),
+        (true, false, _) if arrow && dx != 0 => {
+            if shift {
+                NudgeFine(dx)
+            } else {
+                Nudge(dx)
+            }
+        }
+        (true, false, _) if arrow => Transpose(if shift { dy * 12 } else { dy }),
+        (false, true, _) if arrow && dx != 0 => {
+            if shift {
+                LengthFine(dx)
+            } else {
+                Length(dx)
+            }
+        }
+        (false, true, _) if arrow => Velocity(if shift { dy } else { dy * 8 }),
+        (true, false, false) => match k {
+            K::A => All,
+            K::C => Copy,
+            K::X => Cut,
+            K::V => Paste,
+            K::D => Duplicate,
+            K::HOME => Edge(false),
+            K::END => Edge(true),
+            K::MINUS | K::KP_MINUS => Height(-1),
+            K::EQUALS | K::PLUS | K::KP_PLUS => Height(1),
+            _ => return None,
+        },
+        (true, false, true) => match k {
+            K::EQUALS | K::PLUS => Height(1),
+            _ => return None,
+        },
+        (false, false, _) => match k {
+            K::TAB => Pick(if shift { -1 } else { 1 }),
+            K::N => Join(if shift { -1 } else { 1 }),
+            K::RETURN | K::KP_ENTER if shift => Toggle,
+            K::RETURN | K::KP_ENTER => Insert,
+            K::DELETE | K::BACKSPACE => Delete,
+            K::ESCAPE => Escape,
+            K::Q => Quantize(!shift, shift),
+            K::V => Ramp,
+            K::LEFTBRACKET => Grid(-1),
+            K::RIGHTBRACKET => Grid(1),
+            K::T => Tool,
+            K::P if shift => Audition,
+            K::P => Listen,
+            K::J => Locate,
+            K::H => Help,
+            K::F => Fit,
+            K::MINUS | K::KP_MINUS => Zoom(-1),
+            K::EQUALS | K::PLUS | K::KP_PLUS => Zoom(1),
+            _ => return None,
+        },
+        (false, true, false) if k == K::Q => Quantize(true, true),
         _ => return None,
     })
 }
@@ -242,6 +327,12 @@ fn run() -> Result<()> {
         } = Viewport::new(window_size, size);
         for e in events {
             redraw = true;
+            let m = sdl.keyboard().mod_state();
+            app.modifiers(
+                m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD),
+                m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD),
+                m.intersects(Mod::LALTMOD | Mod::RALTMOD),
+            );
             let r = match e {
                 Event::Quit { .. }
                 | Event::Window {
@@ -273,6 +364,16 @@ fn run() -> Result<()> {
                 Event::KeyDown {
                     keycode: Some(k),
                     keymod: m,
+                    repeat,
+                    ..
+                } if app.roll_ready() && roll_key(k, m).is_some() => match roll_key(k, m) {
+                    Some(key) => app.roll_key(key, repeat),
+                    None => Ok(()),
+                },
+                Event::KeyUp { .. } => app.roll_key_up(),
+                Event::KeyDown {
+                    keycode: Some(k),
+                    keymod: m,
                     repeat: false,
                     ..
                 } => {
@@ -301,12 +402,19 @@ fn run() -> Result<()> {
                     x,
                     y,
                     ..
-                } => app.adjust_at(x as f32 / scale, y as f32 / scale, -1),
-                Event::MouseWheel { y, .. } if y != 0 => app.action(if y > 0 {
-                    Action::ZoomIn
-                } else {
-                    Action::ZoomOut
-                }),
+                } => app.secondary(x as f32 / scale, y as f32 / scale),
+                Event::MouseWheel {
+                    x,
+                    y,
+                    mouse_x,
+                    mouse_y,
+                    ..
+                } => app.wheel(
+                    mouse_x as f32 / scale,
+                    mouse_y as f32 / scale,
+                    x as f32,
+                    y as f32,
+                ),
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Left,
                     x,
@@ -336,6 +444,14 @@ fn run() -> Result<()> {
             report(&mut app, r)
         }
         let cursor = match app.hover {
+            _ if app.roll_pointer().is_some() => match app.roll_pointer() {
+                Some(Pointer::Hand) => 1,
+                Some(Pointer::Resize) => 2,
+                Some(Pointer::Level) => 3,
+                Some(Pointer::Move) => 4,
+                Some(Pointer::Draw) => 5,
+                Some(Pointer::Arrow) | None => 0,
+            },
             Some(Action::Left(..) | Action::Right(..) | Action::Pan(_)) => 2,
             Some(
                 Action::Resize
@@ -469,5 +585,195 @@ mod pixel_tests {
             }
         }
         Ok(())
+    }
+
+    /// Draws a whole frame, as the main loop does, on a CPU surface.
+    fn frame(app: &mut Studio, window: (u32, u32), density: u32) -> Result<skia_safe::Bitmap> {
+        let size = (window.0 * density, window.1 * density);
+        let v = Viewport::new(window, size);
+        let mut surface = surfaces::raster_n32_premul((size.0 as i32, size.1 as i32)).unwrap();
+        app.tick()?;
+        app.refresh_tools(v.height);
+        let mut hits = vec![];
+        let canvas = surface.canvas();
+        canvas.scale((v.sx, v.sy));
+        workspace::draw(
+            &mut paint::Draw {
+                canvas,
+                fonts: &paint::Fonts::new()?,
+                hits: &mut hits,
+                sx: v.sx,
+                sy: v.sy,
+            },
+            &app.view(),
+            v.width,
+            v.height,
+        );
+        app.hits = hits;
+        let mut out = skia_safe::Bitmap::new();
+        out.alloc_pixels_flags(&surface.image_info());
+        assert!(surface.read_pixels_to_bitmap(&out, (0, 0)));
+        Ok(out)
+    }
+
+    #[test]
+    fn piano_roll_draws_sharp_and_takes_input_at_every_size() -> Result<()> {
+        use studio::roll::{Key, Part};
+        for (window, density) in [((1440, 900), 1), ((1440, 900), 2), ((860, 560), 1)] {
+            let mut app = Studio::new(None)?;
+            app.keyboard(Action::Tab(bridge::Tab::Notes))?;
+            let plain = frame(&mut app, window, density)?;
+            let find = |app: &Studio, part| {
+                let found = app.hits.iter().find(|h| h.action == Action::Roll(part));
+                *found.expect("missing part")
+            };
+            for part in [
+                Part::Velocity,
+                Part::Keys,
+                Part::Ruler,
+                Part::TimeBar,
+                Part::PitchBar,
+                Part::Do(Key::Tool),
+                Part::Do(Key::Help),
+            ] {
+                let h = find(&app, part);
+                let v = Viewport::new(window, window);
+                assert!(h.w > 8. && h.h > 8. && h.x >= 0.);
+                assert!(h.x + h.w <= v.width && h.y + h.h <= v.height);
+            }
+            let grid = find(&app, Part::Grid);
+            let v = Viewport::new(window, (window.0 * density, window.1 * density));
+            let place = |app: &Studio, tick: f64, key: i32| {
+                let f = app.view().roll.frame(studio::roll::Area {
+                    x: grid.x,
+                    y: grid.y,
+                    w: grid.w,
+                    h: grid.h,
+                });
+                (f.x(tick), f.y(key), f.row)
+            };
+            // The note G4 on step three fills whole pixels: every column
+            // inside it repeats the same colours from edge to edge.
+            let (x, y, row) = place(&app, 240., 67);
+            let end = place(&app, 360., 67).0;
+            let row_at = ((y + row * 0.8) * v.sy) as i32;
+            let (l, r) = ((x * v.sx).round() as i32, (end * v.sx).round() as i32);
+            let inside = plain.get_color((l + 4, row_at));
+            for px in l + 4..r - 4 {
+                assert_eq!(plain.get_color((px, row_at)), inside);
+            }
+            let edge = plain.get_color((r + 1, row_at));
+            assert_ne!(edge, inside);
+            // A dark gap of whole pixels separates it from the next cell.
+            assert_ne!(plain.get_color((r - 1, row_at)), inside);
+
+            // A drag through the drawn hits writes a note where it was made.
+            let (x, y, row) = place(&app, 130., 66);
+            let to = place(&app, 460., 66).0;
+            app.press(x, y + row / 2.)?;
+            app.motion(to, y + row / 2.);
+            app.release()?;
+            let lane = &app.view().session.tracks[0].lane;
+            let seq = lane.sequence.as_ref().expect("a sequence");
+            assert!(seq
+                .notes
+                .iter()
+                .any(|n| (n.tick, n.key, n.len) == (120, 66, 360)));
+            let after = frame(&mut app, window, density)?;
+            // Its selected frame is light all the way round.
+            let (x, y, row) = place(&app, 120., 66);
+            let light = |x: f32, y: f32| {
+                let c = after.get_color(((x * v.sx).round() as i32, (y * v.sy).round() as i32));
+                c.r() > 230 && c.g() > 230 && c.b() > 230
+            };
+            let mid = place(&app, 300., 66).0;
+            assert!(light(mid, y));
+            assert!(light(x, y + row / 2.));
+            app.roll_key(Key::Escape, false)?;
+            let cleared = frame(&mut app, window, density)?;
+            let at = ((mid * v.sx).round() as i32, (y * v.sy).round() as i32);
+            assert_ne!(cleared.get_color(at), after.get_color(at));
+
+            // The key list replaces the roll, and closes again.
+            app.roll_key(Key::Help, false)?;
+            frame(&mut app, window, density)?;
+            assert!(!app
+                .hits
+                .iter()
+                .any(|h| h.action == Action::Roll(Part::Grid)));
+            app.roll_key(Key::Escape, false)?;
+            frame(&mut app, window, density)?;
+            find(&app, Part::Grid);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn roll_keys_leave_transport_file_and_page_keys_alone() {
+        use studio::roll::Key;
+        let none = Mod::NOMOD;
+        let (ctrl, shift, alt) = (Mod::LCTRLMOD, Mod::LSHIFTMOD, Mod::LALTMOD);
+        for (k, m) in [
+            (K::SPACE, none),
+            (K::HOME, none),
+            (K::R, none),
+            (K::L, none),
+            (K::S, none),
+            (K::G, none),
+            (K::NUM_1, none),
+            (K::NUM_3, none),
+            (K::F1, none),
+            (K::F8, none),
+            (K::F12, none),
+            (K::S, ctrl),
+            (K::S, ctrl | shift),
+            (K::E, ctrl),
+            (K::Z, ctrl),
+            (K::Z, ctrl | shift),
+            (K::Y, ctrl),
+            (K::N, ctrl),
+            (K::O, ctrl),
+            (K::I, ctrl),
+            (K::B, ctrl),
+            (K::B, ctrl | shift),
+            (K::F2, ctrl),
+            (K::F6, ctrl),
+        ] {
+            assert_eq!(roll_key(k, m), None, "{k} with {m:?}");
+        }
+        // Lock keys do not disturb the map.
+        assert_eq!(roll_key(K::RIGHT, Mod::NUMMOD), Some(Key::Cursor(1, 0)));
+        for (k, m, want) in [
+            (K::UP, none, Key::Cursor(0, 1)),
+            (K::LEFT, shift, Key::Extend(-1, 0)),
+            (K::PAGEDOWN, none, Key::Cursor(0, -12)),
+            (K::LEFT, ctrl, Key::Nudge(-1)),
+            (K::LEFT, ctrl | shift, Key::NudgeFine(-1)),
+            (K::UP, ctrl, Key::Transpose(1)),
+            (K::DOWN, ctrl | shift, Key::Transpose(-12)),
+            (K::RIGHT, alt, Key::Length(1)),
+            (K::RIGHT, alt | shift, Key::LengthFine(1)),
+            (K::UP, alt, Key::Velocity(8)),
+            (K::DOWN, alt | shift, Key::Velocity(-1)),
+            (K::PAGEDOWN, ctrl, Key::Scroll(3, 0)),
+            (K::PAGEUP, alt, Key::Scroll(0, 6)),
+            (K::TAB, shift, Key::Pick(-1)),
+            (K::N, none, Key::Join(1)),
+            (K::RETURN, none, Key::Insert),
+            (K::RETURN, shift, Key::Toggle),
+            (K::BACKSPACE, none, Key::Delete),
+            (K::A, ctrl, Key::All),
+            (K::D, ctrl, Key::Duplicate),
+            (K::C, ctrl, Key::Copy),
+            (K::X, ctrl, Key::Cut),
+            (K::V, ctrl, Key::Paste),
+            (K::Q, none, Key::Quantize(true, false)),
+            (K::Q, shift, Key::Quantize(false, true)),
+            (K::Q, alt, Key::Quantize(true, true)),
+            (K::HOME, ctrl, Key::Edge(false)),
+            (K::END, ctrl, Key::Edge(true)),
+        ] {
+            assert_eq!(roll_key(k, m), Some(want));
+        }
     }
 }

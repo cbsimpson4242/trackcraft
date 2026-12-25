@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Note tools, MIDI files and hardware input for the selected track.
+use super::roll::{Area, Edit, Key, Roll};
 use super::*;
 use crate::session::{
     midi_inputs, read_sequence, sequence_track, write_sequence, Instrument, LiveMidi, MidiInput,
-    Recorder, Sample, Sequence, BAR, MAX_BARS, STEP,
+    Recorder, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES, STEP,
 };
 use std::time::Duration;
 
@@ -79,8 +80,16 @@ pub(super) struct MidiState {
     pub(super) idle_cue: Option<audio::audition::Cue>,
     expression: bool,
     selected: usize,
-    page: u32,
-    low: u8,
+    pub(super) roll: Roll,
+    /// Key held by note preview, and when to let go of a brief one.
+    voiced: Option<u8>,
+    until: Option<Instant>,
+    /// Last preview, so an idle output is closed again.
+    heard: Option<Instant>,
+    /// Last pointer position over the panel.
+    pointer: (f32, f32),
+    /// Last tick of a drag that scrolls the roll.
+    drifted: Option<Instant>,
     velocity: u8,
     length: usize,
     grid: usize,
@@ -104,8 +113,12 @@ impl Default for MidiState {
             idle_cue: None,
             expression: false,
             selected: 0,
-            page: 0,
-            low: 60,
+            roll: Roll::default(),
+            voiced: None,
+            until: None,
+            heard: None,
+            pointer: (0., 0.),
+            drifted: None,
             velocity: 96,
             length: 1,
             grid: 3,
@@ -135,25 +148,57 @@ fn key_name(key: u8) -> String {
     ];
     format!("{}{}", NAMES[key as usize % 12], key as i32 / 12 - 1)
 }
+fn area(h: Hit) -> Area {
+    let Hit { x, y, w, h, .. } = h;
+    Area { x, y, w, h }
+}
+/// Converts between frames of a rendered source and ticks, including swing.
+struct Clock {
+    scale: f64,
+    swing: f64,
+    ticks: f64,
+}
+impl Clock {
+    fn new(t: &session::Track, ticks: u32) -> Self {
+        let frames = t.lane.sequence.as_ref().map(|s| s.frames());
+        Self {
+            scale: frames.unwrap_or(t.media.frames).max(1) as f64 / ticks as f64,
+            swing: t.lane.swing as f64 / 100.,
+            ticks: ticks as f64,
+        }
+    }
+    /// Each odd sixteenth is late by the swing, and time stretches between.
+    fn frame(&self, tick: f64) -> u64 {
+        let half = STEP as f64;
+        let p = tick % (half * 2.);
+        let late = half * (1. + self.swing);
+        let warped = if p < half {
+            p * (1. + self.swing)
+        } else {
+            late + (p - half) * (1. - self.swing)
+        };
+        ((tick - p + warped) * self.scale).round() as u64
+    }
+    fn tick(&self, frame: u64) -> f64 {
+        let half = STEP as f64;
+        let at = frame as f64 / self.scale;
+        let p = at % (half * 2.);
+        let late = half * (1. + self.swing);
+        let even = if p < late {
+            p / (1. + self.swing)
+        } else {
+            half + (p - late) / (1. - self.swing)
+        };
+        (at - p + even).min(self.ticks)
+    }
+}
 fn short_name(name: &str) -> String {
     name.chars().take(80).collect()
 }
 
 impl Studio {
-    /// First bar shown and lowest key shown in the note grid.
     pub fn midi_recording(&self) -> bool {
         self.midi.take.is_some()
-    }
-    pub(super) fn midi_window(&self) -> (u32, u8) {
-        if self.now.session.tracks.is_empty() {
-            return (0, 60);
-        }
-        let bars = self.now.session.tracks[self.now.track]
-            .lane
-            .sequence
-            .as_ref()
-            .map_or(1, |s| s.bars);
-        (self.midi.page.min(bars - 1), self.midi.low)
     }
     /// Keep frames coming while hardware or a pending change needs attention.
     pub(super) fn midi_active(&self) -> bool {
@@ -172,7 +217,8 @@ impl Studio {
         let seq = lane.sequence.as_ref();
         let notes = seq.is_some() || !lane.notes.is_empty();
         let bars = seq.map_or(1, |s| s.bars);
-        let (page, low) = self.midi_window();
+        let page = m.roll.bar().min(bars - 1);
+        let low = m.roll.octave().min(116);
         let shown = |s: String| if notes { s } else { "-".into() };
         let sampler = seq.filter(|s| s.instrument == Instrument::Sampler);
         let (voice, sound) = match (sampler.and_then(|s| s.sample), seq) {
@@ -361,10 +407,7 @@ impl Studio {
         if i == 1 {
             k = cycle(k, seq.notes.len().max(1), d);
             self.midi.selected = k;
-            if let Some(n) = seq.notes.get(k) {
-                self.midi.page = n.tick / BAR;
-                self.midi.low = (n.key / 12 * 12).min(116);
-            }
+            self.midi.roll.choose(k);
             return Ok(());
         }
         self.midi.last = None;
@@ -511,6 +554,7 @@ impl Studio {
             index == 13 || self.midi.take.is_none(),
             "Stop MIDI recording first"
         );
+        self.roll_sync();
         let d = delta.signum();
         let i = self.now.track;
         if self.midi.expression && !self.now.session.tracks.is_empty() {
@@ -518,17 +562,17 @@ impl Studio {
         }
         if index == 0 && d < 0 && !self.now.session.tracks.is_empty() {
             self.midi.expression = true;
-            self.midi.selected = 0;
+            self.midi.selected = self.midi.roll.first().unwrap_or(0);
             self.status = "Note detail • select by event number • one tick is 1/480 beat".into();
             return Ok(());
         }
         if index == 0 {
             let seq = Sequence::new(self.now.session.section(self.cursor).bpm, 1);
             self.add_track(sequence_track("Sequence".into(), seq, Voice::Saw, 0, &[])?)?;
-            self.midi.page = 0;
             self.midi.last = None;
             self.tab = Tab::Notes;
-            self.status = "Sequence added • click grid to write notes • F4 edits settings".into();
+            self.status =
+                "Sequence added • drag in the grid to write notes • F4 edits settings".into();
             return Ok(());
         }
         let lane = &self
@@ -546,10 +590,15 @@ impl Studio {
             })?,
             2 => {
                 let bars = lane.sequence.as_ref().map_or(1, |s| s.bars);
-                let page = self.midi_window().0;
-                self.midi.page = shift(page, d, 1, 0, bars as i32 - 1);
+                let page = self.midi.roll.bar();
+                self.midi
+                    .roll
+                    .show_bar(shift(page, d, 1, 0, bars as i32 - 1));
             }
-            3 => self.midi.low = shift(self.midi.low as u32, d, 12, 0, 116) as u8,
+            3 => {
+                let low = self.midi.roll.octave() as u32;
+                self.midi.roll.show_octave(shift(low, d, 12, 0, 116) as u8);
+            }
             4 if d < 0 => {
                 self.midi.grid = cycle(self.midi.grid, GRIDS.len(), 1);
                 self.status = format!("Quantize grid {}", GRIDS[self.midi.grid].1);
@@ -683,44 +732,536 @@ impl Studio {
         let name = short_name(&format!("Sampler {}", track.lane.name));
         let t = sequence_track(name, seq, Voice::Sine, 0, &source)?;
         self.add_track(t)?;
-        self.midi.page = 0;
         self.midi.last = None;
         self.status = "Sampler added. C4 plays the clip at its original pitch".into();
         Ok(())
     }
 
-    pub(super) fn midi_note(&mut self, step: u8, pitch: u8) -> Result<()> {
-        ensure!(self.midi.take.is_none(), "Stop MIDI recording first");
-        ensure!(step < 16 && pitch < 128, "Choose a note on the grid");
-        let (velocity, length) = (self.midi.velocity, LENGTHS[self.midi.length].0);
-        let lane = &self.now.session.tracks[self.now.track].lane;
-        // One-step edits keep a classic bar classic.
-        if lane.sequence.is_none() && !lane.notes.is_empty() {
-            let mut notes = lane.notes.clone();
-            let (voice, swing) = (lane.voice, lane.swing);
-            let found = notes.iter().position(|n| (n.0, n.1) == (step, pitch));
-            if found.is_some() || length == STEP {
-                if let Some(k) = found {
-                    ensure!(notes.len() > 1, "Keep one note or mute this track");
-                    notes.remove(k);
-                } else {
-                    notes.push((step, pitch, velocity));
-                    notes.sort_unstable();
-                }
-                self.midi.last = found.is_none().then_some((step as u32 * STEP, pitch));
-                return self.midi_apply("Pattern updated on every repeat", |s, i| {
-                    s.revoice(i, notes, voice, swing)
-                });
+    // ------------------------------------------------------------ piano roll
+
+    /// Bring the roll up to date with the selected track, clip and playhead.
+    pub(super) fn roll_sync(&mut self) {
+        let source = (self.now.id, self.now.track);
+        let track = self.now.session.tracks.get(self.now.track);
+        if self.midi.roll.source() != Some(source) {
+            // Same preconditions the session enforces before rendering notes.
+            let long =
+                |t: &&session::Track| t.lane.sequence.is_none() && t.media.frames > RATE as u64 * 8;
+            match track.filter(|t| !long(t)).map(|t| t.sequence()) {
+                Some(Ok(s)) => self.midi.roll.load(source, s.notes, s.bars * BAR),
+                _ => self.midi.roll.unload(),
             }
         }
-        let tick = self.midi_window().0 * BAR + step as u32 * STEP;
-        let mut added = false;
-        self.midi_edit("Sequence updated", |s| {
-            added = s.toggle(tick, pitch, length, velocity)?;
-            Ok(())
-        })?;
-        self.midi.last = added.then_some((tick, pitch));
+        let m = &mut self.midi;
+        m.roll.grid = GRIDS[m.grid].0;
+        m.roll.len = LENGTHS[m.length].0;
+        m.roll.velocity = m.velocity;
+        m.roll.snap = self.snap;
+        let Some(t) = track.filter(|_| m.roll.ready()) else {
+            return;
+        };
+        let lane = &t.lane;
+        let time = Clock::new(t, m.roll.ticks());
+        m.roll.playhead = lane
+            .clips
+            .iter()
+            .find(|c| c.start <= self.cursor && self.cursor < c.end())
+            .map(|c| time.tick(c.offset + self.cursor - c.start));
+        m.roll.window = lane
+            .clips
+            .get(self.now.clip)
+            .map(|c| (time.tick(c.offset), time.tick(c.offset + c.len)));
+    }
+    /// Whether the roll takes keys and wheel movement now.
+    pub fn roll_ready(&self) -> bool {
+        self.tab == Tab::Notes && self.midi.roll.ready()
+    }
+    pub(super) fn roll_active(&self) -> bool {
+        self.midi.drifted.is_some() || self.midi.until.is_some()
+    }
+    fn roll_part(&self, part: Part) -> Option<Hit> {
+        let found = |h: &&Hit| h.action == Roll(part);
+        self.hits.iter().find(found).copied()
+    }
+    /// Rectangle of the note grid as last drawn.
+    fn roll_grid(&self) -> Area {
+        self.roll_part(Part::Grid).map_or(
+            Area {
+                x: 0.,
+                y: 0.,
+                w: 960.,
+                h: 156.,
+            },
+            area,
+        )
+    }
+    /// Part of the roll the pointer is working on, with its rectangle.
+    fn roll_drag(&self) -> Option<(Part, Area)> {
+        match self.drag.as_ref()?.hit {
+            Hit {
+                action: Roll(p), ..
+            } if p != Part::Keyboard => Some((p, area(self.drag.as_ref()?.hit))),
+            _ => None,
+        }
+    }
+    pub(super) fn roll_press(&mut self, part: Part, hit: Hit, x: f32, y: f32) -> Result<()> {
+        if let Part::Do(k) = part {
+            return self.roll_command(k);
+        }
+        self.roll_sync();
+        if !self.midi.roll.ready() {
+            return Ok(());
+        }
+        self.midi.pointer = (x, y);
+        let grid = self.roll_grid();
+        if part != Part::Ruler {
+            self.midi.until = None;
+            self.midi.roll.press(part, area(hit), grid, x, y);
+            if !self.midi.roll.holding() {
+                return Ok(());
+            }
+        }
+        self.drag = Some(Drag {
+            hit,
+            x,
+            y,
+            base: self.now.clone(),
+            changed: false,
+        });
+        if part == Part::Ruler {
+            self.roll_scrub(x);
+        }
+        let velocity = self.midi.velocity;
+        self.roll_voice(self.midi.roll.sounding(), velocity);
         Ok(())
+    }
+    pub(super) fn roll_motion(&mut self, x: f32, y: f32) {
+        let Some((part, rect)) = self.roll_drag() else {
+            return;
+        };
+        self.midi.pointer = (x, y);
+        if part == Part::Ruler {
+            return self.roll_scrub(x);
+        }
+        let grid = self.roll_grid();
+        self.midi.roll.motion(rect, grid, x, y);
+        let velocity = self.midi.velocity;
+        self.roll_voice(self.midi.roll.sounding(), velocity);
+    }
+    pub(super) fn roll_hover(&mut self, x: f32, y: f32) {
+        self.midi.pointer = (x, y);
+        let part = match self.hover {
+            Some(Roll(part)) => part,
+            _ => Part::Keyboard,
+        };
+        let grid = self.roll_grid();
+        if matches!(part, Part::Grid | Part::Keys) {
+            self.midi.roll.look(grid, x, y);
+        } else {
+            self.midi.roll.point = None;
+        }
+        if part != Part::Grid {
+            self.midi.roll.hover = None;
+        }
+    }
+    pub(super) fn roll_release(&mut self) -> Result<()> {
+        self.midi.drifted = None;
+        if self.midi.until.is_none() {
+            self.roll_voice(None, 0);
+        }
+        let result = match self.midi.roll.release() {
+            Some(edit) => self.roll_apply(edit),
+            None => Ok(()),
+        };
+        self.roll_hover(self.midi.pointer.0, self.midi.pointer.1);
+        result
+    }
+    /// Render one finished edit and commit it as one undo step.
+    fn roll_apply(&mut self, edit: Edit) -> Result<()> {
+        self.finish_write();
+        ensure!(edit.notes.len() <= MAX_NOTES, "This sequence is full");
+        let source = (self.now.id, self.now.track);
+        if edit.notes == self.midi.roll.notes() {
+            self.midi.roll.accept(source, edit);
+            self.status = "Nothing to change".into();
+            return Ok(());
+        }
+        let track = &self.now.session.tracks[self.now.track];
+        let (voice, swing) = (track.lane.voice, track.lane.swing);
+        let added = edit.notes.len() == self.midi.roll.notes().len() + 1;
+        // A one-bar pattern keeps the older format while its notes still fit.
+        let steps = |n: &session::Note| {
+            n.tick.is_multiple_of(STEP) && n.len == STEP && n.expression == Default::default()
+        };
+        let classic = track.lane.sequence.is_none()
+            && edit.bars == 1
+            && !edit.notes.is_empty()
+            && edit.notes.iter().all(steps);
+        if classic {
+            let old = |n: &session::Note| ((n.tick / STEP) as u8, n.key, n.velocity);
+            let notes = edit.notes.iter().map(old).collect();
+            self.midi_apply(&edit.label, |s, i| s.revoice(i, notes, voice, swing))?;
+        } else {
+            let mut seq = track.sequence()?;
+            seq.notes = edit.notes.clone();
+            seq.bars = edit.bars;
+            self.midi_apply(&edit.label, |s, i| s.resequence(i, seq, voice, swing))?;
+        }
+        self.midi.last = added.then_some(edit.cursor);
+        let source = (self.now.id, self.now.track);
+        self.midi.roll.accept(source, edit);
+        Ok(())
+    }
+    /// Right click: delete the note under the pointer, or step a button back.
+    pub fn secondary(&mut self, x: f32, y: f32) -> Result<()> {
+        let part = match self.hit(x, y).map(|h| h.action) {
+            Some(Roll(part)) => part,
+            _ => return self.adjust_at(x, y, -1),
+        };
+        // The left button's gesture goes on.
+        if self.roll_drag().is_some() {
+            return Ok(());
+        }
+        self.release()?;
+        match part {
+            Part::Do(Key::Grid(d)) => self.roll_command(Key::Grid(-d)),
+            Part::Grid => {
+                ensure!(
+                    !self.live.running && !self.recording() && !self.midi_recording(),
+                    "Finish recording or launching before editing"
+                );
+                self.roll_sync();
+                let frame = self.midi.roll.frame(self.roll_grid());
+                match self.midi.roll.touch(&frame, x, y) {
+                    Some((i, _)) => self.roll_apply(self.midi.roll.erase(i)),
+                    None => Ok(()),
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+    /// Run a command from a button, as one complete gesture.
+    pub(super) fn roll_command(&mut self, k: Key) -> Result<()> {
+        self.roll_step(k)?;
+        if self.roll_drag().is_none() {
+            self.release()?;
+        }
+        Ok(())
+    }
+    /// A key went down in the Notes tab. Steps repeated while it is held form
+    /// one gesture, which ends in `roll_key_up`.
+    pub fn roll_key(&mut self, k: Key, repeat: bool) -> Result<()> {
+        if repeat && !k.repeats() {
+            return Ok(());
+        }
+        self.roll_step(k)
+    }
+    pub fn roll_key_up(&mut self) -> Result<()> {
+        let held = |d: &Drag| d.hit.action == Roll(Part::Keyboard);
+        if self.drag.as_ref().is_some_and(held) {
+            self.release()?;
+        }
+        Ok(())
+    }
+    fn roll_step(&mut self, k: Key) -> Result<()> {
+        if !k.views() {
+            ensure!(!self.live.running, "Stop the performance before editing");
+            ensure!(
+                !self.recording() && !self.midi_recording(),
+                "Stop recording first"
+            );
+        }
+        self.roll_sync();
+        ensure!(
+            self.midi.roll.ready(),
+            "Select a synth, drum or sampler track"
+        );
+        if k == Key::Escape && self.midi.roll.cancel() {
+            self.drag = None;
+            self.midi.drifted = None;
+            self.roll_voice(None, 0);
+            self.roll_hover(self.midi.pointer.0, self.midi.pointer.1);
+            self.status = "Cancelled. Nothing changed".into();
+            return Ok(());
+        }
+        // The pointer owns the notes until its drag ends.
+        if self.roll_drag().is_some() {
+            return Ok(());
+        }
+        let held = |d: &Drag| d.hit.action == Roll(Part::Keyboard);
+        if !(k.held() && self.drag.as_ref().is_some_and(held)) {
+            self.release()?;
+            self.roll_sync();
+        }
+        let grid = self.roll_grid();
+        if let Some(edit) = self.midi.roll.key(k, grid)? {
+            self.roll_apply(edit)?;
+        }
+        if self.midi.roll.holding() && self.drag.is_none() {
+            self.drag = Some(Drag {
+                hit: Hit {
+                    action: Roll(Part::Keyboard),
+                    x: 0.,
+                    y: 0.,
+                    w: 0.,
+                    h: 0.,
+                },
+                x: 0.,
+                y: 0.,
+                base: self.now.clone(),
+                changed: true,
+            });
+        }
+        let count = self.midi.roll.count();
+        match k {
+            Key::Grid(d) => {
+                self.midi.grid = cycle(self.midi.grid, GRIDS.len(), d as i32);
+                self.midi.roll.grid = GRIDS[self.midi.grid].0;
+                self.status = format!("Grid {}", GRIDS[self.midi.grid].1);
+            }
+            Key::Locate => {
+                let tick = self.midi.roll.cursor.0;
+                self.roll_locate(tick as f64)?;
+                self.roll_resume()?;
+                self.status = format!("Playhead at {}", roll::place(tick));
+            }
+            Key::Audition => {
+                self.midi.roll.audition ^= true;
+                self.status = if self.midi.roll.audition {
+                    "Note preview on   •   Plays the monitor tone, not the instrument"
+                } else {
+                    self.roll_voice(None, 0);
+                    "Note preview off"
+                }
+                .into();
+            }
+            Key::Tool => {
+                self.status = if self.midi.roll.select {
+                    "Select tool   •   Drag on empty grid to select"
+                } else {
+                    "Draw tool   •   Drag on empty grid to draw, hold Ctrl to select"
+                }
+                .into();
+            }
+            Key::Copy => {
+                self.status = format!("Copied {}", roll::plural(self.midi.roll.clipboard()))
+            }
+            Key::All | Key::Escape => self.status = format!("{} selected", roll::plural(count)),
+            Key::Cursor(..)
+            | Key::Extend(..)
+            | Key::Edge(_)
+            | Key::Pick(_)
+            | Key::Join(_)
+            | Key::Toggle => self.status = self.roll_says(),
+            _ => {}
+        }
+        let heard = match k {
+            Key::Listen | Key::Pick(_) | Key::Join(_) | Key::Insert => {
+                Some(self.midi.roll.cursor.1)
+            }
+            Key::Transpose(_) => {
+                let roll = &self.midi.roll;
+                roll.first().map(|i| roll.shown(i).key)
+            }
+            _ => None,
+        };
+        if let Some(key) = heard {
+            self.midi.until = Some(Instant::now() + Duration::from_millis(220));
+            self.roll_voice(Some(key), self.midi.velocity);
+        }
+        Ok(())
+    }
+    /// The note cursor in words, for the status line.
+    fn roll_says(&self) -> String {
+        let roll = &self.midi.roll;
+        let (tick, key) = roll.cursor;
+        let mut out = format!("{} at {}", key_name(key), roll::place(tick));
+        let here = roll
+            .notes()
+            .binary_search_by(|n| (n.tick, n.key).cmp(&roll.cursor));
+        if let Ok(i) = here {
+            let n = roll.notes()[i];
+            let steps = n.len as f64 / STEP as f64;
+            out += &format!(
+                "   •   Length {}/16   •   Velocity {}",
+                (steps * 100.).round() / 100.,
+                n.velocity
+            );
+        }
+        out + &format!("   •   {} selected", roll.count())
+    }
+    /// Move the playhead to a sequence position inside the selected clip, or
+    /// inside the first clip that plays it.
+    fn roll_locate(&mut self, tick: f64) -> Result<()> {
+        let t = &self.now.session.tracks[self.now.track];
+        let frame = Clock::new(t, self.midi.roll.ticks()).frame(tick);
+        let clips = &t.lane.clips;
+        let at = clips
+            .get(self.now.clip)
+            .into_iter()
+            .chain(clips)
+            .find(|c| (c.offset..c.offset + c.len).contains(&frame))
+            .map(|c| c.start + frame - c.offset)
+            .context("No clip on this track plays that position")?;
+        self.finish_write();
+        self.cursor = at;
+        self.midi.roll.playhead = Some(tick);
+        Ok(())
+    }
+    fn roll_scrub(&mut self, x: f32) {
+        let grid = self.roll_grid();
+        let last = self.midi.roll.ticks() as f64 - 1.;
+        let tick = self.midi.roll.frame(grid).tick(x).clamp(0., last);
+        let (step, snap) = (self.midi.roll.grid as f64, self.snap);
+        let tick = if snap && !self.midi.roll.mods.alt {
+            ((tick / step).round() * step).min((last / step).floor() * step)
+        } else {
+            tick.round()
+        };
+        self.midi.roll.cursor.0 = tick as u32;
+        if let Err(e) = self.roll_locate(tick) {
+            self.status = e.to_string();
+        }
+    }
+    /// Continue playback from a playhead that was moved.
+    fn roll_resume(&mut self) -> Result<()> {
+        if self.play.is_some() {
+            let target = self.cursor;
+            self.pause()?;
+            self.cursor = target;
+            self.start_playing()?;
+        }
+        Ok(())
+    }
+    /// Modifier keys, read before each event.
+    pub fn modifiers(&mut self, shift: bool, ctrl: bool, alt: bool) {
+        let mods = roll::Mods { shift, ctrl, alt };
+        if self.midi.roll.mods == mods {
+            return;
+        }
+        self.midi.roll.mods = mods;
+        if let Some((_, rect)) = self.roll_drag() {
+            let grid = self.roll_grid();
+            self.midi.roll.again(rect, grid);
+        }
+    }
+    /// Wheel movement: over the roll it scrolls or zooms the notes, elsewhere
+    /// it zooms the arrangement.
+    pub fn wheel(&mut self, x: f32, y: f32, across: f32, up: f32) -> Result<()> {
+        let part = match self.hit(x, y).map(|h| h.action) {
+            Some(Roll(p)) if !matches!(p, Part::Do(_)) => p,
+            _ if up == 0. => return Ok(()),
+            _ => return self.action(if up > 0. { ZoomIn } else { ZoomOut }),
+        };
+        let grid = self.roll_grid();
+        let roll = &mut self.midi.roll;
+        let m = roll.mods;
+        let time = matches!(part, Part::Velocity | Part::TimeBar) || m.shift;
+        let mut sideways = across;
+        if m.alt || (m.ctrl && m.shift) {
+            roll.stretch(grid, up * 2., y);
+        } else if m.ctrl || part == Part::Ruler {
+            roll.zoom(grid, 1.25f64.powf(-up as f64), x);
+            roll.follow = false;
+        } else if time {
+            sideways -= up;
+        } else {
+            roll.scroll(grid, 0., up * 2.);
+        }
+        if sideways != 0. {
+            roll.scroll(grid, roll.span() * sideways as f64 / 12., 0.);
+            roll.follow = false;
+        }
+        if let Some((_, rect)) = self.roll_drag() {
+            self.midi.roll.again(rect, grid);
+        } else {
+            self.roll_hover(x, y);
+        }
+        Ok(())
+    }
+    /// Cursor shape while the pointer is over, or dragging, the roll.
+    pub fn roll_pointer(&self) -> Option<roll::Pointer> {
+        let part = match (self.roll_drag(), self.hover) {
+            (Some((p, _)), _) => p,
+            (None, Some(Roll(p))) if self.drag.is_none() => p,
+            _ => return None,
+        };
+        Some(self.midi.roll.pointer(part))
+    }
+    pub(super) fn roll_tick(&mut self) {
+        self.roll_sync();
+        if self.play.is_some() {
+            self.midi.roll.chase();
+        }
+        let now = Instant::now();
+        if self.midi.until.is_some_and(|t| now >= t) {
+            self.roll_voice(None, 0);
+        }
+        // Close an output that was only opened for previews.
+        let quiet = |t: Instant| now.duration_since(t) > Duration::from_secs(10);
+        if self.midi.voiced.is_none() && self.midi.heard.is_some_and(quiet) {
+            self.midi.heard = None;
+            if !self.midi.monitor {
+                self.midi.idle_cue = None;
+            }
+        }
+        if let Some((part, rect)) = self.roll_drag().filter(|d| d.0 != Part::Ruler) {
+            let gap = self
+                .midi
+                .drifted
+                .map_or(0.016, |t| now.duration_since(t).as_secs_f32().min(0.05));
+            let grid = self.roll_grid();
+            let moving = self.midi.roll.drift(rect, grid, gap);
+            self.midi.drifted = moving.then_some(now);
+            if moving && part == Part::Grid {
+                self.roll_voice(self.midi.roll.sounding(), self.midi.velocity);
+            }
+        }
+    }
+    /// Sound one key through the MIDI monitor, or none. The monitor is a plain
+    /// tone that never reaches a take or an export, so drums stay silent.
+    fn roll_voice(&mut self, key: Option<u8>, velocity: u8) {
+        if key.is_none() {
+            self.midi.until = None;
+        }
+        let track = self.now.session.tracks.get(self.now.track);
+        let drums = track
+            .and_then(|t| t.lane.sequence.as_ref())
+            .is_some_and(|s| s.instrument == Instrument::Drums);
+        let key = key.filter(|_| self.midi.roll.audition && !drums);
+        // A repeated command strikes again. A drag only sounds new keys.
+        if key == self.midi.voiced && (key.is_none() || self.midi.until.is_none()) {
+            return;
+        }
+        if key.is_some() && self.play.is_none() && self.midi.idle_cue.is_none() {
+            match audio::audition::Cue::open(&self.panel.io) {
+                Ok(cue) => self.midi.idle_cue = Some(cue),
+                Err(e) => {
+                    self.midi.roll.audition = false;
+                    self.midi.until = None;
+                    self.status = format!("Note preview off   •   {e}");
+                    return;
+                }
+            }
+        }
+        let old = std::mem::replace(&mut self.midi.voiced, key);
+        self.midi.heard = Some(Instant::now());
+        let cue = self.play.as_mut().map(|p| &mut p.cue);
+        let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) else {
+            return;
+        };
+        let channel = 15;
+        let off = old.map(|key| LiveMidi::Off { channel, key });
+        let on = key.map(|key| LiveMidi::On {
+            channel,
+            key,
+            velocity,
+        });
+        for message in off.into_iter().chain(on) {
+            if let Err(e) = cue.send(message) {
+                self.status = e.to_string();
+            }
+        }
     }
 
     pub(super) fn midi_drop(&mut self, path: &Path) -> Result<()> {
@@ -746,7 +1287,6 @@ impl Studio {
         for t in tracks {
             self.add_track(t)?;
         }
-        self.midi.page = 0;
         self.midi.last = None;
         self.status = match file.bpm {
             _ if file.tempo_changes => {
@@ -870,7 +1410,6 @@ impl Studio {
             write_sequence(&path, &seq)?;
             return Err(e.context(format!("Take kept at {}", path.display())));
         }
-        self.midi.page = 0;
         self.midi.last = None;
         playback.context("MIDI take retained despite playback error")?;
         self.status = format!("Recorded {count} MIDI notes on a new track");
@@ -1077,6 +1616,16 @@ mod tests {
             .unwrap()
     }
 
+    /// Add or remove a note at a step of the bar in view, with the keyboard.
+    fn step(a: &mut Studio, step: u32, key: u8) -> Result<()> {
+        a.roll_command(Key::Escape)?;
+        let at = a.midi.roll.bar() * BAR + step * STEP;
+        a.midi.roll.cursor = (at, key);
+        let on = |n: &session::Note| n.key == key && n.tick <= at && n.tick + n.len > at;
+        let found = a.midi.roll.notes().iter().any(on);
+        a.roll_command(if found { Key::Delete } else { Key::Insert })
+    }
+
     #[test]
     fn tools_fit_the_panel_for_every_kind_of_track() -> Result<()> {
         let mut a = Studio::new(None)?;
@@ -1094,7 +1643,7 @@ mod tests {
         let mut a = Studio::new(None)?;
         let classic = a.now.session.tracks[0].lane.clone();
         // A one-step edit keeps the older format.
-        a.midi_note(1, 61)?;
+        step(&mut a, 1, 61)?;
         assert!(a.now.session.tracks[0].lane.sequence.is_none());
         a.action(Undo)?;
         a.midi_tool(1, 1)?;
@@ -1102,7 +1651,7 @@ mod tests {
         assert_eq!(sequence(&a).notes.len(), classic.notes.len());
         a.midi_tool(2, 1)?;
         a.midi_tool(7, 1)?;
-        a.midi_note(4, 72)?;
+        step(&mut a, 4, 72)?;
         let find = |a: &Studio| {
             sequence(a)
                 .notes
@@ -1113,7 +1662,7 @@ mod tests {
         assert_eq!(find(&a).unwrap().len, STEP * 2);
         a.midi_tool(6, 1)?;
         assert_eq!(find(&a).unwrap().velocity, 104);
-        a.midi_note(5, 72)?;
+        step(&mut a, 5, 72)?;
         assert!(find(&a).is_none());
         for _ in 0..4 {
             a.action(Undo)?;
@@ -1128,7 +1677,7 @@ mod tests {
         a.now.track = 1;
         a.midi_tool(8, 1)?;
         assert_eq!(sequence(&a).instrument, Instrument::Sampler);
-        a.midi_note(0, 60)?;
+        step(&mut a, 0, 60)?;
         a.midi_tool(9, 1)?;
         assert_eq!(sequence(&a).sample.unwrap().root, 61);
         let dir = tempfile::tempdir()?;
@@ -1202,6 +1751,283 @@ mod tests {
         assert_eq!((n.tick, n.len, n.velocity), (960, 960, 88));
         let clip = &a.now.session.tracks[a.now.track].lane.clips[0];
         assert_eq!((clip.start, clip.len), (96000, 96000));
+        Ok(())
+    }
+
+    /// Hits as the notes panel registers them, over a one-bar pattern.
+    fn roll_hits(a: &mut Studio) {
+        let hit = |part, y, h| Hit {
+            action: Roll(part),
+            x: 64.,
+            y,
+            w: 980.,
+            h,
+        };
+        a.tab = Tab::Notes;
+        a.hits = vec![
+            hit(Part::Grid, 100., 156.),
+            hit(Part::Velocity, 260., 60.),
+            hit(Part::Ruler, 80., 20.),
+        ];
+        a.roll_sync();
+    }
+    fn spot(a: &Studio, tick: f64, key: i32) -> (f32, f32) {
+        let f = a.midi.roll.frame(a.roll_grid());
+        (f.x(tick), f.y(key) + f.row / 2.)
+    }
+    fn drag(a: &mut Studio, from: (f64, i32), to: (f64, i32), finish: bool) -> Result<()> {
+        let ((x, y), (p, q)) = (spot(a, from.0, from.1), spot(a, to.0, to.1));
+        a.press(x, y)?;
+        a.motion((x + p) / 2., (y + q) / 2.);
+        a.motion(p, q);
+        if finish {
+            a.release()?;
+        }
+        Ok(())
+    }
+    fn notes(a: &Studio) -> Vec<session::Note> {
+        a.now.session.tracks[a.now.track].sequence().unwrap().notes
+    }
+
+    #[test]
+    fn every_roll_gesture_is_one_undo_step() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        roll_hits(&mut a);
+        let mut states = vec![notes(&a)];
+        let shift = |a: &mut Studio, on| a.modifiers(on, false, false);
+        // Draw, move, resize, set velocity, then keys and a right click.
+        drag(&mut a, (130., 62), (460., 62), true)?;
+        states.push(notes(&a));
+        drag(&mut a, (300., 62), (430., 64), true)?;
+        states.push(notes(&a));
+        shift(&mut a, false);
+        drag(&mut a, (596., 64), (830., 64), true)?;
+        states.push(notes(&a));
+        let x = spot(&a, 242., 64).0;
+        a.press(x, 300.)?;
+        a.motion(x, 265.);
+        a.release()?;
+        states.push(notes(&a));
+        for _ in 0..4 {
+            a.roll_key(Key::Nudge(1), true)?;
+        }
+        a.roll_key_up()?;
+        states.push(notes(&a));
+        for k in [Key::Duplicate, Key::Cut, Key::Paste, Key::Length(-1)] {
+            a.roll_key(k, false)?;
+            a.roll_key_up()?;
+            states.push(notes(&a));
+        }
+        let (x, y) = spot(&a, 1000., 64);
+        a.secondary(x, y)?;
+        states.push(notes(&a));
+        assert_eq!(a.undo.len(), states.len() - 1);
+        for w in states.windows(2) {
+            assert_ne!(w[0], w[1]);
+        }
+        for s in &states {
+            let key = |n: &session::Note| (n.tick, n.key);
+            assert!(s.windows(2).all(|w| key(&w[0]) < key(&w[1])));
+        }
+        for s in states.iter().rev().skip(1) {
+            a.action(Undo)?;
+            assert_eq!(&notes(&a), s);
+        }
+        assert!(!a.dirty());
+        for s in states.iter().skip(1) {
+            a.action(Redo)?;
+            assert_eq!(&notes(&a), s);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_and_empty_gestures_leave_no_undo_step() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        roll_hits(&mut a);
+        let before = notes(&a);
+        for (from, to) in [((130., 62), (460., 62)), ((40., 60), (400., 65))] {
+            drag(&mut a, from, to, false)?;
+            a.roll_key(Key::Escape, false)?;
+            a.motion(500., 200.);
+            a.release()?;
+            assert_eq!(notes(&a), before);
+        }
+        a.roll_key(Key::All, false)?;
+        a.roll_key(Key::Transpose(2), false)?;
+        a.roll_key(Key::Escape, false)?;
+        a.roll_key_up()?;
+        // Selecting, copying, scrolling and a change that changes nothing.
+        for k in [
+            Key::Copy,
+            Key::Quantize(true, true),
+            Key::Pick(1),
+            Key::Zoom(1),
+            Key::Scroll(1, 1),
+            Key::Grid(1),
+            Key::Help,
+            Key::Escape,
+        ] {
+            a.roll_key(k, false)?;
+            a.roll_key_up()?;
+        }
+        a.secondary(70., 101.).ok();
+        assert_eq!(notes(&a), before);
+        assert!(a.undo.is_empty() && !a.dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn notes_changed_in_the_roll_survive_reopening() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        roll_hits(&mut a);
+        // Whole steps keep the one-bar format, anything else needs a sequence.
+        drag(&mut a, (40., 60), (160., 61), true)?;
+        assert!(a.now.session.tracks[0].lane.sequence.is_none());
+        a.roll_command(Key::Transpose(12))?;
+        assert!(a.now.session.tracks[0].lane.sequence.is_none());
+        a.roll_command(Key::LengthFine(1))?;
+        assert_eq!(sequence(&a).notes[0].len, STEP + 5);
+        a.roll_command(Key::All)?;
+        a.roll_command(Key::Duplicate)?;
+        assert_eq!((sequence(&a).bars, sequence(&a).notes.len()), (2, 20));
+        a.roll_command(Key::Velocity(-20))?;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("roll.tcs");
+        a.now.session.save(&path, false)?;
+        let mut b = Studio::new(Some(&path))?;
+        assert_eq!(sequence(&b), sequence(&a));
+        // The reopened copy can be edited again.
+        roll_hits(&mut b);
+        b.roll_command(Key::All)?;
+        b.roll_command(Key::Delete)?;
+        assert!(sequence(&b).notes.is_empty());
+        b.action(Undo)?;
+        b.roll_sync();
+        assert_eq!(sequence(&b), sequence(&a));
+        assert_eq!(b.midi.roll.count(), 20);
+        Ok(())
+    }
+
+    #[test]
+    fn detail_edits_follow_their_note_past_its_neighbours() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        a.midi_tool(0, 1)?;
+        a.midi_edit("Notes", |s| {
+            for (tick, key) in [(100, 60), (102, 50), (104, 70)] {
+                s.toggle(tick, key, 60, 90)?;
+            }
+            Ok(())
+        })?;
+        // Detail opens on the note selected in the roll.
+        a.roll_command(Key::Pick(1))?;
+        a.roll_command(Key::Escape)?;
+        a.roll_sync();
+        a.midi.roll.choose(0);
+        a.midi_tool(0, -1)?;
+        for _ in 0..5 {
+            a.midi_tool(4, 1)?;
+        }
+        a.midi_tool(11, -1)?;
+        let s = sequence(&a);
+        let order: Vec<_> = s.notes.iter().map(|n| (n.tick, n.key)).collect();
+        assert_eq!(order, [(102, 50), (104, 70), (105, 60)]);
+        assert_eq!(s.notes[2].expression.pressure, -5);
+        assert!(s.notes[..2].iter().all(|n| n.expression.pressure == 0));
+        // Moving on selects the next event in the roll too.
+        a.midi_tool(1, -1)?;
+        assert_eq!(a.midi.roll.first(), Some(1));
+        // The roll keeps the order after the same kind of move.
+        a.roll_command(Key::NudgeFine(-1))?;
+        a.roll_command(Key::Velocity(1))?;
+        let s = sequence(&a);
+        assert_eq!((s.notes[0].tick, s.notes[0].velocity), (99, 91));
+        Ok(())
+    }
+
+    #[test]
+    fn playhead_and_clip_follow_swing_and_the_ruler_moves_playback() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        roll_hits(&mut a);
+        let t = &a.now.session.tracks[0];
+        assert!(t.lane.swing > 0);
+        let clock = Clock::new(t, BAR);
+        for tick in (0..BAR).step_by(37) {
+            let back = clock.tick(clock.frame(tick as f64));
+            assert!((back - tick as f64).abs() < 0.05, "{tick} became {back}");
+        }
+        let window = a.midi.roll.window.unwrap();
+        assert!(window.0 == 0. && (window.1 - BAR as f64).abs() < 0.1);
+        // The second clip repeats the source, two seconds later.
+        a.now.clip = 1;
+        let x = spot(&a, 960., 60).0;
+        a.press(x + 3., 90.)?;
+        a.release()?;
+        assert_eq!(a.cursor, 96000 + 48000);
+        a.roll_tick();
+        assert!((a.midi.roll.playhead.unwrap() - 960.).abs() < 0.1);
+        a.midi.roll.cursor.0 = 480;
+        a.roll_command(Key::Locate)?;
+        assert_eq!(a.cursor, 96000 + 24000);
+        assert!(a.undo.is_empty());
+        // Outside every clip there is no playhead.
+        a.cursor = 96000 * 6 + 10;
+        a.roll_tick();
+        assert_eq!(a.midi.roll.playhead, None);
+        Ok(())
+    }
+
+    #[test]
+    fn wheel_and_tracks_without_notes_keep_the_arrangement_controls() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        roll_hits(&mut a);
+        let (span, start) = (a.span, a.midi.roll.frame(a.roll_grid()));
+        a.wheel(300., 150., 0., 1.)?;
+        let f = a.midi.roll.frame(a.roll_grid());
+        assert_eq!((f.top, a.span), (start.top + 2, span));
+        a.modifiers(false, true, false);
+        a.wheel(300., 150., 0., 1.)?;
+        let f = a.midi.roll.frame(a.roll_grid());
+        assert!(f.span < start.span && a.span == span);
+        a.modifiers(false, false, false);
+        a.wheel(300., 20., 0., 1.)?;
+        assert!(a.span < span);
+        assert!(a.roll_ready());
+        // An audio track shows no roll, so its keys go to the arrangement.
+        a.now.track = 1;
+        a.roll_sync();
+        assert!(!a.roll_ready());
+        assert!(a.roll_command(Key::Insert).is_err());
+        let (x, y) = (300., 150.);
+        a.press(x, y)?;
+        a.release()?;
+        assert!(a.undo.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn roll_edits_wait_for_recording_and_performance() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        roll_hits(&mut a);
+        a.live.running = true;
+        assert!(a.roll_key(Key::Insert, false).is_err());
+        assert!(a.press(300., 150.).is_err());
+        assert!(a.secondary(300., 150.).is_err());
+        a.roll_key(Key::Zoom(1), false)?;
+        a.live.running = false;
+        a.midi.take = Some(Take {
+            recorder: Recorder::default(),
+            began: Instant::now(),
+            anchor: 0,
+            bpm: 120,
+            synced: false,
+            aligned: false,
+            looping: false,
+        });
+        assert!(a.roll_key(Key::Insert, false).is_err());
+        assert!(a.press(300., 150.).is_err());
+        assert!(a.secondary(300., 150.).is_err());
+        assert!(a.undo.is_empty());
         Ok(())
     }
 }

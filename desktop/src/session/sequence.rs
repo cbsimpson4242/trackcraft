@@ -4,6 +4,7 @@
 //! need no knowledge of notes. A sampler's source follows the rendered part of
 //! that WAV and is never reachable from outside the session file.
 use super::*;
+use std::io::{Seek, SeekFrom};
 
 pub const PPQ: u32 = 480;
 pub const BAR: u32 = PPQ * 4;
@@ -15,6 +16,8 @@ pub const MAX_SAMPLE: u64 = RATE as u64 * 30;
 // Total voice time a single render may use. Keeps edits responsive.
 const MAX_WORK: u64 = RATE as u64 * 7200;
 const BLOCK: u64 = 4096;
+// Frames one thread renders at a time.
+const PART: u64 = BLOCK * 32;
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -234,6 +237,7 @@ impl Sequence {
     }
 }
 
+#[derive(PartialEq)]
 struct Strike {
     expression: Expression,
     start: u64,
@@ -278,15 +282,17 @@ fn drum(key: u8, i: u64) -> f32 {
     }
 }
 
-fn render(name: String, seq: Sequence, voice: Voice, swing: u8, source: &[f32]) -> Result<Track> {
+fn milliseconds(x: u16) -> u64 {
+    x as u64 * RATE as u64 / 1000
+}
+/// When each note sounds, in order of attack.
+fn strikes(seq: &Sequence, swing: u8, source: &[f32]) -> Result<Vec<Strike>> {
     ensure!(
         seq.valid() && swing <= 60 && source.len() as u64 == seq.sample.map_or(0, |s| s.len) * 2,
         "Choose valid sequence settings"
     );
     let total = seq.frames();
-    let ms = |x: u16| x as u64 * RATE as u64 / 1000;
-    let attack = ms(seq.attack).max(48) as f32;
-    let release = ms(seq.release).max(240);
+    let release = milliseconds(seq.release).max(240);
     let stretch = (seq.release as f32 / 40.).clamp(0.25, 4.);
     let root = seq.sample.map_or(60, |s| s.root);
     let ratio = |key: u8| 2f64.powf((key as f64 - root as f64) / 12.);
@@ -317,83 +323,149 @@ fn render(name: String, seq: Sequence, voice: Voice, swing: u8, source: &[f32]) 
         strikes.iter().map(|s| s.stop - s.start).sum::<u64>() <= MAX_WORK,
         "Too many long notes for one track. Split them over several tracks"
     );
-    let mut t = create(name, |out| {
-        let mut block = vec![[0f32; 2]; BLOCK as usize];
-        let mut active: Vec<usize> = vec![];
-        let (mut next, mut pos) = (0, 0u64);
-        while pos < total {
-            let end = (pos + BLOCK).min(total);
-            block.fill([0.; 2]);
-            while next < strikes.len() && strikes[next].start < end {
-                active.push(next);
-                next += 1;
-            }
-            active.retain(|&k| {
-                let s = &strikes[k];
-                let delta = 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64;
-                let ratio = ratio(s.key);
-                let pan = s.expression.pan as f32 / 100.;
-                let tuning = 2f64.powf(s.expression.cents as f64 / 1200.);
-                let bend = 2f64.powf(s.expression.slide as f64 / 1200.) - 1.;
-                let duration = (s.gate - s.start).max(1) as f64;
-                let interval = 2f64.powf(seq.osc_interval as f64 / 12.);
-                let mix = seq.osc_mix as f32 / 100.;
-                for at in s.start.max(pos)..s.stop.min(end) {
-                    let i = at - s.start;
-                    let t = (i as f64 / duration).min(1.);
-                    // Integral of a linear frequency ramp. Sustain the final pitch on release.
-                    let time =
-                        tuning * (i as f64 * (1. + bend * t) - 0.5 * duration * bend * t * t);
-                    let mut env = ((s.stop - at) as f32 / 48.).min(1.) * s.gain;
-                    env *= 1. + t as f32 * s.expression.pressure as f32 / 100.;
-                    let x = match seq.instrument {
-                        Instrument::Drums => {
-                            let t = i as f32 / RATE as f32;
-                            env *= (-decay(s.key) / stretch * t).exp() * 0.7;
-                            [drum(s.key, i); 2]
-                        }
-                        kind => {
-                            env *= (i as f32 / attack).min(1.);
-                            if at >= s.gate {
-                                env *= 1. - (at - s.gate) as f32 / release as f32;
-                            }
-                            if kind == Instrument::Synth {
-                                let phase = time * delta;
-                                let aux = if seq.fm > 0 || seq.osc_mix > 0 {
-                                    (phase * interval * std::f64::consts::TAU).sin() as f32
-                                } else {
-                                    0.
-                                };
-                                let p = (phase.fract() as f32 + aux * seq.fm as f32 / 100.)
-                                    .rem_euclid(1.);
-                                let main = studio::oscillator(
-                                    voice,
-                                    p,
-                                    (delta * tuning * (1. + bend * t)).min(0.49) as f32,
-                                );
-                                [(main * (1. - mix) + aux * mix) * 127. / 400.; 2]
-                            } else {
-                                let p = time * ratio;
-                                let (j, f) = (p as usize * 2, p.fract() as f32);
-                                let get = |k: usize| source.get(k).copied().unwrap_or(0.);
-                                [0, 1].map(|c| get(j + c) * (1. - f) + get(j + c + 2) * f)
-                            }
-                        }
-                    };
-                    let y = &mut block[(at - pos) as usize];
-                    y[0] += x[0] * env * (1. - pan.max(0.));
-                    y[1] += x[1] * env * (1. + pan.min(0.));
-                }
-                s.stop > end
-            });
-            for (n, y) in block[..(end - pos) as usize].iter().enumerate() {
-                // Notes that ring past the last bar must still end in silence.
-                let tail = ((total - pos - n as u64 - 1) as f32 / 480.).min(1.);
-                out.write_sample(y[0].tanh() * tail)?;
-                out.write_sample(y[1].tanh() * tail)?;
-            }
-            pos = end;
+    Ok(strikes)
+}
+/// Render between two frames on a few threads, writing samples in order. Uses
+/// at most half of the processors, so playback keeps its share.
+fn synthesize(
+    seq: &Sequence,
+    voice: Voice,
+    source: &[f32],
+    strikes: &[Strike],
+    (from, to): (u64, u64),
+    mut write: impl FnMut(f32) -> Result<()>,
+) -> Result<()> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
+    let threads = threads.clamp(1, 8) as u64;
+    let mut pos = from;
+    while pos < to {
+        let parts: Vec<_> = (0..threads)
+            .map(|k| pos + k * PART)
+            .filter(|&a| a < to)
+            .map(|a| (a, (a + PART).min(to)))
+            .collect();
+        let work = |span| blocks(seq, voice, source, strikes, span);
+        let done = std::thread::scope(|s| {
+            // This thread takes the first part, so small edits start no other.
+            let rest: Vec<_> = parts[1..]
+                .iter()
+                .map(|&p| s.spawn(move || work(p)))
+                .collect();
+            let first = std::iter::once(Ok(work(parts[0])));
+            first
+                .chain(rest.into_iter().map(|h| h.join()))
+                .collect::<std::thread::Result<Vec<_>>>()
+        })
+        .map_err(|_| anyhow::anyhow!("Note renderer stopped"))?;
+        for x in done.into_iter().flatten() {
+            write(x)?;
         }
+        pos += threads * PART;
+    }
+    Ok(())
+}
+/// Render whole blocks between two frames. `from` must start a block. The
+/// result does not depend on where a render starts.
+fn blocks(
+    seq: &Sequence,
+    voice: Voice,
+    source: &[f32],
+    strikes: &[Strike],
+    (from, to): (u64, u64),
+) -> Vec<f32> {
+    let mut out = Vec::with_capacity((to - from) as usize * 2);
+    let total = seq.frames();
+    let attack = milliseconds(seq.attack).max(48) as f32;
+    let release = milliseconds(seq.release).max(240);
+    let stretch = (seq.release as f32 / 40.).clamp(0.25, 4.);
+    let root = seq.sample.map_or(60, |s| s.root);
+    let ratio = |key: u8| 2f64.powf((key as f64 - root as f64) / 12.);
+    let mut block = vec![[0f32; 2]; BLOCK as usize];
+    let mut next = strikes.partition_point(|s| s.start < from);
+    let mut active: Vec<usize> = (0..next).filter(|&k| strikes[k].stop > from).collect();
+    let mut pos = from;
+    while pos < to {
+        let end = (pos + BLOCK).min(total);
+        block.fill([0.; 2]);
+        while next < strikes.len() && strikes[next].start < end {
+            active.push(next);
+            next += 1;
+        }
+        active.retain(|&k| {
+            let s = &strikes[k];
+            let delta = 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64;
+            let ratio = ratio(s.key);
+            let pan = s.expression.pan as f32 / 100.;
+            let tuning = 2f64.powf(s.expression.cents as f64 / 1200.);
+            let bend = 2f64.powf(s.expression.slide as f64 / 1200.) - 1.;
+            let duration = (s.gate - s.start).max(1) as f64;
+            let interval = 2f64.powf(seq.osc_interval as f64 / 12.);
+            let mix = seq.osc_mix as f32 / 100.;
+            for at in s.start.max(pos)..s.stop.min(end) {
+                let i = at - s.start;
+                let t = (i as f64 / duration).min(1.);
+                // Integral of a linear frequency ramp. Sustain the final pitch on release.
+                let time = tuning * (i as f64 * (1. + bend * t) - 0.5 * duration * bend * t * t);
+                let mut env = ((s.stop - at) as f32 / 48.).min(1.) * s.gain;
+                env *= 1. + t as f32 * s.expression.pressure as f32 / 100.;
+                let x = match seq.instrument {
+                    Instrument::Drums => {
+                        let t = i as f32 / RATE as f32;
+                        env *= (-decay(s.key) / stretch * t).exp() * 0.7;
+                        [drum(s.key, i); 2]
+                    }
+                    kind => {
+                        env *= (i as f32 / attack).min(1.);
+                        if at >= s.gate {
+                            env *= 1. - (at - s.gate) as f32 / release as f32;
+                        }
+                        if kind == Instrument::Synth {
+                            let phase = time * delta;
+                            let aux = if seq.fm > 0 || seq.osc_mix > 0 {
+                                (phase * interval * std::f64::consts::TAU).sin() as f32
+                            } else {
+                                0.
+                            };
+                            let p =
+                                (phase.fract() as f32 + aux * seq.fm as f32 / 100.).rem_euclid(1.);
+                            let main = studio::oscillator(
+                                voice,
+                                p,
+                                (delta * tuning * (1. + bend * t)).min(0.49) as f32,
+                            );
+                            [(main * (1. - mix) + aux * mix) * 127. / 400.; 2]
+                        } else {
+                            let p = time * ratio;
+                            let (j, f) = (p as usize * 2, p.fract() as f32);
+                            let get = |k: usize| source.get(k).copied().unwrap_or(0.);
+                            [0, 1].map(|c| get(j + c) * (1. - f) + get(j + c + 2) * f)
+                        }
+                    }
+                };
+                let y = &mut block[(at - pos) as usize];
+                y[0] += x[0] * env * (1. - pan.max(0.));
+                y[1] += x[1] * env * (1. + pan.min(0.));
+            }
+            s.stop > end
+        });
+        for (n, y) in block[..(end - pos) as usize].iter().enumerate() {
+            // Notes that ring past the last bar must still end in silence.
+            let tail = ((total - pos - n as u64 - 1) as f32 / 480.).min(1.);
+            out.push(y[0].tanh() * tail);
+            out.push(y[1].tanh() * tail);
+        }
+        pos = end;
+    }
+    out
+}
+
+fn render(name: String, seq: Sequence, voice: Voice, swing: u8, source: &[f32]) -> Result<Track> {
+    let strikes = strikes(&seq, swing, source)?;
+    let total = seq.frames();
+    let mut t = create(name, |out| {
+        synthesize(&seq, voice, source, &strikes, (0, total), |x| {
+            Ok(out.write_sample(x)?)
+        })?;
         for &x in source {
             out.write_sample(x)?;
         }
@@ -404,6 +476,93 @@ fn render(name: String, seq: Sequence, voice: Voice, swing: u8, source: &[f32]) 
     t.lane.swing = swing;
     t.lane.sequence = Some(seq);
     Ok(t)
+}
+
+/// Media for changed notes under the same settings: a copy of the old render
+/// with only the affected blocks rendered again. The samples are the same as
+/// from a full render. None if no change can be heard.
+fn patch(
+    old: &Media,
+    before: &Sequence,
+    after: &Sequence,
+    voice: Voice,
+    swing: u8,
+    source: &[f32],
+) -> Result<Option<Media>> {
+    let total = after.frames();
+    let (was, now) = (
+        strikes(before, swing, source)?,
+        strikes(after, swing, source)?,
+    );
+    // Both lists are in order of attack, so one pass finds what differs.
+    let (mut i, mut j) = (0, 0);
+    let (mut from, mut to) = (total, 0);
+    let order = |s: &Strike| (s.start, s.key);
+    while i < was.len() || j < now.len() {
+        let s = match (was.get(i), now.get(j)) {
+            (Some(a), Some(b)) if a == b => {
+                (i, j) = (i + 1, j + 1);
+                continue;
+            }
+            (Some(a), b) if b.is_none_or(|b| order(a) <= order(b)) => {
+                i += 1;
+                a
+            }
+            (_, Some(b)) => {
+                j += 1;
+                b
+            }
+            _ => break,
+        };
+        (from, to) = (from.min(s.start), to.max(s.stop));
+    }
+    let from = from / BLOCK * BLOCK;
+    let to = to.next_multiple_of(BLOCK).min(total);
+    if to <= from {
+        return Ok(None);
+    }
+    let mut reader = WavReader::open(&old.path)?;
+    ensure!(
+        reader.spec() == spec() && u64::from(reader.duration()) == old.frames,
+        "Sequence audio changed on disk"
+    );
+    // The samples start where the header ends.
+    reader.seek(0)?;
+    let data = reader.into_inner().stream_position()?;
+    let temp = NamedTempFile::new()?;
+    std::fs::copy(&old.path, temp.path())?;
+    let mut out = BufWriter::new(File::options().write(true).open(temp.path())?);
+    out.seek(SeekFrom::Start(data + from * 8))?;
+    let mut peaks = old.peaks.clone();
+    const { assert!(BLOCK.is_multiple_of(PEAK as u64)) };
+    let (mut at, mut peak) = (from as usize * 2, 0f32);
+    synthesize(after, voice, source, &now, (from, to), |x| {
+        ensure!(x.is_finite(), "Non-finite sample in audio");
+        out.write_all(&x.to_le_bytes())?;
+        peak = peak.max(x.abs());
+        at += 1;
+        if at % (PEAK * 2) == 0 {
+            peaks[at / (PEAK * 2) - 1] = peak;
+            peak = 0.;
+        }
+        Ok(())
+    })?;
+    if at % (PEAK * 2) != 0 {
+        // The last window may run on into a sampler's stored source.
+        let k = at / (PEAK * 2);
+        let rest = source.iter().take(PEAK * 2 - at % (PEAK * 2));
+        peaks[k] = rest.fold(peak, |p, x| p.max(x.abs()));
+    }
+    out.flush()?;
+    drop(out);
+    let path = temp.path().to_owned();
+    Ok(Some(Media {
+        bytes: path.metadata()?.len(),
+        path,
+        frames: old.frames,
+        peaks,
+        _scratch: Some(temp.into_temp_path()),
+    }))
 }
 
 /// `source` is interleaved 48 kHz stereo and must match `seq.sample`.
@@ -514,6 +673,21 @@ impl Session {
             Some(s) => read_frames(&t.media.path, previous.frames(), s.len)?,
             None => vec![],
         };
+        // Editing a few notes of a long sequence only renders around them.
+        let settings = |s: &Sequence| Sequence {
+            notes: vec![],
+            ..s.clone()
+        };
+        if t.lane.sequence.is_some()
+            && (t.lane.voice, t.lane.swing) == (voice, swing)
+            && settings(&previous) == settings(&seq)
+        {
+            if let Some(media) = patch(&t.media, &previous, &seq, voice, swing, &source)? {
+                t.media = Arc::new(media);
+                t.lane.sequence = Some(seq);
+                return Ok(());
+            }
+        }
         let old = t.source_frames();
         let next = render(t.lane.name.clone(), seq, voice, swing, &source)?;
         let new = next.lane.clips[0].len;
@@ -708,6 +882,59 @@ mod tests {
             s.resequence(0, seq.clone(), Voice::Sine, 0)?;
             let x = audio(&s.tracks[0])?;
             assert!(energy(&x[..9600]) > 1. && x.iter().all(|v| v.abs() <= 1.));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn small_edits_render_exactly_like_a_full_render() -> Result<()> {
+        let bytes = |t: &Track| std::fs::read(&t.media.path);
+        let ramp: Vec<f32> = (0..9000).map(|i| (i % 200) as f32 / 400.).collect();
+        for kind in [Instrument::Synth, Instrument::Drums, Instrument::Sampler] {
+            let mut seq = Sequence::new(97, 24);
+            seq.instrument = kind;
+            seq.release = 350;
+            let source: &[f32] = if kind == Instrument::Sampler {
+                seq.sample = Some(Sample {
+                    len: 4500,
+                    root: 60,
+                });
+                &ramp
+            } else {
+                &[]
+            };
+            seq.notes = (0..300)
+                .map(|i| note(i * 150, 36 + (i * 7 % 40) as u8, 40 + i % 7 * 90))
+                .collect();
+            let t = sequence_track("Seq".into(), seq.clone(), Voice::Saw, 35, source)?;
+            let first = bytes(&t)?;
+            let mut s = Session::default();
+            s.tracks.push(t.clone());
+            // Move, delete, add, and reach into the last block.
+            let edits: [&dyn Fn(&mut Sequence); 5] = [
+                &|s| s.notes[120].tick += 77,
+                &|s| {
+                    s.notes.remove(121);
+                },
+                &|s| s.notes.push(note(20001, 90, 700)),
+                &|s| s.notes.last_mut().unwrap().velocity = 20,
+                &|s| s.notes.push(note(BAR * 24 - 5, 30, 5)),
+            ];
+            for edit in edits {
+                edit(&mut seq);
+                seq.tidy();
+                let before = s.tracks[0].sequence()?;
+                let old = &s.tracks[0].media;
+                assert!(patch(old, &before, &seq, Voice::Saw, 35, source)?.is_some());
+                s.resequence(0, seq.clone(), Voice::Saw, 35)?;
+                let full = sequence_track("Seq".into(), seq.clone(), Voice::Saw, 35, source)?;
+                assert!(bytes(&s.tracks[0])? == bytes(&full)?, "{kind:?}");
+                assert_eq!(s.tracks[0].media.peaks, full.media.peaks);
+                assert_eq!(s.tracks[0].media.bytes, full.media.bytes);
+                assert_eq!(s.tracks[0].lane, full.lane);
+            }
+            // Earlier revisions keep their own audio for undo.
+            assert!(bytes(&t)? == first);
         }
         Ok(())
     }
