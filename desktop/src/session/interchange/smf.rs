@@ -427,6 +427,7 @@ pub fn read(
         fetch: &mut none,
         progress,
         report: &mut report,
+        pieces: 0,
     }
     .build_on(&mut base, &clock, song)?;
     ensure!(!base.tracks.is_empty(), "No notes could be used");

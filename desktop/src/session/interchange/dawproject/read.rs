@@ -10,7 +10,7 @@ use crate::{
                 Tone, What,
             },
             xml::Element,
-            MAX_STATE, MAX_TEXT,
+            Fate, MAX_STATE, MAX_TEXT,
         },
         launcher::Scene,
         stretch::{Mode, Progress, Style},
@@ -106,6 +106,10 @@ struct Read<'a> {
     ours: bool,
     clips: usize,
     tones: usize,
+    /// Pairs of loops and clips inside them that were looked at.
+    pairs: usize,
+    /// Parameters of the master, which nothing here can move.
+    fixed: Vec<String>,
     report: &'a mut Report,
 }
 
@@ -150,6 +154,8 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         ours,
         clips: 0,
         tones: 0,
+        pairs: 0,
+        fixed: vec![],
         report,
     };
     read.project(root)?;
@@ -176,6 +182,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         fetch: &mut fetch,
         progress,
         report,
+        pieces: 0,
     }
     .build(song)?;
     Ok((s, title))
@@ -403,6 +410,8 @@ impl<'a> Read<'a> {
             let unit = v.attr("unit").unwrap_or_default();
             self.song.master = v.number("value").map(|x| linear(x, &unit));
         }
+        let own = c.children().filter_map(|p| p.attr("id"));
+        self.fixed.extend(own.map(|i| i.into_owned()));
         let devices = c.child("Devices").map_or(0, |d| d.children().count());
         if devices > 0 {
             self.report.lost(format!(
@@ -870,8 +879,10 @@ impl<'a> Read<'a> {
             return Ok(None);
         };
         let Some((at, goal, scale)) = self.params.get(&*id).copied() else {
-            self.report
-                .lost("Automation of a parameter that the file does not describe");
+            self.report.lost(match self.fixed.iter().any(|f| *f == id) {
+                true => "Automation of the master, whose level stands still here",
+                false => "Automation of a parameter that the file does not describe",
+            });
             return Ok(None);
         };
         let unit = e.attr("unit").unwrap_or_default().into_owned();
@@ -1072,6 +1083,11 @@ impl<'a> Read<'a> {
         let mut out = vec![];
         let (rounds, _) = shell.unrolled();
         let last = rounds.len().saturating_sub(1);
+        self.pairs = self.pairs.saturating_add(rounds.len() * flat.len());
+        ensure!(
+            self.pairs <= 20_000_000,
+            "This project nests too many clips in each other"
+        );
         for (i, r) in rounds.iter().enumerate() {
             for p in &flat {
                 let lo = p.at.max(r.from);
@@ -1237,12 +1253,11 @@ impl<'a> Read<'a> {
         let outside = f.flag("external") == Some(true);
         if outside || !self.zip.has(&path) {
             let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
-            self.report.lost(match outside {
-                true => format!(
-                    "Audio {name:?}, which is outside of the archive. Export with the audio included"
-                ),
-                false => format!("Audio {name:?}, which is missing from the archive"),
-            });
+            let why = match outside {
+                true => "Audio lies outside of the archive. Export with the audio included",
+                false => "Audio is missing from the archive",
+            };
+            self.report.of(Fate::Dropped, why, name);
             return None;
         }
         Some(path)

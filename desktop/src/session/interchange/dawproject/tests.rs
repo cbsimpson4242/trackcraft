@@ -843,6 +843,46 @@ fn damaged_and_hostile_files_are_errors() -> Result<()> {
     assert!(!new.exists());
     Ok(())
 }
+/// Small files that ask for an unreasonable amount of work.
+#[test]
+fn loops_and_tempo_cannot_explode() -> Result<()> {
+    let file_of = |clips: &str, tempo: &str| {
+        let xml = format!(
+            r#"<Project version="1.0"><Application name="X" version="1"/>
+            <Transport><Tempo id="t" unit="bpm" value="100"/></Transport>
+            <Structure><Track id="n" name="N" contentType="notes"><Channel id="d"/></Track></Structure>
+            <Arrangement><Lanes timeUnit="beats"><Lanes track="n"><Clips>{clips}</Clips></Lanes></Lanes>
+            <TempoAutomation><Target parameter="t"/>{tempo}</TempoAutomation></Arrangement></Project>"#
+        );
+        file(&xml, &[])
+    };
+    let note = r#"<Notes><Note time="0" duration="1e-3" channel="0" key="60"/></Notes>"#;
+    let tight =
+        format!(r#"<Clip time="0" duration="1000" loopStart="0" loopEnd="1e-5">{note}</Clip>"#);
+    let nested = format!(
+        r#"<Clip time="0" duration="1000" loopStart="0" loopEnd="1e-5"><Clips>{}</Clips></Clip>"#,
+        tight.repeat(40)
+    );
+    let ramps: String = (0..20_000)
+        .map(|i| {
+            format!(
+                r#"<RealPoint time="{i}" value="{}" interpolation="linear"/>"#,
+                60 + i % 2 * 200
+            )
+        })
+        .collect();
+    let began = std::time::Instant::now();
+    for (clips, tempo) in [
+        (tight.repeat(300), ""),
+        (nested.repeat(30), ""),
+        (tight, &ramps),
+    ] {
+        let (_dir, path) = file_of(&clips, tempo)?;
+        let _ = super::super::open(&path, &Progress::default());
+    }
+    assert!(began.elapsed().as_secs() < 60, "{:?}", began.elapsed());
+    Ok(())
+}
 #[test]
 fn vst_presets_keep_both_states() -> Result<()> {
     let state = [2, 0, 0, 0, 7, 8, 9];

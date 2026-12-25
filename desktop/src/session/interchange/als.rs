@@ -11,7 +11,7 @@ use super::{
     nearest,
     song::{clean, Body, Builder, Goal, Line, Out, Pace, Piece, Role, Song, Sound, Strip, Tone},
     xml::{Document, Element},
-    Report, MAX_TEXT,
+    Fate, Report, MAX_TEXT,
 };
 use crate::audio::automation::Shape;
 use launcher::Scene;
@@ -53,6 +53,8 @@ struct Read<'a> {
     /// Places of tracks by their number in the set.
     ids: HashMap<i64, usize>,
     groups: Vec<(usize, i64)>,
+    /// Outputs that go somewhere else, by track.
+    outs: Vec<(usize, String)>,
     /// Return tracks in order.
     returns: Vec<usize>,
     clips: usize,
@@ -80,6 +82,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         meter: None,
         ids: HashMap::new(),
         groups: vec![],
+        outs: vec![],
         returns: vec![],
         clips: 0,
         report,
@@ -104,6 +107,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         fetch: &mut fetch,
         progress,
         report,
+        pieces: 0,
     }
     .build(song)?;
     Ok((s, String::new()))
@@ -224,7 +228,44 @@ impl<'a> Read<'a> {
                 self.content(t)?;
             }
         }
+        self.outputs();
         Ok(())
+    }
+    /// Tracks that play into another one, which is a bus here if it holds no
+    /// clips of its own.
+    fn outputs(&mut self) {
+        for (at, to) in std::mem::take(&mut self.outs) {
+            let name = self.song.strips[at].name.clone();
+            if to == "AudioOut/None" {
+                self.song.strips[at].out = Out::Off;
+            } else if to.ends_with("/Master") || to.ends_with("/Main") {
+                self.song.strips[at].out = Out::Master;
+            } else if let Some(id) = to.strip_prefix("AudioOut/Track.") {
+                let id = id.split('/').next().and_then(|i| i.parse().ok());
+                let Some(&bus) = id.and_then(|i: i64| self.ids.get(&i)) else {
+                    continue;
+                };
+                let strip = &mut self.song.strips[bus];
+                if strip.clips.is_empty() && strip.slots.is_empty() && bus != at {
+                    if strip.role == Role::Track {
+                        strip.role = Role::Return;
+                    }
+                    self.song.strips[at].out = Out::Strip(bus);
+                } else {
+                    self.report.of(
+                        Fate::Approximated,
+                        "Tracks that played into tracks with clips go to the master",
+                        name,
+                    );
+                }
+            } else if !to.ends_with("/GroupTrack") {
+                self.report.of(
+                    Fate::Approximated,
+                    "Tracks with outputs of their own go to the master",
+                    name,
+                );
+            }
+        }
     }
 
     fn main(&mut self, m: Element<'a>) {
@@ -252,7 +293,7 @@ impl<'a> Read<'a> {
 
     fn track(&mut self, t: Element<'a>, role: Role) {
         let at = self.song.strips.len();
-        let name = ["Name/UserName", "Name/EffectiveName", "Name"]
+        let name = ["Name/EffectiveName", "Name/UserName", "Name"]
             .iter()
             .filter_map(|p| value(t, p))
             .find(|n| !n.trim().is_empty());
@@ -268,6 +309,9 @@ impl<'a> Read<'a> {
         }
         if role == Role::Return {
             self.returns.push(at);
+        }
+        if let Some(to) = value(t, "DeviceChain/AudioOutputRouting/Target") {
+            self.outs.push((at, to.into_owned()));
         }
         if let Some(m) = mixer(t) {
             strip.volume = number(m, "Volume/Manual").unwrap_or(1.);
@@ -300,10 +344,11 @@ impl<'a> Read<'a> {
         }
         let count = devices(t);
         if count > 0 {
-            self.report.lost(format!(
-                "{count} devices on {:?}, which only Live has",
-                strip.name
-            ));
+            self.report.of(
+                Fate::Dropped,
+                "Devices, which only Live has, on",
+                strip.name.clone(),
+            );
         }
         self.song.strips.push(strip);
     }
@@ -632,7 +677,13 @@ mod tests {
             <Speaker><Manual Value="{on}"/><AutomationTarget Id="{id}3"/></Speaker>
             <Sends><TrackSendHolder Id="0"><Send><Manual Value="0.25"/></Send></TrackSendHolder>
             <TrackSendHolder Id="1"><Send><Manual Value="0.0003162277571"/></Send></TrackSendHolder></Sends></Mixer>
-            {content}</DeviceChain></{kind}>"#,
+            {content}<AudioOutputRouting><Target Value="{out}"/></AudioOutputRouting></DeviceChain></{kind}>"#,
+            out = match id {
+                7 => "AudioOut/GroupTrack",
+                13 => "AudioOut/Track.15/TrackIn",
+                15 => "AudioOut/None",
+                _ => "AudioOut/Master",
+            },
             on = id != 9
         )
     }
@@ -690,7 +741,7 @@ mod tests {
             <Automation><Events><FloatEvent Id="0" Time="-63072000" Value="0.5"/><FloatEvent Id="1" Time="4" Value="1"/></Events></Automation>
             </AutomationEnvelope></Envelopes></AutomationEnvelopes>"#;
         format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?><Ableton MajorVersion="5" Creator="Ableton Live 11.3"><LiveSet><Tracks>{}{}{}{}</Tracks>
+            r#"<?xml version="1.0" encoding="UTF-8"?><Ableton MajorVersion="5" Creator="Ableton Live 11.3"><LiveSet><Tracks>{}{}{}{}{}{}</Tracks>
             <MasterTrack><DeviceChain><Mixer><Volume><Manual Value="0.8"/></Volume>
             <Tempo><Manual Value="90"/><AutomationTarget Id="8"/></Tempo>
             <TimeSignature><Manual Value="200"/><AutomationTarget Id="10"/></TimeSignature></Mixer></DeviceChain></MasterTrack>
@@ -700,6 +751,8 @@ mod tests {
             track("GroupTrack", 5, "Band", -1, "", ""),
             track("MidiTrack", 7, "Keys", 5, curve, &midi),
             track("AudioTrack", 9, "Loops", -1, "", &audio),
+            track("AudioTrack", 13, "Into the bus", -1, "", ""),
+            track("AudioTrack", 15, "Side bus", -1, "", ""),
             track("ReturnTrack", 11, "Verb", -1, "", ""),
         )
     }
@@ -723,9 +776,13 @@ mod tests {
         assert_eq!((got.title.as_str(), s.bpm, s.meter), ("Set", 90, 3));
         assert_eq!(s.master, 0.8);
         let names: Vec<_> = s.tracks.iter().map(|t| t.lane.name.as_str()).collect();
-        assert_eq!(names, ["Keys", "Loops"]);
+        assert_eq!(names, ["Keys", "Loops", "Into the bus"]);
         let buses: Vec<_> = s.routing.buses.iter().map(|b| b.name.as_str()).collect();
-        assert_eq!(buses, ["Band", "Verb"]);
+        assert_eq!(buses, ["Band", "Side bus", "Verb"]);
+        use crate::audio::routing::Output;
+        assert_eq!(s.routing.buses[1].output, Output::Off);
+        let side = Output::Bus(s.routing.buses[1].id);
+        assert_eq!(s.tracks[2].lane.routing.output, side);
         let (keys, loops) = (&s.tracks[0].lane, &s.tracks[1].lane);
         let band = crate::audio::routing::Output::Bus(s.routing.buses[0].id);
         assert_eq!(
@@ -734,7 +791,7 @@ mod tests {
         );
         assert_eq!((keys.mute, loops.mute), (false, true));
         assert_eq!(keys.routing.sends.len(), 1);
-        assert_eq!(keys.routing.sends[0].bus, s.routing.buses[1].id);
+        assert_eq!(keys.routing.sends[0].bus, s.routing.buses[2].id);
         let beat = 32_000;
         let places: Vec<_> = keys
             .clips
@@ -780,7 +837,7 @@ mod tests {
             "experimental",
             "Lost.wav",
             "outside.wav",
-            "1 devices on",
+            "only Live has",
             "Drop",
         ] {
             assert!(text.contains(word), "{word} in {text}");

@@ -97,7 +97,9 @@ pub fn write(
         }
         zip.finish()?;
         Ok(())
-    })
+    })?;
+    report.sort();
+    Ok(())
 }
 
 fn color(rgb: u32) -> String {

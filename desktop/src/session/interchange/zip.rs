@@ -497,6 +497,10 @@ mod tests {
         Ok(())
     }
     #[test]
+    #[cfg_attr(
+        debug_assertions,
+        ignore = "sums up four gigabytes, slow without optimization"
+    )]
     fn archives_beyond_four_gigabytes() -> Result<()> {
         // A device that keeps only what is not silence.
         #[derive(Default)]

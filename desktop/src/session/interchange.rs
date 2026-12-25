@@ -69,9 +69,17 @@ impl Fate {
         }
     }
 }
-/// What became of the parts of a project.
+/// What became of the parts of a project, as lines to read. The same thing said
+/// of several tracks or files is kept apart until it becomes one line.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Report(pub Vec<(Fate, String)>);
+pub struct Report(pub Vec<(Fate, String)>, Vec<Group>);
+#[derive(Clone, Debug, PartialEq)]
+struct Group {
+    fate: Fate,
+    what: String,
+    names: Vec<String>,
+    count: usize,
+}
 impl Report {
     /// Lines beyond this are only counted.
     const MOST: usize = 200;
@@ -92,7 +100,40 @@ impl Report {
     pub fn count(&self, fate: Fate) -> usize {
         self.0.iter().filter(|l| l.0 == fate).count()
     }
+    /// Say something of one of many names.
+    fn of(&mut self, fate: Fate, what: impl Into<String>, name: impl Into<String>) {
+        const SHOWN: usize = 6;
+        let (what, name) = (what.into(), name.into());
+        let known = |g: &&mut Group| g.fate == fate && g.what == what;
+        let Some(g) = self.1.iter_mut().find(known) else {
+            if self.1.len() < Self::MOST {
+                let names = vec![name];
+                self.1.push(Group {
+                    fate,
+                    what,
+                    names,
+                    count: 1,
+                });
+            }
+            return;
+        };
+        if !g.names.contains(&name) {
+            g.count += 1;
+            if g.names.len() < SHOWN {
+                g.names.push(name);
+            }
+        }
+    }
+    /// Put the lines in order, once nothing more is said.
     fn sort(&mut self) {
+        for g in std::mem::take(&mut self.1) {
+            let more = match g.count - g.names.len() {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            let text = format!("{}: {}{more}", g.what, g.names.join(", "));
+            self.add(g.fate, text);
+        }
         self.0.sort_by_key(|l| l.0);
     }
     /// What a finished project holds.
@@ -215,4 +256,49 @@ pub fn open(path: &Path, progress: &Progress) -> Result<Imported> {
         report,
         path: path.into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// For trying real files of other programs, which are not kept here.
+    #[test]
+    #[ignore = "Reads the projects that TRACKCRAFT_READ names, one on each line"]
+    fn read_projects() -> Result<()> {
+        let Ok(list) = std::env::var("TRACKCRAFT_READ") else {
+            eprintln!("Skipped: TRACKCRAFT_READ names no files");
+            return Ok(());
+        };
+        for path in list.lines().map(Path::new) {
+            let began = std::time::Instant::now();
+            let read = open(path, &Progress::default());
+            println!("== {} in {:?}", path.display(), began.elapsed());
+            let read = match read {
+                Ok(r) => r,
+                Err(e) => {
+                    println!("{e:#}");
+                    continue;
+                }
+            };
+            print!("{}", read.report);
+            for t in &read.session.tracks {
+                let l = &t.lane;
+                let notes = l.sequence.as_ref().map_or(0, |s| s.notes.len());
+                let slots = l.slots.iter().flatten().flatten().count();
+                println!(
+                    "  {:<28} {:.2} {:+.2} {} clips, {slots} slots, {notes} notes, {} curves",
+                    l.name,
+                    l.volume,
+                    l.pan,
+                    l.clips.len(),
+                    l.curves.len()
+                );
+            }
+            let temp = tempfile::tempdir()?;
+            read.session.save(&temp.path().join("a.tcs"), false)?;
+            Session::open(&temp.path().join("a.tcs"))?;
+        }
+        Ok(())
+    }
 }

@@ -13,7 +13,7 @@ use super::{
         *,
     },
     rack::{self, Player, Unit},
-    Report,
+    Fate, Report,
 };
 use crate::audio::{
     automation::{self, Curve, Owner, Param, Point, Shape},
@@ -28,6 +28,10 @@ const FRAMES: f64 = RATE as f64;
 /// Pieces one looped clip may be repeated in.
 const MAX_REPEATS: usize = 4096;
 const MAX_SECTIONS: usize = 512;
+/// Tempo changes, meters or markers looked at. The rest is left out.
+const MAX_EVENTS: usize = 8192;
+/// Clips of a whole project, with every round of a loop counted.
+const MAX_PIECES: usize = 200_000;
 
 #[derive(Default)]
 pub struct Song {
@@ -331,6 +335,7 @@ pub fn steps(tempo: &[Pace], report: &mut Report) -> Vec<Pace> {
         .filter(|p| p.beat.is_finite() && p.bpm.is_finite() && p.bpm > 0.)
         .collect();
     list.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+    list.truncate(MAX_EVENTS);
     // The last of several at one place counts.
     let mut out: Vec<Pace> = vec![];
     for p in list {
@@ -351,38 +356,24 @@ pub fn steps(tempo: &[Pace], report: &mut Report) -> Vec<Pace> {
         }),
         Some(first) => first.beat = 0.,
     }
-    let ramps: Vec<_> = out
-        .windows(2)
-        .filter(|w| w[0].ramp && w[0].bpm != w[1].bpm)
-        .map(|w| (w[0], w[1]))
-        .collect();
-    if !ramps.is_empty() {
+    let list = out;
+    let mut out = vec![];
+    for (i, a) in list.iter().enumerate() {
+        let next = list.get(i + 1).filter(|b| a.ramp && a.bpm != b.bpm);
+        let Some(b) = next else {
+            out.push(Pace { ramp: false, ..*a });
+            continue;
+        };
         report.rough("Gradual tempo changes became steps");
-    }
-    for (a, b) in ramps {
         let span = b.beat - a.beat;
         // A step for each whole tempo, but no shorter than a quarter note.
         let n = (b.bpm - a.bpm).abs().ceil().min(span).clamp(1., 128.) as usize;
-        for i in 0..n {
-            let at = |x: f64| a.bpm + (b.bpm - a.bpm) * x;
-            let beat = a.beat + span * i as f64 / n as f64;
-            let bpm = at((i as f64 + 0.5) / n as f64);
-            let step = Pace {
-                beat,
-                bpm,
-                ramp: false,
-            };
-            match i {
-                0 => {
-                    if let Some(p) = out.iter_mut().find(|p| p.beat == a.beat) {
-                        *p = step;
-                    }
-                }
-                _ => out.push(step),
-            }
-        }
+        out.extend((0..n).map(|k| Pace {
+            beat: a.beat + span * k as f64 / n as f64,
+            bpm: a.bpm + (b.bpm - a.bpm) * (k as f64 + 0.5) / n as f64,
+            ramp: false,
+        }));
     }
-    out.sort_by(|a, b| a.beat.total_cmp(&b.beat));
     out
 }
 /// Quarter notes in a bar.
@@ -429,7 +420,7 @@ pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock
         });
     }
     let mut meter: Vec<(f64, u8)> = vec![];
-    for &(beat, n, d) in &song.meter {
+    for &(beat, n, d) in song.meter.iter().take(MAX_EVENTS) {
         if beat.is_finite() {
             meter.push((beat.max(0.), quarters(n, d, report)));
         }
@@ -476,7 +467,7 @@ pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock
     }
     let clock = kept.unwrap_or_else(|| Clock::of(s));
     let mut names = vec![];
-    for (beat, name) in &song.cues {
+    for (beat, name) in song.cues.iter().take(MAX_EVENTS) {
         let frame = clock.frame(*beat).round().max(0.) as u64;
         let now = s.section(frame);
         // A section starts a bar, so it can only stand on one.
@@ -516,6 +507,8 @@ pub struct Builder<'a> {
     pub fetch: &'a mut Fetch<'a>,
     pub progress: &'a Progress,
     pub report: &'a mut Report,
+    /// Clips made so far.
+    pub pieces: usize,
 }
 /// One clip on its way, and the slot it goes to.
 struct Job {
@@ -779,8 +772,11 @@ impl Builder<'_> {
                 _ => Err(anyhow::anyhow!("it is part of another program")),
             };
             if let Err(e) = done {
-                self.report
-                    .lost(format!("Device {:?} on {:?}: {e:#}", g.name, strip.name));
+                self.report.of(
+                    Fate::Dropped,
+                    format!("Devices were left out, because {e:#}"),
+                    format!("{} on {}", g.name, strip.name),
+                );
             }
         }
         let clips = strip.clips.len() + strip.slots.len();
@@ -805,6 +801,11 @@ impl Builder<'_> {
         for p in &strip.clips {
             let (pieces, whole) = p.unrolled();
             all &= whole;
+            self.pieces += pieces.len();
+            ensure!(
+                self.pieces <= MAX_PIECES,
+                "The project has more clips than can be used"
+            );
             pieces
                 .into_iter()
                 .for_each(|piece| put(Job { piece, slot: None }));
@@ -1100,8 +1101,11 @@ impl Builder<'_> {
                         Err(e) if self.progress.cancelled() => return Err(e),
                         Err(e) => {
                             let file = a.file.rsplit('/').next().unwrap_or_default();
-                            self.report
-                                .lost(format!("Audio {file:?} in {name:?}: {e:#}"));
+                            self.report.of(
+                                Fate::Dropped,
+                                format!("Audio was left out, because {e:#}"),
+                                file,
+                            );
                             continue;
                         }
                     };
@@ -1330,10 +1334,11 @@ impl Builder<'_> {
                 ..blank
             });
             if slots.is_empty() {
-                self.report.rough(format!(
-                    "{:?} is empty and has one silent clip now",
-                    strip.name
-                ));
+                self.report.of(
+                    Fate::Approximated,
+                    "Empty tracks have one silent clip now",
+                    strip.name.clone(),
+                );
             }
         }
         let bank_kept = strip.extra.as_ref().is_some_and(|x| x.slots.is_some());
@@ -1433,8 +1438,11 @@ impl Builder<'_> {
                 What::Unknown => Err(anyhow::anyhow!("it is part of another program")),
             };
             if let Err(e) = done {
-                self.report
-                    .lost(format!("Device {:?} on {:?}: {e:#}", g.name, strip.name));
+                self.report.of(
+                    Fate::Dropped,
+                    format!("Devices were left out, because {e:#}"),
+                    format!("{} on {}", g.name, strip.name),
+                );
             }
             places.push(place);
         }
@@ -1668,6 +1676,10 @@ impl Builder<'_> {
             let (output, group) = resolve(strip.out);
             let mut sends: Vec<routing::Send> = vec![];
             for &(to, level, pre) in &strip.sends {
+                // Some programs give every channel a closed send to itself.
+                if to == i && level == 0. {
+                    continue;
+                }
                 levels |= level > 2.;
                 if let Some(bus) = known(to).filter(|b| sends.iter().all(|s| s.bus != *b)) {
                     sends.push(routing::Send {
@@ -1697,6 +1709,10 @@ impl Builder<'_> {
                     };
                     let old = s.routing.buses[b].clone();
                     (s.routing.buses[b].output, s.routing.buses[b].sends) = (output, sends);
+                    if routing::check(s).is_err() {
+                        // Closed sends are often there for every pair of them.
+                        s.routing.buses[b].sends.retain(|x| x.level > 0.);
+                    }
                     if routing::check(s).is_err() {
                         s.routing.buses[b] = old;
                         self.report.lost(format!(
@@ -1943,7 +1959,8 @@ impl Set {
     }
     fn trim(&mut self) {
         let (from, to) = self.window;
-        self.notes.retain(|n| n.tick < to && n.tick + n.len > from);
+        self.notes
+            .retain(|n| n.tick < to && n.tick.saturating_add(n.len) > from);
         for n in &mut self.notes {
             n.len = n.len.min(to - n.tick);
         }
