@@ -20,8 +20,10 @@ pub mod dynamics;
 pub mod eq;
 mod fft;
 mod fx;
+pub mod impulse;
 mod kit;
 mod link;
+mod space;
 pub mod tap;
 use fx::{Fx, Tick};
 use kit::{Ramp, Wait};
@@ -40,6 +42,8 @@ pub const MAX_MODULES: usize = 32;
 pub const MAX_CHAINS: usize = 4;
 pub const MAX_DEPTH: usize = 4;
 pub const MAX_ROUTES: usize = 32;
+/// Largest preset file, with room for a few impulses.
+pub const MAX_PRESET: usize = 8 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Unit {
@@ -212,6 +216,8 @@ pub enum Kind {
     UpDown,
     Expander,
     TruePeak,
+    ReverbPlus,
+    Convolver,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -222,7 +228,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 29] = [
+    pub const ALL: [Kind; 31] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -251,6 +257,8 @@ impl Kind {
         Kind::UpDown,
         Kind::Expander,
         Kind::TruePeak,
+        Kind::ReverbPlus,
+        Kind::Convolver,
         Kind::Split,
     ];
     pub fn name(self) -> &'static str {
@@ -284,6 +292,8 @@ impl Kind {
             Kind::UpDown => "Up/down",
             Kind::Expander => "Expander",
             Kind::TruePeak => "True peak",
+            Kind::ReverbPlus => "Reverb+",
+            Kind::Convolver => "Convolver",
         }
     }
     /// Positions are part of the file format.
@@ -419,6 +429,9 @@ pub struct Module {
     pub routing: Routing,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chains: Vec<Vec<Module>>,
+    /// A recording of a space, for the convolver. Stored with the sound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impulse: Option<impulse::Impulse>,
 }
 impl Module {
     pub fn new(kind: Kind) -> Self {
@@ -432,6 +445,7 @@ impl Module {
                 Kind::Split => vec![vec![]; 2],
                 _ => vec![vec![]; kind.parts().len()],
             },
+            impulse: None,
         }
     }
     fn count(&self) -> usize {
@@ -631,6 +645,7 @@ impl Patch {
                     // Range checks also reject NaN.
                     fresh
                         && chains
+                        && (m.impulse.is_none() || m.kind == Kind::Convolver)
                         && m.params.len() == specs.len()
                         && m.params
                             .iter()
@@ -851,7 +866,7 @@ impl Patch {
         Ok(serde_json::to_vec_pretty(self)?)
     }
     pub fn from_json(data: &[u8]) -> Result<Self> {
-        ensure!(data.len() <= 1 << 20, "Sound preset is too large");
+        ensure!(data.len() <= MAX_PRESET, "Sound preset is too large");
         let p: Self = serde_json::from_slice(data)?;
         ensure!(p.valid(), "Invalid sound preset");
         Ok(p)
@@ -1926,7 +1941,7 @@ mod tests {
         assert_eq!(Patch::from_json(b"{}").unwrap(), Patch::default());
         assert!(Patch::from_json(br#"{"path":"/etc/passwd"}"#).is_err());
         assert!(Patch::from_json(br#"{"macros":[9,0,0,0]}"#).is_err());
-        assert!(Patch::from_json(&vec![b' '; (1 << 20) + 1]).is_err());
+        assert!(Patch::from_json(&vec![b' '; MAX_PRESET + 1]).is_err());
     }
 
     #[test]

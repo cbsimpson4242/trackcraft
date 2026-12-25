@@ -6,6 +6,7 @@ use super::{kit::Dice, *};
 
 mod dynamics;
 mod eq;
+mod space;
 
 /// Every device added since the first rack.
 pub(super) fn added() -> impl Iterator<Item = Kind> {
@@ -305,7 +306,27 @@ fn live_edits_glide_and_match_a_fresh_build() {
     assert!(other.changes(&old).is_none());
 }
 
-/// Seconds of audio one second of processor time renders, stated per device.
+/// Seconds this thread has spent on a processor, whatever else is running.
+fn busy() -> f64 {
+    #[repr(C)]
+    struct Time {
+        seconds: i64,
+        nanos: i64,
+    }
+    extern "C" {
+        fn clock_gettime(clock: i32, time: *mut Time) -> i32;
+    }
+    const THREAD: i32 = 3;
+    let mut t = Time {
+        seconds: 0,
+        nanos: 0,
+    };
+    // SAFETY: the call fills in a live value of the C layout on 64-bit Linux.
+    unsafe { clock_gettime(THREAD, &mut t) };
+    t.seconds as f64 + t.nanos as f64 * 1e-9
+}
+
+/// Processor time for a second of audio, stated for each device.
 #[test]
 fn added_devices_stay_within_their_budget() {
     let x = noise(48000);
@@ -317,11 +338,11 @@ fn added_devices_stay_within_their_budget() {
         let best = (0..3)
             .map(|round| {
                 let mut y = x.clone();
-                let start = std::time::Instant::now();
+                let start = busy();
                 for (i, b) in y.chunks_mut(512).enumerate() {
                     rack.process(b, (round * 48000 + i * 256) as u64);
                 }
-                start.elapsed().as_secs_f64()
+                busy() - start
             })
             .fold(f64::MAX, f64::min);
         measure!("cpu {:9} {:5.2}% of one core", kind.name(), best * 100.);

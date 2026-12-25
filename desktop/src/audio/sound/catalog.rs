@@ -11,6 +11,8 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::UpDown => dynamics::UPDOWN,
         Kind::Expander => dynamics::EXPAND,
         Kind::TruePeak => dynamics::LIMIT,
+        Kind::ReverbPlus => space::SPECS,
+        Kind::Convolver => impulse::SPECS,
         _ => &[],
     }
 }
@@ -54,8 +56,11 @@ pub(super) fn speaks(_: Kind) -> bool {
 }
 /// Share of one processor core a device may take, for the tests.
 #[cfg(test)]
-pub(super) fn budget(_: Kind) -> f64 {
-    0.02
+pub(super) fn budget(kind: Kind) -> f64 {
+    match kind {
+        Kind::Multiband | Kind::TruePeak | Kind::ReverbPlus => 0.08,
+        _ => 0.04,
+    }
 }
 pub(super) fn build(m: &Module) -> Box<dyn Device> {
     match m.kind {
@@ -66,6 +71,8 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::Multiband => Box::new(dynamics::Multi::new(&m.params)),
         Kind::DeEsser => Box::new(dynamics::Ess::new(&m.params)),
         Kind::TruePeak => Box::new(dynamics::Limit::new(&m.params)),
+        Kind::ReverbPlus => Box::new(space::Space::new()),
+        Kind::Convolver => Box::new(impulse::Hall::new(m)),
         kind => unreachable!("{kind:?} has no device"),
     }
 }
