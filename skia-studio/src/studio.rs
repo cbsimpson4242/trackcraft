@@ -428,7 +428,7 @@ impl Studio {
         }
         self.play = Some(
             Playback::configured(&self.now.session, self.cursor, self.looping, &self.panel.io)
-                .context("Check the default 48 kHz output")?,
+                .context("Check the audio output")?,
         );
         self.status = "Playing   •   Space to pause".into();
         Ok(())
