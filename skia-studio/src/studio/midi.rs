@@ -1874,6 +1874,22 @@ impl Studio {
         if let Some(i) = auto::info(&self.now.session, owner, &param) {
             self.status = format!("{}   •   {}", i.label(), i.scale.show(v));
         }
+        let curved = auto::points(&self.now.session, owner, &param).is_some();
+        if let (Owner::Track(i), Param::Control(control), false) = (owner, &param, curved) {
+            // Nothing has to be prepared for it, so it is heard at once.
+            match &self.play {
+                Some(p) => p.touch(owner, &param, Some(v)),
+                None => self.control.external.thru(
+                    i,
+                    LiveMidi::Control {
+                        channel: 0,
+                        control: *control,
+                        value: (v * 127.).round() as u8,
+                    },
+                ),
+            }
+            return Ok(());
+        }
         let strip = matches!(param, Param::Volume | Param::Balance | Param::Mute);
         if strip && matches!(owner, Owner::Track(_)) {
             self.update_mix();
@@ -1977,6 +1993,7 @@ impl Studio {
         }
         let events = self.control_messages();
         let connected = self.control.lost.take().is_none();
+        let taking = self.midi.take.is_some();
         let lost = self.control.ports.overflowed();
         let mut full = None;
         if lost || self.midi.idle_cue.as_ref().is_some_and(|c| c.failed()) {
@@ -2083,7 +2100,7 @@ impl Studio {
         if !connected {
             self.midi.learning = false;
             self.control_cancel_learn();
-            anyhow::bail!("MIDI input disconnected. Recorded notes are kept");
+            ensure!(!taking, "MIDI input disconnected. Recorded notes are kept");
         }
         if let Some(e) = full {
             return Err(e);

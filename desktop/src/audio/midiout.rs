@@ -54,8 +54,8 @@ pub struct Pulse {
 
 struct Dial {
     cc: u8,
-    rest: f32,
-    line: Option<Line>,
+    /// Its curve, or the resting value, which a hand may still move.
+    line: Line,
     last: Option<u8>,
 }
 /// What one track sends.
@@ -72,12 +72,12 @@ pub(super) struct Tap {
 impl Tap {
     pub fn new(track: usize, o: &Output, mut lines: Vec<Line>) -> Self {
         let dials = o.controls.iter().map(|&(cc, value)| {
-            let mine = |l: &Line| l.param == Param::Control(cc);
-            let at = lines.iter().position(mine);
+            let param = Param::Control(cc);
+            let at = lines.iter().position(|l| l.param == param);
+            let rest = value as f32 / 127.;
             Dial {
                 cc,
-                rest: value as f32 / 127.,
-                line: at.map(|i| lines.swap_remove(i)),
+                line: at.map_or_else(|| Line::fixed(param, rest), |i| lines.swap_remove(i)),
                 last: None,
             }
         });
@@ -91,8 +91,7 @@ impl Tap {
         }
     }
     pub fn visit(&mut self, f: Visit) {
-        let lines = self.dials.iter_mut().filter_map(|d| d.line.as_mut());
-        lines.for_each(f);
+        self.dials.iter_mut().for_each(|d| f(&mut d.line));
     }
     fn push(&mut self, frame: u64, what: What) {
         if self.out.len() < MOST {
@@ -117,7 +116,7 @@ impl Tap {
         while at < end {
             for i in 0..self.dials.len() {
                 let d = &mut self.dials[i];
-                let x = d.line.as_mut().map_or(d.rest, |l| l.at(at - shift));
+                let x = d.line.at(at - shift);
                 let value = (x.clamp(0., 1.) * 127.).round() as u8;
                 if d.last.replace(value) != Some(value) {
                     let cc = d.cc;

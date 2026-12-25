@@ -192,6 +192,10 @@ pub struct Sequence {
     pub straight: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<Box<Patch>>,
+    /// Pages of remote controls for the older instruments. The others keep
+    /// them in their patch.
+    #[serde(default, skip_serializing_if = "control::Book::is_empty")]
+    pub remotes: control::Book,
 }
 /// Longest source that is cut into pads.
 pub const MAX_KIT: u64 = RATE as u64 * 240;
@@ -224,6 +228,7 @@ impl Sequence {
             seed: 0,
             straight: false,
             patch: None,
+            remotes: Default::default(),
         }
     }
     /// Notes are hits on pads or drum keys.
@@ -330,6 +335,7 @@ impl Sequence {
             && (self.instrument != Instrument::Sampler || self.sample.is_some())
             && self.collected() == self.patch.is_some()
             && self.fx.valid()
+            && self.remotes.valid()
     }
     /// Sort, and fold notes that attack the same key at the same time.
     pub fn tidy(&mut self) {

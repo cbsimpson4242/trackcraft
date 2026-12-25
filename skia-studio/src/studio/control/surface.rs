@@ -402,6 +402,18 @@ impl Studio {
 
     /// Bring every surface up to date.
     pub(super) fn surfaces_show(&mut self) {
+        let remotes = |u: &Unit| {
+            let mut all = u.profile.controls.iter();
+            u.mackie.is_some()
+                || all.any(|c| matches!(c.deed, Deed::Remote(_)) && c.light.is_some())
+        };
+        if self.control.units.iter().any(remotes) {
+            self.control.glance = self.remote_page();
+        }
+        self.surfaces_tell();
+        self.control.glance = None;
+    }
+    fn surfaces_tell(&mut self) {
         for u in 0..self.control.units.len() {
             self.window_follow(u);
             let messages = if self.control.units[u].mackie.is_some() {

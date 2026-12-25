@@ -92,7 +92,11 @@
     }
   ],
 
-  // Knobs for single parameters, as "Save in profile" on the mappings page
-  // writes them.
-  "mappings": []
+  // Single parameters. What is learned with "Keep in: Profile" on the mappings
+  // page has the same form, but goes to a file of its own beside this one, so
+  // that nothing here is rewritten. Channels count from 0 in this part.
+  "mappings": [
+    { "from": { "signal": { "cc": 1 }, "channel": 0 },
+      "to": { "selected": "Tremolo" }, "takeover": "scale", "high": 0.5 }
+  ]
 }

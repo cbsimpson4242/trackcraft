@@ -99,6 +99,9 @@ pub struct Control {
     learn: Option<Learn>,
     fresh: Option<Fresh>,
     pub focus: remote::Focus,
+    /// The page of the device in focus while surfaces are brought up to date,
+    /// which look at it many times.
+    glance: Option<(session::control::Page, usize, usize)>,
     pub page: pages::Page,
     pub click: bool,
     /// What the threads for clock and instruments were told last.
@@ -130,6 +133,7 @@ impl Default for Control {
             learn: None,
             fresh: None,
             focus: Default::default(),
+            glance: None,
             page: Default::default(),
             click: false,
             clocked: vec![],
@@ -285,6 +289,15 @@ impl Studio {
     }
     /// Tell the thread that plays instruments which tracks go where.
     fn instruments_connect(&mut self) {
+        // A project may name a port that was never used on this computer.
+        let ports = &self.control.ports;
+        let fresh =
+            |id: &String| !ports.setups.contains_key(id) && ports.known.iter().any(|p| p.id == *id);
+        let named = self.now.session.tracks.iter();
+        let named = named.filter_map(|t| Some(t.lane.midi.output.as_ref()?.port.clone()));
+        if let Some(id) = named.into_iter().find(fresh) {
+            self.instrument_port(&id);
+        }
         let control = &self.control;
         let mut want = vec![];
         let mut routes = vec![];

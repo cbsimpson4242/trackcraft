@@ -71,7 +71,10 @@ fn module_of(place: Place) -> u16 {
 }
 fn book(l: &session::Lane, place: Place) -> Option<&Book> {
     Some(match place {
-        Place::Instrument => &l.sequence.as_ref()?.patch.as_ref()?.remotes,
+        Place::Instrument => {
+            let s = l.sequence.as_ref()?;
+            s.patch.as_ref().map_or(&s.remotes, |p| &p.remotes)
+        }
         Place::Plugin => &l.plugin.as_ref()?.remotes,
         Place::External => &l.midi.output.as_ref()?.remotes,
         Place::Patch => &l.modular.remotes,
@@ -84,7 +87,13 @@ fn book(l: &session::Lane, place: Place) -> Option<&Book> {
 }
 fn book_mut(l: &mut session::Lane, place: Place) -> Option<&mut Book> {
     Some(match place {
-        Place::Instrument => &mut l.sequence.as_mut()?.patch.as_mut()?.remotes,
+        Place::Instrument => {
+            let s = l.sequence.as_mut()?;
+            match &mut s.patch {
+                Some(p) => &mut p.remotes,
+                None => &mut s.remotes,
+            }
+        }
         Place::Plugin => &mut l.plugin.as_mut()?.remotes,
         Place::External => &mut l.midi.output.as_mut()?.remotes,
         Place::Patch => &mut l.modular.remotes,
@@ -169,8 +178,7 @@ fn change(
         auto::settle(s, Owner::Track(track), &slot.param);
     }
     let id = module_of(place);
-    let book = book_mut(&mut s.tracks[track].lane, place)
-        .context("This instrument has no pages of its own")?;
+    let book = book_mut(&mut s.tracks[track].lane, place).context("This device is gone")?;
     book.0.retain(|p| p.module != id);
     book.0.extend(mine);
     ensure!(book.valid(), "This device has too many pages");
@@ -210,6 +218,9 @@ impl Studio {
     }
     /// The page in focus with its position and their number.
     pub(super) fn remote_page(&self) -> Option<(Page, usize, usize)> {
+        if let Some(page) = &self.control.glance {
+            return Some(page.clone());
+        }
         let mut all = self.remote_pages();
         let n = all.len();
         let at = self.control.focus.page.min(n.checked_sub(1)?);

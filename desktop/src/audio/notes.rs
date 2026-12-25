@@ -448,6 +448,7 @@ impl Player {
     fn same(&self, other: &Self, knobs: bool) -> bool {
         let part = |s: &Sequence| Sequence {
             patch: s.patch.clone().filter(|_| !knobs),
+            remotes: Default::default(),
             notes: vec![],
             ..s.clone()
         };

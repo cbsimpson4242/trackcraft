@@ -763,6 +763,18 @@ fn every_device_has_pages_and_they_travel_with_it() -> Result<()> {
     });
     let back: Patch = serde_json::from_str(&serde_json::to_string(&p)?)?;
     assert_eq!(back, p);
+    // The oldest instruments have them, too.
+    let seq = session::Sequence::new(120, 1);
+    let old = session::sequence_track("Old".into(), seq, Voice::Saw, 0, &[])?;
+    a.now.session.tracks[3] = old;
+    a.control.focus = Default::default();
+    assert_eq!(a.remote_place().unwrap().0, Place::Instrument);
+    assert!(a.remote(0).unwrap().name == "Attack");
+    a.remote_rename(true, "Bite")?;
+    let seq = a.now.session.tracks[3].lane.sequence.clone().unwrap();
+    let text = serde_json::to_string(&seq)?;
+    assert_eq!(serde_json::from_str::<session::Sequence>(&text)?, seq);
+    assert_eq!(a.remote(0).unwrap().name, "Bite");
     // Back to what is made for it.
     a.now.track = 0;
     let places = remote::places(&a.now.session.tracks[0].lane);
@@ -1214,7 +1226,21 @@ fn controllers_outside_follow_their_curves() -> Result<()> {
     assert_eq!(values.first(), Some(&0));
     assert_eq!(values.last(), Some(&127));
     assert!(values.len() > 100 && values.is_sorted());
-    // And a knob can be put on it, like on any parameter.
+    // And a knob can be put on it, like on any parameter. Without a curve it
+    // is heard while it is turned.
+    r.pause()?;
+    r.now.session.tracks[0].lane.curves.clear();
+    r.back_from("synth");
+    r.param_moved(owner, p.clone(), 0.5)?;
+    assert_eq!(r.back_from("synth"), [0xb0, 74, 64]);
+    r.cursor = 0;
+    r.play()?;
+    r.run(4_800)?;
+    assert!(r.back_from("synth").windows(3).any(|w| w == [0xb0, 74, 64]));
+    r.param_moved(owner, p.clone(), 1.)?;
+    r.run(9_600)?;
+    let bytes = r.back_from("synth");
+    assert!(bytes.ends_with(&[0xb0, 74, 127]), "{bytes:?}");
     r.pause()?;
     assert!(remote::params(&r.now.session, 0, Place::External).contains(&p));
     Ok(())
@@ -1271,5 +1297,96 @@ fn what_a_track_is_connected_to_is_saved_with_it() -> Result<()> {
     let plain = Studio::new(None)?.now.session;
     let text = serde_json::to_string(&plain.tracks[0].lane)?;
     assert!(!text.contains("midi"));
+    Ok(())
+}
+
+#[test]
+fn a_project_opens_the_port_it_names_and_the_clock_goes_to_every_receiver() -> Result<()> {
+    let mut r = outside(vec![note(0, 60, 100)], Output::default())?;
+    // As on a computer that has never heard of the port.
+    r.control.ports.setups.clear();
+    r.tick()?;
+    r.tick()?;
+    assert!(r.control.ports.setups["synth"].roles.instrument);
+    assert!(r.control.ports.out("synth").is_some());
+    r.desk.plug("one", "One");
+    r.desk.plug("two", "Two");
+    r.control.ports.refresh();
+    for id in ["one", "two"] {
+        r.control.ports.setup_mut(id).roles.clock_out = true;
+    }
+    r.tick()?;
+    assert!(r.sync.enabled());
+    // The clock may first be looked at when some blocks have gone by. Then it
+    // begins there, with the position.
+    let begins = |b: &[u8]| matches!(b.first(), Some(0xfa | 0xf2)) && b.contains(&0xf8);
+    // Following and leading at once would be a circle.
+    assert!(r.follow_toggle().is_err());
+    r.play()?;
+    r.run(10_000)?;
+    r.pause()?;
+    for id in ["one", "two"] {
+        let bytes = r.back_from(id);
+        assert!(begins(&bytes) && bytes.ends_with(&[0xfc]), "{bytes:x?}");
+    }
+    // One that is pulled out does not stop the other.
+    r.desk.unplug("one");
+    r.control.ports.refresh();
+    let _ = r.tick();
+    r.back_from("two");
+    r.cursor = 0;
+    r.play()?;
+    r.run(10_000)?;
+    let bytes = r.back_from("two");
+    assert!(begins(&bytes), "{bytes:x?}");
+    r.sync_toggle()?;
+    assert!(!r.sync.enabled() && !r.control.ports.setups["two"].roles.clock_out);
+    Ok(())
+}
+
+#[test]
+fn the_metronome_is_heard_and_stays_out_of_the_mix() -> Result<()> {
+    // The track plays an instrument outside, so it is silent itself.
+    let mut r = outside(vec![note(0, 60, 100)], Output::default())?;
+    let loudest = |r: &mut Rig| -> Result<f32> {
+        r.cursor = 0;
+        r.play()?;
+        let mut out = r.out.take().unwrap();
+        let mut most = 0f32;
+        for _ in 0..150 {
+            out.settle();
+            let heard = out.play(480, Instant::now());
+            most = heard.iter().fold(most, |m, x| m.max(x.abs()));
+        }
+        r.pause()?;
+        Ok(most)
+    };
+    assert_eq!(loudest(&mut r)?, 0.);
+    r.toggle_click()?;
+    assert!(loudest(&mut r)? > 0.15);
+    assert!(mix(&r.now.session)?.iter().all(|x| *x == 0.));
+    Ok(())
+}
+
+#[test]
+fn a_recorded_return_keeps_the_input_it_is_on() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    let mut takes: Vec<_> = a.now.session.tracks[..4].to_vec();
+    let third = takes[2].media.clone();
+    a.control.returning = Some((Some(2), "Bass".into()));
+    a.returned(&mut takes);
+    assert_eq!(takes.len(), 1);
+    assert_eq!(takes[0].lane.name, "Bass audio");
+    assert!(Arc::ptr_eq(&takes[0].media, &third));
+    // Any other take is left alone.
+    let mut takes: Vec<_> = a.now.session.tracks[..2].to_vec();
+    a.returned(&mut takes);
+    assert_eq!((takes.len(), &*takes[0].lane.name), (2, "Prism Arp"));
+    // Without a track that sends notes there is no return to listen to.
+    a.open_control(Kind::Track)?;
+    a.refresh_tools(740.);
+    for k in [14, 15] {
+        assert!(a.control_tool(k, 1).is_err());
+    }
     Ok(())
 }

@@ -825,13 +825,24 @@ impl Studio {
                     Some(p) => format!("Notes go to {}", self.port_name(p)),
                     None => "The track plays its own instrument again".into(),
                 };
+                let old = now.filter(|old| port.as_ref() != Some(old));
                 self.track_change(&status, |m| {
                     m.output = port.map(|port| Output {
                         port,
                         ..m.output.take().unwrap_or_default()
                     });
                     Ok(())
-                })
+                })?;
+                // A port that was only passed by is not kept open.
+                let used = |old: &String| {
+                    let mut tracks = self.now.session.tracks.iter();
+                    tracks.any(|t| t.lane.midi.output.as_ref().is_some_and(|o| o.port == *old))
+                };
+                if let Some(old) = old.filter(|o| !used(o)) {
+                    self.control.ports.setup_mut(&old).roles.instrument = false;
+                    self.control_store();
+                }
+                Ok(())
             }
             5 => self.output_change("", |o| {
                 o.channel = around(o.channel as usize, d, 16) as u8;
