@@ -884,7 +884,8 @@ impl Studio {
     }
     /// Whether the roll takes keys and wheel movement now.
     pub fn roll_ready(&self) -> bool {
-        self.tab == Tab::Notes && self.midi.roll.ready()
+        // An audio clip puts its own editor in the same place.
+        self.tab == Tab::Notes && !self.wave_shown() && self.midi.roll.ready()
     }
     pub(super) fn roll_active(&self) -> bool {
         self.midi.drifted.is_some() || self.midi.until.is_some()

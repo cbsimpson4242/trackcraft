@@ -1061,8 +1061,9 @@ fn shown(c: &Clip, points: &[Point], ends: bool) -> Vec<Point> {
     out.retain(|p| (first..=last).contains(&p.at));
     out
 }
-/// A clip's curves for other source frames, as after a stretch. `f` is only
-/// asked about frames the clip shows, and never goes back.
+/// A clip's curves for other source frames, as after a stretch: every point
+/// goes where its sound went. `f` is only asked about frames the clip shows,
+/// and never goes back.
 pub fn remap(c: &Clip, f: impl Fn(u64) -> u64) -> Vec<Curve> {
     let mut out = c.curves.clone();
     for curve in &mut out {
@@ -1070,6 +1071,81 @@ pub fn remap(c: &Clip, f: impl Fn(u64) -> u64) -> Vec<Curve> {
         points.iter_mut().for_each(|p| p.at = f(p.at));
         points.dedup_by_key(|p| p.at);
         curve.points = points;
+    }
+    out
+}
+/// The same for a clip that turned around: `f` gives the frame where each one
+/// plays now, and never goes forward.
+pub fn mirror(c: &Clip, f: impl Fn(u64) -> u64) -> Vec<Curve> {
+    let mut out = c.curves.clone();
+    for curve in &mut out {
+        curve.points = turned(&shown(c, &curve.points, false), &f);
+    }
+    out
+}
+/// Points in the opposite order, with every way between two of them walked
+/// from its other end.
+fn turned(points: &[Point], f: impl Fn(u64) -> u64) -> Vec<Point> {
+    let mut out: Vec<Point> = Vec::with_capacity(points.len());
+    for (i, p) in points.iter().enumerate().rev() {
+        let at = f(p.at);
+        let before = i.checked_sub(1).map(|j| points[j]);
+        let shape = match before.map_or(p.shape, |b| b.shape) {
+            Shape::Curve(c) => Shape::bent(-c),
+            shape => shape,
+        };
+        out.push(Point::new(at, p.value, shape));
+        // A held value stood before its step and now follows it.
+        let stands = |b: &Point| b.shape == Shape::Hold && b.value != p.value;
+        if let Some(b) = before.filter(|b| stands(b) && f(b.at) > at + 1) {
+            out.push(Point::new(at + 1, b.value, Shape::Hold));
+        }
+    }
+    out.dedup_by_key(|p| p.at);
+    out
+}
+/// The curves of one clip that takes the place of everything a track's clips
+/// do between two frames. It begins at frame `at` of its source and sounds the
+/// same: where one of the old clips had a curve and another had none, the new
+/// one repeats what the track's own curve or control gives there.
+pub fn gathered(s: &Session, track: usize, (from, to): (u64, u64), at: u64) -> Vec<Curve> {
+    let Some(l) = s.tracks.get(track).map(|t| &t.lane) else {
+        return vec![];
+    };
+    let inside = |c: &&Clip| !c.silent && c.start < to && c.end() > from;
+    let clips: Vec<&Clip> = l.clips.iter().filter(inside).collect();
+    let mut out: Vec<Curve> = vec![];
+    for curve in clips.iter().flat_map(|c| &c.curves) {
+        if curve.points.is_empty() || out.iter().any(|x| x.param == curve.param) {
+            continue;
+        }
+        let mut points = laid(s, track, &curve.param).unwrap_or_else(|| {
+            // Nothing takes this parameter now, but its points are kept.
+            let own = clips.iter().filter_map(|c| {
+                let x = c.curves.iter().find(|x| x.param == curve.param)?;
+                Some((c, shown(c, &x.points, true)))
+            });
+            let mut all: Vec<Point> = own
+                .flat_map(|(c, points)| {
+                    let place = |p: Point| Point {
+                        at: c.start + p.at - c.offset,
+                        ..p
+                    };
+                    points.into_iter().map(place)
+                })
+                .collect();
+            all.sort_by_key(|p| p.at);
+            all.dedup_by_key(|p| p.at);
+            all
+        });
+        cut(&mut points, from);
+        cut(&mut points, to - 1);
+        points.retain(|p| (from..to).contains(&p.at));
+        points.iter_mut().for_each(|p| p.at = at + p.at - from);
+        out.push(Curve {
+            points,
+            ..curve.clone()
+        });
     }
     out
 }
@@ -1098,27 +1174,20 @@ fn laid(s: &Session, track: usize, param: &Param) -> Option<Vec<Point>> {
     let rest = read(s, owner, param)?;
     let mut out = points(s, owner, param).unwrap_or_default();
     for (c, curve) in clips {
-        let part = |at: u64| {
-            let mut all = out.clone();
-            if cut(&mut all, at).is_none() {
-                all.push(Point::new(at, rest, Shape::Linear));
-            }
-            all
-        };
-        let mut head = vec![];
-        if c.start > 0 {
-            head = part(c.start - 1);
-            head.retain(|p| p.at < c.start);
+        if out.is_empty() {
+            out.push(Point::new(c.start.max(1) - 1, rest, Shape::Linear));
         }
-        let mut tail = part(c.end());
-        tail.retain(|p| p.at >= c.end());
+        // Clips mostly come in order, so what lies after one is short.
+        let head = c.start.checked_sub(1).and_then(|at| cut(&mut out, at));
+        let after = cut(&mut out, c.end()).unwrap_or(out.len());
+        let tail = out.split_off(after);
+        out.truncate(head.map_or(0, |i| i + 1));
         let mut inner = shown(c, &curve.points, true);
         for p in &mut inner {
             p.at = c.start + p.at - c.offset;
         }
-        join(&mut head, &inner);
+        join(&mut out, &inner);
         join(&mut inner, &tail);
-        out = head;
         out.extend(inner);
         out.extend(tail);
     }

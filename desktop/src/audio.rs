@@ -13,8 +13,10 @@ use cpal::{
     Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig,
     SupportedStreamConfigRange,
 };
+#[allow(unused_imports)] // For child modules and tests.
 use hound::{WavReader, WavWriter};
 use rtrb::{Consumer, Producer, RingBuffer};
+#[allow(unused_imports)]
 use std::{
     fs::File,
     io::{BufReader, BufWriter, Read, Seek, SeekFrom},
@@ -40,6 +42,8 @@ type Frame = [f32; 2];
 mod device_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod warp_tests;
 
 pub mod audition;
 pub mod automation;
@@ -53,7 +57,6 @@ pub mod resample;
 pub mod routing;
 pub mod sound;
 mod stems;
-#[cfg(test)]
 pub use performance::automation as curve_value;
 pub use performance::Launch;
 use resample::{elapsed, Resampler, RATES};
@@ -85,10 +88,7 @@ struct Source {
     pending: std::collections::VecDeque<Launch>,
     bus: bool,
     duck: bool,
-    /// Stereo float samples from byte `data` on, now at frame `pos`.
-    file: BufReader<File>,
-    data: u64,
-    pos: u64,
+    media: session::Reader,
     clips: Vec<session::Clip>,
 }
 
@@ -271,7 +271,8 @@ impl Graph {
         let mut cursor = Transport::new(0..end as i64).unwrap();
         cursor.seek(start as i64).unwrap();
         if cycle {
-            cursor.set_loop(Some(0..end as i64)).unwrap();
+            let (from, to) = s.cycle_range();
+            cursor.set_loop(Some(from as i64..to as i64)).unwrap();
         }
         let mut tracks = vec![];
         let mut sources = vec![];
@@ -349,15 +350,10 @@ impl Graph {
                 // A room send that moves is the router's to do.
                 send: if room { 0. } else { lane.send },
             });
-            let wav = WavReader::open(&t.media.path)?;
-            ensure!(
-                wav.spec() == session::spec() && u64::from(wav.duration()) == t.media.frames,
-                "Source changed: {}",
-                lane.name
-            );
-            // The header is behind it now. Blocks are read straight from here.
-            let mut file = wav.into_inner();
-            let data = file.stream_position()?;
+            let media = t
+                .media
+                .reader()
+                .with_context(|| format!("Source changed: {}", lane.name))?;
             let mut host = lane
                 .plugin
                 .as_ref()
@@ -427,9 +423,7 @@ impl Graph {
                 pending: Default::default(),
                 bus: lane.bus,
                 duck: lane.duck,
-                file,
-                data,
-                pos: 0,
+                media,
                 clips: lane.clips.clone(),
             });
         }
@@ -821,6 +815,8 @@ pub struct Playback {
     start: u64,
     end: u64,
     cycle: bool,
+    /// What repeats while `cycle` is set.
+    range: (u64, u64),
 }
 impl Playback {
     pub fn start(s: &Session, start: u64, cycle: bool) -> Result<Self> {
@@ -970,9 +966,14 @@ impl Playback {
             stats,
             worker: Some(worker),
             changes,
-            start,
+            start: if cycle && start >= s.cycle_range().1 {
+                s.cycle_range().0
+            } else {
+                start
+            },
             end: s.end(),
             cycle,
+            range: s.cycle_range(),
         };
         if primed.recv_timeout(Duration::from_secs(3)).is_err() {
             drop(rx);
@@ -987,6 +988,7 @@ impl Playback {
     pub fn replace_graph(&self, s: &Session, cycle: bool) -> Result<bool> {
         if self.done()
             || self.cycle != cycle
+            || self.range != s.cycle_range()
             || self.end != s.end()
             || self.bpm != s.bpm
             || self.quantum != s.quantum
@@ -1046,7 +1048,12 @@ impl Playback {
     pub fn position(&self) -> u64 {
         let at = self.start + elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
         if self.cycle {
-            at % self.end
+            let (from, to) = self.range;
+            if at < to {
+                at
+            } else {
+                from + (at - from) % (to - from)
+            }
         } else {
             at.min(self.end)
         }

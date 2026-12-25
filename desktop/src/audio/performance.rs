@@ -118,8 +118,8 @@ impl Graph {
     }
 }
 
-/// The older envelopes as they were first defined.
-#[cfg(test)]
+/// Points joined by lines, or held. The gain envelope of a clip reads this,
+/// and so did the older envelopes of a track.
 pub fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
     let i = points.partition_point(|&(x, _)| x <= frame);
     if stepped && i > 0 {
@@ -237,23 +237,11 @@ impl Source {
                         return Ok(());
                     }
                 }
-                if self.pos != offset {
-                    self.file.seek(SeekFrom::Start(self.data + offset * 8))?;
+                let mut scratch = [0.; BLOCK * 2];
+                for (i, dst) in dst.chunks_mut(BLOCK * 2).enumerate() {
+                    let at = offset + (i * BLOCK) as u64;
+                    clip.mix(&mut self.media, at, dst, &mut scratch)?;
                 }
-                let mut bytes = [0; BLOCK * 8];
-                let mut at = offset;
-                for dst in dst.chunks_mut(BLOCK * 2) {
-                    let bytes = &mut bytes[..dst.len() * 4];
-                    self.file.read_exact(bytes).context("Truncated audio")?;
-                    let frames = bytes.as_chunks::<4>().0.chunks_exact(2);
-                    for (i, (pair, frame)) in dst.chunks_exact_mut(2).zip(frames).enumerate() {
-                        let gain = clip.gain(at + i as u64);
-                        pair[0] += f32::from_le_bytes(frame[0]) * gain;
-                        pair[1] += f32::from_le_bytes(frame[1]) * gain;
-                    }
-                    at += dst.len() as u64 / 2;
-                }
-                self.pos = at;
                 Ok(())
             };
             if let Some(Launch {

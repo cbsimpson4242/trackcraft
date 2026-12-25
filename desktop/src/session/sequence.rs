@@ -100,6 +100,10 @@ pub struct Sequence {
     pub inside: bool,
     #[serde(default)]
     pub sample: Option<Sample>,
+    /// Parts of a sampler's source as (first frame, frames), one per key from
+    /// its root up, each at its own pitch. Empty for one sound across the keys.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pads: Vec<(u32, u32)>,
     /// Effects between the notes and any instrument.
     #[serde(default, skip_serializing_if = "Chain::is_empty")]
     pub fx: Chain,
@@ -110,6 +114,11 @@ pub struct Sequence {
     #[serde(default, skip_serializing_if = "is_false")]
     pub straight: bool,
 }
+/// Longest source that is cut into pads.
+pub const MAX_KIT: u64 = RATE as u64 * 240;
+/// Overlap between neighbouring pads, which fade into each other.
+pub const SEAM: u64 = 48;
+
 pub(super) fn is_false(x: &bool) -> bool {
     !x
 }
@@ -131,10 +140,17 @@ impl Sequence {
             release: 40,
             inside: false,
             sample: None,
+            pads: vec![],
             fx: Chain::default(),
             seed: 0,
             straight: false,
         }
+    }
+    /// The pad on a key, as (first frame, frames).
+    fn pad(&self, key: u8) -> Option<(u64, u64)> {
+        let i = key.checked_sub(self.sample?.root)?;
+        let p = self.pads.get(i as usize)?;
+        Some((p.0 as u64, p.1 as u64))
     }
     /// A one-bar pattern as a sequence that sounds the same.
     pub fn from_bar(bpm: u32, notes: &[(u8, u8, u8)]) -> Self {
@@ -183,9 +199,18 @@ impl Sequence {
             })
             && self.attack <= 2000
             && self.release <= 5000
-            && self
-                .sample
-                .is_none_or(|s| (1..=MAX_SAMPLE).contains(&s.len) && s.root < 128)
+            && self.sample.is_none_or(|s| {
+                let most = if self.pads.is_empty() {
+                    MAX_SAMPLE
+                } else {
+                    MAX_KIT
+                };
+                let inside = |p: &(u32, u32)| p.1 > 0 && p.0 as u64 + p.1 as u64 <= s.len;
+                (1..=most).contains(&s.len)
+                    && s.root as usize + self.pads.len() <= 128
+                    && s.root < 128
+                    && self.pads.iter().all(inside)
+            })
             && (self.instrument != Instrument::Sampler || self.sample.is_some())
             && self.fx.valid()
     }
@@ -337,18 +362,20 @@ fn milliseconds(x: u16) -> u64 {
 struct Pitch {
     /// Cycles per frame.
     delta: f64,
-    /// Source frames per frame for a sampler.
+    /// Source frames per frame for a sampler, from its first one.
     ratio: f64,
+    skip: f64,
     tuning: f64,
     bend: f64,
     duration: f64,
     pan: f32,
 }
 impl Pitch {
-    fn new(s: &Strike, root: f64) -> Self {
+    fn new(s: &Strike, (ratio, skip): (f64, f64)) -> Self {
         Self {
             delta: 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64,
-            ratio: 2f64.powf((s.key as f64 - root) / 12.),
+            ratio,
+            skip,
             tuning: 2f64.powf(s.expression.cents as f64 / 1200.),
             bend: 2f64.powf(s.expression.slide as f64 / 1200.) - 1.,
             duration: s.glide.max(1) as f64,
@@ -369,6 +396,8 @@ pub(crate) struct Tone<'a> {
     kind: Instrument,
     voice: Voice,
     source: &'a [f32],
+    /// The sequence has the sampler's pads.
+    seq: &'a Sequence,
     attack: f32,
     release: u64,
     inside: bool,
@@ -385,11 +414,12 @@ pub(crate) struct Tone<'a> {
     place: i64,
 }
 impl<'a> Tone<'a> {
-    pub fn new(seq: &Sequence, voice: Voice, source: &'a [f32]) -> Self {
+    pub fn new(seq: &'a Sequence, voice: Voice, source: &'a [f32]) -> Self {
         Self {
             kind: seq.instrument,
             voice,
             source,
+            seq,
             attack: milliseconds(seq.attack).max(48) as f32,
             release: milliseconds(seq.release).max(240),
             inside: seq.inside,
@@ -407,6 +437,26 @@ impl<'a> Tone<'a> {
     pub fn moving(mut self, moving: Option<&'a Moving>, place: i64) -> Self {
         (self.moving, self.place) = (moving, place);
         self
+    }
+    /// A sampler whose keys play parts of a recording.
+    fn kit(&self) -> bool {
+        self.kind == Instrument::Sampler && !self.seq.pads.is_empty()
+    }
+    /// Speed and first frame of a sampler's source for a key.
+    fn cue(&self, key: u8) -> (f64, f64) {
+        match self.seq.pad(key).filter(|_| self.kit()) {
+            Some(p) => (1., p.0 as f64),
+            None => (2f64.powf((key as f64 - self.root) / 12.), 0.),
+        }
+    }
+    /// Bound what the notes add up to. Pads add up to the recording they were
+    /// cut from, and stay as they are.
+    pub fn bound(&self, x: f32) -> f32 {
+        if self.kit() {
+            x
+        } else {
+            x.tanh()
+        }
     }
     /// Longest time a note can ring after its gate.
     pub fn ring(&self) -> u64 {
@@ -437,10 +487,12 @@ impl<'a> Tone<'a> {
         match self.kind {
             Instrument::Synth => end,
             Instrument::Drums => s.start + ringing(s.key, s.stretch),
+            Instrument::Sampler if self.kit() => {
+                end.min(s.start + self.seq.pad(s.key).map_or(0, |p| p.1))
+            }
             Instrument::Sampler => {
                 let frames = (self.source.len() / 2) as f64;
-                let ratio = 2f64.powf((s.key as f64 - self.root) / 12.);
-                end.min(s.start + (frames / ratio).ceil() as u64)
+                end.min(s.start + (frames / self.cue(s.key).0).ceil() as u64)
             }
         }
     }
@@ -485,7 +537,7 @@ impl<'a> Tone<'a> {
         if from >= to {
             return;
         }
-        let p = Pitch::new(s, self.root);
+        let p = Pitch::new(s, self.cue(s.key));
         let out = &mut out[(from - pos) as usize..(to - pos) as usize];
         let Some(m) = self.moving else {
             for (at, y) in (from..to).zip(out) {
@@ -565,7 +617,7 @@ impl<'a> Tone<'a> {
                     );
                     [(main * (1. - mix) + aux * mix) * 127. / 400.; 2]
                 } else {
-                    let p = time * p.ratio;
+                    let p = p.skip + time * p.ratio;
                     let (j, f) = (p as usize * 2, p.fract() as f32);
                     let get = |k: usize| self.source.get(k).copied().unwrap_or(0.);
                     [0, 1].map(|c| get(j + c) * (1. - f) + get(j + c + 2) * f)
@@ -697,8 +749,8 @@ fn blocks(
         });
         for (n, y) in block.iter().enumerate() {
             let tail = tail(seq, pos + n as u64);
-            out.push(y[0].tanh() * tail);
-            out.push(y[1].tanh() * tail);
+            out.push(tone.bound(y[0]) * tail);
+            out.push(tone.bound(y[1]) * tail);
         }
         pos = end;
     }
@@ -807,6 +859,7 @@ fn patch(
         path,
         frames: old.frames,
         peaks,
+        layout: Default::default(),
         _scratch: Some(temp.into_temp_path()),
     }))
 }
@@ -886,12 +939,9 @@ impl Track {
     pub fn excerpt(&self, clip: usize) -> Result<Vec<f32>> {
         let c = self.lane.clips.get(clip).context("Select a clip")?;
         ensure!(!c.silent, "Select a clip that is not silenced");
-        let mut data = read_frames(&self.media.path, c.offset, c.len.min(MAX_SAMPLE))?;
-        for (i, frame) in data.chunks_exact_mut(2).enumerate() {
-            let gain = c.gain(c.offset + i as u64);
-            frame[0] *= gain;
-            frame[1] *= gain;
-        }
+        let mut data = vec![0.; c.len.min(MAX_SAMPLE) as usize * 2];
+        let mut scratch = data.clone();
+        c.mix(&mut self.media.reader()?, c.offset, &mut data, &mut scratch)?;
         Ok(data)
     }
 }

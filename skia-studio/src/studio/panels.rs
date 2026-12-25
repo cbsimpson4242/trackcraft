@@ -303,6 +303,9 @@ impl Studio {
                 Curve => return self.curve_press(hit, x, y, true),
                 Auto(part) => return self.curve_part(part, -1),
                 Matrix(..) => return self.matrix(hit.action, true),
+                Wave(part) => return self.wave_secondary(part, x, y),
+                FadeIn(i, j) => return self.fade_shape(i, j, true),
+                FadeOut(i, j) => return self.fade_shape(i, j, false),
                 _ => {}
             }
         }
@@ -579,7 +582,7 @@ impl Studio {
                     15 => from + 480,
                     _ => self.cursor,
                 };
-                self.change(|s, t, c| s.warp(t, c, from, to))?;
+                self.wave_cut_and_warp(from, to)?;
                 self.panel.warp = None;
             }
             (11, k) => self.modular_tool(k, d)?,

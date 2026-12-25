@@ -163,7 +163,7 @@ impl Live {
     pub fn new(t: &Track, tones: [Line; 5]) -> Result<Self> {
         let mut seq = t.sequence()?;
         let source = match seq.sample {
-            Some(s) => read_frames(&t.media.path, seq.frames(), s.len)?,
+            Some(s) => t.media.samples(seq.frames(), s.len)?,
             None => vec![],
         };
         let total = seq.frames();
@@ -231,11 +231,12 @@ impl Live {
                 }
             }
         }
+        let [left, right] = clip.level.sides();
         for (i, (pair, y)) in dst.chunks_exact_mut(2).zip(out).enumerate() {
             let at = offset + i as u64;
             let gain = tail(&self.seq, at) * clip.gain(at);
-            pair[0] += y[0].tanh() * gain;
-            pair[1] += y[1].tanh() * gain;
+            pair[0] += tone.bound(y[0]) * (gain * left);
+            pair[1] += tone.bound(y[1]) * (gain * right);
         }
         true
     }

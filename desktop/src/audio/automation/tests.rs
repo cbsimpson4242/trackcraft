@@ -1294,3 +1294,44 @@ fn notes_play_live_as_they_are_rendered() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_clip_turned_around_plays_its_curves_backwards() {
+    let len = 4000u64;
+    let c = session::Clip {
+        start: 50,
+        offset: 1000,
+        len,
+        curves: vec![Curve {
+            param: Param::Gain,
+            label: String::new(),
+            points: pts(&[
+                (500, 0.9, LINE),
+                (1500, 0.2, HOLD),
+                (2500, 0.8, Shape::Curve(0.6)),
+                (3500, 0.4, LINE),
+                (4200, 0.6, LINE),
+            ]),
+        }],
+        ..Default::default()
+    };
+    let old = &c.curves[0].points;
+    let place = |at: u64| 9000 + (1000 + len - 1 - at);
+    let back = mirror(&c, place);
+    assert!(valid(&back));
+    for at in 1000..1000 + len {
+        let (x, y) = (value(old, at), value(&back[0].points, place(at)));
+        assert!((x.unwrap() - y.unwrap()).abs() < 1e-5, "{at}: {x:?} {y:?}");
+    }
+    // And forwards again.
+    let c2 = session::Clip {
+        offset: 9000,
+        curves: back,
+        ..c.clone()
+    };
+    let again = mirror(&c2, |at| 1000 + (9000 + len - 1 - at));
+    for at in 1000..1000 + len {
+        let (x, y) = (value(old, at), value(&again[0].points, at));
+        assert!((x.unwrap() - y.unwrap()).abs() < 1e-5, "{at}: {x:?} {y:?}");
+    }
+}

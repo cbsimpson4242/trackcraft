@@ -2,7 +2,7 @@
 use crate::{
     session::Session,
     studio::{
-        envelope,
+        clip, envelope,
         roll::{self, Part},
     },
 };
@@ -59,6 +59,9 @@ pub enum Action {
     Left(usize, usize),
     Right(usize, usize), // track, clip
     Roll(Part),          // piano roll
+    Wave(clip::Part),    // audio clip editor
+    FadeIn(usize, usize),
+    FadeOut(usize, usize), // handles on a clip
     ScrollUp,
     ScrollDown,
     Previous,
@@ -83,6 +86,7 @@ pub struct View<'a> {
     pub launched: &'a [Option<usize>],
     pub auto: &'a envelope::Page,
     pub roll: &'a roll::Roll,
+    pub wave: &'a clip::Wave,
     pub recording: bool,
     pub input_peak: f32,
     pub dock_height: f32,

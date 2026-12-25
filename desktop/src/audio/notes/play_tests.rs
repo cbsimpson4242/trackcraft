@@ -4,6 +4,7 @@ use super::*;
 use crate::audio::{mastering, stems, tests::render, Graph, Playback};
 use session::{
     notefx::{arp, Chain, Device, Groove, Kind, Occurrence, Operators, Play},
+    sequence::read_frames,
     sequence_track, Clip, Instrument, Note, Sample, BAR, STEP,
 };
 use std::fs;

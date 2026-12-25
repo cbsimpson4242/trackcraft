@@ -10,7 +10,7 @@
 use super::*;
 use session::{
     notefx::{Cue, Pass, Plan, Span},
-    sequence::{read_frames, Moving, Second, Sequence, Strike, Tone},
+    sequence::{Moving, Second, Sequence, Strike, Tone},
 };
 use std::collections::HashMap;
 pub type Event = (u16, u8, u8);
@@ -175,8 +175,9 @@ struct Running {
     span: Option<Span>,
     serial: u32,
     voices: Vec<Voice>,
-    /// Clips with fades, which the built-in instruments follow.
-    fades: Vec<session::Clip>,
+    /// Clips that fade or have a level of their own, which the built-in
+    /// instruments follow.
+    shapes: Vec<session::Clip>,
 }
 /// Built-in instrument for notes played live.
 struct Player {
@@ -216,7 +217,7 @@ impl Live {
     fn new(plan: Plan, t: &session::Track, hosted: bool) -> Result<Self> {
         let seq = t.sequence()?;
         let source = match seq.sample.filter(|_| !hosted) {
-            Some(x) => read_frames(&t.media.path, seq.frames(), x.len)?,
+            Some(x) => t.media.samples(seq.frames(), x.len)?,
             None => vec![],
         };
         let ring = if hosted {
@@ -296,14 +297,16 @@ impl Live {
     }
     /// Begin a span, in the state it has at frame `at`.
     fn enter(&mut self, span: Span, clips: Vec<session::Clip>, at: u64) {
-        let faded = |c: &session::Clip| c.fade_in.is_some() || c.fade_out.is_some();
+        let shaped = |c: &session::Clip| {
+            c.fade_in.is_some() || c.fade_out.is_some() || !c.level.is_default()
+        };
         self.serial += 1;
         let mut r = Running {
             pass: self.plan.pass(span),
             span: Some(span),
             serial: self.serial,
             voices: vec![],
-            fades: if clips.iter().any(faded) {
+            shapes: if clips.iter().any(shaped) {
                 clips
             } else {
                 vec![]
@@ -386,9 +389,9 @@ impl Live {
                 tone.carry(&v.strike, base, block, &mut v.second);
             }
             for (i, (y, x)) in dst.chunks_exact_mut(2).zip(&*block).enumerate() {
-                let gain = r.gain(base + i as u64);
-                y[0] += x[0].tanh() * gain;
-                y[1] += x[1].tanh() * gain;
+                let [left, right] = r.gain(base + i as u64);
+                y[0] += tone.bound(x[0]) * left;
+                y[1] += tone.bound(x[1]) * right;
             }
         }
         self.sweep(base + dst.len() as u64 / 2);
@@ -427,14 +430,21 @@ impl Running {
             }
         });
     }
-    /// Clip fades at a timeline frame. Nothing rings on after a fade out.
-    fn gain(&self, at: u64) -> f32 {
-        let i = self.fades.partition_point(|c| c.start <= at);
-        match self.fades.get(i.max(1) - 1) {
-            Some(c) if at < c.end() => c.gain(c.offset + at.saturating_sub(c.start)),
-            Some(c) if c.fade_out.is_some() => 0.,
-            _ => 1.,
-        }
+    /// Fades, gain and pan of the clips at a timeline frame. What rings on
+    /// after them keeps their last level, and nothing does after a fade out.
+    fn gain(&self, at: u64) -> [f32; 2] {
+        let i = self.shapes.partition_point(|c| c.start <= at);
+        let Some(c) = self.shapes.get(i.max(1) - 1) else {
+            return [1.; 2];
+        };
+        let gain = if at < c.end() {
+            c.gain(c.offset + at.saturating_sub(c.start))
+        } else if c.fade_out.is_some() {
+            0.
+        } else {
+            c.gain(c.offset + c.len - 1)
+        };
+        c.level.sides().map(|side| gain * side)
     }
 }
 

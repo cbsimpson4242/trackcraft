@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 use studio::{
+    clip,
     envelope::{Key as CurveKey, Part as CurvePart},
     roll::{Key, Pointer},
     Studio,
@@ -279,6 +280,84 @@ fn roll_key(k: K, m: Mod) -> Option<Key> {
         _ => return None,
     })
 }
+/// Keys for the audio clip editor, tried first while it is shown. Transport,
+/// file, undo and page keys keep their usual meaning. Plain arrows move the
+/// cursor, Shift marks a region, Ctrl moves what is selected and Alt trims.
+fn wave_key(k: K, m: Mod) -> Option<clip::Key> {
+    use clip::{Key::*, Knob, Slices};
+    let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+    let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+    let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
+    let (dx, dy) = match k {
+        K::LEFT => (-1, 0),
+        K::RIGHT => (1, 0),
+        K::UP => (0, 1),
+        K::DOWN => (0, -1),
+        _ => (0, 0),
+    };
+    let back = if shift { -1 } else { 1 };
+    let cut = match (shift, alt) {
+        (true, _) => Slices::Markers,
+        (_, true) => Slices::Grid,
+        _ => Slices::Onsets,
+    };
+    Some(match (ctrl, alt) {
+        (false, false) if dx != 0 && shift => Extend(dx),
+        (false, false) if dx != 0 => Cursor(dx),
+        (false, false) if dy != 0 => Level(dy, shift),
+        (true, false) if dx != 0 => Nudge(dx, shift),
+        (true, false) if dy != 0 => Knob(Knob::Pitch, dy, shift),
+        (false, true) if dx != 0 => Trim(shift, dx),
+        (false, true) if dy != 0 => Knob(Knob::Gain, dy, shift),
+        (true, false) if !shift => match k {
+            K::HOME => Edge(false),
+            K::END => Edge(true),
+            _ => return None,
+        },
+        (false, true) => match k {
+            K::C => Slice(cut),
+            K::K => Kit(cut),
+            _ => return None,
+        },
+        (false, false) => match k {
+            K::TAB => Pick(back),
+            K::N => Onset(back),
+            K::RETURN | K::KP_ENTER => Add,
+            K::DELETE | K::BACKSPACE => Remove,
+            K::ESCAPE => Escape,
+            K::E => Lane(back),
+            K::M => Mode(back),
+            K::A => Option(back),
+            K::O => Knob(Knob::Sense, back, false),
+            K::COMMA => Knob(Knob::Pan, -1, false),
+            K::PERIOD => Knob(Knob::Pan, 1, false),
+            K::SEMICOLON => Knob(Knob::Strength, -1, false),
+            K::QUOTE => Knob(Knob::Strength, 1, false),
+            K::LEFTBRACKET => Grid(-1),
+            K::RIGHTBRACKET => Grid(1),
+            K::Q => Quantize,
+            K::W if shift => Fit,
+            K::W => Follow,
+            K::C => Slice(cut),
+            K::K => Kit(cut),
+            K::V => Reverse,
+            K::Z => Normalize(shift),
+            K::P => Loop,
+            K::J => Locate,
+            K::X if shift => Next,
+            K::X => Consolidate,
+            K::U => Crop,
+            K::PAGEUP => Scroll(-1),
+            K::PAGEDOWN => Scroll(1),
+            K::F => Whole,
+            K::H => Help,
+            K::MINUS | K::KP_MINUS => Zoom(-1),
+            K::EQUALS | K::PLUS | K::KP_PLUS => Zoom(1),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
 fn can_close(app: &mut Studio, w: &Window) -> bool {
     if app.performing() {
         app.status = "Press Space to finish the performance before closing".into();
@@ -458,7 +537,16 @@ fn run() -> Result<()> {
                     Some(key) => app.roll_key(key, repeat),
                     None => Ok(()),
                 },
-                Event::KeyUp { .. } => app.roll_key_up(),
+                Event::KeyDown {
+                    keycode: Some(k),
+                    keymod: m,
+                    repeat,
+                    ..
+                } if app.wave_ready() && wave_key(k, m).is_some() => match wave_key(k, m) {
+                    Some(key) => app.wave_key(key, repeat),
+                    None => Ok(()),
+                },
+                Event::KeyUp { .. } => app.wave_key_up().and_then(|_| app.roll_key_up()),
                 Event::KeyDown {
                     keycode: Some(k),
                     keymod: m,
@@ -499,19 +587,23 @@ fn run() -> Result<()> {
                     mouse_x,
                     mouse_y,
                     ..
-                } => app.wheel(
-                    mouse_x as f32 / scale,
-                    mouse_y as f32 / scale,
-                    x as f32,
-                    y as f32,
-                ),
+                } => {
+                    let at = (mouse_x as f32 / scale, mouse_y as f32 / scale);
+                    if app.wave_wheel(at.0, at.1, x as f32, y as f32) {
+                        Ok(())
+                    } else {
+                        app.wheel(at.0, at.1, x as f32, y as f32)
+                    }
+                }
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Left,
                     x,
                     y,
+                    clicks,
                     ..
                 } => {
                     sdl.mouse().capture(true);
+                    app.wave_clicks(clicks);
                     app.press(x as f32 / scale, y as f32 / scale)
                 }
                 Event::MouseMotion { x, y, .. } => {
@@ -534,15 +626,23 @@ fn run() -> Result<()> {
             report(&mut app, r)
         }
         let cursor = match app.hover {
-            _ if app.roll_pointer().is_some() => match app.roll_pointer() {
-                Some(Pointer::Hand) => 1,
-                Some(Pointer::Resize) => 2,
-                Some(Pointer::Level) => 3,
-                Some(Pointer::Move) => 4,
-                Some(Pointer::Draw) => 5,
-                Some(Pointer::Arrow) | None => 0,
-            },
-            Some(Action::Left(..) | Action::Right(..) | Action::Pan(_)) => 2,
+            _ if app.roll_pointer().or(app.wave_pointer()).is_some() => {
+                match app.roll_pointer().or(app.wave_pointer()) {
+                    Some(Pointer::Hand) => 1,
+                    Some(Pointer::Resize) => 2,
+                    Some(Pointer::Level) => 3,
+                    Some(Pointer::Move) => 4,
+                    Some(Pointer::Draw) => 5,
+                    Some(Pointer::Arrow) | None => 0,
+                }
+            }
+            Some(
+                Action::Left(..)
+                | Action::Right(..)
+                | Action::FadeIn(..)
+                | Action::FadeOut(..)
+                | Action::Pan(_),
+            ) => 2,
             Some(
                 Action::Resize
                 | Action::Volume(_)
@@ -987,6 +1087,224 @@ mod pixel_tests {
             (K::S, ctrl, None),
         ] {
             assert_eq!(curve_key(k, m, true), want, "{k} with {m:?}");
+        }
+    }
+
+    #[test]
+    fn clip_editor_draws_sharp_and_takes_input_at_every_size() -> Result<()> {
+        use clip::{Key, Knob, Part};
+        for (window, density) in [((1440, 900), 1), ((1440, 900), 2), ((1160, 740), 1)] {
+            let mut app = Studio::new(None)?;
+            app.keyboard(Action::Select(1))?;
+            app.keyboard(Action::Tab(bridge::Tab::Notes))?;
+            // Onsets arrive from the background.
+            for _ in 0..5000 {
+                app.tick()?;
+                if app.view().wave.listened() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let plain = frame(&mut app, window, density)?;
+            let v = Viewport::new(window, (window.0 * density, window.1 * density));
+            let find = |app: &Studio, part| {
+                let found = app.hits.iter().find(|h| h.action == Action::Wave(part));
+                *found.expect("missing part")
+            };
+            for part in [
+                Part::Ruler,
+                Part::Markers,
+                Part::Brace,
+                Part::Wave,
+                Part::Bar,
+                Part::Knob(Knob::Gain),
+                Part::Knob(Knob::Strength),
+                Part::Do(Key::Mode(1)),
+                Part::Do(Key::Loop),
+                Part::Do(Key::Help),
+            ] {
+                let h = find(&app, part);
+                assert!(h.w > 8. && h.h > 8. && h.x >= 0.);
+                assert!(h.x + h.w <= v.width && h.y + h.h <= v.height, "{part:?}");
+            }
+            // Every row of the pane is reachable: none hides another.
+            let rows: Vec<_> = app
+                .hits
+                .iter()
+                .filter(|h| matches!(h.action, Action::Wave(Part::Do(_) | Part::Knob(_))))
+                .collect();
+            assert_eq!(rows.len(), 18);
+            for (i, a) in rows.iter().enumerate() {
+                for b in &rows[i + 1..] {
+                    let apart = a.x + a.w <= b.x
+                        || b.x + b.w <= a.x
+                        || a.y + a.h <= b.y
+                        || b.y + b.h <= a.y;
+                    assert!(apart);
+                }
+            }
+            // A double-click through the drawn hits sets a marker there. Its
+            // line is whole pixels wide at every density.
+            let area = find(&app, Part::Wave);
+            let strip = find(&app, Part::Markers);
+            let (x, y) = (area.x + area.w * 0.4, strip.y + strip.h / 2.);
+            app.wave_clicks(2);
+            app.press(x, y)?;
+            app.release()?;
+            let map = |app: &Studio| {
+                let v = app.view();
+                v.wave.map(&v.session.tracks[1].lane.clips[0]).unwrap()
+            };
+            assert_eq!(map(&app).markers().len(), 1);
+            app.wave_key(Key::Escape, false)?;
+            app.motion(5., 5.);
+            let marked = frame(&mut app, window, density)?;
+            let f = app.view().wave.frame(studio::roll::Area {
+                x: area.x,
+                y: area.y,
+                w: area.w,
+                h: area.h,
+            });
+            let at = f.x(map(&app).markers()[0].1 as f64);
+            let row = ((area.y + area.h * 0.5) * v.sy) as i32;
+            let col = (at * v.sx).round() as i32;
+            let changed: Vec<i32> = (col - 6..col + 7)
+                .filter(|c| marked.get_color((*c, row)) != plain.get_color((*c, row)))
+                .collect();
+            assert_eq!(changed.len() as u32, density, "{changed:?} around {col}");
+            // The key list replaces the waveform, and closes again.
+            app.wave_key(Key::Help, false)?;
+            frame(&mut app, window, density)?;
+            let wave = |h: &bridge::Hit| h.action == Action::Wave(Part::Wave);
+            assert!(!app.hits.iter().any(wave));
+            app.wave_key(Key::Escape, false)?;
+            frame(&mut app, window, density)?;
+            assert!(app.hits.iter().any(wave));
+            // Fade handles sit on the selected clip.
+            assert!(app.hits.iter().any(|h| h.action == Action::FadeIn(1, 0)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_editor_on_show_takes_keys() -> Result<()> {
+        use bridge::Tab;
+        let mut app = Studio::new(None)?;
+        // A new sequence opens the piano roll on its own track.
+        app.keyboard(Action::Tab(Tab::Tools(3)))?;
+        frame(&mut app, (1440, 900), 1)?;
+        app.keyboard(Action::Tool(0))?;
+        app.tick()?;
+        let notes = app.view().selected;
+        let ready = |app: &Studio| (app.curve_ready(), app.roll_ready(), app.wave_ready());
+        for (track, own) in [(notes, (false, true, false)), (1, (false, false, true))] {
+            app.keyboard(Action::Select(track))?;
+            for tab in (0..12)
+                .map(Tab::Tools)
+                .chain([Tab::Devices, Tab::Mixer, Tab::Notes])
+            {
+                app.keyboard(Action::Tab(tab))?;
+                let want = match tab {
+                    Tab::Tools(10) => (true, false, false),
+                    Tab::Notes => own,
+                    _ => (false, false, false),
+                };
+                // Before and after the first frame of the page.
+                assert_eq!(ready(&app), want, "{tab:?} of track {track}");
+                app.tick()?;
+                assert_eq!(ready(&app), want, "{tab:?} of track {track}");
+            }
+        }
+        // Another track under an open page: one lets go at once, the other
+        // takes over with the notes, before the next frame.
+        app.keyboard(Action::Select(notes))?;
+        assert_eq!(ready(&app), (false, false, false));
+        app.tick()?;
+        assert_eq!(ready(&app), (false, true, false));
+        // What each of them leaves alone keeps one meaning everywhere.
+        for (k, m) in [
+            (K::SPACE, Mod::NOMOD),
+            (K::HOME, Mod::NOMOD),
+            (K::R, Mod::NOMOD),
+            (K::L, Mod::NOMOD),
+            (K::S, Mod::NOMOD),
+            (K::G, Mod::NOMOD),
+            (K::NUM_1, Mod::NOMOD),
+            (K::NUM_3, Mod::NOMOD),
+            (K::F4, Mod::NOMOD),
+            (K::F11, Mod::NOMOD),
+            (K::Z, Mod::LCTRLMOD),
+            (K::Y, Mod::LCTRLMOD),
+            (K::S, Mod::LCTRLMOD),
+            (K::E, Mod::LCTRLMOD),
+            (K::B, Mod::LCTRLMOD),
+            (K::N, Mod::LCTRLMOD),
+        ] {
+            assert!(shortcut(k, m).is_some() || k == K::B);
+            assert_eq!(curve_key(k, m, false), None, "{k}");
+            assert_eq!(roll_key(k, m), None, "{k}");
+            assert_eq!(wave_key(k, m), None, "{k}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn clip_keys_leave_transport_file_and_page_keys_alone() {
+        use clip::{Key, Knob, Slices};
+        let none = Mod::NOMOD;
+        let (ctrl, shift, alt) = (Mod::LCTRLMOD, Mod::LSHIFTMOD, Mod::LALTMOD);
+        for (k, m) in [
+            (K::SPACE, none),
+            (K::HOME, none),
+            (K::R, none),
+            (K::L, none),
+            (K::S, none),
+            (K::G, none),
+            (K::NUM_1, none),
+            (K::NUM_3, none),
+            (K::F1, none),
+            (K::F12, none),
+            (K::S, ctrl),
+            (K::S, ctrl | shift),
+            (K::E, ctrl),
+            (K::E, ctrl | shift),
+            (K::Z, ctrl),
+            (K::Z, ctrl | shift),
+            (K::Y, ctrl),
+            (K::N, ctrl),
+            (K::O, ctrl),
+            (K::I, ctrl),
+            (K::B, ctrl),
+            (K::B, ctrl | shift),
+            (K::D, ctrl),
+            (K::F2, ctrl),
+            (K::F6, ctrl),
+        ] {
+            assert_eq!(wave_key(k, m), None, "{k} with {m:?}");
+        }
+        for (k, m, want) in [
+            (K::RIGHT, none, Key::Cursor(1)),
+            (K::LEFT, shift, Key::Extend(-1)),
+            (K::RIGHT, ctrl, Key::Nudge(1, false)),
+            (K::RIGHT, ctrl | shift, Key::Nudge(1, true)),
+            (K::UP, none, Key::Level(1, false)),
+            (K::UP, ctrl, Key::Knob(Knob::Pitch, 1, false)),
+            (K::DOWN, alt | shift, Key::Knob(Knob::Gain, -1, true)),
+            (K::LEFT, alt, Key::Trim(false, -1)),
+            (K::LEFT, alt | shift, Key::Trim(true, -1)),
+            (K::RETURN, none, Key::Add),
+            (K::DELETE, none, Key::Remove),
+            (K::TAB, shift, Key::Pick(-1)),
+            (K::HOME, ctrl, Key::Edge(false)),
+            (K::C, none, Key::Slice(Slices::Onsets)),
+            (K::C, alt, Key::Slice(Slices::Grid)),
+            (K::K, shift, Key::Kit(Slices::Markers)),
+            (K::W, shift, Key::Fit),
+            (K::Z, shift, Key::Normalize(true)),
+            (K::X, none, Key::Consolidate),
+            (K::F, Mod::NUMMOD, Key::Whole),
+        ] {
+            assert_eq!(wave_key(k, m), Some(want), "{k} with {m:?}");
         }
     }
 
