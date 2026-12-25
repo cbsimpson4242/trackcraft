@@ -1908,11 +1908,53 @@ impl Studio {
             }
             return Ok(());
         }
+        if !curved && auto::fixed(&self.now.session, owner, &param).is_none() {
+            // What a device or patch can follow while it plays is heard now.
+            // The rebuild below then finds nothing left to do.
+            self.param_live(owner, &param)?;
+        }
         let strip = matches!(param, Param::Volume | Param::Balance | Param::Mute);
         if strip && matches!(owner, Owner::Track(_)) {
             self.update_mix();
         } else {
             self.midi.rebuild_at = Some(Instant::now() + REST);
+        }
+        Ok(())
+    }
+
+    /// Hand the new value of a sound device or patch module to a running mix.
+    fn param_live(&self, owner: Owner, param: &Param) -> Result<()> {
+        use audio::routing::Place;
+        let Some(play) = self.play.as_ref().filter(|p| !p.done()) else {
+            return Ok(());
+        };
+        let s = &self.now.session;
+        match (owner, param) {
+            (Owner::Track(i), &Param::Node { node, param, .. }) => {
+                let n = s.tracks.get(i).and_then(|t| t.lane.modular.node(node));
+                if let Some(&v) = n.and_then(|n| n.params.get(param as usize)) {
+                    play.tweak(i, node, param as usize, v)?;
+                }
+            }
+            (_, &Param::Module { module, param, .. }) => {
+                let bus = |id| s.routing.buses.iter().position(|b| b.id == id);
+                let place = match owner {
+                    Owner::Track(i) => Some(Place::Track(i)),
+                    Owner::Bus(id) => bus(id).map(Place::Bus),
+                    _ => None,
+                };
+                let patch = match place {
+                    Some(Place::Track(i)) => s.tracks.get(i).map(|t| &t.lane.sound),
+                    Some(Place::Bus(i)) => Some(&s.routing.buses[i].effects),
+                    None => None,
+                };
+                let m = patch.and_then(|p| p.module(p.index_of(module)?));
+                let v = m.and_then(|m| m.params.get(param as usize));
+                if let (Some(place), Some(&v)) = (place, v) {
+                    play.set_sound(place, vec![(module, param as usize, v)]);
+                }
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -2112,6 +2154,10 @@ impl Studio {
                 if !self.live.running {
                     self.rebuild()?;
                     self.midi_settings()?;
+                } else {
+                    // Clips go on. Devices and patches have heard it already.
+                    self.patch_sync()?;
+                    self.sound_sync();
                 }
             }
         }

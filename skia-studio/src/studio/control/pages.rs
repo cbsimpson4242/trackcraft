@@ -590,8 +590,9 @@ impl Studio {
         let text = if learning { "Move a knob" } else { "Start" };
         all.push(tool(g, "Learn knob", text, learning));
         let slot = self.control.focus.slot % session::control::SLOTS;
+        let knob = |i| self.remote_on(&page.as_ref()?.0, i);
         for i in 0..session::control::SLOTS {
-            let (name, text) = match self.remote(i) {
+            let (name, text) = match knob(i) {
                 Some(r) => (r.name, r.text),
                 None => ("Empty".into(), "-".into()),
             };
@@ -600,7 +601,7 @@ impl Studio {
         }
         let e = "Edit knob";
         all.push(tool(e, "Knob", slot + 1, false));
-        let shown = self.remote(slot);
+        let shown = knob(slot);
         let name = shown.as_ref().map_or("None".into(), |r| r.name.clone());
         all.push(tool(e, "Parameter", name, false));
         all.push(tool(e, "Name", "Rename", false));

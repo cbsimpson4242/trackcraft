@@ -813,6 +813,266 @@ fn a_focused_control_goes_to_a_free_knob_of_its_device() -> Result<()> {
     Ok(())
 }
 
+/// A project whose first track has a sound with a device of this kind.
+fn racked(kind: audio::sound::Kind) -> Result<Studio> {
+    let mut a = Studio::new(None)?;
+    let mut p = audio::sound::Patch {
+        enabled: true,
+        ..Default::default()
+    };
+    p.insert(None, audio::sound::Module::new(kind))?;
+    a.now.session.tracks[0].lane.sound = p;
+    Ok(a)
+}
+/// A patch with one node of every kind there is.
+fn everything() -> Result<audio::modular::Patch> {
+    use crate::audio::modular as m;
+    let mut p = m::Patch {
+        enabled: true,
+        voices: 1,
+        ..Default::default()
+    };
+    for &kind in m::Kind::ALL.iter() {
+        p.add(m::Node::new(kind))?;
+    }
+    p.check()?;
+    Ok(p)
+}
+/// Each parameter of a place is on one knob, in order, under a page name of
+/// its own.
+fn covers(a: &Studio, place: Place, settings: usize) {
+    let s = &a.now.session;
+    let all = remote::params(s, 0, place);
+    assert_eq!(all.len(), settings, "{place:?}");
+    let pages = remote::pages(s, 0, place);
+    let slots = pages.iter().flat_map(|p| p.slots.iter().flatten());
+    let slots: Vec<_> = slots.map(|s| s.param.clone()).collect();
+    assert!(slots == all, "{place:?}: some settings have no knob");
+    for p in &all {
+        assert!(auto::info(s, Owner::Track(0), p).is_some(), "{p:?}");
+        assert!(auto::read(s, Owner::Track(0), p).is_some(), "{p:?}");
+    }
+    let mut names: Vec<_> = pages.iter().map(|p| &p.name).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), pages.len(), "{place:?}: names tell them apart");
+}
+
+#[test]
+fn knobs_reach_every_setting_of_every_device_and_module() -> Result<()> {
+    for kind in audio::sound::Kind::ALL {
+        let a = racked(kind)?;
+        let id = a.now.session.tracks[0].lane.sound.module(0).unwrap().id;
+        covers(&a, Place::Module(id), kind.specs().len());
+    }
+    let mut a = Studio::new(None)?;
+    let p = everything()?;
+    let settings = p.nodes.iter().map(|n| n.params.len()).sum();
+    a.now.session.tracks[0].lane.modular = p.clone();
+    covers(&a, Place::Patch, settings);
+    // The largest patch keeps pages of its own as well, and shows them before
+    // anybody has to wait.
+    let kinds = audio::modular::Kind::ALL.iter().cycle();
+    let mut big = p;
+    for &kind in kinds {
+        if big.add(audio::modular::Node::new(kind)).is_err() {
+            break;
+        }
+    }
+    let settings: usize = big.nodes.iter().map(|n| n.params.len()).sum();
+    assert!(settings > 1_024, "{settings}");
+    a.now.session.tracks[0].lane.modular = big;
+    covers(&a, Place::Patch, settings);
+    let places = remote::places(&a.now.session.tracks[0].lane);
+    let at = places.iter().position(|p| p.0 == Place::Patch).unwrap();
+    a.control.focus.device = at;
+    a.open_control(Kind::Remote)?;
+    let began = Instant::now();
+    for _ in 0..20 {
+        a.control_tools();
+    }
+    let each = began.elapsed() / 20;
+    println!("{settings} settings on remote pages in {each:.1?}");
+    assert!(cfg!(debug_assertions) || each < Duration::from_millis(16));
+    a.remote_choose(1)?;
+    assert!(a.now.session.tracks[0].lane.modular.valid());
+    Ok(())
+}
+
+#[test]
+fn every_device_and_module_can_be_moved_by_a_learned_control() -> Result<()> {
+    // One control for the last setting of every kind of device and module,
+    // found the way a person would: learned, then turned right up.
+    let mut r = Rig::new(Studio::new(None)?, &[("keys", "Keys")])?;
+    r.control.ports.setup_mut("keys").roles.surface = true;
+    r.tick()?;
+    for kind in audio::sound::Kind::ALL {
+        r.a.now = racked(kind)?.now.clone();
+        let id = r.now.session.tracks[0].lane.sound.module(0).unwrap().id;
+        let all = remote::params(&r.now.session, 0, Place::Module(id));
+        // A split has no settings of its own beyond where it splits.
+        let Some(param) = all.last().cloned() else {
+            continue;
+        };
+        r.learn(Owner::Track(0), param.clone(), 1)?;
+        r.send_from("keys", &[0xb0, 20, 60])?;
+        r.control.fresh = None;
+        let spot = r.mapping_spots()[0].clone();
+        r.mapping_change(&spot, |m| m.takeover = Takeover::Jump);
+        for (sent, want) in [(0, 0.), (127, 1.)] {
+            r.send_from("keys", &[0xb0, 20, sent])?;
+            near(at(&r, 0, &param), want);
+        }
+        assert!(r.now.session.tracks[0].lane.sound.valid(), "{kind:?}");
+    }
+    // The modules of a patch all at once, each on a number of its own.
+    let mut a = Studio::new(None)?;
+    a.now.session.tracks[0].lane.modular = everything()?;
+    let mut r = Rig::new(a, &[("keys", "Keys")])?;
+    r.control.ports.setup_mut("keys").roles.surface = true;
+    r.tick()?;
+    let all = remote::params(&r.now.session, 0, Place::Patch);
+    let mut firsts: Vec<Param> = vec![];
+    for p in all {
+        let node = |p: &Param| match p {
+            Param::Node { node, .. } => *node,
+            _ => unreachable!(),
+        };
+        let known = firsts.last().is_some_and(|x| node(x) == node(&p));
+        if !known && auto::fixed(&r.now.session, Owner::Track(0), &p).is_none() {
+            firsts.push(p);
+        }
+    }
+    assert!(firsts.len() > 100, "{}", firsts.len());
+    let mut bytes = vec![];
+    for (i, p) in firsts.iter().enumerate() {
+        let (high, low) = ((i >> 7) as u8 + 1, i as u8 & 127);
+        let from = Source {
+            port: "keys".into(),
+            channel: Some(0),
+            signal: Signal::Nrpn((high as u16) << 7 | low as u16),
+        };
+        let mut m = Mapping::new(from, Goal::Selected(p.clone()));
+        m.takeover = Takeover::Jump;
+        r.now.session.mappings.push(m);
+        for (cc, v) in [(99, high), (98, low), (6, 127), (38, 127)] {
+            bytes.extend([0xb0, cc, v]);
+        }
+    }
+    for part in bytes.chunks(12 * 20) {
+        r.send_from("keys", part)?;
+    }
+    for p in &firsts {
+        near(at(&r, 0, p), 1.);
+    }
+    assert!(r.now.session.tracks[0].lane.modular.valid());
+    Ok(())
+}
+
+/// What a control moves in a device or a patch is heard at once, and playback
+/// neither stops nor starts over for it.
+#[test]
+fn learned_controls_move_devices_and_patches_while_they_play() -> Result<()> {
+    use crate::audio::{modular, sound};
+    let mut a = racked(sound::Kind::Saturator)?;
+    a.now.session.tracks.truncate(2);
+    a.now.session.tracks[1].lane.modular = modular::Patch::preset(3);
+    let mut r = Rig::new(a, &[("keys", "Keys")])?;
+    r.control.ports.setup_mut("keys").roles.surface = true;
+    r.tick()?;
+    let module = remote::params(&r.now.session, 0, Place::Module(0));
+    let find = |all: &[Param], name: &str, track| {
+        let s = &r.now.session;
+        let named = |p: &&Param| auto::info(s, Owner::Track(track), p).unwrap().name == name;
+        all.iter().find(named).cloned()
+    };
+    let output = find(&module, "Output", 0).unwrap_or_else(|| module[module.len() - 1].clone());
+    let nodes = remote::params(&r.now.session, 1, Place::Patch);
+    let still = |p: &&Param| auto::fixed(&r.now.session, Owner::Track(1), p).is_none();
+    let node = nodes.iter().rev().find(still).unwrap().clone();
+    audio::routing::track_key(&mut r.now.session, 1)?;
+    let id = r.now.session.tracks[1].lane.routing.id;
+    for (cc, goal) in [
+        (20, Goal::Selected(output.clone())),
+        (21, Goal::Track(id, node.clone())),
+    ] {
+        let from = Source {
+            port: "keys".into(),
+            channel: None,
+            signal: Signal::Cc(cc),
+        };
+        let mut m = Mapping::new(from, goal);
+        m.takeover = Takeover::Jump;
+        r.now.session.mappings.push(m);
+    }
+    r.play()?;
+    r.run(9_600)?;
+    let began = r.a.play.as_ref().unwrap().performed();
+    for v in [0, 40, 90, 127] {
+        r.send_from("keys", &[0xb0, 20, v, 0xb0, 21, v])?;
+        r.run(960)?;
+    }
+    near(at(&r, 0, &output), 1.);
+    near(at(&r, 1, &node), 1.);
+    // Past the time after which an edit is handed over.
+    std::thread::sleep(Duration::from_millis(300));
+    r.run(960)?;
+    let now = r.a.play.as_ref().unwrap().performed();
+    assert_eq!(now - began, 5 * 960, "it went on without a restart");
+    let base = r.a.live.base.as_ref().unwrap();
+    assert_eq!(
+        base.tracks[0].lane.sound,
+        r.now.session.tracks[0].lane.sound
+    );
+    let patch = &r.now.session.tracks[1].lane.modular;
+    assert_eq!(&base.tracks[1].lane.modular, patch);
+    Ok(())
+}
+
+/// The focus of the newer pages is on a parameter, too: a point in the graph
+/// of a device, and a knob on the canvas of a patch.
+#[test]
+fn graphs_and_canvases_lend_their_focus_to_learning_and_to_pages() -> Result<()> {
+    let mut a = racked(audio::sound::Kind::EqPlus)?;
+    a.now.session.tracks[0].lane.modular = audio::modular::Patch::preset(0);
+    a.now.track = 0;
+    let mut r = Rig::new(a, &[("keys", "Keys")])?;
+    r.control.ports.setup_mut("keys").roles.notes = true;
+    r.tick()?;
+    let run = |r: &mut Rig, id: &str| {
+        let i = commands::registry().find(id).context("no such action")?;
+        r.perform(i)
+    };
+    run(&mut r, "go.device")?;
+    r.a.refresh_tools(740.);
+    r.tick()?;
+    r.panel.focus = None;
+    let (_, point) = r.focused_parameter().context("a point has the focus")?;
+    assert!(matches!(point, Param::Module { .. }));
+    run(&mut r, "control.learn")?;
+    r.send_from("keys", &[0xb0, 30, 10])?;
+    assert_eq!(r.now.session.mappings[0].to, Goal::Selected(point.clone()));
+    run(&mut r, "remote.take")?;
+    assert!(matches!(r.remote_place().unwrap().0, Place::Module(_)));
+
+    r.action(Action::Tab(Tab::Tools(11)))?;
+    r.panel.focus = None;
+    r.patch_key(patch::Key::Tab(1), false)?;
+    let mut steps = 0;
+    while r.focused_parameter().is_none() {
+        steps += 1;
+        ensure!(steps < 40, "no knob got the focus");
+        r.patch_key(patch::Key::Tab(1), false)?;
+    }
+    let (_, knob) = r.focused_parameter().context("a knob has the focus")?;
+    assert!(matches!(knob, Param::Node { .. }));
+    r.learn_focused()?;
+    r.send_from("keys", &[0xb0, 31, 10])?;
+    let last = r.now.session.mappings.last().unwrap();
+    assert_eq!(last.to, Goal::Selected(knob));
+    Ok(())
+}
+
 // ------------------------------------------------------------- MPE and notes
 
 #[test]

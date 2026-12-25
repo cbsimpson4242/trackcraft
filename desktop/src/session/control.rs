@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 
 /// Most mappings in one place.
 pub const MAX_MAPPINGS: usize = 1024;
-/// Controls on one page of remote controls, and most pages of one device.
+/// Controls on one page of remote controls, and most pages of one device. The
+/// largest patch has room for all of its settings.
 pub const SLOTS: usize = 8;
-pub const MAX_PAGES: usize = 128;
+pub const MAX_PAGES: usize = 4096;
 
 fn is_default<T: Default + PartialEq>(x: &T) -> bool {
     *x == T::default()

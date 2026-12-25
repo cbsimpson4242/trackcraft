@@ -428,7 +428,7 @@ fn controllers(r: &mut Rows) {
     r.add("remote.previous-page", &[], "Previous remote page", "Put the eight knobs on the page before", Call(|a| a.remote_turn(-1))).when(devices);
     r.add("remote.next-device", &[], "Next remote device", "Put the eight knobs on the next device of the track", Call(|a| a.remote_device(1))).when(devices);
     r.add("remote.previous-device", &[], "Previous remote device", "Put the eight knobs on the device before", Call(|a| a.remote_device(-1))).when(devices);
-    r.add("remote.take", &["Ctrl+Shift+A"], "Add focused control to remotes", "Put the control with the focus on a free knob of its device", Call(Studio::remote_take))
+    r.add("remote.take", &["Ctrl+Shift+R"], "Add focused control to remotes", "Put the control with the focus on a free knob of its device", Call(Studio::remote_take))
         .when(|a| recording_or_live(a).or_else(|| a.focused_parameter().is_none().then_some("Move the focus to a control with a parameter first")));
     r.add("control.learn", &["Ctrl+L"], "Learn focused control", "Bind the next knob that moves to the control with the focus", Call(Studio::learn_focused))
         .when(|a| a.focused_parameter().is_none().then_some("Move the focus to a control with a parameter first")

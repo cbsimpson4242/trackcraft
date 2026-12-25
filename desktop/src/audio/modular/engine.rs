@@ -1033,9 +1033,9 @@ impl Engine {
                         v.key = k;
                         v.target = pitch(k);
                         // It moves on to where that key's curves are.
-                        for lane in 0..5 {
+                        for (lane, &to) in feels.iter().enumerate() {
                             if (v.feel.bent | bent) & 1 << lane != 0 {
-                                v.feel.head(lane, feels[lane], SMOOTH * self.times);
+                                v.feel.head(lane, to, SMOOTH * self.times);
                             }
                         }
                         v.feel.bent = bent;

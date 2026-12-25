@@ -228,8 +228,11 @@ impl Studio {
     }
     /// What one of the eight knobs is on.
     pub(in crate::studio) fn remote(&self, i: usize) -> Option<Shown> {
-        let (mut page, ..) = self.remote_page()?;
-        let slot = page.slots.get_mut(i)?.take()?;
+        self.remote_on(&self.remote_page()?.0, i)
+    }
+    /// The same of a page that is at hand. A large patch has very many.
+    pub(super) fn remote_on(&self, page: &Page, i: usize) -> Option<Shown> {
+        let slot = page.slots.get(i)?.clone()?;
         self.shown(Owner::Track(self.now.track), slot.param, slot.name)
     }
     /// A parameter with its value, under this name or its own.
@@ -399,9 +402,10 @@ impl Studio {
             Ok(())
         })
     }
-    /// The parameter of the control with the keyboard focus.
+    /// The parameter with the keyboard focus: that of a control, of a point in
+    /// a device's graph, or of a setting on the patch canvas.
     pub(in crate::studio) fn focused_parameter(&self) -> Option<(Owner, Param)> {
-        self.parameter(Tool(self.panel.focus?))
+        self.focused()
     }
     /// Bind the next control that moves to the one with the keyboard focus.
     pub(in crate::studio) fn learn_focused(&mut self) -> Result<()> {
@@ -412,13 +416,9 @@ impl Studio {
     }
     /// Put the control with the keyboard focus on the page of its device.
     pub(in crate::studio) fn remote_take(&mut self) -> Result<()> {
-        let i = self
-            .panel
-            .focus
-            .context("Move the focus to a control first")?;
         let (owner, param) = self
-            .parameter(Tool(i))
-            .context("This control has no parameter")?;
+            .focused_parameter()
+            .context("Move the focus to a control with a parameter first")?;
         ensure!(
             owner == Owner::Track(self.now.track),
             "Only devices of the selected track have remote controls"
