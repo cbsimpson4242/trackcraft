@@ -5,9 +5,11 @@
 //! engine play the notes itself, with the same `Tone`. A sampler's source follows the rendered part of
 //! that WAV and is never reachable from outside the session file.
 use super::{
+    bank::{self, Bank},
     notefx::{Chain, Cue, Operators, Plan, Span},
     *,
 };
+use crate::audio::instruments::{self, Patch, Program, Score};
 use std::{
     collections::HashMap,
     io::{Seek, SeekFrom},
@@ -33,6 +35,15 @@ pub struct Expression {
     pub cents: i16,
     pub slide: i16,
     pub pressure: i8,
+    /// Brightness for instruments that have one, and how hard the key is
+    /// leaned on by the end. Omitted when unused, like the operators.
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub timbre: i8,
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub touch: i8,
+}
+fn nothing(x: &i8) -> bool {
+    *x == 0
 }
 impl Expression {
     pub(super) fn valid(self) -> bool {
@@ -40,6 +51,8 @@ impl Expression {
             && self.cents.unsigned_abs() <= 200
             && self.slide.unsigned_abs() <= 1200
             && self.pressure.unsigned_abs() <= 100
+            && self.timbre.unsigned_abs() <= 100
+            && (0..=100).contains(&self.touch)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -62,6 +75,8 @@ pub enum Instrument {
     Synth,
     Drums,
     Sampler,
+    /// One of the collection, with its settings in `Sequence::patch`.
+    Patch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +119,8 @@ pub struct Sequence {
     /// Leave the project's groove out.
     #[serde(default, skip_serializing_if = "is_false")]
     pub straight: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<Box<Patch>>,
 }
 pub(super) fn is_false(x: &bool) -> bool {
     !x
@@ -129,7 +146,37 @@ impl Sequence {
             fx: Chain::default(),
             seed: 0,
             straight: false,
+            patch: None,
         }
+    }
+    /// Notes are hits on pads or drum keys.
+    pub fn percussive(&self) -> bool {
+        let kit = |p: &Patch| p.kind == instruments::Kind::Drums;
+        self.instrument == Instrument::Drums || self.patch.as_deref().is_some_and(kit)
+    }
+    /// Play these notes with another instrument.
+    pub fn play_with(&mut self, patch: Patch) {
+        self.instrument = Instrument::Patch;
+        self.patch = Some(Box::new(patch));
+    }
+    /// The program that plays this track, or None for the older instruments.
+    pub(crate) fn program(&self, bank: &Bank) -> Result<Option<Program>> {
+        let Some(patch) = self.patch.as_deref().filter(|_| self.collected()) else {
+            return Ok(None);
+        };
+        Program::new(patch, bank::waves(bank)?, self.seed, self.bpm).map(Some)
+    }
+    /// How long a note of this track's instrument can ring after its key, and
+    /// whether that instrument recalls notes that are silent already.
+    pub(super) fn ring(&self, voice: Voice, bank: &Bank) -> Result<(u64, bool)> {
+        Ok(match self.program(bank)? {
+            Some(p) => (p.tail(), p.recalls()),
+            // Only the settings count. No sampler rings on past its source.
+            None => (Tone::new(self, voice, &[]).ring(), false),
+        })
+    }
+    fn collected(&self) -> bool {
+        self.instrument == Instrument::Patch
     }
     /// A one-bar pattern as a sequence that sounds the same.
     pub fn from_bar(bpm: u32, notes: &[(u8, u8, u8)]) -> Self {
@@ -182,6 +229,7 @@ impl Sequence {
                 .sample
                 .is_none_or(|s| (1..=MAX_SAMPLE).contains(&s.len) && s.root < 128)
             && (self.instrument != Instrument::Sampler || self.sample.is_some())
+            && self.collected() == self.patch.is_some()
             && self.fx.valid()
     }
     /// Sort, and fold notes that attack the same key at the same time.
@@ -308,6 +356,16 @@ pub(crate) struct Strike {
     inside: bool,
     pub key: u8,
     gain: f32,
+    /// A live bend: frames gained so far, more per frame, and since when.
+    bend: (f64, f64, u64),
+}
+impl Strike {
+    /// Bend by so many semitones from a frame on.
+    pub fn bend(&mut self, at: u64, semitones: f32) {
+        let (gained, rate, since) = self.bend;
+        let gained = gained + (at - since) as f64 * rate;
+        self.bend = (gained, 2f64.powf(semitones as f64 / 12.) - 1., at);
+    }
 }
 
 fn noise(i: u64, key: u8) -> f32 {
@@ -318,7 +376,7 @@ fn noise(i: u64, key: u8) -> f32 {
 }
 
 // Exponential decay rate per second for General MIDI percussion keys.
-fn decay(key: u8) -> f32 {
+pub(crate) fn decay(key: u8) -> f32 {
     match key {
         35 | 36 => 11.,
         37 | 42 | 44 => 60.,
@@ -328,7 +386,7 @@ fn decay(key: u8) -> f32 {
         _ => 9.,
     }
 }
-fn drum(key: u8, i: u64) -> f32 {
+pub(crate) fn drum(key: u8, i: u64) -> f32 {
     use std::f32::consts::TAU;
     let t = i as f32 / RATE as f32;
     let hiss = || (noise(i + 1, key) - noise(i, key)) * 0.5;
@@ -395,7 +453,7 @@ impl<'a> Tone<'a> {
             .gate
             .saturating_add(if s.inside { 0 } else { self.release });
         match self.kind {
-            Instrument::Synth => end,
+            Instrument::Synth | Instrument::Patch => end,
             Instrument::Drums => s.start + (RATE as f32 * 7. / decay(s.key) * self.stretch) as u64,
             Instrument::Sampler => {
                 let frames = (self.source.len() / 2) as f64;
@@ -413,6 +471,7 @@ impl<'a> Tone<'a> {
             inside: self.inside && self.kind != Instrument::Drums && cue.until.is_some(),
             key: cue.key,
             gain: cue.velocity as f32 / 127.,
+            bend: (0., 0., cue.frame),
         };
         // A fade inside the note has to know where the note will end.
         if let Some(until) = cue.until.filter(|_| s.inside) {
@@ -443,6 +502,10 @@ impl<'a> Tone<'a> {
             let t = (i as f64 / duration).min(1.);
             // Integral of a linear frequency ramp. Sustain the final pitch on release.
             let time = tuning * (i as f64 * (1. + bend * t) - 0.5 * duration * bend * t * t);
+            let time = match s.bend {
+                (0., 0., _) => time,
+                (gained, rate, since) => time + gained + (at - since) as f64 * rate,
+            };
             let mut env = s.gain;
             if !s.inside || s.stop < s.gate {
                 env *= ((s.stop - at) as f32 / 48.).min(1.);
@@ -614,13 +677,100 @@ fn blocks(
     out
 }
 
-fn render(name: String, seq: Sequence, voice: Voice, swing: u8, source: &[f32]) -> Result<Track> {
-    let strikes = strikes(&seq, voice, swing, source)?;
+/// What a sequence renders: strikes of the older instruments, or a score.
+enum Part {
+    Classic(Vec<Strike>),
+    Score(Box<Program>, Score),
+}
+struct Work<'a> {
+    seq: &'a Sequence,
+    voice: Voice,
+    source: &'a [f32],
+    part: Part,
+}
+impl<'a> Work<'a> {
+    fn new(
+        seq: &'a Sequence,
+        voice: Voice,
+        swing: u8,
+        source: &'a [f32],
+        bank: &Bank,
+    ) -> Result<Self> {
+        let part = match seq.program(bank)? {
+            None => Part::Classic(strikes(seq, voice, swing, source)?),
+            Some(p) => {
+                ensure!(
+                    seq.valid()
+                        && swing <= 60
+                        && source.len() as u64 == seq.sample.map_or(0, |s| s.len) * 2,
+                    "Choose valid sequence settings"
+                );
+                let score = Score::new(&p, &events(seq, swing), seq.frames());
+                ensure!(
+                    score.work() <= MAX_WORK,
+                    "Too many long notes for one track. Split them over several tracks"
+                );
+                Part::Score(Box::new(p), score)
+            }
+        };
+        Ok(Self {
+            seq,
+            voice,
+            source,
+            part,
+        })
+    }
+    /// Render between two frames, writing samples in order.
+    fn run(&self, span: (u64, u64), mut write: impl FnMut(f32) -> Result<()>) -> Result<()> {
+        match &self.part {
+            Part::Classic(all) => synthesize(self.seq, self.voice, self.source, all, span, write),
+            Part::Score(p, score) => score.render(p, span, |block| {
+                block.iter().flatten().try_for_each(|x| write(*x))
+            }),
+        }
+    }
+    /// The stretch where two of the same kind can differ.
+    fn change(&self, next: &Self) -> Option<(u64, u64)> {
+        match (&self.part, &next.part) {
+            (Part::Score(_, a), Part::Score(_, b)) => a.change(b),
+            (Part::Classic(a), Part::Classic(b)) => changed(a, b),
+            _ => Some((0, next.seq.frames())),
+        }
+    }
+}
+/// The notes as written, for an instrument of the collection.
+fn events(seq: &Sequence, swing: u8) -> Vec<instruments::Event> {
+    let mut out = vec![];
+    let total = seq.frames();
+    let sections = Session::default().sections().into();
+    Plan::written(seq, swing, sections)
+        .pass(Span {
+            start: 0,
+            from: 0,
+            to: total,
+            cycle: 0,
+            straight: true,
+            song: Default::default(),
+        })
+        .advance(total, |cue| {
+            out.push(instruments::Event::of(&cue, 0, cue.frame))
+        });
+    out.sort_by_key(instruments::Event::order);
+    out
+}
+
+fn render(
+    name: String,
+    seq: Sequence,
+    voice: Voice,
+    swing: u8,
+    source: &[f32],
+    bank: Bank,
+) -> Result<Track> {
+    let work = Work::new(&seq, voice, swing, source, &bank)?;
     let total = seq.frames();
     let mut t = create(name, |out| {
-        synthesize(&seq, voice, source, &strikes, (0, total), |x| {
-            Ok(out.write_sample(x)?)
-        })?;
+        work.run((0, total), |x| Ok(out.write_sample(x)?))?;
         for &x in source {
             out.write_sample(x)?;
         }
@@ -630,28 +780,13 @@ fn render(name: String, seq: Sequence, voice: Voice, swing: u8, source: &[f32]) 
     t.lane.voice = voice;
     t.lane.swing = swing;
     t.lane.sequence = Some(seq);
+    t.bank = bank;
     Ok(t)
 }
-
-/// Media for changed notes under the same settings: a copy of the old render
-/// with only the affected blocks rendered again. The samples are the same as
-/// from a full render. None if no change can be heard.
-fn patch(
-    old: &Media,
-    before: &Sequence,
-    after: &Sequence,
-    voice: Voice,
-    swing: u8,
-    source: &[f32],
-) -> Result<Option<Media>> {
-    let total = after.frames();
-    let (was, now) = (
-        strikes(before, voice, swing, source)?,
-        strikes(after, voice, swing, source)?,
-    );
-    // Both lists are in order of attack, so one pass finds what differs.
+/// Where two lists in order of attack differ.
+fn changed(was: &[Strike], now: &[Strike]) -> Option<(u64, u64)> {
     let (mut i, mut j) = (0, 0);
-    let (mut from, mut to) = (total, 0);
+    let (mut from, mut to) = (u64::MAX, 0);
     let order = |s: &Strike| (s.start, s.key);
     while i < was.len() || j < now.len() {
         let s = match (was.get(i), now.get(j)) {
@@ -671,6 +806,27 @@ fn patch(
         };
         (from, to) = (from.min(s.start), to.max(s.stop));
     }
+    (from < to).then_some((from, to))
+}
+
+/// Media for changed notes under the same settings: a copy of the old render
+/// with only the affected blocks rendered again. The samples are the same as
+/// from a full render. None if no change can be heard.
+fn patch(
+    old: &Media,
+    before: &Sequence,
+    after: &Sequence,
+    voice: Voice,
+    swing: u8,
+    source: &[f32],
+    bank: &Bank,
+) -> Result<Option<Media>> {
+    let total = after.frames();
+    let was = Work::new(before, voice, swing, source, bank)?;
+    let now = Work::new(after, voice, swing, source, bank)?;
+    let Some((from, to)) = was.change(&now) else {
+        return Ok(None);
+    };
     let from = from / BLOCK * BLOCK;
     let to = to.next_multiple_of(BLOCK).min(total);
     if to <= from {
@@ -691,7 +847,7 @@ fn patch(
     let mut peaks = old.peaks.clone();
     const { assert!(BLOCK.is_multiple_of(PEAK as u64)) };
     let (mut at, mut peak) = (from as usize * 2, 0f32);
-    synthesize(after, voice, source, &now, (from, to), |x| {
+    now.run((from, to), |x| {
         ensure!(x.is_finite(), "Non-finite sample in audio");
         out.write_all(&x.to_le_bytes())?;
         peak = peak.max(x.abs());
@@ -717,6 +873,7 @@ fn patch(
         frames: old.frames,
         peaks,
         _scratch: Some(temp.into_temp_path()),
+        loaded: Default::default(),
     }))
 }
 
@@ -744,14 +901,14 @@ impl Track {
         if self.lane.sequence.is_none() {
             // A classic pattern becomes a sequence, as with any longer edit.
             let name = self.lane.name.clone();
-            self.media = render(name, after.clone(), voice, swing, &source)?.media;
+            self.media = render(name, after.clone(), voice, swing, &source, vec![])?.media;
         } else {
-            let strikes = strikes(&after, voice, swing, &source)?;
+            let work = Work::new(&after, voice, swing, &source, &self.bank)?;
             // Notes that rang into the old end may now ring on past it.
             let cut = old.saturating_sub(480) / BLOCK * BLOCK;
             let span = (cut, after.frames());
             let media = launcher::splice(&self.media, cut, |write| {
-                synthesize(&after, voice, &source, &strikes, span, &mut *write)?;
+                work.run(span, &mut *write)?;
                 source.iter().try_for_each(|x| write(*x))
             })?;
             self.media = Arc::new(media);
@@ -770,7 +927,12 @@ pub fn sequence_track(
     swing: u8,
     source: &[f32],
 ) -> Result<Track> {
-    render(name, seq, voice, swing, source)
+    render(name, seq, voice, swing, source, vec![])
+}
+/// A track for an instrument of the collection, with its samples.
+pub fn instrument_track(name: String, seq: Sequence, swing: u8, bank: Bank) -> Result<Track> {
+    ensure!(seq.collected(), "Choose an instrument first");
+    render(name, seq, Voice::Sine, swing, &[], bank)
 }
 
 pub(crate) fn read_frames(path: &Path, from: u64, len: u64) -> Result<Vec<f32>> {
@@ -863,11 +1025,44 @@ impl Session {
         voice: Voice,
         swing: u8,
     ) -> Result<()> {
+        self.rewrite(track, seq, voice, swing, None)
+    }
+    /// Change the instrument together with its samples. Samples that nothing
+    /// plays any more are left out.
+    pub fn reinstrument(&mut self, track: usize, mut seq: Sequence, mut bank: Bank) -> Result<()> {
+        let t = self.tracks.get(track).context("Select a sequence track")?;
+        let (voice, swing) = (t.lane.voice, t.lane.swing);
+        match &mut seq.patch {
+            Some(p) => {
+                let used = p.compact();
+                bank = used
+                    .iter()
+                    .map(|&i| bank.get(i as usize).cloned().context("Missing sample"))
+                    .collect::<Result<_>>()?;
+            }
+            None => bank.clear(),
+        }
+        self.rewrite(track, seq, voice, swing, Some(bank))
+    }
+    fn rewrite(
+        &mut self,
+        track: usize,
+        seq: Sequence,
+        voice: Voice,
+        swing: u8,
+        bank: Option<Bank>,
+    ) -> Result<()> {
         let t = self
             .tracks
             .get_mut(track)
             .context("Select a sequence track")?;
         let previous = t.sequence()?;
+        let same = |b: &Bank| {
+            b.len() == t.bank.len() && b.iter().zip(&t.bank).all(|(a, b)| Arc::ptr_eq(a, b))
+        };
+        let bank = bank.filter(|b| !same(b));
+        let fresh = bank.is_some();
+        let bank = bank.unwrap_or_else(|| t.bank.clone());
         ensure!(
             seq.sample.map(|s| s.len) == previous.sample.map(|s| s.len),
             "Create a new sampler track to change its source"
@@ -881,22 +1076,24 @@ impl Session {
         let settings = |s: &Sequence| Sequence {
             notes: vec![],
             fx: Chain::default(),
-            seed: 0,
+            // Only instruments of the collection make use of the seed.
+            seed: if s.collected() { s.seed } else { 0 },
             straight: false,
             ..s.clone()
         };
         if t.lane.sequence.is_some()
+            && !fresh
             && (t.lane.voice, t.lane.swing) == (voice, swing)
             && settings(&previous) == settings(&seq)
         {
-            if let Some(media) = patch(&t.media, &previous, &seq, voice, swing, &source)? {
+            if let Some(media) = patch(&t.media, &previous, &seq, voice, swing, &source, &bank)? {
                 t.media = Arc::new(media);
             }
             t.lane.sequence = Some(seq);
             return Ok(());
         }
         let old = t.source_frames();
-        let next = render(t.lane.name.clone(), seq, voice, swing, &source)?;
+        let next = render(t.lane.name.clone(), seq, voice, swing, &source, bank)?;
         let new = next.lane.clips[0].len;
         let mut starts: Vec<_> = t.lane.clips.iter().map(|c| c.start).collect();
         starts.sort_unstable();
@@ -927,6 +1124,7 @@ impl Session {
                 .and_then(|c| refit(c, old, new, MAX_FRAMES - c.end()));
         }
         t.media = next.media;
+        t.bank = next.bank;
         t.lane.sequence = next.lane.sequence;
         t.lane.notes.clear();
         t.lane.voice = voice;
@@ -935,6 +1133,8 @@ impl Session {
     }
 }
 
+#[cfg(test)]
+mod compat;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1133,7 +1333,7 @@ mod tests {
                 seq.tidy();
                 let before = s.tracks[0].sequence()?;
                 let old = &s.tracks[0].media;
-                assert!(patch(old, &before, &seq, Voice::Saw, 35, source)?.is_some());
+                assert!(patch(old, &before, &seq, Voice::Saw, 35, source, &vec![])?.is_some());
                 s.resequence(0, seq.clone(), Voice::Saw, 35)?;
                 let full = sequence_track("Seq".into(), seq.clone(), Voice::Saw, 35, source)?;
                 assert!(bytes(&s.tracks[0])? == bytes(&full)?, "{kind:?}");

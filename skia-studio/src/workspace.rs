@@ -9,6 +9,8 @@ use std::borrow::Cow;
 
 #[path = "workspace/curve.rs"]
 mod curve;
+#[path = "workspace/instrument.rs"]
+mod instrument;
 #[path = "workspace/launcher.rs"]
 mod launcher;
 #[path = "workspace/roll.rs"]
@@ -210,9 +212,24 @@ fn drum_name(key: u8) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// What a key of this track strikes, if its instrument has names for them.
+fn hit_name(t: &Track, key: u8) -> Option<String> {
+    let s = t.lane.sequence.as_ref()?;
+    match &s.patch {
+        Some(p) => p.pad_of(key).and_then(|i| p.pad_name(i)),
+        None if s.percussive() => drum_name(key).map(String::from),
+        None => None,
+    }
+}
+/// The instrument from the collection that this track plays.
+fn collected(t: &Track) -> Option<&'static str> {
+    let patch = t.lane.sequence.as_ref()?.patch.as_ref()?;
+    Some(patch.kind.name())
+}
 /// What plays this lane's notes. None for a plain audio lane.
 fn instrument(t: &Track) -> Option<Instrument> {
     match &t.lane.sequence {
+        Some(s) if s.percussive() => Some(Instrument::Drums),
         Some(s) => Some(s.instrument),
         None => (!t.lane.notes.is_empty()).then_some(Instrument::Synth),
     }
@@ -1539,7 +1556,7 @@ fn clip(
             match score.kind {
                 // Drums are struck, so only the attack carries meaning.
                 Instrument::Drums => d.rect(x, ny, nw.min(3.), nh, 0., ink),
-                Instrument::Synth => d.rect(x, ny, nw, nh, 1., ink),
+                Instrument::Synth | Instrument::Patch => d.rect(x, ny, nw, nh, 1., ink),
                 // Sampler notes show a bright trigger and a softer body.
                 Instrument::Sampler => {
                     d.rect(x, ny, nw, nh, 1., mix(body, ink, 0.7));
@@ -1569,6 +1586,7 @@ fn clip(
             Some(Instrument::Drums) => "Drums",
             Some(Instrument::Sampler) => "Sampler",
             Some(Instrument::Synth) => "Synth",
+            Some(Instrument::Patch) => collected(t).unwrap_or(""),
             None => "",
         };
         let name = fit(d, &name, size, max);
@@ -1689,7 +1707,15 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     let name = fit_bold(d, &t.lane.name, 13., SIDE - 24.);
     d.bold(12., y + 21., 13., &name, TEXT);
     let mut kind = match instrument(t) {
-        None => format!("Track {}, audio", i + 1),
+        _ if collected(t).is_some() => {
+            let name = collected(t).unwrap_or_default();
+            let name = match name {
+                "FM synth" => name.into(),
+                _ => name.to_lowercase(),
+            };
+            format!("Track {}, {name}", i + 1)
+        }
+        Some(Instrument::Patch) | None => format!("Track {}, audio", i + 1),
         Some(Instrument::Drums) => format!("Track {}, drum kit", i + 1),
         Some(Instrument::Sampler) => format!("Track {}, sampler", i + 1),
         Some(Instrument::Synth) => {
@@ -1887,6 +1913,11 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
     match page {
         LAUNCHER => return launcher::draw(d, v, w, y, h),
         CURVE => return curve::draw(d, v, w, y, h),
+        MIDI if !v.tools.is_empty() => {
+            if let Some(s) = &v.instrument {
+                return instrument::draw(d, v, s, w, y, h);
+            }
+        }
         _ => {}
     }
     if v.tools.is_empty() {
@@ -1903,6 +1934,17 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         empty(d, w, y, h, &format!("{name} has no controls here"), body);
         return;
     }
+    cards(d, v, w, y, h);
+}
+/// Height of a control and of the cards that hold them.
+fn row_height(v: &View<'_>, h: f32) -> (f32, f32) {
+    let count = |t: &Tool| v.tools.iter().filter(|o| o.group == t.group).count();
+    let rows = v.tools.iter().map(count).max().unwrap_or(4).max(4) as f32;
+    let row = ((h - 48.) / rows).min(48.);
+    (row, rows * row + 32.)
+}
+/// The controls of a page over a width that starts at the left edge.
+fn cards(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     // Consecutive tools with one heading share a card, keeping their indices.
     let mut groups: Vec<Vec<(usize, &Tool)>> = vec![];
     for (i, tool) in v.tools.iter().enumerate() {
@@ -1913,10 +1955,7 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
     }
     let n = groups.len() as f32;
     let cw = ((w - 24. - 10. * (n - 1.)) / n).min(360.);
-    let (y, h) = (y + 8., h - 16.);
-    let rows = groups.iter().map(Vec::len).max().unwrap_or(4).max(4) as f32;
-    let row = ((h - 32.) / rows).min(48.);
-    let h = rows * row + 32.;
+    let (y, (row, h)) = (y + 8., row_height(v, h));
     for (g, group) in groups.iter().enumerate() {
         let x = 12. + g as f32 * (cw + 10.);
         card(d, x, y, cw, h, group[0].1.group);
@@ -2514,6 +2553,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             },
             Action::Roll(part) => roll::describe(v, part),
             Action::Grid(part) => launcher::describe(v, part),
+            Action::Cell(i) => instrument::describe(v, i),
             a => hint(a).into(),
         };
         let text = fit(d, &text, 11., w * 0.55 - 150.);

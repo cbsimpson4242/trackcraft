@@ -5,14 +5,21 @@
 //! built-in instruments play them from the track's rendered audio. All others
 //! go through `Live`, which feeds hosted, modular and built-in instruments from
 //! the same passes.
-use super::{deck::Ramp, *};
+use super::{
+    deck::Ramp,
+    instruments::{Act, Host, Program, LAST},
+    *,
+};
 use session::{
     launcher::{Round, BLEND},
     notefx::{Cue, Part, Pass, Plan, Song, Span},
     sequence::{read_frames, Sequence, Strike, Tone},
     Clip, MAX_FRAMES,
 };
-use std::collections::HashMap;
+use std::{
+    cmp::Reverse,
+    collections::{BinaryHeap, HashMap},
+};
 pub type Event = (u16, u8, u8);
 /// Most note events one block may carry to an instrument.
 const CROWD: usize = 2048;
@@ -248,7 +255,13 @@ struct Running {
     /// None once something else was launched in its place.
     source: Option<Source>,
     serial: u32,
+    /// The span it began with.
+    material: Span,
     player: Arc<Player>,
+    /// Where it sounds, for an instrument of the collection.
+    stage: Option<u32>,
+    /// Without a stage, everything that sounds. Otherwise the keys that are
+    /// down, for whoever else listens to the track's notes.
     voices: Vec<Voice>,
     /// Clips with fades, which the built-in instruments follow, and what their
     /// places are counted from.
@@ -268,11 +281,90 @@ struct Player {
     seq: Sequence,
     voice: session::Voice,
     source: Vec<f32>,
+    /// Plays instead, for an instrument of the collection, with its samples.
+    program: Option<Program>,
+    bank: session::bank::Bank,
 }
 impl Player {
+    /// Whether both sound the same, apart from the knobs of an instrument of
+    /// the collection if `knobs` is set.
+    fn same(&self, other: &Self, knobs: bool) -> bool {
+        let part = |s: &Sequence| Sequence {
+            patch: s.patch.clone().filter(|_| !knobs),
+            notes: vec![],
+            ..s.clone()
+        };
+        let mut banks = self.bank.iter().zip(&other.bank);
+        self.voice == other.voice
+            && self.bank.len() == other.bank.len()
+            && banks.all(|(a, b)| Arc::ptr_eq(a, b))
+            && part(&self.seq) == part(&other.seq)
+    }
     fn tone(&self) -> Tone<'_> {
         Tone::new(&self.seq, self.voice, &self.source)
     }
+}
+/// Voices of one instrument of the collection, which the passes on it share:
+/// they steal and choke each other, and glide from one to the next.
+///
+/// A pass that is joined in the middle gets a stage of its own, with whatever
+/// it has struck before. So does everything after a point where all that
+/// played fell silent for something else. A printed performance has the same
+/// points, so that its voices are shared in the same way.
+struct Stage {
+    id: u32,
+    /// Its first frame on the clock below.
+    since: u64,
+    /// Its passes had to make way, and nothing else starts here.
+    over: bool,
+    host: Host,
+    /// Up to the end of this block.
+    events: Vec<instruments::Event>,
+    /// What came before a frame where it is joined.
+    past: Option<(u64, Vec<instruments::Event>)>,
+}
+/// Levels of a pass over one block, where they are not one.
+type Levels = Vec<(u32, [f32; BLOCK])>;
+impl Stage {
+    fn render(&mut self, base: u64, out: &mut [[f32; 2]], levels: &Levels) {
+        self.events.sort_by_key(instruments::Event::order);
+        let mut next = self.events.iter().peekable();
+        let mut from = 0;
+        while from < out.len() {
+            let now = base + from as u64;
+            if let Some((at, mut past)) = self.past.take_if(|p| p.0 <= now) {
+                past.sort_by_key(instruments::Event::order);
+                self.host.chase(&past, at);
+            }
+            while let Some(e) = next.next_if(|e| e.at <= now) {
+                self.host.event(e);
+            }
+            let join = self.past.as_ref().map(|p| p.0);
+            let to = next.peek().map(|e| e.at).into_iter().chain(join);
+            let to = to
+                .map(|at| (at - base) as usize)
+                .fold(out.len(), usize::min);
+            let level = |tag: u32, i: usize| {
+                let mine = levels.iter().find(|l| l.0 == tag);
+                mine.map_or(1., |l| l.1[from + i])
+            };
+            let shape: &dyn Fn(u32, usize) -> f32 = &level;
+            let shape = (!levels.is_empty()).then_some(shape);
+            self.host.render(&mut out[from..to], shape);
+            from = to;
+        }
+        self.host.program.finish(out);
+        let done = self.events.len() - next.count();
+        self.events.drain(..done);
+    }
+    fn idle(&self) -> bool {
+        self.events.is_empty() && self.past.is_none() && self.host.sounding() == 0
+    }
+}
+/// The events of one stage.
+fn told(stages: &mut [Stage], id: Option<u32>) -> Option<&mut Vec<instruments::Event>> {
+    let stage = stages.iter_mut().find(|s| Some(s.id) == id);
+    stage.map(|s| &mut s.events)
 }
 struct Live {
     plan: Plan,
@@ -282,6 +374,10 @@ struct Live {
     /// Finds the parts of a clip by its start on the timeline and the frame
     /// where its source would start.
     index: HashMap<(u64, i64), Vec<usize>>,
+    /// The last frame before each part where a stage begins, or zero.
+    turns: Vec<u64>,
+    /// In order of their first frames. The last one is where new passes go.
+    stages: Vec<Stage>,
     running: Vec<Running>,
     serial: u32,
     /// Frames a finished pass can still be heard.
@@ -321,12 +417,22 @@ impl Live {
             Some(x) => read_frames(&t.media.path, seq.frames(), x.len)?,
             None => vec![],
         };
+        let program = match hosted {
+            true => None,
+            false => seq.program(&t.bank)?,
+        };
         let player = Player {
             voice: t.lane.voice,
             seq,
             source,
+            program,
+            bank: t.bank.clone(),
         };
-        let ring = if hosted { 0 } else { player.tone().ring() };
+        let ring = match &player.program {
+            _ if hosted => 0,
+            Some(p) => p.tail(),
+            None => player.tone().ring(),
+        };
         let parts = Plan::parts(&t.lane.clips);
         let mut index = HashMap::new();
         for (i, p) in parts.iter().enumerate().filter(|(_, p)| !p.silent) {
@@ -340,8 +446,10 @@ impl Live {
             plan,
             player: Arc::new(player),
             hosted,
+            turns: Self::turns(&parts),
             parts,
             index,
+            stages: vec![],
             running: vec![],
             serial: 0,
             jumped: false,
@@ -353,12 +461,34 @@ impl Live {
             cues: vec![],
         })
     }
+    /// Where an arrangement needs new stages: where a part is joined in the
+    /// middle, and where the parts before were made to fall silent.
+    fn turns(parts: &[Part]) -> Vec<u64> {
+        let (mut turn, mut ahead) = (0, BinaryHeap::<Reverse<u64>>::new());
+        let mut out = vec![];
+        for p in parts {
+            if !p.silent {
+                while let Some(&Reverse(at)) = ahead.peek().filter(|h| h.0 <= p.begin) {
+                    ahead.pop();
+                    turn = at.max(turn);
+                }
+                if p.begin as i64 > p.start {
+                    turn = p.begin;
+                }
+                let hush = p.turn.hush.map(|h| (p.start + h as i64).max(0) as u64);
+                ahead.extend(hush.map(Reverse));
+            }
+            out.push(turn);
+        }
+        out
+    }
     fn begin(&mut self, start: u64, jump: bool) {
         if let Some(next) = self.next.take() {
             self.replace(*next, start + EPOCH);
         }
         if jump {
             self.running.clear();
+            self.stages.clear();
             self.owners = [None; 128];
             self.loose = None;
             self.turned = None;
@@ -368,15 +498,31 @@ impl Live {
     /// Go on with another version of the notes. What plays now is started
     /// again in the state it would have here, and both cross over.
     fn replace(&mut self, mut next: Self, at: u64) {
-        let voice = |l: &Self| l.player.voice;
-        if self.plan.same(&next.plan)
-            && self.player.seq == next.player.seq
-            && voice(self) == voice(&next)
-        {
-            (self.parts, self.index) = (next.parts, next.index);
-            return;
+        if self.plan.same(&next.plan) {
+            let same = self.player.same(&next.player, false);
+            // Voices go on when only knobs were turned.
+            let tuned = !same
+                && self.player.same(&next.player, true)
+                && match (&next.player.program, self.stages.last_mut()) {
+                    (Some(p), Some(last)) => last.host.tune(p),
+                    (p, _) => p.is_some(),
+                };
+            if tuned {
+                for s in self.stages.iter_mut().rev().skip(1) {
+                    if let Some(p) = &next.player.program {
+                        s.host.tune(p);
+                    }
+                }
+                (self.player, self.reach) = (next.player.clone(), next.reach);
+            }
+            if same || tuned {
+                (self.parts, self.index) = (next.parts, next.index);
+                self.turns = next.turns;
+                return;
+            }
         }
         next.running = std::mem::take(&mut self.running);
+        next.stages = std::mem::take(&mut self.stages);
         (next.serial, next.owners) = (self.serial, self.owners);
         (next.jumped, next.arranged) = (self.jumped, self.arranged);
         let mut loose = [false; 128];
@@ -386,12 +532,16 @@ impl Live {
                 continue;
             }
             (r.pass, r.fall) = (None, r.fall.or(Some((at, true))));
+            if let Some(events) = told(&mut next.stages, r.stage) {
+                events.push(r.drop(at));
+            }
             for (key, owner) in next.owners.iter_mut().enumerate() {
                 if owner.is_some_and(|o| o.0 == r.serial) {
                     (loose[key], *owner) = (true, None);
                 }
             }
         }
+        next.stages.iter_mut().for_each(|s| s.over = true);
         next.loose = Some(loose);
         next.turned = Some((at, true));
         *self = next;
@@ -425,8 +575,9 @@ impl Live {
                 continue;
             }
             if joins.is_some() && r.end > at + 1 {
-                r.advance(at, Some(&mut self.cues));
-                r.fade(at, false, &mut self.cues);
+                let events = told(&mut self.stages, r.stage);
+                r.advance(at, Some(&mut self.cues), events);
+                r.fade(at, false, &mut self.cues, &mut self.stages);
             } else if let Some(pass) = r.pass.as_mut().filter(|_| r.end > at) {
                 pass.close(at);
             }
@@ -498,7 +649,7 @@ impl Live {
                 for r in &mut self.running {
                     if r.source.is_some() && r.end > at + 1 {
                         r.source = None;
-                        r.fade(at, true, &mut self.cues);
+                        r.fade(at, true, &mut self.cues, &mut self.stages);
                         old = true;
                     }
                 }
@@ -538,6 +689,45 @@ impl Live {
         let mut all = self.running.iter().filter_map(|r| r.source);
         all.any(|s| s.is(source))
     }
+    /// The stage for a pass that starts, or is joined, at frame `at`.
+    fn stage(&mut self, source: Source, at: u64, begun: bool) -> Option<u32> {
+        let program = self.player.program.as_ref()?;
+        // As far as the arrangement goes, this is known beforehand.
+        let turn = match source {
+            Source::Part(i, shift) if self.turns[i] > 0 => self.turns[i] + shift,
+            // After a jump, all rounds of a clip come in together.
+            Source::Round(..) if self.jumped => at,
+            _ => 0,
+        };
+        let since = if self.jumped {
+            if let Some(s) = self.stages.iter().find(|s| s.since == turn) {
+                return Some(s.id);
+            }
+            turn
+        } else {
+            let since = if begun { at } else { turn };
+            let hushed = |id: u32| {
+                let mut all = self.running.iter().filter(|r| r.stage == Some(id));
+                all.any(|r| r.hush.is_some_and(|h| h <= at))
+            };
+            let last = self.stages.last();
+            if let Some(s) = last.filter(|s| !s.over && since <= s.since && !hushed(s.id)) {
+                return Some(s.id);
+            }
+            at
+        };
+        let place = self.stages.partition_point(|s| s.since <= since);
+        let stage = Stage {
+            id: self.serial,
+            since,
+            over: false,
+            host: Host::new(program.clone()),
+            events: vec![],
+            past: None,
+        };
+        self.stages.insert(place, stage);
+        Some(self.serial)
+    }
     /// Begin a pass, in the state it has at frame `at`.
     fn enter(&mut self, e: Entry, at: u64) {
         let faded = |c: &Clip| c.fade_in.is_some() || c.fade_out.is_some();
@@ -548,10 +738,14 @@ impl Live {
         }
         let begun = at > e.span.start;
         let taken = self.turned.filter(|t| t.0 == at);
+        let stage = self.stage(e.source, at, begun);
+        let mute = self.hosted || stage.is_some();
         let mut r = Running {
             pass: Some(pass),
             source: Some(e.source),
             serial: self.serial,
+            material: e.span,
+            stage,
             player: self.player.clone(),
             voices: vec![],
             fades: if e.fades.iter().any(faded) {
@@ -569,14 +763,19 @@ impl Live {
             // Forget voices along the way, so a long run stays quick.
             let last = r.hush.map_or(at, |h| h.min(at));
             let mut to = e.span.start;
+            let mut past = vec![];
             while to < last {
                 to = (to + RATE as u64 / 8).min(last);
-                r.advance(to, None);
-                r.voices
-                    .retain(|v| v.held || (!self.hosted && v.strike.stop > at));
+                r.advance(to, None, Some(&mut past));
+                r.voices.retain(|v| v.held || (!mute && v.strike.stop > at));
             }
-            if let Some(hush) = r.hush.take_if(|h| *h <= at) {
-                r.fade(hush, false, &mut vec![]);
+            let hush = r.hush.take_if(|h| *h <= at);
+            past.extend(hush.map(|hush| r.drop(hush)));
+            if let Some(s) = self.stages.iter_mut().find(|s| Some(s.id) == stage) {
+                s.past.get_or_insert((at, vec![])).1.append(&mut past);
+            }
+            if let Some(hush) = hush {
+                r.fade(hush, false, &mut vec![], &mut []);
             } else {
                 // Instruments with voices of their own are told what is held.
                 let loose = self.loose.as_mut().filter(|_| taken.is_some_and(|t| t.1));
@@ -620,9 +819,10 @@ impl Live {
         }
         for r in &mut self.running {
             let hush = r.hush.take_if(|h| *h < end);
-            r.advance(hush.unwrap_or(end), Some(&mut self.cues));
+            let events = told(&mut self.stages, r.stage);
+            r.advance(hush.unwrap_or(end), Some(&mut self.cues), events);
             if let Some(at) = hush {
-                r.fade(at, false, &mut self.cues);
+                r.fade(at, false, &mut self.cues, &mut self.stages);
             }
         }
         // Releases come first, so a key can be struck again.
@@ -650,21 +850,44 @@ impl Live {
     /// Forget voices and passes that are silent from `end` on.
     fn sweep(&mut self, end: u64) {
         for r in &mut self.running {
+            let mute = self.hosted || r.stage.is_some();
             r.voices
-                .retain(|v| v.held || (!self.hosted && v.strike.stop > end));
+                .retain(|v| v.held || (!mute && v.strike.stop > end));
         }
+        let stages = &self.stages;
         self.running.retain(|r| {
             let gone = |f: (u64, bool)| self.hosted || f.0 + BLEND <= end;
             let over = r.source.is_none() || r.end <= end;
             let done = r.pass.as_ref().is_none_or(Pass::done);
-            !(r.fall.is_some_and(gone) || over && done && r.voices.is_empty())
+            let mut stages = stages.iter().filter(|s| Some(s.id) == r.stage);
+            // Its level is needed for as long as any of it sounds.
+            stages.any(|s| s.host.rings(r.serial))
+                || !(r.fall.is_some_and(gone) || over && done && r.voices.is_empty())
+        });
+        let last = self.stages.last().map(|s| s.id);
+        let running = &self.running;
+        self.stages.retain(|s| {
+            Some(s.id) == last || !s.idle() || running.iter().any(|r| r.stage == Some(s.id))
         });
     }
     fn render(&mut self, base: u64, dst: &mut [f32]) {
         let base = base + EPOCH;
         let mut block = [[0f32; 2]; BLOCK];
         let block = &mut block[..dst.len() / 2];
-        for r in self.running.iter().filter(|r| !r.voices.is_empty()) {
+        for s in &mut self.stages {
+            let mut levels = Levels::new();
+            for r in self.running.iter().filter(|r| r.stage == Some(s.id)) {
+                levels.extend(r.levels(base, block.len()).map(|l| (r.serial, l)));
+            }
+            block.fill([0.; 2]);
+            s.render(base, block, &levels);
+            for (y, x) in dst.chunks_exact_mut(2).zip(&*block) {
+                y[0] += x[0];
+                y[1] += x[1];
+            }
+        }
+        let own = |r: &&Running| r.stage.is_none() && !r.voices.is_empty();
+        for r in self.running.iter().filter(own) {
             let tone = r.player.tone();
             block.fill([0.; 2]);
             for v in &r.voices {
@@ -680,11 +903,20 @@ impl Live {
     }
 }
 impl Running {
-    fn advance(&mut self, before: u64, mut cues: Option<&mut Cues>) {
+    fn advance(
+        &mut self,
+        before: u64,
+        mut cues: Option<&mut Cues>,
+        mut events: Option<&mut Vec<instruments::Event>>,
+    ) {
         let Some(pass) = &mut self.pass else { return };
         let tone = self.player.tone();
-        let (voices, serial) = (&mut self.voices, self.serial);
+        let (voices, serial, span) = (&mut self.voices, self.serial, self.material);
         pass.advance(before, |cue: Cue| {
+            if let Some(events) = events.as_deref_mut() {
+                let time = (cue.frame + span.from).saturating_sub(span.start);
+                events.push(instruments::Event::of(&cue, serial, time));
+            }
             let mut key = cue.key;
             if cue.on {
                 if voices.len() == VOICES {
@@ -714,12 +946,37 @@ impl Running {
         });
     }
     /// Fall silent from `at` on, with every tail. Nothing new is played.
-    fn fade(&mut self, at: u64, even: bool, cues: &mut Cues) {
+    fn fade(&mut self, at: u64, even: bool, cues: &mut Cues, stages: &mut [Stage]) {
         self.pass = None;
+        if let Some(s) = stages.iter_mut().find(|s| Some(s.id) == self.stage) {
+            s.events.push(self.drop(at));
+            s.over = true;
+        }
         self.fall = self.fall.or(Some((at, even)));
         for v in self.voices.iter().filter(|v| v.held) {
             cues.push((at, false, v.strike.key, v.velocity, self.serial, v.id));
         }
+    }
+    /// Ends all of its voices once they have faded.
+    fn drop(&self, at: u64) -> instruments::Event {
+        instruments::Event {
+            at,
+            act: Act::Drop((BLEND + LAST) as u32),
+            channel: 0,
+            tag: self.serial,
+            id: 0,
+        }
+    }
+    /// Its gain for a block, unless that is one all the way.
+    fn levels(&self, base: u64, len: usize) -> Option<[f32; BLOCK]> {
+        let rising = self.rise.is_some_and(|r| r.0 + BLEND > base);
+        (rising || self.fall.is_some() || !self.fades.is_empty()).then(|| {
+            let mut out = [1.; BLOCK];
+            for (i, x) in out[..len].iter_mut().enumerate() {
+                *x = self.gain(base + i as u64);
+            }
+            out
+        })
     }
     /// Clip fades and hand-overs at a frame. Nothing rings on after a fade out.
     fn gain(&self, at: u64) -> f32 {
@@ -753,6 +1010,8 @@ fn fades(c: &Clip, frame: u64) -> f32 {
     plain.gain(frame)
 }
 
+#[cfg(test)]
+mod patch_tests;
 #[cfg(test)]
 mod play_tests;
 #[cfg(test)]

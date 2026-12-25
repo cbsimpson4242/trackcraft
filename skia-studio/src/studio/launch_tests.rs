@@ -1198,3 +1198,76 @@ fn note_effects_and_groove_change_while_clips_play() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn takes_overdubs_and_prints_work_on_every_new_instrument() -> Result<()> {
+    use crate::audio::instruments::{factory, zones, Kind};
+    for kind in Kind::ALL {
+        let mut app = live_keys()?;
+        let s = &mut app.now.session;
+        let mut patch = factory(kind).swap_remove(0);
+        let mut samples = vec![];
+        if kind == Kind::Sampler {
+            let sound: Vec<f32> = (0..48_000).map(|n| sung(n / 2)).collect();
+            samples.push(session::bank::keep(&sound)?);
+            patch.zones = zones::map(&[("tone C3".into(), 24_000)]);
+        }
+        let mut seq = s.tracks[2].sequence()?;
+        seq.play_with(patch);
+        s.reinstrument(2, seq, samples)?;
+        app.live.capture = true;
+        app.now.session.launcher.take_bars = 1;
+        app.arm(2)?;
+        let mut rig = Rig::new(app)?;
+        rig.app
+            .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+        rig.key(Key::Enter(false))?;
+        rig.run(100_352)?;
+        rig.key(Key::Overdub)?;
+        let late = 9_600;
+        // Drum pads begin at the kick.
+        let (one, two) = match kind {
+            Kind::Drums => (36, 38),
+            _ => (60, 64),
+        };
+        strike(&mut rig, one, 2 * 96_000 + late, 2 * 96_000 + 20_000)?;
+        let own = |rig: &Rig| {
+            let seq = rig.app.now.session.tracks[2].sequence().unwrap();
+            assert_eq!(seq.patch.as_ref().unwrap().kind, kind);
+            assert_eq!(seq.fx.0.len(), 1);
+            seq
+        };
+        let count = |rig: &Rig, key: u8| own(rig).notes.iter().filter(|n| n.key == key).count();
+        assert_eq!(count(&rig, one), 1, "{kind:?}");
+        rig.run(4 * 96_000)?;
+        assert!(rig.app.performing() && rig.app.live.overdubbing());
+        let heard = |rig: &Rig, at: u64| power(&rig.heard[at as usize..at as usize + 6_000]);
+        assert!(heard(&rig, 3 * 96_000 + late) > 0.05, "{kind:?}");
+        rig.key(Key::Overdub)?;
+        // A take into another slot, on the same instrument.
+        rig.app.live.slot = 3;
+        rig.key(Key::Enter(false))?;
+        let start = 5 * 96_000;
+        strike(&mut rig, two, start + late, start + 20_000)?;
+        rig.run(start + 3 * 96_000)?;
+        assert_eq!(rig.state(2, 3), Now::Playing, "{kind:?}");
+        assert_eq!(count(&rig, two), 1, "{kind:?}");
+        assert!(heard(&rig, start + 2 * 96_000 + late) > 0.05, "{kind:?}");
+        let bank = rig.app.now.session.tracks[2].bank.len();
+        assert_eq!(bank, usize::from(kind == Kind::Sampler));
+        // What was heard since the last edit is what the capture prints.
+        let from = rig.played as usize;
+        rig.run(start + 5 * 96_000)?;
+        rig.app.action(Play)?;
+        let s = &rig.app.now.session;
+        assert_eq!(s.end(), rig.played);
+        let (_play, mut out) = Playback::simulated(s, from as u64, false, RATE)?;
+        let printed: Vec<_> = (0..180).flat_map(|_| out.play(512, rig.time(0))).collect();
+        assert!(power(&printed) > 0.05, "{kind:?}");
+        for (n, x) in printed.iter().enumerate() {
+            let y = rig.heard[from + n];
+            assert!((x - y).abs() < 1e-4, "{kind:?}, {}: {x} {y}", from + n);
+        }
+    }
+    Ok(())
+}

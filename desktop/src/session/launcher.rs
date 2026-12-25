@@ -592,6 +592,7 @@ pub(super) fn splice(
         bytes,
         peaks,
         _scratch: Some(temp.into_temp_path()),
+        loaded: Default::default(),
     })
 }
 
@@ -1013,10 +1014,15 @@ impl Score {
         let Some(plan) = Plan::of(s, t, s.sections().into()) else {
             return Ok(None);
         };
-        let seq = t.sequence()?;
-        let ring = sequence::Tone::new(&seq, t.lane.voice, &[]).ring();
+        let (ring, recalls) = t.sequence()?.ring(t.lane.voice, &t.bank)?;
         Ok(Some(Self {
-            reach: plan.tail() + ring,
+            // A loop wrap also ends what an instrument remembers of the notes
+            // before it, however long they have been silent.
+            reach: if recalls {
+                2 * MAX_FRAMES
+            } else {
+                plan.tail() + ring
+            },
             lap: lap.filter(|_| plan.fills()),
             heard: vec![],
             settled: 0,

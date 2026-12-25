@@ -22,6 +22,8 @@ pub enum Action {
     AutoShape,
     AutoClear,
     Tool(usize),
+    /// A pad or zone on an instrument page.
+    Cell(usize),
     Record,
     Resize,
     New,
@@ -82,6 +84,7 @@ pub struct View<'a> {
     pub auto_pan: bool,
     pub write_mode: usize,
     pub roll: &'a roll::Roll,
+    pub instrument: Option<crate::studio::Shown<'a>>,
     pub recording: bool,
     pub input_peak: f32,
     pub dock_height: f32,

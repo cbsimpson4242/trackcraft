@@ -8,9 +8,9 @@ use session::{
 };
 
 /// One bar at 120 BPM.
-const FULL: u64 = 96_000;
+pub(super) const FULL: u64 = 96_000;
 
-fn note(tick: u32, key: u8, len: u32) -> Note {
+pub(super) fn note(tick: u32, key: u8, len: u32) -> Note {
     Note {
         tick,
         key,
@@ -26,7 +26,7 @@ fn when(tick: u32, change: impl FnOnce(&mut Operators)) -> Note {
     n
 }
 /// Note tracks that share one session. Their arrangements last `song` bars.
-fn stage(tracks: Vec<(Sequence, Vec<Option<Clip>>)>, song: u64) -> Result<Session> {
+pub(super) fn stage(tracks: Vec<(Sequence, Vec<Option<Clip>>)>, song: u64) -> Result<Session> {
     let mut s = Session {
         master: 1.,
         ..Session::default()
@@ -62,7 +62,7 @@ fn counting(bars: u32) -> Sequence {
         .collect();
     seq
 }
-fn sounds(x: &[f32], at: u64) -> bool {
+pub(super) fn sounds(x: &[f32], at: u64) -> bool {
     let at = at as usize;
     x[at..at + 4_000].iter().map(|v| v * v).sum::<f32>() > 0.2
 }
@@ -76,7 +76,13 @@ const LATER: [bool; 3] = [false, false, true];
 
 /// Every sample of a performance and of its print, up to rounding. Playback
 /// cuts tails off where the arrangement loops, and a print fades them there.
-fn assert_prints(s: &Session, rig: &Rig, end: u64, cycle: bool, what: &str) -> Result<Session> {
+pub(super) fn assert_prints(
+    s: &Session,
+    rig: &Rig,
+    end: u64,
+    cycle: bool,
+    what: &str,
+) -> Result<Session> {
     let mut printed = s.clone();
     printed.capture_laps(&rig.events(), end, cycle)?;
     let mix: Vec<f32> = render(&printed)?.into_iter().step_by(2).collect();
@@ -227,7 +233,7 @@ fn arpeggio() -> Chain {
 }
 /// Two live tracks and one that plays its stored audio, with every setting a
 /// slot can have.
-fn full_stage() -> Result<Session> {
+pub(super) fn full_stage() -> Result<Session> {
     let slots = || {
         vec![
             Some(clip(0, 2 * FULL)),
@@ -619,51 +625,67 @@ fn any_performance_prints_the_notes_that_were_heard() -> Result<()> {
         };
         let mut s = full_stage()?;
         if seed % 3 == 1 {
-            // Loops that are no whole number of frames, also over a new tempo.
-            s.bpm = 127;
-            for t in &mut s.tracks {
-                let mut seq = t.sequence()?;
-                seq.bpm = 127;
-                let bar = seq.frames() / 2;
-                *t = sequence_track("Keys".into(), seq, Voice::Saw, 0, &[])?;
-                let slot = |c: Clip| Some(with(c, |c| c.legato = true));
-                t.lane.slots = Some(vec![
-                    Some(clip(0, 2 * bar)),
-                    slot(clip(bar, bar)),
-                    slot(clip(0, bar)),
-                    Some(with(clip(0, bar), |c| {
-                        (c.next, c.plays) = (Some(After::Other), 2);
-                    })),
-                    slot(clip(0, 2 * bar)),
-                ]);
-            }
-            if seed % 2 == 1 {
-                s.timing(Marker {
-                    frame: 100_000,
-                    bpm: 90,
-                    meter: 3,
-                })?;
-            }
+            uneven(&mut s, seed % 2 == 1)?;
         }
-        let cycle = any(2) == 1;
-        s.set_launch_quantum(Quantum::ALL[any(6) as usize]);
-        let mut rig = Rig::new(&s, 0, cycle)?;
-        let mut at = 0;
-        for _ in 0..14 {
-            at += any(90_000);
-            rig.run(at)?;
-            let track = any(3) as usize;
-            rig.send(match any(9) {
-                0 => Command::Halt(Some(track)),
-                1 => Command::Return(Some(track)),
-                2 => Command::Launch(None, Some(any(5) as usize)),
-                _ => Command::Press(track, any(5) as usize),
-            });
-        }
-        rig.run(at + 150_000)?;
-        let end = rig.heard.len() as u64 - any(2_000);
-        assert_prints(&s, &rig, end, cycle, &format!("seed {seed}, {cycle}"))?;
+        assert_random_play(&mut s, &mut any, &format!("seed {seed}"))?;
     }
+    Ok(())
+}
+/// Loops that are no whole number of frames, also over a new tempo.
+pub(super) fn uneven(s: &mut Session, tempo: bool) -> Result<()> {
+    s.bpm = 127;
+    for t in &mut s.tracks {
+        let mut seq = t.sequence()?;
+        seq.bpm = 127;
+        let bar = seq.frames() / 2;
+        *t = sequence_track("Keys".into(), seq, Voice::Saw, 0, &[])?;
+        let slot = |c: Clip| Some(with(c, |c| c.legato = true));
+        t.lane.slots = Some(vec![
+            Some(clip(0, 2 * bar)),
+            slot(clip(bar, bar)),
+            slot(clip(0, bar)),
+            Some(with(clip(0, bar), |c| {
+                (c.next, c.plays) = (Some(After::Other), 2);
+            })),
+            slot(clip(0, 2 * bar)),
+        ]);
+    }
+    if tempo {
+        s.timing(Marker {
+            frame: 100_000,
+            bpm: 90,
+            meter: 3,
+        })?;
+    }
+    Ok(())
+}
+/// Fourteen random things to do on three tracks with five slots, and whether
+/// the print sounds like it.
+pub(super) fn assert_random_play(
+    s: &mut Session,
+    any: &mut impl FnMut(u64) -> u64,
+    what: &str,
+) -> Result<()> {
+    let cycle = any(2) == 1;
+    s.set_launch_quantum(Quantum::ALL[any(6) as usize]);
+    let mut rig = Rig::new(s, 0, cycle)?;
+    let mut at = 0;
+    for _ in 0..14 {
+        at += any(90_000);
+        rig.run(at)?;
+        let track = any(3) as usize;
+        rig.send(match any(9) {
+            0 => Command::Halt(Some(track)),
+            1 => Command::Return(Some(track)),
+            2 => Command::Launch(None, Some(any(5) as usize)),
+            _ => Command::Press(track, any(5) as usize),
+        });
+    }
+    rig.run(at + 150_000)?;
+    let end = rig.heard.len() as u64 - any(2_000);
+    let loud = rig.heard.iter().fold(0f32, |m, x| m.max(x.abs()));
+    assert!(loud > 0.05, "{what} is silent");
+    assert_prints(s, &rig, end, cycle, &format!("{what}, {cycle}"))?;
     Ok(())
 }
 

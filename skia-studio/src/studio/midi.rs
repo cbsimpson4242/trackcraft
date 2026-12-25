@@ -4,10 +4,13 @@ use super::roll::{Area, Edit, Key, Roll};
 use super::*;
 use crate::session::{
     midi_inputs, read_sequence, sequence_track, write_sequence, Instrument, LiveMidi, MidiInput,
-    Recorder, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES, STEP,
+    Recorder, Sequence, BAR, MAX_BARS, MAX_NOTES, STEP,
 };
+use crate::{audio::instruments::Patch, bridge::Tool};
 use std::time::Duration;
 
+#[path = "instrument.rs"]
+pub mod instrument;
 #[path = "notefx.rs"]
 pub mod notefx;
 use notefx::Page;
@@ -86,6 +89,8 @@ pub(super) struct MidiState {
     selected: usize,
     /// Note effect, operator and groove pages.
     fx: notefx::Editor,
+    /// Instrument pages.
+    pub(super) inst: instrument::Editor,
     pub(super) roll: Roll,
     /// Key held by note preview, and when to let go of a brief one.
     voiced: Option<u8>,
@@ -120,6 +125,7 @@ impl Default for MidiState {
             expression: false,
             selected: 0,
             fx: Default::default(),
+            inst: Default::default(),
             roll: Roll::default(),
             voiced: None,
             until: None,
@@ -146,6 +152,7 @@ impl Default for MidiState {
 impl MidiState {
     pub(super) fn close_fx(&mut self) {
         self.fx.page = None;
+        self.inst.close();
     }
 }
 
@@ -223,10 +230,10 @@ impl Studio {
     }
     /// Keep frames coming while hardware or a pending change needs attention.
     pub(super) fn midi_active(&self) -> bool {
-        self.midi.input.is_some() || self.midi.rebuild_at.is_some()
+        self.midi.input.is_some() || self.midi.rebuild_at.is_some() || self.midi.inst.loading()
     }
 
-    pub(super) fn midi_tools(&self) -> Vec<crate::bridge::Tool> {
+    pub(super) fn midi_tools(&self) -> Vec<Tool> {
         if self.now.session.tracks.is_empty() {
             return vec![tool("Instrument", "New sequence", "Create", false)];
         }
@@ -237,6 +244,9 @@ impl Studio {
         }
         if m.expression {
             return self.expression_tools();
+        }
+        if let Some(s) = self.inst() {
+            return self.inst_tools(s);
         }
         let seq = lane.sequence.as_ref();
         let notes = seq.is_some() || !lane.notes.is_empty();
@@ -251,6 +261,12 @@ impl Studio {
             _ => ("Voice", shown(format!("{:?}", lane.voice))),
         };
         let ms = |value: Option<u16>| shown(value.map_or("Auto".into(), |v| format!("{v} ms")));
+        // Instruments of the collection have pages for their settings.
+        let patch = seq.and_then(|s| s.patch.as_deref());
+        let own = |old: Tool, label: &str, value: &dyn Fn(&Patch) -> String| match patch {
+            Some(p) => tool("Instrument", label, value(p), false),
+            None => old,
+        };
         let effects = seq.map_or(0, |s| s.fx.0.iter().filter(|d| d.on).count());
         let marked = seq.map_or(0, |s| {
             s.notes.iter().filter(|n| !n.ops.is_default()).count()
@@ -286,15 +302,28 @@ impl Studio {
                 "Instrument",
                 "Instrument",
                 match seq {
+                    Some(Sequence { patch: Some(p), .. }) => p.kind.name().into(),
                     Some(s) => format!("{:?}", s.instrument),
                     None if notes => "Synth".into(),
                     None => "Make sampler".into(),
                 },
                 seq.is_some_and(|s| s.instrument != Instrument::Synth),
             ),
-            tool("Instrument", voice, sound, false),
-            tool("Instrument", "Attack", ms(seq.map(|s| s.attack)), false),
-            tool("Instrument", "Release", ms(seq.map(|s| s.release)), false),
+            own(
+                tool("Instrument", voice, sound, false),
+                "Edit sound",
+                &|_| "Shift F4".into(),
+            ),
+            own(
+                tool("Instrument", "Attack", ms(seq.map(|s| s.attack)), false),
+                "Preset",
+                &|p| p.name.chars().take(15).collect(),
+            ),
+            own(
+                tool("Instrument", "Release", ms(seq.map(|s| s.release)), false),
+                "Listen",
+                &|_| String::new(),
+            ),
             tool(
                 "MIDI",
                 "MIDI input",
@@ -357,7 +386,7 @@ impl Studio {
     }
 
     // Commit one undoable change to the selected track.
-    fn expression_tools(&self) -> Vec<crate::bridge::Tool> {
+    fn expression_tools(&self) -> Vec<Tool> {
         let lane = &self.now.session.tracks[self.now.track].lane;
         let seq = lane.sequence.as_ref();
         let count = seq.map_or(lane.notes.len(), |s| s.notes.len());
@@ -375,7 +404,7 @@ impl Studio {
                 })
         });
         let value = |v: Option<i32>| v.map_or("—".into(), |v| v.to_string());
-        vec![
+        let mut all = vec![
             tool("Detail", "Back", "MIDI", false),
             tool(
                 "Detail",
@@ -452,7 +481,18 @@ impl Studio {
                 false,
             ),
             tool("Synth", "Reset note", "Expression", false),
-        ]
+        ];
+        if seq.is_some_and(|s| s.patch.is_some()) {
+            // These instruments have settings of their own, and more to feel.
+            let expression = n.map(|n| n.expression);
+            let touch = value(expression.map(|x| x.touch as i32));
+            let timbre = value(expression.map(|x| x.timbre as i32));
+            all[12] = tool("Touch", "Timbre", timbre, false);
+            all[13] = tool("Touch", "End pressure", touch, false);
+            all[14] = tool("Touch", "Edit sound", "Shift F4", false);
+            all[15].group = "Touch";
+        }
+        all
     }
     fn expression_tool(&mut self, i: usize, d: i32) -> Result<()> {
         if i == 0 {
@@ -468,6 +508,10 @@ impl Studio {
             return Ok(());
         }
         self.midi.last = None;
+        let patch = seq.patch.is_some();
+        if patch && i == 14 {
+            return self.open_instrument();
+        }
         self.midi_edit("Note detail updated", |s| {
             let end = s.ticks();
             if i == 7 {
@@ -479,7 +523,7 @@ impl Studio {
                 s.tidy();
                 return Ok(());
             }
-            if (12..=14).contains(&i) {
+            if !patch && (12..=14).contains(&i) {
                 ensure!(s.instrument == Instrument::Synth, "Select a synth track");
                 match i {
                     12 => s.osc_mix = (s.osc_mix as i32 + 5 * d).clamp(0, 100) as u8,
@@ -507,6 +551,8 @@ impl Studio {
                 9 => x.cents = (x.cents as i32 + d).clamp(-100, 100) as i16,
                 10 => x.slide = (x.slide as i32 + d * 25).clamp(-1200, 1200) as i16,
                 11 => x.pressure = (x.pressure as i32 + d * 5).clamp(-100, 100) as i8,
+                12 => x.timbre = (x.timbre as i32 + d * 10).clamp(-100, 100) as i8,
+                13 => x.touch = (x.touch as i32 + d * 10).clamp(0, 100) as i8,
                 15 => *x = Default::default(),
                 _ => {}
             }
@@ -621,6 +667,9 @@ impl Studio {
         if self.midi.expression && !self.now.session.tracks.is_empty() {
             return self.expression_tool(index, d);
         }
+        if ready && self.inst().is_some() {
+            return self.inst_page(index, d);
+        }
         if index == 0 && d < 0 && !self.now.session.tracks.is_empty() {
             self.midi.expression = true;
             self.midi.selected = self.midi.roll.first().unwrap_or(0);
@@ -684,14 +733,19 @@ impl Studio {
                     shift(self.midi.length as u32, d, 1, 0, LENGTHS.len() as i32 - 1) as usize;
                 self.midi_adjust()?
             }
-            8 if lane.sequence.is_none() && lane.notes.is_empty() => self.midi_sampler()?,
-            8 => self.midi_edit("Instrument changed", |s| {
-                let kinds = [Instrument::Synth, Instrument::Drums, Instrument::Sampler];
-                let count = if s.sample.is_some() { 3 } else { 2 };
-                let now = kinds.iter().position(|k| *k == s.instrument).unwrap_or(0);
-                s.instrument = kinds[cycle(now, count, d)];
-                Ok(())
-            })?,
+            8 if lane.sequence.is_none() && lane.notes.is_empty() => self.inst_from_clip()?,
+            8 => self.inst_next(d)?,
+            9 if lane.sequence.as_ref().is_some_and(|s| s.patch.is_some()) => {
+                self.open_instrument()?
+            }
+            10 if lane.sequence.as_ref().is_some_and(|s| s.patch.is_some()) => {
+                self.inst_preset(d)?
+            }
+            11 if lane.sequence.as_ref().is_some_and(|s| s.patch.is_some()) => {
+                let drums = lane.sequence.as_ref().is_some_and(|s| s.percussive());
+                self.midi.until = Some(Instant::now() + Duration::from_millis(600));
+                self.roll_voice(Some(if drums { 36 } else { 60 }), 100);
+            }
             9 => match lane.sequence.as_ref().map(|s| s.instrument) {
                 Some(Instrument::Sampler) => self.midi_edit("Root key changed", |s| {
                     if let Some(x) = &mut s.sample {
@@ -742,8 +796,13 @@ impl Studio {
                         self.midi.idle_cue = Some(audio::audition::Cue::open(&self.panel.io)?);
                     }
                     self.midi.monitor = true;
-                    self.status =
-                        "MIDI cue on   •   Monitor tone only   •   Right-click to turn off".into();
+                    let own = self.midi_arm();
+                    self.status = if own {
+                        "MIDI cue on   •   Plays the selected track   •   Right-click to turn off"
+                    } else {
+                        "MIDI cue on   •   Plain tone, only the mix can play this track   •   Right-click to turn off"
+                    }
+                    .into();
                 }
             }
             13 => {
@@ -784,25 +843,6 @@ impl Studio {
             19 => self.open_notefx(Page::Library)?,
             _ => {}
         }
-        Ok(())
-    }
-
-    // Turn the selected audio clip into a playable instrument on a new track.
-    fn midi_sampler(&mut self) -> Result<()> {
-        self.now.session.written(self.now.track)?;
-        let track = &self.now.session.tracks[self.now.track];
-        let source = track.excerpt(self.now.clip)?;
-        let mut seq = Sequence::new(self.now.session.section(self.cursor).bpm, 1);
-        seq.instrument = Instrument::Sampler;
-        seq.sample = Some(Sample {
-            len: source.len() as u64 / 2,
-            root: 60,
-        });
-        let name = short_name(&format!("Sampler {}", track.lane.name));
-        let t = sequence_track(name, seq, Voice::Sine, 0, &source)?;
-        self.add_track(t)?;
-        self.midi.last = None;
-        self.status = "Sampler added. C4 plays the clip at its original pitch".into();
         Ok(())
     }
 
@@ -1116,7 +1156,7 @@ impl Studio {
             Key::Audition => {
                 self.midi.roll.audition ^= true;
                 self.status = if self.midi.roll.audition {
-                    "Note preview on   •   Plays the monitor tone, not the instrument"
+                    "Note preview on   •   Plays the track's instrument"
                 } else {
                     self.roll_voice(None, 0);
                     "Note preview off"
@@ -1315,17 +1355,27 @@ impl Studio {
             }
         }
     }
-    /// Sound one key through the MIDI monitor, or none. The monitor is a plain
-    /// tone that never reaches a take or an export, so drums stay silent.
+    /// Give the MIDI monitor the instrument of the selected track. Returns
+    /// false if it has none that can play there, and the plain tone is heard.
+    pub(super) fn midi_arm(&mut self) -> bool {
+        let s = &self.now.session;
+        let track = s.tracks.get(self.now.track);
+        let cue = self.play.as_mut().map(|p| &mut p.cue);
+        let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) else {
+            return false;
+        };
+        cue.voice(track, s.master).unwrap_or_else(|e| {
+            self.status = format!("Plain tone   •   {e:#}");
+            false
+        })
+    }
+    /// Sound one key of the track's instrument through the MIDI monitor, or
+    /// none. The monitor never reaches a take or an export.
     fn roll_voice(&mut self, key: Option<u8>, velocity: u8) {
         if key.is_none() {
             self.midi.until = None;
         }
-        let track = self.now.session.tracks.get(self.now.track);
-        let drums = track
-            .and_then(|t| t.lane.sequence.as_ref())
-            .is_some_and(|s| s.instrument == Instrument::Drums);
-        let key = key.filter(|_| self.midi.roll.audition && !drums);
+        let key = key.filter(|_| self.midi.roll.audition);
         // A repeated command strikes again. A drag only sounds new keys.
         if key == self.midi.voiced && (key.is_none() || self.midi.until.is_none()) {
             return;
@@ -1341,6 +1391,13 @@ impl Studio {
                 }
             }
         }
+        let own = self.midi_arm();
+        let track = self.now.session.tracks.get(self.now.track);
+        let drums = track
+            .and_then(|t| t.lane.sequence.as_ref())
+            .is_some_and(|s| s.percussive());
+        // A plain tone says nothing about a drum.
+        let key = key.filter(|_| own || !drums);
         let old = std::mem::replace(&mut self.midi.voiced, key);
         self.midi.heard = Some(Instant::now());
         let cue = self.play.as_mut().map(|p| &mut p.cue);
@@ -1579,6 +1636,7 @@ impl Studio {
     }
 
     pub(super) fn midi_tick(&mut self) -> Result<()> {
+        self.inst_tick()?;
         // A save that began since the last tick owns the current revision.
         let busy = self.busy();
         if busy && !self.midi.busy {
@@ -1618,6 +1676,9 @@ impl Studio {
                     self.status = format!("MIDI cue stopped • {e}");
                 }
             }
+        }
+        if self.midi.monitor || self.midi.voiced.is_some() {
+            self.midi_arm();
         }
         if self.midi.monitor {
             let s = &self.now.session;
@@ -1806,10 +1867,9 @@ mod tests {
         let mut a = Studio::new(None)?;
         a.now.track = 1;
         a.midi_tool(8, 1)?;
-        assert_eq!(sequence(&a).instrument, Instrument::Sampler);
+        assert_eq!(sequence(&a).instrument, Instrument::Patch);
         step(&mut a, 0, 60)?;
-        a.midi_tool(9, 1)?;
-        assert_eq!(sequence(&a).sample.unwrap().root, 61);
+        assert_eq!(sequence(&a).patch.as_ref().unwrap().zones[0].root, 60);
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("in.mid");
         let mut seq = Sequence::new(90, 3);

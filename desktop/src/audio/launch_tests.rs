@@ -862,3 +862,4 @@ fn a_grid_of_every_size_opens_and_older_projects_keep_their_meaning() -> Result<
 }
 
 mod notes;
+mod patches;

@@ -45,7 +45,10 @@ mod sound;
 mod sync;
 #[path = "studio/timeline.rs"]
 mod timeline;
-pub use midi::notefx::Change;
+pub use midi::{
+    instrument::{Page as InstrumentPage, Shown},
+    notefx::Change,
+};
 use panels::*;
 use roll::Part;
 fn midi_path(p: &Path) -> bool {
@@ -278,6 +281,7 @@ impl Studio {
             auto_pan: self.envelope.pan,
             write_mode: self.envelope.mode,
             roll: &self.midi.roll,
+            instrument: self.inst(),
             recording: self.recording() || self.midi_recording() || self.live.taping(),
             input_peak: self.panel.peak,
             dock_height: self.panel.dock,
@@ -758,6 +762,9 @@ impl Studio {
         );
         self.release()?;
         ensure!(!self.midi_recording(), "Stop MIDI recording first");
+        if self.inst_takes(path)? {
+            return Ok(());
+        }
         if midi_path(path) {
             return self.midi_drop(path);
         }
@@ -920,6 +927,7 @@ impl Studio {
                 }
             }
             Tool(k) => self.adjust(k, 1)?,
+            Cell(i) => self.inst_cell(i)?,
             New => self.new_session()?,
             Browse => self.browse(home()?)?,
             _ if self.now.session.tracks.is_empty()
