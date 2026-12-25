@@ -5,6 +5,7 @@ pub(super) use super::tests::{gain, noise, patch, peak, render, sine, with};
 use super::{kit::Dice, *};
 
 mod dynamics;
+mod echoes;
 mod eq;
 mod space;
 
@@ -228,7 +229,7 @@ fn added_devices_fall_silent() {
         let y = render(&patch(vec![with(kind, &[])]), &x);
         let end = &y[y.len() - 4800..];
         assert!(peak(end) < 1e-4, "{kind:?} {}", peak(end));
-        let odd = y.iter().filter(|v| **v != 0. && v.abs() < 1e-30).count();
+        let odd = y.iter().filter(|v| v.is_subnormal()).count();
         assert_eq!(odd, 0, "{kind:?}");
     }
 }

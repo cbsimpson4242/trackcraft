@@ -17,6 +17,7 @@ use std::sync::Arc;
 mod catalog;
 mod conv;
 pub mod dynamics;
+pub mod echoes;
 pub mod eq;
 mod fft;
 mod fx;
@@ -218,6 +219,11 @@ pub enum Kind {
     TruePeak,
     ReverbPlus,
     Convolver,
+    DelayPlus,
+    DualDelay,
+    PingPong,
+    FourTap,
+    Resonator,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -228,7 +234,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 31] = [
+    pub const ALL: [Kind; 36] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -259,6 +265,11 @@ impl Kind {
         Kind::TruePeak,
         Kind::ReverbPlus,
         Kind::Convolver,
+        Kind::DelayPlus,
+        Kind::DualDelay,
+        Kind::PingPong,
+        Kind::FourTap,
+        Kind::Resonator,
         Kind::Split,
     ];
     pub fn name(self) -> &'static str {
@@ -294,6 +305,11 @@ impl Kind {
             Kind::TruePeak => "True peak",
             Kind::ReverbPlus => "Reverb+",
             Kind::Convolver => "Convolver",
+            Kind::DelayPlus => "Delay+",
+            Kind::DualDelay => "Dual echo",
+            Kind::PingPong => "Ping-pong",
+            Kind::FourTap => "Four-tap",
+            Kind::Resonator => "Resonator",
         }
     }
     /// Positions are part of the file format.

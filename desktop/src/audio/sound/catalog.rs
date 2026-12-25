@@ -13,6 +13,11 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::TruePeak => dynamics::LIMIT,
         Kind::ReverbPlus => space::SPECS,
         Kind::Convolver => impulse::SPECS,
+        Kind::DelayPlus => echoes::SINGLE,
+        Kind::DualDelay => echoes::DUAL,
+        Kind::PingPong => echoes::PONG,
+        Kind::FourTap => echoes::FOUR,
+        Kind::Resonator => echoes::RESONATORS,
         _ => &[],
     }
 }
@@ -73,6 +78,10 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::TruePeak => Box::new(dynamics::Limit::new(&m.params)),
         Kind::ReverbPlus => Box::new(space::Space::new()),
         Kind::Convolver => Box::new(impulse::Hall::new(m)),
+        Kind::DelayPlus | Kind::DualDelay | Kind::PingPong | Kind::FourTap => {
+            Box::new(echoes::Echoes::new(m.kind))
+        }
+        Kind::Resonator => Box::new(echoes::Bank::new()),
         kind => unreachable!("{kind:?} has no device"),
     }
 }

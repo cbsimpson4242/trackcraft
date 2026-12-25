@@ -371,6 +371,11 @@ impl Cell {
         let g = (PI * hz / RATE as f64).tan();
         self.set(g, 1. / q, [1., -1. / q, 1.]);
     }
+    /// Resonator with a gain of one at its centre, however sharp.
+    pub fn resonate(&mut self, hz: f64, q: f64) {
+        let g = (PI * hz / RATE as f64).tan();
+        self.set(g, 1. / q, [0., 1. / q, 0.]);
+    }
     /// Plain bilinear cut. Two of them and `turn` add up exactly.
     pub fn plain(&mut self, high: bool, hz: f64, q: f64) {
         let g = (PI * hz / RATE as f64).tan();
