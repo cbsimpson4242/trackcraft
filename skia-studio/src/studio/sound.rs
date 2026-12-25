@@ -3,8 +3,12 @@
 //! its Page control chooses what the other three show.
 use super::*;
 use crate::{
-    audio::sound::{
-        Clock, Kind, Module, Patch, Route, Routing, Shape, Source, MAX_CHAINS, MAX_PRESET, PRESETS,
+    audio::{
+        routing::Place,
+        sound::{
+            Clock, Kind, Module, Patch, Route, Routing, Shape, Source, MAX_CHAINS, MAX_PRESET,
+            PRESETS,
+        },
     },
     bridge::Tool,
 };
@@ -50,6 +54,21 @@ pub(super) struct Editor {
     copied: Option<Patch>,
     /// Band, tap or voice shown on the device page.
     set: usize,
+    /// The bus whose sound the pages are for, instead of the track's.
+    bus: Option<u16>,
+}
+/// The sound of a track, or the effects of a bus.
+fn sound_of(s: &session::Session, place: Place) -> Option<&Patch> {
+    match place {
+        Place::Track(i) => Some(&s.tracks.get(i)?.lane.sound),
+        Place::Bus(i) => Some(&s.routing.buses.get(i)?.effects),
+    }
+}
+fn sound_mut(s: &mut session::Session, place: Place) -> Option<&mut Patch> {
+    match place {
+        Place::Track(i) => Some(&mut s.tracks.get_mut(i)?.lane.sound),
+        Place::Bus(i) => Some(&mut s.routing.buses.get_mut(i)?.effects),
+    }
 }
 
 /// An editor's position resolved against an actual patch.
@@ -144,9 +163,15 @@ fn recall(dir: &Path, slot: usize) -> Result<Patch> {
 }
 
 impl Studio {
+    /// Whose sound the pages show and change.
+    fn sound_place(&self) -> Place {
+        let bus = self.sound.bus.filter(|_| self.tab == Tab::Tools(6));
+        let bus = bus.and_then(|id| self.now.session.routing.index(id));
+        bus.map_or(Place::Track(self.now.track), Place::Bus)
+    }
     fn sound_patch(&self) -> Option<&Patch> {
-        let track = self.now.session.tracks.get(self.now.track)?;
-        Some(&track.lane.sound)
+        self.now.session.tracks.get(self.now.track)?;
+        sound_of(&self.now.session, self.sound_place())
     }
 
     pub(super) fn sound_tools(&self) -> Vec<Tool> {
@@ -163,7 +188,10 @@ impl Studio {
             tool("Sound", "Page", PAGES[page], false),
             tool(
                 "Sound",
-                "Track sound",
+                match self.sound_place() {
+                    Place::Track(_) => "Track sound",
+                    Place::Bus(_) => "Bus sound",
+                },
                 if p.enabled { "On" } else { "Off" },
                 p.enabled,
             ),
@@ -173,7 +201,12 @@ impl Studio {
                 f.module.map_or_else(none, |i| title(p, i)),
                 false,
             ),
-            tool("Sound", "Parameter", spec.map_or("None", |s| s.name), false),
+            if page == DEVICE {
+                // Its parameters are all there, so this chooses the channel.
+                tool("Sound", "Sound of", self.sound_name(), false)
+            } else {
+                tool("Sound", "Parameter", spec.map_or("None", |s| s.name), false)
+            },
         ];
         out.extend(match page {
             DEVICE => self.device_tools(p, &f),
@@ -413,6 +446,10 @@ impl Studio {
                 (e.param, e.chain, e.set) = (0, 0, 0);
                 return Ok(());
             }
+            3 if e.page == DEVICE => {
+                self.sound_turn(d);
+                return Ok(());
+            }
             3 => {
                 let f = e.focus(&p);
                 let m = f.module.and_then(|i| p.module(i));
@@ -439,14 +476,41 @@ impl Studio {
         Ok(())
     }
 
+    fn sound_name(&self) -> String {
+        match self.sound_place() {
+            Place::Track(i) => format!("Track {}", i + 1),
+            Place::Bus(i) => {
+                let name = &self.now.session.routing.buses[i].name;
+                name.chars().take(12).collect()
+            }
+        }
+    }
+    /// From the track through all buses and back.
+    fn sound_turn(&mut self, d: i32) {
+        let buses = &self.now.session.routing.buses;
+        let now = match self.sound_place() {
+            Place::Track(_) => 0,
+            Place::Bus(i) => i + 1,
+        };
+        let next = cycle(now, d, buses.len() + 1);
+        self.sound.bus = next.checked_sub(1).map(|i| buses[i].id);
+        self.status = if buses.is_empty() {
+            "Ctrl+F6 adds buses. Their sound can be designed here as well".into()
+        } else {
+            format!("Showing the sound of {}", self.sound_name())
+        };
+        let e = &mut self.sound;
+        (e.module, e.param, e.chain, e.route, e.set) = (0, 0, 0, 0, 0);
+    }
+
     fn sound_apply(&mut self, p: Patch) -> Result<()> {
         ensure!(p.valid(), "Limit reached: 32 devices and 4 nested levels");
         if self.sound_patch() == Some(&p) {
             return Ok(());
         }
         let base = self.now.clone();
-        let track = self.now.track;
-        self.now.session.tracks[track].lane.sound = p;
+        let place = self.sound_place();
+        *sound_mut(&mut self.now.session, place).context("This channel is gone")? = p;
         self.commit(base);
         self.rebuild()
     }
@@ -750,6 +814,7 @@ mod tests {
                             slot: 99,
                             copied: None,
                             set: 99,
+                            bus: None,
                         };
                         check(&a);
                         for _ in 0..3 {

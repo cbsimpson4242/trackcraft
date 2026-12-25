@@ -3,16 +3,13 @@
 //! the modules it shows. Curves are worked out when a module changes, levels
 //! and spectra whenever its tap has something new.
 use super::*;
-use crate::audio::{
-    routing::Place,
-    sound::{
-        catalog, eq,
-        impulse::{self, Impulse},
-        picture::{self, Handle, Picture},
-        presets,
-        tap::{Tap, LEVELS, VIEW},
-        view, Spec, Unit,
-    },
+use crate::audio::sound::{
+    catalog, eq,
+    impulse::{self, Impulse},
+    picture::{self, Handle, Picture},
+    presets,
+    tap::{Tap, LEVELS, VIEW},
+    view, Spec, Unit,
 };
 use std::sync::Arc;
 
@@ -204,12 +201,12 @@ pub struct Viewer {
     pub limit: std::cell::Cell<usize>,
     pub shown: Vec<Shown>,
     pub playing: bool,
-    track: usize,
+    place: Option<Place>,
     grab: Option<Grab>,
     clock: Option<Instant>,
     sent: Option<(usize, Vec<(u16, *const Tap)>)>,
     /// The convolver an open file list is for.
-    wanted: Option<(usize, u16)>,
+    wanted: Option<(Place, u16)>,
 }
 impl Viewer {
     pub fn module(&self, index: usize) -> Option<&Shown> {
@@ -511,6 +508,7 @@ impl Studio {
     /// Open the page for one module of the selected track.
     pub fn open_device(&mut self, index: usize) -> Result<()> {
         self.action(Action::Tab(Tab::Tools(6)))?;
+        self.sound.bus = None;
         self.sound.page = DEVICE;
         self.sound.module = index;
         (self.sound.param, self.sound.chain, self.sound.set) = (0, 0, 0);
@@ -522,14 +520,15 @@ impl Studio {
     pub(crate) fn device_tick(&mut self) {
         let open = self.device_open();
         let tab = self.tab == Tab::Devices;
-        let track = self.now.track;
+        let place = self.sound_place();
         let bpm = self.now.session.section(self.cursor).bpm;
         let mut wanted = vec![];
         if let Some(p) = self.sound_patch().filter(|_| open || tab) {
             if open {
                 wanted.extend(self.sound.focus(p).module);
             } else {
-                let chain = self.now.session.tracks[track].lane.chain.len();
+                let track = &self.now.session.tracks[self.now.track];
+                let chain = track.lane.chain.len();
                 let first = self.viewer.scroll.saturating_sub(chain);
                 wanted.extend((first..p.len()).take(WATCHED));
             }
@@ -539,7 +538,7 @@ impl Studio {
         v.open = open;
         v.set = self.sound.set;
         v.playing = self.play.is_some();
-        let same_track = std::mem::replace(&mut v.track, track) == track;
+        let same_place = v.place.replace(place) == Some(place);
         let mut old = std::mem::take(&mut v.shown);
         for index in wanted {
             let Some(m) = patch.as_ref().and_then(|p| p.module(index)) else {
@@ -547,7 +546,7 @@ impl Studio {
             };
             let found = old
                 .iter()
-                .position(|s| same_track && s.module.id == m.id && s.module.kind == m.kind);
+                .position(|s| same_place && s.module.id == m.id && s.module.kind == m.kind);
             let shown = match found {
                 Some(i) => {
                     let mut s = old.swap_remove(i);
@@ -576,7 +575,6 @@ impl Studio {
             return;
         };
         // The worker keeps what it was told, until playback starts anew.
-        let place = Place::Track(track);
         let list: Vec<_> = v
             .shown
             .iter()
@@ -772,12 +770,9 @@ impl Studio {
     fn device_place(&mut self, h: &Handle, x: f32, y: f32, wide: f32) -> Result<()> {
         let p = self.sound_patch().context("Select a track")?;
         let at = self.sound.focus(p).module.context("Add a device first")?;
-        let track = self.now.track;
-        let m = self.now.session.tracks[track]
-            .lane
-            .sound
-            .module_mut(at)
-            .unwrap();
+        let place = self.sound_place();
+        let m = sound_mut(&mut self.now.session, place).and_then(|p| p.module_mut(at));
+        let m = m.context("This device is gone")?;
         let specs = m.kind.specs();
         let mut changes = vec![];
         for (n, v) in [(h.across, x), (h.up, y)] {
@@ -798,7 +793,7 @@ impl Studio {
             }
         }
         if let Some(play) = self.play.as_ref().filter(|_| !moved.is_empty()) {
-            play.set_sound(Place::Track(track), moved);
+            play.set_sound(place, moved);
         }
         Ok(())
     }
@@ -834,9 +829,8 @@ impl Studio {
     }
     pub(crate) fn device_release(&mut self) -> Result<()> {
         if let Some(g) = self.viewer.grab.take() {
-            let track = self.now.track;
-            let sound = |s: &Session| s.tracks.get(track).map(|t| t.lane.sound.clone());
-            if g.changed && sound(&g.base.session) != sound(&self.now.session) {
+            let place = self.sound_place();
+            if g.changed && sound_of(&g.base.session, place) != sound_of(&self.now.session, place) {
                 self.commit(g.base);
                 // The engine has the values already.
                 return self.rebuild();
@@ -892,8 +886,8 @@ impl Studio {
         };
         let base = self.now.clone();
         self.device_place(&h, x, h.y + up, wide)?;
-        let track = self.now.track;
-        if base.session.tracks[track].lane.sound != self.now.session.tracks[track].lane.sound {
+        let place = self.sound_place();
+        if sound_of(&base.session, place) != sound_of(&self.now.session, place) {
             self.commit(base);
             self.rebuild()?;
         }
@@ -965,7 +959,7 @@ impl Studio {
         let m = self.sound.focus(p).module.and_then(|i| p.module(i));
         let m = m.context("Add a device first")?;
         ensure!(m.kind == Kind::Convolver, "Only a convolver takes a file");
-        self.viewer.wanted = Some((self.now.track, m.id));
+        self.viewer.wanted = Some((self.sound_place(), m.id));
         self.browse(home()?)?;
         self.status = "Choose an audio file for the convolver, up to ten seconds of it".into();
         Ok(())
@@ -984,9 +978,9 @@ impl Studio {
         let open = || {
             let p = self.sound_patch()?;
             let m = p.module(self.sound.focus(p).module?)?;
-            (m.kind == Kind::Convolver).then_some((self.now.track, m.id))
+            (m.kind == Kind::Convolver).then_some((self.sound_place(), m.id))
         };
-        let Some((track, id)) = listed.or_else(|| self.device_open().then(open).flatten()) else {
+        let Some((place, id)) = listed.or_else(|| self.device_open().then(open).flatten()) else {
             return Ok(false);
         };
         self.device_ready()?;
@@ -997,7 +991,15 @@ impl Studio {
         let pcm = pcm.collect::<hound::Result<Vec<_>>>()?;
         let file = Impulse::new(&t.lane.name, &pcm)?;
         let seconds = file.frames() as f64 / RATE as f64;
-        ensure!(self.now.track == track, "Another track was selected");
+        // The file list has taken the place of the page meanwhile.
+        let bus = match place {
+            Place::Bus(i) => Some(self.now.session.routing.buses[i].id),
+            Place::Track(_) => None,
+        };
+        self.panel.browser = None;
+        self.action(Action::Tab(Tab::Tools(6)))?;
+        self.sound.bus = bus;
+        ensure!(self.sound_place() == place, "Another track was selected");
         let mut p = self.sound_patch().context("Select a track")?.clone();
         let at = p.index_of(id).context("The convolver is gone")?;
         let m = p.module_mut(at).unwrap();
@@ -1006,6 +1008,7 @@ impl Studio {
         self.sound_apply(p)?;
         self.viewer.wanted = None;
         self.open_device(at)?;
+        self.sound.bus = bus;
         self.status = format!("Impulse loaded, {seconds:.2} s, stored with the project");
         Ok(true)
     }

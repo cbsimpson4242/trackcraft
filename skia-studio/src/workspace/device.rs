@@ -117,7 +117,11 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
 
     let gw = start - left - 8.;
-    card(d, left, top, gw, high, &title(shown));
+    let mut name = title(shown);
+    if let Some(t) = v.tools.get(3).filter(|t| !t.value.starts_with("Track ")) {
+        name = format!("{name}, {}", t.value);
+    }
+    card(d, left, top, gw, high, &name);
     let tx = left + gw - 10.;
     let mut end = tx;
     if let Some(text) = reduction(shown).filter(|_| v.playing) {
@@ -126,7 +130,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     if shown.about.contains(',') {
         let late = shown.about.split_once(", ").map_or("", |x| x.1);
-        let used = d.measure_bold(&title(shown), 11.) + 24.;
+        let used = d.measure_bold(&name, 11.) + 24.;
         let late = fit(d, late, 11., (end - left - used).max(0.));
         d.right(end, top + 13., 11., &late, DIM);
     }

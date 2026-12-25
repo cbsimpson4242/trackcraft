@@ -403,7 +403,7 @@ fn an_audio_file_becomes_an_impulse_and_stays_with_the_project() -> Result<()> {
     draw(&mut a, 1440., 900.)?;
     a.adjust(labelled(&a, "Impulse file"), -1)?;
     assert!(module(&a).impulse.is_none());
-    a.viewer.wanted = Some((0, module(&a).id));
+    a.viewer.wanted = Some((Place::Track(0), module(&a).id));
     a.browse(dir.path().to_owned())?;
     a.refresh_tools(900.);
     let row = a
@@ -471,5 +471,54 @@ fn edits_are_heard_at_once_and_the_graph_shows_the_signal() -> Result<()> {
     a.action(Play)?;
     a.tick()?;
     assert_eq!(a.viewer.shown[0].peaks, [0.; 2]);
+    Ok(())
+}
+
+#[test]
+fn buses_have_the_same_pages_as_tracks() -> Result<()> {
+    let mut a = studio(&[Kind::Gain])?;
+    let bus = a.now.session.routing.add("Drum group")?;
+    for t in &mut a.now.session.tracks {
+        t.lane.routing.output = audio::routing::Output::Bus(bus);
+    }
+    a.adjust(labelled(&a, "Sound of"), 1)?;
+    draw(&mut a, 1440., 900.)?;
+    assert_eq!(a.panel.tools[labelled(&a, "Sound of")].value, "Drum group");
+    a.adjust(labelled(&a, "Add or remove"), 1)?;
+    draw(&mut a, 1440., 900.)?;
+    // Points on the graph, undo and the running sound work on the bus.
+    a.live.desk = Some(vec![]);
+    a.action(Play)?;
+    let mut out = a.live.desk.as_mut().unwrap().pop().unwrap();
+    for _ in 0..20 {
+        out.play(512, Instant::now());
+        a.tick()?;
+    }
+    assert!(a.viewer.shown[0].peaks[1] > 0.01);
+    let (x, y) = middle(find(&a, Device(Part::Handle(3))));
+    a.press(x, y)?;
+    a.motion(x, y - 40.);
+    a.release()?;
+    let effects = |a: &Studio| a.now.session.routing.buses[0].effects.clone();
+    let at = eq::HEAD + 3 * eq::EACH + 2;
+    assert!(effects(&a).modules[0].params[at] > 3.);
+    assert_eq!(a.now.session.tracks[0].lane.sound, patch(&[Kind::Gain]));
+    a.keyboard(ScrollUp)?;
+    a.action(Undo)?;
+    a.action(Undo)?;
+    assert_eq!(effects(&a).modules[0].params[at], 0.);
+    // The Devices tab is about the track, and so are the pages after it.
+    a.action(Action::Tab(Tab::Devices))?;
+    draw(&mut a, 1440., 900.)?;
+    assert_eq!(a.viewer.shown[0].module.kind, Kind::Gain);
+    let open = find(&a, Device(Part::Open(0)));
+    a.press(open.x + open.w / 2., open.y + 60.)?;
+    assert_eq!(a.sound_place(), Place::Track(0));
+    // A bus that is taken away leaves the page with the track.
+    draw(&mut a, 1440., 900.)?;
+    a.adjust(3, 1)?;
+    a.now.session.routing.buses.clear();
+    draw(&mut a, 1440., 900.)?;
+    assert_eq!(a.sound_place(), Place::Track(0));
     Ok(())
 }
