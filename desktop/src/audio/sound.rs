@@ -28,6 +28,7 @@ mod link;
 mod over;
 mod rotary;
 mod space;
+pub mod spectral;
 pub mod tap;
 pub mod vocoder;
 use fx::{Fx, Tick};
@@ -233,6 +234,12 @@ pub enum Kind {
     Amp,
     Rotary,
     Vocoder,
+    FreqSplit,
+    HarmonicSplit,
+    TransientSplit,
+    LoudSplit,
+    Freeze,
+    PitchPlus,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -243,7 +250,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 41] = [
+    pub const ALL: [Kind; 47] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -284,6 +291,12 @@ impl Kind {
         Kind::Amp,
         Kind::Rotary,
         Kind::Vocoder,
+        Kind::Freeze,
+        Kind::PitchPlus,
+        Kind::FreqSplit,
+        Kind::HarmonicSplit,
+        Kind::TransientSplit,
+        Kind::LoudSplit,
         Kind::Split,
     ];
     pub fn name(self) -> &'static str {
@@ -329,6 +342,12 @@ impl Kind {
             Kind::Amp => "Amp",
             Kind::Rotary => "Rotary",
             Kind::Vocoder => "Vocoder",
+            Kind::FreqSplit => "FFT bands",
+            Kind::HarmonicSplit => "Harmonic",
+            Kind::TransientSplit => "Hit/tone",
+            Kind::LoudSplit => "Loudness",
+            Kind::Freeze => "Freeze",
+            Kind::PitchPlus => "Pitch+",
         }
     }
     /// Positions are part of the file format.
@@ -1084,6 +1103,8 @@ enum Dsp {
 /// How a split makes its parts, and what keeps its chains in step.
 struct Divider {
     low: Svf,
+    /// Parts of a spectrum, for the kinds that listen that closely.
+    spectral: Option<Box<spectral::Splitter>>,
     waits: Vec<Wait>,
 }
 
@@ -1152,6 +1173,8 @@ impl Proc {
                 Dsp::Split(
                     Box::new(Divider {
                         low: svf,
+                        spectral: (kind != Kind::Split)
+                            .then(|| Box::new(spectral::Splitter::new(kind, &m.params))),
                         waits: waits.collect(),
                     }),
                     m.routing,
@@ -1374,7 +1397,15 @@ impl Proc {
                 buf.iter_mut().for_each(|x| *x = flush(*x));
             }
             Dsp::Split(divider, routing, chains) => {
-                let Divider { low: svf, waits } = &mut **divider;
+                let Divider {
+                    low: svf,
+                    spectral,
+                    waits,
+                } = &mut **divider;
+                let mut parts = [[0.; TICK * 2]; spectral::PARTS];
+                if let Some(s) = spectral {
+                    s.run(to, buf, &mut parts);
+                }
                 let mut low: Buf = [0.; TICK * 2];
                 if *routing == Routing::Bands {
                     for (i, x) in dry[..buf.len()].iter().enumerate() {
@@ -1385,7 +1416,10 @@ impl Proc {
                 let share = 1. / chains.len() as f32;
                 for (n, chain) in chains.iter_mut().enumerate() {
                     let mut feed: Buf = [0.; TICK * 2];
-                    for i in 0..buf.len() {
+                    if spectral.is_some() {
+                        feed = parts[n];
+                    }
+                    for i in 0..if spectral.is_some() { 0 } else { buf.len() } {
                         let x = dry[i];
                         feed[i] = match (*routing, n) {
                             (Routing::Parallel, _) => x * share,

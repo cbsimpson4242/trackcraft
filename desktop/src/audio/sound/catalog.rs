@@ -23,6 +23,12 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::Amp => colour::AMP,
         Kind::Rotary => rotary::SPECS,
         Kind::Vocoder => vocoder::SPECS,
+        Kind::FreqSplit => spectral::FREQ,
+        Kind::HarmonicSplit => spectral::HARMONIC,
+        Kind::TransientSplit => spectral::TRANSIENT,
+        Kind::LoudSplit => spectral::LOUD,
+        Kind::Freeze => spectral::FREEZE,
+        Kind::PitchPlus => spectral::PITCH,
         _ => &[],
     }
 }
@@ -37,8 +43,14 @@ pub(super) fn settled(kind: Kind, p: &[f32], n: usize) -> bool {
         // Linear-phase crossovers are worked out in advance.
         || kind == Kind::Multiband && kit::choice(p[2]) == 1 && (3..=5).contains(&n)
 }
-pub(super) fn parts(_: Kind) -> &'static [&'static str] {
-    &[]
+pub(super) fn parts(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::FreqSplit => &["Low", "Low mid", "High mid", "High"],
+        Kind::HarmonicSplit => &["Harmonics", "Rest"],
+        Kind::TransientSplit => &["Transients", "Tones"],
+        Kind::LoudSplit => &["Loud", "Quiet"],
+        _ => &[],
+    }
 }
 /// Frames of delay through the device alone. It must depend on nothing but
 /// fixed parameters, and be whole ticks.
@@ -51,6 +63,12 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         | Kind::Expander
         | Kind::TruePeak => dynamics::latency(kind, p),
         Kind::Saturator | Kind::Folder | Kind::Amp => colour::latency(p),
+        Kind::FreqSplit
+        | Kind::HarmonicSplit
+        | Kind::TransientSplit
+        | Kind::LoudSplit
+        | Kind::Freeze
+        | Kind::PitchPlus => spectral::latency(kind, p),
         _ => 0,
     }
 }
@@ -71,6 +89,7 @@ pub(super) fn speaks(_: Kind) -> bool {
 pub(super) fn budget(kind: Kind) -> f64 {
     match kind {
         Kind::Multiband | Kind::TruePeak | Kind::ReverbPlus | Kind::Folder | Kind::Amp => 0.1,
+        Kind::PitchPlus | Kind::TransientSplit => 0.12,
         _ => 0.04,
     }
 }
@@ -93,6 +112,8 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::Amp => Box::new(colour::Amplifier::new(&m.params)),
         Kind::Rotary => Box::new(rotary::Rotary::new()),
         Kind::Vocoder => Box::new(vocoder::Vocoder::new(&m.params)),
+        Kind::Freeze => Box::new(spectral::Freeze::new(&m.params)),
+        Kind::PitchPlus => Box::new(spectral::Shifter::new(&m.params)),
         kind => unreachable!("{kind:?} has no device"),
     }
 }

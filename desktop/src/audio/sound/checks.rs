@@ -9,6 +9,7 @@ mod dynamics;
 mod echoes;
 mod eq;
 mod space;
+mod spectral;
 
 /// Every device added since the first rack.
 pub(super) fn added() -> impl Iterator<Item = Kind> {
@@ -225,7 +226,7 @@ fn added_devices_stay_finite_at_every_extreme() {
 #[test]
 fn added_devices_fall_silent() {
     for kind in added().filter(|k| !catalog::speaks(*k)) {
-        let mut x = noise(48000 * 12);
+        let mut x = noise(48000 * 20);
         x[9600..].fill(0.);
         let y = render(&patch(vec![with(kind, &[])]), &x);
         let end = &y[y.len() - 4800..];
