@@ -1637,12 +1637,17 @@ impl Span {
 
 impl Session {
     /// Edits that process a track's stored audio need notes that play just as
-    /// they are written. Everything else has to be bounced first.
+    /// they are written, with instrument settings that stand still. Everything
+    /// else has to be bounced first.
     pub fn written(&self, track: usize) -> Result<()> {
         let t = self.tracks.get(track).context("Select a track")?;
         ensure!(
             Plan::of(self, t, self.sections().into()).is_none(),
             "Bounce this track first. Its note effects, operators or groove play live"
+        );
+        ensure!(
+            !crate::audio::automation::plays_live(self, track),
+            "Bounce this track first. Its instrument automation plays live"
         );
         Ok(())
     }

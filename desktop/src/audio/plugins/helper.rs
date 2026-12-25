@@ -25,6 +25,8 @@ pub const EDIT: u8 = 7;
 pub const RUN: u8 = 8;
 /// Destroys the editor.
 pub const DETACH: u8 = 9;
+/// As `PROCESS`, after parameter changes within the block.
+pub const AUTOMATE: u8 = 10;
 
 extern "C" {
     fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
@@ -77,6 +79,9 @@ pub trait Effect: View {
     fn process(&mut self, pcm: &mut [f32], notes: &[Note], clock: &Clock) -> Result<()>;
     fn instrument(&self) -> bool;
     fn set(&mut self, id: u32, value: f64);
+    /// Changes a parameter at a frame of the next block. Called in time order,
+    /// after any `set`.
+    fn change(&mut self, at: u16, id: u32, value: f64);
     fn reset(&mut self) -> Result<()>;
     fn latency(&mut self) -> u32;
     fn params(&mut self) -> Result<Vec<Param>>;
@@ -341,7 +346,16 @@ impl State {
         }
         let effect = self.effect.as_mut().context("No plugin is open")?;
         match op {
-            PROCESS => {
+            PROCESS | AUTOMATE => {
+                let (changes, data) = if op == AUTOMATE {
+                    let (count, rest) = data.split_at_checked(4).context("Invalid plugin block")?;
+                    let count = u32::from_ne_bytes(count.try_into()?) as usize;
+                    ensure!(count <= MAX_CHANGES, "Invalid plugin changes");
+                    rest.split_at_checked(count * 14)
+                        .context("Invalid plugin changes")?
+                } else {
+                    (&[][..], data)
+                };
                 let (count, rest) = data.split_at_checked(4).context("Invalid plugin block")?;
                 let count = u32::from_ne_bytes(count.try_into()?) as usize;
                 ensure!(
@@ -359,6 +373,17 @@ impl State {
                     data.len().is_multiple_of(8) && (1..=MAX_FRAMES).contains(&(pcm.len() / 2)),
                     "Invalid plugin block"
                 );
+                let mut last = 0;
+                for c in changes.chunks_exact(14) {
+                    let at = u16::from_ne_bytes(c[..2].try_into()?);
+                    let value = f64::from_ne_bytes(c[6..].try_into()?);
+                    ensure!(
+                        at >= last && usize::from(at) < pcm.len() / 2 && value.is_finite(),
+                        "Invalid plugin changes"
+                    );
+                    last = at;
+                    effect.change(at, u32::from_ne_bytes(c[2..6].try_into()?), value);
+                }
                 self.keys.read(notes, pcm.len() / 2)?;
                 effect.process(&mut pcm, &self.keys.notes, &self.clock)?;
                 self.keys.notes.clear();

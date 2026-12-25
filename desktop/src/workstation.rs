@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 use studio::{
+    envelope::{Key as CurveKey, Part as CurvePart},
     roll::{Key, Pointer},
     Studio,
 };
@@ -108,6 +109,7 @@ fn shortcut(k: K, m: Mod) -> Option<Action> {
         (false, K::L) => Loop,
         (false, K::S) => Split,
         (false, K::G) => Snap,
+        (false, K::A) => Auto(CurvePart::Focused),
         (false, K::F) => Fit,
         (false, K::DELETE | K::BACKSPACE) => Delete,
         (false, K::NUM_1) => Tab(crate::bridge::Tab::Devices),
@@ -119,6 +121,72 @@ fn shortcut(k: K, m: Mod) -> Option<Action> {
         (_, K::RIGHT) => Next,
         (_, K::UP) => ScrollUp,
         (_, K::DOWN) => ScrollDown,
+        _ => return None,
+    })
+}
+/// Keys of the automation page, tried before the shortcuts below. `typing`
+/// is set while they filter its list of parameters.
+fn curve_key(k: K, m: Mod, typing: bool) -> Option<CurveKey> {
+    use CurveKey::*;
+    let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+    let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+    let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
+    let sign = if shift { -1 } else { 1 };
+    match k {
+        K::TAB if !ctrl && !alt => return Some(Focus(sign)),
+        K::RETURN | K::KP_ENTER if !ctrl && !alt => return Some(Adjust(sign)),
+        K::ESCAPE => return Some(Escape),
+        K::PAGEUP | K::PAGEDOWN => {
+            let d = if k == K::PAGEUP { -1 } else { 1 };
+            return Some(match (ctrl, typing) {
+                (true, _) => Owner(d),
+                (false, true) => Lane(d * 8),
+                (false, false) => Lane(d),
+            });
+        }
+        _ => {}
+    }
+    if typing {
+        return match k {
+            K::UP => Some(Lane(-1)),
+            K::DOWN => Some(Lane(1)),
+            K::BACKSPACE => Some(Erase),
+            // Page keys still leave.
+            _ if ctrl || (i32::from(K::F1)..=i32::from(K::F12)).contains(&k.into()) => None,
+            _ => Some(Typed),
+        };
+    }
+    let d = match k {
+        K::LEFT | K::DOWN => -1,
+        K::RIGHT | K::UP => 1,
+        _ => 0,
+    };
+    let across = matches!(k, K::LEFT | K::RIGHT);
+    Some(match (ctrl, alt, shift) {
+        (false, false, false) if across => Step(d),
+        (false, false, true) if across => Extend(d),
+        (true, false, false) if across => Shift(d),
+        (true, false, true) if across => ShiftFine(d),
+        (false, true, _) if across => Stretch(d),
+        (false, false, false) if d != 0 => Raise(d),
+        (false, false, true) if d != 0 => RaiseFine(d),
+        (true, false, _) if d != 0 => Grow(d),
+        (false, true, _) if d != 0 => Bend(d),
+        (true, false, false) => match k {
+            K::A => All,
+            K::C => Copy,
+            K::X => Cut,
+            K::V => Paste,
+            _ => return None,
+        },
+        (false, false, _) => match k {
+            K::N | K::INSERT => Insert,
+            K::DELETE | K::BACKSPACE => Delete,
+            K::A => Choose,
+            K::LEFTBRACKET => Scroll(-1),
+            K::RIGHTBRACKET => Scroll(1),
+            _ => return None,
+        },
         _ => return None,
     })
 }
@@ -304,8 +372,9 @@ fn run() -> Result<()> {
     let text_input = video.text_input();
     text_input.stop();
     'running: loop {
-        if app.library_typing() != text_input.is_active() {
-            if app.library_typing() {
+        let typing = app.library_typing() || app.choosing();
+        if typing != text_input.is_active() {
+            if typing {
                 text_input.start()
             } else {
                 text_input.stop()
@@ -352,6 +421,18 @@ fn run() -> Result<()> {
                         break 'running;
                     }
                     Ok(())
+                }
+                Event::TextInput { text, .. } if app.choosing() => app.choose_text(&text),
+                Event::KeyDown {
+                    keycode: Some(k),
+                    keymod: m,
+                    repeat,
+                    ..
+                } if app.curve_ready() && curve_key(k, m, app.choosing()).is_some() => {
+                    match curve_key(k, m, app.choosing()) {
+                        Some(key) => app.curve_key(key, repeat),
+                        None => Ok(()),
+                    }
                 }
                 Event::TextInput { text, .. } if app.library_typing() => app.library_text(&text),
                 Event::KeyDown {
@@ -777,6 +858,136 @@ mod pixel_tests {
             assert!(red(&shifted) > 0.3 && red(&muted) < 0.1);
         }
         Ok(())
+    }
+
+    #[test]
+    fn automation_page_draws_and_takes_input_at_every_size() -> Result<()> {
+        use studio::envelope::{Control, Part};
+        for (window, density) in [((1440, 900), 1), ((1440, 900), 2), ((860, 560), 1)] {
+            let mut app = Studio::new(None)?;
+            app.keyboard(Action::Tab(bridge::Tab::Tools(10)))?;
+            let v = Viewport::new(window, window);
+            let inside = |app: &Studio| {
+                for h in &app.hits {
+                    assert!(h.x >= 0. && h.x + h.w <= v.width + 1., "{h:?}");
+                    assert!(h.y >= 0. && h.y + h.h <= v.height + 1., "{h:?}");
+                }
+            };
+            let find = |app: &Studio, action| {
+                let found = app.hits.iter().rfind(|h| h.action == action);
+                *found.unwrap_or_else(|| panic!("no {action:?}"))
+            };
+            let empty = frame(&mut app, window, density)?;
+            inside(&app);
+            use Control::*;
+            for c in [Owner, Add, Remove, Shape, Bend, Value, Scale, Mode, Learn] {
+                let h = find(&app, Action::Auto(Part::Do(c)));
+                assert!(h.w > 60. && h.h >= 18., "{h:?}");
+                // Nothing lies over it.
+                let hit = app.hit(h.x + h.w / 2., h.y + h.h / 2.);
+                assert_eq!(hit.map(|h| h.action), Some(h.action));
+            }
+            // A click on the graph makes a point where it was made.
+            let g = find(&app, Action::Curve);
+            let (x, y) = (g.x + g.w * 0.4, g.y + g.h * 0.25);
+            app.press(x, y)?;
+            app.release()?;
+            let lane = &app.view().session.tracks[0].lane;
+            assert_eq!(lane.automation.len(), 1);
+            assert!((lane.automation[0].1 - 1.5).abs() < 0.01);
+            let after = frame(&mut app, window, density)?;
+            let v2 = Viewport::new(window, (window.0 * density, window.1 * density));
+            let at = |x: f32, y: f32| ((x * v2.sx) as i32, (y * v2.sy) as i32);
+            // The selected point is light, and the line runs level from it.
+            let c = after.get_color(at(x, y));
+            assert!(c.r() > 220 && c.g() > 220 && c.b() > 220, "{c:?}");
+            let far = at(g.x + g.w * 0.8, y);
+            assert_ne!(after.get_color(far), empty.get_color(far));
+
+            // The chooser covers the graph, filters, and adds what is picked.
+            app.curve_key(CurveKey::Choose, false)?;
+            frame(&mut app, window, density)?;
+            inside(&app);
+            assert!(!app.hits.iter().any(|h| h.action == Action::Curve));
+            assert!(app
+                .hits
+                .iter()
+                .any(|h| h.action == Action::Auto(Part::Pick(5))));
+            app.choose_text("mixer volume")?;
+            frame(&mut app, window, density)?;
+            let pick = find(&app, Action::Auto(Part::Pick(0)));
+            app.press(pick.x + 5., pick.y + 5.)?;
+            frame(&mut app, window, density)?;
+            assert!(!app.choosing());
+            find(&app, Action::Auto(Part::Lane(2)));
+            find(&app, Action::Curve);
+            assert_eq!(app.view().session.tracks[0].lane.curves.len(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn automation_keys_leave_transport_file_and_page_keys_alone() {
+        let none = Mod::NOMOD;
+        let (ctrl, shift, alt) = (Mod::LCTRLMOD, Mod::LSHIFTMOD, Mod::LALTMOD);
+        for (k, m) in [
+            (K::SPACE, none),
+            (K::HOME, none),
+            (K::R, none),
+            (K::L, none),
+            (K::G, none),
+            (K::F, none),
+            (K::NUM_2, none),
+            (K::F6, none),
+            (K::F11, none),
+            (K::PLUS, none),
+            (K::Z, ctrl),
+            (K::Z, ctrl | shift),
+            (K::S, ctrl),
+            (K::E, ctrl),
+            (K::D, ctrl),
+            (K::F6, ctrl),
+        ] {
+            assert_eq!(curve_key(k, m, false), None, "{k} with {m:?}");
+        }
+        for (k, m, want) in [
+            (K::TAB, shift, CurveKey::Focus(-1)),
+            (K::RETURN, none, CurveKey::Adjust(1)),
+            (K::LEFT, none, CurveKey::Step(-1)),
+            (K::RIGHT, shift, CurveKey::Extend(1)),
+            (K::RIGHT, ctrl, CurveKey::Shift(1)),
+            (K::LEFT, ctrl | shift, CurveKey::ShiftFine(-1)),
+            (K::UP, none, CurveKey::Raise(1)),
+            (K::DOWN, shift, CurveKey::RaiseFine(-1)),
+            (K::UP, ctrl, CurveKey::Grow(1)),
+            (K::RIGHT, alt, CurveKey::Stretch(1)),
+            (K::DOWN, alt, CurveKey::Bend(-1)),
+            (K::PAGEDOWN, none, CurveKey::Lane(1)),
+            (K::PAGEUP, ctrl, CurveKey::Owner(-1)),
+            (K::N, none, CurveKey::Insert),
+            (K::BACKSPACE, none, CurveKey::Delete),
+            (K::A, none, CurveKey::Choose),
+            (K::A, ctrl, CurveKey::All),
+            (K::V, ctrl, CurveKey::Paste),
+            (K::RIGHTBRACKET, none, CurveKey::Scroll(1)),
+        ] {
+            assert_eq!(curve_key(k, m, false), Some(want), "{k} with {m:?}");
+        }
+        // While typing, letters are text and only text.
+        for (k, m, want) in [
+            (K::SPACE, none, Some(CurveKey::Typed)),
+            (K::R, none, Some(CurveKey::Typed)),
+            (K::A, shift, Some(CurveKey::Typed)),
+            (K::UP, none, Some(CurveKey::Lane(-1))),
+            (K::PAGEDOWN, none, Some(CurveKey::Lane(8))),
+            (K::BACKSPACE, none, Some(CurveKey::Erase)),
+            (K::ESCAPE, none, Some(CurveKey::Escape)),
+            (K::RETURN, none, Some(CurveKey::Adjust(1))),
+            (K::F1, none, None),
+            (K::S, ctrl, None),
+        ] {
+            assert_eq!(curve_key(k, m, true), want, "{k} with {m:?}");
+        }
     }
 
     #[test]

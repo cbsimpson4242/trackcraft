@@ -16,12 +16,14 @@
 //! main output is heard and further outputs are discarded.
 //!
 //! Limits: 48 kHz, blocks of 1 to 256 frames, stereo main output, and for effects
-//! a stereo main input. There are no note expressions, MIDI controllers,
-//! sidechain feeds or audio-rate automation.
+//! a stereo main input. There are no note expressions, MIDI controllers or
+//! sidechain feeds. Automated parameters arrive with their frame within the
+//! block, at most sixteen frames apart while they move.
 //! [`Plugin::edit`] shows a plugin's own editor in an X11 window that belongs to
 //! another child. Floating CLAP editors and display scaling are not supported.
 //! Latency is reported but not compensated, tails end with the arrangement, at
 //! most 256 parameters are listed and plugin state is limited to 1 MiB.
+use super::automation::{Dial, Line, Visit};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -54,6 +56,8 @@ const MAX_MESSAGE: usize = 4 << 20;
 const MAX_CLASSES: usize = 64;
 /// Note events in one block.
 const MAX_NOTES: usize = 4096;
+/// Parameter changes in one block.
+const MAX_CHANGES: usize = MAX_PARAMS * MAX_FRAMES;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 20 });
 const BLOCK_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -129,6 +133,10 @@ impl Plugin {
     }
     pub fn path(&self) -> &Path {
         &self.path
+    }
+    /// The plugin's own identifier within its file.
+    pub fn id(&self) -> &str {
+        &self.id
     }
     pub fn params(&self) -> &[Param] {
         &self.params
@@ -444,6 +452,9 @@ pub struct Host {
     latency: u32,
     instrument: bool,
     message: Vec<u8>,
+    /// Timeline frame of the next block.
+    frame: u64,
+    dials: Vec<Dial>,
 }
 
 #[allow(dead_code)]
@@ -491,7 +502,21 @@ impl Host {
             latency,
             instrument,
             message: Vec::with_capacity(MAX_FRAMES * 8 + 1024),
+            frame: 0,
+            dials: vec![],
         })
+    }
+
+    /// Put curves on the plugin's parameters. They follow the position given
+    /// by [`Self::timing`] or [`Self::locate`].
+    pub(super) fn bind(&mut self, lines: impl IntoIterator<Item = Line>, plugin: &Plugin) {
+        let dials = lines.into_iter().filter_map(|l| Dial::new(l, plugin));
+        self.dials.extend(dials);
+        self.dials.truncate(MAX_PARAMS);
+        self.message.reserve(self.dials.len() * MAX_FRAMES * 14);
+    }
+    pub(super) fn visit(&mut self, f: Visit) {
+        self.dials.iter_mut().for_each(|d| f(d.line()));
     }
 
     fn show(&mut self, title: &str) -> Result<()> {
@@ -536,9 +561,31 @@ impl Host {
                     && velocity < 128),
             "Invalid plugin note"
         );
-        // Block layout: event count, events in time order, interleaved audio.
+        // Layout: with curves, the number of parameter changes and each one's
+        // frame, id and value in time order. Then the number of events, the
+        // events in time order, and interleaved audio.
         let message = &mut self.message;
         message.clear();
+        let frames = pcm.len() / 2;
+        let op = if self.dials.is_empty() {
+            helper::PROCESS
+        } else {
+            message.extend([0; 4]);
+            let mut count = 0u32;
+            for at in 0..frames {
+                for d in &mut self.dials {
+                    if let Some(value) = d.change(self.frame + at as u64, at + 1 == frames) {
+                        message.extend((at as u16).to_ne_bytes());
+                        message.extend(d.id.to_ne_bytes());
+                        message.extend(value.to_ne_bytes());
+                        count += 1;
+                    }
+                }
+            }
+            message[..4].copy_from_slice(&count.to_ne_bytes());
+            helper::AUTOMATE
+        };
+        self.frame += frames as u64;
         message.extend((events.len() as u32).to_ne_bytes());
         let mut add = |&(at, key, velocity): &(u16, u8, u8)| {
             message.extend(at.to_ne_bytes());
@@ -552,9 +599,7 @@ impl Host {
             sorted.iter().for_each(&mut add);
         }
         message.extend(pcm.iter().flat_map(|x| x.to_ne_bytes()));
-        let reply = self
-            .link
-            .request(helper::PROCESS, &self.message, BLOCK_TIMEOUT)?;
+        let reply = self.link.request(op, &self.message, BLOCK_TIMEOUT)?;
         ensure!(
             reply.len() == pcm.len() * 4,
             "Plugin returned a partial block"
@@ -579,6 +624,8 @@ impl Host {
     /// seek and when a loop wraps; later blocks advance the position.
     pub fn locate(&mut self, frame: u64, bpm: f64) -> Result<()> {
         ensure!(bpm.is_finite() && bpm > 0., "Invalid plugin tempo");
+        self.frame = frame;
+        self.dials.iter_mut().for_each(Dial::renew);
         let mut data = frame.to_ne_bytes().to_vec();
         data.extend(bpm.to_ne_bytes());
         self.link
@@ -592,6 +639,10 @@ impl Host {
         s: crate::session::Section,
         reset: bool,
     ) -> Result<()> {
+        self.frame = at;
+        if reset {
+            self.dials.iter_mut().for_each(Dial::renew);
+        }
         let mut data = at.to_ne_bytes().to_vec();
         data.extend((s.bpm as f64).to_ne_bytes());
         data.extend(s.frame.to_ne_bytes());

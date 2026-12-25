@@ -4,6 +4,7 @@
 use super::*;
 use crate::{
     audio::{
+        automation::{self as auto, Param},
         routing::{self, Bus, Dynamics, Key, Mode, Output, Routing, Send},
         sound::{Kind, Module, Patch, PRESETS},
     },
@@ -216,6 +217,49 @@ fn send_tools(group: &'static str, sends: &[Send], bus: Option<u16>) -> [Tool; 3
 }
 
 impl Studio {
+    /// The parameter that control `k` sets, and whose it is.
+    pub(super) fn routing_param(&self, k: usize) -> Option<(auto::Owner, Param)> {
+        let (r, e) = (&self.now.session.routing, &self.routing);
+        let track = auto::Owner::Track(self.now.track);
+        let bus = e.bus(r).map(|i| &r.buses[i]);
+        let owner = bus.map(|b| auto::Owner::Bus(b.id));
+        Some(match (e.page % PAGES.len(), k) {
+            (0, 9) => (track, Param::Send(bus?.id)),
+            (0, 13) => (track, Param::Volume),
+            (0, 14) => (track, Param::Mute),
+            (1, 5) => (owner?, Param::Volume),
+            (1, 6) => (owner?, Param::Balance),
+            (1, 9) => {
+                let to = r.buses.get(e.target % r.buses.len().max(1))?;
+                (owner?, Param::Send(to.id))
+            }
+            (1, 12) => (owner?, Param::Mute),
+            (2, 8 | 9 | 10 | 12 | 13) => {
+                let which = match k {
+                    8 => auto::Response::Threshold,
+                    9 => auto::Response::Ratio,
+                    10 => auto::Response::Range,
+                    12 => auto::Response::Attack,
+                    _ => auto::Response::Release,
+                };
+                let owner = if e.on_bus { owner? } else { track };
+                (owner, Param::Sidechain(which))
+            }
+            (3, 8..=11) => {
+                let p = &bus?.effects;
+                let (at, param) = e.module(p)?;
+                let m = p.module(at)?;
+                let param = Param::Module {
+                    module: m.id,
+                    kind: m.kind,
+                    param: param as u8,
+                };
+                (owner?, param)
+            }
+            _ => return None,
+        })
+    }
+
     pub(super) fn routing_tools(&self) -> Vec<Tool> {
         let s = &self.now.session;
         let Some(track) = s.tracks.get(self.now.track) else {

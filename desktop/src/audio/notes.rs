@@ -4,11 +4,13 @@
 //! Notes without effects, operators or groove are scheduled as written, and
 //! built-in instruments play them from the track's rendered audio. All others
 //! go through `Live`, which feeds hosted, modular and built-in instruments from
-//! the same passes.
+//! the same passes. A built-in instrument there also follows automation of its
+//! settings: every note takes its attack and drum decay where it is struck and
+//! its release where its key comes up, wherever an effect has put those.
 use super::*;
 use session::{
     notefx::{Cue, Pass, Plan, Span},
-    sequence::{read_frames, Sequence, Strike, Tone},
+    sequence::{read_frames, Moving, Second, Sequence, Strike, Tone},
 };
 use std::collections::HashMap;
 pub type Event = (u16, u8, u8);
@@ -45,6 +47,21 @@ impl Notes {
     /// The notes are played here, so the rendered audio must stay silent.
     pub fn live(&self) -> bool {
         self.live.is_some()
+    }
+    /// Let the built-in instrument's settings follow these lines. Hands them
+    /// back if the notes are not played here.
+    pub fn follow(&mut self, tones: [automation::Line; 5]) -> Option<[automation::Line; 5]> {
+        let Some(live) = self.live.as_mut().filter(|l| !l.hosted) else {
+            return Some(tones);
+        };
+        live.moving = Some(Moving::new(tones));
+        live.reach = live.plan.tail() + live.player.tone(live.moving.as_ref()).ring();
+        None
+    }
+    pub fn visit(&mut self, f: automation::Visit) {
+        if let Some(moving) = self.live.as_mut().and_then(|l| l.moving.as_mut()) {
+            moving.visit(f);
+        }
     }
     /// Add what a built-in instrument plays from `begin` to `finish`.
     pub fn render(&mut self, dst: &mut [f32]) {
@@ -149,6 +166,8 @@ struct Voice {
     velocity: u8,
     /// Its release has not come yet.
     held: bool,
+    /// Its second oscillator, while the interval moves.
+    second: Option<Second>,
 }
 struct Running {
     pass: Pass,
@@ -165,9 +184,17 @@ struct Player {
     voice: session::Voice,
     source: Vec<f32>,
 }
+impl Player {
+    /// Notes here count from the start of the timeline.
+    fn tone<'a>(&'a self, moving: Option<&'a Moving>) -> Tone<'a> {
+        Tone::new(&self.seq, self.voice, &self.source).moving(moving, 0)
+    }
+}
 struct Live {
     plan: Plan,
     player: Player,
+    /// Automated settings of the player.
+    moving: Option<Moving>,
     hosted: bool,
     spans: Vec<(Span, Vec<session::Clip>)>,
     /// Finds the spans of a clip by its start on the timeline and the frame
@@ -213,6 +240,7 @@ impl Live {
                 seq,
                 source,
             },
+            moving: None,
             hosted,
             spans,
             index,
@@ -286,7 +314,7 @@ impl Live {
             let mut to = span.start;
             while to < at {
                 to = (to + RATE as u64 / 8).min(at);
-                r.advance(to, &self.player, None);
+                r.advance(to, &self.player.tone(self.moving.as_ref()), None);
                 r.voices
                     .retain(|v| v.held || (!self.hosted && v.strike.stop > at));
             }
@@ -309,8 +337,9 @@ impl Live {
                 }
             }
         }
+        let tone = self.player.tone(self.moving.as_ref());
         for r in &mut self.running {
-            r.advance(end, &self.player, Some(&mut self.cues));
+            r.advance(end, &tone, Some(&mut self.cues));
         }
         // Releases come first, so a key can be struck again.
         self.cues.sort_unstable();
@@ -347,12 +376,14 @@ impl Live {
     fn render(&mut self, base: u64, dst: &mut [f32]) {
         let mut block = [[0f32; 2]; BLOCK];
         let block = &mut block[..dst.len() / 2];
-        let p = &self.player;
-        let tone = Tone::new(&p.seq, p.voice, &p.source);
-        for r in self.running.iter().filter(|r| !r.voices.is_empty()) {
+        if let Some(moving) = &mut self.moving {
+            moving.begin(base, block.len());
+        }
+        let tone = self.player.tone(self.moving.as_ref());
+        for r in self.running.iter_mut().filter(|r| !r.voices.is_empty()) {
             block.fill([0.; 2]);
-            for v in &r.voices {
-                tone.add(&v.strike, base, block);
+            for v in &mut r.voices {
+                tone.carry(&v.strike, base, block, &mut v.second);
             }
             for (i, (y, x)) in dst.chunks_exact_mut(2).zip(&*block).enumerate() {
                 let gain = r.gain(base + i as u64);
@@ -364,8 +395,7 @@ impl Live {
     }
 }
 impl Running {
-    fn advance(&mut self, before: u64, p: &Player, mut cues: Option<&mut Cues>) {
-        let tone = Tone::new(&p.seq, p.voice, &p.source);
+    fn advance(&mut self, before: u64, tone: &Tone, mut cues: Option<&mut Cues>) {
         let (voices, serial) = (&mut self.voices, self.serial);
         self.pass.advance(before, |cue: Cue| {
             let mut key = cue.key;
@@ -382,6 +412,7 @@ impl Running {
                     strike: tone.strike(&cue),
                     velocity: cue.velocity,
                     held: true,
+                    second: None,
                 });
             } else {
                 let Some(v) = voices.iter_mut().find(|v| v.held && v.id == cue.id) else {

@@ -1,97 +1,92 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Gain and pan envelope editor. Shares the arrangement's time axis, so points
-//! line up with the clips above.
+//! Automation page: the curves of a track or bus on the left, the chosen one
+//! on the arrangement's time axis on the right, so points line up with the
+//! clips above, and the list that finds a parameter in its place.
 use super::*;
+pub use crate::studio::envelope::MODES;
+use crate::{
+    audio::automation::{self as auto, Point},
+    studio::envelope::{hint, Chooser, Control, Page, Part},
+};
 
 /// Bar numbers above the graph, and clearance for points on its lower edge.
 const HEADING: f32 = 20.;
 const MARGIN: f32 = 9.;
-const MODES: [&str; 4] = ["Read", "Touch", "Latch", "Write"];
+/// Height of one curve in the list, and of one parameter in the chooser.
+const LINE: f32 = 20.;
+/// Narrowest column of the chooser.
+const COLUMN: f32 = 250.;
+const LIT: u32 = 0x4A1F1B;
 
-/// One lane's envelope with the graph's vertical scale.
+pub(super) fn describe(part: Part) -> &'static str {
+    match part {
+        Part::Do(c) => hint(c),
+        Part::Lane(_) => "Show this curve",
+        Part::Pick(_) => "Automate this parameter",
+        Part::Turn(_) => "More parameters   (Page Up, Page Down)",
+        Part::Focused => "Automate the focused control",
+    }
+}
+
+/// One curve with the graph's vertical scale.
 struct Envelope<'a> {
-    points: &'a [(u64, f32)],
-    hold: bool,
-    pan: bool,
+    points: &'a [Point],
+    rest: f32,
     y: f32,
     h: f32,
 }
 impl Envelope<'_> {
     /// Value at a frame, matching the audio engine.
     fn value(&self, frame: u64) -> f32 {
-        let i = self.points.partition_point(|p| p.0 <= frame);
-        let before = i.checked_sub(1).map(|k| self.points[k]);
-        match (before, self.points.get(i)) {
-            (Some((_, a)), _) if self.hold => a,
-            (Some((x, a)), Some(&(z, b))) => a + (b - a) * ((frame - x) as f32 / (z - x) as f32),
-            (Some((_, a)), _) => a,
-            (_, Some(&(_, b))) => b,
-            _ => self.rest(),
-        }
-    }
-    /// What an empty lane does: unity gain, centre pan.
-    fn rest(&self) -> f32 {
-        if self.pan {
-            0.
-        } else {
-            1.
-        }
+        auto::value(self.points, frame).unwrap_or(self.rest)
     }
     fn at(&self, value: f32) -> f32 {
-        let t = if self.pan {
-            (value + 1.) / 2.
-        } else {
-            value / 2.
-        };
-        self.y + self.h * (1. - t.clamp(0., 1.))
-    }
-    fn text(&self, value: f32) -> String {
-        if self.pan {
-            pan_text(value as f64)
-        } else {
-            db(value as f64)
-        }
+        self.y + self.h * (1. - value.clamp(0., 1.))
     }
     /// Points in view.
-    fn seen(&self, axis: &Axis) -> &[(u64, f32)] {
+    fn seen(&self, axis: &Axis) -> &[Point] {
         let end = axis.start + axis.span;
-        let a = self.points.partition_point(|p| (p.0 as f64) < axis.start);
-        let b = self.points.partition_point(|p| p.0 as f64 <= end);
+        let a = self.points.partition_point(|p| (p.at as f64) < axis.start);
+        let b = self.points.partition_point(|p| p.at as f64 <= end);
         &self.points[a..b.max(a)]
     }
-    /// Visible outline. Dense writes keep each column's extremes, so the cost
-    /// follows the width of the graph and no peak is lost.
+    /// Visible outline, read once per physical column. Points in between add
+    /// their extremes, so the cost follows the width and no peak is lost.
     fn trace(&self, axis: &Axis, density: f32) -> Vec<(f32, f32)> {
-        let mut out = vec![(axis.x, self.at(self.value(axis.start as u64)))];
+        let columns = (axis.w * density).ceil().max(1.) as usize;
+        let mut out: Vec<(f32, f32)> = Vec::with_capacity(columns / 2);
         let mut add = |x: f32, y: f32| {
-            let last = out[out.len() - 1];
-            if last != (x, y) {
-                if self.hold {
-                    out.push((x, last.1));
+            // One line for as long as nothing changes.
+            if let [.., a, b] = &out[..] {
+                if a.1 == y && b.1 == y {
+                    out.pop();
                 }
-                out.push((x, y));
             }
+            out.push((x, y));
         };
-        let place = |p: &(u64, f32)| (axis.at(p.0 as f64), self.at(p.1));
-        let column = |x: f32| (x * density).floor();
         let mut rest = self.seen(axis);
-        while let Some(p) = rest.first() {
-            let (x, y) = place(p);
-            let n = rest.partition_point(|q| column(place(q).0) <= column(x));
-            let (group, more) = rest.split_at(n.max(1));
-            add(x, y);
-            if group.len() > 1 {
-                let ys = group.iter().map(|q| place(q).1);
-                let (low, high) = ys.fold((y, y), |(a, b), y| (a.min(y), b.max(y)));
-                let (end, last) = place(&group[group.len() - 1]);
-                add(x, low);
-                add(x, high);
-                add(end, last);
+        for c in 0..=columns {
+            let x = (axis.x + c as f32 / density).min(axis.x + axis.w);
+            let frame = axis.frame(x).max(0.) as u64;
+            let n = rest.partition_point(|p| p.at <= frame);
+            let (group, more) = rest.split_at(n);
+            if let Some(first) = group.first() {
+                if first.at > 0 {
+                    // The way in, which is flat or steep before a step.
+                    add(x, self.at(self.value(first.at - 1)));
+                }
+                let (low, high) = group
+                    .iter()
+                    .fold((1f32, 0f32), |(a, b), p| (a.min(p.value), b.max(p.value)));
+                add(x, self.at(first.value));
+                if group.len() > 1 {
+                    add(x, self.at(low));
+                    add(x, self.at(high));
+                }
             }
             rest = more;
+            add(x, self.at(self.value(frame)));
         }
-        let end = (axis.start + axis.span) as u64;
-        add(axis.x + axis.w, self.at(self.value(end)));
         out
     }
 }
@@ -101,123 +96,337 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         empty(d, w, y, h, "No track to automate yet", START);
         return;
     };
-    let lane = &t.lane;
-    let e = Envelope {
-        points: if v.auto_pan {
-            &lane.pan_curve
+    let p = v.auto;
+    let x = SIDE + 1. + HEAD;
+    panel(d, v, p, y, x - 58., h);
+    if let Some(c) = &p.chooser {
+        chooser(d, v, p, c, x - 50., y, w - x + 50., h);
+        return;
+    }
+    if p.name.is_empty() {
+        let body = "Press A, or click Add curve, to choose a parameter.";
+        let title = if p.bus {
+            "This bus has no curves yet"
         } else {
-            &lane.automation
-        },
-        hold: lane.stepped,
-        pan: v.auto_pan,
+            "This clip has no curves of its own yet"
+        };
+        empty_at(d, x, w - x, y, h, title, body);
+        return;
+    }
+    let e = Envelope {
+        points: &p.points,
+        rest: p.rest,
         y: y + HEADING + MARGIN,
         h: h - HEADING - 2. * MARGIN,
     };
-    let x = SIDE + 1. + HEAD;
     let axis = Axis {
         x,
         w: w - x,
         start: v.start as f64,
         span: v.span.max(1) as f64,
     };
-    panel(d, v, &e, y, x - 58., h);
-    graph(d, v, &e, &axis, (i, t), y, h);
+    graph(d, v, p, &e, &axis, (i, t), y, h);
+}
+fn empty_at(d: &mut Draw<'_>, x: f32, w: f32, y: f32, h: f32, title: &str, body: &str) {
+    d.rect(x, y, w, h, 0., WELL);
+    d.center(x + w / 2., y + h / 2. - 9., 14., title, TEXT);
+    d.center(x + w / 2., y + h / 2. + 12., 11., body, MID);
 }
 
 // ---------------------------------------------------------------- controls
 
-fn panel(d: &mut Draw<'_>, v: &View<'_>, e: &Envelope<'_>, y: f32, right: f32, h: f32) {
-    let row = ((h - 14.) / 5.).min(38.);
-    let kh = (row - 6.).min(27.);
-    let (x, kx) = (14., 84.);
-    let kw = right - kx;
-    let at = |r: usize| y + 8. + r as f32 * row;
-    for (r, title) in ["Curve", "Shape", "Mode", "Playhead", "Points"]
-        .into_iter()
-        .enumerate()
-    {
-        d.text(x, at(r) + kh / 2., 11., title, MID);
-    }
-    let box_ = (kx, kw, kh);
-    choice(d, v, Action::AutoPan, ["Gain", "Pan"], e.pan, at(0), box_);
-    let shape = ["Linear", "Hold"];
-    choice(d, v, Action::AutoShape, shape, e.hold, at(1), box_);
-
-    let mode = v.write_mode.min(MODES.len() - 1);
-    let a = Action::WriteMode;
-    key(d, kx, at(2), kw, kh, mode > 0, 0x4A1F1B, heat(v, a));
-    let (cy, ink) = (at(2) + kh / 2., if mode > 0 { HOT } else { TEXT });
-    d.text(kx + 12., cy, 11., MODES[mode], ink);
-    // One lamp per mode shows how far the cycle has gone.
-    for n in 0..MODES.len() {
-        let c = if n == mode { ink } else { FAINT };
-        let r = if n == mode { 3.5 } else { 2. };
-        d.circle(right - 48. + n as f32 * 12., cy, r, c);
-    }
-    d.hit(a, kx, at(2), kw, kh);
-
-    d.bezel(kx, at(3), kw, kh, 3., RULE, WELL);
-    let cy = at(3) + kh / 2.;
-    d.text(kx + 12., cy, 11., &e.text(e.value(v.cursor)), TEXT);
-    d.right(right - 10., cy, 10., &bars(v, v.cursor), DIM);
-
-    let (some, cy) = (!e.points.is_empty(), at(4) + kh / 2.);
-    d.text(kx + 12., cy, 11., &e.points.len().to_string(), TEXT);
-    let (a, cw) = (Action::AutoClear, kw / 2. - 2.);
-    let cx = right - cw;
-    let hot = if some { heat(v, a) } else { 0. };
-    key(d, cx, at(4), cw, kh, false, RED, hot);
-    let ink = if some { TEXT } else { FAINT };
-    d.center(cx + cw / 2., cy, 11., "Clear all", ink);
-    if some {
-        d.hit(a, cx, at(4), cw, kh);
+/// Ring around whatever Enter adjusts, outside the control's own border.
+fn ring(d: &mut Draw<'_>, p: &Page, c: Control, (x, y, w, h): (f32, f32, f32, f32)) {
+    if p.focus == Some(c) {
+        d.rect(x - 3., y - 2., w + 6., h + 5., 5., TEXT);
+        d.rect(x - 1., y - 0.5, w + 2., h + 2., 4., INK);
     }
 }
-/// Two-way switch. Only the other side takes a click, so it never flips back.
-fn choice(
+/// A key with a name and a value.
+#[allow(clippy::too_many_arguments)]
+fn cap(
     d: &mut Draw<'_>,
     v: &View<'_>,
-    a: Action,
-    names: [&str; 2],
-    second: bool,
-    y: f32,
-    (x, w, h): (f32, f32, f32),
+    c: Control,
+    title: &str,
+    value: &str,
+    lit: bool,
+    enabled: bool,
+    (x, y, w, h): (f32, f32, f32, f32),
 ) {
-    let kw = w / 2. - 2.;
-    for (n, name) in names.into_iter().enumerate() {
-        let (on, kx) = ((n == 1) == second, x + n as f32 * (kw + 4.));
-        let hot = if on { 0. } else { heat(v, a) };
-        key(d, kx, y, kw, h, on, 0x4A1F1B, hot);
-        if on {
-            d.rect(kx + 5., y + 6., 3., h - 11., 1., HOT);
+    let a = Action::Auto(Part::Do(c));
+    ring(d, v.auto, c, (x, y, w, h));
+    let hot = if enabled { heat(v, a) } else { 0. };
+    key(d, x, y, w, h, lit, LIT, hot);
+    if lit {
+        d.rect(x + 4., y + 5., 3., h - 9., 1., HOT);
+    }
+    let (cy, left, inner) = (y + h / 2., x + 11., w - 19.);
+    let value = fit(d, value, 11., inner - 8.);
+    let used = d.measure(&value, 11.);
+    let title = fit(d, title, 11., (inner - used - 8.).max(0.));
+    let ink = match (enabled, lit) {
+        (false, _) => FAINT,
+        (true, true) => HOT,
+        (true, false) => TEXT,
+    };
+    d.text(left, cy, 11., &title, ink);
+    let ink = if enabled {
+        if lit {
+            HOT
         } else {
-            d.hit(a, kx, y, kw, h);
+            MID
         }
-        let ink = if on { HOT } else { TEXT };
-        d.center(kx + kw / 2., y + h / 2., 11., name, ink);
+    } else {
+        FAINT
+    };
+    d.right(left + inner, cy, 11., &value, ink);
+    d.hit(a, x, y, w, h);
+}
+
+fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
+    let (x, w) = (12., right - 12.);
+    let kh = ((h - 60.) / 6.2).clamp(19., 25.);
+    let half = (w - 6.) / 2.;
+    let top = y + 7.;
+    let rows = [
+        (
+            Control::Add,
+            "Add curve",
+            "A".to_string(),
+            Control::Remove,
+            "Remove",
+            String::new(),
+        ),
+        (
+            Control::Shape,
+            "Shape",
+            p.shape.clone(),
+            Control::Bend,
+            "Bend",
+            p.bend.clone(),
+        ),
+        (
+            Control::Value,
+            "Value",
+            p.value.clone(),
+            Control::Scale,
+            "Spread",
+            "±10%".into(),
+        ),
+        (
+            Control::Mode,
+            "Mode",
+            MODES[p.mode.min(MODES.len() - 1)].into(),
+            Control::Learn,
+            "MIDI",
+            p.learn.clone(),
+        ),
+    ];
+    let step = kh + 5.;
+    let keys = y + h - 4. - rows.len() as f32 * step;
+    let owner = Control::Owner;
+    cap(d, v, owner, &p.owner, "›", false, true, (x, top, w, kh));
+
+    let list = top + kh + 7.;
+    lanes(d, v, p, (x, list, w, keys - 6. - list));
+
+    let some = !p.name.is_empty();
+    let steps = p.scale.is_some_and(|s| s.steps() > 0);
+    let points = !p.points.is_empty();
+    for (r, (a, title, value, b, other, more)) in rows.into_iter().enumerate() {
+        let ry = keys + r as f32 * step;
+        let on = |c: Control| match c {
+            Control::Add | Control::Mode => true,
+            Control::Shape | Control::Bend => points && !steps,
+            Control::Scale => points,
+            _ => some,
+        };
+        let lit = |c: Control| match c {
+            Control::Mode => p.mode > 0,
+            Control::Learn => p.learning,
+            Control::Add => p.chooser.is_some(),
+            _ => false,
+        };
+        cap(d, v, a, title, &value, lit(a), on(a), (x, ry, half, kh));
+        cap(
+            d,
+            v,
+            b,
+            other,
+            &more,
+            lit(b),
+            on(b),
+            (x + half + 6., ry, half, kh),
+        );
+    }
+}
+/// The curves of the track or bus. Scrolls to keep the shown one in view.
+fn lanes(d: &mut Draw<'_>, v: &View<'_>, p: &Page, (x, y, w, h): (f32, f32, f32, f32)) {
+    ring(d, p, Control::Lanes, (x, y, w, h));
+    d.bezel(x, y, w, h, 3., RULE, WELL);
+    let fits = ((h - 4.) / LINE).floor().max(1.) as usize;
+    let row = ((h - 4.) / fits as f32).min(LINE + 5.);
+    let most = p.rows.len().saturating_sub(fits);
+    let first = (p.lane + 1).saturating_sub(fits.div_ceil(2)).min(most);
+    d.clip(x + 1., y + 1., w - 2., h - 2.);
+    for (n, r) in p.rows.iter().enumerate().skip(first).take(fits) {
+        let ry = y + 2. + (n - first) as f32 * row;
+        let (on, a) = (n == p.lane, Action::Auto(Part::Lane(n)));
+        let hot = heat(v, a);
+        if on || hot > 0. {
+            let face = if on { 0x34343A } else { 0x1E1E22 };
+            d.rect(x + 2., ry, w - 4., row, 2., face);
+        }
+        if on {
+            d.rect(x + 2., ry, 3., row, 0., HOT);
+        }
+        let cy = ry + row / 2.;
+        // Shape as well as colour: written, with points, without, missing.
+        match (r.writing, r.stale, r.points) {
+            (true, ..) => d.circle(x + 14., cy, 4.5, RED),
+            (_, true, _) => d.center(x + 14., cy, 11., "!", HOT),
+            (_, _, 0) => {
+                d.circle(x + 14., cy, 3.5, FAINT);
+                d.circle(x + 14., cy, 2., if on { 0x34343A } else { WELL });
+            }
+            _ => d.circle(x + 14., cy, 3.5, MID),
+        }
+        let value = fit(d, &r.value, 11., w * 0.4);
+        let used = d.measure(&value, 11.);
+        let ink = match (r.stale, on) {
+            (true, _) => DIM,
+            (_, true) => TEXT,
+            _ => MID,
+        };
+        let name = fit(d, &r.name, 11., w - 46. - used);
+        d.text(x + 25., cy, 11., &name, ink);
+        d.right(x + w - 9., cy, 11., &value, if r.stale { HOT } else { ink });
+        d.hit(a, x, ry, w, row);
+    }
+    d.restore();
+    if p.rows.is_empty() {
+        d.center(x + w / 2., y + h / 2., 11., "No curves", DIM);
+    }
+    if most > 0 {
+        // How much of the list this is.
+        let tall = h - 6.;
+        let part = fits as f32 / p.rows.len() as f32;
+        let at = first as f32 / p.rows.len() as f32;
+        d.rect(x + w - 5., y + 3. + tall * at, 2., tall * part, 1., FAINT);
+    }
+}
+
+// ----------------------------------------------------------------- chooser
+
+#[allow(clippy::too_many_arguments)]
+fn chooser(d: &mut Draw<'_>, v: &View<'_>, p: &Page, c: &Chooser, x: f32, y: f32, w: f32, h: f32) {
+    d.rect(x, y, w, h, 0., BASE);
+    let (x, w) = (x + 8., w - 20.);
+    let field = 250f32.min(w * 0.5);
+    d.bezel(x, y + 7., field, 24., 3., HOT, WELL);
+    let typed = fit(d, &c.filter, 12., field - 30.);
+    let cy = y + 19.;
+    if typed.is_empty() {
+        d.text(x + 16., cy, 11., "Type to filter", DIM);
+    } else {
+        d.text(x + 10., cy, 12., &typed, TEXT);
+    }
+    let caret = x + 11. + d.measure(&typed, 12.);
+    d.rect(d.px(caret), y + 12., 1., 14., 0., HOT);
+    let count = c.items.len();
+    let text = format!("{count} parameters of {}", p.owner);
+    let room = w - field - 14. - 92.;
+    let text = fit(d, &text, 11., room);
+    d.text(x + field + 14., cy, 11., &text, MID);
+
+    let top = y + 39.;
+    let rows = ((h - 45.) / LINE).floor().max(1.) as usize;
+    let columns = (w / COLUMN).floor().max(1.) as usize;
+    let cw = (w + 10.) / columns as f32;
+    let page = rows * columns;
+    let first = c.at / page * page;
+    if count > page {
+        let button = |d: &mut Draw<'_>, n: i32, x: f32| {
+            let a = Action::Auto(Part::Turn(n * page as i32));
+            key(d, x, y + 7., 26., 24., false, RED, heat(v, a));
+            let icon_ = if n < 0 {
+                Action::Previous
+            } else {
+                Action::Next
+            };
+            icon(d, icon_, x + 13., cy, TEXT);
+            d.hit(a, x, y + 7., 26., 24.);
+        };
+        button(d, -1, x + w - 58.);
+        button(d, 1, x + w - 28.);
+        let text = format!("{}/{}", c.at / page + 1, count.div_ceil(page));
+        d.right(x + w - 64., cy, 10., &text, DIM);
+    }
+    let mut group = "";
+    for (n, item) in c.items.iter().enumerate().skip(first).take(page) {
+        let (col, row) = ((n - first) / rows, (n - first) % rows);
+        let (ix, iy) = (x + col as f32 * cw, top + row as f32 * LINE);
+        let iw = cw - 10.;
+        let (on, a) = (n == c.at, Action::Auto(Part::Pick(n)));
+        let hot = heat(v, a);
+        if on {
+            d.bezel(ix, iy, iw, LINE - 1., 3., HOT, LIT);
+        } else if hot > 0. {
+            d.rect(ix, iy, iw, LINE - 1., 3., RAISED);
+        }
+        let cy = iy + (LINE - 1.) / 2.;
+        // A device is named where it begins, in every column.
+        let head = item.group != group || row == 0;
+        group = &item.group;
+        let wide = iw * 0.4;
+        if head {
+            let name = fit(d, &item.group, 11., wide - 14.);
+            d.text(ix + 8., cy, 11., &name, if on { TEXT } else { DIM });
+        }
+        let value = fit(d, &item.value, 10., iw * 0.25);
+        let used = d.measure(&value, 10.);
+        d.right(ix + iw - 8., cy, 10., &value, if on { TEXT } else { DIM });
+        let name = fit(d, &item.name, 11., iw - wide - used - 20.);
+        d.text(ix + wide, cy, 11., &name, TEXT);
+        if item.used {
+            d.circle(ix + wide - 7., cy, 2.5, HOT);
+        }
+        d.hit(a, ix, iy, iw, LINE);
+    }
+    if count == 0 {
+        let body = "Backspace makes the filter shorter. Escape closes the list.";
+        empty_at(d, x, w, top, h - 45., "Nothing has this name here", body);
     }
 }
 
 // ------------------------------------------------------------------- graph
 
+#[allow(clippy::too_many_arguments)]
 fn graph(
     d: &mut Draw<'_>,
     v: &View<'_>,
+    p: &Page,
     e: &Envelope<'_>,
     axis: &Axis,
     (i, t): (usize, &Track),
     y: f32,
     h: f32,
 ) {
-    let (x, w, hue) = (axis.x, axis.w, color(i));
+    // A bus has no clips of its own, and no track's colour.
+    let hue = if p.bus { 0xC4C4C8 } else { color(i) };
+    let (x, w) = (axis.x, axis.w);
     let (top, tall) = (y + HEADING, h - HEADING);
     let hot = heat(v, Action::Curve);
-    d.rect(x, y, w, HEADING, 0., PANEL);
+    if p.focus == Some(Control::Graph) {
+        d.rect(x - 1., y, w + 1., 2., 0., TEXT);
+    }
+    d.rect(x, y + 2., w, HEADING - 2., 0., PANEL);
     d.rect(x, top, w, tall, 0., WELL);
 
     // The lane's own clips sit behind the curve for timing.
     d.clip(x, top, w, tall);
-    for c in &t.lane.clips {
+    for c in t.lane.clips.iter().filter(|_| !p.bus) {
         let (l, r) = (axis.at(c.start as f64), axis.at(c.end() as f64));
         let (l, r) = (l.max(x), r.min(x + w));
         if r <= l {
@@ -232,17 +441,34 @@ fn graph(
     grid(d, axis, &sections, top, tall);
     d.restore();
 
-    let scale = if e.pan {
-        [1., 0.5, 0., -0.5, -1.]
-    } else {
-        [2., 1.5, 1., 0.5, 0.]
-    };
-    for value in scale {
-        let (ly, rest) = (d.py(e.at(value)), value == e.rest());
-        d.rect(x, ly, w, 1., 0., if rest { 0x5A5A61 } else { 0x2C2C31 });
+    let steps = p.scale.map_or(0, |s| s.steps());
+    let marks = if (1..=4).contains(&steps) { steps } else { 4 };
+    let mut last = String::new();
+    for n in 0..=marks {
+        let value = 1. - n as f32 / marks as f32;
+        let ly = d.py(e.at(value));
+        let middle = n * 2 == marks;
+        d.rect(x, ly, w, 1., 0., if middle { 0x46464C } else { 0x2C2C31 });
         d.rect(x - 5., ly, 5., 1., 0., FAINT);
-        let ink = if rest { TEXT } else { DIM };
-        d.right(x - 8., ly + 0.5, 10., &e.text(value), ink);
+        let text = p.show(value);
+        if text != last {
+            // Long numbers give up their space before anything else.
+            let wide = d.measure(&text, 10.) > 48.;
+            let text = if wide {
+                text.replace(' ', "")
+            } else {
+                text.clone()
+            };
+            let text = fit(d, &text, 10., 50.);
+            d.right(
+                x - 8.,
+                ly + 0.5,
+                10.,
+                &text,
+                if middle { TEXT } else { DIM },
+            );
+        }
+        last = text;
     }
     heading(d, axis, &sections, y);
     d.rect(x - 1., y, 1., h, 0., INK);
@@ -253,25 +479,86 @@ fn graph(
         d.rect(d.px(at), top, 1., tall, 0., HOT);
     }
     let bright = mix(hue, 0xFFFFFF, 0.25 + hot * 0.25);
-    let line = e.trace(axis, d.sx);
+    // A clip's curve ends with the clip.
+    let part = p.clip.map(|(a, b)| {
+        let (l, r) = (axis.at(a as f64).max(x), axis.at(b as f64).min(x + w));
+        for (from, to) in [(x, l.min(x + w)), (r.max(x), x + w)] {
+            d.rect(from, top, to - from, tall, 0., BASE);
+        }
+        Axis {
+            x: l,
+            w: r - l,
+            start: axis.frame(l),
+            span: axis.frame(r) - axis.frame(l),
+        }
+    });
+    let line = match &part {
+        Some(part) if part.w > 0. => e.trace(part, d.sx),
+        Some(_) => vec![],
+        None => e.trace(axis, d.sx),
+    };
     d.path(&line, 4.5, INK);
-    d.path(&line, 2., if e.points.is_empty() { MID } else { bright });
+    let ink = if e.points.is_empty() || p.stale {
+        MID
+    } else {
+        bright
+    };
+    d.path(&line, 2., ink);
     // Dense writes read as a plain line. Handles return on zooming in.
     let seen = e.seen(axis);
-    let near = |a: usize, b: usize| axis.px((seen[b].0 - seen[a].0) as f64) < 8.;
-    for (n, p) in seen.iter().enumerate() {
-        let (px, here) = (axis.at(p.0 as f64), p.0 == v.cursor);
+    let near = |a: usize, b: usize| axis.px((seen[b].at - seen[a].at) as f64) < 8.;
+    for (n, q) in seen.iter().enumerate() {
+        let (px, here) = (axis.at(q.at as f64), q.at == v.cursor);
+        let chosen = p.selected.contains(&q.at);
         let crowded = n > 0 && near(n - 1, n) && (n + 1 == seen.len() || near(n, n + 1));
-        if crowded && !here {
+        if crowded && !here && !chosen {
             continue;
         }
-        let py = e.at(p.1);
-        d.circle(px, py, 6.5, INK);
-        d.circle(px, py, 5., if here { TEXT } else { bright });
+        let py = e.at(q.value);
+        d.circle(px, py, if chosen { 8. } else { 6.5 }, INK);
+        if chosen {
+            // Filled and larger, so that it does not rest on colour.
+            d.circle(px, py, 6.5, TEXT);
+            continue;
+        }
+        d.circle(px, py, 5., if here { TEXT } else { ink });
         d.circle(px, py, 2.5, INK);
     }
+    if let Some([(a, va), (b, vb)]) = p.frame {
+        let (l, r) = (axis.at(a.min(b) as f64), axis.at(a.max(b) as f64));
+        let (t, u) = (e.at(va.max(vb)), e.at(va.min(vb)));
+        let (ux, uy) = d.unit();
+        for (fx, fy, fw, fh) in [
+            (l, t, r - l, uy),
+            (l, u, r - l + ux, uy),
+            (l, t, ux, u - t),
+            (r, t, ux, u - t),
+        ] {
+            d.rect(fx, fy, fw, fh, 0., TEXT);
+        }
+    }
     d.restore();
-    if e.points.is_empty() {
+    // What is shown, clear of the bar numbers.
+    let gone = part.is_some_and(|p| p.w <= 0.);
+    let state = match (p.stale, p.points.is_empty()) {
+        _ if gone => "   The clip is out of view",
+        (true, _) => "   No longer here. Kept, but without effect",
+        (_, true) => "   No points yet",
+        _ => "",
+    };
+    let text = fit(d, &format!("{}{state}", p.name), 11., w * 0.6);
+    let tw = d.measure(&text, 11.) + 18.;
+    d.bezel(
+        x + 8.,
+        top + 6.,
+        tw,
+        20.,
+        4.,
+        if p.stale { HOT } else { EDGE },
+        PANEL,
+    );
+    d.text(x + 17., top + 16., 11., &text, TEXT);
+    if e.points.is_empty() && !p.stale {
         let text = "Click to add a point, then drag to shape the curve";
         let tw = d.measure(text, 11.) + 20.;
         let (cx, cy) = (x + w / 2., d.py(e.y + e.h * 0.75));
@@ -304,11 +591,11 @@ fn heading(d: &mut Draw<'_>, axis: &Axis, sections: &[Section], y: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn lane(points: &[(u64, f32)], hold: bool, pan: bool) -> Envelope<'_> {
+    use crate::audio::automation::Shape;
+    fn lane(points: &[Point]) -> Envelope<'_> {
         Envelope {
             points,
-            hold,
-            pan,
+            rest: 0.5,
             y: 10.,
             h: 100.,
         }
@@ -321,28 +608,31 @@ mod tests {
     };
     #[test]
     fn values_follow_the_engine_and_the_scale_puts_the_maximum_on_top() {
-        let points = [(100, 0.5), (300, 1.5)];
-        let e = lane(&points, false, false);
-        assert_eq!([0, 200, 900].map(|f| e.value(f)), [0.5, 1., 1.5]);
-        assert_eq!([2., 1., 0.].map(|g| e.at(g)), [10., 60., 110.]);
-        let e = lane(&points, true, false);
-        assert_eq!([0, 299, 300].map(|f| e.value(f)), [0.5, 0.5, 1.5]);
-        assert_eq!(lane(&[], false, false).value(5), 1.);
-        let e = lane(&[], false, true);
-        assert_eq!(e.value(5), 0.);
-        assert_eq!([1., 0., -1.].map(|p| e.at(p)), [10., 60., 110.]);
+        let points = [(100, 0.25), (300, 0.75)].map(|(t, v)| Point::new(t, v, Shape::Linear));
+        let e = lane(&points);
+        assert_eq!([0, 200, 900].map(|f| e.value(f)), [0.25, 0.5, 0.75]);
+        assert_eq!([1., 0.5, 0.].map(|g| e.at(g)), [10., 60., 110.]);
+        assert_eq!(lane(&[]).value(5), 0.5);
     }
     #[test]
     fn outline_spans_the_view_holds_steps_and_keeps_dense_peaks() {
-        let points = [(500, 2.), (600, 0.)];
-        let line = lane(&points, true, false).trace(&AXIS, 1.);
+        let points = [(500, 1.), (600, 0.)].map(|(t, v)| Point::new(t, v, Shape::Hold));
+        let line = lane(&points).trace(&AXIS, 1.);
         assert_eq!(line.first(), Some(&(0., 10.)));
         assert!(line.contains(&(60., 10.)) && line.contains(&(60., 110.)));
         assert_eq!(line.last(), Some(&(100., 110.)));
-        let mut dense: Vec<_> = (0..1000).map(|n| (n, 1.)).collect();
-        dense[555].1 = 2.;
-        let line = lane(&dense, false, false).trace(&AXIS, 1.);
-        assert!(line.len() <= 402);
+        // Level parts are one line each.
+        assert!(line.len() <= 6, "{line:?}");
+        let mut dense: Vec<_> = (0..1000)
+            .map(|n| Point::new(n, 0.5, Shape::Linear))
+            .collect();
+        dense[555].value = 1.;
+        let line = lane(&dense).trace(&AXIS, 1.);
+        assert!(line.len() <= 505);
         assert!(line.iter().any(|p| p.1 == 10.));
+        // A bend is followed column by column.
+        let bent = [(0, 0., 0.8), (1000, 1., 0.)].map(|(t, v, c)| Point::new(t, v, Shape::bent(c)));
+        let line = lane(&bent).trace(&AXIS, 1.);
+        assert!(line.len() > 90 && line[50].1 > 90.);
     }
 }

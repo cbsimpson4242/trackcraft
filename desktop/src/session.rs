@@ -33,7 +33,7 @@ pub use midi::{
 };
 #[allow(unused_imports)]
 pub use sequence::{
-    sequence_track, Instrument, Note, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
+    sequence_track, Instrument, Live, Note, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
 };
 pub use studio::{synth, Device, Voice};
 
@@ -78,6 +78,10 @@ pub struct Clip {
     /// Leave the project's groove out of this clip.
     #[serde(default, skip_serializing_if = "sequence::is_false")]
     pub straight: bool,
+    /// Automation that goes wherever the clip goes. Its times are source
+    /// frames, as those of the fades.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<crate::audio::automation::Curve>,
 }
 impl Clip {
     pub fn end(&self) -> u64 {
@@ -85,7 +89,7 @@ impl Clip {
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
 pub enum Fx {
     Dry,
     Filter,
@@ -159,6 +163,10 @@ pub struct Lane {
     pub duck: bool,
     #[serde(default)]
     pub automation: Vec<(u64, f32)>,
+    /// Curves for everything else. The two envelopes above move here once
+    /// they are bent. Left out when empty, as before this field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<crate::audio::automation::Curve>,
 }
 
 pub struct Media {
@@ -257,6 +265,7 @@ impl Track {
             bus: false,
             duck: false,
             automation: vec![],
+            curves: vec![],
         };
         Self {
             lane,
@@ -606,6 +615,7 @@ impl Session {
                         .automation
                         .iter()
                         .all(|&(x, y)| x <= MAX_FRAMES && (0.0..=2.).contains(&y))
+                    && crate::audio::automation::valid(&lane.curves)
                     && edits::valid_notes(&lane.notes)
                     && (30.0..=20000.0).contains(&lane.cutoff),
                 "Invalid track settings"
@@ -634,6 +644,7 @@ impl Session {
             {
                 ensure!(
                     c.len > 0
+                        && crate::audio::automation::valid(&c.curves)
                         && c.elastic.as_ref().is_none_or(|w| w.valid(c, media.frames))
                         && [c.fade_in, c.fade_out]
                             .into_iter()

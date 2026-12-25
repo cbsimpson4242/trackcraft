@@ -171,20 +171,25 @@ fn shaper(x: f64) -> f64 {
     (1.0 - f) * c(k) + f * c(k + 1.0)
 }
 
+/// Web Audio low-pass coefficients. `q` is a resonance in dB.
+pub fn lowpass(cutoff: f64, q: f64, fs: f64) -> ([f64; 3], [f64; 2]) {
+    let w0 = 2.0 * PI * cutoff.min(fs * 0.49) / fs;
+    let alpha = w0.sin() / (2.0 * 10f64.powf(q / 20.0));
+    let cw = w0.cos();
+    let a0 = 1.0 + alpha;
+    let b = [(1.0 - cw) / 2.0 / a0, (1.0 - cw) / a0, (1.0 - cw) / 2.0 / a0];
+    (b, [-2.0 * cw / a0, (1.0 - alpha) / a0])
+}
+
 impl Effect {
     pub fn new(d: &crate::project::Device, rate: u32, bpm: f64, channels: usize) -> Effect {
         let fs = rate as f64;
         match d.kind.as_str() {
             "filter" => {
                 // Web Audio lowpass: Q is a resonance in dB.
-                let f0 = param(d, "cutoff", 30.0, 20000.0, 2400.0).min(fs * 0.49);
+                let f0 = param(d, "cutoff", 30.0, 20000.0, 2400.0);
                 let q = param(d, "resonance", -6.0, 16.0, 1.0);
-                let w0 = 2.0 * PI * f0 / fs;
-                let alpha = w0.sin() / (2.0 * 10f64.powf(q / 20.0));
-                let cw = w0.cos();
-                let a0 = 1.0 + alpha;
-                let b = [(1.0 - cw) / 2.0 / a0, (1.0 - cw) / a0, (1.0 - cw) / 2.0 / a0];
-                let a = [-2.0 * cw / a0, (1.0 - alpha) / a0];
+                let (b, a) = lowpass(f0, q, fs);
                 Effect::Filter { enabled: d.enabled, b, a, z: vec![[0.0; 2]; channels] }
             }
             "drive" => Effect::Drive {

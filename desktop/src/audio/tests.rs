@@ -22,6 +22,34 @@ pub(super) fn fixture(dir: &Path) -> Result<Session> {
     Ok(s)
 }
 
+/// The device's side of a playback that has no device.
+pub struct Listener(Speaker);
+impl Listener {
+    /// Play up to this many frames, as fast as they are rendered.
+    pub fn hear(&mut self, frames: usize) -> Vec<Frame> {
+        let mut out: Vec<Frame> = vec![];
+        while out.len() < frames && !self.0.stats.finished.load(Relaxed) {
+            let want = (frames - out.len()).min(256);
+            while self.0.rx.slots() < want && !self.0.rx.is_abandoned() {
+                thread::yield_now();
+            }
+            let n = self.0.rx.slots().min(want);
+            let mut data = vec![0f32; want * 2];
+            self.0.fill(&mut data);
+            out.extend(data[..n * 2].chunks_exact(2).map(|f| [f[0], f[1]]));
+        }
+        out
+    }
+}
+impl Playback {
+    /// Playback for tests. Drop the listener before stopping it.
+    #[allow(dead_code)] // Classic has no test that plays.
+    pub fn silent(s: &Session, start: u64, cycle: bool) -> Result<(Self, Listener)> {
+        let (p, speaker) = Self::prepare(s, start, cycle, RATE, 0)?;
+        Ok((p, Listener(speaker)))
+    }
+}
+
 pub(super) fn render(s: &Session) -> Result<Vec<f32>> {
     let mut graph = Graph::new(s, 0, false)?;
     let mut pcm = vec![];
