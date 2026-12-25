@@ -561,6 +561,7 @@ fn patch(
         path,
         frames: old.frames,
         peaks,
+        layout: Default::default(),
         _scratch: Some(temp.into_temp_path()),
     }))
 }
@@ -640,12 +641,9 @@ impl Track {
     pub fn excerpt(&self, clip: usize) -> Result<Vec<f32>> {
         let c = self.lane.clips.get(clip).context("Select a clip")?;
         ensure!(!c.silent, "Select a clip that is not silenced");
-        let mut data = read_frames(&self.media.path, c.offset, c.len.min(MAX_SAMPLE))?;
-        for (i, frame) in data.chunks_exact_mut(2).enumerate() {
-            let gain = c.gain(c.offset + i as u64);
-            frame[0] *= gain;
-            frame[1] *= gain;
-        }
+        let mut data = vec![0.; c.len.min(MAX_SAMPLE) as usize * 2];
+        let mut scratch = data.clone();
+        c.mix(&mut self.media.reader()?, c.offset, &mut data, &mut scratch)?;
         Ok(data)
     }
 }

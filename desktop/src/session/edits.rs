@@ -14,16 +14,6 @@ impl Clip {
             ..self.clone()
         })
     }
-
-    pub fn gain(&self, frame: u64) -> f32 {
-        if self.silent {
-            return 0.;
-        }
-        let ramp = |(a, b): (u64, u64)| {
-            (frame.saturating_sub(a) as f32 / (b - a).saturating_sub(1).max(1) as f32).min(1.)
-        };
-        self.fade_in.map_or(1., ramp) * (1. - self.fade_out.map_or(0., ramp))
-    }
 }
 
 impl Track {

@@ -2,17 +2,32 @@
 //! Editable time warp and pitch. The anchor map always refers to the original
 //! samples, so every edit renders from those and never from an earlier render.
 //! The result is cached after the track's media, like other rendered edits.
+//! Only parts an edit changed are rendered. See `stretch` for how they sound.
 #![allow(dead_code)]
-use super::*;
+use super::{
+    onsets::{analyze, Analysis, Tempo},
+    stretch::{at, Feed, Mode, Part, Progress, Recipe, Renderer, Style, Tail},
+    *,
+};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-pub const MAX_ANCHORS: usize = 64;
+/// Enough for a marker on every beat of a twelve-hour recording.
+pub const MAX_ANCHORS: usize = 1 << 17;
 pub const MAX_CENTS: i32 = 2400;
+pub const MAX_BENDS: usize = 4096;
 /// Closest anchors an edit may create: 10 ms, in source and on the timeline.
 pub const GAP: u64 = 480;
 /// Beat positions are stored in millionths, which survive JSON exactly.
 const BEAT: f64 = 1e6;
 // Splitting beside an anchor would leave a sliver. Drop such anchors.
 const SLIVER: f64 = 8.;
+/// Changes whenever the same map would sound different, so audio from another
+/// version is never mixed with new parts.
+const ENGINE: u8 = 1;
+
+fn none<T: Default + PartialEq>(x: &T) -> bool {
+    *x == T::default()
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,32 +41,64 @@ pub struct Warp {
     /// (frame after `cache`, millionths of a beat) from the last tempo fit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     beats: Vec<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "none")]
+    style: Style,
+    /// Set on a reversed clip. Source frames in this map then count backwards:
+    /// frame `v` stands for media frame `mirror - 1 - v`.
+    #[serde(default, skip_serializing_if = "none")]
+    mirror: Option<u64>,
+    /// Pitch envelope: (source frame, cents) on top of `cents`.
+    #[serde(default, skip_serializing_if = "none")]
+    bend: Vec<(u64, i32)>,
+    /// Version that rendered exactly this map into `cache`, or zero.
+    #[serde(default, skip_serializing_if = "none")]
+    engine: u8,
 }
 
 /// Positions are absolute timeline frames. Marker numbers skip the clip edges.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
     Add(u64),
+    /// Hold a source frame, as this map counts them, at a timeline frame.
+    Pin(u64, u64),
     Move(usize, u64),
     Remove(usize),
+    /// Remove every marker and keep the length.
+    Clear,
     /// Hundredths of a semitone, independent of length.
     Pitch(i32),
+    /// The pitch envelope, as (source frame, cents).
+    Bend(Vec<(u64, i32)>),
     /// Scale the whole map to this many frames.
     Length(u64),
     /// Make the clip last this many beats, following the project tempo map.
     Fit(f64),
     /// Play the original samples again at their own speed.
     Reset,
+    Mode(Mode),
+    Formants(bool),
+    Tail(Tail),
+    /// Milliseconds at the end of a slice.
+    Fade(u16),
+    /// Onset sensitivity from 0 to 100.
+    Sense(u8),
+    /// Play the clip backwards, or forwards again.
+    Reverse,
+    /// Move onsets this many percent of the way to the grid, in beats.
+    Quantize {
+        grid: f64,
+        strength: u8,
+    },
+    /// Find tempo and bar starts and put them on the project's.
+    Follow,
+}
+impl Edit {
+    /// Needs the recording to be analyzed first.
+    pub fn listens(&self) -> bool {
+        matches!(self, Self::Quantize { .. } | Self::Follow)
+    }
 }
 
-/// Piecewise linear. The end segments continue past the ends.
-fn at(points: &[(f64, f64)], x: f64) -> f64 {
-    let i = points
-        .partition_point(|p| p.0 <= x)
-        .clamp(1, points.len() - 1);
-    let (a, b) = (points[i - 1], points[i]);
-    a.1 + (x - a.0) * (b.1 - a.1) / (b.0 - a.0)
-}
 fn flip(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
     points.iter().map(|&(a, b)| (b, a)).collect()
 }
@@ -60,6 +107,62 @@ fn rising(points: &[(u64, u64)]) -> bool {
         .windows(2)
         .all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1)
 }
+/// Small allowance for rounding where a clip was split.
+fn playable(a: (u64, u64), b: (u64, u64)) -> bool {
+    let (s, t) = (b.0 - a.0, b.1 - a.1);
+    s <= t * 4 + 64 && t <= s * 4 + 64
+}
+
+/// Beats of the project tempo map against frames, without a search per beat.
+struct Pace {
+    sections: Vec<Section>,
+}
+impl Pace {
+    fn new(session: &Session) -> Self {
+        Self {
+            sections: session.sections(),
+        }
+    }
+    fn rate(s: &Section) -> f64 {
+        s.bpm as f64 / (60. * RATE as f64)
+    }
+    fn beat(&self, frame: f64) -> f64 {
+        let i = self
+            .sections
+            .partition_point(|s| s.frame as f64 <= frame)
+            .max(1);
+        let s = &self.sections[i - 1];
+        s.beats + (frame - s.frame as f64) * Self::rate(s)
+    }
+    fn frame(&self, beat: f64) -> f64 {
+        let i = self.sections.partition_point(|s| s.beats <= beat).max(1);
+        let s = &self.sections[i - 1];
+        s.frame as f64 + (beat - s.beats) / Self::rate(s)
+    }
+    /// The line nearest to a frame. Every section starts its own grid.
+    fn line(&self, frame: f64, grid: f64) -> f64 {
+        let i = self
+            .sections
+            .partition_point(|s| s.frame as f64 <= frame)
+            .max(1);
+        let s = &self.sections[i - 1];
+        let step = grid / Self::rate(s);
+        let line = s.frame as f64 + ((frame - s.frame as f64) / step).round() * step;
+        line.min(s.end as f64)
+    }
+    /// Bar lines before and after a frame.
+    fn bar(&self, frame: f64) -> (f64, f64) {
+        let i = self
+            .sections
+            .partition_point(|s| s.frame as f64 <= frame)
+            .max(1);
+        let s = &self.sections[i - 1];
+        let bar = s.meter as f64 / Self::rate(s);
+        let n = ((frame - s.frame as f64) / bar).floor().max(0.);
+        let at = s.frame as f64 + n * bar;
+        (at, (at + bar).min(s.end as f64))
+    }
+}
 
 impl Warp {
     /// Structure only. A clip split, trimmed, slipped or copied from a warped
@@ -67,16 +170,28 @@ impl Warp {
     /// It still plays exactly what its offset names, so it must still open.
     pub fn valid(&self, _clip: &Clip, media_frames: u64) -> bool {
         let n = self.anchors.len();
-        (2..=MAX_ANCHORS).contains(&n)
-            && rising(&self.anchors)
-            && self.anchors[0].1 == 0
-            && self.anchors[n - 1].0 <= media_frames
-            && (self.anchors[n - 1].0 <= self.cache || self.untouched())
+        if !(2..=MAX_ANCHORS).contains(&n) || !rising(&self.anchors) || self.anchors[0].1 != 0 {
+            return false;
+        }
+        let last = self.anchors[n - 1].0;
+        // The end of the source in media frames.
+        let source = match self.mirror {
+            None => Some(last),
+            Some(m) => m.checked_sub(self.anchors[0].0).filter(|_| last <= m),
+        };
+        source.is_some_and(|end| end <= media_frames && (end <= self.cache || self.untouched()))
             && self
                 .cache
                 .checked_add(self.len())
                 .is_some_and(|end| end <= media_frames)
             && (-MAX_CENTS..=MAX_CENTS).contains(&self.cents)
+            && self.style.valid()
+            && self.bend.len() <= MAX_BENDS
+            && self.bend.windows(2).all(|w| w[0].0 < w[1].0)
+            && self
+                .bend
+                .iter()
+                .all(|b| (-MAX_CENTS..=MAX_CENTS).contains(&b.1))
             && (self.beats.is_empty()
                 || (2..=MAX_ANCHORS * 2).contains(&self.beats.len())
                     && rising(&self.beats)
@@ -86,6 +201,15 @@ impl Warp {
     pub fn cents(&self) -> i32 {
         self.cents
     }
+    pub fn style(&self) -> Style {
+        self.style
+    }
+    pub fn reversed(&self) -> bool {
+        self.mirror.is_some()
+    }
+    pub fn bend(&self) -> &[(u64, i32)] {
+        &self.bend
+    }
     /// Rendered length.
     pub fn len(&self) -> u64 {
         self.anchors[self.anchors.len() - 1].1
@@ -94,18 +218,56 @@ impl Warp {
     pub fn source_len(&self) -> u64 {
         self.anchors[self.anchors.len() - 1].0 - self.anchors[0].0
     }
-    /// Movable markers as (source media frame, frame after the clip start).
+    /// Movable markers as (source frame, frame after the clip start).
     pub fn markers(&self) -> &[(u64, u64)] {
         &self.anchors[1..self.anchors.len() - 1]
+    }
+    /// Markers and both edges.
+    pub fn anchors(&self) -> &[(u64, u64)] {
+        &self.anchors
     }
     /// Length in beats set by the last tempo fit.
     pub fn beats(&self) -> Option<f64> {
         self.beats.last().map(|b| b.1 as f64 / BEAT)
     }
+    /// Source frame that sounds a time after the clip start.
+    pub fn source_at(&self, t: f64) -> f64 {
+        let a = &self.anchors;
+        let i = a.partition_point(|p| p.1 as f64 <= t).clamp(1, a.len() - 1);
+        let (a, b) = (a[i - 1], a[i]);
+        a.0 as f64 + (t - a.1 as f64) * (b.0 - a.0) as f64 / (b.1 - a.1) as f64
+    }
+    /// The time after the clip start at which a source frame sounds.
+    pub fn time_of(&self, s: f64) -> f64 {
+        let a = &self.anchors;
+        let i = a.partition_point(|p| p.0 as f64 <= s).clamp(1, a.len() - 1);
+        let (a, b) = (a[i - 1], a[i]);
+        a.1 as f64 + (s - a.0 as f64) * (b.1 - a.1) as f64 / (b.0 - a.0) as f64
+    }
+    /// The media frame a source frame of this map stands for.
+    pub fn media_frame(&self, s: f64) -> f64 {
+        self.mirror.map_or(s, |m| m as f64 - s)
+    }
+    /// The source in media frames.
+    pub fn region(&self) -> (u64, u64) {
+        let (a, b) = (self.anchors[0].0, self.anchors[self.anchors.len() - 1].0);
+        self.mirror.map_or((a, b), |m| (m - b, m - a))
+    }
+    /// Media frames as this map counts them, rising.
+    pub fn seen(&self, frames: impl DoubleEndedIterator<Item = u64>) -> Vec<u64> {
+        match self.mirror {
+            None => frames.collect(),
+            Some(m) => frames.rev().map(|f| m.saturating_sub(f)).collect(),
+        }
+    }
     /// The map changes nothing, so the clip plays its original samples.
     fn untouched(&self) -> bool {
         let first = self.anchors[0].0;
-        self.cents == 0 && self.cache == first && self.anchors.iter().all(|&(s, t)| s - first == t)
+        self.cents == 0
+            && self.mirror.is_none()
+            && self.bend.iter().all(|b| b.1 == 0)
+            && self.cache == first
+            && self.anchors.iter().all(|&(s, t)| s - first == t)
     }
     fn map(&self) -> Vec<(f64, f64)> {
         self.anchors
@@ -124,6 +286,10 @@ impl Warp {
                 anchors: vec![(clip.offset, 0), (clip.offset + clip.len, clip.len)],
                 cents: 0,
                 beats: vec![],
+                style: Style::fresh(),
+                mirror: None,
+                bend: vec![],
+                engine: 0,
             });
         };
         ensure!(
@@ -132,10 +298,12 @@ impl Warp {
         );
         let from = clip.offset as f64 - w.cache as f64;
         let to = from + clip.len as f64;
-        let map = w.map();
+        if from == 0. && clip.len == w.len() {
+            return Ok(w.clone());
+        }
         let inside = |t: u64| t as f64 > from + SLIVER && (t as f64) < to - SLIVER;
-        let first = at(&map, from).round() as u64;
-        let last = (at(&map, to).round() as u64).max(first + 1);
+        let first = w.source_at(from).round() as u64;
+        let last = (w.source_at(to).round() as u64).max(first + 1);
         let mut anchors = vec![(first, 0)];
         anchors.extend(
             w.anchors
@@ -165,6 +333,10 @@ impl Warp {
             anchors,
             cents: w.cents,
             beats,
+            style: w.style,
+            mirror: w.mirror,
+            bend: w.bend.clone(),
+            engine: 0,
         })
     }
 
@@ -182,21 +354,14 @@ impl Warp {
 
     /// Place the content's beats on the project's. Tempo changes under the clip
     /// become anchors. Earlier corrections keep their musical position.
-    fn fit(&mut self, start: u64, beats: f64, session: &Session) -> Result<()> {
+    fn fit(&mut self, start: u64, beats: f64, pace: &Pace) -> Result<()> {
         ensure!(
             beats.is_finite() && (0.01..=100_000.).contains(&beats),
             "Choose a length in beats"
         );
         let old = self.len() as f64;
-        let sections = session.sections();
-        let rate = |s: &Section| s.bpm as f64 / (60. * RATE as f64);
-        let here = session.section(start);
-        let zero = here.beats + (start - here.frame) as f64 * rate(&here);
-        let frame = |beat: f64| {
-            let i = sections.partition_point(|s| s.beats <= zero + beat).max(1);
-            let s = &sections[i - 1];
-            s.frame as f64 + (zero + beat - s.beats) / rate(s) - start as f64
-        };
+        let zero = pace.beat(start as f64);
+        let frame = |beat: f64| pace.frame(zero + beat) - start as f64;
         // Position in the present map to beats, evenly spread before any fit.
         let total = self.beats.last().map_or(1., |b| b.1 as f64);
         let pulse: Vec<(f64, f64)> = if self.beats.is_empty() {
@@ -207,33 +372,44 @@ impl Warp {
                 .map(|b| (b.0 as f64, b.1 as f64 * beats / total))
                 .collect()
         };
-        let (map, back) = (self.map(), flip(&pulse));
-        let bends: Vec<f64> = sections[1..]
+        let back = flip(&pulse);
+        let bends: Vec<f64> = pace.sections[1..]
             .iter()
             .map(|s| s.beats - zero)
             .filter(|b| *b > 0. && *b < beats)
             .collect();
-        let mut points: Vec<(f64, f64)> = self
+        // (source, beat, frame), always rising.
+        let mut points: Vec<(f64, f64, f64)> = self
             .anchors
             .iter()
-            .map(|a| (a.0 as f64, at(&pulse, a.1 as f64)))
+            .map(|a| {
+                let beat = at(&pulse, a.1 as f64);
+                (a.0 as f64, beat, frame(beat))
+            })
             .collect();
-        for beat in bends
+        let mut more: Vec<f64> = bends
             .iter()
             .copied()
             .chain(pulse[1..pulse.len() - 1].iter().map(|p| p.1))
-        {
-            let source = at(&map, at(&back, beat));
-            if points.iter().all(|p| {
-                (p.0 - source).abs() >= GAP as f64 && (frame(p.1) - frame(beat)).abs() >= GAP as f64
-            }) {
-                points.push((source, beat));
+            .collect();
+        more.sort_by(f64::total_cmp);
+        let fixed = std::mem::take(&mut points);
+        let mut more = more.into_iter().peekable();
+        for next in fixed {
+            while let Some(beat) = more.next_if(|b| *b <= next.1) {
+                let new = (self.source_at(at(&back, beat)), beat, frame(beat));
+                let clear = |a: &(f64, f64, f64), b: &(f64, f64, f64)| {
+                    (a.0 - b.0).abs() >= GAP as f64 && (a.2 - b.2).abs() >= GAP as f64
+                };
+                if points.last().is_some_and(|p| clear(p, &new)) && clear(&new, &next) {
+                    points.push(new);
+                }
             }
+            points.push(next);
         }
-        points.sort_by(|a, b| a.0.total_cmp(&b.0));
         self.anchors = points
             .iter()
-            .map(|&(s, b)| (s.round() as u64, frame(b).round().max(0.) as u64))
+            .map(|p| (p.0.round() as u64, p.2.round().max(0.) as u64))
             .collect();
         self.beats = std::iter::once((0., 0.))
             .chain(bends.iter().map(|&b| (frame(b), b)))
@@ -242,13 +418,151 @@ impl Warp {
             .collect();
         let end = self.len();
         self.beats.dedup_by_key(|b| b.0);
-        if self.beats.len() > MAX_ANCHORS || !rising(&self.beats) {
+        if !rising(&self.beats) {
             self.beats = vec![(0, 0), (end, (beats * BEAT).round() as u64)];
         }
         Ok(())
     }
 
-    fn apply(&mut self, edit: Edit, start: u64, session: &Session) -> Result<()> {
+    /// Move onsets toward the grid. Of several with one line, the closest goes
+    /// and the others keep their distance to it.
+    fn quantize(
+        &mut self,
+        start: u64,
+        grid: f64,
+        strength: u8,
+        onsets: &[u64],
+        pace: &Pace,
+    ) -> Result<()> {
+        ensure!(
+            (0.01..=16.).contains(&grid) && strength <= 100,
+            "Choose a grid and a strength up to 100%"
+        );
+        let (first, end) = (self.anchors[0], self.anchors[self.anchors.len() - 1]);
+        // (line, distance, source, frame)
+        let mut best: Vec<(f64, f64, u64, f64)> = vec![];
+        for &s in onsets.iter().filter(|s| (first.0 + 1..end.0).contains(s)) {
+            let t = self.time_of(s as f64) + start as f64;
+            let line = pace.line(t, grid);
+            let new = (line, (t - line).abs(), s, t);
+            match best.last_mut() {
+                Some(b) if b.0 == line => {
+                    if new.1 < b.1 {
+                        *b = new;
+                    }
+                }
+                _ => best.push(new),
+            }
+        }
+        ensure!(!best.is_empty(), "No onsets to move. Raise the sensitivity");
+        let clear =
+            |a: (u64, u64), b: (u64, u64)| a.0 + GAP <= b.0 && a.1 + GAP <= b.1 && playable(a, b);
+        let mut anchors = vec![first];
+        for (line, _, s, t) in best {
+            let to = t + (line - t) * strength as f64 / 100.;
+            let new = (s, (to - start as f64).round().max(0.) as u64);
+            if clear(anchors[anchors.len() - 1], new) {
+                anchors.push(new);
+            }
+        }
+        while anchors.len() > 1 && !clear(anchors[anchors.len() - 1], end) {
+            anchors.pop();
+        }
+        ensure!(
+            anchors.len() > 1,
+            "The onsets are too close to the clip edges"
+        );
+        anchors.push(end);
+        self.anchors = anchors;
+        self.beats.clear();
+        Ok(())
+    }
+
+    /// Put detected beats on the project's and bar starts on a bar line. The
+    /// clip may move by up to half a bar for that. Returns its new start.
+    fn follow(&mut self, start: u64, tempo: &Tempo, pace: &Pace) -> Result<u64> {
+        ensure!(
+            self.mirror.is_none(),
+            "Turn the clip forwards to follow its tempo"
+        );
+        let (first, last) = (self.anchors[0].0, self.anchors[self.anchors.len() - 1].0);
+        let beats: Vec<u64> = tempo
+            .beats
+            .iter()
+            .copied()
+            .filter(|b| (first..last).contains(b))
+            .collect();
+        ensure!(
+            beats.len() >= 2,
+            "No steady beat found. Set the source BPM by hand"
+        );
+        let down = tempo.downbeat.min(beats.len() - 1);
+        // Where the bar start sounds now decides which bar line it takes.
+        let now = start as f64 + self.time_of(beats[down] as f64);
+        let (before, after) = pace.bar(now);
+        let mut line = if now - before <= after - now {
+            before
+        } else {
+            after
+        };
+        let lead = (beats[0] - first) as f64;
+        // Sound before the first beat keeps its own speed.
+        let mut begin;
+        loop {
+            let beat = pace.beat(line) - down as f64;
+            begin = if beat >= 0. {
+                pace.frame(beat) - lead
+            } else {
+                -1.
+            };
+            if begin >= -0.5 {
+                break;
+            }
+            line = pace.bar(line + 1.).1;
+            ensure!(line < MAX_FRAMES as f64, "Clip exceeds timeline limit");
+        }
+        let begin = begin.round().max(0.) as u64;
+        let zero = pace.beat(begin as f64);
+        let from = pace.beat(line) - down as f64 - zero;
+        self.anchors = vec![(first, 0), (last, last - first)];
+        let mut pulse = vec![(0u64, 0f64)];
+        let step = if tempo.steady { beats.len() - 1 } else { 1 };
+        for (i, b) in beats.iter().enumerate().step_by(step) {
+            let t = b - first;
+            let (p, q) = (pulse[pulse.len() - 1], from + i as f64);
+            if t >= p.0 + GAP && q > p.1 {
+                pulse.push((t, q));
+            } else if pulse.len() == 1 {
+                // The first beat is the start of the clip.
+                pulse[0].1 = q.max(0.);
+            }
+        }
+        let period = RATE as f64 * 60. / tempo.bpm;
+        let end = last - first;
+        let (t, q) = pulse[pulse.len() - 1];
+        let total = q + (end - t) as f64 / period;
+        if end - t < GAP && pulse.len() > 1 {
+            pulse.pop();
+        }
+        pulse.push((end, total));
+        let base = pulse[0].1;
+        self.beats = pulse
+            .iter()
+            .map(|p| (p.0, ((p.1 - base) * BEAT).round() as u64))
+            .collect();
+        ensure!(rising(&self.beats), "No steady beat found");
+        self.fit(begin, total - base, pace)?;
+        Ok(begin)
+    }
+
+    /// Returns the clip's new start, which only `Follow` moves.
+    fn apply(
+        &mut self,
+        edit: &Edit,
+        start: u64,
+        session: &Session,
+        heard: Option<&Analysis>,
+    ) -> Result<u64> {
         // Markers are 0-based between the edges.
         let marker = |i: usize, n: usize| -> Result<usize> {
             ensure!(i < n - 2, "Select a warp marker");
@@ -256,20 +570,26 @@ impl Warp {
         };
         let clear = |a: (u64, u64), b: (u64, u64)| a.0 + GAP <= b.0 && a.1 + GAP <= b.1;
         let n = self.anchors.len();
-        match edit {
+        self.engine = 0;
+        match *edit {
             Edit::Add(frame) => {
-                ensure!(n < MAX_ANCHORS, "Warp marker limit reached");
                 let t = frame
                     .checked_sub(start)
                     .filter(|t| (1..self.len()).contains(t))
                     .context("Move the cursor inside the clip")?;
-                let new = (at(&self.map(), t as f64).round() as u64, t);
-                let i = self.anchors.partition_point(|a| a.1 < t);
-                ensure!(
-                    clear(self.anchors[i - 1], new) && clear(new, self.anchors[i]),
-                    "Keep markers 10 ms from each other and the clip edges"
-                );
-                self.anchors.insert(i, new);
+                self.insert((self.source_at(t as f64).round() as u64, t))?;
+            }
+            Edit::Pin(source, frame) => {
+                let t = frame
+                    .checked_sub(start)
+                    .filter(|t| (1..self.len()).contains(t))
+                    .context("Keep the marker inside the clip")?;
+                match self.markers().iter().position(|m| m.0 == source) {
+                    Some(i) => {
+                        return self.apply(&Edit::Move(i, frame), start, session, heard);
+                    }
+                    None => self.insert((source, t))?,
+                }
             }
             Edit::Move(i, frame) => {
                 let i = marker(i, n)?;
@@ -288,25 +608,121 @@ impl Warp {
             Edit::Remove(i) => {
                 self.anchors.remove(marker(i, n)?);
             }
+            Edit::Clear => {
+                self.anchors = vec![self.anchors[0], self.anchors[n - 1]];
+            }
             Edit::Pitch(cents) => {
                 ensure!(
                     (-MAX_CENTS..=MAX_CENTS).contains(&cents),
                     "Pitch range is two octaves"
                 );
+                ensure!(
+                    self.style.mode != Mode::Raw,
+                    "In Raw mode pitch follows speed. Choose Stretch to change it alone"
+                );
                 self.cents = cents;
+            }
+            Edit::Bend(ref bend) => {
+                ensure!(
+                    matches!(self.style.mode, Mode::Stretch | Mode::Slice),
+                    "Pitch envelopes need Stretch or Slice mode"
+                );
+                ensure!(
+                    bend.len() <= MAX_BENDS
+                        && bend.windows(2).all(|w| w[0].0 < w[1].0)
+                        && bend.iter().all(|b| (-MAX_CENTS..=MAX_CENTS).contains(&b.1)),
+                    "Pitch range is two octaves"
+                );
+                self.bend = bend.clone();
             }
             Edit::Length(frames) => {
                 ensure!((GAP..=MAX_MEDIA).contains(&frames), "Invalid clip length");
                 self.scale(frames);
             }
-            Edit::Fit(beats) => self.fit(start, beats, session)?,
+            Edit::Fit(beats) => self.fit(start, beats, &Pace::new(session))?,
             Edit::Reset => {
-                let (first, last) = (self.anchors[0].0, self.anchors[n - 1].0);
+                let (first, last) = self.region();
                 self.anchors = vec![(first, 0), (last, last - first)];
                 self.cents = 0;
                 self.beats.clear();
+                self.bend.clear();
+                self.mirror = None;
+                self.style = Style::fresh();
+            }
+            Edit::Mode(mode) => {
+                ensure!(
+                    mode != Mode::Grain || self.bend.is_empty(),
+                    "Clear the pitch envelope before using Grain"
+                );
+                self.style.mode = mode;
+            }
+            Edit::Formants(on) => self.style.formants = on,
+            Edit::Tail(tail) => self.style.tail = tail,
+            Edit::Fade(ms) => self.style.fade = ms.min(2000),
+            Edit::Sense(sense) => self.style.sense = sense.min(100),
+            Edit::Reverse => {
+                let k = self
+                    .mirror
+                    .unwrap_or(self.anchors[0].0 + self.anchors[n - 1].0);
+                let len = self.len();
+                self.mirror = match self.mirror {
+                    Some(_) => None,
+                    None => Some(k),
+                };
+                self.anchors = self
+                    .anchors
+                    .iter()
+                    .rev()
+                    .map(|a| (k - a.0, len - a.1))
+                    .collect();
+                self.bend = self
+                    .bend
+                    .iter()
+                    .rev()
+                    .map(|b| (k.saturating_sub(b.0), b.1))
+                    .collect();
+                self.bend.dedup_by_key(|b| b.0);
+                if let Some(total) = self.beats.last().map(|b| b.1) {
+                    self.beats = self
+                        .beats
+                        .iter()
+                        .rev()
+                        .map(|b| (len - b.0, total - b.1))
+                        .collect();
+                }
+            }
+            Edit::Quantize { grid, strength } => {
+                let heard = heard.context("Analyze the clip first")?;
+                let onsets = self.seen(heard.onsets(self.style.sense).into_iter());
+                self.quantize(start, grid, strength, &onsets, &Pace::new(session))?;
+            }
+            Edit::Follow => {
+                let heard = heard.context("Analyze the clip first")?;
+                let meter = session.section(start).meter as usize;
+                let tempo = heard
+                    .tempo(meter)
+                    .context("No steady beat found. Set the source BPM by hand")?;
+                return self.follow(start, &tempo, &Pace::new(session));
             }
         }
+        let _ = clear;
+        Ok(start)
+    }
+    fn insert(&mut self, new: (u64, u64)) -> Result<()> {
+        ensure!(
+            self.anchors.len() < MAX_ANCHORS,
+            "Warp marker limit reached"
+        );
+        let clear = |a: (u64, u64), b: (u64, u64)| a.0 + GAP <= b.0 && a.1 + GAP <= b.1;
+        let i = self
+            .anchors
+            .partition_point(|a| a.1 < new.1)
+            .clamp(1, self.anchors.len() - 1);
+        ensure!(
+            clear(self.anchors[i - 1], new) && clear(new, self.anchors[i]),
+            "Keep markers 10 ms from each other and the clip edges"
+        );
+        self.anchors.insert(i, new);
         Ok(())
     }
 
@@ -315,15 +731,43 @@ impl Warp {
             self.anchors.len() <= MAX_ANCHORS && rising(&self.anchors),
             "Warp markers are too close"
         );
-        // Small allowance for rounding where a clip was split.
         ensure!(
-            self.anchors.windows(2).all(|w| {
-                let (s, t) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
-                s <= t * 4 + 64 && t <= s * 4 + 64
-            }),
+            self.anchors.windows(2).all(|w| playable(w[0], w[1])),
             "Stretch between a quarter and four times the original speed"
         );
         Ok(())
+    }
+    /// What the clip would look like after an edit, without its audio. For
+    /// edits that need no analysis.
+    pub fn preview(&self, edit: &Edit, start: u64, session: &Session) -> Result<Self> {
+        let mut new = self.clone();
+        new.apply(edit, start, session, None)?;
+        new.renderable()?;
+        Ok(new)
+    }
+
+    fn recipe(&self) -> Recipe {
+        Recipe {
+            region: (self.anchors[0].0, self.anchors[self.anchors.len() - 1].0),
+            mirror: self.mirror,
+            style: self.style,
+            cents: self.cents,
+            bend: self.bend.clone(),
+        }
+    }
+    /// Onsets this mode cuts at, as this map counts source frames.
+    fn cuts(&self, media: &Media, progress: &Progress) -> Result<Vec<u64>> {
+        let wanted = match self.style.mode {
+            Mode::Slice => true,
+            // Backwards there are no attacks to protect.
+            Mode::Stretch => self.mirror.is_none(),
+            _ => false,
+        };
+        if !wanted {
+            return Ok(vec![]);
+        }
+        let heard = analyze(media, self.region(), progress)?;
+        Ok(self.seen(heard.onsets(self.style.sense).into_iter()))
     }
 }
 
@@ -335,16 +779,61 @@ impl Clip {
         let range = (w.cache, w.cache + w.len());
         (self.offset >= range.0 && self.offset + self.len <= range.1).then_some(range)
     }
+    /// The same clip with only the part of its map that it plays, for when many
+    /// clips share one render.
+    pub(super) fn pruned(mut self) -> Self {
+        if let (Some(w), Ok(own)) = (&self.elastic, Warp::of(&self)) {
+            if w.anchors.len() > 2 {
+                self.elastic = Some(own);
+            }
+        }
+        self
+    }
 }
 
 /// Last media frame a clip relies on.
-fn used(c: &Clip) -> u64 {
+pub(super) fn used(c: &Clip) -> u64 {
     [c.fade_in, c.fade_out]
         .into_iter()
         .flatten()
         .map(|f| f.1)
         .chain(c.elastic.iter().map(|w| w.cache + w.len()))
         .fold(c.offset + c.len, u64::max)
+}
+/// Where this clip's own render begins, if nothing else on the track sits in
+/// or after it. Originals always precede it.
+fn spare(t: &Track, clip: usize) -> u64 {
+    let siblings = || {
+        t.lane
+            .clips
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != clip)
+            .map(|(_, c)| c)
+            .chain(t.lane.slots.iter().flatten().flatten())
+    };
+    t.lane.clips[clip]
+        .elastic
+        .as_ref()
+        .filter(|w| !w.untouched())
+        .map(|w| w.cache)
+        .filter(|&cache| siblings().all(|c| used(c) <= cache))
+        .unwrap_or(t.media.frames)
+}
+
+/// A finished edit, ready to be put in a session.
+pub struct Done {
+    track: usize,
+    clip: usize,
+    /// What it was made from.
+    base: Clip,
+    from: Arc<Media>,
+    keep: u64,
+    media: Option<Arc<Media>>,
+    next: Clip,
+    printed: bool,
+    /// Frames that had to be rendered.
+    pub rendered: u64,
 }
 
 impl Session {
@@ -364,76 +853,120 @@ impl Session {
         Ok(())
     }
 
-    /// Edit a clip's warp and render it once from the original samples. The
-    /// clip keeps its start. Any error leaves the session as it was.
+    /// Edit a clip's warp and render what changed from the original samples.
+    /// The clip keeps its start. Any error leaves the session as it was.
     pub fn elastic(&mut self, track: usize, clip: usize, edit: Edit) -> Result<()> {
+        let done = self.warped(track, clip, &[edit], &Progress::default())?;
+        self.adopt(done)
+    }
+
+    /// Put a finished edit in place, unless what it was made from has changed.
+    pub fn adopt(&mut self, done: Done) -> Result<()> {
+        let t = self.tracks.get_mut(done.track);
+        let t = t
+            .filter(|t| {
+                t.lane.clips.get(done.clip) == Some(&done.base)
+                    && Arc::ptr_eq(&t.media, &done.from)
+                    && spare(t, done.clip) == done.keep
+            })
+            .context("The clip changed meanwhile. Repeat the edit")?;
+        if let Some(media) = done.media {
+            t.media = media;
+        }
+        // The map names exact samples, so notes must not be rendered again.
+        t.lane.has_appended_audio |= done.printed;
+        t.lane.clips[done.clip] = done.next;
+        Ok(())
+    }
+
+    /// The work of `elastic`, for any thread. Edits apply in order and render
+    /// once.
+    pub fn warped(
+        &self,
+        track: usize,
+        clip: usize,
+        edits: &[Edit],
+        progress: &Progress,
+    ) -> Result<Done> {
         let t = self.tracks.get(track).context("Select a track")?;
         ensure!(
-            edit == Edit::Reset
+            edits == [Edit::Reset]
                 || (t.lane.plugin.as_ref().is_none_or(|p| !p.instrument())
                     && !(t.lane.modular.active() && t.sequence().is_ok())),
             "Bounce the instrument to audio before warping"
         );
         let c = t.lane.clips.get(clip).context("Select a clip")?;
-        let old = Warp::of(c).or_else(|e| match (&c.elastic, edit) {
+        let old = Warp::of(c).or_else(|e| match (&c.elastic, edits) {
             // Recover a clip dragged off its cache: keep the whole region.
-            (Some(w), Edit::Reset) => Ok(w.clone()),
+            (Some(w), [Edit::Reset]) => Ok(w.clone()),
             _ => Err(e),
         })?;
         let mut new = old.clone();
-        new.apply(edit, c.start, self)?;
+        let mut start = c.start;
+        for edit in edits {
+            let heard = match edit.listens() {
+                true => Some(analyze(&t.media, new.region(), progress)?),
+                false => None,
+            };
+            start = new.apply(edit, start, self, heard.as_ref())?;
+        }
         new.renderable()?;
         let len = new.len();
         ensure!(
-            edit == Edit::Reset || c.len >= GAP && len >= GAP,
+            edits == [Edit::Reset] || c.len >= GAP && len >= GAP,
             "Clip is too short to stretch"
         );
-        ensure!(c.start + len <= MAX_FRAMES, "Clip exceeds timeline limit");
+        ensure!(start + len <= MAX_FRAMES, "Clip exceeds timeline limit");
 
-        // Replace this clip's previous render unless another placement, slot or
-        // later render still sits in or after it. Originals always precede it.
-        let siblings = || {
-            t.lane
-                .clips
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i != clip)
-                .map(|(_, c)| c)
-                .chain(t.lane.slots.iter().flatten().flatten())
-        };
-        let keep = c
-            .elastic
-            .as_ref()
-            .filter(|w| !w.untouched())
-            .map(|w| w.cache)
-            .filter(|&cache| siblings().all(|c| used(c) <= cache))
-            .unwrap_or(t.media.frames);
-
+        // Replace this clip's previous render unless something else needs it.
+        let keep = spare(t, clip);
         new.cache = new.anchors[0].0;
         let render = !new.untouched();
         if render {
             new.cache = keep;
+            new.engine = ENGINE;
         }
-        // Fades follow the content they were drawn on.
-        let (before, after) = (old.map(), flip(&new.map()));
+        // Fades and envelopes follow the content they were drawn on.
         let end = new.cache + len;
+        let turned = old.mirror.is_some() != new.mirror.is_some();
+        let real = |w: &Warp, s: f64| w.media_frame(s);
         let moved = |p: u64| {
-            let source = at(&before, p as f64 - old.cache as f64);
-            (new.cache as f64 + at(&after, source)).round().max(0.) as u64
+            let source = real(&old, old.source_at(p as f64 - old.cache as f64));
+            let seen = real(&new, source);
+            (new.cache as f64 + new.time_of(seen)).round().max(0.) as u64
         };
         let fade = |f: Option<(u64, u64)>, rising: bool| {
             let (a, b) = f?;
-            if b <= c.offset {
-                // Already complete: no effect, or fully faded out.
-                return (!rising && new.cache > 0).then(|| (new.cache - 1, new.cache));
+            // Already complete before the clip, or not begun within it.
+            let (before, after) = (b <= c.offset, a >= c.offset + c.len);
+            if before && rising || after && !rising {
+                return None;
             }
-            if a >= c.offset + c.len {
-                return rising.then_some((end, end + 1));
+            if before || after {
+                // Silent throughout.
+                return if rising != turned {
+                    Some((end, end + 1))
+                } else {
+                    (new.cache > 0).then(|| (new.cache - 1, new.cache))
+                };
             }
-            let a = moved(a);
-            Some((a, moved(b).max(a + 1)))
+            let (a, b) = (moved(a), moved(b));
+            let (a, b) = if turned { (b, a) } else { (a, b) };
+            Some((a, b.max(a + 1)))
         };
         let (mut fade_in, mut fade_out) = (fade(c.fade_in, true), fade(c.fade_out, false));
+        let mut level = c.level.clone();
+        level.envelope = c.level.envelope.iter().map(|p| (moved(p.0), p.1)).collect();
+        if turned {
+            std::mem::swap(&mut fade_in, &mut fade_out);
+            level.shape = (level.shape.1, level.shape.0);
+            level.envelope.reverse();
+        }
+        level.envelope.dedup_by_key(|p| p.0);
+        let brace = c.brace.map(|(a, b)| {
+            let (a, b) = (moved(a), moved(b));
+            (a.min(b), a.max(b).max(a.min(b) + 1))
+        });
         // A fade may run past the clip. Its end must still name a media frame.
         let mut pad = 0;
         for f in [&mut fade_in, &mut fade_out].into_iter().flatten() {
@@ -449,317 +982,137 @@ impl Session {
             "Track audio exceeds three hours"
         );
 
-        let media = if render || keep < t.media.frames {
-            let made = create(String::new(), |out| {
-                let mut original = WavReader::open(&t.media.path)?;
-                for x in original.samples::<f32>().take(keep as usize * 2) {
-                    out.write_sample(x?)?;
-                }
-                if render {
-                    stretch(&t.media.path, &new.anchors, new.cents, |l, r| {
-                        out.write_sample(l)?;
-                        out.write_sample(r)?;
-                        Ok(())
-                    })?;
-                    for _ in 0..pad * 2 {
-                        out.write_sample(0f32)?;
-                    }
-                }
-                Ok(())
-            })?;
-            Some(made.media)
+        let mut rendered = 0;
+        let media = if render {
+            // Nothing sounds different: point at the audio that is there.
+            Some(self.parts(t, c, &new, keep, pad, progress, &mut rendered)?)
+        } else if keep < t.media.frames {
+            Some(Arc::new(media::Build::new(&t.media, keep).finish()?))
         } else {
             None
         };
-        let plain = !render && new.markers().is_empty() && new.beats.is_empty();
+        let plain = !render
+            && new.markers().is_empty()
+            && new.beats.is_empty()
+            && new.style == Style::fresh();
         let next = Clip {
-            start: c.start,
+            start,
             offset: new.cache,
             len,
             fade_in,
             fade_out,
             silent: c.silent,
             elastic: (!plain).then_some(new),
+            level,
+            brace,
         };
-        let t = &mut self.tracks[track];
-        if let Some(media) = media {
-            t.media = media;
-        }
-        // The map names exact samples, so notes must not be rendered again.
-        t.lane.has_appended_audio |= !plain;
-        t.lane.clips[clip] = next;
-        Ok(())
-    }
-}
-
-// Waveform-similarity overlap-add. Windows are HOP apart in an intermediate
-// signal that is `pitch` times too long, which is then resampled to length.
-const HOP: i64 = 1024;
-const SEARCH: i64 = 512;
-const ZEROS: f64 = 16.;
-const PHASES: usize = 512;
-
-/// A forward-moving window on one region of a WAV. Silence outside the region.
-struct Source {
-    wav: WavReader<BufReader<File>>,
-    region: (i64, i64),
-    base: i64,
-    data: Vec<f32>,
-    next: i64,
-}
-impl Source {
-    fn load(&mut self, from: i64, to: i64) -> Result<()> {
-        let end = self.base + self.data.len() as i64 / 2;
-        if from < self.base || from > end {
-            self.data.clear();
-            self.base = from;
-        } else if from - self.base > 1 << 16 {
-            self.data.drain(..(from - self.base) as usize * 2);
-            self.base = from;
-        }
-        let mut pos = self.base + self.data.len() as i64 / 2;
-        while pos < to {
-            let (lo, hi) = self.region;
-            if pos < lo || pos >= hi {
-                let until = if pos < lo { to.min(lo) } else { to };
-                self.data
-                    .resize(self.data.len() + (until - pos) as usize * 2, 0.);
-                pos = until;
-                continue;
-            }
-            if self.next != pos {
-                self.wav.seek(pos as u32)?;
-            }
-            let until = to.min(hi);
-            let had = self.data.len();
-            for x in self.wav.samples::<f32>().take((until - pos) as usize * 2) {
-                self.data.push(x?);
-            }
-            ensure!(
-                self.data.len() - had == (until - pos) as usize * 2,
-                "Missing source audio"
-            );
-            pos = until;
-            self.next = until;
-        }
-        Ok(())
-    }
-    /// Loaded frames `from..from + n`.
-    fn get(&self, from: i64, n: i64) -> &[f32] {
-        let i = (from - self.base) as usize * 2;
-        &self.data[i..i + n as usize * 2]
-    }
-}
-
-/// Correlation against the energy of `b`. Independent lanes let it vectorize.
-fn similarity(a: &[f32], b: &[f32]) -> f32 {
-    let (mut dot, mut energy) = ([0f32; 8], [0f32; 8]);
-    for (x, y) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
-        for k in 0..8 {
-            dot[k] += x[k] * y[k];
-            energy[k] += y[k] * y[k];
-        }
-    }
-    dot.iter().sum::<f32>() / (energy.iter().sum::<f32>() + 1e-9).sqrt()
-}
-/// Every fourth frame.
-fn thin(x: &[f32]) -> Vec<f32> {
-    x.chunks_exact(2).step_by(4).flatten().copied().collect()
-}
-
-struct Stretcher {
-    source: Source,
-    /// (intermediate frame, source frame)
-    map: Vec<(f64, f64)>,
-    pins: Vec<(i64, i64)>,
-    /// Centre of the current window: intermediate and source.
-    centre: i64,
-    from: i64,
-    fade: Vec<f32>,
-}
-impl Stretcher {
-    fn new(path: &Path, anchors: &[(u64, u64)], pitch: f64) -> Result<Self> {
-        let map: Vec<_> = anchors
-            .iter()
-            .map(|a| (a.1 as f64 * pitch, a.0 as f64))
-            .collect();
-        let first = anchors[0].0 as i64;
-        Ok(Self {
-            source: Source {
-                wav: WavReader::open(path)?,
-                region: (first, anchors[anchors.len() - 1].0 as i64),
-                base: first,
-                data: vec![],
-                next: 0,
-            },
-            pins: map
-                .iter()
-                .map(|p| (p.0.round() as i64, p.1 as i64))
-                .collect(),
-            map,
-            centre: 0,
-            from: first,
-            fade: (0..HOP)
-                .map(|i| 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / HOP as f32).cos())
-                .collect(),
+        Ok(Done {
+            track,
+            clip,
+            base: c.clone(),
+            from: t.media.clone(),
+            keep,
+            media,
+            next,
+            printed: !plain,
+            rendered,
         })
     }
-    /// Choose the source position of the window centred at `centre`.
-    fn pick(&mut self, centre: i64) -> Result<i64> {
-        // Both windows over an anchor use its exact position, so a transient
-        // under the anchor lands on its frame without a ghost.
-        let i = self.pins.partition_point(|p| p.0 < centre);
-        if let Some(p) = self.pins[i.saturating_sub(1)..(i + 1).min(self.pins.len())]
-            .iter()
-            .min_by_key(|p| (p.0 - centre).abs())
-            .filter(|p| (p.0 - centre).abs() < HOP)
-        {
-            return Ok(p.1 + centre - p.0);
-        }
-        let (lo, hi) = self.source.region;
-        let (lo, hi) = (lo + HOP, hi - HOP);
-        let natural = self.from + HOP;
-        let mut ideal = at(&self.map, centre as f64).round() as i64;
-        if lo > hi {
-            return Ok(ideal);
-        }
-        ideal = ideal.clamp(lo, hi);
-        if (natural - ideal).abs() <= 1 {
-            return Ok(natural);
-        }
-        let (a, b) = ((ideal - SEARCH).max(lo), (ideal + SEARCH).min(hi));
-        self.source
-            .load(natural.min(a) - HOP, natural.max(b) + HOP)?;
-        let target = self.source.get(natural - HOP, HOP);
-        // Coarse pass on every fourth position and frame, then a full one near it.
-        let first = ideal - (ideal - a) / 4 * 4;
-        let (coarse, wide) = (
-            thin(target),
-            thin(self.source.get(first - HOP, b - first + HOP)),
-        );
-        let rough = |at: i64| {
-            let i = (at - first) as usize / 4 * 2;
-            similarity(&coarse, &wide[i..i + coarse.len()])
-        };
-        let score = |at: i64| similarity(target, self.source.get(at - HOP, HOP));
-        let mut best = (rough(ideal), ideal);
-        for at in (first..=b).step_by(4) {
-            let s = rough(at);
-            if s > best.0 {
-                best = (s, at);
-            }
-        }
-        let near = best.1;
-        best.0 = score(near);
-        for at in (near - 3).max(a)..=(near + 3).min(b) {
-            let s = score(at);
-            if s > best.0 {
-                best = (s, at);
-            }
-        }
-        Ok(best.1)
-    }
-    /// Append the HOP frames between this window's centre and the next.
-    fn advance(&mut self, out: &mut Vec<f32>) -> Result<()> {
-        let centre = self.centre + HOP;
-        let to = self.pick(centre)?;
-        self.source
-            .load(self.from.min(to - HOP), (self.from + HOP).max(to))?;
-        let a = self.source.get(self.from, HOP);
-        let b = self.source.get(to - HOP, HOP);
-        if self.from == to - HOP {
-            out.extend_from_slice(a);
-        } else {
-            for (i, (x, y)) in a.chunks_exact(2).zip(b.chunks_exact(2)).enumerate() {
-                let w = self.fade[i];
-                out.push(x[0] + (y[0] - x[0]) * w);
-                out.push(x[1] + (y[1] - x[1]) * w);
-            }
-        }
-        self.centre = centre;
-        self.from = to;
-        Ok(())
-    }
-}
 
-/// Emit exactly the mapped length.
-fn stretch(
-    path: &Path,
-    anchors: &[(u64, u64)],
-    cents: i32,
-    mut emit: impl FnMut(f32, f32) -> Result<()>,
-) -> Result<()> {
-    let pitch = 2f64.powf(cents as f64 / 1200.);
-    let mut s = Stretcher::new(path, anchors, pitch)?;
-    let frames = anchors[anchors.len() - 1].1;
-    let mut mid: Vec<f32> = vec![];
-    if cents == 0 {
-        let mut left = frames as usize;
-        while left > 0 {
-            mid.clear();
-            s.advance(&mut mid)?;
-            for f in mid.chunks_exact(2).take(left) {
-                emit(f[0], f[1])?;
+    /// Media with the audio of `new` from frame `keep` on. Parts that sound as
+    /// they did are taken from where they are.
+    #[allow(clippy::too_many_arguments)]
+    fn parts(
+        &self,
+        t: &Track,
+        c: &Clip,
+        new: &Warp,
+        keep: u64,
+        pad: u64,
+        progress: &Progress,
+        rendered: &mut u64,
+    ) -> Result<Arc<Media>> {
+        let mut out = media::Build::new(&t.media, keep);
+        let recipe = new.recipe();
+        let mut work: Vec<(Part, media::Slot)> = vec![];
+        if new.style.mode == Mode::Grain {
+            let whole = recipe.parts(&new.anchors, &[])[0];
+            work.push((whole, out.reserve(new.len())?));
+        } else {
+            let parts = recipe.parts(&new.anchors, &new.cuts(&t.media, progress)?);
+            // Only a map that was rendered as it stands tells where parts are.
+            let before = c
+                .elastic
+                .as_ref()
+                .filter(|w| w.engine == ENGINE && w.style.mode != Mode::Grain && !w.untouched());
+            let old = match before {
+                Some(w) => {
+                    let recipe = w.recipe();
+                    let parts = recipe.parts(&w.anchors, &w.cuts(&t.media, progress)?);
+                    Some((recipe, parts, w.cache))
+                }
+                None => None,
+            };
+            for part in parts {
+                if recipe.plain(&part) {
+                    out.reuse(part.s.0, part.len());
+                    continue;
+                }
+                let same = old.as_ref().and_then(|(was, parts, cache)| {
+                    let i = parts.binary_search_by_key(&part.s.0, |p| p.s.0).ok()?;
+                    recipe
+                        .same(&part, was, &parts[i])
+                        .then_some(cache + parts[i].t.0)
+                });
+                match same {
+                    Some(from) => out.reuse(from, part.len()),
+                    None => work.push((part, out.reserve(part.len())?)),
+                }
             }
-            left -= left.min(HOP as usize);
         }
-        return Ok(());
+        *rendered = work.iter().map(|w| w.0.len()).sum();
+        progress.begin(*rendered);
+        let next = AtomicUsize::new(0);
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
+        let threads = threads.clamp(1, 8).min(work.len());
+        std::thread::scope(|s| -> Result<()> {
+            let run = || -> Result<()> {
+                let feed = Feed::new(&t.media, recipe.region, recipe.mirror)?;
+                let mut renderer = Renderer::new(feed);
+                while let Some((part, slot)) = work.get(next.fetch_add(1, Relaxed)) {
+                    let mut at = 0;
+                    let emit = |x: &[f32]| {
+                        slot.write(at, x)?;
+                        at += x.len() as u64 / 2;
+                        Ok(())
+                    };
+                    if new.style.mode == Mode::Grain {
+                        renderer.grains(&new.anchors, new.cents, progress, emit)?;
+                    } else {
+                        renderer.render(&recipe, part, progress, emit)?;
+                    }
+                }
+                Ok(())
+            };
+            let all: Vec<_> = (1..threads).map(|_| s.spawn(run)).collect();
+            // This thread helps, so small edits start no other.
+            let mut done = if threads > 0 { run() } else { Ok(()) };
+            for h in all {
+                let r = h
+                    .join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("Stretch worker stopped")));
+                done = done.and(r);
+            }
+            done
+        })?;
+        let slot = out.reserve(pad)?;
+        let zero = [0f32; 1 << 13];
+        for at in (0..pad).step_by(zero.len() / 2) {
+            let n = (pad - at).min(zero.len() as u64 / 2) as usize;
+            slot.write(at, &zero[..n * 2])?;
+        }
+        Ok(Arc::new(out.finish()?))
     }
-    // Blackman-windowed sinc. Raising pitch also lowers the cutoff.
-    let cutoff = (1. / pitch).min(1.);
-    let half = (ZEROS / cutoff).ceil() as i64;
-    let taps = half as usize * 2;
-    // One row of tap weights per fraction of a frame, plus one to blend into.
-    let mut table = Vec::with_capacity((PHASES + 1) * taps);
-    for phase in 0..=PHASES {
-        for k in 0..taps as i64 {
-            let x = ((k - half + 1) as f64 - phase as f64 / PHASES as f64).abs() * cutoff;
-            let (p, w) = (std::f64::consts::PI * x, std::f64::consts::PI * x / ZEROS);
-            let sinc = if x < 1e-9 { 1. } else { p.sin() / p };
-            let window = 0.42 + 0.5 * w.cos() + 0.08 * (2. * w).cos();
-            table.push(if x < ZEROS {
-                (cutoff * sinc * window) as f32
-            } else {
-                0.
-            });
-        }
-    }
-    // Silence before the first frame, so every output has a full set of taps.
-    mid.resize(half as usize * 2, 0.);
-    let mut base = -half;
-    for n in 0..frames {
-        let x = n as f64 * pitch;
-        let i = x as i64;
-        while base + mid.len() as i64 / 2 <= i + half {
-            s.advance(&mut mid)?;
-        }
-        let from = i - half + 1;
-        if from - base > 1 << 14 {
-            mid.drain(..(from - base) as usize * 2);
-            base = from;
-        }
-        let phase = (x - i as f64) * PHASES as f64;
-        let row = phase as usize * taps;
-        let blend = (phase - phase.floor()) as f32;
-        let (a, b) = (&table[row..row + taps], &table[row + taps..row + taps * 2]);
-        let start = (from - base) as usize * 2;
-        // The tap count is even, so pairs of stereo frames cover it.
-        let mut sum = [0f32; 4];
-        for ((f, a), b) in mid[start..start + taps * 2]
-            .chunks_exact(4)
-            .zip(a.chunks_exact(2))
-            .zip(b.chunks_exact(2))
-        {
-            let w = [a[0] + (b[0] - a[0]) * blend, a[1] + (b[1] - a[1]) * blend];
-            sum[0] += f[0] * w[0];
-            sum[1] += f[1] * w[0];
-            sum[2] += f[2] * w[1];
-            sum[3] += f[3] * w[1];
-        }
-        let (l, r) = (sum[0] + sum[2], sum[1] + sum[3]);
-        emit(l, r)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -784,9 +1137,7 @@ mod tests {
         move |i| if at.contains(&i) { 1. } else { 0. }
     }
     fn media(t: &Track) -> Result<Vec<f32>> {
-        Ok(WavReader::open(&t.media.path)?
-            .samples::<f32>()
-            .collect::<std::result::Result<_, _>>()?)
+        t.media.samples(0, t.media.frames)
     }
     /// Left channel of one clip as played, without its fades.
     fn heard(s: &Session, clip: usize) -> Result<Vec<f32>> {
@@ -794,7 +1145,7 @@ mod tests {
         let x = media(&s.tracks[0])?;
         Ok(x[c.offset as usize * 2..(c.offset + c.len) as usize * 2]
             .chunks_exact(2)
-            .inspect(|f| assert_eq!(f[0], -f[1]))
+            .inspect(|f| assert!((f[0] + f[1]).abs() < 1e-5))
             .map(|f| f[0])
             .collect())
     }
@@ -1020,7 +1371,7 @@ mod tests {
             Edit::Fit(0.),
             Edit::Fit(1000.),
         ] {
-            assert!(s.elastic(0, 0, edit).is_err(), "{edit:?}");
+            assert!(s.elastic(0, 0, edit.clone()).is_err(), "{edit:?}");
             assert_eq!(s.tracks[0].lane, lane);
             assert_eq!(s.tracks[0].media.path, path);
         }

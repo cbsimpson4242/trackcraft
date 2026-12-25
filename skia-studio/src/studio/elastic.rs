@@ -193,7 +193,7 @@ impl Studio {
             15 => Edit::Fit(self.elastic_beats(start, &w)),
             _ => anyhow::bail!("Unknown stretch control"),
         };
-        self.change(|s, i, j| s.elastic(i, j, edit))?;
+        self.change(|s, i, j| s.elastic(i, j, edit.clone()))?;
         match edit {
             Edit::Add(at) => {
                 let (start, w, _) = self.elastic_clip()?;

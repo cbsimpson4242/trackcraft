@@ -15,13 +15,20 @@ use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
 
 mod edits;
 pub mod elastic;
+pub mod level;
+mod media;
 #[allow(dead_code)]
 mod midi;
+pub mod onsets;
 #[allow(dead_code)]
 mod sequence;
+pub mod stretch;
 mod timing;
 #[cfg(test)]
+mod warp_tests;
+#[cfg(test)]
 pub use edits::pattern;
+pub use media::Reader;
 pub use timing::{Marker, Section};
 mod studio;
 #[allow(unused_imports)]
@@ -73,6 +80,11 @@ pub struct Clip {
     pub fade_out: Option<(u64, u64)>,
     #[serde(default)]
     pub silent: bool,
+    #[serde(default, skip_serializing_if = "level::Level::is_default")]
+    pub level: level::Level,
+    /// Marked region in media frames, for looping and range edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brace: Option<(u64, u64)>,
 }
 impl Clip {
     pub fn end(&self) -> u64 {
@@ -161,6 +173,8 @@ pub struct Media {
     pub frames: u64,
     bytes: u64,
     pub peaks: Vec<f32>,
+    /// Rendered audio behind the file at `path`.
+    layout: media::Layout,
     // Own the private scratch file through edits, undo and async renders.
     _scratch: Option<TempPath>,
 }
@@ -319,6 +333,7 @@ fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
         frames,
         bytes: path.metadata()?.len(),
         peaks,
+        layout: Default::default(),
         _scratch: scratch,
     })
 }
@@ -519,10 +534,7 @@ impl Session {
             out.write_all(&(header.len() as u64).to_le_bytes())?;
             out.write_all(&header)?;
             for (t, (_, bytes)) in self.tracks.iter().zip(&manifest.tracks) {
-                ensure!(
-                    io::copy(&mut File::open(&t.media.path)?, out)? == *bytes,
-                    "Media changed during save"
-                );
+                ensure!(t.media.store(out)? == *bytes, "Media changed during save");
             }
             Ok(())
         })
@@ -622,6 +634,8 @@ impl Session {
             {
                 ensure!(
                     c.len > 0
+                        && c.level.valid()
+                        && c.brace.is_none_or(|(a, b)| a < b)
                         && c.elastic.as_ref().is_none_or(|w| w.valid(c, media.frames))
                         && [c.fade_in, c.fade_out]
                             .into_iter()

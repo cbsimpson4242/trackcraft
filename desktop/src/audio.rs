@@ -13,8 +13,10 @@ use cpal::{
     Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig,
     SupportedStreamConfigRange,
 };
+#[allow(unused_imports)] // For child modules and tests.
 use hound::{WavReader, WavWriter};
 use rtrb::{Consumer, Producer, RingBuffer};
+#[allow(unused_imports)]
 use std::{
     fs::File,
     io::{BufReader, BufWriter, Read, Seek, SeekFrom},
@@ -78,10 +80,7 @@ struct Source {
     automation: Vec<(u64, f32)>,
     bus: bool,
     duck: bool,
-    /// Stereo float samples from byte `data` on, now at frame `pos`.
-    file: BufReader<File>,
-    data: u64,
-    pos: u64,
+    media: session::Reader,
     clips: Vec<session::Clip>,
 }
 
@@ -275,15 +274,10 @@ impl Graph {
                 automation: vec![],
                 send: lane.send,
             });
-            let wav = WavReader::open(&t.media.path)?;
-            ensure!(
-                wav.spec() == session::spec() && u64::from(wav.duration()) == t.media.frames,
-                "Source changed: {}",
-                lane.name
-            );
-            // The header is behind it now. Blocks are read straight from here.
-            let mut file = wav.into_inner();
-            let data = file.stream_position()?;
+            let media = t
+                .media
+                .reader()
+                .with_context(|| format!("Source changed: {}", lane.name))?;
             let host = lane
                 .plugin
                 .as_ref()
@@ -330,9 +324,7 @@ impl Graph {
                 automation: lane.automation.clone(),
                 bus: lane.bus,
                 duck: lane.duck,
-                file,
-                data,
-                pos: 0,
+                media,
                 clips: lane.clips.clone(),
             });
         }
