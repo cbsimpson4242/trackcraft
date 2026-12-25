@@ -570,9 +570,9 @@ impl Fx {
                     f.copy_from_slice(&held.map(|x| x * level));
                 }
                 State::RingMod => {
-                    for ch in 0..2 {
+                    for (ch, sample) in f.iter_mut().enumerate() {
                         let wave = sine(phase[0], ch as f32 * p(3) * 0.25);
-                        f[ch] *= wave + (0.5 - 0.5 * wave) * p(2);
+                        *sample *= wave + (0.5 - 0.5 * wave) * p(2);
                     }
                 }
                 State::FreqShift(nets, last) => {

@@ -2,7 +2,7 @@
 
 TrackCraft is being designed as a standalone, offline Linux digital audio workstation for recording, editing, clip performance and mixing. The [desktop DAW design and acceptance tests](docs/native-daw.md) define the target: a native editor and a shared Rust engine for playback, recording and export, with no browser dependency.
 
-**TrackCraft 0.3.0-alpha.6** opens [Skia Studio](skia-studio/README.md) by default. Record audio and MIDI, arrange and launch clips, automate a mix, use stereo CLAP and VST3 effects and build modular sound chains. Press F1 for files, F8 for shortcuts and F9 for timing and workspace profiles. Keep original projects backed up. Earlier editors may reject new session fields. See [scope and release checks](docs/alpha-6.md).
+**TrackCraft 0.3.0-alpha.7** opens [Skia Studio](skia-studio/README.md) by default. Record audio and MIDI, arrange and launch clips, automate a mix, host CLAP and VST3 instruments and effects, design polyphonic patches and render loudness-measured masters. Try Ctrl+B for the library, F10 for scenes, F11 for automation and F12 for patches. Keep original projects backed up. Earlier editors may reject new session fields. See [scope and release checks](docs/alpha-7.md).
 
 ## Start the native editor
 
