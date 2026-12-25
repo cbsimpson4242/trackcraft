@@ -7,6 +7,7 @@
 //! never reachable from outside the session file.
 use super::{
     bank::{self, Bank},
+    expression::{self, Curves, Lane, LIFE},
     notefx::{Chain, Cue, Operators, Plan, Span},
     *,
 };
@@ -46,11 +47,72 @@ pub struct Expression {
     pub timbre: i8,
     #[serde(default, skip_serializing_if = "nothing")]
     pub touch: i8,
+    /// Movement over the note's life. Takes the place of the end points of
+    /// the lanes it has. Omitted when unused.
+    #[serde(default, skip_serializing_if = "Curves::is_empty")]
+    pub curves: Curves,
 }
 fn nothing(x: &i8) -> bool {
     *x == 0
 }
 impl Expression {
+    /// First and last value of a lane without a curve, in the lane's unit. An
+    /// end level that was recorded together with a curve of pressure is the
+    /// older reading of the same movement, and does not count twice.
+    pub fn ends(&self, lane: Lane) -> (i16, i16) {
+        match lane {
+            Lane::Pitch => (self.cents, self.cents + self.slide),
+            Lane::Pressure => (0, self.touch as i16 * 10),
+            Lane::Timbre => (self.timbre as i16 * 10, self.timbre as i16 * 10),
+            Lane::Gain if self.curves.line(Lane::Pressure).is_some() => (1000, 1000),
+            Lane::Gain => (1000, 1000 + self.pressure as i16 * 10),
+            Lane::Pan => (self.pan as i16 * 10, self.pan as i16 * 10),
+        }
+    }
+    /// The points a lane has, from its curve or its ends.
+    pub fn points(&self, lane: Lane) -> Vec<expression::Point> {
+        match (self.curves.points(lane), self.ends(lane)) {
+            (Some(p), _) => p.to_vec(),
+            (None, (a, b)) if a != b => vec![(0, a), (LIFE, b)],
+            (None, (a, _)) if a != lane.rest() => vec![(0, a)],
+            _ => vec![],
+        }
+    }
+    /// Give a lane these points. The older fields of that lane are cleared, so
+    /// no points leave it at rest.
+    pub fn draw(&mut self, lane: Lane, points: Vec<expression::Point>) {
+        if lane == Lane::Pressure && self.curves.line(Lane::Gain).is_none() {
+            // An end level of its own stays what it is.
+            let gain = self.points(Lane::Gain);
+            self.curves = self.curves.with(Lane::Gain, gain);
+        }
+        match lane {
+            Lane::Pitch => (self.cents, self.slide) = (0, 0),
+            Lane::Pressure => self.touch = 0,
+            Lane::Timbre => self.timbre = 0,
+            Lane::Gain => self.pressure = 0,
+            Lane::Pan => self.pan = 0,
+        }
+        if lane == Lane::Pressure {
+            self.pressure = 0;
+        }
+        self.curves = self.curves.with(lane, points);
+    }
+    /// The value of a lane at a share of the note's life.
+    pub fn at(&self, lane: Lane, t: f64) -> f32 {
+        match self.curves.line(lane) {
+            Some(line) => line.at(t),
+            None => {
+                let (a, b) = self.ends(lane);
+                a as f32 + (b - a) as f32 * t.clamp(0., 1.) as f32
+            }
+        }
+    }
+    /// What is left of the curves on a part of the note.
+    pub fn part(mut self, from: f64, to: f64) -> Self {
+        self.curves = self.curves.cut(from, to);
+        self
+    }
     pub(super) fn valid(self) -> bool {
         self.pan.unsigned_abs() <= 100
             && self.cents.unsigned_abs() <= 200
@@ -287,7 +349,9 @@ impl Sequence {
         let end = self.ticks();
         self.notes.retain(|n| n.tick < end);
         for n in &mut self.notes {
-            n.len = n.len.min(end - n.tick);
+            let len = n.len.min(end - n.tick);
+            n.expression = n.expression.part(0., len as f64 / n.len.max(1) as f64);
+            n.len = len;
         }
     }
     /// Move attacks to the nearest grid line and keep note lengths.
@@ -297,7 +361,9 @@ impl Sequence {
         for n in &mut self.notes {
             let line = (n.tick + grid / 2) / grid * grid;
             n.tick = if line < end { line } else { end - grid };
-            n.len = n.len.min(end - n.tick);
+            let len = n.len.min(end - n.tick);
+            n.expression = n.expression.part(0., len as f64 / n.len.max(1) as f64);
+            n.len = len;
         }
         self.tidy();
     }
@@ -368,10 +434,12 @@ impl Sequence {
             .iter()
             .filter(sounding)
             .map(|n| {
-                let start = n.tick.max(from);
+                let (start, end) = (n.tick.max(from), (n.tick + n.len).min(to));
+                let share = |tick: u32| (tick - n.tick) as f64 / n.len as f64;
                 Note {
                     tick: start - from,
-                    len: (n.tick + n.len).min(to) - start,
+                    len: end - start,
+                    expression: n.expression.part(share(start), share(end)),
                     ..*n
                 }
             })
@@ -464,6 +532,8 @@ struct Pitch {
     bend: f64,
     duration: f64,
     pan: f32,
+    /// A curve in place of the tuning and the slide.
+    line: Option<&'static expression::Line>,
 }
 impl Pitch {
     fn new(s: &Strike, (ratio, skip): (f64, f64)) -> Self {
@@ -475,14 +545,25 @@ impl Pitch {
             bend: 2f64.powf(s.expression.slide as f64 / 1200.) - 1.,
             duration: s.glide.max(1) as f64,
             pan: s.expression.pan as f32 / 100.,
+            line: s.expression.curves.line(Lane::Pitch),
         }
     }
     /// How far through the slide frame `i` is, and the time it has reached.
     fn time(&self, i: u64) -> (f64, f64) {
         let t = (i as f64 / self.duration).min(1.);
+        if let Some(line) = self.line {
+            return (t, line.gained(self.duration, i as f64).0);
+        }
         // Integral of a linear frequency ramp. Sustain the final pitch on release.
         let slide = i as f64 * (1. + self.bend * t) - 0.5 * self.duration * self.bend * t * t;
         (t, self.tuning * slide)
+    }
+    /// Cycles per frame at a share of the slide.
+    fn rate(&self, t: f64) -> f64 {
+        match self.line {
+            Some(line) => self.delta * line.gained(self.duration, t * self.duration).1,
+            None => self.delta * self.tuning * (1. + self.bend * t),
+        }
     }
 }
 /// How a built-in instrument sounds. Sampled renders and notes played live by
@@ -586,7 +667,10 @@ impl<'a> Tone<'a> {
             }
             Instrument::Sampler => {
                 let frames = (self.source.len() / 2) as f64;
-                end.min(s.start + (frames / self.cue(s.key).0).ceil() as u64)
+                // Bent down, it lasts longer.
+                let line = s.expression.curves.line(Lane::Pitch);
+                let low = line.map_or(1., |l| (l.lowest() as f64 / 1200.).exp2().min(1.));
+                end.min(s.start + (frames / self.cue(s.key).0 / low).ceil() as u64)
             }
         }
     }
@@ -687,7 +771,14 @@ impl<'a> Tone<'a> {
         if !s.inside || s.stop < s.gate {
             env *= ((s.stop - at) as f32 / 48.).min(1.);
         }
-        env *= 1. + t as f32 * s.expression.pressure as f32 / 100.;
+        let mut pan = p.pan;
+        if s.expression.curves.is_empty() {
+            env *= 1. + t as f32 * s.expression.pressure as f32 / 100.;
+        } else {
+            let lane = |l: Lane| l.plain(s.expression.at(l, t));
+            env *= lane(Lane::Gain) * (1. + lane(Lane::Pressure));
+            pan = lane(Lane::Pan);
+        }
         let x = match self.kind {
             Instrument::Drums => {
                 let t = i as f32 / RATE as f32;
@@ -709,11 +800,7 @@ impl<'a> Tone<'a> {
                         0.
                     };
                     let turn = (phase.fract() as f32 + aux * fm / 100.).rem_euclid(1.);
-                    let main = studio::oscillator(
-                        self.voice,
-                        turn,
-                        (p.delta * p.tuning * (1. + p.bend * t)).min(0.49) as f32,
-                    );
+                    let main = studio::oscillator(self.voice, turn, p.rate(t).min(0.49) as f32);
                     [(main * (1. - mix) + aux * mix) * 127. / 400.; 2]
                 } else {
                     let p = p.skip + time * p.ratio;
@@ -724,8 +811,8 @@ impl<'a> Tone<'a> {
             }
         };
         [
-            x[0] * env * (1. - p.pan.max(0.)),
-            x[1] * env * (1. + p.pan.min(0.)),
+            x[0] * env * (1. - pan.max(0.)),
+            x[1] * env * (1. + pan.min(0.)),
         ]
     }
 }

@@ -10,6 +10,7 @@ use crate::audio::{
 };
 use session::{
     bank,
+    expression::Lane,
     notefx::{self, Chain, Device},
     sequence::instrument_track,
     Note, Sequence, BAR,
@@ -49,6 +50,11 @@ fn phrase(kind: Kind) -> Sequence {
     seq.notes[5].expression.timbre = 80;
     seq.notes[6].expression.touch = 100;
     seq.notes[7].expression.pressure = -70;
+    let wave = |high: i16| vec![(0, 0), (20_000, high), (30_000, high / 3), (60_000, -high)];
+    for lane in Lane::ALL {
+        seq.notes[8].expression.draw(lane, wave(600));
+    }
+    seq.notes[11].expression.draw(Lane::Pitch, wave(1200));
     seq.seed = 5;
     seq
 }

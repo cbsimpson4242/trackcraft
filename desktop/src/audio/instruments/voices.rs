@@ -5,7 +5,8 @@ use super::{
     dsp::{hash, lerp, TICK},
     operators, organ, sampler, Program, Set,
 };
-use crate::session::{notefx::Cue, sequence::Expression};
+pub use crate::session::expression::Lane;
+use crate::session::{expression::Line, notefx::Cue, sequence::Expression, CHANNELS};
 
 /// Most notes an instrument sounds at once.
 pub const MAX_VOICES: usize = 64;
@@ -23,20 +24,8 @@ const TURN: u32 = 128;
 /// Every voice is brought to zero over the last frames before its end.
 pub const LAST: u64 = 48;
 
-/// What can change while a note sounds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lane {
-    /// Semitones.
-    Pitch,
-    /// 0 to 1.
-    Pressure,
-    /// -1 to 1.
-    Timbre,
-    /// Linear, 1 at rest.
-    Gain,
-    /// -1 to 1.
-    Pan,
-}
+/// Lanes in their order. Pitch is in semitones, pressure from 0 to 1, timbre
+/// and pan from -1 to 1, and gain a factor.
 pub const LANES: usize = 5;
 /// A line from one value to another. It stays at the second.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -44,6 +33,8 @@ pub struct Curve {
     pub from: f32,
     pub to: f32,
     pub frames: u32,
+    /// The way there, if it is not straight.
+    pub path: Option<(Lane, &'static Line)>,
 }
 impl Curve {
     pub fn flat(x: f32) -> Self {
@@ -51,7 +42,14 @@ impl Curve {
             from: x,
             to: x,
             frames: 0,
+            path: None,
         }
+    }
+    /// The lowest value on the way.
+    fn lowest(&self) -> f32 {
+        let ends = self.from.min(self.to);
+        let path = self.path.map(|(lane, l)| lane.plain(l.lowest() as f32));
+        path.map_or(ends, |x| x.min(ends))
     }
 }
 pub type Curves = [Curve; LANES];
@@ -218,7 +216,7 @@ pub struct Allocator {
     stack: Vec<Key>,
     serial: u64,
     last: Option<f32>,
-    wheels: [[f32; LANES]; 16],
+    wheels: [[f32; LANES]; CHANNELS],
     /// Counts strikes of each key, for samples that take turns.
     turns: [u32; 128],
 }
@@ -229,7 +227,7 @@ impl Allocator {
             stack: Vec::with_capacity(STACK),
             serial: 0,
             last: None,
-            wheels: [REST; 16],
+            wheels: [REST; CHANNELS],
             turns: [0; 128],
         }
     }
@@ -237,7 +235,7 @@ impl Allocator {
         self.list.clear();
         self.stack.clear();
         self.last = None;
-        self.wheels = [REST; 16];
+        self.wheels = [REST; CHANNELS];
         self.turns = [0; 128];
     }
     /// Voices that sound at a frame.
@@ -248,7 +246,7 @@ impl Allocator {
     /// Take events in order. `sink` gets orders with the serial of the voice.
     pub fn event(&mut self, p: &Program, e: &Event, sink: &mut impl FnMut(u64, Order)) {
         self.list.retain(|h| h.until > e.at);
-        let channel = e.channel & 15;
+        let channel = e.channel % CHANNELS as u8;
         match e.act {
             Act::On {
                 key,
@@ -371,7 +369,7 @@ impl Allocator {
                 sink(self.list.remove(gone).serial, Order::Fade(0));
             }
             self.serial += 1;
-            let channel = e.channel & 15;
+            let channel = e.channel % CHANNELS as u8;
             self.list.push(Held {
                 serial: self.serial,
                 tag: e.tag,
@@ -457,6 +455,11 @@ struct Ramp {
     now: f32,
     to: f32,
     left: f32,
+    /// The curve it follows, and frames in all. `left` counts down on it.
+    path: Option<(Lane, &'static Line, f32)>,
+    /// Distance from the curve where a voice was taken over, and the frames
+    /// it takes to close.
+    lead: (f32, f32),
 }
 impl Ramp {
     fn new(c: Curve) -> Self {
@@ -464,6 +467,8 @@ impl Ramp {
             now: if c.frames == 0 { c.to } else { c.from },
             to: c.to,
             left: c.frames as f32,
+            path: c.path.map(|(lane, l)| (lane, l, c.frames as f32)),
+            lead: (0., 0.),
         }
     }
     /// The value half a tick from now, then move a whole one.
@@ -477,6 +482,18 @@ impl Ramp {
         self.now
     }
     fn skip(&mut self, frames: f32) {
+        if let Some((lane, line, all)) = self.path {
+            self.left = (self.left - frames).max(0.);
+            let t = 1. - self.left as f64 / all.max(1.) as f64;
+            self.now = lane.plain(line.at(t));
+            let (off, left) = self.lead;
+            if left > 0. {
+                let rest = (left - frames).max(0.);
+                self.lead = (off * rest / left, rest);
+                self.now += self.lead.0;
+            }
+            return;
+        }
         self.now = if self.left <= frames {
             self.left = 0.;
             self.to
@@ -487,7 +504,7 @@ impl Ramp {
         };
     }
     fn head(&mut self, to: f32, frames: f32) {
-        (self.to, self.left) = (to, frames);
+        (self.to, self.left, self.path) = (to, frames, None);
     }
 }
 /// What an instrument sees of a note at each look.
@@ -586,7 +603,7 @@ impl Program {
         curves: &Curves,
         out: &mut [Layer; LAYERS],
     ) -> usize {
-        let lowest = curves[0].from.min(curves[0].to);
+        let lowest = curves[0].lowest();
         match &self.set {
             Set::Sampler(s) => s.layers(&self.waves, key, velocity, turn, lowest, out),
             Set::Drums(s) => s.layers(&self.waves, key, lowest, out),
@@ -637,6 +654,7 @@ impl Voice {
             } else {
                 s.glide as u32
             },
+            path: None,
         };
         Self {
             tag: s.tag,
@@ -682,6 +700,8 @@ impl Voice {
                         now: if near { c.from } else { lane.now },
                         to: c.to,
                         left: (c.frames as f32).max(if near { 0. } else { 64. }),
+                        lead: (lane.now - c.from, 64.),
+                        ..Ramp::new(c)
                     };
                 }
                 self.lanes[0] = Ramp::new(curves[0]);
@@ -973,13 +993,31 @@ pub fn curves(x: &Expression, glide: u64) -> Curves {
         from,
         to,
         frames: if from == to { 0 } else { frames },
+        path: None,
     };
     let tuning = x.cents as f32 / 100.;
-    [
+    let mut out = [
         line(tuning, tuning + x.slide as f32 / 100.),
         line(0., x.touch as f32 / 100.),
         line(x.timbre as f32 / 100., x.timbre as f32 / 100.),
         line(1., 1. + x.pressure as f32 / 100.),
         line(x.pan as f32 / 100., x.pan as f32 / 100.),
-    ]
+    ];
+    if x.curves.is_empty() {
+        return out;
+    }
+    if x.curves.line(Lane::Pressure).is_some() {
+        out[Lane::Gain as usize] = Curve::flat(1.);
+    }
+    for lane in Lane::ALL {
+        if let Some(l) = x.curves.line(lane) {
+            out[lane as usize] = Curve {
+                from: lane.plain(l.at(0.)),
+                to: lane.plain(l.at(1.)),
+                frames: frames.max(1),
+                path: Some((lane, l)),
+            };
+        }
+    }
+    out
 }

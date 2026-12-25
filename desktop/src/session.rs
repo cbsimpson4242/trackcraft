@@ -17,12 +17,16 @@ use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
 pub mod bank;
 pub mod edits;
 pub mod elastic;
+#[allow(dead_code)] // Classic plays curves but does not edit them.
+pub mod expression;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
 pub mod level;
 mod media;
 #[allow(dead_code)]
 mod midi;
+#[allow(dead_code)]
+pub mod mpe;
 #[allow(dead_code)]
 pub mod notefx;
 pub mod onsets;
@@ -39,8 +43,8 @@ pub use timing::{Marker, Section};
 mod studio;
 #[allow(unused_imports)]
 pub use midi::{
-    midi_inputs, read_midi, read_sequence, write_midi, write_sequence, Beat, LiveMidi, MidiInput,
-    Recorder,
+    midi_inputs, read_midi, read_sequence, read_sequence_as, write_midi, write_sequence,
+    write_sequence_as, Beat, LiveMidi, MidiInput, Recorder, CHANNELS,
 };
 #[allow(unused_imports)]
 pub use sequence::{

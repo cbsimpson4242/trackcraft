@@ -1936,11 +1936,15 @@ impl Plan {
             if on >= span.to || off <= span.from {
                 return;
             }
+            let whole = (a, b);
             let a = if on < span.from { first } else { a };
             let b = if off > span.to { last } else { b }.max(a + 1);
             end = end.max(b);
+            // A note that comes in late or ends early keeps its place on
+            // the curves.
+            let share = |t: Time| (t - whole.0) as f64 / (whole.1 - whole.0).max(1) as f64;
             input.push(Event {
-                expression: n.expression,
+                expression: n.expression.part(share(a), share(b)),
                 ..Event::on(a, id, n.key, velocity, b - a)
             });
             input.push(Event::off(b, id));

@@ -1108,6 +1108,8 @@ fn level(c: &Clip, frame: u64) -> f32 {
 }
 
 #[cfg(test)]
+mod curve_tests;
+#[cfg(test)]
 mod patch_tests;
 #[cfg(test)]
 mod play_tests;
