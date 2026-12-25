@@ -2483,9 +2483,6 @@ fn hint(a: Action) -> &'static str {
         Action::ScrollDown => "Show later tracks",
         Action::Previous => "Scroll the timeline left",
         Action::Next => "Scroll the timeline right",
-        Action::Scene(_) => "Launch this scene on every track",
-        Action::Return(_) => "Return this track to the arrangement",
-        Action::Bank(_) => "Choose another scene",
         Action::Curve => "Click to add a point, drag to move it, right-click to delete it",
         Action::AutoPan => "Switch between the gain and pan curves",
         Action::WriteMode => "Change how fader moves are written: read, touch, latch or write",
@@ -2515,7 +2512,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
                 None => String::new(),
             },
             Action::Roll(part) => roll::describe(v, part),
-            Action::Matrix(i, s) => launcher::describe(v, i, s),
+            Action::Grid(part) => launcher::describe(v, part),
             a => hint(a).into(),
         };
         let text = fit(d, &text, 11., w * 0.55 - 150.);

@@ -678,15 +678,26 @@ fn pane(
 }
 
 fn help(d: &mut Draw<'_>, w: f32, y: f32, h: f32) {
+    let close = Action::Roll(Part::Do(Key::Help));
+    key_list(d, "Keys for notes", &KEYS, close, (w, y, h));
+}
+/// A list of keys in place of a panel. A click anywhere closes it.
+pub(super) fn key_list(
+    d: &mut Draw<'_>,
+    title: &str,
+    all: &[(&str, &str)],
+    close: Action,
+    (w, y, h): (f32, f32, f32),
+) {
     let columns = if w >= 1150. { 4 } else { 3 };
-    let count = KEYS.len().div_ceil(columns);
+    let count = all.len().div_ceil(columns);
     d.bezel(12., y + 6., w - 24., h - 12., 5., EDGE, PANEL);
-    d.bold(24., y + 18., 11., "Keys for notes", TEXT);
+    d.bold(24., y + 18., 11., title, TEXT);
     d.right(w - 24., y + 18., 11., "H or Esc closes this list", MID);
     let row = ((h - 40.) / count as f32).min(22.);
     let size = if row >= 14. { 11. } else { 10. };
     let cw = (w - 48.) / columns as f32;
-    for (k, (keys, label)) in KEYS.iter().enumerate() {
+    for (k, (keys, label)) in all.iter().enumerate() {
         let x = 24. + (k / count) as f32 * cw;
         let cy = y + 30. + ((k % count) as f32 + 0.5) * row;
         let lead = 118.;
@@ -695,8 +706,7 @@ fn help(d: &mut Draw<'_>, w: f32, y: f32, h: f32) {
         let label = fit(d, label, size, cw - lead - 10.);
         d.text(x + lead, cy, size, &label, MID);
     }
-    let a = Action::Roll(Part::Do(Key::Help));
-    d.hit(a, 12., y + 6., w - 24., h - 12.);
+    d.hit(close, 12., y + 6., w - 24., h - 12.);
 }
 
 /// Status line text for the part under the pointer or in use.

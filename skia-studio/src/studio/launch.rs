@@ -1,80 +1,1516 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+//! The clip launcher: its grid of tracks and scenes, launch settings, slot
+//! editing by keyboard and pointer, and printing a performance.
+//!
+//! The grid may be edited while clips play. Such edits reach the engine track
+//! by track, and the transport never restarts for them.
+use super::looper::{Dub, Take};
 use super::*;
 use crate::bridge::Tool;
+use audio::Launch;
+use session::{
+    launcher::{After, Cue, Mode, Motion, Quantum, Scene as Info, MAX_COLOR},
+    Clip as Region,
+};
+
+pub const INTRO: &str =
+    "Arrows move • Enter launches • Tab goes to the settings • H lists all keys";
+
+/// Everything in the grid that can be pointed at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The whole grid, behind its cells.
+    Area,
+    /// The body of a slot launches on release and can be dragged. Its play
+    /// mark launches at once.
+    Cell(usize, usize),
+    Play(usize, usize),
+    Scene(usize),
+    Label(usize),
+    Arm(usize),
+    Stop(usize),
+    Back(usize),
+    StopAll,
+    BackAll,
+    AddScene,
+    Chip(usize),
+    /// The key list, while it covers the grid.
+    Help,
+    /// Scroll bars, and the keys beside the scene names.
+    Across,
+    Down,
+    Turn(i32),
+}
+
+/// Keys of the grid, mapped in `grid_key`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Move(i32, i32),
+    Page(i32, i32),
+    Edge(bool),
+    Tab(i32),
+    Enter(bool),
+    Copy,
+    Cut,
+    Paste,
+    Duplicate,
+    Delete,
+    Carry(i32, i32),
+    Insert(bool),
+    Name,
+    Color(i32),
+    Stop(bool),
+    Back(bool),
+    Arm,
+    Arrange,
+    Pin,
+    Overdub,
+    Help,
+    Escape,
+}
+impl Key {
+    /// Keys that act again while held.
+    fn repeats(self) -> bool {
+        matches!(self, Self::Move(..) | Self::Page(..) | Self::Tab(_))
+    }
+}
+/// Plain arrows move the focus and Alt moves the slot or scene under it.
+/// Transport, file, undo and page keys keep their usual meaning.
+pub fn grid_key(k: sdl2::keyboard::Keycode, m: sdl2::keyboard::Mod) -> Option<Key> {
+    use sdl2::keyboard::{Keycode as K, Mod};
+    let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+    let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+    let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
+    let arrow = match k {
+        K::LEFT => Some((-1, 0)),
+        K::RIGHT => Some((1, 0)),
+        K::UP => Some((0, -1)),
+        K::DOWN => Some((0, 1)),
+        _ => None,
+    };
+    let step = if shift { -1 } else { 1 };
+    Some(match (ctrl, alt, arrow) {
+        (false, false, Some((x, y))) => Key::Move(x, y),
+        (false, true, Some((x, y))) => Key::Carry(x, y),
+        (true, false, _) => match k {
+            K::C => Key::Copy,
+            K::X => Key::Cut,
+            K::V => Key::Paste,
+            K::D => Key::Duplicate,
+            K::HOME => Key::Edge(false),
+            K::END => Key::Edge(true),
+            _ => return None,
+        },
+        (false, false, None) => match k {
+            K::PAGEUP if shift => Key::Page(-1, 0),
+            K::PAGEDOWN if shift => Key::Page(1, 0),
+            K::PAGEUP => Key::Page(0, -1),
+            K::PAGEDOWN => Key::Page(0, 1),
+            K::TAB => Key::Tab(step),
+            K::RETURN | K::KP_ENTER => Key::Enter(shift),
+            K::DELETE | K::BACKSPACE => Key::Delete,
+            K::INSERT => Key::Insert(shift),
+            K::ESCAPE => Key::Escape,
+            K::N => Key::Name,
+            K::C => Key::Color(step),
+            K::X => Key::Stop(shift),
+            K::B => Key::Back(shift),
+            K::A => Key::Arm,
+            K::P => Key::Arrange,
+            K::I => Key::Pin,
+            K::O => Key::Overdub,
+            K::H => Key::Help,
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// Where everything in the grid lies. Drawing and input share it.
+#[derive(Clone, Copy, Debug)]
+pub struct Layout {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Slots shown across and down, and their size.
+    pub cols: usize,
+    pub rows: usize,
+    pub cell: f32,
+    pub row: f32,
+}
+impl Layout {
+    pub const LABEL: f32 = 222.;
+    pub const HEAD: f32 = 27.;
+    pub const BAR: f32 = 10.;
+    pub const CHIPS: f32 = 38.;
+    pub fn new((x, y, w, h): (f32, f32, f32, f32), tracks: usize, scenes: usize) -> Self {
+        let across = (w - Self::LABEL - Self::BAR - 8.).max(80.);
+        let fit = ((across / 84.) as usize).max(1);
+        let cols = fit.min(scenes.max(1));
+        let down = (h - Self::HEAD - Self::BAR - Self::CHIPS).max(28.);
+        let rows = ((down / 28.) as usize).max(1);
+        // Few tracks get taller rows, up to a comfortable size.
+        let shown = rows.min(tracks.max(4)).max(1);
+        Self {
+            x,
+            y,
+            w,
+            h,
+            cols,
+            rows,
+            cell: (across / cols as f32).min(150.),
+            row: (down / shown as f32).min(46.),
+        }
+    }
+    pub fn col(&self, i: usize) -> f32 {
+        self.x + Self::LABEL + i as f32 * self.cell
+    }
+    pub fn line(&self, i: usize) -> f32 {
+        self.y + Self::HEAD + i as f32 * self.row
+    }
+    /// Lower edge of the last row.
+    pub fn foot(&self) -> f32 {
+        self.line(self.rows)
+            .min(self.y + self.h - Self::CHIPS - Self::BAR)
+    }
+}
+impl Default for Layout {
+    fn default() -> Self {
+        Self::new((12., 0., 1136., 236.), 6, 16)
+    }
+}
+
+/// What a slot is doing. Each has a mark of its own as well as a colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Now {
+    Idle,
+    Queued,
+    Playing,
+    Stopping,
+    /// A take that waits for its first bar, and one that is being recorded.
+    Armed,
+    Recording,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Knob {
+    Length,
+    Quantum,
+    Mode,
+    Loop,
+    LoopFrom,
+    LoopFor,
+    Entry,
+    Legato,
+    Then,
+    Plays,
+    Name,
+    Color,
+    SceneName,
+    SceneColor,
+    SceneAdd,
+    SceneCopy,
+    SceneRemove,
+    PinClip,
+    Take,
+    Global,
+    TakeBars,
+    Overdub,
+    Print,
+}
+/// One setting under the grid.
+pub struct Chip {
+    pub knob: Knob,
+    pub label: &'static str,
+    pub value: String,
+    pub on: bool,
+    /// Belongs to the project rather than to the focused slot.
+    pub global: bool,
+}
+
+#[derive(Clone)]
+enum Clipboard {
+    Slot(Box<session::Track>, Box<Region>),
+    Scene(Info, Vec<(usize, session::Track, Region)>),
+}
+/// A pointer press that may become a drag.
+#[derive(Clone, Copy)]
+pub struct Grab {
+    pub part: Part,
+    from: (f32, f32),
+    pub at: (f32, f32),
+    pub moved: bool,
+    scrolled: Instant,
+}
+
 #[derive(Default)]
-pub(super) struct Live {
+pub struct Live {
+    /// Focused scene. The focused track is the selected one, unless the scene
+    /// key above the slots or a setting below them has the focus.
     pub slot: usize,
+    pub head: bool,
+    pub chip: Option<usize>,
     pub pads: bool,
     pub running: bool,
-    capture: bool,
-    pub(super) heard: Vec<Option<usize>>,
-    events: Vec<audio::Launch>,
+    pub capture: bool,
+    /// First track and scene in view.
+    pub top: usize,
+    pub left: usize,
+    pub armed: Vec<bool>,
+    pub chips: Vec<Chip>,
+    pub help: bool,
+    pub grab: Option<Grab>,
+    /// Performance frame of the last refresh.
+    pub now: u64,
+    /// The last transition heard on every track, and those announced.
+    pub(super) heard: Vec<Launch>,
+    pub(super) announced: Vec<Launch>,
+    pub(super) events: Vec<Launch>,
     overflow: bool,
+    clipboard: Option<Clipboard>,
+    /// A gate slot held down, and whether by the pointer.
+    gate: Option<(usize, usize, bool)>,
+    /// The session as the engine knows it.
+    pub(super) base: Option<Session>,
+    pub(super) take: Option<Take>,
+    pub(super) dub: Option<Dub>,
+    /// The present, where a test sets it.
+    pub(super) moment: Option<Instant>,
+    /// Stands in for devices in tests: every output opened so far.
+    #[cfg(test)]
+    pub(super) desk: Option<Vec<audio::simulated::Output>>,
 }
 impl Live {
     pub fn listen(&mut self, play: &Playback) {
+        self.now = play.performed();
         for e in play.drain_launches() {
-            self.heard.resize(self.heard.len().max(e.track + 1), None);
-            self.heard[e.track] = e.slot;
+            if self.heard.len() <= e.track {
+                let track = self.heard.len();
+                self.heard.extend((track..=e.track).map(|track| Launch {
+                    track,
+                    ..Launch::default()
+                }));
+            }
+            if let Some(dub) = &mut self.dub {
+                dub.follow(&e);
+            }
+            self.heard[e.track] = e.clone();
             if self.capture {
-                if self.events.len() < 32000 {
+                if self.events.len() < 60_000 {
                     self.events.push(e)
                 } else {
                     self.overflow = true
                 }
             }
         }
+        self.announced = play.queued();
+    }
+    pub fn armed(&self, track: usize) -> bool {
+        self.armed.get(track) == Some(&true)
+    }
+    /// The slot heard on a track.
+    pub fn sounding(&self, track: usize) -> Option<usize> {
+        self.heard.get(track)?.slot
+    }
+    /// Whether the launcher rather than the arrangement has this track.
+    pub fn owns(&self, track: usize) -> bool {
+        self.heard
+            .get(track)
+            .is_some_and(|e| e.slot.is_some() || e.stop)
+    }
+    fn waiting(&self, track: usize) -> Option<&Launch> {
+        self.announced.iter().rev().find(|e| e.track == track)
+    }
+    pub fn state(&self, track: usize, slot: usize) -> Now {
+        if let Some(t) = self.take.as_ref().filter(|t| t.is(track, slot)) {
+            return if self.now < t.start {
+                Now::Armed
+            } else if self.sounding(track) == Some(slot) {
+                Now::Playing
+            } else {
+                Now::Recording
+            };
+        }
+        let queued = self.waiting(track);
+        let playing = self.sounding(track) == Some(slot) && self.progress(track).is_some();
+        match (playing, queued) {
+            (_, Some(e)) if e.slot == Some(slot) => Now::Queued,
+            (true, Some(_)) => Now::Stopping,
+            (true, None) => Now::Playing,
+            _ => Now::Idle,
+        }
+    }
+    /// Frames from the clip's start to where it plays. None once it is over.
+    pub fn progress(&self, track: usize) -> Option<u64> {
+        let e = self.heard.get(track)?;
+        let clip = e.clip.as_ref()?;
+        let age = self.now.saturating_sub(e.frame);
+        Motion::new(clip, e.bpm).at(e.from, age).map(|s| s.pos)
+    }
+    /// How much of a take is recorded, in frames.
+    pub fn recorded(&self) -> u64 {
+        let take = self.take.as_ref();
+        take.map_or(0, |t| self.now.saturating_sub(t.start))
+    }
+    /// Whether a transition of this track is announced.
+    pub fn queued(&self, track: usize) -> bool {
+        self.waiting(track).is_some()
+    }
+    /// A take is being recorded into a slot.
+    pub fn taping(&self) -> bool {
+        self.take.as_ref().is_some_and(|t| self.now >= t.start)
+    }
+    pub fn overdubbing(&self) -> bool {
+        self.dub.is_some()
     }
 }
+
+/// Whether two states of a project differ only in what the launcher may change
+/// while clips play.
+fn launcher_only(a: &Session, b: &Session) -> bool {
+    let rest = |l: &session::Lane| session::Lane {
+        slots: None,
+        sequence: None,
+        notes: vec![],
+        has_appended_audio: false,
+        follow: 0,
+        // Names never reach the engine, and the mixer has a way of its own.
+        name: String::new(),
+        volume: 0.,
+        pan: 0.,
+        mute: false,
+        solo: false,
+        ..l.clone()
+    };
+    a.tracks.len() == b.tracks.len()
+        && (a.bpm, a.meter, &a.markers) == (b.bpm, b.meter, &b.markers)
+        && (a.bus_gain, &a.extra_groups) == (b.bus_gain, &b.extra_groups)
+        && a.routing == b.routing
+        && a.tracks.iter().zip(&b.tracks).all(|(x, y)| {
+            let same = std::sync::Arc::ptr_eq(&x.media, &y.media);
+            (same || x.continues(y) || y.continues(x) || x.takes_notes() && y.takes_notes())
+                && rest(&x.lane) == rest(&y.lane)
+        })
+}
+fn sixteenths(frames: u64, bpm: u32) -> f64 {
+    frames as f64 * bpm as f64 / (RATE as f64 * 15.)
+}
+/// Move by sixteenths from the nearest one, so that frames never add up wrong.
+fn stepped(frames: u64, bpm: u32, d: i32) -> u64 {
+    let at = sixteenths(frames, bpm).round() as i64 + d as i64;
+    (at.max(0) as f64 * RATE as f64 * 15. / bpm as f64).round() as u64
+}
+/// A length in bars and sixteenths of them.
+fn span_text(frames: u64, bpm: u32, meter: u8) -> String {
+    let bar = 4. * meter.max(1) as f64;
+    let n = sixteenths(frames, bpm);
+    if (n / bar - (n / bar).round()).abs() < 1e-3 && n >= bar {
+        let bars = (n / bar).round();
+        return format!("{bars} bar{}", if bars == 1. { "" } else { "s" });
+    }
+    let n = (n * 100.).round() / 100.;
+    if n > 0. && n % 4. == 0. {
+        return format!("{} beat{}", n / 4., if n == 4. { "" } else { "s" });
+    }
+    format!("{n}/16")
+}
+
 impl Studio {
-    pub(super) fn matrix(&mut self, a: Action, clear: bool) -> Result<()> {
-        ensure!(
-            !self.recording() && !self.midi_recording(),
-            "Stop recording first"
-        );
-        match a {
-            Matrix(i, j) => {
-                let t = self.now.session.tracks.get(i).context("Select a track")?;
-                ensure!(j < 16, "Invalid scene");
-                let filled = t.lane.slot(j).is_some();
-                if clear || !filled {
-                    ensure!(!self.live.running, "Stop playback to edit slots");
-                    ensure!(
-                        clear || self.now.track == i,
-                        "Select a clip on this track first"
-                    );
-                    self.change(|s, _, c| s.set_slot(i, j, (!clear).then_some(c)))?;
-                } else {
-                    if self.now.track != i {
-                        self.now.clip = 0;
-                    }
-                    self.now.track = i;
-                    self.live.slot = j;
-                    self.launch_tool(4, 1)?;
-                }
-            }
-            Return(i) => {
-                ensure!(i < self.now.session.tracks.len(), "Choose a track");
-                self.now.track = i;
-                self.now.clip = 0;
-                self.launch_tool(5, 1)?;
-            }
-            Scene(j) => {
-                ensure!(j < 16, "Choose a scene");
-                self.live.slot = j;
-                self.launch_tool(6, 1)?;
-            }
-            Bank(d) => self.launch_tool(0, d)?,
-            _ => {}
-        }
-        Ok(())
+    pub(super) fn moment(&self) -> Instant {
+        self.live.moment.unwrap_or_else(Instant::now)
     }
     pub fn performing(&self) -> bool {
         self.live.running
     }
-    pub(super) fn finish_launch(&mut self) -> Result<()> {
+    pub fn grid_ready(&self) -> bool {
+        self.tab == Tab::Tools(9) && !self.now.session.tracks.is_empty()
+    }
+    fn grid_layout(&self) -> Layout {
+        let area = self.hits.iter().find(|h| h.action == Grid(Part::Area));
+        let (tracks, scenes) = (
+            self.now.session.tracks.len(),
+            self.now.session.scene_count(),
+        );
+        area.map_or(Layout::default(), |h| {
+            Layout::new((h.x, h.y, h.w, h.h), tracks, scenes)
+        })
+    }
+    /// Keep focus and scrolling inside a project that may have changed.
+    pub(super) fn grid_tidy(&mut self) {
+        let (tracks, scenes) = (
+            self.now.session.tracks.len(),
+            self.now.session.scene_count(),
+        );
+        if self.live.armed.len() != tracks {
+            // Tracks have moved. Never record onto a neighbour.
+            self.live.armed = vec![false; tracks];
+        }
+        let l = self.grid_layout();
+        let live = &mut self.live;
+        live.slot = live.slot.min(scenes - 1);
+        live.left = live.left.min(scenes.saturating_sub(l.cols));
+        live.top = live.top.min(tracks.saturating_sub(l.rows));
+    }
+    /// Scroll as little as possible to show the focused slot.
+    fn grid_reveal(&mut self) {
+        let l = self.grid_layout();
+        let (i, live) = (self.now.track, &mut self.live);
+        live.left = live
+            .left
+            .min(live.slot)
+            .max((live.slot + 1).saturating_sub(l.cols));
+        if !live.head {
+            live.top = live.top.min(i).max((i + 1).saturating_sub(l.rows));
+        }
+        self.grid_tidy();
+    }
+    fn grid_focus(&mut self, track: usize, slot: usize) {
+        if self.now.track != track {
+            self.finish_write();
+            self.now.track = track;
+            self.now.clip = 0;
+        }
+        self.live.slot = slot;
+        self.live.head = false;
+        self.live.chip = None;
+        self.grid_reveal();
+    }
+
+    // -------------------------------------------------- engine and session
+
+    /// Bring a running engine up to date without a restart. False if the change
+    /// goes beyond the launcher.
+    pub(super) fn live_sync(&mut self) -> Result<bool> {
+        let (Some(p), Some(base)) = (&self.play, &self.live.base) else {
+            return Ok(false);
+        };
+        let s = &self.now.session;
+        if !p.carries(s) || !launcher_only(base, s) {
+            return Ok(false);
+        }
+        for (i, (old, new)) in base.tracks.iter().zip(&s.tracks).enumerate() {
+            let same = std::sync::Arc::ptr_eq(&old.media, &new.media);
+            if !same || (&old.lane.slots, old.lane.follow) != (&new.lane.slots, new.lane.follow) {
+                p.bank(i, old, new)?;
+            }
+        }
+        p.update(s);
+        if base.launch_quantum() != s.launch_quantum() {
+            p.set_quantum(s.launch_quantum())?;
+        }
+        self.live.base = Some(s.clone());
+        Ok(true)
+    }
+    /// Whether undo can go back without interrupting a performance.
+    pub(super) fn live_can_restore(&self, r: Option<&Revision>) -> bool {
+        if self.live.take.is_some() {
+            return false;
+        }
+        match (&self.play, r) {
+            (Some(p), Some(r)) => p.carries(&r.session),
+            _ => true,
+        }
+    }
+    /// One undoable change to slots or scenes, also while clips play.
+    pub(super) fn grid_change(
+        &mut self,
+        status: &str,
+        change: impl FnOnce(&mut Session) -> Result<()>,
+    ) -> Result<()> {
+        ensure!(
+            !self.recording() && !self.midi_recording(),
+            "Stop recording first"
+        );
+        self.finish_write();
+        let mut next = self.now.clone();
+        change(&mut next.session)?;
+        let base = std::mem::replace(&mut self.now, next);
+        self.commit(base);
+        self.grid_tidy();
+        self.rebuild()?;
+        self.status = format!("{status} • Ctrl+Z to undo");
+        Ok(())
+    }
+    /// Start the transport for a launch, from the cursor. A stopped transport
+    /// starts together with the clips, and true tells that it did.
+    pub(super) fn live_start(&mut self, opening: audio::performance::Opening) -> Result<bool> {
+        ensure!(
+            !self.recording() && !self.midi_recording(),
+            "Stop recording first"
+        );
+        if self.play.as_ref().is_some_and(Playback::done) {
+            self.pause()?;
+        }
+        let fresh = self.play.is_none();
+        if fresh {
+            self.start_with(opening)?;
+        }
+        if let Some(play) = &self.play {
+            play.cue.silence();
+        }
+        self.live.running = true;
+        Ok(fresh && opening.is_some())
+    }
+    fn live_status(&mut self, what: &str) {
+        let end = if self.live.capture {
+            "Space prints it to the arrangement"
+        } else {
+            "Space ends the performance"
+        };
+        self.status = format!("{what} • {end}");
+    }
+    pub(super) fn open_output(&mut self, opening: audio::performance::Opening) -> Result<Playback> {
+        let (s, at, cycle) = (&self.now.session, self.cursor, self.looping);
+        #[cfg(test)]
+        if let Some(desk) = &mut self.live.desk {
+            let (play, out) = Playback::simulated_with(s, at, cycle, RATE, opening)?;
+            desk.push(out);
+            return Ok(play);
+        }
+        Playback::opened(s, at, cycle, &self.panel.io, opening).context("Check the audio output")
+    }
+    fn player(&self) -> Result<&Playback> {
+        self.play.as_ref().context("Start the transport first")
+    }
+    /// Press or let go of a filled slot, as its launch mode has it.
+    fn slot_press(&mut self, i: usize, j: usize, down: bool) -> Result<()> {
+        let mut begun = false;
+        if down {
+            begun = self.live_start(Some((Some(i), j)))?;
+            self.take_make_way(Some(i), Some(j))?;
+        } else if self.play.is_none() {
+            return Ok(());
+        }
+        if !begun {
+            self.player()?.press(i, j, down)?;
+        }
+        if down {
+            let name = self.slot_name(i, j);
+            self.live_status(&format!("Launching {name}"));
+        }
+        Ok(())
+    }
+    /// Launch raw, whatever the mode: scenes, pads and the tool page.
+    pub(super) fn launch(&mut self, track: Option<usize>, slot: Option<usize>) -> Result<()> {
+        if let Some(j) = slot {
+            let mut tracks = self.now.session.tracks.iter().enumerate();
+            ensure!(
+                tracks.any(|(i, t)| track.is_none_or(|n| n == i) && t.lane.slot(j).is_some()),
+                "Empty slot or scene"
+            );
+        }
+        let begun = self.live_start(slot.map(|j| (track, j)))?;
+        self.take_make_way(track, slot)?;
+        match slot {
+            Some(_) if begun => {}
+            Some(_) => self.player()?.launch(track, slot)?,
+            None => self.player()?.give_back(track)?,
+        }
+        let what = match (track, slot) {
+            (None, Some(j)) => format!("Launching scene {}", j + 1),
+            (Some(_), Some(j)) => format!("Launching slot {}", j + 1),
+            (Some(_), None) => "Returning this track".into(),
+            _ => "Returning every track".into(),
+        };
+        self.live_status(&what);
+        Ok(())
+    }
+    fn halt(&mut self, track: Option<usize>) -> Result<()> {
+        let busy = |i| self.live.owns(i) || self.live.waiting(i).is_some() || self.taking(i);
+        let any = match track {
+            Some(i) => busy(i),
+            None => (0..self.now.session.tracks.len()).any(busy),
+        };
+        ensure!(any && self.play.is_some(), "No launched clip to stop");
+        self.take_make_way(track, None)?;
+        self.player()?.halt(track)?;
+        self.live_status(if track.is_some() {
+            "Stopping this track"
+        } else {
+            "Stopping every launched track"
+        });
+        Ok(())
+    }
+    pub(super) fn slot_name(&self, i: usize, j: usize) -> String {
+        let t = &self.now.session.tracks[i];
+        match t.lane.slot(j).map(|c| c.cue().name.as_str()) {
+            Some(name) if !name.is_empty() => name.into(),
+            _ => format!("{} {}", t.lane.name, j + 1),
+        }
+    }
+    /// What Enter or a click does to a slot.
+    fn slot_act(&mut self, i: usize, j: usize) -> Result<()> {
+        self.grid_focus(i, j);
+        if self.live.take.as_ref().is_some_and(|t| t.is(i, j)) {
+            return self.take_finish(true);
+        }
+        if self.now.session.tracks[i].lane.slot(j).is_some() {
+            return self.slot_press(i, j, true);
+        }
+        if self.live.armed(i) {
+            return self.take_begin(i, j);
+        }
+        self.pin(i, j)
+    }
+    fn pin(&mut self, i: usize, j: usize) -> Result<()> {
+        let clip = self.now.clip;
+        ensure!(self.now.track == i, "Select a clip on this track first");
+        self.grid_change("Clip pinned", |s| s.set_slot(i, j, Some(clip)))
+    }
+    pub(super) fn arm(&mut self, i: usize) -> Result<()> {
+        self.grid_tidy();
+        ensure!(i < self.live.armed.len(), "Choose a track");
+        let on = !self.live.armed[i];
+        self.live.armed[i] = on;
+        let notes = self.now.session.tracks[i].takes_notes();
+        self.status = match (on, notes) {
+            (false, _) => "Track no longer armed",
+            (_, true) => "Armed for notes • press an empty slot to record into it",
+            _ => "Armed for audio • press an empty slot to record into it",
+        }
+        .into();
+        Ok(())
+    }
+
+    // ------------------------------------------------------------- editing
+
+    fn copy(&mut self) -> Result<()> {
+        let (s, j) = (&self.now.session, self.live.slot);
+        if self.live.head {
+            let filled = |(i, t): (usize, &session::Track)| {
+                t.lane.slot(j).map(|c| (i, t.clone(), c.clone()))
+            };
+            let slots: Vec<_> = s.tracks.iter().enumerate().filter_map(filled).collect();
+            self.status = format!("Scene {} copied, {} clips", j + 1, slots.len());
+            self.live.clipboard = Some(Clipboard::Scene(s.scene(j), slots));
+            return Ok(());
+        }
+        let t = &s.tracks[self.now.track];
+        let c = t.lane.slot(j).context("This slot is empty")?.clone();
+        self.live.clipboard = Some(Clipboard::Slot(Box::new(t.clone()), Box::new(c)));
+        self.status = format!("{} copied", self.slot_name(self.now.track, j));
+        Ok(())
+    }
+    fn paste(&mut self) -> Result<()> {
+        let (i, j) = (self.now.track, self.live.slot);
+        match self.live.clipboard.clone() {
+            None => anyhow::bail!("Copy a slot or scene first"),
+            Some(Clipboard::Slot(from, clip)) => {
+                ensure!(!self.live.head, "Choose a slot for this clip");
+                self.grid_change("Slot pasted", |s| s.paste_slot(&from, &clip, i, j))
+            }
+            Some(Clipboard::Scene(info, slots)) => {
+                self.scenes_free()?;
+                self.grid_change("Scene pasted", |s| {
+                    s.insert_scene(j + 1)?;
+                    s.scenes_mut()[j + 1] = info;
+                    for (i, from, clip) in &slots {
+                        // Its tracks may have gone since.
+                        if *i < s.tracks.len() {
+                            s.paste_slot(from, clip, *i, j + 1)?;
+                        }
+                    }
+                    Ok(())
+                })?;
+                self.live.slot = j + 1;
+                self.grid_reveal();
+                Ok(())
+            }
+        }
+    }
+    fn duplicate(&mut self) -> Result<()> {
+        let (i, j) = (self.now.track, self.live.slot);
+        if self.live.head {
+            self.scenes_free()?;
+            self.grid_change("Scene duplicated", |s| s.duplicate_scene(j))?;
+            self.live.slot = j + 1;
+        } else {
+            let t = self.now.session.tracks[i].clone();
+            let clip = t.lane.slot(j).context("This slot is empty")?.clone();
+            let count = self.now.session.scene_count();
+            let free = (j + 1..count).find(|&k| t.lane.slot(k).is_none());
+            let to = free.unwrap_or(count);
+            self.grid_change("Slot duplicated", |s| {
+                if to == count {
+                    s.insert_scene(count)?;
+                }
+                s.paste_slot(&t, &clip, i, to)
+            })?;
+            self.live.slot = to;
+        }
+        self.grid_reveal();
+        Ok(())
+    }
+    fn remove(&mut self) -> Result<()> {
+        let (i, j) = (self.now.track, self.live.slot);
+        if self.live.head {
+            self.scenes_free()?;
+            return self.grid_change("Scene removed", |s| s.remove_scene(j));
+        }
+        ensure!(
+            self.now.session.tracks[i].lane.slot(j).is_some(),
+            "This slot is empty"
+        );
+        self.grid_change("Slot cleared", |s| s.put_slot(i, j, None))
+    }
+    /// Move or copy a slot. Two filled slots of one track change places.
+    fn move_slot(&mut self, from: (usize, usize), to: (usize, usize), copy: bool) -> Result<()> {
+        if from == to {
+            return Ok(());
+        }
+        let t = self.now.session.tracks[from.0].clone();
+        let clip = t.lane.slot(from.1).context("This slot is empty")?.clone();
+        let there = self.now.session.tracks[to.0].lane.slot(to.1).cloned();
+        let status = match (copy, from.0 == to.0, &there) {
+            (true, ..) => "Slot copied",
+            (_, true, Some(_)) => "Slots exchanged",
+            _ => "Slot moved",
+        };
+        self.grid_change(status, |s| {
+            s.paste_slot(&t, &clip, to.0, to.1)?;
+            if !copy {
+                let back = there.filter(|_| from.0 == to.0);
+                s.put_slot(from.0, from.1, back)?;
+            }
+            Ok(())
+        })?;
+        self.grid_focus(to.0, to.1);
+        Ok(())
+    }
+    fn carry(&mut self, dx: i32, dy: i32) -> Result<()> {
+        let s = &self.now.session;
+        let (i, j) = (self.now.track, self.live.slot);
+        let next = j as i64 + dx as i64;
+        let to = usize::try_from(next).ok().filter(|k| *k < s.scene_count());
+        if self.live.head {
+            let to = to.filter(|_| dy == 0).context("No room that way")?;
+            self.scenes_free()?;
+            self.grid_change("Scene moved", |s| s.move_scene(j, to))?;
+            self.live.slot = to;
+            self.grid_reveal();
+            return Ok(());
+        }
+        let row = usize::try_from(i as i64 + dy as i64).ok();
+        let row = row.filter(|k| *k < s.tracks.len());
+        let (Some(row), Some(to)) = (row, to) else {
+            anyhow::bail!("No room that way");
+        };
+        ensure!(
+            row == i || s.tracks[row].lane.slot(to).is_none(),
+            "The slot on that track is taken"
+        );
+        self.move_slot((i, j), (row, to), false)
+    }
+    /// Put the focused slot into the arrangement at a frame.
+    fn arrange(&mut self, i: usize, j: usize, at: u64) -> Result<()> {
+        ensure!(
+            !self.live.running,
+            "Stop the performance before changing the arrangement"
+        );
+        let mut end = 0;
+        self.grid_change("Slot written into the arrangement", |s| {
+            end = s.arrange_slot(i, j, at)?;
+            Ok(())
+        })?;
+        let clips = &self.now.session.tracks[i].lane.clips;
+        self.now.track = i;
+        self.now.clip = clips.iter().position(|c| c.start == at).unwrap_or(0);
+        // Pressing the key again writes the next pass behind this one.
+        self.cursor = end.min(self.now.session.end());
+        Ok(())
+    }
+    fn grid_color(&mut self, d: i32) -> Result<()> {
+        let (i, j) = (self.now.track, self.live.slot);
+        let turn = |c: u8| (c as i32 + d).rem_euclid(MAX_COLOR as i32 + 1) as u8;
+        if self.live.head {
+            return self.grid_change("Scene colour changed", |s| {
+                let scene = &mut s.scenes_mut()[j];
+                scene.color = turn(scene.color);
+                Ok(())
+            });
+        }
+        self.slot_cue("Clip colour changed", i, j, |c| c.color = turn(c.color))
+    }
+    fn slot_cue(
+        &mut self,
+        status: &str,
+        i: usize,
+        j: usize,
+        change: impl FnOnce(&mut Cue),
+    ) -> Result<()> {
+        self.grid_change(status, |s| s.edit_slot(i, j, |c| c.set_cue(change)))
+    }
+    fn grid_name(&mut self) -> Result<()> {
+        if !self.live.head {
+            let lane = &self.now.session.tracks[self.now.track].lane;
+            ensure!(lane.slot(self.live.slot).is_some(), "This slot is empty");
+        }
+        self.library_open(4)
+    }
+    /// The name being edited: of the focused scene, or of the clip in a slot.
+    pub(super) fn grid_label(&self) -> (Option<usize>, usize, String) {
+        let (i, j) = (self.now.track, self.live.slot);
+        if self.live.head {
+            return (None, j, self.now.session.scene(j).name);
+        }
+        let lane = &self.now.session.tracks[i].lane;
+        let name = lane.slot(j).map_or(String::new(), |c| c.cue().name.clone());
+        (Some(i), j, name)
+    }
+    pub(super) fn grid_rename(&mut self, track: Option<usize>, j: usize, name: &str) -> Result<()> {
+        let name: String = name.trim().chars().take(80).collect();
+        match track {
+            Some(i) => self.slot_cue("Clip renamed", i, j, |c| c.name = name),
+            None => self.grid_change("Scene renamed", |s| {
+                let scenes = s.scenes_mut();
+                scenes.get_mut(j).context("Choose a scene")?.name = name;
+                Ok(())
+            }),
+        }
+    }
+
+    // ------------------------------------------------------------ settings
+
+    /// Settings of whatever has the focus, then those of the project.
+    pub(super) fn grid_chips(&self) -> Vec<Chip> {
+        let s = &self.now.session;
+        let (i, j, live) = (self.now.track, self.live.slot, &self.live);
+        let mut out = vec![];
+        let mut add = |knob, label, value: String, on, global| {
+            out.push(Chip {
+                knob,
+                label,
+                value,
+                on,
+                global,
+            })
+        };
+        let color = |c: u8| {
+            if c == 0 {
+                "Track".into()
+            } else {
+                c.to_string()
+            }
+        };
+        let named = |n: &str| if n.is_empty() { "-".into() } else { n.into() };
+        let clip = s.tracks.get(i).and_then(|t| t.lane.slot(j));
+        if live.head {
+            let scene = s.scene(j);
+            add(Knob::SceneName, "Name", named(&scene.name), false, false);
+            let hue = match scene.color {
+                0 => "None".into(),
+                n => n.to_string(),
+            };
+            add(Knob::SceneColor, "Color", hue, false, false);
+            add(Knob::SceneAdd, "Insert", "Before".into(), false, false);
+            add(Knob::SceneCopy, "Duplicate", "After".into(), false, false);
+            add(Knob::SceneRemove, "Delete", "Scene".into(), false, false);
+        } else if let Some(c) = clip {
+            let (cue, at) = (c.cue(), s.section(c.start));
+            let len = |x| span_text(x, at.bpm, at.meter);
+            let (a, b) = c.loop_range();
+            add(Knob::Length, "Length", len(c.len), false, false);
+            let q = cue.quantum.map_or("Default", Quantum::name);
+            add(
+                Knob::Quantum,
+                "Launch at",
+                q.into(),
+                cue.quantum.is_some(),
+                false,
+            );
+            let mode = format!("{:?}", cue.mode);
+            add(Knob::Mode, "Mode", mode, cue.mode != Mode::Trigger, false);
+            let on = if cue.looped { "On" } else { "Off" };
+            add(Knob::Loop, "Loop", on.into(), false, false);
+            add(Knob::LoopFrom, "Loop from", len(a), a > 0, false);
+            add(
+                Knob::LoopFor,
+                "Loop for",
+                len(b - a),
+                cue.loop_len > 0,
+                false,
+            );
+            add(
+                Knob::Entry,
+                "Start at",
+                len(cue.entry),
+                cue.entry > 0,
+                false,
+            );
+            let on = if cue.legato { "On" } else { "Off" };
+            add(Knob::Legato, "Legato", on.into(), cue.legato, false);
+            let follow = s.tracks[i].lane.follow;
+            let next = match (cue.next, follow) {
+                (Some(n), _) => n.name(),
+                (_, 1) => "(Arrange)",
+                (_, 2) => "(Next)",
+                _ => "Go on",
+            };
+            add(Knob::Then, "Then", next.into(), cue.next.is_some(), false);
+            let plays = format!(
+                "{} play{}",
+                cue.plays,
+                if cue.plays == 1 { "" } else { "s" }
+            );
+            add(Knob::Plays, "After", plays, cue.plays > 1, false);
+            add(Knob::Name, "Name", named(&cue.name), false, false);
+            add(Knob::Color, "Color", color(cue.color), false, false);
+        } else if live.armed(i) {
+            add(Knob::Take, "Record", "Into slot".into(), true, false);
+        } else {
+            add(Knob::PinClip, "Pin clip", "Selected".into(), false, false);
+        }
+        let q = s.launch_quantum().name();
+        add(Knob::Global, "Default", q.into(), false, true);
+        let bars = match s.launcher.take_bars {
+            0 => "Open end".into(),
+            n => format!("{n} bar{}", if n == 1 { "" } else { "s" }),
+        };
+        add(
+            Knob::TakeBars,
+            "Record for",
+            bars,
+            s.launcher.take_bars > 0,
+            true,
+        );
+        let on = live.overdubbing();
+        let text = if on { "On" } else { "Off" };
+        add(Knob::Overdub, "Overdub", text.into(), on, true);
+        let text = if live.capture { "On stop" } else { "Off" };
+        add(Knob::Print, "Print", text.into(), live.capture, true);
+        out
+    }
+    /// Raise or lower a setting. `coarse` moves lengths by whole bars.
+    fn knob(&mut self, knob: Knob, d: i32, coarse: bool) -> Result<()> {
+        let (i, j) = (self.now.track, self.live.slot);
+        let s = &self.now.session;
+        let lane = s.tracks.get(i).map(|t| &t.lane);
+        let clip = lane.and_then(|l| l.slot(j)).cloned();
+        let at = s.section(clip.as_ref().map_or(0, |c| c.start));
+        let steps = if coarse { d * 4 * at.meter as i32 } else { d };
+        let step = |x: u64| stepped(x, at.bpm, steps);
+        let turn = |at: Option<usize>, count: usize| -> Option<usize> {
+            // None comes before the first choice.
+            let at = at.map_or(0, |k| k as i32 + 1);
+            usize::try_from((at + d).rem_euclid(count as i32 + 1) - 1).ok()
+        };
+        match knob {
+            Knob::Name | Knob::SceneName => self.grid_name(),
+            Knob::Color | Knob::SceneColor => self.grid_color(d),
+            Knob::SceneAdd => self.scene_insert(false),
+            Knob::SceneCopy => self.duplicate(),
+            Knob::SceneRemove => self.remove(),
+            Knob::PinClip => self.pin(i, j),
+            Knob::Take => self.take_begin(i, j),
+            Knob::Global => {
+                let q = s.launch_quantum().step(d);
+                self.grid_change(&format!("Launches wait for {}", q.name()), |s| {
+                    s.set_launch_quantum(q);
+                    Ok(())
+                })
+            }
+            Knob::TakeBars => {
+                const BARS: [u8; 6] = [0, 1, 2, 4, 8, 16];
+                let at = BARS.iter().position(|b| *b == s.launcher.take_bars);
+                let at = (at.unwrap_or(0) as i32 + d).rem_euclid(BARS.len() as i32);
+                let bars = BARS[at as usize];
+                self.grid_change("Recording length changed", |s| {
+                    s.launcher.take_bars = bars;
+                    Ok(())
+                })
+            }
+            Knob::Overdub => self.dub_toggle(),
+            Knob::Print => {
+                self.live.capture = !self.live.capture;
+                if self.live.capture && self.live.running {
+                    // What plays already belongs to the performance.
+                    self.live.events = self.live.heard.clone();
+                    self.live.events.sort_by_key(|e| e.frame);
+                }
+                self.status = if self.live.capture {
+                    "Print on stop • Space writes what you heard into the arrangement"
+                } else {
+                    "Performances are not printed"
+                }
+                .into();
+                Ok(())
+            }
+            Knob::Length => {
+                let clip = clip.context("This slot is empty")?;
+                let room = s.tracks[i].source_frames().saturating_sub(clip.offset);
+                ensure!(room > 0, "Check the source range");
+                let least = stepped(0, at.bpm, 1).min(room);
+                let len = step(clip.len).clamp(least, room);
+                self.grid_change("Clip length changed", |s| {
+                    s.edit_slot(i, j, |c| c.len = len)
+                })
+            }
+            Knob::LoopFrom | Knob::LoopFor | Knob::Entry => {
+                let clip = clip.context("This slot is empty")?;
+                let (a, b) = clip.loop_range();
+                let least = stepped(0, at.bpm, 1).min(clip.len);
+                self.slot_cue("Clip loop changed", i, j, |c| match knob {
+                    Knob::LoopFrom => {
+                        // The loop keeps its length while there is room.
+                        c.loop_start = step(a).min(clip.len - least);
+                        let rest = clip.len - c.loop_start;
+                        c.loop_len = if b - a >= rest { 0 } else { b - a };
+                    }
+                    Knob::LoopFor => {
+                        let len = step(b - a).clamp(least, clip.len - a);
+                        c.loop_len = if a + len >= clip.len { 0 } else { len };
+                    }
+                    _ => {
+                        let end = if c.looped { b } else { clip.len };
+                        c.entry = step(c.entry).min(end.saturating_sub(least));
+                    }
+                })
+            }
+            _ => {
+                clip.context("This slot is empty")?;
+                self.slot_cue("Launch settings changed", i, j, |c| match knob {
+                    Knob::Quantum => {
+                        let at = c.quantum.map(|q| {
+                            let same = |x: &Quantum| *x == q;
+                            Quantum::ALL.iter().position(same).unwrap_or(5)
+                        });
+                        c.quantum = turn(at, Quantum::ALL.len()).map(|k| Quantum::ALL[k]);
+                    }
+                    Knob::Mode => {
+                        let at = Mode::ALL.iter().position(|m| *m == c.mode).unwrap_or(0);
+                        c.mode = Mode::ALL[(at as i32 + d).rem_euclid(3) as usize];
+                    }
+                    Knob::Loop => c.looped = !c.looped,
+                    Knob::Legato => c.legato = !c.legato,
+                    Knob::Then => {
+                        let at = c.next.and_then(|n| After::ALL.iter().position(|x| *x == n));
+                        c.next = turn(at, After::ALL.len()).map(|k| After::ALL[k]);
+                    }
+                    _ => c.plays = (c.plays as i32 + d).clamp(1, 999) as u16,
+                })
+            }
+        }
+    }
+    fn chip(&mut self, k: usize, d: i32, coarse: bool) -> Result<()> {
+        // Taken from the session, so a batched click never hits an old layout.
+        let chip = self.grid_chips().into_iter().nth(k);
+        self.live.chip = Some(k);
+        self.knob(chip.context("Setting changed")?.knob, d, coarse)
+    }
+    /// Scenes keep their numbers while one of them records.
+    fn scenes_free(&self) -> Result<()> {
+        ensure!(self.live.take.is_none(), "Finish the take first");
+        Ok(())
+    }
+    fn scene_insert(&mut self, last: bool) -> Result<()> {
+        ensure!(last || self.scenes_free().is_ok(), "Finish the take first");
+        let count = self.now.session.scene_count();
+        let at = if last { count } else { self.live.slot };
+        self.grid_change("Scene added", |s| s.insert_scene(at))?;
+        self.live.slot = at;
+        self.grid_reveal();
+        Ok(())
+    }
+
+    // --------------------------------------------------------------- input
+
+    /// Buttons of the grid, from the keyboard or a completed click.
+    pub(super) fn grid_do(&mut self, part: Part) -> Result<()> {
+        let s = &self.now.session;
+        let (tracks, scenes) = (s.tracks.len(), s.scene_count());
+        // Events may arrive in one batch with a change of the project.
+        let gone = match part {
+            Part::Cell(i, j) | Part::Play(i, j) => i >= tracks || j >= scenes,
+            Part::Scene(j) => j >= scenes,
+            Part::Label(i) | Part::Arm(i) | Part::Stop(i) | Part::Back(i) => i >= tracks,
+            _ => false,
+        };
+        if gone {
+            return Ok(());
+        }
+        match part {
+            Part::Cell(i, j) | Part::Play(i, j) => self.slot_act(i, j)?,
+            Part::Scene(j) => {
+                self.live.slot = j;
+                self.live.head = true;
+                self.live.chip = None;
+                self.grid_reveal();
+                self.launch(None, Some(j))?;
+            }
+            Part::Label(i) => {
+                let j = self.live.slot;
+                self.grid_focus(i, j);
+            }
+            Part::Arm(i) => self.arm(i)?,
+            Part::Stop(i) => self.halt(Some(i))?,
+            Part::Back(i) => self.launch(Some(i), None)?,
+            Part::StopAll => self.halt(None)?,
+            Part::BackAll => self.launch(None, None)?,
+            Part::AddScene => self.scene_insert(true)?,
+            Part::Chip(k) => self.chip(k, 1, self.midi.roll.mods.shift)?,
+            Part::Turn(d) => self.grid_scroll(d, 0),
+            Part::Help => self.live.help = false,
+            Part::Area | Part::Across | Part::Down => {}
+        }
+        Ok(())
+    }
+    fn grid_scroll(&mut self, dx: i32, dy: i32) {
+        let add = |at: usize, d: i32| (at as i64 + d as i64).max(0) as usize;
+        self.live.left = add(self.live.left, dx);
+        self.live.top = add(self.live.top, dy);
+        self.grid_tidy();
+    }
+    pub(super) fn grid_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
+        let s = &self.now.session;
+        let filled = |i: usize, j: usize| s.tracks.get(i).and_then(|t| t.lane.slot(j));
+        let mode = match part {
+            Part::Cell(i, j) | Part::Play(i, j) => filled(i, j).map(|c| c.cue().mode),
+            _ => None,
+        };
+        let drags = match part {
+            Part::Cell(..) => mode.is_some_and(|m| m != Mode::Gate),
+            Part::Scene(_) | Part::Across | Part::Down => true,
+            _ => false,
+        };
+        if drags {
+            self.live.grab = Some(Grab {
+                part,
+                from: (x, y),
+                at: (x, y),
+                moved: false,
+                scrolled: Instant::now(),
+            });
+            if matches!(part, Part::Across | Part::Down) {
+                self.grid_bar(x, y);
+            }
+            return Ok(());
+        }
+        if let (Part::Cell(i, j) | Part::Play(i, j), Some(Mode::Gate)) = (part, mode) {
+            self.live.gate = Some((i, j, true));
+        }
+        self.grid_do(part)
+    }
+    /// Scroll so that a bar's thumb is centred on the pointer.
+    fn grid_bar(&mut self, x: f32, y: f32) {
+        let part = match self.live.grab {
+            Some(g) if matches!(g.part, Part::Across | Part::Down) => g.part,
+            _ => return,
+        };
+        let bar = self.hits.iter().find(|h| h.action == Grid(part)).copied();
+        let Some(h) = bar else { return };
+        let l = self.grid_layout();
+        let s = &self.now.session;
+        let place = |at: f32, all: usize, shown: usize| {
+            ((at.clamp(0., 1.) * all as f32 - shown as f32 / 2.).max(0.)).round() as usize
+        };
+        if part == Part::Across {
+            self.live.left = place((x - h.x) / h.w, s.scene_count(), l.cols);
+        } else {
+            self.live.top = place((y - h.y) / h.h, s.tracks.len(), l.rows);
+        }
+        self.grid_tidy();
+    }
+    pub(super) fn grid_motion(&mut self, x: f32, y: f32) -> bool {
+        let Some(g) = &mut self.live.grab else {
+            return false;
+        };
+        g.at = (x, y);
+        let far = (x - g.from.0).abs().max((y - g.from.1).abs());
+        g.moved |= far > 5.;
+        self.hover = self
+            .hits
+            .iter()
+            .rev()
+            .find(|h| x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h)
+            .map(|h| h.action);
+        self.grid_bar(x, y);
+        true
+    }
+    /// Scroll while a slot is held at the edge of the grid.
+    pub(super) fn grid_drift(&mut self) {
+        let l = self.grid_layout();
+        let Some(g) = &mut self.live.grab else { return };
+        let held = g.moved && matches!(g.part, Part::Cell(..) | Part::Scene(_));
+        if !held || g.scrolled.elapsed().as_millis() < 120 {
+            return;
+        }
+        g.scrolled = Instant::now();
+        let ((x, y), scene) = (g.at, matches!(g.part, Part::Scene(_)));
+        let past = |at: f32, from: f32, to: f32| i32::from(at > to) - i32::from(at < from);
+        let dx = past(x, l.col(0), l.col(l.cols));
+        // Above the grid lies the arrangement, another place to drop on.
+        let below = y > l.foot() && y < l.y + l.h;
+        let above = y >= l.y && y < l.line(0);
+        let dy = i32::from(below) - i32::from(above);
+        self.grid_scroll(dx, if scene { 0 } else { dy });
+    }
+    pub(super) fn grid_release(&mut self) -> Result<()> {
+        if let Some((i, j, true)) = self.live.gate {
+            self.live.gate = None;
+            self.slot_press(i, j, false)?;
+        }
+        let Some(g) = self.live.grab.take() else {
+            return Ok(());
+        };
+        let (x, y) = g.at;
+        if !g.moved {
+            return match g.part {
+                Part::Across | Part::Down => Ok(()),
+                part => self.grid_do(part),
+            };
+        }
+        let target = self.hit(x, y).map(|h| h.action);
+        let copy = self.midi.roll.mods.ctrl;
+        match (g.part, target) {
+            (Part::Cell(i, j), Some(Grid(Part::Cell(k, l) | Part::Play(k, l)))) => {
+                self.move_slot((i, j), (k, l), copy)
+            }
+            (Part::Scene(j), Some(Grid(part))) => {
+                let (Part::Scene(to) | Part::Cell(_, to) | Part::Play(_, to)) = part else {
+                    return Ok(());
+                };
+                if to == j {
+                    return Ok(());
+                }
+                self.scenes_free()?;
+                self.live.head = true;
+                if copy {
+                    self.grid_change("Scene copied", |s| {
+                        s.duplicate_scene(j)?;
+                        // Drop it where the pointer is, not beside the original.
+                        s.move_scene(j + 1, if to > j { to + 1 } else { to })
+                    })?;
+                    self.live.slot = if to > j { to + 1 } else { to };
+                } else {
+                    self.grid_change("Scene moved", |s| s.move_scene(j, to))?;
+                    self.live.slot = to;
+                }
+                self.grid_reveal();
+                Ok(())
+            }
+            (Part::Cell(i, j), Some(Seek | Clip(..) | Left(..) | Right(..))) => {
+                let at = self.at(x);
+                self.arrange(i, j, at)
+            }
+            _ => {
+                if !matches!(g.part, Part::Across | Part::Down) {
+                    self.status = "Dropped outside the grid. Nothing moved".into();
+                }
+                Ok(())
+            }
+        }
+    }
+    /// Right click: focus a slot or scene without launching it. A second one
+    /// clears the slot. Settings step down.
+    pub(super) fn grid_secondary(&mut self, part: Part) -> Result<()> {
+        match part {
+            Part::Chip(k) => self.chip(k, -1, self.midi.roll.mods.shift),
+            Part::Cell(i, j) | Part::Play(i, j) => {
+                let s = &self.now.session;
+                if i >= s.tracks.len() || j >= s.scene_count() {
+                    return Ok(());
+                }
+                let filled = s.tracks[i].lane.slot(j).is_some();
+                let on = !self.live.head && (self.now.track, self.live.slot) == (i, j);
+                if on && filled && self.live.chip.is_none() {
+                    return self.remove();
+                }
+                self.grid_focus(i, j);
+                self.status = if filled {
+                    format!(
+                        "{} • settings below • right-click again to clear",
+                        self.slot_name(i, j)
+                    )
+                } else {
+                    "Empty slot".into()
+                };
+                Ok(())
+            }
+            Part::Scene(j) if j < self.now.session.scene_count() => {
+                self.live.slot = j;
+                self.live.head = true;
+                self.live.chip = None;
+                self.status = format!("Scene {} • settings below", j + 1);
+                Ok(())
+            }
+            Part::Turn(d) => {
+                self.grid_scroll(-d, 0);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+    pub(super) fn grid_wheel(&mut self, part: Part, across: f32, up: f32) -> Result<()> {
+        let step = |x: f32| (x.abs().ceil() * x.signum()) as i32;
+        if let Part::Chip(k) = part {
+            return match step(up) {
+                0 => Ok(()),
+                d => self.chip(k, d.signum(), self.midi.roll.mods.shift),
+            };
+        }
+        let sideways = self.midi.roll.mods.shift || matches!(part, Part::Across | Part::Scene(_));
+        if sideways {
+            self.grid_scroll(step(across) - step(up), 0);
+        } else {
+            self.grid_scroll(step(across), -step(up));
+        }
+        Ok(())
+    }
+    pub fn grid_key(&mut self, k: Key, repeat: bool) -> Result<()> {
+        if repeat && !k.repeats() {
+            return Ok(());
+        }
+        if k == Key::Escape {
+            // Drop a drag where it began.
+            if self.live.grab.take().is_none() && !std::mem::take(&mut self.live.help) {
+                self.live.chip = None;
+            }
+            return Ok(());
+        }
+        self.release()?;
+        if k == Key::Help {
+            self.live.help = !self.live.help;
+            return Ok(());
+        }
+        self.live.help = false;
+        ensure!(
+            !self.recording() && !self.midi_recording(),
+            "Stop recording first"
+        );
+        self.grid_tidy();
+        let s = &self.now.session;
+        let (tracks, scenes) = (s.tracks.len(), s.scene_count());
+        let (i, j) = (self.now.track.min(tracks - 1), self.live.slot);
+        let l = self.grid_layout();
+        let add = |at: usize, d: i32, count: usize| {
+            (at as i64 + d as i64).clamp(0, count as i64 - 1) as usize
+        };
+        match k {
+            Key::Move(dx, dy) => {
+                if let Some(c) = self.live.chip.filter(|_| dx != 0) {
+                    self.live.chip = Some(add(c, dx, self.grid_chips().len()));
+                    return Ok(());
+                }
+                self.live.chip = None;
+                if dy < 0 && i == 0 {
+                    self.live.head = true;
+                } else if dy > 0 && self.live.head {
+                    self.live.head = false;
+                    self.grid_focus(0, j);
+                } else if dy != 0 {
+                    self.grid_focus(add(i, dy, tracks), j);
+                }
+                self.live.slot = add(j, dx, scenes);
+                self.grid_reveal();
+                self.grid_say();
+            }
+            Key::Page(dx, dy) => {
+                if dy != 0 {
+                    self.grid_focus(add(i, dy * l.rows as i32, tracks), j);
+                }
+                self.live.slot = add(j, dx * l.cols as i32, scenes);
+                self.grid_reveal();
+                self.grid_say();
+            }
+            Key::Edge(end) => {
+                self.live.slot = if end { scenes - 1 } else { 0 };
+                self.grid_reveal();
+                self.grid_say();
+            }
+            Key::Tab(d) => {
+                let chips = self.grid_chips();
+                // The grid itself is one stop, then every setting.
+                let at = self.live.chip.map_or(0, |k| k as i32 + 1) + d;
+                let at = at.rem_euclid(chips.len() as i32 + 1);
+                self.live.chip = usize::try_from(at - 1).ok();
+                match self.live.chip.and_then(|k| chips.get(k)) {
+                    Some(c) => {
+                        self.status = format!(
+                            "{} • {}   Enter +   Shift+Enter −   Esc back to the grid",
+                            c.label, c.value
+                        )
+                    }
+                    None => self.grid_say(),
+                }
+            }
+            Key::Enter(shift) => match self.live.chip {
+                Some(k) => self.chip(k, if shift { -1 } else { 1 }, false)?,
+                None if shift || self.live.head => self.launch(None, Some(j))?,
+                None => {
+                    let clip = s.tracks[i].lane.slot(j);
+                    if clip.is_some_and(|c| c.cue().mode == Mode::Gate) {
+                        self.live.gate = Some((i, j, false));
+                    }
+                    self.slot_act(i, j)?
+                }
+            },
+            Key::Copy => self.copy()?,
+            Key::Cut => {
+                self.copy()?;
+                self.remove()?;
+            }
+            Key::Paste => self.paste()?,
+            Key::Duplicate => self.duplicate()?,
+            Key::Delete => self.remove()?,
+            Key::Carry(dx, dy) => self.carry(dx, dy)?,
+            Key::Insert(last) => self.scene_insert(last)?,
+            Key::Name => self.grid_name()?,
+            Key::Color(d) => self.grid_color(d)?,
+            Key::Stop(all) => self.halt((!all).then_some(i))?,
+            Key::Back(all) => self.launch((!all).then_some(i), None)?,
+            Key::Arm => self.arm(i)?,
+            Key::Arrange => self.arrange(i, j, self.cursor)?,
+            Key::Pin => self.pin(i, j)?,
+            Key::Overdub => self.dub_toggle()?,
+            Key::Help | Key::Escape => {}
+        }
+        Ok(())
+    }
+    /// Enter was let go.
+    pub fn grid_key_up(&mut self) -> Result<()> {
+        if let Some((i, j, false)) = self.live.gate {
+            self.live.gate = None;
+            self.slot_press(i, j, false)?;
+        }
+        Ok(())
+    }
+    /// Read out what the focus has moved to.
+    fn grid_say(&mut self) {
+        let (i, j) = (self.now.track, self.live.slot);
+        let s = &self.now.session;
+        self.status = if self.live.head {
+            let n = s.tracks.iter().filter(|t| t.lane.slot(j).is_some());
+            let n = n.count();
+            let name = s.scene(j).name;
+            let gap = if name.is_empty() { "" } else { " " };
+            format!(
+                "Scene {}{gap}{name}, {n} clip{}",
+                j + 1,
+                if n == 1 { "" } else { "s" }
+            )
+        } else {
+            let track = &s.tracks[i].lane.name;
+            let what = match self.live.state(i, j) {
+                Now::Idle if s.tracks[i].lane.slot(j).is_some() => self.slot_name(i, j),
+                Now::Idle if self.live.armed(i) => "empty, armed".into(),
+                Now::Idle => "empty".into(),
+                now => format!("{}, {now:?}", self.slot_name(i, j)).to_lowercase(),
+            };
+            format!("{track}, scene {}: {what}", j + 1)
+        };
+    }
+
+    // --------------------------------------------------------- performance
+
+    /// The transport has stopped. Print what was heard, if that is wanted.
+    pub(super) fn finish_launch(&mut self, end: u64, cycle: bool) -> Result<()> {
         self.live.running = false;
         self.live.heard.clear();
+        self.live.announced.clear();
+        self.live.gate = None;
+        self.live.base = None;
+        self.dub_end();
         let mut events = std::mem::take(&mut self.live.events);
         ensure!(
             !std::mem::take(&mut self.live.overflow),
@@ -82,11 +1518,27 @@ impl Studio {
         );
         if events.iter().any(|x| x.slot.is_some()) {
             events.sort_by_key(|x| x.frame);
-            let end = self.cursor;
-            self.change(|s, _, _| s.capture(&events, end))?;
+            // A take that could not be kept leaves silence.
+            for e in &mut events {
+                let held = self.now.session.tracks.get(e.track);
+                let whole = |c: &Region| held.is_some_and(|t| c.offset + c.len <= t.media.frames);
+                if e.clip.as_ref().is_some_and(|c| !whole(c)) {
+                    (e.slot, e.clip, e.stop) = (None, None, true);
+                }
+            }
+            let shown = self.span == self.now.session.end();
+            let end = end.min(MAX_FRAMES);
+            self.change(|s, _, _| s.capture_laps(&events, end, cycle))?;
+            if shown {
+                self.span = self.now.session.end();
+            }
+            self.status = "Performance printed to the arrangement • Ctrl+Z to undo".into();
         }
         Ok(())
     }
+
+    // ----------------------------------------------------------- tool page
+
     pub(super) fn launch_tools(&self) -> Vec<Tool> {
         let s = &self.now.session;
         let Some(t) = s.tracks.get(self.now.track) else {
@@ -100,26 +1552,27 @@ impl Studio {
                 c.len as f64 * s.bpm as f64 / (60. * RATE as f64)
             )
         });
-        let heard = a.heard.get(self.now.track).copied().flatten();
+        let heard = a.sounding(self.now.track);
         let mut tools = vec![
-            tool("Slot", "Scene", a.slot + 1, false),
+            tool(
+                "Slot",
+                "Scene",
+                format!("{}/{}", a.slot + 1, s.scene_count()),
+                false,
+            ),
             tool("Slot", "Pin clip", self.now.clip + 1, c.is_some()),
             tool("Slot", "Clear slot", "Remove", false),
             tool("Slot", "Length", len, false),
             tool("Perform", "Launch clip", a.slot + 1, heard == Some(a.slot)),
-            tool("Perform", "Return track", "Arrange", heard.is_none()),
+            tool(
+                "Perform",
+                "Return track",
+                "Arrange",
+                !a.owns(self.now.track),
+            ),
             tool("Perform", "Launch scene", a.slot + 1, false),
             tool("Perform", "Return all", "Arrange", false),
-            tool(
-                "Playback",
-                "Grid",
-                if s.quantum == 0 {
-                    "Now".into()
-                } else {
-                    format!("{} beat(s)", s.quantum)
-                },
-                false,
-            ),
+            tool("Playback", "Grid", s.launch_quantum().name(), false),
             tool(
                 "Playback",
                 "Print on stop",
@@ -142,6 +1595,7 @@ impl Studio {
                 },
                 a.pads,
             ),
+            tool("Playback", "Clock in", self.follow_text(), self.following()),
             tool(
                 "Playback",
                 "Follow",
@@ -149,120 +1603,60 @@ impl Studio {
                 t.lane.follow != 0,
             ),
         ];
-        for j in a.slot / 4 * 4..a.slot / 4 * 4 + 4 {
+        let first = a.slot / 4 * 4;
+        for j in first..(first + 4).min(s.scene_count()) {
             let n = s.tracks.iter().filter(|t| t.lane.slot(j).is_some()).count();
             tools.push(tool(
                 "Scenes",
                 &format!("Scene {}", j + 1),
                 format!("{n} tracks"),
-                a.heard.contains(&Some(j)),
+                a.heard.iter().any(|e| e.slot == Some(j)),
             ));
         }
         tools
     }
     pub(super) fn launch_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let j = self.live.slot;
-        ensure!(
-            !self.live.running || matches!(k,0|4..=7|10|12..=15),
-            "Stop playback before changing launch settings"
-        );
         match k {
-            0 => self.live.slot = (j as i32 + d).rem_euclid(16) as usize,
-            1 | 2 => self.change(|s, i, c| s.set_slot(i, j, (k == 1).then_some(c)))?,
-            3 => self.change(|s, i, _| {
-                let mut clip = s.tracks[i]
-                    .lane
-                    .slot(j)
-                    .context("Pin a clip first")?
-                    .clone();
-                let max = s.tracks[i].source_frames().saturating_sub(clip.offset);
-                ensure!(max > 0, "Check the source range");
-                let step = RATE as i64 * 15 / s.bpm as i64;
-                clip.len = (clip.len as i64 + step * d as i64)
-                    .clamp(step.min(max as i64), max as i64) as u64;
-                s.set_slot(i, j, None)?;
-                s.tracks[i].lane.slots.as_mut().unwrap()[j] = Some(clip);
-                Ok(())
-            })?,
-            8 => self.change(|s, _, _| {
-                let grids = [0, 1, 2, 4];
-                let i = grids.iter().position(|&x| x == s.quantum).unwrap_or(1);
-                s.quantum = grids[(i as i32 + d).rem_euclid(4) as usize];
-                Ok(())
-            })?,
-            9 => self.live.capture = !self.live.capture,
+            0 => {
+                let count = self.now.session.scene_count() as i32;
+                self.live.slot = (j as i32 + d).rem_euclid(count) as usize
+            }
+            1 => self.pin(self.now.track, j)?,
+            2 => {
+                let i = self.now.track;
+                self.grid_change("Slot cleared", |s| s.put_slot(i, j, None))?
+            }
+            3 => self.knob(Knob::Length, d, false)?,
+            8 => self.knob(Knob::Global, d, false)?,
+            9 => self.knob(Knob::Print, d, false)?,
             10 if d < 0 => self.sync_toggle()?,
             10 => self.live.pads = !self.live.pads,
-            11 => self.change(|s, i, _| {
-                let lane = &mut s.tracks[i].lane;
-                lane.follow = (lane.follow as i32 + d).rem_euclid(3) as u8;
-                Ok(())
-            })?,
-            4..=7 | 12..=15 => {
-                if let Some(play) = &self.play {
-                    play.cue.silence();
-                }
-                let track = (k == 4 || k == 5).then_some(self.now.track);
-                let slot = match k {
-                    5 | 7 => None,
-                    12..=15 => Some(j / 4 * 4 + k - 12),
-                    _ => Some(j),
-                };
-                ensure!(
-                    self.now
-                        .session
-                        .tracks
-                        .iter()
-                        .enumerate()
-                        .any(|(i, t)| track.is_none_or(|n| n == i)
-                            && slot.is_none_or(|n| t.lane.slot(n).is_some())),
-                    "Empty slot or scene"
-                );
-                if self.looping {
-                    self.pause()?;
-                    self.looping = false;
-                }
-                if self.play.is_none() {
-                    self.start_playing()?;
-                }
-                self.play.as_ref().unwrap().launch(track, slot)?;
-                self.live.running = true;
-                self.status = if self.live.capture {
-                    "Capturing • Space prints heard clips to the arrangement"
-                } else {
-                    "Launch queued • Space ends performance"
-                }
-                .into();
+            11 => self.follow_toggle()?,
+            12 => {
+                let i = self.now.track;
+                self.grid_change("Track follow changed", |s| {
+                    let lane = &mut s.tracks[i].lane;
+                    lane.follow = (lane.follow as i32 + d).rem_euclid(3) as u8;
+                    Ok(())
+                })?
             }
+            4 => self.launch(Some(self.now.track), Some(j))?,
+            5 => self.launch(Some(self.now.track), None)?,
+            6 => self.launch(None, Some(j))?,
+            7 => self.launch(None, None)?,
+            13..=16 => self.launch(None, Some(j / 4 * 4 + k - 13))?,
             _ => {}
         }
         Ok(())
     }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn slots_are_independent_and_capture_is_undoable() -> Result<()> {
-        let mut app = Studio::new(None)?;
-        let before = app.now.session.tracks[0].lane.clips.clone();
-        app.launch_tool(1, 1)?;
-        app.launch_tool(3, -1)?;
-        let lane = &app.now.session.tracks[0].lane;
-        assert_eq!(lane.clips, before);
-        let len = lane.slot(0).unwrap().len;
-        assert!(len < before[0].len);
-        app.live.events.push(audio::Launch {
-            frame: 0,
-            slot: Some(0),
-            track: 0,
-            ..Default::default()
-        });
-        app.cursor = len + 12;
-        app.finish_launch()?;
-        assert_eq!(app.now.session.tracks[0].lane.clips[1].len, 12);
-        app.action(Undo)?;
-        assert_eq!(app.now.session.tracks[0].lane.clips, before);
+    /// A pad of the MIDI controller was struck.
+    pub(super) fn launch_pad(&mut self, pad: usize) -> Result<()> {
+        if pad < self.now.session.scene_count() {
+            self.live.slot = pad;
+            self.grid_reveal();
+            self.launch(None, Some(pad))?;
+        }
         Ok(())
     }
 }

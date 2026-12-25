@@ -299,10 +299,8 @@ impl Studio {
     pub fn adjust_at(&mut self, x: f32, y: f32, d: i32) -> Result<()> {
         self.release()?;
         if let Some(hit) = self.hit(x, y) {
-            match hit.action {
-                Curve => return self.curve_press(hit, x, y, true),
-                Matrix(..) => return self.matrix(hit.action, true),
-                _ => {}
+            if hit.action == Curve {
+                return self.curve_press(hit, x, y, true);
             }
         }
         if let Some(Hit {
@@ -323,6 +321,10 @@ impl Studio {
             self.panel.tools.clear();
             return;
         };
+        if page == 9 {
+            self.grid_tidy();
+            self.live.chips = self.grid_chips();
+        }
         self.panel.tools = if let Some(b) = &self.panel.browser {
             let mut list = vec![
                 tool("Browse", "Parent", "↑", false),

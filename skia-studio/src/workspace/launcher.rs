@@ -1,27 +1,75 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Clip launcher matrix. Tracks run down, sixteen scenes run across.
+//! Clip launcher grid. Tracks run down, scenes run across, and the settings of
+//! the focused slot or scene lie below. `Layout` is shared with the input side.
 use super::*;
+use crate::studio::launch::{Knob, Layout, Live, Now, Part};
 
-const SCENES: usize = 16;
-const LABEL: f32 = 176.;
-const BACK: f32 = 78.;
-const TOP_ROW: f32 = 30.;
+/// Colours a clip or scene may choose instead of its track's.
+const PALETTE: [u32; 12] = [
+    0xE08A4A, 0xD9B84C, 0x93AD4C, 0x4FAE6A, 0x3FAE9E, 0x4BA8D0, 0x6595DE, 0x7F7FE0, 0xA583DB,
+    0xD16F98, 0xD9695F, 0xA8A8AE,
+];
+const REC: u32 = 0xFF4A40;
 
+/// Key list, shown over the grid. Mirrors `grid_key`.
+const KEYS: [(&str, &str); 28] = [
+    ("Arrows", "Move the focus"),
+    ("Page Up / Down", "By a page of tracks"),
+    ("+ Shift", "By a page of scenes"),
+    ("Ctrl+Home / End", "First or last scene"),
+    ("Up from track 1", "Focus whole scenes"),
+    ("Tab, Shift+Tab", "Settings below, Esc back"),
+    ("Enter", "Launch, record or pin"),
+    ("Enter on a setting", "Raise, Shift lowers"),
+    ("Shift+Enter", "Launch the scene"),
+    ("X, Shift+X", "Stop track, or all"),
+    ("B, Shift+B", "Back to arrangement, all"),
+    ("A", "Arm for recording"),
+    ("O", "Overdub notes"),
+    ("Space", "Start or end"),
+    ("Ctrl+C, X, V", "Copy, cut, paste"),
+    ("Ctrl+D", "Duplicate"),
+    ("Delete", "Clear slot, remove scene"),
+    ("Alt+arrows", "Move slot or scene"),
+    ("Insert", "Insert a scene here"),
+    ("Shift+Insert", "Add a scene at the end"),
+    ("N", "Name the clip or scene"),
+    ("C, Shift+C", "Next or previous colour"),
+    ("P", "Slot to arrangement"),
+    ("I", "Arrangement clip to slot"),
+    ("Drag", "Move, Ctrl copies"),
+    ("Drag to timeline", "Write it there"),
+    ("Right-click", "Settings, again to clear"),
+    ("Play mark", "Launches when pressed"),
+];
+
+fn put(d: &mut Draw<'_>, part: Part, x: f32, y: f32, w: f32, h: f32) {
+    d.hit(Action::Grid(part), x, y, w, h);
+}
+fn warm(v: &View<'_>, part: Part) -> f32 {
+    // A held slot looks pressed until it is dragged away.
+    let held = v.live.grab.is_some_and(|g| g.part == part && !g.moved);
+    if held {
+        1.
+    } else {
+        heat(v, Action::Grid(part))
+    }
+}
 /// Clip that an empty slot on track `i` would pin.
 fn pinnable(v: &View<'_>, i: usize) -> bool {
-    i == v.selected
-        && v.session
-            .tracks
-            .get(i)
-            .is_some_and(|t| v.clip < t.lane.clips.len())
+    let tracks = &v.session.tracks;
+    i == v.selected && tracks.get(i).is_some_and(|t| v.clip < t.lane.clips.len())
 }
-fn sounding(v: &View<'_>, i: usize) -> Option<usize> {
-    v.launched.get(i).copied().flatten()
+fn hue_of(choice: u8, track: usize) -> u32 {
+    match choice {
+        0 => color(track),
+        n => PALETTE[(n as usize - 1) % PALETTE.len()],
+    }
 }
 /// Slot length in bars under the tempo and meter where the clip was made.
-fn bars_long(v: &View<'_>, c: &Clip) -> String {
-    let s = v.session.section(c.start);
-    let n = c.len as f64 / beat(&s) / s.meter.max(1) as f64;
+fn bars_long(v: &View<'_>, frames: u64, from: u64) -> String {
+    let s = v.session.section(from);
+    let n = frames as f64 / beat(&s) / s.meter.max(1) as f64;
     let n = (n * 100.).round() / 100.;
     if n < 0.01 {
         "<0.01".into()
@@ -29,168 +77,335 @@ fn bars_long(v: &View<'_>, c: &Clip) -> String {
         n.to_string()
     }
 }
-fn play_mark(d: &mut Draw<'_>, x: f32, y: f32, c: u32) {
-    d.poly(&[(x - 3., y - 4.), (x + 4., y), (x - 3., y + 4.)], c);
+
+/// The mark of a state. Every one has a shape of its own.
+fn mark(d: &mut Draw<'_>, now: Now, x: f32, y: f32, c: u32) {
+    let (x, y) = (d.px(x), d.py(y));
+    let play = |d: &mut Draw<'_>, x: f32| {
+        d.poly(&[(x - 3.5, y - 4.5), (x + 4.5, y), (x - 3.5, y + 4.5)], c)
+    };
+    match now {
+        Now::Idle | Now::Playing => play(d, x),
+        Now::Queued => {
+            // A bar in front of the triangle: it waits for its line.
+            d.rect(x - 6., y - 5., 2., 10., 0., c);
+            play(d, x + 1.);
+        }
+        Now::Stopping => d.rect(x - 4., y - 4., 8., 8., 0., c),
+        Now::Armed => d.arc(x, y, 4., 0., 360., 1.6, c),
+        Now::Recording => d.circle(x, y, 4.5, c),
+    }
 }
 
 pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
-    let tracks = &v.session.tracks;
-    if tracks.is_empty() {
+    let (s, live) = (v.session, v.live);
+    if s.tracks.is_empty() {
         empty(d, w, y, h, "No clips to launch yet", START);
         return;
     }
-    let first = v.first.min(tracks.len() - 1);
-    let chosen = v.launch_slot.min(SCENES - 1);
-    let gx = 12. + LABEL + 6.;
-    let cw = (w - gx - 6. - BACK - 12.) / SCENES as f32;
-    let top = y + 8.;
-    let gy = top + TOP_ROW;
-    let row = ((h - 16. - TOP_ROW) / ROWS as f32).min(46.);
-    let shown = (tracks.len() - first).min(ROWS);
-
-    // The chosen scene keeps one quiet column behind its key and slots.
-    let wash = TOP_ROW + shown as f32 * row;
-    let cx = gx + chosen as f32 * cw;
-    d.rect(cx - 1., top - 3., cw + 1., wash + 3., 4., 0x2A2A2F);
-
-    banks(d, v, chosen, top);
-    for s in 0..SCENES {
-        scene(d, v, s, s == chosen, gx + s as f32 * cw, top, cw - 2.);
+    if live.help {
+        let close = Action::Grid(Part::Help);
+        roll::key_list(d, "Keys for clips and scenes", &KEYS, close, (w, y, h));
+        return;
     }
-    let bx = w - 12. - BACK;
-    d.center(bx + BACK / 2., top + 12., 10., "Arrangement", DIM);
-    for (r, t) in tracks.iter().enumerate().skip(first).take(ROWS) {
-        let ry = gy + (r - first) as f32 * row;
-        label(d, v, r, t, ry, row - 3.);
-        for s in 0..SCENES {
-            let x = gx + s as f32 * cw;
-            slot(d, v, (r, s), t, x, ry, cw - 2., row - 3.);
+    let scenes = s.scene_count();
+    let area = (12., y + 6., w - 24., h - 10.);
+    let l = Layout::new(area, s.tracks.len(), scenes);
+    put(d, Part::Area, area.0, area.1, area.2, area.3);
+    let left = live.left.min(scenes.saturating_sub(l.cols));
+    let top = live.top.min(s.tracks.len().saturating_sub(l.rows));
+    let cols = left..(left + l.cols).min(scenes);
+    let rows = top..(top + l.rows).min(s.tracks.len());
+
+    // The focused scene keeps one quiet column behind its key and slots.
+    if cols.contains(&live.slot) {
+        let x = l.col(live.slot - left);
+        let foot = l.line(rows.len()) - l.y;
+        d.rect(x, l.y - 2., l.cell, foot, 4., 0x2A2A2F);
+    }
+    corner(d, v, &l, scenes);
+    for j in cols.clone() {
+        scene(d, v, j, l.col(j - left), l.y, l.cell - 3.);
+    }
+    for i in rows.clone() {
+        let ry = l.line(i - top);
+        label(d, v, i, l.x, ry, l.row - 3.);
+        for j in cols.clone() {
+            slot(d, v, (i, j), l.col(j - left), ry, l.cell - 3., l.row - 3.);
         }
-        back(d, v, r, bx, ry, row - 3.);
     }
+    bars_of(d, v, &l, (left, scenes), (top, s.tracks.len()));
+    chips(d, v, &l);
+    ghost(d, v, w);
 }
-/// Chosen scene with a key on either side to step through all sixteen.
-fn banks(d: &mut Draw<'_>, v: &View<'_>, chosen: usize, y: f32) {
-    let text = format!("Scene {} of {SCENES}", chosen + 1);
-    d.bold(14., y + 12., 12., &text, TEXT);
-    for (step, glyph, x) in [
-        (-1, Action::Previous, 12. + LABEL - 54.),
-        (1, Action::Next, 12. + LABEL - 26.),
+
+/// Scene count, stepping and the keys for every track at once.
+fn corner(d: &mut Draw<'_>, v: &View<'_>, l: &Layout, scenes: usize) {
+    let y = l.y;
+    let mut x = l.x + Layout::LABEL - 6.;
+    for (part, w) in [
+        (Part::BackAll, 25.),
+        (Part::StopAll, 25.),
+        (Part::AddScene, 25.),
+        (Part::Turn(l.cols as i32), 21.),
+        (Part::Turn(-(l.cols as i32)), 21.),
     ] {
-        let a = Action::Bank(step);
-        key(d, x, y, 26., 24., false, RED, heat(v, a));
-        icon(d, glyph, x + 13., y + 12., TEXT);
-        d.hit(a, x, y, 26., 24.);
+        x -= w + 2.;
+        key(d, x, y, w, 23., false, RED, warm(v, part));
+        let (cx, cy) = (x + w / 2., y + 11.5);
+        match part {
+            Part::BackAll => icon(d, Action::Previous, cx, cy, TEXT),
+            Part::StopAll => d.rect(cx - 4., cy - 4., 8., 8., 0., TEXT),
+            Part::AddScene => {
+                let ((px, py), (ux, uy)) = ((d.px(cx), d.py(cy)), d.unit());
+                d.rect(px - 4., py, 8. + ux, uy, 0., TEXT);
+                d.rect(px, py - 4., ux, 8. + uy, 0., TEXT);
+            }
+            // Chevrons, so stepping does not look like returning.
+            Part::Turn(n) => {
+                let k = if n > 0 { 1. } else { -1. };
+                let tip = cx + 2.5 * k;
+                let back = cx - 2. * k;
+                d.path(&[(back, cy - 4.), (tip, cy), (back, cy + 4.)], 1.6, TEXT);
+            }
+            _ => {}
+        }
+        put(d, part, x, y, w, 23.);
+    }
+    let text = format!("{} of {scenes}", v.live.slot + 1);
+    let room = x - l.x - 6.;
+    let text = [format!("Scene {text}"), text]
+        .into_iter()
+        .find(|t| d.measure_bold(t, 11.) <= room);
+    if let Some(text) = text {
+        d.bold(l.x + 2., y + 12., 11., &text, TEXT);
     }
 }
-fn scene(d: &mut Draw<'_>, v: &View<'_>, s: usize, chosen: bool, x: f32, y: f32, w: f32) {
-    let a = Action::Scene(s);
-    let tracks = &v.session.tracks;
-    let filled = tracks.iter().any(|t| t.lane.slot(s).is_some());
-    let live = v.launched.iter().take(tracks.len()).any(|n| *n == Some(s));
-    let hot = if filled { heat(v, a) } else { 0. };
-    key(d, x, y, w, 24., live, RED, hot);
-    let ink = match (live, filled, chosen) {
-        (true, ..) => 0x1A0806,
-        (_, true, _) => TEXT,
-        (.., true) => DIM,
-        _ => FAINT,
+
+fn scene(d: &mut Draw<'_>, v: &View<'_>, j: usize, x: f32, y: f32, w: f32) {
+    let part = Part::Scene(j);
+    let (s, live) = (v.session, v.live);
+    let tracks = &s.tracks;
+    let filled = tracks.iter().any(|t| t.lane.slot(j).is_some());
+    let sounds = (0..tracks.len()).any(|i| live.state(i, j) == Now::Playing);
+    let waits = (0..tracks.len()).any(|i| live.state(i, j) == Now::Queued);
+    let info = s.scene(j);
+    let focus = live.head && live.slot == j && live.chip.is_none();
+    key(d, x, y, w, 23., false, RED, warm(v, part));
+    let ((sx, sy, sw, sh), (ux, uy)) = (d.snap(x, y, w, 23.), d.unit());
+    if info.color > 0 {
+        d.rect(
+            sx + ux,
+            sy + sh - 3. * uy,
+            sw - 2. * ux,
+            3. * uy,
+            0.,
+            hue_of(info.color, 0),
+        );
+    }
+    if focus {
+        outline(d, (sx, sy, sw, sh), TEXT);
+    }
+    let ink = match (sounds, filled) {
+        (true, _) => HOT,
+        (_, true) => TEXT,
+        _ => DIM,
     };
-    let number = (s + 1).to_string();
-    let half = d.measure(&number, 11.) / 2.;
+    let cy = y + 11.5;
     // An empty scene keeps its number but offers nothing to launch.
-    let shift = if filled { 6. } else { 0. };
-    d.center(x + w / 2. + shift, y + 12.5, 11., &number, ink);
-    if filled {
-        play_mark(d, x + w / 2. + shift - half - 9., y + 12.5, ink);
-        d.hit(a, x, y, w, 24.);
+    if waits {
+        mark(d, Now::Queued, x + 11., cy, ink);
+    } else if sounds {
+        // Bars of a level meter: something in this scene is heard.
+        for (k, tall) in [5., 9., 6.].into_iter().enumerate() {
+            d.rect(x + 7. + k as f32 * 3., cy + 4. - tall, 2., tall, 0., ink);
+        }
+    } else if filled {
+        mark(d, Now::Idle, x + 11., cy, ink);
     }
+    let number = (j + 1).to_string();
+    let nx = x + 20.;
+    d.bold(nx, cy, 11., &number, ink);
+    let room = w - 26. - d.measure_bold(&number, 11.) - 6.;
+    if !info.name.is_empty() && room > 12. {
+        let name = fit(d, &info.name, 10., room);
+        d.text(nx + d.measure_bold(&number, 11.) + 5., cy, 10., &name, ink);
+    }
+    put(d, part, x, y, w, 23.);
 }
-fn label(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Track, y: f32, h: f32) {
-    let (a, c, on) = (Action::Select(i), color(i), i == v.selected);
-    let base = if on { mix(RAISED, c, 0.16) } else { PANEL };
-    let face = mix(base, 0xFFFFFF, heat(v, a) * 0.1);
-    d.bezel(12., y, LABEL, h, 3., if on { c } else { RULE }, face);
-    d.rect(13., y + 1., if on { 6. } else { 4. }, h - 2., 0., c);
-    let ink = if audible(v, t) { TEXT } else { DIM };
-    let cy = y + h / 2.;
-    let mut room = LABEL - 26.;
-    if let Some(s) = sounding(v, i) {
-        // Names the sounding scene, so colour is never the only signal.
-        let n = (s + 1).to_string();
-        let end = 12. + LABEL - 9.;
-        d.right(end, cy, 11., &n, HOT);
-        play_mark(d, end - d.measure(&n, 11.) - 8., cy, HOT);
-        room -= 34.;
-    }
-    if on {
-        let name = fit_bold(d, &t.lane.name, 11., room);
-        d.bold(26., cy, 11., &name, ink);
-    } else {
-        let name = fit(d, &t.lane.name, 11., room);
-        d.text(26., cy, 11., &name, ink);
-    }
-    d.hit(a, 12., y, LABEL, h);
-}
-#[allow(clippy::too_many_arguments)]
-fn slot(
-    d: &mut Draw<'_>,
-    v: &View<'_>,
-    (i, s): (usize, usize),
-    t: &Track,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-) {
-    let a = Action::Matrix(i, s);
-    let hot = heat(v, a);
-    let (sx, sy, sw, sh) = d.snap(x, y, w, h);
+/// Two physical rules thick, inside the given bounds.
+fn outline(d: &mut Draw<'_>, (x, y, w, h): (f32, f32, f32, f32), c: u32) {
     let (ux, uy) = d.unit();
-    let cursor = i == v.selected && s == v.launch_slot.min(SCENES - 1);
-    let border = |c: u32| if cursor { TEXT } else { c };
-    let edge = if cursor { 2. } else { 1. };
-    let (bx, by) = (ux * edge, uy * edge);
+    let (bx, by) = (2. * ux, 2. * uy);
+    d.rect(x, y, w, by, 0., c);
+    d.rect(x, y + h - by, w, by, 0., c);
+    d.rect(x, y, bx, h, 0., c);
+    d.rect(x + w - bx, y, bx, h, 0., c);
+}
+
+fn label(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, h: f32) {
+    let t = &v.session.tracks[i];
+    let live = v.live;
+    let (part, c, on) = (Part::Label(i), color(i), i == v.selected);
+    let w = Layout::LABEL - 6.;
+    let base = if on { mix(RAISED, c, 0.16) } else { PANEL };
+    let face = mix(base, 0xFFFFFF, warm(v, part) * 0.1);
+    d.bezel(x, y, w, h, 3., if on { c } else { RULE }, face);
+    d.rect(x + 1., y + 1., if on { 6. } else { 4. }, h - 2., 0., c);
+    put(d, part, x, y, w, h);
     let cy = y + h / 2.;
-    d.hit(a, x, y, w, h);
-    let mut frame = |rim: u32, face: u32| {
-        d.rect(sx, sy, sw, sh, 3., border(rim));
-        d.rect(sx + bx, sy + by, sw - 2. * bx, sh - 2. * by, 2., face);
+    let mut kx = x + w - 3.;
+    let owned = live.owns(i);
+    let waits = live.queued(i);
+    for (part, enabled) in [
+        (Part::Back(i), owned),
+        (Part::Stop(i), owned || waits),
+        (Part::Arm(i), true),
+    ] {
+        kx -= 22.;
+        let kh = (h - 5.).min(24.);
+        let ky = cy - kh / 2.;
+        let armed = matches!(part, Part::Arm(_)) && live.armed(i);
+        if enabled {
+            key(d, kx, ky, 20., kh, false, RED, warm(v, part));
+            put(d, part, kx, ky, 20., kh);
+        }
+        let ink = match (enabled, armed) {
+            (_, true) => REC,
+            (true, _) => MID,
+            _ => 0x4A4A50,
+        };
+        let kx = kx + 10.;
+        match part {
+            Part::Back(_) => icon(d, Action::Previous, kx, cy, ink),
+            Part::Stop(_) => d.rect(kx - 3.5, cy - 3.5, 7., 7., 0., ink),
+            // A ring is ready to be armed. A full dot is.
+            _ if armed => d.circle(kx, cy, 4.5, ink),
+            _ => d.arc(kx, cy, 3.8, 0., 360., 1.4, ink),
+        }
+    }
+    let room = kx - x - 18.;
+    let ink = if audible(v, t) { TEXT } else { DIM };
+    let name = if on { fit_bold } else { fit }(d, &t.lane.name, 11., room);
+    // Names what the track follows, so a colour is never the only signal.
+    let state = match live.sounding(i) {
+        Some(j) => format!("Scene {}", j + 1),
+        None if owned => "Stopped".into(),
+        None => "Arrangement".into(),
     };
-    let Some(c) = t.lane.slot(s) else {
-        let pin = pinnable(v, i);
-        let lift = if pin { hot * 0.3 } else { hot * 0.1 };
-        frame(RULE, mix(WELL, FAINT, lift));
-        if pin {
-            let ink = if hot > 0. { TEXT } else { FAINT };
+    let two = h >= 34.;
+    let ny = if two { cy - 7. } else { cy };
+    if on {
+        d.bold(x + 13., ny, 11., &name, ink);
+    } else {
+        d.text(x + 13., ny, 11., &name, ink);
+    }
+    if two {
+        let ink = if live.sounding(i).is_some() { HOT } else { DIM };
+        let state = fit(d, &state, 9., room);
+        d.text(x + 13., cy + 8., 9., &state, ink);
+    }
+}
+
+fn slot(d: &mut Draw<'_>, v: &View<'_>, (i, j): (usize, usize), x: f32, y: f32, w: f32, h: f32) {
+    let (t, live) = (&v.session.tracks[i], v.live);
+    let part = Part::Cell(i, j);
+    let hot = warm(v, part).max(warm(v, Part::Play(i, j)));
+    let bounds = d.snap(x, y, w, h);
+    let (sx, sy, sw, sh) = bounds;
+    let (ux, uy) = d.unit();
+    let focus = i == v.selected && j == live.slot && !live.head;
+    let now = live.state(i, j);
+    let cy = y + h / 2.;
+    put(d, part, x, y, w, h);
+    // Where a dragged slot would land.
+    let landing = live
+        .grab
+        .is_some_and(|g| g.moved && matches!(g.part, Part::Cell(..)))
+        && matches!(v.hover, Some(Action::Grid(Part::Cell(k, l) | Part::Play(k, l))) if (k, l) == (i, j));
+    let ring = |d: &mut Draw<'_>| {
+        if focus && live.chip.is_none() || landing {
+            outline(d, bounds, TEXT);
+        } else if focus {
+            // The settings have the keys. Mark what they belong to.
+            outline(d, bounds, FAINT);
+        }
+    };
+    let frame = |d: &mut Draw<'_>, rim: u32, face: u32| {
+        d.rect(sx, sy, sw, sh, 3., rim);
+        d.rect(sx + ux, sy + uy, sw - 2. * ux, sh - 2. * uy, 2., face);
+    };
+    if matches!(now, Now::Armed | Now::Recording) {
+        let going = now == Now::Recording;
+        frame(d, REC, mix(WELL, REC, if going { 0.3 } else { 0.1 }));
+        mark(d, now, x + 11., cy, REC);
+        let long = bars_long(v, live.recorded(), live.now);
+        let texts = if going {
+            [format!("Rec {long} bars"), format!("Rec {long}")]
+        } else {
+            ["Rec soon".into(), "Soon".into()]
+        };
+        say(d, &texts, x + 21., cy, w - 26., TEXT);
+        ring(d);
+        return;
+    }
+    let Some(c) = t.lane.slot(j) else {
+        let (pin, armed) = (pinnable(v, i), live.armed(i));
+        let lift = if pin || armed { hot * 0.3 } else { hot * 0.1 };
+        frame(d, RULE, mix(WELL, FAINT, lift));
+        let ink = if hot > 0. { TEXT } else { FAINT };
+        if armed {
+            mark(
+                d,
+                Now::Armed,
+                x + w / 2.,
+                cy,
+                mix(WELL, REC, 0.45 + hot * 0.5),
+            );
+        } else if pin {
             let (px, py) = (d.px(x + w / 2.), d.py(cy));
             d.rect(px - 4., py, 8. + ux, uy, 0., ink);
             d.rect(px, py - 4., ux, 8. + uy, 0., ink);
         }
+        ring(d);
         return;
     };
-    let live = sounding(v, i) == Some(s);
+    let cue = c.cue();
+    let base = hue_of(cue.color, i);
     let hue = if audible(v, t) && !c.silent {
-        color(i)
+        base
     } else {
-        mix(color(i), 0x4A4A4F, 0.72)
+        mix(base, 0x4A4A4F, 0.72)
     };
-    let face = if live {
+    let lit = matches!(now, Now::Playing | Now::Stopping);
+    let face = if lit {
         mix(hue, 0xFFFFFF, hot * 0.2)
     } else {
         mix(WELL, hue, 0.24 + hot * 0.16)
     };
-    frame(mix(INK, hue, if live { 1. } else { 0.6 }), face);
-    let ink = if live { ink_on(face) } else { TEXT };
-    play_mark(d, x + 10., cy, ink);
+    frame(d, mix(INK, hue, if lit { 1. } else { 0.6 }), face);
+    let ink = if lit { ink_on(face) } else { TEXT };
+    // The play mark is a target of its own: it launches when pressed.
+    let zone = 20f32.min(w * 0.4);
+    if warm(v, Part::Play(i, j)) > 0. {
+        d.rect(
+            sx + ux,
+            sy + uy,
+            zone - ux,
+            sh - 2. * uy,
+            2.,
+            mix(face, 0xFFFFFF, 0.16),
+        );
+    }
+    put(d, Part::Play(i, j), x, y, zone, h);
+    mark(d, now, x + 10., cy, ink);
 
-    // Whole slot at a glance, under its length where the row has room.
-    let (l, r) = (x + 19., x + w - 5.);
-    let tall = h >= 27.;
+    let (l, r) = (x + zone + 1., x + w - 5.);
+    let tall = h >= 24.;
     let (wy, wh) = if tall {
-        (y + 15., h - 19.)
+        (y + 14., h - 19.5)
     } else {
-        (y + 4., h - 8.)
+        (y + 4., h - 9.)
     };
     let axis = Axis {
         x: l,
@@ -198,43 +413,245 @@ fn slot(
         start: c.start as f64,
         span: c.len.max(1) as f64,
     };
-    let wave = mix(face, if live { ink } else { hue }, 0.7);
+    let wave = mix(
+        face,
+        if lit { ink } else { hue },
+        if lit { 0.45 } else { 0.7 },
+    );
     waveform(d, &axis, t, c, (l, r), wy, wh, wave, true);
-    if tall {
-        let n = bars_long(v, c);
-        let unit = if n == "1" { "bar" } else { "bars" };
-        let text = [format!("{n} {unit}"), n]
-            .into_iter()
-            .find(|s| d.measure(s, 9.) <= r - l);
-        if let Some(text) = text {
-            d.text(l, y + 9.5, 9., &text, ink);
+
+    // The way round the clip: a rail with its loop, and the current place.
+    let rail = y + h - 4.;
+    let at = |p: u64| axis.at((c.start + p) as f64);
+    let (a, b) = c.loop_range();
+    d.rect(l, rail, r - l, 2., 0., mix(face, INK, 0.45));
+    if cue.looped && (a, b) != (0, c.len) {
+        d.rect(at(a), rail, at(b) - at(a), 2., 0., mix(face, ink, 0.55));
+    }
+    if live.sounding(i) == Some(j) {
+        if let Some(pos) = live.progress(i) {
+            let from = if cue.looped && pos >= a { a } else { 0 };
+            d.rect(at(from), rail, at(pos) - at(from), 2., 0., ink);
+            let px = d.px(at(pos)).min(r - ux);
+            d.rect(px, y + 3., ux, h - 5., 0., ink);
         }
     }
-}
-/// Hands a launched track back to the arrangement.
-fn back(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, h: f32) {
-    let cy = y + h / 2.;
-    if sounding(v, i).is_none() {
-        d.center(x + BACK / 2., cy, 10., "Following", DIM);
-        return;
+    if tall {
+        let n = bars_long(v, c.len, c.start);
+        let word = match now {
+            Now::Queued => "Queued",
+            Now::Stopping => "Stopping",
+            _ => "",
+        };
+        let texts = if !word.is_empty() {
+            [word.into(), word[..4].into()]
+        } else if !cue.name.is_empty() {
+            [cue.name.clone(), cue.name.clone()]
+        } else {
+            [format!("{n} bar{}", if n == "1" { "" } else { "s" }), n]
+        };
+        say(d, &texts, l, y + 8.5, r - l, ink);
     }
-    let a = Action::Return(i);
-    key(d, x, y, BACK, h - 1., false, RED, heat(v, a));
-    icon(d, Action::Previous, x + 13., cy, HOT);
-    d.text(x + 25., cy, 11., "Return", TEXT);
-    d.hit(a, x, y, BACK, h);
+    ring(d);
 }
-/// Status line text for one slot: what a click does right now.
-pub(super) fn describe(v: &View<'_>, i: usize, s: usize) -> String {
-    let Some(t) = v.session.tracks.get(i) else {
-        return String::new();
+/// The longest text that fits, or the last one shortened.
+fn say(d: &mut Draw<'_>, texts: &[String], x: f32, y: f32, room: f32, c: u32) {
+    let whole = texts.iter().find(|t| d.measure(t, 9.) <= room).cloned();
+    let text = whole.unwrap_or_else(|| fit(d, &texts[texts.len() - 1], 9., room));
+    d.text(x, y, 9., &text, c);
+}
+
+/// Scroll bars, only where something is out of view.
+fn bars_of(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    l: &Layout,
+    (left, scenes): (usize, usize),
+    (top, tracks): (usize, usize),
+) {
+    let thumb = |at: usize, shown: usize, all: usize| {
+        let all = all.max(1) as f32;
+        (at as f32 / all, ((at + shown) as f32 / all).min(1.))
     };
-    let does = if t.lane.slot(s).is_some() {
-        "click to launch, right-click to clear"
-    } else if pinnable(v, i) {
-        "click to pin the selected clip"
-    } else {
-        "empty, select a clip on this track to pin it"
+    let (gw, foot) = (l.cols as f32 * l.cell - 3., l.y + l.h - Layout::CHIPS - 9.);
+    let shade = |part| mix(FAINT, TEXT, warm(v, part) * 0.7);
+    if scenes > l.cols {
+        let (p, q) = thumb(left, l.cols, scenes);
+        let x = l.col(0);
+        d.rect(x, foot, gw, 7., 3., WELL);
+        let w = ((q - p) * gw).max(18.);
+        let at = (x + p * gw).min(x + gw - w);
+        d.rect(at, foot + 1., w, 5., 2., shade(Part::Across));
+        put(d, Part::Across, x, foot - 1., gw, 9.);
+    }
+    if tracks > l.rows {
+        let (p, q) = thumb(top, l.rows, tracks);
+        let (x, y) = (l.col(l.cols) + 1., l.line(0));
+        let h = l.rows as f32 * l.row - 3.;
+        d.rect(x, y, 7., h, 3., WELL);
+        let tall = ((q - p) * h).max(18.);
+        let at = (y + p * h).min(y + h - tall);
+        d.rect(x + 1., at, 5., tall, 2., shade(Part::Down));
+        put(d, Part::Down, x - 1., y, 9., h);
+    }
+}
+
+/// Settings of the focused slot or scene, then the project's own.
+fn chips(d: &mut Draw<'_>, v: &View<'_>, l: &Layout) {
+    let chips = &v.live.chips;
+    let y = l.y + l.h - Layout::CHIPS + 2.;
+    let h = Layout::CHIPS - 4.;
+    let global = chips.iter().filter(|c| c.global).count();
+    let own = chips.len() - global;
+    // The project's settings keep one place, whatever has the focus.
+    let gap = 10.;
+    let w = ((l.w - gap) / 16.).min(110.);
+    let right = l.x + l.w - global as f32 * w;
+    let each = ((right - gap - l.x) / own.max(1) as f32).min(110.);
+    for (k, c) in chips.iter().enumerate() {
+        let (x, w) = if c.global {
+            (right + (k - own) as f32 * w, w)
+        } else {
+            (l.x + k as f32 * each, each)
+        };
+        let part = Part::Chip(k);
+        let w = w - 3.;
+        if v.live.chip == Some(k) {
+            d.rect(x - 2., y - 2., w + 4., h + 4., 5., TEXT);
+            d.rect(x - 1., y - 1., w + 2., h + 2., 4., INK);
+        }
+        let hot = warm(v, part);
+        let face = if c.on { 0x3A211E } else { 0x26262A };
+        let face = mix(face, 0xFFFFFF, hot * 0.12);
+        d.bezel(x, y, w, h, 3., if c.on { 0x7A3A33 } else { EDGE }, face);
+        if c.on {
+            // Shape as well as colour marks a setting in use.
+            d.rect(x + 3., y + 5., 2., h - 10., 0., HOT);
+        }
+        let room = w - 13.;
+        let label = fit(d, c.label, 9., room);
+        d.text(x + 8., y + 10., 9., &label, DIM);
+        let value = fit(d, &c.value, 10., room);
+        let ink = if c.on { HOT } else { TEXT };
+        d.text(x + 8., y + 23., 10., &value, ink);
+        if let Knob::Color | Knob::SceneColor = c.knob {
+            let i = v.selected;
+            let slot = v.live.slot;
+            let choice = if v.live.head {
+                v.session.scene(slot).color
+            } else {
+                let lane = &v.session.tracks[i].lane;
+                lane.slot(slot).map_or(0, |c| c.cue().color)
+            };
+            if choice > 0 || !v.live.head {
+                d.rect(x + w - 15., y + 17., 9., 9., 2., hue_of(choice, i));
+            }
+        }
+        put(d, part, x, y, w, h);
+    }
+}
+
+/// What is being dragged, next to the pointer.
+fn ghost(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
+    let Some(g) = v.live.grab.filter(|g| g.moved) else {
+        return;
     };
-    format!("Scene {}, {}: {does}", s + 1, t.lane.name)
+    let (text, hue) = match g.part {
+        Part::Cell(i, j) => {
+            let Some(t) = v.session.tracks.get(i) else {
+                return;
+            };
+            let Some(c) = t.lane.slot(j) else { return };
+            let name = &c.cue().name;
+            let name = if name.is_empty() {
+                format!("{} {}", t.lane.name, j + 1)
+            } else {
+                name.clone()
+            };
+            (name, hue_of(c.cue().color, i))
+        }
+        Part::Scene(j) => (format!("Scene {}", j + 1), FAINT),
+        _ => return,
+    };
+    let text = fit(d, &text, 11., 160.);
+    let tw = d.measure(&text, 11.) + 22.;
+    let x = (g.at.0 + 12.).min(w - tw - 4.);
+    let y = g.at.1 + 10.;
+    d.bezel(x, y, tw, 22., 4., TEXT, WELL);
+    d.rect(x + 5., y + 5., 4., 12., 1., hue);
+    d.text(x + 14., y + 11., 11., &text, TEXT);
+}
+
+/// Status line text for one part of the grid: what it does right now.
+pub(super) fn describe(v: &View<'_>, part: Part) -> String {
+    let (s, live) = (v.session, v.live);
+    let slot = |i: usize, j: usize| {
+        let Some(t) = s.tracks.get(i) else {
+            return String::new();
+        };
+        let does = match (live.state(i, j), t.lane.slot(j)) {
+            (Now::Armed, _) => "waits for its first bar, click to cancel".into(),
+            (Now::Recording, _) => "recording, click to end and loop it".into(),
+            (now, Some(c)) => {
+                let mode = match c.cue().mode {
+                    crate::session::launcher::Mode::Trigger => "click to launch",
+                    crate::session::launcher::Mode::Gate => "hold to play",
+                    crate::session::launcher::Mode::Toggle => "click to start or stop",
+                };
+                let is = match now {
+                    Now::Idle => String::new(),
+                    now => format!("{now:?}, ").to_lowercase(),
+                };
+                format!("{is}{mode}, drag to move, right-click for settings")
+            }
+            (_, None) if live.armed(i) => "click to record".into(),
+            (_, None) if pinnable(v, i) => "click to pin the selected clip".into(),
+            _ => "empty, select a clip on this track to pin it".into(),
+        };
+        format!("Scene {}, {}: {does}", j + 1, t.lane.name)
+    };
+    match part {
+        Part::Cell(i, j) | Part::Play(i, j) => slot(i, j),
+        Part::Scene(j) => format!("Launch scene {} on every track, drag to move it", j + 1),
+        Part::Label(_) => "Select this track".into(),
+        Part::Arm(_) => "Arm this track to record into empty slots (A)".into(),
+        Part::Stop(_) => "Stop the launched clip on this track (X)".into(),
+        Part::Back(_) => "Return this track to the arrangement (B)".into(),
+        Part::StopAll => "Stop every launched clip (Shift+X)".into(),
+        Part::BackAll => "Return every track to the arrangement (Shift+B)".into(),
+        Part::AddScene => "Add a scene at the end (Shift+Insert)".into(),
+        Part::Turn(_) => "Scroll through the scenes".into(),
+        Part::Across | Part::Down => "Drag to scroll".into(),
+        Part::Help => "Close this list".into(),
+        Part::Area => String::new(),
+        Part::Chip(k) => live.chips.get(k).map_or(String::new(), |c| {
+            format!("{}: {}. {}", c.label, c.value, about(c.knob, live))
+        }),
+    }
+}
+fn about(knob: Knob, live: &Live) -> &'static str {
+    match knob {
+        Knob::Length => "How much of the source this slot holds",
+        Knob::Quantum => "Where a launch waits for. Default follows the project",
+        Knob::Mode => "Trigger starts, Gate plays while held, Toggle starts and stops",
+        Knob::Loop => "Repeat the clip, or play it once",
+        Knob::LoopFrom => "Start of the loop, Shift for whole bars",
+        Knob::LoopFor => "Length of the loop, Shift for whole bars",
+        Knob::Entry => "Where a launch starts to play, Shift for whole bars",
+        Knob::Legato => "Go on from the position of the clip it replaces",
+        Knob::Then => "What follows after its plays, within neighbouring slots",
+        Knob::Plays => "How often it plays before that",
+        Knob::Name | Knob::SceneName => "Click to type a name (N)",
+        Knob::Color | Knob::SceneColor => "Next or previous colour (C)",
+        Knob::SceneAdd => "Insert an empty scene here (Insert)",
+        Knob::SceneCopy => "Duplicate this scene (Ctrl+D)",
+        Knob::SceneRemove => "Remove this scene and its slots (Delete)",
+        Knob::PinClip => "Copy the selected arrangement clip here (I)",
+        Knob::Take => "Record into this slot from the next launch point",
+        Knob::Global => "Where launches wait for, unless a clip says otherwise",
+        Knob::TakeBars => "Length of a recording. An open end stops on the next launch",
+        Knob::Overdub if live.overdubbing() => "Notes you play join the clip (O)",
+        Knob::Overdub => "Add notes to a playing note clip (O)",
+        Knob::Print => "Write the performance into the arrangement when it stops",
+    }
 }
