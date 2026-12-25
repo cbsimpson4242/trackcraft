@@ -208,7 +208,7 @@ pub fn tables() -> &'static Tables {
 }
 impl Tables {
     /// Add a corrected step of height `jump` that happened `ago` samples (0 to
-    /// 1) before the newest one. `ring` holds the coming output, which runs
+    /// one) before the newest one. `ring` holds the coming output, which runs
     /// `EDGE` samples late.
     #[inline]
     pub fn correct(&self, ring: &mut [f32; 2 * EDGE], at: usize, jump: f32, ago: f32) {
@@ -327,8 +327,8 @@ impl Filter {
             return;
         }
         let k = damping(mode, resonance);
-        for i in 0..=usize::from(self.steep) {
-            let next = Coefficients::new(mode, cutoff, k[i]);
+        for (i, k) in k.into_iter().enumerate().take(1 + usize::from(self.steep)) {
+            let next = Coefficients::new(mode, cutoff, k);
             if !self.begun {
                 self.now[i] = next;
             }
@@ -573,6 +573,10 @@ pub struct Slow {
     pub fade: f32,
 }
 impl Slow {
+    /// The wave after some turns, for its picture.
+    pub fn at(&self, turns: f32) -> f32 {
+        self.wave(turns.fract(), turns as u32, 1)
+    }
     fn wave(&self, phase: f32, turn: u32, seed: u32) -> f32 {
         let random = |k: u32| spread(hash(seed, k));
         match self.shape {

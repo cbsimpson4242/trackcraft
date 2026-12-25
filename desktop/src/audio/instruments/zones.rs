@@ -90,7 +90,11 @@ pub fn map(files: &[(String, u64)]) -> Vec<Zone> {
             Some(key) => {
                 let at = roots.binary_search(&key).unwrap_or(0);
                 let middle = |a: u8, b: u8| ((a as u16 + b as u16) / 2) as u8;
-                z.low = if at == 0 { 0 } else { middle(roots[at - 1], key) + 1 };
+                z.low = if at == 0 {
+                    0
+                } else {
+                    middle(roots[at - 1], key) + 1
+                };
                 z.high = roots.get(at + 1).map_or(127, |&next| middle(key, next));
             }
             None => {
@@ -112,7 +116,9 @@ pub fn map(files: &[(String, u64)]) -> Vec<Zone> {
         layers.sort_unstable();
         layers.dedup();
         // Small numbers count layers. Large ones are velocities.
-        let counted = layers.last().is_some_and(|&v| v as usize <= 2 * layers.len());
+        let counted = layers
+            .last()
+            .is_some_and(|&v| v as usize <= 2 * layers.len());
         let top = |at: usize| match at + 1 {
             n if n == layers.len() => 127,
             n if counted => (127 * n / layers.len()) as u8,
@@ -120,7 +126,11 @@ pub fn map(files: &[(String, u64)]) -> Vec<Zone> {
         };
         for (at, layer) in layers.iter().enumerate() {
             for &i in mine.iter().filter(|&&i| labels[i].velocity == Some(*layer)) {
-                zones[i].soft = if at == 0 { 1 } else { (top(at - 1) + 1).min(127) };
+                zones[i].soft = if at == 0 {
+                    1
+                } else {
+                    (top(at - 1) + 1).min(127)
+                };
                 zones[i].loud = top(at).max(zones[i].soft);
             }
         }

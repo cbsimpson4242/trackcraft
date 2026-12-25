@@ -103,7 +103,14 @@ pub const WAVETABLE: Groups = groups!(WAVE1, WAVE2);
 // ------------------------------------------------------------ wavetables
 
 pub const WAVETABLES: &[&str] = &[
-    "Classic", "Pulse", "Harmonics", "Vowels", "Bell", "Digital", "Comb", "Reed",
+    "Classic",
+    "Pulse",
+    "Harmonics",
+    "Vowels",
+    "Bell",
+    "Digital",
+    "Comb",
+    "Reed",
 ];
 /// Waveforms along a table.
 pub const FRAMES: usize = 16;
@@ -262,7 +269,11 @@ impl<'a> Edges<'a> {
         if b > 0. {
             y += b * (1. - 4. * ((p + 0.25).fract() - 0.5).abs());
         }
-        let later = if p >= self.late { p - self.late } else { p - self.late + 1. };
+        let later = if p >= self.late {
+            p - self.late
+        } else {
+            p - self.late + 1.
+        };
         y + c * (1. - 2. * p) - d * (1. - 2. * later)
     }
     /// Add frames to `out`, `EDGE` samples late, and return the phase after.
@@ -320,7 +331,13 @@ struct Osc {
     level: f32,
 }
 impl Osc {
-    fn taps(&self, tabled: Option<&'static [Mip]>, shape: f32, width: f32, share: f32) -> Taps<'static> {
+    fn taps(
+        &self,
+        tabled: Option<&'static [Mip]>,
+        shape: f32,
+        width: f32,
+        share: f32,
+    ) -> Taps<'static> {
         let level = dsp::level(share);
         if let Some(frames) = tabled {
             let x = shape.clamp(0., 1.) * (FRAMES - 1) as f32;
@@ -425,7 +442,7 @@ impl Set {
             let x = 2. * u as f32 / (n - 1) as f32 - 1.;
             // Neighbours in pitch go to opposite sides, and so do the voices
             // that are as far above the key as below it.
-            let turn = |u: usize| if u % 2 == 0 { -1. } else { 1. };
+            let turn = |u: usize| if u.is_multiple_of(2) { -1. } else { 1. };
             let side = if u * 2 < n { turn(u) } else { -turn(n - 1 - u) };
             let side = side * x.abs() * width;
             let gain = 1. / (n as f32).sqrt();
@@ -560,9 +577,8 @@ impl Voice for Sound {
             let (factor, gain) = set.lines[u];
             let shares = self.share.map(|s| s * factor);
             let steps = shares.map(step);
-            let taps = [0, 1].map(|i| {
-                set.osc[i].taps(set.sources[i], self.shape[i], self.width[i], shares[i])
-            });
+            let taps = [0, 1]
+                .map(|i| set.osc[i].taps(set.sources[i], self.shape[i], self.width[i], shares[i]));
             // What passes half of the sample rate cannot be heard.
             let level = [0, 1].map(|i| {
                 if shares[i] < 0.5 {
@@ -585,7 +601,14 @@ impl Voice for Sound {
             if set.sync && level[1] > 0. {
                 let edges = Edges::new(set, self.shape[1], self.width[1], taps[1]);
                 let master = self.phase[0][u];
-                q = edges.follow(&mut self.ring[u], self.at, (master, q), steps, level[1], mix);
+                q = edges.follow(
+                    &mut self.ring[u],
+                    self.at,
+                    (master, q),
+                    steps,
+                    level[1],
+                    mix,
+                );
             } else if level[1] > 0. {
                 for y in mix.iter_mut() {
                     *y += level[1] * taps[1].at(q);
@@ -642,4 +665,25 @@ impl Voice for Sound {
         }
         self.frame += n;
     }
+}
+
+/// One cycle of an oscillator without a limit on its harmonics.
+pub fn shape_picture(shape: f32, width: f32, t: f32) -> f32 {
+    let set = Set::default();
+    let sine = &tables().sine;
+    let unused = Taps {
+        a: sine,
+        b: sine,
+        wa: 0.,
+        wb: 0.,
+        offset: 0,
+    };
+    let y = Edges::new(&set, shape, width, unused).at(t.fract());
+    // The mean of a narrow pulse moves with its width.
+    y.clamp(-2., 2.) / if shape > 2.5 { 1.4 } else { 1. }
+}
+pub fn table_picture(table: usize, position: f32, t: f32) -> f32 {
+    let osc = Osc::default();
+    let taps = osc.taps(Some(wavetable(table)), position, 0.5, 0.002);
+    taps.at((t.fract() * WHOLE) as i64 as u32)
 }

@@ -9,6 +9,8 @@ use std::borrow::Cow;
 
 #[path = "workspace/curve.rs"]
 mod curve;
+#[path = "workspace/instrument.rs"]
+mod instrument;
 #[path = "workspace/launcher.rs"]
 mod launcher;
 #[path = "workspace/roll.rs"]
@@ -1907,6 +1909,11 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
     match page {
         LAUNCHER => return launcher::draw(d, v, w, y, h),
         CURVE => return curve::draw(d, v, w, y, h),
+        MIDI if !v.tools.is_empty() => {
+            if let Some(s) = &v.instrument {
+                return instrument::draw(d, v, s, w, y, h);
+            }
+        }
         _ => {}
     }
     if v.tools.is_empty() {
@@ -1923,6 +1930,10 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         empty(d, w, y, h, &format!("{name} has no controls here"), body);
         return;
     }
+    cards(d, v, w, y, h);
+}
+/// The controls of a page over a width that starts at the left edge.
+fn cards(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     // Consecutive tools with one heading share a card, keeping their indices.
     let mut groups: Vec<Vec<(usize, &Tool)>> = vec![];
     for (i, tool) in v.tools.iter().enumerate() {
@@ -2537,6 +2548,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             },
             Action::Roll(part) => roll::describe(v, part),
             Action::Matrix(i, s) => launcher::describe(v, i, s),
+            Action::Cell(i) => instrument::describe(v, i),
             a => hint(a).into(),
         };
         let text = fit(d, &text, 11., w * 0.55 - 150.);

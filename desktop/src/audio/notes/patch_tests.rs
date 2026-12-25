@@ -35,7 +35,14 @@ fn phrase(kind: Kind) -> Sequence {
     let mut seq = Sequence::new(120, 2);
     let low = if kind == Kind::Drums { 36 } else { 45 };
     seq.notes = (0..24)
-        .map(|i| note(i * 150, low + (i * 5 % 13) as u8, 100 + i % 5 * 90, 50 + i as u8 * 3))
+        .map(|i| {
+            note(
+                i * 150,
+                low + (i * 5 % 13) as u8,
+                100 + i % 5 * 90,
+                50 + i as u8 * 3,
+            )
+        })
         .collect();
     seq.notes[3].expression.slide = 700;
     seq.notes[4].expression.pan = -60;
@@ -50,7 +57,10 @@ fn track(kind: Kind, preset: usize) -> Result<session::Track> {
     let mut patch = factory(kind).swap_remove(preset);
     let mut samples = vec![];
     if kind == Kind::Sampler {
-        samples = vec![bank::keep(&tone(30_000, 0.03))?, bank::keep(&tone(9_000, 0.06))?];
+        samples = vec![
+            bank::keep(&tone(30_000, 0.03))?,
+            bank::keep(&tone(9_000, 0.06))?,
+        ];
         patch.zones = zones::map(&[("a A2".into(), 30_000), ("b A3".into(), 9_000)]);
         patch.zones[0].repeat = Some((8_000, 21_000));
         patch.zones[0].fade = 3_000;
@@ -133,7 +143,9 @@ fn playback_export_stems_and_bounce_agree() -> Result<()> {
         let path = f?.path();
         if path.extension().is_some_and(|x| x == "wav") {
             count += 1;
-            sum.iter_mut().zip(floats(&path)?).for_each(|(a, b)| *a += b);
+            sum.iter_mut()
+                .zip(floats(&path)?)
+                .for_each(|(a, b)| *a += b);
         }
     }
     assert!(count >= 2);
@@ -232,7 +244,10 @@ fn projects_keep_instruments_and_their_samples() -> Result<()> {
     s.reinstrument(1, seq, shared)?;
     // Only what is played stays in the bank.
     assert_eq!(s.tracks[1].bank.len(), 1);
-    assert_eq!(s.tracks[1].sequence()?.patch.unwrap().pads[0].sample, Some(0));
+    assert_eq!(
+        s.tracks[1].sequence()?.patch.unwrap().pads[0].sample,
+        Some(0)
+    );
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("a.tcs");
     s.save(&path, false)?;
@@ -246,8 +261,14 @@ fn projects_keep_instruments_and_their_samples() -> Result<()> {
         }
     }
     // Shared samples are stored once and shared again.
-    assert!(Arc::ptr_eq(&opened.tracks[0].bank[1], &opened.tracks[2].bank[1]));
-    assert!(Arc::ptr_eq(&opened.tracks[0].bank[1], &opened.tracks[1].bank[0]));
+    assert!(Arc::ptr_eq(
+        &opened.tracks[0].bank[1],
+        &opened.tracks[2].bank[1]
+    ));
+    assert!(Arc::ptr_eq(
+        &opened.tracks[0].bank[1],
+        &opened.tracks[1].bank[0]
+    ));
     // A changed instrument still finds them after reopening.
     let mut again = opened.clone();
     let mut seq = again.tracks[0].sequence()?;
@@ -287,7 +308,9 @@ fn projects_keep_instruments_and_their_samples() -> Result<()> {
 fn long_samples_play_from_their_file() -> Result<()> {
     // Two minutes, past the length that is copied into memory.
     let frames = RATE as usize * 120;
-    let data: Vec<f32> = (0..frames * 2).map(|i| (i % 9_601) as f32 / 20_000.).collect();
+    let data: Vec<f32> = (0..frames * 2)
+        .map(|i| (i % 9_601) as f32 / 20_000.)
+        .collect();
     let sample = bank::keep(&data)?;
     let wave = sample.wave()?;
     assert!(matches!(wave, crate::audio::instruments::Wave::File(_)));

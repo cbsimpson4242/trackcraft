@@ -1,0 +1,1477 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Pages for the selected track's instrument, reached from F4 or with
+//! Shift+F4. The first control of every page chooses the next one. Settings
+//! come from the instrument's own list, so a new one needs no code here.
+use super::*;
+use crate::{
+    audio::instruments::{
+        factory, zones, Kind, Patch, Zone, ENGINES, KNOBS, MAX_ZONES, PADS, SAMPLE,
+    },
+    bridge::Tool,
+    session::{
+        bank::{self, Bank},
+        Media,
+    },
+};
+use std::sync::Arc;
+
+const SLOTS: usize = 32;
+const BANK: usize = 16;
+/// Turning one control again within this time is one undo step.
+const GESTURE: Duration = Duration::from_millis(1500);
+
+/// Cards of settings that share a page, by the first part of their ids.
+type Section = (&'static str, &'static [&'static str]);
+const SYNTH: &[Section] = &[
+    ("Oscillators", &["osc1", "osc2", "mix"]),
+    ("Unison, amp", &["unison", "amp_env", "out"]),
+    ("Filter", &["filter", "filter_env", "touch"]),
+    ("LFO 1, voices", &["lfo1", "lfo1_to", "voice"]),
+    ("LFO 2", &["lfo2", "lfo2_to"]),
+];
+const FM: &[Section] = &[
+    ("Operator 1", &["op1", "op1_env", "to1"]),
+    ("Operator 2", &["op2", "op2_env", "to2"]),
+    ("Operator 3", &["op3", "op3_env", "to3"]),
+    ("Operator 4", &["op4", "op4_env", "to4"]),
+    ("Filter, noise", &["filter", "filter_env", "extra"]),
+    ("LFO", &["lfo1", "lfo1_to"]),
+    ("Voices", &["voice", "feel"]),
+];
+const PHASE: &[Section] = &[
+    ("Operator 1", &["op1", "op1_bend", "op1_env"]),
+    ("Operator 2", &["op2", "op2_bend", "op2_env"]),
+    ("Operator 3", &["op3", "op3_bend", "op3_env"]),
+    ("Operator 4", &["op4", "op4_bend", "op4_env"]),
+    ("Matrix", &["to1", "to2", "to3", "to4"]),
+    ("Bend, noise", &["bend_env", "extra"]),
+    ("Filter", &["filter", "filter_env"]),
+    ("LFO", &["lfo1", "lfo1_to"]),
+    ("Voices", &["voice", "feel"]),
+];
+const ORGAN: &[Section] = &[
+    ("Drawbars", &["low", "high", "percussion"]),
+    ("Speaker, keys", &["speaker", "keys", "out"]),
+];
+const SAMPLER: &[Section] = &[
+    ("Playback", &["play", "amp_env", "voice"]),
+    ("Filter", &["filter", "filter_env", "touch"]),
+    ("LFO", &["lfo1", "lfo1_to"]),
+];
+fn sections(kind: Kind) -> &'static [Section] {
+    match kind {
+        Kind::Polysynth | Kind::Wavetable => SYNTH,
+        Kind::Fm => FM,
+        Kind::Phase => PHASE,
+        Kind::Organ => ORGAN,
+        Kind::Sampler => SAMPLER,
+        Kind::Drums => &[],
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Zones,
+    Pads,
+    Settings(usize),
+    Presets,
+}
+impl Page {
+    fn all(kind: Kind) -> Vec<Self> {
+        let first = match kind {
+            Kind::Sampler => Some(Self::Zones),
+            Kind::Drums => Some(Self::Pads),
+            _ => None,
+        };
+        let rest = (0..sections(kind).len()).map(Self::Settings);
+        first
+            .into_iter()
+            .chain(rest)
+            .chain([Self::Presets])
+            .collect()
+    }
+    fn name(self, kind: Kind) -> &'static str {
+        match self {
+            Self::Zones => "Zones",
+            Self::Pads => "Pads",
+            Self::Settings(i) => sections(kind).get(i).map_or("-", |s| s.0),
+            Self::Presets => "Presets",
+        }
+    }
+}
+
+/// Where samples from a file go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    Pad(usize),
+    Zones,
+    /// Every sample next to the chosen file.
+    Folder,
+}
+type Loaded = Vec<(String, Arc<Media>)>;
+struct Job {
+    worker: JoinHandle<Result<(Loaded, usize)>>,
+    target: Target,
+    track: usize,
+}
+#[derive(Default)]
+pub(in crate::studio) struct Editor {
+    open: bool,
+    page: usize,
+    pub pad: usize,
+    pub zone: usize,
+    slot: usize,
+    /// The file browser picks for this.
+    wants: Option<Target>,
+    job: Option<Job>,
+    /// Revision, page and control of the last change, and when.
+    last: Option<(u64, usize, usize, Instant)>,
+}
+impl Editor {
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+    pub fn loading(&self) -> bool {
+        self.job.is_some()
+    }
+}
+/// What the instrument page draws beside its controls.
+#[derive(Clone, Copy)]
+pub struct Shown<'a> {
+    pub patch: &'a Patch,
+    pub bank: &'a Bank,
+    pub page: Page,
+    pub pad: usize,
+    pub zone: usize,
+    /// Cards of settings on this page.
+    pub groups: &'static [&'static str],
+}
+
+fn sounds() -> Result<PathBuf> {
+    Ok(home()?.join("Music/TrackCraft/Skia/Instruments"))
+}
+/// Settings alone, or a small project when the sound has samples.
+fn slot_paths(dir: &Path, slot: usize) -> [PathBuf; 2] {
+    ["json", "tcs"].map(|ext| dir.join(format!("Instrument-{:02}.{ext}", slot + 1)))
+}
+fn used(dir: &Path, slot: usize) -> bool {
+    slot_paths(dir, slot).iter().any(|p| p.exists())
+}
+fn store(dir: &Path, slot: usize, patch: &Patch, bank: &Bank) -> Result<()> {
+    ensure!(
+        !used(dir, slot),
+        "Slot {} is in use. Choose another",
+        slot + 1
+    );
+    std::fs::create_dir_all(dir)?;
+    let [plain, project] = slot_paths(dir, slot);
+    if bank.is_empty() {
+        let data = serde_json::to_vec_pretty(patch)?;
+        return session::atomic_file(&plain, false, |f| {
+            use std::io::Write;
+            Ok(f.write_all(&data)?)
+        });
+    }
+    let mut seq = Sequence::new(300, 1);
+    seq.play_with(patch.clone());
+    let mut s = Session::default();
+    let t = session::sequence::instrument_track("Sound".into(), seq, 0, bank.clone())?;
+    s.tracks.push(t);
+    s.save(&project, false)
+}
+fn recall(dir: &Path, slot: usize) -> Result<(Patch, Bank)> {
+    use std::io::Read;
+    let [plain, project] = slot_paths(dir, slot);
+    if project.is_file() {
+        let mut s = Session::open(&project)?;
+        let t = s.tracks.pop().context("This slot holds no instrument")?;
+        let patch = t.lane.sequence.and_then(|s| s.patch);
+        return Ok((*patch.context("This slot holds no instrument")?, t.bank));
+    }
+    ensure!(plain.is_file(), "Slot {} is empty", slot + 1);
+    let mut data = vec![];
+    // Bounded, as the file may have been replaced since it was saved.
+    std::fs::File::open(plain)?
+        .take(1 << 20)
+        .read_to_end(&mut data)?;
+    let patch: Patch = serde_json::from_slice(&data)?;
+    ensure!(patch.fits(&[]), "The samples of this sound are missing");
+    Ok((patch, vec![]))
+}
+fn audio_file(p: &Path) -> bool {
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let ext = ext.to_ascii_lowercase();
+    ["wav", "flac", "mp3", "ogg", "opus", "aif", "aiff", "m4a"].contains(&ext.as_str())
+}
+/// Decode files, in the order of their names. Counts those that failed.
+fn decode(path: &Path, target: Target) -> Result<(Loaded, usize)> {
+    let folder = match target {
+        _ if path.is_dir() => Some(path),
+        Target::Folder => path.parent(),
+        _ => None,
+    };
+    let Some(folder) = folder else {
+        return Ok((vec![bank::load(path)?], 0));
+    };
+    let mut files: Vec<_> = std::fs::read_dir(folder)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && audio_file(p))
+        .collect();
+    files.sort();
+    ensure!(!files.is_empty(), "No samples in this folder");
+    ensure!(
+        files.len() <= MAX_ZONES,
+        "A sampler holds up to {MAX_ZONES} samples"
+    );
+    let (mut out, mut failed) = (vec![], 0);
+    for f in files {
+        match bank::load(&f) {
+            Ok(x) => out.push(x),
+            Err(_) => failed += 1,
+        }
+    }
+    ensure!(!out.is_empty(), "None of these files could be read");
+    Ok((out, failed))
+}
+fn plural(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+fn seconds(frames: u64) -> String {
+    format!("{:.3} s", frames as f64 / RATE as f64)
+}
+/// Put a loaded sound in place of an empty zone list, or next to the others.
+fn add_zones(patch: &mut Patch, bank: &mut Bank, loaded: Loaded, all: bool) -> Result<()> {
+    ensure!(
+        patch.zones.len() + loaded.len() <= MAX_ZONES,
+        "A sampler holds up to {MAX_ZONES} zones"
+    );
+    let files: Vec<_> = loaded.iter().map(|(n, m)| (n.clone(), m.frames)).collect();
+    let mut fresh = zones::map(&files);
+    if all {
+        patch.zones.clear();
+        bank.clear();
+    } else if !patch.zones.is_empty() {
+        // Beside others a sample only takes its own key.
+        for z in &mut fresh {
+            let taken = |k: u8| patch.zones.iter().any(|z| z.low == k && z.high == k);
+            let key = (z.root..128).find(|k| !taken(*k)).unwrap_or(z.root);
+            (z.low, z.high) = (key, key);
+        }
+    }
+    for (mut z, (_, media)) in fresh.into_iter().zip(loaded) {
+        z.sample = bank.len() as u16;
+        bank.push(media);
+        patch.zones.push(z);
+    }
+    Ok(())
+}
+/// Lay the zones out again from their names.
+fn remap(patch: &mut Patch) {
+    let files: Vec<_> = patch
+        .zones
+        .iter()
+        .map(|z| (z.name.clone(), z.end))
+        .collect();
+    for (z, n) in patch.zones.iter_mut().zip(zones::map(&files)) {
+        (z.low, z.high, z.soft, z.loud) = (n.low, n.high, n.soft, n.loud);
+        (z.turn, z.root) = (n.turn, n.root);
+    }
+}
+fn shifted(value: u8, d: i32, low: u8, high: u8) -> u8 {
+    (value as i32 + d).clamp(low as i32, high as i32) as u8
+}
+
+impl Studio {
+    pub fn open_instrument(&mut self) -> Result<()> {
+        ensure!(!self.midi_recording(), "Stop MIDI recording first");
+        let t = self.now.session.tracks.get(self.now.track);
+        let seq = t.context("Select a track first")?.sequence();
+        ensure!(
+            seq.is_ok_and(|s| s.patch.is_some()),
+            "Choose an instrument from the collection on F4 first"
+        );
+        self.action(Action::Tab(Tab::Tools(3)))?;
+        self.midi.expression = false;
+        self.midi.inst.open = true;
+        self.status =
+            "Instrument   •   Page changes section   •   Ctrl makes small steps   •   F4 closes"
+                .into();
+        Ok(())
+    }
+    /// The instrument pages are in front, and there is something to show.
+    pub fn inst(&self) -> Option<Shown<'_>> {
+        let e = &self.midi.inst;
+        if !e.open || self.tab != Tab::Tools(3) || self.library_active() {
+            return None;
+        }
+        let t = self.now.session.tracks.get(self.now.track)?;
+        let patch = t.lane.sequence.as_ref()?.patch.as_deref()?;
+        let pages = Page::all(patch.kind);
+        let page = pages[e.page % pages.len()];
+        Some(Shown {
+            patch,
+            bank: &t.bank,
+            page,
+            pad: e.pad.min(PADS - 1),
+            zone: e.zone.min(patch.zones.len().saturating_sub(1)),
+            groups: match page {
+                Page::Settings(i) => sections(patch.kind).get(i).map_or(&[], |s| s.1),
+                _ => &[],
+            },
+        })
+    }
+    pub(super) fn inst_tools(&self, s: Shown<'_>) -> Vec<Tool> {
+        let p = s.patch;
+        let mut out = vec![
+            tool("Instrument", "Page", s.page.name(p.kind), false),
+            tool("Instrument", "Kind", p.kind.name(), false),
+        ];
+        let loading = self.midi.inst.loading();
+        let load = if loading { "Loading" } else { "Browse" };
+        match s.page {
+            Page::Settings(_) => {
+                out.push(tool("Instrument", "Preset", short(&p.name), false));
+                out.push(tool("Instrument", "Listen", "", false));
+                for i in self.inst_params(s) {
+                    let layout = p.kind.layout();
+                    let param = layout.param(i);
+                    let id = layout.id(i);
+                    let prefix = id.split('.').next().unwrap_or_default();
+                    let group = layout.groups().iter().find(|g| g.prefix == prefix);
+                    let title: &'static str = match group.map(|g| &g.title) {
+                        Some(std::borrow::Cow::Borrowed(t)) => t,
+                        _ => "Settings",
+                    };
+                    let value = p.at(i);
+                    out.push(tool(
+                        title,
+                        param.name,
+                        param.show(value),
+                        value != param.default,
+                    ));
+                }
+            }
+            Page::Pads => {
+                let at = |i: usize| crate::audio::instruments::pad_place(s.pad, i);
+                let engine = p.at(at(0)) as usize;
+                let show = |i: usize| p.kind.layout().param(at(i)).show(p.at(at(i)));
+                let changed = |i: usize| p.at(at(i)) != p.kind.layout().param(at(i)).default;
+                out.push(tool("Instrument", "Preset", short(&p.name), false));
+                out.push(tool("Instrument", "First key", show_key(p.base()), false));
+                out.push(tool(
+                    "Instrument",
+                    "Soft clip",
+                    if p.at(1) > 0. { "On" } else { "Off" },
+                    p.at(1) > 0.,
+                ));
+                out.push(tool(
+                    "Instrument",
+                    "Output",
+                    p.kind.layout().param(2).show(p.at(2)),
+                    false,
+                ));
+                let key = p.base() as usize + s.pad;
+                out.push(tool(
+                    "Pad",
+                    "Bank",
+                    format!("{} of {}", s.pad / BANK + 1, PADS / BANK),
+                    false,
+                ));
+                out.push(tool(
+                    "Pad",
+                    "Pad",
+                    format!("{} {}", s.pad + 1, show_key(key.min(127) as u8)),
+                    false,
+                ));
+                out.push(tool("Pad", "Sound", ENGINES[engine], engine > 0));
+                out.push(tool(
+                    "Pad",
+                    "Choke group",
+                    if p.at(at(9)) > 0. {
+                        show(9)
+                    } else {
+                        "None".into()
+                    },
+                    changed(9),
+                ));
+                out.push(tool("Pad", "Load sample", load, engine == SAMPLE));
+                out.push(tool("Pad", "Listen", "", false));
+                let drum = engine > 0 && engine != ENGINES.len() - 1;
+                for (i, name) in [(1, "Tune"), (2, "Decay")] {
+                    out.push(tool("Sound", name, show(i), changed(i)));
+                }
+                for (k, name) in KNOBS[engine].iter().enumerate() {
+                    let live = drum && *name != "-";
+                    let value = if live { show(3 + k) } else { String::new() };
+                    out.push(tool("Sound", name, value, live && changed(3 + k)));
+                }
+                for (i, name) in [
+                    (7, "Gain"),
+                    (8, "Pan"),
+                    (10, "Velocity"),
+                    (11, "Sample start"),
+                    (12, "Classic key"),
+                ] {
+                    out.push(tool("Level", name, show(i), changed(i)));
+                }
+                out.push(tool("Level", "Clear pad", "", false));
+            }
+            Page::Zones => {
+                out.push(tool("Instrument", "Add sample", load, loading));
+                out.push(tool("Instrument", "Add folder", load, loading));
+                out.push(tool("Instrument", "Map by names", "", false));
+                out.push(tool(
+                    "Instrument",
+                    "Remove zone",
+                    plural(p.zones.len(), "zone"),
+                    false,
+                ));
+                let z = p.zones.get(s.zone);
+                let of = |f: &dyn Fn(&Zone) -> String| z.map_or("-".into(), f);
+                let count = p.zones.len();
+                out.push(tool(
+                    "Keys",
+                    "Zone",
+                    of(&|_| format!("{} of {count}", s.zone + 1)),
+                    false,
+                ));
+                out.push(tool("Keys", "Lowest key", of(&|z| show_key(z.low)), false));
+                out.push(tool(
+                    "Keys",
+                    "Highest key",
+                    of(&|z| show_key(z.high)),
+                    false,
+                ));
+                out.push(tool("Keys", "Root key", of(&|z| show_key(z.root)), false));
+                out.push(tool(
+                    "Keys",
+                    "Fine tune",
+                    of(&|z| format!("{:+} ct", z.cents)),
+                    z.is_some_and(|z| z.cents != 0),
+                ));
+                out.push(tool(
+                    "Keys",
+                    "Takes turns",
+                    of(&|z| {
+                        if z.turn == 0 {
+                            "Always".into()
+                        } else {
+                            format!("Turn {}", z.turn)
+                        }
+                    }),
+                    z.is_some_and(|z| z.turn > 0),
+                ));
+                out.push(tool(
+                    "Range",
+                    "Softest",
+                    of(&|z| z.soft.to_string()),
+                    z.is_some_and(|z| z.soft > 1),
+                ));
+                out.push(tool(
+                    "Range",
+                    "Loudest",
+                    of(&|z| z.loud.to_string()),
+                    z.is_some_and(|z| z.loud < 127),
+                ));
+                out.push(tool(
+                    "Range",
+                    "Gain",
+                    of(&|z| format!("{:.1} dB", z.gain)),
+                    z.is_some_and(|z| z.gain != 0.),
+                ));
+                out.push(tool(
+                    "Range",
+                    "Pan",
+                    of(&|z| format!("{:+.0}%", z.pan * 100.)),
+                    z.is_some_and(|z| z.pan != 0.),
+                ));
+                out.push(tool(
+                    "Range",
+                    "Start",
+                    of(&|z| seconds(z.start)),
+                    z.is_some_and(|z| z.start > 0),
+                ));
+                out.push(tool("Range", "End", of(&|z| seconds(z.end)), false));
+                let turn = z.and_then(|z| z.repeat);
+                let part = |f: fn((u64, u64)) -> u64| turn.map_or("-".into(), |r| seconds(f(r)));
+                out.push(tool(
+                    "Loop",
+                    "Loop",
+                    if turn.is_some() { "On" } else { "Off" },
+                    turn.is_some(),
+                ));
+                out.push(tool("Loop", "Loop start", part(|r| r.0), false));
+                out.push(tool("Loop", "Loop end", part(|r| r.1), false));
+                out.push(tool(
+                    "Loop",
+                    "Crossfade",
+                    if turn.is_some() {
+                        of(&|z| format!("{} ms", z.fade / 48))
+                    } else {
+                        "-".into()
+                    },
+                    z.is_some_and(|z| z.fade > 0),
+                ));
+                let once = z.is_some_and(|z| z.once);
+                out.push(tool(
+                    "Loop",
+                    "Plays",
+                    if once { "To its end" } else { "While held" },
+                    once,
+                ));
+                out.push(tool("Loop", "Listen", "", false));
+            }
+            Page::Presets => {
+                out.push(tool("Instrument", "Reset", "Defaults", false));
+                out.push(tool("Instrument", "Listen", "", false));
+                for (i, f) in factory(p.kind).iter().enumerate() {
+                    let on = self.is_preset(p, f);
+                    let card = if i < 4 {
+                        "Factory sounds"
+                    } else {
+                        "More sounds"
+                    };
+                    out.push(tool(card, &f.name, if on { "Loaded" } else { "Load" }, on));
+                }
+                let slot = self.midi.inst.slot % SLOTS;
+                let taken = sounds().is_ok_and(|d| used(&d, slot));
+                let state = if taken { "In use" } else { "Empty" };
+                out.push(tool("Your sounds", "Slot", slot + 1, false));
+                out.push(tool("Your sounds", "Save", state, false));
+                out.push(tool(
+                    "Your sounds",
+                    "Load",
+                    if taken { "Ready" } else { "Empty" },
+                    false,
+                ));
+                out.push(tool("Your sounds", "Next empty slot", "", false));
+            }
+        }
+        out
+    }
+    /// Samples and pads stay when only settings are recalled.
+    fn is_preset(&self, p: &Patch, f: &Patch) -> bool {
+        p.values() == f.values()
+    }
+    /// Positions of the settings on this page, in the order they are shown.
+    fn inst_params(&self, s: Shown<'_>) -> Vec<usize> {
+        let layout = s.patch.kind.layout();
+        let mut out = vec![];
+        for prefix in s.groups {
+            out.extend((0..layout.len()).filter(|&i| {
+                let id = layout.id(i);
+                id.split_once('.').is_some_and(|(a, _)| a == *prefix)
+            }));
+        }
+        out
+    }
+    /// Change the instrument as one undo step, with its samples.
+    fn inst_edit(
+        &mut self,
+        status: &str,
+        change: impl FnOnce(&mut Sequence, &mut Bank) -> Result<()>,
+    ) -> Result<()> {
+        let t = &self.now.session.tracks[self.now.track];
+        let before = t.sequence()?;
+        let (mut seq, mut bank) = (before.clone(), t.bank.clone());
+        change(&mut seq, &mut bank)?;
+        if seq == before && bank.len() == t.bank.len() {
+            self.status = "Nothing to change".into();
+            return Ok(());
+        }
+        self.midi_apply(status, |s, i| s.reinstrument(i, seq, bank))?;
+        self.midi_arm();
+        Ok(())
+    }
+    fn patch_edit(
+        &mut self,
+        status: &str,
+        change: impl FnOnce(&mut Patch, &mut Bank) -> Result<()>,
+    ) -> Result<()> {
+        self.inst_edit(status, |seq, bank| {
+            let patch = seq.patch.as_deref_mut().context("Choose an instrument")?;
+            change(patch, bank)
+        })
+    }
+    /// Turn a control. Turning it again soon joins the same undo step.
+    fn inst_turn(
+        &mut self,
+        i: usize,
+        status: &str,
+        change: impl FnOnce(&mut Patch) -> Result<()>,
+    ) -> Result<()> {
+        let page = self.midi.inst.page;
+        let before = self.now.id;
+        let last = self.midi.inst.last.take();
+        self.patch_edit(status, |p, _| change(p))?;
+        if self.now.id == before {
+            self.midi.inst.last = last;
+            return Ok(());
+        }
+        let joins = last.is_some_and(|(id, at, k, when)| {
+            (id, at, k) == (before, page, i) && when.elapsed() < GESTURE
+        });
+        // A saved state keeps a step of its own.
+        if joins && self.saved != before && self.undo.len() > 1 {
+            self.undo.pop();
+        }
+        self.midi.inst.last = Some((self.now.id, page, i, Instant::now()));
+        Ok(())
+    }
+    /// Every instrument in the order that F4 steps through them.
+    pub(super) fn inst_kinds(seq: &Sequence) -> Vec<(Instrument, Option<Kind>)> {
+        let mut all = vec![(Instrument::Synth, None), (Instrument::Drums, None)];
+        if seq.sample.is_some() {
+            all.push((Instrument::Sampler, None));
+        }
+        all.extend(Kind::ALL.map(|k| (Instrument::Patch, Some(k))));
+        all
+    }
+    /// The next instrument of the track. Notes stay as they are.
+    pub(super) fn inst_next(&mut self, d: i32) -> Result<()> {
+        let t = &self.now.session.tracks[self.now.track];
+        let seq = t.sequence()?;
+        let all = Self::inst_kinds(&seq);
+        let own = (seq.instrument, seq.patch.as_ref().map(|p| p.kind));
+        let now = all.iter().position(|k| *k == own).unwrap_or(0);
+        let (instrument, kind) = all[cycle(now, all.len(), d)];
+        // The older sampler hands its one sample on.
+        let old = match (kind, seq.sample) {
+            (Some(Kind::Sampler), Some(s)) => {
+                let data = session::sequence::read_frames(&t.media.path, seq.frames(), s.len)?;
+                Some((bank::keep(&data)?, s))
+            }
+            _ => None,
+        };
+        let name = kind.map_or(format!("{instrument:?}"), |k| k.name().into());
+        self.inst_edit(&name, |seq, bank| {
+            seq.instrument = instrument;
+            seq.patch = None;
+            bank.clear();
+            let Some(kind) = kind else { return Ok(()) };
+            let mut patch = factory(kind).swap_remove(0);
+            if let Some((media, s)) = old {
+                let mut zone = Zone::new("Sample".into(), 0, media.frames, s.root);
+                zone.once = false;
+                patch.zones.push(zone);
+                bank.push(media);
+            }
+            seq.play_with(patch);
+            Ok(())
+        })?;
+        self.status = match kind {
+            None => format!("{name}   •   Notes stay as they are"),
+            Some(Kind::Sampler) if self.sampler_empty() => {
+                "Multi sampler   •   Shift+F4, then drop samples or a folder".into()
+            }
+            Some(_) => format!("{name}   •   Shift+F4 edits its sound"),
+        };
+        Ok(())
+    }
+    fn sampler_empty(&self) -> bool {
+        let t = &self.now.session.tracks[self.now.track];
+        let patch = t.lane.sequence.as_ref().and_then(|s| s.patch.as_ref());
+        patch.is_some_and(|p| p.zones.is_empty())
+    }
+    /// Another factory sound of the same instrument. Samples stay.
+    pub(super) fn inst_preset(&mut self, d: i32) -> Result<()> {
+        let t = &self.now.session.tracks[self.now.track];
+        let seq = t.lane.sequence.as_ref();
+        let patch = seq.and_then(|s| s.patch.as_deref());
+        let patch = patch.context("Choose an instrument from the collection first")?;
+        let all = factory(patch.kind);
+        let now = all.iter().position(|f| f.name == patch.name);
+        let next = match (now, d > 0) {
+            (Some(i), _) => cycle(i, all.len(), d),
+            (None, true) => 0,
+            (None, false) => all.len() - 1,
+        };
+        self.inst_load(all[next].clone())
+    }
+    fn inst_load(&mut self, mut f: Patch) -> Result<()> {
+        self.midi.inst.last = None;
+        let status = format!("{} loaded", f.name);
+        self.patch_edit(&status, |p, _| {
+            f.zones = std::mem::take(&mut p.zones);
+            *p = f;
+            Ok(())
+        })
+    }
+    /// The key that shows off the page: a pad, a zone, or middle C.
+    fn inst_listen(&mut self) {
+        let Some(s) = self.inst() else { return };
+        let (key, velocity) = match s.page {
+            Page::Pads => ((s.patch.base() as usize + s.pad).min(127) as u8, 100),
+            Page::Zones => match s.patch.zones.get(s.zone) {
+                Some(z) => (z.root.clamp(z.low, z.high), z.loud.min(100).max(z.soft)),
+                None => return,
+            },
+            _ => match s.patch.kind {
+                Kind::Drums => (s.patch.base(), 100),
+                _ => (60, 100),
+            },
+        };
+        self.midi.until = Some(Instant::now() + Duration::from_millis(600));
+        let on = std::mem::replace(&mut self.midi.roll.audition, true);
+        self.roll_voice(Some(key), velocity);
+        self.midi.roll.audition &= on;
+    }
+
+    /// Apply control `i`: `d` is 1 for a left click and -1 for a right click.
+    pub(super) fn inst_page(&mut self, i: usize, d: i32) -> Result<()> {
+        let fine = self.midi.roll.mods.ctrl;
+        let Some(s) = self.inst() else {
+            return Ok(());
+        };
+        let (page, kind, pad, zone) = (s.page, s.patch.kind, s.pad, s.zone);
+        let count = Page::all(kind).len();
+        match (page, i) {
+            (_, 0) => {
+                self.midi.inst.page = cycle(self.midi.inst.page % count, count, d);
+                return Ok(());
+            }
+            (_, 1) => {
+                self.midi.inst.page = 0;
+                self.inst_next(d)?;
+                // The older instruments have no pages of their own.
+                if self.inst().is_none() {
+                    self.midi.inst.close();
+                }
+                return Ok(());
+            }
+            (Page::Settings(_) | Page::Pads, 2) => return self.inst_preset(d),
+            (Page::Settings(_) | Page::Presets, 3) => {
+                self.inst_listen();
+                return Ok(());
+            }
+            _ => {}
+        }
+        match page {
+            Page::Settings(_) => {
+                let params = self.inst_params(s);
+                let k = *params.get(i - 4).context("Control changed")?;
+                self.inst_param(i, k, d, fine)
+            }
+            Page::Pads => self.inst_pads(i, d, fine, pad),
+            Page::Zones => self.inst_zones(i, d, fine, zone),
+            Page::Presets => self.inst_presets(i, d, &sounds()?),
+        }
+    }
+    fn inst_param(&mut self, i: usize, k: usize, d: i32, fine: bool) -> Result<()> {
+        let mut said = String::new();
+        self.inst_turn(i, "", |p| {
+            let param = p.kind.layout().param(k);
+            p.put(k, param.turn(p.at(k), d, fine));
+            said = format!("{}   •   {}", param.name, param.show(p.at(k)));
+            Ok(())
+        })?;
+        self.status = said;
+        Ok(())
+    }
+    fn inst_pads(&mut self, i: usize, d: i32, fine: bool, pad: usize) -> Result<()> {
+        let at = |i: usize| crate::audio::instruments::pad_place(pad, i);
+        match i {
+            3..=5 => self.inst_param(i, i - 3, d, fine),
+            6 | 7 => {
+                let step = if i == 6 { BANK } else { 1 };
+                self.inst_pick(cycle(pad / step, PADS / step, d) * step + pad % step);
+                Ok(())
+            }
+            8 => {
+                self.inst_param(i, at(0), d, fine)?;
+                self.inst_listen();
+                Ok(())
+            }
+            9 => self.inst_param(i, at(9), d, fine),
+            10 if d < 0 => self.patch_edit("Sample removed from this pad", |p, _| {
+                p.pad_mut(pad).sample = None;
+                if p.at(at(0)) as usize == SAMPLE {
+                    p.put(at(0), 0.);
+                    p.pad_mut(pad).name.clear();
+                }
+                Ok(())
+            }),
+            10 => self.inst_browse(Target::Pad(pad)),
+            11 => {
+                self.inst_listen();
+                Ok(())
+            }
+            12 | 13 => self.inst_param(i, at(i - 11), d, fine),
+            14..=17 => {
+                let p = &self.inst().context("Control changed")?.patch;
+                let engine = p.at(at(0)) as usize;
+                ensure!(
+                    KNOBS[engine][i - 14] != "-",
+                    "This sound does not use that knob"
+                );
+                self.inst_param(i, at(i - 11), d, fine)
+            }
+            18..=22 => self.inst_param(i, at([7, 8, 10, 11, 12][i - 18]), d, fine),
+            _ => self.patch_edit("Pad cleared", |p, _| {
+                for i in 0..13 {
+                    p.put(at(i), p.kind.layout().param(at(i)).default);
+                }
+                *p.pad_mut(pad) = Default::default();
+                Ok(())
+            }),
+        }
+    }
+    /// Select a pad or zone and hear it.
+    fn inst_pick(&mut self, i: usize) {
+        match self.inst().map(|s| s.page) {
+            Some(Page::Pads) => self.midi.inst.pad = i.min(PADS - 1),
+            Some(Page::Zones) => self.midi.inst.zone = i,
+            _ => return,
+        }
+        if let Some(s) = self.inst() {
+            self.status = match s.page {
+                Page::Pads => {
+                    let key = show_key((s.patch.base() as usize + s.pad).min(127) as u8);
+                    let name = s.patch.pad_name(s.pad).unwrap_or("Empty".into());
+                    format!("Pad {}   •   {key}   •   {name}", s.pad + 1)
+                }
+                _ => match s.patch.zones.get(s.zone) {
+                    Some(z) => format!("Zone {}   •   {}", s.zone + 1, z.name),
+                    None => String::new(),
+                },
+            };
+        }
+        self.inst_listen();
+    }
+    /// A pad or zone in the picture was clicked.
+    pub(in crate::studio) fn inst_cell(&mut self, i: usize) -> Result<()> {
+        ensure!(self.inst().is_some(), "Control changed");
+        self.inst_pick(i);
+        Ok(())
+    }
+    fn inst_zones(&mut self, i: usize, d: i32, fine: bool, zone: usize) -> Result<()> {
+        let count = self.inst().map_or(0, |s| s.patch.zones.len());
+        match i {
+            2 => return self.inst_browse(Target::Zones),
+            3 => return self.inst_browse(Target::Folder),
+            4 => {
+                return self.patch_edit("Zones laid out from their names", |p, _| {
+                    remap(p);
+                    Ok(())
+                })
+            }
+            5 => {
+                ensure!(count > 0, "Add a sample first");
+                self.midi.inst.zone = zone.min(count.saturating_sub(2));
+                return self.patch_edit("Zone removed", |p, _| {
+                    p.zones.remove(zone);
+                    Ok(())
+                });
+            }
+            _ => ensure!(count > 0, "Add a sample first, or drop files here"),
+        }
+        match i {
+            6 => {
+                self.inst_pick(cycle(zone, count, d));
+                return Ok(());
+            }
+            23 => {
+                self.inst_listen();
+                return Ok(());
+            }
+            _ => {}
+        }
+        let t = &self.now.session.tracks[self.now.track];
+        let frames: Vec<u64> = t.bank.iter().map(|m| m.frames).collect();
+        self.inst_turn(i, "Zone updated", |p| {
+            let z = p.zones.get_mut(zone).context("Select a zone")?;
+            let all = frames.get(z.sample as usize).copied().unwrap_or(z.end);
+            let keys = if fine { d } else { d.signum() };
+            // Two percent of the sample, or a millisecond.
+            let step = if fine { 48 } else { (all / 50).max(48) } as i64 * d as i64;
+            let moved = |x: u64, low: u64, high: u64| {
+                (x as i64 + step).clamp(low as i64, high.max(low) as i64) as u64
+            };
+            match i {
+                7 => z.low = shifted(z.low, keys, 0, z.high),
+                8 => z.high = shifted(z.high, keys, z.low, 127),
+                9 => z.root = shifted(z.root, keys, 0, 127),
+                10 => {
+                    let by = if fine { 1 } else { 5 };
+                    z.cents = (z.cents as i32 + by * d).clamp(-1200, 1200) as i16;
+                }
+                11 => z.turn = shifted(z.turn, keys, 0, 16),
+                12 => z.soft = shifted(z.soft, if fine { d } else { 8 * d }, 1, z.loud),
+                13 => z.loud = shifted(z.loud, if fine { d } else { 8 * d }, z.soft, 127),
+                14 => {
+                    let by = if fine { 0.1 } else { 1. };
+                    z.gain = ((z.gain + by * d as f32) * 10.).round().clamp(-600., 240.) / 10.;
+                }
+                15 => z.pan = ((z.pan * 100. + 5. * d as f32).round() / 100.).clamp(-1., 1.),
+                16 => {
+                    let most = z.repeat.map_or(z.end - 1, |r| r.0);
+                    z.start = moved(z.start, 0, most);
+                }
+                17 => {
+                    let least = z.repeat.map_or(z.start + 1, |r| r.1);
+                    z.end = moved(z.end, least, all);
+                }
+                18 => {
+                    z.repeat = match z.repeat {
+                        Some(_) => None,
+                        None => {
+                            let len = z.end - z.start;
+                            Some((z.start + len / 2, z.end))
+                        }
+                    }
+                }
+                22 => z.once = !z.once,
+                _ => {
+                    let (a, b) = z.repeat.context("Turn the loop on first")?;
+                    match i {
+                        19 => z.repeat = Some((moved(a, z.start, b.saturating_sub(64)), b)),
+                        20 => z.repeat = Some((a, moved(b, a + 64, z.end))),
+                        _ => z.fade = moved(z.fade, 0, Zone::room(z.start, a, b)),
+                    }
+                }
+            }
+            // A loop never fades over more than it has.
+            z.fade = z
+                .repeat
+                .map_or(0, |(a, b)| z.fade.min(Zone::room(z.start, a, b)));
+            Ok(())
+        })
+    }
+    fn inst_presets(&mut self, i: usize, d: i32, dir: &Path) -> Result<()> {
+        let s = self.inst().context("Control changed")?;
+        let (patch, bank) = (s.patch.clone(), s.bank.clone());
+        let all = factory(patch.kind);
+        let slot = self.midi.inst.slot % SLOTS;
+        if i == 2 {
+            let mut plain = Patch::new(patch.kind);
+            plain.name = "Defaults".into();
+            return self.inst_load(plain);
+        }
+        if let Some(f) = all.get(i - 4) {
+            return self.inst_load(f.clone());
+        }
+        match i - 4 - all.len() {
+            0 => self.midi.inst.slot = cycle(slot, SLOTS, d),
+            1 => {
+                store(dir, slot, &patch, &bank)?;
+                self.status = "Saved in ~/Music/TrackCraft/Skia/Instruments".into();
+            }
+            2 => {
+                let (mut patch, own) = recall(dir, slot)?;
+                self.midi.inst.last = None;
+                if patch.name.is_empty() {
+                    patch.name = format!("Slot {}", slot + 1);
+                }
+                self.inst_edit("Sound loaded", |seq, bank| {
+                    seq.play_with(patch);
+                    *bank = own;
+                    Ok(())
+                })?;
+                let pages = Page::all(self.inst().context("Control changed")?.patch.kind);
+                self.midi.inst.page = pages.len() - 1;
+            }
+            _ => {
+                self.midi.inst.slot = (0..SLOTS)
+                    .map(|n| (slot + n) % SLOTS)
+                    .find(|&s| !used(dir, s))
+                    .context("Every slot is in use")?;
+            }
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------- samples
+
+    fn inst_browse(&mut self, target: Target) -> Result<()> {
+        ensure!(!self.midi.inst.loading(), "Wait for the last samples");
+        let page = self.midi.inst.page;
+        let start = home()?.join("Music");
+        let start = if start.is_dir() { start } else { home()? };
+        self.browse(start)?;
+        (self.midi.inst.wants, self.midi.inst.page) = (Some(target), page);
+        self.status = match target {
+            Target::Pad(i) => format!("Choose a sample for pad {}", i + 1),
+            Target::Zones => "Choose a sample to add".into(),
+            Target::Folder => "Choose any sample. Its whole folder is loaded".into(),
+        };
+        Ok(())
+    }
+    /// Take a file for the instrument, if one of its pages asked for it or is
+    /// in front. A sample dropped on a pad goes there.
+    pub(in crate::studio) fn inst_takes(&mut self, path: &Path) -> Result<bool> {
+        let wants = self.midi.inst.wants.take();
+        let picked = wants.filter(|_| self.panel.browser.is_some());
+        let target = match (picked, self.inst().map(|s| (s.page, s.pad))) {
+            (Some(t), _) => t,
+            (None, Some((Page::Pads, pad))) => match self.hover {
+                Some(Action::Cell(i)) if i < PADS => Target::Pad(i),
+                _ => Target::Pad(pad),
+            },
+            (None, Some((Page::Zones, _))) => Target::Zones,
+            _ => return Ok(false),
+        };
+        let folder = path.is_dir() && !matches!(target, Target::Pad(_));
+        if !audio_file(path) && !folder {
+            return Ok(false);
+        }
+        ensure!(!self.midi.inst.loading(), "Wait for the last samples");
+        let target = if path.is_dir() {
+            Target::Folder
+        } else {
+            target
+        };
+        let file = path.to_owned();
+        self.midi.inst.job = Some(Job {
+            worker: std::thread::spawn(move || decode(&file, target)),
+            target,
+            track: self.now.track,
+        });
+        if picked.is_some() {
+            self.panel.browser = None;
+            self.panel.focus = None;
+            self.panel.tools.clear();
+            self.tab = Tab::Tools(3);
+        }
+        self.midi.inst.open = true;
+        self.status = "Loading samples…".into();
+        Ok(true)
+    }
+    pub(super) fn inst_tick(&mut self) -> Result<()> {
+        let done = |j: &Job| j.worker.is_finished();
+        if self.drag.is_some() || !self.midi.inst.job.as_ref().is_some_and(done) {
+            return Ok(());
+        }
+        let Some(job) = self.midi.inst.job.take() else {
+            return Ok(());
+        };
+        let loaded = job.worker.join();
+        let (loaded, failed) = loaded.map_err(|_| anyhow::anyhow!("Sample loader stopped"))??;
+        let kind = |a: &Self| {
+            let t = a.now.session.tracks.get(job.track)?;
+            t.lane.sequence.as_ref()?.patch.as_ref().map(|p| p.kind)
+        };
+        let wanted = match job.target {
+            Target::Pad(_) => Kind::Drums,
+            _ => Kind::Sampler,
+        };
+        ensure!(
+            kind(self) == Some(wanted),
+            "The instrument changed while samples were loading"
+        );
+        self.now.track = job.track;
+        self.now.clip = 0;
+        let count = loaded.len();
+        self.midi.inst.last = None;
+        match job.target {
+            Target::Pad(pad) => {
+                self.inst_edit("", |seq, bank| {
+                    let p = seq.patch.as_deref_mut().context("Choose an instrument")?;
+                    let (name, media) = loaded.into_iter().next().context("No sample")?;
+                    let at = |i: usize| crate::audio::instruments::pad_place(pad, i);
+                    // The whole sample, open and as it was recorded.
+                    for (i, x) in [
+                        (0, SAMPLE as f32),
+                        (1, 0.),
+                        (2, 1e9),
+                        (3, 100.),
+                        (4, 0.),
+                        (11, 0.),
+                    ] {
+                        p.put(at(i), x);
+                    }
+                    *p.pad_mut(pad) = crate::audio::instruments::Pad {
+                        name,
+                        sample: Some(bank.len() as u16),
+                    };
+                    bank.push(media);
+                    Ok(())
+                })?;
+                self.midi.inst.pad = pad;
+                self.status = format!("Sample on pad {}", pad + 1);
+            }
+            target => {
+                let all = target == Target::Folder;
+                self.patch_edit("", |p, bank| add_zones(p, bank, loaded, all))?;
+                let zones = self.inst().map_or(0, |s| s.patch.zones.len());
+                self.midi.inst.zone = zones.saturating_sub(count);
+                self.status = format!("{} added", plural(count, "sample"));
+            }
+        }
+        if failed > 0 {
+            self.status += &format!("   •   {} could not be read", plural(failed, "file"));
+        }
+        Ok(())
+    }
+    /// The selected clip as a new sampler track, whatever its length.
+    pub(super) fn inst_from_clip(&mut self) -> Result<()> {
+        self.now.session.written(self.now.track)?;
+        let track = &self.now.session.tracks[self.now.track];
+        let media = track.sample(self.now.clip)?;
+        let name = track.lane.name.clone();
+        let mut seq = Sequence::new(self.now.session.section(self.cursor).bpm, 1);
+        let mut patch = factory(Kind::Sampler).swap_remove(0);
+        patch.zones = vec![Zone::new(short(&name), 0, media.frames, 60)];
+        seq.play_with(patch);
+        let name = short_name(&format!("Sampler {name}"));
+        let t = session::sequence::instrument_track(name, seq, 0, vec![media])?;
+        self.add_track(t)?;
+        self.midi.last = None;
+        self.status = "Sampler added. C4 plays the clip at its original pitch".into();
+        Ok(())
+    }
+}
+fn short(name: &str) -> String {
+    if name.is_empty() {
+        return "Own".into();
+    }
+    name.chars().take(15).collect()
+}
+fn show_key(key: u8) -> String {
+    key_name(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn patch(a: &Studio) -> &Patch {
+        let t = &a.now.session.tracks[a.now.track];
+        t.lane.sequence.as_ref().unwrap().patch.as_ref().unwrap()
+    }
+    /// A track with two notes on one kind of instrument, with its pages open.
+    fn studio(kind: Kind) -> Result<Studio> {
+        let mut a = Studio::new(None)?;
+        a.midi_tool(0, 1)?;
+        a.midi_edit("Notes", |s| {
+            s.toggle(0, 36, 240, 100)?;
+            s.toggle(480, 60, 480, 80)?;
+            Ok(())
+        })?;
+        while a.now.session.tracks[a.now.track]
+            .sequence()?
+            .patch
+            .is_none_or(|p| p.kind != kind)
+        {
+            a.inst_next(1)?;
+        }
+        a.midi.roll.audition = false;
+        a.open_instrument()?;
+        Ok(a)
+    }
+    fn find(a: &Studio, label: &str) -> usize {
+        let tools = a.midi_tools();
+        let i = tools.iter().position(|t| t.label == label);
+        i.unwrap_or_else(|| panic!("no {label}"))
+    }
+    fn open(a: &mut Studio, name: &str) {
+        let kind = patch(a).kind;
+        let all = Page::all(kind);
+        a.midi.inst.page = all.iter().position(|p| p.name(kind) == name).unwrap();
+    }
+    fn finish(a: &mut Studio) -> Result<()> {
+        while a.midi.inst.loading() {
+            a.inst_tick()?;
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok(())
+    }
+    fn samples(dir: &Path, names: &[&str]) -> Result<()> {
+        for (i, name) in names.iter().enumerate() {
+            let data: Vec<f32> = (0..4_800)
+                .map(|n| ((n / (10 + i)) % 2) as f32 * 0.4)
+                .collect();
+            let media = bank::keep(&data)?;
+            std::fs::copy(&media.path, dir.join(name))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_page_fits_and_every_control_is_safe() -> Result<()> {
+        for kind in Kind::ALL {
+            let mut a = studio(kind)?;
+            let mut seen = std::collections::HashSet::new();
+            for page in 0..Page::all(kind).len() {
+                a.midi.inst.page = page;
+                let tools = a.midi_tools();
+                let shown = a.inst().unwrap().page;
+                assert_eq!(tools[0].value, shown.name(kind));
+                let mut cards = vec![];
+                for t in &tools {
+                    if cards.last() != Some(&t.group) {
+                        cards.push(t.group);
+                    }
+                    assert!(t.label.chars().count() <= 16, "{}", t.label);
+                    assert!(t.value.chars().count() <= 15, "{}: {}", t.label, t.value);
+                    let rows = tools.iter().filter(|o| o.group == t.group).count();
+                    assert!(rows <= 6, "{kind:?} {}", t.group);
+                }
+                let mut unique = cards.clone();
+                unique.sort_unstable();
+                unique.dedup();
+                assert!(cards.len() <= 5 && unique.len() == cards.len(), "{cards:?}");
+                if let Page::Settings(_) = shown {
+                    seen.extend(a.inst_params(a.inst().unwrap()));
+                }
+                for (i, t) in tools.iter().enumerate() {
+                    // Files are tested against private folders.
+                    let files = shown == Page::Presets && ["Save", "Load"].contains(&&*t.label);
+                    let browse = ["Load sample", "Add sample", "Add folder"].contains(&&*t.label);
+                    if files || (browse && i > 0) || i == 1 {
+                        continue;
+                    }
+                    for d in [1, -1, -1] {
+                        a.midi.inst.page = page;
+                        let _ = a.midi_tool(i, d);
+                        let seq = a.now.session.tracks[a.now.track].sequence()?;
+                        assert_eq!(seq.patch.unwrap().kind, kind, "{}", t.label);
+                    }
+                }
+            }
+            // Every setting has its place on one of the pages.
+            if kind != Kind::Drums {
+                assert_eq!(seen.len(), kind.layout().len(), "{kind:?}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn f4_steps_through_every_instrument_and_keeps_the_notes() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        a.action(Action::Tab(Tab::Tools(3)))?;
+        let notes = a.now.session.tracks[0].sequence()?.notes;
+        let mut names = vec![];
+        for _ in 0..2 + Kind::ALL.len() {
+            a.midi_tool(8, 1)?;
+            let tools = a.midi_tools();
+            assert_eq!(tools.len(), 20);
+            names.push(tools[8].value.clone());
+            assert_eq!(a.now.session.tracks[0].sequence()?.notes, notes);
+        }
+        assert_eq!(names[0], "Drums");
+        assert_eq!(names.last().unwrap(), "Synth");
+        assert!(names.contains(&"FM synth".into()) && names.contains(&"Drum machine".into()));
+        // Pages open for the collection only, and F4 closes them.
+        assert!(a.open_instrument().is_err());
+        a.midi_tool(8, -1)?;
+        a.midi_tool(8, -1)?;
+        assert_eq!(patch(&a).kind, Kind::Sampler);
+        a.midi_tool(8, -1)?;
+        let first = patch(&a).name.clone();
+        a.midi_tool(10, 1)?;
+        assert_ne!(patch(&a).name, first);
+        a.midi_tool(9, 1)?;
+        assert!(a.inst().is_some());
+        a.action(Action::Tab(Tab::Tools(3)))?;
+        assert!(a.inst().is_none());
+        // Undo walks all the way back.
+        while !a.undo.is_empty() {
+            a.action(Undo)?;
+        }
+        assert!(a.now.session.tracks[0].lane.sequence.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn turning_one_knob_is_one_undo_step() -> Result<()> {
+        let mut a = studio(Kind::Polysynth)?;
+        open(&mut a, "Filter");
+        let steps = a.undo.len();
+        let i = find(&a, "Cutoff");
+        let first = patch(&a).get("filter.cutoff").unwrap();
+        for _ in 0..5 {
+            a.midi_tool(i, -1)?;
+        }
+        assert_eq!(a.undo.len(), steps + 1);
+        let low = patch(&a).get("filter.cutoff").unwrap();
+        assert!(low < first / 2. && a.status.contains("Cutoff"));
+        // Ctrl makes a small step. Another knob starts another undo step.
+        a.modifiers(false, true, false);
+        a.midi_tool(i, 1)?;
+        let fine = patch(&a).get("filter.cutoff").unwrap();
+        assert!((fine / low - 1.0595).abs() < 0.01);
+        a.modifiers(false, false, false);
+        a.midi_tool(find(&a, "Resonance"), 1)?;
+        assert_eq!(a.undo.len(), steps + 2);
+        a.action(Undo)?;
+        a.action(Undo)?;
+        assert_eq!(patch(&a).get("filter.cutoff"), Some(first));
+        Ok(())
+    }
+
+    #[test]
+    fn sounds_are_kept_in_numbered_slots_with_their_samples() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (files, slots) = (dir.path().join("in"), dir.path().join("slots"));
+        std::fs::create_dir(&files)?;
+        samples(&files, &["Bell C3.wav", "Bell C4.wav"])?;
+        let mut a = studio(Kind::Fm)?;
+        open(&mut a, "Presets");
+        let count = factory(Kind::Fm).len();
+        let (slot, save, load, next) = (4 + count, 5 + count, 6 + count, 7 + count);
+        a.midi_tool(6, 1)?;
+        let sound = patch(&a).clone();
+        assert_eq!(sound.name, factory(Kind::Fm)[2].name);
+        a.inst_presets(save, 1, &slots)?;
+        assert!(
+            a.inst_presets(save, 1, &slots).is_err(),
+            "slots are not replaced"
+        );
+        a.midi_tool(2, 1)?;
+        assert_ne!(patch(&a), &sound);
+        a.inst_presets(load, 1, &slots)?;
+        assert_eq!(patch(&a), &sound);
+        a.inst_presets(next, 1, &slots)?;
+        assert_eq!(a.midi.inst.slot, 1);
+        assert!(a.inst_presets(load, 1, &slots).is_err());
+
+        // A sampler takes its samples along, onto any other instrument.
+        let mut b = studio(Kind::Sampler)?;
+        assert!(b.inst_takes(&files.join("Bell C4.wav"))?);
+        finish(&mut b)?;
+        b.midi.inst.job = None;
+        assert_eq!(patch(&b).zones[0].root, 60);
+        assert!(b.inst_takes(&files)?);
+        finish(&mut b)?;
+        let zones = patch(&b).zones.clone();
+        assert_eq!((zones.len(), zones[0].root, zones[0].high), (2, 48, 54));
+        open(&mut b, "Presets");
+        b.midi.inst.slot = 1;
+        let save = 5 + factory(Kind::Sampler).len();
+        b.inst_presets(save, 1, &slots)?;
+        a.inst_presets(load, 1, &slots)?;
+        assert_eq!(patch(&a).zones, zones);
+        assert_eq!(a.now.session.tracks[a.now.track].bank.len(), 2);
+        a.midi.inst.slot = 0;
+        std::fs::write(
+            slot_paths(&slots, 2)[0].clone(),
+            "{\"kind\":\"Fm\",\"values\":{\"x\":1}}",
+        )?;
+        assert!(recall(&slots, 2).is_err());
+        assert_eq!(slot, save - 1 + count - factory(Kind::Sampler).len());
+        Ok(())
+    }
+
+    #[test]
+    fn samples_land_on_the_pad_under_the_pointer_or_the_chosen_one() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        samples(dir.path(), &["Clang.wav", "Thud.wav"])?;
+        let mut a = studio(Kind::Drums)?;
+        a.midi_tool(find(&a, "Pad"), 1)?;
+        a.midi_tool(find(&a, "Pad"), 1)?;
+        a.drop_file(&dir.path().join("Clang.wav"))?;
+        finish(&mut a)?;
+        assert_eq!(patch(&a).pad_name(2).unwrap(), "Clang");
+        assert_eq!(a.midi_tools()[find(&a, "Sound")].value, "Sample");
+        a.hover = Some(Action::Cell(7));
+        a.drop_file(&dir.path().join("Thud.wav"))?;
+        finish(&mut a)?;
+        assert_eq!(patch(&a).pad_name(7).unwrap(), "Thud");
+        let bank = |a: &Studio| a.now.session.tracks[a.now.track].bank.len();
+        assert_eq!((a.midi.inst.pad, bank(&a)), (7, 2));
+        // With keys: open the browser, choose the file, and come back.
+        a.hover = None;
+        a.midi_tool(find(&a, "Pad"), 1)?;
+        a.midi.inst.wants = Some(Target::Pad(8));
+        let wants = a.midi.inst.wants;
+        a.browse(dir.path().to_owned())?;
+        a.midi.inst.wants = wants;
+        a.refresh_tools(800.);
+        a.action(Tool(4))?;
+        finish(&mut a)?;
+        assert_eq!(patch(&a).pad_name(8).unwrap(), "Clang");
+        assert!(a.inst().is_some() && a.panel.browser.is_none());
+        // Clearing the pads drops their samples. Undo brings them back.
+        for pad in [2, 7, 8] {
+            a.inst_cell(pad)?;
+            a.midi_tool(find(&a, "Clear pad"), 1)?;
+        }
+        assert_eq!((bank(&a), patch(&a).pad_name(7)), (0, None));
+        a.action(Undo)?;
+        assert_eq!(bank(&a), 1);
+        // Other files, and other pages, go on to the arrangement.
+        let tracks = a.now.session.tracks.len();
+        a.action(Action::Tab(Tab::Tools(0)))?;
+        a.drop_file(&dir.path().join("Thud.wav"))?;
+        assert_eq!(a.now.session.tracks.len(), tracks + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn zones_are_edited_within_their_sample() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        samples(dir.path(), &["a.wav", "b.wav", "c.wav"])?;
+        let mut a = studio(Kind::Sampler)?;
+        assert!(a.midi_tool(find(&a, "Root key"), 1).is_err());
+        a.drop_file(&dir.path().join("a.wav"))?;
+        finish(&mut a)?;
+        a.drop_file(&dir.path().join("b.wav"))?;
+        finish(&mut a)?;
+        assert_eq!(a.midi.inst.zone, 1);
+        let turn = |a: &mut Studio, label: &str, times: i32| -> Result<()> {
+            for _ in 0..times.abs() {
+                a.midi_tool(find(a, label), times.signum())?;
+            }
+            Ok(())
+        };
+        turn(&mut a, "Loop", 1)?;
+        turn(&mut a, "Crossfade", 200)?;
+        turn(&mut a, "Loop start", -60)?;
+        turn(&mut a, "Loop end", -10)?;
+        turn(&mut a, "Start", 5)?;
+        turn(&mut a, "End", -80)?;
+        turn(&mut a, "Highest key", 4)?;
+        turn(&mut a, "Softest", 3)?;
+        turn(&mut a, "Takes turns", 2)?;
+        turn(&mut a, "Gain", -6)?;
+        turn(&mut a, "Pan", 30)?;
+        let z = patch(&a).zones[1].clone();
+        assert!(z.valid() && z.repeat.is_some());
+        assert_eq!((z.soft, z.turn, z.gain, z.pan), (25, 2, -6., 1.));
+        let (start, end) = z.repeat.unwrap();
+        assert!(z.start <= start && end <= z.end && z.end <= 2_400);
+        a.midi_tool(find(&a, "Remove zone"), 1)?;
+        assert_eq!(patch(&a).zones.len(), 1);
+        assert_eq!(a.now.session.tracks[a.now.track].bank.len(), 1);
+        // The whole folder replaces what was there.
+        a.drop_file(dir.path())?;
+        finish(&mut a)?;
+        assert_eq!(patch(&a).zones.len(), 3);
+        let path = dir.path().join("zones.tcs");
+        a.now.session.save(&path, false)?;
+        let b = Studio::new(Some(&path))?;
+        let track = b.now.session.tracks.last().unwrap();
+        assert_eq!(track.sequence()?.patch.unwrap().zones, patch(&a).zones);
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_clip_becomes_a_sampler_without_being_cut() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        let long = session::create("Long".into(), |w| {
+            (0..RATE * 45 * 2).try_for_each(|i| Ok(w.write_sample((i % 97) as f32 / 200.)?))
+        })?;
+        a.add_track(long)?;
+        a.midi_tool(8, 1)?;
+        let p = patch(&a);
+        assert_eq!((p.kind, p.zones[0].end), (Kind::Sampler, RATE as u64 * 45));
+        Ok(())
+    }
+
+    #[test]
+    fn note_detail_reaches_timbre_and_pressure() -> Result<()> {
+        let mut a = studio(Kind::Polysynth)?;
+        a.action(Action::Tab(Tab::Tools(3)))?;
+        a.midi_tool(0, -1)?;
+        assert_eq!(a.midi_tools().len(), 16);
+        a.midi_tool(12, 1)?;
+        a.midi_tool(13, 1)?;
+        let x = a.now.session.tracks[a.now.track].sequence()?.notes[0].expression;
+        assert_eq!((x.timbre, x.touch), (10, 10));
+        a.midi_tool(14, 1)?;
+        assert!(a.inst().is_some());
+        Ok(())
+    }
+}

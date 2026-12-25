@@ -2,7 +2,9 @@
 //! Drawbar organ: nine sines for each key, percussion on the first key of a
 //! phrase, key click, a scanner that bends and doubles, and a turning speaker.
 use super::{
-    dsp::{increment, lerp, read, soften, step, tables, Adsr, Decay, Env, Lfo, Noise, Slow, FS, TICK},
+    dsp::{
+        increment, lerp, read, soften, step, tables, Adsr, Decay, Env, Lfo, Noise, Slow, FS, TICK,
+    },
     params::*,
     voices::{Mods, Rules, Sound as Voice, Start},
     Program,
@@ -132,7 +134,11 @@ impl Set {
         self.click_off = r.share();
         let turns = [0., 0.8, 6.7][r.index().min(2)];
         self.turning.rate = turns / FS;
-        self.depth = if turns > 0. { r.share() } else { r.share() * 0. };
+        self.depth = if turns > 0. {
+            r.share()
+        } else {
+            r.share() * 0.
+        };
         self.vibrato = r.share();
         self.scanner.rate = r.raw() / FS;
         self.chorus = r.share();

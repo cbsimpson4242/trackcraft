@@ -152,11 +152,9 @@ impl Param {
                 (1000., 100., 10.),
                 (1e9, 500., 100.),
             ]),
-            Unit::Hertz if self.max <= 100. => grid(&[
-                (1., 0.1, 0.01),
-                (10., 0.5, 0.1),
-                (1e9, 2., 0.5),
-            ]),
+            Unit::Hertz if self.max <= 100. => {
+                grid(&[(1., 0.1, 0.01), (10., 0.5, 0.1), (1e9, 2., 0.5)])
+            }
             // A quarter of an octave, or a semitone.
             Unit::Hertz => {
                 let next = value * (d / if fine { 12. } else { 4. }).exp2();
@@ -276,19 +274,7 @@ pub const FILTER: &[Param] = &[
     octaves("envelope", "Envelope", 1.5),
 ];
 /// Note lengths a slow oscillator can follow, in quarter notes.
-const BEATS: [f32; 11] = [
-    0.,
-    16.,
-    8.,
-    4.,
-    2.,
-    1.,
-    0.5,
-    1. / 3.,
-    0.25,
-    1. / 6.,
-    0.125,
-];
+const BEATS: [f32; 11] = [0., 16., 8., 4., 2., 1., 0.5, 1. / 3., 0.25, 1. / 6., 0.125];
 const CLOCKS: &[&str] = &[
     "Free", "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/8 T", "1/16", "1/16 T", "1/32",
 ];

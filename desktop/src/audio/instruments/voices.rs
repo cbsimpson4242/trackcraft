@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Voice allocation and the part of a voice that all instruments share.
 use super::{
-    analog, classic,
+    analog, classic, drums,
     dsp::{hash, lerp, TICK},
-    drums, operators, organ, sampler, Program, Set,
+    operators, organ, sampler, Program, Set,
 };
 use crate::session::{notefx::Cue, sequence::Expression};
 
@@ -537,7 +537,11 @@ impl Program {
         self.kind.is_some()
             && self.kind == o.kind
             && self.waves.len() == o.waves.len()
-            && self.waves.iter().zip(&o.waves).all(|(a, b)| a.len() == b.len())
+            && self
+                .waves
+                .iter()
+                .zip(&o.waves)
+                .all(|(a, b)| a.len() == b.len())
             && sizes(self) == sizes(o)
     }
     /// One voice can carry a whole phrase.

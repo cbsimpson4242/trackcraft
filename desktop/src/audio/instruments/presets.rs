@@ -6,6 +6,7 @@ use super::{
 };
 
 type Values = &'static [(&'static str, f32)];
+#[rustfmt::skip]
 const POLYSYNTH: &[(&str, Values)] = &[
     ("Warm pad", &[
         ("osc1.level", 60.), ("osc2.level", 60.), ("osc2.fine", 8.), ("osc2.shape", 300.), ("osc2.width", 35.),
@@ -43,6 +44,7 @@ const POLYSYNTH: &[(&str, Values)] = &[
         ("filter.envelope", 0.), ("lfo1.shape", 6.), ("lfo1.rate", 0.4), ("lfo1.restart", 0.), ("lfo1_to.cutoff", 1.), ("amp_env.attack", 400.), ("amp_env.release", 1500.), ("out.level", 3.),
     ]),
 ];
+#[rustfmt::skip]
 const FM: &[(&str, Values)] = &[
     ("Electric piano", &[
         ("op1_env.decay", 2600.), ("op1_env.sustain", 0.), ("op2.ratio", 1.), ("op2_env.decay", 1500.), ("op2_env.sustain", 0.), ("to1.from2", 32.),
@@ -70,6 +72,7 @@ const FM: &[(&str, Values)] = &[
         ("op3.ratio", 2.), ("op3.out", 30.), ("op3_env.attack", 800.), ("op3_env.sustain", 80.), ("op3_env.release", 900.), ("lfo1.rate", 0.2), ("lfo1_to.depth", 40.),
     ]),
 ];
+#[rustfmt::skip]
 const WAVETABLE: &[(&str, Values)] = &[
     ("Moving pad", &[
         ("osc1.position", 20.), ("osc2.level", 60.), ("osc2.table", 3.), ("osc2.position", 30.), ("unison.voices", 3.), ("unison.detune", 12.),
@@ -96,6 +99,7 @@ const WAVETABLE: &[(&str, Values)] = &[
         ("osc1.table", 7.), ("osc1.position", 60.), ("voice.mode", 2.), ("voice.glide", 70.), ("lfo2.rate", 5.2), ("lfo2.fade", 500.), ("lfo2_to.pitch", 0.25), ("filter.cutoff", 6000.),
     ]),
 ];
+#[rustfmt::skip]
 const PHASE: &[(&str, Values)] = &[
     ("Bright strings", &[
         ("op1_bend.bend", 85.), ("op2.out", 70.), ("op2.fine", 9.), ("op2_bend.shape", 1.), ("op2_bend.bend", 80.), ("bend_env.sustain", 70.), ("op1_env.attack", 180.), ("op2_env.attack", 180.),
@@ -116,6 +120,7 @@ const PHASE: &[(&str, Values)] = &[
         ("op2.ratio", 1.), ("op2.out", 40.), ("op2_bend.shape", 1.),
     ]),
 ];
+#[rustfmt::skip]
 const ORGAN: &[(&str, Values)] = &[
     ("Full drawbars", &[
         ("low.bar4", 8.), ("low.bar2_2", 8.), ("high.bar2", 8.), ("high.bar1_3", 8.), ("high.bar1_1", 8.), ("high.bar1", 8.), ("speaker.speed", 2.), ("out.level", -10.), ("out.drive", 25.),
@@ -130,6 +135,7 @@ const ORGAN: &[(&str, Values)] = &[
         ("keys.attack", 60.), ("keys.release", 350.), ("percussion.click", 0.), ("percussion.click_off", 0.), ("out.drive", 0.),
     ]),
 ];
+#[rustfmt::skip]
 const SAMPLER: &[(&str, Values)] = &[
     ("Plain", &[]),
     ("Soft keys", &[("filter.cutoff", 3000.), ("filter.envelope", 1.), ("filter_env.decay", 900.), ("amp_env.release", 350.)]),
@@ -170,34 +176,160 @@ const STUDIO: [Row; 16] = [
     ("Rim", PERC, 7., 60., [40., 70., 40., 0.], -4., 10., 0.),
     ("Snare", SNARE, 0., 260., [60., 45., 50., 10.], -1., 0., 0.),
     ("Clap", CLAP, 0., 240., [50., 40., 50., 40.], -3., 0., 0.),
-    ("Snare 2", SNARE, 3., 180., [75., 65., 30., 20.], -2., 0., 0.),
-    ("Low tom", TOM, -5., 520., [40., 40., 25., 0.], -2., -30., 0.),
-    ("Closed hat", HAT, 0., 70., [45., 60., 40., 20.], -7., 15., 1.),
+    (
+        "Snare 2",
+        SNARE,
+        3.,
+        180.,
+        [75., 65., 30., 20.],
+        -2.,
+        0.,
+        0.,
+    ),
+    (
+        "Low tom",
+        TOM,
+        -5.,
+        520.,
+        [40., 40., 25., 0.],
+        -2.,
+        -30.,
+        0.,
+    ),
+    (
+        "Closed hat",
+        HAT,
+        0.,
+        70.,
+        [45., 60., 40., 20.],
+        -7.,
+        15.,
+        1.,
+    ),
     ("Mid tom", TOM, 0., 460., [40., 40., 25., 0.], -2., -10., 0.),
-    ("Pedal hat", HAT, -1., 45., [45., 50., 20., 20.], -9., 15., 1.),
+    (
+        "Pedal hat",
+        HAT,
+        -1.,
+        45.,
+        [45., 50., 20., 20.],
+        -9.,
+        15.,
+        1.,
+    ),
     ("High tom", TOM, 5., 400., [40., 40., 25., 0.], -2., 10., 0.),
-    ("Open hat", HAT, 0., 620., [50., 60., 35., 30.], -8., 15., 1.),
-    ("Low conga", TOM, 9., 260., [15., 20., 45., 0.], -4., -20., 0.),
-    ("High conga", TOM, 14., 220., [15., 20., 45., 0.], -4., 20., 0.),
-    ("Crash", CYMBAL, 0., 2600., [55., 40., 60., 60.], -9., -25., 0.),
+    (
+        "Open hat",
+        HAT,
+        0.,
+        620.,
+        [50., 60., 35., 30.],
+        -8.,
+        15.,
+        1.,
+    ),
+    (
+        "Low conga",
+        TOM,
+        9.,
+        260.,
+        [15., 20., 45., 0.],
+        -4.,
+        -20.,
+        0.,
+    ),
+    (
+        "High conga",
+        TOM,
+        14.,
+        220.,
+        [15., 20., 45., 0.],
+        -4.,
+        20.,
+        0.,
+    ),
+    (
+        "Crash",
+        CYMBAL,
+        0.,
+        2600.,
+        [55., 40., 60., 60.],
+        -9.,
+        -25.,
+        0.,
+    ),
     ("Clave", PERC, 12., 90., [70., 40., 10., 0.], -5., 25., 0.),
-    ("Ride", CYMBAL, 5., 1800., [75., 60., 25., 40.], -11., 30., 0.),
+    (
+        "Ride",
+        CYMBAL,
+        5.,
+        1800.,
+        [75., 60., 25., 40.],
+        -11.,
+        30.,
+        0.,
+    ),
 ];
 const MACHINE: [Row; 16] = [
-    ("Long kick", KICK, -3., 1100., [35., 25., 15., 0.], 0., 0., 0.),
+    (
+        "Long kick",
+        KICK,
+        -3.,
+        1100.,
+        [35., 25., 15., 0.],
+        0.,
+        0.,
+        0.,
+    ),
     ("Rim", PERC, 12., 40., [30., 80., 30., 10.], -5., 0., 0.),
     ("Snare", SNARE, -2., 200., [45., 30., 60., 0.], -1., 0., 0.),
     ("Clap", CLAP, 0., 380., [60., 45., 80., 20.], -3., 0., 0.),
     ("Snap", SNARE, 5., 110., [85., 80., 20., 0.], -3., 0., 0.),
     ("Low tom", TOM, -7., 700., [25., 60., 0., 0.], -2., -25., 0.),
-    ("Closed hat", HAT, 3., 50., [80., 70., 20., 0.], -8., 10., 1.),
+    (
+        "Closed hat",
+        HAT,
+        3.,
+        50.,
+        [80., 70., 20., 0.],
+        -8.,
+        10.,
+        1.,
+    ),
     ("Mid tom", TOM, -2., 600., [25., 60., 0., 0.], -2., 0., 0.),
     ("Shaker", HAT, 7., 60., [0., 80., 10., 0.], -8., -15., 0.),
     ("High tom", TOM, 4., 500., [25., 60., 0., 0.], -2., 25., 0.),
     ("Open hat", HAT, 3., 480., [80., 70., 20., 0.], -9., 10., 1.),
-    ("Cowbell", COWBELL, 0., 320., [45., 45., 50., 0.], -6., 15., 0.),
-    ("Low bell", COWBELL, -5., 280., [30., 40., 50., 0.], -6., -15., 0.),
-    ("Cymbal", CYMBAL, 3., 2200., [85., 55., 40., 20.], -10., 0., 0.),
+    (
+        "Cowbell",
+        COWBELL,
+        0.,
+        320.,
+        [45., 45., 50., 0.],
+        -6.,
+        15.,
+        0.,
+    ),
+    (
+        "Low bell",
+        COWBELL,
+        -5.,
+        280.,
+        [30., 40., 50., 0.],
+        -6.,
+        -15.,
+        0.,
+    ),
+    (
+        "Cymbal",
+        CYMBAL,
+        3.,
+        2200.,
+        [85., 55., 40., 20.],
+        -10.,
+        0.,
+        0.,
+    ),
     ("Clave", PERC, 16., 70., [80., 20., 0., 0.], -6., 0., 0.),
     ("Click", PERC, 24., 15., [20., 50., 60., 0.], -6., 0., 0.),
 ];
@@ -267,7 +399,11 @@ pub fn factory(kind: Kind) -> Vec<Patch> {
         Kind::Organ => ORGAN,
         Kind::Sampler => SAMPLER,
         Kind::Drums => {
-            return vec![kit("Studio kit", &STUDIO), kit("Machine kit", &MACHINE), classic_kit()]
+            return vec![
+                kit("Studio kit", &STUDIO),
+                kit("Machine kit", &MACHINE),
+                classic_kit(),
+            ]
         }
     };
     let make = |(name, values): &(&str, Values)| {

@@ -80,7 +80,10 @@ impl Zone {
             && self.cents.unsigned_abs() <= 1200
             && self.start < self.end
             && self.repeat.is_none_or(|(a, b)| {
-                self.start <= a && a < b && b <= self.end && self.fade <= Self::room(self.start, a, b)
+                self.start <= a
+                    && a < b
+                    && b <= self.end
+                    && self.fade <= Self::room(self.start, a, b)
             })
             && (-60.0..=24.).contains(&self.gain)
             && (-1.0..=1.).contains(&self.pan)

@@ -3,7 +3,7 @@
 //! the drum synths here, or a sound of the older fixed kit.
 use super::{
     dsp::{
-        hash, level, lerp, read, soften, step, tables, Decay, Filter, Mip, Noise, FS, REACH, TICK,
+        hash, lerp, level, read, soften, step, tables, Decay, Filter, Mip, Noise, FS, REACH, TICK,
     },
     params::*,
     sampler::{Reel, Tape},
@@ -153,13 +153,7 @@ impl Set {
         };
         frames as u64
     }
-    pub fn layers(
-        &self,
-        waves: &[Wave],
-        key: u8,
-        lowest: f32,
-        out: &mut [Layer; LAYERS],
-    ) -> usize {
+    pub fn layers(&self, waves: &[Wave], key: u8, lowest: f32, out: &mut [Layer; LAYERS]) -> usize {
         let Some(pad) = key.checked_sub(self.base).map(usize::from) else {
             return 0;
         };
@@ -273,7 +267,15 @@ impl Voice for Sound {
         let bright = m.timbre * 2.;
         let up = |low: f32, high: f32, t: f32| low * (high / low).powf(t) * bright.exp2();
         let (mode, cutoff, resonance) = match x.engine {
-            SAMPLE => (0, if a >= 0.5 { 20_000. } else { up(200., 20_000., a * 2.) }, 0.),
+            SAMPLE => (
+                0,
+                if a >= 0.5 {
+                    20_000.
+                } else {
+                    up(200., 20_000., a * 2.)
+                },
+                0.,
+            ),
             3 => (3, up(400., 6_000., b), 0.1),
             4 => (3, up(3_000., 12_000., b), 0.15),
             5 => (2, up(600., 2_600., b), 0.35),

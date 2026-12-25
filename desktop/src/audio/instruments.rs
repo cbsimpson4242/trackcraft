@@ -30,6 +30,7 @@ pub mod dsp;
 mod operators;
 mod organ;
 mod params;
+pub mod pictures;
 mod presets;
 mod sampler;
 mod score;
@@ -238,7 +239,9 @@ impl Patch {
         used.sort_unstable();
         used.dedup();
         let place = |i: u16| used.binary_search(&i).unwrap_or(0) as u16;
-        self.zones.iter_mut().for_each(|z| z.sample = place(z.sample));
+        self.zones
+            .iter_mut()
+            .for_each(|z| z.sample = place(z.sample));
         let pads = self.pads.iter_mut().filter_map(|p| p.sample.as_mut());
         pads.for_each(|i| *i = place(*i));
         used

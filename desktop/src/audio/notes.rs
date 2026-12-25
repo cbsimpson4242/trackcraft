@@ -431,8 +431,7 @@ impl Running {
             let (serial, span) = (self.serial, self.material);
             return self.pass.advance(before, |cue: Cue| {
                 let time = (cue.frame + span.from).saturating_sub(span.start);
-                p.events
-                    .push(instruments::Event::of(&cue, serial, time));
+                p.events.push(instruments::Event::of(&cue, serial, time));
             });
         }
         let tone = Tone::new(&p.seq, p.voice, &p.source);

@@ -84,8 +84,7 @@ impl Voice for Sound {
         let tone = set.tone(&p.waves[0]);
         tone.add(&self.strike, self.at, out);
         if self.level != 1. {
-            out.iter_mut()
-                .for_each(|y| *y = y.map(|x| x * self.level));
+            out.iter_mut().for_each(|y| *y = y.map(|x| x * self.level));
         }
         self.at += out.len() as u64;
     }

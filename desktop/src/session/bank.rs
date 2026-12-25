@@ -54,7 +54,16 @@ impl Mapped {
         }
         // SAFETY: a new private mapping of an open file. The file is the
         // session's own scratch copy, which nothing shortens.
-        let base = unsafe { mmap(std::ptr::null_mut(), size, READ, PRIVATE, file.as_raw_fd(), 0) };
+        let base = unsafe {
+            mmap(
+                std::ptr::null_mut(),
+                size,
+                READ,
+                PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
+        };
         if base as isize == -1 || base.is_null() {
             return None;
         }
@@ -122,6 +131,25 @@ pub fn waves(bank: &Bank) -> Result<Vec<Wave>> {
 pub fn load(path: &Path) -> Result<(String, Arc<Media>)> {
     let t = import(path)?;
     Ok((t.lane.name, t.media))
+}
+impl Track {
+    /// A clip as a sample of its own, with its fades, whatever its length.
+    pub fn sample(&self, clip: usize) -> Result<Arc<Media>> {
+        let c = self.lane.clips.get(clip).context("Select a clip")?;
+        ensure!(!c.silent, "Select a clip that is not silenced");
+        const PART: u64 = 1 << 16;
+        let t = create(String::new(), |out| {
+            for from in (0..c.len).step_by(PART as usize) {
+                let at = c.offset + from;
+                let data = sequence::read_frames(&self.media.path, at, PART.min(c.len - from))?;
+                for (i, x) in data.iter().enumerate() {
+                    out.write_sample(x * c.gain(at + i as u64 / 2))?;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(t.media)
+    }
 }
 /// Frames that were made or cut here, interleaved.
 pub fn keep(frames: &[f32]) -> Result<Arc<Media>> {

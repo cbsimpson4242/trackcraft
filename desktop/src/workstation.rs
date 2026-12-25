@@ -84,7 +84,8 @@ fn shortcut(k: K, m: Mod) -> Option<Action> {
         (true, K::I | K::O) => Browse,
         (false, K::R) => Record,
         (false, K::TAB) => Focus(if shift { -1 } else { 1 }),
-        (false, K::RETURN | K::KP_ENTER) => Activate(if shift { -1 } else { 1 }),
+        // Ctrl makes small steps where a page has them.
+        (_, K::RETURN | K::KP_ENTER) => Activate(if shift { -1 } else { 1 }),
         (false, K::F1) => Tab(crate::bridge::Tab::Tools(0)),
         (false, K::F2) => Tab(crate::bridge::Tab::Tools(1)),
         (false, K::F3) => Tab(crate::bridge::Tab::Tools(2)),
@@ -210,6 +211,14 @@ fn roll_key(k: K, m: Mod) -> Option<Key> {
         (false, true, false) if k == K::Q => Quantize(true, true),
         _ => return None,
     })
+}
+/// Where the pointer is in the window, also during a drag from outside.
+fn pointer(w: &Window) -> (f32, f32) {
+    let (mut x, mut y) = (0, 0);
+    // SAFETY: writes two integers. Video is running while a window exists.
+    unsafe { sdl2::sys::SDL_GetGlobalMouseState(&mut x, &mut y) };
+    let (left, top) = w.position();
+    ((x - left) as f32, (y - top) as f32)
 }
 fn can_close(app: &mut Studio, w: &Window) -> bool {
     if app.performing() {
@@ -367,7 +376,12 @@ fn run() -> Result<()> {
                     K::RETURN | K::KP_ENTER if !repeat => app.library_text("\n"),
                     _ => Ok(()),
                 },
-                Event::DropFile { filename, .. } => app.drop_file(Path::new(&filename)),
+                Event::DropFile { filename, .. } => {
+                    // No motion is reported while something is dragged in.
+                    let (x, y) = pointer(&window);
+                    app.motion(x / scale, y / scale);
+                    app.drop_file(Path::new(&filename))
+                }
                 Event::KeyDown {
                     keycode: Some(k),
                     keymod: m,
@@ -390,6 +404,8 @@ fn run() -> Result<()> {
                         app.bounce_track()
                     } else if ctrl && shift && k == K::E {
                         app.open_mastering()
+                    } else if shift && k == K::F4 {
+                        app.open_instrument()
                     } else if ctrl && k == K::F4 {
                         app.open_note_effects()
                     } else if ctrl && k == K::F6 {

@@ -683,9 +683,7 @@ impl<'a> Work<'a> {
     /// Render between two frames, writing samples in order.
     fn run(&self, span: (u64, u64), mut write: impl FnMut(f32) -> Result<()>) -> Result<()> {
         match &self.part {
-            Part::Classic(all) => {
-                synthesize(self.seq, self.voice, self.source, all, span, write)
-            }
+            Part::Classic(all) => synthesize(self.seq, self.voice, self.source, all, span, write),
             Part::Score(p, score) => score.render(p, span, |block| {
                 block.iter().flatten().try_for_each(|x| write(*x))
             }),

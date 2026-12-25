@@ -3,9 +3,7 @@
 //! phase distortion synth. In the second one each operator also bends its own
 //! phase, which turns its sine into brighter shapes.
 use super::{
-    dsp::{
-        hash, increment, lerp, read, step, tables, Adsr, Env, Filter, Lfo, Noise, FS, TICK,
-    },
+    dsp::{hash, increment, lerp, read, step, tables, Adsr, Env, Filter, Lfo, Noise, FS, TICK},
     params::*,
     voices::{Mods, Rules, Sound as Voice, Start},
     Program,
@@ -37,7 +35,14 @@ const fn curve(decay: f32, sustain: f32) -> [Param; 5] {
     ]
 }
 const SHAPES: &[&str] = &[
-    "Sine", "Saw", "Square", "Pulse", "Double sine", "Saw pulse", "Peak", "Trapeze",
+    "Sine",
+    "Saw",
+    "Square",
+    "Pulse",
+    "Double sine",
+    "Saw pulse",
+    "Peak",
+    "Trapeze",
 ];
 const fn bend(shape: usize, depth: f32) -> [Param; 2] {
     [
@@ -395,7 +400,11 @@ impl Voice for Sound {
         for (i, row) in matrix.iter_mut().enumerate() {
             for (j, x) in row.iter_mut().enumerate() {
                 // Feedback past this only makes noise.
-                *x *= if i == j { self.depth.min(1.) * 0.35 } else { self.depth };
+                *x *= if i == j {
+                    self.depth.min(1.) * 0.35
+                } else {
+                    self.depth
+                };
             }
         }
         for (f, y) in out.iter_mut().enumerate() {

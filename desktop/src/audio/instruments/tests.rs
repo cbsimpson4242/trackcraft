@@ -369,7 +369,9 @@ fn filter_follows_its_cutoff_and_drawn_curve() {
             }
             let (dry, wet) = (dry[n / 2..].iter().map(|x| *x as f64), left(&wet[n / 2..]));
             let dry: Vec<f64> = dry.collect();
-            for f in [60., 200., 300., 700., 1_000., 2_500., 5_000., 9_000., 15_000.] {
+            for f in [
+                60., 200., 300., 700., 1_000., 2_500., 5_000., 9_000., 15_000.,
+            ] {
                 // Mean power over a narrow band around f.
                 let (mut before, mut after, mut want) = (0., 0., 0.);
                 for k in -12..=12 {
@@ -479,7 +481,9 @@ fn voices_are_limited_stolen_and_let_go() {
     let second = tone(&x, 440., true).0 / tone(&x, 220., true).0;
     assert!((second - 0.5).abs() < 0.6, "only the harmonics are left");
     // No voice clicks, however it ends.
-    let events: Vec<_> = (0..40).map(|i| on(i * 1_200, i, 40 + i as u8, 100)).collect();
+    let events: Vec<_> = (0..40)
+        .map(|i| on(i * 1_200, i, 40 + i as u8, 100))
+        .collect();
     let p = p.with(&[("osc1.shape", 0.), ("amp_env.attack", 5.)]);
     let x = play(&p, &events, 50_000);
     let jump = x.windows(2).map(|w| (w[1][0] - w[0][0]).abs());
@@ -665,11 +669,16 @@ fn phase_shapes_brighten_and_stay_centred() {
         };
         let (soft, hard) = (sound(0.), sound(100.));
         let high = |x: &[f64]| -> f64 {
-            let all: f64 = (6..40).map(|k| tone(x, 220. * k as f64, true).0.powi(2)).sum();
+            let all: f64 = (6..40)
+                .map(|k| tone(x, 220. * k as f64, true).0.powi(2))
+                .sum();
             all.sqrt()
         };
         if shape > 0 {
-            assert!(high(&hard) > 0.02 && high(&hard) > high(&soft) * 3., "{shape}");
+            assert!(
+                high(&hard) > 0.02 && high(&hard) > high(&soft) * 3.,
+                "{shape}"
+            );
         }
         let mean = hard.iter().sum::<f64>() / hard.len() as f64;
         assert!(mean.abs() < 0.03, "shape {shape} leans to {mean}");
@@ -721,7 +730,11 @@ fn organ_drawbars_percussion_and_click() {
     let click = dull.clone().with(&[("percussion.click", 100.)]);
     let [a, b] = [&dull, &click].map(|p| play(p, &[on(0, 1, 57, 100)], 9_600));
     let gap = |r: std::ops::Range<usize>| {
-        let d: Audio = a[r.clone()].iter().zip(&b[r]).map(|(a, b)| [a[0] - b[0]; 2]).collect();
+        let d: Audio = a[r.clone()]
+            .iter()
+            .zip(&b[r])
+            .map(|(a, b)| [a[0] - b[0]; 2])
+            .collect();
         rms(&d)
     };
     assert!(gap(0..200) > 0.02 && gap(2_400..4_800) < 1e-4);
@@ -769,7 +782,11 @@ fn sampler_picks_zones_by_key_velocity_and_turn() {
         (60, 64, 3),
         (71, 127, 3),
     ] {
-        assert_eq!(heard(&[on(0, 1, key, velocity)]), [want], "{key} {velocity}");
+        assert_eq!(
+            heard(&[on(0, 1, key, velocity)]),
+            [want],
+            "{key} {velocity}"
+        );
     }
     let mut turns = vec![];
     for i in 0..5 {
@@ -789,7 +806,12 @@ fn sampler_plays_exactly_at_the_root_and_cleanly_elsewhere() {
     let source: Vec<f32> = (0..20_000).map(|_| noise.white() * 0.5).collect();
     let mut p = plain(Kind::Sampler).with(&[("amp_env.velocity", 0.)]);
     p.zones = vec![Zone::new("x".into(), 0, 10_000, 60)];
-    let x = live(program(&p, &[source.clone()]), &[on(0, 1, 60, 1)], 12_000, 256);
+    let x = live(
+        program(&p, std::slice::from_ref(&source)),
+        &[on(0, 1, 60, 1)],
+        12_000,
+        256,
+    );
     for i in 100..9_900 {
         assert!((x[i][0] - source[i * 2]).abs() < 1e-5, "{i}");
         assert!((x[i][1] - source[i * 2 + 1]).abs() < 1e-5);
@@ -802,7 +824,7 @@ fn sampler_plays_exactly_at_the_root_and_cleanly_elsewhere() {
     p.zones = vec![Zone::new("x".into(), 0, 200_000, 60)];
     for f in [271., 719., 1_301., 1_999., 3_803.] {
         let e = exactly(f / 1_000. * hertz(60.));
-        let x = live(program(&p, &[sine.clone()]), &[e], 60_000, 256);
+        let x = live(program(&p, std::slice::from_ref(&sine)), &[e], 60_000, 256);
         let clean = strays(&left(&x[1_000..49_000]), f);
         assert!(clean < -65., "{f} Hz: {clean} dB");
     }
@@ -811,7 +833,12 @@ fn sampler_plays_exactly_at_the_root_and_cleanly_elsewhere() {
         .flat_map(|i| [(TAU * 15_000. * i as f64 / RATE as f64).sin() as f32; 2])
         .collect();
     for key in [72, 79, 90] {
-        let x = live(program(&p, &[high.clone()]), &[on(0, 1, key, 127)], 30_000, 256);
+        let x = live(
+            program(&p, std::slice::from_ref(&high)),
+            &[on(0, 1, key, 127)],
+            30_000,
+            256,
+        );
         assert!(decibels(rms(&x[1_000..20_000])) < -50., "key {key}");
     }
 }
@@ -826,7 +853,12 @@ fn loops_come_around_without_a_step() {
     let run = |z: &Zone, p: &mut Patch, key: u8| {
         p.zones = vec![z.clone()];
         let events = [on(0, 1, key, 127), off(100_000, 1)];
-        live(program(p, &[source.clone()]), &events, 120_000, 256)
+        live(
+            program(p, std::slice::from_ref(&source)),
+            &events,
+            120_000,
+            256,
+        )
     };
     // Second differences show a corner that a slow sine cannot have.
     let corner = |x: &[[f32; 2]]| {
@@ -839,7 +871,10 @@ fn loops_come_around_without_a_step() {
     for key in [50, 57, 63] {
         let x = run(&z, &mut p, key);
         let smooth = corner(&x[100..99_000]);
-        assert!(smooth < 0.0012 && bare > 0.01, "key {key}: {smooth}, bare {bare}");
+        assert!(
+            smooth < 0.0012 && bare > 0.01,
+            "key {key}: {smooth}, bare {bare}"
+        );
         // It goes on as long as the key, and through the release.
         assert!(peak(&x[95_000..99_000]) > 0.2 && peak(&x[103_000..104_000]) > 0.01);
         assert_eq!(peak(&x[109_700..]), 0.);
@@ -850,7 +885,12 @@ fn loops_come_around_without_a_step() {
         z.once = once;
         p.zones = vec![z.clone()];
         let events = [on(0, 1, 57, 127), off(4_800, 1)];
-        let x = live(program(p, &[source.clone()]), &events, 60_000, 256);
+        let x = live(
+            program(p, std::slice::from_ref(&source)),
+            &events,
+            60_000,
+            256,
+        );
         (peak(&x[40_000..46_000]), peak(&x[54_000..]))
     };
     let mut q = p.clone();
@@ -876,28 +916,46 @@ fn file_names_lay_out_a_keyboard() {
         ("Vox_Ds4_vel_40_RR2", Some(63), Some(40), Some(2)),
     ] {
         let l = label(name);
-        assert_eq!((l.note, l.velocity, l.turn), (note, velocity, turn), "{name}");
+        assert_eq!(
+            (l.note, l.velocity, l.turn),
+            (note, velocity, turn),
+            "{name}"
+        );
     }
     let files = |names: &[&str]| -> Vec<(String, u64)> {
         names.iter().map(|n| (n.to_string(), 100)).collect()
     };
     // Keys go to the nearest root, layers split velocities, repeats take turns.
     let z = map(&files(&[
-        "P C3 v40", "P C3 v100", "P C4 v40", "P C4 v100", "P C5 rr1", "P C5 rr2",
+        "P C3 v40",
+        "P C3 v100",
+        "P C4 v40",
+        "P C4 v100",
+        "P C5 rr1",
+        "P C5 rr2",
     ]));
     assert_eq!((z[0].low, z[0].high, z[0].root), (0, 54, 48));
     assert_eq!((z[2].low, z[2].high), (55, 66));
     assert_eq!((z[4].low, z[4].high), (67, 127));
-    assert_eq!((z[0].soft, z[0].loud, z[1].soft, z[1].loud), (1, 40, 41, 127));
+    assert_eq!(
+        (z[0].soft, z[0].loud, z[1].soft, z[1].loud),
+        (1, 40, 41, 127)
+    );
     assert_eq!((z[4].turn, z[5].turn, z[0].turn), (1, 2, 0));
     // Counted layers share the range evenly.
     let z = map(&files(&["E2 v1", "E2 v2", "E2 v3", "E2 v4"]));
-    assert_eq!(z.iter().map(|z| z.loud).collect::<Vec<_>>(), [31, 63, 95, 127]);
+    assert_eq!(
+        z.iter().map(|z| z.loud).collect::<Vec<_>>(),
+        [31, 63, 95, 127]
+    );
     // Numbers are keys when there are no names, and not when all agree.
     let z = map(&files(&["Tine 48", "Tine 60", "Tine 72"]));
     assert_eq!((z[1].root, z[1].low, z[1].high), (60, 55, 66));
     let z = map(&files(&["Kick 808", "Snare", "Hat"]));
-    assert_eq!(z.iter().map(|z| (z.low, z.high)).collect::<Vec<_>>(), [(36, 36), (37, 37), (38, 38)]);
+    assert_eq!(
+        z.iter().map(|z| (z.low, z.high)).collect::<Vec<_>>(),
+        [(36, 36), (37, 37), (38, 38)]
+    );
     // Together the zones cover every key, whatever the names.
     let z = map(&files(&["x A1", "x D3", "x G#6"]));
     assert!((0..128).all(|k| z.iter().filter(|z| z.holds(k, 64)).count() == 1));
@@ -963,11 +1021,24 @@ fn every_drum_sounds_different_and_ends() {
 fn pads_play_samples_at_their_pitch() {
     let mut p = Patch::new(Kind::Drums);
     p.pad_mut(3).sample = Some(0);
-    for (id, x) in [("engine", 1.), ("decay", 10_000.), ("a", 100.), ("b", 0.), ("velocity", 0.)] {
+    for (id, x) in [
+        ("engine", 1.),
+        ("decay", 10_000.),
+        ("a", 100.),
+        ("b", 0.),
+        ("velocity", 0.),
+    ] {
         p.set(&format!("pad04.{id}"), x);
     }
     let source = recording(24_000);
-    let hit = |p: &Patch| live(program(p, &[source.clone()]), &[on(0, 1, 39, 5)], 48_000, 256);
+    let hit = |p: &Patch| {
+        live(
+            program(p, std::slice::from_ref(&source)),
+            &[on(0, 1, 39, 5)],
+            48_000,
+            256,
+        )
+    };
     let x = hit(&p);
     assert!((100..20_000).all(|i| (x[i][0] - source[i * 2]).abs() < 1e-5));
     assert_eq!(peak(&x[28_000..]), 0.);
@@ -1017,7 +1088,9 @@ fn notes_follow_their_expression() {
     for lane in [Lane::Pressure, Lane::Timbre] {
         let x = with(&dark, lane, 0., 1., 24_000);
         assert!(rms(&late(&x)) > quiet * 1.8, "{lane:?}");
-        assert!((rms(&x[..1_000]) / rms(&play(&dark, &[on(0, 1, 69, 100)], 1_000)) - 1.).abs() < 0.2);
+        assert!(
+            (rms(&x[..1_000]) / rms(&play(&dark, &[on(0, 1, 69, 100)], 1_000)) - 1.).abs() < 0.2
+        );
     }
     // The same while it sounds: one note bends, and a wheel moves them all.
     let shape = Act::Shape(
@@ -1028,19 +1101,30 @@ fn notes_follow_their_expression() {
             frames: 2_400,
         },
     );
-    let events = [on(0, 1, 69, 100), on(0, 2, 81, 100), event(12_000, 1, shape)];
+    let events = [
+        on(0, 1, 69, 100),
+        on(0, 2, 81, 100),
+        event(12_000, 1, shape),
+    ];
     let x = left(&late(&play(&p, &events, 60_000)));
     assert!(tone(&x, 220., true).0 > 0.1 && tone(&x, 880., true).0 > 0.1);
     let wheel = event(12_000, 0, Act::Channel(Lane::Pitch, 1.));
     let x = left(&late(&play(&p, &[on(0, 1, 69, 100), wheel], 60_000)));
-    assert!(detuning(&x, hertz(71.)).abs() < 0.5, "two semitones by default");
+    assert!(
+        detuning(&x, hertz(71.)).abs() < 0.5,
+        "two semitones by default"
+    );
 }
 
 /// A busy part with every kind of event.
 fn busy(kind: Kind) -> Vec<Event> {
     let mut out = vec![];
     for i in 0..60u64 {
-        let key = if kind == Kind::Drums { 36 + (i * 7 % 16) as u8 } else { 40 + (i * 7 % 36) as u8 };
+        let key = if kind == Kind::Drums {
+            36 + (i * 7 % 16) as u8
+        } else {
+            40 + (i * 7 % 36) as u8
+        };
         let mut e = on(i * 1_511, i, key, 30 + (i * 37 % 97) as u8);
         if let Act::On { curves, .. } = &mut e.act {
             curves[0].to = (i % 3) as f32;
@@ -1073,7 +1157,12 @@ fn the_same_events_sound_the_same_live_and_rendered() -> Result<()> {
             let small = live(program(&p, waves), &events, len, 37);
             let large = live(program(&p, waves), &events, len, 1_024);
             assert!(small == large, "{} blocks", p.name);
-            assert!(peak(&small) < 4. && rms(&small) > 0.001, "{} {}", p.name, rms(&small));
+            assert!(
+                peak(&small) < 4. && rms(&small) > 0.001,
+                "{} {}",
+                p.name,
+                rms(&small)
+            );
             // Rendered on many threads, all at once and from the middle.
             let program = program(&p, waves);
             let score = Score::new(&program, &events, len as u64);
@@ -1087,9 +1176,17 @@ fn the_same_events_sound_the_same_live_and_rendered() -> Result<()> {
             };
             let whole = render(0, len as u64)?;
             assert_eq!(whole.len(), len);
-            assert!(whole[..len - 480] == small[..len - 480], "{} rendered", p.name);
+            assert!(
+                whole[..len - 480] == small[..len - 480],
+                "{} rendered",
+                p.name
+            );
             assert_eq!(whole[len - 1], [0.; 2]);
-            assert!(render(40_960, 81_920)? == whole[40_960..81_920], "{}", p.name);
+            assert!(
+                render(40_960, 81_920)? == whole[40_960..81_920],
+                "{}",
+                p.name
+            );
         }
     }
     Ok(())
@@ -1187,7 +1284,12 @@ fn the_classic_kit_preset_is_the_old_kit() -> Result<()> {
         .collect();
     events.sort_by_key(Event::order);
     let new = play(&kit, &events, old.len() / 2);
-    for (i, (a, b)) in old.chunks(2).zip(&new).enumerate().take(old.len() / 2 - 480) {
+    for (i, (a, b)) in old
+        .chunks(2)
+        .zip(&new)
+        .enumerate()
+        .take(old.len() / 2 - 480)
+    {
         assert!((a[0] - b[0]).abs() < 2e-6, "{i}: {} was {}", b[0], a[0]);
     }
     Ok(())

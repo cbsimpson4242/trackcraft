@@ -227,7 +227,10 @@ impl Voicing {
     /// no instrument, and plug-ins and modular patches keep state there.
     pub fn of(t: &Track) -> Option<Self> {
         let lane = &t.lane;
-        let hosted = lane.plugin.as_ref().is_some_and(plugins::Plugin::instrument);
+        let hosted = lane
+            .plugin
+            .as_ref()
+            .is_some_and(plugins::Plugin::instrument);
         if (hosted && !lane.bypass) || lane.modular.active() {
             return None;
         }

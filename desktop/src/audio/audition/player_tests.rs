@@ -5,7 +5,9 @@ use crate::audio::{
     device_tests::allocations,
     instruments::{factory, zones, Kind, Patch},
 };
-use session::{bank, sequence::instrument_track, sequence_track, Instrument, Note, Sample, Sequence};
+use session::{
+    bank, sequence::instrument_track, sequence_track, Instrument, Note, Sample, Sequence,
+};
 
 fn on(key: u8, velocity: u8) -> LiveMidi {
     On {
@@ -148,7 +150,9 @@ fn bends_pressure_brightness_and_pedal_reach_the_instrument() -> Result<()> {
         let t = match kind {
             Some(kind) => {
                 let patch = Patch::new(kind).with(&[("amp_env.sustain", 100.)]);
-                seq.play_with(patch.with(&[("filter.cutoff", 700.), ("touch.pressure_level", 50.)]));
+                seq.play_with(
+                    patch.with(&[("filter.cutoff", 700.), ("touch.pressure_level", 50.)]),
+                );
                 instrument_track("A".into(), seq, 0, vec![])?
             }
             None => sequence_track("A".into(), seq, session::Voice::Sine, 0, &[])?,
@@ -223,7 +227,9 @@ fn tracks_the_callback_cannot_play_get_the_tone() -> Result<()> {
         let plain = keys.bank.count;
         cue.send(off(60))?;
         keys.drain();
-        (0..48_000).for_each(|_| drop(keys.frame()));
+        (0..48_000).for_each(|_| {
+            keys.frame();
+        });
         Ok((own, plain))
     };
     let synth = sequence_track("A".into(), sequence(false), session::Voice::Saw, 0, &[])?;
