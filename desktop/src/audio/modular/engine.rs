@@ -1001,7 +1001,11 @@ impl Engine {
         let (key, lane) = (t.key as usize & 127, t.lane as usize);
         self.feels[key][lane] = t.value;
         self.bent[key] |= 1 << lane;
-        let frames = SMOOTH * self.times;
+        // Steps in pitch leave no step in the wave, and a glide would come late.
+        // What the patch takes for itself may set anything.
+        let own = self.own & 1 << lane != 0;
+        let glides = own || t.lane != crate::session::expression::Lane::Pitch;
+        let frames = if glides { SMOOTH * self.times } else { 0 };
         for v in self.voices.iter_mut().filter(|v| v.gate && v.key == t.key) {
             // Where a note begins there is nothing to smooth.
             let frames = if v.age == 0. { 0 } else { frames };
