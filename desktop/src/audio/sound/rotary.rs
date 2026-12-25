@@ -23,6 +23,11 @@ pub(super) const SPECS: &[Spec] = &[
     lin("Output", -24., 12., 0., Db),
 ];
 
+/// Turns a second the horn settles at.
+pub(super) fn speed(p: &[f32]) -> f32 {
+    [0., p[2], p[3]][choice(p[1]).min(2)]
+}
+
 struct Rotor {
     phase: f32,
     speed: f32,
@@ -61,7 +66,7 @@ const REACH: [f32; 2] = [0.45, 0.7];
 
 impl Device for Rotary {
     fn tick(&mut self, p: &[f32], _: &Tick) {
-        self.aim = [0., p[2], p[3]][choice(p[1]).min(2)];
+        self.aim = speed(p);
         if self.tuned != p[7] {
             self.tuned = p[7];
             for (high, cells) in self.cross.iter_mut().enumerate() {

@@ -8,6 +8,7 @@ mod colour;
 mod dynamics;
 mod echoes;
 mod eq;
+mod picture;
 mod space;
 mod spectral;
 mod tools;

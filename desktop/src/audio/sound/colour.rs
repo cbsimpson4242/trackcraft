@@ -314,6 +314,38 @@ fn enclosure(which: usize) -> Vec<f32> {
         .collect()
 }
 
+fn stack(p: &[f32]) -> [Cell; 7] {
+    let mut c = [Cell::default(); 7];
+    for (i, n) in [3, 4, 5, 6, 7, 8, 11].into_iter().enumerate() {
+        set(&mut c[i], i, p[n] as f64);
+    }
+    c
+}
+/// Tune one of the amplifier's filters: tight, pre mid, bass, middle, treble,
+/// presence and microphone.
+fn set(c: &mut Cell, i: usize, v: f64) {
+    match i {
+        0 => c.plain(true, v, std::f64::consts::FRAC_1_SQRT_2),
+        1 => c.bell(720., v, 0.6),
+        2 => c.shelf(false, 130., v, 0.7),
+        3 => c.bell(550., v, 0.7),
+        4 => c.shelf(true, 2200., v, 0.7),
+        5 => c.bell(4200., v, 0.9),
+        // Away from the middle of the cone the treble goes.
+        _ => c.shelf(true, 2800., 4. - 16. * v, 0.6),
+    }
+}
+/// Gain in decibels of all filters around the tubes, without the cabinet.
+pub fn tone(p: &[f32]) -> impl Fn(f64) -> f64 {
+    let cells = stack(p);
+    let mic = usize::from(choice(p[10]) > 0);
+    move |hz| {
+        let w = std::f64::consts::TAU * hz / RATE as f64;
+        let all = cells[..6 + mic].iter().map(|c| c.power(w)).product::<f64>();
+        10. * all.max(1e-12).log10()
+    }
+}
+
 pub(super) struct Amplifier {
     over: Over,
     pre: [Cell; 2],
@@ -349,17 +381,11 @@ impl Device for Amplifier {
                 continue;
             }
             self.last[i] = v;
-            let v = v as f64;
-            match i {
-                0 => self.pre[0].plain(true, v, std::f64::consts::FRAC_1_SQRT_2),
-                1 => self.pre[1].bell(720., v, 0.6),
-                2 => self.post[0].shelf(false, 130., v, 0.7),
-                3 => self.post[1].bell(550., v, 0.7),
-                4 => self.post[2].shelf(true, 2200., v, 0.7),
-                5 => self.post[3].bell(4200., v, 0.9),
-                // Away from the middle of the cone the treble goes.
-                _ => self.post[4].shelf(true, 2800., 4. - 16. * v, 0.6),
-            }
+            let cell = match i {
+                0 | 1 => &mut self.pre[i],
+                _ => &mut self.post[i - 2],
+            };
+            set(cell, i, v as f64);
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {

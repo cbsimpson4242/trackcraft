@@ -290,19 +290,9 @@ impl Splitter {
         self.tuned = now;
         let f = crossings(p);
         let bin = RATE / self.frames.n as f32;
-        // Share of a bin that lies under each crossover, over a slope given in
-        // octaves. Bands are the differences, so they add up to one.
-        let under = |k: usize, i: usize| {
-            let octaves = (k as f32 * bin / f[i]).max(1e-6).log2();
-            let t = (0.5 - octaves / p[4]).clamp(0., 1.);
-            t * t * (3. - 2. * t)
-        };
         for k in 0..self.bins {
-            let mut last = 0.;
             for (i, mask) in self.masks.iter_mut().enumerate() {
-                let now = under(k, i).max(last);
-                mask[k] = now - last;
-                last = now;
+                mask[k] = share(k as f32 * bin, i, &f, p[4]);
             }
         }
     }
@@ -422,6 +412,22 @@ impl Splitter {
         self.re.copy_from_slice(&self.past[middle][0]);
         self.im.copy_from_slice(&self.past[middle][1]);
     }
+}
+/// How much of a frequency falls to one part. All parts add up to one.
+pub fn share(hz: f32, part: usize, crossings: &[f32; 3], slope: f32) -> f32 {
+    // What lies under a crossover, over a slope given in octaves.
+    let under = |i: usize| {
+        let octaves = (hz / crossings[i]).max(1e-6).log2();
+        let t = (0.5 - octaves / slope).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    };
+    let before = (0..part).map(under).fold(0f32, f32::max);
+    let to = if part < crossings.len() {
+        under(part).max(before)
+    } else {
+        1.
+    };
+    to - before
 }
 /// Crossovers in order.
 pub fn crossings(p: &[f32]) -> [f32; 3] {
