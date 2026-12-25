@@ -22,6 +22,8 @@ mod library;
 mod midi;
 #[path = "studio/mix.rs"]
 mod mix;
+#[path = "studio/modular.rs"]
+mod modular;
 #[path = "studio/panels.rs"]
 mod panels;
 #[path = "studio/routing.rs"]
@@ -135,6 +137,7 @@ pub struct Studio {
     library: library::Library,
     routing: routing::Editor,
     routes: bool,
+    modular: modular::Editor,
     mix: mix::MixState,
     live: launch::Live,
     now: Revision,
@@ -212,6 +215,7 @@ impl Studio {
             library: Default::default(),
             routing: Default::default(),
             routes: false,
+            modular: Default::default(),
             mix: Default::default(),
             live: Default::default(),
             now: Revision {

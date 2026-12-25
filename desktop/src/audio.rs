@@ -32,6 +32,7 @@ type Frame = [f32; 2];
 #[cfg(test)]
 mod tests;
 
+pub mod modular;
 mod notes;
 mod performance;
 pub mod plugins;
@@ -40,6 +41,7 @@ pub mod sound;
 mod stems;
 pub use performance::{automation as curve_value, Launch};
 struct Source {
+    synth: modular::Engine,
     instrument: bool,
     notes: Option<notes::Notes>,
     rack: sound::Rack,
@@ -227,7 +229,8 @@ impl Graph {
             }
             sources.push(Source {
                 instrument,
-                notes: instrument.then(|| notes::Notes::new(t)),
+                synth: modular::Engine::new(&lane.modular, s.bpm)?,
+                notes: (instrument || lane.modular.active()).then(|| notes::Notes::new(t)),
                 rack: sound::Rack::new(&lane.sound, s.bpm)?,
                 host,
                 next: None,

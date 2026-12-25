@@ -162,6 +162,9 @@ impl Source {
     }
 
     fn process(&mut self, span: std::ops::Range<i64>, dst: &mut [f32], jump: bool) -> Result<()> {
+        if jump {
+            self.synth.reset();
+        }
         let mut at = span.start;
         while at < span.end {
             let section =
@@ -295,6 +298,12 @@ impl Source {
                     .process_notes(dst, &notes.events)?;
             }
         }
+        self.synth.section(section);
+        self.synth.process(
+            dst,
+            self.notes.as_ref().map_or(&[], |n| n.events.as_slice()),
+            span.start as u64,
+        );
         let modulated = self.depth != 0. || self.pan_depth != 0.;
         if !self.automation.is_empty() || !self.pan_curve.is_empty() || modulated {
             for (i, pair) in dst.chunks_exact_mut(2).enumerate() {

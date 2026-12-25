@@ -448,6 +448,7 @@ impl Studio {
             ],
             2 => self.clip_tools(),
             3 => self.midi_tools(),
+            11 => self.modular_tools(),
             8 => self.timeline_tools(),
             6 => self.sound_tools(),
             5 if self.routes => self.routing_tools(),
@@ -542,6 +543,7 @@ impl Studio {
                 self.change(|s, t, c| s.warp(t, c, from, to))?;
                 self.panel.warp = None;
             }
+            (11, k) => self.modular_tool(k, d)?,
             (2, k) => self.clip_tool(k, d)?,
             (3, k) => self.midi_tool(k, d)?,
             (8, k) => self.timeline_tool(k, d)?,
