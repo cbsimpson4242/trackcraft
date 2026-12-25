@@ -10,6 +10,9 @@
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
+mod fx;
+use fx::{Fx, Tick};
+
 const RATE: f32 = 48000.;
 /// Modulation is evaluated on timeline multiples of this many frames.
 const TICK: usize = 16;
@@ -21,8 +24,9 @@ pub const MAX_MODULES: usize = 32;
 pub const MAX_CHAINS: usize = 4;
 pub const MAX_DEPTH: usize = 4;
 pub const MAX_ROUTES: usize = 32;
-/// Reverbs own the only large buffers.
+/// Reverbs and echoes own the only large buffers.
 pub const MAX_REVERBS: usize = 4;
+pub const MAX_ECHOES: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Unit {
@@ -32,6 +36,11 @@ pub enum Unit {
     Percent,
     Ratio,
     Number,
+    /// Snapped to the nearest musical division.
+    Beats,
+    Semitones,
+    /// On from the middle of the range.
+    Switch,
 }
 
 #[derive(Debug, PartialEq)]
@@ -91,6 +100,12 @@ impl Spec {
             Unit::Percent => format!("{:.1}%", v * 100.),
             Unit::Ratio => format!("{v:.1}:1"),
             Unit::Number => format!("{v:.2}"),
+            Unit::Beats => {
+                let text = format!("{:.3}", fx::division(v));
+                format!("{} beat", text.trim_end_matches('0').trim_end_matches('.'))
+            }
+            Unit::Semitones => format!("{v:+.1} st"),
+            Unit::Switch => if v >= 0.5 { "On" } else { "Off" }.into(),
         }
     }
 }
@@ -107,6 +122,18 @@ pub enum Kind {
     Reverb,
     Limiter,
     Split,
+    Chorus,
+    Flanger,
+    Phaser,
+    Tremolo,
+    Echo,
+    Stereo,
+    Crusher,
+    RingMod,
+    FreqShift,
+    Pitch,
+    Gate,
+    Transient,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -116,7 +143,8 @@ const FILTER: &[Spec] = &[
     log("Q", 0.3, 12., 0.707, Number),
 ];
 impl Kind {
-    pub const ALL: [Kind; 10] = [
+    /// Menu order. Files store names, so this may grow; Split stays last.
+    pub const ALL: [Kind; 22] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -126,6 +154,18 @@ impl Kind {
         Kind::Compressor,
         Kind::Reverb,
         Kind::Limiter,
+        Kind::Chorus,
+        Kind::Flanger,
+        Kind::Phaser,
+        Kind::Tremolo,
+        Kind::Echo,
+        Kind::Stereo,
+        Kind::Crusher,
+        Kind::RingMod,
+        Kind::FreqShift,
+        Kind::Pitch,
+        Kind::Gate,
+        Kind::Transient,
         Kind::Split,
     ];
     pub fn name(self) -> &'static str {
@@ -140,6 +180,18 @@ impl Kind {
             Kind::Reverb => "Reverb",
             Kind::Limiter => "Limiter",
             Kind::Split => "Split",
+            Kind::Chorus => "Chorus",
+            Kind::Flanger => "Flanger",
+            Kind::Phaser => "Phaser",
+            Kind::Tremolo => "Tremolo",
+            Kind::Echo => "Echo",
+            Kind::Stereo => "Stereo",
+            Kind::Crusher => "Crusher",
+            Kind::RingMod => "Ring mod",
+            Kind::FreqShift => "Freq shift",
+            Kind::Pitch => "Pitch",
+            Kind::Gate => "Gate",
+            Kind::Transient => "Transient",
         }
     }
     /// Positions are part of the file format.
@@ -215,6 +267,7 @@ impl Kind {
                 }
             }
             Kind::Split => const { &[MIX, log("Crossover", 40., 16000., 800., Hz)] },
+            _ => fx::specs(self),
         }
     }
     fn mixes(self) -> bool {
@@ -460,7 +513,12 @@ pub const PRESETS: [&str; 4] = ["Glue", "Wide motion", "Deep space", "Split band
 
 impl Patch {
     pub fn valid(&self) -> bool {
-        fn check(list: &[Module], depth: usize, ids: &mut Vec<u16>, reverbs: &mut usize) -> bool {
+        fn check(
+            list: &[Module],
+            depth: usize,
+            ids: &mut Vec<u16>,
+            heavy: &mut [usize; 2],
+        ) -> bool {
             (list.is_empty() || depth <= MAX_DEPTH)
                 && list.iter().all(|m| {
                     let specs = m.kind.specs();
@@ -472,21 +530,23 @@ impl Patch {
                     };
                     let fresh = ids.len() < MAX_MODULES && !ids.contains(&m.id);
                     ids.push(m.id);
-                    *reverbs += usize::from(m.kind == Kind::Reverb);
+                    heavy[0] += usize::from(m.kind == Kind::Reverb);
+                    heavy[1] += usize::from(m.kind == Kind::Echo);
                     // Range checks also reject NaN.
                     fresh
                         && chains
-                        && *reverbs <= MAX_REVERBS
+                        && heavy[0] <= MAX_REVERBS
+                        && heavy[1] <= MAX_ECHOES
                         && m.params.len() == specs.len()
                         && m.params
                             .iter()
                             .zip(specs)
                             .all(|(v, s)| (s.min..=s.max).contains(v))
-                        && m.chains.iter().all(|c| check(c, depth + 1, ids, reverbs))
+                        && m.chains.iter().all(|c| check(c, depth + 1, ids, heavy))
                 })
         }
         let f = &self.follower;
-        check(&self.modules, 1, &mut vec![], &mut 0)
+        check(&self.modules, 1, &mut vec![], &mut [0; 2])
             && self.routes.len() <= MAX_ROUTES
             && self.routes.iter().all(|r| {
                 (-1. ..=1.).contains(&r.depth)
@@ -873,6 +933,7 @@ enum Dsp {
     /// Current linear gain.
     Limiter(f32),
     Split(Svf, Routing, Vec<Vec<Proc>>),
+    Fx(Fx),
 }
 
 struct Mod {
@@ -914,6 +975,7 @@ impl Proc {
                 m.routing,
                 m.chains.iter().map(|c| Self::chain(c, routes)).collect(),
             ),
+            kind => Dsp::Fx(Fx::new(kind).expect("every other kind is an effect")),
         };
         let base: Vec<_> = m
             .params
@@ -954,7 +1016,7 @@ impl Proc {
             _ => {}
         }
     }
-    fn tick(&mut self, sources: &[f32; 8], snap: bool) {
+    fn tick(&mut self, t: &Tick) {
         if !self.mods.is_empty() {
             self.from.copy_from_slice(&self.to);
             let specs = self.kind.specs();
@@ -963,24 +1025,28 @@ impl Proc {
                 let mut target = self.base[i];
                 for m in self.mods.iter().filter(|m| m.param == i) {
                     hit = true;
-                    target += m.depth * sources[m.source];
+                    target += m.depth * t.sources[m.source];
                 }
                 if hit {
                     // About 2 ms, so square and stepped sources do not click.
-                    let rate = if snap { 1. } else { 0.15 };
+                    let rate = if t.snap { 1. } else { 0.15 };
                     self.norm[i] += (target.clamp(0., 1.) - self.norm[i]) * rate;
                     self.to[i] = spec.value(self.norm[i]);
                 }
             }
-            if snap {
+            if t.snap {
                 self.from.copy_from_slice(&self.to);
             }
             self.tune();
         }
-        if let Dsp::Split(_, _, chains) = &mut self.dsp {
-            for p in chains.iter_mut().flatten() {
-                p.tick(sources, snap);
+        match &mut self.dsp {
+            Dsp::Split(_, _, chains) => {
+                for p in chains.iter_mut().flatten() {
+                    p.tick(t);
+                }
             }
+            Dsp::Fx(fx) => fx.tick(&self.to, t),
+            _ => {}
         }
     }
     /// Process frames of the current tick, beginning at frame `at` within it.
@@ -1081,6 +1147,7 @@ impl Proc {
                     }
                 }
             }
+            Dsp::Fx(fx) => fx.run(from, to, at, buf),
             Dsp::Split(svf, routing, chains) => {
                 let mut low: Buf = [0.; TICK * 2];
                 if *routing == Routing::Bands {
@@ -1133,6 +1200,7 @@ impl Proc {
 /// Prepared patch for one track.
 pub struct Rack {
     origin: f64,
+    bpm: f64,
     active: bool,
     modules: Vec<Proc>,
     macros: [f32; 4],
@@ -1150,6 +1218,7 @@ impl Rack {
         Ok(Self {
             active,
             origin: 0.,
+            bpm: bpm as f64,
             modules: if active {
                 Proc::chain(&patch.modules, &patch.routes)
             } else {
@@ -1173,6 +1242,7 @@ impl Rack {
             return;
         }
         self.origin = s.beats * 60. * 48000. / s.bpm as f64 - s.frame as f64;
+        self.bpm = s.bpm as f64;
         for (l, rate) in &mut self.lfos {
             *rate = l.clock.cycles_per_frame(s.bpm);
         }
@@ -1218,9 +1288,16 @@ impl Rack {
             let (chunk, tail) = std::mem::take(&mut rest).split_at_mut(n * 2);
             rest = tail;
             if phase == 0 || jumped {
-                let sources = self.sources(at);
+                let tick = Tick {
+                    sources: self.sources(at),
+                    frame: at,
+                    origin: self.origin,
+                    bpm: self.bpm,
+                    snap: first && jumped,
+                    jumped,
+                };
                 for p in &mut self.modules {
-                    p.tick(&sources, first && jumped);
+                    p.tick(&tick);
                 }
                 jumped = false;
             }
@@ -1247,10 +1324,13 @@ impl Rack {
 }
 
 #[cfg(test)]
+#[path = "sound/fx_tests.rs"]
+mod fx_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn patch(modules: Vec<Module>) -> Patch {
+    pub(super) fn patch(modules: Vec<Module>) -> Patch {
         let mut p = Patch {
             enabled: true,
             ..Patch::default()
@@ -1264,14 +1344,14 @@ mod tests {
         assert!(p.valid());
         p
     }
-    fn with(kind: Kind, set: &[(usize, f32)]) -> Module {
+    pub(super) fn with(kind: Kind, set: &[(usize, f32)]) -> Module {
         let mut m = Module::new(kind);
         for &(i, v) in set {
             m.params[i] = v;
         }
         m
     }
-    fn sine(hz: f32, level: f32, frames: usize) -> Vec<f32> {
+    pub(super) fn sine(hz: f32, level: f32, frames: usize) -> Vec<f32> {
         (0..frames)
             .flat_map(|i| {
                 let x = (std::f64::consts::TAU * hz as f64 * i as f64 / RATE as f64).sin() as f32;
@@ -1279,7 +1359,7 @@ mod tests {
             })
             .collect()
     }
-    fn noise(frames: usize) -> Vec<f32> {
+    pub(super) fn noise(frames: usize) -> Vec<f32> {
         let mut seed = 7u32;
         (0..frames * 2)
             .map(|_| {
@@ -1288,7 +1368,7 @@ mod tests {
             })
             .collect()
     }
-    fn render(p: &Patch, input: &[f32]) -> Vec<f32> {
+    pub(super) fn render(p: &Patch, input: &[f32]) -> Vec<f32> {
         let mut out = input.to_vec();
         let mut rack = Rack::new(p, 120).unwrap();
         for (i, b) in out.chunks_mut(512).enumerate() {
@@ -1297,16 +1377,16 @@ mod tests {
         out
     }
     /// Settled level change in dB.
-    fn gain(p: &Patch, hz: f32) -> f32 {
+    pub(super) fn gain(p: &Patch, hz: f32) -> f32 {
         let x = sine(hz, 0.1, 48000);
         let y = render(p, &x);
         let rms = |v: &[f32]| v[48000..].iter().map(|x| x * x).sum::<f32>();
         10. * (rms(&y) / rms(&x)).log10()
     }
-    fn peak(v: &[f32]) -> f32 {
+    pub(super) fn peak(v: &[f32]) -> f32 {
         v.iter().fold(0f32, |a, x| a.max(x.abs()))
     }
-    fn near(a: f32, b: f32, tolerance: f32) {
+    pub(super) fn near(a: f32, b: f32, tolerance: f32) {
         assert!(
             (a - b).abs() <= tolerance,
             "{a} is not within {tolerance} of {b}"

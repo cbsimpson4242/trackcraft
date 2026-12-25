@@ -1,0 +1,653 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Modulation, delay, pitch, stereo and dynamics processors for the rack.
+//!
+//! Buffers are allocated in `Fx::new`; `tick` and `run` only do arithmetic.
+//! Dry signal is never delayed, so chains stay aligned; delays, pitch heads
+//! and the frequency shifter's phase network colour the wet signal only.
+use super::*;
+use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
+
+/// Longest echo. Longer synced times are halved until they fit.
+const ECHO_SECONDS: usize = 4;
+const STAGES: usize = 12;
+const VOICES: usize = 4;
+const POLES: usize = 5;
+
+pub(super) const DIVISIONS: [f32; 17] = [
+    0.125,
+    1. / 6.,
+    0.25,
+    1. / 3.,
+    0.375,
+    0.5,
+    2. / 3.,
+    0.75,
+    1.,
+    4. / 3.,
+    1.5,
+    2.,
+    3.,
+    4.,
+    6.,
+    8.,
+    16.,
+];
+/// The musical division closest to a free beat length.
+pub(super) fn division(beats: f32) -> f32 {
+    let distance = |d: f32| (d / beats.max(1e-3)).ln().abs();
+    DIVISIONS
+        .into_iter()
+        .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
+        .unwrap_or(1.)
+}
+
+const SYNC: Spec = lin("Sync", 0., 1., 0., Switch);
+const STEREO: Spec = lin("Stereo", 0., 1., 0.5, Percent);
+const HALF: Spec = lin("Mix", 0., 1., 0.5, Percent);
+
+/// Positions are part of the file format. Mix always comes first.
+pub(super) fn specs(kind: Kind) -> &'static [Spec] {
+    match kind {
+        Kind::Chorus => {
+            const {
+                &[
+                    HALF,
+                    log("Rate", 0.02, 10., 0.6, Hz),
+                    lin("Depth", 0., 1., 0.5, Percent),
+                    lin("Delay", 5., 40., 15., Ms),
+                    lin("Voices", 1., VOICES as f32, 3., Number),
+                    lin("Stereo", 0., 1., 1., Percent),
+                ]
+            }
+        }
+        Kind::Flanger => {
+            const {
+                &[
+                    HALF,
+                    log("Rate", 0.02, 5., 0.25, Hz),
+                    lin("Depth", 0., 1., 0.7, Percent),
+                    log("Delay", 0.1, 10., 1.5, Ms),
+                    lin("Feedback", -0.95, 0.95, 0.5, Percent),
+                    STEREO,
+                ]
+            }
+        }
+        Kind::Phaser => {
+            const {
+                &[
+                    HALF,
+                    log("Rate", 0.02, 10., 0.4, Hz),
+                    SYNC,
+                    log("Beats", 0.125, 16., 4., Beats),
+                    log("Centre", 100., 8000., 800., Hz),
+                    lin("Depth", 0., 1., 0.6, Percent),
+                    lin("Stages", 2., STAGES as f32, 6., Number),
+                    lin("Feedback", -0.95, 0.95, 0.3, Percent),
+                    STEREO,
+                ]
+            }
+        }
+        Kind::Tremolo => {
+            const {
+                &[
+                    MIX,
+                    log("Rate", 0.05, 30., 5., Hz),
+                    SYNC,
+                    log("Beats", 0.125, 16., 0.5, Beats),
+                    lin("Depth", 0., 1., 0.7, Percent),
+                    lin("Shape", 0., 1., 0., Percent),
+                    lin("Stereo", 0., 1., 0., Percent),
+                ]
+            }
+        }
+        Kind::Echo => {
+            const {
+                &[
+                    lin("Mix", 0., 1., 0.35, Percent),
+                    log("Time", 1., 2000., 350., Ms),
+                    lin("Sync", 0., 1., 1., Switch),
+                    log("Beats", 0.125, 16., 0.75, Beats),
+                    lin("Feedback", 0., 0.95, 0.4, Percent),
+                    log("Low cut", 20., 2000., 120., Hz),
+                    log("High cut", 500., 20000., 6000., Hz),
+                    lin("Ping-pong", 0., 1., 0., Percent),
+                ]
+            }
+        }
+        Kind::Stereo => {
+            const {
+                &[
+                    MIX,
+                    lin("Mid", -60., 12., 0., Db),
+                    lin("Side", -60., 12., 0., Db),
+                    lin("Bass mono", 0., 1., 0., Percent),
+                    log("Crossover", 40., 1000., 150., Hz),
+                    lin("Rotate", -1., 1., 0., Number),
+                    lin("Haas", -20., 20., 0., Ms),
+                ]
+            }
+        }
+        Kind::Crusher => {
+            const {
+                &[
+                    MIX,
+                    lin("Bits", 1., 16., 8., Number),
+                    log("Rate", 200., 48000., 12000., Hz),
+                    lin("Jitter", 0., 1., 0., Percent),
+                    lin("Output", -24., 12., 0., Db),
+                ]
+            }
+        }
+        Kind::RingMod => {
+            const {
+                &[
+                    MIX,
+                    log("Frequency", 1., 8000., 220., Hz),
+                    lin("AM", 0., 1., 0., Percent),
+                    lin("Stereo", 0., 1., 0., Percent),
+                ]
+            }
+        }
+        Kind::FreqShift => {
+            const {
+                &[
+                    MIX,
+                    lin("Shift", -2000., 2000., 100., Hz),
+                    lin("Fine", -10., 10., 0., Hz),
+                    lin("Feedback", 0., 0.9, 0., Percent),
+                    lin("Stereo", 0., 1., 0., Percent),
+                ]
+            }
+        }
+        Kind::Pitch => {
+            const {
+                &[
+                    MIX,
+                    lin("Pitch", -24., 24., 12., Semitones),
+                    lin("Cents", -100., 100., 0., Number),
+                    log("Window", 20., 120., 60., Ms),
+                    lin("Feedback", 0., 0.9, 0., Percent),
+                ]
+            }
+        }
+        Kind::Gate => {
+            const {
+                &[
+                    MIX,
+                    lin("Threshold", -80., 0., -40., Db),
+                    lin("Hysteresis", 0., 12., 3., Db),
+                    lin("Range", -80., 0., -60., Db),
+                    log("Attack", 0.05, 100., 1., Ms),
+                    lin("Hold", 0., 500., 30., Ms),
+                    log("Release", 5., 2000., 100., Ms),
+                ]
+            }
+        }
+        Kind::Transient => {
+            const {
+                &[
+                    MIX,
+                    lin("Attack", -18., 18., 6., Db),
+                    lin("Sustain", -18., 18., 0., Db),
+                    lin("Output", -24., 12., 0., Db),
+                ]
+            }
+        }
+        _ => &[],
+    }
+}
+
+/// Timeline position of one modulation tick.
+pub(super) struct Tick {
+    pub sources: [f32; 8],
+    pub frame: u64,
+    /// Beat-aligned frame offset of the current tempo section.
+    pub origin: f64,
+    pub bpm: f64,
+    pub snap: bool,
+    pub jumped: bool,
+}
+
+struct Delay {
+    data: Box<[[f32; 2]]>,
+    at: usize,
+}
+impl Delay {
+    fn new(n: usize) -> Self {
+        Self {
+            data: vec![[0.; 2]; n].into(),
+            at: 0,
+        }
+    }
+    /// The frame written `n` writes ago; 1 is the latest.
+    fn past(&self, n: usize, ch: usize) -> f32 {
+        let len = self.data.len();
+        self.data[(self.at + len - n.min(len)) % len][ch]
+    }
+    /// Cubic read for use before this frame's write; `d` is in frames.
+    fn read(&self, d: f32, ch: usize) -> f32 {
+        let d = d.clamp(2., self.data.len() as f32 - 3.);
+        let n = d as usize;
+        let t = d - n as f32;
+        let [a, b, c, e] = [n - 1, n, n + 1, n + 2].map(|n| self.past(n, ch));
+        let c1 = 0.5 * (c - a);
+        let c2 = a - 2.5 * b + 2. * c - 0.5 * e;
+        let c3 = 0.5 * (e - a) + 1.5 * (b - c);
+        ((c3 * t + c2) * t + c1) * t + b
+    }
+    /// Linear read for use after this frame's write; 0 is exactly the input.
+    fn near(&self, d: f32, ch: usize) -> f32 {
+        let d = d.clamp(0., self.data.len() as f32 - 2.);
+        let n = d as usize;
+        let a = self.past(n + 1, ch);
+        a + (self.past(n + 2, ch) - a) * (d - n as f32)
+    }
+    fn write(&mut self, x: [f32; 2]) {
+        self.data[self.at] = x.map(|x| flush(x.clamp(-RAIL, RAIL)));
+        self.at = (self.at + 1) % self.data.len();
+    }
+}
+
+/// Two allpass chains whose outputs stay 90 degrees apart, from an elliptic
+/// half-band design rotated by a quarter of the sample rate.
+#[derive(Clone, Copy)]
+struct Hilbert {
+    coefs: [[f32; POLES]; 2],
+    state: [[[[f32; 2]; 2]; POLES]; 2],
+    late: f32,
+}
+impl Hilbert {
+    fn new() -> Self {
+        // Transition as a fraction of the sample rate: accurate above 48 Hz.
+        let transition = 0.001;
+        let k = ((1. - 2. * transition) * std::f64::consts::FRAC_PI_4)
+            .tan()
+            .powi(2);
+        let root = (1. - k * k).powf(0.25);
+        let e = 0.5 * (1. - root) / (1. + root);
+        let nome = e * (1. + 2. * e.powi(4) + 15. * e.powi(8) + 150. * e.powi(12));
+        let order = (4 * POLES + 1) as f64;
+        let mut coefs = [[0.; POLES]; 2];
+        for i in 0..2 * POLES {
+            let angle = (i + 1) as f64 * std::f64::consts::PI / order;
+            let (mut top, mut bottom) = (0., 0.5);
+            for n in 0..12 {
+                let sign = if n % 2 == 0 { 1. } else { -1. };
+                top += sign * nome.powi(n * (n + 1)) * ((2 * n + 1) as f64 * angle).sin();
+                if n > 0 {
+                    bottom += sign * nome.powi(n * n) * ((2 * n) as f64 * angle).cos();
+                }
+            }
+            let w = (top * nome.powf(0.25) / bottom).powi(2);
+            let x = ((1. - w * k) * (1. - w / k)).max(0.).sqrt() / (1. + w);
+            coefs[i % 2][i / 2] = ((1. - x) / (1. + x)) as f32;
+        }
+        Self {
+            coefs,
+            state: [[[[0.; 2]; 2]; POLES]; 2],
+            late: 0.,
+        }
+    }
+    /// In-phase and quadrature versions of the input.
+    fn run(&mut self, x: f32) -> [f32; 2] {
+        let mut out = [x, self.late];
+        self.late = x;
+        for (path, y) in out.iter_mut().enumerate() {
+            for (c, [xs, ys]) in self.coefs[path].iter().zip(&mut self.state[path]) {
+                let next = flush(c * (*y + ys[1]) - xs[1]);
+                *xs = [*y, xs[0]];
+                *ys = [next, ys[0]];
+                *y = next;
+            }
+        }
+        out
+    }
+}
+
+enum State {
+    Chorus(Delay),
+    Flanger(Delay),
+    /// Allpass states and last output per channel.
+    Phaser([[f32; STAGES]; 2], [f32; 2]),
+    Tremolo,
+    /// Line, low cut, high cut.
+    Echo(Delay, Svf, Svf),
+    Stereo(Delay, Svf),
+    Crusher {
+        held: [f32; 2],
+        clock: f32,
+        seed: u32,
+    },
+    RingMod,
+    /// Quadrature networks and last output per channel.
+    FreqShift(Box<[Hilbert; 2]>, [f32; 2]),
+    Pitch(Delay),
+    Gate {
+        envelope: f32,
+        gain: f32,
+        hold: f32,
+        open: bool,
+    },
+    /// Quick, slow-attack and slow-release envelopes, then the gain in dB.
+    Transient([f32; 4]),
+}
+
+pub(super) struct Fx {
+    state: State,
+    /// Oscillator positions and increments, in cycles.
+    phase: [f64; 2],
+    step: [f64; 2],
+    /// Smoothed oscillator outputs or delay times, so timeline jumps and
+    /// tempo changes glide instead of clicking.
+    lag: [f32; VOICES * 2],
+    fresh: bool,
+}
+
+/// Oscillator value, `offset` cycles ahead.
+fn sine(phase: f64, offset: f32) -> f32 {
+    (TAU * (phase as f32 + offset)).sin()
+}
+fn glide(lag: &mut f32, target: f32, rate: f32) -> f32 {
+    *lag = flush(*lag + (target - *lag) * rate);
+    *lag
+}
+fn synced(p: &[f32]) -> Option<f32> {
+    (p[2] >= 0.5).then(|| division(p[3]))
+}
+
+impl Fx {
+    pub fn new(kind: Kind) -> Option<Self> {
+        let ms = |ms: usize| Delay::new(ms * RATE as usize / 1000 + 8);
+        let svf = Svf::default();
+        let state = match kind {
+            Kind::Chorus => State::Chorus(ms(45)),
+            Kind::Flanger => State::Flanger(ms(20)),
+            Kind::Phaser => State::Phaser([[0.; STAGES]; 2], [0.; 2]),
+            Kind::Tremolo => State::Tremolo,
+            Kind::Echo => State::Echo(ms(ECHO_SECONDS * 1000), svf, svf),
+            Kind::Stereo => State::Stereo(ms(20), svf),
+            Kind::Crusher => State::Crusher {
+                held: [0.; 2],
+                clock: 1.,
+                seed: 0x9e37_79b9,
+            },
+            Kind::RingMod => State::RingMod,
+            Kind::FreqShift => State::FreqShift(Box::new([Hilbert::new(); 2]), [0.; 2]),
+            Kind::Pitch => State::Pitch(ms(120)),
+            Kind::Gate => State::Gate {
+                envelope: 0.,
+                gain: 0.,
+                hold: 0.,
+                open: false,
+            },
+            Kind::Transient => State::Transient([0.; 4]),
+            _ => return None,
+        };
+        Some(Self {
+            state,
+            phase: [0.; 2],
+            step: [0.; 2],
+            lag: [0.; VOICES * 2],
+            fresh: true,
+        })
+    }
+
+    /// Update everything that follows parameters `p` once per tick.
+    pub fn tick(&mut self, p: &[f32], t: &Tick) {
+        let rate = RATE as f64;
+        // Free-running oscillators are placed from the absolute frame after a
+        // jump. Audio-rate carriers and pitch heads only on the first tick.
+        let (step, beats, place) = match &mut self.state {
+            State::Chorus(_) | State::Flanger(_) => ([p[1] as f64 / rate; 2], None, t.jumped),
+            State::Phaser(..) | State::Tremolo => ([p[1] as f64 / rate; 2], synced(p), t.jumped),
+            State::RingMod => ([p[1] as f64 / rate; 2], None, t.snap),
+            State::FreqShift(..) => {
+                let shift = (p[1] + p[2]) as f64 / rate;
+                ([shift, shift * (1. - 2. * p[4] as f64)], None, t.snap)
+            }
+            State::Pitch(_) => {
+                let ratio = ((p[1] + p[2] / 100.) as f64 / 12.).exp2();
+                let step = (1. - ratio) / (p[3] as f64 * rate / 1000.);
+                ([step; 2], None, false)
+            }
+            State::Echo(_, low, high) => {
+                low.pass(Kind::Highpass, p[5], FRAC_1_SQRT_2);
+                high.pass(Kind::Lowpass, p[6], FRAC_1_SQRT_2);
+                let mut frames = match synced(p) {
+                    Some(beats) => beats as f64 * 60. * rate / t.bpm.max(1.),
+                    None => p[1] as f64 * rate / 1000.,
+                };
+                while frames > (ECHO_SECONDS * RATE as usize) as f64 {
+                    frames /= 2.;
+                }
+                // Reused as the target delay in frames.
+                self.step[0] = frames;
+                return;
+            }
+            State::Stereo(_, low) => {
+                low.pass(Kind::Lowpass, p[4], FRAC_1_SQRT_2);
+                return;
+            }
+            _ => return,
+        };
+        self.step = step;
+        if let Some(beats) = beats {
+            self.step = [t.bpm / (60. * rate * beats as f64); 2];
+            self.phase = self
+                .step
+                .map(|s| ((t.frame as f64 + t.origin) * s).rem_euclid(1.));
+        } else if place {
+            self.phase = self.step.map(|s| (t.frame as f64 * s).rem_euclid(1.));
+        }
+    }
+
+    /// Process frames of the current tick from frame `at` within it. The rack
+    /// blends in the dry signal afterwards.
+    pub fn run(&mut self, from: &[f32], to: &[f32], at: usize, buf: &mut [f32]) {
+        let Self {
+            state,
+            phase,
+            step,
+            lag,
+            fresh,
+        } = self;
+        let frame_ms = RATE / 1000.;
+        let smooth = pole(3.);
+        for (i, f) in buf.chunks_exact_mut(2).enumerate() {
+            let time = (at + i + 1) as f32 / TICK as f32;
+            let p = |n: usize| from[n] + (to[n] - from[n]) * time;
+            let rate = if *fresh { 1. } else { smooth };
+            let x = [f[0], f[1]];
+            match state {
+                State::Chorus(line) => {
+                    let (depth, delay, stereo) = (p(2) * 4.5, p(3), p(5) * 0.25);
+                    let voices = p(4);
+                    for (ch, y) in f.iter_mut().enumerate() {
+                        *y = 0.;
+                        for v in 0..VOICES {
+                            // A fractional voice count fades the last one in.
+                            let level = (voices - v as f32).clamp(0., 1.);
+                            let offset = v as f32 / VOICES as f32 + ch as f32 * stereo;
+                            let sweep = glide(&mut lag[v * 2 + ch], sine(phase[0], offset), rate);
+                            if level > 0. {
+                                let d = (delay + depth * sweep) * frame_ms;
+                                *y += line.read(d, ch) * level / voices;
+                            }
+                        }
+                    }
+                    line.write(x);
+                }
+                State::Flanger(line) => {
+                    let (depth, delay, feedback) = (p(2) * 0.9, p(3), p(4));
+                    let level = (1. - feedback.abs()).sqrt();
+                    let mut feed = x;
+                    for ch in 0..2 {
+                        let offset = ch as f32 * p(5) * 0.5;
+                        let sweep = glide(&mut lag[ch], sine(phase[0], offset), rate);
+                        let y = line.read(delay * (1. + depth * sweep) * frame_ms, ch);
+                        feed[ch] += y * feedback;
+                        f[ch] = y * level;
+                    }
+                    line.write(feed);
+                }
+                State::Phaser(cells, last) => {
+                    // Tap an even number of stages; all run, so states stay warm.
+                    let stages = ((p(6) / 2.).round() as usize * 2).clamp(2, STAGES);
+                    let feedback = p(7);
+                    let level = (1. - feedback.abs()).sqrt();
+                    for ch in 0..2 {
+                        let offset = ch as f32 * p(8) * 0.5;
+                        let sweep = glide(&mut lag[ch], sine(phase[0], offset), rate);
+                        let hz = (p(4) * (2. * p(5) * sweep).exp2()).min(RATE * 0.45);
+                        let g = (PI * hz / RATE).tan();
+                        let c = (g - 1.) / (g + 1.);
+                        let mut y = (x[ch] + last[ch] * feedback).clamp(-RAIL, RAIL);
+                        for (n, z) in cells[ch].iter_mut().enumerate() {
+                            let out = c * y + *z;
+                            *z = flush(y - c * out);
+                            y = out;
+                            if n + 1 == stages {
+                                last[ch] = y;
+                            }
+                        }
+                        f[ch] = last[ch] * level;
+                    }
+                }
+                State::Tremolo => {
+                    // Shape bends the sine towards a square.
+                    let bend = 0.01 + 12. * p(5) * p(5);
+                    for ch in 0..2 {
+                        // Loudest on the beat; full stereo is an auto-pan.
+                        let wave = sine(phase[0], 0.25 + ch as f32 * p(6) * 0.5);
+                        let wave = (wave * bend).tanh() / bend.tanh();
+                        let wave = glide(&mut lag[ch], wave, rate);
+                        f[ch] *= 1. - p(4) * (0.5 - 0.5 * wave);
+                    }
+                }
+                State::Echo(line, low, high) => {
+                    // Slow enough for time changes to sound like tape.
+                    let rate = if *fresh { 1. } else { pole(80.) };
+                    let d = glide(&mut lag[0], step[0] as f32, rate);
+                    let cross = p(7);
+                    let wet = [0, 1].map(|ch| low.run(ch, high.run(ch, line.read(d, ch))));
+                    let feed = [
+                        x[0] + ((x[0] + x[1]) * 0.5 - x[0]) * cross,
+                        x[1] * (1. - cross),
+                    ];
+                    line.write(
+                        [0, 1].map(|ch| {
+                            feed[ch] + (wet[ch] + (wet[1 - ch] - wet[ch]) * cross) * p(4)
+                        }),
+                    );
+                    f.copy_from_slice(&wet);
+                }
+                State::Stereo(line, svf) => {
+                    let side = (x[0] - x[1]) * 0.5;
+                    let low = svf.run(0, side);
+                    let (a, b) = (amp(p(1)), amp(p(2)));
+                    // Written so that neutral settings return the input exactly.
+                    let side = side * (b - a) - low * p(3) * b;
+                    let y = [x[0] * a + side, x[1] * a - side];
+                    let (sin, cos) = (p(5) * PI / 4.).sin_cos();
+                    line.write([y[0] * cos - y[1] * sin, y[1] * cos + y[0] * sin]);
+                    let haas = p(6) * frame_ms;
+                    f[0] = line.near(-haas, 0);
+                    f[1] = line.near(haas, 1);
+                }
+                State::Crusher { held, clock, seed } => {
+                    if *clock >= 1. {
+                        *clock -= clock.floor();
+                        let levels = (p(1) - 1.).exp2();
+                        *held = x.map(|x| (x * levels).round() / levels);
+                    }
+                    // Xorshift: repeatable, and never zero.
+                    *seed ^= *seed << 13;
+                    *seed ^= *seed >> 17;
+                    *seed ^= *seed << 5;
+                    let random = (*seed >> 8) as f32 / (1u32 << 23) as f32 - 1.;
+                    *clock += p(2) / RATE * (1. + p(3) * random);
+                    let level = amp(p(4));
+                    f.copy_from_slice(&held.map(|x| x * level));
+                }
+                State::RingMod => {
+                    for ch in 0..2 {
+                        let wave = sine(phase[0], ch as f32 * p(3) * 0.25);
+                        f[ch] *= wave + (0.5 - 0.5 * wave) * p(2);
+                    }
+                }
+                State::FreqShift(nets, last) => {
+                    for ch in 0..2 {
+                        let feed = (x[ch] + last[ch] * p(3)).clamp(-RAIL, RAIL);
+                        let [re, im] = nets[ch].run(feed);
+                        let (sin, cos) = (TAU * phase[ch] as f32).sin_cos();
+                        last[ch] = re * cos - im * sin;
+                        f[ch] = last[ch];
+                    }
+                }
+                State::Pitch(line) => {
+                    let window = p(3) * frame_ms;
+                    if step[0].abs() < 1e-8 {
+                        // Unison: settle on one head instead of a static comb.
+                        phase[0] += (0.5 - phase[0]) * 0.0005;
+                    }
+                    let heads = [phase[0] as f32, (phase[0] as f32 + 0.5).fract()];
+                    let mut feed = x;
+                    for ch in 0..2 {
+                        f[ch] = heads
+                            .iter()
+                            .map(|h| line.read(h * window, ch) * (PI * h).sin().powi(2))
+                            .sum();
+                        feed[ch] += f[ch] * p(4);
+                    }
+                    line.write(feed);
+                }
+                State::Gate {
+                    envelope,
+                    gain,
+                    hold,
+                    open,
+                } => {
+                    let peak = x[0].abs().max(x[1].abs());
+                    *envelope = peak.max(flush(*envelope * (1. - pole(10.))));
+                    let level = 20. * envelope.max(1e-6).log10();
+                    if level >= p(1) {
+                        *open = true;
+                        *hold = p(5) * frame_ms;
+                    } else if level < p(1) - p(2) {
+                        *hold = (*hold - 1.).max(0.);
+                        *open &= *hold > 0.;
+                    }
+                    let (target, ms) = if *open { (1., p(4)) } else { (0., p(6)) };
+                    glide(gain, target, pole(ms));
+                    let floor = amp(p(3));
+                    for y in f {
+                        *y *= floor + (1. - floor) * *gain;
+                    }
+                }
+                State::Transient([quick, slow, long, gain]) => {
+                    let peak = x[0].abs().max(x[1].abs());
+                    let follow = |e: &mut f32, attack: f32, release: f32| {
+                        let ms = if peak > *e { attack } else { release };
+                        glide(e, peak, pole(ms)).max(1e-6)
+                    };
+                    let quick = follow(quick, 0.5, 60.);
+                    let slow = follow(slow, 25., 60.);
+                    let long = follow(long, 0.5, 600.);
+                    let onset = (1. - slow / quick).clamp(0., 1.);
+                    let tail = (1. - quick / long).clamp(0., 1.);
+                    let db = glide(gain, p(1) * onset + p(2) * tail, pole(0.5));
+                    let level = amp(db + p(3));
+                    for y in f {
+                        *y *= level;
+                    }
+                }
+            }
+            if !matches!(state, State::Echo(..)) {
+                for (phase, step) in phase.iter_mut().zip(&*step) {
+                    *phase = (*phase + step).rem_euclid(1.);
+                }
+            }
+            *fresh = false;
+        }
+    }
+}
