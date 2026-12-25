@@ -561,7 +561,7 @@ impl Studio {
         self.status = failed.unwrap_or("Indexing library…".into());
         Ok(())
     }
-    fn library_close(&mut self) -> Result<()> {
+    pub(super) fn library_close(&mut self) -> Result<()> {
         if self.library_active() {
             if let Some(tab) = self.library.back.take() {
                 self.tab = tab;

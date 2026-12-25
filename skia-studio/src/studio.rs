@@ -18,6 +18,8 @@ mod envelope;
 mod launch;
 #[path = "studio/library.rs"]
 mod library;
+#[path = "studio/mastering.rs"]
+mod mastering;
 #[path = "studio/midi.rs"]
 mod midi;
 #[path = "studio/mix.rs"]
@@ -138,6 +140,7 @@ pub struct Studio {
     routing: routing::Editor,
     routes: bool,
     modular: modular::Editor,
+    mastering: mastering::Editor,
     mix: mix::MixState,
     live: launch::Live,
     now: Revision,
@@ -216,6 +219,7 @@ impl Studio {
             routing: Default::default(),
             routes: false,
             modular: Default::default(),
+            mastering: Default::default(),
             mix: Default::default(),
             live: Default::default(),
             now: Revision {
@@ -287,10 +291,14 @@ impl Studio {
         self.now.id != self.saved
     }
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.panel.recovery.is_some() || self.mix.pending.is_some()
+        self.mastering_busy()
+            || self.job.is_some()
+            || self.panel.recovery.is_some()
+            || self.mix.pending.is_some()
     }
     pub fn animating(&self) -> bool {
-        self.library_pending()
+        self.mastering_busy()
+            || self.library_pending()
             || self.midi_active()
             || self.recording()
             || self.play.is_some()
@@ -317,6 +325,7 @@ impl Studio {
             );
         }
         self.library_tick()?;
+        self.mastering_tick()?;
         let decay = (-5.0 * self.meter_time.elapsed().as_secs_f32()).exp();
         self.meter_time = Instant::now();
         for (i, m) in self.peaks.iter_mut().enumerate() {
@@ -701,6 +710,19 @@ impl Studio {
         self.status = "Track added".into();
         Ok(())
     }
+    pub fn open_mastering(&mut self) -> Result<()> {
+        ensure!(
+            !self.recording() && !self.midi_recording() && !self.performing(),
+            "Stop recording and launching before export"
+        );
+        if self.library_active() {
+            self.library_close()?;
+        }
+        self.action(Action::Tab(Tab::Tools(0)))?;
+        self.mastering.active = true;
+        self.status = "Master export   •   F1 returns to Session".into();
+        Ok(())
+    }
     pub fn open_routing(&mut self) -> Result<()> {
         self.action(Action::Tab(Tab::Tools(5)))?;
         self.routes = true;
@@ -837,6 +859,7 @@ impl Studio {
             Save | Export => self.output(a == Save)?,
             Snap => self.snap = !self.snap,
             Tab(tab) => {
+                self.mastering.active = false;
                 self.routes = false;
                 self.tab = tab;
                 self.panel.browser = None;

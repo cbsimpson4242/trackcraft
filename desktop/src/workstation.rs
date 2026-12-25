@@ -278,7 +278,9 @@ fn run() -> Result<()> {
                 } => {
                     let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
                     let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
-                    if ctrl && k == K::F6 {
+                    if ctrl && shift && k == K::E {
+                        app.open_mastering()
+                    } else if ctrl && k == K::F6 {
                         app.open_routing()
                     } else if ctrl && k == K::B {
                         app.library_open(0)

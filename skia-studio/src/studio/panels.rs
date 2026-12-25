@@ -361,6 +361,7 @@ impl Studio {
         let p = &self.panel;
         let s = &self.now.session;
         match page {
+            0 if self.mastering.active => self.mastering_tools(),
             0 => vec![
                 tool("Project", "New session", "Ctrl N", false),
                 tool("Project", "Open or import", "Ctrl I", false),
@@ -503,6 +504,8 @@ impl Studio {
             return self.library_tool(i, d);
         }
         match (page, i) {
+            (0, k) if self.mastering.active => self.mastering_tool(k, d)?,
+            (0, 3) if d < 0 => self.open_mastering()?,
             (0, 4) if d > 0 => self.library_open(0)?,
             (1, 8) => {
                 self.panel.io.channels = (self.panel.io.channels as i32 + d).rem_euclid(17) as u16
