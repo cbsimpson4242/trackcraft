@@ -313,7 +313,7 @@ impl Studio {
     }
     pub fn refresh_tools(&mut self, height: f32) {
         self.panel.limit = crate::workspace::dock(height, f32::MAX);
-        self.panel.effective = crate::workspace::dock(height, self.panel.dock);
+        self.panel.effective = crate::workspace::dock(height, self.dock_want());
         if let Some(p) = &self.play {
             self.panel.output_rate = Some(p.rate());
         }
@@ -459,7 +459,8 @@ impl Studio {
             2 if self.elastic.active => self.elastic_tools(),
             2 => self.clip_tools(),
             3 => self.midi_tools(),
-            11 => self.modular_tools(),
+            // Otherwise the canvas is on show.
+            11 if self.patch.list => self.modular_tools(),
             8 => self.timeline_tools(),
             6 => self.sound_tools(),
             5 if self.routes => self.routing_tools(),

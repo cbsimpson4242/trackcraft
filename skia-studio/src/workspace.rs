@@ -11,6 +11,8 @@ use std::borrow::Cow;
 mod curve;
 #[path = "workspace/launcher.rs"]
 mod launcher;
+#[path = "workspace/patch.rs"]
+mod patch;
 #[path = "workspace/roll.rs"]
 mod roll;
 
@@ -48,9 +50,10 @@ const ARRANGE_MIN: f32 = 326.;
 /// Zero-based page opened by F4 and by F8.
 const MIDI: usize = 3;
 const HELP: usize = 7;
-/// Graphical pages opened by F10 and F11.
+/// Graphical pages opened by F10, F11 and F12.
 const LAUNCHER: usize = 9;
 const CURVE: usize = 10;
+const PATCH: usize = 11;
 const START: &str = "Ctrl+I imports audio, R records, F4 opens MIDI, 3 shows notes.";
 const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -59,8 +62,11 @@ const NAMES: [&str; 12] = [
 pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     d.rect(0., 0., w, h, 0., INK);
     let split = h - FOOT - dock(h, v.dock_height);
-    arrangement(d, v, SIDE + 1., TOP, w - SIDE - 1., split - TOP);
-    inspector(d, v, TOP, split - TOP);
+    // The patch canvas may take the whole window.
+    if split > TOP {
+        arrangement(d, v, SIDE + 1., TOP, w - SIDE - 1., split - TOP);
+        inspector(d, v, TOP, split - TOP);
+    }
     lower(d, v, w, split + GRIP, h - FOOT - split - GRIP);
     divider(d, v, w, split);
     header(d, v, w);
@@ -68,6 +74,9 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
 }
 /// Dock height including its divider. Zero asks for the automatic size.
 pub fn dock(h: f32, want: f32) -> f32 {
+    if want == f32::INFINITY {
+        return h - FOOT - TOP;
+    }
     let most = (h - FOOT - TOP - ARRANGE_MIN).max(DOCK_MIN);
     let want = if want > 0. {
         want
@@ -1887,6 +1896,9 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
     match page {
         LAUNCHER => return launcher::draw(d, v, w, y, h),
         CURVE => return curve::draw(d, v, w, y, h),
+        PATCH if !v.patch.list && !v.session.tracks.is_empty() => {
+            return patch::draw(d, v, w, y, h);
+        }
         _ => {}
     }
     if v.tools.is_empty() {
@@ -2514,6 +2526,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             },
             Action::Roll(part) => roll::describe(v, part),
             Action::Grid(part) => launcher::describe(v, part),
+            Action::Patch(part) => patch::describe(v, part),
             a => hint(a).into(),
         };
         let text = fit(d, &text, 11., w * 0.55 - 150.);

@@ -35,6 +35,8 @@ mod mix;
 mod modular;
 #[path = "studio/panels.rs"]
 mod panels;
+#[path = "studio/patch.rs"]
+pub mod patch;
 #[path = "studio/roll.rs"]
 pub mod roll;
 #[path = "studio/routing.rs"]
@@ -157,6 +159,7 @@ pub struct Studio {
     routing: routing::Editor,
     routes: bool,
     modular: modular::Editor,
+    patch: patch::Canvas,
     mastering: mastering::Editor,
     elastic: elastic::Editor,
     mix: mix::MixState,
@@ -237,6 +240,7 @@ impl Studio {
             routing: Default::default(),
             routes: false,
             modular: Default::default(),
+            patch: Default::default(),
             mastering: Default::default(),
             elastic: Default::default(),
             mix: Default::default(),
@@ -275,12 +279,13 @@ impl Studio {
     pub fn view(&self) -> View<'_> {
         View {
             live: &self.live,
+            patch: &self.patch,
             auto_pan: self.envelope.pan,
             write_mode: self.envelope.mode,
             roll: &self.midi.roll,
             recording: self.recording() || self.midi_recording() || self.live.taping(),
             input_peak: self.panel.peak,
-            dock_height: self.panel.dock,
+            dock_height: self.dock_want(),
             pages: PAGES,
             tools: &self.panel.tools,
             focus: self.panel.focus,
@@ -322,6 +327,7 @@ impl Studio {
             || self.library_pending()
             || self.midi_active()
             || self.roll_active()
+            || self.patch_settles()
             || self.recording()
             || self.play.is_some()
             || self.master_peak > 0.001
@@ -407,6 +413,7 @@ impl Studio {
         }
         self.write_tick();
         self.grid_drift();
+        self.patch_tick();
         self.sync_tick()?;
         self.take_tick()?;
         self.roll_tick();
@@ -444,6 +451,7 @@ impl Studio {
         Ok(())
     }
     fn rebuild(&mut self) -> Result<()> {
+        self.patch_sync()?;
         if self.live_sync()? {
             return Ok(());
         }
@@ -536,6 +544,9 @@ impl Studio {
             if let Grid(part) = hit.action {
                 return self.grid_press(part, x, y);
             }
+            if let Action::Patch(part) = hit.action {
+                return self.patch_press(part, x, y);
+            }
             if hit.action == Resize {
                 self.panel.resize = Some((y, self.panel.effective));
                 return Ok(());
@@ -601,6 +612,11 @@ impl Studio {
         }
         if self.grid_motion(x, y) {
             return;
+        }
+        match self.patch_motion(x, y) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(e) => self.status = format!("{e:#}"),
         }
         self.hover = self.hit(x, y).map(|h| h.action);
         let Some(d) = &self.drag else {
@@ -697,6 +713,7 @@ impl Studio {
     pub fn release(&mut self) -> Result<()> {
         self.panel.resize = None;
         self.grid_release()?;
+        self.patch_release()?;
         if let Some(d) = self.drag.take() {
             let a = d.hit.action;
             if matches!(a, Roll(p) if p != Part::Ruler) {
@@ -930,6 +947,7 @@ impl Studio {
             Curve => {}
             AutoPan | WriteMode | AutoShape | AutoClear => self.edit_curve(a)?,
             Grid(part) => self.grid_do(part)?,
+            Action::Patch(patch::Part::Do(k)) => return self.patch_key(k, false),
             Play => {
                 if self.play.is_some() {
                     // Stopping may have more to say, about a take or a print.
@@ -963,6 +981,9 @@ impl Studio {
                 self.panel.tools.clear();
                 if tab == Tab::Notes {
                     self.status = roll::INTRO.into();
+                }
+                if tab == Tab::Tools(11) {
+                    self.status = patch::INTRO.into();
                 }
                 if tab == Tab::Tools(9) {
                     self.status = launch::INTRO.into();

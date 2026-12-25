@@ -368,7 +368,7 @@ impl Live {
 
 /// Whether two states of a project differ only in what the launcher may change
 /// while clips play.
-fn launcher_only(a: &Session, b: &Session) -> bool {
+pub(super) fn launcher_only(a: &Session, b: &Session) -> bool {
     let rest = |l: &session::Lane| session::Lane {
         slots: None,
         sequence: None,

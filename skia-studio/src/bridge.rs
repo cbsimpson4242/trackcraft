@@ -2,7 +2,7 @@
 use crate::{
     session::Session,
     studio::{
-        launch,
+        launch, patch,
         roll::{self, Part},
     },
 };
@@ -16,6 +16,7 @@ pub enum Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Grid(launch::Part), // clip launcher
+    Patch(patch::Part), // patch canvas
     Curve,
     AutoPan,
     WriteMode,
@@ -79,6 +80,7 @@ pub struct Tool {
 }
 pub struct View<'a> {
     pub live: &'a launch::Live,
+    pub patch: &'a patch::Canvas,
     pub auto_pan: bool,
     pub write_mode: usize,
     pub roll: &'a roll::Roll,
