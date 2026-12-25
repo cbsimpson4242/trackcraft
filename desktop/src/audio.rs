@@ -56,6 +56,7 @@ pub mod automation;
 mod deck;
 #[allow(dead_code, unused_imports)]
 pub mod instruments;
+pub mod levels;
 pub mod mastering;
 pub mod modular;
 mod notes;
@@ -813,6 +814,7 @@ pub struct Playback {
     sections: Vec<session::Section>,
     peaks: Arc<[AtomicU32]>,
     routing: Arc<routing::Meters>,
+    levels: Arc<levels::Levels>,
     bpm: u32,
     stream: Option<Stream>,
     stats: Arc<Stats>,
@@ -875,6 +877,8 @@ impl Playback {
         let meters = peaks.clone();
         let routing = Arc::new(routing::Meters::default());
         let routes = routing.clone();
+        let levels = Arc::new(levels::Levels::default());
+        let mut tap = levels::Tap::new(levels.clone());
         let snapshot = s.clone();
         let worker = thread::spawn(move || -> Result<()> {
             let mut _media = snapshot;
@@ -928,6 +932,7 @@ impl Playback {
                         peak.fetch_max(graph.track_peak(i).to_bits(), Relaxed);
                     }
                     routes.publish(graph.router.as_ref());
+                    tap.hear(&graph.mixer, graph.router.as_ref(), &buf[..n]);
                 }
                 match &mut convert {
                     Some(convert) => {
@@ -971,6 +976,7 @@ impl Playback {
             feedback: performance::Feedback::new(feedback),
             peaks,
             routing,
+            levels,
             sections: s.sections(),
             board,
             slots: s
@@ -1082,6 +1088,11 @@ impl Playback {
     #[allow(dead_code)]
     pub fn routing(&self) -> &routing::Meters {
         &self.routing
+    }
+    /// Average levels, and the loudness of the mix since playback began.
+    #[allow(dead_code)]
+    pub fn levels(&self) -> &levels::Levels {
+        &self.levels
     }
     pub fn meter(&self) -> (f32, u64) {
         (
