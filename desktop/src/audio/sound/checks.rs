@@ -4,6 +4,7 @@
 pub(super) use super::tests::{gain, noise, patch, peak, render, sine, with};
 use super::{kit::Dice, *};
 
+mod colour;
 mod dynamics;
 mod echoes;
 mod eq;

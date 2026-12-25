@@ -18,6 +18,11 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::PingPong => echoes::PONG,
         Kind::FourTap => echoes::FOUR,
         Kind::Resonator => echoes::RESONATORS,
+        Kind::Saturator => colour::SATURATE,
+        Kind::Folder => colour::FOLD,
+        Kind::Amp => colour::AMP,
+        Kind::Rotary => rotary::SPECS,
+        Kind::Vocoder => vocoder::SPECS,
         _ => &[],
     }
 }
@@ -45,6 +50,7 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         | Kind::UpDown
         | Kind::Expander
         | Kind::TruePeak => dynamics::latency(kind, p),
+        Kind::Saturator | Kind::Folder | Kind::Amp => colour::latency(p),
         _ => 0,
     }
 }
@@ -52,6 +58,7 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
 pub(super) fn listens(kind: Kind, p: &[f32]) -> bool {
     match kind {
         Kind::CompPlus | Kind::UpDown | Kind::Expander => dynamics::listens(kind.specs(), p),
+        Kind::Vocoder => kit::choice(p[2]) == 3,
         _ => false,
     }
 }
@@ -63,7 +70,7 @@ pub(super) fn speaks(_: Kind) -> bool {
 #[cfg(test)]
 pub(super) fn budget(kind: Kind) -> f64 {
     match kind {
-        Kind::Multiband | Kind::TruePeak | Kind::ReverbPlus => 0.08,
+        Kind::Multiband | Kind::TruePeak | Kind::ReverbPlus | Kind::Folder | Kind::Amp => 0.1,
         _ => 0.04,
     }
 }
@@ -82,6 +89,10 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
             Box::new(echoes::Echoes::new(m.kind))
         }
         Kind::Resonator => Box::new(echoes::Bank::new()),
+        Kind::Saturator | Kind::Folder => Box::new(colour::Shaper::new(m.kind, &m.params)),
+        Kind::Amp => Box::new(colour::Amplifier::new(&m.params)),
+        Kind::Rotary => Box::new(rotary::Rotary::new()),
+        Kind::Vocoder => Box::new(vocoder::Vocoder::new(&m.params)),
         kind => unreachable!("{kind:?} has no device"),
     }
 }

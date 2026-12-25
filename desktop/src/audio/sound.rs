@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 mod catalog;
+pub mod colour;
 mod conv;
 pub mod dynamics;
 pub mod echoes;
@@ -24,8 +25,11 @@ mod fx;
 pub mod impulse;
 mod kit;
 mod link;
+mod over;
+mod rotary;
 mod space;
 pub mod tap;
+pub mod vocoder;
 use fx::{Fx, Tick};
 use kit::{Ramp, Wait};
 pub use link::latency;
@@ -224,6 +228,11 @@ pub enum Kind {
     PingPong,
     FourTap,
     Resonator,
+    Saturator,
+    Folder,
+    Amp,
+    Rotary,
+    Vocoder,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -234,7 +243,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 36] = [
+    pub const ALL: [Kind; 41] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -270,6 +279,11 @@ impl Kind {
         Kind::PingPong,
         Kind::FourTap,
         Kind::Resonator,
+        Kind::Saturator,
+        Kind::Folder,
+        Kind::Amp,
+        Kind::Rotary,
+        Kind::Vocoder,
         Kind::Split,
     ];
     pub fn name(self) -> &'static str {
@@ -310,6 +324,11 @@ impl Kind {
             Kind::PingPong => "Ping-pong",
             Kind::FourTap => "Four-tap",
             Kind::Resonator => "Resonator",
+            Kind::Saturator => "Saturator",
+            Kind::Folder => "Folder",
+            Kind::Amp => "Amp",
+            Kind::Rotary => "Rotary",
+            Kind::Vocoder => "Vocoder",
         }
     }
     /// Positions are part of the file format.
@@ -1351,6 +1370,8 @@ impl Proc {
             Dsp::Fx(fx) => fx.run(from, to, at, buf),
             Dsp::Device(device) => {
                 device.run(&Ramp { from, to, at }, buf, &cue.behind(self.lag));
+                // The last of a tail must not slow down whatever follows.
+                buf.iter_mut().for_each(|x| *x = flush(*x));
             }
             Dsp::Split(divider, routing, chains) => {
                 let Divider { low: svf, waits } = &mut **divider;

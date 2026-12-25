@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Distortion: a saturator, a wavefolder, and an amplifier with a cabinet
+//! worked out from a few resonances.
+use super::{
+    conv::{Convolver, Kernel},
+    fft::Fft,
+    kit::{choice, Cell},
+    over::{Over, FACTORS, PHASES},
+    *,
+};
+
+pub const CURVES: &[&str] = &["Soft", "Tube", "Tape", "Hard", "Diode", "Warm"];
+pub const FOLDS: &[&str] = &["Triangle", "Sine", "Circuit"];
+pub const MODELS: &[&str] = &["Clean", "Crunch", "Lead", "Bass"];
+pub const CABINETS: &[&str] = &["Off", "1x12 open", "2x12", "4x12", "1x15 bass", "Radio"];
+const OVER: Spec = pick("Oversample", FACTORS, 1).fixed();
+const PHASE: Spec = pick("Phase", PHASES, 0).fixed();
+
+pub(super) const SATURATE: &[Spec] = &[
+    MIX,
+    lin("Drive", 0., 48., 9., Db),
+    pick("Curve", CURVES, 0),
+    lin("Bias", -1., 1., 0., Number),
+    lin("Tone", -1., 1., 0., Number),
+    lin("Output", -36., 12., -3., Db),
+    OVER,
+    PHASE,
+];
+pub(super) const FOLD: &[Spec] = &[
+    MIX,
+    lin("Fold", 0., 1., 0.35, Percent),
+    pick("Shape", FOLDS, 0),
+    lin("Symmetry", -1., 1., 0., Number),
+    log("High cut", 500., 20000., 16000., Hz),
+    lin("Output", -36., 12., -6., Db),
+    pick("Oversample", FACTORS, 2).fixed(),
+    PHASE,
+];
+pub(super) const AMP: &[Spec] = &[
+    MIX,
+    lin("Gain", 0., 60., 20., Db),
+    pick("Model", MODELS, 1),
+    log("Tight", 20., 800., 80., Hz),
+    lin("Pre mid", -12., 12., 0., Db),
+    lin("Bass", -12., 12., 0., Db),
+    lin("Middle", -12., 12., 0., Db),
+    lin("Treble", -12., 12., 0., Db),
+    lin("Presence", -12., 12., 0., Db),
+    lin("Sag", 0., 1., 0.2, Percent),
+    pick("Cabinet", CABINETS, 2).fixed(),
+    lin("Mic", 0., 1., 0.4, Percent),
+    lin("Output", -36., 12., -6., Db),
+    OVER,
+    PHASE,
+];
+
+pub(super) fn latency(p: &[f32]) -> usize {
+    Over::latency(p[p.len() - 1])
+}
+
+/// A saturation curve with a slope of one through the origin.
+#[inline]
+fn bend(kind: usize, x: f32) -> f32 {
+    match kind {
+        1 => {
+            // One side gives way sooner, as in a triode.
+            if x >= 0. {
+                1. - (-x).exp()
+            } else {
+                ((1.7 * x).exp() - 1.) / 1.7
+            }
+        }
+        2 => x / (1. + x.abs().powf(2.5)).powf(0.4),
+        3 => x.clamp(-1., 1.),
+        4 => x.asinh(),
+        5 => {
+            let v = x.clamp(-1.5, 1.5);
+            v - v * v * v * 4. / 27.
+        }
+        _ => x.tanh(),
+    }
+}
+/// What the saturator makes of a level, without tone and output.
+pub fn saturate(p: &[f32], x: f32) -> f32 {
+    let (kind, bias) = (choice(p[2]), p[3]);
+    bend(kind, x * amp(p[1]) + bias) - bend(kind, bias)
+}
+#[inline]
+fn crease(kind: usize, x: f32) -> f32 {
+    let triangle = || 1. - 4. * ((x * 0.25 + 0.25).rem_euclid(1.) - 0.5).abs();
+    match kind {
+        1 => (x * std::f32::consts::FRAC_PI_2).sin(),
+        // Folds that shrink the further out they lie.
+        2 => triangle() / (1. + 0.12 * x.abs()),
+        _ => triangle(),
+    }
+}
+/// What the folder makes of a level.
+pub fn fold(p: &[f32], x: f32) -> f32 {
+    let (kind, bias) = (choice(p[2]), p[3]);
+    let gain = 24f32.powf(p[1]);
+    fold_at(kind, x * gain, bias)
+}
+#[inline]
+fn fold_at(kind: usize, x: f32, bias: f32) -> f32 {
+    crease(kind, x + bias) - crease(kind, bias)
+}
+
+/// Removes the constant part an uneven curve leaves behind.
+#[derive(Clone, Copy, Default)]
+struct Block([f32; 2]);
+impl Block {
+    fn run(&mut self, ch: usize, x: f32) -> f32 {
+        // Four hertz.
+        self.0[ch] = flush(self.0[ch] + (x - self.0[ch]) * 5.2e-4);
+        x - self.0[ch]
+    }
+}
+
+pub(super) struct Shaper {
+    folds: bool,
+    over: Over,
+    block: Block,
+    tone: [Cell; 2],
+    last: f32,
+}
+impl Shaper {
+    pub fn new(kind: Kind, p: &[f32]) -> Self {
+        Self {
+            folds: kind == Kind::Folder,
+            over: Over::new(choice(p[6]), choice(p[7])),
+            block: Block::default(),
+            tone: Default::default(),
+            last: f32::NAN,
+        }
+    }
+}
+impl Device for Shaper {
+    fn tick(&mut self, p: &[f32], _: &Tick) {
+        if self.last == p[4] {
+            return;
+        }
+        self.last = p[4];
+        if self.folds {
+            self.tone[0].cut(false, p[4] as f64, std::f64::consts::FRAC_1_SQRT_2);
+        } else {
+            // Tilts around the middle of the band.
+            let db = p[4] as f64 * 6.;
+            self.tone[0].shelf(false, 400., -db, 0.5);
+            self.tone[1].shelf(true, 2000., db, 0.5);
+        }
+    }
+    fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
+        let kind = choice(p.to[2]);
+        let toned = if self.folds {
+            p.to[4] < 19_990.
+        } else {
+            p.to[4] != 0.
+        };
+        for (i, f) in buf.chunks_exact_mut(2).enumerate() {
+            let bias = p.get(3, i);
+            let output = p.amp(5, i);
+            let gain = if self.folds {
+                24f32.powf(p.get(1, i))
+            } else {
+                p.amp(1, i)
+            };
+            let rest = bend(kind, bias);
+            for (ch, x) in f.iter_mut().enumerate() {
+                let y = if self.folds {
+                    self.over
+                        .run(ch, *x, &mut |v| fold_at(kind, v * gain, bias))
+                } else {
+                    self.over
+                        .run(ch, *x, &mut |v| bend(kind, v * gain + bias) - rest)
+                };
+                let mut y = self.block.run(ch, y);
+                if toned {
+                    let mut v = self.tone[0].run(ch, y as f64);
+                    if !self.folds {
+                        v = self.tone[1].run(ch, v);
+                    }
+                    y = v as f32;
+                }
+                *x = y * output;
+            }
+        }
+        self.tone.iter_mut().for_each(Cell::rest);
+    }
+}
+
+// ---------------------------------------------------------------- amplifier
+
+/// Speaker resonances: frequency, gain in decibels and width, then where the
+/// cone gives up at both ends.
+struct Cabinet {
+    peaks: [(f64, f64, f64); 6],
+    low: (f64, f64),
+    high: f64,
+}
+const BUILT: [Cabinet; 5] = [
+    Cabinet {
+        peaks: [
+            (115., 4., 2.),
+            (420., -3., 1.2),
+            (1100., 2., 1.5),
+            (2500., 5., 1.6),
+            (3700., 3., 3.),
+            (4600., -7., 4.),
+        ],
+        low: (85., 0.9),
+        high: 5200.,
+    },
+    Cabinet {
+        peaks: [
+            (105., 4., 2.),
+            (380., -4., 1.1),
+            (1300., 1., 1.5),
+            (2300., 4., 1.5),
+            (3300., 4., 2.5),
+            (4900., -8., 4.),
+        ],
+        low: (78., 1.),
+        high: 5000.,
+    },
+    Cabinet {
+        peaks: [
+            (110., 6., 1.8),
+            (320., -5., 1.),
+            (800., -1., 1.5),
+            (1900., 3., 1.5),
+            (2900., 5., 2.2),
+            (4100., -9., 4.),
+        ],
+        low: (82., 1.2),
+        high: 4600.,
+    },
+    Cabinet {
+        peaks: [
+            (62., 5., 1.6),
+            (250., -3., 1.),
+            (700., 1., 1.2),
+            (1500., 2., 1.4),
+            (2400., -2., 2.),
+            (3400., -6., 3.),
+        ],
+        low: (46., 1.),
+        high: 3600.,
+    },
+    Cabinet {
+        peaks: [
+            (420., 5., 2.),
+            (900., 6., 1.4),
+            (1500., -4., 3.),
+            (2100., 7., 3.),
+            (2900., -6., 4.),
+            (3600., 4., 5.),
+        ],
+        low: (330., 1.4),
+        high: 4200.,
+    },
+];
+const CAB_TAPS: usize = 1024;
+/// Gain of a cabinet in decibels.
+pub fn cabinet(which: usize, hz: f64) -> f64 {
+    let Some(c) = which.checked_sub(1).and_then(|i| BUILT.get(i)) else {
+        return 0.;
+    };
+    let hz = hz.max(1.);
+    let x = c.low.0 / hz;
+    // Fourth order below the box, fifth above the cone.
+    let mut db = -10. * ((1. - x * x).powi(2) + (x / c.low.1).powi(2)).log10();
+    db -= 10. * (1. + (hz / c.high).powi(10)).log10();
+    for (f, gain, q) in c.peaks {
+        let d = (hz / f - f / hz) * q;
+        db += gain / (1. + d * d);
+    }
+    db.max(-90.)
+}
+/// The impulse with that gain which answers soonest, by way of the cepstrum.
+fn enclosure(which: usize) -> Vec<f32> {
+    const N: usize = 8192;
+    let fft = Fft::new(N);
+    let mut re: Vec<f32> = (0..N)
+        .map(|k| {
+            let k = k.min(N - k) as f64;
+            (cabinet(which, k * RATE as f64 / N as f64) / 20. * std::f64::consts::LN_10) as f32
+        })
+        .collect();
+    let mut im = vec![0.; N];
+    fft.back(&mut re, &mut im);
+    for (i, x) in re.iter_mut().enumerate() {
+        // Fold what comes before zero onto what comes after.
+        let fold = match i {
+            0 => 1.,
+            i if i < N / 2 => 2.,
+            i if i == N / 2 => 1.,
+            _ => 0.,
+        };
+        *x *= fold / N as f32;
+    }
+    im.fill(0.);
+    fft.run(&mut re, &mut im);
+    for (r, i) in re.iter_mut().zip(&mut im) {
+        let (size, (sin, cos)) = (r.exp(), i.sin_cos());
+        (*r, *i) = (size * cos, size * sin);
+    }
+    fft.back(&mut re, &mut im);
+    (0..CAB_TAPS)
+        .flat_map(|i| {
+            let edge = (CAB_TAPS - i) as f32 / 128.;
+            [re[i] / N as f32 * edge.min(1.); 2]
+        })
+        .collect()
+}
+
+pub(super) struct Amplifier {
+    over: Over,
+    pre: [Cell; 2],
+    post: [Cell; 5],
+    cabinet: Option<Box<Convolver>>,
+    block: Block,
+    /// Supply voltage that a loud passage pulls down.
+    supply: f32,
+    last: [f32; 7],
+}
+impl Amplifier {
+    pub fn new(p: &[f32]) -> Self {
+        let which = choice(p[10]);
+        Self {
+            over: Over::new(choice(p[13]), choice(p[14])),
+            pre: Default::default(),
+            post: Default::default(),
+            cabinet: (which > 0).then(|| {
+                let kernel = Kernel::new(&enclosure(which));
+                Box::new(Convolver::new(Arc::new(kernel)))
+            }),
+            block: Block::default(),
+            supply: 0.,
+            last: [f32::NAN; 7],
+        }
+    }
+}
+impl Device for Amplifier {
+    fn tick(&mut self, p: &[f32], _: &Tick) {
+        let now = [p[3], p[4], p[5], p[6], p[7], p[8], p[11]];
+        for (i, v) in now.into_iter().enumerate() {
+            if self.last[i] == v {
+                continue;
+            }
+            self.last[i] = v;
+            let v = v as f64;
+            match i {
+                0 => self.pre[0].plain(true, v, std::f64::consts::FRAC_1_SQRT_2),
+                1 => self.pre[1].bell(720., v, 0.6),
+                2 => self.post[0].shelf(false, 130., v, 0.7),
+                3 => self.post[1].bell(550., v, 0.7),
+                4 => self.post[2].shelf(true, 2200., v, 0.7),
+                5 => self.post[3].bell(4200., v, 0.9),
+                // Away from the middle of the cone the treble goes.
+                _ => self.post[4].shelf(true, 2800., 4. - 16. * v, 0.6),
+            }
+        }
+    }
+    fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
+        // Gain and bias of the first tube, gain into the second, its curve,
+        // and what brings the models to one loudness.
+        let (g1, b1, g2, hard, trim) = match choice(p.to[2]) {
+            0 => (0.35, 0.1, 0.9, 0, 1.5),
+            1 => (1., 0.25, 1.8, 0, 0.8),
+            2 => (3.2, 0.35, 4., 2, 0.6),
+            _ => (0.6, 0.15, 1.4, 2, 1.1),
+        };
+        let (down, up) = (pole(12.), pole(180.));
+        for (i, f) in buf.chunks_exact_mut(2).enumerate() {
+            let gain = p.amp(1, i) * g1;
+            let output = p.amp(12, i) * trim;
+            let peak = f[0].abs().max(f[1].abs()) * gain;
+            let load = (peak * 0.5).min(1.);
+            let rate = if load > self.supply { down } else { up };
+            self.supply = flush(self.supply + (load - self.supply) * rate);
+            // Less headroom, and less gain into the second tube.
+            let room = 1. - 0.45 * p.get(9, i) * self.supply;
+            let rest = bend(1, b1);
+            for (ch, x) in f.iter_mut().enumerate() {
+                let mut v = *x as f64;
+                for c in &mut self.pre {
+                    v = c.run(ch, v);
+                }
+                let y = self.over.run(ch, v as f32, &mut |v| {
+                    let first = bend(1, v * gain + b1) - rest;
+                    // The second tube turns the wave over once more.
+                    -bend(hard, -first * g2) * room
+                });
+                let mut v = self.block.run(ch, y) as f64;
+                for c in &mut self.post[..4] {
+                    v = c.run(ch, v);
+                }
+                *x = v as f32 * output;
+            }
+            if let Some(c) = &mut self.cabinet {
+                let y = c.run([f[0], f[1]]);
+                for ch in 0..2 {
+                    f[ch] = self.post[4].run(ch, y[ch] as f64) as f32;
+                }
+            }
+        }
+        self.pre
+            .iter_mut()
+            .chain(&mut self.post)
+            .for_each(Cell::rest);
+    }
+}

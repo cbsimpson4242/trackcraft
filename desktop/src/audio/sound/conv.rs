@@ -196,6 +196,7 @@ impl Convolver {
     pub fn run(&mut self, x: [f32; 2]) -> [f32; 2] {
         let i = self.at;
         let mut y = [0f32; 2];
+        let x = x.map(super::flush);
         for ch in 0..2 {
             self.recent[ch][i] = x[ch];
             self.recent[ch][i + NEAR] = x[ch];
