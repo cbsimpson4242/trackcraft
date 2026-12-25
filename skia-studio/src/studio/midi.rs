@@ -1081,6 +1081,10 @@ impl Studio {
                 self.release()?;
                 return self.device_secondary(part);
             }
+            Some(Action::Patch(part)) => {
+                self.release()?;
+                return self.patch_secondary(part, x, y);
+            }
             _ => return self.adjust_at(x, y, -1),
         };
         // The left button's gesture goes on.
@@ -1332,6 +1336,10 @@ impl Studio {
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Roll(p)) if !matches!(p, Part::Do(_)) => p,
             Some(Grid(part)) => return self.grid_wheel(part, across, up),
+            Some(Action::Patch(part)) => {
+                self.patch_wheel(part, x, y, across, up);
+                return Ok(());
+            }
             _ if up == 0. => return Ok(()),
             _ => return self.action(if up > 0. { ZoomIn } else { ZoomOut }),
         };
@@ -1363,6 +1371,9 @@ impl Studio {
     }
     /// Cursor shape while the pointer is over, or dragging, the roll.
     pub fn roll_pointer(&self) -> Option<roll::Pointer> {
+        if let Some(p) = self.patch_pointer() {
+            return Some(p);
+        }
         let part = match (self.roll_drag(), self.hover) {
             (Some((p, _)), _) => p,
             (None, Some(Roll(p))) if self.drag.is_none() => p,

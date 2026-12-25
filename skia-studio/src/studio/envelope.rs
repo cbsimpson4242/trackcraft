@@ -449,6 +449,7 @@ impl Studio {
     pub(super) fn focused(&self) -> Option<(Owner, Param)> {
         let tool = self.panel.focus.and_then(|i| self.parameter(Tool(i)));
         tool.or_else(|| self.device_focus())
+            .or_else(|| self.patch_focus())
     }
     /// Why its curve cannot be shown now.
     pub(super) fn focused_refusal(&self) -> Option<&'static str> {
@@ -479,6 +480,7 @@ impl Studio {
             Feedback(n) => device(n, Knob::Feedback),
             Mix(n) => device(n, Knob::Mix),
             Device(part) => self.device_param(part),
+            Action::Patch(part) => self.patch_param(part),
             Tool(i) => {
                 let track = |p| (Owner::Track(self.now.track), p);
                 match self.tab {

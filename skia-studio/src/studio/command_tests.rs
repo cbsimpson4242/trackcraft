@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     audio::{
         instruments::{factory, Kind, KNOBS},
+        modular,
         sound::{picture, Kind as Kinds, Module},
     },
     session::{launcher::Mode as Launch, Clip as Region},
@@ -20,7 +21,7 @@ use sdl2::keyboard::{Keycode as K, Mod};
 /// Key handling as it was before the registry, word for word. The registry
 /// must give the same answers for every key it had one for.
 mod before {
-    use super::{clip, Clips, Curves as CurveKey, Note as Key, Piece as CurvePart, Points};
+    use super::{clip, Clips, Curves as CurveKey, Nodes, Note as Key, Piece as CurvePart, Points};
     use crate::bridge::Action;
     use sdl2::keyboard::{Keycode as K, Mod};
     pub fn shortcut(k: K, m: Mod) -> Option<Action> {
@@ -382,6 +383,81 @@ mod before {
             _ => return None,
         })
     }
+    /// Plain arrows move the focus, Ctrl moves nodes and Alt turns settings.
+    /// Transport, file, undo and page keys keep their usual meaning. `typing` is
+    /// true while a list with a text field is open.
+    pub fn patch_key(k: K, m: Mod, typing: bool) -> Option<Nodes> {
+        let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+        let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+        let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
+        if typing {
+            return Some(match k {
+                K::UP => Nodes::Pick(-1),
+                K::DOWN => Nodes::Pick(1),
+                K::PAGEUP => Nodes::Pick(-8),
+                K::PAGEDOWN => Nodes::Pick(8),
+                K::TAB => Nodes::Pick(if shift { -1 } else { 1 }),
+                K::RETURN | K::KP_ENTER => Nodes::Accept(shift),
+                K::BACKSPACE => Nodes::Erase,
+                K::ESCAPE => Nodes::Escape,
+                _ => return None,
+            });
+        }
+        let arrow = match k {
+            K::LEFT => Some((-1, 0)),
+            K::RIGHT => Some((1, 0)),
+            K::UP => Some((0, -1)),
+            K::DOWN => Some((0, 1)),
+            _ => None,
+        };
+        let step = if shift { -1 } else { 1 };
+        Some(match (ctrl, alt, arrow) {
+            (false, false, Some((x, y))) if shift => Nodes::Extend(x, y),
+            (false, false, Some((x, y))) => Nodes::Move(x, y),
+            (true, false, Some((x, y))) => {
+                let n = if shift { 4 } else { 1 };
+                Nodes::Nudge(x * n, y * n)
+            }
+            (false, true, Some((x, y))) => Nodes::Adjust(x - y, shift),
+            (true, false, None) => match k {
+                K::A => Nodes::All,
+                K::C => Nodes::Copy,
+                K::X => Nodes::Cut,
+                K::V => Nodes::Paste,
+                K::D => Nodes::Duplicate,
+                _ => return None,
+            },
+            (false, false, None) => match k {
+                K::TAB => Nodes::Tab(step),
+                K::RETURN | K::KP_ENTER if shift => Nodes::Toggle,
+                K::RETURN | K::KP_ENTER => Nodes::Enter,
+                K::DELETE | K::BACKSPACE => Nodes::Delete,
+                K::ESCAPE => Nodes::Escape,
+                K::A | K::INSERT => Nodes::Add,
+                K::B => Nodes::Power,
+                K::X => Nodes::Unplug,
+                K::C => Nodes::NextCable,
+                K::P if shift => Nodes::Save,
+                K::P => Nodes::Load,
+                K::W => Nodes::Record,
+                K::N => Nodes::Rename,
+                K::T => Nodes::Settings,
+                K::O => Nodes::Full,
+                K::V => Nodes::List,
+                K::H => Nodes::Help,
+                K::F => Nodes::Fit,
+                K::NUM_0 | K::KP_0 => Nodes::Reset,
+                K::MINUS | K::KP_MINUS => Nodes::Zoom(-1),
+                K::EQUALS | K::PLUS | K::KP_PLUS => Nodes::Zoom(1),
+                K::PAGEUP if shift => Nodes::Pan(-1, 0),
+                K::PAGEDOWN if shift => Nodes::Pan(1, 0),
+                K::PAGEUP => Nodes::Pan(0, -1),
+                K::PAGEDOWN => Nodes::Pan(0, 1),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
     /// The chain of checks around both tables.
     pub fn special(k: K, m: Mod) -> Option<&'static str> {
         let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
@@ -530,6 +606,9 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
         "audio",
         "instrument",
         "device",
+        "canvas",
+        "modules",
+        "patch rows",
     ] {
         let a = match place {
             "devices" => fresh()?,
@@ -539,6 +618,18 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
             "instrument" => playing(Kind::Polysynth)?,
             "audio" => audio()?,
             "device" => graph()?,
+            "canvas" => on(11)?,
+            "modules" => {
+                let mut a = on(11)?;
+                a.patch_key(Nodes::Add, false)?;
+                assert!(a.typing());
+                a
+            }
+            "patch rows" => {
+                let mut a = on(11)?;
+                a.patch_key(Nodes::List, false)?;
+                a
+            }
             "chooser" => {
                 let mut a = on(10)?;
                 a.curve_key(Curves::Choose, false)?;
@@ -560,6 +651,12 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                 let wave = before::wave_key(k, m).filter(|_| place == "audio");
                 let row = place == "devices";
                 let points = before::device_key(k, m, row).filter(|_| row || place == "device");
+                let listing = place == "modules";
+                let nodes = before::patch_key(k, m, listing).filter(|n| match place {
+                    "canvas" | "modules" => true,
+                    // Of all its keys, one was taken there as well.
+                    _ => place == "patch rows" && *n == Nodes::List,
+                });
                 // Enter turned controls there with Ctrl as well, in small steps.
                 let enter = matches!(k, K::RETURN | K::KP_ENTER) && bits & CTRL != 0;
                 if let Some(note) = note {
@@ -579,6 +676,15 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                     assert!(matches!(run, Some(Run::Curve(n)) if *n == want), "{told}");
                 } else if let Some(want) = wave {
                     assert!(matches!(run, Some(Run::Wave(n)) if *n == want), "{told}");
+                } else if place == "canvas" && k == K::A && bits == SHIFT {
+                    // Shift made no difference to that key. Now it automates.
+                    assert_eq!(now.map(id), Some("patch.automate"));
+                } else if let Some(want) = nodes {
+                    assert!(matches!(run, Some(Run::Patch(n)) if *n == want), "{told}");
+                } else if listing {
+                    // Everything else was text for the list.
+                    let new = ["help.palette", "help.shortcuts"];
+                    assert!(now.is_none_or(|i| new.contains(&id(i))), "{told}");
                 } else if let Some(want) = points {
                     assert!(matches!(run, Some(Run::Device(n)) if *n == want), "{told}");
                 } else if place == "instrument" && enter {
@@ -866,7 +972,7 @@ fn heavy(id: &str) -> bool {
 type State = (&'static str, fn() -> Result<Studio>);
 #[test]
 fn reasons_agree_with_what_the_actions_do() -> Result<()> {
-    let states: [State; 20] = [
+    let states: [State; 24] = [
         ("devices", fresh),
         ("notes", notes),
         ("picked", || {
@@ -936,6 +1042,29 @@ fn reasons_agree_with_what_the_actions_do() -> Result<()> {
             Ok(a)
         }),
         ("instrument", || playing(Kind::Organ)),
+        ("canvas", || on(11)),
+        ("canvas with a patch", || {
+            let mut a = on(11)?;
+            a.patch_place(modular::Patch::preset(1))?;
+            a.patch_key(Nodes::All, false)?;
+            a.patch_key(Nodes::Copy, false)?;
+            Ok(a)
+        }),
+        ("a setting on the canvas", || {
+            let mut a = on(11)?;
+            a.patch_place(modular::Patch::preset(1))?;
+            for _ in 0..12 {
+                a.patch_key(Nodes::Tab(1), false)?;
+            }
+            Ok(a)
+        }),
+        ("performing over the canvas", || {
+            let mut a = on(11)?;
+            a.patch_place(modular::Patch::preset(1))?;
+            a.patch_key(Nodes::Tab(1), false)?;
+            a.live.running = true;
+            Ok(a)
+        }),
         ("device", graph),
         ("performing over a device", || {
             let mut a = graph()?;
@@ -1053,6 +1182,10 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             }
             a.adjust(0, 1)?;
             a.refresh_tools(740.);
+            if a.patch_ready() {
+                // Past the last page of a patch lies its canvas.
+                a.open_sheet(sheet)?;
+            }
             look(&a);
         }
         if sheet == Stretch {
@@ -1124,9 +1257,15 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         a.refresh_tools(740.);
         look(&a);
     }
-    use device::Part::{Handle, Open, Plot, Power, Scroll};
-    for part in [Plot, Handle(1), Open(0), Power(0), Scroll(1), Scroll(-1)] {
+    use device::Part::{Handle, Open, Power, Scroll};
+    for part in [Handle(1), Open(0), Power(0), Scroll(1), Scroll(-1)] {
         let row = controls::row_of(Device(part));
+        let id = row.and_then(|c| c.alias());
+        assert!(registry().find(id.unwrap()).is_some(), "{part:?}");
+    }
+    use patch::Part::{Macro, Setting};
+    for part in (0..patch::SETTINGS.len()).map(Setting).chain([Macro(2)]) {
+        let row = controls::row_of(Action::Patch(part));
         let id = row.and_then(|c| c.alias());
         assert!(registry().find(id.unwrap()).is_some(), "{part:?}");
     }
@@ -1144,7 +1283,8 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         // so are the parts of a device's graph.
         let own = matches!(c.sheet, Library | Automation | Audio)
             || c.label == "Root key"
-            || (c.sheet, c.group) == (Sound, "Graph");
+            || (c.sheet, c.group) == (Sound, "Graph")
+            || (c.sheet, c.group) == (Patch, "Canvas");
         assert!(own || seen.contains(&c.id()), "{} is on no page", c.id());
     }
     Ok(())
@@ -1694,7 +1834,12 @@ fn shortcuts_page_browses_finds_by_key_and_takes_the_pointer() -> Result<()> {
     a.key(chord("Ctrl+F"), false)?;
     a.key(chord("Ctrl+D"), false)?;
     let found: Vec<_> = page(&a).rows.iter().map(|i| id(*i)).collect();
-    let want = ["edit.duplicate", "notes.duplicate", "launcher.duplicate"];
+    let want = [
+        "edit.duplicate",
+        "notes.duplicate",
+        "launcher.duplicate",
+        "patch.duplicate",
+    ];
     assert_eq!(found, want);
     a.key(chord("Ctrl+F"), false)?;
     a.key(chord("Ctrl+Alt+F19"), false)?;

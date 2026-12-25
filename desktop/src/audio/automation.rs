@@ -763,7 +763,11 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
             let n = Some(&l.modular.nodes[at]).filter(|n| n.kind == *kind)?;
             let spec = n.kind.info().params.get(*param as usize)?;
             of(
-                &format!("Patch {} {}", at + 1, kind.name()),
+                &match n.name.as_str() {
+                    "" => format!("Patch {} {}", at + 1, kind.name()),
+                    // A name of its own is easier to find.
+                    name => format!("Patch {} {name}", at + 1),
+                },
                 spec.name,
                 Scale::Node(spec),
             )
@@ -804,8 +808,15 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
 }
 
 /// Why a parameter cannot follow a curve, for the few that cannot: devices work
-/// their latency, tables and files out before they play.
+/// their latency, tables and files out before they play, and patches how their
+/// nodes run.
 pub fn fixed(s: &Session, owner: Owner, param: &Param) -> Option<&'static str> {
+    if let (Param::Node { node, kind, param }, Owner::Track(i)) = (param, owner.host()) {
+        let n = s.tracks.get(i)?.lane.modular.node(*node)?;
+        let still = n.kind == *kind && kind.settled(*param as usize);
+        return still
+            .then_some("The patch is wired by this setting, so it cannot move while playing");
+    }
     let Param::Module {
         module,
         kind,

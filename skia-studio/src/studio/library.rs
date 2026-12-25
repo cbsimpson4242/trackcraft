@@ -493,7 +493,7 @@ impl Studio {
     }
     /// Key presses belong to a text field while this is true.
     pub fn library_typing(&self) -> bool {
-        self.library_active() && self.library.edit.is_some()
+        self.library_active() && self.library.edit.is_some() || self.patch_typing()
     }
     /// Background work or a preview will change the page without input.
     #[allow(dead_code)]
@@ -918,6 +918,10 @@ impl Studio {
     }
     /// One SDL text event, or backspace, Enter or Escape as a control character.
     pub fn library_text(&mut self, text: &str) -> Result<()> {
+        if self.patch_typing() {
+            self.patch_text(text);
+            return Ok(());
+        }
         if !self.library_typing() {
             return if text == "\u{1b}" && self.library_active() {
                 self.library_close()

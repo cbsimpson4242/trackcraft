@@ -45,6 +45,8 @@ mod modular;
 pub mod palette;
 #[path = "studio/panels.rs"]
 mod panels;
+#[path = "studio/patch.rs"]
+pub mod patch;
 #[path = "studio/roll.rs"]
 pub mod roll;
 #[path = "studio/routing.rs"]
@@ -173,6 +175,7 @@ pub struct Studio {
     routing: routing::Editor,
     routes: bool,
     modular: modular::Editor,
+    patch: patch::Canvas,
     mastering: mastering::Editor,
     elastic: elastic::Editor,
     mix: mix::MixState,
@@ -256,6 +259,7 @@ impl Studio {
             routing: Default::default(),
             routes: false,
             modular: Default::default(),
+            patch: Default::default(),
             mastering: Default::default(),
             elastic: Default::default(),
             mix: Default::default(),
@@ -299,12 +303,13 @@ impl Studio {
             live: &self.live,
             auto: self.curve_page(),
             device: &self.viewer,
+            patch: &self.patch,
             roll: &self.midi.roll,
             wave: &self.wave,
             instrument: self.inst(),
             recording: self.recording() || self.midi_recording() || self.live.taping(),
             input_peak: self.panel.peak,
-            dock_height: self.panel.dock,
+            dock_height: self.dock_want(),
             pages: PAGES,
             tools: &self.panel.tools,
             focus: self.panel.focus,
@@ -347,6 +352,7 @@ impl Studio {
             || self.midi_active()
             || self.roll_active()
             || self.wave_active()
+            || self.patch_settles()
             || self.recording()
             || self.play.is_some()
             || self.master_peak > 0.001
@@ -433,6 +439,7 @@ impl Studio {
         self.write_tick();
         self.device_tick();
         self.grid_drift();
+        self.patch_tick();
         self.sync_tick()?;
         self.take_tick()?;
         self.wave_tick()?;
@@ -476,7 +483,11 @@ impl Studio {
             // A performance keeps the loop that it began with.
             self.now.session.cycle = self.wave_cycle();
         }
-        if self.settled() || self.live_sync()? || self.sound_sync() {
+        if self.settled() {
+            return Ok(());
+        }
+        self.patch_sync()?;
+        if self.live_sync()? || self.sound_sync() {
             return Ok(());
         }
         if let Some(p) = &self.play {
@@ -559,6 +570,9 @@ impl Studio {
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
             }
+            if hit.action == Action::Patch(patch::Part::Canvas) {
+                self.patch_point(x, y);
+            }
             // Ctrl makes small steps on the instrument pages. Alt does it there.
             let mods = self.midi.roll.mods;
             let steps = self.sheet() == Some(controls::Sheet::Instrument);
@@ -592,6 +606,9 @@ impl Studio {
             }
             if let Device(part) = hit.action {
                 return self.device_press(part, x, y);
+            }
+            if let Action::Patch(part) = hit.action {
+                return self.patch_press(part, x, y);
             }
             if hit.action == Resize {
                 self.panel.resize = Some((y, self.panel.effective));
@@ -668,6 +685,11 @@ impl Studio {
         }
         if self.grid_motion(x, y) || self.device_motion(x, y) {
             return;
+        }
+        match self.patch_motion(x, y) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(e) => self.status = format!("{e:#}"),
         }
         self.hover = self.hit(x, y).map(|h| h.action);
         let Some(d) = &self.drag else {
@@ -777,6 +799,7 @@ impl Studio {
         self.panel.resize = None;
         self.grid_release()?;
         self.device_release()?;
+        self.patch_release()?;
         if let Some(d) = self.drag.take() {
             let a = d.hit.action;
             if matches!(a, Roll(p) if p != Part::Ruler) {
@@ -1033,6 +1056,7 @@ impl Studio {
             Curve => {}
             Auto(part) => self.curve_part(part, 1)?,
             Grid(part) => self.grid_do(part)?,
+            Action::Patch(patch::Part::Do(k)) => return self.patch_key(k, false),
             Play => {
                 if self.play.is_some() {
                     // Stopping may have more to say, about a take or a print.
@@ -1061,6 +1085,9 @@ impl Studio {
                 if self.tab == Tab::Notes && [roll::INTRO, clip::INTRO].contains(&&*self.status) {
                     self.status.clear();
                 }
+                if self.status == patch::INTRO {
+                    self.status.clear();
+                }
                 self.tab = tab;
                 self.panel.browser = None;
                 self.panel.focus = None;
@@ -1072,6 +1099,9 @@ impl Studio {
                         roll::INTRO
                     }
                     .into();
+                }
+                if tab == Tab::Tools(11) && !self.patch.list {
+                    self.status = patch::INTRO.into();
                 }
                 if tab == Tab::Tools(9) {
                     self.status = launch::INTRO.into();

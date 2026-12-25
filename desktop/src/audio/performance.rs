@@ -591,6 +591,7 @@ impl Graph {
             let (slots, follow) = fresh.surrender();
             deck.install(slots, follow, None, None, false);
             // Curves go on from where they are, on the same parameters.
+            new.synth.adopt(&mut old.synth);
             let mut lines = vec![];
             old.visit(&mut |l| lines.push(std::mem::replace(l, l.blank())));
             new.visit(&mut |l| automation::follow(l, &mut lines));
@@ -824,6 +825,9 @@ impl Source {
             }
         }
         self.synth.section(section);
+        for &(key, touch) in self.notes.iter().flat_map(|n| &n.touches) {
+            self.synth.touch(key, touch);
+        }
         self.synth.process(
             dst,
             self.notes.as_ref().map_or(&[], |n| n.events.as_slice()),

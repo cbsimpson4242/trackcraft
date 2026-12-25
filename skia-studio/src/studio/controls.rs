@@ -11,7 +11,7 @@
 //!
 //! Settings of the instrument collection are not listed one by one. They come
 //! from the lists the instruments keep themselves, and `SOUND` describes them.
-use super::{clip, device, envelope};
+use super::{clip, device, envelope, patch};
 use crate::{
     audio::instruments::{Kind, Unit, KNOBS},
     bridge::Action,
@@ -617,7 +617,6 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Slots", "Load device", "=", "Replace this device with the stored one"),
             ("Slots", "Impulse file", "takes the file away", "Choose the recording of a space for the convolver"),
             ("Slots", "Split routing", "goes back one", "Parallel, mid/side, stereo or frequency bands"),
-            ("Graph", "Plot", "=", "@device.add-band"),
             ("Graph", "Point", "puts it back", "@device.up"),
             ("Graph", "Open device", "=", "@go.device"),
             ("Graph", "Device power", "opens its page", "@sound.device.power"),
@@ -687,7 +686,15 @@ const TABLE: &[(Sheet, &[Row])] = &[
     (
         Sheet::Patch,
         &[
-            ("Modular", "Page", "goes back one", "Nodes, cables or library"),
+            ("Canvas", "Power", "=", "@patch.set.power"),
+            ("Canvas", "Voices", "", "@patch.set.voices"),
+            ("Canvas", "Stack", "", "@patch.set.stack"),
+            ("Canvas", "Detune", "", "@patch.set.detune"),
+            ("Canvas", "Spread", "", "@patch.set.spread"),
+            ("Canvas", "Glide", "", "@patch.set.glide"),
+            ("Canvas", "Rate", "", "@patch.set.rate"),
+            ("Canvas", "Macro knob", "puts it back", "@patch.raise"),
+            ("Modular", "Page", "goes back one", "Nodes, cables or library, and on to the canvas"),
             ("Modular", "Track patch", "=", "Turn the modular patch of this track on or off"),
             ("Modular", "Node", "goes back one", "Select the next node"),
             ("Modular", "Parameter", "goes back one", "Select the next setting of this node"),
@@ -975,16 +982,24 @@ pub fn row_of(a: Action) -> Option<Control> {
             },
         ),
         Action::Curve => (Sheet::Automation, "Graph"),
+        Action::Patch(patch::Part::Setting(k)) => {
+            // As they stand beside the canvas.
+            let names = [
+                "Power", "Voices", "Stack", "Detune", "Spread", "Glide", "Rate",
+            ];
+            (Sheet::Patch, *names.get(k)?)
+        }
+        Action::Patch(patch::Part::Macro(_)) => (Sheet::Patch, "Macro knob"),
         Action::Device(part) => (
             Sheet::Sound,
             match part {
-                device::Part::Plot => "Plot",
                 device::Part::Handle(_) => "Point",
                 device::Part::Open(_) => "Open device",
                 device::Part::Power(_) => "Device power",
                 device::Part::Scroll(1) => "Later devices",
                 device::Part::Scroll(_) => "Earlier devices",
-                device::Part::Row => return None,
+                // What the graph is good for depends on the device.
+                device::Part::Plot | device::Part::Row => return None,
             },
         ),
         Action::Wave(part) => (
@@ -1013,7 +1028,8 @@ pub fn row_of(a: Action) -> Option<Control> {
         ),
         _ => return None,
     };
-    all().find(|c| c.sheet == sheet && c.label == label)
+    // Labels that other pages share stand for an action here.
+    all().find(|c| c.sheet == sheet && c.label == label && c.alias().is_some())
 }
 /// The action such a control stands for.
 pub fn action_of(a: Action) -> Option<&'static str> {

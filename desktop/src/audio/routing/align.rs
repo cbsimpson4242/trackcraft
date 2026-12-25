@@ -56,6 +56,9 @@ impl Waits {
 struct Needs {
     /// Devices that use the sidechain key.
     listens: bool,
+    /// A patch ahead of them that hears another track, which is not read ahead
+    /// for it.
+    tied: bool,
     /// Latency of the sound devices, and of a hosted effect behind them.
     rack: usize,
     effect: usize,
@@ -68,6 +71,7 @@ impl Router {
     pub fn line_up(&mut self, sources: &mut [Source], lead: usize) -> Ahead {
         let needs = |s: &Source| Needs {
             listens: s.rack.listens(),
+            tied: s.key.is_some() && s.rack.latency() > 0,
             rack: s.rack.latency(),
             effect: s
                 .host
@@ -78,6 +82,7 @@ impl Router {
         let holds = self.align(&sources.iter().map(needs).collect::<Vec<_>>(), lead);
         for (source, hold) in sources.iter_mut().zip(holds) {
             source.rack.hold(hold.unwrap_or(0));
+            source.rack.tie(hold.is_some());
         }
         Ahead {
             blocks: vec![None; self.lead / BLOCK],
@@ -109,6 +114,11 @@ impl Router {
                 if needs.listens && key.is_some() {
                     // The key of this block is there for the next one.
                     let hold = BLOCK + late + needs.effect;
+                    holds[i] = Some(hold);
+                    output[i] = hold + needs.rack;
+                } else if needs.tied {
+                    // Late by its own devices, and by its key if that is later.
+                    let hold = late.saturating_sub(needs.rack);
                     holds[i] = Some(hold);
                     output[i] = hold + needs.rack;
                 } else {

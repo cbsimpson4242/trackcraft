@@ -59,6 +59,7 @@ pub mod instruments;
 pub mod mastering;
 pub mod modular;
 mod notes;
+mod patching;
 #[allow(dead_code)]
 pub mod performance;
 pub mod plugins;
@@ -76,6 +77,8 @@ use resample::{elapsed, Resampler, RATES};
 pub use tests::Listener;
 struct Source {
     synth: modular::Engine,
+    /// The track that the patch's sidechain hears.
+    key: Option<usize>,
     instrument: bool,
     notes: Option<notes::Notes>,
     rack: sound::Rack,
@@ -431,6 +434,7 @@ impl Graph {
             sources.push(Source {
                 instrument,
                 synth,
+                key: patching::key(s, &lane.modular),
                 envelope,
                 inserts,
                 notes,
@@ -465,7 +469,10 @@ impl Graph {
             range: None,
         };
         let mut mixer = BlockMixer::prepare(&p, RATE, BLOCK, &vec![2; s.tracks.len()], 2, 1.)?;
-        let mut router = routing::Router::wanted(s, s.bpm, lead > 0)?;
+        // Others may have to wait for a track that cannot be read ahead.
+        let tied = |s: &Source| s.key.is_some() && s.rack.latency() > 0;
+        let wanted = lead > 0 || sources.iter().any(tied);
+        let mut router = routing::Router::wanted(s, s.bpm, wanted)?;
         let mut ahead = Default::default();
         if let Some(router) = &mut router {
             router.prepare(&mut mixer);
@@ -492,6 +499,8 @@ impl Graph {
     /// Render one block at the cursor. `block` lines it up with the song.
     fn step(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
         self.open_end();
+        // The mixer still has what every track played in the last block.
+        patching::feed(&mut self.sources, &self.mixer, self.router.as_ref());
         let mut laps = performance::Laps::new(self.now);
         let mut now = self.now;
         let sources = &mut self.sources;
@@ -837,6 +846,7 @@ enum Update {
     Touch(automation::Owner, automation::Param, Option<f32>),
     Replace(Box<Graph>, Session),
     Live(performance::Command),
+    Patch(usize, patching::Change),
     Strip(usize, Controls),
     Master(f32),
     Sound(routing::Place, Vec<(u16, usize, f32)>),
@@ -846,6 +856,7 @@ pub struct Playback {
     /// Device rate. `stats` counts frames of it.
     rate: u32,
     pub cue: audition::Cue,
+    patches: patching::Bench,
     feedback: performance::Feedback,
     board: Arc<performance::Board>,
     slots: std::cell::RefCell<Vec<Vec<bool>>>,
@@ -912,6 +923,8 @@ impl Playback {
         let board = Arc::new(performance::Board::default());
         let shared = board.clone();
         graph.open_with(opening, &events);
+        let patches = patching::Bench::default();
+        patches.connect(&mut graph.sources);
         let (changes, updates) = mpsc::channel();
         let (ready, primed) = mpsc::sync_channel(1);
         let peaks: Arc<[AtomicU32]> = (0..s.tracks.len()).map(|_| AtomicU32::new(0)).collect();
@@ -946,6 +959,7 @@ impl Playback {
                             graph.set_controls(i, v);
                         }
                         Update::Live(command) => graph.command(command, &events),
+                        Update::Patch(track, change) => graph.patch(track, change),
                         Update::Master(v) => graph.master = v,
                         Update::Sound(place, changes) => graph.set_sound(place, &changes),
                         Update::Watch(all) => {
@@ -1024,6 +1038,7 @@ impl Playback {
         let mut p = Self {
             rate,
             cue,
+            patches,
             feedback: performance::Feedback::new(feedback),
             peaks,
             routing,

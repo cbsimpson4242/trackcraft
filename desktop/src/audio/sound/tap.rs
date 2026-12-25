@@ -71,7 +71,10 @@ impl Tap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use std::{
+        sync::{atomic::AtomicBool, Arc},
+        time::Instant,
+    };
 
     #[test]
     fn readers_see_the_latest_frames_in_order() {
@@ -95,9 +98,15 @@ mod tests {
     #[test]
     fn a_running_writer_never_tears_what_is_read() {
         let tap = Arc::new(Tap::default());
-        let writer = tap.clone();
+        // The writer goes on until enough was read, however the two threads
+        // happen to share the processor.
+        let done = Arc::new(AtomicBool::new(false));
+        let (writer, enough) = (tap.clone(), done.clone());
         let thread = std::thread::spawn(move || {
-            for n in 0..40_000u32 {
+            for n in (0..4096u32).cycle() {
+                if enough.load(Relaxed) {
+                    break;
+                }
                 let x: Vec<f32> = (0..32)
                     .map(|i| ((n * 16 + i / 2) % 65_536) as f32)
                     .collect();
@@ -106,7 +115,8 @@ mod tests {
         });
         let mut out = vec![[0.; 4]; 2048];
         let mut seen = 0;
-        while !thread.is_finished() {
+        let began = Instant::now();
+        while seen < 50 && began.elapsed().as_secs() < 30 {
             if tap.read(&mut out) {
                 seen += 1;
                 for w in out.windows(2) {
@@ -115,7 +125,8 @@ mod tests {
                 }
             }
         }
+        done.store(true, Relaxed);
         thread.join().unwrap();
-        assert!(seen > 0);
+        assert_eq!(seen, 50);
     }
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Patching tools for the selected track's modular patch. The first card is
-//! constant and its Page control chooses what the other three show.
-use super::*;
+//! Patching tools for the selected track's modular patch, as rows of controls
+//! instead of the canvas in `patch.rs`. The first card is constant and its Page
+//! control chooses what the other three show, and leads back to the canvas.
+use super::{patch::instead, *};
 use crate::{
     audio::{
         automation::Param,
@@ -13,6 +14,8 @@ use crate::{
 };
 
 const PAGES: [&str; 3] = ["Nodes", "Cables", "Library"];
+/// Patches on the Library page. The canvas lists all of them.
+const SHELF: usize = 8;
 
 /// What the page is looking at. Undo and track changes can shrink the patch,
 /// so every index is clamped where it is used.
@@ -51,12 +54,14 @@ fn others(i: usize, d: i32, n: usize) -> impl Iterator<Item = usize> {
 /// Position and kind, short enough for a control's value.
 fn title(p: &Patch, i: usize) -> String {
     let name = match p.nodes[i].kind {
+        _ if !p.nodes[i].name.is_empty() => &p.nodes[i].name,
         Kind::Oscillator => "Osc",
         Kind::Amp => "Amp",
         Kind::Hold => "Hold",
         k => k.name(),
     };
-    format!("{} {name}", i + 1)
+    // Controls have room for twelve letters.
+    format!("{} {name}", i + 1).chars().take(12).collect()
 }
 fn end(p: &Patch, id: u16) -> Result<usize> {
     p.index_of(id).context("Missing node")
@@ -153,11 +158,11 @@ impl Studio {
                 let amount = c.map_or_else(none, |c| format!("{:+.2}", c.amount));
                 let output = from.and_then(|(c, i)| {
                     let outs = p.nodes[i].kind.info().outs;
-                    outs.get(c.output as usize).copied()
+                    outs.get(c.output as usize).map(|p| p.name)
                 });
                 let input = to.and_then(|(c, i)| {
                     let ins = p.nodes[i].kind.info().ins;
-                    ins.get(c.input as usize).copied()
+                    ins.get(c.input as usize).map(|p| p.name)
                 });
                 vec![
                     tool(
@@ -192,9 +197,14 @@ impl Studio {
             _ => {
                 let mut v: Vec<_> = PRESETS
                     .iter()
+                    .take(SHELF)
                     .enumerate()
                     .map(|(i, name)| {
-                        let on = *p == Patch::preset(i);
+                        let on = p
+                            .nodes
+                            .iter()
+                            .map(|n| (n.kind, &n.params))
+                            .eq(Patch::preset(i).nodes.iter().map(|n| (n.kind, &n.params)));
                         tool(
                             if i < 4 { "Instruments" } else { "Effects" },
                             name,
@@ -236,6 +246,8 @@ impl Studio {
         let note = match k {
             0 => {
                 e.page = cycle(e.page, d, PAGES.len());
+                // Past the last page lies the canvas.
+                self.patch.list = !(e.page == 0 && d > 0);
                 String::new()
             }
             1 => {
@@ -390,7 +402,7 @@ fn nodes(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
 }
 
 /// Move a setting by one click. Named choices go around; the rest stop.
-fn turn(s: &Spec, v: f32, d: i32, coarse: bool) -> f32 {
+pub(super) fn turn(s: &Spec, v: f32, d: i32, coarse: bool) -> f32 {
     let d = d as f32;
     match s.unit {
         Unit::Choice(names) => cycle(v as usize, d as i32, names.len()) as f32,
@@ -533,7 +545,7 @@ fn cables(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
 fn library(e: &mut Editor, p: &mut Patch, k: usize) -> Result<String> {
     let note = match k {
         0..=7 => {
-            *p = Patch::preset(k);
+            *p = instead(p, Patch::preset(k))?;
             if k < 4 {
                 "Instrument loaded. It plays this track's notes"
             } else {
@@ -545,7 +557,7 @@ fn library(e: &mut Editor, p: &mut Patch, k: usize) -> Result<String> {
             return Ok("Patch copied. Select another track to paste it".into());
         }
         9 => {
-            *p = e.copied.clone().context("Copy a patch first")?;
+            *p = instead(p, e.copied.clone().context("Copy a patch first")?)?;
             "Patch pasted"
         }
         10 => {
@@ -560,7 +572,7 @@ fn library(e: &mut Editor, p: &mut Patch, k: usize) -> Result<String> {
             }
         }
         _ => {
-            *p = Patch::default();
+            *p = instead(p, Patch::default())?;
             "Patch cleared"
         }
     };
@@ -642,9 +654,9 @@ mod tests {
         let mut a = Studio::new(None)?;
         a.modular_tool(6, 1)?;
         a.modular_tool(6, 1)?;
-        // Back past Oscillator, Note and Audio in to Audio out.
-        for _ in 0..3 {
-            a.modular_tool(5, -1)?;
+        // On to Audio out.
+        while patch(&a).nodes[1].kind != Kind::Output {
+            a.modular_tool(5, 1)?;
         }
         assert_eq!(patch(&a).nodes[1].kind, Kind::Output);
         assert!(patch(&a).enabled && !patch(&a).active());
@@ -728,7 +740,12 @@ mod tests {
         a.modular_tool(14, 1)?;
         assert_eq!(patch(&a), &Patch::preset(1));
         a.modular_tool(15, 1)?;
-        assert_eq!(patch(&a), &Patch::default());
+        // Only the addresses that were used stay behind.
+        let empty = Patch {
+            retired: 8,
+            ..Patch::default()
+        };
+        assert_eq!(patch(&a), &empty);
         assert_eq!(a.now.session.tracks[0].lane.modular, Patch::preset(1));
         Ok(())
     }

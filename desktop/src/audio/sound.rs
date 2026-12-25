@@ -1649,6 +1649,7 @@ pub struct Rack {
     latency: usize,
     /// Holds the whole sound back until its sidechain key has arrived.
     held: Wait,
+    tied: bool,
     /// How late the signal already is when it gets here.
     late: usize,
     /// The follower and the macros at the last ticks, for modules behind a
@@ -1666,6 +1667,7 @@ impl Rack {
         Ok(Self {
             latency,
             held: Wait::default(),
+            tied: false,
             late: 0,
             trail: vec![(0., patch.macros); (latency / TICK + 2).next_power_of_two()].into(),
             ticks: 0,

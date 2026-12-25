@@ -5,7 +5,7 @@ use crate::{
         clip,
         commands::Desk,
         controls::Sheet,
-        device, envelope, launch,
+        device, envelope, launch, patch,
         roll::{self, Part},
     },
 };
@@ -36,6 +36,7 @@ pub enum Action {
     Overlay(Spot),
     Grid(launch::Part),   // clip launcher
     Device(device::Part), // sound devices
+    Patch(patch::Part),   // patch canvas
     Curve,
     /// The automation page around the graph.
     Auto(envelope::Part),
@@ -106,6 +107,7 @@ pub struct View<'a> {
     pub live: &'a launch::Live,
     pub auto: &'a envelope::Page,
     pub device: &'a device::Viewer,
+    pub patch: &'a patch::Canvas,
     pub roll: &'a roll::Roll,
     pub wave: &'a clip::Wave,
     pub instrument: Option<crate::studio::Shown<'a>>,

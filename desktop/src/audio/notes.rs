@@ -48,6 +48,9 @@ pub(super) struct Notes {
     notes: Vec<(u64, u64, u8, u8)>,
     held: Vec<(u64, u8)>,
     pub events: Vec<Event>,
+    /// What the notes of this block say beyond key and velocity, for patches.
+    pub touches: Vec<(u8, modular::Touch)>,
+    expression: Vec<session::sequence::Expression>,
     base: u64,
     chase: Option<u64>,
     /// Keys to let go with the next block, after the way of playing changed.
@@ -107,6 +110,7 @@ impl Notes {
                 let start = at(n.tick);
                 out.notes
                     .push((start, at(n.tick + n.len).max(start + 1), n.key, n.velocity));
+                out.expression.push(n.expression);
             }
         }
         out
@@ -115,6 +119,7 @@ impl Notes {
     /// Frames count the performance, over loops and past the arrangement.
     pub fn begin(&mut self, start: u64, jump: bool) {
         self.events.clear();
+        self.touches.clear();
         self.base = start;
         self.chase = jump.then_some(start);
         let loose = self.loose.take();
@@ -160,7 +165,7 @@ impl Notes {
     /// Follow a track whose notes have changed. What sounds now goes on.
     pub fn follow(&mut self, next: Self) {
         match (&mut self.live, next.live) {
-            (None, None) => self.notes = next.notes,
+            (None, None) => (self.notes, self.expression) = (next.notes, next.expression),
             (Some(live), Some(next)) => live.next = Some(next),
             (now, live) => {
                 // Written notes turn into played ones, or the other way round.
@@ -171,6 +176,7 @@ impl Notes {
                 *self = Self {
                     live,
                     notes: next.notes,
+                    expression: next.expression,
                     loose: Some(keys),
                     shift: self.shift,
                     ..Self::default()
@@ -209,7 +215,7 @@ impl Notes {
         } else {
             self.notes.partition_point(|n| n.0 < offset)
         };
-        for &(on, off, key, velocity) in &self.notes[first..] {
+        for (i, &(on, off, key, velocity)) in self.notes.iter().enumerate().skip(first) {
             if on >= offset + stop - start {
                 break;
             }
@@ -225,12 +231,15 @@ impl Notes {
             self.events
                 .push(((frame - self.base) as u16, key, velocity));
             self.held.push((end, key));
+            if let Some(e) = self.expression.get(i).filter(|e| **e != Default::default()) {
+                self.touches.push((key, modular::Touch::of(*e, off - on)));
+            }
         }
         Ok(())
     }
     pub fn finish(&mut self, end: u64) {
         if let Some(live) = &mut self.live {
-            live.finish(self.base, end, &mut self.events);
+            live.finish(self.base, end, &mut self.events, &mut self.touches);
             return;
         }
         self.flush(end, false);
@@ -881,7 +890,13 @@ impl Live {
         }
         self.running.push(r);
     }
-    fn finish(&mut self, base: u64, end: u64, events: &mut Vec<Event>) {
+    fn finish(
+        &mut self,
+        base: u64,
+        end: u64,
+        events: &mut Vec<Event>,
+        touches: &mut Vec<(u8, modular::Touch)>,
+    ) {
         let (base, end) = (base + EPOCH, end + EPOCH);
         let jumped = std::mem::take(&mut self.jumped);
         if let Some(shift) = self.arranged.filter(|_| jumped) {
@@ -923,6 +938,11 @@ impl Live {
                 }
                 events.push((at, key, velocity));
                 *owner = me;
+                let mut all = self.running.iter().filter(|r| r.serial == serial);
+                let voice = all.find_map(|r| r.voices.iter().find(|v| v.id == id));
+                if let Some((e, glide)) = voice.and_then(|v| v.strike.expression()) {
+                    touches.push((key, modular::Touch::of(e, glide)));
+                }
             } else if !on && *owner == me {
                 events.push((at, key, 0));
                 *owner = None;

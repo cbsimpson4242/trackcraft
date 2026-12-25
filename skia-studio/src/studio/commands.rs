@@ -20,6 +20,7 @@ use super::{
     envelope::{Control, Key as Curves, Part as Piece},
     keymap::{Chord, Keymap, ALT, ANY, CTRL, SHIFT},
     launch::{Key as Clips, Knob},
+    patch::{Key as Nodes, SETTINGS as WHOLE},
     roll::Key as Note,
     *,
 };
@@ -42,6 +43,8 @@ pub enum Context {
     Device,
     /// The row of devices on the Devices tab.
     Devices,
+    /// Nodes and cables on the patch canvas.
+    Canvas,
     Library,
     /// Controls of one tool page.
     Sheet(Sheet),
@@ -49,6 +52,8 @@ pub enum Context {
     Text,
     /// The list that finds a parameter to automate.
     Chooser,
+    /// The lists of modules, patches and clips on the patch canvas.
+    Modules,
     List,
 }
 impl Context {
@@ -61,10 +66,12 @@ impl Context {
             Self::Audio => "Audio clip editor",
             Self::Device => "Device graph",
             Self::Devices => "Devices tab",
+            Self::Canvas => "Patch canvas",
             Self::Library => "Library list",
             Self::Sheet(s) => s.name(),
             Self::Text => "Text fields",
             Self::Chooser => "Parameter list",
+            Self::Modules => "Lists on the patch canvas",
             Self::List => "Palette and shortcuts",
         }
     }
@@ -78,14 +85,18 @@ impl Context {
             Self::Audio => "Open Notes on an audio clip first",
             Self::Device => "Open a device with points in its graph first",
             Self::Devices => "Open the Devices tab first",
+            Self::Canvas => "Open the patch canvas first",
             Self::Library => "Open the library first",
             Self::Sheet(_) => "Open its page first",
-            Self::Text | Self::Chooser | Self::List => "Only while typing",
+            Self::Text | Self::Chooser | Self::Modules | Self::List => "Only while typing",
         }
     }
     /// These keys cannot be changed, so typing and Esc always work.
     pub fn fixed(self) -> bool {
-        matches!(self, Self::Text | Self::Chooser | Self::List)
+        matches!(
+            self,
+            Self::Text | Self::Chooser | Self::Modules | Self::List
+        )
     }
     /// A key that keeps its meaning elsewhere while this list takes the text:
     /// pages and files stay in reach of the parameter list.
@@ -125,6 +136,8 @@ pub enum Run {
     Wave(Audio),
     /// A key of the device page or of the row of devices.
     Device(Points),
+    /// A key of the patch canvas, or of a list on it.
+    Patch(Nodes),
     /// A key of the clip launcher.
     Grid(Clips),
     /// A setting under the launcher's grid. 1 raises, -1 lowers.
@@ -269,6 +282,7 @@ fn build(r: &mut Rows) {
     curve(r);
     audio(r);
     devices(r);
+    canvas(r);
     library(r);
     page_controls(r);
     fixed(r);
@@ -386,7 +400,7 @@ fn pages(r: &mut Rows) {
     r.add("go.launcher", &["F10"], "Go to clip launcher", "Grid of clips and scenes", tools(9));
     r.add("go.automation", &["F11"], "Go to automation page", "Curves for every parameter of a track, a clip or a bus", tools(10));
     r.add("go.automate", &["A"], "Automate focused control", "Show the curve of the control with the focus, or choose a parameter", Do(Auto(Piece::Focused)));
-    r.add("go.patch", &["F12"], "Go to Patch page", "Modular instruments and effects", tools(11));
+    r.add("go.patch", &["F12"], "Go to Patch page", "Canvas of nodes and cables for modular instruments and effects", tools(11));
 }
 #[rustfmt::skip]
 fn focus(r: &mut Rows) {
@@ -416,6 +430,13 @@ fn help(r: &mut Rows) {
         a.live.help = true;
         Ok(())
     }));
+    r.add("help.patch", &[], "Patch canvas key list", "Open the patch canvas with the list of its keys", Call(|a| {
+        ensure!(!a.now.session.tracks.is_empty(), NO_TRACKS);
+        a.action(Tab(Page::Tools(11)))?;
+        (a.patch.list, a.patch.help) = (false, true);
+        Ok(())
+    }))
+        .when(|a| a.now.session.tracks.is_empty().then_some(NO_TRACKS));
     r.add("help.automation", &[], "Automation key list", "Open the automation page with the list of its keys", Call(|a| {
         ensure!(!a.now.session.tracks.is_empty(), NO_TRACKS);
         a.action(Tab(Page::Tools(10)))?;
@@ -776,6 +797,96 @@ fn devices(r: &mut Rows) {
     r.add("device.row-next", &["Shift+Right"], "Later devices", "Scroll the row of devices to the right", D(Points::Row(1)));
     r.add("device.row-previous", &["Shift+Left"], "Earlier devices", "Scroll the row of devices to the left", D(Points::Row(-1)));
 }
+/// The patch canvas. What each does is in `patch.rs`, and so are the reasons why
+/// it cannot.
+#[rustfmt::skip]
+fn canvas(r: &mut Rows) {
+    use Run::{Do, Patch as P};
+    let here = Context::Canvas;
+    r.section("Patch: find and select", here, 0);
+    r.add("patch.left", &["Left"], "Focus node to the left", "Move the focus to the next node on the left, or to the step before", P(Nodes::Move(-1, 0)));
+    r.add("patch.right", &["Right"], "Focus node to the right", "Move the focus to the next node on the right, or to the next step", P(Nodes::Move(1, 0)));
+    r.add("patch.up", &["Up"], "Focus node above", "Move the focus up, or to the setting above beside the canvas", P(Nodes::Move(0, -1)));
+    r.add("patch.down", &["Down"], "Focus node below", "Move the focus down, or to the setting below beside the canvas", P(Nodes::Move(0, 1)));
+    r.add("patch.extend-left", &["Shift+Left"], "Choose node to the left too", "Keep the chosen nodes and add the one on the left", P(Nodes::Extend(-1, 0)));
+    r.add("patch.extend-right", &["Shift+Right"], "Choose node to the right too", "Keep the chosen nodes and add the one on the right", P(Nodes::Extend(1, 0)));
+    r.add("patch.extend-up", &["Shift+Up"], "Choose node above too", "Keep the chosen nodes and add the one above", P(Nodes::Extend(0, -1)));
+    r.add("patch.extend-down", &["Shift+Down"], "Choose node below too", "Keep the chosen nodes and add the one below", P(Nodes::Extend(0, 1)));
+    r.add("patch.toggle", &["Shift+Enter", "Shift+Keypad Enter"], "Choose or skip this node", "Add the node with the focus to the chosen ones, or take it out", P(Nodes::Toggle));
+    r.add("patch.all", &["Ctrl+A"], "Choose all nodes", "Choose every node of this patch", P(Nodes::All)).loose(SHIFT);
+    r.add("patch.next", &["Tab"], "Next port or setting", "Go through the ports and settings of the node with the focus", P(Nodes::Tab(1)));
+    r.add("patch.previous", &["Shift+Tab"], "Previous port or setting", "Go through the ports and settings the other way", P(Nodes::Tab(-1)));
+    r.add("patch.next-cable", &["C"], "Next cable here", "Pick a cable of this port or node, then the next one", P(Nodes::NextCable)).loose(SHIFT);
+    r.add("patch.whole", &["T"], "Settings of the whole patch", "Move the focus to voices, stack, glide and macro knobs, or back", P(Nodes::Settings)).loose(SHIFT);
+    r.add("patch.escape", &["Esc"], "Drop, close or choose nothing", "Drop a cable or drag, close the key list, or choose no nodes", P(Nodes::Escape)).loose(SHIFT);
+
+    r.section("Patch: edit", here, 0);
+    r.add("patch.add", &["A", "Insert"], "Add module", "Search all modules and add one to the patch", P(Nodes::Add)).loose(SHIFT);
+    r.add("patch.enter", &["Enter", "Keypad Enter"], "Connect port or step choice", "Start or finish a cable at a port, or take the next choice of a setting", P(Nodes::Enter));
+    r.add("patch.raise", &["Alt+Up", "Alt+Right"], "Raise setting or cable", "Turn up the setting with the focus, or the amount of a cable", P(Nodes::Adjust(1, false)));
+    r.add("patch.lower", &["Alt+Down", "Alt+Left"], "Lower setting or cable", "Turn down the setting with the focus, or the amount of a cable", P(Nodes::Adjust(-1, false)));
+    r.add("patch.raise-fine", &["Alt+Shift+Up", "Alt+Shift+Right"], "Raise setting or cable slightly", "The same in small steps", P(Nodes::Adjust(1, true)));
+    r.add("patch.lower-fine", &["Alt+Shift+Down", "Alt+Shift+Left"], "Lower setting or cable slightly", "The same in small steps", P(Nodes::Adjust(-1, true)));
+    r.add("patch.reset", &["0", "Keypad 0"], "Reset setting or cable", "Put the setting back to its default, or the cable to 100%", P(Nodes::Reset)).loose(SHIFT);
+    r.add("patch.automate", &["Shift+A"], "Automate this setting", "Show the curve of the setting with the focus, or choose a parameter", Do(Auto(Piece::Focused)));
+    r.add("patch.unplug", &["X"], "Unplug", "Remove the picked cable, or every cable of this port", P(Nodes::Unplug)).loose(SHIFT);
+    r.add("patch.power", &["B"], "Bypass nodes", "Switch the chosen nodes off, or on again", P(Nodes::Power)).loose(SHIFT);
+    r.add("patch.name", &["N"], "Name node", "Give the node with the focus a name of its own", P(Nodes::Rename)).loose(SHIFT);
+    r.add("patch.record", &["W"], "Take a clip into a Sample module", "Choose a clip whose audio this module plays", P(Nodes::Record)).loose(SHIFT);
+    r.add("patch.nudge-left", &["Ctrl+Left"], "Move nodes left", "Move the chosen nodes one grid step to the left", P(Nodes::Nudge(-1, 0)));
+    r.add("patch.nudge-right", &["Ctrl+Right"], "Move nodes right", "Move the chosen nodes one grid step to the right", P(Nodes::Nudge(1, 0)));
+    r.add("patch.nudge-up", &["Ctrl+Up"], "Move nodes up", "Move the chosen nodes one grid step up", P(Nodes::Nudge(0, -1)));
+    r.add("patch.nudge-down", &["Ctrl+Down"], "Move nodes down", "Move the chosen nodes one grid step down", P(Nodes::Nudge(0, 1)));
+    r.add("patch.push-left", &["Ctrl+Shift+Left"], "Move nodes far left", "Move the chosen nodes four grid steps to the left", P(Nodes::Nudge(-4, 0)));
+    r.add("patch.push-right", &["Ctrl+Shift+Right"], "Move nodes far right", "Move the chosen nodes four grid steps to the right", P(Nodes::Nudge(4, 0)));
+    r.add("patch.push-up", &["Ctrl+Shift+Up"], "Move nodes far up", "Move the chosen nodes four grid steps up", P(Nodes::Nudge(0, -4)));
+    r.add("patch.push-down", &["Ctrl+Shift+Down"], "Move nodes far down", "Move the chosen nodes four grid steps down", P(Nodes::Nudge(0, 4)));
+    r.add("patch.delete", &["Delete", "Backspace"], "Remove nodes or cable", "Delete the picked cable, or else the chosen nodes", P(Nodes::Delete)).loose(SHIFT);
+    r.add("patch.copy", &["Ctrl+C"], "Copy nodes", "Copy the chosen nodes, also for another track", P(Nodes::Copy)).loose(SHIFT);
+    r.add("patch.cut", &["Ctrl+X"], "Cut nodes", "Copy the chosen nodes and remove them", P(Nodes::Cut)).loose(SHIFT);
+    r.add("patch.paste", &["Ctrl+V"], "Paste nodes", "Add the copied nodes under the pointer", P(Nodes::Paste)).loose(SHIFT);
+    r.add("patch.duplicate", &["Ctrl+D"], "Duplicate nodes", "Add a copy of the chosen nodes beside them", P(Nodes::Duplicate)).loose(SHIFT);
+
+    r.section("Patch: files and view", here, 0);
+    r.add("patch.load", &["P"], "Load patch", "Choose a factory patch or one of your own", P(Nodes::Load));
+    r.add("patch.save", &["Shift+P"], "Save patch", "Keep this patch in Music/TrackCraft/Skia/Patches", P(Nodes::Save));
+    r.add("patch.full", &["O"], "Whole window", "Use the whole window for the canvas, or give the arrangement back", P(Nodes::Full)).loose(SHIFT);
+    r.add("patch.list", &["V"], "Patch as rows of controls", "Edit the patch with rows of controls instead of the canvas", P(Nodes::List)).loose(SHIFT);
+    r.add("patch.fit", &["F"], "Show whole patch", "Fit every node into view", P(Nodes::Fit)).loose(SHIFT);
+    r.add("patch.zoom-in", &["+", "=", "Keypad +"], "Zoom in on patch", "Show the nodes larger", P(Nodes::Zoom(1))).loose(SHIFT);
+    r.add("patch.zoom-out", &["-", "Keypad -"], "Zoom out of patch", "Show more of the patch", P(Nodes::Zoom(-1))).loose(SHIFT);
+    r.add("patch.scroll-up", &["Page Up"], "Scroll patch up", "Move the view up by half its height", P(Nodes::Pan(0, -1)));
+    r.add("patch.scroll-down", &["Page Down"], "Scroll patch down", "Move the view down by half its height", P(Nodes::Pan(0, 1)));
+    r.add("patch.scroll-left", &["Shift+Page Up"], "Scroll patch left", "Move the view left by half its width", P(Nodes::Pan(-1, 0)));
+    r.add("patch.scroll-right", &["Shift+Page Down"], "Scroll patch right", "Move the view right by half its width", P(Nodes::Pan(1, 0)));
+    r.add("patch.help", &["H"], "Patch canvas keys", "Show or hide the list of patch canvas keys", P(Nodes::Help)).loose(SHIFT);
+
+    r.section("Patch: whole patch", here, 0);
+    let about = [
+        "Turn the patch on or off. On, it replaces the track's own audio",
+        "Notes that can sound at once, up to 32",
+        "Copies of the patch that each note starts",
+        "How far the outer copies are out of tune, in cents",
+        "How far apart the copies are, from left to right",
+        "Time a voice takes to reach a new note",
+        "Rate the patch runs at. Higher ones make distortion cleaner",
+    ];
+    for (k, (name, about)) in WHOLE.into_iter().zip(about).enumerate() {
+        for d in [1, -1] {
+            // Power and rate go around with one click.
+            if d < 0 && k == 0 {
+                continue;
+            }
+            let row = r.add("", &[], "", about, P(Nodes::Set(k, d)));
+            let id = name.to_lowercase();
+            (row.id, row.name) = match (k, d) {
+                (0, _) => ("patch.set.power".into(), "Patch on or off".into()),
+                (_, 1) => (format!("patch.set.{id}").into(), format!("Patch {id}").into()),
+                _ => (format!("patch.set.{id}.lower").into(), format!("Patch {id}, lower").into()),
+            };
+        }
+    }
+}
 fn library(r: &mut Rows) {
     r.section("Library", Context::Library, ANY);
     r.add(
@@ -786,6 +897,14 @@ fn library(r: &mut Rows) {
         Run::Call(|a| a.library_text("\u{1b}")),
     )
     .repeats();
+}
+/// The way back from the rows of controls to the canvas.
+fn rows_of_controls(r: &mut Rows) {
+    let run = Run::Patch(Nodes::List);
+    r.section("Patch: rows", Context::Sheet(Sheet::Patch), 0);
+    let about = "Show the patch as nodes and cables again";
+    r.add("patch.canvas", &["V"], "Back to patch canvas", about, run)
+        .loose(SHIFT);
 }
 const INSTRUMENT: &str = "Instrument pages";
 /// Ctrl makes small steps on these pages, with the pointer and with the keys.
@@ -813,8 +932,11 @@ fn page_controls(r: &mut Rows) {
         (c.sheet != Sheet::Library, c.sheet.page(), own)
     };
     all.sort_by_key(place);
-    let mut fine = false;
+    let (mut fine, mut rows) = (false, false);
     for c in all {
+        if c.sheet == Sheet::Patch && !std::mem::replace(&mut rows, true) {
+            rows_of_controls(r);
+        }
         if c.sheet == Sheet::Instrument && !std::mem::replace(&mut fine, true) {
             instrument(r);
         }
@@ -862,6 +984,17 @@ fn fixed(r: &mut Rows) {
     r.add("text.accept", &["Enter", "Keypad Enter"], "Accept text", "Keep what was typed", Text("\n"));
     r.add("text.cancel", &["Esc"], "Cancel typing", "Leave the field and change nothing", Text("\u{1b}")).repeats();
     r.add("text.erase", &["Backspace"], "Delete a character", "Delete the last character", Text("\u{8}")).repeats();
+    r.section("Lists on the patch canvas", Context::Modules, ANY);
+    r.add("modules.up", &["Up"], "Module above", "Mark the row above", Run::Patch(Nodes::Pick(-1)));
+    r.add("modules.down", &["Down"], "Module below", "Mark the row below", Run::Patch(Nodes::Pick(1)));
+    r.add("modules.page-up", &["Page Up"], "Module list up", "Move up by a page", Run::Patch(Nodes::Pick(-8)));
+    r.add("modules.page-down", &["Page Down"], "Module list down", "Move down by a page", Run::Patch(Nodes::Pick(8)));
+    r.add("modules.next", &["Tab"], "Next module", "Mark the row below", Run::Patch(Nodes::Pick(1)));
+    r.add("modules.previous", &["Shift+Tab"], "Previous module", "Mark the row above", Run::Patch(Nodes::Pick(-1)));
+    r.add("modules.accept", &["Enter", "Keypad Enter"], "Take module", "Add the marked module, or load the marked patch", Run::Patch(Nodes::Accept(false)));
+    r.add("modules.beside", &["Shift+Enter", "Shift+Keypad Enter"], "Take patch beside this one", "Add the marked patch to the nodes that are there", Run::Patch(Nodes::Accept(true)));
+    r.add("modules.erase", &["Backspace"], "Delete a character of the list's search", "Delete the last character", Run::Patch(Nodes::Erase));
+    r.add("modules.close", &["Esc"], "Close module list", "Close the list and change nothing", Run::Patch(Nodes::Escape));
     r.section("Palette and shortcuts", Context::List, 0);
     r.add("list.up", &["Up"], "Previous row", "Move up the list", List(Step::Move(-1))).repeats();
     r.add("list.down", &["Down"], "Next row", "Move down the list", List(Step::Move(1))).repeats();
@@ -897,7 +1030,7 @@ fn prompts(a: &Studio) -> Option<&'static str> {
 }
 
 /// Actions on the F8 page, in cards by category.
-pub(super) const QUICK: [&str; 33] = [
+pub(super) const QUICK: [&str; 34] = [
     "help.palette",
     "help.shortcuts",
     "help.explain",
@@ -906,6 +1039,7 @@ pub(super) const QUICK: [&str; 33] = [
     "help.launcher",
     "help.audio",
     "help.automation",
+    "help.patch",
     "transport.play",
     "transport.stop",
     "transport.record",
@@ -989,7 +1123,8 @@ impl Studio {
             5 => Sheet::Mix,
             6 => Sheet::Sound,
             8 => Sheet::Time,
-            11 => Sheet::Patch,
+            // Otherwise the canvas is on show, with a context of its own.
+            11 if !self.patch_ready() => Sheet::Patch,
             _ => return None,
         })
     }
@@ -997,6 +1132,9 @@ impl Studio {
     pub fn layers(&self) -> Vec<Context> {
         if self.overlay() {
             return vec![Context::List, Context::Global];
+        }
+        if self.patch_typing() {
+            return vec![Context::Modules, Context::Global];
         }
         if self.library_typing() {
             return vec![Context::Text, Context::Global];
@@ -1016,6 +1154,7 @@ impl Studio {
             _ if self.curve_ready() => Some(Context::Curve),
             _ if self.device_ready_for_keys() => Some(Context::Device),
             Page::Devices => Some(Context::Devices),
+            _ if self.patch_ready() => Some(Context::Canvas),
             _ => None,
         };
         let sheet = self.sheet().map(Context::Sheet);
@@ -1043,7 +1182,7 @@ impl Studio {
         self.library_text(text)
     }
     /// The action a key runs on the page now on show.
-    fn resolve(&self, chord: Chord) -> Option<usize> {
+    pub(super) fn resolve(&self, chord: Chord) -> Option<usize> {
         let (map, layers) = (&self.desk.map, self.layers());
         if !layers[0].fixed() {
             return map.find(&layers, chord);
@@ -1065,7 +1204,7 @@ impl Studio {
         let c = &registry().list[i];
         let own = matches!(
             c.run,
-            Run::Note(_) | Run::Grid(_) | Run::Curve(_) | Run::Wave(_)
+            Run::Note(_) | Run::Grid(_) | Run::Curve(_) | Run::Wave(_) | Run::Patch(_)
         );
         if repeat && !c.repeats && !own {
             return Ok(());
@@ -1074,6 +1213,7 @@ impl Studio {
             Run::Note(k) => self.roll_key(k, repeat),
             Run::Curve(k) => self.curve_key(k, repeat),
             Run::Wave(k) => self.wave_key(k, repeat),
+            Run::Patch(k) => self.patch_key(k, repeat),
             Run::Grid(k) => {
                 if let (Clips::Enter(_), false) = (k, repeat) {
                     self.desk.held = Some(chord.key);
@@ -1112,6 +1252,7 @@ impl Studio {
             }
             Run::Wave(k) => self.wave_command(k),
             Run::Device(k) => self.device_key(k),
+            Run::Patch(k) => self.patch_key(k, false),
             Run::Grid(k) => self.grid_command(k),
             Run::Knob(knob, d) => self.grid_knob(knob, d),
             Run::Call(f) => f(self),
@@ -1135,6 +1276,7 @@ impl Studio {
             Run::Curve(k) => self.curve_refusal(k),
             Run::Wave(k) => self.wave_refusal(k),
             Run::Device(k) => self.device_refusal(k),
+            Run::Patch(k) => self.patch_refusal(k),
             Run::Note(k) => self.refusal_note(k),
             Run::Grid(Clips::Help | Clips::Escape) => None,
             Run::Grid(_) | Run::Knob(..) if self.capturing() => Some(TAKING),
@@ -1383,6 +1525,7 @@ impl Studio {
             _ => {
                 self.action(Tab(Page::Tools(sheet.page())))?;
                 self.elastic.active = sheet == Sheet::Stretch;
+                self.patch.list |= sheet == Sheet::Patch;
             }
         }
         self.refresh_tools(self.desk.height);
@@ -1419,6 +1562,8 @@ impl Studio {
             }
             ensure!(page(self).is_some(), "{label} is not on this page now");
             self.adjust(0, 1)?;
+            // Past its last page lies the canvas.
+            self.patch.list |= sheet == Sheet::Patch;
             self.refresh_tools(self.desk.height);
             ensure!(page(self) != from, "{label} is not on this page now");
         };
@@ -1519,6 +1664,7 @@ fn action_of(a: Action) -> Option<usize> {
     let same = |c: &Command| match c.run {
         Run::Do(b) => a == b,
         Run::Wave(k) => a == Wave(clip::Part::Do(k)),
+        Run::Patch(k) => a == Action::Patch(patch::Part::Do(k)),
         Run::Note(k) => a == Roll(Part::Do(k)),
         Run::Grid(k) => clips == Some(k),
         _ => false,

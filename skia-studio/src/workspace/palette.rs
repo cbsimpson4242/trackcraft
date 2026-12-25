@@ -235,7 +235,8 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
         let spot = Spot::Category(i as u16);
         row(d, v, spot, x + 10., ry, COLUMN - 16., step - 1., on);
         let ink = if on { TEXT } else { MID };
-        d.text(x + 22., ry + step / 2. - 0.5, 11., name, ink);
+        let name = fit(d, name, 11., COLUMN - 26.);
+        d.text(x + 22., ry + step / 2. - 0.5, 11., &name, ink);
     }
     d.rect(x + COLUMN, y + 42., 1., foot - y - 42., 0., RULE);
 

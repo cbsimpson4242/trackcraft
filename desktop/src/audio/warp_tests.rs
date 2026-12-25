@@ -390,6 +390,13 @@ fn edits_ask_for_a_bounce_alike_on_every_instrument() -> Result<()> {
         patched.tracks[0].lane.modular.enabled = true;
         assert!(patched.tracks[0].lane.modular.active());
         cases.push(("modular", patched));
+        let mut tuned = s.clone();
+        let mut m = sound::Module::new(sound::Kind::Resonator);
+        m.params[2] = 1.;
+        tuned.tracks[0].lane.sound.insert(None, m)?;
+        tuned.tracks[0].lane.sound.enabled = true;
+        assert!(tuned.tracks[0].lane.sound.follows());
+        cases.push(("devices", tuned));
         for (name, s) in cases {
             assert_eq!(tried(&s), [false; 6], "{name} on {}", s.tracks[0].lane.name);
             let why = s.written(0).unwrap_err().to_string();

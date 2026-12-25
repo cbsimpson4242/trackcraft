@@ -330,6 +330,8 @@ fn a_control_on_any_page_opens_its_curve() -> Result<()> {
             for i in 0..16 {
                 a.tab = Tab::Tools(page);
                 a.routes = routes;
+                // The patch as rows of controls. The canvas has its own tests.
+                a.patch.list = true;
                 a.refresh_tools(900.);
                 if let Some((owner, p)) = a.parameter(Tool(i)) {
                     assert!(auto::info(&a.now.session, owner, &p).is_some());

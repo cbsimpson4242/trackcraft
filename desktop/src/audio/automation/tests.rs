@@ -9,6 +9,7 @@ use std::path::Path;
 use tempfile::tempdir;
 
 mod devices;
+mod patches;
 
 const LEN: u64 = 6000;
 const HOLD: Shape = Shape::Hold;
@@ -176,7 +177,7 @@ fn rich() -> Result<Session> {
         &source,
     )?);
     // One track for each half of the modular nodes.
-    for preset in [0, 5, 7] {
+    for preset in [0, 5, 7, 15] {
         let mut t = session::sequence_track(
             "Patched".into(),
             notes(&[48, 55, 60, 72]),
@@ -283,7 +284,10 @@ fn a_flat_curve_sounds_like_the_control_it_stands_for() -> Result<()> {
                 Owner::Bus(id) => id == 1,
             };
             let idle = matches!(param, Param::Sidechain(_)) && !keyed;
-            if apart(&a, &plain) < 1e-6 && !idle {
+            // So short a render only gets to the first steps of a sequence.
+            let later = matches!(param, Param::Node { kind, param, .. }
+                if kind.sequence() && param as usize > modular::STEP_HEAD);
+            if apart(&a, &plain) < 1e-6 && !idle && !later {
                 silent.push(what);
             }
         }

@@ -334,7 +334,7 @@ impl Live {
 
 /// Whether two states of a project differ only in what the launcher may change
 /// while clips play.
-fn launcher_only(a: &Session, b: &Session) -> bool {
+pub(super) fn launcher_only(a: &Session, b: &Session) -> bool {
     // Points of curves reach the engine by themselves, if it has the curves.
     let bare = |curves: &[auto::Curve]| -> Vec<auto::Curve> {
         let bare = |c: &auto::Curve| auto::Curve {

@@ -254,6 +254,15 @@ fn run() -> Result<()> {
                     y,
                     ..
                 } => app.secondary(x as f32 / scale, y as f32 / scale),
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Middle,
+                    x,
+                    y,
+                    ..
+                } if !app.overlay() => {
+                    sdl.mouse().capture(true);
+                    app.patch_middle(x as f32 / scale, y as f32 / scale)
+                }
                 Event::MouseWheel { y, .. } if app.overlay() => {
                     app.overlay_wheel(y as f32);
                     Ok(())
@@ -288,7 +297,7 @@ fn run() -> Result<()> {
                     Ok(())
                 }
                 Event::MouseButtonUp {
-                    mouse_btn: MouseButton::Left,
+                    mouse_btn: MouseButton::Left | MouseButton::Middle,
                     ..
                 }
                 | Event::Window {
@@ -803,7 +812,154 @@ mod pixel_tests {
             let arms = k == K::A && !held;
             assert!(roll_key(k, m).is_none() || own || zoom, "roll: {k} {m:?}");
             assert!(grid_key(k, m).is_none() || own || arms, "grid: {k} {m:?}");
+            let patch = patch_key(k, m);
+            let adds = k == K::A && !held;
+            assert!(patch.is_none() || own || zoom || adds, "patch: {k} {m:?}");
         }
+    }
+
+    /// The patch canvas at a large, a dense and a small window: everything lies
+    /// inside, edges are sharp, and what is drawn can be taken hold of.
+    #[test]
+    fn patch_canvas_draws_sharp_and_takes_input_at_every_size() -> Result<()> {
+        use studio::patch::{Key, Part, Spot};
+        for (window, density) in [
+            ((1440, 900), 1),
+            ((1160, 740), 1),
+            ((1440, 900), 2),
+            ((860, 560), 1),
+        ] {
+            let mut app = Studio::new(None)?;
+            app.action(Action::Tab(bridge::Tab::Tools(11)))?;
+            let empty = frame(&mut app, window, density)?;
+            app.patch_key(Key::Load, false)?;
+            app.library_text("ladder")?;
+            let list = frame(&mut app, window, density)?;
+            app.patch_key(Key::Accept(false), false)?;
+            for _ in 0..3 {
+                frame(&mut app, window, density)?;
+            }
+            let v = Viewport::new(window, (window.0 * density, window.1 * density));
+            let find = |app: &Studio, part| {
+                let found = app.hits.iter().find(|h| h.action == Action::Patch(part));
+                *found.unwrap_or_else(|| panic!("missing {part:?}"))
+            };
+            for h in &app.hits {
+                if let Action::Patch(part) = h.action {
+                    assert!(h.x >= 0. && h.x + h.w <= v.width + 0.01, "{part:?}");
+                    assert!(h.y >= 0. && h.y + h.h <= v.height, "{part:?}");
+                    assert!(h.w >= 14. && h.h >= 14., "{part:?}");
+                }
+            }
+            for part in [Part::Setting(6), Part::Do(Key::Add), Part::Do(Key::Help)] {
+                find(&app, part);
+            }
+            let area = find(&app, Part::Canvas);
+            assert!(area.w > v.width * 0.6 && area.h > 90.);
+            // Every node came into view, and the first can be found by pixels:
+            // its focus ring is light, all the way round.
+            app.patch_key(Key::Tab(1), false)?;
+            let focused = frame(&mut app, window, density)?;
+            assert!(focused.compute_byte_size() == list.compute_byte_size());
+            let at = |b: &skia_safe::Bitmap, x: f32, y: f32| {
+                b.get_color(((x * v.sx).round() as i32, (y * v.sy).round() as i32))
+            };
+            let light = |c: Color| c.r() > 230 && c.g() > 230 && c.b() > 230;
+            let c = app.view().patch;
+            let (mut on, mut seen) = (None, 0);
+            for i in 0..(area.w * area.h / 16.) as usize {
+                let (x, y) = (
+                    area.x + (i as f32 * 4.) % area.w,
+                    area.y + (i as f32 * 4. / area.w).floor() * 4.,
+                );
+                let p = &app.view().session.tracks[0].lane.modular;
+                match c.find(p, x, y) {
+                    Spot::Node(id) if Some(id) == c.focus && on.is_none() => on = Some((x, y)),
+                    Spot::Empty => {}
+                    _ => seen += 1,
+                }
+            }
+            assert!(seen > 100);
+            let (x, mut y) = on.expect("the focused node is on show");
+            while !light(at(&focused, x + 12., y)) {
+                y -= 1. / v.sy;
+                assert!(y > area.y - 1., "no ring above the node");
+            }
+            // The canvas, the list of patches and the patch all look different.
+            let mut differs = [0; 2];
+            for px in (0..window.0 * density).step_by(7) {
+                for py in (0..window.1 * density).step_by(5) {
+                    let at = (px as i32, py as i32);
+                    differs[0] += usize::from(empty.get_color(at) != list.get_color(at));
+                    differs[1] += usize::from(list.get_color(at) != focused.get_color(at));
+                }
+            }
+            assert!(differs.iter().all(|n| *n > 200), "{differs:?}");
+
+            // The whole window, where the arrangement gives way.
+            app.patch_key(Key::Full, false)?;
+            frame(&mut app, window, density)?;
+            frame(&mut app, window, density)?;
+            let full = find(&app, Part::Canvas);
+            assert!(full.h > area.h + 100. && full.h > v.height * 0.7);
+            assert!(!app.hits.iter().any(|h| h.action == Action::Seek));
+            // The key list covers the canvas, and a click closes it.
+            app.patch_key(Key::Help, false)?;
+            frame(&mut app, window, density)?;
+            let h = find(&app, Part::Do(Key::Help));
+            app.press(h.x + 40., h.y + 40.)?;
+            app.release()?;
+            frame(&mut app, window, density)?;
+            find(&app, Part::Canvas);
+            // And the list of controls is an ordinary page.
+            app.patch_key(Key::List, false)?;
+            frame(&mut app, window, density)?;
+            assert!(app.hits.iter().any(|h| h.action == Action::Tool(15)));
+        }
+        Ok(())
+    }
+
+    /// A patch with more nodes than anyone can read still draws quickly.
+    #[test]
+    fn two_hundred_nodes_stay_smooth() -> Result<()> {
+        use crate::audio::modular::{Cable, Kind, Node, Patch};
+        use studio::patch::Key;
+        let mut app = Studio::new(None)?;
+        app.action(Action::Tab(bridge::Tab::Tools(11)))?;
+        let mut p = Patch::default();
+        for i in 0..240u16 {
+            let kind = [Kind::Saw, Kind::Ladder, Kind::Adsr, Kind::Vca][i as usize % 4];
+            let mut n = Node::new(kind);
+            n.at = Some([(i as i16 % 20) * 25, (i as i16 / 20) * 28]);
+            p.add(n)?;
+            if i > 0 {
+                p.connect(Cable {
+                    from: i - 1,
+                    output: 0,
+                    to: i,
+                    input: 0,
+                    amount: 1.,
+                })?;
+            }
+        }
+        app.patch_place(p)?;
+        app.patch_key(Key::Full, false)?;
+        let window = (1440, 900);
+        for _ in 0..4 {
+            frame(&mut app, window, 1)?;
+        }
+        // The CPU draws here, which is far slower than the window's OpenGL.
+        let took = (0..5)
+            .map(|_| {
+                let now = Instant::now();
+                frame(&mut app, window, 1).map(|_| now.elapsed())
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let best = took.into_iter().min().unwrap_or_default();
+        println!("240 nodes drawn by the CPU in {best:.1?}");
+        let limit = if cfg!(debug_assertions) { 4000 } else { 250 };
+        assert!(best < Duration::from_millis(limit), "{best:?}");
+        Ok(())
     }
 
     #[test]
@@ -895,7 +1051,8 @@ mod pixel_tests {
 
             // The card explains the control under the pointer, inside the window.
             press(&mut app, "Ctrl+F1")?;
-            app.keyboard(Action::Tab(bridge::Tab::Tools(11)))?;
+            app.action(Action::Tab(bridge::Tab::Tools(11)))?;
+            press(&mut app, "V")?;
             let before = frame(&mut app, window, density)?;
             for i in [0, 3, 12, 15] {
                 let tool = Action::Tool(i);
@@ -1015,6 +1172,13 @@ mod pixel_tests {
     fn wave_key(k: K, m: Mod) -> Option<studio::clip::Key> {
         match run_of(studio::commands::Context::Audio, k, m)? {
             studio::commands::Run::Wave(key) => Some(key),
+            _ => None,
+        }
+    }
+    /// Default key of the patch canvas.
+    fn patch_key(k: K, m: Mod) -> Option<studio::patch::Key> {
+        match run_of(studio::commands::Context::Canvas, k, m)? {
+            studio::commands::Run::Patch(key) => Some(key),
             _ => None,
         }
     }

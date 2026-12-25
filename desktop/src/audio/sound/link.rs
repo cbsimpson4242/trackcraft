@@ -101,10 +101,15 @@ impl Rack {
             });
         }
     }
+    /// Whatever feeds this sound listens to another track as well, and cannot
+    /// run ahead of it.
+    pub(in crate::audio) fn tie(&mut self, tied: bool) {
+        self.tied = tied;
+    }
     /// How much further ahead the engine must read for this sound to be on
     /// time. One that waits for a key cannot be, and others wait for it.
     pub(in crate::audio) fn ahead(&self) -> usize {
-        if self.held.frames() > 0 {
+        if self.held.frames() > 0 || self.tied {
             0
         } else {
             self.latency

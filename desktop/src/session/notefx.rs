@@ -1769,6 +1769,8 @@ impl Session {
             Some("Its note effects, operators or groove play live")
         } else if crate::audio::automation::moves(l) {
             Some("Its instrument automation plays live")
+        } else if l.sound.follows() && notes {
+            Some("Its devices follow its notes")
         } else {
             None
         }
