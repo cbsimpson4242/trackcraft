@@ -1001,7 +1001,7 @@ impl Studio {
                 self.job = Some(std::thread::spawn(move || {
                     s.save(&path, false)?;
                     done.store(true, Relaxed);
-                    Ok((path, Some(id)))
+                    Ok((path, id))
                 }));
             }
             Field::Track(i, old) => {

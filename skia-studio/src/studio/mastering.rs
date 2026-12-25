@@ -218,6 +218,16 @@ fn level(v: f64, unit: &str) -> String {
         "Silent".into()
     }
 }
+/// What was written, before the figures: a narrow footer cuts the end off.
+fn exported(what: &str, spec: Spec, clipped: u64, name: &str) -> String {
+    let over = match clipped {
+        0 => String::new(),
+        // Floating point and lossy files keep these for a later gain change.
+        n if spec.float() => format!(" • {n} samples over 0 dBFS"),
+        n => format!(" • {n} samples clipped"),
+    };
+    format!("Exported {what}{spec}{over} • ~/Music/TrackCraft/Skia/{name}")
+}
 fn summary(r: &Report) -> String {
     format!(
         "{} • {} • {:.1} LU range • {:+.1} dB gain • {} clipped • {}",
@@ -608,19 +618,18 @@ impl Studio {
         })?;
         let name = w.path.as_ref().and_then(|p| p.file_name());
         let name = name.unwrap_or_default().to_string_lossy();
+        let spec = w.settings.spec();
         self.status = match &done {
             Done::Report(r) if w.work == Work::Analyze => format!("Analyzed • {}", summary(r)),
             Done::Report(r) => {
-                format!("Exported ~/Music/TrackCraft/Skia/{name} • {}", summary(r))
+                format!("{} • {}", exported("", spec, r.clipped, &name), summary(r))
             }
             Done::Stems(s) => format!(
-                "Exported ~/Music/TrackCraft/Skia/{name} • {} stems • {} • Loudest {} at {} • \
-                 {} clipped{}",
-                s.files,
+                "{} • {} • Loudest {} at {}{}",
+                exported(&format!("{} stems • ", s.files), spec, s.clipped, &name),
                 clock_at(s.frames, s.rate),
                 s.loudest,
                 level(s.peak, "dBTP"),
-                s.clipped,
                 if w.settings.normalize {
                     " • Normalize applies to the master only"
                 } else {
@@ -858,6 +867,54 @@ mod tests {
         assert!(a.status.starts_with("Cancelled"), "{}", a.status);
         assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
         assert!(a.mastering.last.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn the_footer_says_what_was_written_and_what_clipped() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        let dir = tempfile::tempdir()?;
+        a.cursor = 48_000;
+        a.mastering_tool(13, 1)?;
+        a.mastering_launch(Work::Master, dir.path().join("clean.wav"))?;
+        finish(&mut a)?;
+        let start = "Exported WAV 24-bit 48 kHz • ";
+        let folder = "~/Music/TrackCraft/Skia/";
+        let want = format!("{start}{folder}clean.wav • ");
+        assert!(a.status.starts_with(&want), "{}", a.status);
+        a.now.session.master = 8.;
+        for (work, name) in [(Work::Master, "hot.wav"), (Work::Stems, "hot.stems")] {
+            a.mastering_launch(work, dir.path().join(name))?;
+            finish(&mut a)?;
+            let clipped = " samples clipped • ";
+            let at = a
+                .status
+                .find(clipped)
+                .context("Clipping was not reported")?;
+            assert!(a.status[..at].contains("WAV 24-bit 48 kHz • "));
+            assert!(a.status[at + clipped.len()..].starts_with(folder));
+        }
+        // Floating point keeps what is over.
+        a.mastering_tool(6, 1)?;
+        a.mastering_launch(Work::Master, dir.path().join("float.wav"))?;
+        finish(&mut a)?;
+        assert!(a.status.contains("32-bit 48 kHz") && a.status.contains("over 0 dBFS"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_session_page_exports_with_the_same_settings() -> Result<()> {
+        let mut a = Studio::new(None)?;
+        a.action(Tab(crate::bridge::Tab::Tools(0)))?;
+        a.refresh_tools(900.);
+        let tools = &a.panel.tools;
+        let k = tools.iter().position(|t| t.value == "Ctrl E").unwrap();
+        assert_eq!(tools[k].label, "Export master");
+        // A range that only these settings know about stops it.
+        a.mastering.settings.start = Some(a.now.session.end());
+        let e = a.action(Tool(k)).unwrap_err().to_string();
+        assert!(e.contains("Choose Whole song"), "{e}");
+        assert!(!a.busy());
         Ok(())
     }
 

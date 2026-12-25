@@ -132,7 +132,7 @@ struct Drag {
     base: Revision,
     changed: bool,
 }
-type OutputJob = JoinHandle<Result<(PathBuf, Option<u64>)>>;
+type OutputJob = JoinHandle<Result<(PathBuf, u64)>>;
 
 struct Bounce {
     id: u64,
@@ -360,12 +360,9 @@ impl Studio {
                 .unwrap()
                 .join()
                 .map_err(|_| anyhow::anyhow!("Output worker stopped"))??;
-            if let Some(id) = id {
-                self.saved = id
-            }
+            self.saved = id;
             self.status = format!(
-                "{}   •   ~/Music/TrackCraft/Skia/{}",
-                if id.is_some() { "Saved" } else { "Exported" },
+                "Saved   •   ~/Music/TrackCraft/Skia/{}",
                 path.file_name().unwrap().to_string_lossy()
             );
         }
@@ -709,23 +706,14 @@ impl Studio {
         Ok(())
     }
 
-    fn output(&mut self, save: bool) -> Result<()> {
+    fn save_copy(&mut self) -> Result<()> {
         ensure!(!self.busy(), "Wait for the current file to finish");
-        let path = output_path(if save { "tcs" } else { "wav" })?;
-        let id = save.then_some(self.now.id);
+        let path = output_path("tcs")?;
+        let id = self.now.id;
         let s = self.now.session.clone();
-        self.status = if save {
-            "Saving project copy…"
-        } else {
-            "Rendering stereo mix…"
-        }
-        .into();
+        self.status = "Saving project copy…".into();
         self.job = Some(std::thread::spawn(move || {
-            if save {
-                s.save(&path, false)?
-            } else {
-                audio::export(&s, &path)?
-            }
+            s.save(&path, false)?;
             Ok((path, id))
         }));
         Ok(())
@@ -948,7 +936,7 @@ impl Studio {
                 self.rebuild()?;
             }
             Export => self.mastering_start(mastering::Work::Master)?,
-            Save => self.output(true)?,
+            Save => self.save_copy()?,
             Snap => self.snap = !self.snap,
             Tab(tab) => {
                 self.elastic.active = false;
