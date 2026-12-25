@@ -603,7 +603,12 @@ fn node(
                 d.rect(x + 2., y + 2., to, a.h * z - 4., 0., ink);
             }
         } else {
-            trace(d, c, i, (x, y, a.w * z, a.h * z), hue);
+            let quiet = !matches!(c.traces.get(i), Some(Some(t)) if t.peak > 0.);
+            if n.kind == Kind::Sample && quiet {
+                recording(d, n, (x, y, a.w * z, a.h * z), z, hue);
+            } else {
+                trace(d, c, i, (x, y, a.w * z, a.h * z), hue);
+            }
         }
     }
     let small = z >= READ;
@@ -666,6 +671,27 @@ fn node(
             _ => None,
         };
         bars(d, v, n, at, hue, on);
+    }
+}
+/// What a Sample module holds, or how to give it something.
+fn recording(d: &mut Draw<'_>, n: &Node, (x, y, w, h): (f32, f32, f32, f32), z: f32, hue: u32) {
+    let mid = y + h / 2.;
+    let Some(s) = &n.sample else {
+        if z >= READ {
+            d.center(
+                x + w / 2.,
+                mid,
+                print(9.5, z),
+                "W takes a clip's audio",
+                MID,
+            );
+        }
+        return;
+    };
+    let bars = ((w - 6.) / 3.).max(1.) as usize;
+    for (k, level) in s.outline(bars).into_iter().enumerate() {
+        let tall = (level * (h - 6.)).max(1.);
+        d.rect(x + 3. + k as f32 * 3., mid - tall / 2., 2., tall, 0., hue);
     }
 }
 /// A setting in words. A sidechain names its track.

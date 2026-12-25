@@ -2645,9 +2645,13 @@ impl Studio {
         }
     }
     pub fn patch_key(&mut self, k: Key, repeat: bool) -> Result<()> {
-        if k == Key::List && self.patch.list {
-            self.patch.list = false;
-            return Ok(());
+        if k == Key::List {
+            // What was under the pointer leaves with the old page.
+            self.hover = None;
+            if self.patch.list {
+                self.patch.list = false;
+                return Ok(());
+            }
         }
         // Escape gives up a drag that release would finish.
         if k != Key::Escape {
