@@ -217,6 +217,12 @@ fn instrument(t: &Track) -> Option<Instrument> {
         None => (!t.lane.notes.is_empty()).then_some(Instrument::Synth),
     }
 }
+/// Volume and pan of a track, from its curves where it has them.
+fn level_of(v: &View<'_>, i: usize) -> [f64; 2] {
+    let l = &v.session.tracks[i].lane;
+    let moving = v.auto.strips.get(i).copied().flatten();
+    moving.unwrap_or([l.volume, l.pan])
+}
 fn peak(v: &View<'_>, i: usize) -> f32 {
     v.peaks.get(i).copied().unwrap_or(0.)
 }
@@ -544,7 +550,7 @@ fn control(
 fn pan(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, cy: f32, w: f32, accent: u32) {
     let a = Action::Pan(i);
     let hot = heat(v, a);
-    let p = v.session.tracks[i].lane.pan.clamp(-1., 1.) as f32;
+    let p = level_of(v, i)[1].clamp(-1., 1.) as f32;
     d.hit(a, x - 4., cy - 9., w + 8., 18.);
     let (x, cy) = (d.px(x), d.py(cy));
     let mid = d.px(x + w / 2.);
@@ -1343,7 +1349,7 @@ fn track_head(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Track, x: f32, y: f3
         x + 23.,
         b,
         8.5,
-        t.lane.volume as f32 / 2.,
+        level_of(v, i)[0] as f32 / 2.,
         0.,
         c,
         0,
@@ -1353,12 +1359,12 @@ fn track_head(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Track, x: f32, y: f3
         x + 38.,
         b,
         11.,
-        &db(t.lane.volume),
+        &db(level_of(v, i)[0]),
         if heat(v, vol) > 0. { TEXT } else { MID },
     );
     d.hit(vol, x + 10., b - 12., 78., 24.);
     pan(d, v, i, x + 96., b, 40., c);
-    d.right(x + HEAD - 8., b, 10., &pan_text(t.lane.pan), MID);
+    d.right(x + HEAD - 8., b, 10., &pan_text(level_of(v, i)[1]), MID);
 }
 
 /// Notes of one lane, summarised once per frame and shared by all its clips.
@@ -1713,8 +1719,8 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
         cy,
         31.,
         "Volume",
-        t.lane.volume as f32 / 2.,
-        &db(t.lane.volume),
+        level_of(v, i)[0] as f32 / 2.,
+        &db(level_of(v, i)[0]),
         ("-inf", "+6"),
         c,
     );
@@ -1724,7 +1730,7 @@ fn inspector(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     let py = y + 200.;
     d.text(12., py, 11., "Pan", MID);
     pan(d, v, i, 44., py, 92., c);
-    d.right(SIDE - 10., py, 11., &pan_text(t.lane.pan), TEXT);
+    d.right(SIDE - 10., py, 11., &pan_text(level_of(v, i)[1]), TEXT);
     latch(d, v, Action::Mute(i), 12., py + 18., 77., 24.);
     latch(d, v, Action::Solo(i), 95., py + 18., 77., 24.);
 
@@ -2046,7 +2052,8 @@ fn devices(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         empty(d, w, y, h, "No track to shape yet", START);
         return;
     };
-    let chain = &t.lane.chain;
+    // Dials follow their curves.
+    let chain = v.auto.chain.as_ref().unwrap_or(&t.lane.chain);
     if chain.is_empty() {
         empty(
             d,
@@ -2391,14 +2398,14 @@ fn mixer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             x + 50.,
             fy,
             fh,
-            t.lane.volume as f32,
+            level_of(v, r)[0] as f32,
             2.,
             c,
         );
         meter(d, x + 75., fy - 4., 9., fh + 8., peak(v, r), c);
         let rx = x + 98.;
         let rw = sw - 108.;
-        let value = pan_text(t.lane.pan);
+        let value = pan_text(level_of(v, r)[1]);
         // The value wins when a narrow strip cannot hold both.
         if d.measure("Pan", 10.) + d.measure(&value, 10.) + 4. <= rw {
             d.text(rx, y + 42., 10., "Pan", DIM);
@@ -2408,7 +2415,7 @@ fn mixer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let kw = (rw - 4.) / 2.;
         latch(d, v, Action::Mute(r), rx, y + 76., kw, 22.);
         latch(d, v, Action::Solo(r), rx + kw + 4., y + 76., kw, 22.);
-        readout(d, rx, y + h - 48., rw, "Volume", &db(t.lane.volume));
+        readout(d, rx, y + h - 48., rw, "Volume", &db(level_of(v, r)[0]));
     }
     let x = w - 12. - sw;
     strip(d, x, y, sw, h, false, RED);
@@ -2486,11 +2493,10 @@ fn hint(a: Action) -> &'static str {
         Action::Scene(_) => "Launch this scene on every track",
         Action::Return(_) => "Return this track to the arrangement",
         Action::Bank(_) => "Choose another scene",
-        Action::Curve => "Click to add a point, drag to move it, right-click to delete it",
-        Action::AutoPan => "Switch between the gain and pan curves",
-        Action::WriteMode => "Change how fader moves are written: read, touch, latch or write",
-        Action::AutoShape => "Switch between linear and held points",
-        Action::AutoClear => "Remove every point from this curve",
+        Action::Curve => {
+            "Click adds or moves a point, Shift+drag selects, Alt+drag bends, right click deletes"
+        }
+        Action::Auto(part) => curve::describe(part),
         _ => "Use this control",
     }
 }
@@ -2502,7 +2508,14 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     d.circle(15., cy, 3., if live { RED } else { FAINT });
     let status = fit(d, v.status, 11., w * 0.45);
     d.text(26., cy, 11., &status, TEXT);
-    d.right(w - 12., cy, 11., "48 kHz stereo", DIM);
+    match v.auto.mode {
+        0 => d.right(w - 12., cy, 11., "48 kHz stereo", DIM),
+        n => {
+            let what = if v.auto.writing { "writing" } else { "armed" };
+            let text = format!("{} {what}", curve::MODES[n]);
+            d.right(w - 12., cy, 11., &text, HOT);
+        }
+    }
     // Focus speaks up only while its page is showing.
     let page = matches!(v.tab, Tab::Tools(_));
     let focus = v.focus.filter(|_| page).map(Action::Tool);

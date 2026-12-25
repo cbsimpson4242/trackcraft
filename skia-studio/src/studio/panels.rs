@@ -301,6 +301,7 @@ impl Studio {
         if let Some(hit) = self.hit(x, y) {
             match hit.action {
                 Curve => return self.curve_press(hit, x, y, true),
+                Auto(part) => return self.curve_part(part, -1),
                 Matrix(..) => return self.matrix(hit.action, true),
                 _ => {}
             }
@@ -319,6 +320,7 @@ impl Studio {
         if let Some(p) = &self.play {
             self.panel.output_rate = Some(p.rate());
         }
+        self.curve_refresh();
         let Tab::Tools(page) = self.tab else {
             self.panel.tools.clear();
             return;

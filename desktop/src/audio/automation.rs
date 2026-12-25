@@ -809,6 +809,119 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
     Some(scale.norm(plain))
 }
 
+/// Where a control is kept.
+enum Slot<'a> {
+    Double(&'a mut f64),
+    /// In hundredths.
+    Percent(&'a mut f64),
+    Single(&'a mut f32),
+    Switch(&'a mut bool),
+    Word(&'a mut u16),
+    Share(&'a mut u8),
+    Signed(&'a mut i8),
+    Plugin(&'a mut plugins::Plugin, u32),
+}
+impl Slot<'_> {
+    fn put(self, v: f64) -> Result<()> {
+        match self {
+            Slot::Double(x) => *x = v,
+            Slot::Percent(x) => *x = v * 100.,
+            Slot::Single(x) => *x = v as f32,
+            Slot::Switch(x) => *x = v >= 0.5,
+            Slot::Word(x) => *x = v.round() as u16,
+            Slot::Share(x) => *x = (v * 100.).round() as u8,
+            Slot::Signed(x) => *x = v.round() as i8,
+            Slot::Plugin(p, id) => p.set(id, v)?,
+        }
+        Ok(())
+    }
+    /// Take over the very number another one has.
+    fn copy(self, from: Slot) {
+        match (self, from) {
+            (Slot::Double(a), Slot::Double(b)) => *a = *b,
+            (Slot::Percent(a), Slot::Percent(b)) => *a = *b,
+            (Slot::Single(a), Slot::Single(b)) => *a = *b,
+            (Slot::Switch(a), Slot::Switch(b)) => *a = *b,
+            (Slot::Word(a), Slot::Word(b)) => *a = *b,
+            (Slot::Share(a), Slot::Share(b)) => *a = *b,
+            (Slot::Signed(a), Slot::Signed(b)) => *a = *b,
+            (Slot::Plugin(a, id), Slot::Plugin(b, _)) => {
+                if let Some(p) = b.params().iter().find(|p| p.id == id) {
+                    let _ = a.set(id, p.value);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+fn module_slot(p: &mut sound::Patch, id: u16, k: u8) -> Option<Slot<'_>> {
+    let at = p.index_of(id)?;
+    let m = p.module_mut(at)?;
+    m.params.get_mut(k as usize).map(Slot::Single)
+}
+fn send_slot(sends: &mut [routing::Send], bus: u16) -> Option<Slot<'_>> {
+    let s = sends.iter_mut().find(|s| s.bus == bus)?;
+    Some(Slot::Single(&mut s.level))
+}
+fn bus_slot<'a>(b: &'a mut routing::Bus, param: &Param) -> Option<Slot<'a>> {
+    Some(match param {
+        Param::Volume => Slot::Single(&mut b.gain),
+        Param::Balance => Slot::Single(&mut b.pan),
+        Param::Mute => Slot::Switch(&mut b.mute),
+        Param::Send(to) => return send_slot(&mut b.sends, *to),
+        Param::Sidechain(r) => Slot::Single(response_mut(&mut b.dynamics, *r)),
+        Param::Module { module, param, .. } => {
+            return module_slot(&mut b.effects, *module, *param);
+        }
+        Param::Macro(n) => Slot::Single(b.effects.macros.get_mut(*n as usize)?),
+        _ => return None,
+    })
+}
+fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
+    Some(match param {
+        Param::Gain | Param::Pan => return None,
+        Param::Volume => Slot::Double(&mut l.volume),
+        Param::Balance => Slot::Double(&mut l.pan),
+        Param::Mute => Slot::Switch(&mut l.mute),
+        Param::Room => Slot::Double(&mut l.send),
+        Param::Tremolo => Slot::Single(&mut l.depth),
+        Param::AutoPan => Slot::Single(&mut l.pan_depth),
+        Param::Send(to) => return send_slot(&mut l.routing.sends, *to),
+        Param::Sidechain(r) => Slot::Single(response_mut(&mut l.routing.dynamics, *r)),
+        Param::Insert { device: 0, .. } => Slot::Double(&mut l.cutoff),
+        Param::Insert {
+            device: id, knob, ..
+        } => {
+            let at = device(l, *id)?;
+            let d = &mut l.chain[at];
+            match knob {
+                Knob::Amount => Slot::Double(&mut d.amount),
+                Knob::Feedback => Slot::Percent(&mut d.feedback),
+                Knob::Mix => Slot::Percent(&mut d.mix),
+            }
+        }
+        Param::Module { module, param, .. } => {
+            return module_slot(&mut l.sound, *module, *param);
+        }
+        Param::Macro(n) => Slot::Single(l.sound.macros.get_mut(*n as usize)?),
+        Param::Node { node, param, .. } => {
+            let at = l.modular.index_of(*node)?;
+            Slot::Single(l.modular.nodes[at].params.get_mut(*param as usize)?)
+        }
+        Param::Instrument(t) => {
+            let s = l.sequence.as_mut()?;
+            match t {
+                Tone::Attack => Slot::Word(&mut s.attack),
+                Tone::Release => Slot::Word(&mut s.release),
+                Tone::SecondSine => Slot::Share(&mut s.osc_mix),
+                Tone::Interval => Slot::Signed(&mut s.osc_interval),
+                Tone::PhaseMod => Slot::Share(&mut s.fm),
+            }
+        }
+        Param::Plugin { id, .. } => Slot::Plugin(l.plugin.as_mut()?, *id),
+    })
+}
+
 /// Move the control itself. The envelopes have none.
 ///
 /// Instrument settings are rendered into the track's audio, so the caller has
@@ -819,81 +932,57 @@ pub fn write(s: &mut Session, owner: Owner, param: &Param, norm: f32) -> Result<
         .scale;
     ensure!(norm.is_finite(), "Parameters must be finite");
     settle(s, owner, param);
-    let v = scale.plain(norm);
-    fn sound(p: &mut sound::Patch, id: u16, k: u8, v: f64) {
-        if let Some(m) = p.index_of(id).and_then(|i| p.module_mut(i)) {
-            m.params[k as usize] = v as f32;
-        }
-    }
-    fn send(sends: &mut [routing::Send], bus: u16, v: f64) {
-        for s in sends.iter_mut().filter(|s| s.bus == bus) {
-            s.level = v as f32;
-        }
-    }
-    match owner {
+    let slot = match owner {
+        Owner::Track(i) => lane_slot(&mut s.tracks[i].lane, param),
         Owner::Bus(id) => {
             let at = s.routing.index(id).context("Choose a bus")?;
-            let b = &mut s.routing.buses[at];
-            match param {
-                Param::Volume => b.gain = v as f32,
-                Param::Balance => b.pan = v as f32,
-                Param::Mute => b.mute = v >= 0.5,
-                Param::Send(to) => send(&mut b.sends, *to, v),
-                Param::Sidechain(r) => *response_mut(&mut b.dynamics, *r) = v as f32,
-                Param::Module { module, param, .. } => sound(&mut b.effects, *module, *param, v),
-                Param::Macro(n) => b.effects.macros[*n as usize] = v as f32,
-                _ => {}
+            bus_slot(&mut s.routing.buses[at], param)
+        }
+    };
+    slot.map_or(Ok(()), |x| x.put(scale.plain(norm)))
+}
+/// Give one control the exact setting it has in another session.
+pub fn restore(s: &mut Session, from: &Session, owner: Owner, param: &Param) {
+    match owner {
+        Owner::Track(i) => {
+            let (Some(to), Some(t)) = (s.tracks.get_mut(i), from.tracks.get(i)) else {
+                return;
+            };
+            let mut old = t.lane.clone();
+            if let (Some(a), Some(b)) = (lane_slot(&mut to.lane, param), lane_slot(&mut old, param))
+            {
+                a.copy(b);
             }
         }
-        Owner::Track(i) => {
-            let l = &mut s.tracks.get_mut(i).context("Choose a track")?.lane;
-            match param {
-                Param::Gain | Param::Pan => {}
-                Param::Volume => l.volume = v,
-                Param::Balance => l.pan = v,
-                Param::Mute => l.mute = v >= 0.5,
-                Param::Room => l.send = v,
-                Param::Tremolo => l.depth = v as f32,
-                Param::AutoPan => l.pan_depth = v as f32,
-                Param::Send(to) => send(&mut l.routing.sends, *to, v),
-                Param::Sidechain(r) => *response_mut(&mut l.routing.dynamics, *r) = v as f32,
-                Param::Insert { device: 0, .. } => l.cutoff = v,
-                Param::Insert {
-                    device: id, knob, ..
-                } => {
-                    let at = device(l, *id).context("This device is gone")?;
-                    let d = &mut l.chain[at];
-                    match knob {
-                        Knob::Amount => d.amount = v,
-                        Knob::Feedback => d.feedback = (v * 100.).min(85.),
-                        Knob::Mix => d.mix = (v * 100.).min(100.),
-                    }
-                }
-                Param::Module { module, param, .. } => sound(&mut l.sound, *module, *param, v),
-                Param::Macro(n) => l.sound.macros[*n as usize] = v as f32,
-                Param::Node { node, param, .. } => {
-                    let at = l.modular.index_of(*node).context("This node is gone")?;
-                    l.modular.nodes[at].params[*param as usize] = v as f32;
-                }
-                Param::Instrument(t) => {
-                    let s = l.sequence.as_mut().context("Create a sequence first")?;
-                    match t {
-                        Tone::Attack => s.attack = v.round() as u16,
-                        Tone::Release => s.release = v.round() as u16,
-                        Tone::SecondSine => s.osc_mix = (v * 100.).round() as u8,
-                        Tone::Interval => s.osc_interval = v.round() as i8,
-                        Tone::PhaseMod => s.fm = (v * 100.).round() as u8,
-                    }
-                }
-                Param::Plugin { id, .. } => l
-                    .plugin
-                    .as_mut()
-                    .context("Attach a plug-in first")?
-                    .set(*id, v)?,
+        Owner::Bus(id) => {
+            let (Some(at), Some(b)) = (s.routing.index(id), from.routing.bus(id)) else {
+                return;
+            };
+            let mut old = b.clone();
+            let to = &mut s.routing.buses[at];
+            if let (Some(a), Some(b)) = (bus_slot(to, param), bus_slot(&mut old, param)) {
+                a.copy(b);
             }
         }
     }
-    Ok(())
+}
+/// Set the knob of a device in a copy of a lane, for showing it.
+pub fn set_device(l: &mut Lane, param: &Param, norm: f32) {
+    if let Param::Insert { fx, knob, .. } = param {
+        if let (Some((_, scale)), Some(slot)) = (knob_scale(*fx, *knob), lane_slot(l, param)) {
+            let _ = slot.put(scale.plain(norm));
+        }
+    }
+}
+/// The address of a knob on a device of the chain, by position.
+pub fn device_param(l: &Lane, at: usize, knob: Knob) -> Option<Param> {
+    let fx = l.chain.get(at)?.fx;
+    knob_scale(fx, knob)?;
+    Some(Param::Insert {
+        device: device_ids(l)[at],
+        fx,
+        knob,
+    })
 }
 
 // ------------------------------------------------------------------ storage
@@ -1026,7 +1115,9 @@ fn store_older(l: &mut Lane, param: &Param, points: &[Point]) -> bool {
                 .ok()
                 .map(|i| old[i].1)
                 .filter(|v| scale.norm(*v as f64) == p.value);
-            (p.at, same.unwrap_or_else(|| scale.plain(p.value) as f32))
+            // New numbers are kept short, as they always were.
+            let plain = (scale.plain(p.value) * 1e6).round() / 1e6;
+            (p.at, same.unwrap_or(plain as f32))
         })
         .collect();
     l.stepped = stepped;

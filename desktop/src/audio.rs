@@ -53,10 +53,13 @@ pub mod resample;
 pub mod routing;
 pub mod sound;
 mod stems;
-#[allow(unused_imports)]
+#[cfg(test)]
 pub use performance::automation as curve_value;
 pub use performance::Launch;
 use resample::{elapsed, Resampler, RATES};
+#[cfg(test)]
+#[allow(unused_imports)]
+pub use tests::Listener;
 struct Source {
     synth: modular::Engine,
     instrument: bool,

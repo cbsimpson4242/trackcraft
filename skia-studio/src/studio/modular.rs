@@ -3,8 +3,11 @@
 //! constant and its Page control chooses what the other three show.
 use super::*;
 use crate::{
-    audio::modular::{
-        Cable, Kind, Node, Patch, Spec, Unit, MAX_AMOUNT, MAX_GLIDE, MAX_VOICES, PRESETS,
+    audio::{
+        automation::Param,
+        modular::{
+            Cable, Kind, Node, Patch, Spec, Unit, MAX_AMOUNT, MAX_GLIDE, MAX_VOICES, PRESETS,
+        },
     },
     bridge::Tool,
 };
@@ -63,6 +66,20 @@ impl Studio {
     fn modular_patch(&self) -> Option<&Patch> {
         let track = self.now.session.tracks.get(self.now.track)?;
         Some(&track.lane.modular)
+    }
+
+    /// The parameter that control `k` sets.
+    pub(super) fn modular_param(&self, k: usize) -> Option<Param> {
+        let p = self.modular_patch()?;
+        let n = &p.nodes[self.modular.node(p)?];
+        let (param, _) = self.modular.param(n)?;
+        let here =
+            k == 3 || (self.modular.page.is_multiple_of(PAGES.len()) && (8..=10).contains(&k));
+        here.then_some(Param::Node {
+            node: n.id,
+            kind: n.kind,
+            param: param as u8,
+        })
     }
 
     pub(super) fn modular_tools(&self) -> Vec<Tool> {

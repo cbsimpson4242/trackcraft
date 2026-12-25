@@ -15,7 +15,7 @@ mod edit;
 #[path = "studio/elastic.rs"]
 mod elastic;
 #[path = "studio/envelope.rs"]
-mod envelope;
+pub mod envelope;
 #[path = "studio/launch.rs"]
 mod launch;
 #[path = "studio/library.rs"]
@@ -270,8 +270,7 @@ impl Studio {
         View {
             launch_slot: self.live.slot,
             launched: &self.live.heard,
-            auto_pan: self.envelope.pan,
-            write_mode: self.envelope.mode,
+            auto: self.curve_page(),
             roll: &self.midi.roll,
             recording: self.recording() || self.midi_recording(),
             input_peak: self.panel.peak,
@@ -434,8 +433,12 @@ impl Studio {
         Ok(())
     }
     fn rebuild(&mut self) -> Result<()> {
+        if self.settled() {
+            return Ok(());
+        }
         if let Some(p) = &self.play {
             if p.replace_graph(&self.now.session, self.looping)? {
+                self.hold_on();
                 return Ok(());
             }
         }
@@ -463,6 +466,11 @@ impl Studio {
         self.start = self.start.min(s.end().saturating_sub(self.span));
     }
     fn commit(&mut self, base: Revision) {
+        if !self.absorb(&base) {
+            self.commit_step(base);
+        }
+    }
+    fn commit_step(&mut self, base: Revision) {
         if self.undo.len() == HISTORY {
             self.undo.remove(0);
         }
@@ -503,6 +511,10 @@ impl Studio {
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
         if let Some(hit) = self.hit(x, y) {
+            if let (true, Some((owner, p))) = (self.midi.roll.mods.ctrl, self.parameter(hit.action))
+            {
+                return self.automate(owner, p);
+            }
             ensure!(
                 !self.live.running
                     || !matches!(
@@ -563,7 +575,9 @@ impl Studio {
                     self.finish_write();
                     self.cursor = self.at(x);
                 }
-                Volume(_) | Pan(_) | Master | Amount(_) | Feedback(_) | Mix(_) => {}
+                Volume(_) | Pan(_) | Master | Amount(_) | Feedback(_) | Mix(_) => {
+                    self.seed(hit.action)
+                }
                 a => return self.action(a),
             }
             self.drag = Some(Drag {
@@ -681,12 +695,10 @@ impl Studio {
                 return self.roll_release();
             }
             if a == Curve {
-                if d.changed {
-                    self.commit(d.base);
-                }
-                if self.envelope.mode == 1 {
-                    self.finish_write();
-                }
+                self.curve_release(d);
+                return Ok(());
+            }
+            if self.hand_released(&d) {
                 return Ok(());
             }
             let seek = matches!(a, Seek | Roll(_));
@@ -839,10 +851,11 @@ impl Studio {
                 self.first = self.first.min(track).max(track.saturating_sub(5));
                 Select(track)
             }
-            (Tab::Tools(10), Focus(_)) => AutoPan,
-            (Tab::Tools(10), Activate(d)) if d < 0 => AutoShape,
-            (Tab::Tools(10), Activate(_)) => WriteMode,
-            (Tab::Tools(10), Delete) => anyhow::bail!("Right-click a point to remove it"),
+            (Tab::Tools(10), Focus(d)) => return self.curve_key(envelope::Key::Focus(d), false),
+            (Tab::Tools(10), Activate(d)) => {
+                return self.curve_key(envelope::Key::Adjust(d), false)
+            }
+            (Tab::Tools(10), Delete) => return self.curve_key(envelope::Key::Delete, false),
             _ => a,
         };
         self.action(a)
@@ -898,18 +911,22 @@ impl Studio {
         let end = self.now.session.end().max(1);
         if !matches!(
             a,
-            WriteMode
-                | AutoPan
-                | AutoClear
-                | AutoShape
+            Auto(_)
+                | Tab(_)
+                | Tool(_)
+                | Focus(_)
+                | Activate(_)
+                | Mute(_)
                 | ZoomIn
                 | ZoomOut
                 | Fit
+                | Previous
+                | Next
                 | ScrollUp
                 | ScrollDown
         ) {
             self.finish_write();
-            if matches!(a, Tab(_) | Undo | Redo | Select(_)) {
+            if matches!(a, Undo | Redo | Select(_)) {
                 self.envelope.mode = 0;
             }
         }
@@ -932,7 +949,7 @@ impl Studio {
                 anyhow::bail!("Record or import a track first")
             }
             Curve => {}
-            AutoPan | WriteMode | AutoShape | AutoClear => self.edit_curve(a)?,
+            Auto(part) => self.curve_part(part, 1)?,
             Matrix(_, _) | Scene(_) | Return(_) | Bank(_) => self.matrix(a, false)?,
             Play => {
                 if self.play.is_some() {
@@ -950,6 +967,7 @@ impl Studio {
             Save | Export => self.output(a == Save)?,
             Snap => self.snap = !self.snap,
             Tab(tab) => {
+                self.envelope.leave();
                 self.elastic.active = false;
                 self.mastering.active = false;
                 self.routes = false;

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use crate::{
     session::Session,
-    studio::roll::{self, Part},
+    studio::{
+        envelope,
+        roll::{self, Part},
+    },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -17,10 +20,8 @@ pub enum Action {
     Return(usize),
     Bank(i32),
     Curve,
-    AutoPan,
-    WriteMode,
-    AutoShape,
-    AutoClear,
+    /// The automation page around the graph.
+    Auto(envelope::Part),
     Tool(usize),
     Record,
     Resize,
@@ -80,8 +81,7 @@ pub struct Tool {
 pub struct View<'a> {
     pub launch_slot: usize,
     pub launched: &'a [Option<usize>],
-    pub auto_pan: bool,
-    pub write_mode: usize,
+    pub auto: &'a envelope::Page,
     pub roll: &'a roll::Roll,
     pub recording: bool,
     pub input_peak: f32,

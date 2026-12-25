@@ -119,7 +119,7 @@ impl Graph {
 }
 
 /// The older envelopes as they were first defined.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
     let i = points.partition_point(|&(x, _)| x <= frame);
     if stepped && i > 0 {
