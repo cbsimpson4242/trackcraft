@@ -5,7 +5,8 @@
 //! them. `shown` applies the running gesture to one note at a time, so a drag
 //! costs the same however many notes it moves. Finishing a gesture or a command
 //! yields one `Edit`, which `studio/midi.rs` renders and commits as one undo step.
-use crate::session::{Note, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP};
+use super::midi::notefx::Change;
+use crate::session::{notefx::Groove, Note, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP};
 use anyhow::{ensure, Context, Result};
 
 /// Status line on opening the Notes tab.
@@ -96,6 +97,11 @@ pub enum Key {
     Fit,
     /// Show or hide the key list.
     Help,
+    /// Change what decides whether and how selected notes play.
+    Operate(Change),
+    /// Open the operator page, or the note effects.
+    Operators,
+    Effects,
 }
 impl Key {
     /// Steps that build one gesture while their key is held.
@@ -320,6 +326,8 @@ pub struct Roll {
     /// Playhead, and the part of the sequence the selected clip plays, in ticks.
     pub playhead: Option<f64>,
     pub window: Option<(f64, f64)>,
+    /// Groove the selected clip plays with, drawn as guide lines.
+    pub groove: Option<Groove>,
     /// Scroll with playback until the user scrolls elsewhere.
     pub follow: bool,
 }
@@ -351,6 +359,7 @@ impl Default for Roll {
             point: None,
             playhead: None,
             window: None,
+            groove: None,
             follow: true,
         }
     }
@@ -422,6 +431,7 @@ impl Roll {
         self.hover = None;
         self.playhead = None;
         self.window = None;
+        self.groove = None;
     }
     /// Take the notes of a new revision. On the same track, notes that appear
     /// become the selection, so undo leaves what it restored selected. If none
@@ -1372,6 +1382,37 @@ impl Roll {
         }
         Ok(())
     }
+    /// Give every selected note what the first one gets.
+    fn operate(&self, change: Change) -> Result<Edit> {
+        let first = self.first().context("Select a note first")?;
+        let mut ops = self.notes[first].ops;
+        change.apply(&mut ops)?;
+        let all = self.notes.iter().zip(&self.picked).map(|(n, on)| {
+            let mut n = *n;
+            if *on {
+                match change {
+                    // The other operators of each note stay its own.
+                    Change::Mute => n.ops.mute = ops.mute,
+                    Change::Chance(_) => n.ops.chance = ops.chance,
+                    Change::When(_) => n.ops.occurrence = ops.occurrence,
+                    Change::Loop(_) | Change::Turn(_) => {
+                        (n.ops.cycles, n.ops.mask) = (ops.cycles, ops.mask)
+                    }
+                    Change::Repeats(_) => n.ops.repeats = ops.repeats,
+                    Change::Timing(_) => n.ops.curve = ops.curve,
+                    Change::Loudness(_) => n.ops.ramp = ops.ramp,
+                    Change::Clear => n.ops = ops,
+                }
+            }
+            (n, *on)
+        });
+        let what = match ops.summary() {
+            s if s.is_empty() => "Always plays".into(),
+            s => s,
+        };
+        let label = format!("{}   •   {what}", plural(self.count()));
+        Ok(self.edit(all.collect(), &label))
+    }
     /// Run a command. Held steps build a gesture that `release` finishes.
     pub fn key(&mut self, k: Key, area: Area) -> Result<Option<Edit>> {
         let step = self.step() as i64;
@@ -1550,7 +1591,16 @@ impl Roll {
                 self.follow &= dx == 0;
             }
             Key::Fit => self.fit(area),
-            Key::Grid(_) | Key::Listen | Key::Audition | Key::Locate => {}
+            Key::Operate(change) => {
+                self.aim()?;
+                return self.operate(change).map(Some);
+            }
+            Key::Grid(_)
+            | Key::Listen
+            | Key::Audition
+            | Key::Locate
+            | Key::Operators
+            | Key::Effects => {}
         }
         Ok(None)
     }

@@ -127,6 +127,7 @@ fn shortcut(k: K, m: Mod) -> Option<Action> {
 /// Plain arrows move the note cursor, Shift selects, Ctrl moves notes and Alt
 /// shapes them. Adding Shift to Ctrl or Alt makes a fine step or an octave.
 fn roll_key(k: K, m: Mod) -> Option<Key> {
+    use studio::Change::*;
     use Key::*;
     let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
     let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
@@ -196,6 +197,12 @@ fn roll_key(k: K, m: Mod) -> Option<Key> {
             K::J => Locate,
             K::H => Help,
             K::F => Fit,
+            K::M if !shift => Operate(Mute),
+            K::C => Operate(Chance(if shift { 1 } else { -1 })),
+            K::E => Operate(Repeats(if shift { -1 } else { 1 })),
+            K::O => Operate(When(if shift { -1 } else { 1 })),
+            K::I if shift => Effects,
+            K::I => Operators,
             K::MINUS | K::KP_MINUS => Zoom(-1),
             K::EQUALS | K::PLUS | K::KP_PLUS => Zoom(1),
             _ => return None,
@@ -383,6 +390,8 @@ fn run() -> Result<()> {
                         app.bounce_track()
                     } else if ctrl && shift && k == K::E {
                         app.open_mastering()
+                    } else if ctrl && k == K::F4 {
+                        app.open_note_effects()
                     } else if ctrl && k == K::F6 {
                         app.open_routing()
                     } else if ctrl && k == K::B {
@@ -709,6 +718,68 @@ mod pixel_tests {
     }
 
     #[test]
+    fn marked_notes_and_groove_lines_show_at_every_size() -> Result<()> {
+        use studio::{
+            roll::{Area, Key, Part},
+            Change,
+        };
+        for (window, density) in [((1440, 900), 1), ((1160, 740), 1), ((860, 560), 2)] {
+            let mut app = Studio::new(None)?;
+            app.keyboard(Action::Tab(bridge::Tab::Notes))?;
+            app.roll_key(Key::Pick(1), false)?;
+            let plain = frame(&mut app, window, density)?;
+            app.roll_key(Key::Operate(Change::Mute), false)?;
+            let muted = frame(&mut app, window, density)?;
+            let v = Viewport::new(window, (window.0 * density, window.1 * density));
+            let grid = |app: &Studio| {
+                let part = Action::Roll(Part::Grid);
+                let h = *app.hits.iter().find(|h| h.action == part).unwrap();
+                app.view().roll.frame(Area {
+                    x: h.x,
+                    y: h.y,
+                    w: h.w,
+                    h: h.h,
+                })
+            };
+            // G4 on step three, below its name and away from its edges.
+            let f = grid(&app);
+            let at = |tick: f64, down: f32| {
+                let y = f.y(67) + f.row * down;
+                ((f.x(tick) * v.sx) as i32, (y * v.sy) as i32)
+            };
+            let spot = at(330., 0.7);
+            let (a, b) = (plain.get_color(spot), muted.get_color(spot));
+            assert!(b.r() < 60 && a.r() > 120, "{a:?} {b:?}");
+            // The groove adds dashed lines a third of a step late, and the
+            // buttons beside the roll lead to both pages.
+            app.keyboard(Action::Roll(Part::Do(Key::Effects)))?;
+            for _ in 0..2 {
+                frame(&mut app, window, density)?;
+                app.keyboard(Action::Tool(0))?;
+            }
+            // Page is on Operators now, and Groove follows.
+            frame(&mut app, window, density)?;
+            app.keyboard(Action::Tool(0))?;
+            frame(&mut app, window, density)?;
+            app.keyboard(Action::Tool(1))?;
+            app.keyboard(Action::Tab(bridge::Tab::Notes))?;
+            let shifted = frame(&mut app, window, density)?;
+            let f = grid(&app);
+            let x = (f.x(120. + 39.6) * v.sx).round() as i32;
+            let red = |b: &skia_safe::Bitmap| {
+                let column = (f.area.y * v.sy) as i32..((f.area.y + f.area.h) * v.sy) as i32;
+                let hot = |y: &i32| {
+                    let c = b.get_color((x, *y));
+                    c.r() > 120 && c.r() as i32 - c.b() as i32 > 50
+                };
+                column.filter(hot).count() as f32 / (f.area.h * v.sy)
+            };
+            assert!(red(&shifted) > 0.3 && red(&muted) < 0.1);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn roll_keys_leave_transport_file_and_page_keys_alone() {
         use studio::roll::Key;
         let none = Mod::NOMOD;
@@ -772,6 +843,13 @@ mod pixel_tests {
             (K::Q, alt, Key::Quantize(true, true)),
             (K::HOME, ctrl, Key::Edge(false)),
             (K::END, ctrl, Key::Edge(true)),
+            (K::M, none, Key::Operate(studio::Change::Mute)),
+            (K::C, none, Key::Operate(studio::Change::Chance(-1))),
+            (K::C, shift, Key::Operate(studio::Change::Chance(1))),
+            (K::E, none, Key::Operate(studio::Change::Repeats(1))),
+            (K::O, shift, Key::Operate(studio::Change::When(-1))),
+            (K::I, none, Key::Operators),
+            (K::I, shift, Key::Effects),
         ] {
             assert_eq!(roll_key(k, m), Some(want));
         }
