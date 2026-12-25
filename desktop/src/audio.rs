@@ -38,6 +38,7 @@ pub mod modular;
 mod notes;
 mod performance;
 pub mod plugins;
+pub mod rate;
 pub mod routing;
 pub mod sound;
 mod stems;
