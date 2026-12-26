@@ -15,6 +15,7 @@ mod dawproject;
 mod export;
 mod folder;
 mod inflate;
+pub mod multisample;
 mod rack;
 mod smf;
 mod song;

@@ -45,6 +45,8 @@ mod patch;
 mod roll;
 #[path = "workspace/rows.rs"]
 mod rows;
+#[path = "workspace/sampler.rs"]
+mod sampler;
 #[path = "workspace/tabs.rs"]
 mod tabs;
 
@@ -2201,6 +2203,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Roll(part) => roll::describe(v, part),
         Action::Grid(part) => launcher::describe(v, part),
         Action::Cell(i) => instrument::describe(v, i),
+        Action::Sampler(part) => sampler::describe(v, part),
         Action::Device(part) => device::describe(v, part),
         Action::Patch(part) => patch::describe(v, part),
         Action::Sway(part) => modulation::describe(v, part),

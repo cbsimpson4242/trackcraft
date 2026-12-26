@@ -36,7 +36,7 @@ pub enum Seat {
     Tone(Tone),
 }
 /// Settings that are about how notes share voices, or about their sum.
-const SHARED: [&str; 8] = [
+const SHARED: [&str; 9] = [
     "voice.mode",
     "voice.count",
     "voice.glide",
@@ -45,14 +45,17 @@ const SHARED: [&str; 8] = [
     "keys.bend",
     "kit.base",
     "kit.soft",
+    "more.layers",
 ];
+/// The same for each pad, and what a drum is.
+const KEPT: [&str; 4] = [".choke", ".mute", ".solo", ".model"];
 impl Seat {
     /// None for parameters that a whole track shares. Places in a layout are
     /// found by `within`.
     pub fn of(param: &Param) -> Option<Self> {
         match param {
             Param::Patch { kind, id } => {
-                let shared = SHARED.contains(&id.as_str()) || id.ends_with(".choke");
+                let shared = SHARED.contains(&id.as_str()) || KEPT.iter().any(|s| id.ends_with(s));
                 let at = kind.layout().find(id).filter(|_| !shared)?;
                 Some(Self::Spot(Spot::Value(at)))
             }

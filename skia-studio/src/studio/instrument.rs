@@ -6,15 +6,21 @@ use super::*;
 use crate::{
     audio::{
         automation::Place,
-        instruments::{factory, zones, Kind, Patch, Zone, ENGINES, KNOBS, MAX_ZONES, PADS, SAMPLE},
+        instruments::{
+            factory, zones, Kind, Patch, Zone, ACCENT, ENGINES, MAX_ZONES, PADS, PAD_SIZE, SAMPLE,
+            TURNS,
+        },
     },
     bridge::Tool,
     session::{
         bank::{self, Bank},
+        interchange::multisample::Format,
         Media,
     },
 };
 use std::sync::Arc;
+#[path = "sampler.rs"]
+pub mod sampler;
 
 const SLOTS: usize = 32;
 const BANK: usize = 16;
@@ -55,9 +61,15 @@ const ORGAN: &[Section] = &[
     ("Speaker, keys", &["speaker", "keys", "out"]),
 ];
 const SAMPLER: &[Section] = &[
-    ("Playback", &["play", "amp_env", "voice"]),
+    ("Playback", &["play", "amp_env", "voice", "more"]),
     ("Filter", &["filter", "filter_env", "touch"]),
-    ("LFO", &["lfo1", "lfo1_to"]),
+    ("LFO, pitch", &["lfo1", "lfo1_to", "pitch_env"]),
+    ("Motion", &["motion", "cycle", "fragments"]),
+    ("Grains, bins", &["grains", "spray", "spectral"]),
+];
+const DRUM: &[Section] = &[
+    ("Drum", &["hit", "knob", "out"]),
+    ("Filter, voices", &["filter", "filter_env", "voice"]),
 ];
 fn sections(kind: Kind) -> &'static [Section] {
     match kind {
@@ -67,26 +79,43 @@ fn sections(kind: Kind) -> &'static [Section] {
         Kind::Organ => ORGAN,
         Kind::Sampler => SAMPLER,
         Kind::Drums => &[],
+        Kind::Drum => DRUM,
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Zones,
+    /// Zones over keys and velocities, and the sample of one, as pictures that
+    /// take the pointer and keys.
+    Map,
+    Wave,
+    /// What else a zone can do.
+    Setup,
+    Slices,
     Pads,
+    /// Strips of a bank of pads.
+    Mixer,
     Settings(usize),
     Presets,
 }
 impl Page {
     fn all(kind: Kind) -> Vec<Self> {
-        let first = match kind {
-            Kind::Sampler => Some(Self::Zones),
-            Kind::Drums => Some(Self::Pads),
-            _ => None,
+        let first: &[Self] = match kind {
+            Kind::Sampler => &[
+                Self::Zones,
+                Self::Map,
+                Self::Wave,
+                Self::Setup,
+                Self::Slices,
+            ],
+            Kind::Drums => &[Self::Pads, Self::Mixer],
+            _ => &[],
         };
         let rest = (0..sections(kind).len()).map(Self::Settings);
         first
-            .into_iter()
+            .iter()
+            .copied()
             .chain(rest)
             .chain([Self::Presets])
             .collect()
@@ -94,7 +123,12 @@ impl Page {
     fn name(self, kind: Kind) -> &'static str {
         match self {
             Self::Zones => "Zones",
+            Self::Map => "Zone map",
+            Self::Wave => "Waveform",
+            Self::Setup => "Zone setup",
+            Self::Slices => "Slices",
             Self::Pads => "Pads",
+            Self::Mixer => "Pad mixer",
             Self::Settings(i) => sections(kind).get(i).map_or("-", |s| s.0),
             Self::Presets => "Presets",
         }
@@ -108,10 +142,13 @@ enum Target {
     Zones,
     /// Every sample next to the chosen file.
     Folder,
+    /// A file with several samples, in place of the sampler on show.
+    Sound,
+    /// The same, on a new track.
+    Track,
 }
-type Loaded = Vec<(String, Arc<Media>)>;
 struct Job {
-    worker: JoinHandle<Result<(Loaded, usize)>>,
+    worker: JoinHandle<Result<sampler::Done>>,
     target: Target,
     track: usize,
 }
@@ -125,6 +162,12 @@ pub(in crate::studio) struct Editor {
     /// The file browser picks for this.
     wants: Option<Target>,
     job: Option<Job>,
+    /// Files that were dropped together, for the next job.
+    waiting: Vec<(PathBuf, Target)>,
+    /// The file that is read now, if it holds several samples.
+    file: Option<PathBuf>,
+    /// The pictures of zones and pads.
+    more: sampler::State,
     /// Revision, page and control of the last change, and when.
     last: Option<(u64, usize, usize, Instant)>,
 }
@@ -133,7 +176,7 @@ impl Editor {
         self.open = false;
     }
     pub fn loading(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || !self.waiting.is_empty()
     }
 }
 /// What the instrument page draws beside its controls.
@@ -146,6 +189,7 @@ pub struct Shown<'a> {
     pub zone: usize,
     /// Cards of settings on this page.
     pub groups: &'static [&'static str],
+    pub sight: sampler::Sight<'a>,
 }
 
 fn sounds() -> Result<PathBuf> {
@@ -204,51 +248,24 @@ fn audio_file(p: &Path) -> bool {
     let ext = ext.to_ascii_lowercase();
     ["wav", "flac", "mp3", "ogg", "opus", "aif", "aiff", "m4a"].contains(&ext.as_str())
 }
-/// Decode files, in the order of their names. Counts those that failed.
-fn decode(path: &Path, target: Target) -> Result<(Loaded, usize)> {
-    let folder = match target {
-        _ if path.is_dir() => Some(path),
-        Target::Folder => path.parent(),
-        _ => None,
-    };
-    let Some(folder) = folder else {
-        return Ok((vec![bank::load(path)?], 0));
-    };
-    let mut files: Vec<_> = std::fs::read_dir(folder)?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file() && audio_file(p))
-        .collect();
-    files.sort();
-    ensure!(!files.is_empty(), "No samples in this folder");
-    ensure!(
-        files.len() <= MAX_ZONES,
-        "A sampler holds up to {MAX_ZONES} samples"
-    );
-    let (mut out, mut failed) = (vec![], 0);
-    for f in files {
-        match bank::load(&f) {
-            Ok(x) => out.push(x),
-            Err(_) => failed += 1,
-        }
-    }
-    ensure!(!out.is_empty(), "None of these files could be read");
-    Ok((out, failed))
-}
 fn plural(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 fn seconds(frames: u64) -> String {
     format!("{:.3} s", frames as f64 / RATE as f64)
 }
-/// Put a loaded sound in place of an empty zone list, or next to the others.
-fn add_zones(patch: &mut Patch, bank: &mut Bank, loaded: Loaded, all: bool) -> Result<()> {
+/// Put loaded sounds in place of an empty zone list, or next to the others.
+fn add_zones(
+    patch: &mut Patch,
+    bank: &mut Bank,
+    loaded: Vec<sampler::Heard>,
+    all: bool,
+) -> Result<()> {
     ensure!(
         patch.zones.len() + loaded.len() <= MAX_ZONES,
         "A sampler holds up to {MAX_ZONES} zones"
     );
-    let files: Vec<_> = loaded.iter().map(|(n, m)| (n.clone(), m.frames)).collect();
-    let mut fresh = zones::map(&files);
+    let mut fresh = sampler::lay_out(&loaded);
     if all {
         patch.zones.clear();
         bank.clear();
@@ -260,9 +277,9 @@ fn add_zones(patch: &mut Patch, bank: &mut Bank, loaded: Loaded, all: bool) -> R
             (z.low, z.high) = (key, key);
         }
     }
-    for (mut z, (_, media)) in fresh.into_iter().zip(loaded) {
+    for (mut z, heard) in fresh.into_iter().zip(loaded) {
         z.sample = bank.len() as u16;
-        bank.push(media);
+        bank.push(heard.media);
         patch.zones.push(z);
     }
     Ok(())
@@ -308,18 +325,25 @@ impl Studio {
         }
         let t = self.now.session.tracks.get(self.now.track)?;
         let patch = t.lane.sequence.as_ref()?.patch.as_deref()?;
+        // While something is dragged, its picture is ahead of the project.
+        let ahead = e.more.preview.as_deref();
+        let patch = ahead.filter(|p| p.kind == patch.kind).unwrap_or(patch);
         let pages = Page::all(patch.kind);
         let page = pages[e.page % pages.len()];
+        let zone = e.zone.min(patch.zones.len().saturating_sub(1));
+        let z = patch.zones.get(zone);
+        let all = z.and_then(|z| t.bank.get(z.sample as usize));
         Some(Shown {
             patch,
             bank: &t.bank,
             page,
             pad: e.pad.min(PADS - 1),
-            zone: e.zone.min(patch.zones.len().saturating_sub(1)),
+            zone,
             groups: match page {
                 Page::Settings(i) => sections(patch.kind).get(i).map_or(&[], |s| s.1),
                 _ => &[],
             },
+            sight: e.sight(z, all.map_or(0, |m| m.frames)),
         })
     }
     pub(super) fn inst_tools(&self, s: Shown<'_>) -> Vec<Tool> {
@@ -345,17 +369,23 @@ impl Studio {
                         _ => "Settings",
                     };
                     let value = p.at(i);
-                    out.push(tool(
-                        title,
-                        param.name,
-                        param.show(value),
-                        value != param.default,
-                    ));
+                    match p.knob_name(i) {
+                        Some("-") => out.push(tool(title, "-", "", false)),
+                        // What it usually is depends on the drum.
+                        Some(name) => out.push(tool(title, name, param.show(value), false)),
+                        None => out.push(tool(
+                            title,
+                            param.name,
+                            param.show(value),
+                            value != param.default,
+                        )),
+                    }
                 }
             }
             Page::Pads => {
                 let at = |i: usize| crate::audio::instruments::pad_place(s.pad, i);
-                let engine = p.at(at(0)) as usize;
+                let sound = sampler::pad_sound(p, s.pad);
+                let model = p.pad_model(s.pad) > 0;
                 let show = |i: usize| p.kind.layout().param(at(i)).show(p.at(at(i)));
                 let changed = |i: usize| p.at(at(i)) != p.kind.layout().param(at(i)).default;
                 out.push(tool("Instrument", "Preset", short(&p.name), false));
@@ -385,7 +415,8 @@ impl Studio {
                     format!("{} {}", s.pad + 1, show_key(key.min(127) as u8)),
                     false,
                 ));
-                out.push(tool("Pad", "Sound", ENGINES[engine], engine > 0));
+                let name = sampler::pad_sound_name(sound);
+                out.push(tool("Pad", "Sound", name, sound > 0));
                 out.push(tool(
                     "Pad",
                     "Choke group",
@@ -396,16 +427,24 @@ impl Studio {
                     },
                     changed(9),
                 ));
-                out.push(tool("Pad", "Load sample", load, engine == SAMPLE));
+                out.push(tool("Pad", "Load sample", load, sound == SAMPLE));
                 out.push(tool("Pad", "Listen", "", false));
-                let drum = engine > 0 && engine != ENGINES.len() - 1;
+                let drum = sound > 0 && sound != ENGINES.len() - 1;
                 for (i, name) in [(1, "Tune"), (2, "Decay")] {
                     out.push(tool("Sound", name, show(i), changed(i)));
                 }
-                for (k, name) in KNOBS[engine].iter().enumerate() {
+                let (card, count) = if model {
+                    ("Character", 6)
+                } else {
+                    ("Sound", 4)
+                };
+                for (k, name) in p.pad_knobs(s.pad).iter().enumerate().take(count) {
                     let live = drum && *name != "-";
-                    let value = if live { show(3 + k) } else { String::new() };
-                    out.push(tool("Sound", name, value, live && changed(3 + k)));
+                    let place = PAD_KNOBS[k];
+                    let value = if live { show(place) } else { String::new() };
+                    // Where the knobs of a drum voice usually stand differs.
+                    let turned = live && !model && changed(place);
+                    out.push(tool(card, name, value, turned));
                 }
                 for (i, name) in [
                     (7, "Gain"),
@@ -505,12 +544,12 @@ impl Studio {
                 out.push(tool("Range", "End", of(&|z| seconds(z.end)), false));
                 let turn = z.and_then(|z| z.repeat);
                 let part = |f: fn((u64, u64)) -> u64| turn.map_or("-".into(), |r| seconds(f(r)));
-                out.push(tool(
-                    "Loop",
-                    "Loop",
-                    if turn.is_some() { "On" } else { "Off" },
-                    turn.is_some(),
-                ));
+                let how = match (turn, z.is_some_and(|z| z.bounce)) {
+                    (None, _) => "Off",
+                    (Some(_), false) => "On",
+                    (Some(_), true) => "Back and forth",
+                };
+                out.push(tool("Loop", "Loop", how, turn.is_some()));
                 out.push(tool("Loop", "Loop start", part(|r| r.0), false));
                 out.push(tool("Loop", "Loop end", part(|r| r.1), false));
                 out.push(tool(
@@ -537,10 +576,10 @@ impl Studio {
                 out.push(tool("Instrument", "Listen", "", false));
                 for (i, f) in factory(p.kind).iter().enumerate() {
                     let on = self.is_preset(p, f);
-                    let card = if i < 4 {
-                        "Factory sounds"
-                    } else {
-                        "More sounds"
+                    let card = match i {
+                        0..=3 => "Factory sounds",
+                        4..=9 => "More sounds",
+                        _ => "Even more sounds",
                     };
                     out.push(tool(card, &f.name, if on { "Loaded" } else { "Load" }, on));
                 }
@@ -556,7 +595,14 @@ impl Studio {
                     false,
                 ));
                 out.push(tool("Your sounds", "Next empty slot", "", false));
+                if p.kind == Kind::Sampler {
+                    let count = plural(p.zones.len(), "zone");
+                    out.push(tool("Sampler file", "Save", count, false));
+                    let name = self.program_name();
+                    out.push(tool("Sampler file", "Program", name, false));
+                }
             }
+            _ => out.extend(self.more_tools(s)),
         }
         out
     }
@@ -635,7 +681,14 @@ impl Studio {
         if seq.sample.is_some() {
             all.push((Instrument::Sampler, None));
         }
-        all.extend(Kind::ALL.map(|k| (Instrument::Patch, Some(k))));
+        // The drum voice comes before the sampler and the drum machine.
+        let order = |k: &Kind| match k {
+            Kind::Drum => (Kind::Sampler as usize, 0),
+            k => (*k as usize, 1),
+        };
+        let mut kinds = Kind::ALL;
+        kinds.sort_by_key(order);
+        all.extend(kinds.map(|k| (Instrument::Patch, Some(k))));
         all
     }
     /// The next instrument of the track. Notes stay as they are.
@@ -712,11 +765,13 @@ impl Studio {
     fn inst_listen(&mut self) {
         let Some(s) = self.inst() else { return };
         let (key, velocity) = match s.page {
-            Page::Pads => ((s.patch.base() as usize + s.pad).min(127) as u8, 100),
-            Page::Zones => match s.patch.zones.get(s.zone) {
-                Some(z) => (z.root.clamp(z.low, z.high), z.loud.min(100).max(z.soft)),
-                None => return,
-            },
+            Page::Pads | Page::Mixer => ((s.patch.base() as usize + s.pad).min(127) as u8, 100),
+            Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices => {
+                match s.patch.zones.get(s.zone) {
+                    Some(z) => (z.root.clamp(z.low, z.high), z.loud.min(100).max(z.soft)),
+                    None => return,
+                }
+            }
             _ => match s.patch.kind {
                 Kind::Drums => (s.patch.base(), 100),
                 _ => (60, 100),
@@ -758,6 +813,9 @@ impl Studio {
             _ => {}
         }
         match page {
+            Page::Map | Page::Wave | Page::Setup | Page::Slices | Page::Mixer => {
+                self.more_page(i - 2, d, fine)
+            }
             Page::Settings(_) => {
                 let params = self.inst_params(s);
                 let k = *params.get(i - 4).context("Control changed")?;
@@ -774,7 +832,17 @@ impl Studio {
         let kind = s.patch.kind;
         let at = |i: usize| crate::audio::instruments::pad_place(s.pad, i);
         let place = match (s.page, i) {
-            (Page::Settings(_), _) => *self.inst_params(s).get(i.checked_sub(4)?)?,
+            (Page::Settings(_), _) => {
+                let at = *self.inst_params(s).get(i.checked_sub(4)?)?;
+                (s.patch.knob_name(at) != Some("-")).then_some(at)?
+            }
+            (Page::Pads, 8) if s.patch.pad_model(s.pad) > 0 => at(crate::audio::instruments::MODEL),
+            (Page::Pads, 14..=19) if s.patch.pad_model(s.pad) > 0 => {
+                let used = s.patch.pad_knobs(s.pad)[i - 14] != "-";
+                at(used.then_some(PAD_KNOBS[i - 14])?)
+            }
+            (Page::Pads, 20..=24) if s.patch.pad_model(s.pad) > 0 => at([7, 8, 10, 11, 12][i - 20]),
+            (Page::Mixer, _) => self.more_target(s, i.checked_sub(2)?)?,
             (Page::Pads, 3..=5) => i - 3,
             (Page::Pads, 8) => at(0),
             (Page::Pads, 9) => at(9),
@@ -805,7 +873,16 @@ impl Studio {
         let mut said = String::new();
         self.inst_turn(i, "", |p| {
             let param = p.kind.layout().param(k);
-            p.put(k, param.turn(p.at(k), d, fine));
+            ensure!(
+                p.knob_name(k) != Some("-"),
+                "This sound does not use that knob"
+            );
+            let next = param.turn(p.at(k), d, fine);
+            if p.kind == Kind::Drum && param.id == "model" {
+                // Another drum comes with its knobs where they usually stand.
+                p.dress_alone(next as usize + 1);
+            }
+            p.put(k, next);
             said = format!("{}   •   {}", param.name, param.show(p.at(k)));
             Ok(())
         })?;
@@ -822,14 +899,21 @@ impl Studio {
                 Ok(())
             }
             8 => {
-                self.inst_param(i, at(0), d, fine)?;
+                self.inst_turn(i, "", |p| {
+                    let now = sampler::pad_sound(p, pad);
+                    sampler::put_pad_sound(p, pad, cycle(now, sampler::pad_sounds(), d));
+                    Ok(())
+                })?;
+                let s = self.inst().context("Control changed")?;
+                let name = sampler::pad_sound_name(sampler::pad_sound(s.patch, pad));
+                self.status = format!("Sound   •   {name}");
                 self.inst_listen();
                 Ok(())
             }
             9 => self.inst_param(i, at(9), d, fine),
             10 if d < 0 => self.patch_edit("Sample removed from this pad", |p, _| {
                 p.pad_mut(pad).sample = None;
-                if p.at(at(0)) as usize == SAMPLE {
+                if p.pad_model(pad) == 0 && p.at(at(0)) as usize == SAMPLE {
                     p.put(at(0), 0.);
                     p.pad_mut(pad).name.clear();
                 }
@@ -841,18 +925,15 @@ impl Studio {
                 Ok(())
             }
             12 | 13 => self.inst_param(i, at(i - 11), d, fine),
-            14..=17 => {
-                let p = &self.inst().context("Control changed")?.patch;
-                let engine = p.at(at(0)) as usize;
-                ensure!(
-                    KNOBS[engine][i - 14] != "-",
-                    "This sound does not use that knob"
-                );
-                self.inst_param(i, at(i - 11), d, fine)
-            }
+            // A drum voice has two more knobs, and the rest follows after them.
+            14..=24 if self.inst().is_some_and(|s| s.patch.pad_model(pad) > 0) => match i - 14 {
+                k @ 0..=5 => self.inst_knob(i, pad, k, d, fine),
+                k => self.inst_param(i, at([7, 8, 10, 11, 12][k - 6]), d, fine),
+            },
+            14..=17 => self.inst_knob(i, pad, i - 14, d, fine),
             18..=22 => self.inst_param(i, at([7, 8, 10, 11, 12][i - 18]), d, fine),
             _ => self.patch_edit("Pad cleared", |p, _| {
-                for i in 0..13 {
+                for i in 0..PAD_SIZE {
                     p.put(at(i), p.kind.layout().param(at(i)).default);
                 }
                 *p.pad_mut(pad) = Default::default();
@@ -860,16 +941,27 @@ impl Studio {
             }),
         }
     }
+    fn inst_knob(&mut self, i: usize, pad: usize, k: usize, d: i32, fine: bool) -> Result<()> {
+        let p = &self.inst().context("Control changed")?.patch;
+        ensure!(
+            p.pad_knobs(pad)[k] != "-",
+            "This sound does not use that knob"
+        );
+        let at = crate::audio::instruments::pad_place(pad, PAD_KNOBS[k]);
+        self.inst_param(i, at, d, fine)
+    }
     /// Select a pad or zone and hear it.
     fn inst_pick(&mut self, i: usize) {
         match self.inst().map(|s| s.page) {
-            Some(Page::Pads) => self.midi.inst.pad = i.min(PADS - 1),
-            Some(Page::Zones) => self.midi.inst.zone = i,
+            Some(Page::Pads | Page::Mixer) => self.midi.inst.pad = i.min(PADS - 1),
+            Some(Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices) => {
+                self.midi.inst.zone = i
+            }
             _ => return,
         }
         if let Some(s) = self.inst() {
             self.status = match s.page {
-                Page::Pads => {
+                Page::Pads | Page::Mixer => {
                     let key = show_key((s.patch.base() as usize + s.pad).min(127) as u8);
                     let name = s.patch.pad_name(s.pad).unwrap_or("Empty".into());
                     format!("Pad {}   •   {key}   •   {name}", s.pad + 1)
@@ -939,7 +1031,7 @@ impl Studio {
                     let by = if fine { 1 } else { 5 };
                     z.cents = (z.cents as i32 + by * d).clamp(-1200, 1200) as i16;
                 }
-                11 => z.turn = shifted(z.turn, keys, 0, 16),
+                11 => z.turn = shifted(z.turn, keys, 0, TURNS),
                 12 => z.soft = shifted(z.soft, if fine { d } else { 8 * d }, 1, z.loud),
                 13 => z.loud = shifted(z.loud, if fine { d } else { 8 * d }, z.soft, 127),
                 14 => {
@@ -955,15 +1047,7 @@ impl Studio {
                     let least = z.repeat.map_or(z.start + 1, |r| r.1);
                     z.end = moved(z.end, least, all);
                 }
-                18 => {
-                    z.repeat = match z.repeat {
-                        Some(_) => None,
-                        None => {
-                            let len = z.end - z.start;
-                            Some((z.start + len / 2, z.end))
-                        }
-                    }
-                }
+                18 => sampler::turn_loop(z, d),
                 22 => z.once = !z.once,
                 _ => {
                     let (a, b) = z.repeat.context("Turn the loop on first")?;
@@ -996,6 +1080,8 @@ impl Studio {
         }
         match i - 4 - all.len() {
             0 => self.midi.inst.slot = cycle(slot, SLOTS, d),
+            4 if patch.kind == Kind::Sampler => return self.sampler_save(),
+            5 if patch.kind == Kind::Sampler => return self.sampler_program(d),
             1 => {
                 store(dir, slot, &patch, &bank)?;
                 self.status = "Saved in ~/Music/TrackCraft/Skia/Instruments".into();
@@ -1037,6 +1123,7 @@ impl Studio {
             Target::Pad(i) => format!("Choose a sample for pad {}", i + 1),
             Target::Zones => "Choose a sample to add".into(),
             Target::Folder => "Choose any sample. Its whole folder is loaded".into(),
+            Target::Sound | Target::Track => "Choose a file with several samples".into(),
         };
         Ok(())
     }
@@ -1045,42 +1132,76 @@ impl Studio {
     pub(in crate::studio) fn inst_takes(&mut self, path: &Path) -> Result<bool> {
         let wants = self.midi.inst.wants.take();
         let picked = wants.filter(|_| self.panel.browser.is_some());
+        let several = Format::of(path).is_some() && path.is_file();
         let target = match (picked, self.inst().map(|s| (s.page, s.pad))) {
+            (Some(Target::Pad(_)), _) if several => return Ok(false),
+            (Some(_), _) if several => Target::Sound,
             (Some(t), _) => t,
-            (None, Some((Page::Pads, pad))) => match self.hover {
+            (None, Some((Page::Pads | Page::Mixer, pad))) if !several => match self.hover {
                 Some(Action::Cell(i)) if i < PADS => Target::Pad(i),
+                Some(Action::Sampler(sampler::Part::Strip(i, _))) => Target::Pad(i as usize),
                 _ => Target::Pad(pad),
             },
-            (None, Some((Page::Zones, _))) => Target::Zones,
+            (None, Some(_)) if several && self.inst_kind() == Some(Kind::Sampler) => Target::Sound,
+            // Anywhere else it makes a track of its own.
+            _ if several => Target::Track,
+            (
+                None,
+                Some((Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices, _)),
+            ) => Target::Zones,
             _ => return Ok(false),
         };
         let folder = path.is_dir() && !matches!(target, Target::Pad(_));
-        if !audio_file(path) && !folder {
+        if !audio_file(path) && !folder && !several {
             return Ok(false);
         }
-        ensure!(!self.midi.inst.loading(), "Wait for the last samples");
-        let target = if path.is_dir() {
-            Target::Folder
-        } else {
-            target
+        let target = match (target, self.midi.inst.waiting.last()) {
+            _ if path.is_dir() => Target::Folder,
+            // Files that are dropped together go to one pad after the other.
+            (Target::Pad(_), Some((_, Target::Pad(i)))) => Target::Pad((i + 1).min(PADS - 1)),
+            (target, _) => target,
         };
-        let file = path.to_owned();
-        self.midi.inst.job = Some(Job {
-            worker: std::thread::spawn(move || decode(&file, target)),
-            target,
-            track: self.now.track,
-        });
+        if !matches!(target, Target::Zones | Target::Pad(_)) {
+            ensure!(!self.midi.inst.loading(), "Wait for the last samples");
+        }
+        self.midi.inst.waiting.push((path.to_owned(), target));
         if picked.is_some() {
             self.panel.browser = None;
             self.panel.focus = None;
             self.panel.tools.clear();
             self.tab = Tab::Tools(3);
         }
-        self.midi.inst.open = true;
+        self.midi.inst.open |= target != Target::Track;
         self.status = "Loading samples…".into();
         Ok(true)
     }
+    fn inst_kind(&self) -> Option<Kind> {
+        let t = self.now.session.tracks.get(self.now.track)?;
+        t.lane.sequence.as_ref()?.patch.as_ref().map(|p| p.kind)
+    }
+    /// Begin to read what waits: all samples for zones at once, and those for
+    /// pads one by one.
+    fn inst_start(&mut self) {
+        let e = &mut self.midi.inst;
+        if e.job.is_some() || e.waiting.is_empty() {
+            return;
+        }
+        let target = e.waiting[0].1;
+        let count = match target {
+            Target::Zones => e.waiting.iter().take_while(|w| w.1 == target).count(),
+            _ => 1,
+        };
+        let files: Vec<PathBuf> = e.waiting.drain(..count).map(|w| w.0).collect();
+        e.file = files.first().cloned();
+        e.job = Some(Job {
+            worker: std::thread::spawn(move || sampler::load(&files, target, 0)),
+            target,
+            track: self.now.track,
+        });
+    }
     pub(super) fn inst_tick(&mut self) -> Result<()> {
+        self.inst_start();
+        self.more_tick();
         let done = |j: &Job| j.worker.is_finished();
         if self.drag.is_some() || !self.midi.inst.job.as_ref().is_some_and(done) {
             return Ok(());
@@ -1088,8 +1209,32 @@ impl Studio {
         let Some(job) = self.midi.inst.job.take() else {
             return Ok(());
         };
-        let loaded = job.worker.join();
-        let (loaded, failed) = loaded.map_err(|_| anyhow::anyhow!("Sample loader stopped"))??;
+        let done = job.worker.join();
+        let done = done.map_err(|_| anyhow::anyhow!("Sample loader stopped"));
+        let (loaded, failed) = match done.and_then(|d| d) {
+            Ok(sampler::Done::Samples(loaded, failed)) => (loaded, failed),
+            Ok(sampler::Done::Saved(path)) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.status = format!("Saved   •   ~/Music/TrackCraft/Skia/Instruments/{name}");
+                return Ok(());
+            }
+            Ok(sampler::Done::Sound(sound, programs)) => {
+                let file = self.midi.inst.file.take();
+                if job.target == Target::Sound {
+                    self.now.track = job.track.min(self.now.session.tracks.len() - 1);
+                    self.now.clip = 0;
+                    ensure!(
+                        self.inst_kind() == Some(Kind::Sampler),
+                        "The instrument changed while samples were loading"
+                    );
+                }
+                return self.sampler_take(*sound, programs, job.target, file);
+            }
+            Err(e) => {
+                self.midi.inst.waiting.clear();
+                return Err(e);
+            }
+        };
         let kind = |a: &Self| {
             let t = a.now.session.tracks.get(job.track)?;
             t.lane.sequence.as_ref()?.patch.as_ref().map(|p| p.kind)
@@ -1110,7 +1255,8 @@ impl Studio {
             Target::Pad(pad) => {
                 self.inst_edit("", |seq, bank| {
                     let p = seq.patch.as_deref_mut().context("Choose an instrument")?;
-                    let (name, media) = loaded.into_iter().next().context("No sample")?;
+                    let heard = loaded.into_iter().next().context("No sample")?;
+                    let sampler::Heard { name, media, .. } = heard;
                     let at = |i: usize| crate::audio::instruments::pad_place(pad, i);
                     // The whole sample, open and as it was recorded.
                     for (i, x) in [
@@ -1120,6 +1266,7 @@ impl Studio {
                         (3, 100.),
                         (4, 0.),
                         (11, 0.),
+                        (crate::audio::instruments::MODEL, 0.),
                     ] {
                         p.put(at(i), x);
                     }
@@ -1135,10 +1282,20 @@ impl Studio {
             }
             target => {
                 let all = target == Target::Folder;
+                let sure: Vec<_> = loaded.iter().filter_map(|h| h.pitch).collect();
+                let heard = match (sure.as_slice(), count) {
+                    ([p], 1) => {
+                        let (root, _) = p.root();
+                        let sure = p.certainty * 100.;
+                        format!("   •   Pitch {}, {sure:.0}% sure", key_name(root))
+                    }
+                    ([], _) => String::new(),
+                    (all, _) => format!("   •   Pitch found in {}", all.len()),
+                };
                 self.patch_edit("", |p, bank| add_zones(p, bank, loaded, all))?;
                 let zones = self.inst().map_or(0, |s| s.patch.zones.len());
                 self.midi.inst.zone = zones.saturating_sub(count);
-                self.status = format!("{} added", plural(count, "sample"));
+                self.status = format!("{} added{heard}", plural(count, "sample"));
             }
         }
         if failed > 0 {
@@ -1173,6 +1330,8 @@ fn short(name: &str) -> String {
 fn show_key(key: u8) -> String {
     key_name(key)
 }
+/// Where the knobs of a pad are among its settings.
+const PAD_KNOBS: [usize; 6] = [3, 4, 5, 6, 14, 15];
 
 #[cfg(test)]
 mod tests {

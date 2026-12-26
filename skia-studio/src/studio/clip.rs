@@ -1529,6 +1529,10 @@ impl Studio {
         })
     }
     pub(super) fn wave_kit(&mut self, how: Slices) -> Result<()> {
+        self.wave_kit_as(how, false)
+    }
+    /// The same on the sampler, where every key plays a part of one sample.
+    pub(super) fn wave_kit_as(&mut self, how: Slices, sampler: bool) -> Result<()> {
         self.any_clip()?;
         ensure!(
             self.now.session.tracks.len() < session::MAX_TRACKS,
@@ -1547,7 +1551,10 @@ impl Studio {
                     }
                 }
                 let cuts = s.cuts(track, clip, cut, progress)?;
-                let kit = s.slice_pads(track, clip, &cuts)?;
+                let kit = match sampler {
+                    true => s.slice_zones(track, clip, &cuts)?,
+                    false => s.slice_pads(track, clip, &cuts)?,
+                };
                 Ok(Box::new(move |r: &mut Revision| {
                     ensure!(
                         r.session.tracks.len() < session::MAX_TRACKS
@@ -1560,9 +1567,17 @@ impl Studio {
                     Ok(())
                 }))
             }),
-            doing: "Making a kit",
-            done: "Kit with one pad per slice added   •   Original muted   •   Ctrl+Z to undo"
-                .into(),
+            doing: if sampler {
+                "Making a sampler"
+            } else {
+                "Making a kit"
+            },
+            done: if sampler {
+                "Sampler with one key per slice added   •   Original muted   •   Ctrl+Z to undo"
+            } else {
+                "Kit with one pad per slice added   •   Original muted   •   Ctrl+Z to undo"
+            }
+            .into(),
             shown: None,
             tempo: None,
         })

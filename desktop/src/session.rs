@@ -12,6 +12,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
+pub mod analysis;
 #[allow(dead_code)]
 pub mod bank;
 #[allow(dead_code)] // Classic keeps these but has no controllers.

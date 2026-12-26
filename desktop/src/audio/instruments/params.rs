@@ -383,6 +383,9 @@ impl<'a> Reader<'a> {
             bpm,
         }
     }
+    pub fn bpm(&self) -> f32 {
+        self.bpm
+    }
     pub fn raw(&mut self) -> f32 {
         self.values.next().copied().unwrap_or(0.)
     }

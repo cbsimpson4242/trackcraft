@@ -22,6 +22,10 @@ enum Picture {
     Lfo(&'static str),
     Matrix,
     Drawbars,
+    Motion,
+    Cloud,
+    Window,
+    Hit,
 }
 fn pictures_of(p: &Patch, groups: &'static [&'static str]) -> Vec<Picture> {
     let mut out = vec![];
@@ -37,6 +41,10 @@ fn pictures_of(p: &Patch, groups: &'static [&'static str]) -> Vec<Picture> {
             "lfo1" | "lfo2" => Picture::Lfo(g),
             "low" => Picture::Drawbars,
             "to1" | "to2" | "to3" | "to4" if p.kind == Kind::Fm => Picture::Matrix,
+            "motion" => Picture::Motion,
+            "grains" => Picture::Cloud,
+            "spray" => Picture::Window,
+            "hit" => Picture::Hit,
             g if g.ends_with("_env") => Picture::Envelope(g),
             _ => continue,
         };
@@ -50,10 +58,14 @@ fn pictures_of(p: &Patch, groups: &'static [&'static str]) -> Vec<Picture> {
 pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32, h: f32) {
     let accent = hue(v, v.selected);
     let pictures = pictures_of(s.patch, s.groups);
-    let whole = matches!(s.page, Page::Pads | Page::Zones);
+    let whole = !matches!(s.page, Page::Settings(_) | Page::Presets);
     let share = match s.page {
         Page::Pads => 0.27,
         Page::Zones => 0.32,
+        Page::Map | Page::Mixer => 0.76,
+        Page::Wave => 0.62,
+        Page::Slices => 0.42,
+        Page::Setup => 0.,
         _ if pictures.is_empty() => 0.,
         _ => 0.26,
     };
@@ -71,6 +83,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
     if whole {
         match s.page {
             Page::Pads => pads(d, v, s, x, y, side, h, accent),
+            Page::Map => sampler::map(d, v, s, (x, y, side, h), accent),
+            Page::Wave => sampler::wave(d, v, s, (x, y, side, h), accent, true),
+            Page::Slices => sampler::wave(d, v, s, (x, y, side, h), accent, false),
+            Page::Mixer => sampler::mixer(d, v, s, (x, y, side, h), accent),
             _ => zones(d, v, s, x, y, side, h, accent),
         }
         return;
@@ -79,13 +95,20 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
     let each = (h - 6. * (n - 1.)) / n;
     for (i, picture) in pictures.iter().enumerate() {
         let y = y + i as f32 * (each + 6.);
-        paint(d, s.patch, *picture, (x, y, side, each), accent);
+        let area = (x, y, side, each);
+        match picture {
+            Picture::Motion => sampler::motion_of(d, s, area, accent),
+            Picture::Cloud => sampler::cloud(d, s, area, accent),
+            Picture::Window => sampler::window(d, s.patch, area, accent),
+            Picture::Hit => sampler::hit(d, s, area, accent),
+            picture => paint(d, s.patch, *picture, area, accent),
+        }
     }
 }
 
-type Area = (f32, f32, f32, f32);
+pub(super) type Area = (f32, f32, f32, f32);
 /// Framed picture with a title and a note on the right. Returns the inside.
-fn frame(d: &mut Draw<'_>, (x, y, w, h): Area, title: &str, note: &str) -> Area {
+pub(super) fn frame(d: &mut Draw<'_>, (x, y, w, h): Area, title: &str, note: &str) -> Area {
     screen(d, x, y, w, h);
     d.bold(x + 8., y + 10., 10., title, MID);
     let room = w - 24. - d.measure_bold(title, 10.);
@@ -94,7 +117,13 @@ fn frame(d: &mut Draw<'_>, (x, y, w, h): Area, title: &str, note: &str) -> Area 
     (x + 8., y + 20., w - 16., h - 26.)
 }
 /// A curve over the width of an area, with values from 0 to 1.
-fn trace(d: &mut Draw<'_>, (x, y, w, h): Area, accent: u32, fill: bool, f: impl Fn(f32) -> f32) {
+pub(super) fn trace(
+    d: &mut Draw<'_>,
+    (x, y, w, h): Area,
+    accent: u32,
+    fill: bool,
+    f: impl Fn(f32) -> f32,
+) {
     let n = w.max(2.) as usize;
     let mut line: Vec<_> = (0..=n)
         .map(|i| {
@@ -141,11 +170,12 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
                 "amp_env" => "Amp envelope",
                 "filter_env" => "Filter envelope",
                 "bend_env" => "Bend envelope",
+                "pitch_env" => "Pitch envelope",
                 _ => "Envelope",
             };
             let adsr = pictures::envelope(p, g);
             // A held stretch in the middle, a quarter of all.
-            let on = adsr.attack + adsr.decay;
+            let on = adsr.attack + adsr.hold + adsr.decay;
             let all = (on + adsr.release) / 0.75;
             let up = all * 0.25 + on;
             let long = (ms("attack") + ms("decay") + ms("release")) / 1000.;
@@ -191,6 +221,8 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
         }
         Picture::Matrix => matrix(d, p, area, accent),
         Picture::Drawbars => drawbars(d, p, area, accent),
+        // These need more than the settings.
+        Picture::Motion | Picture::Cloud | Picture::Window | Picture::Hit => {}
     }
 }
 fn filter(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
@@ -413,7 +445,7 @@ pub(super) fn describe(v: &View<'_>, i: usize) -> String {
         return String::new();
     };
     match s.page {
-        Page::Pads => {
+        Page::Pads | Page::Mixer => {
             let key = key_name((s.patch.base() as usize + i).min(127) as u8);
             let name = s.patch.pad_name(i).unwrap_or("Empty".into());
             format!(

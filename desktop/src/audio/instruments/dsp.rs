@@ -234,6 +234,18 @@ impl Tables {
         let (a, b) = (&self.rows[i], &self.rows[i + 1]);
         std::array::from_fn(|k| a[k] + (b[k] - a[k]) * f)
     }
+    /// The same for a row of places, `step` samples from one to the next.
+    #[inline]
+    pub fn kernel(&self, from: f32, step: f32, out: &mut [f32]) {
+        const LAST: usize = REACH * FINE;
+        let (from, step) = (from * FINE as f32, step * FINE as f32);
+        for (k, w) in out.iter_mut().enumerate() {
+            let x = (from + step * k as f32).abs();
+            let i = (x as usize).min(LAST);
+            let (a, b) = (self.sinc[i], self.sinc[i + 1]);
+            *w = a + (b - a) * (x - i as f32).min(1.);
+        }
+    }
     /// Interpolation weight `x` samples from the wanted instant.
     #[inline(always)]
     pub fn weight(&self, x: f32) -> f32 {
@@ -394,6 +406,8 @@ pub struct Adsr {
     pub decay: f32,
     pub sustain: f32,
     pub release: f32,
+    /// Whole frames at the top before it falls.
+    pub hold: f32,
 }
 impl Adsr {
     /// Shortest rise and fall that do not click.
@@ -406,6 +420,7 @@ impl Adsr {
             decay: frames(decay, Self::FALL),
             sustain,
             release: frames(release, Self::FALL),
+            hold: 0.,
         }
     }
     /// Level `at` frames after the key went down, for drawing.
@@ -413,7 +428,8 @@ impl Adsr {
         if at < self.attack {
             return at / self.attack;
         }
-        lerp(self.sustain, 1., fall((at - self.attack) / self.decay))
+        let at = (at - self.attack - self.hold).max(0.);
+        lerp(self.sustain, 1., fall(at / self.decay))
     }
 }
 /// Speed of the exponential falls.
@@ -478,6 +494,7 @@ impl Env {
                     }
                     self.level = if self.at >= p.attack {
                         self.enter(Stage::Decay);
+                        self.at = -p.hold;
                         1.
                     } else {
                         out[i - 1]
@@ -489,6 +506,11 @@ impl Env {
                     } else {
                         (0., self.from, p.release)
                     };
+                    while i < out.len() && self.at < 0. {
+                        self.at += 1.;
+                        out[i] = 1.;
+                        i += 1;
+                    }
                     let c = decayed(len);
                     let scale = (high - low) / (1. - END);
                     while i < out.len() && self.at < len {
@@ -540,7 +562,7 @@ impl Env {
             let n = frames.min(len - self.at);
             self.at += n;
             frames -= n;
-            let x = self.at / len;
+            let x = (self.at / len).max(0.);
             self.run = (-CURVE * x).exp();
             self.level = match self.stage {
                 Stage::Attack => lerp(self.from, 1., x),
@@ -548,11 +570,15 @@ impl Env {
                 _ => self.from * fall(x),
             };
             if self.at >= len {
+                let peak = self.stage == Stage::Attack;
                 self.enter(match self.stage {
                     Stage::Attack => Stage::Decay,
                     Stage::Decay => Stage::Sustain,
                     _ => Stage::Done,
                 });
+                if peak {
+                    self.at = -p.hold;
+                }
             }
         }
     }
@@ -683,5 +709,14 @@ impl Decay {
         let y = self.level;
         self.level *= self.rate;
         y
+    }
+    /// Numbers too small to hear are slow to work with.
+    pub fn rest(&mut self) {
+        if self.level < 1e-18 {
+            self.level = 0.;
+        }
+    }
+    pub fn level(&self) -> f32 {
+        self.level
     }
 }
