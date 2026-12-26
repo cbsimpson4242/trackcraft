@@ -517,6 +517,13 @@ impl<'a> Export<'a> {
                 ));
             }
         }
+        let stacked = clips.iter().chain(slots.iter().flatten().flatten());
+        if stacked.into_iter().any(|c| c.takes.is_some()) {
+            self.report.rough(format!(
+                "The takes of clips on {:?} are kept for TrackCraft. Other programs play the comp",
+                t.lane.name
+            ));
+        }
         self.exact.tracks.insert(
             key.into(),
             Extra {

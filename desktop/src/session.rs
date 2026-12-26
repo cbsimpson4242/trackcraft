@@ -40,6 +40,7 @@ pub mod range;
 #[allow(dead_code)]
 pub(crate) mod sequence;
 pub mod stretch;
+pub mod takes;
 mod timing;
 #[allow(dead_code)] // Classic has one project at a time.
 pub mod transfer;
@@ -118,6 +119,9 @@ pub struct Clip {
     /// Marked region in media frames, for looping and range edits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brace: Option<(u64, u64)>,
+    /// Takes of this clip, and the comp of them that it plays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<Box<takes::Takes>>,
 }
 impl Clip {
     pub fn end(&self) -> u64 {
@@ -211,6 +215,9 @@ pub struct Lane {
     pub folder: u16,
     #[serde(default, skip_serializing_if = "folders::Look::is_default")]
     pub look: folders::Look,
+    /// What it records from.
+    #[serde(default, skip_serializing_if = "takes::Setup::is_default")]
+    pub record: takes::Setup,
 }
 
 pub struct Media {
@@ -348,6 +355,7 @@ impl Track {
             midi: Default::default(),
             folder: 0,
             look: Default::default(),
+            record: Default::default(),
         };
         Self {
             lane,
@@ -445,6 +453,16 @@ pub fn import(path: &Path) -> Result<Track> {
     tracks.pop().context("This file holds no audio")
 }
 
+/// A track for audio that holds nothing yet.
+#[allow(dead_code)] // Classic makes tracks from files.
+pub fn import_rest() -> Result<Track> {
+    let mut t = create("Audio".into(), |w| {
+        w.write_sample(0f32)?;
+        Ok(w.write_sample(0f32)?)
+    })?;
+    t.lane.clips = vec![Clip::blank()];
+    Ok(t)
+}
 fn one_beat() -> u32 {
     1
 }
@@ -679,6 +697,7 @@ impl Session {
                     && lane.valid_studio_settings()
                     && lane.routing.valid()
                     && lane.midi.valid()
+                    && lane.record.valid()
                     && lane.modular.valid()
                     && lane.sound.valid()
                     && lane.plugin.as_ref().is_none_or(|p| p.params().len() <= 256
@@ -731,6 +750,7 @@ impl Session {
                         && c.level.valid()
                         && c.brace.is_none_or(|(a, b)| a < b)
                         && c.elastic.as_ref().is_none_or(|w| w.valid(c, media.frames))
+                        && c.takes.as_ref().is_none_or(|t| t.valid(media.frames))
                         && [c.fade_in, c.fade_out]
                             .into_iter()
                             .flatten()

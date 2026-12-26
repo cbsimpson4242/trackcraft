@@ -1540,6 +1540,7 @@ impl Builder<'_> {
                 name,
                 look,
                 midi,
+                record,
                 pan,
                 period,
                 stepped,
@@ -1568,6 +1569,7 @@ impl Builder<'_> {
                 l.look = Look { color, ..*look };
             }
             l.midi = midi.clone();
+            l.record = *record;
             (l.group, l.follow, l.comp_group) = (*group, *follow, *comp_group);
             (l.bus, l.duck) = (*bus, *duck);
             (l.period, l.stepped) = (*period, *stepped);
@@ -1590,6 +1592,7 @@ impl Builder<'_> {
                 l.valid_studio_settings()
                     && l.routing.valid()
                     && l.midi.valid()
+                    && l.record.valid()
                     && l.comp_group <= 16
                     && edits::valid_notes(&l.notes)
                     && l.sequence.as_ref().is_none_or(Sequence::valid),
@@ -2260,6 +2263,7 @@ fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) {
     }
     c.straight = x.straight;
     c.brace = pair(x.brace);
+    c.takes = takes::shifted(x, c.offset, whole);
     if !moved {
         (c.blend, c.turn) = (x.blend.clone(), x.turn);
     }

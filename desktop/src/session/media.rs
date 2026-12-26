@@ -27,14 +27,35 @@ struct Scratch {
 }
 impl Scratch {
     fn new() -> Result<Arc<Self>> {
+        Ok(Self::keep(NamedTempFile::new()?))
+    }
+    fn keep(file: NamedTempFile) -> Arc<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let (file, path) = NamedTempFile::new()?.into_parts();
-        Ok(Arc::new(Self {
+        let (file, path) = file.into_parts();
+        Arc::new(Self {
             id: NEXT.fetch_add(1, Relaxed),
             file,
             len: AtomicU64::new(0),
             _path: path,
-        }))
+        })
+    }
+}
+/// A recording at the rate of the timeline. Media can go on in it without a
+/// copy once it is written.
+#[derive(Clone)]
+pub struct Tape(Arc<Scratch>);
+impl Tape {
+    /// A new one in a folder with room for it.
+    pub fn new(dir: &Path) -> Result<Self> {
+        let made = tempfile::Builder::new().prefix(".tape-").tempfile_in(dir)?;
+        Ok(Self(Scratch::keep(made)))
+    }
+    /// The file, to write interleaved floats to its end or read from it.
+    pub fn file(&self) -> Result<File> {
+        Ok(self.0.file.try_clone()?)
+    }
+    pub fn frames(&self) -> Result<u64> {
+        Ok(self.0.file.metadata()?.len() / 8)
     }
 }
 
@@ -285,6 +306,15 @@ pub(super) struct Slot {
     len: u64,
 }
 impl Slot {
+    /// Fill it with silence.
+    pub fn rest(&self) -> Result<()> {
+        let none = vec![0f32; self.len.min(1 << 14) as usize * 2];
+        for at in (0..self.len).step_by(1 << 14) {
+            let n = (self.len - at).min(1 << 14) as usize * 2;
+            self.write(at, &none[..n])?;
+        }
+        Ok(())
+    }
     /// Write interleaved frames, `at` frames into this part.
     pub fn write(&self, at: u64, samples: &[f32]) -> Result<()> {
         ensure!(
@@ -365,6 +395,15 @@ impl Build {
             self.push(n, p.from + skip, p.file);
             from += n;
         }
+    }
+    /// Go on with frames of a recording, which must be written by then.
+    pub fn attach(&mut self, tape: &Tape, from: u64, len: u64) -> Result<()> {
+        let frames = tape.frames()?;
+        ensure!(from + len <= frames, "Truncated take");
+        // Later renders go behind it.
+        tape.0.len.fetch_max(frames, Relaxed);
+        self.push(len, from, Some(tape.0.clone()));
+        Ok(())
     }
     /// Go on with `len` frames that are written later.
     pub fn reserve(&mut self, len: u64) -> Result<Slot> {

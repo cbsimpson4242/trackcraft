@@ -111,6 +111,7 @@ impl Session {
                     pan_curve: vec![],
                     curves: vec![],
                     routing: Default::default(),
+                    record: Default::default(),
                     folder: 0,
                     group: 0,
                     bus: false,
@@ -353,6 +354,7 @@ impl Session {
                 },
                 Key::None => Key::None,
             };
+            takes::relisten(&mut l.record, |x| track(x).or(home.then_some(x)), bus);
             // Patches listen to tracks, too.
             l.modular
                 .relisten(|x| track(x).unwrap_or(if home { x } else { 0 }));

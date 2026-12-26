@@ -268,6 +268,23 @@ impl Warp {
         let (a, b) = (self.anchors[0].0, self.anchors[self.anchors.len() - 1].0);
         self.mirror.map_or((a, b), |m| (m - b, m - a))
     }
+    /// Where the stretched audio is, unless the clip plays the original.
+    pub(super) fn cached(&self) -> Option<(u64, u64)> {
+        (!self.untouched()).then(|| (self.cache, self.cache + self.len()))
+    }
+    /// Follow audio that has moved inside the media.
+    pub(super) fn relocate(&mut self, to: impl Fn(u64) -> u64) {
+        let from = self.region().0;
+        let by = from - to(from);
+        self.cache = to(self.cache);
+        match &mut self.mirror {
+            Some(m) => *m -= by,
+            None => {
+                self.anchors.iter_mut().for_each(|a| a.0 -= by);
+                self.bend.iter_mut().for_each(|b| b.0 -= by);
+            }
+        }
+    }
     /// Media frames as this map counts them, rising.
     pub fn seen(&self, frames: impl DoubleEndedIterator<Item = u64>) -> Vec<u64> {
         match self.mirror {
@@ -853,6 +870,7 @@ pub(super) fn used(c: &Clip) -> u64 {
         .flatten()
         .map(|f| f.1)
         .chain(c.elastic.iter().map(|w| w.cache + w.len()))
+        .chain(c.takes.iter().map(|t| t.reach()))
         .fold(c.offset + c.len, u64::max)
 }
 /// Where this clip's own render begins, if nothing else on the track sits in
@@ -873,6 +891,12 @@ fn spare(t: &Track, clip: usize) -> u64 {
         .filter(|w| !w.untouched())
         .map(|w| w.cache)
         .filter(|&cache| siblings().all(|c| used(c) <= cache))
+        .filter(|&cache| {
+            t.lane.clips[clip]
+                .takes
+                .as_ref()
+                .is_none_or(|t| t.reach() <= cache)
+        })
         .unwrap_or(t.media.frames)
 }
 
@@ -1136,6 +1160,7 @@ impl Session {
             launch: c.launch.clone(),
             blend: vec![],
             turn: None,
+            takes: c.takes.clone(),
         };
         let cache = new.cache;
         let mut next = next;
