@@ -196,6 +196,9 @@ pub struct Sequence {
     /// them in their patch.
     #[serde(default, skip_serializing_if = "control::Book::is_empty")]
     pub remotes: control::Book,
+    /// The program a MIDI file asked for, from zero. Written back on export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<u8>,
 }
 /// Longest source that is cut into pads.
 pub const MAX_KIT: u64 = RATE as u64 * 240;
@@ -229,6 +232,7 @@ impl Sequence {
             straight: false,
             patch: None,
             remotes: Default::default(),
+            program: None,
         }
     }
     /// Notes are hits on pads or drum keys.
@@ -334,6 +338,7 @@ impl Sequence {
             })
             && (self.instrument != Instrument::Sampler || self.sample.is_some())
             && self.collected() == self.patch.is_some()
+            && self.program.is_none_or(|p| p < 128)
             && self.fx.valid()
             && self.remotes.valid()
     }

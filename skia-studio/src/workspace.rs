@@ -24,6 +24,8 @@ mod curve;
 mod device;
 #[path = "workspace/entry.rs"]
 mod entry;
+#[path = "workspace/exchange.rs"]
+mod exchange;
 #[path = "workspace/inspector.rs"]
 mod inspector;
 #[path = "workspace/instrument.rs"]
@@ -1708,6 +1710,7 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
             return patch::draw(d, v, w, y, h);
         }
         _ if v.device.open => return device::draw(d, v, w, y, h),
+        _ if v.results.is_some() => return exchange::draw(d, v, w, y, h),
         _ => {}
     }
     if v.tools.is_empty() {

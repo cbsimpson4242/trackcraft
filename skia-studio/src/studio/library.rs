@@ -4,17 +4,14 @@
 //! played until the user asks, and a project preview never hosts its plugins.
 use super::*;
 use crate::bridge::Tool;
-use hound::{SampleFormat, WavReader, WavWriter};
 use std::{
     collections::{BTreeSet, HashSet},
     fs,
-    io::BufWriter,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
         Arc,
     },
 };
-use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
 
 const RESULTS: usize = 8;
 const MAX_FILES: usize = 50_000;
@@ -36,9 +33,10 @@ impl Kind {
     fn of(path: &Path) -> Option<Self> {
         Some(
             match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-                "tcs" => Self::Project,
+                "tcs" | "dawproject" | "als" => Self::Project,
                 "mid" | "midi" => Self::Midi,
-                "wav" | "flac" | "mp3" | "ogg" | "opus" | "aif" | "aiff" | "m4a" => Self::Sample,
+                "wav" | "wave" | "flac" | "mp3" | "ogg" | "oga" | "opus" | "aif" | "aiff"
+                | "aifc" | "m4a" | "aac" => Self::Sample,
                 _ => return None,
             },
         )
@@ -397,66 +395,12 @@ pub(super) fn target(text: &str, dir: impl FnOnce() -> Result<PathBuf>) -> Resul
     Ok(path)
 }
 
-/// The first seconds of a file, without decoding or storing the rest.
-fn excerpt(path: &Path) -> Result<session::Track> {
-    ensure!(path.is_file(), "Not a regular audio file");
-    let limit = (RATE as u64 * PREVIEW) as usize;
-    let temp = tempfile::NamedTempFile::new()?;
-    let mut out = WavWriter::new(BufWriter::new(temp.as_file()), session::spec())?;
-    let native = WavReader::open(path)
-        .ok()
-        .filter(|w| w.spec().sample_rate == RATE && matches!(w.spec().channels, 1 | 2));
-    if let Some(mut wav) = native {
-        let s = wav.spec();
-        let count = limit * s.channels as usize;
-        let mut emit = |x: f32| -> Result<()> {
-            for _ in 0..3 - s.channels {
-                out.write_sample(x)?;
-            }
-            Ok(())
-        };
-        if s.sample_format == SampleFormat::Float {
-            for x in wav.samples::<f32>().take(count) {
-                emit(x?)?;
-            }
-        } else {
-            let scale = 2f32.powi(s.bits_per_sample as i32 - 1);
-            for x in wav.samples::<i32>().take(count) {
-                emit(x? as f32 / scale)?;
-            }
-        }
-    } else {
-        let mut decoder = Decoder::start(DecodeSpec {
-            path,
-            seek: 0.,
-            duration: Some(PREVIEW as f64),
-            channels: 2,
-            out_rate: Some(RATE),
-            rubberband: None,
-            log: None,
-        })
-        .context("This format or rate needs FFmpeg")?;
-        let mut block = [0.; 8192];
-        loop {
-            let n = decoder.read(&mut block)?;
-            if n == 0 {
-                break;
-            }
-            for &x in &block[..n * 2] {
-                out.write_sample(x)?;
-            }
-        }
-        decoder.finish()?;
-    }
-    out.finalize()?;
-    session::Track::take(temp.path(), 0)
-}
 /// A session used only for listening. External plugins are removed before any
 /// audio graph exists, so previewing a received project runs none of them.
 fn prepare(path: &Path, kind: Kind) -> Result<Session> {
     let mut s = Session::default();
     match kind {
-        Kind::Sample => s.tracks.push(excerpt(path)?),
+        Kind::Sample => s.tracks.push(session::decode::excerpt(path, PREVIEW)?),
         Kind::Midi => {
             let file = session::read_sequence(path, s.bpm)?;
             s.bpm = file.bpm.unwrap_or(s.bpm).clamp(30, 300);
@@ -480,7 +424,10 @@ fn prepare(path: &Path, kind: Kind) -> Result<Session> {
                 path.metadata()?.len() <= PREVIEW_PROJECT,
                 "This project is too large to preview. Load it instead"
             );
-            s = Session::open(path)?;
+            s = match session::interchange::is_project(path) {
+                true => session::interchange::open(path, &Default::default())?.session,
+                false => Session::open(path)?,
+            };
             for t in &mut s.tracks {
                 t.lane.plugin = None;
             }
@@ -821,14 +768,13 @@ impl Studio {
     fn library_load(&mut self) -> Result<()> {
         let path = self.library_selection()?;
         self.library.quiet()?;
-        let project = Kind::of(&path) == Some(Kind::Project);
-        self.drop_file(&path)?;
-        if project {
-            self.library.open = false;
-            self.library.back = None;
-            self.library.saving = None;
-            self.status = format!("Opened {}", path.display());
-        }
+        self.drop_file(&path)
+    }
+    /// Another project comes on show, without the library.
+    pub(super) fn library_leave(&mut self) -> Result<()> {
+        self.library_close()?;
+        self.library.back = None;
+        self.library.saving = None;
         Ok(())
     }
     pub(super) fn library_tick(&mut self) -> Result<()> {
@@ -1084,6 +1030,7 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hound::{SampleFormat, WavWriter};
     use std::time::Duration;
 
     fn press(a: &mut Studio, text: &str) -> Result<()> {

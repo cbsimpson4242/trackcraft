@@ -85,7 +85,7 @@ impl Reader<'_> {
         Ok(n)
     }
 }
-fn crc8(bytes: &[u8]) -> u8 {
+pub(crate) fn crc8(bytes: &[u8]) -> u8 {
     bytes.iter().fold(0, |mut crc, b| {
         crc ^= b;
         for _ in 0..8 {
@@ -109,24 +109,26 @@ const fn crc_table() -> [u16; 256] {
     }
     table
 }
-fn crc16(bytes: &[u8]) -> u16 {
+/// The frame checksum after one more byte.
+pub(crate) fn crc16_step(crc: u16, byte: u8) -> u16 {
     static TABLE: [u16; 256] = crc_table();
-    bytes.iter().fold(0, |crc, b| {
-        crc << 8 ^ TABLE[usize::from((crc >> 8) as u8 ^ b)]
-    })
+    crc << 8 ^ TABLE[usize::from((crc >> 8) as u8 ^ byte)]
+}
+fn crc16(bytes: &[u8]) -> u16 {
+    bytes.iter().fold(0, |crc, b| crc16_step(crc, *b))
 }
 
 // ------------------------------------------------------------------- md5
 
 /// The checksum FLAC stores for the unencoded audio.
-struct Md5 {
+pub(crate) struct Md5 {
     state: [u32; 4],
     table: [u32; 64],
     hold: Vec<u8>,
     len: u64,
 }
 impl Md5 {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             state: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476],
             table: std::array::from_fn(|i| ((i as f64 + 1.).sin().abs() * 4294967296.) as u32),
@@ -164,7 +166,7 @@ impl Md5 {
             *s = s.wrapping_add(v);
         }
     }
-    fn push(&mut self, mut bytes: &[u8]) {
+    pub(crate) fn push(&mut self, mut bytes: &[u8]) {
         self.len += bytes.len() as u64;
         if !self.hold.is_empty() {
             let n = bytes.len().min(64 - self.hold.len());
@@ -182,7 +184,7 @@ impl Md5 {
         }
         self.hold.extend(chunks.remainder());
     }
-    fn finish(mut self) -> [u8; 16] {
+    pub(crate) fn finish(mut self) -> [u8; 16] {
         let bits = self.len * 8;
         let pad = 1 + (119 - self.len % 64) % 64;
         let mut end = vec![0; pad as usize];
@@ -669,7 +671,7 @@ fn decode(bytes: &[u8], bits: u32, rate: u32, number: u64, pcm: &mut Vec<i32>) -
 
 // ---------------------------------------------------------------- stream
 
-pub(super) struct Writer<W: Write + Seek> {
+pub(crate) struct Writer<W: Write + Seek> {
     out: W,
     bits: u16,
     rate: u32,

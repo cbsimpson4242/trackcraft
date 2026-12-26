@@ -335,6 +335,22 @@ fn files(r: &mut Rows) {
     r.add("file.export", &["Ctrl+E"], "Export master", "Render the song with the settings of the export page", Do(Export));
     r.add("file.export-options", &["Ctrl+Shift+E"], "Export and loudness options", "Choose range, format, loudness and tails, or measure the song", Call(Studio::open_mastering))
         .when(recording_or_live);
+    r.add("file.exchange", &["Ctrl+Shift+F1"], "Import and export page", "Options for imported files, projects of other programs and MIDI", Call(Studio::open_exchange))
+        .when(recording_or_live);
+    r.add("file.export-dawproject", &[], "Export DAWproject", "Write the project in the format that many other DAWs open", Call(Studio::export_dawproject))
+        .when(writable);
+    r.add("file.export-folder", &[], "Export project folder", "Unpack the project into audio files and a readable description", Call(Studio::export_folder))
+        .when(writable);
+    r.add("file.export-midi", &[], "Export all MIDI", "Write every track of notes with tempo and meter to one MIDI file", Call(Studio::export_midi))
+        .when(writable);
+    r.add("file.export-clips", &[], "Export selected clips", "Write the selected clips as audio files, without track effects", Call(Studio::export_clips))
+        .when(writable);
+    r.add("file.export-parts", &[], "Export stems and MIDI", "Write stems of every track and a MIDI file to a new folder", Call(Studio::export_parts))
+        .when(writable);
+    r.add("file.results", &[], "Import and export results", "See what the last import or export kept, changed and left out", Call(Studio::open_results))
+        .when(|a| recording_or_live(a).or_else(|| a.exchange.last.is_none().then_some("Nothing was imported or exported yet")));
+    r.add("file.cancel-exchange", &[], "Cancel import or export", "Stop the import or export that is running. Nothing changes", Call(Studio::exchange_cancel))
+        .when(|a| (!a.exchange_pending()).then_some("No import or export is running"));
     r.add("file.library", &["Ctrl+B"], "Open the library", "Search samples, MIDI files and projects", Call(|a| a.library_open(0)))
         .when(prompts);
     r.add("file.rename-project", &["Ctrl+Shift+F2"], "Rename project", "Change the project name. Save as then suggests it", Call(|a| a.library_open(3)))
@@ -1373,6 +1389,13 @@ fn prompts(a: &Studio) -> Option<&'static str> {
     recording_or_live(a)
 }
 
+/// Exports need something to write, and one runs at a time.
+fn writable(a: &Studio) -> Option<&'static str> {
+    let none = a.now.session.tracks.is_empty().then_some(NO_TRACKS);
+    let busy = (a.busy() || a.exchange_pending()).then_some(BUSY);
+    recording_or_live(a).or(none).or(busy)
+}
+
 /// Actions on the F8 page, in cards by category.
 pub(super) const QUICK: [&str; 38] = [
     "help.palette",
@@ -1458,6 +1481,7 @@ impl Studio {
         Some(match page {
             0 if self.panel.browser.is_some() => Sheet::Files,
             0 if self.library_active() => Sheet::Library,
+            0 if self.exchange.active => Sheet::Exchange,
             0 if self.mastering.active => Sheet::Master,
             0 if self.shelf.page => Sheet::Project,
             0 => Sheet::Session,
@@ -1789,6 +1813,10 @@ impl Studio {
                 };
             }
             (Sheet::Sound, ..) => return self.sound_missing(group, label),
+            (Sheet::Exchange, "Results", _) => {
+                let none = self.exchange.last.is_none();
+                return none.then_some("Nothing was imported or exported yet");
+            }
             (Sheet::Midi, "Instrument", "Preset" | "Listen") => true,
             (Sheet::Detail, "Touch", _) => true,
             (Sheet::Midi, "Instrument", "Voice" | "Attack" | "Release") => false,
@@ -1892,6 +1920,7 @@ impl Studio {
             Sheet::Files => self.action(Browse)?,
             Sheet::Library => self.library_open(0)?,
             Sheet::Master => self.open_mastering()?,
+            Sheet::Exchange => self.open_exchange()?,
             Sheet::NoteFx => self.open_note_effects()?,
             Sheet::Instrument => self.open_instrument()?,
             Sheet::Ports => self.open_control(control::pages::Kind::Ports)?,
@@ -1929,6 +1958,10 @@ impl Studio {
     /// Bring a control into view, turning pages as needed, and focus it.
     pub(super) fn show_control(&mut self, sheet: Sheet, group: &str, label: &str) -> Result<usize> {
         self.open_sheet(sheet)?;
+        if sheet == Sheet::Exchange {
+            self.exchange.results = group == "Results";
+            self.refresh_tools(self.desk.height);
+        }
         let page = |a: &Self| {
             let first = a.panel.tools.first();
             first.filter(|t| t.label == "Page").map(|t| t.value.clone())

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use crate::{
-    session::Session,
+    session::{interchange::Fate, Session},
     studio::{
         arrange, clip,
         commands::Desk,
@@ -129,6 +129,8 @@ pub struct View<'a> {
     pub dock_height: f32,
     pub pages: &'a [&'a str],
     pub tools: &'a [Tool],
+    /// What an import or export said, in place of a page's empty space.
+    pub results: Option<(&'a str, &'a [(Fate, String)])>,
     pub focus: Option<usize>,
     pub session: &'a Session,
     pub title: &'a str,

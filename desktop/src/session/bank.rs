@@ -194,6 +194,13 @@ impl Listing {
     pub fn is_empty(&self) -> bool {
         self.bytes.is_empty()
     }
+    /// Sizes in bytes, in the order of the samples.
+    pub fn sizes(&self) -> &[u64] {
+        &self.bytes
+    }
+    pub fn resize(&mut self, bytes: Vec<u64>) {
+        self.bytes = bytes;
+    }
     pub fn new(tracks: &[Track]) -> (Self, Vec<Arc<Media>>) {
         let (mut out, mut all) = (Self::default(), vec![]);
         let mut index = HashMap::new();

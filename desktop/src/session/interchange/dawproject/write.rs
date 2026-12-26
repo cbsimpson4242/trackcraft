@@ -1,0 +1,1286 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::*;
+use crate::session::{
+    elastic::Warp,
+    stretch::{Mode, Progress},
+};
+
+/// Notes written in full with every clip, up to this many in one project.
+/// Beyond that, clips only get what they play.
+const MAX_WRITTEN: usize = 300_000;
+
+enum Item {
+    /// All of a track's or sample's audio, or a part of it.
+    Audio(Arc<Media>, u64, u64),
+    Bytes(Vec<u8>),
+}
+/// An expression's name and unit, and its values over time.
+type Expression = (&'static str, &'static str, Vec<(f64, f64)>);
+/// Names given to the parts of one track or bus.
+#[derive(Default)]
+struct Names {
+    track: String,
+    channel: String,
+    params: Vec<(Param, String)>,
+}
+impl Names {
+    fn param(&self, p: &Param) -> Option<&str> {
+        self.params.iter().find(|x| x.0 == *p).map(|x| x.1.as_str())
+    }
+}
+/// What a track is made of in the file.
+#[derive(Clone, Copy, PartialEq)]
+enum Node {
+    Track(usize),
+    Bus(usize),
+    /// One of the older numbered groups.
+    Group(u8),
+}
+
+struct Export<'a> {
+    s: &'a Session,
+    clock: Clock,
+    xml: Writer,
+    next: usize,
+    files: Vec<(String, Item)>,
+    /// Where the audio of each track went.
+    media: Vec<Option<String>>,
+    tracks: Vec<Names>,
+    buses: Vec<Names>,
+    groups: Vec<(u8, Names)>,
+    /// Gain and pan curves that stand on the fader.
+    on_fader: Vec<(bool, bool)>,
+    whole: bool,
+    exact: Exact,
+    report: &'a mut Report,
+}
+
+/// Write a project for other programs. An existing file is kept.
+pub fn write(
+    s: &Session,
+    title: &str,
+    path: &Path,
+    progress: &Progress,
+    report: &mut Report,
+) -> Result<()> {
+    ensure!(!s.tracks.is_empty(), "Add a track before exporting");
+    let mut e = Export::new(s, report);
+    let project = e.project()?;
+    let mut meta = Writer::new();
+    meta.start("MetaData").text("Title", title);
+    let files = e.files;
+    let exact = serde_json::to_vec(&e.exact)?;
+    let size = |i: &Item| match i {
+        Item::Audio(_, _, len) => len * 8,
+        Item::Bytes(b) => b.len() as u64,
+    };
+    progress.begin(files.iter().map(|f| size(&f.1)).sum());
+    atomic_file(path, false, |out| {
+        let mut zip = Zip::new(BufWriter::with_capacity(1 << 18, out));
+        zip.text("project.xml", project.as_bytes())?;
+        zip.text("metadata.xml", meta.finish().as_bytes())?;
+        zip.text(EXTRA, &exact)?;
+        for (name, item) in &files {
+            match item {
+                Item::Bytes(b) => {
+                    zip.text(name, b)?;
+                    progress.step(b.len() as u64)?;
+                }
+                Item::Audio(m, from, len) => {
+                    let head = media::header(*len)?;
+                    zip.stored(name, head.len() as u64 + len * 8, |put| {
+                        put(&head)?;
+                        super::super::frames(m, *from, *len, progress, put)
+                    })?;
+                }
+            }
+        }
+        zip.finish()?;
+        Ok(())
+    })?;
+    report.sort();
+    Ok(())
+}
+
+fn color(rgb: u32) -> String {
+    format!("#{rgb:06x}")
+}
+impl<'a> Export<'a> {
+    fn new(s: &'a Session, report: &'a mut Report) -> Self {
+        let count = |t: &Track| -> usize {
+            let clips = t.lane.clips.len() + t.lane.slots.iter().flatten().flatten().count();
+            t.sequence().map_or(0, |q| q.notes.len() * clips)
+        };
+        Self {
+            s,
+            clock: Clock::of(s),
+            xml: Writer::new(),
+            next: 0,
+            files: vec![],
+            media: vec![None; s.tracks.len()],
+            tracks: vec![],
+            buses: vec![],
+            groups: vec![],
+            on_fader: vec![],
+            whole: s.tracks.iter().map(count).sum::<usize>() <= MAX_WRITTEN,
+            exact: Exact {
+                play: s.play,
+                launcher: s.launcher.clone(),
+                quantum: s.quantum,
+                retired: s.routing.retired,
+                ..Exact::default()
+            },
+            report,
+        }
+    }
+    fn id(&mut self) -> String {
+        self.next += 1;
+        format!("id{}", self.next)
+    }
+    fn names(&mut self) -> Names {
+        Names {
+            track: self.id(),
+            channel: self.id(),
+            params: vec![],
+        }
+    }
+
+    fn project(&mut self) -> Result<String> {
+        let s = self.s;
+        for t in &s.tracks {
+            let l = &t.lane;
+            let has = |p: &Param| {
+                l.curves
+                    .iter()
+                    .any(|c| c.param == *p && !c.points.is_empty())
+            };
+            // A curve ahead of the devices has no name in the format. On an
+            // unused fader it does the same for everyone.
+            let loud = |v: f32| f64::from(v) * l.volume <= 2.;
+            let gain = curve(l, &Param::Gain).is_some_and(|c| {
+                !has(&Param::Volume) && l.volume > 0. && c.points.iter().all(|p| loud(p.value * 2.))
+            });
+            let pan = curve(l, &Param::Pan).is_some() && !has(&Param::Balance) && l.pan == 0.;
+            self.on_fader.push((gain, pan));
+        }
+        for _ in &s.tracks {
+            let n = self.names();
+            self.tracks.push(n);
+        }
+        for _ in &s.routing.buses {
+            let n = self.names();
+            self.buses.push(n);
+        }
+        for t in &s.tracks {
+            let l = &t.lane;
+            let used = l.bus && l.routing.output == Output::Master;
+            if used && self.groups.iter().all(|g| g.0 != l.group) {
+                let n = self.names();
+                self.exact.groups.insert(n.track.clone(), l.group);
+                self.groups.push((l.group, n));
+            }
+        }
+        let names = self.tracks.iter().chain(&self.buses);
+        self.exact.order = names.map(|n| n.track.clone()).collect();
+
+        let (tempo, meter) = (self.id(), self.id());
+        self.xml.start("Project").attr("version", "1.0");
+        self.xml
+            .start("Application")
+            .attr("name", "TrackCraft")
+            .attr("version", env!("CARGO_PKG_VERSION"))
+            .end();
+        self.xml.start("Transport");
+        self.xml
+            .start("Tempo")
+            .attr("id", &tempo)
+            .attr("name", "Tempo")
+            .attr("unit", "bpm")
+            .attr("min", "30.0")
+            .attr("max", "300.0")
+            .number("value", s.bpm.into())
+            .end();
+        self.xml
+            .start("TimeSignature")
+            .attr("id", &meter)
+            .attr("numerator", s.meter)
+            .attr("denominator", 4)
+            .end()
+            .end();
+        self.xml.start("Structure");
+        for i in 0..s.tracks.len() {
+            if self.parent(Node::Track(i)).is_none() {
+                self.strip(Node::Track(i))?;
+            } else if let Some(top) = self.first(i) {
+                self.strip(top)?;
+            }
+        }
+        for b in 0..s.routing.buses.len() {
+            let empty = self.first_of(Node::Bus(b)).is_none();
+            if self.parent(Node::Bus(b)).is_none() && empty {
+                self.strip(Node::Bus(b))?;
+            }
+        }
+        self.master();
+        self.xml.end();
+        self.arrangement(&tempo, &meter)?;
+        self.scenes()?;
+        let inside = s.tracks.iter().any(|t| t.lane.send > 0.);
+        if inside {
+            self.report
+                .rough("The shared room is a TrackCraft device. Other programs leave it out");
+        }
+        Ok(std::mem::replace(&mut self.xml, Writer::new()).finish())
+    }
+
+    fn parent(&self, n: Node) -> Option<Node> {
+        let out = match n {
+            Node::Track(i) => {
+                let l = &self.s.tracks[i].lane;
+                if l.bus && l.routing.output == Output::Master {
+                    return Some(Node::Group(l.group));
+                }
+                l.routing.output
+            }
+            Node::Bus(i) => self.s.routing.buses[i].output,
+            Node::Group(_) => return None,
+        };
+        match out {
+            Output::Bus(id) => self.s.routing.index(id).map(Node::Bus),
+            _ => None,
+        }
+    }
+    fn children(&self, n: Node) -> Vec<Node> {
+        let tracks = (0..self.s.tracks.len()).map(Node::Track);
+        let buses = (0..self.s.routing.buses.len()).map(Node::Bus);
+        tracks
+            .chain(buses)
+            .filter(|c| self.parent(*c) == Some(n))
+            .collect()
+    }
+    /// The first track below a group, which decides where the group stands.
+    fn first_of(&self, n: Node) -> Option<usize> {
+        let below = self.children(n);
+        below
+            .into_iter()
+            .filter_map(|c| match c {
+                Node::Track(i) => Some(i),
+                c => self.first_of(c),
+            })
+            .min()
+    }
+    /// The outermost group that begins with this track.
+    fn first(&self, i: usize) -> Option<Node> {
+        let mut top = self.parent(Node::Track(i))?;
+        while let Some(up) = self.parent(top) {
+            top = up;
+        }
+        (self.first_of(top) == Some(i)).then_some(top)
+    }
+
+    fn strip(&mut self, n: Node) -> Result<()> {
+        let s = self.s;
+        let children = self.children(n);
+        let names = |e: &Self| match n {
+            Node::Track(i) => (e.tracks[i].track.clone(), e.tracks[i].channel.clone()),
+            Node::Bus(i) => (e.buses[i].track.clone(), e.buses[i].channel.clone()),
+            Node::Group(g) => {
+                let n = e.groups.iter().find(|x| x.0 == g).map(|x| &x.1);
+                n.map_or(Default::default(), |n| (n.track.clone(), n.channel.clone()))
+            }
+        };
+        let (track, channel) = names(self);
+        let (name, hue, kind, role) = match n {
+            Node::Track(i) => {
+                let notes = s.tracks[i].sequence().is_ok();
+                let kind = if notes { "notes" } else { "audio" };
+                let hue = super::super::TRACKS[i % super::super::TRACKS.len()];
+                (s.tracks[i].lane.name.clone(), Some(hue), kind, "regular")
+            }
+            Node::Bus(i) => {
+                let name = s.routing.buses[i].name.clone();
+                match children.is_empty() {
+                    true => (name, None, "audio", "effect"),
+                    false => (name, None, "tracks", "submix"),
+                }
+            }
+            Node::Group(g) => (format!("Group {g}"), None, "tracks", "submix"),
+        };
+        self.xml
+            .start("Track")
+            .attr("id", &track)
+            .attr("name", &name)
+            .attr("contentType", kind)
+            .attr("loaded", true);
+        if let Some(hue) = hue {
+            self.xml.attr("color", color(hue));
+        }
+        let output = match n {
+            Node::Track(i) => match self.parent(n) {
+                Some(Node::Group(_)) => Output::Master,
+                _ => s.tracks[i].lane.routing.output,
+            },
+            Node::Bus(i) => s.routing.buses[i].output,
+            Node::Group(_) => Output::Master,
+        };
+        let to = match (self.parent(n), output) {
+            (Some(Node::Group(g)), _) => {
+                let n = self.groups.iter().find(|x| x.0 == g);
+                n.map(|n| n.1.channel.clone())
+            }
+            (_, Output::Off) => None,
+            (_, Output::Bus(id)) => s
+                .routing
+                .index(id)
+                .map(|b| self.buses[b].channel.clone())
+                .or(Some(MASTER.into())),
+            _ => Some(MASTER.into()),
+        };
+        if output == Output::Off {
+            self.report.rough(format!(
+                "{name:?} has no output here. Other programs may send it to the master"
+            ));
+        }
+        let solo = match n {
+            Node::Track(i) => s.tracks[i].lane.solo,
+            Node::Bus(i) => s.routing.buses[i].solo,
+            Node::Group(_) => false,
+        };
+        self.xml
+            .start("Channel")
+            .attr("id", &channel)
+            .attr("role", role)
+            .attr("audioChannels", 2)
+            .attr("solo", solo);
+        if let Some(to) = to {
+            self.xml.attr("destination", to);
+        }
+        let (owner, volume, pan, mute, sends): (_, f64, f64, _, &[routing::Send]) = match n {
+            Node::Track(i) => {
+                let l = &s.tracks[i].lane;
+                let owner = Some(Owner::Track(i));
+                (owner, l.volume, l.pan, l.mute, &l.routing.sends)
+            }
+            Node::Bus(i) => {
+                let b = &s.routing.buses[i];
+                let owner = Some(Owner::Bus(b.id));
+                (owner, b.gain.into(), b.pan.into(), b.mute, &b.sends)
+            }
+            Node::Group(g) => (None, s.group_gain(g).into(), 0., false, &[]),
+        };
+        let mut params = vec![];
+        match n {
+            Node::Track(i) => self.devices(i, &mut params)?,
+            Node::Bus(i) => self.bus_devices(i, &mut params)?,
+            Node::Group(_) => {}
+        }
+        let (mute_id, pan_id, volume_id) = (self.id(), self.id(), self.id());
+        self.xml
+            .start("Mute")
+            .attr("id", &mute_id)
+            .attr("name", "Mute")
+            .attr("value", mute)
+            .end();
+        self.real("Pan", &pan_id, "normalized", (0., 1.), (pan + 1.) / 2.);
+        if !sends.is_empty() {
+            self.xml.start("Sends");
+            for x in sends {
+                let Some(b) = s.routing.index(x.bus) else {
+                    continue;
+                };
+                let (id, level) = (self.id(), self.id());
+                self.xml
+                    .start("Send")
+                    .attr("id", id)
+                    .attr("destination", &self.buses[b].channel)
+                    .attr("type", if x.pre { "pre" } else { "post" });
+                self.real("Volume", &level, "linear", (0., 2.), x.level.into());
+                self.xml.end();
+                params.push((Param::Send(x.bus), level));
+            }
+            self.xml.end();
+        }
+        self.real("Volume", &volume_id, "linear", (0., 2.), volume);
+        self.xml.end();
+        params.push((Param::Mute, mute_id));
+        params.push((Param::Balance, pan_id));
+        params.push((Param::Volume, volume_id));
+        match n {
+            Node::Track(i) => self.tracks[i].params = params,
+            Node::Bus(i) => self.buses[i].params = params,
+            Node::Group(_) => {}
+        }
+        let _ = owner;
+        for c in children {
+            self.strip(c)?;
+        }
+        self.xml.end();
+        match n {
+            Node::Track(i) => self.keep(i, &track),
+            Node::Bus(i) => {
+                let mut b = s.routing.buses[i].clone();
+                b.effects = Default::default();
+                self.exact.buses.insert(track, b);
+            }
+            Node::Group(_) => {}
+        }
+        Ok(())
+    }
+    fn real(&mut self, name: &'static str, id: &str, unit: &str, range: (f64, f64), value: f64) {
+        self.xml
+            .start(name)
+            .attr("id", id)
+            .attr("name", name)
+            .attr("unit", unit)
+            .number("min", range.0)
+            .number("max", range.1)
+            .number("value", value)
+            .end();
+    }
+    fn master(&mut self) {
+        let track = self.id();
+        self.xml
+            .start("Track")
+            .attr("id", track)
+            .attr("name", "Master")
+            .attr("contentType", "audio notes")
+            .attr("loaded", true);
+        self.xml
+            .start("Channel")
+            .attr("id", MASTER)
+            .attr("role", "master")
+            .attr("audioChannels", 2)
+            .attr("solo", false);
+        let (mute, pan, volume) = (self.id(), self.id(), self.id());
+        self.xml
+            .start("Mute")
+            .attr("id", mute)
+            .attr("name", "Mute")
+            .attr("value", false)
+            .end();
+        self.real("Pan", &pan, "normalized", (0., 1.), 0.5);
+        self.real("Volume", &volume, "linear", (0., 2.), self.s.master.into());
+        self.xml.end().end();
+    }
+
+    /// What the format cannot say about a track.
+    fn keep(&mut self, i: usize, key: &str) {
+        let t = &self.s.tracks[i];
+        let mut lane = t.lane.clone();
+        let clips = std::mem::take(&mut lane.clips);
+        let slots = lane.slots.take();
+        lane.sequence = None;
+        lane.notes.clear();
+        lane.chain.clear();
+        lane.modular = Default::default();
+        lane.sound = Default::default();
+        lane.plugin = None;
+        let (mut ops, mut hidden) = (vec![], vec![]);
+        if let Ok(seq) = t.sequence() {
+            for n in seq.notes.iter().filter(|n| !n.ops.is_default()) {
+                match n.ops.mute {
+                    true => hidden.push(*n),
+                    false => ops.push((n.tick, n.key, n.ops)),
+                }
+            }
+            if !ops.is_empty() {
+                self.report.rough(format!(
+                    "Chance, repeats and conditions of notes on {:?} are kept for TrackCraft. \
+                     Other programs always play them",
+                    t.lane.name
+                ));
+            }
+        }
+        self.exact.tracks.insert(
+            key.into(),
+            Extra {
+                lane,
+                clips,
+                slots,
+                ops,
+                hidden,
+                bases: t
+                    .lane
+                    .plugin
+                    .iter()
+                    .flat_map(|p| p.params())
+                    .map(|p| p.base)
+                    .collect(),
+                on_fader: self.on_fader[i],
+            },
+        );
+    }
+
+    fn devices(&mut self, i: usize, out: &mut Vec<(Param, String)>) -> Result<()> {
+        let s = self.s;
+        let t = &s.tracks[i];
+        let l = &t.lane;
+        let inner = |p: &Param| {
+            let mut all = l.clips.iter().chain(l.slots.iter().flatten().flatten());
+            all.any(|c| c.curves.iter().any(|c| c.param == *p))
+        };
+        let (gain, pan) = self.on_fader[i];
+        let envelope = !gain && curve(l, &Param::Gain).is_some()
+            || !pan && curve(l, &Param::Pan).is_some()
+            || inner(&Param::Gain)
+            || inner(&Param::Pan);
+        let units = rack::of_lane(t, envelope);
+        if units.is_empty() {
+            return Ok(());
+        }
+        self.xml.start("Devices");
+        for (unit, on) in units {
+            if unit == Unit::Plugin {
+                self.plugin(i, on, out)?;
+                continue;
+            }
+            let mut samples = vec![];
+            let mut source = None;
+            if unit == Unit::Instrument {
+                for m in &t.bank {
+                    samples.push(self.audio("samples/sample", m, 0, m.frames));
+                }
+                let seq = t.sequence()?;
+                if let Some(x) = seq.sample {
+                    source = Some(self.audio("samples/source", &t.media, seq.frames(), x.len));
+                }
+            }
+            let state = rack::state(t, unit, &samples, source.as_deref())?;
+            let name = rack::name(Some(t), unit);
+            let role = unit.role(Some(l));
+            self.device(Owner::Track(i), unit, on, &name, role, state, out)?;
+        }
+        self.xml.end();
+        self.report
+            .rough("TrackCraft instruments and effects only sound in TrackCraft. Export stems too");
+        Ok(())
+    }
+    fn bus_devices(&mut self, i: usize, out: &mut Vec<(Param, String)>) -> Result<()> {
+        let b = &self.s.routing.buses[i];
+        let units = rack::of_bus(b);
+        if units.is_empty() {
+            return Ok(());
+        }
+        self.xml.start("Devices");
+        for (unit, on) in units {
+            let name = rack::name(None, unit);
+            let state = rack::bus_state(b, unit);
+            self.device(Owner::Bus(b.id), unit, on, &name, "audioFX", state, out)?;
+        }
+        self.xml.end();
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn device(
+        &mut self,
+        owner: Owner,
+        unit: Unit,
+        on: bool,
+        name: &str,
+        role: &str,
+        state: serde_json::Value,
+        out: &mut Vec<(Param, String)>,
+    ) -> Result<()> {
+        let id = self.id();
+        self.xml
+            .start("BuiltinDevice")
+            .attr("id", id)
+            .attr("name", name)
+            .attr("deviceID", unit.id())
+            .attr("deviceName", name)
+            .attr("deviceRole", role)
+            .attr("deviceVendor", rack::VENDOR)
+            .attr("loaded", true);
+        let params = rack::params(self.s, owner, unit);
+        if !params.is_empty() {
+            self.xml.start("Parameters");
+            for (n, p) in params.into_iter().enumerate() {
+                let (label, value) = rack::shown(self.s, owner, &p).unwrap_or_default();
+                let id = self.id();
+                self.xml
+                    .start("RealParameter")
+                    .attr("id", &id)
+                    .attr("name", label)
+                    .attr("parameterID", n)
+                    .attr("unit", "normalized")
+                    .number("min", 0.)
+                    .number("max", 1.)
+                    .number("value", value.into())
+                    .end();
+                out.push((p, id));
+            }
+            self.xml.end();
+        }
+        self.enabled(on);
+        let file = format!("plugins/device-{}.json", self.files.len() + 1);
+        self.files.push((
+            file.clone(),
+            Item::Bytes(serde_json::to_vec_pretty(&state)?),
+        ));
+        self.xml.start("State").attr("path", file).end();
+        self.xml.end();
+        Ok(())
+    }
+    fn enabled(&mut self, on: bool) {
+        let id = self.id();
+        self.xml
+            .start("Enabled")
+            .attr("id", id)
+            .attr("name", "On/Off")
+            .attr("value", on)
+            .end();
+    }
+    fn plugin(&mut self, i: usize, on: bool, out: &mut Vec<(Param, String)>) -> Result<()> {
+        let Some(p) = &self.s.tracks[i].lane.plugin else {
+            return Ok(());
+        };
+        let vst = p.path().extension().is_some_and(|e| e == "vst3");
+        let state = p.state()?;
+        let (element, id, state, ext) = match vst {
+            true => {
+                let hex = p.id().to_ascii_lowercase();
+                let id = match hex.len() == 32 && hex.is_ascii() {
+                    true => format!(
+                        "{}-{}-{}-{}-{}",
+                        &hex[..8],
+                        &hex[8..12],
+                        &hex[12..16],
+                        &hex[16..20],
+                        &hex[20..]
+                    ),
+                    false => hex,
+                };
+                let state = preset::pack(p.id(), &state);
+                ("Vst3Plugin", id, state, "vstpreset")
+            }
+            false => ("ClapPlugin", p.id().to_string(), state, "clap-preset"),
+        };
+        let own = self.id();
+        self.xml
+            .start(element)
+            .attr("id", own)
+            .attr("name", p.name())
+            // Where it was on this computer, for finding it here again.
+            .attr("comment", short(p.path()))
+            .attr("deviceID", id)
+            .attr("deviceName", p.name())
+            .attr(
+                "deviceRole",
+                if p.instrument() {
+                    "instrument"
+                } else {
+                    "audioFX"
+                },
+            )
+            .attr("loaded", true);
+        self.xml.start("Parameters");
+        for x in p.params() {
+            let id = self.id();
+            self.xml
+                .start("RealParameter")
+                .attr("id", &id)
+                .attr("name", &x.name)
+                // Identifiers use all 32 bits, and the format has signed ones.
+                .attr("parameterID", x.id as i32)
+                .attr("unit", if vst { "normalized" } else { "linear" })
+                .number("min", x.min)
+                .number("max", x.max)
+                .number("value", x.value)
+                .end();
+            out.push((
+                Param::Plugin {
+                    plugin: p.id().into(),
+                    id: x.id,
+                },
+                id,
+            ));
+        }
+        self.xml.end();
+        self.enabled(on);
+        let file = format!("plugins/plugin-{}.{ext}", self.files.len() + 1);
+        self.files.push((file.clone(), Item::Bytes(state)));
+        self.xml.start("State").attr("path", file).end();
+        self.xml.end();
+        Ok(())
+    }
+
+    /// Audio that goes into the archive once, and its name there.
+    fn audio(&mut self, name: &str, m: &Arc<Media>, from: u64, len: u64) -> String {
+        for (name, item) in &self.files {
+            if let Item::Audio(x, a, b) = item {
+                if Arc::ptr_eq(x, m) && (*a, *b) == (from, len) {
+                    return name.clone();
+                }
+            }
+        }
+        let name = format!("{name}-{}.wav", self.files.len() + 1);
+        self.files
+            .push((name.clone(), Item::Audio(m.clone(), from, len)));
+        name
+    }
+
+    fn arrangement(&mut self, tempo: &str, meter: &str) -> Result<()> {
+        let s = self.s;
+        let id = self.id();
+        self.xml.start("Arrangement").attr("id", id);
+        let id = self.id();
+        self.xml
+            .start("Lanes")
+            .attr("id", id)
+            .attr("timeUnit", "beats");
+        for i in 0..s.tracks.len() {
+            let id = self.id();
+            let track = self.tracks[i].track.clone();
+            self.xml.start("Lanes").attr("id", id).attr("track", track);
+            let id = self.id();
+            self.xml.start("Clips").attr("id", id);
+            for c in &s.tracks[i].lane.clips {
+                self.clip(i, c, false)?;
+            }
+            self.xml.end();
+            let l = &s.tracks[i].lane;
+            let (gain, pan) = self.on_fader[i];
+            let mut curves: Vec<(Param, Curve, f64)> = vec![];
+            for p in [Param::Gain, Param::Pan] {
+                if let Some(c) = curve(l, &p) {
+                    curves.push(match p {
+                        Param::Gain if gain => (Param::Volume, c, l.volume),
+                        Param::Pan if pan => (Param::Balance, c, 1.),
+                        p => (p, c, 1.),
+                    });
+                }
+            }
+            let others = l.curves.iter().filter(|c| !c.param.envelope());
+            curves.extend(others.map(|c| (c.param.clone(), c.clone(), 1.)));
+            self.lines(Owner::Track(i), &l.name, curves);
+            self.xml.end();
+        }
+        for i in 0..s.routing.buses.len() {
+            let b = &s.routing.buses[i];
+            if b.curves.is_empty() {
+                continue;
+            }
+            let id = self.id();
+            let track = self.buses[i].track.clone();
+            self.xml.start("Lanes").attr("id", id).attr("track", track);
+            let curves = b.curves.iter().map(|c| (c.param.clone(), c.clone(), 1.));
+            self.lines(Owner::Bus(b.id), &b.name, curves.collect());
+            self.xml.end();
+        }
+        self.xml.end();
+        self.tempo(tempo, meter);
+        self.xml.end();
+        Ok(())
+    }
+    fn tempo(&mut self, tempo: &str, meter: &str) {
+        let map = self.s.sections();
+        // Sections that change nothing only mark a place.
+        let marks: Vec<_> = (1..map.len())
+            .filter(|&i| (map[i].bpm, map[i].meter) == (map[i - 1].bpm, map[i - 1].meter))
+            .collect();
+        if !marks.is_empty() {
+            let id = self.id();
+            self.xml.start("Markers").attr("id", id);
+            for i in marks {
+                self.xml
+                    .start("Marker")
+                    .number("time", map[i].beats)
+                    .attr("name", format!("Section {}", i + 1))
+                    .end();
+            }
+            self.xml.end();
+        }
+        if map.len() == 1 {
+            return;
+        }
+        let id = self.id();
+        self.xml
+            .start("TempoAutomation")
+            .attr("id", id)
+            .attr("unit", "bpm");
+        self.xml.start("Target").attr("parameter", tempo).end();
+        for (i, x) in map.iter().enumerate() {
+            if i == 0 || map[i - 1].bpm != x.bpm {
+                self.xml
+                    .start("RealPoint")
+                    .number("time", x.beats)
+                    .number("value", x.bpm.into())
+                    .attr("interpolation", "hold")
+                    .end();
+            }
+        }
+        self.xml.end();
+        let id = self.id();
+        self.xml.start("TimeSignatureAutomation").attr("id", id);
+        self.xml.start("Target").attr("parameter", meter).end();
+        for (i, x) in map.iter().enumerate() {
+            if i == 0 || map[i - 1].meter != x.meter {
+                self.xml
+                    .start("TimeSignaturePoint")
+                    .number("time", x.beats)
+                    .attr("numerator", x.meter)
+                    .attr("denominator", 4)
+                    .end();
+            }
+        }
+        self.xml.end();
+    }
+    /// Curves of a track or bus, each with a factor for its values.
+    fn lines(&mut self, owner: Owner, name: &str, curves: Vec<(Param, Curve, f64)>) {
+        for (param, c, factor) in curves {
+            if c.points.is_empty() {
+                continue;
+            }
+            let names = match owner {
+                Owner::Track(i) => &self.tracks[i],
+                Owner::Bus(id) => match self.s.routing.index(id) {
+                    Some(i) => &self.buses[i],
+                    None => continue,
+                },
+                Owner::Clip(..) => continue,
+            };
+            let Some(target) = names.param(&param).map(String::from) else {
+                self.report.lost(format!(
+                    "Automation on {name:?} of {:?}, which is no longer there",
+                    c.label
+                ));
+                continue;
+            };
+            let place = |at: u64| self.clock.beat(at as f64);
+            let points = match param {
+                Param::Mute => super::super::song::switched(&c.points),
+                _ => super::super::song::straight(&c.points),
+            };
+            let points: Vec<_> = points
+                .iter()
+                .map(|p| (place(p.at), f64::from(p.value) * factor, p.shape))
+                .collect();
+            if c.points.iter().any(|p| matches!(p.shape, Shape::Curve(_))) {
+                self.report
+                    .rough("Bent automation is written as short straight lines");
+            }
+            self.points(&param, &target, &points);
+        }
+    }
+    fn points(&mut self, param: &Param, target: &str, points: &[(f64, f64, Shape)]) {
+        let id = self.id();
+        let (unit, scale) = self.unit(param);
+        self.xml.start("Points").attr("id", id);
+        if let Some(unit) = unit {
+            self.xml.attr("unit", unit);
+        }
+        self.xml.start("Target").attr("parameter", target).end();
+        for (time, value, shape) in points {
+            if *param == Param::Mute {
+                self.xml
+                    .start("BoolPoint")
+                    .number("time", *time)
+                    .attr("value", *value >= 0.5)
+                    .end();
+                continue;
+            }
+            self.xml
+                .start("RealPoint")
+                .number("time", *time)
+                .number("value", scale.0 + value * scale.1)
+                .attr(
+                    "interpolation",
+                    if *shape == Shape::Hold {
+                        "hold"
+                    } else {
+                        "linear"
+                    },
+                )
+                .end();
+        }
+        self.xml.end();
+    }
+    /// The unit of a parameter in the file, and its range from 0 to 1.
+    fn unit(&self, p: &Param) -> (Option<&'static str>, (f64, f64)) {
+        match p {
+            Param::Volume | Param::Send(_) => (Some("linear"), (0., 2.)),
+            Param::Mute => (None, (0., 1.)),
+            Param::Plugin { plugin, id } => {
+                let all = self.s.tracks.iter().filter_map(|t| t.lane.plugin.as_ref());
+                let found = all
+                    .filter(|x| x.id() == plugin)
+                    .find_map(|x| x.params().iter().find(|x| x.id == *id));
+                let range = found.map_or((0., 1.), |x| (x.min, x.max - x.min));
+                (Some("linear"), range)
+            }
+            _ => (Some("normalized"), (0., 1.)),
+        }
+    }
+
+    fn clip(&mut self, i: usize, c: &Clip, slot: bool) -> Result<()> {
+        let s = self.s;
+        let t = &s.tracks[i];
+        let entry = if slot {
+            c.cue().entry.min(c.len - 1)
+        } else {
+            0
+        };
+        // A launched clip plays from its entry at time zero.
+        let start = if slot {
+            -(entry as i64)
+        } else {
+            c.start as i64
+        };
+        let clock = self.clock.clone();
+        let beats =
+            |from: i64, len: u64| clock.beat((from + len as i64) as f64) - clock.beat(from as f64);
+        let seq = t.sequence().ok();
+        let warp = c
+            .elastic
+            .as_ref()
+            .filter(|w| !w.reversed())
+            .and_then(|_| Warp::of(c).ok());
+        if c.elastic.as_ref().is_some_and(|w| w.reversed()) {
+            self.report
+                .rough("Reversed clips are written as they sound. TrackCraft can still edit them");
+        }
+        // Content time of a media frame. Notes count beats from the beginning
+        // of their sequence and stretched audio from that of the clip. Audio
+        // at its own speed has the seconds of its file.
+        let origin = match (&seq, &warp) {
+            (Some(_), _) => start as f64 - c.offset as f64,
+            _ => start as f64,
+        };
+        let raw = seq.is_none() && warp.is_none();
+        let base = clock.beat(origin);
+        let place = |frame: f64| match (raw, seq.is_some()) {
+            (true, _) => frame / RATE as f64,
+            (_, true) => clock.beat(origin + frame) - base,
+            _ => clock.beat(origin + frame - c.offset as f64) - base,
+        };
+        let cue = c.cue();
+        self.xml
+            .start("Clip")
+            .number("time", clock.beat((start + entry as i64) as f64))
+            .number("duration", beats(start + entry as i64, c.len - entry))
+            .attr("contentTimeUnit", if raw { "seconds" } else { "beats" })
+            .number("playStart", place((c.offset + entry) as f64));
+        if slot {
+            self.xml
+                .number("playStop", place((c.offset + c.len) as f64));
+            if cue.looped {
+                let (a, b) = c.loop_range();
+                self.xml
+                    .number("loopStart", place((c.offset + a) as f64))
+                    .number("loopEnd", place((c.offset + b) as f64));
+            }
+        }
+        // Only the part of a fade that the clip shows.
+        let inside = |f: Option<(u64, u64)>, end: bool| -> f64 {
+            let (from, to) = (c.offset, c.offset + c.len);
+            match f {
+                Some((_, b)) if !end && b > from => beats(start, b.min(to) - from),
+                Some((a, _)) if end && a < to => {
+                    let len = to - a.max(from);
+                    beats(start + (c.len - len) as i64, len)
+                }
+                _ => 0.,
+            }
+        };
+        let (up, down) = (inside(c.fade_in, false), inside(c.fade_out, true));
+        if up > 0. || down > 0. {
+            self.xml
+                .attr("fadeTimeUnit", "beats")
+                .number("fadeInTime", up)
+                .number("fadeOutTime", down);
+            if c.level.shape != Default::default() {
+                self.report
+                    .rough("Curved fades are written with their length only");
+            }
+        }
+        if !cue.name.is_empty() {
+            self.xml.attr("name", &cue.name);
+        }
+        if cue.color > 0 {
+            let hue = super::super::PALETTE[usize::from(cue.color - 1) % 12];
+            self.xml.attr("color", color(hue));
+        }
+        if c.silent {
+            self.xml.attr("enable", false);
+        }
+
+        // Levels and pitch, as expressions of the content.
+        let mut lines: Vec<Expression> = vec![];
+        if seq.is_none() {
+            let first = place(c.offset as f64);
+            let gain = f64::from(c.level.gain);
+            if !c.level.envelope.is_empty() {
+                let points = c.level.envelope.iter();
+                let points = points.map(|p| (place(p.0 as f64), f64::from(p.1) * gain));
+                lines.push(("gain", "linear", points.collect()));
+            } else if c.level.gain != 1. {
+                lines.push(("gain", "linear", vec![(first, gain)]));
+            }
+            if c.level.pan != 0. {
+                let pan = (f64::from(c.level.pan) + 1.) / 2.;
+                lines.push(("pan", "normalized", vec![(first, pan)]));
+            }
+            if let Some(w) = &warp {
+                let cents = f64::from(w.cents());
+                let points: Vec<_> = match w.bend() {
+                    [] if w.cents() == 0 => vec![],
+                    [] => vec![(first, cents / 100.)],
+                    bend => {
+                        let at = |s: u64| place(c.offset as f64 + w.time_of(s as f64));
+                        let b = bend.iter();
+                        b.map(|b| (at(b.0), (cents + f64::from(b.1)) / 100.))
+                            .collect()
+                    }
+                };
+                if !points.is_empty() {
+                    lines.push(("transpose", "semitones", points));
+                }
+            }
+        }
+        let curves: Vec<_> = c.curves.iter().filter(|c| !c.points.is_empty()).collect();
+        let nested = !lines.is_empty() || !curves.is_empty();
+        if nested {
+            let id = self.id();
+            self.xml.start("Lanes").attr("id", id);
+        }
+        match (&seq, &warp) {
+            (Some(seq), _) => self.notes(t, seq, c, place),
+            (_, warp) => {
+                let known = self.media[i].clone();
+                let file =
+                    known.unwrap_or_else(|| self.audio("audio/track", &t.media, 0, t.media.frames));
+                self.media[i] = Some(file.clone());
+                if let Some(w) = warp {
+                    let id = self.id();
+                    self.xml
+                        .start("Warps")
+                        .attr("id", id)
+                        .attr("timeUnit", "beats")
+                        .attr("contentTimeUnit", "seconds");
+                    self.source(&t.media, &file, Some(w.style().mode));
+                    for (source, at) in w.anchors() {
+                        self.xml
+                            .start("Warp")
+                            .number("time", place((c.offset + at) as f64))
+                            .number("contentTime", *source as f64 / RATE as f64)
+                            .end();
+                    }
+                    self.xml.end();
+                } else {
+                    self.source(&t.media, &file, None);
+                }
+            }
+        }
+        lines.into_iter().for_each(|l| self.shade(l));
+        for x in curves {
+            let Some(target) = self.tracks[i].param(&x.param).map(String::from) else {
+                self.report.lost(format!(
+                    "Automation in a clip on {:?} of {:?}, which is no longer there",
+                    t.lane.name, x.label
+                ));
+                continue;
+            };
+            let points: Vec<_> = super::super::song::straight(&x.points)
+                .iter()
+                .map(|p| (place(p.at as f64), f64::from(p.value), p.shape))
+                .collect();
+            self.points(&x.param, &target, &points);
+        }
+        if nested {
+            self.xml.end();
+        }
+        self.xml.end();
+        Ok(())
+    }
+    fn source(&mut self, m: &Media, file: &str, mode: Option<Mode>) {
+        let id = self.id();
+        self.xml.start("Audio").attr("id", id);
+        if let Some(mode) = mode {
+            self.xml.attr(
+                "algorithm",
+                match mode {
+                    Mode::Stretch => "stretch",
+                    Mode::Raw => "repitch",
+                    Mode::Slice => "slice",
+                    Mode::Grain => "grain",
+                },
+            );
+        }
+        self.xml
+            .attr("timeUnit", "seconds")
+            .attr("channels", 2)
+            .attr("sampleRate", RATE)
+            .number("duration", m.frames as f64 / RATE as f64);
+        self.xml.start("File").attr("path", file).end();
+        self.xml.end();
+    }
+    fn notes(&mut self, t: &Track, seq: &Sequence, c: &Clip, place: impl Fn(f64) -> f64) {
+        let id = self.id();
+        self.xml.start("Notes").attr("id", id);
+        let swing = t.lane.swing;
+        let channel = if seq.percussive() { 9 } else { 0 };
+        for n in seq.notes.iter().filter(|n| !n.ops.mute) {
+            let (on, off) = (seq.frame(n.tick, swing), seq.frame(n.tick + n.len, swing));
+            if !self.whole && (off <= c.offset || on >= c.offset + c.len) {
+                continue;
+            }
+            let (time, end) = (place(on as f64), place(off as f64));
+            let level = f64::from(n.velocity) / 127.;
+            self.xml
+                .start("Note")
+                .number("time", time)
+                .number("duration", end - time)
+                .attr("channel", channel)
+                .attr("key", n.key)
+                .number("vel", level)
+                .number("rel", level);
+            self.expression(n, end - time);
+            self.xml.end();
+        }
+        self.xml.end();
+        if t.lane.swing > 0 {
+            self.report
+                .rough("Swing is written into the times of the notes");
+        }
+        if !seq.fx.is_empty() {
+            self.report.rough(format!(
+                "Note effects on {:?} are TrackCraft devices. Other programs play the plain notes",
+                t.lane.name
+            ));
+        }
+    }
+    fn shade(&mut self, (what, unit, points): Expression) {
+        let id = self.id();
+        self.xml.start("Points").attr("id", id).attr("unit", unit);
+        self.xml.start("Target").attr("expression", what).end();
+        for (time, value) in points {
+            self.xml
+                .start("RealPoint")
+                .number("time", time)
+                .number("value", value)
+                .attr("interpolation", "linear")
+                .end();
+        }
+        self.xml.end();
+    }
+    /// Expression of one note, with times counted from its start.
+    fn expression(&mut self, n: &Note, len: f64) {
+        let e = n.expression;
+        let part = |x: i8| f64::from(x) / 100.;
+        let mut lines: Vec<Expression> = vec![];
+        if e.pan != 0 {
+            lines.push(("pan", "normalized", vec![(0., (part(e.pan) + 1.) / 2.)]));
+        }
+        if (e.cents, e.slide) != (0, 0) {
+            let (a, b) = (f64::from(e.cents) / 100., f64::from(e.slide) / 100.);
+            let mut points = vec![(0., a)];
+            if e.slide != 0 {
+                points.push((len, a + b));
+            }
+            lines.push(("transpose", "semitones", points));
+        }
+        if e.pressure != 0 {
+            let end = 1. + part(e.pressure);
+            lines.push(("gain", "linear", vec![(0., 1.), (len, end)]));
+        }
+        if e.timbre != 0 {
+            let v = (part(e.timbre) + 1.) / 2.;
+            lines.push(("timbre", "normalized", vec![(0., v)]));
+        }
+        if e.touch != 0 {
+            lines.push((
+                "pressure",
+                "normalized",
+                vec![(0., 0.), (len, part(e.touch))],
+            ));
+        }
+        if lines.is_empty() {
+            return;
+        }
+        let many = lines.len() > 1;
+        if many {
+            let id = self.id();
+            self.xml.start("Lanes").attr("id", id);
+        }
+        lines.into_iter().for_each(|l| self.shade(l));
+        if many {
+            self.xml.end();
+        }
+    }
+
+    fn scenes(&mut self) -> Result<()> {
+        let s = self.s;
+        let filled = |t: &Track| {
+            let slots = t.lane.slots.as_ref();
+            slots.map_or(0, |s| {
+                s.iter().rposition(Option::is_some).map_or(0, |i| i + 1)
+            })
+        };
+        let count = s.tracks.iter().map(filled).max().unwrap_or(0);
+        let mut named = s.launcher.scenes.iter();
+        let named = named.rposition(|x| !x.name.is_empty() || x.color > 0);
+        let count = count.max(named.map_or(0, |i| i + 1));
+        self.xml.start("Scenes");
+        for i in 0..count {
+            let id = self.id();
+            let scene = s.scene(i);
+            self.xml.start("Scene").attr("id", id);
+            if !scene.name.is_empty() {
+                self.xml.attr("name", &scene.name);
+            }
+            if scene.color > 0 {
+                let hue = super::super::PALETTE[usize::from(scene.color - 1) % 12];
+                self.xml.attr("color", color(hue));
+            }
+            let id = self.id();
+            self.xml
+                .start("Lanes")
+                .attr("id", id)
+                .attr("timeUnit", "beats");
+            for t in 0..s.tracks.len() {
+                let slots = s.tracks[t].lane.slots.as_ref();
+                let Some(c) = slots.and_then(|x| x.get(i)?.as_ref()) else {
+                    continue;
+                };
+                let id = self.id();
+                let track = self.tracks[t].track.clone();
+                self.xml
+                    .start("ClipSlot")
+                    .attr("id", id)
+                    .attr("track", track)
+                    .attr("hasStop", true);
+                self.clip(t, c, true)?;
+                self.xml.end();
+            }
+            self.xml.end().end();
+        }
+        self.xml.end();
+        Ok(())
+    }
+}
+
+/// The gain or pan curve ahead of a track's devices, wherever it is kept.
+fn curve(l: &Lane, p: &Param) -> Option<Curve> {
+    let own = l.curves.iter().find(|c| c.param == *p);
+    if let Some(c) = own.filter(|c| !c.points.is_empty()) {
+        return Some(c.clone());
+    }
+    let (points, norm): (_, fn(f32) -> f32) = match p {
+        Param::Gain => (&l.automation, |v| v / 2.),
+        _ => (&l.pan_curve, |v| (v + 1.) / 2.),
+    };
+    let shape = if l.stepped {
+        Shape::Hold
+    } else {
+        Shape::Linear
+    };
+    let points: Vec<_> = points
+        .iter()
+        .map(|x| Point::new(x.0, norm(x.1), shape))
+        .collect();
+    (!points.is_empty()).then(|| Curve {
+        param: p.clone(),
+        label: String::new(),
+        points,
+    })
+}

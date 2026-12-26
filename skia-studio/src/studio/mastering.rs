@@ -244,6 +244,13 @@ impl Studio {
     pub(super) fn mastering_busy(&self) -> bool {
         self.mastering.worker.is_some()
     }
+    /// The file format of this page, which other exports use as well.
+    pub(super) fn mastering_spec(&self) -> Spec {
+        self.mastering.settings.spec()
+    }
+    pub(super) fn mastering_options(&self) -> Result<Options> {
+        self.mastering.settings.options(self.now.session.end())
+    }
     pub(super) fn mastering_tools(&self) -> Vec<Tool> {
         let m = &self.mastering;
         let s = &m.settings;

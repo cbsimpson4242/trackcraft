@@ -1147,7 +1147,7 @@ impl Studio {
     pub(crate) fn impulse_drop(&mut self, path: &Path) -> Result<bool> {
         let sound = |e: &std::ffi::OsStr| {
             let e = e.to_string_lossy().to_ascii_lowercase();
-            !matches!(e.as_str(), "tcs" | "mid" | "midi")
+            !matches!(e.as_str(), "tcs" | "mid" | "midi" | "dawproject" | "als")
         };
         if !path.extension().is_some_and(sound) {
             return Ok(false);

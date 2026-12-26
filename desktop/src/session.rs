@@ -11,18 +11,19 @@ use std::{
     sync::Arc,
 };
 use tempfile::{NamedTempFile, TempPath};
-use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
 
 #[allow(dead_code)]
 pub mod bank;
 #[allow(dead_code)] // Classic keeps these but has no controllers.
 pub mod control;
+pub mod decode;
 pub mod edits;
 pub mod elastic;
 #[allow(dead_code)] // Classic plays curves but does not edit them.
 pub mod expression;
 #[allow(dead_code)] // Classic shows no folders.
 pub mod folders;
+pub mod interchange;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
 pub mod level;
@@ -295,7 +296,14 @@ struct Manifest {
 }
 
 impl Track {
+    /// All of some audio, which other tracks may share.
+    pub(crate) fn whole(name: String, media: Arc<Media>) -> Self {
+        Self::shared(name, media, 0)
+    }
     fn new(name: String, media: Media, start: u64) -> Self {
+        Self::shared(name, Arc::new(media), start)
+    }
+    fn shared(name: String, media: Arc<Media>, start: u64) -> Self {
         let clip = Clip {
             start,
             offset: 0,
@@ -343,7 +351,7 @@ impl Track {
         };
         Self {
             lane,
-            media: Arc::new(media),
+            media,
             bank: vec![],
         }
     }
@@ -430,70 +438,11 @@ pub(crate) fn create(
     Ok(Track::new(name, media, 0))
 }
 
+/// An audio file as one track at the start of the timeline. More channels than
+/// two are mixed down.
 pub fn import(path: &Path) -> Result<Track> {
-    ensure!(path.is_file(), "Not a regular audio file");
-    let name = path
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .chars()
-        .take(80)
-        .collect();
-    create(name, |out| {
-        if let Ok(mut wav) = WavReader::open(path) {
-            let s = wav.spec();
-            if s.sample_rate == RATE && matches!(s.channels, 1 | 2) {
-                ensure!(
-                    wav.duration() as u64 <= MAX_MEDIA,
-                    "Source exceeds three hours"
-                );
-                let mut emit = |x: f32| -> Result<()> {
-                    out.write_sample(x)?;
-                    if s.channels == 1 {
-                        out.write_sample(x)?;
-                    }
-                    Ok(())
-                };
-                if s.sample_format == SampleFormat::Float {
-                    for sample in wav.samples::<f32>() {
-                        emit(sample?)?;
-                    }
-                } else {
-                    let scale = 2f32.powi(s.bits_per_sample as i32 - 1);
-                    for sample in wav.samples::<i32>() {
-                        emit(sample? as f32 / scale)?;
-                    }
-                }
-                return Ok(());
-            }
-        }
-        let mut decoder = Decoder::start(DecodeSpec {
-            path,
-            seek: 0.,
-            duration: None,
-            channels: 2,
-            out_rate: Some(RATE),
-            rubberband: None,
-            log: None,
-        })
-        .context("This format or rate needs FFmpeg")?;
-        let mut block = [0.; 8192];
-        loop {
-            let n = decoder.read(&mut block)?;
-            if n == 0 {
-                break;
-            }
-            ensure!(
-                out.duration() as u64 + n as u64 <= MAX_MEDIA,
-                "Source exceeds three hours"
-            );
-            for &x in &block[..n * 2] {
-                out.write_sample(x)?;
-            }
-        }
-        decoder.finish()?;
-        Ok(())
-    })
+    let (mut tracks, _) = decode::tracks(path, Default::default(), &Default::default())?;
+    tracks.pop().context("This file holds no audio")
 }
 
 fn one_beat() -> u32 {
@@ -600,33 +549,58 @@ impl Session {
         Ok(session)
     }
 
+    /// Everything a project file says ahead of its audio, and the samples it
+    /// holds. Every field is named here, so that a new one is never left out of
+    /// files and project folders by mistake.
+    fn manifest(&self) -> (Manifest, Vec<Arc<Media>>) {
+        let Self {
+            play,
+            launcher,
+            routing,
+            meter,
+            markers,
+            tracks,
+            bpm,
+            quantum,
+            master,
+            bus_gain,
+            extra_groups,
+            folders,
+            cues,
+            info,
+            cycle: _, // Belongs to the running program.
+            mappings,
+        } = self;
+        let (samples, banked) = bank::Listing::new(tracks);
+        let manifest = Manifest {
+            mappings: mappings.clone(),
+            samples,
+            play: *play,
+            launcher: launcher.clone(),
+            routing: routing.clone(),
+            meter: *meter,
+            markers: markers.clone(),
+            bpm: *bpm,
+            quantum: *quantum,
+            master: *master,
+            bus_gain: *bus_gain,
+            extra_groups: extra_groups.clone(),
+            folders: folders.clone(),
+            cues: cues.clone(),
+            info: info.clone(),
+            tracks: tracks
+                .iter()
+                .map(|t| (t.lane.clone(), t.media.bytes))
+                .collect(),
+        };
+        (manifest, banked)
+    }
     pub fn save(&self, path: &Path, replace: bool) -> Result<()> {
         ensure!(
             path.extension().is_some_and(|s| s == "tcs"),
             "Use a .tcs project filename"
         );
-        let (samples, banked) = bank::Listing::new(&self.tracks);
-        let mut manifest = Manifest {
-            mappings: self.mappings.clone(),
-            samples,
-            play: self.play,
-            launcher: self.launcher.clone(),
-            routing: self.routing.clone(),
-            meter: self.meter,
-            markers: self.markers.clone(),
-            bpm: self.bpm,
-            quantum: self.quantum,
-            master: self.master,
-            bus_gain: self.bus_gain,
-            extra_groups: self.extra_groups.clone(),
-            folders: self.folders.clone(),
-            cues: self.cues.clone(),
-            info: self.info.clone(),
-            tracks: vec![],
-        };
-        for t in &self.tracks {
-            manifest.tracks.push((t.lane.clone(), t.media.bytes));
-        }
+        let (manifest, banked) = self.manifest();
         let header = serde_json::to_vec(&manifest)?;
         ensure!(
             header.len() as u64 <= MAX_HEADER && self.tracks.len() <= MAX_TRACKS,

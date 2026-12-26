@@ -15,7 +15,7 @@ use trackcraft_native::dsp::Meter;
 // Classic only exports the default mix.
 #[allow(dead_code)]
 mod delivery;
-mod flac;
+pub(crate) mod flac;
 #[allow(unused_imports)]
 pub use super::stems::{render as render_stems, Summary as Stems};
 pub(super) use delivery::Printer;

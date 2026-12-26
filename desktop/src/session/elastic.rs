@@ -92,6 +92,20 @@ pub enum Edit {
     },
     /// Find tempo and bar starts and put them on the project's.
     Follow,
+    /// Take over a whole map that was made elsewhere.
+    Chart(Box<Chart>),
+}
+/// A warp as another program or file describes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chart {
+    /// (source media frame, frame after the clip start), with both edges.
+    pub anchors: Vec<(u64, u64)>,
+    /// (frame after the clip start, beat after it), with both edges. Empty for
+    /// a clip that keeps its time when the tempo changes.
+    pub beats: Vec<(u64, f64)>,
+    pub cents: i32,
+    pub bend: Vec<(u64, i32)>,
+    pub style: Style,
 }
 impl Edit {
     /// Needs the recording to be analyzed first.
@@ -649,6 +663,30 @@ impl Warp {
                 self.scale(frames);
             }
             Edit::Fit(beats) => self.fit(start, beats, &Pace::new(session))?,
+            Edit::Chart(ref c) => {
+                ensure!(
+                    c.anchors.len() >= 2
+                        && c.anchors[0].1 == 0
+                        && c.cents.abs() <= MAX_CENTS
+                        && c.bend.len() <= MAX_BENDS,
+                    "Damaged warp markers"
+                );
+                self.anchors = c.anchors.clone();
+                self.cents = c.cents;
+                self.bend = c.bend.clone();
+                self.style = c.style;
+                self.mirror = None;
+                self.beats = c
+                    .beats
+                    .iter()
+                    .map(|b| (b.0, (b.1 * BEAT).round() as u64))
+                    .collect();
+                let whole = self.beats.first() == Some(&(0, 0))
+                    && self.beats.last().map(|b| b.0) == Some(self.len());
+                if !whole || !rising(&self.beats) {
+                    self.beats.clear();
+                }
+            }
             Edit::Reset => {
                 let (first, last) = self.region();
                 self.anchors = vec![(first, 0), (last, last - first)];

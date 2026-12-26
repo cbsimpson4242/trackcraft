@@ -98,6 +98,8 @@ pub struct Shelf {
     closed: Vec<PathBuf>,
     /// A tab that is dragged, and where the pointer went down.
     grab: Option<(usize, f32, bool)>,
+    /// The tab whose project is being worked on in another.
+    lifted: usize,
     /// What checking a self-contained copy has found.
     report: Option<Arc<Mutex<Option<String>>>>,
     /// Snapshots of projects that went out of sight, still being written.
@@ -118,6 +120,7 @@ impl Default for Shelf {
             root: None,
             closed: vec![],
             grab: None,
+            lifted: 0,
             report: None,
             backups: vec![],
             page: false,
@@ -262,6 +265,9 @@ impl Studio {
         next.control = std::mem::take(&mut self.control);
         next.control.moved_on();
         next.sync = std::mem::take(&mut self.sync);
+        // Imports and exports go on, whichever project is on show.
+        next.exchange = std::mem::take(&mut self.exchange);
+        next.exchange.leave();
         next.desk = std::mem::take(&mut self.desk);
         next.desk.palette = None;
         next.desk.editor = None;
@@ -346,9 +352,47 @@ impl Studio {
         s.at = to;
         self.note_open();
     }
-    /// Nothing was done here that would be lost.
+    /// Nothing was done here that would be lost, and nothing is on its way.
     fn untouched(&self) -> bool {
-        !self.dirty() && self.file.is_none() && self.undo.is_empty() && self.redo.is_empty()
+        !self.dirty()
+            && self.file.is_none()
+            && self.undo.is_empty()
+            && self.redo.is_empty()
+            && !self.exchange.holds(self.key)
+    }
+    /// Another project can be opened.
+    pub(super) fn tab_room(&self) -> Result<()> {
+        ensure!(
+            self.untouched() || self.shelf.slots.len() < MOST_TABS,
+            "Up to {MOST_TABS} projects can be open. Close one first"
+        );
+        Ok(())
+    }
+    /// An open project, on show or not.
+    pub(super) fn project_of(&self, key: u64) -> Option<&Self> {
+        let kept = self.shelf.slots.iter().find_map(|s| match s {
+            Slot::Open(a) if a.key == key => Some(&**a),
+            _ => None,
+        });
+        kept.or_else(|| (self.key == key).then_some(self))
+    }
+    /// Take a project that is not on show out of its tab, to work on it.
+    /// `return_tab` has to follow.
+    pub(super) fn lift_tab(&mut self, key: u64) -> Option<Box<Self>> {
+        let slots = &mut self.shelf.slots;
+        let mine = |s: &Slot| matches!(s, Slot::Open(a) if a.key == key);
+        let k = slots.iter().position(mine)?;
+        self.shelf.lifted = k;
+        match std::mem::replace(&mut slots[k], Slot::Here) {
+            Slot::Open(a) => Some(a),
+            _ => None,
+        }
+    }
+    pub(super) fn return_tab(&mut self, mut a: Box<Self>) {
+        self.back_up(&mut a);
+        a.rest();
+        let k = self.shelf.lifted;
+        self.shelf.slots[k] = Slot::Open(a);
     }
     /// Show another project: in a tab of its own, or here if this one is new.
     pub(super) fn tab_open(&mut self, next: Self) -> Result<()> {
@@ -360,10 +404,7 @@ impl Studio {
             next.panel.dock = self.panel.dock;
             *self = next;
         } else {
-            ensure!(
-                self.shelf.slots.len() < MOST_TABS,
-                "Up to {MOST_TABS} projects can be open. Close one first"
-            );
+            self.tab_room()?;
             self.leave()?;
             let mut next = next;
             next.layout = self.layout.clone();
@@ -376,8 +417,8 @@ impl Studio {
         self.arrive();
         Ok(())
     }
-    /// Open a project file, or show the tab it is open in.
-    pub fn open_project(&mut self, path: &Path) -> Result<()> {
+    /// Show the tab that a project file is open in. False if there is none.
+    pub(super) fn show_open(&mut self, path: &Path) -> Result<bool> {
         let path = fs::canonicalize(path).with_context(|| format!("No file {}", path.display()))?;
         let same = |s: &Slot| match s {
             Slot::Here => self.file.as_ref() == Some(&path),
@@ -387,9 +428,23 @@ impl Studio {
         if let Some(k) = self.shelf.slots.iter().position(same) {
             self.tab_show(k)?;
             self.status = format!("{} is open already", self.title);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    /// Open a project file, or show the tab it is open in.
+    pub fn open_project(&mut self, path: &Path) -> Result<()> {
+        if self.show_open(path)? {
             return Ok(());
         }
-        let next = Self::new(Some(&path))?;
+        let next = Self::new(Some(path))?;
+        self.show_read(next, path)
+    }
+    /// Show a project that was read from its file.
+    pub(super) fn show_read(&mut self, mut next: Self, path: &Path) -> Result<()> {
+        let path = fs::canonicalize(path)?;
+        next.title = unstamped(&stem(&path)).to_string();
+        next.file = Some(path.clone());
         self.tab_open(next)?;
         self.shelf.size = path.metadata().ok().map(|m| m.len());
         self.remember(&path);
@@ -418,8 +473,18 @@ impl Studio {
     }
     fn tab_drop(&mut self, k: usize) -> Result<()> {
         ensure!(k < self.shelf.slots.len(), "This tab is gone");
+        let key = match &self.shelf.slots[k] {
+            Slot::Here => Some(self.key),
+            Slot::Open(a) => Some(a.key),
+            Slot::File(_) => None,
+        };
         if k == self.shelf.at {
             self.leave()?;
+        }
+        if let Some(key) = key {
+            self.exchange_orphan(key);
+        }
+        if k == self.shelf.at {
             if self.shelf.slots.len() == 1 {
                 // There is always a project. The last one makes room for a new.
                 if let Some(p) = self.file.take() {
@@ -505,6 +570,7 @@ impl Studio {
         }
         // Nothing is unsaved by now, so a failed snapshot loses no work.
         let _ = self.backups_tick(true);
+        self.exchange_quit();
         self.note_open();
         self.done = true;
         Ok(true)

@@ -26,6 +26,7 @@ pub enum Sheet {
     Master,
     /// Notes, templates and snapshots of the project.
     Project,
+    Exchange,
     Library,
     Takes,
     Clip,
@@ -54,7 +55,12 @@ impl Sheet {
     /// Tool page the sheet is drawn on, counted from zero.
     pub fn page(self) -> usize {
         match self {
-            Self::Files | Self::Session | Self::Master | Self::Project | Self::Library => 0,
+            Self::Files
+            | Self::Session
+            | Self::Master
+            | Self::Project
+            | Self::Exchange
+            | Self::Library => 0,
             Self::Takes => 1,
             Self::Clip | Self::Stretch => 2,
             Self::Midi | Self::Detail | Self::NoteFx | Self::Instrument => 3,
@@ -75,6 +81,7 @@ impl Sheet {
             Self::Session => "Session page",
             Self::Master => "Export page",
             Self::Project => "Project page",
+            Self::Exchange => "Import and export page",
             Self::Library => "Library",
             Self::Takes => "Takes page",
             Self::Clip => "Clip page",
@@ -104,6 +111,7 @@ impl Sheet {
             Self::Session => "session",
             Self::Master => "export",
             Self::Project => "project-page",
+            Self::Exchange => "exchange",
             Self::Library => "library-page",
             Self::Takes => "takes",
             Self::Clip => "clip",
@@ -203,6 +211,34 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Timeline", "Snap", "=", "@edit.snap"),
             ("Timeline", "Loop", "=", "@transport.loop"),
             ("Timeline", "Fit", "=", "@view.fit"),
+            ("Exchange", "Import & export", "=", "@file.exchange"),
+            ("Exchange", "DAWproject", "=", "@file.export-dawproject"),
+            ("Exchange", "All MIDI", "=", "@file.export-midi"),
+        ],
+    ),
+    (
+        Sheet::Exchange,
+        &[
+            ("Import", "Import files", "=", "@file.browse"),
+            ("Import", "Several files", "=", "Give every imported file a track, or put them on one track in a row"),
+            ("Import", "More channels", "goes back one", "Mix files with more than two channels to stereo, or split them"),
+            ("Import", "Loops", "=", "Stretch loops that say how long they are to the song tempo"),
+            ("Import", "Fit last loop", "=", "Make the loop imported last follow the song tempo"),
+            ("MIDI files", "Tempo map", "goes back one", "Take tempo and meter from MIDI files, or keep those of the project"),
+            ("MIDI files", "Tracks", "=", "Make a track for every channel, or keep the tracks of the file"),
+            ("MIDI files", "Write notes", "=", "Export notes with effects, repeats, chance and groove, or as written"),
+            ("MIDI files", "Export all MIDI", "=", "@file.export-midi"),
+            ("Projects", "Export DAWproject", "=", "@file.export-dawproject"),
+            ("Projects", "Export folder", "=", "@file.export-folder"),
+            ("Projects", "Results", "=", "@file.results"),
+            ("Audio files", "Export clips", "=", "@file.export-clips"),
+            ("Audio files", "Stems and MIDI", "=", "@file.export-parts"),
+            ("Audio files", "Format", "=", "@file.export-options"),
+            ("Audio files", "Cancel", "=", "@file.cancel-exchange"),
+            ("Results", "Back to options", "=", "Return to the import and export options"),
+            ("Results", "Earlier lines", "=", "Scroll the results up"),
+            ("Results", "Later lines", "=", "Scroll the results down"),
+            ("Results", "Save as text", "=", "Write the results to a text file"),
         ],
     ),
     (
