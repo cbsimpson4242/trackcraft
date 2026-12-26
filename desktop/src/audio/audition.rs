@@ -302,6 +302,17 @@ impl Effects {
                 self.engine.reset();
                 Some(msg)
             }
+            Control {
+                channel,
+                control,
+                value,
+            } => {
+                // Patches among the effects may listen, too.
+                if self.engine.hears() {
+                    self.push(Event::control(self.now, channel, control, value));
+                }
+                Some(msg)
+            }
             _ => Some(msg),
         }
     }
@@ -325,6 +336,22 @@ impl Effects {
                     if let Some(i) = self.sounding.iter().position(|s| s.0 == e.id) {
                         let (_, channel, key) = self.sounding.remove(i);
                         sink(Off { channel, key });
+                    }
+                }
+                Act::Control => sink(Control {
+                    channel: e.channel,
+                    control: e.key,
+                    value: e.velocity,
+                }),
+                Act::Shape => {
+                    let mine = self.sounding.iter().find(|s| s.0 == e.id);
+                    if let (Some(&(_, channel, key)), Some((lane, value))) = (mine, e.moved()) {
+                        sink(Express {
+                            channel,
+                            key,
+                            lane,
+                            value,
+                        });
                     }
                 }
                 _ => {}
@@ -846,6 +873,75 @@ mod tests {
         cue.silence();
         r.drain();
         assert!((0..48_000).all(|_| r.sample() == 0.));
+        Ok(())
+    }
+    /// A note patch in front of the voices takes the keys, and controllers as
+    /// they come.
+    #[test]
+    fn patches_among_the_effects_hear_keys_and_controllers() -> Result<()> {
+        use modular::{Cable, Kind as Module, Node, Patch};
+        let mut p = Patch::notes();
+        let wheel = p.add(Node::new(Module::ControlIn))?;
+        let sum = p.add(Node::new(Module::Add))?;
+        p.cables.retain(|c| c.input != 1);
+        for (from, output, to, input) in [
+            (0, 1, sum as u16, 0),
+            (wheel as u16, 0, sum as u16, 1),
+            (sum as u16, 0, 1, 1),
+        ] {
+            p.connect(Cable {
+                from,
+                output,
+                to,
+                input,
+                amount: 1.,
+            })?;
+        }
+        let chain = Chain(vec![Fx {
+            patch: Some(session::notefx::Program::new(p)?),
+            ..Fx::new(Kind::Patch)
+        }]);
+        let (mut cue, mut r) = Cue::pair(RATE);
+        cue.effects(&chain, 0, 120);
+        let on = |key| On {
+            channel: 0,
+            key,
+            velocity: 100,
+        };
+        let run = |r: &mut Reader| {
+            r.drain();
+            for _ in 0..2000 {
+                r.sample();
+            }
+        };
+        cue.play(on(60))?;
+        run(&mut r);
+        assert_eq!(r.bank.voices[0].key, 60);
+        // Up by an octave from here on.
+        cue.play(Control {
+            channel: 0,
+            control: 1,
+            value: 127,
+        })?;
+        run(&mut r);
+        cue.play(on(64))?;
+        run(&mut r);
+        let keys: Vec<u8> = r.bank.voices[..r.bank.count]
+            .iter()
+            .map(|v| v.key)
+            .collect();
+        assert!(keys.contains(&76), "{keys:?}");
+        let off = |key| Off { channel: 0, key };
+        cue.play(off(60))?;
+        cue.play(off(64))?;
+        run(&mut r);
+        assert!(r.bank.voices[..r.bank.count].iter().all(|v| !v.held));
+        // Nothing is allocated for them.
+        for key in 60..70 {
+            cue.play(on(key))?;
+        }
+        let taken = device_tests::allocations(|| run(&mut r));
+        assert_eq!(taken, 0);
         Ok(())
     }
 }

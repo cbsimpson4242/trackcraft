@@ -14,6 +14,10 @@ use super::sequence::{Expression, Note, Sequence, BAR, PPQ, STEP};
 use super::*;
 use std::{cmp::Reverse, collections::BinaryHeap};
 
+mod patch;
+pub use patch::Program;
+use patch::Speaker;
+
 /// Musical time in the engine, in `SUB`ths of a tick from the first note.
 pub type Time = i64;
 pub const SUB: Time = 64;
@@ -388,6 +392,8 @@ pub enum Kind {
     Strum,
     Filter,
     Random,
+    /// A modular patch that takes notes and gives other ones.
+    Patch,
 }
 
 /// How a value reads.
@@ -478,7 +484,7 @@ pub mod arp {
 }
 
 impl Kind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Arpeggiator,
         Self::Chord,
         Self::Echo,
@@ -492,6 +498,7 @@ impl Kind {
         Self::Strum,
         Self::Filter,
         Self::Random,
+        Self::Patch,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -508,6 +515,7 @@ impl Kind {
             Self::Strum => "Strum",
             Self::Filter => "Note filter",
             Self::Random => "Random pitch",
+            Self::Patch => "Note patch",
         }
     }
     pub fn specs(self) -> &'static [Spec] {
@@ -655,6 +663,8 @@ impl Kind {
                     ]
                 }
             }
+            // Its settings are on its nodes.
+            Self::Patch => &[],
         }
     }
 }
@@ -688,6 +698,8 @@ pub struct Device {
     pub values: Vec<i16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<Program>,
 }
 impl Device {
     pub fn new(kind: Kind) -> Self {
@@ -696,6 +708,7 @@ impl Device {
             on: true,
             values: kind.specs().iter().map(|s| s.default).collect(),
             steps: vec![],
+            patch: (kind == Kind::Patch).then(Program::default),
         }
     }
     pub fn with(mut self, i: usize, value: i16) -> Self {
@@ -723,6 +736,7 @@ impl Device {
                 .all(|(v, s)| (s.min..=s.max).contains(v))
             && self.steps.len() <= STEPS
             && (self.steps.is_empty() || self.kind == Kind::Arpeggiator)
+            && self.patch.is_some() == (self.kind == Kind::Patch)
             && self.steps.iter().all(|s| {
                 s.velocity <= 200 && (5..=200).contains(&s.gate) && s.pitch.unsigned_abs() <= 24
             })
@@ -740,6 +754,7 @@ impl Device {
                 1 => longest * (self.get(2) as Time - 100).max(0) / 100,
                 _ => 0,
             },
+            Kind::Patch => patch::TAIL,
             _ => 0,
         }
     }
@@ -816,7 +831,12 @@ pub enum Act {
     Off,
     /// Nothing more comes from the clip. What is held by an effect lets go.
     Close,
+    /// A controller moves: `key` is its number and `velocity` its value.
+    Control,
     On,
+    /// A lane of a note that sounds moves: `key` is its place in `Lane::ALL`,
+    /// and `len` holds the value in the lane's unit.
+    Shape,
 }
 /// A note starting or ending. The order of the fields is the playing order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -853,6 +873,13 @@ impl Event {
         Self {
             act: Act::Off,
             ..Self::on(at, id, 0, 0, 0)
+        }
+    }
+    pub fn control(at: Time, channel: u8, cc: u8, value: u8) -> Self {
+        Self {
+            act: Act::Control,
+            channel,
+            ..Self::on(at, 0, cc, value, 0)
         }
     }
     fn close(at: Time) -> Self {
@@ -918,6 +945,7 @@ struct Stage {
     sounding: Vec<(Time, u64)>,
     chord: Time,
     flip: bool,
+    patch: Option<Box<Speaker>>,
 }
 /// Name for note `k` made from another one. `place` keeps devices apart, so
 /// that a chord note and an echo of the same note never share a name.
@@ -960,9 +988,17 @@ impl Stage {
             sounding: Vec::with_capacity(if arp { HELD } else { 0 }),
             chord: Time::MIN / 2,
             flip: false,
+            patch: d
+                .patch
+                .as_ref()
+                .and_then(|p| Speaker::new(p, place, seed, bpm))
+                .map(Box::new),
         }
     }
     fn reset(&mut self) {
+        if let Some(p) = &mut self.patch {
+            p.reset();
+        }
         self.queue.clear();
         self.held.clear();
         self.order.clear();
@@ -975,7 +1011,9 @@ impl Stage {
         self.flip = false;
     }
     fn idle(&self) -> bool {
-        self.queue.is_empty() && self.held.is_empty()
+        self.queue.is_empty()
+            && self.held.is_empty()
+            && self.patch.as_ref().is_none_or(|p| p.idle())
     }
     fn rate(&self, i: usize) -> Time {
         RATES[self.v[i] as usize].0 as Time * SUB
@@ -1012,6 +1050,9 @@ impl Stage {
 
     /// Handle all input before `until`, and add the result to `out` in order.
     fn run(&mut self, input: &[Event], until: Time, out: &mut Vec<Event>) {
+        if let Some(p) = &mut self.patch {
+            return p.run(input, until, out);
+        }
         let mut input = input.iter().copied().peekable();
         loop {
             let queued = self.queue.peek().map(|e| e.0.at);
@@ -1035,7 +1076,7 @@ impl Stage {
         }
     }
     fn limit(&self, now: &[Event]) -> usize {
-        now.partition_point(|e| e.act != Act::On) + BURST
+        now.partition_point(|e| e.act < Act::On) + BURST
     }
     fn flush(&mut self, t: Time, out: &mut Vec<Event>) {
         while self.queue.peek().is_some_and(|e| e.0.at <= t) {
@@ -1044,6 +1085,9 @@ impl Stage {
     }
 
     fn take(&mut self, e: Event, out: &mut Vec<Event>) {
+        if matches!(e.act, Act::Control | Act::Shape) {
+            return out.push(e);
+        }
         let v = self.v;
         if e.act == Act::Close {
             self.closed = true;
@@ -1206,6 +1250,8 @@ impl Stage {
                 }
             }
             Kind::Scale | Kind::Random | Kind::Velocity | Kind::Filter => out.push(e),
+            // One that says nothing yet leaves the notes as they are.
+            Kind::Patch => out.push(e),
         }
     }
     fn pitched(&self, e: Event, key: i32, out: &mut Vec<Event>) {
@@ -1538,6 +1584,16 @@ impl Engine {
     fn idle(&self) -> bool {
         self.stages.iter().all(Stage::idle)
     }
+    /// The patches among the effects, which make notes by themselves.
+    fn patches(&mut self) -> impl Iterator<Item = &mut Speaker> {
+        self.stages
+            .iter_mut()
+            .filter_map(|s| s.patch.as_deref_mut())
+    }
+    /// Whether an effect listens to controllers.
+    pub fn hears(&self) -> bool {
+        self.stages.iter().any(|s| s.patch.is_some())
+    }
     /// Give all input before `until`, in order, and get everything that sounds
     /// before then. The result does not depend on how time is divided.
     pub fn run(&mut self, input: &[Event], until: Time) -> &[Event] {
@@ -1611,6 +1667,13 @@ pub struct Cue {
     pub until: Option<u64>,
     /// Frames a slide takes.
     pub glide: u64,
+}
+
+/// What a patch says besides notes, in timeline frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aside {
+    pub frame: u64,
+    pub event: Event,
 }
 
 /// Everything about a track that its passes share.
@@ -2001,15 +2064,19 @@ impl Plan {
         }
         input.push(Event::close(end));
         input.sort_unstable();
+        let mut engine = Engine::new(&self.fx, hash(seed, 0xF0), self.bpm);
+        // Patches play from the first frame on, with or without notes.
+        engine.patches().for_each(|p| p.start(first));
+        let now = if engine.hears() { first } else { Time::MIN };
         Pass {
             input,
             next: 0,
-            engine: Engine::new(&self.fx, hash(seed, 0xF0), self.bpm),
+            engine,
             timing,
             accent: accent.then_some(self.play.groove),
             span,
             end,
-            now: Time::MIN,
+            now,
         }
     }
 }
@@ -2031,7 +2098,22 @@ impl Pass {
         (frame + self.span.from).saturating_sub(self.span.start)
     }
     /// Hand over everything that happens before timeline frame `before`.
-    pub fn advance(&mut self, before: u64, mut sink: impl FnMut(Cue)) {
+    pub fn advance(&mut self, before: u64, sink: impl FnMut(Cue)) {
+        self.follow(before, sink, |_| {});
+    }
+    /// The rest of the way to a timeline frame has to be made up for. What a
+    /// patch did long before it is left out, as nobody could hear it.
+    pub fn catch_up(&mut self, to: u64) {
+        let to = self.timing.time(self.local(to));
+        self.engine.patches().for_each(|p| p.skip(to));
+    }
+    /// A controller that arrives while the pass plays.
+    pub fn control(&mut self, channel: u8, cc: u8, value: u8) {
+        let e = Event::control(self.now, channel, cc, value);
+        self.engine.patches().for_each(|p| p.dial(e));
+    }
+    /// The same, with controllers and movements of notes that patches make.
+    pub fn follow(&mut self, before: u64, mut sink: impl FnMut(Cue), mut also: impl FnMut(Aside)) {
         // Work in short stretches, however far a seek jumps.
         const STRIDE: Time = PPQ as Time * SUB;
         let until = self.timing.time(self.local(before));
@@ -2057,6 +2139,10 @@ impl Pass {
                     continue;
                 }
                 let frame = place(e.at);
+                if matches!(e.act, Act::Control | Act::Shape) {
+                    also(Aside { frame, event: *e });
+                    continue;
+                }
                 let tick = e.at as f64 / SUB as f64;
                 sink(Cue {
                     frame,
@@ -2144,7 +2230,7 @@ mod tests {
                         n.1 .1 = at;
                     }
                 }
-                Act::Close => {}
+                Act::Close | Act::Control | Act::Shape => {}
             }
         }
         assert!(out.iter().all(|n| n.1 .1 >= n.1 .0), "{out:?}");
@@ -2808,7 +2894,7 @@ mod tests {
             names.push(kind.name());
         }
         names.dedup();
-        assert_eq!(names.len(), 13);
+        assert_eq!(names.len(), 14);
         let bad: [fn(&mut Chain); 5] = [
             |c| c.0[0].values[0] = 99,
             |c| c.0[0].values.push(0),
