@@ -40,6 +40,7 @@ const CLOCKS: [(Clock, &str); 17] = [
     (Clock::Beats(0.125), "1/32"),
 ];
 const SLOTS: usize = 32;
+const PLUGIN: &str = "Remove the plug-in to have another device here";
 
 /// What the page is looking at. Undo and track changes can shrink the patch,
 /// so every index is clamped where it is used.
@@ -134,7 +135,7 @@ fn scale(v: f32, d: i32, min: f32, max: f32) -> f32 {
 }
 fn title(p: &Patch, i: usize) -> String {
     p.module(i)
-        .map_or("None".into(), |m| format!("{} {}", i + 1, m.kind.name()))
+        .map_or("None".into(), |m| format!("{} {}", i + 1, m.title()))
 }
 
 fn library() -> Result<PathBuf> {
@@ -179,11 +180,18 @@ impl Studio {
         let bus = bus.and_then(|id| self.now.session.routing.index(id));
         bus.map_or(Place::Track(self.now.track), Place::Bus)
     }
-    fn sound_patch(&self) -> Option<&Patch> {
+    pub(super) fn sound_patch(&self) -> Option<&Patch> {
         self.now.session.tracks.get(self.now.track)?;
         sound_of(&self.now.session, self.sound_place())
     }
 
+    /// Have the sound pages show this bus, or the selected track.
+    pub(super) fn sound_of_bus(&mut self, bus: Option<u16>) {
+        self.sound.bus = bus;
+    }
+    pub(super) fn sound_bus(&self) -> Option<u16> {
+        self.sound.bus.filter(|_| self.tab == Tab::Tools(6))
+    }
     /// The chosen module of the selected track, and the one of the pages.
     pub(super) fn sound_at(&self) -> (usize, Option<&Module>) {
         let p = self.sound_patch();
@@ -219,7 +227,7 @@ impl Studio {
         })
     }
     /// Whose curves move the sound on the pages.
-    fn sound_owner(&self) -> Owner {
+    pub(super) fn sound_owner(&self) -> Owner {
         match self.sound_place() {
             Place::Track(i) => Owner::Track(i),
             Place::Bus(i) => Owner::Bus(self.now.session.routing.buses[i].id),
@@ -294,7 +302,7 @@ impl Studio {
                     tool(
                         "Module",
                         "Type",
-                        module.map_or("None", |m| m.kind.name()),
+                        module.map_or("None".into(), |m| m.title()),
                         false,
                     ),
                     tool(
@@ -608,6 +616,7 @@ fn modules(e: &mut Editor, p: &mut Patch, i: usize, d: i32) -> Result<&'static s
                 m.chains.iter().all(Vec::is_empty),
                 "Remove the modules inside this split first"
             );
+            ensure!(m.hosted.is_none(), PLUGIN);
             let (id, on) = (m.id, m.on);
             *m = Module {
                 id,

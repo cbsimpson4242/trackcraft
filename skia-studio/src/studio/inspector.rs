@@ -64,6 +64,9 @@ pub enum Field {
     Module(u16),
     Patch,
     Plugin,
+    /// A note effect, by position, and one parameter of a plug-in.
+    Player(usize),
+    Knob(u64, u32),
 }
 /// Parts of the panel that can be pointed at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,7 +83,7 @@ pub enum Part {
 pub struct Row {
     pub field: Field,
     pub section: &'static str,
-    pub label: &'static str,
+    pub label: std::borrow::Cow<'static, str>,
     pub value: String,
     /// The selected ones do not agree.
     pub mixed: bool,
@@ -274,11 +277,11 @@ impl Studio {
     pub(super) fn inspect_refresh(&mut self) {
         let mut rows = vec![];
         let s = &self.now.session;
-        let mut row = |section, field, label, (value, mixed): (String, bool), typed| {
+        let mut row = |section, field, label: &str, (value, mixed): (String, bool), typed| {
             rows.push(Row {
                 field,
                 section,
-                label,
+                label: label.to_string().into(),
                 value,
                 mixed,
                 typed,
@@ -630,8 +633,8 @@ impl Studio {
                 row(D, Field::Sound, "Sound", (text, false), true);
                 // Those inside splits as well, in reading order.
                 for m in (0..sound.len()).filter_map(|i| sound.module(i)) {
-                    let name = m.kind.name();
-                    row(D, Field::Module(m.id), name, (on_off(m.on), false), false);
+                    let name = m.title();
+                    row(D, Field::Module(m.id), &name, (on_off(m.on), false), false);
                 }
             }
             if let Some(p) = &t.lane.plugin {
@@ -640,6 +643,13 @@ impl Studio {
                     false => p.name().to_string(),
                 };
                 row(D, Field::Plugin, "Plug-in", (text, false), true);
+            }
+            for (i, p) in t.lane.players.iter().enumerate() {
+                let text = format!("{}, {}", on_off(p.on), p.plugin.name());
+                row(D, Field::Player(i), "Note effect", (text, false), false);
+            }
+            for (uid, id, name, value) in self.hosted_rows(self.now.track) {
+                row(D, Field::Knob(uid, id), &name, (value, false), true);
             }
         }
         // Colours and switches are drawn as such.
@@ -771,8 +781,16 @@ impl Studio {
             }
             Field::Patch => self.action(Action::Tab(Tab::Tools(11)))?,
             Field::Plugin => {
-                self.show_control(controls::Sheet::Mix, "Plugin", "Bypass")?;
+                let p = self.now.session.tracks[track].lane.plugin.as_ref();
+                let uid = p.context("This plug-in is gone")?.uid();
+                self.show_plugin(uid)?;
             }
+            Field::Player(i) => {
+                let p = self.now.session.tracks[track].lane.players.get(i);
+                let uid = p.context("This plug-in is gone")?.plugin.uid();
+                self.show_plugin(uid)?;
+            }
+            Field::Knob(uid, _) => self.show_plugin(uid)?,
             Field::Instrument | Field::Preset => {
                 let seq = self.now.session.tracks[track].lane.sequence.as_ref();
                 match seq.is_some_and(|s| s.patch.is_some()) {
@@ -898,6 +916,7 @@ impl Studio {
                 | Field::Preset
                 | Field::Device
                 | Field::Module(_)
+                | Field::Player(_)
                 | Field::Patch
                 | Field::Bus
                 | Field::Pitch
@@ -984,6 +1003,13 @@ impl Studio {
         // These belong to the program, or have an editor that does the work.
         match (f, step) {
             (Field::Input, Some(d)) => return self.device_step(true, d),
+            (Field::Knob(uid, id), _) => {
+                let by = match &change {
+                    Change::Step(d, _) => Ok(*d),
+                    Change::Set(words) => Err(words.as_str()),
+                };
+                return self.hosted_type(uid, id, by);
+            }
             (Field::Monitor, _) => {
                 self.panel.listen = match &change {
                     Change::Set(t) => switch(t)?,
@@ -1269,6 +1295,10 @@ impl Studio {
                 }
                 (Field::Patch, _) => l.modular.enabled = flip(l.modular.enabled)?,
                 (Field::Plugin, _) => l.bypass = !flip(!l.bypass)?,
+                (Field::Player(i), _) => {
+                    let p = l.players.get_mut(i).context("This device is gone")?;
+                    p.on = flip(p.on)?;
+                }
                 _ => {}
             }
         }

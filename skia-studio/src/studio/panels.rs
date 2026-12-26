@@ -102,6 +102,7 @@ impl Studio {
                     .to_string_lossy()
                     .starts_with('.')
                     && (p.is_dir()
+                        || self.hosted_wants(p)
                         || p.extension().is_some_and(|e| {
                             matches!(
                                 e.to_ascii_lowercase().to_str(),
@@ -227,6 +228,7 @@ impl Studio {
             Some(p) => p,
             None => self.next_version()?,
         };
+        self.hosted_flush();
         let snapshot = self.now.session.clone();
         self.panel.last_copy = Some(self.now.id);
         self.panel.recovery = Some(std::thread::spawn(move || snapshot.save(&path, true)));
@@ -516,6 +518,7 @@ impl Studio {
             // Otherwise the canvas is on show.
             11 if self.patch.list => self.modular_tools(),
             8 => self.timeline_tools(),
+            6 if self.hosted_open() => self.hosted_tools(),
             6 => self.sound_tools(),
             5 if self.routes => self.routing_tools(),
             5 => self.mix_tools(),
@@ -656,6 +659,7 @@ impl Studio {
             (2, k) => self.clip_tool(k, d)?,
             (3, k) => self.midi_tool(k, d)?,
             (8, k) => self.timeline_tool(k, d)?,
+            (6, k) if self.hosted_open() => self.hosted_tool(k, d)?,
             (6, k) => self.sound_tool(k, d)?,
             (5, k) if self.routes => self.routing_tool(k, d)?,
             (5, 0) if d < 0 => self.open_routing()?,

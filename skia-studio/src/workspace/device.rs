@@ -7,7 +7,7 @@ use crate::{
     audio::sound::{
         catalog, dynamics,
         picture::{idle, sets, telling, Handle, Picture, RANGE},
-        tools, view, Kind, Routing,
+        tools, view, Kind, Module, Routing,
     },
     studio::device::{Part, Shown, FIXED},
 };
@@ -28,7 +28,7 @@ fn put(d: &mut Draw<'_>, part: Part, x: f32, y: f32, w: f32, h: f32) {
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let name = |i: usize| {
         let shown = v.device.module(i);
-        shown.map_or("this device", |s| catalog::title(s.module.kind))
+        shown.map_or("this device".into(), |s| device_name(&s.module))
     };
     match part {
         Part::Plot => match v.device.shown.first().map(|s| s.module.kind) {
@@ -143,10 +143,17 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         false,
     );
 }
+/// A plug-in has a name of its own.
+fn device_name(m: &Module) -> String {
+    match &m.hosted {
+        Some(p) => p.name(),
+        None => catalog::title(m.kind).into(),
+    }
+}
 fn title(s: &Shown) -> String {
-    let name = catalog::title(s.module.kind);
+    let name = device_name(&s.module);
     if s.module.on {
-        name.into()
+        name
     } else {
         format!("{name} (off)")
     }
@@ -1036,7 +1043,7 @@ pub(super) fn module_card(
         let all = crate::audio::sound::presets::list(s.module.kind);
         Some(all.get(s.preset?)?.0)
     });
-    let name = fit_bold(d, catalog::title(m.kind), 12., w - 78.);
+    let name = fit_bold(d, &device_name(m), 12., w - 78.);
     d.bold(x + 66., y + 15., 12., &name, if on { TEXT } else { MID });
     let used = 78. + d.measure_bold(&name, 12.);
     let note = match (&track.sound.enabled, preset, m.routing) {
@@ -1048,6 +1055,9 @@ pub(super) fn module_card(
     let note = fit(d, note, 11., w - used - 14.);
     if note.chars().count() > 3 {
         d.right(x + w - 12., y + 15., 11., &note, DIM);
+    }
+    if let Some(p) = &m.hosted {
+        return hosted::card(d, v, p, m.id, x + 14., y + 38., w - 28., h - 46.);
     }
     // The three settings that say most about it, below the graph.
     let foot = if h > 150. { 34. } else { 0. };

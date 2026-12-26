@@ -240,6 +240,7 @@ impl Studio {
     }
     /// Let go of whatever can be made again.
     fn rest(&mut self) {
+        self.hosted_rest();
         self.hits = vec![];
         self.hover = None;
         self.panel.tools.clear();
@@ -278,6 +279,7 @@ impl Studio {
     }
     /// Show a project in place of this one, which is kept in its tab.
     fn swap(&mut self, mut next: Self) {
+        self.hosted_flush();
         self.pass_to(&mut next);
         let mut old = std::mem::replace(self, next);
         self.back_up(&mut old);
@@ -739,6 +741,7 @@ impl Studio {
         let path = self
             .place("Templates")?
             .join(format!("{}.tcs", plain(name)));
+        self.hosted_flush();
         self.now.session.save(&path, true)?;
         self.status = format!("Template {} saved", stem(&path));
         Ok(())
@@ -847,6 +850,7 @@ impl Studio {
         ensure!(!self.busy(), "Wait for the current file to finish");
         ensure!(!self.capturing(), "Stop recording first");
         let path = self.next_version()?;
+        self.hosted_flush();
         self.now.session.save(&path, true)?;
         self.panel.copied(self.now.id);
         self.prune_versions();
@@ -1092,8 +1096,8 @@ impl Studio {
 }
 /// Plug-ins that the project needs from this computer.
 fn outside(s: &Session) -> Vec<String> {
-    let all = s.tracks.iter().filter_map(|t| t.lane.plugin.as_ref());
-    let mut all: Vec<String> = all.map(|p| p.name().to_string()).collect();
+    let all = s.seats().into_iter();
+    let mut all: Vec<String> = all.map(|(_, _, p)| p.name()).collect();
     all.sort();
     all.dedup();
     all

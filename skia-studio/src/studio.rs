@@ -33,6 +33,8 @@ pub mod entry;
 pub mod envelope;
 #[path = "studio/history.rs"]
 mod history;
+#[path = "studio/hosted.rs"]
+mod hosted;
 #[path = "studio/inspector.rs"]
 pub mod inspector;
 #[path = "studio/keymap.rs"]
@@ -215,6 +217,7 @@ pub struct Studio {
     timeline: timeline::Settings,
     sync: sync::Sync,
     sound: sound::Editor,
+    hosted: hosted::Rack,
     viewer: device::Viewer,
     library: library::Library,
     routing: routing::Editor,
@@ -314,6 +317,7 @@ impl Studio {
             timeline: Default::default(),
             sync: Default::default(),
             sound: Default::default(),
+            hosted: Default::default(),
             viewer: Default::default(),
             library: Default::default(),
             routing: Default::default(),
@@ -424,6 +428,7 @@ impl Studio {
             || self.recording()
             || self.arrange_active()
             || self.mixer_active()
+            || self.hosted.active()
             || self.play.is_some()
             || self.master_peak > 0.001
             || self.peaks.iter().any(|v| *v > 0.001)
@@ -458,6 +463,7 @@ impl Studio {
             self.status = "Bounced to audio   •   Original muted   •   Ctrl+Z to undo".into();
         }
         self.mix_tick()?;
+        self.hosted_tick();
         if self.job.as_ref().is_some_and(|j| j.is_finished()) {
             let (path, id) = self
                 .job
@@ -562,7 +568,7 @@ impl Studio {
             return Ok(());
         }
         self.patch_sync()?;
-        if self.live_sync()? || self.sound_sync() {
+        if self.hosted_follow() || self.live_sync()? || self.sound_sync() {
             return Ok(());
         }
         if let Some(p) = &self.play {
@@ -609,6 +615,7 @@ impl Studio {
             // Whatever was added inside a folder belongs to it.
             self.now.session.settle_folders();
         }
+        self.now.session.settle_plugins();
         self.arrange_follow(&base.session);
         self.undo.push(base, label);
         self.redo.clear();
@@ -980,6 +987,7 @@ impl Studio {
 
     fn save_copy(&mut self) -> Result<()> {
         ensure!(!self.busy(), "Wait for the current file to finish");
+        self.hosted_flush();
         let path = self.next_file()?;
         let id = self.now.id;
         let s = self.now.session.clone();
@@ -998,7 +1006,7 @@ impl Studio {
         Ok(())
     }
     pub fn drop_file(&mut self, path: &Path) -> Result<()> {
-        if self.impulse_drop(path)? {
+        if self.impulse_drop(path)? || self.plugin_preset_file(path)? {
             return Ok(());
         }
         ensure!(!self.live.running, "Stop the performance before importing");
@@ -1054,6 +1062,7 @@ impl Studio {
         self.release()?;
         self.finish_write();
         let track = self.now.track;
+        self.hosted_flush();
         let session = self.now.session.clone();
         ensure!(track < session.tracks.len(), "Select a track");
         self.bounce = Some(Bounce {
@@ -1222,6 +1231,7 @@ impl Studio {
                 self.elastic.active = false;
                 self.mastering.active = false;
                 self.routes = false;
+                self.hosted.close();
                 self.shelf.page = false;
                 self.arrange.focus = false;
                 self.inspector.focus = false;

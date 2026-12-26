@@ -577,6 +577,11 @@ impl Studio {
         ensure!(!tracks.is_empty(), "Select a track first");
         let label = format!("Paste {}", count(new.count(), "device"));
         self.arrange_change(&label, |s| {
+            // What a side-chain listened to is only here if nothing moved.
+            let buses: Vec<u16> = match home {
+                true => s.routing.buses.iter().map(|b| b.id).collect(),
+                false => vec![],
+            };
             for i in tracks {
                 let l = &mut s.tracks[i].lane;
                 if let Some(why) = new.refusal(l) {
@@ -585,7 +590,14 @@ impl Studio {
                 // Curves name devices by identity, so copies start without one.
                 let chain = new.chain.iter();
                 l.chain.extend(chain.map(|d| Device { id: 0, ..d.clone() }));
-                l.sound.append(&new.sound)?;
+                let mut sound = new.sound.clone();
+                session::hosted::Renamed {
+                    track: &|_| None,
+                    bus: &|id| buses.contains(&id).then_some(id),
+                    home,
+                }
+                .sound(&mut sound);
+                l.sound.append(&sound)?;
                 if !new.modular.nodes.is_empty() {
                     let retired = l.modular.retired.max(new.modular.retired);
                     l.modular = new.modular.clone();

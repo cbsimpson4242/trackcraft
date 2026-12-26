@@ -523,6 +523,7 @@ impl Studio {
             "An export is running. Ctrl+Shift+E can cancel it"
         );
         ensure!(!self.busy(), "Wait for the current file to finish");
+        self.hosted_flush();
         // Refuse impossible settings before making folders or names.
         self.mastering.settings.options(self.now.session.end())?;
         let path = output_path(match work {

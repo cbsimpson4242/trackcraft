@@ -12,6 +12,8 @@ pub enum Place {
     /// The built-in instrument, a plug-in, or one outside of the computer.
     Instrument,
     Plugin,
+    /// A note effect ahead of the instrument, by position.
+    Player(u8),
     External,
     /// The modular patch.
     Patch,
@@ -30,6 +32,9 @@ pub fn places(l: &session::Lane) -> Vec<(Place, String)> {
         };
         out.push((Place::Instrument, name));
     }
+    for (i, p) in l.players.iter().enumerate() {
+        out.push((Place::Player(i as u8), p.plugin.name()));
+    }
     if let Some(p) = &l.plugin {
         out.push((Place::Plugin, p.name()));
     }
@@ -40,7 +45,7 @@ pub fn places(l: &session::Lane) -> Vec<(Place, String)> {
         out.push((Place::Patch, "Patch".into()));
     }
     for m in (0..l.sound.len()).filter_map(|i| l.sound.module(i)) {
-        out.push((Place::Module(m.id), m.kind.name().into()));
+        out.push((Place::Module(m.id), m.title()));
     }
     for (id, d) in auto::device_ids(l).into_iter().zip(&l.chain) {
         out.push((Place::Insert(id), format!("{:?}", d.fx)));
@@ -49,7 +54,12 @@ pub fn places(l: &session::Lane) -> Vec<(Place, String)> {
 }
 /// Every parameter of one of them, in order.
 pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
+    let tracks = s.tracks.get(track);
+    let outside = tracks.is_some_and(|t| t.lane.midi.output.is_some());
     let mine = |p: &Param| match (place, p) {
+        (Place::Plugin, Param::Control(_)) => !outside,
+        (Place::Player(i), Param::Player { at, .. }) => *at == i,
+        (Place::Module(id), Param::Hosted { module, .. }) => *module == id,
         (Place::Instrument, p) => p.played(),
         (Place::Plugin, Param::Plugin { .. })
         | (Place::External, Param::Control(_))
@@ -76,6 +86,7 @@ fn book(l: &session::Lane, place: Place) -> Option<&Book> {
             s.patch.as_ref().map_or(&s.remotes, |p| &p.remotes)
         }
         Place::Plugin => &l.plugin.as_ref()?.remotes,
+        Place::Player(i) => &l.players.get(i as usize)?.plugin.remotes,
         Place::External => &l.midi.output.as_ref()?.remotes,
         Place::Patch => &l.modular.remotes,
         Place::Module(_) => &l.sound.remotes,
@@ -95,6 +106,7 @@ fn book_mut(l: &mut session::Lane, place: Place) -> Option<&mut Book> {
             }
         }
         Place::Plugin => &mut l.plugin.as_mut()?.remotes,
+        Place::Player(i) => &mut l.players.get_mut(i as usize)?.plugin.remotes,
         Place::External => &mut l.midi.output.as_mut()?.remotes,
         Place::Patch => &mut l.modular.remotes,
         Place::Module(_) => &mut l.sound.remotes,
@@ -412,6 +424,14 @@ impl Studio {
         let (owner, param) = self
             .focused_parameter()
             .context("Move the focus to a control with a parameter first")?;
+        self.learn(owner, param, 1)
+    }
+    /// Bind the next control that moves to the knob that was last turned in a
+    /// plug-in's own window.
+    pub(in crate::studio) fn learn_touched(&mut self) -> Result<()> {
+        let (owner, param) = self
+            .hosted_touched()
+            .context("Turn a knob in the window of a plug-in first")?;
         self.learn(owner, param, 1)
     }
     /// Put the control with the keyboard focus on the page of its device.

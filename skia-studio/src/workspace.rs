@@ -24,6 +24,8 @@ mod curve;
 mod device;
 #[path = "workspace/entry.rs"]
 mod entry;
+#[path = "workspace/hosted.rs"]
+mod hosted;
 #[path = "workspace/inspector.rs"]
 mod inspector;
 #[path = "workspace/instrument.rs"]

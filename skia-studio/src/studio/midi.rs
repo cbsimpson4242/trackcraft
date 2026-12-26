@@ -1939,6 +1939,9 @@ impl Studio {
         };
         let s = &self.now.session;
         match (owner, param) {
+            (_, Param::Plugin { .. } | Param::Hosted { .. } | Param::Player { .. }) => {
+                self.hosted_hear(owner, param);
+            }
             (Owner::Track(i), &Param::Node { node, param, .. }) => {
                 let n = s.tracks.get(i).and_then(|t| t.lane.modular.node(node));
                 if let Some(&v) = n.and_then(|n| n.params.get(param as usize)) {
@@ -2113,7 +2116,9 @@ impl Studio {
             }
             if self.midi.monitor && mine {
                 self.control.external.thru(self.now.track, message);
-                if let Some(cue) = self
+                if self.hosted_play(message) {
+                    // Heard from the plug-in, along with the song.
+                } else if let Some(cue) = self
                     .play
                     .as_mut()
                     .map(|p| &mut p.cue)

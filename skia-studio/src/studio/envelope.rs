@@ -492,6 +492,7 @@ impl Studio {
                     Tab::Tools(3) => self.midi_param(i).map(track),
                     Tab::Tools(5) if self.routes => self.routing_param(i),
                     Tab::Tools(5) => self.mix_param(i).map(track),
+                    Tab::Tools(6) if self.hosted_open() => self.hosted_param(i),
                     Tab::Tools(6) => self.sound_param(i),
                     Tab::Tools(11) => self.modular_param(i).map(track),
                     _ => None,

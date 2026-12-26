@@ -1,0 +1,1912 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The device page of hosted plug-ins, and what goes on between them and the
+//! project.
+//!
+//! Every plug-in of the project that runs has an instance, which this holds on
+//! to. The project follows what is done in the plug-in's own window at once,
+//! and the instance follows what is done here. Whatever a plug-in has besides
+//! its parameters is fetched once it has come to rest, and before a save.
+use super::*;
+use crate::{
+    audio::{
+        automation::{self as auto, Owner, Param},
+        plugins::{
+            self,
+            live::{self, Instance, Job, Status, Word},
+            presets::{Loaded, Preset},
+            News, Plugin, Tap, Wanted,
+        },
+        routing::Key,
+    },
+    bridge::Tool,
+    session::{
+        hosted::{self, Role, Seat, Spot},
+        LiveMidi,
+    },
+};
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+const PAGES: [&str; 3] = ["Device", "Parameters", "Connections"];
+/// Parameters on show at once.
+const BANK: usize = 8;
+/// A plug-in has come to rest after so long.
+const REST: Duration = Duration::from_millis(400);
+/// How long instances live on that the project no longer has, for undo.
+const LINGER: Duration = Duration::from_secs(20);
+/// How long a save waits for plug-ins to hand over their settings.
+const PATIENCE: Duration = Duration::from_secs(10);
+const NONE: &str = "Add a plug-in to this channel first";
+/// Controllers that the page offers, the common ones first.
+const CONTROLLERS: [u8; 12] = [1, 129, 128, 11, 7, 10, 64, 74, 71, 2, 5, 130];
+
+struct Kept {
+    of: Arc<Instance>,
+    /// When the project last had it.
+    seen: Instant,
+}
+#[derive(Default)]
+pub(super) struct Rack {
+    /// The device page is about plug-ins now.
+    open: bool,
+    page: usize,
+    /// The plug-in on show, by its instance.
+    uid: u64,
+    bank: usize,
+    control: usize,
+    kept: Vec<Kept>,
+    looked: Option<Instant>,
+    /// Instances whose settings are to be fetched, and when.
+    due: HashMap<u64, Instant>,
+    /// Asked for, and not here yet.
+    asked: HashMap<u64, Instant>,
+    /// What undo goes back to, from before a plug-in began to change itself.
+    base: Option<Revision>,
+    /// Parameters that are held in a plug-in's window.
+    held: Vec<(u64, u32)>,
+    last: Option<(u64, u32)>,
+    presets: HashMap<u64, Vec<Preset>>,
+    chosen: HashMap<u64, usize>,
+    /// Which channel and place the next new plug-in is for.
+    adding: Option<(Owner, Option<u16>)>,
+    capture: Option<Capture>,
+    /// Channel and class that the scanned file went to last.
+    placed: Option<u64>,
+    /// The file list is open for a preset of this plug-in.
+    wanted: Option<u64>,
+    /// Plug-ins of the project that were not approved when a check began.
+    waiting: Vec<u64>,
+}
+impl Rack {
+    pub fn active(&self) -> bool {
+        !self.due.is_empty()
+            || !self.asked.is_empty()
+            || self.capture.is_some()
+            || self.kept.iter().any(|k| {
+                k.of.editing.load(std::sync::atomic::Ordering::Relaxed)
+                    || k.of.status() == Status::Loading
+            })
+    }
+    /// Leave the sound pages as they were.
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+}
+/// Notes of a plug-in on their way into a track.
+struct Capture {
+    track: usize,
+    sent: Vec<audio::Sent>,
+}
+
+/// The address of a parameter of the plug-in in a seat.
+fn address(seat: Seat, p: &Plugin, id: u32) -> Param {
+    match seat.spot {
+        Spot::Own => Param::Plugin {
+            plugin: p.id().into(),
+            id,
+        },
+        Spot::Player(at) => Param::Player { at: at as u8, id },
+        Spot::Module(module) => Param::Hosted { module, id },
+    }
+}
+fn bytes_of(m: LiveMidi) -> Option<[u8; 3]> {
+    let low = |v: u8| v & 127;
+    Some(match m {
+        LiveMidi::On {
+            channel,
+            key,
+            velocity,
+        } => [0x90 | channel & 15, low(key), low(velocity)],
+        LiveMidi::Off { channel, key } => [0x80 | channel & 15, low(key), 0],
+        LiveMidi::Control {
+            channel,
+            control,
+            value,
+        } => [0xb0 | channel & 15, low(control), low(value)],
+        LiveMidi::Pressure {
+            channel,
+            key: None,
+            value,
+        } => [0xd0 | channel & 15, low(value), 0],
+        LiveMidi::Pressure {
+            channel,
+            key: Some(key),
+            value,
+        } => [0xa0 | channel & 15, low(key), low(value)],
+        LiveMidi::Bend { channel, value } => {
+            let v = (value as i32 + 8192).clamp(0, 16383) as u16;
+            [0xe0 | channel & 15, v as u8 & 127, (v >> 7) as u8]
+        }
+        LiveMidi::Express { .. } => return None,
+    })
+}
+
+impl Studio {
+    // -------------------------------------------------------- what is on show
+
+    pub(super) fn hosted_open(&self) -> bool {
+        self.tab == Tab::Tools(6)
+            && self.hosted.open
+            && self.panel.browser.is_none()
+            && !self.library_active()
+            && !self.now.session.tracks.is_empty()
+    }
+    /// The plug-ins of the channel that the sound pages are for.
+    fn hosted_seats(&self) -> Vec<(Seat, bool, &Plugin)> {
+        let owner = self.sound_owner();
+        let mut all = self.now.session.seats();
+        all.retain(|(seat, ..)| seat.owner == owner);
+        all
+    }
+    fn hosted_seat(&self) -> Option<(Seat, bool, &Plugin)> {
+        let all = self.hosted_seats();
+        let at = all.iter().position(|x| x.2.uid() == self.hosted.uid);
+        all.get(at.unwrap_or(0)).copied()
+    }
+    /// Open the page for one plug-in.
+    pub(super) fn show_plugin(&mut self, uid: u64) -> Result<()> {
+        let seat = self.now.session.seat_of(uid);
+        let seat = seat.context("This plug-in is gone")?;
+        self.action(Action::Tab(Tab::Tools(6)))?;
+        match seat.owner.host() {
+            Owner::Track(i) | Owner::Clip(i, _) => {
+                self.now.track = i;
+                self.sound_of_bus(None);
+            }
+            Owner::Bus(id) => self.sound_of_bus(Some(id)),
+        }
+        self.hosted.open = true;
+        self.hosted.uid = uid;
+        self.hosted.bank = 0;
+        self.refresh_tools(self.desk.height);
+        self.status = "Left click raises, right click lowers, Ctrl makes fine steps".into();
+        Ok(())
+    }
+    /// The page for the channel on show, whatever is on it.
+    pub(super) fn open_plugins(&mut self) -> Result<()> {
+        ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
+        let bus = self.sound_bus();
+        self.action(Action::Tab(Tab::Tools(6)))?;
+        self.sound_of_bus(bus);
+        self.hosted.open = true;
+        self.refresh_tools(self.desk.height);
+        Ok(())
+    }
+    /// If this sound device is a plug-in, its page is the one to show.
+    pub(super) fn hosted_instead(&mut self) {
+        let hosted = self.sound_at().1.and_then(|m| m.hosted.as_ref());
+        if let Some(uid) = hosted.map(|p| p.uid()) {
+            (self.hosted.open, self.hosted.uid, self.hosted.bank) = (true, uid, 0);
+        }
+    }
+    fn hosted_instance(&mut self, uid: u64) -> Result<Arc<Instance>> {
+        if let Some(i) = live::find(uid) {
+            self.hosted_keep(&i);
+            return Ok(i);
+        }
+        let seat = self.now.session.seat_of(uid);
+        let p = seat.and_then(|s| self.now.session.plugin(s));
+        let p = p.context("This plug-in is gone")?;
+        ensure!(
+            p.approved(),
+            "Approve {} on the Mix page first",
+            p.path().display()
+        );
+        let wanted = Wanted {
+            side: p.key.is_some(),
+            ..Wanted::default()
+        };
+        let i = Instance::start(p, wanted);
+        self.hosted_keep(&i);
+        Ok(i)
+    }
+    fn hosted_keep(&mut self, i: &Arc<Instance>) {
+        let kept = &mut self.hosted.kept;
+        if !kept.iter().any(|k| Arc::ptr_eq(&k.of, i)) {
+            kept.push(Kept {
+                of: i.clone(),
+                seen: Instant::now(),
+            });
+        }
+    }
+    fn hosted_order(&mut self, uid: u64, job: Job) -> Result<()> {
+        self.hosted_instance(uid)?.order(job);
+        Ok(())
+    }
+    /// The parameter that control `k` sets.
+    pub(super) fn hosted_param(&self, k: usize) -> Option<(Owner, Param)> {
+        let (seat, _, p) = self.hosted_seat()?;
+        let of = |id| Some((seat.owner, address(seat, p, id)));
+        match (self.hosted.page, k) {
+            (1, 3) => self.hosted_touched(),
+            (1, 4..) => of(p.params().get(self.hosted_bank(p) * BANK + k - 4)?.id),
+            (0, 2) => of(p.own_bypass()?.id),
+            (2, 14) => {
+                let cc = CONTROLLERS[self.hosted.control % CONTROLLERS.len()];
+                Some((seat.owner, Param::Control(cc)))
+            }
+            _ => None,
+        }
+    }
+    fn hosted_bank(&self, p: &Plugin) -> usize {
+        let banks = p.params().len().div_ceil(BANK).max(1);
+        self.hosted.bank.min(banks - 1)
+    }
+    /// The parameters on show, for the inspector.
+    pub(super) fn hosted_rows(&self, track: usize) -> Vec<(u64, u32, String, String)> {
+        let all = self.now.session.tracks[track].lane.hosted();
+        let mine = all.iter().find(|x| x.2.uid() == self.hosted.uid);
+        let Some((spot, _, p)) = mine.or(all.first()) else {
+            return vec![];
+        };
+        let seat = Seat {
+            owner: Owner::Track(track),
+            spot: *spot,
+        };
+        let from = self.hosted_bank(p) * BANK;
+        let shown = p.params().iter().skip(from).take(BANK);
+        shown
+            .map(|x| {
+                let text = self.hosted_value(seat, p, x.id);
+                (p.uid(), x.id, x.name.clone(), text)
+            })
+            .collect()
+    }
+    fn hosted_value(&self, seat: Seat, p: &Plugin, id: u32) -> String {
+        let param = address(seat, p, id);
+        let info = auto::info(&self.now.session, seat.owner, &param);
+        let value = self.param_now(seat.owner, &param);
+        info.zip(value)
+            .map_or(String::new(), |(i, v)| i.scale.show(v))
+    }
+    fn hosted_status(&self, p: &Plugin) -> (String, bool) {
+        match live::find(p.uid()).map(|i| (i.status(), i)) {
+            None if !p.approved() => ("Not approved here".into(), true),
+            None => ("Not loaded".into(), false),
+            Some((Status::Loading, _)) => ("Loading".into(), false),
+            Some((Status::Failed(why), _)) => (why, true),
+            Some((Status::Running, i)) => {
+                let late = i.misses.load(std::sync::atomic::Ordering::Relaxed);
+                match late {
+                    0 => ("Running".into(), false),
+                    n => (format!("Running, {n} late"), false),
+                }
+            }
+        }
+    }
+    fn key_name(&self, key: Key) -> String {
+        let s = &self.now.session;
+        let track = |id: u16| {
+            let mut all = s.tracks.iter();
+            all.find(|t| id != 0 && t.lane.routing.id == id)
+        };
+        match key {
+            Key::None => "Nothing".into(),
+            Key::Track(id) => track(id).map_or("Missing track".into(), |t| t.lane.name.clone()),
+            Key::Bus(id) => s
+                .routing
+                .bus(id)
+                .map_or("Missing bus".into(), |b| b.name.clone()),
+        }
+    }
+
+    /// Why the pages have no such control now.
+    pub(super) fn hosted_missing(&self, group: &str, label: &str) -> Option<&'static str> {
+        let first = matches!(label, "Page" | "Device");
+        match (self.hosted_seat().is_some(), group, label) {
+            (true, "Plug-in", "Add plug-in") => Some("It is under Setup once there is a plug-in"),
+            (false, "Plug-in", "Add plug-in") => None,
+            (false, ..) if !first => Some(NONE),
+            _ => None,
+        }
+    }
+    /// Why the actions for the plug-in on show cannot run.
+    pub(super) fn hosted_refusal(&self) -> Option<&'static str> {
+        let Some((_, _, p)) = self.hosted_seat() else {
+            return Some(NONE);
+        };
+        (!p.approved()).then_some("Approve its file on the Mix page first")
+    }
+    pub(super) fn outputs_refusal(&self) -> Option<&'static str> {
+        let i = self.now.track;
+        let p = self
+            .now
+            .session
+            .tracks
+            .get(i)
+            .and_then(|t| t.lane.instrument());
+        match p.map(|p| p.has().outs.len()) {
+            None => Some("Put a plug-in instrument on this track first"),
+            Some(0) => Some("This plug-in has no further outputs"),
+            Some(n) if self.now.session.outs_of(i) >= n => Some("Every output has a track already"),
+            _ => None,
+        }
+    }
+    pub(super) fn capture_refusal(&self) -> Option<&'static str> {
+        let l = self.now.session.tracks.get(self.now.track).map(|t| &t.lane);
+        let sends = l.is_some_and(|l| l.hosted().iter().any(|x| x.1 && x.2.has().sends));
+        let on = self.hosted.capture.is_some();
+        (!sends && !on).then_some("No plug-in on this track sends notes")
+    }
+    pub(super) fn hosted_tools(&self) -> Vec<Tool> {
+        const G: &str = "Plug-in";
+        let page = self.hosted.page % PAGES.len();
+        let now = self.hosted_seat();
+        let count = self.hosted_seats().len();
+        let mut out = vec![
+            tool(G, "Page", PAGES[page], false),
+            tool(
+                G,
+                "Device",
+                now.map_or("None".into(), |(_, _, p)| match count {
+                    0 | 1 => p.name(),
+                    n => format!("{}, one of {n}", p.name()),
+                }),
+                false,
+            ),
+        ];
+        let Some((seat, on, p)) = now else {
+            out.push(tool(G, "Add plug-in", self.sound_channel(), false));
+            return out;
+        };
+        let uid = p.uid();
+        let instance = live::find(uid);
+        let kept = instance.as_ref();
+        match page {
+            0 => {
+                let (text, bad) = self.hosted_status(p);
+                let editing =
+                    kept.is_some_and(|i| i.editing.load(std::sync::atomic::Ordering::Relaxed));
+                let list = self.hosted.presets.get(&uid);
+                let preset = match (list, self.hosted.chosen.get(&uid)) {
+                    (Some(l), Some(&at)) if at < l.len() => l[at].name.clone(),
+                    (Some(l), _) if l.is_empty() => "None".into(),
+                    (Some(l), _) => format!("{} to choose from", l.len()),
+                    _ => "Look".into(),
+                };
+                out.extend([
+                    tool(G, "Power", if on { "On" } else { "Off" }, on),
+                    tool(
+                        G,
+                        "Own window",
+                        if editing { "Open" } else { "Show" },
+                        editing,
+                    ),
+                    tool("State", "Health", text, bad),
+                    tool("State", "Reload", "From the project", false),
+                    tool(
+                        "State",
+                        "Processor",
+                        kept.map_or("—".into(), |i| format!("{:.1}%", i.load() * 100.)),
+                        false,
+                    ),
+                    tool(
+                        "State",
+                        "Latency",
+                        format!(
+                            "{} frames, {:.1} ms",
+                            p.latency(),
+                            p.latency() as f64 * 1000. / RATE as f64
+                        ),
+                        false,
+                    ),
+                    tool("Presets", "Preset", preset, false),
+                    tool(
+                        "Presets",
+                        "Load preset",
+                        format!(".{}", p.preset_ending()),
+                        false,
+                    ),
+                    tool("Presets", "Save preset", "Music/TrackCraft", false),
+                    tool("Presets", "Remove", "Take it off", false),
+                    tool("Setup", "Add plug-in", self.sound_channel(), false),
+                    tool("Setup", "Move", self.hosted_place(seat), false),
+                    tool(
+                        "Setup",
+                        "Window scale",
+                        p.scale.map_or("Screen".into(), |s| format!("{s}%")),
+                        p.scale.is_some(),
+                    ),
+                    tool(
+                        "Setup",
+                        "Longest tail",
+                        match (p.ring, p.has().tail) {
+                            (0, _) => "Off".into(),
+                            (n, 0) => format!("{n} s"),
+                            (n, t) if u64::from(t) > u64::from(n) * RATE as u64 => {
+                                format!("{n} s, asks for more")
+                            }
+                            (n, t) => format!("{n} s, asks {:.1} s", t as f64 / RATE as f64),
+                        },
+                        p.ring > 0,
+                    ),
+                ]);
+            }
+            1 => {
+                let banks = p.params().len().div_ceil(BANK).max(1);
+                let bank = self.hosted_bank(p);
+                let last = self.hosted_param(3);
+                let last = last.and_then(|(o, x)| auto::info(&self.now.session, o, &x));
+                out.extend([
+                    tool(G, "Bank", format!("{} of {banks}", bank + 1), false),
+                    tool(
+                        G,
+                        "Last touched",
+                        last.map_or("None yet".into(), |i| i.name),
+                        false,
+                    ),
+                ]);
+                let shown = p.params().iter().skip(bank * BANK).take(BANK);
+                for (n, x) in shown.enumerate() {
+                    let group = if n < 4 {
+                        "Parameters"
+                    } else {
+                        "More parameters"
+                    };
+                    let curve = address(seat, p, x.id);
+                    let moves = auto::points(&self.now.session, seat.owner, &curve).is_some();
+                    let on = x.bypass && x.value > x.min;
+                    let text = self.hosted_value(seat, p, x.id);
+                    out.push(tool(group, &x.name, text, moves || on));
+                }
+            }
+            _ => {
+                let source = p.key.map_or("Nothing".into(), |t| self.key_name(t.key));
+                let track = match seat.owner {
+                    Owner::Track(i) => Some(i),
+                    _ => None,
+                };
+                let outs = p.has().outs.len();
+                let used = track.map_or(0, |i| self.now.session.outs_of(i));
+                let has = |yes: bool| if yes { "Yes" } else { "No" };
+                let cc = CONTROLLERS[self.hosted.control % CONTROLLERS.len()];
+                let sent = p.controls.iter().find(|c| c.0 == cc);
+                out.extend([
+                    tool(
+                        "Side-chain",
+                        "Listens to",
+                        if p.has().side {
+                            source
+                        } else {
+                            "No such input".into()
+                        },
+                        p.key.is_some(),
+                    ),
+                    tool(
+                        "Side-chain",
+                        "Taken",
+                        match p.key {
+                            Some(t) if t.pre => "Before fader",
+                            Some(_) => "After fader",
+                            None => "—",
+                        },
+                        false,
+                    ),
+                    tool(
+                        "Side-chain",
+                        "Further outputs",
+                        match outs {
+                            0 => "None".into(),
+                            n => format!("{used} of {n} in use"),
+                        },
+                        used > 0,
+                    ),
+                    tool("Side-chain", "Make tracks", "One for each", false),
+                    tool("Notes", "Takes notes", has(p.has().hears), false),
+                    tool("Notes", "Sends notes", has(p.has().sends), false),
+                    tool(
+                        "Notes",
+                        "Record notes",
+                        match &self.hosted.capture {
+                            Some(c) => format!("{} so far", c.sent.len()),
+                            None => "Start".into(),
+                        },
+                        self.hosted.capture.is_some(),
+                    ),
+                    tool(
+                        "Notes",
+                        "Note effects",
+                        track.map_or(0, |i| self.now.session.tracks[i].lane.players.len()),
+                        false,
+                    ),
+                    tool("Controllers", "Controller", auto::control_name(cc), false),
+                    tool(
+                        "Controllers",
+                        "Send it",
+                        if sent.is_some() { "On" } else { "Off" },
+                        sent.is_some(),
+                    ),
+                    tool(
+                        "Controllers",
+                        "Curve",
+                        if sent.is_some() { "Show" } else { "—" },
+                        false,
+                    ),
+                    tool("Controllers", "All sent", p.controls.len(), false),
+                    tool(
+                        "Controllers",
+                        "Resting value",
+                        sent.map_or("—".into(), |c| c.1.to_string()),
+                        false,
+                    ),
+                ]);
+            }
+        }
+        out
+    }
+    fn hosted_place(&self, seat: Seat) -> String {
+        match seat.spot {
+            Spot::Own => {
+                let p = self.now.session.plugin(seat);
+                match p.is_some_and(Plugin::instrument) {
+                    true => "Instrument".into(),
+                    false => "Into the chain".into(),
+                }
+            }
+            Spot::Player(i) => format!("Note effect {}", i + 1),
+            Spot::Module(id) => {
+                let p = self.sound_patch();
+                p.and_then(|p| Some((p.index_of(id)?, p.len())))
+                    .map_or(String::new(), |(i, n)| format!("{} of {n}", i + 1))
+            }
+        }
+    }
+    fn sound_channel(&self) -> String {
+        match self.sound_owner() {
+            Owner::Bus(id) => {
+                let bus = self.now.session.routing.bus(id);
+                bus.map_or("Bus".into(), |b| b.name.clone())
+            }
+            _ => format!("Track {}", self.now.track + 1),
+        }
+    }
+
+    // --------------------------------------------------------------- controls
+
+    pub(super) fn hosted_tool(&mut self, k: usize, d: i32) -> Result<()> {
+        self.release()?;
+        let d = d.signum();
+        if k == 0 {
+            self.hosted.page = (self.hosted.page as i32 + d).rem_euclid(3) as usize;
+            return Ok(());
+        }
+        let all: Vec<u64> = self.hosted_seats().iter().map(|x| x.2.uid()).collect();
+        let Some((seat, on, p)) = self.hosted_seat() else {
+            return match k {
+                2 => self.add_plugin(),
+                _ => anyhow::bail!(NONE),
+            };
+        };
+        let p = &p.clone();
+        let (uid, name) = (p.uid(), p.name());
+        if k == 1 {
+            let at = all.iter().position(|u| *u == uid).unwrap_or(0) as i32;
+            self.hosted.uid = all[(at + d).rem_euclid(all.len() as i32) as usize];
+            self.hosted.bank = 0;
+            return Ok(());
+        }
+        self.hosted.uid = uid;
+        match (self.hosted.page, k) {
+            (0, 2) => self.plugin_power(seat, !on)?,
+            (0, 3) => self.plugin_window(uid)?,
+            (0, 4) => self.status = format!("{name}   •   {}", self.hosted_status(p).0),
+            (0, 5) => self.plugin_reload(uid)?,
+            (0, 6) => {
+                self.status =
+                    format!("{name} needs this share of one processor core while it plays");
+            }
+            (0, 7) => {
+                self.status =
+                    format!("Everything else waits for {name}, so all tracks stay in step");
+            }
+            (0, 8) => self.plugin_preset(uid, d)?,
+            (0, 9) => {
+                let ending = p.preset_ending();
+                let dir = panels::folder("Presets")?;
+                self.hosted.wanted = Some(uid);
+                self.browse(dir)?;
+                self.status = format!("Choose a preset for {name}: .{ending} or its own kind");
+            }
+            (0, 10) => self.plugin_preset_save(uid)?,
+            (0, 11) => self.plugin_remove(seat, &name)?,
+            (0, 12) => self.add_plugin()?,
+            (0, 13) => self.plugin_move(seat, d)?,
+            (0, 14) => {
+                const SCALES: [Option<u16>; 7] = [
+                    None,
+                    Some(75),
+                    Some(100),
+                    Some(125),
+                    Some(150),
+                    Some(200),
+                    Some(300),
+                ];
+                let at = SCALES.iter().position(|s| *s == p.scale).unwrap_or(0) as i32;
+                let next = SCALES[(at + d).rem_euclid(7) as usize];
+                self.plugin_change(seat, "Window scale", |p| {
+                    p.scale = next;
+                    Ok(())
+                })?;
+                self.status = "Used when its window opens the next time".into();
+            }
+            (0, 15) => {
+                const TAILS: [u16; 9] = [0, 1, 2, 5, 10, 15, 20, 30, plugins::MAX_RING];
+                let at = TAILS.iter().rposition(|t| *t <= p.ring).unwrap_or(0) as i32;
+                let next = TAILS[(at + d).clamp(0, 8) as usize];
+                self.plugin_change(seat, "Longest tail", |p| {
+                    p.ring = next;
+                    Ok(())
+                })?;
+            }
+            (1, 2) => {
+                let banks = p.params().len().div_ceil(BANK).max(1) as i32;
+                self.hosted.bank = (self.hosted_bank(p) as i32 + d).rem_euclid(banks) as usize;
+            }
+            (1, 3) => {
+                let (uid, id) = self.hosted.last.context("Turn a knob of a plug-in first")?;
+                self.show_plugin(uid)?;
+                self.hosted.page = 1;
+                self.hosted_reveal(id);
+                let key = self.desk.map.label("control.learn");
+                self.status = format!("{key} binds the next knob that moves to it");
+            }
+            (1, _) => {
+                let (owner, param) = self.hosted_param(k).context("Unknown control")?;
+                self.hosted_step(owner, param, d)?;
+            }
+            (2, 2) => self.plugin_key(seat, d)?,
+            (2, 3) => {
+                ensure!(p.key.is_some(), "Choose what it listens to first");
+                self.plugin_change(seat, "Side-chain tap", |p| {
+                    if let Some(t) = &mut p.key {
+                        t.pre = !t.pre;
+                    }
+                    Ok(())
+                })?;
+            }
+            (2, 4) => {
+                let outs: Vec<_> = p.has().outs.iter().map(|o| o.name.clone()).collect();
+                self.status = match outs.is_empty() {
+                    true => format!("{name} has only one output"),
+                    false => format!("{name}   •   {}", outs.join(", ")),
+                };
+            }
+            (2, 5) => self.plugin_outputs()?,
+            (2, 6 | 7 | 9) => {
+                self.status =
+                    "Note effects change the notes of a track before its plug-in instrument \
+                     or patch plays them"
+                        .into();
+            }
+            (2, 8) => self.capture_notes()?,
+            (2, 10) => {
+                let n = CONTROLLERS.len() as i32;
+                self.hosted.control = (self.hosted.control as i32 + d).rem_euclid(n) as usize;
+            }
+            (2, 11) => {
+                ensure!(
+                    p.instrument() && seat.spot == Spot::Own,
+                    "Controllers go to the instrument of a track"
+                );
+                let cc = CONTROLLERS[self.hosted.control % CONTROLLERS.len()];
+                self.plugin_change(seat, "Controller", |p| {
+                    match p.controls.iter().position(|c| c.0 == cc) {
+                        Some(at) => drop(p.controls.remove(at)),
+                        None => p.controls.push((cc, if cc == 129 { 64 } else { 0 })),
+                    }
+                    Ok(())
+                })?;
+            }
+            (2, 12) => {
+                let (owner, param) = self.hosted_param(14).context("Send it first")?;
+                self.automate(owner, param)?;
+            }
+            (2, 14) => {
+                let (owner, param) = self.hosted_param(14).context("Send it first")?;
+                ensure!(
+                    auto::info(&self.now.session, owner, &param).is_some(),
+                    "Send it first"
+                );
+                self.hosted_step(owner, param, d)?;
+            }
+            (2, _) => {
+                let all = p.controls.iter().map(|c| auto::control_name(c.0));
+                let all: Vec<_> = all.collect();
+                self.status = match all.is_empty() {
+                    true => "No controllers are sent".into(),
+                    false => all.join(", "),
+                };
+            }
+            _ => anyhow::bail!("Unknown control"),
+        }
+        Ok(())
+    }
+    /// Turn a parameter by a step, or by a tenth of one with Ctrl.
+    fn hosted_step(&mut self, owner: Owner, param: Param, d: i32) -> Result<()> {
+        let info = auto::info(&self.now.session, owner, &param);
+        let info = info.context("This parameter is gone")?;
+        let now = auto::read(&self.now.session, owner, &param).unwrap_or(0.);
+        let size = match (info.scale.steps(), self.midi.roll.mods.ctrl) {
+            (0, false) => 0.02,
+            (0, true) => 0.002,
+            (n, _) => 1. / n as f32,
+        };
+        self.param_moved(owner, param, (now + d as f32 * size).clamp(0., 1.))
+    }
+    /// The same from the inspector: a step, or what was typed.
+    pub(super) fn hosted_type(&mut self, uid: u64, id: u32, by: Result<i32, &str>) -> Result<()> {
+        let seat = self.now.session.seat_of(uid);
+        let seat = seat.context("This plug-in is gone")?;
+        let p = self.now.session.plugin(seat).context(NONE)?;
+        let param = address(seat, p, id);
+        match by {
+            Ok(d) => self.hosted_step(seat.owner, param, d),
+            // The plug-in knows best what its words mean.
+            Err(words) => {
+                self.hosted_order(uid, Job::Say(id, words.trim().into()))?;
+                self.hosted_touch(uid);
+                Ok(())
+            }
+        }
+    }
+    fn hosted_reveal(&mut self, id: u32) {
+        let at = self.hosted_seat().and_then(|(_, _, p)| {
+            let mut all = p.params().iter();
+            all.position(|x| x.id == id)
+        });
+        if let Some(at) = at {
+            self.hosted.bank = at / BANK;
+            self.refresh_tools(self.desk.height);
+            self.panel.focus = Some(4 + at % BANK);
+        }
+    }
+
+    /// Change what the project has of one plug-in, as one step.
+    fn plugin_change(
+        &mut self,
+        seat: Seat,
+        label: &str,
+        edit: impl FnOnce(&mut Plugin) -> Result<()>,
+    ) -> Result<()> {
+        self.saying = Some(label.into());
+        let done = self.change(|s, _, _| {
+            edit(s.plugin_mut(seat).context("This plug-in is gone")?)?;
+            audio::routing::check(s)
+        });
+        self.saying = None;
+        done
+    }
+    pub(super) fn plugin_power(&mut self, seat: Seat, on: bool) -> Result<()> {
+        self.change(|s, _, _| {
+            match (seat.spot, seat.owner.host()) {
+                (Spot::Own, Owner::Track(i)) => s.tracks[i].lane.bypass = !on,
+                (Spot::Player(n), Owner::Track(i)) => s.tracks[i].lane.players[n].on = on,
+                (Spot::Module(id), owner) => {
+                    let sound = match owner {
+                        Owner::Bus(b) => {
+                            let at = s.routing.index(b).context("This bus is gone")?;
+                            &mut s.routing.buses[at].effects
+                        }
+                        Owner::Track(i) | Owner::Clip(i, _) => &mut s.tracks[i].lane.sound,
+                    };
+                    let at = sound.index_of(id).context("This plug-in is gone")?;
+                    // All of them may be switched off together.
+                    sound.enabled |= on;
+                    sound.module_mut(at).context("This plug-in is gone")?.on = on;
+                }
+                _ => {}
+            }
+            Ok(())
+        })
+    }
+    /// Show the plug-in's own window, or close it.
+    fn plugin_window(&mut self, uid: u64) -> Result<()> {
+        let i = self.hosted_instance(uid)?;
+        let seat = self.now.session.seat_of(uid).context(NONE)?;
+        let p = self.now.session.plugin(seat).context(NONE)?;
+        if i.editing.load(std::sync::atomic::Ordering::Relaxed) {
+            i.order(Job::CloseEditor);
+            return Ok(());
+        }
+        let place = plugins::Place {
+            at: p.window,
+            scale: p.scale.map(|s| f64::from(s) / 100.),
+        };
+        let name = p.name();
+        i.order(Job::Editor(place, name.clone()));
+        self.status = format!("Opening the window of {name}");
+        Ok(())
+    }
+    pub(super) fn plugin_window_now(&mut self) -> Result<()> {
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.capturing(), commands::TAKING);
+        let (_, _, p) = self.hosted_seat().context(NONE)?;
+        self.plugin_window(p.uid())
+    }
+    /// Start it again from what the project has.
+    pub(super) fn plugin_reload(&mut self, uid: u64) -> Result<()> {
+        live::retire(uid);
+        let h = &mut self.hosted;
+        h.kept.retain(|k| k.of.uid() != uid);
+        h.due.remove(&uid);
+        h.asked.remove(&uid);
+        self.hosted_instance(uid)?;
+        if let Some(play) = &self.play {
+            // The next mix takes the new one.
+            if play.replace_graph(&self.now.session, self.looping)? {
+                self.live.base = Some(self.now.session.clone());
+                self.hold_on();
+            }
+        }
+        self.status = "Loading it again with the settings of the project".into();
+        Ok(())
+    }
+    pub(super) fn plugin_reload_now(&mut self) -> Result<()> {
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.capturing(), commands::TAKING);
+        let (_, _, p) = self.hosted_seat().context(NONE)?;
+        self.plugin_reload(p.uid())
+    }
+    fn plugin_remove(&mut self, seat: Seat, name: &str) -> Result<()> {
+        self.change(|s, _, _| {
+            match (seat.spot, seat.owner.host()) {
+                (Spot::Own, Owner::Track(i)) => {
+                    s.tracks[i].lane.plugin = None;
+                    s.tracks[i].lane.bypass = false;
+                }
+                (Spot::Player(n), Owner::Track(i)) => {
+                    let l = &mut s.tracks[i].lane;
+                    l.players.remove(n);
+                    // Curves name them by position.
+                    follow_players(l, |at| match at {
+                        at if at == n => None,
+                        at if at > n => Some(at - 1),
+                        at => Some(at),
+                    });
+                }
+                (Spot::Module(id), owner) => {
+                    let sound = match owner {
+                        Owner::Bus(b) => {
+                            let at = s.routing.index(b).context("This bus is gone")?;
+                            &mut s.routing.buses[at].effects
+                        }
+                        Owner::Track(i) | Owner::Clip(i, _) => &mut s.tracks[i].lane.sound,
+                    };
+                    let at = sound.index_of(id).context("This plug-in is gone")?;
+                    sound.remove(at);
+                }
+                _ => {}
+            }
+            Ok(())
+        })?;
+        self.status = format!("{name} removed   •   Ctrl+Z to undo");
+        Ok(())
+    }
+    fn plugin_move(&mut self, seat: Seat, d: i32) -> Result<()> {
+        if seat.spot == Spot::Own {
+            return self.plugin_join(seat);
+        }
+        self.change(|s, _, _| {
+            match (seat.spot, seat.owner.host()) {
+                (Spot::Player(n), Owner::Track(i)) => {
+                    let l = &mut s.tracks[i].lane;
+                    let to = (n as i32 + d).clamp(0, l.players.len() as i32 - 1) as usize;
+                    l.players.swap(n, to);
+                    follow_players(l, |at| {
+                        Some(match at {
+                            at if at == n => to,
+                            at if at == to => n,
+                            at => at,
+                        })
+                    });
+                }
+                (Spot::Module(id), owner) => {
+                    let sound = match owner {
+                        Owner::Bus(b) => {
+                            let at = s.routing.index(b).context("This bus is gone")?;
+                            &mut s.routing.buses[at].effects
+                        }
+                        Owner::Track(i) | Owner::Clip(i, _) => &mut s.tracks[i].lane.sound,
+                    };
+                    let at = sound.index_of(id).context("This plug-in is gone")?;
+                    sound.shift(at, d);
+                }
+                _ => {}
+            }
+            Ok(())
+        })
+    }
+    /// The effect behind all devices, as older projects have it, becomes the
+    /// last one of the chain. It sounds the same there.
+    fn plugin_join(&mut self, seat: Seat) -> Result<()> {
+        let Owner::Track(i) = seat.owner.host() else {
+            anyhow::bail!(NONE);
+        };
+        let l = &self.now.session.tracks[i].lane;
+        ensure!(
+            l.plugin.as_ref().is_some_and(|p| !p.instrument()),
+            "An instrument has a fixed place, ahead of all devices"
+        );
+        ensure!(
+            l.sound.enabled || l.sound.is_empty(),
+            "Turn the track sound on first, or this plug-in would fall silent as well"
+        );
+        self.saying = Some("Move plug-in into the chain".into());
+        let done = self.change(|s, _, _| {
+            let l = &mut s.tracks[i].lane;
+            let on = !std::mem::take(&mut l.bypass);
+            let plugin = l.plugin.take().context(NONE)?;
+            let mut m = audio::sound::Module::host(plugin);
+            m.on = on;
+            l.sound.enabled = true;
+            let at = l.sound.insert(None, m)?;
+            let module = l.sound.module(at).context(NONE)?.id;
+            let clips = l.clips.iter_mut().map(|c| &mut c.curves);
+            for c in clips.chain([&mut l.curves]).flatten() {
+                if let Param::Plugin { id, .. } = &c.param {
+                    c.param = Param::Hosted { module, id: *id };
+                }
+            }
+            Ok(())
+        });
+        self.saying = None;
+        done
+    }
+    /// The next track or bus that its side-chain can hear.
+    fn plugin_key(&mut self, seat: Seat, d: i32) -> Result<()> {
+        let s = &self.now.session;
+        let p = s.plugin(seat).context(NONE)?;
+        ensure!(p.has().side, "{} has no side-chain input", p.name());
+        // An instrument plays ahead of time, and a key cannot come so early.
+        ensure!(
+            matches!(seat.spot, Spot::Module(_)),
+            "Only plug-ins among the sound devices can listen. Move this one there first"
+        );
+        #[derive(Clone, Copy, PartialEq)]
+        enum From {
+            Nothing,
+            Track(usize),
+            Bus(u16),
+        }
+        let mut all = vec![From::Nothing];
+        all.extend((0..s.tracks.len()).map(From::Track));
+        all.extend(s.routing.buses.iter().map(|b| From::Bus(b.id)));
+        let now = match p.key.map(|t| t.key) {
+            None | Some(Key::None) => From::Nothing,
+            Some(Key::Bus(id)) => From::Bus(id),
+            Some(Key::Track(id)) => {
+                let mut tracks = s.tracks.iter();
+                let at = tracks.position(|t| id != 0 && t.lane.routing.id == id);
+                at.map_or(From::Nothing, From::Track)
+            }
+        };
+        let pre = p.key.is_some_and(|t| t.pre);
+        let own = match seat.owner {
+            Owner::Track(i) => From::Track(i),
+            Owner::Bus(id) => From::Bus(id),
+            _ => From::Nothing,
+        };
+        let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
+        // Whatever would feed back into itself is passed over, and named.
+        let mut refused = vec![];
+        for step in 1..=all.len() as i32 {
+            let next = all[(at + d * step).rem_euclid(all.len() as i32) as usize];
+            if next == own && next != From::Nothing {
+                continue;
+            }
+            let mut draft = s.clone();
+            let key = match next {
+                From::Nothing => Key::None,
+                From::Bus(id) => Key::Bus(id),
+                From::Track(i) => audio::routing::track_key(&mut draft, i)?,
+            };
+            let tap = (key != Key::None).then_some(Tap { key, pre });
+            draft.plugin_mut(seat).context(NONE)?.key = tap;
+            if audio::routing::check(&draft).is_err() {
+                refused.push(self.key_name(key));
+                continue;
+            }
+            self.saying = Some("Side-chain source".into());
+            let done = self.change(|s, _, _| {
+                *s = draft;
+                Ok(())
+            });
+            self.saying = None;
+            done?;
+            if !refused.is_empty() {
+                self.status = format!(
+                    "{} would feed back into itself   •   Passed over",
+                    refused.join(", ")
+                );
+            }
+            return Ok(());
+        }
+        anyhow::bail!("Nothing here can be listened to without feeding back into itself")
+    }
+    /// Tracks for the further outputs of the selected track's instrument.
+    pub(super) fn plugin_outputs(&mut self) -> Result<()> {
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.capturing(), commands::TAKING);
+        let track = self.now.track;
+        let mut made = vec![];
+        self.saying = Some("Output tracks".into());
+        let done = self.change(|s, _, _| {
+            made = s.spread_outputs(track)?;
+            Ok(())
+        });
+        self.saying = None;
+        done?;
+        self.status = format!(
+            "{} made for the other outputs   •   Ctrl+Z to undo",
+            arrange::count(made.len(), "track")
+        );
+        Ok(())
+    }
+    /// Effects on everything that goes to the master.
+    pub(super) fn mix_effects(&mut self) -> Result<()> {
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.capturing(), commands::TAKING);
+        ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
+        if self
+            .now
+            .session
+            .routing
+            .bus(self.now.session.routing.main)
+            .is_none()
+        {
+            self.saying = Some("Mix effects".into());
+            let done = self.change(|s, _, _| s.routing.whole_mix().map(drop));
+            self.saying = None;
+            done?;
+        }
+        let main = self.now.session.routing.main;
+        self.action(Action::Tab(Tab::Tools(6)))?;
+        self.sound_of_bus(Some(main));
+        self.hosted.open = true;
+        self.refresh_tools(self.desk.height);
+        self.status = "The whole mix goes through this bus on its way to the master".into();
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- presets
+
+    fn plugin_preset(&mut self, uid: u64, d: i32) -> Result<()> {
+        let Some(list) = self.hosted.presets.get(&uid) else {
+            let seat = self.now.session.seat_of(uid).context(NONE)?;
+            let files = self.now.session.plugin(seat).context(NONE)?.preset_files();
+            self.hosted.presets.insert(uid, files);
+            self.hosted_order(uid, Job::Presets)?;
+            self.status = "Looking for its presets".into();
+            return Ok(());
+        };
+        ensure!(!list.is_empty(), "This plug-in offers no presets");
+        let n = list.len() as i32;
+        let at = match self.hosted.chosen.get(&uid) {
+            Some(&at) => (at as i32 + d).rem_euclid(n) as usize,
+            None if d > 0 => 0,
+            None => n as usize - 1,
+        };
+        let preset = list[at].clone();
+        self.hosted.chosen.insert(uid, at);
+        self.status = format!("{} of {n}   •   {}", at + 1, preset.name);
+        self.plugin_preset_load(uid, preset)
+    }
+    pub(super) fn plugin_preset_now(&mut self, d: i32) -> Result<()> {
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.capturing(), commands::TAKING);
+        let (_, _, p) = self.hosted_seat().context(NONE)?;
+        self.plugin_preset(p.uid(), d)
+    }
+    fn plugin_preset_load(&mut self, uid: u64, preset: Preset) -> Result<()> {
+        use plugins::presets::From;
+        let seat = self.now.session.seat_of(uid).context(NONE)?;
+        let p = self.now.session.plugin(seat).context(NONE)?;
+        if let From::File(path, None) = &preset.from {
+            if let Loaded::State(state) = p.read_preset(path)? {
+                return self.plugin_state(uid, &state);
+            }
+        }
+        self.hosted_begin();
+        self.hosted_order(uid, Job::Preset(preset))
+    }
+    fn plugin_state(&mut self, uid: u64, state: &[u8]) -> Result<()> {
+        self.hosted_begin();
+        self.hosted_order(uid, Job::Load(plugins::State::new(state), vec![]))?;
+        self.hosted_touch(uid);
+        Ok(())
+    }
+    /// A chosen or dropped file, if it is a preset for the plug-in on show.
+    pub(super) fn plugin_preset_file(&mut self, path: &Path) -> Result<bool> {
+        let listed = self.hosted.wanted.take();
+        let listed = listed.filter(|_| self.panel.browser.is_some());
+        let shown = match self.hosted_open() {
+            true => self.hosted_seat().map(|x| x.2.uid()),
+            false => None,
+        };
+        let Some(uid) = listed.or(shown) else {
+            return Ok(false);
+        };
+        let seat = self.now.session.seat_of(uid).context(NONE)?;
+        let p = self.now.session.plugin(seat).context(NONE)?;
+        let sound = path.extension().and_then(|x| x.to_str()).is_some_and(|x| {
+            let known = ["wav", "flac", "aif", "aiff", "mp3", "ogg", "opus", "m4a"];
+            known.contains(&x) || ["mid", "midi", "tcs"].contains(&x)
+        });
+        if listed.is_none() && sound {
+            return Ok(false);
+        }
+        match p.read_preset(path)? {
+            Loaded::State(state) => self.plugin_state(uid, &state)?,
+            Loaded::Own(preset) => {
+                self.hosted_begin();
+                self.hosted_order(uid, Job::Preset(preset))?;
+            }
+        }
+        if listed.is_some() {
+            self.panel.browser = None;
+            self.show_plugin(uid)?;
+        }
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        self.status = format!("Loading {name}");
+        Ok(true)
+    }
+    /// The file list shows everything that could be a preset.
+    pub(super) fn hosted_wants(&self, path: &Path) -> bool {
+        let known = |uid| {
+            let seat = self.now.session.seat_of(uid);
+            seat.and_then(|s| self.now.session.plugin(s))
+        };
+        let p = self.hosted.wanted.and_then(known);
+        p.is_some_and(|p| {
+            let ending = path.extension().and_then(|x| x.to_str());
+            let own = p.preset_ending();
+            // Only the plug-in knows the files of a CLAP.
+            path.is_file() && (ending == Some(own) || own == "clap-preset" && ending.is_some())
+        })
+    }
+    /// The parameter that was last turned in a plug-in's own window.
+    pub(super) fn hosted_touched(&self) -> Option<(Owner, Param)> {
+        let (uid, id) = self.hosted.last?;
+        let seat = self.now.session.seat_of(uid)?;
+        let p = self.now.session.plugin(seat)?;
+        Some((seat.owner, address(seat, p, id)))
+    }
+    fn plugin_preset_save(&mut self, uid: u64) -> Result<()> {
+        self.hosted_flush();
+        let seat = self.now.session.seat_of(uid).context(NONE)?;
+        // With the parameters folded in, as the file has no place for them.
+        let p = self.now.session.plugin(seat).context(NONE)?;
+        ensure!(
+            p.params().iter().all(|p| p.value == p.base),
+            "Show its window or play first, so that it can hand over its settings"
+        );
+        let data = p.preset_file()?;
+        let clean = |c: char| if c.is_alphanumeric() { c } else { '_' };
+        let name: String = p.name().chars().map(clean).collect();
+        let dir = panels::folder("Presets")?;
+        let ending = p.preset_ending();
+        let path = (1..10_000)
+            .map(|n| dir.join(format!("{name}-{n:02}.{ending}")))
+            .find(|p| !p.exists())
+            .context("Too many presets of this plug-in")?;
+        session::atomic_file(&path, false, |f| {
+            use std::io::Write;
+            Ok(f.write_all(&data)?)
+        })?;
+        // It is one of those to choose from now.
+        if let Some(list) = self.hosted.presets.get_mut(&uid) {
+            list.push(Preset {
+                name: path
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into(),
+                from: plugins::presets::From::File(path.clone(), None),
+            });
+        }
+        self.status = format!("Saved   •   {}", path.display());
+        Ok(())
+    }
+
+    // --------------------------------------------------------------- new ones
+
+    /// Choose a file on the Mix page for the channel on show here.
+    pub(super) fn add_plugin(&mut self) -> Result<()> {
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.capturing(), commands::TAKING);
+        ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
+        let owner = self.sound_owner();
+        let after = match (self.hosted_open(), self.hosted_seat()) {
+            (true, Some((seat, ..))) => match seat.spot {
+                Spot::Module(id) => Some(id),
+                _ => None,
+            },
+            _ => None,
+        };
+        let name = self.sound_channel();
+        self.show_control(controls::Sheet::Mix, "Mix", "File")?;
+        self.hosted.adding = Some((owner, after));
+        if !self.mix_has_files() {
+            self.mix_find()?;
+        }
+        self.status = format!("Choose a file, then Trust & run puts it on {name}");
+        Ok(())
+    }
+    /// Where the plug-in that is being checked belongs.
+    pub(super) fn plugin_goal(&self, track: usize) -> Owner {
+        let owner = self.hosted.adding.map(|a| a.0);
+        let bus = owner
+            .filter(|o| matches!(o, Owner::Bus(id) if self.now.session.routing.bus(*id).is_some()));
+        bus.unwrap_or(Owner::Track(track))
+    }
+    /// Put a checked plug-in on a channel, or in place of the one from the same
+    /// file that was put there just before.
+    pub(super) fn plugin_place(&mut self, owner: Owner, plugin: Plugin, again: bool) -> Result<()> {
+        let old = self.hosted.placed.filter(|_| again);
+        let old = old.and_then(|uid| self.now.session.seat_of(uid));
+        let after = self
+            .hosted
+            .adding
+            .filter(|a| a.0 == owner)
+            .and_then(|a| a.1);
+        let mut new = None;
+        self.saying = Some(format!("Insert {}", plugin.name()));
+        let done = self.change(|s, _, _| {
+            let mut after = after;
+            if let Some(seat) = old.filter(|o| o.owner == owner) {
+                match (seat.spot, owner) {
+                    (Spot::Module(id), _) => {
+                        let sound = match owner {
+                            Owner::Bus(b) => {
+                                let at = s.routing.index(b).context("This bus is gone")?;
+                                &mut s.routing.buses[at].effects
+                            }
+                            Owner::Track(i) | Owner::Clip(i, _) => &mut s.tracks[i].lane.sound,
+                        };
+                        let at = sound.index_of(id).context("This plug-in is gone")?;
+                        let before = at.checked_sub(1).and_then(|i| sound.module(i));
+                        after = before.map(|m| m.id);
+                        sound.remove(at);
+                    }
+                    (Spot::Player(n), Owner::Track(i)) => {
+                        s.tracks[i].lane.players.remove(n);
+                    }
+                    (Spot::Own, Owner::Track(i)) => s.tracks[i].lane.plugin = None,
+                    _ => {}
+                }
+            }
+            let sound = match owner {
+                Owner::Bus(b) => s.routing.bus(b).map(|b| &b.effects),
+                Owner::Track(i) | Owner::Clip(i, _) => s.tracks.get(i).map(|t| &t.lane.sound),
+            };
+            let at = after.and_then(|id| sound?.index_of(id));
+            let seat = hosted::insert(s, owner, plugin, at)?;
+            new = s.plugin(seat).map(|p| p.uid());
+            audio::routing::check(s)
+        });
+        self.saying = None;
+        done?;
+        self.hosted.placed = new;
+        if let Some(uid) = new {
+            self.hosted.uid = uid;
+        }
+        Ok(())
+    }
+    /// A file was approved that plug-ins of the project have waited for. They get
+    /// going with the settings that they have. False if there are none.
+    pub(super) fn plugin_waited(&mut self, list: &[Plugin]) -> Result<bool> {
+        let mut found = vec![];
+        for (seat, _, p) in self.now.session.seats() {
+            let same = list.iter().find(|x| x.id() == p.id());
+            let silent =
+                live::find(p.uid()).is_none_or(|i| matches!(i.status(), Status::Failed(_)));
+            if let Some(new) = same.filter(|x| silent && (x.path() == p.path() || !p.approved())) {
+                if self.hosted.waiting.contains(&p.uid()) {
+                    found.push((seat, p.uid(), new.clone()));
+                }
+            }
+        }
+        self.hosted.waiting.clear();
+        if found.is_empty() {
+            return Ok(false);
+        }
+        let moved = found.iter().any(|(seat, _, new)| {
+            let p = self.now.session.plugin(*seat);
+            p.is_some_and(|p| p.path() != new.path())
+        });
+        if moved {
+            self.change(|s, _, _| {
+                for (seat, _, new) in &found {
+                    if let Some(p) = s.plugin_mut(*seat) {
+                        p.found(new);
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        for (_, uid, _) in &found {
+            self.plugin_reload(*uid)?;
+        }
+        self.status = format!("{} approved and ready", found[0].2.name());
+        Ok(true)
+    }
+    /// Remember which plug-ins cannot run yet, ahead of approving a file.
+    pub(super) fn plugin_waits(&mut self) {
+        let all = self.now.session.seats().into_iter();
+        let waiting = all.filter(|(_, _, p)| !p.approved()).map(|x| x.2.uid());
+        self.hosted.waiting = waiting.collect();
+    }
+    /// Whether a channel can have this plug-in at all.
+    pub(super) fn plugin_fits(&self, owner: Owner, p: &Plugin) -> bool {
+        hosted::role(p) == Role::Effect || self.plugin_suits(owner, p)
+    }
+    /// What a new plug-in is best put on: whether this channel plays notes.
+    pub(super) fn plugin_suits(&self, owner: Owner, p: &Plugin) -> bool {
+        let midi = match owner {
+            Owner::Track(i) => self.now.session.tracks[i].sequence().is_ok(),
+            _ => false,
+        };
+        (hosted::role(p) != Role::Effect) == midi
+    }
+
+    // -------------------------------------------------------- live playing
+
+    /// Play on the plug-in instrument of the selected track. False if it has
+    /// none that is running.
+    pub(super) fn hosted_play(&self, message: LiveMidi) -> bool {
+        let track = self.now.session.tracks.get(self.now.track);
+        let hosted = track.is_some_and(|t| t.lane.instrument().is_some());
+        let Some(play) = self.play.as_ref().filter(|p| hosted && !p.done()) else {
+            return false;
+        };
+        if let Some(bytes) = bytes_of(message) {
+            play.midi(self.now.track, bytes);
+        }
+        true
+    }
+    /// Hand a parameter that was moved here to its instance.
+    pub(super) fn hosted_hear(&self, owner: Owner, param: &Param) {
+        let all = self.now.session.seats();
+        for (seat, _, p) in all.iter().filter(|x| x.0.owner == owner.host()) {
+            let Some(id) = own_id(*seat, param) else {
+                continue;
+            };
+            let value = p.params().iter().find(|x| x.id == id).map(|x| x.value);
+            if let (Some(i), Some(value)) = (live::find(p.uid()), value) {
+                i.set(id, value);
+            }
+        }
+    }
+    /// Every instance gets the settings that the project has. True if nothing
+    /// else has changed since the mix was made, so it can go on as it is.
+    pub(super) fn hosted_follow(&mut self) -> bool {
+        self.now.session.settle_plugins();
+        for (_, _, p) in self.now.session.seats() {
+            if let Some(i) = live::find(p.uid()) {
+                i.follow(p);
+            }
+        }
+        let (Some(play), Some(base)) = (&self.play, &self.live.base) else {
+            return false;
+        };
+        if play.done() || base.tracks.len() != self.now.session.tracks.len() {
+            return false;
+        }
+        let (old, new) = (base.seats(), self.now.session.seats());
+        let known = old.iter().zip(&new);
+        let same = old.len() == new.len()
+            && known
+                .clone()
+                .all(|(a, b)| (a.0, a.1) == (b.0, b.1) && b.2.alike(a.2));
+        if !same || known.clone().all(|(a, b)| a.2 == b.2) {
+            return false;
+        }
+        let mut plain = self.now.session.clone();
+        for (seat, _, p) in &old {
+            if let Some(to) = plain.plugin_mut(*seat) {
+                *to = (*p).clone();
+            }
+        }
+        if !sound::device::unchanged(base, &plain) {
+            return false;
+        }
+        self.live.base = Some(self.now.session.clone());
+        true
+    }
+
+    // ------------------------------------------------- what the plug-ins say
+
+    /// Something in a plug-in begins to change on its own.
+    fn hosted_begin(&mut self) {
+        let fresh = self
+            .hosted
+            .base
+            .as_ref()
+            .is_none_or(|b| b.id != self.now.id);
+        if fresh {
+            self.hosted.base = Some(self.now.clone());
+        }
+    }
+    fn hosted_touch(&mut self, uid: u64) {
+        self.hosted.due.insert(uid, Instant::now() + REST);
+    }
+    pub(super) fn hosted_tick(&mut self) {
+        let now = Instant::now();
+        let look = self
+            .hosted
+            .looked
+            .is_none_or(|t| now - t > Duration::from_millis(250));
+        if look {
+            self.hosted.looked = Some(now);
+            let mut found = vec![];
+            for (_, _, p) in self.now.session.seats() {
+                found.extend(live::find(p.uid()));
+            }
+            for i in &found {
+                self.hosted_keep(i);
+            }
+            // The one on show runs, so that its values come in its own words.
+            let shown = self.hosted_seat().filter(|_| self.hosted_open());
+            let shown = shown.filter(|x| x.2.approved()).map(|x| x.2.uid());
+            if let Some(uid) = shown.filter(|uid| live::find(*uid).is_none()) {
+                let _ = self.hosted_instance(uid);
+            }
+            self.hosted.kept.retain_mut(|k| {
+                if found.iter().any(|i| Arc::ptr_eq(i, &k.of)) {
+                    k.seen = now;
+                }
+                now - k.seen < LINGER
+            });
+        }
+        self.hosted_listen();
+        // Nothing is fetched from under a hand.
+        let held = &self.hosted.held;
+        let due = self.hosted.due.iter();
+        let due = due.filter(|(uid, t)| **t <= now && !held.iter().any(|x| x.0 == **uid));
+        let due: Vec<u64> = due.map(|x| *x.0).collect();
+        for uid in due {
+            self.hosted.due.remove(&uid);
+            if let Some(i) = live::find(uid).filter(|i| !matches!(i.status(), Status::Failed(_))) {
+                self.hosted.asked.insert(uid, now);
+                i.order(Job::Save);
+            }
+        }
+        if self.hosted.capture.is_some() && self.play.is_none() {
+            if let Err(e) = self.capture_notes() {
+                self.status = format!("{e:#}");
+            }
+        }
+        if let (Some(c), Some(play)) = (&mut self.hosted.capture, &self.play) {
+            c.sent.extend(play.sent());
+        }
+    }
+    fn hosted_listen(&mut self) {
+        let all: Vec<_> = self.hosted.kept.iter().map(|k| k.of.clone()).collect();
+        for i in all {
+            for word in i.listen() {
+                self.hosted_word(&i, word);
+            }
+        }
+    }
+    fn hosted_word(&mut self, i: &Arc<Instance>, word: Word) {
+        let uid = i.uid();
+        // One that has been replaced has nothing to say any more.
+        if live::find(uid).is_some_and(|x| !Arc::ptr_eq(&x, i)) {
+            return;
+        }
+        if let Word::Saved(..) = &word {
+            self.hosted.asked.remove(&uid);
+        }
+        let Some(seat) = self.now.session.seat_of(uid) else {
+            return;
+        };
+        let name = i.label.clone();
+        match word {
+            Word::News(News::Begin(id)) => {
+                self.hosted.held.push((uid, id));
+                self.hosted.last = Some((uid, id));
+            }
+            Word::News(News::Set(id, value)) => {
+                let _ = self.hosted_moved(seat, uid, id, value);
+            }
+            Word::News(News::End(id)) => {
+                self.hosted.held.retain(|h| *h != (uid, id));
+                self.hosted_let_go(seat, id);
+                self.hosted_touch(uid);
+            }
+            Word::News(News::Dirty | News::Values) => {
+                self.hosted_begin();
+                self.hosted_touch(uid);
+            }
+            Word::News(News::Rescan) => i.order(Job::Params),
+            Word::Opened(_) | Word::News(News::Latency(_)) => {
+                let has = i.has();
+                let Some(p) = self.now.session.plugin_mut(seat) else {
+                    return;
+                };
+                let moved = p.latency() != has.latency;
+                p.note(has);
+                if moved && self.play.is_some() {
+                    self.status = format!("{name} has another latency. The mix follows");
+                    if let Err(e) = self.rebuild() {
+                        self.status = format!("{e:#}");
+                    }
+                }
+            }
+            Word::Params(params) => {
+                if let Some(p) = self.now.session.plugin_mut(seat) {
+                    p.learn(params);
+                    i.agree(p);
+                }
+                self.status = format!("{name} has other parameters now");
+            }
+            Word::Saved(params, state) => self.hosted_saved(i, seat, params, state),
+            Word::Presets(mut list) => {
+                let files = self.hosted.presets.entry(uid).or_default();
+                list.append(files);
+                *files = list;
+                self.status = match files.len() {
+                    0 => format!("{name} offers no presets"),
+                    n => format!("{name} has {}", arrange::count(n, "preset")),
+                };
+            }
+            Word::Editor(Ok(())) => self.status = format!("{name} is open in its own window"),
+            Word::Editor(Err(e)) | Word::Problem(e) => self.status = format!("{name}: {e}"),
+            Word::News(News::Closed(at)) => {
+                if let Some(p) = self.now.session.plugin_mut(seat).filter(|_| at.is_some()) {
+                    p.window = at;
+                }
+                self.hosted_begin();
+                self.hosted_touch(uid);
+            }
+            Word::News(News::Failed(e)) | Word::Failed(e) => {
+                self.hosted.held.retain(|h| h.0 != uid);
+                self.hosted.due.remove(&uid);
+                self.hosted.asked.remove(&uid);
+                self.status =
+                    format!("{name} stopped: {e}   •   Reload brings it back, the rest goes on");
+            }
+        }
+    }
+    /// A knob was turned in the plug-in. The project has it at once.
+    fn hosted_moved(&mut self, seat: Seat, uid: u64, id: u32, value: f64) -> Result<()> {
+        let p = self.now.session.plugin(seat).context(NONE)?;
+        let old = p.params().iter().find(|x| x.id == id);
+        let old = old.context("Unknown parameter")?.value;
+        let param = address(seat, p, id);
+        self.hosted.last = Some((uid, id));
+        let held = self.hosted.held.contains(&(uid, id));
+        if self.armed() {
+            // A pass writes it down, and leaves the control where it was.
+            let mut draft = self.now.session.clone();
+            draft.plugin_mut(seat).context(NONE)?.set(id, value)?;
+            if let Some(v) = auto::read(&draft, seat.owner, &param) {
+                let how = if held {
+                    envelope::Hold::Drag
+                } else {
+                    envelope::Hold::Brief
+                };
+                self.take_hold(seat.owner, param, v, how);
+            }
+            return Ok(());
+        }
+        if old == value {
+            return Ok(());
+        }
+        self.hosted_begin();
+        self.now
+            .session
+            .plugin_mut(seat)
+            .context(NONE)?
+            .set(id, value)?;
+        self.hosted_touch(uid);
+        if self.play.is_some() {
+            // Nothing for the mix to do, as the plug-in has it already.
+            if let Some(p) = self.live.base.as_mut().and_then(|b| b.plugin_mut(seat)) {
+                let _ = p.set(id, value);
+            }
+        }
+        let info = auto::info(&self.now.session, seat.owner, &param);
+        if let Some(info) = info {
+            let v = info.scale.norm(value);
+            self.status = format!("{}   •   {}", info.label(), info.scale.show(v));
+        }
+        Ok(())
+    }
+    /// The hand in the plug-in's window let go, and so does the pass.
+    fn hosted_let_go(&mut self, seat: Seat, id: u32) {
+        if let Some(p) = self.now.session.plugin(seat) {
+            let param = address(seat, p, id);
+            self.let_go_of(seat.owner, &param);
+        }
+    }
+    fn hosted_saved(
+        &mut self,
+        i: &Instance,
+        seat: Seat,
+        params: Vec<plugins::Param>,
+        state: plugins::State,
+    ) {
+        let newer = i.values();
+        let curves = auto::curves(&self.now.session, seat.owner).iter();
+        let curved: Vec<u32> = curves.filter_map(|c| own_id(seat, &c.param)).collect();
+        let Some(p) = self.now.session.plugin_mut(seat) else {
+            return;
+        };
+        let before = p.clone();
+        p.absorb(params, state);
+        // Whatever was moved since it was asked is not in there yet.
+        for x in p.params().to_vec() {
+            if let Some(v) = newer.get(&x.id).filter(|v| **v != x.value) {
+                let moved = before
+                    .params()
+                    .iter()
+                    .any(|o| o.id == x.id && o.value == *v);
+                if moved && self.hosted.due.contains_key(&i.uid()) {
+                    let _ = p.set(x.id, *v);
+                }
+            }
+        }
+        // A control with a curve stays where it was put, whatever a pass did.
+        for x in before.params().iter().filter(|x| curved.contains(&x.id)) {
+            let _ = p.set(x.id, x.value);
+        }
+        i.agree(p);
+        let name = p.name();
+        let copy = p.clone();
+        if let Some(b) = self.live.base.as_mut().and_then(|b| b.plugin_mut(seat)) {
+            *b = copy;
+        }
+        let base = self.hosted.base.take().filter(|b| b.id == self.now.id);
+        match base {
+            Some(base) if base.session.plugin(seat) != self.now.session.plugin(seat) => {
+                self.saying = Some(format!("{name} settings"));
+                self.commit_step(base);
+            }
+            _ => {}
+        }
+    }
+    /// Have every plug-in hand over what it has not told yet, ahead of a save or
+    /// an export. One that takes too long is left out.
+    pub(super) fn hosted_flush(&mut self) {
+        self.hosted_listen();
+        let now = Instant::now();
+        let all: Vec<_> = self.hosted.kept.iter().map(|k| k.of.clone()).collect();
+        for (_, _, p) in self.now.session.seats() {
+            if let Some(i) = live::find(p.uid()) {
+                i.follow(p);
+            }
+        }
+        for i in &all {
+            let open = i.editing.load(std::sync::atomic::Ordering::Relaxed);
+            let uid = i.uid();
+            let moved = self.now.session.seat_of(uid).is_some_and(|s| {
+                let p = self.now.session.plugin(s);
+                p.is_some_and(|p| p.params().iter().any(|p| p.value != p.base))
+            });
+            let waits = self.hosted.due.remove(&uid).is_some();
+            if (open || waits || moved) && i.status() == Status::Running {
+                self.hosted.asked.insert(uid, now);
+                i.order(Job::Save);
+            }
+        }
+        while !self.hosted.asked.is_empty() && now.elapsed() < PATIENCE {
+            self.hosted_listen();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.hosted.asked.clear();
+    }
+    /// Another project comes on show. This one lets go of its processes.
+    pub(super) fn hosted_rest(&mut self) {
+        self.hosted_flush();
+        self.hosted.kept.clear();
+        self.hosted.held.clear();
+        self.hosted.capture = None;
+    }
+
+    // -------------------------------------------- notes that a plug-in sends
+
+    /// Begin to note down what the plug-ins of this track send, or put it on a
+    /// track of its own.
+    pub(super) fn capture_notes(&mut self) -> Result<()> {
+        if let Some(mut c) = self.hosted.capture.take() {
+            if let Some(play) = &self.play {
+                play.note_down(false);
+                c.sent.extend(play.sent());
+            }
+            return self.capture_done(c);
+        }
+        let track = self.now.track;
+        let t = self.now.session.tracks.get(track);
+        let l = &t.context(commands::NO_TRACKS)?.lane;
+        ensure!(
+            l.hosted().iter().any(|(_, on, p)| *on && p.has().sends),
+            "No plug-in on this track sends notes"
+        );
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.capturing(), commands::TAKING);
+        if self.play.is_none() {
+            self.start_playing()?;
+        }
+        if let Some(play) = &self.play {
+            play.sent();
+            play.note_down(true);
+        }
+        self.hosted.capture = Some(Capture {
+            track,
+            sent: vec![],
+        });
+        self.status = "Noting down what it plays. The same control ends it".into();
+        Ok(())
+    }
+    fn capture_done(&mut self, c: Capture) -> Result<()> {
+        let s = &self.now.session;
+        let lap = self.arrange.cycle.filter(|_| self.looping);
+        let mut sent: Vec<_> = c.sent.into_iter().filter(|m| m.track == c.track).collect();
+        sent.sort_by_key(|m| m.frame);
+        if let Some((from, to)) = lap {
+            // Of several times around the loop, the last whole one counts.
+            let len = to - from;
+            let round = |f: u64| f.saturating_sub(from) / len;
+            let last = sent.iter().map(|m| round(m.frame)).max().unwrap_or(0);
+            let want = last.saturating_sub(1);
+            sent.retain(|m| round(m.frame) == want);
+            sent.iter_mut().for_each(|m| m.frame -= want * len);
+        }
+        let map = s.sections();
+        let tick = |frame: u64| -> u32 {
+            let at = map.partition_point(|x| x.frame <= frame).max(1) - 1;
+            let x = &map[at];
+            let beats = x.beats + (frame - x.frame) as f64 * x.bpm as f64 / (60. * RATE as f64);
+            (beats * session::BAR as f64 / 4.).round() as u32
+        };
+        let mut notes: Vec<session::Note> = vec![];
+        let mut down: HashMap<(u8, u8), usize> = HashMap::new();
+        let mut knobs: Vec<(u8, Vec<auto::Point>)> = vec![];
+        let end = sent.last().map_or(0, |m| tick(m.frame));
+        for m in &sent {
+            let at = tick(m.frame);
+            let [status, key, velocity] = m.data;
+            let who = (status & 15, key);
+            match status >> 4 {
+                9 if velocity > 0 => {
+                    down.insert(who, notes.len());
+                    notes.push(session::Note {
+                        tick: at,
+                        key,
+                        len: 0,
+                        velocity,
+                        expression: Default::default(),
+                        ops: Default::default(),
+                    });
+                }
+                8 | 9 => {
+                    if let Some(n) = down.remove(&who) {
+                        notes[n].len = at.saturating_sub(notes[n].tick).max(1);
+                    }
+                }
+                0xb | 0xd | 0xe => {
+                    let (cc, value) = match status >> 4 {
+                        0xb => (key, velocity as f32 / 127.),
+                        0xd => (128, key as f32 / 127.),
+                        _ => (129, ((velocity as u16) << 7 | key as u16) as f32 / 16383.),
+                    };
+                    let list = match knobs.iter().position(|k| k.0 == cc) {
+                        Some(at) => &mut knobs[at].1,
+                        None => {
+                            knobs.push((cc, vec![]));
+                            &mut knobs.last_mut().expect("just added").1
+                        }
+                    };
+                    list.retain(|p| p.at != m.frame);
+                    list.push(auto::Point::new(m.frame, value, auto::Shape::Hold));
+                }
+                _ => {}
+            }
+        }
+        notes.iter_mut().filter(|n| n.len == 0).for_each(|n| {
+            // Still held as it ended.
+            n.len = end.saturating_sub(n.tick).max(1);
+        });
+        ensure!(!notes.is_empty(), "It sent no notes");
+        let bar = session::BAR;
+        let bars = notes.iter().map(|n| (n.tick + n.len).div_ceil(bar)).max();
+        let bars = bars.unwrap_or(1).clamp(1, session::MAX_BARS);
+        let mut q = session::Sequence::new(s.bpm, bars as _);
+        notes.retain(|n| n.tick < bars * bar);
+        let count = notes.len();
+        q.notes = notes;
+        let from = &s.tracks[c.track];
+        let mut t = session::sequence_track(
+            format!("{} (played)", from.lane.name),
+            q,
+            from.lane.voice,
+            0,
+            &[],
+        )?;
+        t.lane.volume = from.lane.volume;
+        t.lane.folder = from.lane.folder;
+        t.lane.routing.output = from.lane.routing.output;
+        t.lane.plugin = from.lane.plugin.clone().map(|mut p| {
+            p.renew();
+            for (cc, _) in &knobs {
+                if !p.controls.iter().any(|c| c.0 == *cc) {
+                    p.controls.push((*cc, if *cc == 129 { 64 } else { 0 }));
+                }
+            }
+            p
+        });
+        t.lane.modular = from.lane.modular.clone();
+        t.lane.sound = from.lane.sound.clone();
+        let at = c.track + 1;
+        self.saying = Some("Record plug-in notes".into());
+        let done = self.change(|s, _, _| {
+            ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
+            s.tracks[c.track].lane.mute = true;
+            s.tracks.insert(at, t);
+            for f in &mut s.folders {
+                if f.at >= at {
+                    f.at += 1;
+                }
+            }
+            if s.tracks[at].lane.instrument().is_some() {
+                for (cc, points) in knobs {
+                    auto::store(s, Owner::Track(at), &Param::Control(cc), points)?;
+                }
+            }
+            Ok(())
+        });
+        self.saying = None;
+        done?;
+        self.status = format!(
+            "{} on a track of their own   •   The original is muted",
+            arrange::count(count, "note")
+        );
+        Ok(())
+    }
+}
+/// The plug-in's own number for a parameter, if it is one of this seat.
+fn own_id(seat: Seat, param: &Param) -> Option<u32> {
+    match (seat.spot, param) {
+        (Spot::Own, Param::Plugin { id, .. }) => Some(*id),
+        (Spot::Player(n), Param::Player { at, id }) if *at as usize == n => Some(*id),
+        (Spot::Module(m), Param::Hosted { module, id }) if *module == m => Some(*id),
+        _ => None,
+    }
+}
+/// Curves name note effects by position, and have to go along with them.
+fn follow_players(l: &mut session::Lane, to: impl Fn(usize) -> Option<usize>) {
+    l.curves.retain_mut(|c| match &mut c.param {
+        Param::Player { at, .. } => match to(*at as usize) {
+            Some(new) => {
+                *at = new as u8;
+                true
+            }
+            None => false,
+        },
+        _ => true,
+    });
+}
+
+#[cfg(test)]
+#[path = "hosted_tests.rs"]
+mod tests;

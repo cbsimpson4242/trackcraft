@@ -50,6 +50,8 @@ pub enum Part {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
     Plugin,
+    /// A note effect in front of the instrument, by position.
+    Player(usize),
     /// The modular patch.
     Patch,
     /// A sound device, by its place among those outside of splits.
@@ -198,7 +200,7 @@ fn inserts_of(chain: &[Device], sound: &audio::sound::Patch) -> Vec<Insert> {
     let modules = sound.modules.iter().enumerate();
     let modules = modules.map(|(k, m)| Insert {
         slot: Slot::Module(k),
-        name: m.kind.name().into(),
+        name: m.title(),
         on: m.on && sound.enabled,
     });
     let chain = chain.iter().enumerate().map(|(k, d)| Insert {
@@ -260,6 +262,12 @@ impl Studio {
                             },
                         );
                     }
+                    let players = l_.players.iter().enumerate().map(|(i, p)| Insert {
+                        slot: Slot::Player(i),
+                        name: p.plugin.name(),
+                        on: p.on,
+                    });
+                    inserts.splice(0..0, players);
                     strips.push(Strip {
                         lane: Lane::Track(i),
                         name: l_.name.clone(),
@@ -846,6 +854,14 @@ impl Studio {
                 };
                 let slot = s.inserts.get(at).context("Select an insert first")?.slot;
                 let lane = s.lane;
+                if let (Slot::Player(n), Lane::Track(i)) = (slot, lane) {
+                    return self.arrange_change("Insert on or off", |s| {
+                        let p = s.tracks[i].lane.players.get_mut(n);
+                        let p = p.context("This insert is gone")?;
+                        p.on = !p.on;
+                        Ok(())
+                    });
+                }
                 self.arrange_change("Insert on or off", |s| {
                     let (sound, track) = rack_of(s, lane)?;
                     match (slot, track) {
@@ -903,8 +919,14 @@ impl Studio {
                 self.open_device(outer(s, k)?)?;
             }
             (Lane::Track(_), Slot::Patch) => self.action(Action::Tab(Tab::Tools(11)))?,
-            (Lane::Track(_), Slot::Plugin) => {
-                self.show_control(controls::Sheet::Mix, "Plugin", "Bypass")?;
+            (Lane::Track(i), Slot::Plugin | Slot::Player(_)) => {
+                let l = &self.now.session.tracks[i].lane;
+                let p = match slot {
+                    Slot::Player(n) => l.players.get(n).map(|p| &p.plugin),
+                    _ => l.plugin.as_ref(),
+                };
+                let uid = p.context("This insert is gone")?.uid();
+                self.show_plugin(uid)?;
             }
             (Lane::Folder(_, id) | Lane::Bus(id), slot) => {
                 let b = self.now.session.routing.bus(id);
