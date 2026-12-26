@@ -340,7 +340,7 @@ pub struct Exact {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mappings: Vec<control::Mapping>,
     #[serde(default, skip_serializing_if = "key::Tonal::is_default")]
-    pub tonal: key::Tonal,
+    pub tonal: Box<key::Tonal>,
 }
 impl Exact {
     /// What is known without looking at tracks. Every field of a project is

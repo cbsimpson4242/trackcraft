@@ -57,7 +57,8 @@ mod studio;
 #[allow(unused_imports)]
 pub use midi::{
     midi_inputs, read_midi, read_sequence, read_sequence_as, write_midi, write_sequence,
-    write_sequence_as, Beat, LiveMidi, MidiInput, Parser as Parsed, Recorder, CHANNELS,
+    write_sequence_as, write_sequence_in, Beat, LiveMidi, MidiInput, Parser as Parsed, Recorder,
+    CHANNELS,
 };
 #[allow(unused_imports)]
 pub use sequence::{
@@ -266,7 +267,7 @@ pub struct Session {
     /// Controllers that belong to this project.
     pub mappings: Vec<control::Mapping>,
     /// Its key, and where that changes.
-    pub tonal: key::Tonal,
+    pub tonal: Box<key::Tonal>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -306,7 +307,7 @@ struct Manifest {
     #[serde(default, skip_serializing_if = "range::Info::is_default")]
     info: Box<range::Info>,
     #[serde(default, skip_serializing_if = "key::Tonal::is_default")]
-    tonal: key::Tonal,
+    tonal: Box<key::Tonal>,
 }
 
 impl Track {

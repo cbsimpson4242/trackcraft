@@ -225,7 +225,11 @@ impl Key {
     /// Sharps of the key signature, or flats below zero, as MIDI files count.
     pub fn fifths(&self) -> i8 {
         let tonic = (self.root + self.scale().major) % 12;
-        let plain = [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5][usize::from(tonic)];
+        let plain = match (tonic, self.root) {
+            // Six of either. The one that spells its own root more simply.
+            (6, 1 | 3 | 8 | 10) => -6,
+            _ => [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5][usize::from(tonic)],
+        };
         match self.spelling {
             Spelling::Flats if plain >= 5 => plain - 12,
             Spelling::Sharps if plain <= -5 => plain + 12,
@@ -664,6 +668,8 @@ mod tests {
         assert_eq!(label(2, 4), "D Dorian");
         assert_eq!(label(10, 0), "Bb major");
         assert_eq!(label(1, 1), "C# natural minor");
+        assert_eq!(label(3, 1), "Eb natural minor");
+        assert_eq!(label(6, 0), "F# major");
         assert_eq!(label(5, 1), "F natural minor");
         assert_eq!(note_name(70, Some(Key::new(5, 0))), "Bb4");
         assert_eq!(note_name(70, Some(Key::new(7, 0))), "A#4");

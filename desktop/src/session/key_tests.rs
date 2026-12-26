@@ -2,7 +2,7 @@
 //! The key of a project in files, edits of time, and note effects.
 use super::{
     interchange::{self, Report},
-    key::{Key, Spelling, Tonal, SCALES},
+    key::{Key, Spelling, SCALES},
     notefx::{Chain, Device as Effect, Kind, Plan, Song, Span, FOLLOW},
     stretch::Progress,
     *,
@@ -115,6 +115,14 @@ fn the_key_goes_through_other_formats() -> Result<()> {
         })
         .collect();
     assert_eq!(found, [(0, false), (0, true), (-6, false)]);
+    // One sequence by itself says the key it is in.
+    let one = dir.path().join("one.mid");
+    write_sequence_in(&one, &s.tracks[0].sequence()?, None, s.tonal.at(48_000))?;
+    let split = interchange::Split::default();
+    let new = Session::default();
+    let read = interchange::read_midi(&one, &new, true, split, &Progress::default())?;
+    // A signature by itself knows minor, but not which.
+    assert_eq!(read.tonal.key, Some(Key::signed(0, true)));
     Ok(())
 }
 #[test]
@@ -240,7 +248,7 @@ fn the_scale_effect_follows_the_key_of_the_project() -> Result<()> {
     other.tonal.set(0, None);
     assert!(!plan.same(&Plan::of(&other, &other.tracks[0], other.sections().into()).unwrap()));
     // Without a key everything belongs, live as well.
-    s.tonal = Tonal::default();
+    *s.tonal = Default::default();
     assert_eq!(
         keys(heard(&s, span(0, 0))),
         [61, 63, 66, 61, 63, 66, 61, 63]

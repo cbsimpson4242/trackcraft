@@ -606,6 +606,15 @@ enum Step {
 }
 /// The same with the expression of every note on a channel of its own.
 pub fn write_sequence_as(path: &Path, seq: &Sequence, zone: Option<Zone>) -> Result<()> {
+    write_sequence_in(path, seq, zone, None)
+}
+/// The same with the signature of a key.
+pub fn write_sequence_in(
+    path: &Path,
+    seq: &Sequence,
+    zone: Option<Zone>,
+    key: Option<key::Key>,
+) -> Result<()> {
     ensure!(
         path.extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("mid") || s.eq_ignore_ascii_case("midi")),
@@ -636,6 +645,10 @@ pub fn write_sequence_as(path: &Path, seq: &Sequence, zone: Option<Zone>) -> Res
             kind: TrackEventKind::Meta(MetaMessage::TimeSignature(4, 2, 24, 8)),
         },
     ];
+    track.extend(key.map(|k| TrackEvent {
+        delta: 0.into(),
+        kind: TrackEventKind::Meta(MetaMessage::KeySignature(k.fifths(), k.minor())),
+    }));
     let mut last = 0;
     if let Some(zone) = zone {
         let mut steps: Vec<(u32, Step)> = vec![];

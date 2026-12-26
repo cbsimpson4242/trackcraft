@@ -40,7 +40,7 @@ pub struct Music {
     /// Its named places, where the tempo map that is used has them.
     pub cues: Vec<range::Flag>,
     /// Its key signatures, on the tempo map that is used.
-    pub tonal: key::Tonal,
+    pub tonal: Box<key::Tonal>,
     pub report: Report,
 }
 

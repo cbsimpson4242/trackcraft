@@ -1655,7 +1655,7 @@ pub struct Plan {
     straight: Timing,
     groovy: Option<Timing>,
     /// The keys of the project, if an effect follows them.
-    tonal: key::Tonal,
+    tonal: Box<key::Tonal>,
 }
 /// One play of part of a sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
