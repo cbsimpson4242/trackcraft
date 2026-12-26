@@ -103,17 +103,71 @@ fn notes(d: &mut Dice, live: bool) -> Sequence {
     }
     seq
 }
-fn played(d: &mut Dice, live: bool) -> Result<session::Track> {
+/// Instruments take turns, so that a few songs have all of them.
+fn played(d: &mut Dice, live: bool, turn: &mut usize) -> Result<session::Track> {
     let mut seq = notes(d, live);
     if d.one(3) {
         return session::sequence_track("Voice".into(), seq, Voice::Saw, 0, &[]);
     }
-    // The sampler would need samples of its own.
-    let mut kinds = instruments::Kind::ALL.to_vec();
-    kinds.retain(|k| *k != instruments::Kind::Sampler);
-    let all = instruments::factory(d.pick(&kinds));
-    seq.play_with(d.pick(&all));
+    *turn += 1;
+    let kind = instruments::Kind::ALL[*turn % instruments::Kind::ALL.len()];
+    if kind == instruments::Kind::Sampler {
+        let (patch, bank) = sampler(d)?;
+        seq.play_with(patch);
+        return session::sequence::instrument_track("Notes".into(), seq, 0, bank);
+    }
+    let all = instruments::factory(kind);
+    let mut patch = d.pick(&all);
+    if kind == instruments::Kind::Drum {
+        patch.dress_alone(1 + d.of(26));
+    }
+    seq.play_with(patch);
     session::sequence::instrument_track("Notes".into(), seq, 0, vec![])
+}
+/// Zones that play in any way, over each other, by chance, when keys come up
+/// and with envelopes of their own.
+fn sampler(d: &mut Dice) -> Result<(instruments::Patch, Vec<Arc<session::Media>>)> {
+    use instruments::{Kind, Own, Patch, Way, Zone};
+    let mut bank = vec![];
+    for _ in 0..2 {
+        let step = 0.01 + d.real() * 0.05;
+        let mut sound = vec![0f32; 80_000];
+        for (i, x) in sound.iter_mut().enumerate() {
+            let beat = 1. - (i / 2 % 8_000) as f32 / 8_000.;
+            *x = ((i / 2) as f32 * step).sin() * 0.3 * beat + (d.real() - 0.5) * 0.02;
+        }
+        bank.push(session::bank::keep(&sound)?);
+    }
+    let mut p = Patch::new(Kind::Sampler);
+    let layout = Kind::Sampler.layout();
+    for i in (0..layout.len()).filter(|i| layout.id(*i) != "filter.cutoff") {
+        // The settings of the playheads and loops, somewhere else.
+        if Kind::Sampler.added(&layout.id(i)) && d.one(3) {
+            p.put(i, layout.param(i).plain(d.real()));
+        }
+    }
+    p.set("more.layers", 1. + d.of(7) as f32);
+    for i in 0..2 + d.of(6) {
+        let mut z = Zone::new(format!("{i}"), d.of(2) as u16, 40_000, 40 + d.of(30) as u8);
+        z.way = d.pick(&Way::ALL);
+        z.low = d.of(50) as u8;
+        z.high = z.low.max(60 + d.of(60) as u8);
+        z.repeat = d.one(2).then_some((8_000, 30_000));
+        (z.turned, z.bounce, z.leave) = (d.one(3), d.one(3), d.one(3));
+        z.late = i > 0 && d.one(5);
+        z.once = d.one(4);
+        z.turn = d.of(3) as u8;
+        (z.choke, z.chance) = (d.of(3) as u8, d.one(5).then_some((0., 0.7)));
+        z.marks = (1..5).map(|k| k * 8_000).collect();
+        z.beats = d.of(5) as f32;
+        z.own = d.one(4).then(|| Own {
+            attack: 20.,
+            ..Own::default()
+        });
+        ensure!(z.valid(), "a zone that cannot be");
+        p.zones.push(z);
+    }
+    Ok((p, bank))
 }
 fn devices(d: &mut Dice, count: usize) -> Result<sound::Patch> {
     let mut p = sound::Patch {
@@ -240,6 +294,7 @@ fn song(seed: u64) -> Result<Session> {
         })?;
     }
     let count = 3 + d.of(9);
+    let mut hand = seed as usize;
     // Some projects do without buses, keys and curves.
     let plain = d.one(3);
     for i in 0..count {
@@ -257,8 +312,8 @@ fn song(seed: u64) -> Result<Session> {
                 one.tracks.remove(0)
             }
             1 | 2 => noise(20_000 + d.of(50_000) as u64, d.next())?,
-            3 => played(d, false)?,
-            _ => played(d, true)?,
+            3 => played(d, false, &mut hand)?,
+            _ => played(d, true, &mut hand)?,
         };
         let l = &mut t.lane;
         let clip = l.clips[0].clone();
@@ -428,7 +483,7 @@ fn song(seed: u64) -> Result<Session> {
     if d.one(2) {
         s.globals.curves = curves(d, &s, Owner::PROJECT, 3);
     }
-    let mut turn = seed as usize * 13;
+    let mut turn = seed as usize * 17;
     for i in 0..rest {
         if d.one(2) {
             movers(d, &mut s, Owner::Track(i), &keys, &mut turn)?;
@@ -586,7 +641,8 @@ pub(super) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) 
 fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
     // Without a router, with one, and with one that holds signals back.
     let mut ways = [0; 3];
-    let mut keys = [0; 8];
+    let mut keys = [0; 10];
+    let mut playing = std::collections::HashSet::new();
     let mut kinds = std::collections::HashSet::new();
     for seed in 1..=if SLOW { 4 } else { 16 } {
         let s = song(seed)?;
@@ -600,6 +656,15 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
         keys[4] += g.sources.iter().any(|s| s.external.is_some()) as usize;
         keys[5] += s.folders.iter().any(|f| f.bus != 0) as usize;
         let sequences = s.tracks.iter().filter_map(|t| t.lane.sequence.as_ref());
+        let patches = sequences.clone().filter_map(|q| q.patch.as_ref());
+        for p in patches {
+            keys[8] += (p.kind == instruments::Kind::Sampler) as usize;
+            let drums = p.kind == instruments::Kind::Drums;
+            let voices = drums && (0..instruments::PADS).any(|i| p.pad_model(i) > 0);
+            keys[9] += (voices || p.kind == instruments::Kind::Drum) as usize;
+            playing.insert(format!("{:?}", p.kind));
+            playing.extend(p.zones.iter().map(|z| z.way.name().to_string()));
+        }
         let mut notes = sequences.flat_map(|q| &q.notes);
         keys[6] += notes.any(|n| !n.expression.curves.is_empty()) as usize;
         let (some, far) = moved(&s);
@@ -611,6 +676,8 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
         "{ways:?} {keys:?}"
     );
     assert!(SLOW || kinds.len() == Mover::ALL.len(), "{kinds:?}");
+    let all = instruments::Kind::ALL.len() + instruments::Way::ALL.len();
+    assert!(SLOW || playing.len() == all, "{playing:?}");
     Ok(())
 }
 /// Fewer projects, but over and over, to catch threads in each other's way.
