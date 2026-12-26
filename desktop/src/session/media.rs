@@ -119,7 +119,7 @@ impl Media {
         Ok(out)
     }
     /// Append the WAV file a project stores.
-    pub(super) fn store(&self, out: &mut File) -> Result<u64> {
+    pub(super) fn store<W: Write>(&self, out: &mut W) -> Result<u64> {
         if self.layout.pieces.is_empty() {
             return Ok(io::copy(&mut File::open(&self.path)?, out)?);
         }
