@@ -250,7 +250,12 @@ impl Speaker {
                 if !f.moves(lane) {
                     continue;
                 }
-                let mut at = from;
+                // At the same frames of the note however time is divided, and
+                // at once where playback begins inside it.
+                let mut at = match f.sent[lane as usize] {
+                    None => from,
+                    Some(_) => from + (LOOK - (from - f.since) % LOOK) % LOOK,
+                };
                 while at < to && self.moves.len() < self.moves.capacity() {
                     let value = f.at(lane, at - f.since, pace);
                     let step = if lane == Lane::Pitch { 0.01 } else { 0.002 };
@@ -316,6 +321,16 @@ impl Speaker {
                 // A note of another patch before this one.
                 let held = self.owners.iter().position(|o| *o == Some(e.id));
                 if let Some((key, moved)) = held.zip(e.moved()) {
+                    let bent = self.feels.iter_mut().find(|f| {
+                        let own = f.event.expression.curves.line(Lane::Pitch).is_some();
+                        f.key as usize == key && moved.0 == Lane::Pitch && !own
+                    });
+                    if let Some(f) = bent {
+                        // It bends on from there.
+                        let x = &mut f.event.expression;
+                        (x.cents, x.slide) = (moved.1, 0);
+                        return;
+                    }
                     let (shade, since) = self.shades[key];
                     let value = shade.join(moved, e.at - since) as f32;
                     if self.moves.len() < self.moves.capacity() {

@@ -93,6 +93,29 @@ struct Sounding {
     shade: Shade,
 }
 
+/// Expressions with what effects have added, as they were drawn. Most notes of
+/// a chain get one of a few, and drawing one takes memory and a lock.
+struct Drawn(Vec<(Added, (Expression, u32))>);
+/// The expression of a note, how long it takes, and what was added.
+type Added = (Expression, u32, Shade);
+impl Drawn {
+    const MOST: usize = 128;
+    fn of(&mut self, e: &Event) -> (Expression, u32) {
+        if e.shade.plain() {
+            return e.shaded();
+        }
+        let what = (e.expression, e.glide, e.shade);
+        if let Some(known) = self.0.iter().find(|d| d.0 == what) {
+            return known.1;
+        }
+        let new = e.shaded();
+        if self.0.len() < Self::MOST {
+            self.0.push((what, new));
+        }
+        new
+    }
+}
+
 /// The notes of one span, made as they are needed.
 pub struct Pass {
     input: Vec<Event>,
@@ -108,6 +131,7 @@ pub struct Pass {
     end: Time,
     now: Time,
     sounding: Vec<Sounding>,
+    drawn: Drawn,
     /// Notes that would not have come or would be over if the end had been
     /// known, and when they are let go.
     stray: Vec<u64>,
@@ -136,6 +160,7 @@ impl Pass {
             end,
             now,
             sounding: Vec::with_capacity(HELD),
+            drawn: Drawn(vec![]),
             stray: vec![],
             cut: 0,
         }
@@ -230,7 +255,7 @@ impl Pass {
                     Act::Off => drop(mine.map(|i| self.sounding.swap_remove(i))),
                     Act::On => {}
                 }
-                let (expression, glide) = e.shaded();
+                let (expression, glide) = self.drawn.of(&e);
                 let tick = e.at as f64 / SUB as f64;
                 sink(Cue {
                     frame,

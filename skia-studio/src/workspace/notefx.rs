@@ -151,7 +151,8 @@ fn strikes(d: &mut Draw<'_>, n: &NoteDevice<'_>, list: &[Hit], (x, y, w, h): Are
     }
     d.rect(x, y + tall, w, 1., 0., FAINT);
     let count = list.len() - 1;
-    let text = format!("{count} strikes, {:.0} ms", ms_of(whole, n.bpm));
+    let many = if count == 1 { "" } else { "s" };
+    let text = format!("{count} strike{many}, {:.0} ms", ms_of(whole, n.bpm));
     d.right(x + w, y + 4., 10., &text, MID);
 }
 

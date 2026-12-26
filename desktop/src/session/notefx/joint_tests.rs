@@ -222,6 +222,13 @@ fn bends_and_tunings_reach_a_patch_and_go_on_behind_it() {
             assert!((y - plain).abs() < 0.05, "{ms} ms: {y} for {plain}");
         }
     }
+    // However time is divided.
+    let chain = vec![bend(), through(), through(), Device::new(Kind::Echo)];
+    let plan = plan(chain, &TUNE);
+    let all = heard(&plan, 64, &[]);
+    for step in [333, 5_000, 100_000] {
+        assert!(heard(&plan, step, &[]) == all, "in steps of {step}");
+    }
     let pure = at(vec![third()], 100);
     assert!((pure - 60.).abs() > 0.1);
     for chain in [vec![third(), through()], vec![through(), third()]] {
