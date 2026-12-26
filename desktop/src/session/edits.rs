@@ -348,6 +348,32 @@ impl Session {
         let out = instrument_track(slices.name.clone(), seq, 0, bank)?;
         self.sliced(track, clip, out)
     }
+    /// A sampler track with a zone for every slice, all of one recording, and
+    /// notes that replay the clip. The zones can be moved on from there.
+    pub fn slice_zones(&self, track: usize, clip: usize, cuts: &[u64]) -> Result<Track> {
+        let slices = self.slices(track, clip, cuts)?;
+        let mut patch = Patch::new(Kind::Sampler).with(&[
+            ("play.level", 0.),
+            ("amp_env.attack", 0.),
+            ("amp_env.velocity", 100.),
+            ("voice.count", 64.),
+        ]);
+        let mut whole = Zone::new(slices.name.clone(), 0, slices.len, slices.root);
+        let seconds = slices.len as f64 / RATE as f64;
+        whole.beats = (seconds * slices.seq.bpm as f64 / 60.) as f32;
+        let edges = slices.edges.len();
+        let marks = &slices.edges[1..edges - 1];
+        let trigger = analysis::Trigger::Slice;
+        patch.zones = match marks.is_empty() {
+            true => vec![whole],
+            false => analysis::apart(&whole, marks, slices.root, trigger)?,
+        };
+        let mut seq = slices.seq.clone();
+        seq.play_with(patch);
+        let bank = vec![bank::keep(&slices.source)?];
+        let out = instrument_track(slices.name.clone(), seq, 0, bank)?;
+        self.sliced(track, clip, out)
+    }
     /// As earlier builds made a kit: the recording once, behind the notes of a
     /// one-sample sampler that is cut into pads. Projects have them still.
     #[cfg(test)]
