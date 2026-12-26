@@ -363,16 +363,25 @@ impl Vocoder {
         speed: f64,
         out: &mut [[f32; 2]],
     ) {
-        let (t, mask) = (tables(), self.ring.len() as i64 - 1);
         let speed = speed.clamp(1. / FASTEST, FASTEST);
-        let mut ready = self.ready();
-        for y in out {
+        let mut rest = out;
+        while !rest.is_empty() {
             // Frames that are faster than the last look knew need more of it.
             let need = self.at + REACH as f64 + 2.;
-            if need > ready {
+            if need > self.ready() {
                 self.write(x, view, cuts, set, need);
-                ready = self.ready();
             }
+            let more = ((self.ready() - need) / speed) as usize + 1;
+            let (now, later) = rest.split_at_mut(more.min(rest.len()));
+            self.play(speed, now);
+            rest = later;
+        }
+    }
+    /// Read frames that are all there.
+    fn play(&mut self, speed: f64, out: &mut [[f32; 2]]) {
+        let (t, mask) = (tables(), self.ring.len() as i64 - 1);
+        self.read += out.len() as u32;
+        for y in out {
             let base = self.at.floor();
             let first = base as i64 - REACH as i64 + 1;
             for (k, w) in t.between((self.at - base) as f32).iter().enumerate() {
@@ -381,7 +390,6 @@ impl Vocoder {
                 y[1] += w * f[1];
             }
             self.at += speed;
-            self.read += 1;
         }
     }
 }
