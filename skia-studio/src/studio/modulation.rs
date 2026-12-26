@@ -1669,10 +1669,7 @@ impl Studio {
                 let (id, old) = (m.id, m.kind);
                 let at = Kind::ALL.iter().position(|k| *k == old).unwrap_or(0);
                 let next = Kind::ALL[cycle(at, d, Kind::ALL.len())];
-                self.sway_edit(|all| {
-                    all.retype(id, next);
-                    Ok(())
-                })?;
+                self.sway_change(|s, owner| later::retype(s, owner, id, next))?;
                 self.sway.id = id;
                 self.status = format!("{}: {}", next.name(), next.about());
             }

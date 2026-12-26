@@ -452,6 +452,42 @@ fn voice_control_finds_what_it_is_made_for() -> Result<()> {
     assert_eq!(ids, want.map(|(id, o)| (id.to_string(), o, 1.)));
     Ok(())
 }
+/// Going through the kinds by key gives voice control the same routes, and
+/// takes them away again with it.
+#[test]
+fn voice_control_by_key_finds_the_same_and_leaves_nothing_behind() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    let mut seq = session::Sequence::new(120, 1);
+    let kind = audio::instruments::Kind::Polysynth;
+    seq.play_with(audio::instruments::factory(kind).swap_remove(0));
+    let t = session::sequence::instrument_track("Keys".into(), seq, 0, vec![])?;
+    a.now.session.tracks.insert(0, t);
+    a.now.track = 0;
+    a.tick()?;
+    a.sway_add(Kind::Voicing)?;
+    let routes = |a: &Studio| -> Vec<(Param, u8, f32)> {
+        let all = &list(a)[0].routes;
+        all.iter()
+            .map(|r| (r.to.clone(), r.output, r.amount))
+            .collect()
+    };
+    let by_name = routes(&a);
+    assert_eq!(by_name.len(), 3);
+    // On to the next kind, and back.
+    press(&mut a, "D")?;
+    assert_ne!(list(&a)[0].kind, Kind::Voicing);
+    assert_eq!(routes(&a), []);
+    press(&mut a, "Shift+D")?;
+    assert_eq!((list(&a)[0].kind, routes(&a)), (Kind::Voicing, by_name));
+    // What was assigned or changed by hand is nobody else's to remove.
+    let (id, first) = (list(&a)[0].id, list(&a)[0].routes[0].to.clone());
+    let owner = Owner::Track(0);
+    model::assign(&mut a.now.session, owner, id, 0, &first, 0.5)?;
+    model::assign(&mut a.now.session, owner, id, 0, &Param::Volume, 1.)?;
+    press(&mut a, "D")?;
+    assert_eq!(routes(&a), [(first, 0, 0.5), (Param::Volume, 0, 1.)]);
+    Ok(())
+}
 #[test]
 fn a_sound_says_which_settings_it_moves_on_every_frame() -> Result<()> {
     let mut a = app(Kind::Signal)?;

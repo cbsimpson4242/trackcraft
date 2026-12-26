@@ -7,7 +7,7 @@
 //! is there before anything is made from it, and what cannot be carried over
 //! goes into a report instead of stopping the import. Samples are copied into
 //! the project like any other, so none of these files is needed afterwards.
-use super::{zip::inside, Report};
+use super::Report;
 use crate::{
     audio::instruments::{Kind, Own, Patch, Zone, CHOKES, MAX_ZONES},
     session::{
@@ -28,6 +28,7 @@ mod sfz;
 mod tests;
 
 pub use bundle::{write, EXTENSION};
+#[allow(unused_imports)] // Classic has no page that chooses a program.
 pub use sf2::{programs, Program};
 
 /// Samples and how the sampler plays them.

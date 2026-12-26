@@ -73,17 +73,17 @@ pub(super) fn map(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, area: Area, c: 
     for key in 0..128u8 {
         let kx = mx + key as f32 * kw;
         let held = chosen.is_some_and(|z| (z.low..=z.high).contains(&key));
-        let base = if black(key) { PANEL } else { MID };
+        let base = if black(key) { BLACK_KEY } else { WHITE_KEY };
         let face = if held { mix(base, c, 0.45) } else { base };
         let tall = if black(key) { keys * 0.62 } else { keys };
         d.rect(kx, ky, kw, tall, 0., face);
         if black(key) {
-            d.rect(kx, ky + tall, kw, keys - tall, 0., MID);
+            d.rect(kx, ky + tall, kw, keys - tall, 0., WHITE_KEY);
         }
     }
     for key in (0..128u8).step_by(12).filter(|_| kw * 12. > 30.) {
         let kx = mx + key as f32 * kw;
-        d.text(kx + 2., ky + keys - 6., 9., &key_name(key), INK);
+        d.text(kx + 2., ky + keys - 6., 9., &key_name(key), INK_KEY);
     }
     d.hit(act(Part::Keys), mx, ky, mw, keys);
     if let Some(z) = chosen {

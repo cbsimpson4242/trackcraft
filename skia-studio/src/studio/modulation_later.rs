@@ -143,19 +143,56 @@ pub(super) fn feed(kind: Kind, label: &str) -> Option<usize> {
     kind.feeds().iter().position(|f| *f == label)
 }
 
-/// Let voice control move what it is made for, as far as the instrument of the
-/// track has it.
-pub(super) fn steer(s: &mut Session, owner: Owner, id: u16) -> Result<()> {
+/// What voice control is made for, as far as the instrument of the track has it.
+fn helm(s: &Session, owner: Owner) -> Vec<(u8, Param)> {
     let known = auto::list(s, owner);
-    for (output, ends) in [
-        (0, &["voice.mode"][..]),
+    let of = |(output, ends): (u8, &[&str])| {
+        let mine = |p: &&Param| matches!(p, Param::Patch { id, .. } if ends.contains(&id.as_str()));
+        Some((output, known.iter().find(mine)?.clone()))
+    };
+    let all: [(u8, &[&str]); 3] = [
+        (0, &["voice.mode"]),
         (1, &["voice.glide"]),
         (2, &["unison.detune", "voice.detune"]),
-    ] {
-        let mine = |p: &&Param| matches!(p, Param::Patch { id, .. } if ends.contains(&id.as_str()));
-        if let Some(to) = known.iter().find(mine) {
-            model::assign(s, owner, id, output, to, 1.)?;
+    ];
+    all.into_iter().filter_map(of).collect()
+}
+/// Let voice control move that. What it moves already stays as it is.
+pub(super) fn steer(s: &mut Session, owner: Owner, id: u16) -> Result<()> {
+    for (output, to) in helm(s, owner) {
+        let all = model::all(s, owner).context(NONE)?;
+        let m = all.get(id).context(NONE)?;
+        if !m.routes.iter().any(|r| (r.output, &r.to) == (output, &to)) {
+            model::assign(s, owner, id, output, &to, 1.)?;
         }
+    }
+    Ok(())
+}
+/// Take away what `steer` has added, for another kind that comes in its place.
+/// Routes that somebody has changed since stay.
+fn unsteer(s: &mut Session, owner: Owner, id: u16) -> Result<()> {
+    let helm = helm(s, owner);
+    let all = model::all_mut(s, owner).context(NONE)?;
+    let added = |r: &&model::Route| {
+        r.on && r.amount == 1. && helm.iter().any(|h| (h.0, &h.1) == (r.output, &r.to))
+    };
+    let m = all.get(id).context(NONE)?;
+    let gone: Vec<u16> = m.routes.iter().filter(added).map(|r| r.id).collect();
+    for route in gone {
+        all.disconnect(id, route);
+    }
+    Ok(())
+}
+/// Make a modulator another kind, with the routes that belong to it.
+pub(super) fn retype(s: &mut Session, owner: Owner, id: u16, kind: Kind) -> Result<()> {
+    let all = model::all(s, owner).context(NONE)?;
+    let old = all.get(id).context(NONE)?.kind;
+    if old == Kind::Voicing && kind != old {
+        unsteer(s, owner, id)?;
+    }
+    model::all_mut(s, owner).context(NONE)?.retype(id, kind);
+    if kind == Kind::Voicing && kind != old {
+        steer(s, owner, id)?;
     }
     Ok(())
 }

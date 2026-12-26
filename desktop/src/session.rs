@@ -24,10 +24,10 @@ pub mod elastic;
 pub mod expression;
 #[allow(dead_code)] // Classic shows no folders.
 pub mod folders;
-#[allow(dead_code)] // Classic plays plug-ins but has no pages for them.
-pub mod hosted;
 #[allow(dead_code)] // Classic plays them but has no page for them.
 pub mod globals;
+#[allow(dead_code)] // Classic plays plug-ins but has no pages for them.
+pub mod hosted;
 pub mod interchange;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
