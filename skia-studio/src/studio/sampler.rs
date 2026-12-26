@@ -9,7 +9,10 @@
 //! a copy of the instrument, and lands in the project as one step.
 use super::*;
 use crate::{
-    audio::instruments::{percussion, Own, Way, CHOKES, MUTE, SOLO, UNCHOKED},
+    audio::{
+        automation::{self as auto, Owner, Param},
+        instruments::{percussion, Own, Way, CHOKES, MUTE, SOLO, UNCHOKED},
+    },
     session::{
         analysis::{self, Cuts, Pitch, Trigger},
         decode,
@@ -815,6 +818,25 @@ impl Studio {
     pub(super) fn more_target(&self, s: Shown<'_>, i: usize) -> Option<usize> {
         let k = STRIP.get(i.checked_sub(1)?)?.0;
         (s.page == Page::Mixer).then(|| crate::audio::instruments::pad_place(s.pad, k))
+    }
+
+    /// The setting behind a part of a pad's strip, for modulators.
+    pub(in crate::studio) fn more_param(&self, part: Part) -> Option<(Owner, Param)> {
+        let Part::Strip(pad, fader) = part else {
+            return None;
+        };
+        let k = match fader {
+            Fader::Name => return None,
+            Fader::Level => 7,
+            Fader::Pan => 8,
+            Fader::Mute => MUTE,
+            Fader::Solo => SOLO,
+        };
+        let kind = self.inst()?.patch.kind;
+        let at = crate::audio::instruments::pad_place(pad as usize, k);
+        let id = kind.layout().id(at);
+        let (owner, param) = (Owner::Track(self.now.track), Param::Patch { kind, id });
+        auto::info(&self.now.session, owner, &param).map(|_| (owner, param))
     }
 
     // ---------------------------------------------------- what zones can do

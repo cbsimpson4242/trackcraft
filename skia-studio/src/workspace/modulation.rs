@@ -6,6 +6,7 @@ use crate::{
     studio::{
         mixer::Part as Lane,
         modulation::{forecast, hue, Chip, Mark, Part, Way, STRIP},
+        sampler::{Fader, Part as Picture},
     },
 };
 
@@ -491,6 +492,20 @@ pub(super) fn page_marks(d: &mut Draw<'_>, v: &View<'_>, first: usize) {
                 bar_marks(d, &m, v.playing, h.x + 4., h.y + h.h - 1., h.w - 8.);
             }
             Action::Mute(_) | Action::Strip(Lane::Mute(_)) => {}
+            // The same on the strip of a pad, as it is laid out in `mixer`.
+            Action::Sampler(Picture::Strip(_, part)) => match part {
+                Fader::Level => {
+                    let x = h.x + h.w - 8.;
+                    fader_marks(d, &m, v.playing, x, h.y + 4., h.h - 8.)
+                }
+                Fader::Pan => {
+                    if let Some(c) = m.open {
+                        d.rect(h.x + 4., h.y + h.h, h.w - 8., 1., 0., mix(WELL, c, 0.65));
+                    }
+                    bar_marks(d, &m, v.playing, h.x + 4., h.y + h.h - 1., h.w - 8.);
+                }
+                _ => {}
+            },
             _ => {
                 if let Some(c) = m.open {
                     let c = mix(WELL, c, 0.8);
@@ -620,7 +635,13 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
                             Kind::Macro | Kind::Global | Kind::Select => String::new(),
                             _ => "Play to see it move".to_string(),
                         };
-                        d.center((l + r) / 2., (t + b) / 2., 11., &text, DIM);
+                        // Above the line in the middle, if there is one.
+                        let y = if both {
+                            (t + up(0.)) / 2.
+                        } else {
+                            (t + b) / 2.
+                        };
+                        d.center((l + r) / 2., y, 11., &text, DIM);
                     } else {
                         let step = pw / 239.;
                         let place = |(i, v): (usize, &f32)| (r - (n - 1 - i) as f32 * step, up(*v));

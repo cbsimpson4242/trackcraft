@@ -541,6 +541,44 @@ fn the_pad_mixer_sets_levels_places_mutes_and_solos() -> Result<()> {
     Ok(())
 }
 
+/// While a modulator is being assigned, the strips take it by a drag, and are
+/// themselves again afterwards.
+#[test]
+fn strips_of_pads_take_modulators() -> Result<()> {
+    use crate::audio::{automation::Param, modulation::Kind as Mover};
+    let mut a = studio(Kind::Drums)?;
+    open(&mut a, Page::Mixer);
+    a.refresh_tools(740.);
+    a.tick()?;
+    a.sway_add(Mover::Adsr)?;
+    place(&mut a, Part::Strip(0, Fader::Level), 0., 0., 50., 100.);
+    place(&mut a, Part::Strip(0, Fader::Pan), 60., 0., 50., 10.);
+    let level = pad_place(0, 7);
+    let before = patch(&a).at(level);
+    a.sway.assign = true;
+    for (x, id) in [(20., "pad01.gain"), (80., "pad01.pan")] {
+        a.press(x, 5.)?;
+        a.motion(x + 31., 5.);
+        a.release()?;
+        let m = a.sway_chosen().context("none")?;
+        let r = m.routes.last().context("no route")?;
+        let to = Param::Patch {
+            kind: Kind::Drums,
+            id: id.into(),
+        };
+        assert_eq!((&r.to, r.amount), (&to, 0.2));
+    }
+    assert_eq!(patch(&a).at(level), before);
+    let mark = a.sway_mark(Action::Sampler(Part::Strip(0, Fader::Level)));
+    assert_eq!(mark.context("no mark")?.ways.len(), 1);
+    a.sway.assign = false;
+    a.press(20., 50.)?;
+    a.motion(20., 60.);
+    a.release()?;
+    assert!(patch(&a).at(level) < before);
+    Ok(())
+}
+
 #[test]
 fn pads_step_through_engines_and_drum_voices() -> Result<()> {
     let mut a = studio(Kind::Drums)?;

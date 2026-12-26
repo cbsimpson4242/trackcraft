@@ -648,6 +648,9 @@ impl Studio {
                 return None;
             }
         }
+        if let Action::Sampler(part) = a {
+            return self.more_param(part);
+        }
         self.parameter(a)
     }
     /// Why the chosen modulator cannot move a parameter.
@@ -1172,6 +1175,14 @@ impl Studio {
                 None => none(),
             };
             let value = match (param, label) {
+                (Some(i), "Knob") if m.kind == Kind::Global => {
+                    // With the name it was given, if it was.
+                    let (knob, plain) = (m.param(i) as usize, specs[i].show(m.param(i)));
+                    match s.globals.name(knob) {
+                        name if name == format!("Knob {plain}") => plain,
+                        name => format!("{plain}, {name}"),
+                    }
+                }
                 (Some(i), _) => specs[i].show(m.param(i)),
                 (_, "Position") => {
                     let knob = Param::Global(m.param(0) as u8);

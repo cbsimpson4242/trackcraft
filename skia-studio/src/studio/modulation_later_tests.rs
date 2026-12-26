@@ -247,6 +247,7 @@ fn a_knob_of_the_project_is_turned_named_mapped_and_written() -> Result<()> {
         .unwrap()
         .label();
     assert!(label.contains("Tension"), "{label}");
+    assert_eq!(value(&a, "Knob"), "1, Tension");
     // The control on the page is that knob, for curves and controllers.
     a.panel.focus = Some(at(&a, SET, "Position"));
     assert_eq!(a.focused(), Some((Owner::PROJECT, knob.clone())));
