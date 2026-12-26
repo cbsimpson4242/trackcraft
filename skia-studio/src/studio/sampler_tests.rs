@@ -284,6 +284,66 @@ fn the_waveform_takes_markers_from_keys_and_from_the_pointer() -> Result<()> {
     Ok(())
 }
 
+/// The row of modulators lies under these pages. Both have all of their keys.
+#[test]
+fn pictures_and_their_modulators_are_used_by_keys_together() -> Result<()> {
+    use crate::{audio::modulation::Kind as Mover, studio::keymap::Chord};
+    let dir = tempfile::tempdir()?;
+    let mut a = studio(Kind::Sampler)?;
+    a.offer(&file(dir.path(), "a.wav", &tone(57., 48_000))?)?;
+    finish(&mut a)?;
+    let press = |a: &mut Studio, key: &str| -> Result<()> {
+        a.key(Chord::parse(key).unwrap(), false)?;
+        a.refresh_tools(740.);
+        a.tick()
+    };
+    for page in [Page::Map, Page::Wave] {
+        open(&mut a, page);
+        a.refresh_tools(740.);
+        a.tick()?;
+        assert!(a.sway_strip() && a.more_shown() == Some(page));
+        press(&mut a, "Shift+U")?;
+        press(&mut a, "Shift+U")?;
+        press(&mut a, "D")?;
+        let row = a.sway_chips();
+        let ids: Vec<_> = row.iter().map(|c| c.id).collect();
+        assert_eq!(a.sway_name(), Kind::Sampler.name());
+        let n = ids.len();
+        assert!(row[n - 1].chosen && !row[n - 1].title.contains("LFO"));
+        press(&mut a, "[")?;
+        assert!(a.sway_chips()[n - 2].chosen);
+        press(&mut a, "]")?;
+        assert!(a.sway_chips()[n - 1].chosen);
+        press(&mut a, "Shift+]")?;
+        assert_ne!(a.sway_name(), Kind::Sampler.name());
+        press(&mut a, "Shift+[")?;
+        press(&mut a, "Ctrl+Shift+U")?;
+        assert_eq!(a.sway_chips().len(), n - 1);
+    }
+    // The loop has the same letters as the zone itself, with Shift.
+    let z = |a: &Studio| patch(a).zones[0].clone();
+    a.midi.inst.more.snap = false;
+    for (key, at) in [
+        ("Shift+S", 12_000),
+        ("Shift+E", 40_000),
+        ("S", 3_000),
+        ("E", 44_000),
+    ] {
+        a.midi.inst.more.cursor = at;
+        press(&mut a, key)?;
+    }
+    let z = z(&a);
+    assert_eq!((z.start, z.end), (3_000, 44_000));
+    assert_eq!(z.repeat, Some((12_000, 40_000)));
+    // Assigned from here to where the playhead is, by keys alone.
+    a.sway_add(Mover::Drawn)?;
+    press(&mut a, "U")?;
+    assert!(a.sway.assign);
+    press(&mut a, "Esc")?;
+    assert!(!a.sway.assign && a.more_shown() == Some(Page::Wave));
+    Ok(())
+}
+
 #[test]
 fn a_loop_is_cut_laid_on_keys_and_written_as_notes() -> Result<()> {
     let dir = tempfile::tempdir()?;

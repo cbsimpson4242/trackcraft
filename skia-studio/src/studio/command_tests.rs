@@ -903,6 +903,28 @@ fn registry_is_complete_and_free_of_clashes() {
     assert!(QUICK.iter().all(|id| reg.find(id).is_some()));
 }
 
+/// The row of modulators is under pages that have keys of their own. Whatever
+/// it does stays in reach there, as no page takes one of its keys.
+#[test]
+fn no_page_takes_a_key_of_its_modulators() {
+    let list = &registry().list;
+    let of = |context: Context| list.iter().filter(move |c| c.context == context);
+    for page in [
+        Context::Mixer,
+        Context::Device,
+        Context::Devices,
+        Context::Canvas,
+        Context::ZoneMap,
+        Context::Sample,
+        Context::Drawn,
+    ] {
+        for (a, b) in of(page).flat_map(|a| of(Context::Modulators).map(move |b| (a, b))) {
+            let mut keys = a.defaults.iter().filter(|k| b.defaults.contains(k));
+            let same = keys.next();
+            assert!(same.is_none(), "{:?} is {} and {}", same, a.id, b.id);
+        }
+    }
+}
 #[test]
 fn chords_read_back_and_shorten() {
     for (text, key, mods) in [

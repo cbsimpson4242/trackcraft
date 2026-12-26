@@ -57,6 +57,8 @@ pub enum Context {
     Mixer,
     /// The row of modulators under a page.
     Modulators,
+    /// The page of one modulator, where its curve can be drawn.
+    Drawn,
     /// Knobs while a modulator is being assigned to them.
     Assigning,
     /// The sampler's zones over keys and velocities, and the sample of one.
@@ -88,6 +90,7 @@ impl Context {
             Self::Inspector => "Inspector",
             Self::Mixer => "Mixer",
             Self::Modulators => "Pages with modulators",
+            Self::Drawn => "Page of a modulator",
             Self::Assigning => "Assigning a modulator",
             Self::ZoneMap => "Zone map",
             Self::Sample => "Waveform of a sample",
@@ -114,6 +117,7 @@ impl Context {
             Self::Inspector => "Give the inspector the keys first",
             Self::Mixer => "Open the mixer first",
             Self::Modulators => "Open a page of a device or track first",
+            Self::Drawn => "Open the page of a modulator first",
             Self::Assigning => "Assign a modulator first",
             Self::ZoneMap => "Open the zone map of a sampler first",
             Self::Sample => "Open the waveform page of a sampler first",
@@ -1311,8 +1315,6 @@ fn modulators(r: &mut Rows) {
     key!("modulator.earlier", ["Alt+Shift+["], "Move modulator earlier", "Move the chosen modulator to the left in its row", Sway::Move(-1));
     key!("modulator.power", ["Alt+U"], "Modulator on or off", "Stop the chosen modulator, or let it move again", Sway::Power);
     key!("modulator.output", ["Ctrl+U"], "Next value of modulator", "Assign the next value of a modulator that gives several", Sway::Output);
-    key!("modulator.point-add", ["N"], "Add point to drawn curve", "Add a point behind the chosen one of a drawn modulator", Sway::Point(true));
-    key!("modulator.point-remove", ["Alt+Shift+U"], "Remove point of drawn curve", "Take the chosen point of a drawn modulator away", Sway::Point(false));
     r.add("modulator.name-knob", &[], "Name project knob", "Name the knob of the project that this modulator reads", Call(Studio::sway_knob_ask)).when(Studio::sway_knob_refusal);
     for kind in crate::audio::modulation::Kind::ALL {
         // One action for each kind, to be found by name.
@@ -1322,6 +1324,11 @@ fn modulators(r: &mut Rows) {
         row.name = format!("Add modulator: {}", kind.name()).into();
     }
     key!("modulator.remove", ["Ctrl+Shift+U"], "Remove modulator", "Delete the chosen modulator and its routes", Sway::Remove);
+    // Where a curve is on show, and nowhere else: N is taken in the mixer and on
+    // the patch canvas, which have the row as well.
+    r.section("Drawing a modulator", Context::Drawn, 0);
+    key!("modulator.point-add", ["N"], "Add point to drawn curve", "Add a point behind the chosen one of a drawn modulator", Sway::Point(true));
+    key!("modulator.point-remove", ["Alt+Shift+U"], "Remove point of drawn curve", "Take the chosen point of a drawn modulator away", Sway::Point(false));
     r.section("Assigning a modulator", Context::Assigning, 0);
     key!("modulator.target-next", ["Tab"], "Next knob to modulate", "Go to the next knob that can be modulated", Sway::Target(1)).repeats();
     key!("modulator.target-previous", ["Shift+Tab"], "Previous knob to modulate", "Go to the knob before", Sway::Target(-1)).repeats();
@@ -1408,8 +1415,8 @@ fn sampler(r: &mut Rows) {
     r.add("sample.previous-marker", &[","], "Previous marker of the sample", "Choose the marker before", Call(|a| a.more_key(K::Pick(-1)))).repeats();
     r.add("sample.start", &["S"], "Start here", "The zone starts to play at the cursor", Call(|a| a.more_key(K::Put(Mark::Start))));
     r.add("sample.end", &["E"], "End here", "The zone ends at the cursor", Call(|a| a.more_key(K::Put(Mark::End))));
-    r.add("sample.loop-start", &["["], "Loop from here", "The loop begins at the cursor", Call(|a| a.more_key(K::Put(Mark::LoopStart))));
-    r.add("sample.loop-end", &["]"], "Loop to here", "The loop ends at the cursor", Call(|a| a.more_key(K::Put(Mark::LoopEnd))));
+    r.add("sample.loop-start", &["Shift+S"], "Loop from here", "The loop begins at the cursor", Call(|a| a.more_key(K::Put(Mark::LoopStart))));
+    r.add("sample.loop-end", &["Shift+E"], "Loop to here", "The loop ends at the cursor", Call(|a| a.more_key(K::Put(Mark::LoopEnd))));
     r.add("sample.fade", &["F"], "Crossfade from here", "The end of the loop starts to blend into its beginning at the cursor", Call(|a| a.more_key(K::Put(Mark::Fade))));
     r.add("sample.loop", &["B"], "Loop mode", "No loop, one way round, or back and forth", Call(|a| a.more_key(K::Turns)));
     r.add("sample.find-loop", &["W"], "Find a loop", "Look for ends that fit together", Call(|a| a.more_key(K::FindLoop)));
@@ -1688,6 +1695,7 @@ impl Studio {
                 _ => Some(Context::Sample),
             },
             Page::Devices => Some(Context::Devices),
+            Page::Tools(modulation::PAGE) if self.sway_strip() => Some(Context::Drawn),
             _ if self.patch_ready() => Some(Context::Canvas),
             _ => None,
         };
