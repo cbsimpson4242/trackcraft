@@ -1077,6 +1077,8 @@ pub(super) fn module_card(
             d.center(cx, y + h - 32., 9., &label, DIM);
             let value = fit(d, &specs[n].show(m.params[n]), 11., each - 6.);
             d.center(cx, y + h - 19., 11., &value, if on { TEXT } else { MID });
+            let place = (x + 10. + each * i as f32 + 2., y + h - 40., each - 4., 32.);
+            modulation::card_marks(d, v, (index, n), place);
         }
     }
 }

@@ -480,7 +480,7 @@ fn every_setting_of_every_instrument_has_an_address() -> Result<()> {
             let quiet = pad.is_some_and(|n| {
                 let pad = n.parse::<usize>().unwrap() - 1;
                 patch.pad_name(pad).is_none() || {
-                    let knob = ["a", "b", "c", "d"]
+                    let knob = ["a", "b", "c", "d", "e", "f"]
                         .iter()
                         .position(|k| layout.id(i).ends_with(&format!(".{k}")));
                     knob.is_some_and(|k| patch.pad_knobs(pad)[k] == "-")
@@ -553,6 +553,7 @@ fn moving_settings_reach_stored_and_live_notes_alike() -> Result<()> {
             Kind::Organ => &["low.bar8", "speaker.depth"],
             Kind::Sampler => &["filter.cutoff", "play.tune"],
             Kind::Drums => &["pad01.tune", "pad03.pan", "kit.level"],
+            Kind::Drum => &["out.pan", "out.level"],
         };
         let known: Vec<Param> = automation::list(&s, owner);
         let mut params: Vec<Param> = known

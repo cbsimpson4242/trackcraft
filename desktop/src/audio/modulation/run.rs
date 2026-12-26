@@ -11,14 +11,17 @@
 //! Only its own track writes a tide, and what it needs of other tracks came
 //! with the block before. Nothing here allocates or waits while it runs.
 use super::{
+    cues::{Log, Mouth, Roll},
     follow::{Ear, Listener},
-    kernel::{Moment, State, Struck},
+    kernel::{Moment, State, Struck, Tag},
+    kinds::{FEEDS, OUTS},
+    rush::{self, Reach, Waves},
     voices::Seat,
-    Home, Kind, Modulators, Part, AMOUNT,
+    Home, Kind, Modulator, Modulators, Part, AMOUNT,
 };
 use crate::{
     audio::{
-        automation::{self, Line, Owner, Param, Visit, TICK},
+        automation::{self, Data, Line, Owner, Param, Visit, TICK},
         instruments::Lane,
         notes::Touch,
         sound::Spec,
@@ -48,7 +51,14 @@ pub(super) struct Unit {
     /// Its settings among all of them.
     pub first: usize,
     pub count: usize,
-    pub inputs: [Option<(u16, u8)>; 2],
+    /// The first of its values among all of them.
+    pub out: usize,
+    pub outs: usize,
+    /// It takes others in, so it is worked out where all are looked at.
+    pub fed: bool,
+    /// Where its sound is kept frame by frame.
+    pub lane: Option<u16>,
+    pub inputs: [Option<(u16, u8)>; FEEDS],
     /// Every note has one of its own.
     pub noted: bool,
     /// Routes lead to its settings.
@@ -65,6 +75,9 @@ pub(super) struct Wire {
     /// What moves its amount.
     pub wires: Vec<u16>,
     pub noted: bool,
+    /// It moves its target on every frame. Then only its amount is worked out
+    /// on ticks.
+    pub quick: Option<Reach>,
     route: u16,
 }
 #[derive(Clone, Copy)]
@@ -76,6 +89,8 @@ pub(super) enum Step {
 pub(super) struct Target {
     pub param: Param,
     pub wires: Vec<u16>,
+    /// The same for those that move it on every frame.
+    pub quick: Vec<u16>,
     /// Every voice works it out for itself.
     pub seat: Option<Seat>,
 }
@@ -94,6 +109,31 @@ pub struct Plan {
     pub(super) bases: Vec<usize>,
     /// Resting values of every setting and amount, 0 to 1.
     pub(super) rest: Vec<f32>,
+    /// Values that all units give together.
+    values: usize,
+    /// Routes that move the lines of a track on every frame.
+    quick: Vec<u16>,
+    lanes: usize,
+    /// Somebody asks which note of a track one is.
+    tagged: bool,
+}
+/// The settings of a modulator as they are used. One that swings along with its
+/// track or the song has its swing from there.
+fn settled(s: &Session, lane: Option<&crate::session::Lane>, m: &Modulator) -> Vec<f32> {
+    let mut p = m.params.clone();
+    if m.kind == Kind::Swung {
+        let groove = &s.play.groove;
+        match m.param(5) as usize {
+            1 => (p[3], p[4]) = (lane.map_or(0., |l| l.swing as f32 / 100.), 0.),
+            2 => {
+                let on = groove.on && groove.shuffle > 0;
+                p[3] = if on { groove.shuffle as f32 / 100. } else { 0. };
+                p[4] = f32::from(groove.rate >= 240);
+            }
+            _ => {}
+        }
+    }
+    p
 }
 impl Plan {
     /// None if nothing is switched on. `alone` has every setting of an
@@ -134,6 +174,10 @@ impl Plan {
             gives: vec![],
             bases: vec![],
             rest: vec![],
+            values: 0,
+            quick: vec![],
+            lanes: 0,
+            tagged: false,
         };
         let mut place = vec![None; all.list.len()];
         let order = all.order()?;
@@ -150,8 +194,23 @@ impl Plan {
                 let x = x?;
                 Some((place[all.index(x.modulator)?]?, x.output))
             };
-            let inputs = m.inputs.map(input);
+            let inputs = std::array::from_fn(|k| input(m.input(k)));
+            let outs = m.kind.outputs().len();
+            let lane_of = (m.kind == Kind::Signal).then(|| {
+                out.lanes += 1;
+                out.lanes as u16 - 1
+            });
+            out.values += outs;
+            out.tagged |= matches!(
+                m.kind,
+                Kind::Sets | Kind::Count | Kind::Channel | Kind::Voice | Kind::Toggle
+            ) || m.kind == Kind::Voicing;
+            let params = settled(s, lane, m);
             out.units.push(Unit {
+                out: out.values - outs,
+                outs,
+                fed: !m.kind.feeds().is_empty(),
+                lane: lane_of,
                 id: m.id,
                 kind: m.kind,
                 place: i,
@@ -162,7 +221,7 @@ impl Plan {
                 noted: m.noted(),
                 moved: false,
             });
-            for (v, spec) in m.params.iter().zip(m.kind.specs()) {
+            for (v, spec) in params.iter().zip(m.kind.specs()) {
                 out.settings.push(Setting {
                     spec,
                     wires: vec![],
@@ -178,12 +237,15 @@ impl Plan {
                     .iter()
                     .map(|r| {
                         let from = from.filter(|_| r.on && known(&r.to))?;
+                        let quick = m.kind == Kind::Signal;
+                        let quick = quick.then(|| rush::reach(lane, &r.to)).flatten();
                         out.wires.push(Wire {
                             from,
                             output: r.output,
                             to: r.to.clone(),
                             wires: vec![],
                             noted: false,
+                            quick,
                             route: r.id,
                         });
                         out.rest.push(AMOUNT.norm(r.amount));
@@ -204,7 +266,7 @@ impl Plan {
                     let input = unit.inputs.iter().flatten();
                     let fed = input.clone().any(|x| out.units[x.0 as usize].noted);
                     // A follower hears the whole device, whoever moves it.
-                    let whole = unit.kind == Kind::Follower;
+                    let whole = unit.kind.whole();
                     out.units[u as usize].noted |= !whole && (noted || fed);
                     out.order.push(Step::Unit(u));
                 }
@@ -236,14 +298,22 @@ impl Plan {
                                 out.wires[j as usize].wires.push(w);
                             }
                         }
-                        param => match out.targets.iter_mut().find(|t| t.param == param) {
-                            Some(t) => t.wires.push(w),
-                            None => out.targets.push(Target {
-                                param,
-                                wires: vec![w],
-                                seat: None,
-                            }),
-                        },
+                        param => {
+                            let quick = out.wires[w as usize].quick.is_some();
+                            let mut known = out.targets.iter();
+                            let at = known.position(|t| t.param == param);
+                            let at = at.unwrap_or_else(|| {
+                                out.targets.push(Target {
+                                    param,
+                                    wires: vec![],
+                                    quick: vec![],
+                                    seat: None,
+                                });
+                                out.targets.len() - 1
+                            });
+                            let t = &mut out.targets[at];
+                            if quick { &mut t.quick } else { &mut t.wires }.push(w);
+                        }
                     }
                 }
             }
@@ -255,19 +325,27 @@ impl Plan {
         if let Some(l) = lane.filter(|_| voiced) {
             out.share(l, alone);
         }
+        let wires = 0..out.wires.len() as u16;
+        let line = |w: &u16| out.wires[*w as usize].quick == Some(Reach::Line);
+        out.quick = wires.filter(line).collect();
         Some(out)
     }
     /// Work out what each voice has to do for itself.
     fn share(&mut self, l: &crate::session::Lane, alone: bool) {
         let mut needed = vec![false; self.wires.len()];
         for t in &mut self.targets {
-            let noted = t.wires.iter().any(|w| self.wires[*w as usize].noted);
-            let always = alone || matches!(t.param, Param::Voice(_));
+            let mut all = t.wires.iter().chain(&t.quick);
+            let noted = all.any(|w| self.wires[*w as usize].noted);
+            // Single frames only reach the voices.
+            let own = |w: &u16| self.wires[*w as usize].quick != Some(Reach::Line);
+            let quick = t.quick.iter().any(own);
+            let always = alone || quick || matches!(t.param, Param::Voice(_));
             t.seat = Seat::of(&t.param)
                 .filter(|_| noted || always)
                 .and_then(|seat| seat.within(l, &t.param));
             if t.seat.is_some() {
-                t.wires.iter().for_each(|w| needed[*w as usize] = true);
+                let all = t.wires.iter().chain(&t.quick);
+                all.for_each(|w| needed[*w as usize] = true);
             }
         }
         // Back from there, to everything of a note that leads to it.
@@ -288,7 +366,7 @@ impl Plan {
                     let from = wire.from as usize;
                     if self.units[from].noted {
                         units[from] = true;
-                    } else {
+                    } else if wire.quick.is_none() {
                         outs[from] = true;
                     }
                     for w in &wire.wires {
@@ -337,12 +415,29 @@ impl Plan {
     /// Values in one tick of a tide: every target, and what voices take from
     /// their track.
     fn width(&self) -> usize {
-        self.targets.len() + self.outs.len() * 2 + self.gives.len() + self.bases.len()
+        self.quicks() + self.quick.len()
+    }
+    /// The first place of the amounts that act on every frame.
+    fn quicks(&self) -> usize {
+        let outs = self.outs.iter().map(|n| self.units[*n as usize].outs);
+        self.targets.len() + outs.sum::<usize>() + self.gives.len() + self.bases.len()
     }
     /// The place of a parameter in a tide.
     pub fn slot(&self, param: &Param) -> Option<usize> {
         let free = |t: &Target| t.param == *param && t.seat.is_none();
         self.targets.iter().position(free)
+    }
+    /// The lanes that move a target on every frame, with the places of their
+    /// amounts.
+    fn quick_of(&self, target: usize) -> Arc<[(usize, usize)]> {
+        let first = self.quicks();
+        let all = self.targets[target].quick.iter();
+        let all = all.filter_map(|w| {
+            let at = self.quick.iter().position(|x| x == w)?;
+            let unit = &self.units[self.wires[*w as usize].from as usize];
+            Some((unit.lane? as usize, first + at))
+        });
+        all.collect()
     }
     fn base(&self, param: &Param) -> Option<usize> {
         match param {
@@ -364,6 +459,11 @@ impl Plan {
             _ => None,
         }
     }
+    /// The place of a value of a unit among all of them.
+    fn value(&self, unit: u16, output: u8) -> usize {
+        let u = &self.units[unit as usize];
+        u.out + (output as usize).min(u.outs - 1)
+    }
     /// How far one unit can go beyond a full swing.
     pub(super) fn most(&self, w: u16) -> f32 {
         let wire = &self.wires[w as usize];
@@ -384,7 +484,8 @@ impl Plan {
 #[derive(Clone)]
 pub(super) struct Cells {
     pub states: Vec<State>,
-    pub outs: Vec<[f32; 2]>,
+    /// Of all units one behind the other.
+    pub outs: Vec<f32>,
     pub gives: Vec<f32>,
     /// Settings and amounts as the knob or curve has them, 0 to 1.
     pub bases: Vec<f32>,
@@ -398,7 +499,7 @@ impl Cells {
     pub fn new(plan: &Plan) -> Self {
         Self {
             states: vec![State::default(); plan.units.len()],
-            outs: vec![[0.; 2]; plan.units.len()],
+            outs: vec![0.; plan.values],
             gives: vec![0.; plan.wires.len()],
             bases: plan.rest.clone(),
             norms: vec![f32::NAN; plan.settings.len()],
@@ -444,16 +545,22 @@ impl Cells {
                     self.settle(plan, n as usize);
                     let p = &self.plain[u.first..u.first + u.count];
                     let state = &mut self.states[n as usize];
+                    let input =
+                        |x: Option<(u16, u8)>| x.map_or(0., |(i, o)| self.outs[plan.value(i, o)]);
                     if u.kind == Kind::Maths {
-                        let input = |x: Option<(u16, u8)>| {
-                            x.map_or(0., |(i, o)| self.outs[i as usize][o as usize & 1])
-                        };
-                        let x = state.combine(p, u.inputs.map(input), since);
-                        self.outs[n as usize] = [x.clamp(-16., 16.), 0.];
+                        let two = [input(u.inputs[0]), input(u.inputs[1])];
+                        let x = state.combine(p, two, since);
+                        self.outs[u.out] = x.clamp(-16., 16.);
                         continue;
                     }
                     state.advance(u.kind, p, now, dt, &[]);
-                    self.outs[n as usize] = state.read(u.kind, p, now, u.seed);
+                    if u.fed {
+                        let x = u.inputs.map(input);
+                        let wired = u.inputs.map(|x| x.is_some());
+                        state.join(u.kind, p, &x, wired, now, u.seed);
+                    }
+                    let out = &mut self.outs[u.out..u.out + u.outs];
+                    state.give(u.kind, p, now, u.seed, out);
                 }
                 Step::Wire(n) => {
                     let w = &plan.wires[n as usize];
@@ -462,8 +569,10 @@ impl Cells {
                         a += self.gives[*x as usize];
                     }
                     let amount = a.clamp(0., 1.) * 2. - 1.;
-                    self.gives[n as usize] =
-                        self.outs[w.from as usize][w.output as usize & 1] * amount;
+                    self.gives[n as usize] = match w.quick {
+                        Some(_) => amount,
+                        None => self.outs[plan.value(w.from, w.output)] * amount,
+                    };
                 }
             }
         }
@@ -484,6 +593,10 @@ impl Cells {
     /// A key goes down, or the last one comes up.
     pub fn strike(&mut self, plan: &Plan, steps: &[Step], note: &Struck) {
         self.each(plan, steps, |s, u, p| s.strike(u.kind, p, note, u.seed));
+    }
+    /// What is known about the note besides.
+    pub fn tell(&mut self, tag: Tag) {
+        self.states.iter_mut().for_each(|s| s.tell(tag));
     }
     pub fn lift(&mut self, plan: &Plan, steps: &[Step], speed: Option<f32>) {
         self.each(plan, steps, |s, u, p| s.lift(u.kind, p, speed));
@@ -511,9 +624,12 @@ pub struct Tide {
     width: usize,
     first: AtomicI64,
     last: AtomicI64,
+    pub(super) waves: Waves,
+    pub(super) log: Log,
 }
 impl Tide {
-    fn new(width: usize, frames: usize) -> Self {
+    fn new(plan: &Plan, frames: usize) -> Self {
+        let width = plan.width();
         let ticks =
             (frames.div_ceil(TICK as usize) + 4 * BLOCK / TICK as usize).next_power_of_two();
         Self {
@@ -522,6 +638,8 @@ impl Tide {
             width,
             first: AtomicI64::new(0),
             last: AtomicI64::new(0),
+            waves: Waves::new(plan.lanes, frames),
+            log: Log::new(plan.tagged),
         }
     }
     fn place(&self, tick: i64) -> usize {
@@ -564,24 +682,43 @@ impl Tide {
 #[derive(Clone)]
 pub struct Sway {
     tide: Arc<Tide>,
-    slot: usize,
+    /// None if voices take care of all but single frames.
+    slot: Option<usize>,
+    /// Sounds that move it on every frame, each with the place of its amount.
+    quick: Option<Arc<[(usize, usize)]>>,
     /// The tick that was read last, with the values around it.
     near: (i64, f32, f32),
 }
 impl Sway {
     pub fn at(&self, frame: i64) -> f32 {
-        self.tide.at(self.slot, frame)
+        let slow = self.slot.map_or(0., |slot| self.tide.at(slot, frame));
+        slow + self.rush(frame)
+    }
+    #[inline]
+    fn rush(&self, frame: i64) -> f32 {
+        let Some(all) = &self.quick else { return 0. };
+        let one = |&(lane, slot): &(usize, usize)| {
+            self.tide.waves.at(lane, frame) * self.tide.at(slot, frame)
+        };
+        all.iter().map(one).sum()
     }
     /// The same for frames that are read one after another.
     #[inline]
     pub fn next(&mut self, frame: i64) -> f32 {
         let tick = frame.div_euclid(TICK as i64);
         if self.near.0 != tick {
-            let get = |t: i64| self.tide.get(self.tide.near(t), self.slot);
+            let get = |t: i64| match self.slot {
+                Some(slot) => self.tide.get(self.tide.near(t), slot),
+                None => 0.,
+            };
             self.near = (tick, get(tick - 1), get(tick));
         }
         let (_, a, b) = self.near;
-        a + (b - a) * (frame.rem_euclid(TICK as i64) + 1) as f32 / TICK as f32
+        let slow = a + (b - a) * (frame.rem_euclid(TICK as i64) + 1) as f32 / TICK as f32;
+        match self.quick {
+            Some(_) => slow + self.rush(frame),
+            None => slow,
+        }
     }
 }
 
@@ -589,7 +726,7 @@ impl Sway {
 pub struct Scope {
     /// See `mark`.
     watched: AtomicI64,
-    values: Box<[[AtomicU32; 2]]>,
+    values: Box<[[AtomicU32; OUTS]]>,
 }
 impl Default for Scope {
     fn default() -> Self {
@@ -611,8 +748,13 @@ impl Scope {
     }
     /// Outputs of a modulator by its place in the project's list.
     pub fn read(&self, place: usize) -> [f32; 2] {
-        self.values.get(place).map_or([0.; 2], |v| {
-            [0, 1].map(|i| f32::from_bits(v[i].load(Relaxed)))
+        let all = self.all(place);
+        [all[0], all[1]]
+    }
+    pub fn all(&self, place: usize) -> [f32; OUTS] {
+        let some = self.values.get(place);
+        some.map_or([0.; OUTS], |v| {
+            std::array::from_fn(|i| f32::from_bits(v[i].load(Relaxed)))
         })
     }
 }
@@ -655,6 +797,16 @@ pub struct Engine {
     /// ticks left.
     glides: Vec<(usize, f32, u32)>,
     ears: Vec<(u16, Listener)>,
+    /// Knobs of the project that some of its units read, by their curves.
+    knobs: Vec<(u16, Line)>,
+    /// Units that follow the song, and its last frame.
+    songs: Vec<u16>,
+    end: f64,
+    /// When fills are played, as `Play` has it.
+    fill: u8,
+    /// The notes of the track, and whether somebody else counts them.
+    roll: Roll,
+    counted: bool,
     taps: [Option<Arc<Ear>>; TAPS],
     modules: Vec<(u16, Arc<Ear>)>,
     /// Performance frame the states have come to, and the next one expected.
@@ -687,7 +839,9 @@ impl Engine {
     }
     /// For an instrument that is played by hand, apart from the mix.
     pub(in crate::audio) fn alone(s: &Session) -> Option<Box<Self>> {
-        Self::made(s, Owner::Track(0), &mut vec![], true)
+        let mut out = Self::made(s, Owner::Track(0), &mut vec![], true)?;
+        out.counted = true;
+        Some(out)
     }
     fn made(s: &Session, owner: Owner, lines: &mut Vec<Line>, alone: bool) -> Option<Box<Self>> {
         let all = super::all(s, owner)?;
@@ -704,15 +858,25 @@ impl Engine {
         let mut taps: [Option<Arc<Ear>>; TAPS] = Default::default();
         let mut modules: Vec<(u16, Arc<Ear>)> = vec![];
         let mut ears = vec![];
+        // One that hears the sound itself hears it where others hear its peaks.
+        // An input of the audio device, as for control voltages, would be one
+        // more place that writes into an ear: `listener` below is made for it,
+        // and nothing behind it knows where the frames come from.
+        let waves = plan.lanes > 0;
         for (n, u) in plan.units.iter().enumerate() {
-            if u.kind != Kind::Follower {
+            if !u.kind.listens() {
                 continue;
             }
             let m = &all.list[u.place];
+            let listener = |ear, key| Listener::new(ear, key, u.kind == Kind::Signal);
+            let track = |t: &crate::session::Track| m.key != 0 && t.lane.routing.id == m.key;
+            let key = s.tracks.iter().position(track);
+            if u.kind == Kind::Cue {
+                ears.push((n as u16, Listener::of_notes(key)));
+                continue;
+            }
             if m.param(0) >= 0.5 {
-                let track = |t: &crate::session::Track| m.key != 0 && t.lane.routing.id == m.key;
-                let key = s.tracks.iter().position(track);
-                ears.push((n as u16, Listener::new(Arc::new(Ear::new()), key)));
+                ears.push((n as u16, listener(Arc::new(Ear::new(waves)), key)));
                 continue;
             }
             let tap = match m.home {
@@ -723,16 +887,26 @@ impl Engine {
                 Home::Module(id) => {
                     let known = modules.iter().find(|x| x.0 == id).map(|x| x.1.clone());
                     let ear = known.unwrap_or_else(|| {
-                        modules.push((id, Arc::new(Ear::new())));
+                        modules.push((id, Arc::new(Ear::new(waves))));
                         modules[modules.len() - 1].1.clone()
                     });
-                    ears.push((n as u16, Listener::new(ear, None)));
+                    ears.push((n as u16, listener(ear, None)));
                     continue;
                 }
             };
-            let ear = taps[tap as usize].get_or_insert_with(|| Arc::new(Ear::new()));
-            ears.push((n as u16, Listener::new(ear.clone(), None)));
+            let ear = taps[tap as usize].get_or_insert_with(|| Arc::new(Ear::new(waves)));
+            ears.push((n as u16, listener(ear.clone(), None)));
         }
+        let units = || plan.units.iter().enumerate();
+        let mine = |kind: Kind| units().filter(move |(_, u)| u.kind == kind);
+        let knob = |(n, u): (usize, &Unit)| {
+            let param = Param::Global(all.list[u.place].param(0) as u8);
+            let data = Data::of(s, Owner::PROJECT, &param);
+            let rest = automation::read(s, Owner::PROJECT, &param).unwrap_or(0.);
+            (n as u16, Line::new(param, data, rest))
+        };
+        let knobs = mine(Kind::Global).map(knob).collect();
+        let songs = mine(Kind::Song).map(|(n, _)| n as u16).collect();
         let feels = |u: &Unit| matches!(u.kind, Kind::Pressure | Kind::Timbre);
         Some(Box::new(Self {
             key: 0,
@@ -741,7 +915,13 @@ impl Engine {
             touch: [0.; 2],
             feels: plan.units.iter().any(feels),
             mark: mark(owner),
-            tide: Arc::new(Tide::new(plan.width(), 0)),
+            tide: Arc::new(Tide::new(&plan, 0)),
+            knobs,
+            songs,
+            end: s.end().max(1) as f64,
+            fill: s.play.fill,
+            roll: Roll::new(),
+            counted: false,
             cells: Cells::new(&plan),
             glides: Vec::with_capacity(plan.rest.len()),
             plan: Arc::new(plan),
@@ -763,18 +943,28 @@ impl Engine {
     }
     pub(in crate::audio) fn visit(&mut self, f: Visit) {
         self.lines.iter_mut().for_each(|(_, l)| f(l));
+        self.knobs.iter_mut().for_each(|(_, l)| f(l));
+    }
+    /// The knobs of the project it reads.
+    pub(in crate::audio) fn knobs(&mut self, f: Visit) {
+        self.knobs.iter_mut().for_each(|(_, l)| f(l));
     }
     /// Keep as much of the past as someone reads who hears it `frames` late.
     /// Call it before anything is tied to the tide.
     pub fn reach(&mut self, frames: usize) {
-        self.tide = Arc::new(Tide::new(self.plan.width(), frames));
+        self.tide = Arc::new(Tide::new(&self.plan, frames));
     }
     /// Let a line follow this.
     pub(in crate::audio) fn tie(&self, line: &mut Line) {
-        let slot = self.plan.slot(&line.param);
-        line.sway = slot.map(|slot| Sway {
+        let plan = &self.plan;
+        let at = plan.targets.iter().position(|t| t.param == line.param);
+        let slot = plan.slot(&line.param);
+        let quick = at.map(|at| plan.quick_of(at)).filter(|q| !q.is_empty());
+        let some = slot.is_some() || quick.is_some();
+        line.sway = some.then(|| Sway {
             tide: self.tide.clone(),
             slot,
+            quick,
             near: (i64::MIN, 0., 0.),
         });
     }
@@ -795,16 +985,29 @@ impl Engine {
     }
     /// What the track of a listener played in the last block.
     pub fn feed<'a>(&mut self, stem: impl Fn(usize) -> &'a [f32]) {
-        for (_, l) in &mut self.ears {
+        for (_, l) in self.ears.iter_mut().filter(|e| !e.1.hears_notes()) {
             if let Some(k) = l.key {
                 l.hear(stem(k));
             }
         }
     }
+    /// The same for the notes of others.
+    pub fn learn<'a>(&mut self, mouth: impl Fn(usize) -> Option<&'a Mouth>) {
+        for (_, l) in self.ears.iter_mut().filter(|e| e.1.hears_notes()) {
+            if let Some(m) = l.key.and_then(&mouth) {
+                l.learn(m.words());
+            }
+        }
+    }
+    /// Tracks whose notes it listens to.
+    pub fn eavesdrops(&self) -> impl Iterator<Item = usize> + '_ {
+        let notes = self.ears.iter().filter(|e| e.1.hears_notes());
+        notes.filter_map(|e| e.1.key)
+    }
     /// What a unit gave last.
     #[cfg(test)]
     pub fn heard(&self, unit: usize) -> f32 {
-        self.cells.outs[unit][0]
+        self.cells.outs[self.plan.units[unit].out]
     }
     pub fn show(&mut self, scope: Arc<Scope>) {
         self.scope = Some(scope);
@@ -839,7 +1042,9 @@ impl Engine {
                 continue;
             };
             self.cells.states[n] = old.cells.states[m];
-            self.cells.outs[n] = old.cells.outs[m];
+            let o = &was.units[m];
+            let outs = &old.cells.outs[o.out..o.out + o.outs];
+            self.cells.outs[u.out..u.out + u.outs].copy_from_slice(outs);
             for i in 0..u.count {
                 let (new, old) = (u.first + i, old.cells.bases[was.units[m].first + i]);
                 self.glide(new, old);
@@ -884,6 +1089,13 @@ impl Engine {
         }
         tide.first.store(first, Relaxed);
         tide.last.store(last, Relaxed);
+        tide.log.follow(&past.log);
+        tide.waves.follow(&past.waves, |lane| {
+            let new = plan.units.iter().find(|u| u.lane == Some(lane as u16))?;
+            let mut all = was.units.iter();
+            Some(all.find(|o| o.id == new.id)?.lane? as usize)
+        });
+        self.roll = old.roll;
         (self.at, self.next, self.held) = (old.at, old.next, old.held);
         (self.key, self.touch, self.lifts) = (old.key, old.touch, old.lifts);
         self.since = old.since;
@@ -906,8 +1118,26 @@ impl Engine {
         self.cells.states.fill(State::default());
         self.held = 0;
         self.since = 0.;
+        if !self.counted {
+            self.roll = Roll::new();
+        }
     }
-    fn note(&mut self, (_, key, velocity): (u16, u8, u8), frame: u64) {
+    /// A key goes down at a performance frame, in front of the voice that plays
+    /// it.
+    fn count(&mut self, key: u8, channel: u8, at: u64) -> Tag {
+        let tag = self.roll.on(key, channel);
+        self.tide.log.put(at as i64, key, tag);
+        tag
+    }
+    /// The same from whoever plays the notes, who knows their channel. For an
+    /// engine that was made to be played by hand.
+    pub(in crate::audio) fn meet(&mut self, key: u8, channel: u8, at: u64) {
+        self.count(key, channel, at);
+    }
+    pub(in crate::audio) fn part(&mut self, key: u8) {
+        self.roll.off(key);
+    }
+    fn note(&mut self, (_, key, velocity): (u16, u8, u8), frame: u64, at: u64) {
         let bit = 1u128 << (key & 127);
         let plan = self.plan.clone();
         if velocity > 0 {
@@ -923,8 +1153,18 @@ impl Engine {
                 seed: hash(frame, key as u64) as u32,
             };
             self.cells.strike(&plan, &plan.order, &struck);
+            if plan.tagged {
+                let tag = match self.counted {
+                    true => self.tide.log.find(at as i64, key).unwrap_or_default(),
+                    false => self.count(key, Tag::UNKNOWN, at),
+                };
+                self.cells.tell(tag);
+            }
         } else if self.held & bit != 0 {
             self.held &= !bit;
+            if !self.counted {
+                self.roll.off(key);
+            }
             // Whoever comes last ends it for the track.
             let speed = std::mem::take(&mut self.lifts[key as usize & 127]);
             if self.held == 0 {
@@ -958,13 +1198,25 @@ impl Engine {
         }
     }
     /// Followers hear every frame, whenever they are looked at.
-    fn listen(&mut self, from: usize, to: usize) {
+    /// `at` is the performance frame of `from`.
+    fn listen(&mut self, from: usize, to: usize, at: u64) {
+        let waves = &self.tide.waves;
         for (n, l) in &mut self.ears {
             let u = &self.plan.units[*n as usize];
             self.cells.settle(&self.plan, *n as usize);
             let p = &self.cells.plain[u.first..u.first + u.count];
             let heard = &l.now[from..to];
-            self.cells.states[*n as usize].advance(u.kind, p, &Moment::default(), 0., heard);
+            let state = &mut self.cells.states[*n as usize];
+            match u.lane {
+                Some(lane) => {
+                    let put = |i: usize, x: f32| waves.put(lane as usize, at as i64 + i as i64, x);
+                    state.wave(p, heard, put);
+                }
+                None => state.advance(u.kind, p, &Moment::default(), 0., heard),
+            }
+        }
+        if self.plan.lanes > 0 {
+            waves.done(at as i64 + (to - from) as i64);
         }
     }
     /// Work out the performance frames of a span inside one tempo section.
@@ -996,9 +1248,13 @@ impl Engine {
         if fresh {
             self.reset();
             self.at = start;
+            if self.plan.lanes > 0 {
+                self.tide.waves.begin(start as i64);
+            }
         } else if jump && !resumed && self.held != 0 {
             // The song goes on elsewhere, and its notes are struck again.
             self.held = 0;
+            self.roll.clear();
             let plan = self.plan.clone();
             self.cells.lift(&plan, &plan.order, None);
         }
@@ -1052,22 +1308,36 @@ impl Engine {
                 let dt = (at - self.at.min(at)) as f32;
                 self.cells.pass(&plan, &plan.order, &moment(at), dt);
                 (self.at, self.since) = (at, self.since + dt);
-                self.note(*e, at.wrapping_sub(shift));
+                self.note(*e, at.wrapping_sub(shift), at);
             }
             if tick >= end {
                 break;
             }
             let to = (tick - begin) as usize;
-            self.listen(heard, to);
+            self.listen(heard, to, begin + heard as u64);
             heard = to;
-            self.look(tick, shift, &moment(tick), fresh && tick == start);
+            let now = moment(tick);
+            for n in &self.songs {
+                let beats = now.beat - section.beats;
+                let bars = (section.bar - 1) as f64 + beats / section.meter as f64;
+                let share = (now.frame / self.end).clamp(0., 1.) as f32;
+                let fill = match self.fill {
+                    n @ 0..=1 => n == 1,
+                    n => (bars.floor() as i64 + 1).rem_euclid(n as i64) == 0,
+                };
+                let state = &mut self.cells.states[*n as usize];
+                let on = [!self.counted, fill];
+                state.place(share, bars, beats, section.bpm as f32, on);
+            }
+            self.look(tick, shift, &now, fresh && tick == start);
             tick = (tick / TICK + 1) * TICK;
         }
-        self.listen(heard, frames);
+        self.listen(heard, frames, begin + heard as u64);
         if let Some(scope) = &self.scope {
             if scope.watched.load(Relaxed) == self.mark {
-                for (u, out) in plan.units.iter().zip(&self.cells.outs) {
-                    for (cell, v) in scope.values[u.place].iter().zip(out) {
+                for u in &plan.units {
+                    let own = &self.cells.outs[u.out..u.out + u.outs];
+                    for (cell, v) in scope.values[u.place].iter().zip(own) {
                         cell.store(v.to_bits(), Relaxed);
                     }
                 }
@@ -1082,6 +1352,12 @@ impl Engine {
         }
         for (at, line) in &mut self.lines {
             self.cells.bases[*at] = line.at(frame.wrapping_sub(shift));
+        }
+        // Values from outside of the modulators come in here, once in a tick.
+        // What a patch offers would be read from its engine in the same way.
+        for (n, line) in &mut self.knobs {
+            let v = line.at(frame.wrapping_sub(shift));
+            self.cells.states[*n as usize].supply(v);
         }
         let bases = &mut self.cells.bases;
         self.glides.retain_mut(|(at, to, left)| {
@@ -1114,10 +1390,15 @@ impl Engine {
             let all = t.wires.iter().map(|w| cells.gives[*w as usize]);
             all.sum::<f32>()
         });
-        let outs = plan.outs.iter().flat_map(|n| cells.outs[*n as usize]);
+        let outs = plan.outs.iter().flat_map(|n| {
+            let u = &plan.units[*n as usize];
+            cells.outs[u.out..u.out + u.outs].iter().copied()
+        });
+        let quick = plan.quick.iter().map(|n| cells.gives[*n as usize]);
         let gives = plan.gives.iter().map(|n| cells.gives[*n as usize]);
         let bases = plan.bases.iter().map(|n| cells.bases[*n]);
-        for (i, v) in targets.chain(outs).chain(gives).chain(bases).enumerate() {
+        let all = targets.chain(outs).chain(gives).chain(bases).chain(quick);
+        for (i, v) in all.enumerate() {
             tide.put(tick, i, v);
         }
     }

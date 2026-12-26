@@ -219,6 +219,7 @@ impl Session {
             // A curve whose device is gone keeps its place in time as well.
             let list = match owner {
                 Owner::Track(i) => &mut self.tracks[i].lane.curves,
+                Owner::PROJECT => &mut self.globals.curves,
                 Owner::Bus(id) => {
                     let at = self.routing.index(id).context("Choose a bus")?;
                     &mut self.routing.buses[at].curves
@@ -244,6 +245,7 @@ impl Session {
             for id in buses {
                 self.change_curves(Owner::Bus(id), &change)?;
             }
+            self.change_curves(Owner::PROJECT, &change)?;
         }
         Ok(())
     }
@@ -405,6 +407,8 @@ impl Session {
             }));
             let all = self.routing.buses.iter();
             buses.extend(all.map(|x| (x.id, curves(Owner::Bus(x.id)))));
+            // The project counts as the bus with no number.
+            buses.push((0, curves(Owner::PROJECT)));
         }
         Ok(Piece {
             len: b - a,
@@ -457,7 +461,7 @@ impl Session {
             }
         }
         for (id, curves) in &piece.buses {
-            if self.routing.bus(*id).is_some() {
+            if *id == 0 || self.routing.bus(*id).is_some() {
                 for c in curves {
                     self.lay_curve(Owner::Bus(*id), c, at, piece.len)?;
                 }

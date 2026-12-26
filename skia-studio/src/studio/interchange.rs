@@ -202,7 +202,8 @@ pub(super) fn project(path: &Path) -> bool {
 }
 /// Whether the file list offers a file.
 pub(super) fn offered(path: &Path) -> bool {
-    audio_name(path) || midi_path(path) || project(path)
+    let several = interchange::multisample::Format::of(path).is_some();
+    audio_name(path) || midi_path(path) || project(path) || several
 }
 
 /// Fit a loop to the project's tempo, so that it follows from now on.

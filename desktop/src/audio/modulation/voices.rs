@@ -12,6 +12,7 @@
 use super::{
     kernel::{Moment, Struck},
     run::{Cells, Plan, Tide},
+    rush::{Reach, Rush},
 };
 use crate::{
     audio::{
@@ -36,7 +37,7 @@ pub enum Seat {
     Tone(Tone),
 }
 /// Settings that are about how notes share voices, or about their sum.
-const SHARED: [&str; 8] = [
+const SHARED: [&str; 9] = [
     "voice.mode",
     "voice.count",
     "voice.glide",
@@ -45,14 +46,17 @@ const SHARED: [&str; 8] = [
     "keys.bend",
     "kit.base",
     "kit.soft",
+    "more.layers",
 ];
+/// The same for each pad, and what a drum is.
+const KEPT: [&str; 4] = [".choke", ".mute", ".solo", ".model"];
 impl Seat {
     /// None for parameters that a whole track shares. Places in a layout are
     /// found by `within`.
     pub fn of(param: &Param) -> Option<Self> {
         match param {
             Param::Patch { kind, id } => {
-                let shared = SHARED.contains(&id.as_str()) || id.ends_with(".choke");
+                let shared = SHARED.contains(&id.as_str()) || KEPT.iter().any(|s| id.ends_with(s));
                 let at = kind.layout().find(id).filter(|_| !shared)?;
                 Some(Self::Spot(Spot::Value(at)))
             }
@@ -87,6 +91,9 @@ struct Own {
     age: u64,
     /// How far each seat is moved now, as a share of its range.
     shifts: Vec<f32>,
+    /// Amounts of the routes that act on every frame, now and a tick ago, in
+    /// the order of the routes.
+    amounts: Vec<[f32; 2]>,
 }
 impl Own {
     fn new(plan: &Plan) -> Self {
@@ -94,6 +101,7 @@ impl Own {
             cells: Cells::new(plan),
             age: 0,
             shifts: vec![0.; plan.targets.len()],
+            amounts: vec![[0.; 2]; quick(plan).count()],
         }
     }
     fn reset(&mut self) {
@@ -108,7 +116,10 @@ impl Own {
             tide.get(tick, at - 1)
         };
         for n in &plan.outs {
-            self.cells.outs[*n as usize] = [next(), next()];
+            let u = &plan.units[*n as usize];
+            for x in &mut self.cells.outs[u.out..u.out + u.outs] {
+                *x = next();
+            }
         }
         for n in &plan.gives {
             self.cells.gives[*n as usize] = next();
@@ -136,6 +147,16 @@ impl Own {
                 *shift = all.sum();
             }
         }
+        for (x, (w, ..)) in self.amounts.iter_mut().zip(quick(plan)) {
+            let now = self.cells.gives[w as usize];
+            *x = [now, if age == 0 { now } else { x[0] }];
+        }
+    }
+    /// Tell its modulators which note of the track this is.
+    fn tell(&mut self, tide: &Tide, frame: i64, key: f32) {
+        if let Some(tag) = tide.log.find(frame, key as u8) {
+            self.cells.tell(tag);
+        }
     }
     /// Be as old as `age` without looking.
     fn pass(&mut self, plan: &Plan, age: u64) {
@@ -144,6 +165,20 @@ impl Own {
         self.age = age;
     }
 }
+
+/// Routes that move something of a voice on every frame: which, the lane of the
+/// sound they carry, and where they lead.
+fn quick(plan: &Plan) -> impl Iterator<Item = (u16, usize, Reach)> + '_ {
+    let all = plan.targets.iter().filter(|t| t.seat.is_some());
+    all.flat_map(|t| &t.quick).filter_map(|w| {
+        let wire = &plan.wires[*w as usize];
+        let reach = wire.quick.filter(|r| *r != Reach::Line)?;
+        let lane = plan.units[wire.from as usize].lane?;
+        Some((*w, lane as usize, reach))
+    })
+}
+/// Octaves over the whole range of a filter.
+const OCTAVES: f32 = 9.965_784;
 
 /// Everything a host needs to give its voices movement of their own.
 #[derive(Clone)]
@@ -171,6 +206,8 @@ pub struct Crew {
     /// How far the pitch can fall, in semitones.
     fall: f32,
     voices: Vec<Own>,
+    /// Some of them move on every frame.
+    rushed: bool,
 }
 impl Guide {
     pub fn new(
@@ -183,7 +220,8 @@ impl Guide {
         let mut wholes = vec![];
         let mut fall = 0f32;
         for (i, t) in plan.targets.iter().enumerate() {
-            let most: f32 = t.wires.iter().map(|w| plan.most(*w)).sum();
+            let all = t.wires.iter().chain(&t.quick);
+            let most: f32 = all.map(|w| plan.most(*w)).sum();
             match (t.seat, &t.param) {
                 (Some(Seat::Spot(spot)), Param::Patch { kind: k, .. }) if *k == kind => {
                     seats.push((i, spot, most));
@@ -213,6 +251,7 @@ impl Guide {
             wide: program.clone(),
             crew: Crew {
                 voices: vec![Own::new(plan); POOL],
+                rushed: quick(plan).next().is_some(),
                 plan: plan.clone(),
                 tide: tide.clone(),
                 ahead,
@@ -244,6 +283,8 @@ impl Guide {
     pub fn trade(&mut self, next: &mut Self) {
         std::mem::swap(&mut self.wide, &mut next.wide);
         std::mem::swap(&mut self.crew.spare, &mut next.crew.spare);
+        self.wide.succeed(&mut next.wide);
+        self.crew.spare.succeed(&mut next.crew.spare);
         self.crew.rests.fill((f32::NAN, 0.));
     }
     /// Frames that are played next begin here on the host's clock. The program
@@ -269,8 +310,8 @@ impl Guide {
         // Falls and releases at their longest, and samples at their slowest.
         let ends = c.seats.iter().zip(&c.rests);
         let ends = ends.map(|((_, spot, most), (_, rest))| {
-            let way = program.lengthens(*spot);
-            (*spot, (rest + way * most).clamp(0., 1.))
+            let reach = ((rest - most).max(0.), (rest + most).min(1.));
+            (*spot, program.longest_at(*spot, *rest, reach))
         });
         self.wide.pose(program, &mut c.next, ends);
         self.wide.lower(c.fall);
@@ -288,14 +329,17 @@ impl Crew {
         // Settings that the note does not move come before it.
         v.take(plan, tide, tide.near(frame.div_euclid(TICK as i64)));
         v.cells.strike(plan, &plan.noted, &note);
+        v.tell(tide, frame, note.key);
         v.look(plan, tide, frame, 0);
         self.stand(slot, program);
     }
     /// Struck again at this age.
     pub fn again(&mut self, slot: usize, age: u64, note: Struck) {
+        let frame = self.frame(self.clock);
         let (plan, v) = (&*self.plan, &mut self.voices[slot]);
         v.pass(plan, age);
         v.cells.strike(plan, &plan.noted, &note);
+        v.tell(&self.tide, frame, note.key);
     }
     /// Pressure and timbre of a voice from here on.
     pub fn feel(&mut self, slot: usize, touch: [f32; 2]) {
@@ -336,6 +380,36 @@ impl Crew {
     /// The settings of the voice that was turned to last.
     pub fn program(&self) -> &Program {
         &self.spare
+    }
+    /// What single frames of a sound add to a voice on the next frames of its
+    /// tick, `offset` after `place`. It is `phase` frames into the tick. False if
+    /// there is nothing like that.
+    pub fn rush(&self, slot: usize, offset: usize, phase: usize, out: &mut [Rush]) -> bool {
+        if !self.rushed {
+            return false;
+        }
+        let first = self.frame(self.clock) + offset as i64;
+        out.fill(Rush::default());
+        let all = quick(&self.plan).zip(&self.voices[slot].amounts);
+        for ((_, lane, reach), [now, was]) in all {
+            for (i, y) in out.iter_mut().enumerate() {
+                let t = (phase + i + 1) as f32 / TICK as f32;
+                let x = self.tide.waves.at(lane, first + i as i64) * (was + (now - was) * t);
+                match reach {
+                    Reach::Pitch => y.pitch += x * 2. * PITCH,
+                    Reach::Cutoff => y.cutoff += x * OCTAVES,
+                    // Around the level that the voice has anyway.
+                    Reach::Level => y.level += x * LEVEL,
+                    Reach::Pan => y.pan += x * 2.,
+                    Reach::Line => {}
+                }
+            }
+        }
+        for y in out {
+            y.pitch = y.pitch.clamp(-PITCH, PITCH);
+            y.level = y.level.max(0.);
+        }
+        true
     }
     /// Pitch in semitones, level and place that a voice has on top.
     pub fn whole(&self, slot: usize) -> [f32; 3] {
@@ -424,6 +498,7 @@ impl Older {
             v.own
                 .take(plan, tide, tide.near(frame.div_euclid(TICK as i64)));
             v.own.cells.strike(plan, &plan.noted, &v.note);
+            v.own.tell(tide, frame - age as i64, v.note.key);
         }
         if age >= gate && !std::mem::replace(&mut v.let_go, true) {
             v.own.pass(plan, gate);

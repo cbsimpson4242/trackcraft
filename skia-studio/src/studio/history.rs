@@ -254,6 +254,7 @@ pub(super) fn describe(a: &Session, b: &Session) -> String {
         (a.play != b.play, "Groove"),
         (a.info != b.info, "Project notes"),
         (a.mappings != b.mappings, "Controller mappings"),
+        (a.globals != b.globals, "Project knobs"),
     ] {
         if is {
             return words.into();

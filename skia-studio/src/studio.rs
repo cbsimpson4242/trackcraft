@@ -106,7 +106,7 @@ mod timeline;
 #[path = "studio/tracks.rs"]
 mod tracks;
 pub use midi::{
-    instrument::{Page as InstrumentPage, Shown},
+    instrument::{sampler, Page as InstrumentPage, Shown},
     notefx::Change,
 };
 use panels::*;
@@ -780,6 +780,10 @@ impl Studio {
                 self.focus_panel();
                 return self.device_press(part, x, y);
             }
+            if let Action::Sampler(part) = hit.action {
+                self.focus_panel();
+                return self.more_press(part, x, y);
+            }
             if let Action::Patch(part) = hit.action {
                 self.focus_panel();
                 return self.patch_press(part, x, y);
@@ -888,6 +892,7 @@ impl Studio {
             || self.sway_motion(x, y)
             || self.grid_motion(x, y)
             || self.device_motion(x, y)
+            || self.more_motion(x, y)
             || self.tab_motion(x, y)
             || self.inspect_motion(x, y)
             || self.mixer_motion(x, y)
@@ -1014,6 +1019,7 @@ impl Studio {
         self.sway_release()?;
         self.grid_release()?;
         self.device_release()?;
+        self.more_release()?;
         self.patch_release()?;
         if self.inspect_release()? || self.mixer_release()? || self.arrange_release()? {
             return Ok(());

@@ -2,7 +2,7 @@
 //! Building blocks of the instruments: band-limited tables, a resonant filter,
 //! envelopes, slow oscillators and noise. Tables are built once, before any
 //! voice exists. Nothing else here allocates, locks or fails.
-use crate::session::RATE;
+use crate::{audio::modulation::rush::runs, session::RATE};
 use std::{
     f32::consts::{PI, TAU},
     sync::OnceLock,
@@ -65,9 +65,40 @@ pub fn harmonics(level: usize) -> usize {
     (FULL as f32 / (level as f32 / PER_OCTAVE).exp2() + 1e-3).floor() as usize
 }
 /// The table for a pitch, as a share of the sample rate.
-pub fn level(share: f32) -> usize {
+fn level_of(share: f32) -> usize {
     let octaves = (share * (2 * FULL) as f32).max(1e-9).log2();
     ((octaves * PER_OCTAVE).ceil().max(0.) as usize).min(LEVELS - 1)
+}
+/// The highest share that each table is for.
+fn tops() -> [f32; LEVELS] {
+    std::array::from_fn(|level| {
+        // Numbers above zero are in the order of their bits.
+        let (mut low, mut high) = (0, f32::MAX.to_bits());
+        while low < high {
+            let middle = low + (high - low).div_ceil(2);
+            if level_of(f32::from_bits(middle)) <= level {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        f32::from_bits(low)
+    })
+}
+/// The same as `level_of`, which would take longer than the rest of a frame.
+#[inline]
+pub fn level(share: f32) -> usize {
+    let tops = &tables().tops;
+    // The bits of a number grow about as its logarithm does.
+    let octaves = (share.max(0.).to_bits() as f32) * (1. / (1u32 << 23) as f32) - 117.;
+    let mut level = ((octaves * PER_OCTAVE).max(0.) as usize).min(LEVELS - 1);
+    while level > 0 && share <= tops[level - 1] {
+        level -= 1;
+    }
+    while level < LEVELS - 1 && share > tops[level] {
+        level += 1;
+    }
+    level
 }
 
 /// One waveform with fewer harmonics at each level.
@@ -128,6 +159,7 @@ pub struct Tables {
     sinc: Vec<f32>,
     /// The same, ready to use between two samples.
     rows: Vec<[f32; 2 * REACH]>,
+    tops: [f32; LEVELS],
 }
 /// Kaiser window. The higher `beta`, the wider the slope and the deeper the
 /// rejection.
@@ -203,6 +235,7 @@ pub fn tables() -> &'static Tables {
                     })
                 })
                 .collect(),
+            tops: tops(),
         }
     })
 }
@@ -233,6 +266,18 @@ impl Tables {
         let f = x - i as f32;
         let (a, b) = (&self.rows[i], &self.rows[i + 1]);
         std::array::from_fn(|k| a[k] + (b[k] - a[k]) * f)
+    }
+    /// The same for a row of places, `step` samples from one to the next.
+    #[inline]
+    pub fn kernel(&self, from: f32, step: f32, out: &mut [f32]) {
+        const LAST: usize = REACH * FINE;
+        let (from, step) = (from * FINE as f32, step * FINE as f32);
+        for (k, w) in out.iter_mut().enumerate() {
+            let x = (from + step * k as f32).abs();
+            let i = (x as usize).min(LAST);
+            let (a, b) = (self.sinc[i], self.sinc[i + 1]);
+            *w = a + (b - a) * (x - i as f32).min(1.);
+        }
     }
     /// Interpolation weight `x` samples from the wanted instant.
     #[inline(always)]
@@ -311,11 +356,18 @@ pub struct Filter {
     begun: bool,
     /// A low pass above hearing is left out, so a sound can pass untouched.
     open: bool,
+    /// It was moved by itself since the settings were looked at.
+    hurried: bool,
+    /// What a kind and resonance come to, as they were needed last.
+    damped: Option<((usize, f32), [f32; 2])>,
 }
+/// Kind, cutoff and resonance, as the last look has them.
+pub type Aim = (usize, f32, f32);
 impl Filter {
     /// Head for these settings over the next `TICK` frames. `drive` is 0 to 1.
     pub fn tune(&mut self, mode: usize, cutoff: f32, resonance: f32, drive: f32) {
         self.steep = mode == 1;
+        self.hurried = false;
         self.drive = if drive > 0. {
             1. + drive * drive * 15.
         } else {
@@ -338,6 +390,38 @@ impl Filter {
             }
         }
         self.begun = true;
+    }
+    /// Be so many octaves above a cutoff on the next frame, whatever the way
+    /// there was. The settings are those of the last `tune`.
+    pub fn hurry(&mut self, (mode, cutoff, resonance): Aim, octaves: f32) {
+        if octaves == 0. && !self.hurried {
+            return;
+        }
+        let cutoff = (cutoff * octaves.exp2()).clamp(16., 19_900.);
+        let known = self.damped.filter(|d| d.0 == (mode, resonance));
+        let (_, k) = *self
+            .damped
+            .insert(known.unwrap_or_else(|| ((mode, resonance), damping(mode, resonance))));
+        let stages = self.now.iter_mut().zip(k);
+        for (now, k) in stages.take(1 + usize::from(self.steep)) {
+            *now = Coefficients::new(mode, cutoff, k);
+        }
+        self.step = [[0.; 3]; 2];
+        (self.begun, self.open, self.hurried) = (true, false, true);
+    }
+    /// Run frames that are so many octaves away each.
+    pub fn rush<const N: usize>(
+        &mut self,
+        aim: Aim,
+        octaves: Option<&[f32]>,
+        out: &mut [[f32; N]],
+    ) {
+        runs(octaves, out.len(), |part, by| {
+            if let Some(by) = by {
+                self.hurry(aim, by);
+            }
+            self.pass::<N>(&mut out[part]);
+        });
     }
     pub fn run(&mut self, out: &mut [[f32; 2]]) {
         self.pass::<2>(out);
@@ -394,6 +478,8 @@ pub struct Adsr {
     pub decay: f32,
     pub sustain: f32,
     pub release: f32,
+    /// Whole frames at the top before it falls.
+    pub hold: f32,
 }
 impl Adsr {
     /// Shortest rise and fall that do not click.
@@ -406,6 +492,7 @@ impl Adsr {
             decay: frames(decay, Self::FALL),
             sustain,
             release: frames(release, Self::FALL),
+            hold: 0.,
         }
     }
     /// Level `at` frames after the key went down, for drawing.
@@ -413,7 +500,8 @@ impl Adsr {
         if at < self.attack {
             return at / self.attack;
         }
-        lerp(self.sustain, 1., fall((at - self.attack) / self.decay))
+        let at = (at - self.attack - self.hold).max(0.);
+        lerp(self.sustain, 1., fall(at / self.decay))
     }
 }
 /// Speed of the exponential falls.
@@ -478,6 +566,7 @@ impl Env {
                     }
                     self.level = if self.at >= p.attack {
                         self.enter(Stage::Decay);
+                        self.at = -p.hold;
                         1.
                     } else {
                         out[i - 1]
@@ -489,6 +578,11 @@ impl Env {
                     } else {
                         (0., self.from, p.release)
                     };
+                    while i < out.len() && self.at < 0. {
+                        self.at += 1.;
+                        out[i] = 1.;
+                        i += 1;
+                    }
                     let c = decayed(len);
                     let scale = (high - low) / (1. - END);
                     while i < out.len() && self.at < len {
@@ -540,7 +634,7 @@ impl Env {
             let n = frames.min(len - self.at);
             self.at += n;
             frames -= n;
-            let x = self.at / len;
+            let x = (self.at / len).max(0.);
             self.run = (-CURVE * x).exp();
             self.level = match self.stage {
                 Stage::Attack => lerp(self.from, 1., x),
@@ -548,11 +642,15 @@ impl Env {
                 _ => self.from * fall(x),
             };
             if self.at >= len {
+                let peak = self.stage == Stage::Attack;
                 self.enter(match self.stage {
                     Stage::Attack => Stage::Decay,
                     Stage::Decay => Stage::Sustain,
                     _ => Stage::Done,
                 });
+                if peak {
+                    self.at = -p.hold;
+                }
             }
         }
     }
@@ -683,5 +781,30 @@ impl Decay {
         let y = self.level;
         self.level *= self.rate;
         y
+    }
+    /// Numbers too small to hear are slow to work with.
+    pub fn rest(&mut self) {
+        if self.level < 1e-18 {
+            self.level = 0.;
+        }
+    }
+    pub fn level(&self) -> f32 {
+        self.level
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_table_for_a_pitch_is_found_quickly_and_exactly() {
+        let near = tops().into_iter().flat_map(|x| {
+            let x = x.to_bits();
+            (x.saturating_sub(3)..x.saturating_add(4)).map(f32::from_bits)
+        });
+        let all = (0..200_000).map(|i| f32::from_bits(i * 5_300));
+        for x in near.chain(all).chain([0., -1., 0.5, f32::MAX]) {
+            assert_eq!(level(x), level_of(x), "{x}");
+        }
     }
 }

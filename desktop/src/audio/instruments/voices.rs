@@ -3,12 +3,13 @@
 use super::{
     analog, classic, drums,
     dsp::{hash, lerp, TICK},
-    operators, organ, sampler, Program, Set,
+    operators, organ, sampler, single, Program, Set,
 };
 pub use crate::session::expression::Lane;
 use crate::{
     audio::modulation::{
         kernel::Struck,
+        rush::{Rush, Rushes},
         voices::{Crew, Guide},
     },
     session::{expression::Line, notefx::Cue, sequence::Expression, CHANNELS},
@@ -19,7 +20,7 @@ pub const MAX_VOICES: usize = 64;
 /// Voices with room for those that are fading out after losing their place.
 const POOL: usize = 128;
 /// Samples or pads one key can start.
-pub const LAYERS: usize = 4;
+pub const LAYERS: usize = 8;
 /// Notes a mono instrument remembers while their keys are down.
 const STACK: usize = 64;
 /// Fade of a voice that is stolen or choked, in frames.
@@ -204,6 +205,7 @@ struct Held {
     tag: u32,
     id: u64,
     channel: u8,
+    /// Group that ends it.
     choke: u8,
     down: bool,
     /// Plays to its own end whatever the key does.
@@ -211,8 +213,21 @@ struct Held {
     fading: bool,
     /// Frame from which it is silent.
     until: u64,
-    /// Frames it rings after the key.
+    /// Frames it rings after the key, and whether that is its own.
     ring: u64,
+    fixed: bool,
+}
+/// A key that is down, for sounds that start when it comes up.
+#[derive(Clone, Copy)]
+struct Down {
+    tag: u32,
+    id: u64,
+    key: u8,
+    velocity: f32,
+    /// When it went down, on the clock and in the material.
+    at: u64,
+    time: u64,
+    curves: Curves,
 }
 #[derive(Clone, Copy)]
 struct Key {
@@ -226,17 +241,23 @@ struct Key {
 #[derive(Clone, Copy, Default)]
 pub struct Layer {
     pub index: u16,
+    /// Group it belongs to, and the group that ends it.
     pub choke: u8,
+    pub choked_by: u8,
     pub once: bool,
     /// Longest it can sound, or `u64::MAX`.
     pub most: u64,
     /// Frames after the key comes up.
     pub ring: u64,
+    /// That is its own, and the instrument's setting does not count.
+    pub fixed: bool,
 }
 
 pub struct Allocator {
     list: Vec<Held>,
     stack: Vec<Key>,
+    /// Keys that something waits for.
+    down: Vec<Down>,
     serial: u64,
     last: Option<f32>,
     wheels: [[f32; LANES]; CHANNELS],
@@ -248,6 +269,7 @@ impl Allocator {
         Self {
             list: Vec::with_capacity(POOL),
             stack: Vec::with_capacity(STACK),
+            down: Vec::with_capacity(POOL),
             serial: 0,
             last: None,
             wheels: [REST; CHANNELS],
@@ -257,6 +279,7 @@ impl Allocator {
     fn clear(&mut self) {
         self.list.clear();
         self.stack.clear();
+        self.down.clear();
         self.last = None;
         self.wheels = [REST; CHANNELS];
         self.turns = [0; 128];
@@ -303,18 +326,21 @@ impl Allocator {
             }
             Act::Release => {
                 self.stack.clear();
+                self.down.clear();
                 for h in &mut self.list {
                     h.release(e.at, sink);
                 }
             }
             Act::Cut => {
                 self.stack.clear();
+                self.down.clear();
                 for h in &mut self.list {
                     h.fade(e.at, STEAL, sink);
                 }
             }
             Act::Drop(frames) => {
                 self.stack.retain(|k| k.tag != e.tag);
+                self.down.retain(|k| k.tag != e.tag);
                 let mine = self.list.iter_mut().filter(|h| h.tag == e.tag);
                 for h in mine.filter(|h| !h.fading) {
                     (h.fading, h.down) = (true, false);
@@ -368,22 +394,64 @@ impl Allocator {
                 );
             }
         }
+        let seed = hash(hash(p.seed, e.id as u32), (e.id >> 32) as u32);
         let mut layers = [Layer::default(); LAYERS];
         let turn = &mut self.turns[key as usize & 127];
-        let count = p.layers(key, velocity, turn, &curves, &mut layers);
+        let count = p.layers(key, velocity, turn, seed, &curves, false, &mut layers);
+        if p.late() {
+            if self.down.len() == POOL {
+                self.down.remove(0);
+            }
+            self.down.push(Down {
+                tag: e.tag,
+                id: e.id,
+                key,
+                velocity,
+                at: e.at,
+                time,
+                curves,
+            });
+        }
         let limit = match rules.mode {
             _ if rules.voices == 0 => POOL,
             0 => rules.voices.min(MAX_VOICES),
             _ => count.max(1),
         };
         let from = self.last.replace(key as f32).filter(|_| glide > 0.);
+        let start = Start {
+            key,
+            channel: e.channel % CHANNELS as u8,
+            layer: 0,
+            tag: e.tag,
+            velocity,
+            seed,
+            time,
+            from: from.unwrap_or(key as f32),
+            glide,
+            alone,
+            curves,
+            wheels: self.wheels[e.channel as usize % CHANNELS],
+            left: 0,
+        };
+        self.begin(e, &layers[..count], limit, start, true, sink);
+    }
+    /// Start the voices of a note, and end those that make way for them.
+    fn begin(
+        &mut self,
+        e: &Event,
+        layers: &[Layer],
+        limit: usize,
+        start: Start,
+        down: bool,
+        sink: &mut impl FnMut(u64, Order),
+    ) {
         for h in &mut self.list {
             let choked = |l: &Layer| l.choke > 0 && l.choke == h.choke;
-            if layers[..count].iter().any(choked) {
+            if layers.iter().any(choked) {
                 h.fade(e.at, CHOKE, sink);
             }
         }
-        for layer in &layers[..count] {
+        for layer in layers {
             while self.list.iter().filter(|h| !h.fading).count() >= limit {
                 // The one released longest ago, or else the oldest.
                 let free = |h: &&mut Held| !h.fading && !h.down;
@@ -399,38 +467,62 @@ impl Allocator {
                 sink(self.list.remove(gone).serial, Order::Fade(0));
             }
             self.serial += 1;
-            let channel = e.channel % CHANNELS as u8;
             self.list.push(Held {
                 serial: self.serial,
                 tag: e.tag,
                 id: e.id,
-                channel,
-                choke: layer.choke,
-                down: true,
+                channel: start.channel,
+                choke: layer.choked_by,
+                down,
                 once: layer.once,
                 fading: false,
                 until: e.at.saturating_add(layer.most),
                 ring: layer.ring,
+                fixed: layer.fixed,
             });
             sink(
                 self.serial,
                 Order::Start(Start {
-                    key,
-                    channel,
                     layer: layer.index,
-                    tag: e.tag,
-                    velocity,
-                    seed: hash(hash(p.seed, e.id as u32), (e.id >> 32) as u32),
-                    time,
-                    from: from.unwrap_or(key as f32),
-                    glide,
-                    alone,
-                    curves,
-                    wheels: self.wheels[channel as usize],
                     left: layer.most,
+                    ..start
                 }),
             );
         }
+    }
+    /// A key has come up that something waited for.
+    fn after(&mut self, p: &Program, e: &Event, sink: &mut impl FnMut(u64, Order)) {
+        let mine = |k: &Down| (k.tag, k.id) == (e.tag, e.id);
+        let Some(i) = self.down.iter().position(mine) else {
+            return;
+        };
+        let k = self.down.remove(i);
+        // Apart from what was drawn for the attack.
+        let seed = hash(p.seed ^ 0x0FF, k.id as u32);
+        let mut layers = [Layer::default(); LAYERS];
+        let turn = &mut self.turns[k.key as usize & 127];
+        let count = p.layers(k.key, k.velocity, turn, seed, &k.curves, true, &mut layers);
+        let limit = match p.rules().voices {
+            0 => POOL,
+            n => n.min(MAX_VOICES),
+        };
+        let start = Start {
+            key: k.key,
+            channel: e.channel % CHANNELS as u8,
+            layer: 0,
+            tag: e.tag,
+            velocity: k.velocity,
+            seed,
+            time: k.time + (e.at - k.at.min(e.at)),
+            from: k.key as f32,
+            glide: 0.,
+            alone: false,
+            // Bends stay where the note left them.
+            curves: k.curves.map(|c| Curve::flat(c.to)),
+            wheels: self.wheels[e.channel as usize % CHANNELS],
+            left: 0,
+        };
+        self.begin(e, &layers[..count], limit, start, false, sink);
     }
     fn lift(&mut self, p: &Program, e: &Event, sink: &mut impl FnMut(u64, Order)) {
         let rules = p.rules();
@@ -440,7 +532,7 @@ impl Allocator {
         }
         for h in self.list.iter_mut().filter(|h| mine(h.tag, h.id)) {
             // The release may have moved since the note began.
-            h.ring = p.ring().unwrap_or(h.ring);
+            h.ring = p.ring().filter(|_| !h.fixed).unwrap_or(h.ring);
             if let Some(k) = self.stack.last().filter(|_| p.fluid() && !h.fading) {
                 // Back to the key that is still down.
                 (h.tag, h.id) = (k.tag, k.id);
@@ -460,6 +552,7 @@ impl Allocator {
                 h.release(e.at, sink);
             }
         }
+        self.after(p, e, sink);
     }
 }
 impl Held {
@@ -556,8 +649,16 @@ pub trait Sound: Sized {
     fn release(&mut self, _set: &Self::Set, _p: &Program) {}
     /// Look at slow changes, once every `TICK` frames.
     fn look(&mut self, set: &Self::Set, p: &Program, m: &Mods);
-    /// Add up to `TICK` frames.
-    fn render(&mut self, set: &Self::Set, p: &Program, out: &mut [[f32; 2]]);
+    /// Add up to `TICK` frames. An instrument has this one or the next.
+    fn render(&mut self, set: &Self::Set, p: &Program, out: &mut [[f32; 2]]) {
+        self.rush(set, p, out, Rushes::default());
+    }
+    /// The same, with each frame so many semitones, and its filter so many
+    /// octaves, away from where the last look has put it. Instruments that
+    /// cannot do so stay.
+    fn rush(&mut self, set: &Self::Set, p: &Program, out: &mut [[f32; 2]], _: Rushes) {
+        self.render(set, p, out);
+    }
     /// Move on by whole ticks without making anything.
     fn skip(&mut self, _set: &Self::Set, _p: &Program, _frames: u64) {}
 }
@@ -569,6 +670,7 @@ enum Core {
     Organ(organ::Sound),
     Sampler(sampler::Sound),
     Drums(drums::Sound),
+    Single(single::Sound),
     Classic(classic::Sound),
 }
 macro_rules! core {
@@ -579,6 +681,7 @@ macro_rules! core {
             (Core::Organ($x), Set::Organ($s)) => $do,
             (Core::Sampler($x), Set::Sampler($s)) => $do,
             (Core::Drums($x), Set::Drums($s)) => $do,
+            (Core::Single($x), Set::Single($s)) => $do,
             (Core::Classic($x), Set::Classic($s)) => $do,
             _ => {}
         }
@@ -592,6 +695,7 @@ impl Core {
             Set::Organ(x) => Self::Organ(Sound::new(x, p, s)),
             Set::Sampler(x) => Self::Sampler(Sound::new(x, p, s)),
             Set::Drums(x) => Self::Drums(Sound::new(&**x, p, s)),
+            Set::Single(x) => Self::Single(Sound::new(x, p, s)),
             Set::Classic(x) => Self::Classic(Sound::new(&**x, p, s)),
         }
     }
@@ -617,26 +721,42 @@ impl Program {
     fn ring(&self) -> Option<u64> {
         match &self.set {
             Set::Sampler(s) => Some(s.ring()),
-            Set::Drums(_) | Set::Classic(_) => None,
+            Set::Drums(_) | Set::Single(_) | Set::Classic(_) => None,
             _ => Some(self.tail()),
         }
     }
     /// One voice can carry a whole phrase.
     fn fluid(&self) -> bool {
-        !matches!(self.set, Set::Sampler(_) | Set::Drums(_) | Set::Classic(_))
+        !matches!(
+            self.set,
+            Set::Sampler(_) | Set::Drums(_) | Set::Single(_) | Set::Classic(_)
+        )
     }
+    /// Something can start when a key comes up.
+    fn late(&self) -> bool {
+        matches!(&self.set, Set::Sampler(s) if s.late())
+    }
+    /// What a key starts when it goes down, or when it comes up if `late`.
+    #[allow(clippy::too_many_arguments)]
     fn layers(
         &self,
         key: u8,
         velocity: f32,
         turn: &mut u32,
+        seed: u32,
         curves: &Curves,
+        late: bool,
         out: &mut [Layer; LAYERS],
     ) -> usize {
         let lowest = curves[0].lowest();
         match &self.set {
-            Set::Sampler(s) => s.layers(&self.waves, key, velocity, turn, lowest, out),
+            Set::Sampler(s) => {
+                let chance = hash(seed, 0xD1CE) as f32 / 4294967296.;
+                let chance = chance.min(0.999_999_9);
+                s.layers(&self.waves, key, velocity, turn, chance, lowest, late, out)
+            }
             Set::Drums(s) => s.layers(&self.waves, key, lowest, out),
+            Set::Single(s) => s.layers(out),
             Set::Classic(s) => {
                 out[0] = s.layer(&self.waves[0], key);
                 1
@@ -781,6 +901,17 @@ impl Voice {
     /// Add the next frames. `shape` scales single frames, counted from the
     /// start of `out`.
     pub fn render(&mut self, p: &Program, out: &mut [[f32; 2]], shape: Option<Shape>) {
+        self.play(p, out, shape, None);
+    }
+    /// The same. With a `rush` every frame has a pitch, filter, level and place
+    /// of its own.
+    fn play(
+        &mut self,
+        p: &Program,
+        out: &mut [[f32; 2]],
+        shape: Option<Shape>,
+        rush: Option<&[Rush]>,
+    ) {
         let exact = matches!(self.core, Core::Classic(_));
         let mut i = 0;
         while i < out.len() && self.left > 0 {
@@ -790,13 +921,25 @@ impl Voice {
             }
             let n = (TICK - phase).min(out.len() - i);
             let n = n.min(self.left.min(TICK as u64) as usize);
+            let fast = rush.map(|r| &r[i..i + n]);
+            let (mut pitch, mut cutoff) = ([0f32; TICK], [0f32; TICK]);
+            let moves = fast.map_or(Rushes::default(), |r| {
+                for ((r, p), c) in r.iter().zip(&mut pitch).zip(&mut cutoff) {
+                    (*p, *c) = (r.pitch, r.cutoff);
+                }
+                Rushes {
+                    pitch: Some(&pitch[..n]),
+                    cutoff: Some(&cutoff[..n]),
+                }
+            });
             let mut block = [[0f32; 2]; TICK];
             let block = &mut block[..n];
-            core!(self.core, &p.set, x, s => x.render(s, p, block));
+            core!(self.core, &p.set, x, s => x.rush(s, p, block, moves));
             let ([a, b], [l, r]) = (self.level, self.pan);
             for (j, (y, x)) in out[i..i + n].iter_mut().zip(block).enumerate() {
                 let t = (phase + j) as f32 / TICK as f32;
-                let mut gain = lerp(a, b, t);
+                let own = fast.map_or((1., 0.), |r| (r[j].level, r[j].pan));
+                let mut gain = lerp(a, b, t) * own.0;
                 if !exact && self.left - (j as u64) < LAST {
                     gain *= (self.left - j as u64) as f32 / LAST as f32;
                 }
@@ -816,7 +959,7 @@ impl Voice {
                     Some((tag, left)) if left > 1 => Some((tag, left - 1)),
                     _ => None,
                 };
-                let pan = lerp(l, r, t);
+                let pan = (lerp(l, r, t) + own.1).clamp(-1., 1.);
                 y[0] += x[0] * (gain * sides[0]) * (1. - pan.max(0.));
                 y[1] += x[1] * (gain * sides[1]) * (1. + pan.min(0.));
             }
@@ -889,7 +1032,10 @@ fn guided(
         let part = |tag: u32, i: usize| shape.map_or([1.; 2], |s| s(tag, at + i));
         let part: Shape = &part;
         let part = shape.is_some().then_some(part);
-        v.render(crew.program(), &mut out[at..at + n], part);
+        let mut rush = [Rush::default(); TICK];
+        let rush = &mut rush[..n];
+        let rush = crew.rush(slot, at, phase, rush).then_some(&*rush);
+        v.play(crew.program(), &mut out[at..at + n], part, rush);
         at += n;
     }
 }
@@ -1200,6 +1346,7 @@ impl Host {
         let same = self.program.follows(&next.program);
         if same {
             std::mem::swap(&mut self.program, &mut next.program);
+            self.program.succeed(&mut next.program);
             if let (Some(own), Some(next)) = (&mut self.guide, &mut next.guide) {
                 own.trade(next);
             }

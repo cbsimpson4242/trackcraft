@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Factory sounds, made of settings only.
 use super::{
-    drums::{ENGINES, PADS},
-    Kind, Patch,
+    drums::{place, ACCENT, ENGINES, PADS},
+    percussion, Kind, Patch,
 };
 
 type Values = &'static [(&'static str, f32)];
@@ -357,6 +357,148 @@ fn kit(name: &str, rows: &[Row]) -> Patch {
     }
     p
 }
+/// Name, model, tune, decay against the usual one, knobs that stand elsewhere
+/// than usual, gain, pan and choke group.
+type Voiced = (
+    &'static str,
+    &'static str,
+    f32,
+    f32,
+    &'static [(&'static str, f32)],
+    f32,
+    f32,
+    f32,
+);
+#[rustfmt::skip]
+const VOICED: [(&str, [Voiced; 16]); 8] = [
+    ("Copper analogue", [
+        ("Kick", "Bridge kick", 0., 1., &[], 0., 0., 0.), ("Rim", "Rimshot", 0., 1., &[], -6., -18., 0.),
+        ("Snare", "Bridge snare", 0., 1., &[], -2., 0., 0.), ("Clap", "Burst clap", 0., 1., &[], -5., 6., 0.),
+        ("Low tom", "Low tom", 0., 1., &[], -3., -30., 0.), ("Closed hat", "Closed hat", 0., 1., &[], -9., 12., 1.),
+        ("Mid tom", "Mid tom", 0., 1., &[], -3., 0., 0.), ("Open hat", "Open hat", 0., 0.8, &[], -10., 12., 1.),
+        ("High tom", "High tom", 0., 1., &[], -3., 30., 0.), ("Cowbell", "Twin cowbell", 0., 1., &[], -10., -22., 0.),
+        ("Crash", "Crash", 0., 1., &[], -8., -14., 0.), ("Claves", "Claves", 0., 1., &[], -10., 24., 0.),
+        ("Low conga", "Low conga", 0., 1., &[], -5., -20., 0.), ("High conga", "High conga", 0., 1., &[], -5., 20., 0.),
+        ("Shaker", "Shaker", 0., 1., &[], -10., -26., 0.), ("Ride", "Ride", 0., 1., &[], -11., 22., 0.),
+    ]),
+    ("Club engine", [
+        ("Kick", "Sweep kick", 0., 0.9, &[("Click", 55.), ("Drive", 25.), ("Hold", 25.)], 0., 0., 0.), ("Rim", "Rimshot", 2., 1., &[("Drive", 50.)], -7., 14., 0.),
+        ("Snare", "Tone snare", 1., 0.9, &[("Snap", 65.)], -2., 0., 0.), ("Clap", "Burst clap", 0., 1.2, &[("Hands", 50.), ("Room", 60.)], -4., 0., 0.),
+        ("Low tom", "Low tom", 2., 0.9, &[("Bend", 50.), ("Drive", 25.)], -4., -25., 0.), ("Closed hat", "Closed hat", 1., 0.8, &[("Tone", 70.), ("Metal", 75.)], -9., 8., 1.),
+        ("Mid tom", "Mid tom", 2., 0.9, &[("Bend", 50.), ("Drive", 25.)], -4., 0., 0.), ("Open hat", "Open hat", 1., 0.7, &[("Tone", 65.), ("Metal", 75.)], -10., 8., 1.),
+        ("High tom", "High tom", 2., 0.9, &[("Bend", 50.), ("Drive", 25.)], -4., 25., 0.), ("Ride", "Ride", 0., 0.9, &[("Bell", 55.)], -11., 20., 0.),
+        ("Crash", "Crash", 0., 1.1, &[("Metal", 55.)], -8., -18., 0.), ("Shaker", "Shaker", 0., 1., &[], -10., -24., 0.),
+        ("Riser", "Air sweep", 0., 1.5, &[("Upwards", 100.), ("Range", 75.)], -10., 0., 0.), ("Zap", "Zap", 0., 1., &[], -9., 10., 0.),
+        ("Tambourine", "Tambourine", 0., 1., &[], -9., 26., 0.), ("Low kick", "FM kick", -3., 1.2, &[], -1., 0., 0.),
+    ]),
+    ("Deep room", [
+        ("Kick", "Sweep kick", -2., 1.6, &[("Click", 12.), ("Sweep", 40.), ("Drive", 5.)], 0., 0., 0.), ("Block", "Wood block", -4., 1., &[], -8., -20., 0.),
+        ("Snare", "Bridge snare", -2., 1.3, &[("Snap", 45.), ("Snap tone", 35.)], -2., 0., 0.), ("Clap", "Burst clap", -3., 1.5, &[("Room", 75.), ("Width", 70.)], -6., 0., 0.),
+        ("Low conga", "Low conga", -2., 1.2, &[], -5., -30., 0.), ("Closed hat", "Closed hat", -2., 0.9, &[("Metal", 45.)], -11., 14., 1.),
+        ("High conga", "High conga", -2., 1.1, &[], -5., 30., 0.), ("Open hat", "Open hat", -3., 0.9, &[("Metal", 45.)], -12., 14., 1.),
+        ("Tube", "Struck tube", -5., 1.2, &[("Material", 25.)], -7., -12., 0.), ("Ride", "Ride", -2., 1.3, &[("Shimmer", 50.)], -12., 24., 0.),
+        ("Crash", "Crash", -3., 1.3, &[("Wash", 45.)], -10., -20., 0.), ("Shaker", "Shaker", -2., 1.2, &[("Grain", 60.)], -11., -28., 0.),
+        ("Low tom", "Low tom", -3., 1.3, &[], -4., -18., 0.), ("Mid tom", "Mid tom", -3., 1.3, &[], -4., 4., 0.),
+        ("High tom", "High tom", -3., 1.3, &[], -4., 20., 0.), ("Bell", "Alloy bell", -7., 1.4, &[], -11., 12., 0.),
+    ]),
+    ("Street hammer", [
+        ("Kick", "FM kick", 0., 1.1, &[("Index", 55.), ("Drive", 45.), ("Click", 40.)], 0., 0., 0.), ("Rim", "Rimshot", 0., 1.2, &[("Drive", 70.)], -7., 0., 0.),
+        ("Snare", "Tone snare", 0., 1.2, &[("Snap", 70.), ("Drive", 45.), ("Snap tone", 40.)], -2., 0., 0.), ("Clap", "Burst clap", -2., 1.3, &[("Drive", 40.), ("Hands", 60.)], -5., 0., 0.),
+        ("Low tom", "Low tom", -4., 1.2, &[("Drive", 45.)], -4., -25., 0.), ("Closed hat", "Closed hat", 0., 0.6, &[("Drive", 30.)], -10., 10., 1.),
+        ("Pedal hat", "Closed hat", -3., 0.8, &[("Strike", 15.)], -11., 10., 1.), ("Open hat", "Open hat", 0., 0.7, &[("Drive", 30.)], -12., 10., 1.),
+        ("Sub drop", "Sweep kick", -7., 3.5, &[("Click", 0.), ("Sweep", 30.), ("Sweep time", 80.)], -2., 0., 2.), ("Second snare", "FM snare", 0., 1.1, &[("Drive", 35.)], -3., 8., 0.),
+        ("Crash", "Crash", 0., 1., &[], -9., -15., 0.), ("Cowbell", "Twin cowbell", 3., 0.8, &[("Drive", 40.)], -11., -18., 0.),
+        ("Zap", "Zap", -5., 1.3, &[("Feedback", 60.)], -9., 15., 0.), ("Tambourine", "Tambourine", 0., 0.9, &[], -10., 25., 0.),
+        ("Tube", "Struck tube", -12., 1., &[("Drive", 40.)], -7., -10., 0.), ("Ride", "Ride", 0., 1., &[], -12., 20., 0.),
+    ]),
+    ("Small hours", [
+        ("Kick", "Bridge kick", 2., 0.7, &[("Attack", 20.), ("Tone", 30.)], -1., 0., 0.), ("Claves", "Claves", -5., 1., &[], -12., -28., 0.),
+        ("Snare", "Bridge snare", 3., 0.7, &[("Snap", 35.), ("Upper mode", 60.)], -4., 0., 0.), ("Clap", "Burst clap", 3., 0.6, &[("Hands", 0.), ("Room", 25.)], -9., 8., 0.),
+        ("Low conga", "Low conga", 1., 0.9, &[], -5., -24., 0.), ("Closed hat", "Closed hat", 4., 0.6, &[("Metal", 35.)], -13., 15., 1.),
+        ("High conga", "High conga", 1., 0.9, &[("Slap", 45.)], -5., 24., 0.), ("Open hat", "Open hat", 4., 0.5, &[("Metal", 35.)], -14., 15., 1.),
+        ("Low block", "Wood block", -5., 1., &[], -9., -14., 0.), ("High block", "Wood block", 2., 0.9, &[], -9., 14., 0.),
+        ("Bell", "Alloy bell", 5., 0.8, &[("Index", 25.)], -13., 20., 0.), ("Shaker", "Shaker", 3., 0.7, &[("Back stroke", 45.)], -11., -20., 0.),
+        ("Low tube", "Struck tube", -5., 0.9, &[], -8., -18., 0.), ("High tube", "Struck tube", 2., 0.8, &[], -8., 18., 0.),
+        ("Tambourine", "Tambourine", 2., 0.7, &[], -12., 28., 0.), ("Ride", "Ride", 3., 0.7, &[("Strike", 25.)], -14., 22., 0.),
+    ]),
+    ("Alloy works", [
+        ("Kick", "FM kick", -1., 0.9, &[("Ratio", 60.), ("Index", 50.)], 0., 0., 0.), ("Plate", "Alloy bell", -12., 0.4, &[("Index", 75.), ("Ratio", 70.)], -8., -22., 0.),
+        ("Snare", "FM snare", 2., 1., &[("Index", 70.), ("Ratio", 60.)], -3., 0., 0.), ("Clap", "Burst clap", 5., 0.8, &[("Spacing", 80.)], -7., 10., 0.),
+        ("Low tube", "Struck tube", -7., 1.1, &[("Material", 85.)], -6., -28., 0.), ("Closed hat", "Closed hat", 5., 0.9, &[("Density", 85.)], -10., 12., 1.),
+        ("Mid tube", "Struck tube", 0., 1., &[("Material", 85.)], -6., 0., 0.), ("Open hat", "Open hat", 5., 0.8, &[("Density", 85.)], -12., 12., 1.),
+        ("High tube", "Struck tube", 7., 0.9, &[("Material", 85.)], -6., 28., 0.), ("Low bell", "Alloy bell", -5., 1., &[], -10., -16., 0.),
+        ("High bell", "Alloy bell", 7., 0.8, &[("Ratio", 75.)], -11., 16., 0.), ("Ride", "Ride", 5., 1., &[("Bell", 80.)], -12., 20., 0.),
+        ("Crash", "Crash", 4., 1., &[("Metal", 85.)], -10., -18., 0.), ("Tambourine", "Tambourine", 4., 1.2, &[], -11., 26., 0.),
+        ("Zap", "Zap", 7., 0.7, &[], -10., -10., 0.), ("Air", "Air sweep", 5., 0.8, &[("Resonance", 80.)], -12., 0., 0.),
+    ]),
+    ("Paper toys", [
+        ("Kick", "Sweep kick", 12., 0.45, &[("Click", 45.), ("Harmonics", 0.)], -2., 0., 0.), ("Tick", "Rimshot", 9., 0.5, &[], -9., 18., 0.),
+        ("Snare", "Tone snare", 10., 0.5, &[("Interval", 80.)], -4., 0., 0.), ("Snip", "Burst clap", 8., 0.4, &[("Hands", 0.), ("Spacing", 10.)], -8., -10., 0.),
+        ("Low tom", "Low tom", 14., 0.6, &[("Bend", 70.)], -5., -24., 0.), ("Closed hat", "Closed hat", 9., 0.5, &[], -12., 10., 1.),
+        ("Mid tom", "Mid tom", 14., 0.6, &[("Bend", 70.)], -5., 0., 0.), ("Open hat", "Open hat", 9., 0.4, &[], -13., 10., 1.),
+        ("High tom", "High tom", 14., 0.6, &[("Bend", 70.)], -5., 24., 0.), ("Pip", "Claves", -12., 0.8, &[], -11., 20., 0.),
+        ("Pop", "Zap", 24., 0.3, &[("Range", 30.)], -8., -20., 0.), ("Shaker", "Shaker", 7., 0.6, &[], -12., -26., 0.),
+        ("Bell", "Alloy bell", 12., 0.5, &[("Index", 30.)], -12., 14., 0.), ("Block", "Wood block", 9., 0.6, &[], -9., -14., 0.),
+        ("Tube", "Struck tube", 12., 0.5, &[], -8., 8., 0.), ("Puff", "Air sweep", 9., 0.4, &[("Range", 35.)], -12., 0., 0.),
+    ]),
+    ("Wide storm", [
+        ("Kick", "Sweep kick", 0., 1.3, &[("Drive", 60.), ("Sweep", 65.), ("Hold", 30.)], 0., 0., 0.), ("Slam", "FM snare", -5., 1.6, &[("Drive", 55.), ("Noise", 75.)], -4., 0., 0.),
+        ("Snare", "Bridge snare", -1., 1.5, &[("Drive", 40.), ("Snap", 65.)], -2., 0., 0.), ("Clap", "Burst clap", 0., 1.8, &[("Width", 100.), ("Room", 80.)], -5., 0., 0.),
+        ("Low tom", "Low tom", -2., 1.7, &[("Drive", 30.), ("Skin", 60.)], -3., -45., 0.), ("Closed hat", "Closed hat", 0., 1., &[("Width", 70.)], -10., 0., 1.),
+        ("Mid tom", "Mid tom", -2., 1.7, &[("Drive", 30.), ("Skin", 60.)], -3., 0., 0.), ("Open hat", "Open hat", 0., 1.1, &[("Width", 80.)], -11., 0., 1.),
+        ("High tom", "High tom", -2., 1.7, &[("Drive", 30.), ("Skin", 60.)], -3., 45., 0.), ("Ride", "Ride", 0., 1.2, &[("Width", 80.)], -11., 18., 0.),
+        ("Crash", "Crash", 0., 1.6, &[("Width", 100.)], -7., -25., 0.), ("Second crash", "Crash", 5., 1.3, &[("Width", 100.), ("Metal", 65.)], -8., 25., 0.),
+        ("Rise", "Air sweep", 0., 2.5, &[("Upwards", 100.), ("Rise", 80.), ("Width", 100.)], -9., 0., 0.), ("Fall", "Air sweep", 0., 2., &[("Width", 100.), ("Range", 90.)], -9., 0., 0.),
+        ("Zap", "Zap", -7., 1.8, &[("Drive", 45.)], -9., 0., 0.), ("Boom", "Bridge kick", -7., 2.5, &[("Drive", 30.)], -1., 0., 0.),
+    ]),
+];
+/// Position of a drum voice by its name.
+fn voice(name: &str) -> usize {
+    let at = percussion::NAMES.iter().position(|n| *n == name);
+    at.unwrap_or_else(|| panic!("no {name}"))
+}
+fn voiced((name, rows): &(&str, [Voiced; 16])) -> Patch {
+    let mut p = Patch::new(Kind::Drums);
+    p.name = (*name).into();
+    for (i, (label, model, tune, decay, knobs, gain, pan, choke)) in rows.iter().enumerate() {
+        let model = voice(model);
+        p.dress(i, model);
+        p.pad_mut(i).name = (*label).into();
+        let m = &percussion::MODELS[model];
+        for (k, value) in [
+            (1, *tune),
+            (2, m.decay * decay),
+            (7, *gain),
+            (8, *pan),
+            (9, *choke),
+            (ACCENT, 40.),
+        ] {
+            p.put(place(i, k), value);
+        }
+        for (knob, value) in *knobs {
+            let at = m.knobs.iter().position(|k| k.0 == *knob);
+            let at = at.unwrap_or_else(|| panic!("{label} has no {knob}"));
+            p.put(place(i, [3, 4, 5, 6, 14, 15][at]), *value);
+        }
+    }
+    p
+}
+/// Sounds of the drum voice instrument: a model, and what is turned from where
+/// it usually stands.
+#[rustfmt::skip]
+const DRUM: [(&str, &str, Values); 10] = [
+    ("Round kick", "Sweep kick", &[]),
+    ("Long bridge kick", "Bridge kick", &[("hit.decay", 1500.), ("knob.a", 25.), ("voice.mode", 1.)]),
+    ("Dry snare", "Bridge snare", &[("hit.decay", 190.), ("knob.a", 45.)]),
+    ("Broad clap", "Burst clap", &[("knob.f", 85.), ("knob.c", 65.)]),
+    ("Bright hats", "Open hat", &[("knob.b", 70.), ("hit.decay", 420.), ("voice.mode", 1.)]),
+    ("Tuned toms", "Mid tom", &[("hit.track", 100.), ("hit.decay", 520.)]),
+    ("Played bell", "Alloy bell", &[("hit.track", 100.), ("hit.decay", 1900.), ("knob.c", 10.)]),
+    ("Tube melody", "Struck tube", &[("hit.track", 100.), ("knob.a", 15.)]),
+    ("Laser line", "Zap", &[("hit.track", 100.), ("knob.c", 45.)]),
+    ("Slow riser", "Air sweep", &[("knob.e", 100.), ("hit.decay", 2600.), ("knob.b", 85.), ("knob.f", 70.)]),
+];
+
 /// The kit from before the drum machine, one key on each pad. It sounds the
 /// same down to rounding.
 pub fn classic_kit() -> Patch {
@@ -399,11 +541,18 @@ pub fn factory(kind: Kind) -> Vec<Patch> {
         Kind::Organ => ORGAN,
         Kind::Sampler => SAMPLER,
         Kind::Drums => {
-            return vec![
-                kit("Studio kit", &STUDIO),
-                kit("Machine kit", &MACHINE),
-                classic_kit(),
-            ]
+            let first = [kit("Studio kit", &STUDIO), kit("Machine kit", &MACHINE)];
+            let all = first.into_iter().chain(VOICED.iter().map(voiced));
+            return all.chain([classic_kit()]).collect();
+        }
+        Kind::Drum => {
+            let make = |(name, model, values): &(&str, &str, Values)| {
+                let mut p = Patch::new(kind);
+                p.dress_alone(voice(model));
+                p.name = (*name).into();
+                p.with(values)
+            };
+            return DRUM.iter().map(make).collect();
         }
     };
     let make = |(name, values): &(&str, Values)| {

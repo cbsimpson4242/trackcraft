@@ -12,6 +12,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
+pub mod analysis;
 #[allow(dead_code)]
 pub mod bank;
 #[allow(dead_code)] // Classic keeps these but has no controllers.
@@ -25,6 +26,8 @@ pub mod expression;
 pub mod folders;
 #[allow(dead_code)] // Classic plays plug-ins but has no pages for them.
 pub mod hosted;
+#[allow(dead_code)] // Classic plays them but has no page for them.
+pub mod globals;
 pub mod interchange;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
@@ -278,6 +281,8 @@ pub struct Session {
     pub cycle: Option<(u64, u64)>,
     /// Controllers that belong to this project.
     pub mappings: Vec<control::Mapping>,
+    /// Knobs that all tracks share.
+    pub globals: Box<globals::Globals>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -320,6 +325,8 @@ struct Manifest {
     /// to stand in here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     states: Vec<u64>,
+    #[serde(default, skip_serializing_if = "globals::Globals::is_default")]
+    globals: Box<globals::Globals>,
 }
 
 impl Track {
@@ -514,6 +521,7 @@ impl Default for Session {
             info: Default::default(),
             cycle: None,
             mappings: vec![],
+            globals: Default::default(),
         }
     }
 }
@@ -611,6 +619,7 @@ impl Session {
             info,
             cycle: _, // Belongs to the running program.
             mappings,
+            globals,
         } = self;
         let (samples, banked) = bank::Listing::new(tracks);
         let mut plain: Vec<Lane> = tracks.iter().map(|t| t.lane.clone()).collect();
@@ -634,6 +643,7 @@ impl Session {
             folders: folders.clone(),
             cues: cues.clone(),
             info: info.clone(),
+            globals: globals.clone(),
             tracks: plain
                 .into_iter()
                 .zip(tracks.iter().map(|t| t.media.bytes))
@@ -693,6 +703,7 @@ impl Session {
                 && m.play.valid()
                 && m.launcher.valid()
                 && control::valid(&m.mappings)
+                && m.globals.valid()
                 && timing::valid(&m.markers)
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
                 && m.extra_groups.len() < MAX_GROUPS
@@ -717,6 +728,7 @@ impl Session {
             info: m.info,
             cycle: None,
             mappings: m.mappings,
+            globals: m.globals,
         };
         for (lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");

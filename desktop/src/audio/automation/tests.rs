@@ -9,8 +9,10 @@ use std::path::Path;
 use tempfile::tempdir;
 
 mod devices;
+mod later;
 mod modulated;
 mod patches;
+mod players;
 mod voiced;
 
 const LEN: u64 = 6000;

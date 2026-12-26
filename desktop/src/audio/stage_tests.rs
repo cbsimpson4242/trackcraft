@@ -62,7 +62,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 10] = [
+    let all: [(_, _, &[u32]); 12] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -73,6 +73,8 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("daily", header!("daily"), &[0, 1, 2, 3]),
         ("takes", header!("takes"), &[100, 101, 102]),
         ("plugins", header!("plugins"), &[0, 103, 2, 3]),
+        ("sampler", header!("sampler"), &[0, 1, 2, 5, 6]),
+        ("movers", header!("movers"), &[0, 1]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -270,6 +272,49 @@ fn a_project_with_plugins_anywhere_is_unchanged() -> Result<()> {
     let long = seats.iter().map(|x| x.2.state().bytes().unwrap().len());
     assert_eq!(long.max(), Some(300_000));
     assert_eq!((s.feeder(2), s.routing.main), (Some((1, 0)), 1));
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the first build whose sampler plays zones in five ways, with a
+/// kit and a track of synthesised drum voices beside it.
+#[test]
+fn a_project_with_every_way_of_the_sampler_and_drum_voices_is_unchanged() -> Result<()> {
+    use instruments::Kind;
+    let s = check(
+        include_bytes!("fixtures/sampler-header.json"),
+        include_bytes!("fixtures/sampler-mix.json"),
+        &[0, 1, 2, 5, 6],
+        1e-6,
+    )?;
+    let patch = |i: usize| s.tracks[i].lane.sequence.as_ref().unwrap().patch.as_deref();
+    let [ways, kit, drum] = [0, 1, 2].map(|i| patch(i).unwrap());
+    let has = |w: &instruments::Way| ways.zones.iter().any(|z| z.way == *w);
+    assert!(instruments::Way::ALL.iter().all(has));
+    assert!(
+        (0..instruments::PADS)
+            .filter(|i| kit.pad_model(*i) > 0)
+            .count()
+            > 6
+    );
+    assert_eq!(drum.kind, Kind::Drum);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the first build with knobs of the project and sounds that move
+/// voices on every frame.
+#[test]
+fn a_project_with_later_modulators_and_its_own_knobs_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/movers-header.json"),
+        include_bytes!("fixtures/movers-mix.json"),
+        &[0, 1],
+        1e-6,
+    )?;
+    let list = &s.tracks[0].lane.modulation.list;
+    let has = |k: &modulation::Kind| list.iter().any(|m| m.kind == *k);
+    assert!(modulation::Kind::ALL.iter().all(has));
+    assert_eq!(s.globals.name(3), "Weight");
+    assert_eq!(s.globals.curves.len(), 1);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

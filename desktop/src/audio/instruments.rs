@@ -25,22 +25,29 @@ use std::{
 };
 
 mod analog;
+mod bins;
 mod classic;
 mod drums;
 pub mod dsp;
+pub mod motion;
 mod operators;
 mod organ;
 mod params;
+pub mod percussion;
 pub mod pictures;
 mod presets;
 mod sampler;
 mod score;
+mod single;
 mod voices;
 pub mod zones;
-pub use drums::{knob_at, place as pad_place, ENGINES, KNOBS, PADS, SAMPLE};
+pub use drums::{
+    knob_at, place as pad_place, ACCENT, ENGINES, KNOBS, MODEL, MUTE, PADS, PAD_SIZE, SAMPLE, SOLO,
+};
+pub use motion::Way;
 pub use params::{Group, Layout, Param, Unit};
 pub use presets::factory;
-pub use sampler::{key_of, Zone, MAX_ZONES};
+pub use sampler::{key_of, Own, Zone, CHOKES, MAX_MARKS, MAX_ZONES, TURNS, UNCHOKED};
 pub use score::Score;
 pub use voices::{still, Act, Curve, Curves, Event, Host, Lane, Shape, LAST, MAX_VOICES};
 
@@ -53,9 +60,11 @@ pub enum Kind {
     Organ,
     Sampler,
     Drums,
+    /// One drum on every key.
+    Drum,
 }
 impl Kind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Polysynth,
         Self::Fm,
         Self::Wavetable,
@@ -63,6 +72,7 @@ impl Kind {
         Self::Organ,
         Self::Sampler,
         Self::Drums,
+        Self::Drum,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -73,11 +83,12 @@ impl Kind {
             Self::Organ => "Organ",
             Self::Sampler => "Multi sampler",
             Self::Drums => "Drum machine",
+            Self::Drum => "Drum voice",
         }
     }
     /// Every parameter in order. The order may grow; ids stay.
     pub fn layout(self) -> &'static Layout {
-        static ALL: [OnceLock<Layout>; 7] = [const { OnceLock::new() }; 7];
+        static ALL: [OnceLock<Layout>; 8] = [const { OnceLock::new() }; 8];
         ALL[self as usize].get_or_init(|| match self {
             Self::Polysynth => Layout::new(analog::POLYSYNTH),
             Self::Wavetable => Layout::new(analog::WAVETABLE),
@@ -86,7 +97,25 @@ impl Kind {
             Self::Organ => Layout::new(organ::GROUPS),
             Self::Sampler => Layout::new(sampler::GROUPS),
             Self::Drums => drums::layout(),
+            Self::Drum => Layout::new(single::GROUPS),
         })
+    }
+    /// Whether a setting came after the others. Files that count the settings
+    /// of a device have it at the end, so that older files stay readable.
+    pub fn added(self, id: &str) -> bool {
+        let layout = self.layout();
+        match self {
+            Self::Drums => layout
+                .find(id)
+                .and_then(drums::spot)
+                .is_some_and(|(_, i)| i >= drums::FIRST),
+            Self::Sampler => {
+                let first = &layout.groups()[..sampler::FIRST];
+                let group = id.split('.').next().unwrap_or_default();
+                !first.iter().any(|g| g.prefix == group)
+            }
+            _ => false,
+        }
     }
 }
 
@@ -250,15 +279,60 @@ impl Patch {
         let i = key.checked_sub(self.base())? as usize;
         (self.kind == Kind::Drums && i < PADS).then_some(i)
     }
-    /// Knobs of the sound on a pad. It does not use those called `-`.
-    pub fn pad_knobs(&self, i: usize) -> [&'static str; 4] {
-        KNOBS[self.at(pad_place(i.min(PADS - 1), 0)) as usize % KNOBS.len()]
+    /// The drum voice on a pad, or zero.
+    pub fn pad_model(&self, i: usize) -> usize {
+        let i = pad_place(i.min(PADS - 1), MODEL);
+        self.at(i) as usize % percussion::NAMES.len()
+    }
+    /// Knobs of the sound on a pad. It does not use those called `-`. The last
+    /// two are only for drum voices.
+    pub fn pad_knobs(&self, i: usize) -> [&'static str; 6] {
+        if let model @ 1.. = self.pad_model(i) {
+            return percussion::knobs(model);
+        }
+        let [a, b, c, d] = KNOBS[self.at(pad_place(i.min(PADS - 1), 0)) as usize % KNOBS.len()];
+        [a, b, c, d, "-", "-"]
+    }
+    /// Put a drum voice on a pad with its knobs where they usually stand, or
+    /// take it off again with zero.
+    pub fn dress(&mut self, pad: usize, model: usize) {
+        self.put(pad_place(pad, MODEL), model as f32);
+        let m = &percussion::MODELS[model % percussion::MODELS.len()];
+        self.put(pad_place(pad, 2), m.decay);
+        for (i, k) in [3, 4, 5, 6, 14, 15].into_iter().zip(m.knobs) {
+            self.put(pad_place(pad, i), k.1);
+        }
+    }
+    /// The same for the drum voice instrument.
+    pub fn dress_alone(&mut self, model: usize) {
+        let m = &percussion::MODELS[model.clamp(1, percussion::MODELS.len() - 1)];
+        self.set("hit.model", model.max(1) as f32 - 1.);
+        self.set("hit.decay", m.decay);
+        for (id, k) in ["a", "b", "c", "d", "e", "f"].into_iter().zip(m.knobs) {
+            self.set(&format!("knob.{id}"), k.1);
+        }
+    }
+    /// What a knob of the drum voice instrument is called, if it is one.
+    pub fn knob_name(&self, i: usize) -> Option<&'static str> {
+        let id = self.kind.layout().id(i);
+        let letter = id
+            .strip_prefix("knob.")
+            .filter(|_| self.kind == Kind::Drum)?;
+        let k = letter.bytes().next()?.checked_sub(b'a')? as usize;
+        percussion::knobs(self.alone()).get(k).copied()
+    }
+    /// The model of the drum voice instrument.
+    pub fn alone(&self) -> usize {
+        self.get("hit.model").unwrap_or(0.) as usize + 1
     }
     /// What a pad is called: its own name, or what it plays. None if empty.
     pub fn pad_name(&self, i: usize) -> Option<String> {
         let engine = self.at(pad_place(i, 0)) as usize;
         let own = self.pads.get(i).map(|p| p.name.clone());
         let own = own.filter(|n| !n.is_empty());
+        if let model @ 1.. = self.pad_model(i) {
+            return Some(own.unwrap_or_else(|| percussion::NAMES[model].into()));
+        }
         (engine > 0).then(|| own.unwrap_or_else(|| ENGINES[engine % ENGINES.len()].into()))
     }
     /// Samples that are used, for a check against the bank.
@@ -314,6 +388,7 @@ enum Set {
     Organ(organ::Set),
     Sampler(sampler::Set),
     Drums(Box<drums::Set>),
+    Single(single::Set),
     Classic(Box<classic::Set>),
 }
 /// A patch made ready to play.
@@ -341,6 +416,7 @@ impl Program {
             Kind::Organ => Set::Organ(Default::default()),
             Kind::Sampler => Set::Sampler(sampler::Set::new(&patch.zones)),
             Kind::Drums => Set::Drums(Box::new(drums::Set::new(&patch.pads))),
+            Kind::Drum => Set::Single(Default::default()),
         };
         let mut out = Self {
             kind: Some(patch.kind),
@@ -351,6 +427,9 @@ impl Program {
             set,
         };
         out.refresh();
+        if let Set::Sampler(s) = &mut out.set {
+            s.prepare();
+        }
         Ok(out)
     }
     /// One of the three instruments that came before the collection.
@@ -431,16 +510,35 @@ impl Program {
             _ => 0.,
         }
     }
-    /// Which way a setting makes notes longer: up, down or not at all.
-    pub(crate) fn lengthens(&self, spot: Spot) -> f32 {
-        match (spot, self.kind) {
-            (Spot::Value(i), Some(kind)) => match kind.layout().param(i).id {
-                "release" | "decay" => 1.,
-                "tune" | "fine" => -1.,
-                _ => 0.,
-            },
-            (Spot::Zone(_, Place::Tune), _) => -1.,
-            _ => 0.,
+    /// Where notes last longest while a setting goes between two places, as
+    /// shares of its range. That is where it rests if it makes no difference.
+    pub(crate) fn longest_at(&self, spot: Spot, rest: f32, (low, high): (f32, f32)) -> f32 {
+        let (Spot::Value(i), Some(kind)) = (spot, self.kind) else {
+            return if matches!(spot, Spot::Zone(_, Place::Tune)) {
+                low
+            } else {
+                rest
+            };
+        };
+        let layout = kind.layout();
+        let param = layout.param(i);
+        let sampler = kind == Kind::Sampler;
+        match (layout.prefix(i), param.id) {
+            (_, "release" | "decay" | "hold") => high,
+            ("grains", "size") => high,
+            (_, "tune" | "fine") => low,
+            // A playhead takes longest where it all but stands still.
+            ("motion", "speed") => param.norm(0.).clamp(low, high),
+            // These bend the pitch down as far as up.
+            ("pitch_env", "depth") | ("lfo1_to", "pitch") if sampler => {
+                let far = |x: f32| param.plain(x).abs();
+                if far(low) > far(high) {
+                    low
+                } else {
+                    high
+                }
+            }
+            _ => rest,
         }
     }
     /// Whether every setting is the other's, apart from some.
@@ -479,6 +577,12 @@ impl Program {
             self.refresh();
         }
     }
+    /// Go on after a program whose voices still sound under this one.
+    pub(crate) fn succeed(&mut self, old: &mut Self) {
+        if let (Set::Sampler(new), Set::Sampler(old)) = (&mut self.set, &mut old.set) {
+            new.succeed(old);
+        }
+    }
     /// Play samples so many semitones lower, for finding out how long they can
     /// last.
     pub(crate) fn lower(&mut self, semitones: f32) {
@@ -514,6 +618,7 @@ impl Program {
             Set::Organ(s) => s.read(&mut r),
             Set::Sampler(s) => s.read(&mut r),
             Set::Drums(s) => s.read(&mut r),
+            Set::Single(s) => s.read(&mut r),
             Set::Classic(_) => {}
         }
     }
@@ -523,6 +628,7 @@ impl Program {
             Set::Operators(s) => s.rules,
             Set::Organ(s) => s.rules(),
             Set::Sampler(s) => s.rules,
+            Set::Single(s) => s.rules,
             _ => voices::Rules {
                 bend: 2.,
                 ..Default::default()
@@ -551,6 +657,7 @@ impl Program {
         match &self.set {
             Set::Classic(s) => s.tail(&self.waves[0]),
             Set::Drums(s) => s.tail(&self.waves),
+            Set::Single(s) => s.tail(),
             Set::Sampler(s) => s.tail(&self.waves),
             Set::Analog(s) => s.amp.release as u64 + 1,
             Set::Operators(s) => s.tail(),
@@ -580,5 +687,9 @@ pub fn list(patch: &Patch) -> impl Iterator<Item = (String, &'static Param, f32)
 
 type Index = HashMap<String, usize>;
 
+#[cfg(test)]
+mod motion_tests;
+#[cfg(test)]
+mod percussion_tests;
 #[cfg(test)]
 mod tests;

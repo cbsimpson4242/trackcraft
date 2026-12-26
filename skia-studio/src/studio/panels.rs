@@ -248,7 +248,7 @@ impl Studio {
     pub fn adjust_at(&mut self, x: f32, y: f32, d: i32) -> Result<()> {
         self.release()?;
         if let Some(hit) = self.hit(x, y) {
-            if self.sway_secondary(hit)? {
+            if self.sway_secondary(hit, x, y)? {
                 return Ok(());
             }
             match hit.action {

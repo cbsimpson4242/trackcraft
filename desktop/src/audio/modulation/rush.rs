@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Modulation frame by frame.
+//!
+//! Modulators are worked out once in 16 frames, and what they move goes in a
+//! straight line in between. The sound of a track or device can move some
+//! settings as fast as it is. Its frames are kept as they are, and whoever
+//! reads such a setting takes them times the amount of the route, which itself
+//! moves as everything else does.
+//!
+//! `reach` knows the settings that can follow: those that are read on every
+//! frame anyway, and pitch, filter, level and place of the voices of the
+//! instruments. All others get the frame on each tick.
+use crate::{
+    audio::{
+        automation::{Param, Place, Tone},
+        instruments::Kind,
+    },
+    session::Lane,
+};
+use std::{
+    ops::Range,
+    sync::atomic::{AtomicI64, AtomicU32, Ordering::Relaxed},
+};
+
+/// Where a setting takes in single frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// The line that everybody reads.
+    Line,
+    /// Each voice of the instrument: its pitch, filter, level or place.
+    Pitch,
+    Cutoff,
+    Level,
+    Pan,
+}
+/// None for a setting that is only looked at on ticks. `lane` is the track, if
+/// it belongs to one.
+pub fn reach(lane: Option<&Lane>, to: &Param) -> Option<Reach> {
+    match to {
+        Param::Volume | Param::Balance | Param::Send(_) => Some(Reach::Line),
+        Param::Room | Param::Gain | Param::Pan => lane.map(|_| Reach::Line),
+        Param::Tremolo | Param::AutoPan => lane.map(|_| Reach::Line),
+        Param::Instrument(Tone::SecondSine | Tone::PhaseMod) => lane.map(|_| Reach::Line),
+        Param::Voice(Place::Tune) => lane.map(|_| Reach::Pitch),
+        Param::Voice(Place::Gain) => lane.map(|_| Reach::Level),
+        Param::Voice(Place::Pan) => lane.map(|_| Reach::Pan),
+        Param::Patch { kind, id } if id == "filter.cutoff" => matches!(
+            kind,
+            Kind::Polysynth | Kind::Wavetable | Kind::Fm | Kind::Phase | Kind::Sampler | Kind::Drum
+        )
+        .then_some(Reach::Cutoff),
+        _ => None,
+    }
+}
+
+/// What one voice adds on one frame: semitones, octaves of its filter, a factor
+/// for its level, and how far it goes aside.
+#[derive(Clone, Copy, Debug)]
+pub struct Rush {
+    pub pitch: f32,
+    pub cutoff: f32,
+    pub level: f32,
+    pub pan: f32,
+}
+impl Default for Rush {
+    fn default() -> Self {
+        Self {
+            pitch: 0.,
+            cutoff: 0.,
+            level: 1.,
+            pan: 0.,
+        }
+    }
+}
+
+/// The first two of these for a few frames in a row, for the part of a voice
+/// that they move. Nothing moves without them.
+#[derive(Clone, Copy, Default)]
+pub struct Rushes<'a> {
+    pub pitch: Option<&'a [f32]>,
+    pub cutoff: Option<&'a [f32]>,
+}
+/// Go through frames, as many at a time as are in the same place. Most of what
+/// a voice does on a frame is getting ready for it.
+#[inline(always)]
+pub fn runs(all: Option<&[f32]>, frames: usize, mut f: impl FnMut(Range<usize>, Option<f32>)) {
+    let Some(all) = all else {
+        return f(0..frames, None);
+    };
+    let mut from = 0;
+    while from < frames {
+        let mut to = from + 1;
+        while to < frames && all[to] == all[from] {
+            to += 1;
+        }
+        f(from..to, Some(all[from]));
+        from = to;
+    }
+}
+
+/// The latest frames of every sound that moves something, by performance
+/// frame. Its own track writes and reads them.
+pub(super) struct Waves {
+    cells: Box<[AtomicU32]>,
+    lanes: usize,
+    /// The first frame that was ever written, and the one behind the last.
+    first: AtomicI64,
+    end: AtomicI64,
+}
+impl Waves {
+    pub fn new(lanes: usize, frames: usize) -> Self {
+        let depth = if lanes == 0 {
+            0
+        } else {
+            (frames + 4 * crate::audio::BLOCK).next_power_of_two()
+        };
+        Self {
+            cells: (0..lanes * depth).map(|_| AtomicU32::new(0)).collect(),
+            lanes,
+            first: AtomicI64::new(0),
+            end: AtomicI64::new(0),
+        }
+    }
+    fn depth(&self) -> i64 {
+        (self.cells.len() / self.lanes.max(1)) as i64
+    }
+    fn cell(&self, lane: usize, frame: i64) -> &AtomicU32 {
+        let depth = self.depth();
+        &self.cells[lane * depth as usize + (frame & (depth - 1)) as usize]
+    }
+    pub fn put(&self, lane: usize, frame: i64, x: f32) {
+        self.cell(lane, frame).store(x.to_bits(), Relaxed);
+    }
+    /// Frames up to this one are there.
+    pub fn done(&self, end: i64) {
+        self.end.store(end, Relaxed);
+    }
+    pub fn begin(&self, first: i64) {
+        self.first.store(first, Relaxed);
+        self.end.store(first, Relaxed);
+    }
+    /// Silence where nothing is known.
+    pub fn at(&self, lane: usize, frame: i64) -> f32 {
+        let end = self.end.load(Relaxed);
+        let first = self.first.load(Relaxed).max(end - self.depth());
+        if frame < first || frame >= end {
+            return 0.;
+        }
+        f32::from_bits(self.cell(lane, frame).load(Relaxed))
+    }
+    /// Go on from another one, whose lanes are known by `from`.
+    pub fn follow(&self, old: &Self, from: impl Fn(usize) -> Option<usize>) {
+        if self.lanes == 0 || old.lanes == 0 {
+            return;
+        }
+        let end = old.end.load(Relaxed);
+        let first = old.first.load(Relaxed).max(end - old.depth());
+        let first = first.max(end - self.depth());
+        for lane in 0..self.lanes {
+            let was = from(lane);
+            for frame in first..end {
+                self.put(lane, frame, was.map_or(0., |l| old.at(l, frame)));
+            }
+        }
+        self.first.store(first, Relaxed);
+        self.end.store(end, Relaxed);
+    }
+}

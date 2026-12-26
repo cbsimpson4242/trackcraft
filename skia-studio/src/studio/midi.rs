@@ -285,7 +285,10 @@ impl Studio {
     }
     /// Keep frames coming while hardware or a pending change needs attention.
     pub(super) fn midi_active(&self) -> bool {
-        self.control.ports.active() || self.midi.rebuild_at.is_some() || self.midi.inst.loading()
+        self.control.ports.active()
+            || self.midi.rebuild_at.is_some()
+            || self.midi.inst.loading()
+            || self.more_moves()
     }
 
     pub(super) fn midi_tools(&self) -> Vec<Tool> {
@@ -1149,6 +1152,10 @@ impl Studio {
                 self.release()?;
                 return self.patch_secondary(part, x, y);
             }
+            Some(Action::Sampler(part)) => {
+                self.release()?;
+                return self.more_secondary(part);
+            }
             _ => return self.adjust_at(x, y, -1),
         };
         // The left button's gesture goes on.
@@ -1418,6 +1425,9 @@ impl Studio {
         if let Some(done) = self.device_wheel(x, y, across, up) {
             return done;
         }
+        if self.more_wheel(x, y, across, up) {
+            return Ok(());
+        }
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Roll(p)) if !matches!(p, Part::Do(_)) => p,
             Some(Grid(part)) => return self.grid_wheel(part, across, up),
@@ -1515,6 +1525,7 @@ impl Studio {
         let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) else {
             return false;
         };
+        cue.turn(&s.globals);
         cue.voice(track, s.master).unwrap_or_else(|e| {
             self.status = format!("Plain tone   •   {e:#}");
             false
@@ -1974,6 +1985,9 @@ impl Studio {
         match (owner, param) {
             (_, Param::Plugin { .. } | Param::Hosted { .. } | Param::Player { .. }) => {
                 self.hosted_hear(owner, param);
+            }
+            (_, Param::Global(k)) => {
+                play.tweak_modulator(owner, param, s.globals.value(*k as usize));
             }
             (Owner::Track(i), &Param::Node { node, param, .. }) => {
                 let n = s.tracks.get(i).and_then(|t| t.lane.modular.node(node));

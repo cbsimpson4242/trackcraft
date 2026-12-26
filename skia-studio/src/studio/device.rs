@@ -1212,6 +1212,7 @@ pub(in crate::studio) fn unchanged(a: &Session, b: &Session) -> bool {
         && a.cycle == b.cycle
         && (a.master, a.bus_gain, &a.extra_groups) == (b.master, b.bus_gain, &b.extra_groups)
         && (&a.routing, &a.play, &a.launcher) == (&b.routing, &b.play, &b.launcher)
+        && a.globals == b.globals
         && a.tracks
             .iter()
             .zip(&b.tracks)

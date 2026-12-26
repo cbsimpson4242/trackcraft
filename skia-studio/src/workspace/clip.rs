@@ -22,7 +22,7 @@ const THUMB: f32 = 9.;
 const PANE: f32 = 268.;
 
 /// Key list, shown over the waveform. Keys come from the registry.
-const KEYS: [roll::Line; 44] = [
+const KEYS: [roll::Line; 46] = [
     (
         &["audio.left", "audio.right"],
         "Move the cursor by the grid",
@@ -102,6 +102,11 @@ const KEYS: [roll::Line; 44] = [
         "Drum kit at onsets or on the grid",
     ),
     (&["audio.kit-markers"], "Drum kit at markers"),
+    (
+        &["audio.sampler", "audio.sampler-grid"],
+        "Sampler at onsets or on the grid",
+    ),
+    (&["audio.sampler-markers"], "Sampler at markers"),
     (&["audio.reverse"], "Reverse"),
     (
         &["audio.normalize", "audio.normalize-loudness"],
