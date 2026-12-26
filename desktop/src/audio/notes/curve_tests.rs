@@ -67,6 +67,16 @@ fn track(name: &str, expression: Expression) -> Result<session::Track> {
                 ("percussion.click", 0.),
             ],
             Kind::Drums => &[],
+            // A tube of 220 Hz with nothing but its first mode.
+            Kind::Drum => &[
+                ("hit.model", 24.),
+                ("hit.decay", 10_000.),
+                ("knob.a", 0.),
+                ("knob.b", 0.),
+                ("knob.c", 100.),
+                ("knob.d", 0.),
+                ("knob.e", 0.),
+            ],
         };
         let mut patch = Patch::new(kind).with(held);
         let mut samples = vec![];

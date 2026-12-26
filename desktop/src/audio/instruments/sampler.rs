@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Plays samples: zones over keys and velocities that can take turns, loops
-//! with a crossfade, and band-limited interpolation at any speed.
+//! with a crossfade, and band-limited interpolation at any speed. The other
+//! ways a zone can play are in `motion.rs`.
 use super::{
-    dsp::{hash, lerp, tables, Adsr, Env, Filter, Lfo, REACH, TICK},
+    bins,
+    dsp::{hash, lerp, tables, Adsr, Env, Filter, Lfo, FS, REACH, TICK},
+    motion::{self, Bending, Cutting, Cycling, Grains, Lease, Lens, Motion, Pool, View, Way},
     params::*,
     voices::{Layer, Mods, Rules, Sound as Voice, Start, LAYERS},
     Program, Wave,
 };
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
-pub const MAX_ZONES: usize = 512;
+pub const MAX_ZONES: usize = 1024;
+/// Places where a zone can be cut.
+pub const MAX_MARKS: usize = 1024;
+/// Zones can wait for so many others to have their turn.
+pub const TURNS: u8 = 64;
 
 /// Where and how one sample plays. Positions are frames of the sample.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,9 +58,100 @@ pub struct Zone {
     /// Plays to its end whatever the key does.
     #[serde(default)]
     pub once: bool,
+    /// How it follows the key.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub way: Way,
+    /// Plays backwards.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub turned: bool,
+    /// The loop goes back and forth.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub bounce: bool,
+    /// The loop ends with the key, and what follows it is heard.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub leave: bool,
+    /// Starts when the key comes up.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub late: bool,
+    /// Zones of one number cut each other off, or only those of `choked_by`
+    /// if there is one.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub choke: u8,
+    #[serde(default, skip_serializing_if = "usual")]
+    pub choked_by: u8,
+    /// Keys or velocities over which it fades in and out: from the lowest key,
+    /// to the highest, from the softest and to the loudest.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub fades: [u8; 4],
+    /// Plays by chance: only if a number drawn for the note lies between
+    /// these, from 0 to 1.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub chance: Option<(f32, f32)>,
+    /// Its length in quarter notes, or zero.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub beats: f32,
+    /// Where slices begin, in order.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub marks: Vec<u64>,
+    /// Its own envelope and cutoff, as imported sounds have them.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub own: Option<Own>,
 }
 fn unused(id: &u16) -> bool {
     *id == 0
+}
+fn usual<T: PartialEq + Default>(x: &T) -> bool {
+    *x == T::default()
+}
+/// Times in milliseconds, in place of the sampler's own.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Own {
+    #[serde(default, skip_serializing_if = "usual")]
+    pub delay: f32,
+    pub attack: f32,
+    #[serde(default, skip_serializing_if = "usual")]
+    pub hold: f32,
+    pub decay: f32,
+    /// In hundredths.
+    pub sustain: f32,
+    pub release: f32,
+    /// In hertz. The sampler's own cutoff lowers it further.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub cutoff: Option<f32>,
+}
+impl Default for Own {
+    fn default() -> Self {
+        Self {
+            delay: 0.,
+            attack: 0.,
+            hold: 0.,
+            decay: 500.,
+            sustain: 100.,
+            release: 120.,
+            cutoff: None,
+        }
+    }
+}
+impl Own {
+    pub const LONGEST: f32 = 60_000.;
+    fn valid(&self) -> bool {
+        let times = [self.delay, self.attack, self.hold, self.decay, self.release];
+        times.iter().all(|t| (0. ..=Self::LONGEST).contains(t))
+            && (0. ..=100.).contains(&self.sustain)
+            && self.cutoff.is_none_or(|c| (20. ..=20_000.).contains(&c))
+    }
+    fn envelope(&self) -> Adsr {
+        let e = Adsr::ms(self.attack, self.decay, self.sustain / 100., self.release);
+        Adsr {
+            hold: (self.hold * FS / 1000.).round(),
+            ..e
+        }
+    }
+    /// Whole ticks, so that everything in a voice begins on one.
+    fn wait(&self) -> u64 {
+        (self.delay * FS / 1000.) as u64 / TICK as u64 * TICK as u64
+    }
 }
 impl Zone {
     pub fn new(name: String, sample: u16, frames: u64, root: u8) -> Self {
@@ -74,6 +173,18 @@ impl Zone {
             gain: 0.,
             pan: 0.,
             once: false,
+            way: Way::default(),
+            turned: false,
+            bounce: false,
+            leave: false,
+            late: false,
+            choke: 0,
+            choked_by: 0,
+            fades: [0; 4],
+            chance: None,
+            beats: 0.,
+            marks: vec![],
+            own: None,
         }
     }
     pub fn valid(&self) -> bool {
@@ -82,7 +193,7 @@ impl Zone {
             && self.high < 128
             && (1..=self.loud).contains(&self.soft)
             && self.loud < 128
-            && self.turn <= 16
+            && self.turn <= TURNS
             && self.root < 128
             && self.cents.unsigned_abs() <= 1200
             && self.start < self.end
@@ -94,6 +205,14 @@ impl Zone {
             })
             && (-60.0..=24.).contains(&self.gain)
             && (-1.0..=1.).contains(&self.pan)
+            && self.choke <= CHOKES
+            && self.choked_by <= UNCHOKED
+            && self.fades.iter().all(|f| *f < 128)
+            && self.chance.is_none_or(|(a, b)| 0. <= a && a < b && b <= 1.)
+            && (0. ..=100_000.).contains(&self.beats)
+            && self.marks.len() <= MAX_MARKS
+            && self.marks.windows(2).all(|w| w[0] < w[1])
+            && self.own.as_ref().is_none_or(Own::valid)
     }
     /// Longest crossfade of a loop.
     pub fn room(start: u64, a: u64, b: u64) -> u64 {
@@ -102,7 +221,30 @@ impl Zone {
     pub fn holds(&self, key: u8, velocity: u8) -> bool {
         (self.low..=self.high).contains(&key) && (self.soft..=self.loud).contains(&velocity)
     }
+    /// Level of a note between its edges. Two zones that fade into each other
+    /// over the same keys are as loud together as one.
+    pub fn blend(&self, key: u8, velocity: u8) -> f32 {
+        let [a, b, c, d] = self.fades;
+        let part = |fade: u8, inside: i32| match fade {
+            0 => 1.,
+            n => ((inside as f32 + 1.) / (n as f32 + 1.)).clamp(0., 1.),
+        };
+        let (key, velocity) = (key as i32, velocity as i32);
+        let share = part(a, key - self.low as i32)
+            * part(b, self.high as i32 - key)
+            * part(c, velocity - self.soft as i32)
+            * part(d, self.loud as i32 - velocity);
+        share.sqrt()
+    }
+    /// It plays as the sampler always did.
+    fn plain(&self) -> bool {
+        !(self.turned || self.bounce || self.leave)
+    }
 }
+
+/// Highest choke group, and the number that stands for being cut by none.
+pub const CHOKES: u8 = 32;
+pub const UNCHOKED: u8 = CHOKES + 1;
 
 /// MIDI key of a note name such as `A3`, `f#2` or `Bb-1`, or of a number.
 /// Middle C is C4.
@@ -289,6 +431,77 @@ const AMP: &[Param] = &[
     time("release", "Release", 20_000., 120.),
     percent("velocity", "Velocity", 80.),
 ];
+/// The playhead of every way to play that has one of its own.
+const MOTION: &[Param] = &[
+    Param {
+        id: "speed",
+        name: "Speed",
+        min: -400.,
+        max: 400.,
+        default: 100.,
+        unit: Unit::Percent,
+    },
+    choice("tempo", "Follows", &["Recording", "Song tempo"], 0),
+    percent("position", "Position", 0.),
+];
+const CYCLE: &[Param] = &[
+    choice("length", "Length", motion::LENGTHS, 1),
+    semitones("formant", "Formant", 24., 0.),
+    choice("between", "Between", &["Steps", "Smooth"], 1),
+];
+const GRAINS: &[Param] = &[
+    Param {
+        id: "size",
+        name: "Grain size",
+        min: 2.,
+        max: 1_000.,
+        default: 80.,
+        unit: Unit::Milliseconds,
+    },
+    hertz("density", "Density", 1., 200., 40.),
+    percent("scatter", "Scatter", 20.),
+    choice("window", "Window", motion::WINDOWS, 0),
+    choice("direction", "Direction", motion::DIRECTIONS, 0),
+];
+const SPRAY: &[Param] = &[
+    time("position", "Place", 2_000., 15.),
+    Param {
+        id: "pitch",
+        name: "Pitch",
+        min: 0.,
+        max: 24.,
+        default: 0.,
+        unit: Unit::Semitones,
+    },
+    percent("spread", "Width", 30.),
+];
+const FRAGMENTS: &[Param] = &[
+    choice("every", "Begin at", motion::CUTS, 0),
+    choice("tail", "Gaps", motion::TAILS, 0),
+    percent("hold", "Gate", 100.),
+    time("fade", "Fade", 500., 10.),
+];
+const SPECTRAL: &[Param] = &[
+    choice("window", "Window", bins::SIZES, 1),
+    semitones("formant", "Formant", 24., 0.),
+    percent("follow", "Follow key", 0.),
+    choice("attacks", "Attacks", &["Stretched", "Kept"], 1),
+];
+const PITCH: &[Param] = &[
+    semitones("depth", "Depth", 48., 0.),
+    time("attack", "Attack", 10_000., 0.),
+    time("decay", "Decay", 20_000., 120.),
+    percent("sustain", "Sustain", 0.),
+    time("release", "Release", 20_000., 120.),
+];
+const MORE: &[Param] = &[
+    time("hold", "Hold", 10_000., 0.),
+    // As many as there always were, since more would change older projects.
+    count("layers", "Layers", LAYERS, 4),
+];
+/// Groups from here on came later. Files that number the settings of a device
+/// have them at the end.
+pub const FIRST: usize = 8;
 pub const GROUPS: &[(&str, &str, &[Param])] = &[
     ("play", "Playback", PLAY),
     ("filter", "Filter", FILTER),
@@ -298,10 +511,22 @@ pub const GROUPS: &[(&str, &str, &[Param])] = &[
     ("lfo1_to", "LFO 1 to", &[LFO_TO[0], LFO_TO[1], LFO_TO[3]]),
     ("voice", "Voices", VOICE),
     ("touch", "Expression", &[TOUCH[0], TOUCH[1], TOUCH[2]]),
+    ("motion", "Motion", MOTION),
+    ("cycle", "Cycle", CYCLE),
+    ("grains", "Grains", GRAINS),
+    ("spray", "Spray", SPRAY),
+    ("fragments", "Fragments", FRAGMENTS),
+    ("spectral", "Spectral", SPECTRAL),
+    ("pitch_env", "Pitch envelope", PITCH),
+    ("more", "More", MORE),
 ];
 #[derive(Clone, Default)]
 pub struct Set {
     pub zones: Vec<Zone>,
+    /// Slices of each zone, as it plays.
+    cuts: Arc<[Arc<[i64]>]>,
+    /// Room for voices with a playhead of their own, if some zone has them.
+    pool: Option<Arc<Pool>>,
     tune: f32,
     start: f32,
     start_velocity: f32,
@@ -317,13 +542,34 @@ pub struct Set {
     pressure_cutoff: f32,
     pressure_level: f32,
     timbre_cutoff: f32,
+    motion: Motion,
+    /// Semitones that the pitch envelope reaches.
+    depth: f32,
+    bend: Adsr,
+    layers: usize,
 }
 impl Set {
     pub fn new(zones: &[Zone]) -> Self {
         Self {
             zones: zones.to_vec(),
+            cuts: zones.iter().map(motion::slices).collect(),
             ..Self::default()
         }
+    }
+    /// Make what voices need, once the settings are known.
+    pub fn prepare(&mut self) {
+        let uses = |way: Way| self.zones.iter().any(|z| z.way == way);
+        if self.zones.iter().all(|z| z.way == Way::Repitch) {
+            return;
+        }
+        let bins = uses(Way::Spectral).then(|| {
+            bins::warm();
+            // The longest window, as the setting may move while notes play.
+            bins::length(2)
+        });
+        // As many as can sound, and as many that fade out.
+        let count = self.rules.voices.clamp(8, 64) * 2;
+        self.pool = Some(Pool::new(count, bins));
     }
     pub fn read(&mut self, r: &mut Reader) {
         self.tune = r.raw() + r.share();
@@ -341,6 +587,44 @@ impl Set {
         self.pressure_cutoff = r.raw();
         self.pressure_level = r.share();
         self.timbre_cutoff = r.raw();
+        self.motion = Motion {
+            speed: r.share(),
+            tempo: r.index() == 1,
+            bpm: r.bpm(),
+            position: r.share(),
+            cycle: Cycling {
+                length: r.index(),
+                formant: r.raw(),
+                smooth: r.index() == 1,
+            },
+            grains: Grains {
+                size: r.frames(),
+                density: r.raw(),
+                scatter: r.share(),
+                window: r.index(),
+                direction: r.index(),
+                spray: r.frames(),
+                detune: r.raw(),
+                spread: r.share(),
+            },
+            cuts: Cutting {
+                every: r.index(),
+                tail: r.index(),
+                hold: r.share(),
+                fade: r.frames(),
+            },
+            bins: Bending {
+                size: r.index(),
+                formant: r.raw(),
+                follow: r.share(),
+                attacks: r.index() == 1,
+            },
+        };
+        self.depth = r.raw();
+        let (a, d, s, l) = (r.raw(), r.raw(), r.share(), r.raw());
+        self.bend = Adsr::ms(a, d, s, l);
+        self.amp.0.hold = r.frames().round();
+        self.layers = r.index();
     }
     pub fn lower(&mut self, semitones: f32) {
         self.tune -= semitones;
@@ -351,45 +635,83 @@ impl Set {
     }
     /// Frames a zone lasts at the lowest pitch it can be bent to.
     fn length(&self, z: &Zone, key: u8, lowest: f32) -> u64 {
-        if z.repeat.is_some() {
+        let wait = z.own.map_or(0, |o| o.wait());
+        if z.repeat.is_some() && !z.late {
             return u64::MAX;
         }
-        let low = key as f32 + lowest.min(0.) - self.to_pitch.abs() - self.rules.bend;
-        ((z.end - z.start) as f64 / self.speed(z, low)).ceil() as u64 + REACH as u64
+        if z.way != Way::Repitch {
+            return match z.once || z.late {
+                true => wait + self.travels(z),
+                false => u64::MAX,
+            };
+        }
+        let low =
+            key as f32 + lowest.min(0.) - self.to_pitch.abs() - self.rules.bend - self.depth.abs();
+        wait + ((z.end - z.start) as f64 / self.speed(z, low)).ceil() as u64 + REACH as u64
     }
+    /// Frames until a playhead of its own has passed a zone, or has stood
+    /// still for as long as anybody waits for it.
+    fn travels(&self, z: &Zone) -> u64 {
+        let all = (z.end - z.start) as f64;
+        let slowest = self.motion.rate(z).abs().max(0.02);
+        let after = self.motion.grains.size as f64 + bins::length(2) as f64;
+        (all / slowest).ceil() as u64 + after as u64
+    }
+    /// A share from 0 to 1 is drawn for each note, for zones that play by
+    /// chance.
+    #[allow(clippy::too_many_arguments)]
     pub fn layers(
         &self,
         waves: &[Wave],
         key: u8,
         velocity: f32,
         turn: &mut u32,
+        chance: f32,
         lowest: f32,
+        late: bool,
         out: &mut [Layer; LAYERS],
     ) -> usize {
         let velocity = (velocity * 127.).round().clamp(1., 127.) as u8;
         let mine = || {
             let all = self.zones.iter().enumerate();
-            all.filter(|(_, z)| z.holds(key, velocity) && (z.sample as usize) < waves.len())
+            all.filter(move |(_, z)| {
+                z.late == late
+                    && z.holds(key, velocity)
+                    && (z.sample as usize) < waves.len()
+                    && z.chance.is_none_or(|(a, b)| a <= chance && chance < b)
+            })
         };
         let turns = mine().map(|(_, z)| z.turn as u32).max().unwrap_or(0);
-        let now = if turns > 0 {
+        let now = if turns > 0 && !late {
             *turn = turn.wrapping_add(1);
+            (turn.wrapping_sub(1) % turns + 1) as u8
+        } else if turns > 0 {
+            // With what the key played when it went down.
             (turn.wrapping_sub(1) % turns + 1) as u8
         } else {
             0
         };
         let mut n = 0;
         for (i, z) in mine().filter(|(_, z)| z.turn == 0 || z.turn == now) {
-            if n == LAYERS {
+            if n == self.layers.min(LAYERS) {
                 break;
             }
             out[n] = Layer {
                 index: i as u16,
-                choke: 0,
+                choke: z.choke,
+                choked_by: if z.choked_by > 0 {
+                    z.choked_by
+                } else {
+                    z.choke
+                },
                 // A loop would never end by itself.
-                once: z.once && z.repeat.is_none(),
+                once: (z.once && z.repeat.is_none()) || late,
                 most: self.length(z, key, lowest),
-                ring: self.ring(),
+                ring: match &z.own {
+                    Some(own) => own.envelope().release as u64 + 1,
+                    None => self.ring(),
+                },
+                fixed: z.own.is_some(),
             };
             n += 1;
         }
@@ -403,10 +725,17 @@ impl Set {
     pub fn turns(&self) -> bool {
         self.zones.iter().any(|z| z.turn > 0)
     }
+    /// Whether some zones wait for keys to come up.
+    pub fn late(&self) -> bool {
+        self.zones.iter().any(|z| z.late)
+    }
     pub fn tail(&self, _: &[Wave]) -> u64 {
-        let once = self.zones.iter().filter(|z| z.once && z.repeat.is_none());
+        let once = self.zones.iter();
+        let once = once.filter(|z| z.late || (z.once && z.repeat.is_none()));
         let longest = once.map(|z| self.length(z, z.low, 0.)).max().unwrap_or(0);
-        longest.max(self.ring())
+        let own = self.zones.iter().filter_map(|z| z.own.as_ref());
+        let own = own.map(|o| o.envelope().release as u64 + 1).max();
+        longest.max(self.ring()).max(own.unwrap_or(0))
     }
 }
 
@@ -414,6 +743,15 @@ impl Set {
 pub struct Sound {
     zone: usize,
     tape: Tape,
+    /// Another way to play than the plain one.
+    path: Path,
+    /// Pitch it should sound at, for ways that need it.
+    pitch: f32,
+    /// Frames until it starts.
+    wait: u32,
+    /// Level between zones that fade into each other.
+    blend: f32,
+    bend: Env,
     amp: Env,
     shaper: Env,
     lfo: Lfo,
@@ -425,21 +763,51 @@ pub struct Sound {
     side: [[f32; 2]; 2],
     frame: usize,
 }
+#[derive(Clone)]
+enum Path {
+    Tape,
+    /// A place in the recording, backwards or with other loops.
+    View(View, f64),
+    Desk(Lease),
+}
 impl Voice for Sound {
     type Set = Set;
     fn new(set: &Set, _: &Program, s: &Start) -> Self {
         let zone = s.layer as usize;
         let mut tape = Tape::default();
         let mut side = [1.; 2];
+        let (mut path, mut blend, mut wait) = (Path::Tape, 1., 0);
         if let Some(z) = set.zones.get(zone) {
             let late = set.start + set.start_velocity * (1. - s.velocity) * 0.25;
+            let late = late.min(0.99);
             let room = z.repeat.map_or(z.end, |r| r.0) - z.start;
-            tape.at = z.start as f64 + (room as f64 * late.min(0.99) as f64).floor();
+            tape.at = z.start as f64 + (room as f64 * late as f64).floor();
             side = z.side();
+            let velocity = (s.velocity * 127.).round().clamp(1., 127.) as u8;
+            blend = z.blend(s.key, velocity);
+            side = side.map(|x| x * blend);
+            wait = z.own.map_or(0, |o| o.wait() as u32);
+            path = match &set.pool {
+                Some(pool) if z.way != Way::Repitch => {
+                    let mut desk = pool.lease();
+                    desk.begin(z, &set.motion, late, s.seed);
+                    Path::Desk(desk)
+                }
+                _ if z.plain() => Path::Tape,
+                _ => {
+                    let v = View::of(z);
+                    Path::View(v, (v.len() as f64 * late as f64).floor())
+                }
+            };
         }
         Self {
             zone,
             tape,
+            path,
+            pitch: s.key as f32,
+            wait,
+            blend,
+            bend: Env::default(),
             amp: Env::default(),
             shaper: Env::default(),
             lfo: Lfo::new(&set.slow, s.time, hash(s.seed, 100)),
@@ -451,20 +819,38 @@ impl Voice for Sound {
             frame: 0,
         }
     }
-    fn release(&mut self, _: &Set, _: &Program) {
+    fn release(&mut self, set: &Set, _: &Program) {
         self.amp.release();
         self.shaper.release();
+        self.bend.release();
+        if set.zones.get(self.zone).is_some_and(|z| z.leave) {
+            match &mut self.path {
+                Path::Tape => {}
+                Path::View(v, at) => v.go_on(at.ceil() as i64),
+                Path::Desk(desk) => desk.go_on(),
+            }
+        }
     }
     fn skip(&mut self, set: &Set, _: &Program, frames: u64) {
         let n = frames as f32;
-        self.amp.skip(&set.amp.0, n);
+        let own = set.zones.get(self.zone).and_then(|z| z.own);
+        let amp = own.map_or(set.amp.0, |o| o.envelope());
+        let waits = (self.wait as u64).min(frames);
+        self.wait -= waits as u32;
+        self.amp.skip(&amp, (frames - waits) as f32);
         self.shaper.skip(&set.shaper.0, n);
+        self.bend.skip(&set.bend, n);
         self.lfo.next(&set.slow, n);
         if let Some(z) = set.zones.get(self.zone) {
-            self.tape.advance(&z.reel(), frames as f64 * self.speed);
+            let frames = frames - waits;
+            match &mut self.path {
+                Path::Tape => self.tape.advance(&z.reel(), frames as f64 * self.speed),
+                Path::View(_, at) => *at += frames as f64 * self.speed,
+                Path::Desk(desk) => desk.skip(z, &set.motion, self.pitch, frames),
+            }
         }
     }
-    fn look(&mut self, set: &Set, _: &Program, m: &Mods) {
+    fn look(&mut self, set: &Set, p: &Program, m: &Mods) {
         let Some(z) = set.zones.get(self.zone) else {
             return;
         };
@@ -472,14 +858,26 @@ impl Voice for Sound {
         let lfo = self.lfo.next(&set.slow, TICK as f32);
         let env = self.shaper.level() * lerp(1., self.velocity, set.shaper.1);
         self.shaper.fill(&set.shaper.0, &mut waste);
-        let pitch = m.pitch + lfo * set.to_pitch;
+        let mut pitch = m.pitch + lfo * set.to_pitch;
+        if set.depth != 0. {
+            pitch += self.bend.level() * set.depth;
+            self.bend.fill(&set.bend, &mut waste);
+        }
         self.speed = set.speed(z, pitch);
+        self.pitch = pitch + set.tune;
+        if let (Path::Desk(desk), 0) = (&mut self.path, self.wait) {
+            if let Some(wave) = p.waves.get(z.sample as usize) {
+                let cuts = set.cuts.get(self.zone).map_or(&[][..], |c| &c[..]);
+                desk.look(wave, z, cuts, &set.motion, self.speed);
+            }
+        }
         let octaves = env * set.tone.envelope
             + lfo * set.to_cutoff
             + m.pressure * set.pressure_cutoff
             + m.timbre * set.timbre_cutoff
             + (pitch - 60.) / 12. * set.tone.track;
-        let cutoff = (set.tone.cutoff * octaves.exp2()).clamp(16., 20_000.);
+        let own = z.own.and_then(|o| o.cutoff).map_or(1., |c| c / 20_000.);
+        let cutoff = (set.tone.cutoff * own * octaves.exp2()).clamp(16., 20_000.);
         let tone = &set.tone;
         self.filter
             .tune(tone.mode, cutoff, tone.resonance, tone.drive);
@@ -488,7 +886,7 @@ impl Voice for Sound {
             * (1. + m.pressure * set.pressure_level)
             * (1. - set.to_level * (0.5 - 0.5 * lfo));
         self.gain = [if self.frame == 0 { gain } else { self.gain[1] }, gain];
-        self.side = [self.side[1], z.side()];
+        self.side = [self.side[1], z.side().map(|x| x * self.blend)];
         self.frame = 0;
     }
     fn render(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]]) {
@@ -496,10 +894,27 @@ impl Voice for Sound {
         let Some((z, wave)) = z.and_then(|z| Some((z, p.waves.get(z.sample as usize)?))) else {
             return;
         };
-        self.tape.play(wave, &z.reel(), self.speed, out);
+        let waits = (self.wait as usize).min(out.len());
+        self.wait -= waits as u32;
+        let play = &mut out[waits..];
+        match &mut self.path {
+            Path::Tape => self.tape.play(wave, &z.reel(), self.speed, play),
+            Path::View(v, at) => {
+                let lens = Lens::new(self.speed);
+                for y in play {
+                    let f = lens.read(wave, v, *at);
+                    *y = [y[0] + f[0], y[1] + f[1]];
+                    *at += self.speed;
+                }
+            }
+            Path::Desk(desk) => {
+                desk.render(wave, z, &set.motion, (self.pitch, self.speed), play);
+            }
+        }
         self.filter.run(out);
         let mut env = [0f32; TICK];
-        self.amp.fill(&set.amp.0, &mut env[..out.len()]);
+        let amp = z.own.map_or(set.amp.0, |o| o.envelope());
+        self.amp.fill(&amp, &mut env[waits..out.len()]);
         let [a, b] = self.gain;
         for (i, (y, e)) in out.iter_mut().zip(env).enumerate() {
             let gain = e * lerp(a, b, (self.frame + i) as f32 / TICK as f32);
@@ -528,3 +943,7 @@ impl Zone {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "before_sampler.rs"]
+mod before;

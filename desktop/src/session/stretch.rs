@@ -264,7 +264,7 @@ impl Sincs {
 // ---------------------------------------------------------------- transform
 
 /// Radix-2 transform on separate real and imaginary parts.
-pub(super) struct Fft {
+pub(crate) struct Fft {
     n: usize,
     swap: Vec<(u32, u32)>,
     cos: Vec<f32>,

@@ -1302,7 +1302,7 @@ fn the_classic_kit_preset_is_the_old_kit() -> Result<()> {
 }
 
 /// Processor time this thread has used, which other work does not change.
-fn busy_seconds() -> f64 {
+pub(super) fn busy_seconds() -> f64 {
     #[repr(C)]
     struct Time {
         seconds: i64,

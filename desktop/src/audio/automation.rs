@@ -623,6 +623,7 @@ fn patch_name(p: &instruments::Patch, i: usize) -> Option<String> {
         let knob = instruments::knob_at(k)?;
         Some(p.pad_knobs(pad)[knob])
     });
+    let knob = knob.or_else(|| p.knob_name(i));
     match knob {
         Some("-") => None,
         Some(name) => Some(name.into()),
