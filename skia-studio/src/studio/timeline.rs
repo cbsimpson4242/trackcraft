@@ -73,6 +73,8 @@ impl Studio {
     pub(super) fn timeline_tools(&self) -> Vec<Tool> {
         let s = &self.now.session;
         let a = s.section(self.cursor);
+        let key = self.key_here();
+        let none = || "None".to_string();
         vec![
             tool(
                 "Section",
@@ -100,6 +102,20 @@ impl Studio {
             tool("Library", "Recent takes", "Browse", false),
             tool("Library", "Recovery", "Browse", false),
             tool("Library", "Latest copy", "Recover", false),
+            tool(
+                "Key",
+                "Root",
+                key.map_or_else(none, |k| k.letter(k.root.into()).into()),
+                key.is_some(),
+            ),
+            tool(
+                "Key",
+                "Scale",
+                key.map_or_else(none, |k| k.scale().short.into()),
+                key.is_some(),
+            ),
+            tool("Key", "From list", "Choose", false),
+            tool("Key", "Remove key", "At cursor", false),
         ]
     }
     pub(super) fn timeline_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -161,6 +177,11 @@ impl Studio {
                 let path = good.context("No readable recovery copy")?.path.clone();
                 self.restore(&path)?;
             }
+            16 => self.key_turn(roll::tools::Act::Root, d)?,
+            17 => self.key_turn(roll::tools::Act::Scale, d)?,
+            18 if d > 0 => self.key_choose()?,
+            18 => self.key_change()?,
+            19 => self.key_remove()?,
             _ => {}
         }
         Ok(())

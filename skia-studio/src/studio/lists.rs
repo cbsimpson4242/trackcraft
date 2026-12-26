@@ -16,6 +16,11 @@ pub enum Scope {
     Versions,
     Tracks,
     Flags,
+    /// Every key, for the place of the playhead or to begin there.
+    Keys,
+    KeyHere,
+    /// Tracks whose notes lie behind those of the piano roll.
+    Ghosts,
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -28,6 +33,9 @@ impl Scope {
             Self::Versions => "Snapshots   •   Enter opens one in a new tab",
             Self::Tracks => "Find a track or folder by name",
             Self::Flags => "Markers   •   Enter moves the playhead there",
+            Self::Keys => "Key at the playhead   •   Type a root and a scale, like D Dorian",
+            Self::KeyHere => "Key from the playhead on   •   Type a root and a scale",
+            Self::Ghosts => "Tracks behind the notes   •   Enter shows or hides one",
         }
     }
     pub fn none(self) -> &'static str {
@@ -147,6 +155,7 @@ impl Studio {
                 };
                 s.cues.iter().enumerate().map(line).collect()
             }
+            Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entries(scope, why),
         }
     }
     /// The row to begin on.
@@ -162,6 +171,7 @@ impl Studio {
                 let here = self.flag_here();
                 here.unwrap_or(0)
             }
+            Scope::Keys | Scope::KeyHere => self.note_entry_start(),
             _ => 0,
         }
     }
@@ -213,6 +223,7 @@ impl Studio {
                 let f = self.now.session.cues.get(n).context(gone)?.clone();
                 self.flag_go(&f)
             }
+            Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entry_run(scope, n),
         }
     }
 }
