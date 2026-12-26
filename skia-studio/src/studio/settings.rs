@@ -251,7 +251,7 @@ impl Studio {
         let Some(path) = &self.prefs.file else { return };
         let write = || -> Result<()> {
             fs::create_dir_all(path.parent().context("Missing settings folder")?)?;
-            session::atomic_file(path, true, |file| {
+            session::swap_file(path, |file| {
                 Ok(serde_json::to_writer_pretty(file, &self.prefs.set)?)
             })
         };

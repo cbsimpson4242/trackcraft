@@ -97,7 +97,7 @@ impl Studio {
         let write = || -> Result<()> {
             std::fs::create_dir_all(path.parent().context("Missing settings folder")?)?;
             let data = json!({ "version": 1, "cores": cores });
-            session::atomic_file(path, true, |f| Ok(serde_json::to_writer_pretty(f, &data)?))
+            session::swap_file(path, |f| Ok(serde_json::to_writer_pretty(f, &data)?))
         };
         write().with_context(|| {
             let path = path.display();

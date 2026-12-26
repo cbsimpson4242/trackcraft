@@ -100,16 +100,16 @@ impl Original {
     pub fn flush(&mut self) -> Result<()> {
         Ok(self.out.flush()?)
     }
-    pub fn sync(&self) -> Result<()> {
-        Ok(self.out.get_ref().sync_data()?)
+    /// The file, to bring it to the disk elsewhere.
+    pub fn file(&self) -> Result<File> {
+        Ok(self.out.get_ref().try_clone()?)
     }
     pub fn finish(&mut self) -> Result<()> {
         if self.bytes % 2 == 1 {
             // Chunks have an even length.
             self.out.write_all(&[0])?;
         }
-        self.refresh()?;
-        Ok(self.out.get_ref().sync_all()?)
+        self.refresh()
     }
 }
 fn head(file: &File, bytes: u64, frame: u64) -> Result<()> {

@@ -806,6 +806,17 @@ impl Session {
     }
 }
 
+/// Swap a small note of the program for a new version, without waiting for the
+/// disk. Whoever reads it finds the old one or the new one, also when the
+/// program dies. The window must never stall for that on a busy disk.
+#[allow(dead_code)] // Classic keeps no notes.
+pub fn swap_file(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let mut tmp = NamedTempFile::new_in(dir.unwrap_or(Path::new(".")))?;
+    write(tmp.as_file_mut())?;
+    tmp.persist(path)?;
+    Ok(())
+}
 pub fn atomic_file(
     path: &Path,
     replace: bool,

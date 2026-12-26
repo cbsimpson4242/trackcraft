@@ -58,7 +58,7 @@ impl Open {
         Ok(open)
     }
     pub fn write(&self) -> Result<()> {
-        session::atomic_file(&self.path, true, |f| {
+        session::swap_file(&self.path, |f| {
             Ok(serde_json::to_writer_pretty(f, &self.now)?)
         })
     }
@@ -79,7 +79,7 @@ fn runs(pid: u32) -> bool {
 /// Do not ask about it again. It stays for whoever looks for it.
 pub fn put_off(path: &Path, j: &mut Journal) -> Result<()> {
     j.later = true;
-    session::atomic_file(path, true, |f| Ok(serde_json::to_writer_pretty(f, &j)?))
+    session::swap_file(path, |f| Ok(serde_json::to_writer_pretty(f, &j)?))
 }
 /// What programs that are gone have left in a folder.
 pub fn left(dir: &Path) -> Vec<(PathBuf, Journal)> {

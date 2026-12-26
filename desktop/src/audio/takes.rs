@@ -341,8 +341,49 @@ impl Writer {
 }
 use std::io::Write;
 
+/// Brings files to the disk on a thread of its own. A busy disk can take many
+/// seconds for that, and neither the queue nor the window waits so long.
+struct Disk {
+    files: mpsc::Sender<File>,
+    busy: Arc<AtomicBool>,
+    failed: Arc<AtomicBool>,
+}
+impl Disk {
+    fn new() -> Result<Self> {
+        let (files, all) = mpsc::channel::<File>();
+        let (busy, failed): (Arc<AtomicBool>, Arc<AtomicBool>) = Default::default();
+        let (on, bad) = (busy.clone(), failed.clone());
+        let thread = thread::Builder::new().name("take-disk".into());
+        // It ends by itself, once it has brought the last file there.
+        thread.spawn(move || {
+            for file in all {
+                if file.sync_all().is_err() {
+                    bad.store(true, Relaxed);
+                }
+                on.store(false, Relaxed);
+            }
+        })?;
+        Ok(Self {
+            files,
+            busy,
+            failed,
+        })
+    }
+    /// One file, unless it still has to do with the one before.
+    fn bring(&self, file: File) -> Result<()> {
+        ensure!(
+            !self.failed.load(Relaxed),
+            "The disk does not keep the take"
+        );
+        if !self.busy.swap(true, Relaxed) {
+            let _ = self.files.send(file);
+        }
+        Ok(())
+    }
+}
 fn write(drain: &mut Drain, all: &mut [Writer]) -> Result<()> {
     const MOST: usize = 4096;
+    let disk = Disk::new()?;
     let health = drain.health.clone();
     let mut block = Vec::with_capacity(MOST * drain.width);
     let (mut since, mut turn) = (Instant::now(), 0);
@@ -361,7 +402,7 @@ fn write(drain: &mut Drain, all: &mut [Writer]) -> Result<()> {
                 all.iter_mut().try_for_each(|w| w.original.refresh())?;
                 // One of them at a time goes all the way to the disk.
                 turn = (turn + 1) % all.len();
-                all[turn].original.sync()?;
+                disk.bring(all[turn].original.file()?)?;
             }
             held = true;
         } else if over && drain.dry() {
@@ -391,6 +432,7 @@ fn write(drain: &mut Drain, all: &mut [Writer]) -> Result<()> {
         }
         w.out.flush()?;
         w.original.finish()?;
+        let _ = disk.files.send(w.original.file()?);
     }
     let least = all.iter().map(|w| w.frames).min().unwrap_or(0);
     health.written.store(least, Release);
