@@ -15,6 +15,8 @@ use crate::audio::{
 };
 use session::{sequence::read_frames, Instrument, Sequence, Track};
 
+/// The knobs of the project, 0 to 1, as bits.
+pub(super) type Knobs = Arc<[AtomicU32; crate::audio::modulation::kinds::KNOBS]>;
 /// Timeline frames made at once.
 const CHUNK: usize = 16;
 
@@ -37,12 +39,13 @@ struct Movers {
     /// Those that listen to a keyboard: a controller, bend or pressure, its
     /// number, the channel or any, and the setting that follows.
     wheels: Vec<(u8, u8, u8, Param)>,
+    knobs: Knobs,
 }
 impl Movers {
     /// Modulation is worked out this far ahead of the voices.
     const AHEAD: u64 = CHUNK as u64;
     const MOST: usize = 256;
-    fn new(t: &Track, bpm: u32, program: &Program) -> Option<(Self, Box<Guide>)> {
+    fn new(t: &Track, bpm: u32, program: &Program, knobs: Knobs) -> Option<(Self, Box<Guide>)> {
         let mut lane = t.lane.clone();
         // Neither notes nor clips have anything to do with it.
         if let Some(seq) = &mut lane.sequence {
@@ -65,6 +68,7 @@ impl Movers {
             (from, number, channel, m.address(3))
         });
         let movers = Self {
+            knobs,
             wheels: wheels.collect(),
             engine,
             section,
@@ -77,7 +81,17 @@ impl Movers {
     fn expect(&mut self, key: u8, speed: u8) {
         self.engine.lifting(key, speed);
     }
+    /// A key goes down now, on the voices' clock.
+    fn strike(&mut self, key: u8, velocity: u8, channel: u8, now: u64) {
+        if velocity > 0 {
+            self.engine.meet(key, channel, now + Self::AHEAD);
+        }
+        self.note(key, velocity);
+    }
     fn note(&mut self, key: u8, velocity: u8) {
+        if velocity == 0 {
+            self.engine.part(key);
+        }
         if self.events.len() < Self::MOST {
             self.events.push((0, key, velocity));
         }
@@ -103,6 +117,13 @@ impl Movers {
     }
     /// Work out the next frames, from `now` on the voices' clock.
     fn run(&mut self, now: u64) {
+        let knobs = &self.knobs;
+        self.engine.knobs(&mut |l| {
+            if let Param::Global(k) = l.param {
+                let v = knobs.get(k as usize).map_or(0, |x| x.load(Relaxed));
+                l.move_rest(f32::from_bits(v));
+            }
+        });
         let from = now + Self::AHEAD;
         let notes = (&self.events[..], &self.touches[..]);
         let span = (from, from + CHUNK as u64);
@@ -268,7 +289,7 @@ impl Player {
                     self.lift(|k| k.id == oldest);
                 }
                 if let Some(m) = &mut self.movers {
-                    m.note(key, velocity);
+                    m.strike(key, velocity, channel, self.now);
                 }
                 self.serial += 1;
                 let id = self.serial;
@@ -466,7 +487,7 @@ impl Voicing {
             modulation: lane.modulation.clone(),
         })
     }
-    pub fn player(&self, t: &Track, rate: u32) -> Result<Player> {
+    pub fn player(&self, t: &Track, rate: u32, knobs: Knobs) -> Result<Player> {
         let seq = &self.seq;
         let program = match seq.patch.as_deref() {
             Some(patch) => {
@@ -485,7 +506,7 @@ impl Voicing {
         };
         let movers = match self.modulation.list.is_empty() {
             true => None,
-            false => Movers::new(t, seq.bpm, &program),
+            false => Movers::new(t, seq.bpm, &program, knobs),
         };
         let mut player = Player::new(program, rate);
         if let Some((movers, guide)) = movers {

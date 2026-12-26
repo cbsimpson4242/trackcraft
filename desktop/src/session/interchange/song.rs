@@ -9,6 +9,7 @@ use super::{
         elastic::{Chart, Edit},
         expression::{self, LIFE},
         folders::{Folder, Look, MAX_FOLDERS},
+        globals::Globals,
         launcher::{Cue, Scene},
         level::MAX_POINT,
         stretch::{Mode, Progress, Style},
@@ -337,6 +338,8 @@ pub struct Exact {
     pub info: Box<range::Info>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mappings: Vec<control::Mapping>,
+    #[serde(default, skip_serializing_if = "Globals::is_default")]
+    pub globals: Box<Globals>,
 }
 impl Exact {
     /// What is known without looking at tracks. Every field of a project is
@@ -363,6 +366,7 @@ impl Exact {
             cues,
             info,
             mappings,
+            globals,
         } = s;
         Self {
             play: *play,
@@ -374,6 +378,7 @@ impl Exact {
             cues: cues.clone(),
             info: info.clone(),
             mappings: mappings.clone(),
+            globals: globals.clone(),
             ..Self::default()
         }
     }
@@ -771,6 +776,9 @@ impl Builder<'_> {
             }
             if control::valid(&x.mappings) {
                 s.mappings.clone_from(&x.mappings);
+            }
+            if x.globals.valid() {
+                s.globals.clone_from(&x.globals);
             }
         }
         if let Some(v) = song.master {
@@ -2649,6 +2657,7 @@ pub fn check(s: &Session) -> Result<()> {
             && s.launcher.valid()
             && s.routing.valid()
             && control::valid(&s.mappings)
+            && s.globals.valid()
             && (0. ..=1.5).contains(&s.master)
             && s.tracks.len() <= MAX_TRACKS,
         "The project has settings that TrackCraft cannot keep"

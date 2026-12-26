@@ -164,7 +164,8 @@ impl Notes {
         let wanted = hosted
             || t.lane.modular.active()
             || t.lane.sound.follows()
-            || modulation::listens(&t.lane);
+            || modulation::listens(&t.lane)
+            || modulation::overheard(s, t.lane.routing.id);
         Ok(wanted.then(|| Self::new(t)))
     }
     /// The notes are played here, so the rendered audio must stay silent.

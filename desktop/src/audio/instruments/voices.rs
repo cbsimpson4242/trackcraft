@@ -9,6 +9,7 @@ pub use crate::session::expression::Lane;
 use crate::{
     audio::modulation::{
         kernel::Struck,
+        rush::Rush,
         voices::{Crew, Guide},
     },
     session::{expression::Line, notefx::Cue, sequence::Expression, CHANNELS},
@@ -558,6 +559,9 @@ pub trait Sound: Sized {
     fn look(&mut self, set: &Self::Set, p: &Program, m: &Mods);
     /// Add up to `TICK` frames.
     fn render(&mut self, set: &Self::Set, p: &Program, out: &mut [[f32; 2]]);
+    /// Take the next frame so many semitones and octaves of the filter away from
+    /// where the last look has put it. Instruments that cannot do so stay.
+    fn hurry(&mut self, _set: &Self::Set, _pitch: f32, _cutoff: f32) {}
     /// Move on by whole ticks without making anything.
     fn skip(&mut self, _set: &Self::Set, _p: &Program, _frames: u64) {}
 }
@@ -781,6 +785,17 @@ impl Voice {
     /// Add the next frames. `shape` scales single frames, counted from the
     /// start of `out`.
     pub fn render(&mut self, p: &Program, out: &mut [[f32; 2]], shape: Option<Shape>) {
+        self.play(p, out, shape, None);
+    }
+    /// The same. With a `rush` every frame has a pitch, filter, level and place
+    /// of its own.
+    fn play(
+        &mut self,
+        p: &Program,
+        out: &mut [[f32; 2]],
+        shape: Option<Shape>,
+        rush: Option<&[Rush]>,
+    ) {
         let exact = matches!(self.core, Core::Classic(_));
         let mut i = 0;
         while i < out.len() && self.left > 0 {
@@ -790,13 +805,19 @@ impl Voice {
             }
             let n = (TICK - phase).min(out.len() - i);
             let n = n.min(self.left.min(TICK as u64) as usize);
+            let fast = rush.map(|r| r[i]);
+            let n = if fast.is_some() { 1 } else { n };
+            if let Some(r) = fast {
+                core!(self.core, &p.set, x, s => x.hurry(s, r.pitch, r.cutoff));
+            }
+            let fast = fast.map_or((1., 0.), |r| (r.level, r.pan));
             let mut block = [[0f32; 2]; TICK];
             let block = &mut block[..n];
             core!(self.core, &p.set, x, s => x.render(s, p, block));
             let ([a, b], [l, r]) = (self.level, self.pan);
             for (j, (y, x)) in out[i..i + n].iter_mut().zip(block).enumerate() {
                 let t = (phase + j) as f32 / TICK as f32;
-                let mut gain = lerp(a, b, t);
+                let mut gain = lerp(a, b, t) * fast.0;
                 if !exact && self.left - (j as u64) < LAST {
                     gain *= (self.left - j as u64) as f32 / LAST as f32;
                 }
@@ -816,7 +837,7 @@ impl Voice {
                     Some((tag, left)) if left > 1 => Some((tag, left - 1)),
                     _ => None,
                 };
-                let pan = lerp(l, r, t);
+                let pan = (lerp(l, r, t) + fast.1).clamp(-1., 1.);
                 y[0] += x[0] * (gain * sides[0]) * (1. - pan.max(0.));
                 y[1] += x[1] * (gain * sides[1]) * (1. + pan.min(0.));
             }
@@ -889,7 +910,10 @@ fn guided(
         let part = |tag: u32, i: usize| shape.map_or([1.; 2], |s| s(tag, at + i));
         let part: Shape = &part;
         let part = shape.is_some().then_some(part);
-        v.render(crew.program(), &mut out[at..at + n], part);
+        let mut rush = [Rush::default(); TICK];
+        let rush = &mut rush[..n];
+        let rush = crew.rush(slot, at, phase, rush).then_some(&*rush);
+        v.play(crew.program(), &mut out[at..at + n], part, rush);
         at += n;
     }
 }

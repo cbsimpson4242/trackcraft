@@ -19,19 +19,25 @@ use crate::session::{control::Book, notefx, Lane, Session};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
+mod cues;
 mod follow;
 pub mod kernel;
+pub mod kinds;
 mod link;
 pub mod run;
+pub mod rush;
 pub mod voices;
+pub use cues::Mouth;
 pub use follow::Ear;
 pub use run::Scope;
+#[cfg(test)]
+mod later_tests;
 #[cfg(test)]
 mod tests;
 
 /// Most modulators one track or bus can hold, and most routes of one of them.
 pub const MAX_MODULATORS: usize = 128;
-pub const MAX_ROUTES: usize = 64;
+pub const MAX_ROUTES: usize = 256;
 pub const MAX_NAME: usize = 24;
 /// Steps of the sequencer and stages of the long envelope.
 pub const STEPS: usize = 64;
@@ -60,6 +66,36 @@ pub enum Kind {
     Maths,
     Pressure,
     Timbre,
+    Drawn,
+    Path,
+    Scan,
+    Vibrato,
+    Swung,
+    /// An envelope that begins when a key comes up.
+    After,
+    /// One that the notes of another track start.
+    Cue,
+    Ramp,
+    Blend,
+    /// Step amounts: a value of its own for each step.
+    Sets,
+    /// The sound itself.
+    Signal,
+    Pitches,
+    Count,
+    Channel,
+    Voice,
+    Reshape,
+    /// A knob of the project.
+    Global,
+    Song,
+    Hold,
+    Select,
+    Mix,
+    Compare,
+    Toggle,
+    /// Voice control.
+    Voicing,
 }
 
 /// The numbers as text, for settings that count something.
@@ -131,6 +167,9 @@ const CLOCK: Spec = pick("Clock", &["Hertz", "Beats"], 0);
 const RATE: Spec = log("Rate", 0.01, 50., 1., Unit::Hz);
 const LENGTH: Spec = pick("Length", &LENGTHS, QUARTER);
 
+/// What an envelope does with a note that comes while another is held.
+const OVERLAP: Spec = pick("Overlap", &["Starts over", "Goes on"], 0);
+
 const LFO: &[Spec] = &[
     pick("Shape", &SHAPES, 0),
     CLOCK,
@@ -149,6 +188,8 @@ const ADSR: &[Spec] = &[
     time("Release", 20_000., 300.),
     bend("Attack bend", 0.),
     bend("Fall bend", -0.5),
+    time("Delay", 5_000., LEAST),
+    OVERLAP,
 ];
 const AHDSR: &[Spec] = &[
     time("Attack", 20_000., 5.),
@@ -158,6 +199,8 @@ const AHDSR: &[Spec] = &[
     time("Release", 20_000., 300.),
     bend("Attack bend", 0.),
     bend("Fall bend", -0.5),
+    time("Delay", 5_000., LEAST),
+    OVERLAP,
 ];
 /// Settings of the long envelope ahead of its stages, and of one stage.
 pub const STAGE_HEAD: usize = 8;
@@ -293,7 +336,7 @@ const MATHS: &[Spec] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 42] = [
         Self::Lfo,
         Self::Adsr,
         Self::Ahdsr,
@@ -312,6 +355,30 @@ impl Kind {
         Self::Maths,
         Self::Pressure,
         Self::Timbre,
+        Self::Drawn,
+        Self::Path,
+        Self::Scan,
+        Self::Vibrato,
+        Self::Swung,
+        Self::After,
+        Self::Cue,
+        Self::Ramp,
+        Self::Blend,
+        Self::Sets,
+        Self::Signal,
+        Self::Pitches,
+        Self::Count,
+        Self::Channel,
+        Self::Voice,
+        Self::Reshape,
+        Self::Global,
+        Self::Song,
+        Self::Hold,
+        Self::Select,
+        Self::Mix,
+        Self::Compare,
+        Self::Toggle,
+        Self::Voicing,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -333,6 +400,7 @@ impl Kind {
             Self::Gate => "Gate",
             Self::Midi => "MIDI",
             Self::Maths => "Maths",
+            kind => kind.later().map_or("", |x| x.0),
         }
     }
     /// What it is good for, in one line.
@@ -356,6 +424,7 @@ impl Kind {
             Self::Gate => "On while a key is down",
             Self::Midi => "A controller, pitch bend or pressure from a MIDI keyboard",
             Self::Maths => "Makes one movement from two others",
+            kind => kind.later().map_or("", |x| x.1),
         }
     }
     pub fn specs(self) -> &'static [Spec] {
@@ -378,13 +447,7 @@ impl Kind {
             Self::Gate => GATE,
             Self::Midi => MIDI,
             Self::Maths => MATHS,
-        }
-    }
-    /// Names of what it gives, for those with more than one value.
-    pub fn outputs(self) -> &'static [&'static str] {
-        match self {
-            Self::Pad => &["Across", "Up"],
-            _ => &["Output"],
+            kind => kind.later().map_or(&[], |x| x.2),
         }
     }
     /// The setting a hand plays, if it is there to be played.
@@ -392,6 +455,8 @@ impl Kind {
         match self {
             Self::Macro | Self::Button | Self::Pad => Some(0),
             Self::Midi => Some(3),
+            Self::Blend => Some(2),
+            Self::Select => Some(0),
             _ => None,
         }
     }
@@ -459,7 +524,9 @@ pub struct Modulator {
     /// The lasting name of the MIDI port that one of that kind listens to.
     /// Empty for any.
     pub port: String,
+    /// The first two of the others it takes in, and the rest.
     pub inputs: [Option<Input>; 2],
+    pub more: [Option<Input>; 2],
     pub routes: Vec<Route>,
 }
 /// Settings are kept up to the last one that differs from its default, so
@@ -483,6 +550,8 @@ struct Stored {
     port: String,
     #[serde(default, skip_serializing_if = "unwired")]
     inputs: [Option<Input>; 2],
+    #[serde(default, skip_serializing_if = "unwired")]
+    more: [Option<Input>; 2],
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     routes: Vec<Route>,
 }
@@ -522,6 +591,7 @@ impl From<Modulator> for Stored {
             key: m.key,
             port: m.port,
             inputs: m.inputs,
+            more: m.more,
             routes: m.routes,
         }
     }
@@ -543,6 +613,7 @@ impl TryFrom<Stored> for Modulator {
             key: s.key,
             port: s.port,
             inputs: s.inputs,
+            more: s.more,
             routes: s.routes,
         })
     }
@@ -559,6 +630,7 @@ impl Modulator {
             key: 0,
             port: String::new(),
             inputs: [None; 2],
+            more: [None; 2],
             routes: vec![],
         }
     }
@@ -594,7 +666,7 @@ impl Modulator {
             Kind::Pressure | Kind::Timbre => true,
             Kind::Lfo => start(7),
             Kind::Steps | Kind::Random => start(5),
-            _ => false,
+            _ => self.noted_later(),
         }
     }
     /// Whether it has to be told about notes at all.
@@ -705,7 +777,7 @@ impl Modulators {
             waits[to] += 1;
         };
         for (i, m) in self.list.iter().enumerate() {
-            for input in m.inputs.iter().flatten() {
+            for input in m.fed() {
                 if let Some(j) = self.index(input.modulator) {
                     link(j, i);
                 }
@@ -775,7 +847,7 @@ impl Modulators {
     pub fn remove(&mut self, id: u16) -> Option<Modulator> {
         let gone = self.list.remove(self.index(id)?);
         for m in &mut self.list {
-            for input in &mut m.inputs {
+            for input in m.fed_mut() {
                 *input = input.filter(|i| i.modulator != id);
             }
         }
@@ -828,7 +900,8 @@ impl Modulators {
             return;
         };
         let fresh = Modulator::new(kind, m.home);
-        (m.kind, m.params, m.key, m.inputs) = (kind, fresh.params, 0, [None; 2]);
+        (m.kind, m.params, m.key) = (kind, fresh.params, 0);
+        (m.inputs, m.more) = ([None; 2], [None; 2]);
         m.port.clear();
         let outputs = kind.outputs().len() as u8;
         for r in &mut m.routes {
@@ -836,7 +909,7 @@ impl Modulators {
         }
         self.prune();
         for m in &mut self.list {
-            for input in m.inputs.iter_mut().flatten() {
+            for input in m.fed_mut().flatten() {
                 if input.modulator == id {
                     input.output = input.output.min(outputs - 1);
                 }
@@ -858,7 +931,7 @@ impl Modulators {
         let known = from.is_none_or(|i| self.get(i.modulator).is_some());
         ensure!(known, "This modulator is gone");
         self.unlooped(|all| {
-            if let Some(x) = all.get_mut(id).and_then(|m| m.inputs.get_mut(input)) {
+            if let Some(x) = all.get_mut(id).and_then(|m| m.input_mut(input)) {
                 *x = from;
             }
         })
@@ -953,7 +1026,7 @@ impl Modulators {
             for (i, m) in self.list.iter().enumerate() {
                 keep[i] |= routes[i].contains(&true);
                 if keep[i] {
-                    for j in m.inputs.iter().flatten() {
+                    for j in m.fed() {
                         if let Some(j) = self.index(j.modulator) {
                             keep[j] = true;
                         }
@@ -1059,7 +1132,7 @@ impl Modulators {
                 .list
                 .iter()
                 .filter(|m| keep.contains(&m.id))
-                .flat_map(|m| m.inputs.iter().flatten().map(|i| i.modulator))
+                .flat_map(|m| m.fed().map(|i| i.modulator))
                 .filter(|id| !keep.contains(id))
                 .collect();
             if more.is_empty() {
@@ -1111,7 +1184,7 @@ impl Modulators {
             if !ids.iter().any(|x| x.1 == m.id) {
                 continue;
             }
-            for input in &mut m.inputs {
+            for input in m.fed_mut() {
                 *input = input.and_then(|i| {
                     let modulator = id(i.modulator)?;
                     Some(Input { modulator, ..i })
@@ -1166,6 +1239,13 @@ pub(crate) fn listened(s: &Session, id: u16) -> bool {
     let mut all = tracks.chain(buses).flat_map(|m| &m.list);
     all.any(|m| m.key == id)
 }
+/// Whether a modulator anywhere follows the notes of this track.
+pub(super) fn overheard(s: &Session, id: u16) -> bool {
+    let tracks = s.tracks.iter().map(|t| &t.lane.modulation);
+    let buses = s.routing.buses.iter().map(|b| &b.modulation);
+    let mut all = tracks.chain(buses).flat_map(|m| &m.list);
+    id != 0 && all.any(|m| m.on && m.kind == Kind::Cue && m.key == id)
+}
 /// Give every note effect of a chain an identity of its own.
 pub fn settle_notes(chain: &mut notefx::Chain) {
     for i in 0..chain.0.len() {
@@ -1193,7 +1273,9 @@ pub fn homes(s: &Session, owner: Owner) -> Vec<(Home, String)> {
             let Some(b) = s.routing.bus(id) else {
                 return out;
             };
-            out.push((Home::Track, "Bus".into()));
+            let name = b.name.trim();
+            let name = if name.is_empty() { "Bus" } else { name };
+            out.push((Home::Track, name.into()));
             out.extend(modules("Effect", &b.effects));
         }
         Owner::Track(i) | Owner::Clip(i, _) => {

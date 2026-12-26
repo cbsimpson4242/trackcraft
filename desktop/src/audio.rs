@@ -113,6 +113,8 @@ struct Source {
     /// Devices whose settings move, taken over from the mixer.
     inserts: Option<automation::Inserts>,
     modulation: Option<Box<modulation::run::Engine>>,
+    /// Tells others about its notes, if anybody listens.
+    mouth: Option<Box<modulation::Mouth>>,
     deck: deck::Deck,
     /// What automation was told last: what plays, and how far the performance
     /// is ahead of the timeline.
@@ -193,6 +195,8 @@ pub struct Graph {
     cursor: Transport,
     sources: Vec<Source>,
     master: f32,
+    /// Those that listen to other tracks have their last block already.
+    heard: bool,
     /// Blocks run ahead to make up for latency on buses.
     ahead: routing::align::Ahead,
     /// Threads that share the work, how they do, and what each part costs.
@@ -336,6 +340,9 @@ impl Graph {
                 act(l);
             }
         };
+        if owner == automation::Owner::PROJECT {
+            return self.knobs(&mut f);
+        }
         if let automation::Owner::Track(i) = owner {
             if let Some(s) = self.sources.get_mut(i) {
                 s.visit(&mut f);
@@ -514,6 +521,7 @@ impl Graph {
                 envelope,
                 inserts,
                 modulation,
+                mouth: None,
                 notes,
                 rack,
                 host,
@@ -572,6 +580,7 @@ impl Graph {
             cursor,
             sources,
             master: s.master,
+            heard: false,
             ahead,
         };
         graph.tie();

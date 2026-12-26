@@ -311,11 +311,14 @@ pub struct Filter {
     begun: bool,
     /// A low pass above hearing is left out, so a sound can pass untouched.
     open: bool,
+    /// It was moved by itself since the settings were looked at.
+    hurried: bool,
 }
 impl Filter {
     /// Head for these settings over the next `TICK` frames. `drive` is 0 to 1.
     pub fn tune(&mut self, mode: usize, cutoff: f32, resonance: f32, drive: f32) {
         self.steep = mode == 1;
+        self.hurried = false;
         self.drive = if drive > 0. {
             1. + drive * drive * 15.
         } else {
@@ -338,6 +341,18 @@ impl Filter {
             }
         }
         self.begun = true;
+    }
+    /// Be so many octaves above a cutoff on the next frame, whatever the way
+    /// there was. The settings are those of the last `tune`.
+    pub fn hurry(&mut self, mode: usize, cutoff: f32, octaves: f32, resonance: f32, drive: f32) {
+        if octaves == 0. && !self.hurried {
+            return;
+        }
+        self.begun = false;
+        let cutoff = (cutoff * octaves.exp2()).clamp(16., 19_900.);
+        self.tune(mode, cutoff, resonance, drive);
+        self.step = [[0.; 3]; 2];
+        self.hurried = true;
     }
     pub fn run(&mut self, out: &mut [[f32; 2]]) {
         self.pass::<2>(out);

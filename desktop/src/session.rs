@@ -23,6 +23,8 @@ pub mod elastic;
 pub mod expression;
 #[allow(dead_code)] // Classic shows no folders.
 pub mod folders;
+#[allow(dead_code)] // Classic plays them but has no page for them.
+pub mod globals;
 pub mod interchange;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
@@ -261,6 +263,8 @@ pub struct Session {
     pub cycle: Option<(u64, u64)>,
     /// Controllers that belong to this project.
     pub mappings: Vec<control::Mapping>,
+    /// Knobs that all tracks share.
+    pub globals: Box<globals::Globals>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -299,6 +303,8 @@ struct Manifest {
     cues: Vec<range::Flag>,
     #[serde(default, skip_serializing_if = "range::Info::is_default")]
     info: Box<range::Info>,
+    #[serde(default, skip_serializing_if = "globals::Globals::is_default")]
+    globals: Box<globals::Globals>,
 }
 
 impl Track {
@@ -480,6 +486,7 @@ impl Default for Session {
             info: Default::default(),
             cycle: None,
             mappings: vec![],
+            globals: Default::default(),
         }
     }
 }
@@ -577,6 +584,7 @@ impl Session {
             info,
             cycle: _, // Belongs to the running program.
             mappings,
+            globals,
         } = self;
         let (samples, banked) = bank::Listing::new(tracks);
         let manifest = Manifest {
@@ -595,6 +603,7 @@ impl Session {
             folders: folders.clone(),
             cues: cues.clone(),
             info: info.clone(),
+            globals: globals.clone(),
             tracks: tracks
                 .iter()
                 .map(|t| (t.lane.clone(), t.media.bytes))
@@ -652,6 +661,7 @@ impl Session {
                 && m.play.valid()
                 && m.launcher.valid()
                 && control::valid(&m.mappings)
+                && m.globals.valid()
                 && timing::valid(&m.markers)
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
                 && m.extra_groups.len() < MAX_GROUPS
@@ -676,6 +686,7 @@ impl Session {
             info: m.info,
             cycle: None,
             mappings: m.mappings,
+            globals: m.globals,
         };
         for (lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");

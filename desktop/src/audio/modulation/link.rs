@@ -2,6 +2,7 @@
 //! How modulators are tied into a mix: to the lines that read parameters, to
 //! the voices of instruments, and to what followers hear.
 use super::{
+    cues::Mouth,
     run::{Engine, Scope, Tap},
     AMOUNT,
 };
@@ -54,9 +55,12 @@ impl Source {
         section: &Section,
         jump: bool,
     ) {
+        let notes = self.notes.as_ref();
+        let events = notes.map_or(&[][..], |n| &n.events);
+        if let Some(mouth) = &mut self.mouth {
+            mouth.say(events, (span.1 - span.0) as usize, jump);
+        }
         if let Some(m) = &mut self.modulation {
-            let notes = self.notes.as_ref();
-            let events = notes.map_or(&[][..], |n| &n.events);
             let touches = notes.map_or(&[][..], |n| &n.touches);
             let lifts = notes.map_or(&[][..], |n| &n.lifts);
             m.expect(lifts);
@@ -94,9 +98,24 @@ impl Graph {
         if let Some(r) = &mut self.router {
             r.tie();
         }
+        // Tracks tell about their notes where somebody listens to those.
+        let mut heard = vec![false; self.sources.len()];
+        let own = self.sources.iter().filter_map(|s| s.modulation.as_ref());
+        own.flat_map(|m| m.eavesdrops())
+            .for_each(|k| heard[k] = true);
+        let router = self.router.iter_mut();
+        for m in router.flat_map(|r| r.engines()) {
+            m.eavesdrops().for_each(|k| heard[k] = true);
+        }
+        for (s, _) in self.sources.iter_mut().zip(heard).filter(|x| x.1) {
+            s.mouth = Some(Box::new(Mouth::new()));
+        }
     }
     /// Let followers hear what their tracks played in the last block.
     pub(in crate::audio) fn overhear(&mut self) {
+        if std::mem::take(&mut self.heard) {
+            return;
+        }
         let Self {
             sources,
             mixer,
@@ -111,6 +130,22 @@ impl Graph {
             }
             None => all.for_each(|m| m.feed(|k| stem(mixer, k))),
         }
+        if sources.iter().all(|s| s.mouth.is_none()) {
+            return;
+        }
+        for i in 0..sources.len() {
+            // Lent out, so that the others can be asked. Moves only.
+            if let Some(mut m) = sources[i].modulation.take() {
+                m.learn(|k| sources[k].mouth.as_deref());
+                sources[i].modulation = Some(m);
+            }
+        }
+        for m in router.iter_mut().flat_map(|r| r.engines()) {
+            m.learn(|k| sources[k].mouth.as_deref());
+        }
+        for mouth in sources.iter_mut().filter_map(|s| s.mouth.as_mut()) {
+            mouth.told();
+        }
     }
     pub(in crate::audio) fn show(&mut self, scope: &Arc<Scope>) {
         let sources = self
@@ -124,6 +159,13 @@ impl Graph {
     }
     /// Move a setting of a modulator, or the amount of a route.
     pub(in crate::audio) fn tweak(&mut self, owner: Owner, param: &Param, norm: f32) {
+        if owner == Owner::PROJECT {
+            return self.knobs(&mut |l| {
+                if l.param == *param {
+                    l.move_rest(norm);
+                }
+            });
+        }
         let engine = match owner.host() {
             Owner::Track(i) => {
                 let s = self.sources.get_mut(i);
@@ -136,6 +178,18 @@ impl Graph {
         };
         if let Some(m) = engine {
             m.tweak(param, norm);
+        }
+    }
+}
+impl Graph {
+    /// Every reader of a knob of the project.
+    pub(in crate::audio) fn knobs(&mut self, f: Visit) {
+        let sources = self.sources.iter_mut();
+        for m in sources.filter_map(|s| s.modulation.as_mut()) {
+            m.knobs(f);
+        }
+        if let Some(r) = &mut self.router {
+            r.engines().for_each(|m| m.knobs(f));
         }
     }
 }
