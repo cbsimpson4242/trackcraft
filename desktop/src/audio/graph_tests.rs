@@ -1,0 +1,774 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The mix has to be the same bit by bit for any number of threads. Projects
+//! are made up at random from everything that a mix can contain.
+use super::{
+    automation::{self, Curve, Owner, Point, Shape},
+    device_tests::allocations,
+    instruments, modular,
+    performance::Command,
+    pool::Pool,
+    routing::{self, Key, Output, Send},
+    sound, *,
+};
+use session::{
+    elastic::Edit,
+    launcher::{After, Quantum},
+    notefx::{Chain, Device as Effector, Kind as Note},
+    stretch::Mode,
+    Clip, Device, Marker, Sequence, Voice,
+};
+use std::time::Instant;
+
+/// Numbers that look random and are the same in every run.
+struct Dice(u64);
+impl Dice {
+    fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 >> 16
+    }
+    /// Below `n`.
+    fn of(&mut self, n: usize) -> usize {
+        self.next() as usize % n.max(1)
+    }
+    /// True once in `n` times.
+    fn one(&mut self, n: usize) -> bool {
+        self.of(n) == 0
+    }
+    fn real(&mut self) -> f32 {
+        (self.next() % 10_001) as f32 / 10_000.
+    }
+    fn pick<T: Clone>(&mut self, all: &[T]) -> T {
+        all[self.of(all.len())].clone()
+    }
+}
+
+/// Without optimization there is only time for a few of them.
+const SLOW: bool = cfg!(debug_assertions);
+/// Songs last about this long.
+const LEN: u64 = if SLOW { 20_000 } else { 70_000 };
+
+fn noise(frames: u64, seed: u64) -> Result<session::Track> {
+    session::create("Noise".into(), |w| {
+        let mut dice = Dice::new(seed);
+        for n in 0..frames {
+            // Bursts, so that gates and followers have something to do.
+            let level = (-((n % 12_000) as f32) / 3_000.).exp() * 0.5;
+            w.write_sample((dice.real() - 0.5) * level)?;
+            w.write_sample((dice.real() - 0.5) * level)?;
+        }
+        Ok(())
+    })
+}
+fn notes(d: &mut Dice, live: bool) -> Sequence {
+    let mut seq = Sequence::new(120, 1);
+    seq.notes = (0..3 + d.of(6) as u32)
+        .map(|i| session::Note {
+            tick: i * 210,
+            key: 36 + d.of(40) as u8,
+            len: 100 + d.of(140) as u32,
+            velocity: 40 + d.of(80) as u8,
+            expression: Default::default(),
+            ops: Default::default(),
+        })
+        .collect();
+    seq.seed = d.next() as u32;
+    if live {
+        // Played by the mix itself instead of ahead of it.
+        let kinds = [Note::Humanize, Note::Echo, Note::Chord, Note::Arpeggiator];
+        seq.fx = Chain(vec![Effector::new(d.pick(&kinds))]);
+        seq.notes[0].ops.chance = 70;
+    }
+    seq
+}
+fn played(d: &mut Dice, live: bool) -> Result<session::Track> {
+    let mut seq = notes(d, live);
+    if d.one(3) {
+        return session::sequence_track("Voice".into(), seq, Voice::Saw, 0, &[]);
+    }
+    // The sampler would need samples of its own.
+    let mut kinds = instruments::Kind::ALL.to_vec();
+    kinds.retain(|k| *k != instruments::Kind::Sampler);
+    let all = instruments::factory(d.pick(&kinds));
+    seq.play_with(d.pick(&all));
+    session::sequence::instrument_track("Notes".into(), seq, 0, vec![])
+}
+fn devices(d: &mut Dice, count: usize) -> Result<sound::Patch> {
+    let mut p = sound::Patch {
+        enabled: true,
+        ..Default::default()
+    };
+    for _ in 0..count {
+        let mut m = sound::Module::new(d.pick(&sound::Kind::ALL));
+        if d.one(2) {
+            sound::presets::apply(&mut m, d.of(20));
+        }
+        // Devices that take a sidechain key do so half of the time.
+        for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
+            if let sound::Unit::Choice(names) = spec.unit {
+                let key = names.iter().position(|n| n.contains("idechain"));
+                if let Some(key) = key.filter(|_| d.one(2)) {
+                    *v = key as f32;
+                }
+            }
+        }
+        p.insert(p.len().checked_sub(1), m)?;
+    }
+    Ok(p)
+}
+fn curves(d: &mut Dice, s: &Session, owner: Owner, count: usize) -> Vec<Curve> {
+    let all = automation::list(s, owner);
+    let mut out: Vec<Curve> = vec![];
+    for _ in 0..count {
+        if all.is_empty() {
+            break;
+        }
+        let param = d.pick(&all);
+        if out.iter().any(|c| c.param == param) {
+            continue;
+        }
+        let shapes = [Shape::Hold, Shape::Linear, Shape::Curve(0.5)];
+        let mut at = 0;
+        let points = (0..2 + d.of(5))
+            .map(|_| {
+                at += 1 + d.of(20_000) as u64;
+                Point::new(at, d.real(), d.pick(&shapes))
+            })
+            .collect();
+        out.push(Curve {
+            param,
+            label: String::new(),
+            points,
+        });
+    }
+    out
+}
+
+/// Any project at all.
+fn song(seed: u64) -> Result<Session> {
+    let d = &mut Dice::new(seed);
+    let mut s = Session {
+        master: 0.5 + d.real() * 0.5,
+        ..Session::default()
+    };
+    if d.one(2) {
+        s.timing(Marker {
+            frame: 20_000 + d.of(30_000) as u64,
+            bpm: 60 + d.of(120) as u32,
+            meter: 3,
+        })?;
+    }
+    let count = 3 + d.of(9);
+    // Some projects do without buses, keys and curves.
+    let plain = d.one(3);
+    for i in 0..count {
+        let mut t = match d.of(6) {
+            0 => {
+                let (frames, seed) = (20_000 + d.of(40_000) as u64, d.next());
+                let mut one = Session {
+                    tracks: vec![noise(frames, seed)?],
+                    ..Session::default()
+                };
+                // Warped clips read audio that was stretched before.
+                let modes: Vec<_> = Mode::ALL.into();
+                one.elastic(0, 0, Edit::Mode(d.pick(&modes)))?;
+                one.elastic(0, 0, Edit::Length(30_000 + d.of(50_000) as u64))?;
+                one.tracks.remove(0)
+            }
+            1 | 2 => noise(20_000 + d.of(50_000) as u64, d.next())?,
+            3 => played(d, false)?,
+            _ => played(d, true)?,
+        };
+        let l = &mut t.lane;
+        let clip = l.clips[0].clone();
+        let len = clip.len.min(20_000 + d.of(40_000) as u64);
+        l.clips = (0..1 + d.of(3) as u64)
+            .map(|k| Clip {
+                start: k * (len + 500 * d.of(4) as u64) + d.of(3_000) as u64,
+                len,
+                ..clip.clone()
+            })
+            .collect();
+        l.volume = d.real() as f64 * 1.4;
+        l.pan = d.real() as f64 * 2. - 1.;
+        l.mute = d.one(9);
+        l.solo = d.one(40);
+        l.group = d.of(3) as u8;
+        (l.bus, l.duck) = (d.one(5), d.one(5));
+        if d.one(3) {
+            l.send = d.real() as f64;
+        }
+        if d.one(4) {
+            (l.depth, l.pan_depth, l.period) = (d.real(), d.real(), 0.25);
+        }
+        l.fx = d.pick(&[Fx::Dry, Fx::Dry, Fx::Filter, Fx::Drive, Fx::Delay]);
+        if d.one(3) {
+            l.chain = vec![Device::new(d.pick(&[Fx::Filter, Fx::Drive, Fx::Delay]))];
+        }
+        let devices_here = d.of(4);
+        l.sound = devices(d, devices_here)?;
+        if d.one(3) {
+            l.modular = modular::Patch::preset(d.of(modular::PRESETS.len()));
+        }
+        if d.one(2) {
+            let slot = |d: &mut Dice| {
+                let mut c = Clip {
+                    start: 0,
+                    len: 5_000 + d.of(30_000) as u64,
+                    ..clip.clone()
+                };
+                c.set_cue(|q| q.next = d.one(2).then_some(After::Next));
+                (!d.one(4)).then_some(c)
+            };
+            l.slots = Some((0..3).map(|_| slot(d)).collect());
+        }
+        l.name = format!("Track {i}");
+        s.tracks.push(t);
+    }
+    // Buses that feed each other, with sends and keys from everywhere. What
+    // would make a circle is left out.
+    let buses = if plain { 0 } else { d.of(6) };
+    let buses: Vec<u16> = (0..buses)
+        .map(|i| s.routing.add(&format!("Bus {i}")))
+        .collect::<Result<_>>()?;
+    let rest = if plain { 0 } else { count };
+    let keys: Vec<_> = (0..rest)
+        .map(|i| routing::track_key(&mut s, i))
+        .collect::<Result<_>>()?;
+    for i in 0..rest + buses.len() {
+        for _ in 0..3 {
+            let before = s.clone();
+            let output = match d.of(6) {
+                0 => Output::Off,
+                1 | 2 => Output::Master,
+                _ if buses.is_empty() => Output::Master,
+                _ => Output::Bus(d.pick(&buses)),
+            };
+            let mut sends: Vec<Send> = vec![];
+            for _ in 0..d.of(3) {
+                if !buses.is_empty() {
+                    let bus = d.pick(&buses);
+                    if sends.iter().all(|s| s.bus != bus) {
+                        sends.push(Send {
+                            bus,
+                            level: d.real(),
+                            pre: d.one(2),
+                        });
+                    }
+                }
+            }
+            let mut dynamics = routing::Dynamics::default();
+            if d.one(3) {
+                dynamics.key = match buses.is_empty() || d.one(2) {
+                    true => d.pick(&keys),
+                    false => Key::Bus(d.pick(&buses)),
+                };
+                dynamics.pre = d.one(2);
+                dynamics.mode = d.pick(&[routing::Mode::Compress, routing::Mode::Gate]);
+            }
+            let effects = d.of(3);
+            let effects = devices(d, effects)?;
+            if i < count {
+                let c = &mut s.tracks[i].lane.routing;
+                (c.output, c.sends, c.dynamics) = (output, sends, dynamics);
+            } else {
+                let b = &mut s.routing.buses[i - count];
+                (b.output, b.sends, b.dynamics) = (output, sends, dynamics);
+                (b.gain, b.pan) = (d.real() * 1.5, d.real() - 0.5);
+                (b.mute, b.solo) = (d.one(12), d.one(40));
+                b.effects = effects;
+            }
+            if s.routing.valid() && routing::check(&s).is_ok() {
+                break;
+            }
+            s = before;
+        }
+    }
+    // Some patches listen to another track.
+    for i in 0..rest {
+        if d.one(4) {
+            let Key::Track(id) = d.pick(&keys) else {
+                continue;
+            };
+            let mut p = modular::Patch::preset(4 + d.of(4));
+            let mut n = modular::Node::new(modular::Kind::Sidechain);
+            n.params[0] = id as f32;
+            let from = p.add(n)? as u8;
+            let to = p.nodes.iter().position(|n| n.kind == modular::Kind::Output);
+            p.connect(modular::Cable {
+                from: from as _,
+                output: 0,
+                to: to.context("No output")? as _,
+                input: 0,
+                amount: 0.5,
+            })?;
+            s.tracks[i].lane.modular = p;
+        }
+    }
+    for i in 0..rest {
+        if d.one(2) {
+            let count = 1 + d.of(6);
+            s.tracks[i].lane.curves = curves(d, &s, Owner::Track(i), count);
+        }
+    }
+    for (i, id) in buses.into_iter().enumerate() {
+        if d.one(2) {
+            let count = 1 + d.of(4);
+            s.routing.buses[i].curves = curves(d, &s, Owner::Bus(id), count);
+        }
+    }
+    s.set_launch_quantum(d.pick(&[Quantum::Off, Quantum::Quarter]));
+    Ok(s)
+}
+
+/// Everything that can be told about a mix from outside: the mix, the stems,
+/// the meters and what was launched, all as bits.
+#[derive(PartialEq)]
+struct Take {
+    mix: Vec<u32>,
+    rest: Vec<u32>,
+    events: Vec<Launch>,
+}
+fn bits(x: &[f32]) -> impl Iterator<Item = u32> + '_ {
+    x.iter().map(|x| x.to_bits())
+}
+/// Play about `frames` with a pool for each stretch of blocks. The seed also
+/// says where to start, what to launch and which settings to move.
+fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> {
+    let d = &mut Dice::new(seed);
+    let cycle = d.one(3);
+    let start = if d.one(2) { 0 } else { d.of(30_000) as u64 };
+    let mut g = Graph::new(s, start, cycle)?;
+    g.seed(seed);
+    let (tx, rx) = mpsc::channel();
+    let mut take = Take {
+        mix: vec![],
+        rest: vec![],
+        events: vec![],
+    };
+    let mut out = [[0.; 2]; BLOCK];
+    let mut block = 0;
+    while take.mix.len() < frames * 2 {
+        if block % 7 == 0 {
+            g.pool = Pool::offline(crews[block / 7 % crews.len()]);
+        }
+        block += 1;
+        if d.one(12) {
+            let (track, slot) = (d.of(s.tracks.len()), d.of(3));
+            g.command(
+                match d.of(4) {
+                    0 => Command::Return(None),
+                    1 => Command::Launch(None, Some(slot)),
+                    _ => Command::Launch(Some(track), Some(slot)),
+                },
+                &tx,
+            );
+        }
+        if d.one(20) {
+            let i = d.of(s.tracks.len());
+            let l = &s.tracks[i].lane;
+            let c = Controls {
+                volume: d.real() as f64,
+                pan: l.pan,
+                mute: d.one(4),
+                solo: d.one(10),
+            };
+            g.set_controls(i, c);
+        }
+        let n = g.block(&mut out)?;
+        take.mix.extend(bits(out[..n].as_flattened()));
+        for i in 0..s.tracks.len() {
+            take.rest.push(g.track_peak(i).to_bits());
+            take.rest.extend(bits(g.mixer.stem(i).unwrap()).step_by(17));
+        }
+        if let Some(r) = &g.router {
+            for i in 0..r.len() {
+                take.rest.extend(bits(r.stem(i)).step_by(13));
+                take.rest.extend(bits(&r.level(i)));
+                take.rest.push(r.reduction(i).to_bits());
+            }
+        }
+        // Tracks announce at once what they do in the same block.
+        let mut events: Vec<_> = rx.try_iter().collect();
+        events.sort_by_key(|e: &Launch| e.track);
+        take.events.extend(events);
+        if n < BLOCK {
+            break;
+        }
+    }
+    Ok(take)
+}
+/// The number of threads makes no difference, and neither does changing it on
+/// the way.
+/// Tells whether there was anything to hear.
+pub(super) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) -> Result<bool> {
+    let one = play(s, seed, &[1], frames)?;
+    let crews: [&[usize]; 4] = [&[2], &[4], &[8], &[3, 1, 8, 2]];
+    for round in 0..rounds {
+        for crew in crews {
+            let other = play(s, seed, crew, frames)?;
+            assert_eq!(one.mix.len(), other.mix.len());
+            let apart = one.mix.iter().zip(&other.mix).position(|(a, b)| a != b);
+            assert_eq!(apart, None, "seed {seed}, {crew:?} threads, round {round}");
+            assert!(one == other, "seed {seed}, {crew:?} threads, round {round}");
+        }
+    }
+    Ok(one.mix.iter().any(|x| f32::from_bits(*x).abs() > 1e-4))
+}
+
+#[test]
+fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
+    // Without a router, with one, and with one that holds signals back.
+    let mut ways = [0; 3];
+    let mut keys = [0; 4];
+    for seed in 1..=if SLOW { 4 } else { 16 } {
+        let s = song(seed)?;
+        let g = Graph::new(&s, 0, false)?;
+        let way = g.router.as_ref().map_or(0, |r| 1 + (r.lead > 0) as usize);
+        ways[way] += 1;
+        keys[0] += g.routed as usize;
+        keys[1] += g.sources.iter().any(|s| s.key.is_some()) as usize;
+        keys[2] += g.sources.iter().any(|s| s.rack.listens()) as usize;
+        keys[3] += assert_same(&s, seed, LEN as usize / 3, 1)? as usize;
+    }
+    assert!(
+        SLOW || ways.iter().chain(&keys).all(|n| *n > 1),
+        "{ways:?} {keys:?}"
+    );
+    Ok(())
+}
+/// Fewer projects, but over and over, to catch threads in each other's way.
+#[test]
+#[ignore = "takes a minute"]
+fn threads_never_get_in_each_others_way() -> Result<()> {
+    for seed in 100..112 {
+        assert_same(&song(seed)?, seed, LEN as usize / 6, 12)?;
+    }
+    for seed in 200..260 {
+        assert_same(&song(seed)?, seed, LEN as usize / 4, 1)?;
+    }
+    Ok(())
+}
+
+fn tone(bpm: u32, voice: Voice) -> Result<session::Track> {
+    let notes = (0..16).map(|i| (i, 48 + i, 100)).collect();
+    session::synth(bpm, notes, voice, 0)
+}
+/// Tracks into groups into a group, with two keys on the way.
+#[test]
+fn units_wait_for_what_they_listen_to_and_for_nothing_else() -> Result<()> {
+    let mut s = Session::default();
+    for _ in 0..5 {
+        s.tracks.push(tone(120, Voice::Saw)?);
+    }
+    let plan = |s: &Session| Graph::new(s, 0, false).map(|g| g.plan);
+    // Without any routing every track is on its own.
+    assert_eq!(plan(&s)?.needs(), vec![Vec::<usize>::new(); 5]);
+    // A numbered group stands between its tracks and what they turn into.
+    s.tracks[0].lane.bus = true;
+    s.tracks[1].lane.duck = true;
+    assert_eq!(plan(&s)?.needs()[5], [0, 1]);
+    assert_eq!(plan(&s)?.needs().len(), 6);
+    (s.tracks[0].lane.bus, s.tracks[1].lane.duck) = (false, false);
+    let (a, b) = (s.routing.add("A")?, s.routing.add("B")?);
+    s.tracks[0].lane.routing.output = Output::Bus(a);
+    s.tracks[1].lane.routing.output = Output::Bus(a);
+    s.tracks[2].lane.routing.sends = vec![Send {
+        bus: b,
+        level: 0.5,
+        pre: false,
+    }];
+    s.routing.buses[0].output = Output::Bus(b);
+    s.tracks[4].lane.routing.dynamics.key = Key::Bus(a);
+    s.routing.buses[1].dynamics.key = routing::track_key(&mut s, 4)?;
+    // Five tracks, what is left of the last, and the buses.
+    let needs = plan(&s)?.needs();
+    assert_eq!(needs[..5], vec![Vec::<usize>::new(); 5]);
+    assert_eq!(needs[5], [4, 6]);
+    assert_eq!(needs[6], [0, 1]);
+    assert_eq!(needs[7], [2, 5, 6]);
+    assert_eq!(needs.len(), 8);
+    assert!(assert_same(&s, 3, 20_000, 4)?);
+    Ok(())
+}
+
+/// What the audio thread does to share a block does not allocate, and neither
+/// do the units that it takes itself.
+#[test]
+fn blocks_are_shared_without_allocating() -> Result<()> {
+    let mut s = Session::default();
+    for i in 0..24 {
+        let mut t = tone(120, Voice::Saw)?;
+        t.lane.sound = devices(&mut Dice::new(5), 0)?;
+        t.lane.group = i % 3;
+        (t.lane.bus, t.lane.duck) = (i % 5 == 0, i % 5 == 1);
+        t.lane
+            .sound
+            .insert(None, sound::Module::new(sound::Kind::Eq))?;
+        s.tracks.push(t);
+    }
+    let bus = s.routing.add("Bus")?;
+    for t in &mut s.tracks[..12] {
+        t.lane.routing.output = Output::Bus(bus);
+    }
+    s.tracks[20].lane.routing.dynamics.key = routing::track_key(&mut s, 3)?;
+    let mut g = Graph::new(&s, 0, true)?;
+    pool::FORCED.set(3);
+    let (_crew, mut meter) = crew::Crew::hire(&mut g);
+    let mut out = [[0.; 2]; BLOCK];
+    let mut others: Vec<_> = (0..4).map(|n| Pool::live(n + 1)).collect();
+    for round in 0..400 {
+        let next = (round % 100 == 99).then(|| others.pop().unwrap());
+        let count = allocations(|| {
+            if let Some(next) = next {
+                meter.swap(&mut g, next);
+            }
+            meter.block(&mut g, &mut out, true).unwrap();
+        });
+        // Files are read into memory that is there from the first time on.
+        assert!(count == 0 || round < 2, "{count} in block {round}");
+    }
+    pool::FORCED.set(0);
+    Ok(())
+}
+
+/// Through the speakers, with the number of threads changed again and again,
+/// while notes sound and the loop goes round.
+#[test]
+fn playback_goes_on_untouched_while_threads_come_and_go() -> Result<()> {
+    let mut s = song(17)?;
+    for t in &mut s.tracks {
+        (t.lane.mute, t.lane.solo) = (false, false);
+        if SLOW {
+            // Playback has to start in time, also on one busy thread.
+            t.lane.sound = Default::default();
+            t.lane.modular = Default::default();
+            t.lane.curves.clear();
+        }
+    }
+    if SLOW {
+        s.routing.buses.iter_mut().for_each(|b| {
+            b.effects = Default::default();
+            b.curves.clear();
+        });
+    }
+    let hear = |change: bool| -> Result<Vec<f32>> {
+        pool::FORCED.set(1);
+        let (p, mut out) = Playback::simulated(&s, 0, true, RATE)?;
+        let mut all = vec![];
+        for i in 0..if SLOW { 60 } else { 300 } {
+            all.extend(out.play(512, Instant::now()));
+            if change && i % 9 == 0 {
+                pool::FORCED.set([4, 8, 1, 2, 3][i / 9 % 5]);
+                p.recrew();
+            }
+        }
+        let load = p.load().read();
+        assert!(load.now > 0. && load.peak >= load.now, "{load:?}");
+        assert!((0..s.tracks.len()).any(|i| p.load().track(i) > 0.));
+        Ok(all)
+    };
+    let (calm, busy) = (hear(false)?, hear(true)?);
+    pool::FORCED.set(0);
+    assert!(calm.iter().any(|x| x.abs() > 0.001));
+    assert!(calm == busy, "threads can be heard");
+    Ok(())
+}
+
+/// Master and stems in every format that needs no other program.
+#[test]
+fn exports_are_the_same_files_for_any_number_of_threads() -> Result<()> {
+    use mastering::{Dither, Format, Options, Progress, Spec};
+    let dir = tempfile::tempdir()?;
+    let read = |path: &Path| -> Result<Vec<(PathBuf, Vec<u8>)>> {
+        let mut all = vec![];
+        let mut open = vec![path.to_owned()];
+        while let Some(p) = open.pop() {
+            if p.is_dir() {
+                for e in std::fs::read_dir(&p)? {
+                    open.push(e?.path());
+                }
+            } else {
+                all.push((p.strip_prefix(path)?.to_owned(), std::fs::read(&p)?));
+            }
+        }
+        all.sort();
+        Ok(all)
+    };
+    let mut done = 0;
+    let threads: &[usize] = if SLOW { &[1, 4] } else { &[1, 2, 4, 8] };
+    for seed in 40..if SLOW { 41 } else { 43 } {
+        // Mixes that are not finite are refused, whoever makes them.
+        let s = song(seed)?;
+        for (n, spec) in [
+            Spec::default(),
+            Spec {
+                format: Format::Flac,
+                bits: 16,
+                rate: 44_100,
+                dither: Dither::Tpdf,
+                ..Spec::default()
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let opts = Options {
+                spec,
+                tail: !SLOW as u32,
+                range: SLOW.then_some((3_000, 12_000)),
+                ..Options::default()
+            };
+            let mut first = None;
+            for &threads in threads {
+                pool::FORCED.set(threads);
+                let name = format!("{seed}-{n}-{threads}");
+                let mix = dir
+                    .path()
+                    .join(format!("{name}.{}", spec.format.extension()));
+                let stems = dir.path().join(format!("{name}.stems"));
+                let made = mastering::render(&s, &mix, opts, &Progress::default());
+                let apart = mastering::render_stems(&s, &stems, opts, &Progress::default());
+                let files = match (made, apart) {
+                    (Ok(_), Ok(_)) => Ok([read(&mix)?, read(&stems)?].concat()),
+                    (Err(e), _) | (_, Err(e)) => Err(format!("{e:#}")),
+                };
+                done += files.is_ok() as usize;
+                let first = first.get_or_insert_with(|| files.clone());
+                match (&*first, &files) {
+                    (Ok(a), Ok(b)) => {
+                        assert_eq!(a.len(), b.len());
+                        for (a, b) in a.iter().zip(b) {
+                            assert_eq!((&a.0, a.1.len()), (&b.0, b.1.len()));
+                            let apart = a.1.iter().zip(&b.1).position(|(a, b)| a != b);
+                            let name = a.0.display();
+                            assert_eq!(apart, None, "seed {seed}, {threads} threads, {name}");
+                        }
+                    }
+                    (a, b) => assert_eq!(a.as_ref().err(), b.as_ref().err()),
+                }
+            }
+        }
+    }
+    pool::FORCED.set(0);
+    assert!(SLOW || done > 15, "only {done} exports were made");
+    Ok(())
+}
+
+/// 64 instruments with three devices each in eight groups, and four sends.
+fn heavy() -> Result<Session> {
+    let mut s = Session::default();
+    let groups: Vec<_> = (0..8)
+        .map(|i| s.routing.add(&format!("Group {i}")))
+        .collect::<Result<_>>()?;
+    let rooms: Vec<_> = (0..4)
+        .map(|i| s.routing.add(&format!("Send {i}")))
+        .collect::<Result<_>>()?;
+    let d = &mut Dice::new(9);
+    let with = |kinds: &[sound::Kind]| -> Result<sound::Patch> {
+        let mut p = devices(&mut Dice::new(1), 0)?;
+        for k in kinds {
+            p.insert(p.len().checked_sub(1), sound::Module::new(*k))?;
+        }
+        Ok(p)
+    };
+    use instruments::Kind as I;
+    use sound::Kind as K;
+    let kinds = [I::Polysynth, I::Fm, I::Organ, I::Drums];
+    for i in 0..64usize {
+        let mut seq = Sequence::new(120, 2);
+        seq.notes = (0..32)
+            .map(|n| session::Note {
+                tick: n / 4 * 480,
+                key: 40 + ((n * 5 + i as u32) % 36) as u8,
+                len: 440,
+                velocity: 90,
+                expression: Default::default(),
+                ops: Default::default(),
+            })
+            .collect();
+        seq.tidy();
+        // A note effect has the notes played while mixing, not ahead of it.
+        seq.fx = Chain(vec![Effector::new(Note::Humanize)]);
+        seq.play_with(instruments::factory(kinds[i % 4]).swap_remove(0));
+        let mut t = session::sequence::instrument_track(format!("{i}"), seq, 0, vec![])?;
+        let clip = t.lane.clips[0].clone();
+        t.lane.clips = (0..4)
+            .map(|n| Clip {
+                start: n * clip.len,
+                ..clip.clone()
+            })
+            .collect();
+        t.lane.volume = 0.2;
+        t.lane.sound = with(&[K::EqPlus, K::CompPlus, K::Chorus])?;
+        t.lane.routing.output = Output::Bus(groups[i % 8]);
+        t.lane.routing.sends = vec![Send {
+            bus: rooms[d.of(4)],
+            level: 0.2,
+            pre: false,
+        }];
+        s.tracks.push(t);
+    }
+    for i in 0..8 {
+        s.routing.buses[i].effects = with(&[K::Eq, K::Compressor])?;
+    }
+    for i in 8..12 {
+        s.routing.buses[i].effects = with(&[K::ReverbPlus])?;
+    }
+    Ok(s)
+}
+/// Frames per second of offline rendering. Run it on its own:
+/// `cargo test --release how_fast -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "measures the machine"]
+fn how_fast_threads_render_a_large_project() -> Result<()> {
+    let s = heavy()?;
+    let units = Graph::new(&s, 0, false)?.plan.needs().len();
+    println!("64 instruments, 192 devices, 8 groups, 4 sends: {units} units");
+    let (mut alone, mut mix) = (0., None);
+    for threads in [1, 2, 4, 8] {
+        let mut best = 0f64;
+        // Time in units, of all the time that the threads have. The rest goes
+        // to waiting for the last ones and to adding up the mix.
+        let mut busy = 0f64;
+        for _ in 0..3 {
+            let mut g = Graph::new(&s, 0, false)?;
+            g.pool = Pool::offline(threads);
+            let mut out = [[0.; 2]; BLOCK];
+            let (mut frames, mut sum, mut work) = (0, 0u64, 0);
+            let began = Instant::now();
+            while frames < RATE as usize * 6 {
+                frames += g.block(&mut out)?;
+                work += g.plan.work();
+                for x in bits(out.as_flattened()) {
+                    sum = sum.rotate_left(5) ^ u64::from(x);
+                }
+            }
+            let took = began.elapsed().as_secs_f64();
+            if frames as f64 / took > best {
+                best = frames as f64 / took;
+                busy = work as f64 / 1e9 / took / threads as f64;
+            }
+            assert_eq!(*mix.get_or_insert(sum), sum);
+        }
+        if threads == 1 {
+            alone = best;
+        }
+        println!(
+            "{threads} threads: {best:>9.0} frames per second, {:.2} times real time, {:.2} times one thread",
+            best / RATE as f64,
+            best / alone
+        );
+        if threads > 1 {
+            println!(
+                "           {:.0}% of their time spent on units",
+                busy * 100.
+            );
+        }
+    }
+    Ok(())
+}

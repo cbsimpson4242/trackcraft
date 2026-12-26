@@ -946,3 +946,60 @@ fn curves_around_latencies_act_when_their_sound_is_heard() -> Result<()> {
     }
     Ok(())
 }
+
+/// Every instance is reached by one thread at a time, whichever it is, and
+/// plays the same for any number of them.
+#[test]
+fn hosted_plugins_sound_the_same_on_any_number_of_threads() -> Result<()> {
+    use crate::{
+        audio::{automation, graph_tests::assert_same, routing::Output},
+        session::{self, Session},
+    };
+    let dir = setup();
+    let gains = [
+        build(dir.path(), "clap", &["-DACTUAL_DELAY"]),
+        build(dir.path(), "vst3", &[]),
+    ];
+    let gains = gains.map(|p| Plugin::approve(&p).unwrap());
+    let others = [tempdir()?, tempdir()?];
+    let synths = [("clap", &others[0]), ("vst3", &others[1])]
+        .map(|(kind, dir)| Plugin::approve(&build(dir.path(), kind, &["-DSYNTH=0"])).unwrap());
+    let mut s = Session::demo()?;
+    let bus = s.routing.add("Group")?;
+    for (i, plugin) in gains.iter().cycle().take(6).enumerate() {
+        let mut t = s.tracks[i % s.tracks.len()].clone();
+        let mut plugin = plugin.clone();
+        plugin.set(plugin.params()[0].id, gain(&plugin, 0.5 + i as f64 * 0.2))?;
+        t.lane.plugin = Some(plugin);
+        t.lane.clips.iter_mut().for_each(|c| c.start += i as u64);
+        s.tracks.push(t);
+    }
+    for (i, plugin) in synths.iter().cycle().take(4).enumerate() {
+        let mut t = session::pattern(120, vec![(i as u8, 60 + i as u8, 100), (8, 72, 90)])?;
+        t.lane.plugin = Some(plugin.clone());
+        t.lane.routing.output = Output::Bus(bus);
+        s.tracks.push(t);
+    }
+    let owner = automation::Owner::Track(s.tracks.len() - 6);
+    let all = automation::list(&s, owner);
+    let moving = all
+        .into_iter()
+        .find(|p| matches!(p, automation::Param::Plugin { .. }));
+    if let Some(param) = moving {
+        let automation::Owner::Track(i) = owner else {
+            unreachable!()
+        };
+        s.tracks[i].lane.curves.push(automation::Curve {
+            param,
+            label: String::new(),
+            points: vec![
+                automation::Point::new(0, 0.1, automation::Shape::Linear),
+                automation::Point::new(9_000, 0.8, automation::Shape::Linear),
+            ],
+        });
+    }
+    for seed in 0..4 {
+        assert!(assert_same(&s, seed, 12_000, 1)?);
+    }
+    Ok(())
+}
