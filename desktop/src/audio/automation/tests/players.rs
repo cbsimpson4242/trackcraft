@@ -476,9 +476,10 @@ fn what_single_frames_cost() -> Result<()> {
         let s = keys(p, &notes)?;
         // Played live, but moved by nothing.
         let level = Param::Voice(Place::Gain);
-        let whole = ["out.level", "play.level", "kit.level"].into_iter();
-        let mut whole = whole.filter(|id| kind.layout().find(id).is_some());
-        let whole = setting(kind, whole.next().context("no level")?);
+        let layout = kind.layout();
+        let mut all = 0..layout.len();
+        let whole = all.find(|i| layout.param(*i).name == "Output");
+        let whole = setting(kind, &layout.id(whole.context("no level")?));
         let still = moved(&s, at_home(Kind::Macro, &[]), &whole, 0.1)?;
         let tick = moved(&s, at_home(Kind::Adsr, &[]), &level, 0.1)?;
         let wave = |i: u64| (i as f32 * 0.21).sin() * 0.5;
