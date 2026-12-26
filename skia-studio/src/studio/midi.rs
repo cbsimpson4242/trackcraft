@@ -1492,6 +1492,7 @@ impl Studio {
         let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) else {
             return false;
         };
+        cue.turn(&s.globals);
         cue.voice(track, s.master).unwrap_or_else(|e| {
             self.status = format!("Plain tone   •   {e:#}");
             false
@@ -1914,6 +1915,9 @@ impl Studio {
         };
         let s = &self.now.session;
         match (owner, param) {
+            (_, Param::Global(k)) => {
+                play.tweak_modulator(owner, param, s.globals.value(*k as usize));
+            }
             (Owner::Track(i), &Param::Node { node, param, .. }) => {
                 let n = s.tracks.get(i).and_then(|t| t.lane.modular.node(node));
                 if let Some(&v) = n.and_then(|n| n.params.get(param as usize)) {

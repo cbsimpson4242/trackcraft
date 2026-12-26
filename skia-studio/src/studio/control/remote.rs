@@ -4,7 +4,10 @@
 //! parameters, in order and by group. Changed pages are kept inside the
 //! device, so they go along with its presets.
 use super::*;
-use crate::session::control::{Book, Page, Slot, MAX_PAGES, SLOTS};
+use crate::{
+    audio::modulation::Kind as Mover,
+    session::control::{Book, Page, Slot, MAX_PAGES, SLOTS},
+};
 
 /// A device of a track, as far as knobs go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,7 +70,25 @@ pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
     };
     let mut all = auto::list(s, Owner::Track(track));
     all.retain(mine);
+    if place == Place::Modulators {
+        // With the knobs of the project that they read.
+        let list = s.tracks.get(track).into_iter();
+        let list = list.flat_map(|t| &t.lane.modulation.list);
+        let read = list.filter(|m| m.kind == Mover::Global);
+        for knob in read.map(|m| Param::Global(m.param(0) as u8)) {
+            if !all.contains(&knob) {
+                all.push(knob);
+            }
+        }
+    }
     all
+}
+/// Whose parameter it is: the track's, or the project's.
+fn owner_of(track: usize, param: &Param) -> Owner {
+    match param {
+        Param::Global(_) => Owner::PROJECT,
+        _ => Owner::Track(track),
+    }
 }
 fn module_of(place: Place) -> u16 {
     match place {
@@ -119,7 +140,7 @@ fn made(s: &Session, track: usize, place: Place) -> Vec<Page> {
     let mut at = SLOTS;
     let mut group = String::new();
     for param in params(s, track, place) {
-        let Some(info) = auto::info(s, Owner::Track(track), &param) else {
+        let Some(info) = auto::info(s, owner_of(track, &param), &param) else {
             continue;
         };
         // Groups of one or two settings share a page.
@@ -241,7 +262,8 @@ impl Studio {
     /// The same of a page that is at hand. A large patch has very many.
     pub(super) fn remote_on(&self, page: &Page, i: usize) -> Option<Shown> {
         let slot = page.slots.get(i)?.clone()?;
-        self.shown(Owner::Track(self.now.track), slot.param, slot.name)
+        let owner = owner_of(self.now.track, &slot.param);
+        self.shown(owner, slot.param, slot.name)
     }
     /// A parameter with its value, under this name or its own.
     pub(super) fn shown(&self, owner: Owner, param: Param, name: String) -> Option<Shown> {
@@ -316,7 +338,8 @@ impl Studio {
     }
     /// Put a parameter on the chosen place, or the next free one.
     fn remote_put(&mut self, param: Param) -> Result<()> {
-        let name = auto::info(&self.now.session, Owner::Track(self.now.track), &param)
+        let owner = owner_of(self.now.track, &param);
+        let name = auto::info(&self.now.session, owner, &param)
             .context("This parameter no longer exists")?
             .label();
         let slot = Slot {
@@ -428,7 +451,7 @@ impl Studio {
             .focused_parameter()
             .context("Move the focus to a control with a parameter first")?;
         ensure!(
-            owner == Owner::Track(self.now.track),
+            owner == owner_of(self.now.track, &param),
             "Only devices of the selected track have remote controls"
         );
         let l = &self.now.session.tracks[self.now.track].lane;

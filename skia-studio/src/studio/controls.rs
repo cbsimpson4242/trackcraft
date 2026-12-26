@@ -933,7 +933,9 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Route", "Fine amount", "", "The same in steps of one percent"),
             ("Route", "Active", "=", "Turn this route on or off"),
             ("Route", "Add route or remove", "removes this route", "Add a route. Assigning on a device page is quicker"),
-            ("Route", "Uses", "goes back one", "Which of the two values of a pad this route takes"),
+            ("Route", "Uses", "goes back one", "Which of the values of the modulator this route takes"),
+            ("Route", "Acts", "=", "Whether the setting follows a sound on every frame, or on every sixteenth"),
+            ("Route", "Amount at step", "", "How far the step on show moves what this route moves"),
         ],
     ),
     // Every control of these two stands for an action of its own.

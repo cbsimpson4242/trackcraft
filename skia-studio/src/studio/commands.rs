@@ -170,6 +170,8 @@ pub enum Run {
     /// A setting under the launcher's grid. 1 raises, -1 lowers.
     Knob(Knob, i32),
     Call(fn(&mut Studio) -> Result<()>),
+    /// Add a modulator of this kind.
+    Mover(crate::audio::modulation::Kind),
     /// A control on a tool page, by heading and label. 1 raises, -1 lowers.
     Control(Sheet, &'static str, &'static str, i32),
     Text(&'static str),
@@ -1293,7 +1295,17 @@ fn modulators(r: &mut Rows) {
     key!("modulator.later", ["Alt+Shift+]"], "Move modulator later", "Move the chosen modulator to the right in its row", Sway::Move(1));
     key!("modulator.earlier", ["Alt+Shift+["], "Move modulator earlier", "Move the chosen modulator to the left in its row", Sway::Move(-1));
     key!("modulator.power", ["Alt+U"], "Modulator on or off", "Stop the chosen modulator, or let it move again", Sway::Power);
-    key!("modulator.output", ["Ctrl+U"], "Other value of XY pad", "Assign the other of the two values of a pad", Sway::Output);
+    key!("modulator.output", ["Ctrl+U"], "Next value of modulator", "Assign the next value of a modulator that gives several", Sway::Output);
+    key!("modulator.point-add", ["N"], "Add point to drawn curve", "Add a point behind the chosen one of a drawn modulator", Sway::Point(true));
+    key!("modulator.point-remove", ["Alt+Shift+U"], "Remove point of drawn curve", "Take the chosen point of a drawn modulator away", Sway::Point(false));
+    r.add("modulator.name-knob", &[], "Name project knob", "Name the knob of the project that this modulator reads", Call(Studio::sway_knob_ask)).when(Studio::sway_knob_refusal);
+    for kind in crate::audio::modulation::Kind::ALL {
+        // One action for each kind, to be found by name.
+        let row = r.add("", &[], "", kind.about(), Run::Mover(kind)).when(|a| a.sway_refusal(Sway::Add));
+        let slug: Vec<_> = kind.name().split(|c: char| !c.is_alphanumeric()).collect();
+        row.id = format!("modulator.new.{}", slug.join("-").to_lowercase()).into();
+        row.name = format!("Add modulator: {}", kind.name()).into();
+    }
     key!("modulator.remove", ["Ctrl+Shift+U"], "Remove modulator", "Delete the chosen modulator and its routes", Sway::Remove);
     r.section("Assigning a modulator", Context::Assigning, 0);
     key!("modulator.target-next", ["Tab"], "Next knob to modulate", "Go to the next knob that can be modulated", Sway::Target(1)).repeats();
@@ -1720,6 +1732,7 @@ impl Studio {
             Run::Grid(k) => self.grid_command(k),
             Run::Knob(knob, d) => self.grid_knob(knob, d),
             Run::Call(f) => f(self),
+            Run::Mover(kind) => self.sway_new(kind),
             Run::Control(sheet, group, label, d) => {
                 let k = self.show_control(sheet, group, label)?;
                 self.adjust(k, d)

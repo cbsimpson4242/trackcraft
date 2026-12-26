@@ -26,6 +26,8 @@ pub enum What {
     Collect,
     /// Name of a bus.
     Bus(u16),
+    /// Name of a knob of the project.
+    Knob(usize),
 }
 pub struct Entry {
     pub what: What,
@@ -148,6 +150,7 @@ impl Studio {
             What::Template => self.template_save(text),
             What::Collect => self.collect(text),
             What::Bus(id) => self.bus_name(*id, text),
+            What::Knob(k) => self.sway_knob_name(*k, text),
         }
     }
 
