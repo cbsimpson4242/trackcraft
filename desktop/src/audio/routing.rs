@@ -141,6 +141,9 @@ pub struct Channel {
     pub output: Output,
     pub sends: Vec<Send>,
     pub dynamics: Dynamics,
+    /// Heard whatever else is soloed. Left out while off, as before it existed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub safe: bool,
 }
 impl Channel {
     pub fn valid(&self) -> bool {
@@ -167,6 +170,9 @@ pub struct Bus {
     pub dynamics: Dynamics,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<Curve>,
+    /// Heard whatever else is soloed, as returns often need.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub safe: bool,
 }
 impl Default for Bus {
     fn default() -> Self {
@@ -182,6 +188,7 @@ impl Default for Bus {
             effects: Default::default(),
             dynamics: Default::default(),
             curves: vec![],
+            safe: false,
         }
     }
 }
@@ -506,6 +513,8 @@ struct Node {
     reduction: f32,
     open: bool,
     open_sends: Vec<bool>,
+    /// Never silenced by the solo of another.
+    safe: bool,
     pre: Vec<f32>,
     post: Vec<f32>,
     level: [f32; 2],
@@ -625,6 +634,7 @@ impl Router {
         let strips = |l: &Vec<Line>| l.iter().any(|l| l.param.strip());
         if !always
             && s.routing.buses.is_empty()
+            && !channels.iter().any(|c| c.safe)
             && !lines.iter().any(strips)
             && links
                 .iter()
@@ -685,6 +695,10 @@ impl Router {
                 strip,
                 id: i.checked_sub(tracks).map_or(0, |b| s.routing.buses[b].id),
                 open: true,
+                safe: match i.checked_sub(tracks) {
+                    Some(b) => s.routing.buses[b].safe,
+                    None => channels[i].safe,
+                },
                 open_sends: vec![true; links.sends.len()],
                 links,
                 fader: i >= tracks || early[i],
@@ -784,18 +798,22 @@ impl Router {
     fn solo(&mut self) {
         let any = self.nodes.iter().any(|n| n.controls.solo);
         let count = self.nodes.len();
-        // Soloing a group solos what is in it.
-        let heard: Vec<bool> = (0..count)
-            .map(|mut i| loop {
-                if self.nodes[i].controls.solo {
-                    break true;
-                }
-                match self.nodes[i].links.out {
-                    Out::Node(to) => i = to,
-                    _ => break false,
-                }
-            })
-            .collect();
+        // Soloing a group solos what is in it, and a safe one keeps it.
+        let within = |chosen: fn(&Node) -> bool| -> Vec<bool> {
+            (0..count)
+                .map(|mut i| loop {
+                    if chosen(&self.nodes[i]) {
+                        break true;
+                    }
+                    match self.nodes[i].links.out {
+                        Out::Node(to) => i = to,
+                        _ => break false,
+                    }
+                })
+                .collect()
+        };
+        let heard = within(|n| n.controls.solo);
+        let kept = within(|n| n.safe);
         // Leads to a soloed bus, so must be fed even if not heard directly.
         let mut wanted = heard.clone();
         for &i in self.order.iter().rev() {
@@ -805,6 +823,9 @@ impl Router {
         }
         // Holds soloed signal, so must pass it on.
         let mut holds = heard;
+        for (h, k) in holds.iter_mut().zip(kept) {
+            *h |= k;
+        }
         for &i in &self.order {
             let n = &mut self.nodes[i];
             n.open = !any || holds[i] || matches!(n.links.out, Out::Node(to) if wanted[to]);
@@ -1270,6 +1291,40 @@ mod tests {
         s.routing.buses[0].solo = false;
         s.routing.buses[1].solo = true;
         near(level(&s)?, 0.25 + 0.125);
+        Ok(())
+    }
+
+    #[test]
+    fn safe_strips_are_heard_through_the_solo_of_others() -> Result<()> {
+        let mut s = fixture()?;
+        let group = s.routing.add("Group")?;
+        let verb = s.routing.add("Return")?;
+        for t in &mut s.tracks[..2] {
+            t.lane.routing.output = Output::Bus(group);
+        }
+        s.tracks[0].lane.routing.sends = vec![send(verb, 0.5, false)];
+        s.tracks[2].lane.routing.sends = vec![send(verb, 1., false)];
+        let all = level(&s)?;
+        s.tracks[1].lane.routing.safe = true;
+        near(level(&s)?, all);
+        s.tracks[2].lane.solo = true;
+        near(level(&s)?, 0.125 + 0.125 + 0.25);
+        s.tracks[1].lane.mute = true;
+        near(level(&s)?, 0.125 + 0.125);
+        s.tracks[1].lane.mute = false;
+        s.tracks[1].lane.routing.safe = false;
+        // A safe group keeps what is in it, with its sends.
+        s.routing.buses[0].safe = true;
+        near(level(&s)?, 0.125 + 0.125 + 0.75 + 0.25);
+        s.routing.buses[0].safe = false;
+        // A safe return still only gets what is heard.
+        s.routing.buses[1].safe = true;
+        near(level(&s)?, 0.125 + 0.125);
+        // Without any bus it works as well.
+        let mut s = fixture()?;
+        s.tracks[0].lane.routing.safe = true;
+        s.tracks[1].lane.solo = true;
+        near(level(&s)?, 0.5 + 0.25);
         Ok(())
     }
 
