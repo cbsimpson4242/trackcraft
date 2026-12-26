@@ -87,6 +87,11 @@ impl Feel {
         }
     }
 }
+/// Whether a note says more than how fast its key comes up.
+fn sounds(x: &Expression) -> bool {
+    let rest = Expression { lift: None, ..*x };
+    rest != Expression::default()
+}
 /// Most note events one block may carry to an instrument.
 const CROWD: usize = 2048;
 /// Voices one pass of a built-in instrument may sound at once.
@@ -122,6 +127,9 @@ pub(super) struct Notes {
     /// Movements of held notes in this block, in time order. An attack comes
     /// ahead of those on its own frame.
     pub touches: Vec<Touch>,
+    /// Keys struck in this block whose notes say how fast they come up, with
+    /// that and the place of the attack.
+    pub lifts: Vec<(u16, u8, u8)>,
     /// Attacks of this block that belong to notes from before it, as when
     /// playback starts inside a note.
     pub carried: Vec<(u16, u8)>,
@@ -216,6 +224,7 @@ impl Notes {
         self.events.clear();
         self.tells.clear();
         self.touches.clear();
+        self.lifts.clear();
         self.carried.clear();
         self.struck.clear();
         if jump {
@@ -338,8 +347,10 @@ impl Notes {
             }
             let moves = self.moves.get(i).filter(|x| **x != Expression::default());
             if let Some(&expression) = moves {
-                self.tells
-                    .push((key, modular::Touch::of(expression, off - on)));
+                if sounds(&expression) {
+                    self.tells
+                        .push((key, modular::Touch::of(expression, off - on)));
+                }
                 // It may have begun before this, and even before the first
                 // frame of all.
                 let gone = offset.saturating_sub(on);
@@ -385,6 +396,9 @@ impl Notes {
                 let mine = |s: &(u16, Feel)| (s.0, s.1.key) == (at, key);
                 if let Some(i) = self.struck.iter().rposition(mine) {
                     let feel = self.struck.remove(i).1;
+                    if let Some(speed) = feel.expression.lift {
+                        self.lifts.push((at, key, speed));
+                    }
                     self.feels.push(Feel { since: now, ..feel });
                 }
             }
@@ -420,6 +434,7 @@ impl Voice {
             velocity: self.velocity.min(127) as f32 / 127.,
             seed: session::notefx::hash(self.id, 0) as u32,
             touch: [0.; 2],
+            lift: self.strike.feel().0.lift.map(|v| v as f32 / 127.),
         }
     }
 }
@@ -1153,7 +1168,9 @@ impl Live {
                         carried.push((at, key));
                     }
                     if expression != Expression::default() {
-                        tells.push((key, modular::Touch::of(expression, glide)));
+                        if sounds(&expression) {
+                            tells.push((key, modular::Touch::of(expression, glide)));
+                        }
                         let feel = Feel {
                             key,
                             start: start.saturating_sub(EPOCH),
@@ -1285,6 +1302,7 @@ impl Running {
             if let Some(events) = events.as_deref_mut() {
                 let time = (cue.frame + span.from).saturating_sub(span.start);
                 events.push(instruments::Event::of(&cue, serial, time));
+                events.extend(instruments::Event::ending(&cue, serial));
             }
             let mut key = cue.key;
             if cue.on {

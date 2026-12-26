@@ -135,6 +135,13 @@ pub enum LiveMidi {
         channel: u8,
         key: u8,
     },
+    /// How fast a key comes up. It stands right ahead of its `Off`, and only
+    /// where the keyboard can tell.
+    Lift {
+        channel: u8,
+        key: u8,
+        velocity: u8,
+    },
     Control {
         channel: u8,
         control: u8,
@@ -156,6 +163,7 @@ impl LiveMidi {
             | Self::Pressure { channel, .. }
             | Self::On { channel, .. }
             | Self::Off { channel, .. }
+            | Self::Lift { channel, .. }
             | Self::Control { channel, .. }
             | Self::Express { channel, .. } => channel,
         }
@@ -166,10 +174,20 @@ impl LiveMidi {
             | Self::Pressure { channel, .. }
             | Self::On { channel, .. }
             | Self::Off { channel, .. }
+            | Self::Lift { channel, .. }
             | Self::Control { channel, .. }
             | Self::Express { channel, .. } => *channel = to,
         }
         self
+    }
+    /// What the velocity of a release says. Zero and the middle are what
+    /// everybody sends who does not know.
+    pub fn lift(channel: u8, key: u8, velocity: u8) -> Option<Self> {
+        (!matches!(velocity, 0 | 64)).then_some(Self::Lift {
+            channel,
+            key,
+            velocity: velocity & 127,
+        })
     }
 }
 /// Channels that notes can come in on. Each port in use has sixteen.
@@ -331,6 +349,17 @@ impl Recorder {
                     sustained: false,
                 });
             }
+            LiveMidi::Lift {
+                channel,
+                key,
+                velocity,
+            } => {
+                let mine =
+                    |h: &&mut Held| !h.sustained && h.channel == channel && h.note.key == key;
+                if let Some(h) = self.held.iter_mut().find(mine) {
+                    h.note.expression.lift = Some(velocity.clamp(1, 127));
+                }
+            }
             LiveMidi::Off { channel, key } => {
                 let Some(i) = self
                     .held
@@ -466,6 +495,11 @@ pub fn read_sequence_as(path: &Path, bpm: u32, zones: Option<Zones>) -> Result<I
             match event.kind {
                 TrackEventKind::Midi { channel, message } => {
                     let channel = channel.as_int();
+                    if let MidiMessage::NoteOff { key, vel } = message {
+                        if let Some(m) = LiveMidi::lift(channel, key.as_int(), vel.as_int()) {
+                            recorder.event(tick, m)?;
+                        }
+                    }
                     let message = match message {
                         MidiMessage::NoteOn { key, vel } => LiveMidi::On {
                             channel,
@@ -564,7 +598,8 @@ const FINE: u32 = 4;
 /// One step of what a note does in a file, in the order of one moment.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
-    Off(u8),
+    /// A key and how fast it comes up.
+    Off(u8, u8),
     Move(u8, Lane, i16),
     /// Its position in the sequence.
     On(usize),
@@ -582,10 +617,11 @@ pub fn write_sequence_as(path: &Path, seq: &Sequence, zone: Option<Zone>) -> Res
     );
     let channel: u8 = if seq.percussive() { 9 } else { 0 };
     // Releases sort before attacks so a repeated key retriggers.
-    let mut events: Vec<(u32, u8, u8)> = vec![];
+    let mut events: Vec<(u32, u8, u8, u8)> = vec![];
+    let speed = |n: &Note| n.expression.lift.unwrap_or(0);
     for n in seq.notes.iter().filter(|n| !n.ops.mute) {
-        events.push((n.tick, n.velocity, n.key));
-        events.push((n.tick + n.len, 0, n.key));
+        events.push((n.tick, n.velocity, n.key, 0));
+        events.push((n.tick + n.len, 0, n.key, speed(n)));
     }
     events.sort_unstable();
     let mut track = vec![
@@ -605,7 +641,7 @@ pub fn write_sequence_as(path: &Path, seq: &Sequence, zone: Option<Zone>) -> Res
         let mut steps: Vec<(u32, Step)> = vec![];
         for (i, n) in seq.notes.iter().enumerate().filter(|(_, n)| !n.ops.mute) {
             steps.push((n.tick, Step::On(i)));
-            steps.push((n.tick + n.len, Step::Off(n.key)));
+            steps.push((n.tick + n.len, Step::Off(n.key, speed(n))));
             for lane in LANES {
                 let at = |t: u32| lane.fit(n.expression.at(lane, t as f64 / n.len as f64));
                 let mut last = at(0);
@@ -635,7 +671,7 @@ pub fn write_sequence_as(path: &Path, seq: &Sequence, zone: Option<Zone>) -> Res
         emit(&mut track, 0, &mut bytes);
         for (tick, step) in steps {
             match step {
-                Step::Off(key) => spread.off(key, &mut bytes),
+                Step::Off(key, speed) => spread.lift(key, speed, &mut bytes),
                 Step::Move(key, lane, value) => spread.express(key, lane, value, &mut bytes),
                 Step::On(i) => {
                     let n = &seq.notes[i];
@@ -647,7 +683,7 @@ pub fn write_sequence_as(path: &Path, seq: &Sequence, zone: Option<Zone>) -> Res
         }
         events.clear();
     }
-    for (tick, velocity, key) in events {
+    for (tick, velocity, key, speed) in events {
         let key = key.into();
         let message = if velocity > 0 {
             MidiMessage::NoteOn {
@@ -655,7 +691,8 @@ pub fn write_sequence_as(path: &Path, seq: &Sequence, zone: Option<Zone>) -> Res
                 vel: velocity.into(),
             }
         } else {
-            MidiMessage::NoteOff { key, vel: 0.into() }
+            let vel = speed.into();
+            MidiMessage::NoteOff { key, vel }
         };
         track.push(TrackEvent {
             delta: (tick - last).into(),
@@ -775,8 +812,13 @@ pub struct Parser {
     status: u8,
     data: [u8; 2],
     count: usize,
+    lift: Option<LiveMidi>,
 }
 impl Parser {
+    /// What belongs ahead of the message that `feed` has just given.
+    pub fn ahead(&mut self) -> Option<LiveMidi> {
+        self.lift.take()
+    }
     pub fn feed(&mut self, byte: u8) -> Option<LiveMidi> {
         match byte {
             0xF8.. => return None,
@@ -803,7 +845,10 @@ impl Parser {
         let channel = self.status & 15;
         let [a, b] = self.data;
         match kind {
-            0x8 => Some(LiveMidi::Off { channel, key: a }),
+            0x8 => {
+                self.lift = LiveMidi::lift(channel, a, b);
+                Some(LiveMidi::Off { channel, key: a })
+            }
             0x9 => Some(LiveMidi::On {
                 channel,
                 key: a,
@@ -925,9 +970,12 @@ impl MidiInput {
                                     _ => exclusive.clear(),
                                 }
                             }
-                            for m in buf[..n].iter().filter_map(|&b| parser.feed(b)) {
-                                if tx.try_send((now, m)).is_err() {
-                                    full.store(true, Relaxed);
+                            for &b in &buf[..n] {
+                                let Some(m) = parser.feed(b) else { continue };
+                                for m in parser.ahead().into_iter().chain([m]) {
+                                    if tx.try_send((now, m)).is_err() {
+                                        full.store(true, Relaxed);
+                                    }
                                 }
                             }
                         }
@@ -980,6 +1028,37 @@ impl Drop for MidiInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A keyboard that can tell how fast its keys come up is listened to, note
+    /// by note, with the pedal and in a zone, too.
+    #[test]
+    fn speeds_of_keys_that_come_up_are_recorded() -> Result<()> {
+        for zones in [Zones::default(), Zones::mpe()] {
+            let (mut parser, mut resolver) = (Parser::default(), Resolver::new(zones));
+            let mut recorder = Recorder::default();
+            let bytes = [
+                (0, [0x91, 60, 100]),
+                (0, [0x92, 64, 100]),
+                (0, [0x93, 67, 100]),
+                (480, [0x81, 60, 90]),
+                // Those who do not know say zero or the middle.
+                (480, [0x82, 64, 64]),
+                (960, [0x83, 67, 1]),
+            ];
+            for (tick, message) in bytes {
+                for b in message {
+                    let Some(m) = parser.feed(b) else { continue };
+                    for m in parser.ahead().into_iter().chain([m]) {
+                        resolver.feed(m, |m| recorder.event(tick, m).unwrap());
+                    }
+                }
+            }
+            let mut notes = recorder.finish(960);
+            notes.sort_by_key(|n| n.1.key);
+            let lifts: Vec<_> = notes.iter().map(|n| n.1.expression.lift).collect();
+            assert_eq!(lifts, [Some(90), None, Some(1)]);
+        }
+        Ok(())
+    }
     #[test]
     fn chord_retrigger_and_last_step_round_trip() -> Result<()> {
         let dir = tempfile::tempdir()?;

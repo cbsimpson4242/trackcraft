@@ -74,6 +74,9 @@ impl Movers {
         };
         Some((movers, guide))
     }
+    fn expect(&mut self, key: u8, speed: u8) {
+        self.engine.lifting(key, speed);
+    }
     fn note(&mut self, key: u8, velocity: u8) {
         if self.events.len() < Self::MOST {
             self.events.push((0, key, velocity));
@@ -282,6 +285,21 @@ impl Player {
                     curves: crate::audio::instruments::still(),
                 };
                 self.tell(channel, id, act);
+            }
+            Lift {
+                channel,
+                key,
+                velocity,
+            } => {
+                let mine = |k: &Down| (k.channel, k.key, k.sustained) == (channel, key, false);
+                let Some(i) = self.keys.iter().position(mine) else {
+                    return;
+                };
+                if let Some(m) = &mut self.movers {
+                    m.expect(key, velocity);
+                }
+                let id = self.keys[i].id;
+                self.tell(channel, id, Do::Expect(velocity as f32 / 127.));
             }
             Bend { channel, value } => {
                 let act = Do::Channel(Lane::Pitch, value as f32 / 8192.);

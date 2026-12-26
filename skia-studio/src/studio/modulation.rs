@@ -1956,6 +1956,7 @@ pub fn forecast(m: &Modulator, points: usize) -> Option<Vec<f32>> {
         if i == 0 {
             let note = Struck {
                 touch: [0.; 2],
+                lift: None,
                 key: 60.,
                 velocity: 1.,
                 seed: 1,

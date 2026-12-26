@@ -302,6 +302,11 @@ impl Crew {
         let states = &mut self.voices[slot].cells.states;
         states.iter_mut().for_each(|s| s.feel(touch));
     }
+    /// How fast the key of a voice will come up.
+    pub fn expect(&mut self, slot: usize, speed: f32) {
+        let states = &mut self.voices[slot].cells.states;
+        states.iter_mut().for_each(|s| s.expect(speed));
+    }
     /// Going on with another key.
     pub fn slide(&mut self, slot: usize, key: f32) {
         let states = &mut self.voices[slot].cells.states;

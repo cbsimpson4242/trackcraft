@@ -1355,7 +1355,8 @@ impl<'a> Read<'a> {
             if let Some(rel) = n.number("rel") {
                 // Many programs write a fixed one, or the velocity again.
                 if (rel - velocity).abs() > 1e-6 && rel != 0.5 && rel != 0. {
-                    self.report.lost("Release velocities of notes");
+                    let speed = (rel * 127.).round().clamp(1., 127.) as u8;
+                    tone.expression.lift = Some(speed);
                 }
             }
             let mut lines = vec![];

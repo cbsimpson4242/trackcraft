@@ -232,6 +232,7 @@ impl Resolver {
             | Pressure { channel, .. }
             | On { channel, .. }
             | Off { channel, .. }
+            | Lift { channel, .. }
             | Control { channel, .. }
             | Express { channel, .. } => channel & 15,
         };
@@ -276,6 +277,7 @@ impl Resolver {
                 self.held.retain(|h| *h != (channel, key));
                 sink(message);
             }
+            Lift { .. } => sink(message),
             Bend { value, .. } => {
                 let cents = cents(value, range).clamp(-9600, 9600) as i16;
                 self.lane(channel, 0, cents, &mut sink)
@@ -516,11 +518,15 @@ impl Spreader {
         self.notes.push(n);
     }
     pub fn off(&mut self, key: u8, out: &mut Vec<u8>) {
+        self.lift(key, 0, out);
+    }
+    /// The same at a speed.
+    pub fn lift(&mut self, key: u8, velocity: u8, out: &mut Vec<u8>) {
         while let Some(i) = self.notes.iter().position(|n| n.key == key) {
             let n = self.notes.remove(i);
             self.serial += 1;
             self.freed[n.channel as usize] = self.serial;
-            out.extend([0x80 | n.channel, key & 127, 0]);
+            out.extend([0x80 | n.channel, key & 127, velocity & 127]);
         }
     }
     pub fn express(&mut self, key: u8, lane: Lane, value: i16, out: &mut Vec<u8>) {

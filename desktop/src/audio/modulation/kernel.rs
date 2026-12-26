@@ -62,6 +62,8 @@ pub struct State {
     pub key: f32,
     velocity: f32,
     lift: Option<f32>,
+    /// How fast the key will come up, if the note says so.
+    known: Option<f32>,
     /// Pressure and timbre of the note.
     touch: [f32; 2],
     gate: bool,
@@ -81,6 +83,7 @@ impl Default for State {
             key: 60.,
             velocity: 0.,
             lift: None,
+            known: None,
             touch: [0.; 2],
             gate: false,
             seed: 0,
@@ -509,11 +512,15 @@ impl State {
         }
         (self.age, self.gate, self.seed) = (0., true, note.seed);
         (self.key, self.velocity) = (note.key, note.velocity.max(1e-3));
-        (self.lift, self.touch) = (None, note.touch);
+        (self.lift, self.known, self.touch) = (None, note.lift, note.touch);
+    }
+    /// The key will come up this fast.
+    pub fn expect(&mut self, speed: f32) {
+        self.known = Some(speed);
     }
     /// The last key comes up, at some speed if that is known.
     pub fn lift(&mut self, kind: Kind, p: &[f32], speed: Option<f32>) {
-        (self.gate, self.lift) = (false, speed);
+        (self.gate, self.lift) = (false, speed.or(self.known));
         match kind {
             Kind::Adsr | Kind::Ahdsr if !matches!(self.stage, Stage::Idle | Stage::Release) => {
                 self.from = Hill::new(kind, p).level(self);
@@ -545,4 +552,6 @@ pub struct Struck {
     pub seed: u32,
     /// Pressure from 0 to 1 and timbre from -1 to 1, where it begins.
     pub touch: [f32; 2],
+    /// How fast the key comes up in the end, 0 to 1, if that is known.
+    pub lift: Option<f32>,
 }

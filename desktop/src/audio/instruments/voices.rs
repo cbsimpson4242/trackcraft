@@ -74,6 +74,8 @@ pub enum Act {
         curves: Curves,
     },
     Off,
+    /// How fast the key of a note is going to come up, 0 to 1.
+    Expect(f32),
     /// Move one lane of one note.
     Shape(Lane, Curve),
     /// Move one lane of a whole channel, on top of its notes.
@@ -115,10 +117,23 @@ impl Event {
             id: cue.id,
         }
     }
+    /// What goes with the attack of a note that says how it ends.
+    pub(crate) fn ending(cue: &Cue, tag: u32) -> Option<Self> {
+        let speed = cue.expression.lift.filter(|_| cue.on)?;
+        Some(Self {
+            at: cue.frame,
+            act: Act::Expect(speed as f32 / 127.),
+            channel: 0,
+            tag,
+            id: cue.id,
+        })
+    }
     /// Releases come first, so that a key can be struck again.
     pub fn order(&self) -> (u64, bool, u8, u32, u64) {
         let (on, key) = match self.act {
             Act::On { key, .. } => (true, key),
+            // After every attack on its frame.
+            Act::Expect(_) => (true, u8::MAX),
             _ => (false, 0),
         };
         (self.at, on, key, self.tag, self.id)
@@ -179,6 +194,8 @@ pub enum Order {
     Stop(u32),
     Shape(Lane, Curve),
     Wheel(Lane, f32),
+    /// Only modulators ask for it.
+    Expect(f32),
 }
 
 #[derive(Clone, Copy)]
@@ -268,6 +285,13 @@ impl Allocator {
                 for h in &self.list {
                     if (h.tag, h.id) == (e.tag, e.id) && !h.fading {
                         sink(h.serial, Order::Shape(lane, curve));
+                    }
+                }
+            }
+            Act::Expect(speed) => {
+                for h in &self.list {
+                    if (h.tag, h.id) == (e.tag, e.id) && !h.fading {
+                        sink(h.serial, Order::Expect(speed));
                     }
                 }
             }
@@ -686,7 +710,7 @@ impl Voice {
     }
     pub fn order(&mut self, p: &Program, order: &Order) {
         match *order {
-            Order::Start(_) => {}
+            Order::Start(_) | Order::Expect(_) => {}
             Order::Move {
                 key,
                 tag,
@@ -887,6 +911,7 @@ fn heard(crew: &mut Crew, slot: usize, v: &Voice, order: &Order, program: &Progr
                     velocity,
                     seed,
                     touch: v.touch(),
+                    lift: None,
                 };
                 crew.again(slot, v.age, note);
             } else {
@@ -894,6 +919,7 @@ fn heard(crew: &mut Crew, slot: usize, v: &Voice, order: &Order, program: &Progr
             }
         }
         Order::Release(_) => crew.lift(slot, v.age),
+        Order::Expect(speed) => crew.expect(slot, speed),
         _ => {}
     }
     crew.turn(slot, v.age, 0, false, program);
@@ -953,6 +979,7 @@ fn struck(s: &Start) -> Struck {
         key: s.key as f32,
         velocity: s.velocity,
         seed: s.seed,
+        lift: None,
         touch: [Lane::Pressure, Lane::Timbre]
             .map(|l| s.curves[l as usize].from + s.wheels[l as usize]),
     }

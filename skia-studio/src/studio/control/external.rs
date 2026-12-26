@@ -202,6 +202,7 @@ impl Line {
                 self.spread.on(key, velocity, &[], &mut out);
             }
             LiveMidi::On { key, .. } | LiveMidi::Off { key, .. } => self.spread.off(key, &mut out),
+            LiveMidi::Lift { .. } => {}
             LiveMidi::Express {
                 key, lane, value, ..
             } => self.spread.express(key, lane, value, &mut out),

@@ -58,6 +58,8 @@ impl Source {
             let notes = self.notes.as_ref();
             let events = notes.map_or(&[][..], |n| &n.events);
             let touches = notes.map_or(&[][..], |n| &n.touches);
+            let lifts = notes.map_or(&[][..], |n| &n.lifts);
+            m.expect(lifts);
             m.run(span, shift, section, (events, touches), jump);
         }
     }

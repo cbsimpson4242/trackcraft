@@ -299,7 +299,7 @@ fn channels_controllers_and_bends_find_their_place() -> Result<()> {
         (Param::Gain, 1)
     );
     let text = m.report.to_string();
-    for word in ["modulation wheel", "Program changes", "Release velocities"] {
+    for word in ["modulation wheel", "Program changes"] {
         assert!(text.contains(word), "{word} in {text}");
     }
     Ok(())
@@ -569,5 +569,47 @@ fn markers_have_names_and_sections_stay_sections() -> Result<()> {
     let beats = s.sections()[1].beats + (230_000. - 200_001.) * 140. / 2_880_000.;
     let at = (beats * 2_880_000. / 194.) as u64;
     assert!(m.cues[1].frame.abs_diff(at) <= 32, "{:?} {at}", m.cues[1]);
+    Ok(())
+}
+/// How fast keys come up goes through a file and back, on one channel and in a
+/// zone. What everybody writes who does not know is left out.
+#[test]
+fn speeds_of_releases_come_back() -> Result<()> {
+    let speeds = [Some(127), None, Some(1), Some(63)];
+    for zone in [false, true] {
+        let mut seq = Sequence::new(120, 2);
+        let keys = [48, 60, 60, 64];
+        seq.notes = (0..4)
+            .map(|i| note(i * 480, keys[i as usize], 240, 90))
+            .collect();
+        for (n, lift) in seq.notes.iter_mut().zip(speeds) {
+            n.expression.lift = lift;
+        }
+        if zone {
+            let bend = vec![(0, 0), (LIFE, 200)];
+            seq.notes[0].expression.draw(Move::Pitch, bend);
+        }
+        let t = sequence::sequence_track("Keys".into(), seq.clone(), Voice::Saw, 0, &[])?;
+        let s = Session {
+            tracks: vec![t],
+            ..Session::default()
+        };
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("a.mid");
+        let mut report = Report::default();
+        write(&s, "A", &path, true, &mut report)?;
+        let m = load(std::fs::read(&path)?, Split::Channels)?;
+        let report = m.report.to_string();
+        assert!(!report.contains("elease"), "{report}");
+        let back = m.tracks[0].lane.sequence.as_ref().context("no notes")?;
+        let found = back.notes.iter().map(|n| n.expression.lift);
+        assert_eq!(found.collect::<Vec<_>>(), speeds, "zone {zone}");
+        // The file for one track, written from the piano roll.
+        let path = dir.path().join("b.mid");
+        midi::write_sequence_as(&path, &seq, zone.then(Zone::default))?;
+        let back = midi::read_sequence(&path, seq.bpm)?;
+        let found = back.parts[0].notes.iter().map(|n| n.expression.lift);
+        assert_eq!(found.collect::<Vec<_>>(), speeds, "alone, zone {zone}");
+    }
     Ok(())
 }

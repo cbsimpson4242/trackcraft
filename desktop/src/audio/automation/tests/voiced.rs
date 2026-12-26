@@ -438,3 +438,67 @@ fn curves_of_notes_feed_modulators_of_their_own_voices() -> Result<()> {
     }
     Ok(())
 }
+/// How fast a key comes up is kept with its note, and reaches the envelope of
+/// that note alone.
+#[test]
+fn speeds_of_releases_reach_the_modulator_for_them() -> Result<()> {
+    let kind = instruments::Kind::Polysynth;
+    let level = Param::Voice(Place::Gain);
+    let build = |notes: &[(u32, u8, u32, u8)], older_: bool, to: &Param| -> Result<Session> {
+        let mut s = match older_ {
+            true => older(Instrument::Synth, notes)?,
+            false => phrase(&patch(kind), notes)?,
+        };
+        let seq = s.tracks[0].lane.sequence.as_mut().unwrap();
+        if let Some(p) = seq.patch.as_mut() {
+            let at = kind
+                .layout()
+                .find("release")
+                .or(kind.layout().find("amp.release"));
+            if let Some(at) = at {
+                p.put(at, 400.);
+            }
+        }
+        for n in &mut seq.notes {
+            n.expression.lift = match n.key {
+                48 => Some(127),
+                55 => Some(10),
+                _ => None,
+            };
+        }
+        let m = make(Kind::Lift, &[("Where unknown", 0.)]);
+        on(&mut s, m, &[(to.clone(), 0.5)])?;
+        Ok(s)
+    };
+    let d = separate("speeds", |n| build(n, false, &level))?;
+    assert!(d < 2e-4, "{d}");
+    // The fader of the track goes by the last key that came up.
+    let gains: Vec<f32> = (0..3)
+        .map(|n| {
+            let s = build(&CHORD[n..n + 1], true, &Param::Volume)?;
+            let mut g = Graph::new(&s, 0, false)?;
+            let mut out = [[0.; 2]; BLOCK];
+            // Past the end of each.
+            let end = (CHORD[n].0 + CHORD[n].2) as usize * 50 + 2_000;
+            for _ in 0..end / BLOCK {
+                g.block(&mut out)?;
+            }
+            let mut found = vec![];
+            for m in g.sources.iter_mut().filter_map(|s| s.modulation.as_mut()) {
+                found.push(m.heard(0));
+            }
+            Ok(found[0])
+        })
+        .collect::<Result<_>>()?;
+    for (gain, want) in gains.iter().zip([1., 10. / 127., 0.]) {
+        assert!((gain - want).abs() < 1e-3, "{gains:?}");
+    }
+    // A note without a speed is written as it always was.
+    let note = build(&CHORD[2..], false, &level)?.tracks[0]
+        .lane
+        .sequence
+        .clone();
+    let text = serde_json::to_string(&note)?;
+    assert!(!text.contains("lift"), "{text}");
+    Ok(())
+}

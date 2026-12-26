@@ -502,7 +502,8 @@ impl<'a> Export<'a> {
         lane.plugin = None;
         let (mut ops, mut hidden, mut feel) = (vec![], vec![], vec![]);
         if let Ok(seq) = t.sequence() {
-            let curved = |n: &&Note| !n.ops.mute && !n.expression.curves.is_empty();
+            let more = |e: &sequence::Expression| !e.curves.is_empty() || e.lift.is_some();
+            let curved = |n: &&Note| !n.ops.mute && more(&n.expression);
             let notes = seq.notes.iter().filter(curved);
             feel.extend(notes.map(|n| (n.tick, n.key, n.expression)));
             for n in seq.notes.iter().filter(|n| !n.ops.is_default()) {
@@ -1171,7 +1172,10 @@ impl<'a> Export<'a> {
                 .attr("channel", channel)
                 .attr("key", n.key)
                 .number("vel", level)
-                .number("rel", level);
+                .number(
+                    "rel",
+                    n.expression.lift.map_or(level, |v| f64::from(v) / 127.),
+                );
             self.expression(n, end - time);
             self.xml.end();
         }

@@ -670,6 +670,10 @@ pub struct Engine {
     key: u8,
     touch: [f32; 2],
     feels: bool,
+    /// How fast each key comes up, where a note or a keyboard has said so.
+    lifts: [u8; 128],
+    /// The same for notes that are about to be struck.
+    coming: [u8; 128],
     scope: Option<Arc<Scope>>,
 }
 impl Engine {
@@ -732,6 +736,8 @@ impl Engine {
         let feels = |u: &Unit| matches!(u.kind, Kind::Pressure | Kind::Timbre);
         Some(Box::new(Self {
             key: 0,
+            lifts: [0; 128],
+            coming: [0; 128],
             touch: [0.; 2],
             feels: plan.units.iter().any(feels),
             mark: mark(owner),
@@ -794,6 +800,11 @@ impl Engine {
                 l.hear(stem(k));
             }
         }
+    }
+    /// What a unit gave last.
+    #[cfg(test)]
+    pub fn heard(&self, unit: usize) -> f32 {
+        self.cells.outs[unit][0]
     }
     pub fn show(&mut self, scope: Arc<Scope>) {
         self.scope = Some(scope);
@@ -874,7 +885,7 @@ impl Engine {
         tide.first.store(first, Relaxed);
         tide.last.store(last, Relaxed);
         (self.at, self.next, self.held) = (old.at, old.next, old.held);
-        (self.key, self.touch) = (old.key, old.touch);
+        (self.key, self.touch, self.lifts) = (old.key, old.touch, old.lifts);
         self.since = old.since;
         self.resumed = old.next.is_some();
         self.scope = self.scope.take().or(old.scope.take());
@@ -902,8 +913,11 @@ impl Engine {
         if velocity > 0 {
             self.held |= bit;
             (self.key, self.touch) = (key, [0.; 2]);
+            let k = key as usize & 127;
+            self.lifts[k] = std::mem::take(&mut self.coming[k]);
             let struck = Struck {
                 touch: self.touch,
+                lift: None,
                 key: key as f32,
                 velocity: velocity.min(127) as f32 / 127.,
                 seed: hash(frame, key as u64) as u32,
@@ -911,10 +925,24 @@ impl Engine {
             self.cells.strike(&plan, &plan.order, &struck);
         } else if self.held & bit != 0 {
             self.held &= !bit;
+            // Whoever comes last ends it for the track.
+            let speed = std::mem::take(&mut self.lifts[key as usize & 127]);
             if self.held == 0 {
-                self.cells.lift(&plan, &plan.order, None);
+                let speed = (speed > 0).then_some(speed as f32 / 127.);
+                self.cells.lift(&plan, &plan.order, speed);
             }
         }
+    }
+    /// Notes of the next span whose keys will come up at a known speed, by
+    /// place, key and speed.
+    pub(in crate::audio) fn expect(&mut self, lifts: &[(u16, u8, u8)]) {
+        for &(_, key, speed) in lifts {
+            self.coming[key as usize & 127] = speed;
+        }
+    }
+    /// A key that is down is about to come up this fast.
+    pub(in crate::audio) fn lifting(&mut self, key: u8, speed: u8) {
+        self.lifts[key as usize & 127] = speed;
     }
     /// A held note is pressed harder, or a finger slides along its key.
     fn touched(&mut self, t: &Touch) {

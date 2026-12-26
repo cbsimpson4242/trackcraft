@@ -349,9 +349,11 @@ fn parse(path: &Path, split: Split, zones: Option<Zones>) -> Result<Parsed> {
                 }
                 TrackEventKind::Midi { channel, message } => {
                     let number = channel.as_int();
-                    if let MidiMessage::NoteOff { vel, .. } = message {
-                        if !matches!(vel.as_int(), 0 | 64) {
-                            report.lost("Release velocities of notes");
+                    if let MidiMessage::NoteOff { key, vel } = message {
+                        if let Some(m) = LiveMidi::lift(number, key.as_int(), vel.as_int()) {
+                            let c = channels.entry(number).or_default();
+                            // In a zone the part goes by another channel.
+                            resolver.feed(m, |m| message_in(c, at, m, &mut report));
                         }
                     }
                     if let MidiMessage::ProgramChange { program } = message {
@@ -518,6 +520,12 @@ fn message_in(c: &mut Channel, at: f64, m: LiveMidi, report: &mut Report) {
                 }
             }
             c.held.push(h);
+        }
+        LiveMidi::Lift { key, velocity, .. } => {
+            let mut all = c.held.iter_mut();
+            if let Some(h) = all.find(|h| !h.pedal && h.tone.key == key) {
+                h.tone.expression.lift = Some(velocity);
+            }
         }
         LiveMidi::Off { key, .. } | LiveMidi::On { key, .. } => {
             let found = c.held.iter().position(|h| !h.pedal && h.tone.key == key);
@@ -795,7 +803,8 @@ fn spread(e: &mut Events, notes: &[Sung], zone: Zone, tick: impl Fn(u64) -> u64,
     const STEP: u64 = 240;
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum Step {
-        Off(u8),
+        /// A key and how fast it comes up.
+        Off(u8, u8),
         Move(u8, Move, i16),
         On(usize),
     }
@@ -824,7 +833,7 @@ fn spread(e: &mut Events, notes: &[Sung], zone: Zone, tick: impl Fn(u64) -> u64,
         let off = off.min(next.map_or(u64::MAX, |x| x.note.0));
         let (a, b) = (tick(on), tick(off).max(tick(on) + 1));
         steps.push((a, Step::On(i)));
-        steps.push((b, Step::Off(key)));
+        steps.push((b, Step::Off(key, n.expression.lift.unwrap_or(0))));
         for lane in LANES {
             let mut last = lane.fit(value(n, lane, on));
             for at in (on + STEP..off).step_by(STEP as usize) {
@@ -839,7 +848,7 @@ fn spread(e: &mut Events, notes: &[Sung], zone: Zone, tick: impl Fn(u64) -> u64,
     steps.sort_unstable();
     for (at, step) in steps {
         match step {
-            Step::Off(key) => spread.off(key, &mut bytes),
+            Step::Off(key, velocity) => spread.lift(key, velocity, &mut bytes),
             Step::Move(key, lane, v) => spread.express(key, lane, v, &mut bytes),
             Step::On(i) => {
                 let n = &notes[i];
@@ -986,7 +995,7 @@ pub fn write(
                 channel,
                 MidiMessage::NoteOff {
                     key,
-                    vel: 64.into(),
+                    vel: n.expression.lift.unwrap_or(64).into(),
                 },
             );
             if drums && moves_in(&n.expression, Move::Pressure) {

@@ -74,6 +74,7 @@ impl Assembler {
                 key: None, value, ..
             } => say(Signal::Pressure, seven(value)),
             LiveMidi::On { key, velocity, .. } => say(Signal::Note(key), seven(velocity)),
+            LiveMidi::Lift { .. } => {}
             LiveMidi::Off { key, .. } => say(Signal::Note(key), seven(0)),
             LiveMidi::Control { control, value, .. } => {
                 let number = (c.parameter.0 as u16) << 7 | c.parameter.1 as u16;

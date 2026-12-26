@@ -42,6 +42,7 @@ impl Bench {
     fn strike(&mut self, key: u8, velocity: u8) {
         let note = Struck {
             touch: [0.; 2],
+            lift: None,
             key: key as f32,
             velocity: velocity as f32 / 127.,
             seed: key as u32 * 31,

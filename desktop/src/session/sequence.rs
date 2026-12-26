@@ -51,6 +51,10 @@ pub struct Expression {
     /// the lanes it has. Omitted when unused.
     #[serde(default, skip_serializing_if = "Curves::is_empty")]
     pub curves: Curves,
+    /// How fast the key comes up, 1 to 127, if anybody knows. Omitted
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lift: Option<u8>,
 }
 fn nothing(x: &i8) -> bool {
     *x == 0
@@ -120,6 +124,7 @@ impl Expression {
             && self.pressure.unsigned_abs() <= 100
             && self.timbre.unsigned_abs() <= 100
             && (0..=100).contains(&self.touch)
+            && self.lift.is_none_or(|v| (1..=127).contains(&v))
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
