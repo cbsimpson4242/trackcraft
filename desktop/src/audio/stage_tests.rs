@@ -30,7 +30,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 7] = [
+    let all: [(_, _, &[u32]); 10] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -38,6 +38,13 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("exchange", header!("exchange"), &[0, 1, 2]),
         ("engine", header!("engine"), &[0, 1, 2, 3, 4]),
         ("modulators", header!("modulators"), &[0, 1, 2]),
+        ("keys", header!("keys"), &[0, 1, 2]),
+        (
+            "more-devices",
+            header!("more-devices"),
+            &[0, 1, 2, 3, 4, 5, 6],
+        ),
+        ("note-patches", header!("note-patches"), &[0, 1, 2]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -176,6 +183,72 @@ fn a_project_with_every_kind_of_modulator_is_unchanged() -> Result<()> {
     // All of the first sixteen kinds, one of them twice.
     assert_eq!((kinds(0), kinds(1)), (10, 7));
     assert_eq!(s.routing.buses[0].modulation.list.len(), 2);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that gave projects a key.
+#[test]
+fn a_project_with_a_key_that_changes_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/keys-header.json"),
+        include_bytes!("fixtures/keys-mix.json"),
+        &[0, 1, 2],
+        1e-6,
+    )?;
+    assert_eq!(s.tonal.marks.len(), 3);
+    let notes = &s.tracks[0].lane.sequence.as_ref().unwrap().notes;
+    assert_eq!(
+        notes.iter().filter(|n| n.expression.lift.is_some()).count(),
+        4
+    );
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// The twelve sound devices from the tuner on, and the eleven note effects from
+/// Bend in on, one of which listens to another track.
+#[test]
+fn a_project_with_the_second_set_of_devices_is_unchanged() -> Result<()> {
+    use session::notefx;
+    let s = check(
+        include_bytes!("fixtures/more-devices-header.json"),
+        include_bytes!("fixtures/more-devices-mix.json"),
+        &[0, 1, 2, 3, 4, 5, 6],
+        1e-6,
+    )?;
+    let racks = s.tracks.iter().map(|t| &t.lane.sound);
+    let sounds: Vec<_> = racks.flat_map(|p| &p.modules).map(|m| m.kind).collect();
+    let mut second = sound::Kind::ALL.to_vec();
+    second.retain(|k| (sound::Kind::Tuner as usize..).contains(&(*k as usize)));
+    second.retain(|k| *k as usize <= sound::Kind::BandSplit as usize);
+    assert_eq!(second.len(), 12);
+    assert!(second.iter().all(|k| sounds.contains(k)));
+    let chains = s.tracks.iter().flat_map(|t| &t.lane.sequence);
+    let notes: Vec<_> = chains.flat_map(|q| &q.fx.0).map(|d| d.kind).collect();
+    let second = &notefx::Kind::ALL[13..24];
+    assert_eq!(second[0], notefx::Kind::Bend);
+    assert_eq!(second[10], notefx::Kind::ChannelMap);
+    assert!(second.iter().all(|k| notes.contains(k)));
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// The 105 modules of the second part, texts and frames on the canvas, and
+/// patches among the note effects.
+#[test]
+fn a_project_with_the_second_part_of_the_modules_is_unchanged() -> Result<()> {
+    use modular::Kind;
+    let s = check(
+        include_bytes!("fixtures/note-patches-header.json"),
+        include_bytes!("fixtures/note-patches-mix.json"),
+        &[0, 1, 2],
+        1e-6,
+    )?;
+    let p = &s.tracks[0].lane.modular;
+    let part = &Kind::ALL[Kind::Trio as usize..][..105];
+    assert!(part.iter().all(|k| p.nodes.iter().any(|n| n.kind == *k)));
+    assert_eq!((p.remarks.len(), p.regions.len()), (1, 1));
+    let chains = s.tracks.iter().flat_map(|t| &t.lane.sequence);
+    let patches = chains.flat_map(|q| &q.fx.0).filter(|d| d.patch.is_some());
+    assert_eq!(patches.count(), 3);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

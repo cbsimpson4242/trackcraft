@@ -816,3 +816,40 @@ fn tabs_keep_the_modulators_of_each_project_apart() -> Result<()> {
     assert!(a.sway_id().is_none() && a.sway_chips().is_empty());
     Ok(())
 }
+
+/// Whatever has a setting is offered to modulators, controllers and remote
+/// controls by the page that shows it.
+#[test]
+fn every_setting_of_every_device_and_module_is_beside_its_modulators() -> Result<()> {
+    use super::super::control::remote::{pages, params, Place};
+    use crate::audio::{modular, sound};
+    let mut a = app()?;
+    let mut count = 0;
+    let mut check = |s: &Session, place: Place, home: Home, all: usize, what: &str| {
+        let mine = params(s, 0, place);
+        assert_eq!(mine.len(), all, "{what}");
+        assert!(mine.iter().all(|p| beside(home, p)), "{what}");
+        let slots = pages(s, 0, place).into_iter().flat_map(|p| p.slots);
+        let slots = slots.flatten().map(|s| s.param).collect::<Vec<_>>();
+        assert_eq!(slots, mine, "{what} has no knob for every setting");
+        count += all;
+    };
+    for kind in sound::Kind::ALL {
+        let p = &mut a.now.session.tracks[0].lane.sound;
+        *p = sound::Patch::default();
+        p.insert(None, Module::new(kind))?;
+        let id = p.modules[0].id;
+        let (place, home) = (Place::Module(id), Home::Module(id));
+        check(&a.now.session, place, home, kind.specs().len(), kind.name());
+        assert!(a.sway_homes().iter().any(|h| h.0 == home));
+    }
+    for kind in modular::Kind::ALL.iter().copied() {
+        let p = &mut a.now.session.tracks[0].lane.modular;
+        *p = modular::Patch::default();
+        p.add(modular::Node::new(kind))?;
+        let all = kind.info().params.len();
+        check(&a.now.session, Place::Patch, Home::Patch, all, kind.name());
+    }
+    assert!(count > 1500, "{count}");
+    Ok(())
+}

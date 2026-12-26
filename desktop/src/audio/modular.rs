@@ -39,7 +39,7 @@ mod sample;
 mod spec;
 mod tap;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 /// A lane of a held note that moves.
 pub use super::notes::Touch as Move;
 pub use engine::{Engine, Keys, Said, Saying, Touch};

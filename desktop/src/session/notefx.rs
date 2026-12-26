@@ -2390,6 +2390,16 @@ mod tests {
         input.push(Event::close(end * SUB));
         input.sort_unstable();
         let mut engine = Engine::new(&chain, 7, 120);
+        // Every effect says how long it can go on for, and none may be heard
+        // for longer. What it still has to forget takes sixteen bars at most.
+        let of = |act: Act| input.iter().filter(move |e| e.act == act);
+        let length = |on: &Event| Some(of(Act::Off).find(|e| e.id == on.id)?.at - on.at);
+        let longest = of(Act::On).filter_map(length).max().unwrap_or(0);
+        let last = input.last().map_or(0, |e| e.at) + chain.wait();
+        let ends = chain
+            .0
+            .iter()
+            .fold(last, |at, d| at + d.tail(longest + at - last, unit(120)));
         let mut out = vec![];
         let (mut now, mut next) = (0, 0);
         while next < input.len() || !engine.idle() {
@@ -2397,7 +2407,18 @@ mod tests {
             let n = next + input[next..].partition_point(|e| e.at < now);
             out.extend_from_slice(engine.run(&input[next..n], now));
             next = n;
-            assert!(now < 300_000 * SUB, "never ends");
+            let most = ends + chunk + 16 * BAR as Time * SUB;
+            assert!(now <= most, "never ends: {chain:?}");
+        }
+        let mut open = vec![];
+        for e in &out {
+            let known = open.iter().position(|id| *id == e.id);
+            match (e.act, known) {
+                (Act::On, _) => open.push(e.id),
+                (Act::Off, Some(i)) => drop(open.swap_remove(i)),
+                _ => continue,
+            }
+            assert!(e.at <= ends + SUB, "goes on for too long: {chain:?}");
         }
         out
     }

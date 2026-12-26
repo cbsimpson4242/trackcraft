@@ -459,3 +459,45 @@ fn the_effects_page_opens_the_canvas_of_a_note_patch() -> Result<()> {
     assert!(a.tab == PAGE && a.patch_home() == Home::Notes(1));
     Ok(())
 }
+/// One key gives a module the key of the project, or its own again.
+#[test]
+fn modules_with_a_scale_follow_the_project() {
+    let mut p = Patch::default();
+    for (k, kind) in [Kind::Scale, Kind::RatioSnap, Kind::Saw]
+        .into_iter()
+        .enumerate()
+    {
+        p.add(Node {
+            at: Some([k as i16 * 60, 10]),
+            ..Node::new(kind)
+        })
+        .unwrap();
+    }
+    let mut d = Desk::new(p);
+    d.c.focus_on(&d.p, 0, At::Body);
+    d.keys(&[Key::Extend(1, 0), Key::Extend(1, 0), Key::Tonal]);
+    // Whatever has no scale is left alone.
+    let on = |d: &Desk| d.p.nodes.iter().map(|n| n.tonal).collect::<Vec<_>>();
+    assert_eq!(on(&d), [true, true, false]);
+    assert!(d.p.valid());
+    let words = |d: &Desk, n: usize, k: usize| knob_text(&d.p.nodes[n], k);
+    assert_eq!(
+        (words(&d, 0, 0), words(&d, 0, 1)),
+        ("Project".into(), "Project".into())
+    );
+    // The kind of a pure tuning stays a choice.
+    assert_eq!(
+        (words(&d, 1, 0), words(&d, 1, 1)),
+        ("Project".into(), "Pure major".into())
+    );
+    d.c.chosen.clear();
+    d.c.focus_on(&d.p, 0, At::Knob(1));
+    let why = d.c.refusal(&d.p, Key::Adjust(1, false));
+    assert!(why.is_some_and(|w| w.contains("K lets")), "{why:?}");
+    d.key(Key::Tonal);
+    assert_eq!(on(&d), [false, true, false]);
+    assert_eq!(words(&d, 0, 1), "Chromatic");
+    assert_eq!(d.c.refusal(&d.p, Key::Adjust(1, false)), None);
+    d.c.focus_on(&d.p, 2, At::Body);
+    assert!(d.fails(Key::Tonal).contains("Scale"));
+}

@@ -426,6 +426,105 @@ fn song(seed: u64) -> Result<Session> {
     s.set_launch_quantum(d.pick(&[Quantum::Off, Quantum::Quarter]));
     Ok(s)
 }
+/// A patch of a few modules in a row, whatever they are, with a gate and a
+/// pitch here and there.
+fn wired(d: &mut Dice) -> Result<modular::Patch> {
+    use modular::{Cable, Kind, Node, Patch};
+    let mut p = Patch {
+        enabled: true,
+        voices: 1 + d.of(4) as u8,
+        ..Default::default()
+    };
+    p.add(Node::new(d.pick(&[Kind::Oscillator, Kind::Input])))?;
+    for _ in 0..2 + d.of(6) {
+        let mut n = Node::new(d.pick(Kind::ALL));
+        for (k, spec) in n.kind.info().params.iter().enumerate() {
+            if d.one(3) && !n.kind.settled(k) {
+                n.params[k] = spec.value(d.real());
+            }
+        }
+        n.tonal = n.kind.tonal() && d.one(2);
+        p.add(n)?;
+    }
+    let out = p.add(Node::new(Kind::Output))?;
+    let mut wire = |p: &mut Patch, from: usize, to: usize, input: usize, amount| {
+        let outs = p.nodes[from].kind.info().outs.len();
+        let c = Cable {
+            from: p.nodes[from].id,
+            output: d.of(outs) as u8,
+            to: p.nodes[to].id,
+            input: input as u8,
+            amount,
+        };
+        // Whatever has no such port, or would need a delay, is left out.
+        let _ = p.connect(c);
+    };
+    for i in 1..out {
+        wire(&mut p, i - 1, i, 0, 1.);
+        wire(&mut p, i / 2, i, 1, 0.3);
+        wire(&mut p, i, out, 0, 0.3);
+    }
+    p.check()?;
+    Ok(p)
+}
+/// The same projects with a key that changes, chains of any note effects among
+/// which some follow another track or are patches, and modules and devices of
+/// every kind.
+fn newer(seed: u64) -> Result<Session> {
+    use session::{key::Key as Tonic, notefx::Program};
+    let mut s = song(seed)?;
+    let d = &mut Dice::new(seed + 7_000);
+    s.tonal.set(0, Some(Tonic::new(d.of(12) as u8, 0)));
+    for i in 1..1 + d.of(4) as u64 {
+        let key = Tonic::new(d.of(12) as u8, d.of(40) as u8);
+        let key = (!d.one(5)).then_some(key);
+        s.tonal.change(i * 7_001 + d.of(3_000) as u64, key)?;
+    }
+    let count = s.tracks.len();
+    let tracks: Vec<_> = (0..count)
+        .map(|i| routing::track_key(&mut s, i))
+        .collect::<Result<_>>()?;
+    for i in 0..count {
+        let l = &mut s.tracks[i].lane;
+        if let Some(q) = &mut l.sequence {
+            q.fx.0.clear();
+            for _ in 0..1 + d.of(3) {
+                let mut fx = Effector::new(d.pick(&Note::ALL));
+                for (v, spec) in fx.values.iter_mut().zip(fx.kind.specs()) {
+                    if d.one(3) {
+                        let wide = (spec.max as i32 - spec.min as i32 + 1).min(200);
+                        *v = (spec.min as i32 + d.of(wide as usize) as i32) as i16;
+                    }
+                }
+                if let (Note::ChordFit, Key::Track(id)) = (fx.kind, d.pick(&tracks)) {
+                    fx.values[1] = id as i16;
+                }
+                if fx.kind == Note::Patch && d.one(3) {
+                    fx.patch = Some(Program::new(modular::Patch::preset(38 + d.of(3)))?);
+                }
+                q.fx.0.push(fx);
+            }
+        }
+        if d.one(2) {
+            l.modular = wired(d)?;
+        }
+        if d.one(2) {
+            let new = sound::Kind::Tuner as usize..=sound::Kind::BandSplit as usize;
+            let mut kinds = sound::Kind::ALL.to_vec();
+            kinds.retain(|k| new.contains(&(*k as usize)));
+            let mut m = sound::Module::new(d.pick(&kinds));
+            for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
+                if d.one(2) {
+                    *v = spec.land(d.real());
+                }
+            }
+            l.sound.enabled = true;
+            l.sound.insert(l.sound.len().checked_sub(1), m)?;
+        }
+    }
+    // Curves and modulators for settings that are gone do nothing.
+    Ok(s)
+}
 /// Which kinds of modulator a project has, and whether one of its followers
 /// listens to another track.
 fn moved(s: &Session) -> (Vec<Mover>, bool) {
@@ -590,6 +689,32 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
     assert!(SLOW || kinds.len() == Mover::ALL.len(), "{kinds:?}");
     Ok(())
 }
+/// The same with the key of the project, note effects of every kind, note
+/// patches and random patches of all modules.
+#[test]
+fn projects_with_everything_newer_sound_the_same_on_any_number_of_threads() -> Result<()> {
+    let mut heard = 0;
+    let mut effects = std::collections::HashSet::new();
+    let mut modules = std::collections::HashSet::new();
+    let mut guided = 0;
+    for seed in 300..if SLOW { 303 } else { 330 } {
+        let s = newer(seed)?;
+        heard += usize::from(assert_same(&s, seed, LEN as usize / 4, 1)?);
+        let lanes = s.tracks.iter().map(|t| &t.lane);
+        for l in lanes {
+            modules.extend(l.modular.nodes.iter().map(|n| n.kind));
+            for fx in l.sequence.iter().flat_map(|q| &q.fx.0) {
+                effects.insert(fx.kind.name());
+                guided += usize::from(session::notefx::source(fx).is_some());
+            }
+        }
+    }
+    assert!(heard > 0);
+    println!("{} effects, {} modules", effects.len(), modules.len());
+    assert!(SLOW || effects.len() == Note::ALL.len() && guided > 1);
+    assert!(SLOW || modules.len() > 150);
+    Ok(())
+}
 /// Fewer projects, but over and over, to catch threads in each other's way.
 #[test]
 #[ignore = "takes a minute"]
@@ -599,6 +724,9 @@ fn threads_never_get_in_each_others_way() -> Result<()> {
     }
     for seed in 200..260 {
         assert_same(&song(seed)?, seed, LEN as usize / 4, 1)?;
+    }
+    for seed in 400..440 {
+        assert_same(&newer(seed)?, seed, LEN as usize / 4, 1)?;
     }
     Ok(())
 }
@@ -979,6 +1107,51 @@ fn how_fast_threads_render_a_large_project() -> Result<()> {
             println!(
                 "           {:.0}% of their time spent on units",
                 busy * 100.
+            );
+        }
+    }
+    Ok(())
+}
+/// A patch of 300 modules and sixteen voices on one track, which is one unit of
+/// work, and on eight. Run it on its own, as above.
+#[test]
+#[ignore = "measures the machine"]
+fn how_fast_threads_render_patches_of_300_modules() -> Result<()> {
+    let mut seq = Sequence::new(120, 4);
+    seq.notes = (0..16)
+        .map(|i| session::Note {
+            tick: 0,
+            key: 40 + i * 2,
+            len: 4 * session::BAR,
+            velocity: 100,
+            expression: Default::default(),
+            ops: Default::default(),
+        })
+        .collect();
+    let mut t = session::sequence_track("Patch".into(), seq, Voice::Saw, 0, &[])?;
+    t.lane.modular = modular::tests::quality::serious(40);
+    t.lane.volume = 0.2;
+    for tracks in [1, 8] {
+        let s = Session {
+            tracks: vec![t.clone(); tracks],
+            ..Session::default()
+        };
+        let mut alone = 0.;
+        for threads in [1, 2, 4, 8] {
+            let mut g = Graph::new(&s, 0, false)?;
+            g.pool = Pool::offline(threads);
+            let mut out = [[0.; 2]; BLOCK];
+            g.block(&mut out)?;
+            let began = Instant::now();
+            let mut frames = 0;
+            while frames < RATE as usize {
+                frames += g.block(&mut out)?;
+            }
+            let times = frames as f64 / RATE as f64 / began.elapsed().as_secs_f64();
+            alone = if threads == 1 { times } else { alone };
+            println!(
+                "{tracks} tracks, {threads} threads: {times:.2} times real time, {:.2} times one thread",
+                times / alone
             );
         }
     }

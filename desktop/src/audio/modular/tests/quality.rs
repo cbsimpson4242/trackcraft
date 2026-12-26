@@ -324,7 +324,7 @@ fn sixty_nodes_with_sixteen_voices_leave_room() {
 
 /// Three hundred nodes, nearly all of them once for each of sixteen voices:
 /// forty layers of both parts of the modules, with everything modulated.
-fn serious(forty: usize) -> Patch {
+pub(in crate::audio) fn serious(forty: usize) -> Patch {
     use Kind::*;
     let mut p = Patch {
         enabled: true,

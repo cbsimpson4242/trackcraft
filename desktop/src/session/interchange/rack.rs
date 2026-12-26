@@ -426,3 +426,107 @@ pub fn shown(s: &Session, owner: Owner, p: &Param) -> Option<(String, f32)> {
     };
     Some((name, value))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::modulation::{self, Home, Kind as Mover, Modulator, MAX_ROUTES};
+
+    /// A track with these sound devices and patch modules.
+    fn with(sounds: &[sound::Kind], modules: &[modular::Kind]) -> Result<Session> {
+        let mut t = create("Track".into(), |w| {
+            w.write_sample(0f32)?;
+            Ok(w.write_sample(0f32)?)
+        })?;
+        let p = &mut t.lane.sound;
+        p.enabled = true;
+        for kind in sounds {
+            p.insert(p.len().checked_sub(1), sound::Module::new(*kind))?;
+        }
+        t.lane.modular.enabled = !modules.is_empty();
+        for &kind in modules {
+            t.lane.modular.add(modular::Node::new(kind))?;
+        }
+        Ok(Session {
+            tracks: vec![t],
+            ..Session::default()
+        })
+    }
+    /// Move all of a track's parameters of one device by modulators at home on
+    /// it, and find each of them in the engine, the files and the lists.
+    fn walk(s: &Session, unit: Unit, home: Home, specs: usize, what: &str) -> Result<usize> {
+        let owner = Owner::Track(0);
+        let known = modulation::homes(s, owner);
+        assert!(known.iter().any(|h| h.0 == home), "{what} has no home");
+        assert!(modulation::stands(&s.tracks[0].lane, home), "{what}");
+        let mine = |p: &Param| match (home, p) {
+            (Home::Module(id), Param::Module { module, .. }) => *module == id,
+            (Home::Patch, Param::Node { .. }) => true,
+            _ => false,
+        };
+        let mut held = params(s, owner, unit);
+        held.retain(mine);
+        assert_eq!(held.len(), specs, "{what} has settings without an address");
+        let mut moved = s.clone();
+        let mut count = 0;
+        let mut id = 0;
+        for p in &held {
+            let info = automation::info(s, owner, p);
+            let info = info.with_context(|| format!("{what} {p:?} says nothing"))?;
+            assert!(!info.name.is_empty() && automation::read(s, owner, p).is_some());
+            let label = format!("{what} {}", info.label());
+            if modulation::refusal(s, owner, p).is_some() {
+                let m = Modulator::new(Mover::Macro, home);
+                let mut s = s.clone();
+                let id = modulation::all_mut(&mut s, owner).unwrap().add(m)?;
+                assert!(modulation::assign(&mut s, owner, id, 0, p, 0.3).is_err());
+                continue;
+            }
+            if count % MAX_ROUTES == 0 {
+                let mut m = Modulator::new(Mover::Macro, home);
+                m.params[0] = 1.;
+                id = modulation::all_mut(&mut moved, owner).unwrap().add(m)?;
+            }
+            count += 1;
+            modulation::assign(&mut moved, owner, id, 0, p, 0.3).context(label)?;
+        }
+        // Every one of them has a line in the engine that a modulator moves.
+        let lines = crate::audio::swayed(&moved)?;
+        assert_eq!(lines, count, "{what} is not moved in every way");
+        Ok(count)
+    }
+
+    #[test]
+    fn every_setting_of_every_sound_device_can_be_modulated_and_exchanged() -> Result<()> {
+        let mut count = 0;
+        for kind in sound::Kind::ALL {
+            let s = with(&[kind], &[])?;
+            let id = s.tracks[0].lane.sound.modules[0].id;
+            let (home, specs) = (Home::Module(id), kind.specs().len());
+            count += walk(&s, Unit::Sound, home, specs, kind.name())?;
+        }
+        assert!(count > 400, "{count}");
+        Ok(())
+    }
+    #[test]
+    fn every_setting_of_every_patch_module_can_be_modulated_and_exchanged() -> Result<()> {
+        use modular::Kind;
+        let mut count = 0;
+        // With a source and an output around it, so that the patch runs.
+        for kind in Kind::ALL.iter().copied() {
+            let mut s = with(&[], &[Kind::Constant, Kind::Output, kind])?;
+            let p = &mut s.tracks[0].lane.modular;
+            p.connect(modular::Cable {
+                from: 0,
+                output: 0,
+                to: 1,
+                input: 0,
+                amount: 1.,
+            })?;
+            let all = p.nodes.iter().map(|n| n.params.len()).sum();
+            count += walk(&s, Unit::Modular, Home::Patch, all, kind.name())?;
+        }
+        assert!(count > 1000, "{count}");
+        Ok(())
+    }
+}

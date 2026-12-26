@@ -178,6 +178,15 @@ impl Source {
     }
 }
 
+/// How many settings of the first track modulators move in the engine.
+#[cfg(test)]
+pub(crate) fn swayed(s: &Session) -> Result<usize> {
+    let mut count = 0;
+    let mut g = Graph::new(s, 0, false)?;
+    g.sources[0].visit(&mut |l| count += usize::from(l.sways()));
+    Ok(count)
+}
+
 pub struct Graph {
     router: Option<routing::Router>,
     spans: Vec<routing::Stretch>,

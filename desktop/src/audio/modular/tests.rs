@@ -11,7 +11,7 @@ use super::{
 mod compat;
 mod families;
 mod playing;
-mod quality;
+pub(in crate::audio) mod quality;
 
 const HALF: usize = 24000;
 fn near(a: f32, b: f32, tolerance: f32) {
