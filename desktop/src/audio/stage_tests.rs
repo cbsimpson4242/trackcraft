@@ -10,14 +10,46 @@ use std::fs;
 use tempfile::tempdir;
 
 const FRAMES: u32 = 38_400;
+/// Audio that a comp has put behind that of a track, as the stretches of it
+/// that it plays. `REST` is silence. The first number stands for the track.
+type Comp = (u32, u32, &'static [(u32, u32)]);
+const REST: u32 = u32::MAX;
+const COMPS: [Comp; 2] = [
+    (
+        100,
+        0,
+        &[
+            (24_000, 3_000),
+            (3_000, 4_000),
+            (REST, 2_000),
+            (33_000, 3_000),
+        ],
+    ),
+    (101, 1, &[(0, 20_000), (6_000, 12_000), (32_000, 6_400)]),
+];
+/// Tracks that are silent for so many frames, as notes may be printed.
+const SILENT: [(u32, u32); 2] = [(102, 192_000), (103, 96_000)];
 /// The audio of a track, by a number of its own.
 fn media(i: u32) -> Result<Vec<u8>> {
     let mut wav = std::io::Cursor::new(vec![]);
     let mut w = WavWriter::new(&mut wav, session::spec())?;
-    for n in 0..FRAMES {
-        let v = ((n * (i + 3)) % 200) as f32 / 400. - 0.25;
-        w.write_sample(v)?;
-        w.write_sample(-v / 2.)?;
+    let comp = COMPS.iter().find(|c| c.0 == i);
+    let silent = SILENT.iter().find(|s| s.0 == i);
+    let i = comp.map_or(i, |c| c.1);
+    let own = match silent {
+        Some(s) => (REST, s.1),
+        None => (0, FRAMES),
+    };
+    let more = comp.map_or(&[][..], |c| c.2);
+    for &(from, len) in [own].iter().chain(more) {
+        for n in 0..len {
+            let v = match from {
+                REST => 0.,
+                from => (((from + n) * (i + 3)) % 200) as f32 / 400. - 0.25,
+            };
+            w.write_sample(v)?;
+            w.write_sample(if from == REST { 0. } else { -v / 2. })?;
+        }
     }
     w.finalize()?;
     Ok(wav.into_inner())
@@ -30,7 +62,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 7] = [
+    let all: [(_, _, &[u32]); 10] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -38,6 +70,9 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("exchange", header!("exchange"), &[0, 1, 2]),
         ("engine", header!("engine"), &[0, 1, 2, 3, 4]),
         ("modulators", header!("modulators"), &[0, 1, 2]),
+        ("daily", header!("daily"), &[0, 1, 2, 3]),
+        ("takes", header!("takes"), &[100, 101, 102]),
+        ("plugins", header!("plugins"), &[0, 103, 2, 3]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -49,6 +84,12 @@ fn file(header: &[u8], tracks: &[u32]) -> Result<Vec<u8>> {
     file.extend(header);
     for &i in tracks {
         file.extend(media(i)?);
+    }
+    // Long states of plug-ins stand behind the audio.
+    let list: serde_json::Value = serde_json::from_slice(header)?;
+    for size in list["states"].as_array().into_iter().flatten() {
+        let size = size.as_u64().context("no size")?;
+        file.extend((0..size as u32).map(|i| (i * 7 % 251) as u8));
     }
     Ok(file)
 }
@@ -173,6 +214,62 @@ fn a_project_with_every_kind_of_modulator_is_unchanged() -> Result<()> {
     // All of the first sixteen kinds, one of them twice.
     assert_eq!((kinds(0), kinds(1)), (10, 7));
     assert_eq!(s.routing.buses[0].modulation.list.len(), 2);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that brought settings, themes and real saving.
+#[test]
+fn a_project_with_strips_that_solos_spare_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/daily-header.json"),
+        include_bytes!("fixtures/daily-mix.json"),
+        &[0, 1, 2, 3],
+        1e-6,
+    )?;
+    assert!(s.tracks[2].lane.solo && s.tracks[3].lane.routing.safe);
+    assert!(s.routing.buses.iter().all(|b| b.safe));
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that brought takes.
+#[test]
+fn a_project_with_takes_and_comps_is_unchanged() -> Result<()> {
+    use session::takes::{Input, Monitor, Place};
+    let s = check(
+        include_bytes!("fixtures/takes-header.json"),
+        include_bytes!("fixtures/takes-mix.json"),
+        &[100, 101, 102],
+        1e-6,
+    )?;
+    let t = s.takes(0, Place::Clip(0))?;
+    assert_eq!((t.takes.len(), t.comp.len()), (3, 4));
+    assert!(s.takes(1, Place::Clip(0))?.flat);
+    assert_eq!(s.takes(2, Place::Clip(0))?.takes.len(), 2);
+    let l = &s.tracks[0].lane;
+    assert_eq!(
+        (l.record.input, l.record.monitor),
+        (Input::Mono(2), Monitor::On)
+    );
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that brought plug-ins anywhere in the chain. None of
+/// them is approved, so all are off.
+#[test]
+fn a_project_with_plugins_anywhere_is_unchanged() -> Result<()> {
+    let _dir = tempdir()?;
+    plugins::use_config(_dir.path());
+    let s = check(
+        include_bytes!("fixtures/plugins-header.json"),
+        include_bytes!("fixtures/plugins-mix.json"),
+        &[0, 103, 2, 3],
+        1e-6,
+    )?;
+    let seats = s.seats();
+    assert!(seats.len() == 4 && seats.iter().all(|x| !x.1 && !x.2.approved()));
+    let long = seats.iter().map(|x| x.2.state().bytes().unwrap().len());
+    assert_eq!(long.max(), Some(300_000));
+    assert_eq!((s.feeder(2), s.routing.main), (Some((1, 0)), 1));
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

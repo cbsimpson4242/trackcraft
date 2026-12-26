@@ -921,6 +921,7 @@ impl Builder<'_> {
                 b.name.clone_from(&own.name);
             }
         }
+        b.safe = own.is_some_and(|b| b.safe);
         b.gain = strip.volume.clamp(0., 2.) as f32;
         b.pan = strip.pan.clamp(-1., 1.) as f32;
         (b.mute, b.solo) = (strip.mute, strip.solo);
@@ -1625,6 +1626,7 @@ impl Builder<'_> {
                 }
             }
             l.routing.id = routing.id;
+            l.routing.safe = routing.safe;
             l.routing.dynamics = routing.dynamics;
             if (l.pan - pan).abs() < 1e-9 {
                 l.pan = *pan;
