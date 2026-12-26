@@ -254,6 +254,13 @@ fn other_graphs_have_points_to_drag_as_well() -> Result<()> {
         (Kind::FreqSplit, 2, 3),
         (Kind::Lowpass, 0, 1),
         (Kind::UpDown, 1, 3),
+        (Kind::Isolator, 0, 6),
+        (Kind::BandSplit, 1, 1),
+        (Kind::Tilt, 0, 2),
+        (Kind::Emphasis, 0, 1),
+        (Kind::Ladder, 0, 1),
+        (Kind::FilterPair, 1, 11),
+        (Kind::Comb, 0, 2),
     ] {
         a.now.session.tracks[0].lane.sound = patch(&[kind]);
         a.open_device(0)?;
@@ -276,6 +283,58 @@ fn other_graphs_have_points_to_drag_as_well() -> Result<()> {
         a.secondary(middle(moved).0, middle(moved).1)?;
         assert_eq!(module(&a).params[param], before, "{kind:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_curve_is_drawn_with_the_pointer_and_with_the_keys() -> Result<()> {
+    use crate::audio::sound::contour::{nearest, EACH, HEAD, POINTS};
+    let mut a = studio(&[Kind::Contour])?;
+    a.open_device(0)?;
+    draw(&mut a, 1440., 900.)?;
+    let undo = a.undo.len();
+    let plot = find(&a, Device(Part::Plot));
+    let at = |x: f32, y: f32| (plot.x + plot.w * x, plot.y + plot.h * y);
+    let (x, y) = at(0.1, 0.03);
+    a.press(x, y)?;
+    let (x, y) = at(0.5, 0.97);
+    a.motion(x, y);
+    a.release()?;
+    let p = module(&a).params[HEAD..].to_vec();
+    let (first, last) = (
+        nearest(20. * 1000f32.powf(0.1)),
+        nearest(20. * 1000f32.powf(0.5)),
+    );
+    // One line from the first place to the last, and nothing beside it.
+    assert!(p[first] > 20. && p[last] < -44., "{p:?}");
+    assert!(p[first..=last].windows(2).all(|w| w[0] > w[1]));
+    assert!(p[..first].iter().chain(&p[last + 1..]).all(|v| *v == 0.));
+    assert_eq!(a.undo.len(), undo + 1);
+    // The keys go on from there, into the other curve at the end.
+    draw(&mut a, 1440., 900.)?;
+    assert_eq!(a.sound.param, HEAD + last);
+    press(&mut a, "Ctrl+Right")?;
+    press(&mut a, "Up")?;
+    draw(&mut a, 1440., 900.)?;
+    press(&mut a, "Shift+Up")?;
+    draw(&mut a, 1440., 900.)?;
+    assert!((module(&a).params[HEAD + last + 1] - 0.6).abs() < 1e-4);
+    for _ in last + 1..POINTS {
+        press(&mut a, "Ctrl+Right")?;
+        draw(&mut a, 1440., 900.)?;
+    }
+    assert_eq!((a.sound.param, a.sound.set), (HEAD + POINTS, POINTS / EACH));
+    press(&mut a, "Down")?;
+    assert_eq!(module(&a).params[HEAD + POINTS], -0.5);
+    // Drawing goes to the curve whose points are shown. Undo takes it back.
+    draw(&mut a, 1440., 900.)?;
+    let (x, y) = at(0.99, 0.5);
+    a.press(x, y)?;
+    a.release()?;
+    let p = &module(&a).params[HEAD..];
+    assert!(p[POINTS - 1] == 0. && p[POINTS * 2 - 1] < -8.);
+    a.action(Undo)?;
+    assert_eq!(module(&a).params[HEAD + POINTS * 2 - 1], 0.);
     Ok(())
 }
 

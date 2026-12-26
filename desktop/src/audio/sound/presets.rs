@@ -666,6 +666,182 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ("Trace", &[("Style", 1.), ("Memory", 20.)]),
             ("Quiet detail", &[("Zoom", 18.)]),
         ],
+        Kind::Tuner => &[
+            ("Silent tuning", &[("Mute", 1.)]),
+            ("Orchestra", &[("Reference", 442.)]),
+            ("Old pitch", &[("Reference", 415.)]),
+            ("Quick look", &[("Response", 0.)]),
+        ],
+        Kind::Isolator => &[
+            ("Bass out", &[("Kill low", 1.), ("Slope", 2.)]),
+            ("Only the middle", &[("Kill low", 1.), ("Kill high", 1.)]),
+            ("Warm blend", &[("Slope", 0.), ("Low", 2.), ("High", -3.)]),
+            ("Exact bands", &[("Phase", 1.)]),
+        ],
+        Kind::Tilt => &[
+            ("Brighter", &[("Tilt", 2.5)]),
+            ("Darker", &[("Tilt", -2.5)]),
+            ("Telephone away", &[("Tilt", -8.), ("Pivot", 500.)]),
+            ("Quick turn", &[("Tilt", 4.), ("Slope", 0.8)]),
+        ],
+        Kind::Emphasis => &[
+            ("Presence", &[("Frequency", 3500.), ("Gain", 4.)]),
+            (
+                "Less mud",
+                &[("Frequency", 300.), ("Gain", -4.), ("Octaves", 1.2)],
+            ),
+            ("Search", &[("Gain", 12.), ("Octaves", 0.4), ("Listen", 1.)]),
+            (
+                "Air",
+                &[("Frequency", 12000.), ("Gain", 4.), ("Octaves", 2.)],
+            ),
+        ],
+        Kind::Nudge => &[
+            ("A little early", &[("Time", -10.)]),
+            ("Behind the beat", &[("Time", 12.), ("Look-ahead", 0.)]),
+            (
+                "Wide by delay",
+                &[("Time", 14.), ("Side", 2.), ("Look-ahead", 0.)],
+            ),
+            (
+                "Next eighth",
+                &[("Move by", 2.), ("Beats", 0.5), ("Look-ahead", 0.)],
+            ),
+        ],
+        Kind::Places => &[
+            ("Closer together", &[("Left to", -0.4), ("Right to", 0.4)]),
+            ("Swap sides", &[("Left to", 1.), ("Right to", -1.)]),
+            ("Mono bass", &[("Mono below", 120.)]),
+            ("Both to the left", &[("Left to", -1.), ("Right to", -0.3)]),
+        ],
+        Kind::PitchFollower => &[
+            ("Sub octave", &[("Shape", 0.), ("Octave", 2.), ("Mix", 0.4)]),
+            (
+                "Fifth above",
+                &[("Shape", 1.), ("Octave", 3.), ("Interval", 7.)],
+            ),
+            (
+                "Robot ring",
+                &[("Combine", 1.), ("Octave", 3.), ("Shape", 3.), ("Mix", 1.)],
+            ),
+            (
+                "Slow shadow",
+                &[("Glide", 250.), ("Shape", 2.), ("Release", 600.)],
+            ),
+        ],
+        Kind::FilterPair => &[
+            ("Telephone band", &[("1 Cutoff", 3000.), ("2 Cutoff", 400.)]),
+            (
+                "Touch wah",
+                &[
+                    ("1 Type", 3.),
+                    ("1 Cutoff", 350.),
+                    ("1 Resonance", 0.55),
+                    ("1 Envelope", 4.),
+                    ("2 Type", 0.),
+                ],
+            ),
+            (
+                "Slow opposite",
+                &[
+                    ("Parallel", 1.),
+                    ("1 Cutoff", 500.),
+                    ("1 LFO", 1.5),
+                    ("1 Resonance", 0.5),
+                    ("2 Type", 3.),
+                    ("2 Cutoff", 2500.),
+                    ("2 LFO", -1.5),
+                    ("2 Resonance", 0.5),
+                    ("LFO rate", 0.2),
+                ],
+            ),
+            (
+                "Driven comb",
+                &[
+                    ("1 Type", 6.),
+                    ("1 Cutoff", 2500.),
+                    ("1 Drive", 12.),
+                    ("2 Type", 5.),
+                    ("2 Cutoff", 180.),
+                    ("2 Resonance", 0.7),
+                ],
+            ),
+        ],
+        Kind::Ladder => &[
+            (
+                "Warm and low",
+                &[("Cutoff", 700.), ("Resonance", 0.3), ("Drive", 6.)],
+            ),
+            (
+                "Auto wah",
+                &[("Cutoff", 300.), ("Resonance", 0.6), ("Envelope", 4.)],
+            ),
+            (
+                "Bar sweep",
+                &[
+                    ("Cutoff", 900.),
+                    ("Resonance", 0.5),
+                    ("LFO", 2.),
+                    ("LFO sync", 1.),
+                    ("LFO beats", 4.),
+                ],
+            ),
+            ("Whistle", &[("Cutoff", 1200.), ("Resonance", 1.)]),
+        ],
+        Kind::Comb => &[
+            ("String", &[("Feedback", 0.97), ("Damping", 0.35)]),
+            (
+                "Hollow",
+                &[("Feedback", -0.8), ("Frequency", 180.), ("Mix", 0.6)],
+            ),
+            (
+                "Notches",
+                &[("Feedback", 0.), ("Feed-forward", 1.), ("Output", -6.)],
+            ),
+            (
+                "Plays along",
+                &[("Tune by", 2.), ("Feedback", 0.95), ("Stereo", 12.)],
+            ),
+        ],
+        Kind::Contour => &[
+            ("Falling", &[("Tilt", -2.)]),
+            (
+                "Hole in the middle",
+                &[
+                    ("3 Point 1", -36.),
+                    ("3 Point 2", -36.),
+                    ("3 Point 3", -36.),
+                    ("3 Point 4", -36.),
+                    ("3 Point 5", -36.),
+                    ("3 Point 6", -36.),
+                    ("3 Point 7", -36.),
+                    ("3 Point 8", -36.),
+                ],
+            ),
+            (
+                "Morph to vowels",
+                &[
+                    ("Smooth", 0.4),
+                    ("Morph", 0.5),
+                    ("2 Point 6", 10.),
+                    ("3 Point 1", 6.),
+                    ("3 Point 4", -18.),
+                    ("3 Point 7", 6.),
+                    ("6 Point 2", 10.),
+                    ("6 Point 6", -18.),
+                    ("7 Point 6", 8.),
+                    ("7 Point 8", 8.),
+                ],
+            ),
+        ],
+        Kind::BandSplit => &[
+            (
+                "Bass and the rest",
+                &[("Low cross", 120.), ("High cross", 400.)],
+            ),
+            ("Gentle", &[("Slope", 0.)]),
+            ("Exact sum", &[("Phase", 1.)]),
+        ],
         _ => &[],
     }
 }

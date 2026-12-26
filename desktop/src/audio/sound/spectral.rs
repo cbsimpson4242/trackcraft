@@ -88,7 +88,7 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
 }
 
 /// Overlapping frames in and out for a stereo pair kept as one complex signal.
-struct Frames {
+pub(super) struct Frames {
     n: usize,
     hop: usize,
     fft: Fft,
@@ -100,12 +100,12 @@ struct Frames {
     sums: Vec<[Box<[f32]>; 2]>,
     at: usize,
 }
-fn zeros(n: usize) -> Box<[f32]> {
+pub(super) fn zeros(n: usize) -> Box<[f32]> {
     vec![0.; n].into()
 }
 impl Frames {
     /// `overlap` frames cover every sample, transformed at `n * pad`.
-    fn new(n: usize, overlap: usize, pad: usize, outputs: usize) -> Self {
+    pub fn new(n: usize, overlap: usize, pad: usize, outputs: usize) -> Self {
         let hop = n / overlap;
         let whole = hann(n);
         let window: Box<[f32]> = if overlap == 4 {
@@ -129,7 +129,7 @@ impl Frames {
     }
     /// Take a frame of samples and give one of each output. True when enough
     /// have come for the next spectrum.
-    fn step(&mut self, x: [f32; 2], out: &mut [[f32; 2]]) -> bool {
+    pub fn step(&mut self, x: [f32; 2], out: &mut [[f32; 2]]) -> bool {
         let at = self.at;
         for ch in 0..2 {
             self.input[ch][self.n - self.hop + at] = x[ch];
@@ -141,7 +141,7 @@ impl Frames {
         self.at == self.hop
     }
     /// The next spectrum, middle of the window at zero phase.
-    fn analyse(&mut self, re: &mut [f32], im: &mut [f32]) {
+    pub fn analyse(&mut self, re: &mut [f32], im: &mut [f32]) {
         self.at = 0;
         let (n, size) = (self.n, re.len());
         re.fill(0.);
@@ -160,7 +160,7 @@ impl Frames {
             sum[n - self.hop..].fill(0.);
         }
     }
-    fn synthesize(&mut self, output: usize, re: &mut [f32], im: &mut [f32]) {
+    pub fn synthesize(&mut self, output: usize, re: &mut [f32], im: &mut [f32]) {
         self.fft.back(re, im);
         let (n, size) = (self.n, re.len());
         let [l, r] = &mut self.sums[output];

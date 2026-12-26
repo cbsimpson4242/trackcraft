@@ -28,7 +28,7 @@ unsafe impl GlobalAlloc for Counted {
 }
 #[global_allocator]
 static COUNTED: Counted = Counted;
-pub(super) fn allocations(f: impl FnOnce()) -> u64 {
+pub(crate) fn allocations(f: impl FnOnce()) -> u64 {
     let before = ALLOCATIONS.with(Cell::get);
     f();
     ALLOCATIONS.with(Cell::get) - before
@@ -123,6 +123,55 @@ fn playback_at_every_rate_is_the_exact_mix_and_ends_on_time() -> Result<()> {
         assert_eq!(p.position(), 48_000);
         listen(&p, &mut speaker, usize::MAX);
         assert_eq!(p.position(), s.end());
+        p.stop()?;
+    }
+    Ok(())
+}
+
+/// Devices always run at the rate of the timeline, and the device gets the
+/// same mix whatever its own rate is.
+#[test]
+fn moving_filters_and_followers_sound_the_same_at_every_rate() -> Result<()> {
+    use sound::{Kind, Module, Patch};
+    let mut s = song(24_000, |n| (n % 400) as f32 / 800. - 0.25)?;
+    let modules = [
+        Kind::Ladder,
+        Kind::FilterPair,
+        Kind::Comb,
+        Kind::Isolator,
+        Kind::Tilt,
+        Kind::Emphasis,
+        Kind::PitchFollower,
+        Kind::Contour,
+        Kind::Places,
+        Kind::Nudge,
+        Kind::Tuner,
+    ];
+    let modules = modules.iter().enumerate().map(|(i, kind)| {
+        let mut m = Module {
+            id: i as u16,
+            ..Module::new(*kind)
+        };
+        if *kind == Kind::Ladder {
+            (m.params[2], m.params[7]) = (1., 3.);
+        }
+        m
+    });
+    s.tracks[0].lane.sound = Patch {
+        enabled: true,
+        modules: modules.collect(),
+        ..Patch::default()
+    };
+    let mix = super::tests::render(&s)?;
+    assert!(mix.iter().all(|x| x.is_finite()) && mix.iter().any(|x| x.abs() > 0.05));
+    let mix: Vec<Frame> = mix.chunks_exact(2).map(|f| [f[0], f[1]]).collect();
+    for rate in resample::RATES {
+        let (mut p, mut speaker) = Playback::prepare(&s, 0, false, rate, 512)?;
+        let heard = listen(&p, &mut speaker, usize::MAX);
+        assert!(
+            heard == resampled(&mix, RATE, rate),
+            "{rate} Hz differs from the mix"
+        );
         p.stop()?;
     }
     Ok(())

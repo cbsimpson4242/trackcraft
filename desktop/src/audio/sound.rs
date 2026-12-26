@@ -15,25 +15,32 @@ use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+pub mod bands;
 pub mod catalog;
 pub mod colour;
+pub mod contour;
 mod conv;
 pub mod dynamics;
 pub mod echoes;
 pub mod eq;
 mod fft;
+pub mod filters;
 mod fx;
 pub mod impulse;
 mod kit;
 mod link;
 mod over;
 pub mod picture;
+pub mod pitch;
+pub mod place;
 pub mod presets;
 mod rotary;
 mod space;
 pub mod spectral;
 pub mod tap;
+pub mod tones;
 pub mod tools;
+pub mod tracker;
 pub mod view;
 pub mod vocoder;
 use fx::{Fx, Tick};
@@ -51,7 +58,7 @@ type Buf = [f32; TICK * 2];
 /// About +48 dBFS. Keeps extreme gain stages finite.
 const RAIL: f32 = 256.;
 
-pub const MAX_MODULES: usize = 32;
+pub const MAX_MODULES: usize = 64;
 pub const MAX_CHAINS: usize = 4;
 pub const MAX_DEPTH: usize = 4;
 pub const MAX_ROUTES: usize = 32;
@@ -78,6 +85,16 @@ pub enum Unit {
     Key,
     /// One of a few named settings, by position.
     Choice(&'static [&'static str]),
+    /// A signed number in steps of its own, such as single frames.
+    Steps(&'static Grid),
+}
+/// Steps for a click and for a fine one, and how the number is written.
+#[derive(Debug, PartialEq)]
+pub struct Grid {
+    pub coarse: f32,
+    pub fine: f32,
+    pub digits: usize,
+    pub suffix: &'static str,
 }
 
 #[derive(Debug, PartialEq)]
@@ -146,6 +163,10 @@ impl Spec {
                     1.
                 }
             }
+            Unit::Steps(g) => {
+                let size = if fine { g.fine } else { g.coarse };
+                (((value / size).round() + d) * size).clamp(self.min, self.max)
+            }
             Unit::Key => (value + d * if fine { 0.1 } else { 1. }).clamp(self.min, self.max),
             _ => {
                 let size = if fine { 0.005 } else { 0.05 };
@@ -211,6 +232,10 @@ impl Spec {
             Unit::Seconds => format!("{v:.2} s"),
             Unit::Bars => catalog::length(v),
             Unit::Key => catalog::key(v),
+            Unit::Steps(g) if self.min < 0. && v != 0. => {
+                format!("{v:+.*} {}", g.digits, g.suffix)
+            }
+            Unit::Steps(g) => format!("{v:.*} {}", g.digits, g.suffix),
             Unit::Choice(names) => names[(v.round().max(0.) as usize).min(names.len() - 1)].into(),
         }
     }
@@ -270,6 +295,18 @@ pub enum Kind {
     Scope,
     Spectrum,
     Vector,
+    Tuner,
+    Isolator,
+    Tilt,
+    Emphasis,
+    Nudge,
+    Places,
+    PitchFollower,
+    FilterPair,
+    Ladder,
+    Comb,
+    Contour,
+    BandSplit,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -280,7 +317,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 52] = [
+    pub const ALL: [Kind; 64] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -328,6 +365,18 @@ impl Kind {
         Kind::Scope,
         Kind::Spectrum,
         Kind::Vector,
+        Kind::Tuner,
+        Kind::Isolator,
+        Kind::Tilt,
+        Kind::Emphasis,
+        Kind::Nudge,
+        Kind::Places,
+        Kind::PitchFollower,
+        Kind::FilterPair,
+        Kind::Ladder,
+        Kind::Comb,
+        Kind::Contour,
+        Kind::BandSplit,
         Kind::FreqSplit,
         Kind::HarmonicSplit,
         Kind::TransientSplit,
@@ -388,6 +437,18 @@ impl Kind {
             Kind::Scope => "Scope",
             Kind::Spectrum => "Spectrum",
             Kind::Vector => "Vector",
+            Kind::Tuner => "Tuner",
+            Kind::Isolator => "Isolator",
+            Kind::Tilt => "Tilt EQ",
+            Kind::Emphasis => "Emphasis",
+            Kind::Nudge => "Nudge",
+            Kind::Places => "L/R pan",
+            Kind::PitchFollower => "Pitch osc",
+            Kind::FilterPair => "Twin filt",
+            Kind::Ladder => "Ladder",
+            Kind::Comb => "Comb",
+            Kind::Contour => "Contour",
+            Kind::BandSplit => "Three-way",
         }
     }
     /// Positions are part of the file format.
@@ -1228,6 +1289,8 @@ struct Divider {
     low: Svf,
     /// Parts of a spectrum, for the kinds that listen that closely.
     spectral: Option<Box<spectral::Splitter>>,
+    /// The crossover of a split into three plain bands.
+    bands: Option<Box<bands::Bands>>,
     waits: Vec<Wait>,
 }
 
@@ -1298,7 +1361,9 @@ impl Proc {
                 Dsp::Split(
                     Box::new(Divider {
                         low: svf,
-                        spectral: (kind != Kind::Split)
+                        bands: (kind == Kind::BandSplit)
+                            .then(|| Box::new(bands::Bands::new(kind, &m.params))),
+                        spectral: (!matches!(kind, Kind::Split | Kind::BandSplit))
                             .then(|| Box::new(spectral::Splitter::new(kind, &m.params))),
                         waits: waits.collect(),
                     }),
@@ -1353,6 +1418,11 @@ impl Proc {
                 low.shelf(false, p[1], p[2], p[3]);
                 peak.bell(p[4], p[5], p[6]);
                 high.shelf(true, p[7], p[8], p[9]);
+            }
+            Dsp::Split(f, ..) if self.kind == Kind::BandSplit => {
+                if let Some(bands) = &mut f.bands {
+                    bands.tick(self.kind, p);
+                }
             }
             Dsp::Split(f, ..) if self.kind == Kind::Split => f.low.pass(Kind::Lowpass, p[1], 0.5),
             _ => {}
@@ -1557,12 +1627,22 @@ impl Proc {
                 let Divider {
                     low: svf,
                     spectral,
+                    bands,
                     waits,
                 } = &mut **divider;
                 let mut parts = [[0.; TICK * 2]; spectral::PARTS];
                 if let Some(s) = spectral {
                     s.run(to, buf, &mut parts);
                 }
+                if let Some(bands) = bands {
+                    for (i, f) in buf.chunks_exact(2).enumerate() {
+                        for (part, y) in parts.iter_mut().zip(bands.run([f[0], f[1]])) {
+                            part[i * 2..i * 2 + 2].copy_from_slice(&y);
+                        }
+                    }
+                    bands.rest();
+                }
+                let given = spectral.is_some() || bands.is_some();
                 let mut low: Buf = [0.; TICK * 2];
                 if *routing == Routing::Bands {
                     for (i, x) in dry[..buf.len()].iter().enumerate() {
@@ -1573,10 +1653,10 @@ impl Proc {
                 let share = 1. / chains.len() as f32;
                 for (n, chain) in chains.iter_mut().enumerate() {
                     let mut feed: Buf = [0.; TICK * 2];
-                    if spectral.is_some() {
+                    if given {
                         feed = parts[n];
                     }
-                    for i in 0..if spectral.is_some() { 0 } else { buf.len() } {
+                    for i in 0..if given { 0 } else { buf.len() } {
                         let x = dry[i];
                         feed[i] = match (*routing, n) {
                             (Routing::Parallel, _) => x * share,

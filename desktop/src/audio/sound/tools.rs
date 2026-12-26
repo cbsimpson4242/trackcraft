@@ -172,7 +172,7 @@ impl Tone {
     }
 }
 /// Rounds off a step so it does not alias.
-fn corner(phase: f64, step: f64) -> f64 {
+pub(super) fn corner(phase: f64, step: f64) -> f64 {
     if phase < step {
         let t = phase / step;
         t + t - t * t - 1.

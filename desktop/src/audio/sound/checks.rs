@@ -4,11 +4,17 @@
 pub(super) use super::tests::{gain, noise, patch, peak, render, sine, with};
 use super::{kit::Dice, *};
 
+mod bands;
 mod colour;
+mod contour;
 mod dynamics;
 mod echoes;
 mod eq;
+mod filters;
 mod picture;
+mod pitch;
+mod place;
+mod quiet;
 mod space;
 mod spectral;
 mod tools;
@@ -301,6 +307,9 @@ fn measured_latency_equals_the_stated_one() {
         Kind::Rotary,
         Kind::Vocoder,
         Kind::Tone,
+        Kind::Ladder,
+        Kind::FilterPair,
+        Kind::Comb,
     ];
     for kind in added().filter(|k| !effects.contains(k)) {
         let mut plain = with(kind, &[]);
@@ -324,7 +333,7 @@ fn measured_latency_equals_the_stated_one() {
                 // Filters that turn the phase lean a few samples to one side.
                 let phase = kind.specs().iter().position(|s| s.name == "Phase");
                 let near = match (kind, phase.map(|i| m.params[i])) {
-                    (Kind::Multiband, Some(0.)) => 24,
+                    (Kind::Multiband | Kind::Isolator | Kind::BandSplit, Some(0.)) => 24,
                     (Kind::Multiband, _) | (_, None | Some(0.)) => 1,
                     _ => 8,
                 };
