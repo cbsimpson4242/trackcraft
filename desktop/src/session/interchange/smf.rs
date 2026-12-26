@@ -39,6 +39,8 @@ pub struct Music {
     pub time: Option<(u32, u8, Vec<Marker>)>,
     /// Its named places, where the tempo map that is used has them.
     pub cues: Vec<range::Flag>,
+    /// Its key signatures, on the tempo map that is used.
+    pub tonal: key::Tonal,
     pub report: Report,
 }
 
@@ -262,6 +264,16 @@ fn is_section(name: &str) -> bool {
 }
 const SECTION: &str = "Section ";
 
+/// The words that `write` leaves beside a key signature, which itself only
+/// knows major and minor.
+fn key_said(text: &str) -> Option<Option<key::Key>> {
+    match text.strip_prefix(KEY)? {
+        "none" => Some(None),
+        label => key::Key::parse(label).map(Some),
+    }
+}
+const KEY: &str = "Key: ";
+
 /// `zones` takes the place of what the file says about its channels.
 fn parse(path: &Path, split: Split, zones: Option<Zones>) -> Result<Parsed> {
     ensure!(path.is_file(), "Select a regular MIDI file");
@@ -293,6 +305,8 @@ fn parse(path: &Path, split: Split, zones: Option<Zones>) -> Result<Parsed> {
     let mut count = 0;
     let mut end = 0f64;
     let mut strips: Vec<(String, u8, Channel)> = vec![];
+    // Every track may repeat the signature.
+    let (mut signatures, mut said) = (vec![], vec![]);
     // Zones that a track without notes sets up for those after it.
     let mut shared = Zones::default();
     for track in &file.tracks {
@@ -336,6 +350,15 @@ fn parse(path: &Path, split: Split, zones: Option<Zones>) -> Result<Parsed> {
                 }
                 TrackEventKind::Meta(MetaMessage::TimeSignature(n, d, _, _)) => {
                     song.meter.push((at, n.max(1).into(), 1 << d.min(7)));
+                }
+                TrackEventKind::Meta(MetaMessage::KeySignature(fifths, minor)) => {
+                    signatures.push((at, Some(key::Key::signed(fifths, minor))));
+                }
+                TrackEventKind::Meta(MetaMessage::Text(b)) => {
+                    // Which scale it is, where the signature cannot say.
+                    if let Some(key) = key_said(&text(b)) {
+                        said.push((at, key));
+                    }
                 }
                 TrackEventKind::Meta(MetaMessage::CuePoint(b)) if is_section(&text(b)) => {
                     song.breaks.push(at);
@@ -437,6 +460,10 @@ fn parse(path: &Path, split: Split, zones: Option<Zones>) -> Result<Parsed> {
     }
     ensure!(!strips.is_empty(), "No notes in this MIDI file");
     song.meter.sort_by(|a, b| a.0.total_cmp(&b.0));
+    signatures.retain(|k| !said.iter().any(|s| s.0 == k.0));
+    signatures.extend(said);
+    signatures.sort_by(|a, b| a.0.total_cmp(&b.0));
+    song.keys = signatures;
     let stem = decode::stem(path);
     let alone = strips.len() == 1;
     for (name, number, mut c) in strips {
@@ -685,6 +712,7 @@ pub fn read_as(
         time: tempo.then(|| (base.bpm, base.meter, base.markers.clone())),
         tracks: base.tracks,
         cues: base.cues,
+        tonal: base.tonal,
         report,
     })
 }
@@ -908,6 +936,25 @@ pub fn write(
     for f in &s.cues {
         lead.meta(tick(f.frame), MetaMessage::Marker(f.name.as_bytes()));
     }
+    let start = key::Mark {
+        frame: 0,
+        key: s.tonal.key,
+    };
+    let keys = [start].into_iter().chain(s.tonal.marks.iter().copied());
+    let keys: Vec<_> = keys
+        .filter(|m| m.frame > 0 || m.key.is_some())
+        .map(|m| {
+            let label = m.key.map_or("none".into(), |k| k.label());
+            (tick(m.frame), m.key, format!("{KEY}{label}"))
+        })
+        .collect();
+    for (at, key, words) in &keys {
+        if let Some(k) = key {
+            lead.meta(*at, MetaMessage::KeySignature(k.fifths(), k.minor()));
+        }
+        lead.meta(*at, MetaMessage::Text(words.as_bytes()));
+    }
+    let end = end.max(keys.last().map_or(0, |k| k.0));
     let end = end.max(s.cues.last().map_or(0, |f| tick(f.frame)));
     let header = Header::new(Format::Parallel, Timing::Metrical((TICKS as u16).into()));
     let mut file = Smf::new(header);

@@ -114,6 +114,17 @@ fn describe(s: &Session, title: &str, audio: &[String]) -> String {
     for x in s.sections() {
         let _ = writeln!(out, "  {}  {} BPM, {}/4", time(x.frame), x.bpm, x.meter);
     }
+    if !s.tonal.is_default() {
+        let _ = writeln!(out, "\nKey");
+        let start = key::Mark {
+            frame: 0,
+            key: s.tonal.key,
+        };
+        for m in [start].iter().chain(&s.tonal.marks) {
+            let label = m.key.map_or("No key".into(), |k| k.label());
+            let _ = writeln!(out, "  {}  {label}", time(m.frame));
+        }
+    }
     if !s.cues.is_empty() {
         let _ = writeln!(out, "\nMarkers");
         for f in &s.cues {

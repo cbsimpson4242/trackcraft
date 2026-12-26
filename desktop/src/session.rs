@@ -24,6 +24,10 @@ pub mod expression;
 #[allow(dead_code)] // Classic shows no folders.
 pub mod folders;
 pub mod interchange;
+#[allow(dead_code)] // Classic shows no keys.
+pub mod key;
+#[cfg(test)]
+mod key_tests;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
 pub mod level;
@@ -261,6 +265,8 @@ pub struct Session {
     pub cycle: Option<(u64, u64)>,
     /// Controllers that belong to this project.
     pub mappings: Vec<control::Mapping>,
+    /// Its key, and where that changes.
+    pub tonal: key::Tonal,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -299,6 +305,8 @@ struct Manifest {
     cues: Vec<range::Flag>,
     #[serde(default, skip_serializing_if = "range::Info::is_default")]
     info: Box<range::Info>,
+    #[serde(default, skip_serializing_if = "key::Tonal::is_default")]
+    tonal: key::Tonal,
 }
 
 impl Track {
@@ -480,6 +488,7 @@ impl Default for Session {
             info: Default::default(),
             cycle: None,
             mappings: vec![],
+            tonal: Default::default(),
         }
     }
 }
@@ -577,6 +586,7 @@ impl Session {
             info,
             cycle: _, // Belongs to the running program.
             mappings,
+            tonal,
         } = self;
         let (samples, banked) = bank::Listing::new(tracks);
         let manifest = Manifest {
@@ -595,6 +605,7 @@ impl Session {
             folders: folders.clone(),
             cues: cues.clone(),
             info: info.clone(),
+            tonal: tonal.clone(),
             tracks: tracks
                 .iter()
                 .map(|t| (t.lane.clone(), t.media.bytes))
@@ -653,6 +664,7 @@ impl Session {
                 && m.launcher.valid()
                 && control::valid(&m.mappings)
                 && timing::valid(&m.markers)
+                && m.tonal.valid()
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
                 && m.extra_groups.len() < MAX_GROUPS
                 && m.extra_groups.iter().all(|x| (0.0..=2.).contains(x))
@@ -676,6 +688,7 @@ impl Session {
             info: m.info,
             cycle: None,
             mappings: m.mappings,
+            tonal: m.tonal,
         };
         for (lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");
