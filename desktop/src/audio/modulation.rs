@@ -1342,7 +1342,7 @@ pub fn settle(s: &mut Session, owner: Owner, home: Home) {
     }
 }
 /// Whether a device is still there.
-pub(super) fn stands(l: &Lane, home: Home) -> bool {
+pub(crate) fn stands(l: &Lane, home: Home) -> bool {
     match home {
         Home::Track => true,
         Home::Instrument => l.sequence.is_some() || !l.notes.is_empty(),

@@ -474,6 +474,299 @@ fn a_sound_says_which_settings_it_moves_on_every_frame() -> Result<()> {
     assert_eq!(value(&a, "Acts"), "Every 16 frames");
     Ok(())
 }
+/// Every instrument with all of its sounds, every device and every module of a
+/// patch, on tracks and on a bus.
+fn all_devices() -> Result<Session> {
+    use crate::session::{sequence::instrument_track, sequence_track, Instrument, Sequence, Voice};
+    use audio::instruments::{percussion, Kind as I, Patch, Zone, ENGINES};
+    let mut s = Session::default();
+    let mut tracks = vec![];
+    let mut play = |p: Patch| -> Result<()> {
+        let mut seq = Sequence::new(120, 1);
+        let bank = match p.kind {
+            I::Sampler => vec![session::bank::keep(&vec![0.1; 20_000])?],
+            _ => vec![],
+        };
+        let name = format!("{:?}", p.kind);
+        seq.play_with(p);
+        tracks.push(instrument_track(name, seq, 0, bank)?);
+        Ok(())
+    };
+    for kind in I::ALL {
+        let mut p = Patch::new(kind);
+        match kind {
+            I::Sampler => {
+                p.zones = (0..3)
+                    .map(|_| Zone::new("a".into(), 0, 10_000, 60))
+                    .collect();
+            }
+            // Every sound a pad can have, each with knobs of its own.
+            I::Drums => {
+                for pad in 1..ENGINES.len() {
+                    p.set(&format!("pad{:02}.engine", pad), pad as f32);
+                }
+                for m in 1..percussion::NAMES.len() {
+                    p.dress(20 + m, m);
+                }
+            }
+            I::Drum => {
+                for m in 1..percussion::NAMES.len() {
+                    let mut p = p.clone();
+                    p.dress_alone(m);
+                    play(p)?;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        play(p)?;
+    }
+    for older in [Instrument::Synth, Instrument::Drums, Instrument::Sampler] {
+        let mut seq = Sequence::new(120, 1);
+        seq.instrument = older;
+        let mut source = vec![];
+        if older == Instrument::Sampler {
+            seq.sample = Some(session::Sample {
+                len: 4_000,
+                root: 60,
+            });
+            source = vec![0.1f32; 8_000];
+        }
+        let t = sequence_track("Older".into(), seq, Voice::Saw, 0, &source)?;
+        tracks.push(t);
+    }
+    s.tracks = tracks;
+    let bus = s.routing.add("Bus")?;
+    for (i, kind) in Device_::ALL.into_iter().enumerate() {
+        let last = |p: &audio::sound::Patch| p.len().checked_sub(1);
+        let p = &mut s.tracks[i / 30].lane.sound;
+        p.insert(last(p), Module::new(kind))?;
+        if i % 2 == 0 && i < 60 {
+            let p = &mut s.routing.buses[0].effects;
+            p.insert(last(p), Module::new(kind))?;
+        }
+    }
+    let l = &mut s.tracks[0].lane;
+    for kind in audio::modular::Kind::ALL {
+        l.modular.add(audio::modular::Node::new(*kind))?;
+    }
+    l.chain = [Fx::Filter, Fx::Drive, Fx::Delay]
+        .map(session::Device::new)
+        .into();
+    l.fx = Fx::Filter;
+    l.midi.output = Some(session::control::Output {
+        controls: vec![(1, 20), (74, 100)],
+        ..Default::default()
+    });
+    l.routing.sends = vec![routing::Send {
+        bus,
+        level: 0.5,
+        pre: false,
+    }];
+    for owner in [Owner::Track(0), Owner::Bus(bus)] {
+        for kind in Kind::ALL {
+            let all = model::all_mut(&mut s, owner).unwrap();
+            let id = all.add(Modulator::new(kind, Home::Track))?;
+            model::assign(&mut s, owner, id, 0, &Param::Volume, 0.1)?;
+        }
+    }
+    Ok(s)
+}
+/// A new setting has to be known in several places. This finds the one that
+/// was forgotten.
+#[test]
+fn every_setting_of_every_instrument_and_device_is_known_everywhere() -> Result<()> {
+    use crate::session::interchange::rack;
+    use control::remote::{self, Place};
+    let s = all_devices()?;
+    let tracks = (0..s.tracks.len()).map(Owner::Track);
+    let buses = s.routing.buses.iter().map(|b| Owner::Bus(b.id));
+    let (mut seen, mut voiced) = (0, 0);
+    for owner in tracks.chain(buses).chain([Owner::PROJECT]) {
+        let track = match owner {
+            Owner::Track(i) => Some(i),
+            _ => None,
+        };
+        let lane = track.map(|i| &s.tracks[i].lane);
+        let mut all = auto::list(&s, owner);
+        // One of a kind, however long the list is.
+        let unique: std::collections::HashSet<_> = all.iter().map(|p| format!("{p:?}")).collect();
+        assert_eq!(unique.len(), all.len(), "{owner:?}");
+        if let Some(patch) = lane.and_then(|l| l.sequence.as_ref()?.patch.as_ref()) {
+            // Nothing in a layout is left out, but for pads and knobs that do
+            // nothing.
+            let layout = patch.kind.layout();
+            for i in 0..layout.len() {
+                let (kind, id) = (patch.kind, layout.id(i));
+                let silent = match audio::instruments::pad_at(kind, i) {
+                    Some((pad, k)) => {
+                        let knob = audio::instruments::knob_at(k);
+                        let knob = knob.map(|k| patch.pad_knobs(pad)[k]);
+                        patch.pad_name(pad).is_none() || knob == Some("-")
+                    }
+                    None => patch.knob_name(i) == Some("-"),
+                };
+                let known = all.contains(&Param::Patch {
+                    kind,
+                    id: id.clone(),
+                });
+                assert_eq!(known, !silent, "{kind:?} {id} has no address");
+            }
+        }
+        let units: Vec<rack::Unit> = match owner {
+            Owner::Track(i) => {
+                let mut all: Vec<_> = rack::of_lane(&s.tracks[i], true);
+                all.retain(|u| {
+                    !matches!(
+                        u.0,
+                        rack::Unit::Motion | rack::Unit::Room | rack::Unit::Sidechain
+                    )
+                });
+                let more = [rack::Unit::Motion, rack::Unit::Room, rack::Unit::Sidechain];
+                all.into_iter().map(|u| u.0).chain(more).collect()
+            }
+            Owner::PROJECT => vec![],
+            _ => vec![
+                rack::Unit::Sound,
+                rack::Unit::Sidechain,
+                rack::Unit::Modulators,
+            ],
+        };
+        let units: Vec<_> = units.iter().map(|u| rack::params(&s, owner, *u)).collect();
+        let places: Vec<(Place, Vec<Param>)> = match track {
+            Some(i) => {
+                let all = remote::places(&s.tracks[i].lane).into_iter();
+                all.map(|(p, _)| (p, remote::params(&s, i, p))).collect()
+            }
+            None => vec![],
+        };
+        let homes = model::homes(&s, owner);
+        if lane.is_some_and(|l| l.sequence.as_ref().is_some_and(|q| q.patch.is_some())) {
+            all.extend(auto::Place::ALL.map(Param::Voice));
+        }
+        for p in all {
+            let what = format!("{owner:?} {p:?}");
+            let whole = matches!(p, Param::Voice(_));
+            let info = auto::info(&s, owner, &p);
+            let info = info.with_context(|| format!("{what} has no description"))?;
+            assert!(!info.name.trim().is_empty(), "{what} has no name");
+            let v = auto::read(&s, owner, &p);
+            let v = v.with_context(|| format!("{what} cannot be read"))?;
+            assert!((0. ..=1.).contains(&v), "{what}: {v}");
+            if !whole {
+                let mut other = s.clone();
+                auto::write(&mut other, owner, &p, v).with_context(|| what.clone())?;
+                let again = auto::read(&other, owner, &p).unwrap_or(-1.);
+                assert!((again - v).abs() < 0.02, "{what}: {v} became {again}");
+            }
+            // Files name it.
+            let text = serde_json::to_string(&p)?;
+            assert!(serde_json::from_str::<Param>(&text)? == p, "{what}");
+            seen += 1;
+            if owner == Owner::PROJECT {
+                continue;
+            }
+            // One device of an exchange file has it, unless the mixer does.
+            let mixer = p.strip() && !matches!(p, Param::Room | Param::Sidechain(_));
+            let count = units.iter().filter(|u| u.contains(&p)).count();
+            assert_eq!(count, usize::from(!mixer && !whole), "{what} in files");
+            // One set of remote controls has it, unless it is of no device.
+            let loose = p.strip() || p.envelope() || whole;
+            let loose = loose
+                || matches!(
+                    p,
+                    Param::Tremolo
+                        | Param::AutoPan
+                        | Param::Macro(_)
+                        | Param::Insert { device: 0, .. }
+                );
+            let count = places.iter().filter(|x| x.1.contains(&p)).count();
+            let want = usize::from(track.is_some() && !loose);
+            assert_eq!(count, want, "{what} on remote controls");
+            // A modulator has it at home, unless nothing can move it.
+            let own = matches!(p, Param::Modulator { .. } | Param::Route { .. });
+            if own || model::refusal(&s, owner, &p).is_some() {
+                continue;
+            }
+            let mut mine = homes.iter().filter(|h| beside(h.0, &p));
+            let home = mine.next().with_context(|| format!("{what} has no home"))?;
+            if let Some(l) = lane {
+                assert!(model::stands(l, home.0), "{what}");
+            }
+            voiced += usize::from(model::per_voice(&p));
+        }
+    }
+    assert!(seen > 3_000 && voiced > 1_000, "{seen} {voiced}");
+    Ok(())
+}
+/// What the page says about a route is what the voices do.
+#[test]
+fn new_instruments_say_which_settings_follow_every_frame() -> Result<()> {
+    use audio::instruments::Kind as I;
+    let s = all_devices()?;
+    let mut quick = vec![];
+    for (i, t) in s.tracks.iter().enumerate() {
+        let patch = t.lane.sequence.as_ref().and_then(|q| q.patch.as_ref());
+        let Some(kind) = patch.map(|p| p.kind) else {
+            continue;
+        };
+        let mut a = Studio::new(None)?;
+        a.now.session = s.clone();
+        a.now.track = i;
+        a.tick()?;
+        a.sway_add(Kind::Signal)?;
+        a.open_modulators()?;
+        let id = a.sway_id().context("none")?;
+        let owner = Owner::Track(i);
+        let mut to: Vec<Param> = auto::Place::ALL.map(Param::Voice).into();
+        for id in [
+            "filter.cutoff",
+            "motion.position",
+            "motion.speed",
+            "hit.tune",
+        ] {
+            let id = id.to_string();
+            if kind.layout().find(&id).is_some() {
+                to.push(Param::Patch { kind, id });
+            }
+        }
+        for p in &to {
+            model::assign(&mut a.now.session, owner, id, 0, p, 0.1)?;
+        }
+        fresh(&mut a);
+        let lines = a.sway_lines();
+        assert_eq!(lines.len(), to.len());
+        for (line, p) in lines.iter().zip(&to) {
+            let fast = match p {
+                Param::Patch { id, .. } => id == "filter.cutoff",
+                _ => true,
+            };
+            assert_eq!(line.quick, Some(fast), "{kind:?} {p:?}");
+            a.sway.route = line.id;
+            fresh(&mut a);
+            let how = ["Every 16 frames", "On every frame"][usize::from(fast)];
+            assert_eq!(value(&a, "Acts"), how, "{kind:?} {p:?}");
+        }
+        quick.push(kind);
+    }
+    assert!(I::ALL.iter().all(|k| quick.contains(k)));
+    // Voice control goes to what these two have of it.
+    for kind in [I::Sampler, I::Drum] {
+        let mut a = Studio::new(None)?;
+        a.now.session = s.clone();
+        a.now.track = quick.iter().position(|k| *k == kind).context("none")?;
+        a.tick()?;
+        a.sway_add(Kind::Voicing)?;
+        let routes = &a.sway_chosen().context("none")?.routes;
+        let to: Vec<_> = routes.iter().map(|r| (r.to.clone(), r.output)).collect();
+        let of = |id: &str| Param::Patch {
+            kind,
+            id: id.into(),
+        };
+        assert_eq!(to, [(of("voice.mode"), 0), (of("voice.glide"), 1)]);
+    }
+    Ok(())
+}
 #[test]
 fn every_kind_draws_at_every_size() -> Result<()> {
     for size in SIZES {

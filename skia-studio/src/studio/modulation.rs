@@ -2071,6 +2071,15 @@ const SINGLE: &str = "This kind of modulator gives one value only";
 /// Whether a parameter belongs to the device that is a modulator's home.
 fn beside(home: Home, p: &Param) -> bool {
     match (home, p) {
+        // What is on a page of the track and on no device.
+        (
+            Home::Track,
+            Param::Tremolo
+            | Param::AutoPan
+            | Param::Macro(_)
+            | Param::Control(_)
+            | Param::Insert { device: 0, .. },
+        ) => true,
         (Home::Track, p) => p.strip() || p.envelope(),
         (Home::Instrument | Home::Notes(_), p) => p.played(),
         (Home::Patch, Param::Node { .. }) => true,
