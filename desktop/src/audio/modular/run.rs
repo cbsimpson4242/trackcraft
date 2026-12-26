@@ -395,25 +395,24 @@ fn flat(io: &Io, out: &mut [Buf], x: f32) {
 fn gate(on: bool) -> f32 {
     f32::from(u8::from(on))
 }
+/// The notes of a scale by its number in the settings. Bit 0 is the root.
 fn scale(kind: usize) -> u16 {
     use crate::session::key::SCALES;
-    // Places in the table that everything shares, in the order of this node.
-    const PLACES: [usize; 12] = [13, 0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12];
-    // Bit 0 is the root. The last two are an octave and a fifth.
+    // The last two are an octave and a fifth.
     const NOTES: [u16; 14] = {
         let mut out = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0b1000_0001];
         let mut i = 0;
-        while i < PLACES.len() {
-            out[i] = SCALES[PLACES[i]].steps;
+        while i < kinds::PLACES.len() {
+            out[i] = SCALES[kinds::PLACES[i]].steps;
             i += 1;
         }
         out
     };
     NOTES[kind.min(NOTES.len() - 1)]
 }
-/// Nearest note of a scale, the lower one of two. Pitches in octaves.
-pub(super) fn to_scale(pitch: f32, root: f32, kind: usize) -> f32 {
-    let notes = scale(kind);
+/// The nearest of the marked notes of an octave, the lower one of two. Pitches
+/// in octaves, the root in semitones.
+fn nearest(pitch: f32, root: f32, notes: u16) -> f32 {
     let x = pitch * 12. - root;
     let near = x.round() as i32;
     let mut best = near as f32;
@@ -425,6 +424,10 @@ pub(super) fn to_scale(pitch: f32, root: f32, kind: usize) -> f32 {
         }
     }
     (best + root) / 12.
+}
+#[cfg(test)]
+pub(super) fn to_scale(pitch: f32, root: f32, kind: usize) -> f32 {
+    nearest(pitch, root, scale(kind))
 }
 
 // ------------------------------------------------------------ oscillators
@@ -1956,10 +1959,16 @@ impl Proc {
                 two(io, out, |x, o| x + o + by)
             }
             Kind::Scale => {
+                // Every note belongs to a project without a key.
+                let (root, notes) = match (self.tonal, io.board.tonal) {
+                    (false, _) => (p[0], scale(p[1] as usize)),
+                    (true, Some(key)) => (key.root as f32, key.scale().steps),
+                    (true, None) => (0., scale(0)),
+                };
                 for i in r {
                     let v = x[0][0][i];
-                    if c.moved([v, p[0], p[1]]) {
-                        c.level = to_scale(v, p[0], p[1] as usize);
+                    if c.moved([v, root, notes as f32]) {
+                        c.level = nearest(v, root, notes);
                     }
                     out[0][i] = c.level;
                 }

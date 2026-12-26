@@ -37,7 +37,7 @@ pub use tuning::{pitch_of, ScaleFile, FILE, NOTES, OWN, TUNINGS};
 pub use {
     hits::{hits, Hit},
     moves::bend_of,
-    tuning::{preset, twelve},
+    tuning::{pitch_from, preset, root_of, twelve},
 };
 
 /// Musical time in the engine, in `SUB`ths of a tick from the first note.
@@ -99,8 +99,12 @@ const SCALES: [(&str, u16); 14] = {
     out
 };
 const SCALE_NAMES: [&str; key::SCALES.len()] = key::SHORT;
-/// Setting of the scale effect that takes the key of the project.
+/// Setting of the scale effect that takes the key of the project, and that of
+/// the random pitches.
 pub const FOLLOW: usize = 3;
+const RANDOM_FOLLOW: usize = 6;
+/// Where a device takes a key from.
+const FROM: &[&str] = &["This effect", "Project"];
 /// Keys by the time from which they hold.
 type Keys = Arc<[(Time, Option<key::Key>)]>;
 
@@ -644,7 +648,7 @@ impl Kind {
                         choice("Root", &KEYS),
                         choice("Scale", &SCALE_NAMES),
                         choice("Other notes", &["Nearest", "Up", "Down", "Remove"]),
-                        choice("Key from", &["This effect", "Project"]),
+                        choice("Key from", FROM),
                     ]
                 }
             }
@@ -706,6 +710,7 @@ impl Kind {
                         choice("Scale", &SCALE_NAMES),
                         percent("Chance", (0, 100), 100),
                         spec("Seed", (0, 999), 0, 1, Show::Number),
+                        choice("Key from", FROM),
                     ]
                 }
             }
@@ -820,6 +825,18 @@ impl Device {
                     && (s.chance == 100 || self.kind == Kind::StepPlayer)
             })
     }
+    /// Takes the key of the project.
+    fn follows(&self) -> bool {
+        match self.kind {
+            Kind::Scale => self.get(FOLLOW) != 0,
+            Kind::Random => self.get(RANDOM_FOLLOW) != 0,
+            Kind::Patch => {
+                let mut nodes = self.patch.iter().flat_map(|p| &p.patch().nodes);
+                nodes.any(|n| n.tonal)
+            }
+            _ => more::follows(self),
+        }
+    }
     /// Longest time by which this device can outlast what it was given.
     fn tail(&self, longest: Time, unit: f64) -> Time {
         let rate = |i| RATES[self.get(i) as usize].0 as Time * SUB;
@@ -868,23 +885,7 @@ impl Chain {
     }
     /// A device takes the key of the project.
     pub fn follows(&self) -> bool {
-        let follows = |d: &Device| d.on && d.kind == Kind::Scale && d.get(FOLLOW) != 0;
-        self.0.iter().any(follows)
-    }
-    /// The same with one key in place of the project's, for playing live.
-    pub fn in_key(&self, key: Option<key::Key>) -> std::borrow::Cow<'_, Self> {
-        use std::borrow::Cow;
-        if !self.follows() {
-            return Cow::Borrowed(self);
-        }
-        let mut out = self.clone();
-        for d in &mut out.0 {
-            if d.kind == Kind::Scale && d.get(FOLLOW) != 0 {
-                let (root, scale) = key.map_or((0, 13), |k| (k.root, k.scale));
-                d.values = vec![root.into(), scale.into(), d.get(2), 0];
-            }
-        }
-        Cow::Owned(out)
+        self.0.iter().any(|d| d.on && d.follows())
     }
     pub fn valid(&self) -> bool {
         self.0.len() <= MAX_DEVICES && self.0.iter().all(Device::valid)
@@ -1213,6 +1214,9 @@ impl Stage {
             ..*now
         };
         if let Some(p) = &mut self.patch {
+            if let Some(board) = now.board {
+                p.hold(board.key());
+            }
             return p.run(input, until, out);
         }
         let mut input = input.iter().copied().peekable();
@@ -1281,12 +1285,11 @@ impl Stage {
                 self.pitched(e, key, out)
             }
             Kind::Scale if on => {
-                let own = |k: i32| in_scale(k, v[0], v[1]);
                 let key = now.key(e.at);
                 // Without a key in the project every note belongs.
                 let fits = |k: &i32| {
                     let inside = match v[FOLLOW] {
-                        0 => own(*k),
+                        0 => in_scale(*k, v[0], v[1]),
                         _ => key.is_none_or(|key| key.has(*k)),
                     };
                     (0..128).contains(k) && inside
@@ -1310,7 +1313,11 @@ impl Stage {
                 let (key, range) = (e.key as i32, v[0] as i32);
                 let low = (key - if v[1] == 1 { 0 } else { range }).max(0);
                 let high = (key + if v[1] == 2 { 0 } else { range }).min(127);
-                let fits = |k: &i32| in_scale(*k, v[2], v[3]);
+                let of = now.key(e.at);
+                let fits = |k: &i32| match v[RANDOM_FOLLOW] {
+                    0 => in_scale(*k, v[2], v[3]),
+                    _ => of.is_none_or(|of| of.has(*k)),
+                };
                 let count = (low..=high).filter(fits).count() as u64;
                 let pick = below(h, count.max(1)) as usize;
                 let key = (low..=high).filter(fits).nth(pick).unwrap_or(key);
@@ -1773,6 +1780,7 @@ impl Engine {
     }
     /// Give the keys of the project to the devices that follow them.
     fn keyed(mut self, keys: Keys) -> Self {
+        self.patches().for_each(|p| p.keyed(&keys));
         self.keys = keys;
         self
     }
@@ -2349,6 +2357,8 @@ impl Plan {
     }
 }
 
+#[cfg(test)]
+mod joint_tests;
 #[cfg(test)]
 mod more_tests;
 #[cfg(test)]

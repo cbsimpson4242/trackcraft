@@ -504,6 +504,7 @@ impl Graph {
             let mut synth = modular::Engine::wide(&lane.modular, s.bpm, patching::pans(t))?;
             let node = |p: &automation::Param| matches!(p, automation::Param::Node { .. });
             synth.bind(automation::take(&mut lines, node));
+            synth.keyed(s.tonal.line());
             let mut rack = sound::Rack::new(&lane.sound, s.bpm)?;
             rack.bind(lines);
             sources.push(Source {

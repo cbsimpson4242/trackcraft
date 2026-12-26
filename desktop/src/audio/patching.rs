@@ -74,6 +74,7 @@ impl Change {
         let patch = &t.lane.modular;
         let mut engine = Box::new(Engine::wide(patch, s.bpm, pans(t))?);
         engine.bind(automation::lines(s, automation::Owner::Track(track)));
+        engine.keyed(s.tonal.line());
         Ok(Self::Whole(engine, key(s, patch)))
     }
 }

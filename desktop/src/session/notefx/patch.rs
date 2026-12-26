@@ -191,6 +191,15 @@ impl Speaker {
             e.at += self.late;
         }
     }
+    /// The keys of the project, by the time in the clip.
+    pub fn keyed(&mut self, keys: &Keys) {
+        let keys = keys.iter().map(|k| (self.frame_of(k.0), k.1)).collect();
+        self.engine.keyed(keys);
+    }
+    /// The key of the project from now on, for live keys.
+    pub fn hold(&mut self, key: Option<key::Key>) {
+        self.engine.hold_key(key);
+    }
     fn speak(&mut self, until: Time, out: &mut Vec<Event>) {
         while self.time_of(self.frame) < until {
             while let Some(e) = self.waiting.front().copied() {

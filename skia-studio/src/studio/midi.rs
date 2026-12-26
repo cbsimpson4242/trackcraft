@@ -2091,7 +2091,6 @@ impl Studio {
             let bpm = s.section(self.cursor).bpm;
             let none = session::notefx::Chain::default();
             let (chain, seed) = seq.map_or((&none, 0), |q| (&q.fx, q.seed));
-            let chain = &chain.in_key(s.tonal.at(self.cursor));
             let seed = session::notefx::hash(s.play.seed as u64, seed as u64);
             let cue = self.play.as_mut().map(|p| &mut p.cue);
             if let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) {

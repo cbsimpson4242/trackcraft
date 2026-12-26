@@ -56,10 +56,12 @@ pub fn text_area(r: &Remark) -> Area {
     let all = lines(&r.text, r.large);
     let size = if r.large { LARGE } else { 1. };
     let wide = all.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    // Large ones are bold.
+    let each = if r.large { 7.4 } else { 6.4 };
     Area {
         x: r.at[0] as f32 * GRID,
         y: r.at[1] as f32 * GRID,
-        w: (wide as f32 * 6.4 * size + 14.).max(40.),
+        w: (wide as f32 * each * size + 14.).max(40.),
         h: all.len() as f32 * LINE_H * size + 10.,
     }
 }
@@ -708,7 +710,7 @@ fn of(t: &session::Track, home: Home) -> Option<&Program> {
 }
 impl Studio {
     /// Whose patch the canvas shows, as far as it is still there.
-    pub(super) fn patch_home(&self) -> Home {
+    pub(in crate::studio) fn patch_home(&self) -> Home {
         let t = self.now.session.tracks.get(self.now.track);
         match t.and_then(|t| of(t, self.patch.home)) {
             Some(_) => self.patch.home,

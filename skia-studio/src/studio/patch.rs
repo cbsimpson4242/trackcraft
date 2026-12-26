@@ -72,6 +72,8 @@ pub enum Key {
     /// Put a module into the picked cable, or in the place of the focused one.
     Insert,
     Swap,
+    /// Take root and scale from the key of the project, or not.
+    Tonal,
     /// Write a text, put a frame around nodes, and go through both.
     Write,
     Frame,
@@ -124,6 +126,7 @@ impl Key {
                 | Self::Paste
                 | Self::Duplicate
                 | Self::Power
+                | Self::Tonal
                 | Self::Unplug
                 | Self::Frame
                 | Self::Accept(_)
@@ -916,6 +919,10 @@ impl Canvas {
                 cable.then_some("Pick a cable with C first")
             }
             Key::Swap => kind.is_none().then_some(NODE),
+            Key::Tonal => {
+                let any = self.picked().iter().any(|id| tonal(p, *id));
+                (!any).then_some(TONAL)
+            }
             Key::Mark(_) => (p.remarks.is_empty() && p.regions.is_empty())
                 .then_some("Write a text with E or frame nodes with D first"),
             Key::Extend(..) => self.anchor(p).is_none().then_some("Add a module first"),
@@ -925,6 +932,9 @@ impl Canvas {
             Key::Paste => self.clip.is_none().then_some("Copy some nodes first"),
             Key::Adjust(..) if self.panel.is_some_and(|k| k < SETTINGS.len()) => None,
             Key::Adjust(..) | Key::Reset => match self.setting_at(p) {
+                (Some(id), Some(i)) if p.node(id).is_some_and(|n| given(n, i.into())) => {
+                    Some("The project gives it. K lets the module have its own key")
+                }
                 (Some(id), Some(i)) if k != Key::Reset && listens(p, id, i) => {
                     Some("Enter lists the tracks to listen to")
                 }
@@ -1866,6 +1876,22 @@ impl Canvas {
                 }
                 return Ok(edit(if on { "Nodes on" } else { "Nodes bypassed" }, next));
             }
+            Key::Tonal => {
+                let ids = self.picked().into_iter().filter(|id| tonal(p, *id));
+                let ids: Vec<u16> = ids.collect();
+                ensure!(!ids.is_empty(), TONAL);
+                let on = !ids.iter().filter_map(|id| p.node(*id)).any(|n| n.tonal);
+                for id in ids {
+                    if let Some(n) = next.node_mut(id) {
+                        n.tonal = on;
+                    }
+                }
+                let text = match on {
+                    true => "Follows the key of the project",
+                    false => "Has a key of its own",
+                };
+                return Ok(edit(text, next));
+            }
             Key::Unplug => {
                 let gone = match self.cable {
                     Some(c) => vec![c],
@@ -2509,9 +2535,21 @@ impl Canvas {
         Outcome::Say(describe(p, n, self.at))
     }
 }
+const TONAL: &str = "Move the focus to a Scale, Note picker or Ratio snap module first";
+fn tonal(p: &Patch, id: u16) -> bool {
+    p.node(id).is_some_and(|n| n.kind.tonal())
+}
+/// The key of the project stands in for a setting.
+pub fn given(n: &Node, i: usize) -> bool {
+    // The ratios of a pure tuning are a choice of their own.
+    n.tonal && (n.kind != Kind::RatioSnap || i == 0)
+}
 /// A setting's value in words.
 pub fn knob_text(n: &Node, i: usize) -> String {
     let s = &n.kind.info().params[i];
+    if given(n, i) {
+        return "Project".into();
+    }
     if n.kind == Kind::Sidechain && i == 0 {
         return if n.params[0] == 0. {
             "None".into()

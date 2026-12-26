@@ -94,22 +94,6 @@ fn snap(pitch: f32, root: f32, kind: usize) -> f32 {
     }
     whole + best + root / 12.
 }
-/// The nearest of the marked notes of an octave, the lower one of two.
-fn nearest(pitch: f32, notes: u16) -> f32 {
-    if notes == 0 {
-        return pitch;
-    }
-    let x = pitch * 12.;
-    let near = x.round() as i32;
-    let (mut best, mut off) = (near as f32, f32::MAX);
-    for n in near - 12..=near + 12 {
-        let miss = (n as f32 - x).abs();
-        if notes & 1 << n.rem_euclid(12) != 0 && miss < off - 1e-4 {
-            (best, off) = (n as f32, miss);
-        }
-    }
-    best / 12.
-}
 /// Hertz for a level of one.
 fn unit(p: f32) -> f32 {
     [1000., 100., 1.][p as usize]
@@ -132,7 +116,9 @@ impl Proc {
             Kind::FixedPitch => flat(io, out, (p[0] - 60.) / 12. + p[1] / 1200.),
             Kind::NotePick => {
                 let mut notes = 0u16;
-                if p[0] > 0. {
+                if self.tonal {
+                    notes = io.board.tonal.map_or(0xFFF, |key| key.classes());
+                } else if p[0] > 0. {
                     for (key, v) in io.board.velocity.iter().enumerate() {
                         notes |= u16::from(*v > 0) << (key % 12);
                     }
@@ -144,7 +130,11 @@ impl Proc {
                 for i in r {
                     let v = x[0][0][i];
                     if c.moved([v, notes as f32, 0.]) {
-                        let y = nearest(v, notes);
+                        // Without any, all pitches stay as they are.
+                        let y = match notes {
+                            0 => v,
+                            _ => nearest(v, 0., notes),
+                        };
                         if c.attack && y != c.level {
                             c.n[0] = (io.rate * 0.001) as i32;
                         }
@@ -156,12 +146,15 @@ impl Proc {
                 }
             }
             Kind::RatioSnap => {
+                // Only the root comes from the project.
+                let of = io.board.tonal.filter(|_| self.tonal);
+                let root = of.map_or(p[0], |key| key.root as f32);
                 for i in r {
                     let v = x[0][0][i];
-                    if c.moved([v, p[0], p[1]]) {
+                    if c.moved([v, root, p[1]]) {
                         // Sevenths come last in the list.
                         let kind = p[1] as usize;
-                        c.level = snap(v, p[0], kind);
+                        c.level = snap(v, root, kind);
                     }
                     out[0][i] = c.level;
                 }

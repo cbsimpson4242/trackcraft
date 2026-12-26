@@ -157,6 +157,7 @@ pub mod steps {
     pub const START: usize = 4;
     pub const PLAY: usize = 5;
     pub const SEED: usize = 6;
+    pub const KEY: usize = 7;
 }
 pub(super) const STEPS: &[Spec] = &[
     rate("Rate", SLOWEST, SIXTEENTH),
@@ -169,6 +170,7 @@ pub(super) const STEPS: &[Spec] = &[
     choice("Start", &["On key", "On grid"]),
     choice("Play", &["All notes", "Lowest", "Highest", "One by one"]),
     spec("Seed", (0, 999), 0, 1, Show::Number),
+    choice("Pitch counts", &["Semitones", "Key notes"]),
 ];
 /// Plays the notes that are held through a pattern of steps.
 pub(super) struct Steps {
@@ -177,6 +179,8 @@ pub(super) struct Steps {
     way: i16,
     gate: Time,
     grid: bool,
+    /// Pitches of the steps count notes of the project's key.
+    keyed: bool,
     play: i16,
     seed: u64,
     place: u64,
@@ -198,6 +202,7 @@ impl Steps {
             way: m.d.get(steps::WAY),
             gate: m.d.get(steps::GATE) as Time,
             grid: m.on(steps::START),
+            keyed: m.on(steps::KEY),
             play: m.d.get(steps::PLAY),
             seed: hash(m.seed, m.d.get(steps::SEED) as u64),
             place: m.place,
@@ -245,7 +250,7 @@ impl Steps {
             }
         }
     }
-    fn strike(&mut self, t: Time, out: &mut Vec<Event>) {
+    fn strike(&mut self, t: Time, now: &Now, out: &mut Vec<Event>) {
         self.next = Some(t + self.rate);
         let index = self.step();
         let turn = self.at;
@@ -257,11 +262,13 @@ impl Steps {
         if step.velocity == 0 || luck >= step.chance as u64 || self.held.is_empty() {
             return;
         }
+        let of = now.key(t).filter(|_| self.keyed);
         let gate = (self.rate * self.gate * step.gate as Time / 10_000).max(1);
         // Keys in order, the ones struck first ahead of others alike.
         let mut one = |i: usize| {
             let source = self.held[i];
-            let key = source.key as i32 + step.pitch as i32;
+            let (key, by) = (source.key as i32, step.pitch as i32);
+            let key = of.map_or(key + by, |of| of.step(key, by));
             let Ok(key @ 0..=127) = u8::try_from(key) else {
                 return;
             };
@@ -326,10 +333,10 @@ impl Extra for Steps {
     fn due(&self) -> Option<Time> {
         [self.next, self.later.due()].into_iter().flatten().min()
     }
-    fn play(&mut self, t: Time, _: &Now, out: &mut Vec<Event>) {
+    fn play(&mut self, t: Time, now: &Now, out: &mut Vec<Event>) {
         self.later.play(t, out);
         if self.next.is_some_and(|n| n <= t) {
-            self.strike(t, out);
+            self.strike(t, now, out);
         }
     }
     fn idle(&self) -> bool {

@@ -35,6 +35,9 @@ pub(super) struct Now<'a> {
 impl Now<'_> {
     /// The key of the project for something that comes at `at`.
     pub fn key(&self, at: Time) -> Option<key::Key> {
+        if let Some(board) = self.board {
+            return board.key();
+        }
         let i = self.keys.partition_point(|k| k.0 <= at + self.grid);
         self.keys.get(i.max(1) - 1).and_then(|k| k.1)
     }
@@ -69,12 +72,13 @@ pub(super) fn length(d: &Device, unit: f64, how: usize, rate: usize, ms: usize) 
 pub(super) const TIMING: &[&str] = &["Beats", "Time"];
 
 /// What the interface tells the effects of live keys: the chord on another
-/// track at this moment, and where the song is. Read by the audio callback, so
+/// track and the key of the project at this moment, and where the song is. Read by the audio callback, so
 /// neither side ever waits.
 #[derive(Default)]
 pub struct Board {
     /// A bit for each pitch class that is held.
     chord: AtomicU32,
+    key: AtomicU32,
     /// Added to the clock of the effects to get the time of the song.
     shift: AtomicI64,
     now: AtomicI64,
@@ -85,6 +89,13 @@ impl Board {
     }
     pub(super) fn chord(&self) -> u16 {
         self.chord.load(Relaxed) as u16
+    }
+    /// The key of the project from now on.
+    pub fn tune(&self, key: Option<key::Key>) {
+        self.key.store(key::Key::pack(key), Relaxed);
+    }
+    pub(super) fn key(&self) -> Option<key::Key> {
+        key::Key::unpack(self.key.load(Relaxed))
     }
     /// The song is at this time now. Both clocks are read in blocks, so small
     /// differences are only followed slowly.
@@ -184,6 +195,16 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::ChannelFilter => moves::PASS,
         Kind::ChannelMap => moves::SEND,
         _ => &[],
+    }
+}
+/// Whether a device takes the key of the project.
+pub(super) fn follows(d: &Device) -> bool {
+    match d.kind {
+        Kind::StepPlayer => d.get(grid::steps::KEY) != 0,
+        Kind::ChordFit => d.get(0) == chords::KEY || d.get(4) == chords::STAY,
+        Kind::NoteMap => d.get(tuning::MAP_FOLLOW) != 0,
+        Kind::Retune => d.get(tuning::FOLLOW) != 0,
+        _ => false,
     }
 }
 /// How long a device holds every note back to be able to play some earlier.

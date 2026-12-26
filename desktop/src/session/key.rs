@@ -180,6 +180,26 @@ impl Key {
     pub fn is_root(&self, key: i32) -> bool {
         key.rem_euclid(12) == i32::from(self.root)
     }
+    /// The notes of the key in any octave, one bit for each from C.
+    pub fn classes(&self) -> u16 {
+        let steps = u32::from(self.scale().steps) << (self.root % 12);
+        (steps | steps >> 12) as u16 & 0xFFF
+    }
+    /// The first `notes` notes of the seventh chord on its root, up to four.
+    pub fn chord(&self, notes: usize) -> u16 {
+        let root = i32::from(self.root);
+        let fits = |d: &&i32| self.has(root + **d);
+        let tones = STAMPS[1].tones.iter().take(notes.saturating_sub(1));
+        let tones = tones.filter_map(|all| all.iter().find(fits));
+        tones.fold(1 << root, |out, d| out | 1 << (root + d).rem_euclid(12))
+    }
+    /// As a number that threads can hand to each other. No key is zero.
+    pub(super) fn pack(key: Option<Self>) -> u32 {
+        key.map_or(0, |k| 1 << 16 | u32::from(k.scale) << 8 | u32::from(k.root))
+    }
+    pub(super) fn unpack(x: u32) -> Option<Self> {
+        (x != 0).then(|| Self::new(x as u8, (x >> 8) as u8))
+    }
     /// Notes in an octave.
     pub fn count(&self) -> i32 {
         self.scale().steps.count_ones() as i32
@@ -334,6 +354,11 @@ impl Tonal {
     /// The key in force at a frame.
     pub fn at(&self, frame: u64) -> Option<Key> {
         self.part(frame).map_or(self.key, |i| self.marks[i].key)
+    }
+    /// Every key by the frame from which it holds, the first from the start on.
+    pub fn line(&self) -> Arc<[(u64, Option<Key>)]> {
+        let marks = self.marks.iter().map(|m| (m.frame, m.key));
+        [(0, self.key)].into_iter().chain(marks).collect()
     }
     /// Frame after `frame` where the key changes next.
     pub fn next(&self, frame: u64) -> Option<u64> {

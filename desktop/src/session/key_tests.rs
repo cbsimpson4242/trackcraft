@@ -3,7 +3,7 @@
 use super::{
     interchange::{self, Report},
     key::{Key, Spelling, SCALES},
-    notefx::{Chain, Device as Effect, Kind, Plan, Song, Span, FOLLOW},
+    notefx::{Board, Chain, Device as Effect, Engine, Event, Kind, Plan, Song, Span, FOLLOW},
     stretch::Progress,
     *,
 };
@@ -254,12 +254,21 @@ fn the_scale_effect_follows_the_key_of_the_project() -> Result<()> {
         [61, 63, 66, 61, 63, 66, 61, 63]
     );
     let chain = &s.tracks[0].lane.sequence.as_ref().unwrap().fx;
-    let live = |key| {
-        let c = chain.in_key(key);
-        (c.0[0].get(0), c.0[0].get(1), c.0[0].get(FOLLOW))
+    let live = |key: Option<Key>| {
+        let board = Arc::new(Board::default());
+        let mut engine = Engine::new(chain, 0, 120);
+        engine.listen(board.clone());
+        board.tune(key);
+        let input: Vec<_> = (0..12)
+            .map(|k| Event::on(0, k, 60 + k as u8, 9, 0))
+            .collect();
+        let out = engine.run(&input, 1);
+        out.iter().map(|e| e.key % 12).collect::<Vec<_>>()
     };
-    assert_eq!(live(None), (0, 13, 0));
-    assert_eq!(live(Some(Key::new(2, 4))), (2, 4, 0));
+    assert_eq!(live(None), (0..12).collect::<Vec<_>>());
+    // D Dorian has no sharps or flats, and all of its notes go to C and up.
+    let dorian = live(Some(Key::new(2, 4)));
+    assert_eq!(dorian, [0, 2, 2, 4, 4, 5, 7, 7, 9, 9, 11, 11]);
     let new = SCALES.len() as i16 - 1;
     assert!(Chain(vec![Effect::new(Kind::Scale).with(1, new)]).valid());
     Ok(())

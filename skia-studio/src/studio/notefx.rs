@@ -63,6 +63,8 @@ pub(super) struct Editor {
 pub struct NoteDevice<'a> {
     pub device: &'a Device,
     pub bpm: u32,
+    /// The key of the project at the playhead.
+    pub key: Option<session::key::Key>,
     /// The pattern page is open, on these sixteen steps.
     pub part: Option<usize>,
     pub lane: usize,
@@ -162,7 +164,7 @@ fn lanes(d: Option<&Device>) -> usize {
 /// Settings whose card shows more than their number.
 fn own_text(d: &Device, k: usize) -> bool {
     d.kind == Kind::ChordFit && k == 1
-        || d.kind == Kind::Retune && k >= NOTES && twelve(d).is_some()
+        || d.kind == Kind::Retune && (NOTES..NOTES + 12).contains(&k) && twelve(d).is_some()
 }
 /// A bit for each of the first `n` loops.
 fn loops(n: u8) -> u8 {
@@ -616,6 +618,7 @@ impl Studio {
         Some(NoteDevice {
             device,
             bpm: self.now.session.section(self.cursor).bpm,
+            key: self.key_here(),
             part,
             lane: self.midi.fx.lane % lanes(Some(device)),
         })
@@ -748,6 +751,7 @@ impl Studio {
             Some(l[i.checked_sub(1)?].1)
         });
         board.hold(chord.unwrap_or(0));
+        board.tune(s.tonal.at(self.cursor));
         if self.play.is_some() {
             let here = s.section(self.cursor);
             let passed = (self.cursor - here.frame) as f64 * here.bpm as f64 / 60. / RATE as f64;
@@ -873,11 +877,11 @@ impl Studio {
                 device
                     .values
                     .extend(specs.iter().skip(device.values.len()).map(|s| s.default));
-                if device.kind == Kind::Retune && k >= NOTES {
+                if device.kind == Kind::Retune && (NOTES..NOTES + 12).contains(&k) {
                     // A note is changed from where the tuning in use has it.
                     let all = twelve(device);
                     let all = all.context("Choose a tuning of twelve notes to change one")?;
-                    device.values[NOTES..].copy_from_slice(&all);
+                    device.values[NOTES..NOTES + 12].copy_from_slice(&all);
                     device.values[0] = OWN as i16;
                 }
                 if device.kind == Kind::Retune && k == 0 && device.scale.is_none() {

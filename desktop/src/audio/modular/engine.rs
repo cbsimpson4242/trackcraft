@@ -13,9 +13,12 @@ use super::{
     tap::{Probe, Tap},
     *,
 };
-use crate::audio::{
-    automation::{Line, Param, Visit, TICK},
-    notes,
+use crate::{
+    audio::{
+        automation::{Line, Param, Visit, TICK},
+        notes,
+    },
+    session::key::Key,
 };
 use rtrb::Producer;
 use std::sync::Arc;
@@ -111,6 +114,8 @@ pub(super) struct Proc {
     pub id: u16,
     pub kind: Kind,
     pub on: bool,
+    /// Takes its root and scale from the project.
+    pub tonal: bool,
     pub voiced: bool,
     /// Works on both sides. Otherwise the left one stands for both.
     pub stereo: bool,
@@ -144,6 +149,8 @@ pub(super) struct Proc {
     pub said: Vec<Said>,
     probe: Probe,
 }
+/// The keys of a project, by the frame from which each holds.
+pub type Keys = std::sync::Arc<[(u64, Option<Key>)]>;
 /// Room for what one node sends between two looks.
 pub(super) const SAID: usize = 1024;
 /// What a node sends to whoever hosts the patch.
@@ -189,6 +196,8 @@ pub(super) struct Board {
     next: [u8; 128],
     /// The last value of every controller: on any channel, then on each.
     pub control: [[u8; 128]; 17],
+    /// The key of the project.
+    pub tonal: Option<Key>,
 }
 impl Board {
     const NEW: Self = Self {
@@ -196,6 +205,7 @@ impl Board {
         channel: [0; 128],
         next: [0; 128],
         control: [[0; 128]; 17],
+        tonal: None,
     };
 }
 impl Proc {
@@ -554,6 +564,8 @@ pub struct Engine {
     audio: Box<[Buf; 2]>,
     key: Box<[Buf; 2]>,
     board: Box<Board>,
+    /// The keys of the project, for the modules that follow them.
+    keys: Keys,
     /// Controllers that arrive in the next block: offset, channel, number and
     /// value.
     dials: Vec<(u16, u8, u8, u8)>,
@@ -746,6 +758,7 @@ impl Engine {
             audio: Box::new([[0.; N]; 2]),
             key: Box::new([[0.; N]; 2]),
             board: Box::new(Board::NEW),
+            keys: Keys::from([]),
             dials: Vec::with_capacity(if active { DIALS } else { 0 }),
             chain: vec![],
             chain_at: 0,
@@ -857,6 +870,7 @@ impl Engine {
             id: n.id,
             kind: n.kind,
             on: n.on,
+            tonal: n.tonal,
             voiced,
             stereo,
             seed: n.id as u64,
@@ -995,7 +1009,9 @@ impl Engine {
         self.tap = old.tap.take().or(self.tap.take());
         self.trash = old.trash.take().or(self.trash.take());
         self.held = old.held;
+        let tonal = self.board.tonal;
         self.board.clone_from(&old.board);
+        self.board.tonal = tonal;
         self.serial = old.serial;
         self.last = old.last;
         self.touches = old.touches;
@@ -1108,6 +1124,16 @@ impl Engine {
         for row in [0, channel as usize + 1] {
             self.board.control[row][cc as usize] = value;
         }
+    }
+    /// Give the keys of the project to the modules that follow them.
+    pub fn keyed(&mut self, keys: Keys) {
+        if self.procs.iter().any(|p| p.tonal) {
+            self.keys = keys;
+        }
+    }
+    /// The key of the project from now on, for an engine without the others.
+    pub fn hold_key(&mut self, key: Option<Key>) {
+        self.board.tonal = key;
     }
     /// Other random choices than those of the same patch elsewhere.
     pub fn vary(&mut self, seed: u64) {
@@ -1376,6 +1402,13 @@ impl Engine {
             }
             // Runs end at fixed frames, wherever the block began.
             let mut n = (frames - i).min(grid - (at % grid as u64) as usize);
+            if !self.keys.is_empty() {
+                let next = self.keys.partition_point(|k| k.0 <= at);
+                self.board.tonal = self.keys[next.max(1) - 1].1;
+                if let Some(k) = self.keys.get(next) {
+                    n = n.min((k.0 - at) as usize);
+                }
+            }
             if let Some(e) = events.peek() {
                 n = n.min(e.0 as usize - i);
             }

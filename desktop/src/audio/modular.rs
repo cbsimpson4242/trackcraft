@@ -42,7 +42,7 @@ mod tap;
 mod tests;
 /// A lane of a held note that moves.
 pub use super::notes::Touch as Move;
-pub use engine::{Engine, Said, Saying, Touch};
+pub use engine::{Engine, Keys, Said, Saying, Touch};
 pub use factory::{effect as preset_is_effect, notes as preset_is_notes, PRESETS};
 #[cfg(test)]
 use kinds::Info;
@@ -93,6 +93,10 @@ pub struct Node {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample: Option<Sample>,
+    /// Takes root and scale from the key of the project, for the modules that
+    /// have any.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub tonal: bool,
 }
 impl Node {
     pub fn new(kind: Kind) -> Self {
@@ -104,6 +108,7 @@ impl Node {
             at: None,
             name: String::new(),
             sample: None,
+            tonal: false,
         }
     }
     pub fn title(&self) -> &str {
@@ -263,7 +268,8 @@ impl Patch {
                 n.at.is_none_or(|p| p.iter().all(|v| limit.contains(v)))
                     && n.name.chars().count() <= MAX_NAME
                     && !n.name.contains(char::is_control)
-                    && (n.sample.is_none() || n.kind.records()),
+                    && (n.sample.is_none() || n.kind.records())
+                    && (!n.tonal || n.kind.tonal()),
                 "{} cannot be shown",
                 n.kind.name()
             );

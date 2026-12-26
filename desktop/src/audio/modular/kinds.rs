@@ -179,25 +179,21 @@ pub const TABLES: &[&str] = &[
     "Comb",
     "Growl",
 ];
-pub const SCALES: &[&str] = &[
-    "Chromatic",
-    "Major",
-    "Minor",
-    "Harm minor",
-    "Dorian",
-    "Phrygian",
-    "Lydian",
-    "Mixolydian",
-    "Major penta",
-    "Minor penta",
-    "Blues",
-    "Whole tone",
-    "Octaves",
-    "Fifths",
-];
-pub const ROOTS: &[&str] = &[
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
+/// Scales of the Scale module by their places in the table that everything
+/// shares. Its settings are kept as numbers and automated, so the list stays
+/// as it is: a module that follows the project's key knows all the others.
+pub(super) const PLACES: [usize; 12] = [13, 0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12];
+pub const SCALES: [&str; 14] = {
+    let mut out = [""; 14];
+    let mut i = 0;
+    while i < PLACES.len() {
+        out[i] = crate::session::key::SHORT[PLACES[i]];
+        i += 1;
+    }
+    (out[12], out[13]) = ("Octaves", "Fifths");
+    out
+};
+pub const ROOTS: &[&str] = &crate::session::key::SHARPS;
 pub const RELATIONS: &[&str] = &["Above", "At least", "Below", "At most", "Equal", "Unequal"];
 
 const NOTE_PITCH: Port = pitch("Pitch").or(Normal::Pitch);
@@ -833,7 +829,7 @@ kinds! {
         [lin("Semitones", -48., 48., 12., Semitones), lin("Cents", -100., 100., 0., Cents)];
     Scale "Scale" Pitch "Moves a pitch to the nearest note of a scale"
         [NOTE_PITCH] [pitch("Pitch")]
-        [choice("Root", ROOTS), choice("Scale", SCALES)];
+        [choice("Root", ROOTS), choice("Scale", &SCALES)];
     Ratio "Ratio" Pitch "A harmonic of the pitch, or a fraction of one"
         [NOTE_PITCH] [pitch("Pitch")]
         [lin("Times", 1., 64., 2., Whole), lin("Over", 1., 64., 1., Whole)];
@@ -1711,6 +1707,10 @@ impl Kind {
             Kind::DrawnLfo | Kind::DrawnEnv => 6,
             _ => return None,
         })
+    }
+    /// Has a root, and may take that of the project with its scale.
+    pub fn tonal(self) -> bool {
+        matches!(self, Kind::Scale | Kind::NotePick | Kind::RatioSnap)
     }
     /// Can hold a recording.
     pub fn records(self) -> bool {

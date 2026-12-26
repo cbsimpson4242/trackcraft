@@ -24,7 +24,12 @@ pub(super) const MAP: &[Spec] = &[
     to("A# to", 10),
     to("B to", 11),
     choice("Octave", &["Nearest", "Same"]),
+    choice("Counts from", &["C", "Project key"]),
 ];
+/// The map lies on the root of the project's key instead of C, and a tuning
+/// has its root there.
+pub(super) const MAP_FOLLOW: usize = 13;
+pub(super) const FOLLOW: usize = 16;
 
 /// Settings before the twelve notes.
 pub const NOTES: usize = 4;
@@ -61,6 +66,7 @@ pub(super) const RETUNE: &[Spec] = &[
     cents("Root + 9"),
     cents("Root + 10"),
     cents("Root + 11"),
+    choice("Root from", FROM),
 ];
 /// Pitches above the root as fractions, for the tunings that have them. The
 /// others follow from the size of their fifths.
@@ -179,7 +185,24 @@ impl ScaleFile {
 
 /// Thousandths of a cent above the lowest key at which a key sounds.
 pub fn pitch_of(d: &Device, key: u8) -> i64 {
-    Plain::new(d).at(key)
+    pitch_from(d, key, None)
+}
+/// The same with a root from elsewhere in place of the one in the settings.
+pub fn pitch_from(d: &Device, key: u8, root: Option<u8>) -> i64 {
+    let mut plain = Plain::new(d);
+    if let Some(root) = root {
+        plain.root = near(root.into());
+    }
+    plain.at(key)
+}
+/// The root next to middle C.
+fn near(root: i64) -> i64 {
+    60 + root - if root > 6 { 12 } else { 0 }
+}
+/// The root of the project's key, if a map or a tuning lies there.
+pub fn root_of(d: &Device, key: Option<key::Key>) -> Option<u8> {
+    let follows = matches!(d.kind, Kind::NoteMap | Kind::Retune) && more::follows(d);
+    key.filter(|_| follows).map(|k| k.root)
 }
 /// What a tuning says about each of the twelve notes above its root, in
 /// tenths of a cent. Other scales have no such values.
@@ -190,7 +213,7 @@ pub fn twelve(d: &Device) -> Option<[i16; 12]> {
         _ => None,
     }
 }
-struct Plain {
+pub(super) struct Plain {
     root: i64,
     amount: i64,
     all: i64,
@@ -227,7 +250,7 @@ impl Plain {
         }
         Self {
             // The root next to middle C keeps its pitch.
-            root: 60 + d.get(1) as i64 - if d.get(1) > 6 { 12 } else { 0 },
+            root: near(d.get(1).into()),
             amount: d.get(2) as i64,
             all: d.get(3) as i64 * 100,
             steps,
@@ -244,10 +267,14 @@ impl Plain {
 }
 
 pub(super) enum Tuning {
-    Map([i16; 12], bool),
+    /// Where notes go, whether they stay in their octave, and whether the map
+    /// follows the project.
+    Map([i16; 12], bool, bool),
     Retune {
-        /// For each key the pitch in thousandths of a cent.
-        keys: Box<[i64; 128]>,
+        plain: Plain,
+        /// The root of the settings, if it is not the one of the project.
+        own: i64,
+        follow: bool,
         /// Notes that sound now, with the keys they were given.
         given: Vec<(u64, u8)>,
     },
@@ -255,20 +282,28 @@ pub(super) enum Tuning {
 impl Tuning {
     pub fn new(m: &Make) -> Self {
         if m.d.kind == Kind::NoteMap {
-            return Self::Map(std::array::from_fn(|i| m.d.get(i)), m.on(12));
+            let to = std::array::from_fn(|i| m.d.get(i));
+            return Self::Map(to, m.on(12), m.on(MAP_FOLLOW));
         }
         let plain = Plain::new(m.d);
         Self::Retune {
-            keys: Box::new(std::array::from_fn(|k| plain.at(k as u8))),
+            own: plain.root,
+            follow: m.on(FOLLOW),
+            plain,
             given: Vec::with_capacity(HELD),
         }
     }
 }
 impl Extra for Tuning {
-    fn take(&mut self, mut e: Event, _: &Now, out: &mut Vec<Event>) {
+    fn take(&mut self, mut e: Event, now: &Now, out: &mut Vec<Event>) {
         match self {
-            Self::Map(to, same) if e.act == Act::On => {
-                let (key, class) = (e.key as i32, e.key as i32 % 12);
+            Self::Map(to, same, follow) if e.act == Act::On => {
+                let root = now
+                    .key(e.at)
+                    .filter(|_| *follow)
+                    .map_or(0, |k| k.root as i32);
+                let key = e.key as i32;
+                let class = (key - root).rem_euclid(12);
                 let to = to[class as usize] as i32;
                 if to == 12 {
                     return;
@@ -283,8 +318,15 @@ impl Extra for Tuning {
                     out.push(Event { key, ..e });
                 }
             }
-            Self::Retune { keys, given } if e.act == Act::On => {
-                let pitch = keys[e.key as usize & 127];
+            Self::Retune {
+                plain,
+                own,
+                follow,
+                given,
+            } if e.act == Act::On => {
+                let of = now.key(e.at).filter(|_| *follow);
+                plain.root = of.map_or(*own, |k| self::near(k.root.into()));
+                let pitch = plain.at(e.key & 127);
                 let near = (pitch + 50_000).div_euclid(100_000);
                 // An instrument has one voice for a key. Where two pitches lie
                 // next to one key, the second one gets a neighbour's.

@@ -1281,6 +1281,7 @@ fn canvas(r: &mut Rows) {
     r.add("patch.add", &["A", "Insert"], "Add module", "Search all modules and add one to the patch", P(Nodes::Add)).loose(SHIFT);
     r.add("patch.insert", &["I"], "Put module into cable", "Search a module and put it into the picked cable, or the cable of this port", P(Nodes::Insert)).loose(SHIFT);
     r.add("patch.swap", &["Q"], "Swap module", "Put another module in the place of this one and keep its cables", P(Nodes::Swap)).loose(SHIFT);
+    r.add("patch.follow-key", &["K"], "Follow key of project", "Let the modules with a scale take root and scale from the project, or have their own", P(Nodes::Tonal)).loose(SHIFT);
     r.add("patch.text", &["E"], "Write text on canvas", "Add a text to the canvas", P(Nodes::Write)).loose(SHIFT);
     r.add("patch.frame", &["D"], "Frame nodes", "Put a coloured frame around the chosen nodes. It moves them along", P(Nodes::Frame)).loose(SHIFT);
     r.add("patch.next-mark", &["U"], "Next text or frame", "Go through the texts and frames of the canvas", P(Nodes::Mark(1)));

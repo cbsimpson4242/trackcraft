@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Moves notes into the chord that is held on another track, or on a MIDI
-//! channel of the same one.
+//! Moves notes into the chord that is held on another track or on a MIDI
+//! channel of the same one, or into the key of the project.
 //!
 //! In a song the chords of the other track are read from its notes, with their
 //! effects, wherever the timeline is. No audio and no other thread is involved,
@@ -10,12 +10,19 @@ use super::{more::*, *};
 
 pub(super) const TRACK: usize = 1;
 pub(super) const SPECS: &[Spec] = &[
-    choice("Chord from", &["Track", "MIDI channel"]),
+    choice("Chord from", &["Track", "MIDI channel", "Project key"]),
     spec("Track", (0, i16::MAX), 0, 1, Show::Named("None")),
     spec("Channel", (1, 16), 16, 1, Show::Number),
     choice("Move", &["Nearest", "Up", "Down"]),
-    choice("No chord", &["Last chord", "Play as is", "Silent"]),
+    choice(
+        "No chord",
+        &["Last chord", "Play as is", "Silent", "Project key"],
+    ),
+    choice("Key gives", &["All notes", "Triad", "Seventh"]),
 ];
+/// The key of the project says the chord, always or where there is none.
+pub(super) const KEY: i16 = 2;
+pub(super) const STAY: i16 = 3;
 /// The identity of the track a device listens to, if it does.
 pub fn source(d: &Device) -> Option<u16> {
     let track = d.kind == Kind::ChordFit && d.get(0) == 0 && d.get(TRACK) > 0;
@@ -27,6 +34,9 @@ pub(super) struct ChordFit {
     channel: Option<u8>,
     way: i16,
     without: i16,
+    /// Takes the chord from the key, and so many notes of it. Zero for all.
+    key: bool,
+    notes: usize,
     held: Vec<(u64, u8)>,
     list: Vec<(Time, u16)>,
     last: u16,
@@ -34,7 +44,9 @@ pub(super) struct ChordFit {
 impl ChordFit {
     pub fn new(m: &Make) -> Self {
         Self {
-            channel: m.on(0).then(|| m.d.get(2) as u8 - 1),
+            channel: (m.d.get(0) == 1).then(|| m.d.get(2) as u8 - 1),
+            key: m.d.get(0) == KEY,
+            notes: [0, 3, 4][m.d.get(5) as usize],
             way: m.d.get(3),
             without: m.d.get(4),
             held: Vec::with_capacity(HELD),
@@ -87,8 +99,21 @@ impl Extra for ChordFit {
                     }
                     return;
                 }
-                let chord = self.chord(e.at + now.grid, now);
-                if chord == 0 {
+                let of = |key: key::Key| match self.notes {
+                    0 => key.classes(),
+                    n => key.chord(n),
+                };
+                let chord = match self.key {
+                    true => now.key(e.at).map_or(0, of),
+                    false => match self.chord(e.at + now.grid, now) {
+                        0 if self.without == STAY => now.key(e.at).map_or(0, |k| k.classes()),
+                        chord => chord,
+                    },
+                };
+                // Every note belongs to a project without a key.
+                if chord == 0 && self.key {
+                    out.push(e);
+                } else if chord == 0 {
                     if self.without != 2 {
                         out.push(e);
                     }

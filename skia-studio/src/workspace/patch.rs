@@ -8,9 +8,9 @@ use crate::{
         self, Cable, Family, Kind, Node, Normal, Patch, Signal, Unit, POINT, STEP_HEAD, TRACE,
     },
     studio::patch::{
-        along, curve, describe as tell, has_meter, knob_text, macros, mark_text, places, setting,
-        shape, shown_of, At, Canvas, End, Grab, Home, Key, Loose, Mark, Part, Popup, Spot, GRID,
-        HEAD as TITLE, SETTINGS,
+        along, curve, describe as tell, given, has_meter, knob_text, macros, mark_text, places,
+        setting, shape, shown_of, At, Canvas, End, Grab, Home, Key, Loose, Mark, Part, Popup, Spot,
+        GRID, HEAD as TITLE, SETTINGS,
     },
 };
 
@@ -25,7 +25,7 @@ const READ: f32 = 0.55;
 const PLAIN: f32 = 0.34;
 
 /// Key list, shown over the canvas. Gestures of the pointer come last.
-const KEYS: [roll::Line; 54] = [
+const KEYS: [roll::Line; 55] = [
     (&["patch.add"], "Add a module"),
     (
         &["patch.left", "patch.right", "patch.up", "patch.down"],
@@ -82,6 +82,7 @@ const KEYS: [roll::Line; 54] = [
     (&["patch.record"], "Recording of a Sample"),
     (&["patch.insert"], "Put a module into a cable"),
     (&["patch.swap"], "Another module, same cables"),
+    (&["patch.follow-key"], "Scale from the project's key"),
     (&["patch.text"], "Write a text"),
     (&["patch.frame"], "Frame the chosen nodes"),
     (
@@ -169,12 +170,17 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
 
 fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32) {
     let mut at = x;
+    // Only while the focus is on a module that has a scale.
+    let focus = v.patch.focus.and_then(|id| p.node(id));
+    let tonal = focus.filter(|n| n.kind.tonal());
+    let follows = tonal.is_some_and(|n| n.tonal);
     for (key, label, lit) in [
         (Key::Add, "Add module", false),
         (Key::Load, "Patches", false),
         (Key::Save, "Save", false),
         (Key::Write, "Text", false),
         (Key::Frame, "Frame", false),
+        (Key::Tonal, "Project key", follows),
         (Key::Fit, "Fit", false),
         (Key::Full, "Whole window", v.patch.full),
         (Key::List, "List", false),
@@ -188,6 +194,9 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32) {
             v.patch.home != Home::Track,
         ),
     ] {
+        if key == Key::Tonal && tonal.is_none() {
+            continue;
+        }
         let a = Action::Patch(Part::Do(key));
         // Room for the letter that it has now. Longer keys are in the hint.
         let letter = commands::key_of(v, a);
@@ -813,6 +822,10 @@ fn recording(d: &mut Draw<'_>, n: &Node, (x, y, w, h): (f32, f32, f32, f32), z: 
 }
 /// A setting in words. A sidechain names its track.
 fn value(v: &View<'_>, n: &Node, k: usize) -> String {
+    if given(n, k) {
+        // Short, as the keys are narrow.
+        return "Key".into();
+    }
     if n.kind == Kind::Sidechain && k == 0 && n.params[0] > 0. {
         let mut all = v.session.tracks.iter();
         let heard = all.find(|t| t.lane.routing.id as f32 == n.params[0]);

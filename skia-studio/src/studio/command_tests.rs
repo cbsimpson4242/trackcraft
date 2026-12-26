@@ -603,6 +603,7 @@ fn later(id: &str) -> bool {
         "patch.swap",
         "patch.text",
         "patch.frame",
+        "patch.follow-key",
         "patch.next-mark",
         "patch.previous-mark",
         "patch.home",

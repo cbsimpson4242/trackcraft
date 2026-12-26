@@ -4,8 +4,8 @@
 use super::*;
 use crate::{
     session::notefx::{
-        bend_of, hits, pitch_of, steps, Device as Note, Hit, Kind, Step, LONG, PPQ_TIME, RATES,
-        STEPS, SUB,
+        bend_of, hits, pitch_from, root_of, steps, Hit, Kind, Step, LONG, PPQ_TIME, RATES, STEPS,
+        SUB,
     },
     studio::NoteDevice,
 };
@@ -52,8 +52,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, n: &NoteDevice<'_>, w: f32, y
         Kind::Reflect => room(d, n, area, accent),
         Kind::Quantize => grid(d, n, area, accent),
         Kind::StepPlayer => pattern(d, n, area, accent),
-        Kind::NoteMap => map(d, n.device, area, accent),
-        Kind::Retune => tuning(d, n.device, area, accent),
+        Kind::NoteMap => map(d, n, area, accent),
+        Kind::Retune => tuning(d, n, area, accent),
         _ => copies(d, n, area, accent),
     }
     d.restore();
@@ -274,11 +274,13 @@ fn pattern(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, accent: u32
 const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
-fn map(d: &mut Draw<'_>, n: &Note, (x, y, w, h): Area, accent: u32) {
+fn map(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, accent: u32) {
+    let (root, n) = (root_of(n.device, n.key).unwrap_or(0), n.device);
     let each = w / 12.;
     let at = |i: usize| x + each * (i as f32 + 0.5);
     let (top, low) = (y + 10., y + h - 12.);
-    for (i, name) in NAMES.iter().enumerate() {
+    for i in 0..12 {
+        let name = NAMES[(i + root as usize) % 12];
         let to = n.get(i) as usize;
         if to < 12 {
             let own = to == i;
@@ -301,11 +303,13 @@ fn map(d: &mut Draw<'_>, n: &Note, (x, y, w, h): Area, accent: u32) {
 }
 
 /// How far each key of an octave is from its equal place.
-fn tuning(d: &mut Draw<'_>, n: &Note, (x, y, w, h): Area, accent: u32) {
-    let root = 60 + n.get(1) as i32 - if n.get(1) > 6 { 12 } else { 0 };
+fn tuning(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, accent: u32) {
+    let (own, n) = (root_of(n.device, n.key), n.device);
+    let root = own.map_or(n.get(1) as i32, i32::from);
+    let root = 60 + root - if root > 6 { 12 } else { 0 };
     let off = |i: i32| {
         let key = (root + i).clamp(0, 127) as u8;
-        (pitch_of(n, key) - key as i64 * 100_000) as f32 / 1000.
+        (pitch_from(n, key, own) - key as i64 * 100_000) as f32 / 1000.
     };
     let all: Vec<f32> = (0..=12).map(off).collect();
     let most = all.iter().fold(20f32, |a, c| a.max(c.abs())) * 1.15;

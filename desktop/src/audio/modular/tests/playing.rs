@@ -514,3 +514,79 @@ fn curves_of_notes_move_voices_smoothly_and_alike_in_any_block() {
     });
     assert_eq!(taken, 0);
 }
+
+/// Modules with a scale can take that of the project, which changes on its very
+/// frame however the host cuts its blocks. A key is one for all of them.
+#[test]
+fn modules_follow_the_key_of_the_project_to_the_frame() {
+    use crate::session::key::{Key, Tonal};
+    let mut tonal = Tonal::default();
+    tonal.set(0, Some(Key::new(0, 0)));
+    tonal.change(1003, Some(Key::new(3, 1))).unwrap();
+    tonal.change(2500, None).unwrap();
+    let play = |kind: Kind, own: bool, sizes: &[usize]| -> Vec<f32> {
+        let mut p = Patch {
+            enabled: true,
+            ..Patch::default()
+        };
+        for k in [Kind::Constant, kind, Kind::Output] {
+            p.add(Node::new(k)).unwrap();
+        }
+        // Between E and F: E in C major, F in E flat minor.
+        p.nodes[0].params[0] = 4.4 / 12.;
+        p.nodes[1].tonal = !own;
+        for (from, to, amount) in [(0, 1, 1.), (1, 2, 0.5)] {
+            p.connect(Cable {
+                from,
+                output: 0,
+                to,
+                input: 0,
+                amount,
+            })
+            .unwrap();
+        }
+        assert_eq!(Patch::from_json(&p.to_json().unwrap()).unwrap(), p);
+        let mut e = Engine::new(&p, 120).unwrap();
+        e.keyed(tonal.line());
+        let (mut out, mut at) = (vec![], 0);
+        let mut sizes = sizes.iter().cycle();
+        while out.len() < 8000 {
+            let mut x = vec![0.; sizes.next().unwrap() * 2];
+            e.process(&mut x, &[], at);
+            at += x.len() as u64 / 2;
+            out.extend(x);
+        }
+        out.truncate(8000);
+        out
+    };
+    let scale = |out: &[f32], frame: usize| out[frame * 2] / out[0];
+    for kind in [Kind::Scale, Kind::NotePick] {
+        let all = play(kind, false, &[256]);
+        assert!(all[0] > 0.);
+        // E, then F, and at last the nearest of all notes.
+        assert_eq!(scale(&all, 1002), 1.);
+        assert!((scale(&all, 1003) - 5. / 4.).abs() < 1e-4, "{kind:?}");
+        assert!((scale(&all, 2600) - 1.).abs() < 1e-4);
+        assert_eq!(play(kind, false, &[1, 77, 512, 33]), all);
+        // Without the switch it has notes of its own.
+        let own = play(kind, true, &[256]);
+        assert!((scale(&own, 1003) - 1.).abs() < 1e-6);
+    }
+    // Pure ratios stand on the root of the key.
+    let pure = play(Kind::RatioSnap, false, &[256]);
+    let ratio = (3. / 12. + (9f32 / 8.).log2()) / (5f32 / 4.).log2();
+    assert!(
+        (scale(&pure, 1500) - ratio).abs() < 1e-4,
+        "{}",
+        scale(&pure, 1500)
+    );
+    // What has no scale cannot follow one, and nothing is said about it.
+    let mut odd = Node::new(Kind::Saw);
+    assert!(!serde_json::to_string(&odd).unwrap().contains("tonal"));
+    odd.tonal = true;
+    let p = Patch {
+        nodes: vec![odd],
+        ..Patch::default()
+    };
+    assert!(!p.valid());
+}
