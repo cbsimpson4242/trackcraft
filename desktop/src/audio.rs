@@ -39,7 +39,7 @@ const BLOCK: usize = 256;
 type Frame = [f32; 2];
 
 #[cfg(test)]
-mod device_tests;
+pub(crate) mod device_tests;
 #[cfg(test)]
 mod launch_tests;
 #[cfg(test)]

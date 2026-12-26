@@ -208,7 +208,7 @@ pub struct Bank {
 const ROOM: f32 = 0.583;
 impl Bank {
     /// From the strengths of sine and cosine harmonics, the first at index 1.
-    fn new(sines: &[f64], cosines: &[f64], normal: bool) -> Self {
+    pub fn new(sines: &[f64], cosines: &[f64], normal: bool) -> Self {
         let most = sines.len() - 1;
         let mut tops = vec![];
         let mut top = 1.;

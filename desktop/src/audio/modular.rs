@@ -17,7 +17,8 @@
 //!
 //! A loop needs a "Loop in" and "Loop out" pair, or the first release's Delay,
 //! somewhere along it. The nodes of a loop take turns frame by frame, so its
-//! delay is exactly one sample and results never depend on block size.
+//! delay is exactly one sample and results never depend on block size. "Line
+//! in" and "Line out" close longer loops in the same way.
 #![allow(dead_code, unused_imports)] // Classic loads patches but does not edit them.
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -32,20 +33,23 @@ mod factory;
 mod kinds;
 #[cfg(test)]
 mod legacy;
+mod remarks;
 mod run;
 mod sample;
 mod spec;
 mod tap;
 #[cfg(test)]
 mod tests;
-pub use engine::{Engine, Touch};
-pub use factory::{effect as preset_is_effect, PRESETS};
+pub use engine::{Engine, Said, Saying, Touch};
+pub use factory::{effect as preset_is_effect, notes as preset_is_notes, PRESETS};
 #[cfg(test)]
 use kinds::Info;
-pub use kinds::{Family, Kind, Normal, Port, Signal, STEPS, STEP_HEAD};
+pub use kinds::{Family, Kind, Normal, Port, Signal, POINT, POINTS, STEPS, STEP_HEAD};
+pub use remarks::{Frame as Region, Note as Remark, MAX_REMARKS, MAX_TEXT};
+pub use run::curve;
 pub use sample::{Sample, MAX_SECONDS};
-pub use spec::{Spec, Unit};
-pub use tap::{Tap, Trace, TRACE};
+pub use spec::{key_name, Spec, Unit};
+pub use tap::{spectrum, Picture, Tap, Trace, PICTURES, TRACE, WIDE};
 
 pub const MAX_NODES: usize = 512;
 pub const MAX_CABLES: usize = 2048;
@@ -66,7 +70,8 @@ pub const MAX_NAME: usize = 24;
 pub const MAX_PLACE: i16 = 8000;
 const MAX_INS: usize = 9;
 const MAX_OUTS: usize = 8;
-const MAX_PARAMS: usize = STEP_HEAD + STEPS;
+/// The longest settings are those of a drawn curve.
+const MAX_PARAMS: usize = 6 + 1 + POINTS * POINT;
 const MAX_FILE: usize = 32 << 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -164,6 +169,11 @@ pub struct Patch {
     /// Pages of remote controls, where they are not the usual ones.
     #[serde(skip_serializing_if = "crate::session::control::Book::is_empty")]
     pub remotes: crate::session::control::Book,
+    /// Text on the canvas, and coloured frames around parts of it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub remarks: Vec<Remark>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<Region>,
 }
 fn is_default<T: Default + PartialEq>(x: &T) -> bool {
     *x == T::default()
@@ -185,6 +195,8 @@ impl Default for Patch {
             detune: 0.,
             spread: 0.,
             remotes: Default::default(),
+            remarks: vec![],
+            regions: vec![],
         }
     }
 }
@@ -218,6 +230,7 @@ impl Patch {
             "Voice settings are out of range"
         );
         ensure!(self.remotes.valid(), "Remote controls are out of range");
+        self.check_remarks()?;
         ensure!(
             (1..=MAX_STACK).contains(&self.stack) && self.slots() <= MAX_SLOTS,
             "Voices times stack may reach {MAX_SLOTS}"
@@ -248,7 +261,7 @@ impl Patch {
                 n.at.is_none_or(|p| p.iter().all(|v| limit.contains(v)))
                     && n.name.chars().count() <= MAX_NAME
                     && !n.name.contains(char::is_control)
-                    && (n.sample.is_none() || n.kind == Kind::Sample),
+                    && (n.sample.is_none() || n.kind.records()),
                 "{} cannot be shown",
                 n.kind.name()
             );
@@ -271,7 +284,7 @@ impl Patch {
             ensure!(seen.insert(c.ends()), "These two are already connected");
         }
         let plan = self.plan().context(
-            "A loop needs a delay somewhere along it. Use Loop in and Loop out for one sample",
+            "A loop needs a delay somewhere along it. Use Loop in and Loop out for one sample, or Line in and Line out for more",
         )?;
         ensure!(
             engine::memory(self, &self.voices_of(&plan)) <= MAX_MEMORY,
@@ -314,7 +327,8 @@ impl Patch {
         }
         // The first node in the list that has all its inputs comes next. Loop
         // ends lead, as they have to be read before their partners write.
-        let rank = |i: usize| Reverse((self.nodes[i].kind != Kind::Return, i));
+        let leads = |k: Kind| k == Kind::Return || k.reads().is_some();
+        let rank = |i: usize| Reverse((!leads(self.nodes[i].kind), i));
         let mut ready: BinaryHeap<_> = (0..count).filter(|&i| waits[i] == 0).map(rank).collect();
         let mut delays = (0..count).filter(|&i| self.nodes[i].kind == Kind::Delay);
         let mut place = vec![usize::MAX; count];
@@ -358,6 +372,24 @@ impl Patch {
                 }
             }
         }
+        // Line outs and Take outs take turns with what they read. Of several
+        // writers with one number the first counts.
+        for (to, r) in self.nodes.iter().enumerate() {
+            let Some(writer) = r.kind.reads() else {
+                continue;
+            };
+            let same = |n: &Node| n.kind == writer && n.params[0] == r.params[0];
+            if let Some(from) = self.nodes.iter().position(same) {
+                links.push(Link {
+                    from,
+                    to,
+                    output: 0,
+                    input: r.kind.info().ins.len(),
+                    amount: 0.,
+                    late: true,
+                });
+            }
+        }
         Some(Plan { links, order })
     }
     /// By position, whether each node runs once per voice.
@@ -380,7 +412,9 @@ impl Patch {
                             _ => false,
                         }
                 };
-                !n.kind.single() && (n.kind.voice() || ins.any(normal))
+                // Read by a phase, a recording needs no note.
+                let led = n.kind == Kind::TakeOut && patched[i] & 4 != 0;
+                !n.kind.single() && (n.kind.voice() || !led && ins.any(normal))
             })
             .collect();
         // Once for all, and again for as long as a loop passes it on.
@@ -411,6 +445,12 @@ impl Patch {
                 self.index_of(c.to)
                     .is_some_and(|i| self.nodes[i].kind == Kind::Output)
             })
+    }
+
+    /// As a note effect, the patch replaces the notes that come in. Until it
+    /// sends anything there is nothing to replace them with.
+    pub fn speaks(&self) -> bool {
+        self.enabled && self.nodes.iter().any(|n| n.on && n.kind.speaks())
     }
 
     pub fn index_of(&self, id: u16) -> Option<usize> {
@@ -489,7 +529,10 @@ impl Patch {
             feeds[l.to].push(l.from);
         }
         let mut keep = vec![false; self.nodes.len()];
-        let output = |i: &usize| self.nodes[*i].kind == Kind::Output;
+        let output = |i: &usize| {
+            let kind = self.nodes[*i].kind;
+            kind == Kind::Output || kind.speaks()
+        };
         let mut next: Vec<usize> = (0..self.nodes.len()).filter(output).collect();
         while let Some(i) = next.pop() {
             if !std::mem::replace(&mut keep[i], true) {
@@ -516,6 +559,8 @@ impl Patch {
             nodes: vec![],
             cables: vec![],
             retired: 0,
+            remarks: vec![],
+            regions: vec![],
             ..self.clone()
         };
         let kept = self.nodes.iter().filter(|n| ids.contains(&n.id));
@@ -547,6 +592,7 @@ impl Patch {
                 ..*c
             });
         }
+        next.join_remarks(piece, by);
         next.check()?;
         *self = next;
         Ok(new)
@@ -570,6 +616,11 @@ impl Patch {
             && self.nodes.len() == other.nodes.len()
             && self.nodes.iter().zip(&other.nodes).all(same)
     }
+    /// Which of the large pictures a node writes, if one is left for it.
+    pub fn picture(&self, id: u16) -> Option<usize> {
+        let mut all = self.nodes.iter().filter(|n| n.kind.pictured() > 0);
+        all.position(|n| n.id == id).filter(|k| *k < PICTURES)
+    }
     /// How many nodes come before each one on the longest way there, with
     /// sources close to what hears them. For laying a patch out.
     pub fn depths(&self) -> Vec<usize> {
@@ -592,6 +643,26 @@ impl Patch {
         out
     }
 
+    /// What a new note effect starts from: notes pass as they are.
+    pub fn notes() -> Self {
+        let mut p = Self {
+            enabled: true,
+            voices: 16,
+            nodes: vec![Node::new(Kind::NoteIn), Node::new(Kind::NoteOut)],
+            ..Self::default()
+        };
+        p.nodes[1].id = 1;
+        p.cables = (0..8)
+            .map(|k| Cable {
+                from: 0,
+                output: k,
+                to: 1,
+                input: k,
+                amount: 1.,
+            })
+            .collect();
+        p
+    }
     /// Factory patch by position in `PRESETS`; anything else is empty.
     pub fn preset(i: usize) -> Self {
         factory::preset(i)

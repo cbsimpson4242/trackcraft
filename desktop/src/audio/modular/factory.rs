@@ -4,7 +4,7 @@
 use super::*;
 
 /// Instruments and effects by their position, which never changes.
-pub const PRESETS: [&str; 31] = [
+pub const PRESETS: [&str; 41] = [
     "Poly saw",
     "FM keys",
     "Mono bass",
@@ -36,10 +36,24 @@ pub const PRESETS: [&str; 31] = [
     "Slow phaser",
     "Worn tape",
     "Tuned combs",
+    "Drawn glass",
+    "Sync growl",
+    "Struck wood",
+    "Warped keys",
+    "Shifted echo",
+    "Three colours",
+    "Bar in reverse",
+    "Key wanderer",
+    "Rippling keys",
+    "Moving light",
 ];
 /// Whether a factory patch works on the track's own sound.
 pub fn effect(i: usize) -> bool {
-    (4..8).contains(&i) || i >= 22
+    (4..8).contains(&i) || (22..31).contains(&i) || (35..38).contains(&i)
+}
+/// Whether it is a note effect, which only plays notes for an instrument.
+pub fn notes(i: usize) -> bool {
+    (38..PRESETS.len()).contains(&i)
 }
 
 /// Builds a patch by the names of settings and ports.
@@ -97,8 +111,255 @@ pub(super) fn preset(i: usize) -> Patch {
     match i {
         0..8 => first(i),
         8..22 => instrument(i),
-        _ => work(i),
+        22..31 => work(i),
+        _ => second(i),
     }
+}
+
+/// Patches that show the second part of the modules.
+fn second(i: usize) -> Patch {
+    use Kind::*;
+    let mut b = Build::new(8);
+    // The points of a drawn curve.
+    let draw = |b: &mut Build, id: u16, points: &[[f32; POINT]]| {
+        let n = &mut b.0.nodes[id as usize];
+        if let Some(from) = n.kind.drawn() {
+            n.params[from] = points.len() as f32;
+            for (k, q) in points.iter().enumerate() {
+                n.params[from + 1 + k * POINT..][..POINT].copy_from_slice(q);
+            }
+        }
+    };
+    match i {
+        31 => {
+            let wave = b.node(DrawnWave, &[("Level", 0.5)]);
+            draw(
+                &mut b,
+                wave,
+                &[
+                    [0., 0., 0.5],
+                    [0.12, 1., 0.],
+                    [0.3, 0.1, -0.4],
+                    [0.5, 0.45, 0.],
+                    [0.62, -0.9, 0.3],
+                    [0.8, -0.2, 0.],
+                    [1., 0., 0.],
+                ],
+            );
+            let env = b.node(
+                DrawnEnv,
+                &[("Length", 2400.), ("Held", 1.), ("Hold at", 4.)],
+            );
+            draw(
+                &mut b,
+                env,
+                &[
+                    [0., 0., 0.],
+                    [0.01, 1., 0.6],
+                    [0.12, 0.55, 0.3],
+                    [0.5, 0.35, 0.5],
+                    [1., 0., 0.],
+                ],
+            );
+            let filter = b.node(WarmLadder, &[("Cutoff", 900.), ("Resonance", 0.2)]);
+            let vca = b.node(Vca, &[]);
+            let wide = b.node(Chorus, &[("Style", 1.), ("Rate", 0.4), ("Mix", 0.4)]);
+            let out = b.node(Output, &[]);
+            b.chain(&[wave, filter, vca, wide, out]);
+            b.wire((env, "Out"), (vca, "Level"), 1.);
+            b.wire((env, "Out"), (filter, "Cutoff"), 2.5);
+        }
+        32 => {
+            b.0.voices = 1;
+            b.0.glide_ms = 60.;
+            let pair = b.node(
+                Duo,
+                &[
+                    ("Tune", -12.),
+                    ("A shape", 2.),
+                    ("B shape", 2.),
+                    ("Sync", 1.),
+                    ("A level", 0.2),
+                    ("B level", 0.6),
+                    ("B offset", 5.),
+                ],
+            );
+            let sweep = b.node(Ad, &[("Attack", 2.), ("Decay", 700.)]);
+            let filter = b.node(
+                PoleMix,
+                &[
+                    ("Cutoff", 700.),
+                    ("Resonance", 0.4),
+                    ("Mode", 10.),
+                    ("Drive", 6.),
+                ],
+            );
+            let bite = b.node(
+                Character,
+                &[("Colour", 1.), ("Drive", 0.25), ("Smooth", 1.)],
+            );
+            let loud = b.node(Adsr, &[("Attack", 3.), ("Sustain", 0.8), ("Release", 120.)]);
+            let vca = b.node(Vca, &[]);
+            let out = b.node(Output, &[("Level", -4.)]);
+            b.chain(&[pair, filter, bite, vca, out]);
+            b.wire((sweep, "Out"), (pair, "B pitch"), 1.8);
+            b.wire((sweep, "Out"), (filter, "Cutoff"), 2.);
+            b.wire((loud, "Out"), (vca, "Level"), 1.);
+        }
+        33 => {
+            let hit = b.node(Burst, &[("Length", 6.), ("Darkness", 0.45), ("Level", 1.)]);
+            let ring = b.node(Comb, &[("Feedback", 0.93), ("Damping", 0.45)]);
+            let body = b.node(PhaseWarp, &[("Way", 4.), ("Warp", 0.2), ("Level", 0.35)]);
+            let velo = b.node(VeloGain, &[]);
+            let gate = b.node(PassGate, &[("Decay", 420.), ("Attack", 0.3)]);
+            let tick = b.node(Trigger, &[("Length", 12.)]);
+            let hold = b.node(GateIn, &[]);
+            let out = b.node(Output, &[("Level", -6.)]);
+            b.chain(&[hit, ring, velo, gate, out]);
+            b.wire((body, "Audio"), (velo, "Audio"), 1.);
+            b.wire((hold, "Gate"), (tick, "Gate"), 1.);
+            b.wire((tick, "Trigger"), (gate, "Level"), 1.);
+        }
+        34 => {
+            let keys = b.node(PhaseWarp, &[("Way", 0.), ("Warp", 0.05), ("Level", 0.55)]);
+            let bright = b.node(Pluck, &[("Decay", 900.)]);
+            let loud = b.node(
+                Adsr,
+                &[
+                    ("Attack", 1.),
+                    ("Decay", 2500.),
+                    ("Sustain", 0.),
+                    ("Release", 160.),
+                ],
+            );
+            let hit = b.node(Velocity, &[("Low", 0.1), ("High", 0.8)]);
+            let vca = b.node(Vca, &[]);
+            let gain = b.node(VeloGain, &[("Amount", 0.7)]);
+            let phase = b.node(Phaser, &[("Mix", 0.35), ("Depth", 0.4)]);
+            let out = b.node(Output, &[]);
+            b.chain(&[keys, vca, gain, phase, out]);
+            b.wire((hit, "Out"), (bright, "Velocity"), 1.);
+            b.wire((bright, "Out"), (keys, "Warp"), 0.9);
+            b.wire((loud, "Out"), (vca, "Level"), 1.);
+        }
+        35 => {
+            // Every echo comes back a little higher and duller.
+            let input = b.node(Input, &[]);
+            let into = b.node(LineIn, &[]);
+            let from = b.node(LineOut, &[("Clock", 1.), ("Length", 0.75)]);
+            let shift = b.node(FreqShift, &[("Range", 1.), ("Shift", 0.18), ("Sides", 0.3)]);
+            let dull = b.node(Slopes, &[("Cutoff", 3500.), ("Slope", 0.)]);
+            let out = b.node(Output, &[]);
+            b.chain(&[input, into]);
+            b.wire((from, "Audio"), (shift, "Audio"), 1.);
+            b.wire((shift, "Up"), (dull, "Audio"), 1.);
+            b.wire((dull, "Audio"), (into, "Audio"), 0.6);
+            b.wire((dull, "Audio"), (out, "Audio"), 0.7);
+            b.wire((input, "Audio"), (out, "Audio"), 1.);
+        }
+        36 => {
+            let input = b.node(Input, &[]);
+            let bands = b.node(ThreeBands, &[("Lower", 180.), ("Upper", 2400.)]);
+            let low = b.node(DiodeClip, &[("Drive", 12.), ("Output", -3.), ("Mix", 0.7)]);
+            let mid = b.node(
+                Character,
+                &[
+                    ("Colour", 0.),
+                    ("Drive", 0.35),
+                    ("Smooth", 1.),
+                    ("Mix", 0.8),
+                ],
+            );
+            let high = b.node(Smear, &[("Centre", 5000.), ("Stages", 16.)]);
+            let mix = b.node(Mixer, &[("Level 2", 0.6), ("Level 3", 0.9)]);
+            let out = b.node(Output, &[("Level", -3.)]);
+            b.wire((input, "Audio"), (bands, "Audio"), 1.);
+            for (band, to, slot) in [
+                ("Low", low, "In 1"),
+                ("Middle", mid, "In 2"),
+                ("High", high, "In 3"),
+            ] {
+                b.wire((bands, band), (to, "Audio"), 1.);
+                b.wire((to, "Audio"), (mix, slot), 1.);
+            }
+            b.chain(&[mix, out]);
+        }
+        37 => {
+            // A bar goes round in the recorder, read against its direction.
+            let input = b.node(Input, &[]);
+            let bar = b.node(BarPhase, &[]);
+            let on = b.node(Constant, &[]);
+            let keep = b.node(Recorder, &[("Mode", 2.), ("Length", 2000.)]);
+            let back = b.node(Reverse, &[]);
+            let play = b.node(TakeOut, &[("Level", 1.)]);
+            let blend = b.node(Blend, &[("Blend", 0.5), ("Law", 1.)]);
+            let out = b.node(Output, &[]);
+            b.wire((input, "Audio"), (keep, "Audio"), 1.);
+            b.wire((on, "Out"), (keep, "Record"), 1.);
+            b.wire((bar, "Phase"), (back, "Phase"), 1.);
+            b.wire((back, "Phase"), (play, "Place"), 1.);
+            b.wire((input, "Audio"), (blend, "A"), 1.);
+            b.wire((play, "Audio"), (blend, "B"), 1.);
+            b.chain(&[blend, out]);
+        }
+        38 => {
+            // Steps through the held keys and rests now and then.
+            let clock = b.node(Clock, &[("Length", 0.25)]);
+            let held = b.node(KeysHeld, &[]);
+            let both = b.node(And, &[]);
+            let some = b.node(Chance, &[("Chance", 0.75)]);
+            let dice = b.node(Dice, &[("Low", -0.5), ("High", 1.5)]);
+            let low = b.node(Add, &[]);
+            let pick = b.node(NotePick, &[("Notes", 1.)]);
+            let loud = b.node(Dice, &[("Low", 0.45), ("High", 1.)]);
+            let out = b.node(NoteOut, &[("Keys", 1.)]);
+            b.wire((clock, "Gate"), (both, "A"), 1.);
+            b.wire((held, "Any"), (both, "B"), 1.);
+            b.wire((both, "Gate"), (some, "Gate"), 1.);
+            b.wire((both, "Gate"), (dice, "Trigger"), 1.);
+            b.wire((both, "Gate"), (loud, "Trigger"), 1.);
+            b.wire((held, "Lowest"), (low, "A"), 1.);
+            b.wire((dice, "Out"), (low, "B"), 1.);
+            b.wire((low, "Out"), (pick, "Pitch"), 1.);
+            b.wire((some, "Gate"), (out, "Gate"), 1.);
+            b.wire((pick, "Pitch"), (out, "Pitch"), 1.);
+            b.wire((loud, "Out"), (out, "Velocity"), 1.);
+        }
+        39 => {
+            // Held keys repeat, and every other hit is an octave up.
+            let note = b.node(NoteIn, &[]);
+            let again = b.node(
+                GateRepeat,
+                &[("Clock", 1.), ("Length", 0.25), ("Width", 0.6)],
+            );
+            let turns = b.node(Turns, &[("Outputs", 3.)]);
+            let up = b.node(PitchSum, &[]);
+            let out = b.node(NoteOut, &[]);
+            b.wire((note, "Gate"), (again, "Gate"), 1.);
+            b.wire((again, "Gate"), (turns, "Trigger"), 1.);
+            b.wire((note, "Pitch"), (up, "In 1"), 1.);
+            b.wire((turns, "Gate 2"), (up, "In 2"), 1.);
+            b.wire((turns, "Gate 3"), (up, "In 3"), 7. / 12.);
+            b.wire((again, "Gate"), (out, "Gate"), 1.);
+            b.wire((up, "Pitch"), (out, "Pitch"), 1.);
+            b.wire((note, "Velocity"), (out, "Velocity"), 1.);
+        }
+        40 => {
+            // Notes pass, and a drawn wave of two bars moves their brightness
+            // and controller 74.
+            let note = b.node(NoteIn, &[]);
+            let out = b.node(NoteOut, &[]);
+            let wave = b.node(DrawnLfo, &[("Clock", 1.), ("Length", 8.), ("Smooth", 40.)]);
+            let send = b.node(ControlOut, &[("CC", 74.), ("Range", 1.)]);
+            for port in ["Gate", "Pitch", "Velocity", "Channel"] {
+                b.wire((note, port), (out, port), 1.);
+            }
+            b.wire((wave, "Out"), (out, "Timbre"), 0.8);
+            b.wire((wave, "Out"), (send, "Value"), 1.);
+        }
+        _ => return Patch::default(),
+    }
+    b.0
 }
 
 fn instrument(i: usize) -> Patch {

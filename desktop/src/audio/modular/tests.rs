@@ -232,7 +232,12 @@ fn factory_patches_are_valid_and_audible() {
     for (i, name) in PRESETS.iter().enumerate() {
         let p = Patch::preset(i);
         p.check().unwrap();
-        assert!(p.active() && p.clone().tidy() == 0, "{name}");
+        assert_eq!(p.clone().tidy(), 0, "{name}");
+        if preset_is_notes(i) {
+            assert!(p.speaks() && !p.active(), "{name}");
+            continue;
+        }
+        assert!(p.active(), "{name}");
         let quiet = play(&p, 48000, &[]);
         assert_eq!(peak(&quiet), 0., "{name}");
         if !preset_is_effect(i) {

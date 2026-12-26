@@ -96,7 +96,8 @@ fn a_project_with_every_device_and_module_is_unchanged() -> Result<()> {
         .collect();
     // All that came after the first ten.
     assert!(sound::Kind::ALL[10..].iter().all(|k| kinds.contains(k)));
-    assert!(s.tracks[2].lane.modular.nodes.len() > modular::Kind::ALL.len());
+    // As many as there were then: the second part begins with this one.
+    assert!(s.tracks[2].lane.modular.nodes.len() > modular::Kind::Trio as usize);
     Ok(())
 }
 #[test]
