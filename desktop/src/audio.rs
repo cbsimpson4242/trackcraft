@@ -39,7 +39,7 @@ const BLOCK: usize = 256;
 type Frame = [f32; 2];
 
 #[cfg(test)]
-mod device_tests;
+pub(crate) mod device_tests;
 #[cfg(test)]
 mod graph_tests;
 #[cfg(test)]
@@ -202,6 +202,15 @@ impl Source {
             m.visit(f);
         }
     }
+}
+
+/// How many settings of the first track modulators move in the engine.
+#[cfg(test)]
+pub(crate) fn swayed(s: &Session) -> Result<usize> {
+    let mut count = 0;
+    let mut g = Graph::new(s, 0, false)?;
+    g.sources[0].visit(&mut |l| count += usize::from(l.sways()));
+    Ok(count)
 }
 
 pub struct Graph {
@@ -545,6 +554,7 @@ impl Graph {
             let mut synth = modular::Engine::wide(&lane.modular, s.bpm, patching::pans(t))?;
             let node = |p: &automation::Param| matches!(p, automation::Param::Node { .. });
             synth.bind(automation::take(&mut lines, node));
+            synth.keyed(s.tonal.line());
             let mut rack = sound::Rack::new(&lane.sound, s.bpm)?;
             rack.bind(lines);
             sources.push(Source {

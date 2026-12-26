@@ -149,6 +149,9 @@ impl Session {
                 (t.lane.sound, t.lane.chain, t.lane.plugin) = (keep, chain, plugin);
                 // Its routing starts over, and so does what its patch hears.
                 t.lane.modular.relisten(|_| 0);
+                if let Some(q) = &mut t.lane.sequence {
+                    q.fx.relisten(|_| 0);
+                }
                 t.lane.modulation.repoint(|_| None, |_| None);
                 self.tracks.push(t);
                 to = self.tracks.len() - 1;
@@ -406,9 +409,12 @@ impl Session {
                 home,
             }
             .lane(l);
-            // Patches listen to tracks, too.
-            l.modular
-                .relisten(|x| track(x).unwrap_or(if home { x } else { 0 }));
+            // Patches and note effects listen to tracks, too.
+            let there = |x| track(x).unwrap_or(if home { x } else { 0 });
+            l.modular.relisten(there);
+            if let Some(q) = &mut l.sequence {
+                q.fx.relisten(there);
+            }
             l.curves.retain_mut(|c| follow_bus(&mut c.param, bus));
             for x in l.modulation.sends().filter(|x| bus(*x).is_none()) {
                 lose(x);

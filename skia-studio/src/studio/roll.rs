@@ -6,12 +6,19 @@
 //! costs the same however many notes it moves. Finishing a gesture or a command
 //! yields one `Edit`, which `studio/midi.rs` renders and commits as one undo step.
 use super::midi::notefx::Change;
-use crate::session::{notefx::Groove, Note, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP};
+use crate::session::{
+    key::Key as ProjectKey, notefx::Groove, Note, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
+};
 use anyhow::{ensure, Context, Result};
 
 #[path = "roll/feel.rs"]
 pub mod feel;
 pub use feel::Way;
+#[path = "roll/fold.rs"]
+pub mod fold;
+#[path = "roll/tools.rs"]
+pub mod tools;
+use tools::{level_of, put_level, Act, Drag};
 
 /// Status line on opening the Notes tab.
 pub const INTRO: &str =
@@ -108,6 +115,8 @@ pub enum Key {
     Effects,
     /// Something in the expression lane.
     Feel(Way),
+    /// Something of the note tools, forwards or back.
+    Desk(Act, i8),
 }
 impl Key {
     /// Steps that build one gesture while their key is held.
@@ -117,6 +126,7 @@ impl Key {
             self,
             Nudge(_) | NudgeFine(_) | Transpose(_) | Length(_) | LengthFine(_) | Velocity(_)
         ) || matches!(self, Feel(way) if way.held())
+            || matches!(self, Desk(act, _) if act.held())
     }
     /// Safe to repeat while the key is held.
     pub fn repeats(self) -> bool {
@@ -133,12 +143,14 @@ impl Key {
                     | Scroll(..)
                     | Feel(Way::Pick(_) | Way::Join(_))
             )
+            || matches!(self, Desk(act, _) if act.repeats())
     }
     /// Allowed while recording or launching scenes.
     pub fn views(self) -> bool {
         use Key::*;
         matches!(self, Zoom(_) | Height(_) | Scroll(..) | Fit | Help)
             || matches!(self, Feel(way) if way.views())
+            || matches!(self, Desk(act, _) if act.views())
     }
 }
 
@@ -147,6 +159,8 @@ impl Key {
 pub enum Part {
     Grid,
     Velocity,
+    /// How fast keys come up.
+    Release,
     /// The expression lane.
     Feel,
     Keys,
@@ -155,6 +169,11 @@ pub enum Part {
     PitchBar,
     /// A held key rather than the pointer.
     Keyboard,
+    /// The page of note tools: where nothing else is, and the names of pages.
+    Panel,
+    Tools(u8),
+    /// Mute of one row of drums.
+    RowMute(u8),
     Do(Key),
 }
 
@@ -191,9 +210,12 @@ pub struct Frame {
     pub area: Area,
     pub start: f64,
     pub span: f64,
-    /// Upper edge as a key number. The first row shows `top - 1`.
+    /// Upper edge as a row number. The first row shows `top - 1`.
     pub top: i32,
     pub row: f32,
+    pub rows: fold::Rows,
+    /// Notes are hits on drums, which only have a beginning.
+    pub drums: bool,
 }
 impl Frame {
     pub fn x(&self, tick: f64) -> f32 {
@@ -204,21 +226,34 @@ impl Frame {
     }
     /// Upper edge of a key's row.
     pub fn y(&self, key: i32) -> f32 {
-        self.area.y + (self.top - 1 - key) as f32 * self.row
+        self.area.y + (self.top - 1 - self.rows.row(key)) as f32 * self.row
     }
     /// Key under `y`. May lie outside 0..128.
     pub fn key(&self, y: f32) -> i32 {
-        self.top - 1 - ((y - self.area.y) / self.row).floor() as i32
+        let row = self.top - 1 - ((y - self.area.y) / self.row).floor() as i32;
+        self.rows.key(row)
+    }
+    /// Half the width of a hit on a drum.
+    pub fn radius(&self) -> f32 {
+        (self.row * 0.42).clamp(3., 8.)
     }
     /// Horizontal position and width of a note as drawn and grabbed.
     pub fn bar(&self, n: &Note) -> (f32, f32) {
         let x = self.x(n.tick as f64);
+        if self.drums {
+            return (x - self.radius(), 2. * self.radius());
+        }
         (x, (self.x((n.tick + n.len) as f64) - x).max(SLIVER))
     }
     /// Keys at least partly in view, lowest first.
     pub fn keys(&self) -> std::ops::Range<i32> {
         let low = self.top - (self.area.h / self.row).ceil() as i32;
-        low.max(0)..self.top.min(128)
+        self.rows.key(low.max(0))..self.rows.key(self.top.min(self.rows.count()) - 1) + 1
+    }
+    /// Those of them that have a row.
+    pub fn lines(&self) -> impl Iterator<Item = i32> {
+        let (seen, rows) = (self.keys(), self.rows);
+        seen.filter(move |k| rows.has(*k as u8))
     }
 }
 /// Height of a velocity bar inside its lane.
@@ -252,6 +287,8 @@ enum Gesture {
         at: usize,
         ticks: i64,
         keys: i32,
+        /// So many notes of the key instead of semitones.
+        steps: bool,
     },
     Size {
         at: usize,
@@ -286,7 +323,13 @@ enum Gesture {
         len: i64,
         floor: u32,
         velocity: i32,
+        /// Notes of the key, before `keys`.
+        steps: i32,
+        /// How fast keys come up.
+        lift: i32,
     },
+    /// One of the note tools.
+    Tool(Drag),
     Keys {
         key: u8,
     },
@@ -307,6 +350,8 @@ struct Held {
     click: Option<(usize, bool)>,
     /// Latest pointer position, reused while the view scrolls beneath it.
     last: (f32, f32),
+    /// Levels are those of keys that come up.
+    lift: bool,
 }
 
 pub struct Roll {
@@ -325,6 +370,9 @@ pub struct Roll {
     /// Key at the middle of the view, so resizing the panel keeps it in place.
     middle: f32,
     row: f32,
+    rows: fold::Rows,
+    /// The note tools and their settings.
+    pub tools: tools::Tools,
     pub grid: u32,
     pub snap: bool,
     /// Defaults for new notes.
@@ -364,6 +412,8 @@ impl Default for Roll {
             span: BAR as f64 / (1. - MARGIN),
             middle: 66.,
             row: ROW,
+            rows: Default::default(),
+            tools: Default::default(),
             grid: STEP,
             snap: true,
             len: STEP,
@@ -484,10 +534,12 @@ impl Roll {
             }
             self.cursor.0 = self.cursor.0.min(self.last_line());
             self.clamp();
+            self.refold();
         } else {
             self.picked = vec![false; notes.len()];
             self.notes = notes;
             self.anchor = None;
+            self.refold();
             self.home();
         }
     }
@@ -502,14 +554,16 @@ impl Roll {
         self.cursor = edit.cursor;
         self.anchor = None;
         self.clamp();
+        self.refold();
     }
     /// Show up to four bars around the middle of the notes.
     fn home(&mut self) {
         let mut keys: Vec<u8> = self.notes.iter().map(|n| n.key).collect();
         keys.sort_unstable();
         let key = keys.get(keys.len() / 2).copied();
-        self.middle = key.map_or(66., |k| k as f32 + 0.5);
-        self.cursor = (0, key.unwrap_or(60));
+        self.middle = self.rows.row(key.map_or(66, i32::from)) as f32;
+        self.middle += if key.is_some() { 0.5 } else { 0. };
+        self.cursor = (0, key.unwrap_or(self.rows.near(60)));
         self.start = 0.;
         self.span = self.ticks.min(BAR * 4) as f64 / (1. - MARGIN);
     }
@@ -524,21 +578,25 @@ impl Roll {
     pub fn frame(&self, area: Area) -> Frame {
         let rows = area.h / self.row;
         let top = (self.middle + rows / 2.).round();
+        let all = self.rows.count() as f32;
         Frame {
             area,
             start: self.start,
             span: self.span,
-            top: top.clamp(rows.floor().min(128.), 128.) as i32,
+            top: top.clamp(rows.floor().min(all), all) as i32,
             row: self.row,
+            rows: self.rows,
+            drums: self.drumming(),
         }
     }
     /// Bring the wanted middle back to what a panel of this height can show.
     fn settle_rows(&mut self, area: Area) {
         let half = area.h / self.row / 2.;
-        self.middle = if half >= 64. {
-            64.
+        let all = self.rows.count() as f32;
+        self.middle = if half >= all / 2. {
+            all / 2.
         } else {
-            self.middle.clamp(half, 128. - half)
+            self.middle.clamp(half, all - half)
         };
     }
     pub fn scroll(&mut self, area: Area, ticks: f64, keys: f32) {
@@ -575,6 +633,7 @@ impl Roll {
         let low = self.notes.iter().map(|n| n.key).min();
         let high = self.notes.iter().map(|n| n.key).max();
         if let (Some(low), Some(high)) = (low, high) {
+            let (low, high) = (self.rows.row(low.into()), self.rows.row(high.into()));
             let rows = (high - low) as f32 + 3.;
             self.row = (area.h / rows).clamp(ROWS.0, ROW);
             self.middle = (low as f32 + high as f32 + 1.) / 2.;
@@ -616,14 +675,17 @@ impl Roll {
     }
     /// Lowest key of the octave at the middle of the view.
     pub fn octave(&self) -> u8 {
-        (self.middle.clamp(0., 127.) as u8) / 12 * 12
+        self.rows.key(self.middle as i32).clamp(0, 127) as u8 / 12 * 12
     }
     pub fn show_octave(&mut self, low: u8) {
-        self.middle = low.min(120) as f32 + 6.;
-        self.cursor.1 = (low + self.cursor.1 % 12).min(127);
+        self.middle = (self.rows.row(low.min(120).into()) + self.rows.row(low.min(120) as i32 + 12))
+            as f32
+            / 2.;
+        self.cursor.1 = self.rows.near((low + self.cursor.1 % 12).min(127));
     }
     fn reveal(&mut self, area: Area) {
-        let (tick, key) = (self.cursor.0 as f64, self.cursor.1 as f32);
+        let row = self.rows.row(self.cursor.1.into());
+        let (tick, key) = (self.cursor.0 as f64, row as f32);
         let step = (self.grid as f64).min(self.span / 2.);
         if tick < self.start {
             self.start = tick - step.min(self.span * 0.1);
@@ -669,7 +731,7 @@ impl Roll {
     pub fn choose(&mut self, i: usize) {
         if let Some(n) = self.notes.get(i) {
             self.cursor = (n.tick, n.key);
-            self.middle = n.key as f32 + 0.5;
+            self.middle = self.rows.row(n.key.into()) as f32 + 0.5;
             if (n.tick as f64) < self.start || n.tick as f64 >= self.start + self.span {
                 self.start = (n.tick / BAR * BAR) as f64;
                 self.clamp();
@@ -706,7 +768,7 @@ impl Roll {
     /// Topmost note under a point. Selected notes lie on top.
     pub fn touch(&self, f: &Frame, x: f32, y: f32) -> Option<(usize, Zone)> {
         let key = f.key(y);
-        let last = f.tick(x + 1.);
+        let last = f.tick(x + if f.drums { f.radius() } else { 1. });
         let end = self.notes.partition_point(|n| n.tick as f64 <= last);
         let under = |i: &usize| {
             let n = &self.notes[*i];
@@ -717,6 +779,9 @@ impl Roll {
         };
         let hits = || (0..end).rev().filter(under);
         let i = hits().find(|i| self.picked[*i]).or_else(|| hits().next())?;
+        if f.drums {
+            return Some((i, Zone::Body));
+        }
         let (left, w) = f.bar(&self.notes[i]);
         // Narrow notes keep a body to grab, and lengthen from the right.
         let (start, stop) = if w < 14. {
@@ -750,9 +815,14 @@ impl Roll {
         let Some(h) = &self.held else { return n };
         let on = self.picked[i];
         match &h.gesture {
-            Gesture::Move { ticks, keys, .. } if on => {
+            Gesture::Move {
+                ticks, keys, steps, ..
+            } if on => {
+                n.key = match steps {
+                    true => self.carried(&n, *keys, 0),
+                    false => (n.key as i32 + keys) as u8,
+                };
                 n.tick = (n.tick as i64 + ticks) as u32;
-                n.key = (n.key as i32 + keys) as u8;
             }
             Gesture::Size {
                 zone, ticks, floor, ..
@@ -774,19 +844,26 @@ impl Roll {
                 len,
                 floor,
                 velocity,
+                steps,
+                lift,
             } if on => {
+                n.key = self.carried(&n, *steps, *keys);
                 n.tick = (n.tick as i64 + ticks) as u32;
-                n.key = (n.key as i32 + keys) as u8;
                 if *len != 0 {
                     let floor = (*floor).min(n.len) as i64;
                     let room = (self.ticks - n.tick) as i64;
                     n.len = (n.len as i64 + len).clamp(floor, room) as u32;
                 }
                 n.velocity = loud(n.velocity as i32 + velocity);
+                if *lift != 0 {
+                    let from = level_of(&n, true);
+                    put_level(&mut n, true, from as i32 + lift);
+                }
             }
+            Gesture::Tool(drag) => drag.shape(self, i, &mut n),
             Gesture::Scale { from, to } if on => {
-                let v = n.velocity as f32 * *to as f32 / *from as f32;
-                n.velocity = loud(v.round() as i32);
+                let v = level_of(&n, h.lift) as f32 * *to as f32 / *from as f32;
+                put_level(&mut n, h.lift, v.round() as i32);
             }
             Gesture::Line {
                 from,
@@ -804,7 +881,7 @@ impl Roll {
                         ((tick - from.0) / (to.0 - from.0)).clamp(0., 1.)
                     };
                     let v = from.1 as f64 + (to.1 - from.1) as f64 * share;
-                    n.velocity = loud(v.round() as i32);
+                    put_level(&mut n, h.lift, v.round() as i32);
                 }
             }
             _ => {}
@@ -817,6 +894,10 @@ impl Roll {
             Gesture::Draw { note, .. } => Some(*note),
             _ => None,
         }
+    }
+    /// Whether the levels that are being changed are those of keys coming up.
+    pub fn lifting(&self) -> bool {
+        self.held.as_ref().is_some_and(|h| h.lift)
     }
     /// Velocity line being drawn, as its two ends in ticks and velocity.
     pub fn line(&self) -> Option<((f64, i32), (f64, i32))> {
@@ -835,7 +916,7 @@ impl Roll {
         match self.held.as_ref().map(|h| &h.gesture) {
             Some(Gesture::Draw { note, .. }) => Some(*note),
             Some(Gesture::Move { at, .. } | Gesture::Size { at, .. }) => Some(self.shown(*at)),
-            Some(Gesture::Scale { .. } | Gesture::Line { .. }) => {
+            Some(Gesture::Scale { .. } | Gesture::Line { .. } | Gesture::Tool(_)) => {
                 let changed = |i: &usize| self.shown(*i) != self.notes[*i];
                 (0..self.notes.len()).rfind(changed).map(|i| self.shown(i))
             }
@@ -859,6 +940,7 @@ impl Roll {
             Gesture::Draw { note, .. } => Some(note.key),
             Gesture::Move { at, .. } => Some(self.shown(*at).key),
             Gesture::Keys { key } => Some(*key),
+            Gesture::Tool(Drag::Stamp { notes, .. }) => notes.first().map(|n| n.key),
             _ => None,
         }
     }
@@ -866,17 +948,18 @@ impl Roll {
         let resting = match part {
             Part::Grid => match self.hover {
                 _ if self.mods.add() && self.hover.is_none() => Pointer::Arrow,
+                _ if self.tools.tool != tools::Tool::Plain && !self.mods.add() => Pointer::Draw,
                 Some((_, Zone::Body)) => Pointer::Move,
                 Some(_) => Pointer::Resize,
                 None if self.select => Pointer::Arrow,
                 None => Pointer::Draw,
             },
-            Part::Velocity => Pointer::Level,
+            Part::Velocity | Part::Release => Pointer::Level,
             Part::Ruler | Part::Feel => Pointer::Draw,
             _ => Pointer::Hand,
         };
         match self.held.as_ref().map(|h| &h.gesture) {
-            Some(Gesture::Draw { .. }) => Pointer::Draw,
+            Some(Gesture::Draw { .. } | Gesture::Tool(_)) => Pointer::Draw,
             Some(Gesture::Move { .. }) => Pointer::Move,
             Some(Gesture::Size { .. }) => Pointer::Resize,
             Some(Gesture::Scale { .. } | Gesture::Line { .. }) => Pointer::Level,
@@ -909,6 +992,16 @@ impl Roll {
         let at = (f.tick(x), f.key(y));
         let mut click = None;
         let gesture = match part {
+            Part::Grid if self.tools.tool != tools::Tool::Plain && !self.mods.add() => {
+                match self.tool_press(&f, x, y) {
+                    Some(drag) => Gesture::Tool(drag),
+                    None => return,
+                }
+            }
+            Part::Velocity | Part::Release if self.tools.brush => {
+                let v = velocity_at(&area, y);
+                Gesture::Tool(self.brush_press(&f, x, v, part == Part::Release))
+            }
             Part::Grid => match self.touch(&f, x, y) {
                 Some((i, zone)) => {
                     if self.mods.add() {
@@ -928,6 +1021,7 @@ impl Roll {
                             at: i,
                             ticks: 0,
                             keys: 0,
+                            steps: self.guide(n.tick).is_some(),
                         },
                         zone => Gesture::Size {
                             at: i,
@@ -957,7 +1051,7 @@ impl Roll {
                     } else {
                         at.0 as u32
                     };
-                    let key = at.1 as u8;
+                    let key = self.fitting(at.1 as u8, tick);
                     self.cursor = (tick, key);
                     let last = self.ticks - tick;
                     Gesture::Draw {
@@ -973,12 +1067,12 @@ impl Roll {
                     }
                 }
             },
-            Part::Velocity => {
+            Part::Velocity | Part::Release => {
                 let v = velocity_at(&area, y);
                 let hit = self.bar_at(&f, x);
                 let many = self.count() > 1;
                 if many && !self.mods.add() && hit.is_some_and(|i| self.picked[i]) {
-                    let from = self.notes[hit.unwrap()].velocity;
+                    let from = level_of(&self.notes[hit.unwrap()], part == Part::Release);
                     Gesture::Scale {
                         from,
                         to: from as i32,
@@ -1017,12 +1111,13 @@ impl Roll {
                 let (t, b) = self.pitch_thumb(area);
                 let share = (y - area.y) / area.h.max(1.);
                 if !(t..=b).contains(&share) {
-                    self.middle = 128. - share * 128.;
+                    self.middle = (1. - share) * self.rows.count() as f32;
                     self.settle_rows(area);
                 }
                 Gesture::Pitch(self.middle)
             }
             Part::Ruler | Part::Keyboard | Part::Feel | Part::Do(_) => return,
+            Part::Panel | Part::Tools(_) | Part::RowMute(_) => return,
         };
         self.held = Some(Held {
             gesture,
@@ -1032,6 +1127,7 @@ impl Roll {
             before,
             click,
             last: (x, y),
+            lift: part == Part::Release,
         });
     }
     fn place(&mut self, at: (f64, i32)) {
@@ -1100,7 +1196,12 @@ impl Roll {
                 note.tick = a.min(first);
                 note.len = b.max(last).min(self.ticks) - note.tick;
             }
-            Gesture::Move { at, ticks, keys } => {
+            Gesture::Move {
+                at,
+                ticks,
+                keys,
+                steps,
+            } => {
                 let n = self.notes[*at];
                 // A mostly vertical drag leaves off-grid notes in time.
                 let still = snaps && (x - f.x(h.from.0)).abs() < SLACK + 1.;
@@ -1111,7 +1212,13 @@ impl Roll {
                 };
                 if let Some((back, on, low, high)) = self.room() {
                     *ticks = want.clamp(-back, on);
-                    *keys = (key - h.from.1).clamp(-low, high);
+                    *keys = match self.key_at(n.tick).filter(|_| *steps) {
+                        Some(k) => {
+                            let by = k.index(key) - k.index(h.from.1);
+                            self.steps_within(by, 0)
+                        }
+                        None => (key - h.from.1).clamp(-low, high),
+                    };
                 }
             }
             Gesture::Size {
@@ -1164,9 +1271,10 @@ impl Roll {
                 self.clamp();
             }
             Gesture::Pitch(from) => {
-                self.middle = *from - dy / area.h.max(1.) * 128.;
+                self.middle = *from - dy / area.h.max(1.) * self.rows.count() as f32;
                 self.settle_rows(area);
             }
+            Gesture::Tool(drag) => self.tool_motion(drag, &f, &area, h.from, (x, y)),
             Gesture::Nudge { .. } => {}
         }
         self.held = Some(h);
@@ -1178,6 +1286,7 @@ impl Roll {
         let (wide, tall) = match h.gesture {
             Gesture::Draw { .. } | Gesture::Size { .. } | Gesture::Line { .. } => (true, false),
             Gesture::Move { .. } | Gesture::Band { .. } => (true, true),
+            Gesture::Tool(_) => (true, false),
             _ => return false,
         };
         let (x, y) = h.last;
@@ -1236,16 +1345,19 @@ impl Roll {
             _ if !h.moved && h.click.is_some() => None,
             Gesture::Move { at, .. } => Some(shift(self.bake("Moved"), self, *at)),
             Gesture::Size { at, .. } => Some(shift(self.bake("Resized"), self, *at)),
-            Gesture::Scale { .. } | Gesture::Line { .. } => Some(self.bake("Velocity set for")),
-            Gesture::Nudge { ticks, keys, .. } => {
+            Gesture::Scale { .. } | Gesture::Line { .. } => Some(self.bake(match h.lift {
+                true => "Release velocity set for",
+                false => "Velocity set for",
+            })),
+            Gesture::Tool(drag) => self.tool_edit(drag, h.moved),
+            Gesture::Nudge { .. } => {
                 // The cursor stays on the note it was on.
-                let on = self.at(self.cursor).is_some_and(|i| self.picked[i]);
-                let mut edit = self.bake("Changed");
-                if on {
-                    edit.cursor.0 = (self.cursor.0 as i64 + ticks) as u32;
-                    edit.cursor.1 = (self.cursor.1 as i32 + keys) as u8;
-                }
-                Some(edit)
+                let on = self.at(self.cursor).filter(|i| self.picked[*i]);
+                let edit = self.bake("Changed");
+                Some(match on {
+                    Some(i) => shift(edit, self, i),
+                    None => edit,
+                })
             }
             _ => None,
         };
@@ -1287,8 +1399,9 @@ impl Roll {
     /// Visible share of all 128 keys, from the top.
     pub fn pitch_thumb(&self, area: Area) -> (f32, f32) {
         let f = self.frame(area);
-        let top = 1. - f.top as f32 / 128.;
-        (top, (top + area.h / self.row / 128.).min(1.))
+        let all = self.rows.count() as f32;
+        let top = 1. - f.top as f32 / all;
+        (top, (top + area.h / self.row / all).min(1.))
     }
 }
 
@@ -1331,7 +1444,7 @@ impl Roll {
             d => t.div_ceil(step).saturating_sub(d.unsigned_abs() as u32) * step,
         };
         self.cursor.0 = t.min(self.last_line());
-        self.cursor.1 = (self.cursor.1 as i32 + dk as i32).clamp(0, 127) as u8;
+        self.cursor.1 = self.walked(dk);
     }
     fn seek(&mut self, d: i8, add: bool) -> Option<usize> {
         let here = self.cursor;
@@ -1414,6 +1527,8 @@ impl Roll {
                 len: 0,
                 floor,
                 velocity: 0,
+                steps: 0,
+                lift: 0,
             },
             at: (0., 0.),
             from: (0., 0),
@@ -1421,6 +1536,7 @@ impl Roll {
             before,
             click: None,
             last: (0., 0.),
+            lift: false,
         });
         if let Gesture::Nudge {
             ticks: t,
@@ -1428,6 +1544,7 @@ impl Roll {
             len: l,
             floor: f,
             velocity: v,
+            ..
         } = &mut h.gesture
         {
             *t = (*t + ticks).clamp(-back, on);
@@ -1479,6 +1596,7 @@ impl Roll {
         let step = self.step() as i64;
         match k {
             Key::Feel(way) => return self.feel_key(way),
+            Key::Desk(act, d) => return self.tool_key(act, d, area),
             Key::Cursor(dt, dk) => {
                 self.anchor = None;
                 self.walk(dt, dk);
@@ -1515,6 +1633,7 @@ impl Roll {
                     return Ok(None);
                 }
                 let (tick, key) = self.cursor;
+                let key = self.fitting(key, tick);
                 let note = Note {
                     tick: 0,
                     key,
@@ -1534,6 +1653,7 @@ impl Roll {
             }
             Key::Nudge(d) => self.nudge(d as i64 * step, 0, 0, 0, 0)?,
             Key::NudgeFine(d) => self.nudge(d as i64 * FINE as i64, 0, 0, 0, 0)?,
+            Key::Transpose(d) if d.abs() == 1 && self.stepping() => self.climb(d as i32)?,
             Key::Transpose(d) => self.nudge(0, d as i32, 0, 0, 0)?,
             Key::Length(d) => self.nudge(0, 0, d as i64 * step, step as u32, 0)?,
             Key::LengthFine(d) => self.nudge(0, 0, d as i64 * FINE as i64, SHORTEST, 0)?,

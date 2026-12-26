@@ -25,6 +25,8 @@ pub enum Part {
     /// The strip with markers, and one of them.
     Flags,
     Flag(usize),
+    /// The key at the start, and from one on its changes.
+    KeyMark(usize),
     /// Rows by their position in `rows`: the lower edge, and a folder's name.
     Height(usize),
     Fold(usize),
@@ -96,6 +98,8 @@ pub enum Grab {
         row: Option<usize>,
     },
     Flag(u64),
+    /// A key change, by its place among them.
+    KeyMark(usize),
     Height {
         row: Row,
         from: u16,
@@ -527,6 +531,8 @@ impl Studio {
         };
         let tracks = list(&self.arrange.tracks);
         let lanes = self.arrange.lanes.as_deref().map(list);
+        let others = list(&self.midi.roll.tools.others);
+        self.midi.roll.tools.others = others;
         if !still && self.live.armed.len() == old.tracks.len() {
             let mut armed = vec![false; s.tracks.len()];
             for (i, _) in self.live.armed.iter().enumerate().filter(|a| *a.1) {
@@ -1652,6 +1658,10 @@ impl Studio {
                     return self.flag_rename();
                 }
             }
+            Part::KeyMark(_) if held.twice => {
+                self.arrange.held = None;
+                return self.key_choose();
+            }
             Part::Height(row) => {
                 let row = self.arrange.rows.get(row).context("This row is gone")?.row;
                 let s = &self.now.session;
@@ -1759,6 +1769,10 @@ impl Studio {
                     }
                     None => return,
                 },
+                Action::Arrange(Part::KeyMark(i @ 1..)) => {
+                    h.base = Some(self.now.clone());
+                    Grab::KeyMark(i - 1)
+                }
                 Select(i) if !self.live.running => Grab::Row(Row::Track(i)),
                 Action::Arrange(Part::Folder(k)) if !self.live.running => Grab::Row(Row::Folder(k)),
                 _ => return,
@@ -1818,6 +1832,15 @@ impl Studio {
                     cues.sort_by_key(|f| f.frame);
                     self.now.session.cues = cues;
                     self.arrange.flag = Some(frame);
+                }
+            }
+            Grab::KeyMark(i) => {
+                let marks = &mut self.now.session.tonal.marks;
+                let low = i.checked_sub(1).map_or(0, |k| marks[k].frame);
+                let high = marks.get(i + 1).map_or(MAX_FRAMES, |m| m.frame);
+                // It stays between its neighbours.
+                if low < frame && frame < high {
+                    marks[i].frame = frame;
                 }
             }
             Grab::Height { row, from } => {
@@ -1887,6 +1910,12 @@ impl Studio {
                         self.flag_go(&f)?;
                     }
                 }
+                Action::Arrange(Part::KeyMark(i)) => {
+                    let marks = &self.now.session.tonal.marks;
+                    let at = i.checked_sub(1).and_then(|i| marks.get(i));
+                    self.locate(at.map_or(0, |m| m.frame))?;
+                    self.status = self.key_here().map_or("No key".into(), |k| k.label());
+                }
                 Select(i) if !h.keep.is_empty() => {
                     // A plain click keeps only this one of several.
                     let mods = self.midi.roll.mods;
@@ -1905,9 +1934,11 @@ impl Studio {
                     }
                 }
             }
-            Grab::Flag(_) | Grab::Height { .. } => {
+            Grab::Flag(_) | Grab::KeyMark(_) | Grab::Height { .. } => {
                 if let Some(base) = h.base {
-                    let edited = base.session.cues != self.now.session.cues
+                    let keys = base.session.tonal != self.now.session.tonal;
+                    let edited = keys
+                        || base.session.cues != self.now.session.cues
                         || base.session.folders != self.now.session.folders
                         || base
                             .session
@@ -1918,6 +1949,9 @@ impl Studio {
                     if edited {
                         self.commit(base);
                         self.arrange_refresh();
+                        if keys {
+                            self.rebuild()?;
+                        }
                         self.status = "Moved   •   Ctrl+Z to undo".into();
                     }
                 }
@@ -1967,6 +2001,13 @@ impl Studio {
                 self.arrange.flag = self.now.session.cues.get(i).map(|f| f.frame);
                 self.flag_remove()
             }
+            Part::KeyMark(i) => self.arrange_change("Key removed", |s| {
+                match i.checked_sub(1) {
+                    Some(i) if i < s.tonal.marks.len() => drop(s.tonal.marks.remove(i)),
+                    _ => s.tonal.key = None,
+                }
+                Ok(())
+            }),
             Part::Time | Part::Edge(_) | Part::Flags => {
                 self.pick_none();
                 self.status = "No time marked".into();
@@ -1992,7 +2033,11 @@ impl Studio {
         let moving = |h: &Held| {
             matches!(
                 h.grab,
-                Grab::Band(..) | Grab::Range { .. } | Grab::Flag(_) | Grab::Row(_)
+                Grab::Band(..)
+                    | Grab::Range { .. }
+                    | Grab::Flag(_)
+                    | Grab::KeyMark(_)
+                    | Grab::Row(_)
             )
         };
         if !(drag || self.drag.is_none() && self.arrange.held.as_ref().is_some_and(moving)) {
@@ -2023,7 +2068,7 @@ impl Studio {
         // The ruler lies above the lanes and does not scroll them.
         let ruler = matches!(
             self.arrange.grab(),
-            Some(Grab::Range { row: None, .. } | Grab::Flag(_))
+            Some(Grab::Range { row: None, .. } | Grab::Flag(_) | Grab::KeyMark(_))
         );
         let down = if ruler { 0 } else { down };
         let before = (self.start, self.first);

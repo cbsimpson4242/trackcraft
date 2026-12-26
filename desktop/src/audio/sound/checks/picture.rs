@@ -249,6 +249,11 @@ fn every_device_has_a_picture_and_sound_handles() {
                     assert_eq!(parts.len(), m.chains.len());
                     vec![]
                 }
+                Picture::Offset {
+                    moved,
+                    wanted,
+                    room,
+                } => vec![moved, wanted, room],
                 Picture::Live => vec![],
             };
             assert!(all.iter().all(|v| v.is_finite()), "{kind:?} {m:?}");

@@ -137,6 +137,8 @@ pub struct View<'a> {
     pub instrument: Option<crate::studio::Shown<'a>>,
     /// How hard the engine works, while something plays.
     pub load: Option<crate::audio::load::Reading>,
+    /// The note effect on the F4 page.
+    pub note: Option<crate::studio::NoteDevice<'a>>,
     pub recording: bool,
     pub input_peak: f32,
     pub dock_height: f32,

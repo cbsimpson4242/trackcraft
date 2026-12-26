@@ -17,7 +17,10 @@ use std::time::Duration;
 pub mod instrument;
 #[path = "notefx.rs"]
 pub mod notefx;
+#[path = "notetools.rs"]
+pub mod notetools;
 use notefx::Page;
+use roll::tools::Act;
 
 pub(super) const GRIDS: [(u32, &str); 6] = [
     (480, "1/4"),
@@ -112,6 +115,7 @@ pub(super) struct MidiState {
     /// Instrument pages.
     pub(super) inst: instrument::Editor,
     pub(super) roll: Roll,
+    desk: notetools::Desk,
     /// Key held by note preview, and when to let go of a brief one.
     voiced: Option<u8>,
     until: Option<Instant>,
@@ -160,6 +164,7 @@ impl MidiState {
         self.reading = from.reading;
         self.map = from.map.clone();
         self.roll.take_copied(&mut from.roll);
+        self.roll.tools.take_over(&from.roll.tools);
     }
 }
 impl Default for MidiState {
@@ -172,6 +177,7 @@ impl Default for MidiState {
             fx: Default::default(),
             inst: Default::default(),
             roll: Roll::default(),
+            desk: Default::default(),
             voiced: None,
             until: None,
             heard: None,
@@ -934,7 +940,10 @@ impl Studio {
                 ensure!(!seq.notes.is_empty(), "Add notes before exporting MIDI");
                 let path = output_path("mid")?;
                 let zone = (d < 0).then(Zone::default);
-                write_sequence_as(&path, &seq, zone)?;
+                // The key at the start of the clip that is selected.
+                let from = self.now.session.tracks[i].lane.clips.get(self.now.clip);
+                let key = self.now.session.tonal.at(from.map_or(0, |c| c.start));
+                session::write_sequence_in(&path, &seq, zone, key)?;
                 let how = if d < 0 { "MPE" } else { "MIDI" };
                 self.status = format!(
                     "{how} exported   •   {}",
@@ -988,6 +997,7 @@ impl Studio {
         });
         let clip = lane.clips.get(self.now.clip);
         m.roll.groove = clip.and_then(|c| play.groove_of(t, c));
+        self.tools_sync();
     }
     /// Whether the roll takes keys and wheel movement now.
     pub fn roll_ready(&self) -> bool {
@@ -995,7 +1005,7 @@ impl Studio {
         self.tab == Tab::Notes && !self.wave_shown() && self.midi.roll.ready()
     }
     pub(super) fn roll_active(&self) -> bool {
-        self.midi.drifted.is_some() || self.midi.until.is_some()
+        self.midi.drifted.is_some() || self.midi.until.is_some() || self.midi.desk.sounding()
     }
     fn roll_part(&self, part: Part) -> Option<Hit> {
         let found = |h: &&Hit| h.action == Roll(part);
@@ -1025,6 +1035,9 @@ impl Studio {
     pub(super) fn roll_press(&mut self, part: Part, hit: Hit, x: f32, y: f32) -> Result<()> {
         if let Part::Do(k) = part {
             return self.roll_command(k);
+        }
+        if self.desk_press(part)? {
+            return Ok(());
         }
         self.roll_sync();
         if !self.midi.roll.ready() {
@@ -1165,6 +1178,7 @@ impl Studio {
         self.release()?;
         match part {
             Part::Do(Key::Grid(d)) => self.roll_command(Key::Grid(-d)),
+            Part::Do(Key::Desk(act, way)) => self.desk_secondary(act, way),
             Part::Do(Key::Feel(roll::Way::Lane(d))) => {
                 self.roll_command(Key::Feel(roll::Way::Lane(-d)))
             }
@@ -1254,6 +1268,11 @@ impl Studio {
             Key::Effects => return self.open_notefx(Page::Devices),
             _ => {}
         }
+        if let Key::Desk(act, d) = k {
+            if let Some(done) = self.desk_do(act, d) {
+                return done;
+            }
+        }
         let grid = self.roll_grid();
         if let Some(edit) = self.midi.roll.key(k, grid)? {
             self.roll_apply(edit)?;
@@ -1319,13 +1338,14 @@ impl Studio {
             | Key::Pick(_)
             | Key::Join(_)
             | Key::Toggle => self.status = self.roll_says(),
+            Key::Desk(act, d) => self.desk_done(act, d),
             _ => {}
         }
         let heard = match k {
             Key::Listen | Key::Pick(_) | Key::Join(_) | Key::Insert => {
                 Some(self.midi.roll.cursor.1)
             }
-            Key::Transpose(_) => {
+            Key::Transpose(_) | Key::Desk(Act::Degree, _) => {
                 let roll = &self.midi.roll;
                 roll.first().map(|i| roll.shown(i).key)
             }
@@ -1341,7 +1361,8 @@ impl Studio {
     fn roll_says(&self) -> String {
         let roll = &self.midi.roll;
         let (tick, key) = roll.cursor;
-        let mut out = format!("{} at {}", key_name(key), roll::place(tick));
+        let name = session::key::note_name(key, roll.key_at(tick));
+        let mut out = format!("{name} at {}", roll::place(tick));
         let here = roll
             .notes()
             .binary_search_by(|n| (n.tick, n.key).cmp(&roll.cursor));
@@ -1428,6 +1449,9 @@ impl Studio {
         if self.more_wheel(x, y, across, up) {
             return Ok(());
         }
+        if self.desk_wheel(x, y, up) {
+            return Ok(());
+        }
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Roll(p)) if !matches!(p, Part::Do(_)) => p,
             Some(Grid(part)) => return self.grid_wheel(part, across, up),
@@ -1442,7 +1466,8 @@ impl Studio {
         let grid = self.roll_grid();
         let roll = &mut self.midi.roll;
         let m = roll.mods;
-        let time = matches!(part, Part::Velocity | Part::Feel | Part::TimeBar) || m.shift;
+        let lanes = matches!(part, Part::Velocity | Part::Release | Part::Feel);
+        let time = lanes || part == Part::TimeBar || m.shift;
         let mut sideways = across;
         if m.alt || (m.ctrl && m.shift) {
             roll.stretch(grid, up * 2., y);
@@ -1491,6 +1516,7 @@ impl Studio {
         if self.play.is_some() {
             self.midi.roll.chase(self.prefs.set.follow);
         }
+        self.tools_tick();
         let now = Instant::now();
         if self.midi.until.is_some_and(|t| now >= t) {
             self.roll_voice(None, 0);
@@ -1732,6 +1758,7 @@ impl Studio {
                 continue;
             }
             let tick = take.tick(at);
+            let message = self.live_correct(take.frame(at), message);
             if take.recorder.event(tick, message).is_err() {
                 break;
             }
@@ -2148,6 +2175,7 @@ impl Studio {
             if let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) {
                 cue.effects(chain, seed, bpm);
             }
+            self.fx_board();
         }
         for (at, message, slot) in events {
             self.playing.watch(message, slot);
@@ -2163,6 +2191,13 @@ impl Studio {
                 }
             }
             let mine = self.hears(self.now.track, slot, message);
+            let take = self.midi.take.as_ref().map(|t| t.frame(at));
+            let message = self.live_correct(take.unwrap_or(self.cursor), message);
+            if mine {
+                if let Err(e) = self.live_note(message) {
+                    self.status = format!("{e:#}");
+                }
+            }
             if self.live.running {
                 self.live_midi(at, message, slot);
             }
@@ -2185,6 +2220,9 @@ impl Studio {
                         self.status = e.to_string();
                     }
                 }
+            }
+            if let (true, LiveMidi::Control { .. }) = (mine, message) {
+                self.patch_control(message);
             }
             if self.live.running || self.recording() {
                 continue;
@@ -2233,6 +2271,7 @@ impl Studio {
             }
         }
         if !connected {
+            self.live_drop();
             self.midi.learning = false;
             self.control_cancel_learn();
             ensure!(!taking, "MIDI input disconnected. Recorded notes are kept");

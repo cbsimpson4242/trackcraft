@@ -3,6 +3,8 @@
 use super::*;
 use std::f32::consts::PI;
 
+mod second;
+
 /// One module between two test signals and the output.
 struct Bench {
     patch: Patch,

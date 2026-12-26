@@ -15,6 +15,9 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Flag(_) => {
             "Click goes there, drag moves it, double-click renames it, right-click removes it"
         }
+        Part::KeyMark(_) => {
+            "Click goes to this key, drag moves the change, double-click chooses, right-click removes"
+        }
         Part::Height(_) => "Drag to change the height of this row, right-click resets it",
         Part::Fold(_) => "Fold or unfold this folder",
         Part::Folder(_) => "Click selects this folder, double-click folds it, drag moves it",
@@ -322,7 +325,8 @@ pub(super) fn flags(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
     d.rect(axis.x, y + FLAGS - 1., axis.w, 1., 0., INK);
     d.hit(strip, axis.x, y, axis.w, FLAGS);
     let cues = &v.session.cues;
-    if cues.is_empty() && hot > 0. {
+    let tonal = &v.session.tonal;
+    if cues.is_empty() && tonal.is_default() && hot > 0. {
         let text = "Double-click adds a marker here";
         d.text(axis.x + 8., y + 7.5, 10., text, MID);
     }
@@ -352,7 +356,78 @@ pub(super) fn flags(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
         let l = x.max(axis.x);
         d.hit(a, l, y, x + w - l, FLAGS - 1.);
     }
+    keys(d, v, axis, y);
     d.restore();
+}
+/// The key of the project and its changes, on the strip of the markers. They
+/// are outlined, so that nobody takes them for markers.
+fn keys(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
+    let tonal = &v.session.tonal;
+    let first = (0, tonal.key);
+    let changes = tonal.marks.iter().map(|m| (m.frame, m.key));
+    let all: Vec<_> = [first].into_iter().chain(changes).collect();
+    let cues = &v.session.cues;
+    for (i, &(frame, key)) in all.iter().enumerate() {
+        if i == 0 && key.is_none() {
+            continue;
+        }
+        let mut x = d.px(axis.at(frame as f64));
+        // A marker on the same place comes first.
+        if let Some(f) = cues.iter().find(|f| f.frame == frame) {
+            x += d.measure(&fit(d, &f.name, 10., 60.), 10.) + 13.;
+        }
+        let next = all.get(i + 1).map(|n| n.0);
+        let cue = cues.iter().map(|c| c.frame).find(|c| *c > frame);
+        let end = next.into_iter().chain(cue).min();
+        let end = end.map_or(axis.x + axis.w, |n| axis.at(n as f64));
+        // The start is a key even where it lies far to the left.
+        if x > axis.x + axis.w || end < axis.x {
+            continue;
+        }
+        let x = x.max(axis.x);
+        let label = key.map_or("No key".into(), |k| k.label());
+        let label = fit(d, &label, 10., (end - x - 14.).min(170.));
+        let w = match label.is_empty() {
+            true => 7.,
+            false => d.measure(&label, 10.) + 12.,
+        };
+        let a = Action::Arrange(Part::KeyMark(i));
+        let hot = heat(v, a);
+        d.bezel(
+            x,
+            y + 1.,
+            w,
+            FLAGS - 3.,
+            2.,
+            HOT,
+            mix(TINT, FAINT, hot * 0.5),
+        );
+        d.text(x + 6., y + 7., 10., &label, TEXT);
+        d.hit(a, x, y, w, FLAGS - 1.);
+    }
+}
+/// The key at the playhead, beside the tools for clips. Returns the width it
+/// took, or none where there is no room.
+pub(super) fn key_button(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32, room: f32) -> f32 {
+    let a = Action::Command(commands::index("key.choose") as u16);
+    let here = v.studio.key_here();
+    let label = here.map_or("No key".into(), |k| k.label());
+    let w = (d.measure(&label, 11.) + 46.).min(170.).min(room);
+    if w < 60. {
+        return 0.;
+    }
+    key(d, x, y, w, h, false, RED, heat(v, a));
+    d.text(x + 9., y + h / 2., 10., "Key", MID);
+    let label = fit(d, &label, 11., w - 44.);
+    d.text(
+        x + 34.,
+        y + h / 2.,
+        11.,
+        &label,
+        if here.is_some() { TEXT } else { DIM },
+    );
+    d.hit(a, x, y, w, h);
+    w + 8.
 }
 /// The strip that marks time, with the looped part.
 pub(super) fn marked(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32, h: f32) {

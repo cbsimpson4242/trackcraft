@@ -64,6 +64,8 @@ pub(super) fn pans(t: &session::Track) -> bool {
 pub(super) enum Change {
     Whole(Box<Engine>, Option<usize>),
     Setting(u16, usize, f32),
+    /// Channel, number and value of a controller, for the track's patches.
+    Control(u8, u8, u8),
 }
 impl Change {
     /// The patch of a track as a session has it, with its curves.
@@ -72,6 +74,7 @@ impl Change {
         let patch = &t.lane.modular;
         let mut engine = Box::new(Engine::wide(patch, s.bpm, pans(t))?);
         engine.bind(automation::lines(s, automation::Owner::Track(track)));
+        engine.keyed(s.tonal.line());
         Ok(Self::Whole(engine, key(s, patch)))
     }
 }
@@ -90,6 +93,12 @@ impl Graph {
                 s.tie_again();
             }
             Change::Setting(node, param, value) => s.synth.tweak(node, param, value),
+            Change::Control(channel, cc, value) => {
+                s.synth.control(0, channel, cc, value);
+                if let Some(notes) = &mut s.notes {
+                    notes.control(channel, cc, value);
+                }
+            }
         }
     }
 }
@@ -110,6 +119,10 @@ impl Playback {
     /// Move one setting of a patch while a knob is turned.
     pub fn tweak(&self, track: usize, node: u16, param: usize, value: f32) -> Result<()> {
         self.change(track, Change::Setting(node, param, value))
+    }
+    /// A controller arrives for the patches of a track.
+    pub fn control(&self, track: usize, channel: u8, cc: u8, value: u8) -> Result<()> {
+        self.change(track, Change::Control(channel, cc, value))
     }
     /// Levels and traces of the watched track's patch.
     pub fn tap(&self) -> &Tap {

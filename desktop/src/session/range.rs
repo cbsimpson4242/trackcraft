@@ -65,6 +65,7 @@ pub struct Piece {
     buses: Vec<(u16, Vec<Curve>)>,
     timing: Vec<Marker>,
     flags: Vec<Flag>,
+    tonal: Option<key::Tonal>,
 }
 #[derive(Clone)]
 pub struct PieceLane {
@@ -309,6 +310,7 @@ impl Session {
                     meter: after.meter,
                 })?;
             }
+            self.tonal.close(a, b);
             self.cues.retain(|f| !(a..b).contains(&f.frame));
             for f in &mut self.cues {
                 if f.frame >= b {
@@ -351,6 +353,7 @@ impl Session {
                 }
             }
             self.markers.retain(|m| m.frame < MAX_FRAMES);
+            self.tonal.open(at, len);
             for f in &mut self.cues {
                 if f.frame >= at {
                     f.frame += len;
@@ -417,6 +420,7 @@ impl Session {
             buses,
             timing,
             flags,
+            tonal: whole.then(|| self.tonal.slice(a, b)),
         })
     }
     /// Lay points over a curve from `at` on, for `len` frames.
@@ -469,6 +473,9 @@ impl Session {
         }
         for f in &piece.flags {
             self.add_flag(at + f.frame, &f.name)?;
+        }
+        if let Some(keys) = &piece.tonal {
+            self.tonal.lay(keys, at, piece.len)?;
         }
         if !piece.timing.is_empty() {
             let end = at + piece.len;
@@ -661,7 +668,10 @@ impl Session {
     /// Reject anything a project file could not hold.
     pub fn check_whole(&self) -> Result<()> {
         ensure!(
-            valid_flags(&self.cues) && self.info.valid() && self.valid_folders(),
+            valid_flags(&self.cues)
+                && self.info.valid()
+                && self.valid_folders()
+                && self.tonal.valid(),
             "Invalid project"
         );
         routing::check(self)

@@ -4,10 +4,10 @@
 use super::*;
 use std::time::Instant;
 
-const SIZE: usize = 1 << 15;
+pub(super) const SIZE: usize = 1 << 15;
 /// Energy that belongs to no harmonic of `hz`, in dB below all of the sound.
 /// Counts what lies under 19 kHz.
-fn aliasing(x: &[f32], hz: f64) -> f64 {
+pub(super) fn aliasing(x: &[f32], hz: f64) -> f64 {
     let (mut re, mut im) = (vec![0.; SIZE], vec![0.; SIZE]);
     for (i, r) in re.iter_mut().enumerate() {
         // Blackman-Harris: everything 6 bins away is 92 dB down.
@@ -29,7 +29,7 @@ fn aliasing(x: &[f32], hz: f64) -> f64 {
     10. * (bad / all).max(1e-30).log10()
 }
 /// One node played by a constant pitch, straight to the output.
-fn voice(kind: Kind, set: &[(usize, f32)], hz: f64, oversample: u8) -> Vec<f32> {
+pub(super) fn voice(kind: Kind, set: &[(usize, f32)], hz: f64, oversample: u8) -> Vec<f32> {
     let mut p = patch(
         &[(Kind::Constant, &[]), (kind, set), (Kind::Output, &[])],
         &[(0, 0, 1, 0, 1.), (1, 0, 2, 0, 1.)],
@@ -101,7 +101,8 @@ fn oversampling_lowers_what_distortion_folds_back() {
 fn oversampled_patches_sound_like_plain_ones() {
     // Times, tempo and pitch stay as they are. Levels hardly move.
     let loud = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
-    for (i, name) in PRESETS.iter().enumerate() {
+    let heard = |i: &(usize, &&str)| !preset_is_notes(i.0);
+    for (i, name) in PRESETS.iter().enumerate().filter(heard) {
         let mut p = Patch::preset(i);
         let input = noise(48000);
         let events = [(0, 60, 100), (24000, 60, 0)];
@@ -318,5 +319,100 @@ fn sixty_nodes_with_sixteen_voices_leave_room() {
     println!("60 nodes, 16 voices: {times:.1} times faster than they play");
     if !cfg!(debug_assertions) {
         assert!(times > 1.3, "only {times:.1} times realtime");
+    }
+}
+
+/// Three hundred nodes, nearly all of them once for each of sixteen voices:
+/// forty layers of both parts of the modules, with everything modulated.
+pub(in crate::audio) fn serious(forty: usize) -> Patch {
+    use Kind::*;
+    let mut p = Patch {
+        enabled: true,
+        voices: 16,
+        ..Patch::default()
+    };
+    let mut add = |kind| p.add(Node::new(kind)).unwrap() as u16;
+    let mut wires = vec![];
+    let out = add(Output);
+    let hall = add(Reverb);
+    let wide = add(Chorus);
+    let sum = add(Merge);
+    wires.extend([
+        (sum, 0, wide, 0, 0.05),
+        (wide, 0, hall, 0, 1.),
+        (hall, 0, out, 0, 1.),
+    ]);
+    let mixers: Vec<u16> = (0..5).map(|_| add(Mixer8)).collect();
+    for (k, m) in mixers.iter().enumerate() {
+        wires.push((*m, 0, sum, k as u8, 1.));
+    }
+    for layer in 0..forty {
+        let osc = add([
+            Saw, Trio, Wavetable, PhaseWarp, Pulse, Swarm, Triangle, DrawnWave,
+        ][layer % 8]);
+        let lfo = add([Drift, DrawnLfo][layer % 2]);
+        let env = add(Adsr);
+        let bend = add([Bender, Lerp, Clamp][layer % 3]);
+        let filter = add([Svf, PoleMix, Ladder, SallenKey][layer % 4]);
+        let drive = add([Shape, Halves, Gain, DiodeClip][layer % 4]);
+        let vca = add([Vca, PassGate][layer % 2]);
+        wires.extend([
+            (lfo, 0, osc, 1, 0.01),
+            (osc, 0, filter, 0, 1.),
+            (env, 0, bend, 0, 1.),
+            (bend, 0, filter, 1, 3.),
+            (lfo, 0, filter, 1, 0.5),
+            (filter, 0, drive, 0, 1.),
+            (drive, 0, vca, 0, 1.),
+            (env, 0, vca, 1, 1.),
+            (vca, 0, mixers[layer / 8], (layer % 8) as u8, 0.2),
+        ]);
+    }
+    for (from, output, to, input, amount) in wires {
+        p.cables.push(Cable {
+            from,
+            output,
+            to,
+            input,
+            amount,
+        });
+    }
+    while p.nodes.len() < 300 && forty == 40 {
+        p.add(Node::new(Macro)).unwrap();
+    }
+    p.check().unwrap();
+    p
+}
+#[test]
+fn three_hundred_nodes_with_sixteen_voices_are_measured() {
+    let p = serious(40);
+    assert_eq!(p.nodes.len(), 300);
+    assert!(p.voiced().iter().filter(|v| **v).count() >= 240);
+    let now = Instant::now();
+    let mut e = Engine::new(&p, 120).unwrap();
+    println!("300 nodes are prepared in {:?}", now.elapsed());
+    let notes: Vec<_> = (0..16).map(|i| (0, 40 + i * 2, 100)).collect();
+    let mut x = [0.; 512];
+    e.process(&mut x, &notes, 0);
+    let (tries, blocks) = if cfg!(debug_assertions) {
+        (2, 2)
+    } else {
+        (40, 5)
+    };
+    let took = (0..tries)
+        .map(|n| {
+            let now = Instant::now();
+            for b in 0..blocks {
+                e.process(&mut x, &[], (n * blocks + b + 1) * 256);
+            }
+            now.elapsed().as_secs_f64()
+        })
+        .fold(f64::MAX, f64::min);
+    assert!(e.keys().iter().all(|k| k.0) && peak(&x) > 0.001);
+    let times = blocks as f64 * 256. / 48000. / took;
+    println!("300 nodes, 16 voices: {times:.2} times as fast as they play");
+    // Nothing is claimed about real time here, only that nothing explodes.
+    if !cfg!(debug_assertions) {
+        assert!(times > 0.1, "only {times:.2} times realtime");
     }
 }

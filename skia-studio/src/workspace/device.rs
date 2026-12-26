@@ -3,9 +3,12 @@
 //! `sound::picture`, which works it out from the parameters in use, and shows
 //! the live signal with it while something plays.
 use super::*;
+
+#[path = "tuning.rs"]
+mod tuning;
 use crate::{
     audio::sound::{
-        catalog, dynamics,
+        catalog, contour, dynamics,
         picture::{idle, sets, telling, Handle, Picture, RANGE},
         tools, view, Kind, Module, Routing,
     },
@@ -33,6 +36,9 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     match part {
         Part::Plot => match v.device.shown.first().map(|s| s.module.kind) {
             Some(Kind::EqPlus) => "Click to add a band there, and drag any point".into(),
+            Some(Kind::Contour) => {
+                "Drag to draw the curve. Ctrl+arrows choose a point, up and down move it".into()
+            }
             _ => "Shows what this device does to the signal".into(),
         },
         Part::Handle(i) => {
@@ -292,16 +298,32 @@ pub(super) fn graph(
         Picture::Wave { curves, seconds } => waves(d, &p, curves, *seconds, accent, labels),
         Picture::Shift { from, to } => shift(d, &p, from, to, accent, labels),
         Picture::Field(f) => field(d, s, &p, f, accent),
+        Picture::Offset {
+            moved,
+            wanted,
+            room,
+        } => tuning::offset(d, &p, (*moved, *wanted, *room), accent, labels),
         Picture::Parts(parts) => part_list(d, &p, parts, accent, small),
         Picture::Live => match s.module.kind {
             Kind::Scope => scope(d, s, &p, accent, labels),
             Kind::Vector => vector(d, s, &p, accent, labels),
+            Kind::Tuner => tuning::tuner(d, v, s, &p, accent, labels),
             _ => spectrum(d, s, &p, accent, labels),
         },
+    }
+    if v.playing {
+        match s.module.kind {
+            Kind::PitchFollower => tuning::follower(d, s, &p, labels),
+            Kind::Ladder | Kind::FilterPair => tuning::cutoffs(d, s, &p),
+            _ => {}
+        }
     }
     d.restore();
     if small {
         return;
+    }
+    if s.module.kind == Kind::Contour {
+        return tuning::points(d, v, s, &p, accent);
     }
     // The chosen point lies on top, where it can be reached.
     let chosen = |i: usize| s.module.kind == Kind::EqPlus && i == v.device.set;
@@ -409,14 +431,24 @@ fn response(
         behind(d, s, p, accent);
     }
     let zero = p.y((0. - range.0) / (range.1 - range.0));
-    let single = matches!(kind, Kind::EqPlus | Kind::Eq | Kind::DeEsser);
+    let single = matches!(
+        kind,
+        Kind::EqPlus | Kind::Eq | Kind::DeEsser | Kind::Tilt | Kind::Emphasis | Kind::Contour
+    );
     for (i, curve) in curves.iter().enumerate().rev() {
+        if kind == Kind::Isolator && curve.iter().all(|v| *v <= range.0) {
+            continue; // A band that is shut off has nothing to show.
+        }
         let points = p.curve(curve, range);
         let c = match (kind, i) {
             // Bands of a split each have a colour of their own.
             (Kind::Multiband | Kind::FreqSplit | Kind::Split, i) => {
                 [accent, ORANGE, GREEN, COOL][i % 4]
             }
+            (Kind::Isolator | Kind::BandSplit, i) => [accent, COLORS[0], COOL][i % 3],
+            // Both drawn curves behind the one that is heard.
+            (Kind::Contour, 1) => mix(WELL, COOL, 0.6),
+            (Kind::Contour, 2) => mix(WELL, COLORS[0], 0.6),
             (_, 0) => accent,
             _ => COOL,
         };
@@ -426,7 +458,8 @@ fn response(
             all.extend([(p.r, base), (p.l, base)]);
             d.glaze(&all, RED, 0.13);
         }
-        trace(d, &points, c, i == 0 || curves.len() > 2);
+        let bold = i == 0 || curves.len() > 2 && kind != Kind::Contour;
+        trace(d, &points, c, bold);
     }
     if kind == Kind::Multiband {
         bands(d, s, p, range, lines);

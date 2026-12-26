@@ -4,11 +4,17 @@
 pub(super) use super::tests::{gain, noise, patch, peak, render, sine, with};
 use super::{kit::Dice, *};
 
+mod bands;
 mod colour;
+mod contour;
 mod dynamics;
 mod echoes;
 mod eq;
+mod filters;
 mod picture;
+mod pitch;
+mod place;
+mod quiet;
 mod space;
 mod spectral;
 mod tools;
@@ -308,6 +314,15 @@ fn measured_latency_equals_the_stated_one() {
             Kind::PitchPlus => plain.params[1] = 0.,
             Kind::Freeze => (plain.params[2], plain.params[4]) = (0., 0.),
             Kind::Amp => plain.params[10] = 0.,
+            // Wide open, without a filter and without an echo, what is left is
+            // the way through the device.
+            Kind::Ladder => (plain.params[1], plain.params[2]) = (20_000., 0.),
+            Kind::FilterPair => (plain.params[3], plain.params[10]) = (0., 0.),
+            Kind::Comb => plain.params[5] = 0.,
+            // The phase turns around the crossovers, so they are kept away
+            // from most of the noise.
+            Kind::Isolator => (plain.params[6], plain.params[7]) = (40., 12_000.),
+            Kind::BandSplit => (plain.params[0], plain.params[1]) = (40., 16_000.),
             _ => {}
         }
         // Every setting that decides the latency, in every position.
@@ -325,18 +340,28 @@ fn measured_latency_equals_the_stated_one() {
                 let phase = kind.specs().iter().position(|s| s.name == "Phase");
                 let near = match (kind, phase.map(|i| m.params[i])) {
                     (Kind::Multiband, Some(0.)) => 24,
-                    (Kind::Multiband, _) | (_, None | Some(0.)) => 1,
+                    (Kind::Isolator | Kind::BandSplit, Some(0.)) => 3,
+                    (Kind::Multiband | Kind::Isolator | Kind::BandSplit, _)
+                    | (_, None | Some(0.)) => 1,
                     _ => 8,
                 };
                 let y = render(&patch(vec![m]), &x);
-                let same = |d: usize| -> f64 {
-                    let pairs = y[d * 2..].iter().step_by(2).zip(x.iter().step_by(2));
-                    pairs.take(9000).map(|(a, b)| (a * b) as f64).sum::<f64>()
+                let found = |y: &[f32]| -> usize {
+                    let same = |d: usize| -> f64 {
+                        let pairs = y[d * 2..].iter().step_by(2).zip(x.iter().step_by(2));
+                        pairs.take(9000).map(|(a, b)| (a * b) as f64).sum::<f64>()
+                    };
+                    let from = late.saturating_sub(40);
+                    let best = (from..late + 64).max_by(|a, b| same(*a).total_cmp(&same(*b)));
+                    best.unwrap()
                 };
-                let from = late.saturating_sub(40);
-                let best = (from..late + 40).max_by(|a, b| same(*a).total_cmp(&same(*b)));
-                let off = best.unwrap().abs_diff(late);
+                let here = found(&y);
+                let off = here.abs_diff(late);
                 assert!(off <= near, "{kind:?} {} {v}: {off}", spec.name);
+                // A device that kept a delay to itself would be found out.
+                let more = near + 5;
+                let held = [vec![0.; more * 2], y].concat();
+                assert_eq!(found(&held), here + more, "{kind:?} {}", spec.name);
             }
         }
     }

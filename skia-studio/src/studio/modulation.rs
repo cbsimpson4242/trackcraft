@@ -423,6 +423,11 @@ impl Studio {
     /// The home that the page is about.
     fn sway_suggested(&self, homes: &[(Home, String)]) -> usize {
         let find = |f: &dyn Fn(&Home) -> bool| homes.iter().position(|h| f(&h.0));
+        let notes = |k: usize| {
+            let all = homes.iter().enumerate();
+            let mut notes = all.filter(|(_, h)| matches!(h.0, Home::Notes(_)));
+            notes.nth(k).map(|x| x.0)
+        };
         let found = match self.tab {
             Tab::Tools(6) if self.hosted_open() => {
                 let home = self.hosted_home();
@@ -433,15 +438,14 @@ impl Studio {
                 m.and_then(|id| find(&|h| *h == Home::Module(id)))
             }
             Tab::Tools(3) => match self.fx_at() {
-                Some(k) => {
-                    let all = homes.iter().enumerate();
-                    let mut notes = all.filter(|(_, h)| matches!(h.0, Home::Notes(_)));
-                    notes.nth(k).map(|x| x.0)
-                }
+                Some(k) => notes(k),
                 None => find(&|h| *h == Home::Instrument),
             },
             Tab::Tools(5) if !self.routes && self.mix_inserts() => find(&|h| *h == Home::Plugin),
-            Tab::Tools(11) => find(&|h| *h == Home::Patch),
+            Tab::Tools(11) => match self.patch_home() {
+                super::patch::Home::Track => find(&|h| *h == Home::Patch),
+                super::patch::Home::Notes(k) => notes(k),
+            },
             _ => None,
         };
         found.unwrap_or(0)

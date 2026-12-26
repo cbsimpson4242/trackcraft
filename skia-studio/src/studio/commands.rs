@@ -26,7 +26,13 @@ use super::{
     mixer::Key as Desk_,
     modulation::Key as Sway,
     patch::{Key as Nodes, SETTINGS as WHOLE},
-    roll::{Key as Note, Way},
+    roll::{
+        tools::{
+            desk::{Look, ITEMS, PAGES, STEPPING},
+            Act,
+        },
+        Key as Note, Way,
+    },
     settings::Rows as Heights,
     *,
 };
@@ -41,6 +47,9 @@ use std::{borrow::Cow, collections::HashMap, sync::OnceLock};
 pub enum Context {
     Global,
     Notes,
+    /// The page of note tools beside the piano roll, and step input.
+    NoteTools,
+    NoteSteps,
     Launcher,
     Curve,
     /// The editor of an audio clip.
@@ -83,6 +92,8 @@ impl Context {
         match self {
             Self::Global => "Everywhere",
             Self::Notes => "Piano roll",
+            Self::NoteTools => "Note tools",
+            Self::NoteSteps => "Step input",
             Self::Launcher => "Clip launcher",
             Self::Curve => "Automation page",
             Self::Audio => "Audio clip editor",
@@ -110,7 +121,9 @@ impl Context {
     fn how(self) -> &'static str {
         match self {
             Self::Global => "Not available now",
-            Self::Notes => "Open Notes on a track with an instrument first",
+            Self::Notes | Self::NoteTools | Self::NoteSteps => {
+                "Open Notes on a track with an instrument first"
+            }
             Self::Launcher => "Open the clip launcher first",
             Self::Curve => "Open the automation page first",
             Self::Audio => "Open Notes on an audio clip first",
@@ -320,6 +333,7 @@ fn build(r: &mut Rows) {
     projects(r);
     editing(r);
     markers(r);
+    project_key(r);
     tracks(r);
     views(r);
     pages(r);
@@ -333,6 +347,7 @@ fn build(r: &mut Rows) {
     inspector(r);
     mixer(r);
     notes(r);
+    note_tools(r);
     launcher(r);
     curve(r);
     audio(r);
@@ -495,6 +510,30 @@ fn markers(r: &mut Rows) {
         }));
     r.add("marker.remove", &["Alt+Shift+N"], "Remove marker", "Remove the chosen marker, or the last one before the playhead", Call(Studio::flag_remove))
         .when(some);
+}
+/// The key of the project and its changes. See `notetools.rs`.
+#[rustfmt::skip]
+fn project_key(r: &mut Rows) {
+    use Run::Call;
+    fn beside(a: &Studio, d: i32) -> Option<&'static str> {
+        let none = a.key_beside(d).is_none();
+        recording_or_live(a).or_else(|| none.then_some(if d > 0 { "No later key change" } else { "No earlier key change" }))
+    }
+    r.section("Key of the project", Context::Global, 0);
+    r.add("key.choose", &[], "Project key", "Choose root and scale at the playhead. Everything that knows about keys follows", Call(Studio::key_choose))
+        .when(recording_or_live);
+    r.add("key.change", &[], "Add key change", "Begin another key at the playhead", Call(Studio::key_change))
+        .when(recording_or_live);
+    r.add("key.remove", &[], "Remove key change", "Take away the change before the playhead, or the key of the project", Call(Studio::key_remove))
+        .when(|a| recording_or_live(a).or_else(|| a.no_key_here()));
+    r.add("key.next", &[], "Next key change", "Move the playhead to the next key change", Call(|a| a.key_step(1)))
+        .when(|a| beside(a, 1));
+    r.add("key.previous", &[], "Previous key change", "Move the playhead to the key change before", Call(|a| a.key_step(-1)))
+        .when(|a| beside(a, -1));
+    r.add("key.earlier", &[], "Move key change earlier", "Move the change before the playhead a grid step earlier", Call(|a| a.key_nudge(-1)))
+        .when(|a| recording_or_live(a).or_else(|| a.key_place(-1).err()));
+    r.add("key.later", &[], "Move key change later", "Move the change before the playhead a grid step later", Call(|a| a.key_nudge(1)))
+        .when(|a| recording_or_live(a).or_else(|| a.key_place(1).err()));
 }
 #[rustfmt::skip]
 fn tracks(r: &mut Rows) {
@@ -1012,6 +1051,40 @@ fn notes(r: &mut Rows) {
     r.add("notes.scroll-down", &["Alt+Page Down"], "Scroll notes down", "Show lower keys", N(Note::Scroll(0, -6)));
     r.add("notes.fit", &["F"], "Show all notes", "Fit the whole sequence in the piano roll", N(Note::Fit)).loose(SHIFT);
     r.add("notes.help", &["H"], "Piano roll keys", "Show or hide the list of piano roll keys", N(Note::Help)).loose(SHIFT);
+    r.add("notes.tools", &["D"], "Note tools", "Open the page of note tools and give it the keys, or give them back to the notes", N(Note::Desk(Act::Open, 1)));
+}
+/// The page of note tools. What it lists is in `roll/desk.rs`. Its keys work
+/// while it has them, and come before those of the piano roll.
+#[rustfmt::skip]
+fn note_tools(r: &mut Rows) {
+    let n = |act, way| Run::Note(Note::Desk(act, way));
+    r.section("Note tools: page", Context::NoteTools, 0);
+    r.add("tools.leave", &["D"], "Keys back to notes", "Leave the page open and give the keys back to the notes", n(Act::Open, 1));
+    r.add("tools.close", &["Esc"], "Close note tools", "Close the page of note tools", n(Act::Close, 1)).loose(SHIFT);
+    r.add("tools.next", &["Down"], "Next tool", "Mark the row below", n(Act::Row, 1));
+    r.add("tools.previous", &["Up"], "Previous tool", "Mark the row above", n(Act::Row, -1));
+    r.add("tools.next-page", &["Tab"], "Next page of tools", "Show the next page of note tools", n(Act::Page, 1));
+    r.add("tools.previous-page", &["Shift+Tab"], "Previous page of tools", "Show the page of note tools before", n(Act::Page, -1));
+    r.add("tools.raise", &["Right"], "Raise tool setting", "Raise the setting on the marked row, or take the next choice", n(Act::Turn, 1));
+    r.add("tools.lower", &["Left"], "Lower tool setting", "Lower the setting on the marked row, or go back one choice", n(Act::Turn, -1));
+    r.add("tools.use", &["Enter", "Keypad Enter"], "Use marked tool", "Do what the marked row says", n(Act::Use, 1));
+    r.add("tools.use-back", &["Shift+Enter", "Shift+Keypad Enter"], "Lower marked tool", "Lower the marked row, like a right click", n(Act::Use, -1));
+    const NAMES: [&str; PAGES.len()] = ["Note tools: edit", "Note tools: velocity", "Note tools: quantize", "Note tools: key", "Note tools: steps", "Note tools: view"];
+    for (page, name) in NAMES.iter().enumerate() {
+        r.section(name, Context::NoteTools, 0);
+        for i in ITEMS.iter().filter(|i| i.page == page) {
+            r.add(i.id, i.keys, i.name, i.about, n(i.act, i.way));
+            if i.look == Look::Value {
+                let row = r.add("", i.lower, "", i.about, n(i.act, -1));
+                row.id = format!("{}.lower", i.id).into();
+                row.name = format!("{}, lower", i.name).into();
+            }
+        }
+    }
+    r.section("Step input", Context::NoteSteps, 0);
+    for (id, keys, act, way, name, about) in STEPPING {
+        r.add(id, keys, name, about, n(act, way));
+    }
 }
 /// Recording, and the take lanes while they have the keys. What each does is in
 /// `record.rs` and `takes.rs`.
@@ -1349,6 +1422,13 @@ fn canvas(r: &mut Rows) {
 
     r.section("Patch: edit", here, 0);
     r.add("patch.add", &["A", "Insert"], "Add module", "Search all modules and add one to the patch", P(Nodes::Add)).loose(SHIFT);
+    r.add("patch.insert", &["I"], "Put module into cable", "Search a module and put it into the picked cable, or the cable of this port", P(Nodes::Insert)).loose(SHIFT);
+    r.add("patch.swap", &["Q"], "Swap module", "Put another module in the place of this one and keep its cables", P(Nodes::Swap)).loose(SHIFT);
+    r.add("patch.follow-key", &["K"], "Follow key of project", "Let the modules with a scale take root and scale from the project, or have their own", P(Nodes::Tonal)).loose(SHIFT);
+    r.add("patch.text", &["E"], "Write text on canvas", "Add a text to the canvas", P(Nodes::Write));
+    r.add("patch.frame", &["Shift+E"], "Frame nodes", "Put a coloured frame around the chosen nodes. It moves them along", P(Nodes::Frame));
+    r.add("patch.next-mark", &["M"], "Next text or frame", "Go through the texts and frames of the canvas", P(Nodes::Mark(1)));
+    r.add("patch.previous-mark", &["Shift+M"], "Previous text or frame", "Go through the texts and frames the other way", P(Nodes::Mark(-1)));
     r.add("patch.enter", &["Enter", "Keypad Enter"], "Connect port or step choice", "Start or finish a cable at a port, or take the next choice of a setting", P(Nodes::Enter));
     r.add("patch.raise", &["Alt+Up", "Alt+Right"], "Raise setting or cable", "Turn up the setting with the focus, or the amount of a cable", P(Nodes::Adjust(1, false)));
     r.add("patch.lower", &["Alt+Down", "Alt+Left"], "Lower setting or cable", "Turn down the setting with the focus, or the amount of a cable", P(Nodes::Adjust(-1, false)));
@@ -1377,6 +1457,7 @@ fn canvas(r: &mut Rows) {
     r.section("Patch: files and view", here, 0);
     r.add("patch.load", &["P"], "Load patch", "Choose a factory patch or one of your own", P(Nodes::Load));
     r.add("patch.save", &["Shift+P"], "Save patch", "Keep this patch in Music/TrackCraft/Skia/Patches", P(Nodes::Save));
+    r.add("patch.home", &["Y"], "Note patch or track patch", "Show the patch among the track's note effects, which makes and changes notes, or the track's own", P(Nodes::Home)).loose(SHIFT);
     r.add("patch.full", &["O"], "Whole window", "Use the whole window for the canvas, or give the arrangement back", P(Nodes::Full)).loose(SHIFT);
     r.add("patch.list", &["V"], "Patch as rows of controls", "Edit the patch with rows of controls instead of the canvas", P(Nodes::List)).loose(SHIFT);
     r.add("patch.fit", &["F"], "Show whole patch", "Fit every node into view", P(Nodes::Fit)).loose(SHIFT);
@@ -1622,6 +1703,8 @@ fn fixed(r: &mut Rows) {
     r.add("modules.down", &["Down"], "Module below", "Mark the row below", Run::Patch(Nodes::Pick(1)));
     r.add("modules.page-up", &["Page Up"], "Module list up", "Move up by a page", Run::Patch(Nodes::Pick(-8)));
     r.add("modules.page-down", &["Page Down"], "Module list down", "Move down by a page", Run::Patch(Nodes::Pick(8)));
+    r.add("modules.family-back", &["Left"], "Previous family of modules", "Show only the family before", Run::Patch(Nodes::Family(-1)));
+    r.add("modules.family-next", &["Right"], "Next family of modules", "Show only the next family", Run::Patch(Nodes::Family(1)));
     r.add("modules.next", &["Tab"], "Next module", "Mark the row below", Run::Patch(Nodes::Pick(1)));
     r.add("modules.previous", &["Shift+Tab"], "Previous module", "Mark the row above", Run::Patch(Nodes::Pick(-1)));
     r.add("modules.accept", &["Enter", "Keypad Enter"], "Take module", "Add the marked module, or load the marked patch", Run::Patch(Nodes::Accept(false)));
@@ -1829,16 +1912,33 @@ impl Studio {
             _ if self.patch_ready() => Some(Context::Canvas),
             _ => None,
         };
+        // The note tools and step input go before the notes while they have the
+        // keys. At other times they can only be run by name.
+        let (before, after) = self.tool_layers(own);
         let sheet = self.sheet().map(Context::Sheet);
         // While the arrangement or the inspector has the keys, theirs go first.
         let away = self.arrange.focus || self.inspector.focus;
         let assigning = (self.sway.assign && !away).then_some(Context::Assigning);
         let row = self.sway_strip().then_some(Context::Modulators);
-        let mine = assigning.filter(|_| row.is_some()).into_iter().chain(own);
+        let mine = assigning.filter(|_| row.is_some()).into_iter();
+        let mine = mine.chain(before).chain(own).chain(after);
         mine.chain(sheet)
             .chain(row)
             .chain([Context::Global])
             .collect()
+    }
+    /// Contexts of the note tools whose keys work, and those that wait.
+    fn tool_layers(&self, own: Option<Context>) -> (Vec<Context>, Vec<Context>) {
+        let t = &self.midi.roll.tools;
+        let all = [
+            (Context::NoteSteps, t.steps.on),
+            (Context::NoteTools, t.open && t.focus),
+        ];
+        let notes = own == Some(Context::Notes);
+        let all = all.into_iter().filter(|_| notes);
+        let (before, after): (Vec<_>, Vec<_>) = all.partition(|c| c.1);
+        let names = |l: Vec<(Context, bool)>| l.into_iter().map(|c| c.0).collect();
+        (names(before), names(after))
     }
     /// Text input belongs to a field while this is true.
     pub fn typing(&self) -> bool {
@@ -1863,7 +1963,13 @@ impl Studio {
     }
     /// The action a key runs on the page now on show.
     pub(super) fn resolve(&self, chord: Chord) -> Option<usize> {
-        let (map, layers) = (&self.desk.map, self.layers());
+        let (map, mut layers) = (&self.desk.map, self.layers());
+        // What stands behind the notes has no keys now.
+        if let Some(at) = layers.iter().position(|l| *l == Context::Notes) {
+            let waits = |l: &Context| matches!(l, Context::NoteTools | Context::NoteSteps);
+            let rest = layers.split_off(at);
+            layers.extend(rest.into_iter().filter(|l| !waits(l)));
+        }
         if !layers[0].fixed() {
             return map.find(&layers, chord);
         }
@@ -2136,7 +2242,7 @@ impl Studio {
                 .then_some("This track's instrument has pages of its own"),
         }
     }
-    fn refusal_note(&self, k: Note) -> Option<&'static str> {
+    pub(super) fn refusal_note(&self, k: Note) -> Option<&'static str> {
         if !k.views() {
             if let Some(why) = recording_or_live(self) {
                 return Some(why);
@@ -2157,6 +2263,7 @@ impl Studio {
             Note::Toggle if !roll.notes().iter().any(under) => Some("No note at the note cursor"),
             Note::Ramp if roll.count() < 2 => Some("Select two or more notes first"),
             Note::Feel(way) => roll.feel_refusal(way),
+            Note::Desk(act, way) => self.desk_refusal(act, way),
             Note::Nudge(_)
             | Note::NudgeFine(_)
             | Note::Transpose(_)

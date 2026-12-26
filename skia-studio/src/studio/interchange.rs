@@ -112,6 +112,8 @@ struct Added {
     time: Option<(u32, u8, Vec<Marker>)>,
     /// Named places of MIDI files.
     cues: Vec<session::range::Flag>,
+    /// Its key signatures, which belong to that tempo map.
+    tonal: Box<session::key::Tonal>,
     /// Loops with their length in beats, by their audio.
     loops: Vec<(Arc<session::Media>, f64)>,
     fitted: usize,
@@ -203,7 +205,10 @@ pub(super) fn project(path: &Path) -> bool {
 /// Whether the file list offers a file.
 pub(super) fn offered(path: &Path) -> bool {
     let several = interchange::multisample::Format::of(path).is_some();
-    audio_name(path) || midi_path(path) || project(path) || several
+    let scale = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("scl"));
+    audio_name(path) || midi_path(path) || project(path) || several || scale
 }
 
 /// Fit a loop to the project's tempo, so that it follows from now on.
@@ -243,6 +248,9 @@ fn import(s: &Session, files: &[PathBuf], set: Settings, shared: &Shared) -> Res
             music.map(|m| {
                 out.cues.extend(m.cues);
                 out.tracks.extend(m.tracks);
+                if m.time.is_some() {
+                    out.tonal = m.tonal;
+                }
                 out.time = m.time.or(out.time.take());
                 for (fate, text) in m.report.0 {
                     out.report.0.push((fate, format!("{name}: {text}")));
@@ -346,6 +354,9 @@ impl Studio {
     pub fn offer(&mut self, path: &Path) -> Result<()> {
         // A convolver, or the pads and zones of an instrument on show, take
         // sounds themselves.
+        if self.scale_drop(path)? {
+            return Ok(());
+        }
         if self.exchange.waiting.is_empty()
             && (self.impulse_drop(path)? || self.inst_takes(path)?)
         {
@@ -360,7 +371,7 @@ impl Studio {
     }
     /// The same for one file. Tests see the result at once.
     pub fn drop_file(&mut self, path: &Path) -> Result<()> {
-        if self.impulse_drop(path)? || self.plugin_preset_file(path)? {
+        if self.scale_drop(path)? || self.impulse_drop(path)? || self.plugin_preset_file(path)? {
             return Ok(());
         }
         ensure!(!self.live.running, "Stop the performance before importing");
@@ -661,10 +672,14 @@ impl Studio {
                 .count()
         };
         let mut lost_cues = 0;
+        let tonal = Some(a.tonal).filter(|t| !t.is_default());
         match time {
             Some((bpm, meter, markers)) => self.change_inner(|r| {
                 let s = &mut r.session;
                 (s.bpm, s.meter, s.markers) = (bpm, meter, markers);
+                if let Some(keys) = tonal {
+                    s.tonal = keys;
+                }
                 s.tracks.extend(tracks);
                 lost_cues = mark(s);
                 (r.track, r.clip) = (before, 0);

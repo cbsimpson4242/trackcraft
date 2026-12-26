@@ -45,6 +45,8 @@ pub struct Song {
     pub meter: Vec<(f64, u32, u32)>,
     /// Named places.
     pub cues: Vec<(f64, String)>,
+    /// Changes of the key.
+    pub keys: Vec<(f64, Option<key::Key>)>,
     /// Places where bars are counted from anew though nothing else changes.
     pub breaks: Vec<f64>,
     pub strips: Vec<Strip>,
@@ -349,6 +351,8 @@ pub struct Exact {
     pub mappings: Vec<control::Mapping>,
     #[serde(default, skip_serializing_if = "Globals::is_default")]
     pub globals: Box<Globals>,
+    #[serde(default, skip_serializing_if = "key::Tonal::is_default")]
+    pub tonal: Box<key::Tonal>,
 }
 impl Exact {
     /// What is known without looking at tracks. Every field of a project is
@@ -381,6 +385,7 @@ impl Exact {
             info,
             mappings,
             globals,
+            tonal,
         } = s;
         Self {
             play: *play,
@@ -394,6 +399,7 @@ impl Exact {
             info: info.clone(),
             mappings: mappings.clone(),
             globals: globals.clone(),
+            tonal: tonal.clone(),
             ..Self::default()
         }
     }
@@ -608,6 +614,18 @@ pub fn flags(s: &mut Session, song: &Song, clock: &Clock, report: &mut Report) {
         let plain: String = name.chars().filter(|c| !c.is_control()).collect();
         plain.trim().chars().take(80).collect()
     };
+    for (beat, key) in song
+        .keys
+        .iter()
+        .take(MAX_EVENTS)
+        .filter(|k| k.0.is_finite())
+    {
+        let frame = clock.frame(*beat).round().clamp(0., MAX_FRAMES as f64) as u64;
+        if s.tonal.at(frame) != *key && s.tonal.change(frame, *key).is_err() {
+            report.lost(format!("Key changes after the first {}", key::MAX_MARKS));
+            break;
+        }
+    }
     let own = song.exact.as_ref().map_or(&[][..], |x| &x.cues);
     for (i, (beat, name)) in song.cues.iter().enumerate() {
         if s.cues.len() == range::MAX_FLAGS || i == MAX_EVENTS {
@@ -794,6 +812,9 @@ impl Builder<'_> {
             }
             if x.globals.valid() {
                 s.globals.clone_from(&x.globals);
+            }
+            if x.tonal.valid() {
+                s.tonal.clone_from(&x.tonal);
             }
         }
         if let Some(v) = song.master {

@@ -5,7 +5,7 @@
 //! because only the mixing engine can run those.
 use super::*;
 use session::{
-    notefx::{Act, Chain, Engine, Event, Time, PPQ_TIME},
+    notefx::{Act, Board, Chain, Engine, Event, Shade, Time, PPQ_TIME},
     LiveMidi::{self, *},
     CHANNELS,
 };
@@ -193,6 +193,17 @@ struct Key {
     /// Up again, but held by the pedal.
     sustained: bool,
 }
+/// A note that the effects have started.
+struct Sounding {
+    id: u64,
+    channel: u8,
+    key: u8,
+    since: Time,
+    shade: Shade,
+    /// Cents that the effects ask for now, and those that a finger does.
+    cents: i16,
+    bent: i16,
+}
 /// The selected track's note effects, between the keys and the voices. Built
 /// by the interface and run by the audio callback, where it frees and
 /// allocates nothing.
@@ -206,12 +217,14 @@ struct Effects {
     keys: Vec<Key>,
     pedal: [bool; CHANNELS],
     input: Vec<Event>,
-    sounding: Vec<(u64, u8, u8)>,
+    sounding: Vec<Sounding>,
 }
 impl Effects {
-    fn new(chain: &Chain, seed: u64, bpm: u32, rate: u32) -> Self {
+    fn new(chain: &Chain, seed: u64, bpm: u32, rate: u32, board: Arc<Board>) -> Self {
+        let mut engine = Engine::new(chain, seed, bpm);
+        engine.listen(board);
         Self {
-            engine: Engine::new(chain, seed, bpm),
+            engine,
             pace: bpm as f64 / 60. * PPQ_TIME as f64 / rate as f64,
             frames: 0,
             now: 0,
@@ -302,6 +315,37 @@ impl Effects {
                 self.engine.reset();
                 Some(msg)
             }
+            // Where a finger bends a note that is tuned as well, both add up.
+            Express {
+                channel,
+                key,
+                lane: lane @ instruments::Lane::Pitch,
+                value,
+            } => {
+                let mine = |s: &&mut Sounding| (s.channel, s.key) == (channel, key);
+                let mut sum = value;
+                for s in self.sounding.iter_mut().filter(mine) {
+                    s.bent = value;
+                    sum = value.saturating_add(s.cents);
+                }
+                Some(Express {
+                    channel,
+                    key,
+                    lane,
+                    value: sum,
+                })
+            }
+            Control {
+                channel,
+                control,
+                value,
+            } => {
+                // Patches among the effects may listen, too.
+                if self.engine.hears() {
+                    self.push(Event::control(self.now, channel, control, value));
+                }
+                Some(msg)
+            }
             _ => Some(msg),
         }
     }
@@ -314,20 +358,74 @@ impl Effects {
         for e in self.engine.run(&self.input[..n], until) {
             match e.act {
                 Act::On if self.sounding.len() < SOUNDING => {
-                    self.sounding.push((e.id, e.channel, e.key));
+                    let (channel, key, shade) = (e.channel, e.key, e.shade);
+                    let cents = shade.at(0.).round() as i16;
+                    // A patch may start a note with an expression of its own.
+                    let own = instruments::Lane::ALL.map(|l| l.fit(e.expression.at(l, 1.)));
+                    self.sounding.push(Sounding {
+                        id: e.id,
+                        channel,
+                        key,
+                        since: e.at,
+                        shade,
+                        cents,
+                        bent: own[0],
+                    });
                     sink(On {
-                        channel: e.channel,
-                        key: e.key,
+                        channel,
+                        key,
                         velocity: e.velocity,
                     });
+                    for (lane, value) in instruments::Lane::ALL.into_iter().zip(own) {
+                        let value = shade.join((lane, value), 0);
+                        if value != lane.rest() {
+                            sink(Express {
+                                channel,
+                                key,
+                                lane,
+                                value,
+                            });
+                        }
+                    }
                 }
                 Act::Off => {
-                    if let Some(i) = self.sounding.iter().position(|s| s.0 == e.id) {
-                        let (_, channel, key) = self.sounding.remove(i);
+                    if let Some(i) = self.sounding.iter().position(|s| s.id == e.id) {
+                        let Sounding { channel, key, .. } = self.sounding.remove(i);
                         sink(Off { channel, key });
                     }
                 }
+                Act::Control => sink(Control {
+                    channel: e.channel,
+                    control: e.key,
+                    value: e.velocity,
+                }),
+                Act::Shape => {
+                    let mine = self.sounding.iter_mut().find(|s| s.id == e.id);
+                    if let (Some(s), Some((lane, value))) = (mine, e.moved()) {
+                        if lane == instruments::Lane::Pitch {
+                            s.bent = value;
+                        }
+                        sink(Express {
+                            channel: s.channel,
+                            key: s.key,
+                            lane,
+                            value: s.shade.join((lane, value), e.at - s.since),
+                        });
+                    }
+                }
                 _ => {}
+            }
+        }
+        for s in self.sounding.iter_mut().filter(|s| s.shade.from != 0) {
+            let cents = s.shade.at((until - s.since) as f64).round() as i16;
+            if cents != s.cents {
+                s.cents = cents;
+                sink(Express {
+                    channel: s.channel,
+                    key: s.key,
+                    lane: instruments::Lane::Pitch,
+                    value: cents.saturating_add(s.bent),
+                });
             }
         }
         self.input.drain(..n);
@@ -343,6 +441,8 @@ pub struct Cue {
     /// Effects the callback no longer uses, freed here.
     used: Consumer<Option<Box<Effects>>>,
     current: (Chain, u64, u32),
+    /// What the effects are told about the song.
+    pub board: Arc<Board>,
     /// Instruments for the callback, and those it is done with.
     player: Producer<Option<Box<Player>>>,
     spent: Consumer<Option<Box<Player>>>,
@@ -354,7 +454,7 @@ pub struct Cue {
     stream: Option<Stream>,
     failed: Arc<AtomicBool>,
 }
-pub(super) struct Reader {
+pub(crate) struct Reader {
     players: Consumer<Option<Box<Player>>>,
     spent: Producer<Option<Box<Player>>>,
     level: Arc<[AtomicU32; 2]>,
@@ -415,7 +515,7 @@ impl Reader {
                 value: if down { 127 } else { 0 },
             };
             if let Some(old) = &mut self.effects {
-                for (_, channel, key) in old.sounding.drain(..) {
+                for Sounding { channel, key, .. } in old.sounding.drain(..) {
                     bank.play(Off { channel, key });
                 }
                 for (channel, down) in (0..).zip(old.pedal) {
@@ -507,7 +607,7 @@ impl Reader {
 }
 impl Cue {
     /// `rate` is the output device's.
-    pub(super) fn pair(rate: u32) -> (Self, Reader) {
+    pub(crate) fn pair(rate: u32) -> (Self, Reader) {
         let (tx, rx) = RingBuffer::new(512);
         let reset = Arc::new(AtomicBool::new(false));
         let (chain, chains) = RingBuffer::new(4);
@@ -522,6 +622,7 @@ impl Cue {
                 chain,
                 used: freed,
                 current: Default::default(),
+                board: Default::default(),
                 player,
                 spent: gone,
                 voicing: None,
@@ -555,9 +656,15 @@ impl Cue {
         if same || self.chain.is_full() || (off(chain) && off(&self.current.0)) {
             return;
         }
-        let next = chain
-            .active()
-            .then(|| Box::new(Effects::new(chain, seed, bpm, self.rate)));
+        let next = chain.active().then(|| {
+            Box::new(Effects::new(
+                chain,
+                seed,
+                bpm,
+                self.rate,
+                self.board.clone(),
+            ))
+        });
         if self.chain.push(next).is_ok() {
             self.current = (chain.clone(), seed, bpm);
         }
@@ -720,7 +827,7 @@ mod tests {
         input: &[(u64, LiveMidi)],
         frames: u64,
     ) -> Vec<(u64, LiveMidi)> {
-        let mut fx = Effects::new(chain, seed, 120, RATE);
+        let mut fx = Effects::new(chain, seed, 120, RATE, Default::default());
         let mut out = vec![];
         let mut input = input.iter().peekable();
         for at in (0..frames).step_by(STRIDE as usize) {
@@ -730,6 +837,60 @@ mod tests {
             fx.run(STRIDE, |msg| out.push((at, msg)));
         }
         out
+    }
+
+    #[test]
+    fn live_keys_are_bent_and_tuned_as_they_sound() {
+        let pitch = instruments::Lane::Pitch;
+        let input = [(0, on(60)), (24_000, off(60))];
+        let said = |chain: Vec<Fx>| -> Vec<(u64, i16)> {
+            let all = heard(&Chain(chain), 0, &input, 30_000).into_iter();
+            all.filter_map(|(at, msg)| match msg {
+                Express {
+                    key: 60,
+                    lane,
+                    value,
+                    ..
+                } if lane == pitch => Some((at, value)),
+                _ => None,
+            })
+            .collect()
+        };
+        // From an octave below in 100 ms, a little nearer at every look.
+        let bend = Fx::new(Kind::Bend).with(3, 100);
+        let line = said(vec![bend.clone()]);
+        assert_eq!(line[0].1, -1200);
+        assert_eq!(line.last().unwrap().1, 0);
+        assert!(line.last().unwrap().0.abs_diff(4800) <= 32 && line.len() > 100);
+        for w in line.windows(2) {
+            assert!(w[1].1 > w[0].1 && w[1].0 >= w[0].0);
+        }
+        let half = line.iter().find(|x| x.0 >= 2400).unwrap();
+        assert!((half.1 + 600).abs() <= 5, "{half:?}");
+        // A tuning is said once, with the attack, and joins a bend.
+        let own = Fx::new(Kind::Retune).with(0, 1).with(1, 9);
+        let tuned = said(vec![own.clone()]);
+        assert_eq!(tuned.len(), 1);
+        let third = tuned[0].1;
+        assert!((third - 16).abs() <= 1, "{third}");
+        assert_eq!(said(vec![own.clone(), bend]).last().unwrap().1, third);
+        // A finger that bends the key adds to it.
+        let mut fx = Effects::new(&Chain(vec![own]), 0, 120, RATE, Default::default());
+        assert_eq!(fx.take(on(60)), None);
+        fx.run(STRIDE, |_| {});
+        let bent = Express {
+            channel: 0,
+            key: 60,
+            lane: pitch,
+            value: 50,
+        };
+        let sum = Express {
+            channel: 0,
+            key: 60,
+            lane: pitch,
+            value: 50 + third,
+        };
+        assert_eq!(fx.take(bent), Some(sum));
     }
 
     #[test]
@@ -764,6 +925,14 @@ mod tests {
             Fx::new(Kind::Length),
             Fx::new(Kind::Strum),
             Fx::new(Kind::Filter).with(0, 62),
+            Fx::new(Kind::Bend),
+            Fx::new(Kind::Bounce),
+            Fx::new(Kind::Reflect),
+            Fx::new(Kind::Quantize).with(3, 1),
+            Fx::new(Kind::StepPlayer),
+            Fx::new(Kind::NoteMap).with(4, 3),
+            Fx::new(Kind::Retune).with(0, 5),
+            Fx::new(Kind::Delay).with(3, 2),
         ] {
             let kind = fx.kind;
             seq.fx = Chain(vec![fx]);
@@ -859,6 +1028,75 @@ mod tests {
         cue.silence();
         r.drain();
         assert!((0..48_000).all(|_| r.sample() == 0.));
+        Ok(())
+    }
+    /// A note patch in front of the voices takes the keys, and controllers as
+    /// they come.
+    #[test]
+    fn patches_among_the_effects_hear_keys_and_controllers() -> Result<()> {
+        use modular::{Cable, Kind as Module, Node, Patch};
+        let mut p = Patch::notes();
+        let wheel = p.add(Node::new(Module::ControlIn))?;
+        let sum = p.add(Node::new(Module::Add))?;
+        p.cables.retain(|c| c.input != 1);
+        for (from, output, to, input) in [
+            (0, 1, sum as u16, 0),
+            (wheel as u16, 0, sum as u16, 1),
+            (sum as u16, 0, 1, 1),
+        ] {
+            p.connect(Cable {
+                from,
+                output,
+                to,
+                input,
+                amount: 1.,
+            })?;
+        }
+        let chain = Chain(vec![Fx {
+            patch: Some(session::notefx::Program::new(p)?),
+            ..Fx::new(Kind::Patch)
+        }]);
+        let (mut cue, mut r) = Cue::pair(RATE);
+        cue.effects(&chain, 0, 120);
+        let on = |key| On {
+            channel: 0,
+            key,
+            velocity: 100,
+        };
+        let run = |r: &mut Reader| {
+            r.drain();
+            for _ in 0..2000 {
+                r.sample();
+            }
+        };
+        cue.play(on(60))?;
+        run(&mut r);
+        assert_eq!(r.bank.voices[0].key, 60);
+        // Up by an octave from here on.
+        cue.play(Control {
+            channel: 0,
+            control: 1,
+            value: 127,
+        })?;
+        run(&mut r);
+        cue.play(on(64))?;
+        run(&mut r);
+        let keys: Vec<u8> = r.bank.voices[..r.bank.count]
+            .iter()
+            .map(|v| v.key)
+            .collect();
+        assert!(keys.contains(&76), "{keys:?}");
+        let off = |key| Off { channel: 0, key };
+        cue.play(off(60))?;
+        cue.play(off(64))?;
+        run(&mut r);
+        assert!(r.bank.voices[..r.bank.count].iter().all(|v| !v.held));
+        // Nothing is allocated for them.
+        for key in 60..70 {
+            cue.play(on(key))?;
+        }
+        let taken = device_tests::allocations(|| run(&mut r));
+        assert_eq!(taken, 0);
         Ok(())
     }
 }

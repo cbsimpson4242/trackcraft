@@ -41,6 +41,10 @@ mod launcher;
 mod mixer;
 #[path = "workspace/modulation.rs"]
 mod modulation;
+#[path = "workspace/notefx.rs"]
+mod notefx;
+#[path = "workspace/notetools.rs"]
+mod notetools;
 #[path = "workspace/palette.rs"]
 pub mod palette;
 #[path = "workspace/patch.rs"]
@@ -301,7 +305,7 @@ fn drum_name(key: u8) -> Option<&'static str> {
     })
 }
 /// What a key of this track strikes, if its instrument has names for them.
-fn hit_name(t: &Track, key: u8) -> Option<String> {
+pub fn hit_name(t: &Track, key: u8) -> Option<String> {
     let s = t.lane.sequence.as_ref()?;
     match &s.patch {
         Some(p) => p.pad_of(key).and_then(|i| p.pad_name(i)),
@@ -1069,6 +1073,7 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
         at += bw + if a == Action::Snap { 12. } else { 4. };
     }
     let mut rx = x + w - 8. - 28. * 5. - 20.;
+    at += rows::key_button(d, v, at + 8., cy, h, rx - at - 24.);
     if let Some(c) = clip {
         let info = match v.arrange.range.filter(|_| timed) {
             Some((a, b)) => format!("Marked  {} to {}", bars(v, a), bars(v, b)),
@@ -1749,6 +1754,9 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         MODULATORS if !v.tools.is_empty() => return modulation::draw(d, v, w, y, h),
         CURVE => return curve::draw(d, v, w, y, h),
         MIDI if !v.tools.is_empty() => {
+            if let Some(n) = v.note.as_ref().filter(|n| notefx::draws(n)) {
+                return notefx::draw(d, v, n, w, y, h);
+            }
             if let Some(s) = &v.instrument {
                 return instrument::draw(d, v, s, w, y, h);
             }

@@ -29,6 +29,10 @@ pub mod globals;
 #[allow(dead_code)] // Classic plays plug-ins but has no pages for them.
 pub mod hosted;
 pub mod interchange;
+#[allow(dead_code)] // Classic shows no keys.
+pub mod key;
+#[cfg(test)]
+mod key_tests;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
 pub mod level;
@@ -60,8 +64,8 @@ mod studio;
 #[allow(unused_imports)]
 pub use midi::{
     midi_inputs, midi_messages, read_midi, read_sequence, read_sequence_as, write_midi,
-    write_sequence, write_sequence_as, Beat, LiveMidi, MidiInput, Parser as Parsed, Recorder,
-    CHANNELS,
+    write_sequence, write_sequence_as, write_sequence_in, Beat, LiveMidi, MidiInput,
+    Parser as Parsed, Recorder, CHANNELS,
 };
 #[allow(unused_imports)]
 pub use sequence::{
@@ -283,6 +287,8 @@ pub struct Session {
     pub mappings: Vec<control::Mapping>,
     /// Knobs that all tracks share.
     pub globals: Box<globals::Globals>,
+    /// Its key, and where that changes.
+    pub tonal: Box<key::Tonal>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -327,6 +333,8 @@ struct Manifest {
     states: Vec<u64>,
     #[serde(default, skip_serializing_if = "globals::Globals::is_default")]
     globals: Box<globals::Globals>,
+    #[serde(default, skip_serializing_if = "key::Tonal::is_default")]
+    tonal: Box<key::Tonal>,
 }
 
 impl Track {
@@ -522,6 +530,7 @@ impl Default for Session {
             cycle: None,
             mappings: vec![],
             globals: Default::default(),
+            tonal: Default::default(),
         }
     }
 }
@@ -620,6 +629,7 @@ impl Session {
             cycle: _, // Belongs to the running program.
             mappings,
             globals,
+            tonal,
         } = self;
         let (samples, banked) = bank::Listing::new(tracks);
         let mut plain: Vec<Lane> = tracks.iter().map(|t| t.lane.clone()).collect();
@@ -644,6 +654,7 @@ impl Session {
             cues: cues.clone(),
             info: info.clone(),
             globals: globals.clone(),
+            tonal: tonal.clone(),
             tracks: plain
                 .into_iter()
                 .zip(tracks.iter().map(|t| t.media.bytes))
@@ -705,6 +716,7 @@ impl Session {
                 && control::valid(&m.mappings)
                 && m.globals.valid()
                 && timing::valid(&m.markers)
+                && m.tonal.valid()
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
                 && m.extra_groups.len() < MAX_GROUPS
                 && m.extra_groups.iter().all(|x| (0.0..=2.).contains(x))
@@ -729,6 +741,7 @@ impl Session {
             cycle: None,
             mappings: m.mappings,
             globals: m.globals,
+            tonal: m.tonal,
         };
         for (lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");

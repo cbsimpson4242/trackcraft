@@ -560,6 +560,7 @@ fn same(s: &Session, b: &Session) {
     assert_eq!((s.bus_gain, &s.extra_groups), (b.bus_gain, &b.extra_groups));
     assert_eq!((&s.folders, &s.cues), (&b.folders, &b.cues));
     assert_eq!((&s.info, &s.mappings), (&b.info, &b.mappings));
+    assert_eq!(s.tonal, b.tonal);
 }
 fn round(s: &Session, dir: &Path, change: impl FnOnce(&mut Vec<Entry>)) -> Result<Imported> {
     let path = dir.join("a.dawproject");

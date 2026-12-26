@@ -12,6 +12,8 @@ pub enum Unit {
     Beats,
     Number,
     Whole,
+    /// A MIDI key, shown as a note.
+    Key,
     /// Whole numbers that select one of these names.
     Choice(&'static [&'static str]),
 }
@@ -44,6 +46,12 @@ pub(super) const fn log(name: &'static str, min: f32, max: f32, default: f32, un
 pub(super) const fn choice(name: &'static str, names: &'static [&'static str]) -> Spec {
     lin(name, 0., names.len() as f32 - 1., 0., Unit::Choice(names))
 }
+/// Middle C is C4.
+pub fn key_name(key: f32) -> String {
+    let key = key.clamp(-128., 255.) as i32;
+    let name = super::kinds::ROOTS[key.rem_euclid(12) as usize];
+    format!("{name}{}", key.div_euclid(12) - 1)
+}
 impl Spec {
     pub fn norm(&self, value: f32) -> f32 {
         let v = value.clamp(self.min, self.max);
@@ -67,7 +75,7 @@ impl Spec {
     pub fn whole(&self) -> bool {
         matches!(
             self.unit,
-            Unit::Choice(_) | Unit::Whole | Unit::Semitones | Unit::Cents
+            Unit::Choice(_) | Unit::Whole | Unit::Key | Unit::Semitones | Unit::Cents
         )
     }
     pub fn show(&self, v: f32) -> String {
@@ -84,6 +92,7 @@ impl Spec {
             Unit::Beats => format!("{v:.2} beats"),
             Unit::Number => format!("{v:.2}"),
             Unit::Whole => format!("{v:.0}"),
+            Unit::Key => key_name(v),
             Unit::Choice(names) => names.get(v as usize).copied().unwrap_or("None").into(),
         }
     }

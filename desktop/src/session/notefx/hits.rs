@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Notes that strike again: a ball that is dropped and comes to rest, and a
+//! ball that flies about in a room and sounds wherever it meets a wall. Both
+//! are worked out once, as a list of strikes that every note then goes through.
+use super::{more::*, *};
+
+pub(super) const BOUNCE: &[Spec] = &[
+    choice("Timing", TIMING),
+    rate("First gap", SLOWEST, EIGHTH),
+    spec("First time", (20, 4000), 300, 10, Show::Milliseconds),
+    percent("Bounce", (10, 95), 70),
+    percent("Velocity loss", (0, 100), 100),
+    spec("Shortest gap", (5, 500), 30, 5, Show::Milliseconds),
+    spec("Most bounces", (1, 64), 32, 1, Show::Number),
+    percent("Gate", (5, 100), 60),
+    percent("Soft is short", (0, 100), 0),
+    choice("After release", &["Stop", "Ring out"]),
+    choice("Hold last", OFF_ON),
+];
+pub(super) const REFLECT: &[Spec] = &[
+    spec("Hits", (1, 64), 8, 1, Show::Number),
+    choice("Timing", TIMING),
+    rate("Crossing", SLOWEST, EIGHTH),
+    spec("Crossing time", (20, 4000), 250, 10, Show::Milliseconds),
+    spec("Angle", (0, 355), 35, 5, Show::Number),
+    percent("Room depth", (25, 400), 100),
+    spec("Start", (-95, 95), 0, 5, Show::Signed),
+    percent("Slow down", (0, 90), 0),
+    percent("Velocity loss", (0, 90), 15),
+    percent("Pan spread", (0, 100), 80),
+    spec("Pitch spread", (0, 24), 0, 1, Show::Number),
+    percent("Gate", (5, 100), 60),
+    choice("Played note", &["On", "Off"]),
+    choice("After release", &["Stop", "Ring out"]),
+];
+
+/// One strike after the played note.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    /// Engine time since the played note.
+    pub at: f64,
+    /// Until the next one.
+    pub gap: f64,
+    /// Share of the played velocity.
+    pub level: f32,
+    /// From -1 to 1, and semitones.
+    pub pan: f32,
+    pub pitch: i8,
+    /// Where in the room it is, from -1 to 1 either way.
+    pub place: (f32, f32),
+}
+/// What takes longer than sixteen bars is over for any ear, and a ball that
+/// loses most of its speed at every wall would never stop.
+const LONGEST: f64 = (16 * BAR as Time * SUB) as f64;
+/// All strikes of a device, the played note first.
+pub fn hits(d: &Device, bpm: u32) -> Vec<Hit> {
+    list(d, unit(bpm))
+}
+fn list(d: &Device, unit: f64) -> Vec<Hit> {
+    let share = |i: usize| d.get(i) as f64 / 100.;
+    let mut out = vec![];
+    if d.kind == Kind::Bounce {
+        let mut gap = length(d, unit, 0, 1, 2) as f64;
+        let shortest = d.get(5) as f64 * unit;
+        let mut at = 0.;
+        // The first strike is the note itself, and stands for no bounce.
+        for k in 0..=d.get(6) {
+            let last = gap < shortest;
+            let level = share(3).powf(k as f64 * share(4));
+            out.push(Hit {
+                at,
+                gap: gap.max(1.),
+                level: level as f32,
+                pan: 0.,
+                pitch: 0,
+                place: (0., 0.),
+            });
+            if last || at + gap > LONGEST {
+                break;
+            }
+            at += gap;
+            gap *= share(3);
+        }
+        return out;
+    }
+    let deep = share(5);
+    let angle = (d.get(4) as f64).to_radians();
+    let (mut dx, mut dy) = (angle.cos(), angle.sin());
+    let (mut x, mut y) = (share(6), 0f64);
+    // Widths of the room in one unit of engine time.
+    let mut speed = 2. / (length(d, unit, 1, 2, 3) as f64).max(1.);
+    let (mut at, mut level) = (0., 1.);
+    let hit = |at: f64, level: f64, x: f64, y: f64| Hit {
+        at,
+        gap: 0.,
+        level: level as f32,
+        pan: (x * share(9)) as f32,
+        pitch: (y / deep * d.get(10) as f64).round() as i8,
+        place: (x as f32, (y / deep) as f32),
+    };
+    out.push(Hit {
+        pitch: 0,
+        ..hit(0., 1., x, y)
+    });
+    for _ in 0..d.get(0) {
+        let far = |p: f64, v: f64, wall: f64| match v {
+            v if v.abs() < 1e-9 => f64::INFINITY,
+            v => (wall.copysign(v) - p) / v,
+        };
+        let (a, b) = (far(x, dx, 1.), far(y, dy, deep));
+        let t = a.min(b).max(0.);
+        x = (x + dx * t).clamp(-1., 1.);
+        y = (y + dy * t).clamp(-deep, deep);
+        // In a corner it meets both walls at once.
+        if a <= t + 1e-9 {
+            dx = -dx;
+        }
+        if b <= t + 1e-9 {
+            dy = -dy;
+        }
+        at += t / speed;
+        if at > LONGEST {
+            break;
+        }
+        speed *= 1. - share(7);
+        level *= 1. - share(8);
+        out.push(hit(at, level, x, y));
+    }
+    for i in 0..out.len() {
+        let next = out.get(i + 1).map(|n| n.at - out[i].at);
+        let same = if i > 0 {
+            out[i - 1].gap
+        } else {
+            480. * SUB as f64
+        };
+        out[i].gap = next.unwrap_or(same).max(1.);
+    }
+    out
+}
+pub(super) fn tail(d: &Device, unit: f64) -> Time {
+    let ring = d.get(if d.kind == Kind::Bounce { 9 } else { 13 }) != 0;
+    if !ring {
+        return 0;
+    }
+    let all = list(d, unit);
+    all.last().map_or(0, |h| (h.at + h.gap) as Time + 1)
+}
+
+struct Ball {
+    note: Event,
+    /// The next strike, and how the times are scaled for this note.
+    k: usize,
+    next: Time,
+    scale: f64,
+    /// The last strike and its end, which is open while a key holds it.
+    sounds: Option<(u64, Time)>,
+    down: bool,
+}
+pub(super) struct Hits {
+    list: Vec<Hit>,
+    gate: f64,
+    soft: f64,
+    ring: bool,
+    keep: bool,
+    first: bool,
+    place: u64,
+    balls: Vec<Ball>,
+    later: Later,
+}
+impl Hits {
+    pub fn new(m: &Make) -> Self {
+        let bounce = m.d.kind == Kind::Bounce;
+        Self {
+            list: list(m.d, m.unit),
+            gate: m.share(if bounce { 7 } else { 11 }),
+            soft: if bounce { m.share(8) } else { 0. },
+            ring: m.on(if bounce { 9 } else { 13 }),
+            keep: bounce && m.on(10),
+            first: bounce || !m.on(12),
+            place: m.place,
+            balls: Vec::with_capacity(HELD),
+            later: Later::new(),
+        }
+    }
+    fn strike(&mut self, i: usize, t: Time, out: &mut Vec<Event>) {
+        let b = &mut self.balls[i];
+        let k = b.k;
+        let h = self.list[k];
+        b.k += 1;
+        b.next = match self.list.get(b.k) {
+            Some(n) => b.note.at + (n.at * b.scale).round() as Time,
+            None => Time::MAX,
+        };
+        let velocity = b.note.velocity as f32 * h.level;
+        let key = b.note.key as i32 + h.pitch as i32;
+        if k == 0 && !self.first || velocity < 0.5 || !self.later.room() {
+            return;
+        }
+        let Ok(key @ 0..=127) = u8::try_from(key) else {
+            return;
+        };
+        let mut note = Event {
+            at: t,
+            key,
+            id: child(self.place, b.note.id, k as u64),
+            velocity: loud(velocity),
+            ..b.note
+        };
+        let pan = note.shade.pan as f32 + h.pan * 1000.;
+        note.shade.pan = pan.clamp(-1000., 1000.) as i16;
+        if self.keep && b.down && b.next == Time::MAX {
+            // The last one lies there until the key comes up.
+            b.sounds = Some((note.id, Time::MAX));
+            return out.push(Event { len: 0, ..note });
+        }
+        let len = ((h.gap * b.scale * self.gate) as Time).max(1);
+        b.sounds = Some((note.id, t + len));
+        self.later.whole(note, len, out);
+    }
+}
+impl Extra for Hits {
+    fn take(&mut self, e: Event, _: &Now, out: &mut Vec<Event>) {
+        match e.act {
+            Act::Close => out.push(e),
+            Act::On => {
+                if self.balls.len() == HELD {
+                    return;
+                }
+                let soft = 1. - e.velocity as f64 / 127.;
+                self.balls.push(Ball {
+                    note: e,
+                    k: 0,
+                    next: e.at,
+                    scale: 1. - self.soft * soft,
+                    sounds: None,
+                    down: true,
+                });
+                self.strike(self.balls.len() - 1, e.at, out);
+            }
+            Act::Off => {
+                let Some(i) = self.balls.iter().position(|b| b.note.id == e.id) else {
+                    return;
+                };
+                let b = &mut self.balls[i];
+                b.down = false;
+                if let Some((id, end)) = b.sounds.filter(|s| s.1 > e.at) {
+                    if end == Time::MAX || !self.ring {
+                        out.push(Event::off(e.at, id));
+                    }
+                }
+                if !self.ring || b.next == Time::MAX {
+                    self.balls.swap_remove(i);
+                }
+            }
+            Act::Control | Act::Shape => {}
+        }
+    }
+    fn aside(&mut self, e: Event, out: &mut Vec<Event>) {
+        if e.act == Act::Control {
+            return out.push(e);
+        }
+        // The strike that sounds now moves in place of the note.
+        let ball = self.balls.iter().find(|b| b.note.id == e.id);
+        if let Some((id, _)) = ball.and_then(|b| b.sounds).filter(|s| s.1 > e.at) {
+            out.push(Event { id, ..e });
+        }
+    }
+    fn due(&self) -> Option<Time> {
+        let next = self.balls.iter().map(|b| b.next).min();
+        let next = next.filter(|t| *t < Time::MAX);
+        [next, self.later.due()].into_iter().flatten().min()
+    }
+    fn play(&mut self, t: Time, _: &Now, out: &mut Vec<Event>) {
+        self.later.play(t, out);
+        let mut i = 0;
+        while i < self.balls.len() {
+            if self.balls[i].next <= t {
+                self.strike(i, t, out);
+                let b = &self.balls[i];
+                // While its key is down, the last one can still be cut short.
+                if b.next == Time::MAX && !b.down {
+                    self.balls.swap_remove(i);
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+    fn idle(&self) -> bool {
+        self.balls.is_empty() && self.later.empty()
+    }
+    fn reset(&mut self) {
+        self.balls.clear();
+        self.later.clear();
+    }
+}

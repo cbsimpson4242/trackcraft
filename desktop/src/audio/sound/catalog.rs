@@ -34,6 +34,18 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::Scope => tools::SCOPE,
         Kind::Spectrum => tools::SPECTRUM,
         Kind::Vector => tools::VECTOR,
+        Kind::Tuner => pitch::TUNER,
+        Kind::Isolator => bands::ISOLATOR,
+        Kind::Tilt => tones::TILT,
+        Kind::Emphasis => tones::EMPHASIS,
+        Kind::Nudge => place::NUDGE,
+        Kind::Places => place::PLACES,
+        Kind::PitchFollower => tracker::SPECS,
+        Kind::FilterPair => filters::PAIR,
+        Kind::Ladder => filters::LADDER,
+        Kind::Comb => filters::COMB,
+        Kind::Contour => &contour::SPECS,
+        Kind::BandSplit => bands::SPLIT,
         _ => &[],
     }
 }
@@ -49,6 +61,11 @@ pub(super) fn blends(kind: Kind) -> bool {
             | Kind::Scope
             | Kind::Spectrum
             | Kind::Vector
+            | Kind::Tuner
+            | Kind::Isolator
+            | Kind::Nudge
+            | Kind::Places
+            | Kind::BandSplit
     )
 }
 /// Whether a parameter only takes effect when the sound is prepared.
@@ -56,6 +73,11 @@ pub(super) fn settled(kind: Kind, p: &[f32], n: usize) -> bool {
     kind.specs()[n].fixed
         // Linear-phase crossovers are worked out in advance.
         || kind == Kind::Multiband && kit::choice(p[2]) == 1 && (3..=5).contains(&n)
+        || match kind {
+            Kind::Isolator => (6..=8).contains(&n) && bands::linear(kind, p),
+            Kind::BandSplit => n < 3 && bands::linear(kind, p),
+            _ => false,
+        }
 }
 pub(super) fn parts(kind: Kind) -> &'static [&'static str] {
     match kind {
@@ -63,6 +85,7 @@ pub(super) fn parts(kind: Kind) -> &'static [&'static str] {
         Kind::HarmonicSplit => &["Harmonics", "Rest"],
         Kind::TransientSplit => &["Transients", "Tones"],
         Kind::LoudSplit => &["Loud", "Quiet"],
+        Kind::BandSplit => &["Low", "Mid", "High"],
         _ => &[],
     }
 }
@@ -83,6 +106,9 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         | Kind::LoudSplit
         | Kind::Freeze
         | Kind::PitchPlus => spectral::latency(kind, p),
+        Kind::Isolator | Kind::BandSplit => bands::latency(kind, p),
+        Kind::Nudge => place::latency(p),
+        Kind::Contour => contour::latency(p),
         _ => 0,
     }
 }
@@ -91,6 +117,7 @@ pub(super) fn listens(kind: Kind, p: &[f32]) -> bool {
     match kind {
         Kind::CompPlus | Kind::UpDown | Kind::Expander => dynamics::listens(kind.specs(), p),
         Kind::Vocoder => kit::choice(p[2]) == 3,
+        Kind::Ladder | Kind::FilterPair => filters::listens(p),
         _ => false,
     }
 }
@@ -99,6 +126,7 @@ pub(super) fn follows(kind: Kind, p: &[f32]) -> bool {
     match kind {
         Kind::Resonator => kit::choice(p[2]) > 0,
         Kind::Vocoder => kit::choice(p[4]) > 0,
+        Kind::Ladder | Kind::FilterPair | Kind::Comb => filters::follows(kind, p),
         _ => false,
     }
 }
@@ -139,6 +167,16 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::Tool => Box::new(tools::Tool::new()),
         Kind::Tone => Box::new(tools::Tone::new()),
         Kind::Scope | Kind::Spectrum | Kind::Vector => Box::new(tools::Window),
+        Kind::Tuner => Box::new(pitch::Tuner::new()),
+        Kind::Isolator => Box::new(bands::Isolator::new(&m.params)),
+        Kind::Tilt | Kind::Emphasis => Box::new(tones::Shape::new(m.kind)),
+        Kind::Nudge => Box::new(place::Nudge::new(&m.params)),
+        Kind::Places => Box::new(place::Places::new()),
+        Kind::PitchFollower => Box::new(tracker::Tracker::new()),
+        Kind::FilterPair => Box::new(filters::Pair::new()),
+        Kind::Ladder => Box::new(filters::Ladder::new()),
+        Kind::Comb => Box::new(filters::Comb::new()),
+        Kind::Contour => Box::new(contour::Contour::new(&m.params)),
         kind => unreachable!("{kind:?} has no device"),
     }
 }
@@ -153,6 +191,12 @@ pub const FAMILIES: [(&str, &[Kind]); 9] = [
             Kind::Lowpass,
             Kind::Bandpass,
             Kind::Highpass,
+            Kind::Isolator,
+            Kind::Tilt,
+            Kind::Emphasis,
+            Kind::Ladder,
+            Kind::FilterPair,
+            Kind::Comb,
         ],
     ),
     (
@@ -211,6 +255,8 @@ pub const FAMILIES: [(&str, &[Kind]); 9] = [
             Kind::Freeze,
             Kind::Pitch,
             Kind::FreqShift,
+            Kind::PitchFollower,
+            Kind::Contour,
         ],
     ),
     (
@@ -221,6 +267,7 @@ pub const FAMILIES: [(&str, &[Kind]); 9] = [
             Kind::HarmonicSplit,
             Kind::TransientSplit,
             Kind::LoudSplit,
+            Kind::BandSplit,
         ],
     ),
     (
@@ -233,6 +280,9 @@ pub const FAMILIES: [(&str, &[Kind]); 9] = [
             Kind::Scope,
             Kind::Spectrum,
             Kind::Vector,
+            Kind::Tuner,
+            Kind::Nudge,
+            Kind::Places,
         ],
     ),
 ];
@@ -269,6 +319,17 @@ pub fn title(kind: Kind) -> &'static str {
         Kind::Scope => "Oscilloscope",
         Kind::Spectrum => "Spectrum analyser",
         Kind::Vector => "Stereo view",
+        Kind::Isolator => "Three-band isolator",
+        Kind::Tilt => "Tilt equalizer",
+        Kind::Emphasis => "Band emphasis",
+        Kind::Nudge => "Time nudge",
+        Kind::Places => "Separate left and right pan",
+        Kind::PitchFollower => "Pitch follower",
+        Kind::FilterPair => "Two filters",
+        Kind::Ladder => "Ladder filter",
+        Kind::Comb => "Comb filter",
+        Kind::Contour => "Drawn spectral curve",
+        Kind::BandSplit => "Three-band split",
         kind => kind.name(),
     }
 }

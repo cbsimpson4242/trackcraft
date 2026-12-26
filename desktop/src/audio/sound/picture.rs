@@ -3,9 +3,9 @@
 //! code that processes its sound wherever there is any to share. The screen
 //! only has to draw them.
 use super::{
-    catalog, colour, dynamics, echoes, eq,
+    bands, catalog, colour, contour, dynamics, echoes, eq, filters,
     kit::{choice, on},
-    rotary, spectral, tools, vocoder, *,
+    place, rotary, spectral, tones, tools, tracker, vocoder, *,
 };
 
 /// Lowest and highest frequency of every response.
@@ -48,6 +48,9 @@ pub enum Picture {
     Shift { from: Vec<f32>, to: Vec<f32> },
     /// Share of the input's sides in each output: LL, RL, LR, RR.
     Field([f32; 4]),
+    /// How far a signal is moved in milliseconds, how far it should be, and
+    /// how much earlier it could be.
+    Offset { moved: f32, wanted: f32, room: f32 },
     /// The parts of a split and how many modules each holds.
     Parts(Vec<(String, usize)>),
     /// Drawn from the live signal alone.
@@ -413,7 +416,81 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             }
         }
         Kind::Gain | Kind::Tool | Kind::Stereo => Picture::Field(field(m)),
-        Kind::Freeze | Kind::Scope | Kind::Spectrum | Kind::Vector | Kind::Plugin => Picture::Live,
+        Kind::Isolator | Kind::BandSplit => {
+            let levels = if m.kind == Kind::Isolator {
+                bands::gains(p).map(f64::from)
+            } else {
+                [1.; 3]
+            };
+            let db = |b: usize, hz: f64| {
+                20. * (bands::shape(m.kind, p, b, hz) * levels[b])
+                    .max(1e-4)
+                    .log10()
+            };
+            Picture::Response {
+                curves: (0..3).map(|b| sweep(n, |hz| db(b, hz))).collect(),
+                range: (-48., 15.),
+                lines: bands::crossings(m.kind, p).to_vec(),
+            }
+        }
+        Kind::Tilt | Kind::Emphasis => {
+            let db = tones::curve(m.kind, p);
+            Picture::Response {
+                curves: vec![sweep(n, db)],
+                range: (-24., 24.),
+                lines: vec![],
+            }
+        }
+        Kind::Ladder => Picture::Response {
+            curves: vec![sweep(n, |hz| {
+                let (re, im) = filters::ladder_at(hz, p[1], p[2], choice(p[4]));
+                20. * re.hypot(im).max(1e-6).log10()
+            })],
+            range: (-36., 24.),
+            lines: vec![],
+        },
+        Kind::FilterPair => Picture::Response {
+            curves: vec![sweep(n * 2, |hz| filters::pair_db(p, hz))],
+            range: (-36., 24.),
+            lines: vec![],
+        },
+        Kind::Comb => Picture::Response {
+            curves: vec![sweep(n * 4, |hz| filters::comb_db(p, hz))],
+            range: (-36., 24.),
+            lines: vec![],
+        },
+        Kind::Contour => {
+            let heard = contour::Curve::new(p);
+            let drawn = [0, 1].map(|i| contour::Curve::drawn(p, i));
+            let mut curves = vec![sweep(n, |hz| heard.at(hz as f32) as f64)];
+            curves.extend(drawn.map(|c| sweep(n, |hz| c.at(hz as f32) as f64)));
+            Picture::Response {
+                curves,
+                range: (-48., 24.),
+                lines: vec![],
+            }
+        }
+        Kind::Nudge => {
+            let ms = |frames: i64| frames as f32 * 1000. / RATE;
+            Picture::Offset {
+                moved: ms(place::moved(p, bpm)),
+                wanted: ms(place::wanted(p, bpm)),
+                room: ms(m.latency() as i64),
+            }
+        }
+        Kind::Places => Picture::Field(place::matrix(p)),
+        Kind::PitchFollower => Picture::Wave {
+            curves: vec![line(n, 0., 2., |t| {
+                tracker::wave(choice(p[1]), t.fract() as f64, 0.004) * 0.6
+            })],
+            seconds: 2. / 220.,
+        },
+        Kind::Tuner
+        | Kind::Freeze
+        | Kind::Scope
+        | Kind::Spectrum
+        | Kind::Vector
+        | Kind::Plugin => Picture::Live,
         Kind::Split | Kind::HarmonicSplit | Kind::TransientSplit | Kind::LoudSplit => {
             let name = |i: usize| match (m.kind.parts().get(i), m.routing) {
                 (Some(name), _) => name.to_string(),
@@ -640,6 +717,52 @@ pub fn handles(m: &Module) -> Vec<Handle> {
             handle(p[3], p[3] + p[10], Some(3), None, Some(4)),
         ],
         Kind::Gate => vec![handle(p[1], p[1], Some(1), None, Some(3))],
+        Kind::Isolator => {
+            let f = bands::crossings(m.kind, p);
+            let mut all: Vec<Handle> = (0..2)
+                .map(|i| handle(f[i], 0., Some(6 + i), None, None))
+                .collect();
+            // The gains in the middle of what they turn.
+            let places = [
+                (f[0] * 20.).sqrt(),
+                (f[0] * f[1]).sqrt(),
+                (f[1] * 2e4).sqrt(),
+            ];
+            all.extend((0..3).map(|b| Handle {
+                on: !on(p[3 + b]),
+                ..handle(places[b], p[b], None, Some(b), None)
+            }));
+            all
+        }
+        Kind::BandSplit => (0..2)
+            .map(|i| handle(bands::crossings(m.kind, p)[i], 0., Some(i), None, None))
+            .collect(),
+        Kind::Tilt => vec![
+            handle(p[2], 0., Some(2), None, Some(3)),
+            handle(12_000., p[1], None, Some(1), Some(3)),
+        ],
+        Kind::Emphasis => vec![handle(p[1], p[2], Some(1), Some(2), Some(3))],
+        Kind::Ladder => vec![handle(p[1], 0., Some(1), None, Some(2))],
+        Kind::FilterPair => (0..2)
+            .map(|i| {
+                let at = filters::HEAD + i * filters::EACH;
+                Handle {
+                    on: p[at] > 0.,
+                    ..handle(p[at + 1], 0., Some(at + 1), None, Some(at + 2))
+                }
+            })
+            .collect(),
+        Kind::Comb if choice(p[1]) == 0 => {
+            vec![handle(p[2], 0., Some(2), None, Some(5))]
+        }
+        // Both curves, one after the other.
+        Kind::Contour => (0..contour::POINTS * 2)
+            .map(|i| {
+                let hz = contour::place(i % contour::POINTS);
+                let at = contour::HEAD + i;
+                handle(hz, p[at], None, Some(at), None)
+            })
+            .collect(),
         _ => vec![],
     }
 }
@@ -671,8 +794,27 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::Expander => n == 10 && choice(p[9]) == 0,
         Kind::Resonator => n >= 8 && n.is_multiple_of(2) && choice(p[2]) == 2,
         Kind::Split => n == 1 && m.routing != Routing::Bands,
+        Kind::Isolator => n == 8 && choice(p[9]) == 1 || n < 3 && on(p[3 + n]),
+        Kind::BandSplit => n == 2 && choice(p[3]) == 1,
+        Kind::Nudge => (1..4).contains(&n) && n != choice(p[0]) + 1,
+        Kind::Comb => n == 2 && choice(p[1]) != 0 || n == 3 && choice(p[1]) == 0,
+        Kind::Ladder => {
+            let at = specs_from_end(m, 3);
+            either(at, at - 1, at + 1)
+        }
+        Kind::FilterPair => {
+            let at = specs_from_end(m, 3);
+            let own = n.wrapping_sub(filters::HEAD);
+            let off = own < filters::EACH * 2 && !own.is_multiple_of(filters::EACH);
+            either(at, at - 1, at + 1)
+                || off && choice(p[filters::HEAD + own / filters::EACH * filters::EACH]) == 0
+        }
         _ => false,
     }
+}
+/// The parameter so many places before the last one.
+fn specs_from_end(m: &Module, back: usize) -> usize {
+    m.params.len() - 1 - back
 }
 /// The few settings that say most about a module as it is set.
 pub fn telling(m: &Module, count: usize) -> Vec<usize> {
@@ -689,6 +831,11 @@ pub fn telling(m: &Module, count: usize) -> Vec<usize> {
             .filter(|&n| specs[n].unit != Unit::Db || m.params[n] != 0.)
             .collect(),
         Kind::Multiband => vec![9, 15, 21],
+        Kind::FilterPair => vec![
+            filters::HEAD,
+            filters::HEAD + 1,
+            filters::HEAD + filters::EACH + 1,
+        ],
         _ => vec![],
     };
     if all.is_empty() {
@@ -710,6 +857,11 @@ pub fn sets(m: &Module) -> Option<(&'static str, usize, usize, usize)> {
         }
         Kind::FourTap => ("Tap", 3, 4, 4),
         Kind::Resonator => ("Voice", 8, 2, echoes::VOICES),
+        Kind::FilterPair => ("Filter", filters::HEAD, filters::EACH, 2),
+        Kind::Contour => {
+            let count = contour::POINTS * 2 / contour::EACH;
+            ("Points", contour::HEAD, contour::EACH, count)
+        }
         _ => return None,
     })
 }

@@ -119,6 +119,49 @@ pub fn warp(f: f32) -> f32 {
     let f = f.clamp(1e-5, 0.49);
     sin(f / 2.) / sin(f / 2. + 0.25)
 }
+/// One frame of a ladder: four one-pole stages in a loop, solved without a
+/// delay in it. `a` is the gain of a stage, `k` that of the loop and `turn`
+/// what the loop leaves of the input. Returns what enters the first stage and
+/// what leaves each of them.
+#[inline(always)]
+pub fn ladder([s0, s1, s2, s3]: &mut [f32; 4], x: f32, a: f32, k: f32, turn: f32) -> [f32; 5] {
+    let rest = (((a * *s0 + *s1) * a + *s2) * a + *s3) * (1. - a);
+    let y0 = soft((x - k * rest) * turn);
+    let v = (y0 - *s0) * a;
+    let y1 = v + *s0;
+    *s0 = y1 + v;
+    let v = (y1 - *s1) * a;
+    let y2 = v + *s1;
+    *s1 = y2 + v;
+    let v = (y2 - *s2) * a;
+    let y3 = v + *s2;
+    *s2 = y3 + v;
+    let v = (y3 - *s3) * a;
+    let y4 = v + *s3;
+    *s3 = flush(y4 + v);
+    [y0, y1, y2, y3, y4]
+}
+/// Low 24 dB, low 12 dB, band and high-pass from the taps of a ladder.
+#[inline(always)]
+pub fn ladder_out(mode: u8, [y0, y1, y2, y3, y4]: [f32; 5]) -> f32 {
+    match mode {
+        0 => y4,
+        1 => y2,
+        2 => 4. * (y2 - 2. * y3 + y4),
+        _ => y0 - 4. * y1 + 6. * y2 - 4. * y3 + y4,
+    }
+}
+/// Loop gain of a ladder at a resonance from 0 to 1. It sings just below one.
+pub const LADDER_LOOP: f32 = 4.2;
+/// Frames of delay that tune a comb with a one-pole filter in its loop to `f`
+/// cycles per frame. The filter holds the loop up a little, too.
+#[inline(always)]
+pub fn comb_delay(f: f32, damp: f32) -> f32 {
+    let w = std::f32::consts::TAU * f;
+    let q = 1. - damp;
+    let late = (q * w.sin()).atan2(1. - q * w.cos()) / w;
+    1. / f - late
+}
 /// Fraction of a phase, never quite one.
 #[inline(always)]
 pub fn fract(x: f32) -> f32 {
@@ -208,7 +251,7 @@ pub struct Bank {
 const ROOM: f32 = 0.583;
 impl Bank {
     /// From the strengths of sine and cosine harmonics, the first at index 1.
-    fn new(sines: &[f64], cosines: &[f64], normal: bool) -> Self {
+    pub fn new(sines: &[f64], cosines: &[f64], normal: bool) -> Self {
         let most = sines.len() - 1;
         let mut tops = vec![];
         let mut top = 1.;

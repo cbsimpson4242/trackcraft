@@ -13,9 +13,12 @@ use super::{
     tap::{Probe, Tap},
     *,
 };
-use crate::audio::{
-    automation::{Line, Param, Visit, TICK},
-    notes,
+use crate::{
+    audio::{
+        automation::{Line, Param, Visit, TICK},
+        notes,
+    },
+    session::key::Key,
 };
 use rtrb::Producer;
 use std::sync::Arc;
@@ -39,6 +42,8 @@ const GLIDE: usize = 240;
 const SMOOTH: usize = 64;
 /// Movements of notes that one block may carry.
 const MOVES: usize = 4096;
+/// Movements of controllers that one block may carry.
+const DIALS: usize = 512;
 /// Settings of one node that may move at the same time.
 const GLIDES: usize = 4;
 
@@ -72,8 +77,7 @@ fn prepared(kind: Kind, s: &Spec, v: f32, rate: f32) -> f32 {
 pub(super) fn memory(p: &Patch, voiced: &[bool]) -> usize {
     let node = |(n, voiced): (&Node, &bool)| {
         let slots = if *voiced { p.slots() } else { 1 };
-        Space::bytes(n.kind, slots, p.oversample as usize)
-            + n.sample.as_ref().map_or(0, |s| s.bytes())
+        Space::bytes(n, slots, p.oversample as usize) + n.sample.as_ref().map_or(0, |s| s.bytes())
     };
     p.nodes.iter().zip(voiced).map(node).sum()
 }
@@ -110,6 +114,8 @@ pub(super) struct Proc {
     pub id: u16,
     pub kind: Kind,
     pub on: bool,
+    /// Takes its root and scale from the project.
+    pub tonal: bool,
     pub voiced: bool,
     /// Works on both sides. Otherwise the left one stands for both.
     pub stereo: bool,
@@ -134,8 +140,73 @@ pub(super) struct Proc {
     gliding: usize,
     moving: Vec<Moving>,
     /// Its gate can only be that of the note.
-    keyed: bool,
+    pub keyed: bool,
+    /// The proc whose delay line or recording it reads.
+    tape: Option<usize>,
+    /// The large picture that it writes.
+    picture: Option<usize>,
+    /// Notes and controllers it has sent. Without room it sends none.
+    pub said: Vec<Said>,
     probe: Probe,
+}
+/// The keys of a project, by the frame from which each holds.
+pub type Keys = std::sync::Arc<[(u64, Option<Key>)]>;
+/// Room for what one node sends between two looks.
+pub(super) const SAID: usize = 1024;
+/// What a node sends to whoever hosts the patch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Saying {
+    /// Pitch in cents from the key, pressure, timbre, gain and pan.
+    On {
+        key: u8,
+        velocity: u8,
+        channel: u8,
+        feel: [f32; 5],
+        /// The key that is played, where this note lasts just as long.
+        follows: Option<u8>,
+    },
+    Off,
+    /// A lane of a note that sounds has moved, by its place in `Lane::ALL`.
+    Move {
+        lane: u8,
+        value: f32,
+    },
+    Control {
+        channel: u8,
+        cc: u8,
+        value: u8,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Said {
+    /// Timeline frame.
+    pub at: u64,
+    pub node: u16,
+    pub slot: u8,
+    pub what: Saying,
+}
+/// What the keys and controllers do now, for modules that look beyond their
+/// own note. Channels count from zero.
+#[derive(Clone)]
+pub(super) struct Board {
+    /// Zero while the key is up.
+    pub velocity: [u8; 128],
+    pub channel: [u8; 128],
+    /// Channel of the next note on a key.
+    next: [u8; 128],
+    /// The last value of every controller: on any channel, then on each.
+    pub control: [[u8; 128]; 17],
+    /// The key of the project.
+    pub tonal: Option<Key>,
+}
+impl Board {
+    const NEW: Self = Self {
+        velocity: [0; 128],
+        channel: [0; 128],
+        next: [0; 128],
+        control: [[0; 128]; 17],
+        tonal: None,
+    };
 }
 impl Proc {
     fn reset(&mut self) {
@@ -322,6 +393,7 @@ struct Voice {
     offset: f32,
     gain: Frame,
     touch: Touch,
+    channel: u8,
     feel: Feel,
     /// Frames since the note started.
     age: f32,
@@ -345,6 +417,15 @@ pub(super) struct Lane {
     pub random: f32,
     pub number: f32,
     pub place: f32,
+    /// Its place in the stack as a number, and how many there are.
+    pub copy: usize,
+    pub copies: usize,
+    pub channel: u8,
+    pub key: u8,
+    /// Level that a curve gives the note.
+    pub gain: Buf,
+    /// Only fading out.
+    pub over: bool,
 }
 impl Lane {
     const SILENT: Self = Self {
@@ -361,6 +442,12 @@ impl Lane {
         random: 0.,
         number: 0.,
         place: 0.,
+        copy: 0,
+        copies: 1,
+        channel: 0,
+        key: 0,
+        gain: [1.; N],
+        over: true,
     };
 }
 
@@ -425,6 +512,7 @@ pub(super) struct Io<'a> {
     pub now: &'a Now,
     pub audio: &'a [Buf; 2],
     pub key: &'a [Buf; 2],
+    pub board: &'a Board,
     pub rate: f32,
 }
 
@@ -475,6 +563,12 @@ pub struct Engine {
     listens: bool,
     audio: Box<[Buf; 2]>,
     key: Box<[Buf; 2]>,
+    board: Box<Board>,
+    /// The keys of the project, for the modules that follow them.
+    keys: Keys,
+    /// Controllers that arrive in the next block: offset, channel, number and
+    /// value.
+    dials: Vec<(u16, u8, u8, u8)>,
     /// The sidechain for this block, and how far it has been heard.
     chain: Vec<Frame>,
     chain_at: usize,
@@ -573,6 +667,7 @@ fn sides(p: &Patch, plan: &Plan, voiced: &[bool], pans: bool) -> Vec<bool> {
         .map(|n| match n.kind {
             Kind::Sample => n.sample.as_ref().is_some_and(|s| s.stereo),
             Kind::Colour => n.params[2] == 0.,
+            Kind::HzToPitch | Kind::PitchToHz => n.params[1] != 0.,
             k => k.stereo(),
         })
         .collect();
@@ -599,9 +694,19 @@ impl Engine {
     /// `pans` makes room for notes that move from side to side, which costs
     /// work and changes nothing for others.
     pub fn wide(patch: &Patch, bpm: u32, pans: bool) -> Result<Self> {
+        Self::build(patch, bpm, pans, patch.active())
+    }
+    /// As a note effect, which takes notes and gives other ones. See `said`.
+    pub fn speaking(patch: &Patch, bpm: u32) -> Result<Self> {
+        let mut out = Self::build(patch, bpm, false, patch.speaks())?;
+        for p in out.procs.iter_mut().filter(|p| p.kind.speaks()) {
+            p.said = Vec::with_capacity(SAID);
+        }
+        Ok(out)
+    }
+    fn build(patch: &Patch, bpm: u32, pans: bool, active: bool) -> Result<Self> {
         patch.check()?;
         ensure!(bpm > 0, "Tempo must be above zero");
-        let active = patch.active();
         let slots = patch.slots();
         let times = patch.oversample as usize;
         let rate = RATE * times as f32;
@@ -652,6 +757,9 @@ impl Engine {
             listens: false,
             audio: Box::new([[0.; N]; 2]),
             key: Box::new([[0.; N]; 2]),
+            board: Box::new(Board::NEW),
+            keys: Keys::from([]),
+            dials: Vec::with_capacity(if active { DIALS } else { 0 }),
             chain: vec![],
             chain_at: 0,
             source: None,
@@ -676,7 +784,8 @@ impl Engine {
             for i in group {
                 place[i] = out.procs.len();
                 let n = &patch.nodes[i];
-                let p = Self::proc(n, i, voiced[i], stereo[i], slots, times, base);
+                let mut p = Self::proc(n, i, voiced[i], stereo[i], slots, times, base);
+                p.picture = patch.picture(n.id).filter(|_| n.kind.pictured() > 0);
                 base += p.width * slots;
                 out.procs.push(p);
             }
@@ -694,13 +803,19 @@ impl Engine {
                 amount: l.amount,
                 late: l.late,
             };
-            let note = from.kind == Kind::Note && l.output == 1 && from.on && l.amount > GATE;
+            let note = from.kind == Kind::Note && l.output == 1
+                // The one that a note patch begins with, on all channels.
+                || from.kind == Kind::NoteIn && l.output == 0 && from.p[0] == 0.;
+            let note = note && from.on && l.amount > GATE;
             let to = &mut out.procs[place[l.to]];
             if l.input == 0 {
                 to.keyed = note && to.patched & 1 == 0;
             }
             to.patched |= 1 << l.input;
             to.wires.push(wire);
+            if to.kind.reads().is_some() && l.input == to.kind.info().ins.len() {
+                to.tape = Some(place[l.from]);
+            }
         }
         for p in &mut out.procs {
             p.wires.sort_by_key(|w| w.input);
@@ -708,6 +823,14 @@ impl Engine {
             if p.kind == Kind::Expression && p.on {
                 // Its outputs are pitch, pressure, timbre and pan.
                 out.own |= p.used as u8 & 7 | (p.used as u8 >> 3 & 1) << 4;
+            }
+            if p.kind == Kind::NoteGain && p.on {
+                out.own |= 1 << 3;
+            }
+            if p.kind == Kind::NoteIn && p.on {
+                // Pressure, timbre, gain and pan follow gate, pitch, velocity
+                // and channel. Its pitch has the bend in it already.
+                out.own |= (p.used as u8 >> 4) << 1;
             }
         }
         let ends = plan.order.iter().map(|&i| place[i]);
@@ -717,7 +840,7 @@ impl Engine {
         out.outs = vec![[0.; N]; base];
         let has = |k: Kind| patch.nodes.iter().any(|n| n.kind == k);
         out.listens = has(Kind::Input) || has(Kind::Sides);
-        out.touchy = has(Kind::Expression);
+        out.touchy = has(Kind::Expression) || has(Kind::NoteIn) || has(Kind::NoteGain);
         let chain = patch.nodes.iter().find(|n| n.kind == Kind::Sidechain);
         out.source = chain.map(|n| n.params[0] as u16).filter(|&id| id > 0);
         if out.source.is_some() {
@@ -739,7 +862,7 @@ impl Engine {
         let rate = RATE * times as f32;
         let count = if voiced { slots } else { 1 };
         // A loop's end hears its partner through an input nobody sees.
-        let hidden = usize::from(n.kind == Kind::Return);
+        let hidden = usize::from(n.kind == Kind::Return || n.kind.reads().is_some());
         let mut normals: Vec<Normal> = info.ins.iter().map(|p| p.normal).collect();
         normals.resize(normals.len() + hidden, Normal::Fixed(0.));
         let outs = info.outs.len().max(1);
@@ -747,6 +870,7 @@ impl Engine {
             id: n.id,
             kind: n.kind,
             on: n.on,
+            tonal: n.tonal,
             voiced,
             stereo,
             seed: n.id as u64,
@@ -762,12 +886,15 @@ impl Engine {
             flat: (0..outs).fold(0, |m, i| m | u32::from(n.kind.flat(i)) << i),
             follows: n.follows(),
             cells: vec![Cell::NEW; count],
-            space: Space::new(n.kind, count, times),
-            sample: n.sample.clone(),
+            space: Space::new(n, count, times),
+            sample: n.sample.clone().filter(|_| n.kind == Kind::Sample),
             glides: Default::default(),
             gliding: 0,
             moving: vec![],
             keyed: false,
+            tape: None,
+            picture: None,
+            said: vec![],
             probe: Probe::new(lane, n.id, n.kind),
         }
     }
@@ -823,6 +950,9 @@ impl Engine {
         self.outs.fill([0.; N]);
         self.voices.fill(Voice::default());
         self.held = [0; 128];
+        self.board.velocity = [0; 128];
+        self.dials.clear();
+        self.procs.iter_mut().for_each(|p| p.said.clear());
         (self.feels, self.bent) = ([STILL; 128], [0; 128]);
         self.moved.clear();
         self.serial = 0;
@@ -879,6 +1009,9 @@ impl Engine {
         self.tap = old.tap.take().or(self.tap.take());
         self.trash = old.trash.take().or(self.trash.take());
         self.held = old.held;
+        let tonal = self.board.tonal;
+        self.board.clone_from(&old.board);
+        self.board.tonal = tonal;
         self.serial = old.serial;
         self.last = old.last;
         self.touches = old.touches;
@@ -967,7 +1100,100 @@ impl Engine {
         self.chain_at = 0;
     }
 
-    // --------------------------------------------------------------- notes
+    // --------------------------------------------- notes and controllers
+
+    /// The channel of the next note on a key, from zero.
+    pub fn channel(&mut self, key: u8, channel: u8) {
+        self.board.next[key as usize & 127] = channel & 15;
+        if let Some(old) = &mut self.old {
+            old.channel(key, channel);
+        }
+    }
+    /// A controller moves at an offset in the block that `process` gets next.
+    /// They come in the order of their frames.
+    pub fn control(&mut self, at: u16, channel: u8, cc: u8, value: u8) {
+        if self.dials.len() < self.dials.capacity() {
+            self.dials
+                .push((at, channel & 15, cc & 127, value.min(127)));
+        }
+        if let Some(old) = &mut self.old {
+            old.control(at, channel, cc, value);
+        }
+    }
+    fn dial(&mut self, (_, channel, cc, value): (u16, u8, u8, u8)) {
+        for row in [0, channel as usize + 1] {
+            self.board.control[row][cc as usize] = value;
+        }
+    }
+    /// Give the keys of the project to the modules that follow them.
+    pub fn keyed(&mut self, keys: Keys) {
+        if self.procs.iter().any(|p| p.tonal) {
+            self.keys = keys;
+        }
+    }
+    /// The key of the project from now on, for an engine without the others.
+    pub fn hold_key(&mut self, key: Option<Key>) {
+        self.board.tonal = key;
+    }
+    /// Other random choices than those of the same patch elsewhere.
+    pub fn vary(&mut self, seed: u64) {
+        for p in &mut self.procs {
+            p.seed ^= seed & 0xffff;
+        }
+    }
+    /// Nothing more comes in. What a note effect plays without a note of its
+    /// own ends on this frame.
+    pub fn close(&mut self, at: u64) {
+        for p in self
+            .procs
+            .iter_mut()
+            .filter(|p| p.kind.speaks() && !p.voiced)
+        {
+            p.on = false;
+            if p.kind == Kind::NoteOut && p.cells[0].releasing(Kind::NoteOut) {
+                p.said.push(Said {
+                    at,
+                    node: p.id,
+                    slot: 0,
+                    what: Saying::Off,
+                });
+            }
+            p.cells[0] = Cell::NEW;
+        }
+    }
+    /// Take what the patch has sent as a note effect, in the order of its
+    /// frames and releases first.
+    pub fn said(&mut self, out: &mut Vec<Said>) {
+        out.clear();
+        for p in &mut self.procs {
+            let room = out.capacity() - out.len();
+            out.extend(p.said.drain(..).take(room));
+        }
+        let rank = |s: &Said| {
+            let act = match s.what {
+                Saying::Off => 0,
+                Saying::Control { .. } => 1,
+                Saying::On { .. } => 2,
+                Saying::Move { .. } => 3,
+            };
+            (s.at, act, s.node, s.slot)
+        };
+        out.sort_unstable_by_key(rank);
+    }
+    /// Values that the patch offers for others to follow, by the address of
+    /// the module that offers them: the last one of the newest voice.
+    pub fn offered(&self) -> impl Iterator<Item = (u16, f32)> + '_ {
+        let newest = self.live.iter().max_by_key(|&&s| self.voices[s].serial);
+        let offers = |p: &&Proc| p.kind == Kind::ValueOut && p.on;
+        self.procs.iter().filter(offers).map(move |p| {
+            let slot = if p.voiced { newest.copied() } else { Some(0) };
+            let last = self.before.max(1) - 1;
+            (
+                p.id,
+                slot.map_or(0., |s| self.outs[p.base + s * p.width][last]),
+            )
+        })
+    }
 
     /// Say more about the next note on a key.
     pub fn touch(&mut self, key: u8, touch: Touch) {
@@ -986,7 +1212,7 @@ impl Engine {
     }
     /// What held notes do in the block that `process` gets next, in the order
     /// of its frames.
-    pub(in crate::audio) fn follow(&mut self, moves: &[notes::Touch]) {
+    pub fn follow(&mut self, moves: &[notes::Touch]) {
         if !self.active {
             return;
         }
@@ -1024,6 +1250,7 @@ impl Engine {
             return;
         }
         let pitch = |key: u8| (key as f32 - 60.) / 12.;
+        self.board.velocity[key as usize] = velocity.min(127);
         if velocity == 0 {
             self.held[key as usize] = 0;
             if self.poly == 1 {
@@ -1057,6 +1284,7 @@ impl Engine {
         }
         self.serial += 1;
         self.held[key as usize] = self.serial;
+        self.board.channel[key as usize] = self.board.next[key as usize];
         (self.feels[key as usize], self.bent[key as usize]) = (STILL, 0);
         for copy in 0..self.stack as u8 {
             self.start(key, velocity, copy, frame);
@@ -1112,6 +1340,7 @@ impl Engine {
             offset,
             gain,
             touch: self.touches[key as usize],
+            channel: self.board.channel[key as usize],
             feel: Feel::NONE,
             age: 0.,
         };
@@ -1154,7 +1383,7 @@ impl Engine {
         }
         self.now.tempo = self.now.bpm as f64 / (60. * RATE as f64);
         let mut events = events.iter().peekable();
-        let mut moved = 0;
+        let (mut moved, mut dialled) = (0, 0);
         let frames = pcm.len() / 2;
         let grid = N / self.times;
         let mut i = 0;
@@ -1167,13 +1396,27 @@ impl Engine {
                 moved += 1;
                 self.feel(t);
             }
+            while let Some(&d) = self.dials.get(dialled).filter(|d| d.0 as usize <= i) {
+                dialled += 1;
+                self.dial(d);
+            }
             // Runs end at fixed frames, wherever the block began.
             let mut n = (frames - i).min(grid - (at % grid as u64) as usize);
+            if !self.keys.is_empty() {
+                let next = self.keys.partition_point(|k| k.0 <= at);
+                self.board.tonal = self.keys[next.max(1) - 1].1;
+                if let Some(k) = self.keys.get(next) {
+                    n = n.min((k.0 - at) as usize);
+                }
+            }
             if let Some(e) = events.peek() {
                 n = n.min(e.0 as usize - i);
             }
             if let Some(t) = self.moved.get(moved) {
                 n = n.min(t.at as usize - i);
+            }
+            if let Some(d) = self.dials.get(dialled) {
+                n = n.min(d.0 as usize - i);
             }
             if !self.calm() {
                 n = 1;
@@ -1195,6 +1438,11 @@ impl Engine {
             i += n;
         }
         self.moved.clear();
+        while let Some(&d) = self.dials.get(dialled) {
+            dialled += 1;
+            self.dial(d);
+        }
+        self.dials.clear();
         // An offset past the end still counts, or a release could be lost.
         let end = frame.wrapping_add(frames as u64);
         for &(_, key, velocity) in events {
@@ -1348,6 +1596,7 @@ impl Engine {
                     l.touch[2][i] = t.timbre;
                     l.touch[3][i] = t.pan;
                 }
+                l.gain[..n].fill(1.);
             }
             v.age += n as f32;
             // Curves of pressure, gain and pan that the patch leaves alone.
@@ -1360,7 +1609,9 @@ impl Engine {
                         l.pitch[i] += pitch / 12.;
                     }
                     let push = if own & 2 == 0 { pressure } else { 0. };
-                    l.level[i] = gain * (1. + push);
+                    let level = if own & 8 == 0 { gain } else { 1. };
+                    l.level[i] = level * (1. + push);
+                    l.gain[i] = gain;
                     let pan_out = if own & 16 == 0 { pan } else { 0. };
                     l.sides[0][i] = 1. - pan_out.max(0.);
                     l.sides[1][i] = 1. + pan_out.min(0.);
@@ -1377,6 +1628,8 @@ impl Engine {
             (l.velocity, l.release, l.random) = (v.velocity, v.release, v.random);
             l.number = slot as f32;
             l.place = spot(v.copy, self.stack);
+            (l.copy, l.copies) = (v.copy as usize, self.stack);
+            (l.channel, l.key, l.over) = (v.channel, v.key, v.ending);
             self.voices[slot] = v;
         }
     }
@@ -1437,6 +1690,29 @@ impl Engine {
         let newest = self.live.iter().max_by_key(|&&s| self.voices[s].serial);
         for p in &mut self.procs {
             let slot = if p.voiced { newest.copied() } else { Some(0) };
+            if let Some(k) = p.picture {
+                let count = p.kind.pictured();
+                // The newest voice, or all of them.
+                let all = p.kind == Kind::TwinScope && p.p[3] > 0.;
+                let mut x = [[0.; N]; 4];
+                for (c, x) in x.iter_mut().enumerate().take(count) {
+                    let mut add = |slot: usize| {
+                        let y = &self.outs[p.base + slot * p.width + c * 2];
+                        (0..n).for_each(|i| x[i] += y[i]);
+                    };
+                    match (p.voiced && all, slot) {
+                        (true, _) => self.live.iter().for_each(|s| add(*s)),
+                        (_, Some(slot)) => add(slot),
+                        _ => {}
+                    }
+                }
+                let time = if p.kind == Kind::TwinScope {
+                    p.p[0]
+                } else {
+                    0.
+                };
+                p.probe.picture(tap, k, &x[..count], n, time);
+            }
             match slot {
                 Some(slot) => {
                     let x = &self.outs[p.base + slot * p.width];
@@ -1460,6 +1736,10 @@ impl Engine {
         } else {
             1
         };
+        if let Some(t) = self.procs[k].tape {
+            // The line or recording is lent for the time being.
+            self.procs[k].space = std::mem::replace(&mut self.procs[t].space, Space::None);
+        }
         for j in 0..count {
             let slot = if self.procs[k].voiced {
                 self.live[j]
@@ -1484,6 +1764,7 @@ impl Engine {
                 now: &self.now,
                 audio: &self.audio,
                 key: &self.key,
+                board: &self.board,
                 rate: RATE * self.times as f32,
             };
             let outs = &mut self.outs[p.base + slot * p.width..][..p.width];
@@ -1502,9 +1783,15 @@ impl Engine {
                 o[a..b].iter_mut().for_each(|y| *y = safe(*y));
             }
         }
+        if let Some(t) = self.procs[k].tape {
+            self.procs[t].space = std::mem::replace(&mut self.procs[k].space, Space::None);
+        }
     }
     /// Add up what reaches the inputs of a node.
     fn gather(&mut self, k: usize, slot: usize, a: usize, b: usize) {
+        if self.procs[k].kind == Kind::Flatten {
+            return self.flatten(k, a, b);
+        }
         let p = &self.procs[k];
         let chans = 1 + usize::from(p.stereo);
         let mut wires = p.wires.iter().peekable();
@@ -1582,6 +1869,47 @@ impl Engine {
                     }
                 }
             }
+        }
+    }
+}
+impl Engine {
+    /// The input of a node that makes one signal out of all voices, and the
+    /// number of those in the place of a second input.
+    fn flatten(&mut self, k: usize, a: usize, b: usize) {
+        let p = &self.procs[k];
+        let chans = 1 + usize::from(p.stereo);
+        let how = p.p[0] as u8;
+        for i in a..b {
+            // A voice counts for as long as it can be heard, to the frame.
+            let there = || {
+                let live = self.live.iter().copied();
+                live.filter(|&s| self.lanes[s].life[i] > 0.)
+            };
+            let newest = there().max_by_key(|&s| self.voices[s].serial);
+            let count = there().count();
+            // On its last frame before this one, for a late cable.
+            let last = if i == 0 { self.before } else { i } - 1;
+            for ch in 0..chans {
+                let sum = |slot: Option<usize>| {
+                    let mut y = 0.;
+                    for w in p.wires.iter().filter(|w| w.voiced == slot.is_some()) {
+                        let from = w.base + if w.mono { 0 } else { ch };
+                        let x = &self.outs[from + slot.unwrap_or(0) * w.width];
+                        y += x[if w.late { last } else { i }] * w.amount;
+                    }
+                    y
+                };
+                let voices = there().map(|s| (s, sum(Some(s))));
+                let y = match how {
+                    0 => newest.map_or(0., |s| sum(Some(s))),
+                    1 => voices.map(|(s, y)| y * self.lanes[s].life[i]).sum(),
+                    2 => voices.map(|v| v.1).sum::<f32>() / count.max(1) as f32,
+                    3 => voices.map(|v| v.1).reduce(f32::min).unwrap_or(0.),
+                    _ => voices.map(|v| v.1).reduce(f32::max).unwrap_or(0.),
+                };
+                self.ins[0][ch][i] = y + sum(None);
+            }
+            self.ins[1][0][i] = count as f32;
         }
     }
 }

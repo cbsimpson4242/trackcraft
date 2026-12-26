@@ -124,9 +124,12 @@ impl Studio {
         out.extend(match e.page % PAGES.len() {
             0 => {
                 let on = node.is_some_and(|n| n.on);
-                let value = node
-                    .zip(param)
-                    .map_or_else(none, |(n, (i, s))| s.show(n.params[i]));
+                let value = node.zip(param).map_or_else(none, |(n, (i, s))| {
+                    match super::patch::given(n, i) {
+                        true => "Project".into(),
+                        false => s.show(n.params[i]),
+                    }
+                });
                 let count = |f: &dyn Fn(&Cable, u16) -> bool| {
                     node.map_or(0, |n| p.cables.iter().filter(|c| f(c, n.id)).count())
                 };

@@ -605,8 +605,20 @@ fn later(id: &str) -> bool {
         "launcher.record",
         "plugin.",
     ];
+    // The canvas has learned more, on letters that did nothing there.
+    let canvas = [
+        "patch.insert",
+        "patch.swap",
+        "patch.text",
+        "patch.frame",
+        "patch.follow-key",
+        "patch.next-mark",
+        "patch.previous-mark",
+        "patch.home",
+    ];
     groups.iter().any(|g| id.starts_with(g))
         || ["edit.history", "file.new", "control.learn-last"].contains(&id)
+        || canvas.contains(&id)
 }
 #[test]
 fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
@@ -710,7 +722,12 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                     assert!(matches!(run, Some(Run::Patch(n)) if *n == want), "{told}");
                 } else if listing {
                     // Everything else was text for the list.
-                    let new = ["help.palette", "help.shortcuts"];
+                    let new = [
+                        "help.palette",
+                        "help.shortcuts",
+                        "modules.family-back",
+                        "modules.family-next",
+                    ];
                     assert!(now.is_none_or(|i| new.contains(&id(i))), "{told}");
                 } else if let Some(want) = points {
                     assert!(matches!(run, Some(Run::Device(n)) if *n == want), "{told}");
@@ -752,6 +769,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "audio.sampler",
                         "audio.sampler-grid",
                         "audio.sampler-markers",
+                        "notes.tools",
                     ];
                     let feel = [
                         "notes.lane-",
@@ -773,6 +791,37 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
         }
     }
     assert!(checked > 1_300, "only {checked} keys compared");
+    Ok(())
+}
+
+/// Where two sets of keys can be reached at once, none hides one of the other.
+/// Esc alone goes from one mode to the next.
+#[test]
+fn keys_that_work_together_never_hide_each_other() -> Result<()> {
+    let all_of = |a: &Studio, contexts: &[Context], place: &str| {
+        let rows = registry().list.iter();
+        for c in rows.filter(|c| contexts.contains(&c.context)) {
+            for k in c.defaults.iter().filter(|k| k.key != K::ESCAPE) {
+                assert_eq!(a.resolve(*k).map(id), Some(&*c.id), "{k} on {place}");
+            }
+        }
+    };
+    // The row of modulators below the pages it stands on.
+    for (place, a) in [
+        ("canvas", on(11)?),
+        ("device", graph()?),
+        ("instrument", playing(Kind::Polysynth)?),
+    ] {
+        assert!(a.layers().contains(&Context::Modulators), "{place}");
+        all_of(&a, &[Context::Modulators], place);
+    }
+    all_of(&on(11)?, &[Context::Canvas], "canvas");
+    // Step input while the page of note tools has the keys.
+    let mut a = notes()?;
+    a.midi.roll.tools.steps.on = true;
+    (a.midi.roll.tools.open, a.midi.roll.tools.focus) = (true, true);
+    assert_eq!(a.layers()[..2], [Context::NoteSteps, Context::NoteTools]);
+    all_of(&a, &[Context::NoteSteps, Context::NoteTools], "note tools");
     Ok(())
 }
 
@@ -1368,6 +1417,24 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             a.open_sheet(sheet)?;
             look(&a);
         }
+    }
+    // Note effects with long patterns have more pages of steps.
+    let mut a = fresh()?;
+    a.desk.height = 740.;
+    a.open_sheet(NoteFx)?;
+    a.midi_effects_for_test(session::notefx::Kind::ALL)?;
+    a.refresh_tools(740.);
+    for _ in session::notefx::Kind::ALL {
+        a.adjust(1, 1)?;
+        a.refresh_tools(740.);
+        look(&a);
+    }
+    a.adjust(0, 1)?;
+    a.refresh_tools(740.);
+    for _ in 0..4 {
+        a.adjust(20, 1)?;
+        a.refresh_tools(740.);
+        look(&a);
     }
     // Every device has settings of its own, and buses have devices as well.
     for kind in Kinds::ALL {

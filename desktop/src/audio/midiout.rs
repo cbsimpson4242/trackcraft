@@ -125,6 +125,10 @@ impl Tap {
             }
             at = (at / LOOK + 1) * LOOK;
         }
+        // Those of a note patch come on top.
+        for &(at, cc, value) in &notes.controls {
+            self.push(base + at as u64, What::Control { cc, value });
+        }
         let mut touches = notes.touches.iter().peekable();
         let touch = |t: &Touch| {
             let unit = if t.lane == Lane::Pitch { 100. } else { 1000. };
@@ -180,5 +184,72 @@ impl performance::Board {
     pub fn pulses(&self) -> Vec<Pulse> {
         let all = self.midi.lock();
         all.map(|mut m| m.drain(..).collect()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::modular::Patch;
+    use session::{
+        notefx::{Chain, Device, Kind, Program},
+        sequence::Sequence,
+    };
+
+    /// A note patch in front of an instrument outside: its notes, controllers
+    /// and movements leave on the frames it gives them.
+    #[test]
+    fn note_patches_reach_instruments_outside() -> Result<()> {
+        let mut q = Sequence::new(120, 1);
+        q.notes = vec![session::Note {
+            tick: 0,
+            key: 60,
+            len: 960,
+            velocity: 100,
+            expression: Default::default(),
+            ops: Default::default(),
+        }];
+        let moving = Device {
+            // Controller 74 and the timbre of every note follow a slow wave.
+            patch: Some(Program::new(Patch::preset(40))?),
+            ..Device::new(Kind::Patch)
+        };
+        q.fx = Chain(vec![moving]);
+        let mut t = session::sequence_track("Out".into(), q, session::Voice::Sine, 0, &[])?;
+        t.lane.midi.output = Some(Output::default());
+        let s = Session {
+            master: 1.,
+            tracks: vec![t],
+            ..Session::default()
+        };
+        let mut g = Graph::new(&s, 0, false)?;
+        let mut buf = [[0.; 2]; BLOCK];
+        let mut all = vec![];
+        for _ in 0..80_000 / BLOCK {
+            g.block(&mut buf)?;
+            let tap = g.sources[0].external.as_mut().context("No tap")?;
+            all.append(&mut tap.out);
+        }
+        let on = all
+            .iter()
+            .find(|p| matches!(p.what, What::On { key: 60, .. }));
+        assert_eq!(on.context("No note")?.frame, 0);
+        let off = all.iter().find(|p| p.what == What::Off { key: 60 });
+        assert_eq!(off.context("No release")?.frame, 48_000);
+        let values: Vec<u8> = all
+            .iter()
+            .filter_map(|p| match p.what {
+                What::Control { cc: 74, value } => Some(value),
+                _ => None,
+            })
+            .collect();
+        let (low, high) = (values.iter().min(), values.iter().max());
+        assert!(low < Some(&10) && high > Some(&117), "{values:?}");
+        let lane = |p: &&Pulse| {
+            let timbre = Lane::Timbre;
+            matches!(p.what, What::Touch { key: 60, lane, .. } if lane == timbre)
+        };
+        assert!(all.iter().filter(lane).count() > 50);
+        Ok(())
     }
 }
