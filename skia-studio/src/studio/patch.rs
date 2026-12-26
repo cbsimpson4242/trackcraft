@@ -2316,7 +2316,7 @@ impl Studio {
         self.patch.refusal(p, k)
     }
     /// The address of a setting of the selected track's patch.
-    fn patch_address(&self, node: u16, param: u8) -> Option<(Owner, Param)> {
+    pub(super) fn patch_address(&self, node: u16, param: u8) -> Option<(Owner, Param)> {
         let kind = self.patch_now().ok()?.node(node)?.kind;
         Some((
             Owner::Track(self.now.track),
@@ -2337,6 +2337,10 @@ impl Studio {
             _ => return None,
         };
         self.patch_address(node, param)
+    }
+    /// The patch whose canvas is on show.
+    pub(super) fn patch_shown(&self) -> Option<&Patch> {
+        self.patch_now().ok().filter(|_| self.patch_ready())
     }
     /// The parameter of the setting that has the focus.
     pub(super) fn patch_focus(&self) -> Option<(Owner, Param)> {
@@ -2378,6 +2382,8 @@ impl Studio {
         match self.patch_ready() {
             true if self.patch.full => f32::INFINITY,
             true if self.panel.dock == 0. => f32::MAX,
+            // Room for the row of modulators below the page.
+            _ if self.panel.dock == 0. && self.sway_strip() => -modulation::STRIP,
             _ => self.panel.dock,
         }
     }

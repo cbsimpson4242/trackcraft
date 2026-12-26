@@ -219,7 +219,7 @@ impl Studio {
         })
     }
     /// Whose curves move the sound on the pages.
-    fn sound_owner(&self) -> Owner {
+    pub(super) fn sound_owner(&self) -> Owner {
         match self.sound_place() {
             Place::Track(i) => Owner::Track(i),
             Place::Bus(i) => Owner::Bus(self.now.session.routing.buses[i].id),

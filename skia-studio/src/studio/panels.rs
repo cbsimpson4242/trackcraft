@@ -4,7 +4,7 @@ use crate::bridge::Tool;
 use std::{fs, time::Duration};
 pub(super) const PAGES: &[&str] = &[
     "Session", "Takes", "Clip", "MIDI", "Launch", "Mix", "Sound", "Help", "Time", "Grid", "Auto",
-    "Patch",
+    "Patch", "Mod",
 ];
 pub(super) fn tool(group: &'static str, label: &str, value: impl ToString, active: bool) -> Tool {
     Tool {
@@ -300,6 +300,9 @@ impl Studio {
     pub fn adjust_at(&mut self, x: f32, y: f32, d: i32) -> Result<()> {
         self.release()?;
         if let Some(hit) = self.hit(x, y) {
+            if self.sway_secondary(hit)? {
+                return Ok(());
+            }
             match hit.action {
                 Curve => return self.curve_press(hit, x, y, true),
                 Overlay(spot) => return self.overlay_press(spot, d),
@@ -482,6 +485,7 @@ impl Studio {
             5 => self.mix_tools(),
             4 => self.launch_tools(),
             7 => self.quick_tools(),
+            modulation::PAGE => self.sway_tools(),
             _ => vec![],
         }
     }
@@ -585,6 +589,7 @@ impl Studio {
                 self.panel.warp = None;
             }
             (11, k) => self.modular_tool(k, d)?,
+            (modulation::PAGE, k) => self.sway_tool(k, d)?,
             (2, k) if self.elastic.active => self.elastic_tool(k, d)?,
             (2, 10) if d < 0 => self.elastic.active = true,
             (2, k) => self.clip_tool(k, d)?,

@@ -239,6 +239,7 @@ impl Studio {
     }
     /// Tell a graph that has just been prepared about the hands.
     pub(in crate::studio) fn hold_on(&self) {
+        self.sway_hold();
         if let (Some(play), Some(pass)) = (&self.play, &self.envelope.pass) {
             for h in &pass.hands {
                 play.touch(h.owner, &h.param, Some(h.value));

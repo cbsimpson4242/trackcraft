@@ -44,6 +44,10 @@ impl Studio {
             _ => return None,
         })
     }
+    /// The page of inserts is open.
+    pub(super) fn mix_inserts(&self) -> bool {
+        self.mix.inserts
+    }
     /// The envelope that the automation controls work on.
     fn mix_envelope(&self) -> (Owner, Param, Vec<Point>) {
         let owner = Owner::Track(self.now.track);

@@ -481,6 +481,7 @@ impl Studio {
             Mix(n) => device(n, Knob::Mix),
             Device(part) => self.device_param(part),
             Action::Patch(part) => self.patch_param(part),
+            Sway(part) => self.sway_part(part),
             Tool(i) => {
                 let track = |p| (Owner::Track(self.now.track), p);
                 match self.tab {
@@ -490,6 +491,7 @@ impl Studio {
                     Tab::Tools(5) => self.mix_param(i).map(track),
                     Tab::Tools(6) => self.sound_param(i),
                     Tab::Tools(11) => self.modular_param(i).map(track),
+                    Tab::Tools(modulation::PAGE) => self.sway_param(i),
                     _ => None,
                 }
             }

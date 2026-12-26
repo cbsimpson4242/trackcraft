@@ -41,6 +41,8 @@ mod midi;
 mod mix;
 #[path = "studio/modular.rs"]
 mod modular;
+#[path = "studio/modulation.rs"]
+pub mod modulation;
 #[path = "studio/palette.rs"]
 pub mod palette;
 #[path = "studio/panels.rs"]
@@ -176,6 +178,7 @@ pub struct Studio {
     routes: bool,
     modular: modular::Editor,
     patch: patch::Canvas,
+    sway: modulation::Rig,
     mastering: mastering::Editor,
     elastic: elastic::Editor,
     mix: mix::MixState,
@@ -260,6 +263,7 @@ impl Studio {
             routes: false,
             modular: Default::default(),
             patch: Default::default(),
+            sway: Default::default(),
             mastering: Default::default(),
             elastic: Default::default(),
             mix: Default::default(),
@@ -298,6 +302,7 @@ impl Studio {
     }
     pub fn view(&self) -> View<'_> {
         View {
+            studio: self,
             desk: &self.desk,
             sheet: self.sheet(),
             live: &self.live,
@@ -438,6 +443,7 @@ impl Studio {
         }
         self.write_tick();
         self.device_tick();
+        self.sway_tick();
         self.grid_drift();
         self.patch_tick();
         self.sync_tick()?;
@@ -475,6 +481,7 @@ impl Studio {
         self.play = Some(self.open_output(opening)?);
         self.sync.play(self.play.as_ref().unwrap().clock());
         self.live.base = Some(self.now.session.clone());
+        self.sway_hold();
         self.status = "Playing   •   Space to pause".into();
         Ok(())
     }
@@ -484,6 +491,9 @@ impl Studio {
             self.now.session.cycle = self.wave_cycle();
         }
         if self.settled() {
+            return Ok(());
+        }
+        if self.sway_sync() {
             return Ok(());
         }
         self.patch_sync()?;
@@ -575,10 +585,17 @@ impl Studio {
             }
             // Ctrl makes small steps on the instrument pages. Alt does it there.
             let mods = self.midi.roll.mods;
-            let steps = self.sheet() == Some(controls::Sheet::Instrument);
+            let fine = [controls::Sheet::Instrument, controls::Sheet::Modulators];
+            let steps = self.sway.assign || self.sheet().is_some_and(|s| fine.contains(&s));
             let wanted = mods.alt || mods.ctrl && !steps;
             if let (true, Some((owner, p))) = (wanted, self.parameter(hit.action)) {
                 return self.automate(owner, p);
+            }
+            if let Sway(part) = hit.action {
+                return self.sway_press(part, hit, x, y);
+            }
+            if self.sway_take(hit, x, y)? {
+                return Ok(());
             }
             // A knob may be turned while its moves are written to a curve.
             let hand = self.armed() && self.parameter(hit.action).is_some();
@@ -683,7 +700,7 @@ impl Studio {
             self.panel.dock = (base + from - y).clamp(216., self.panel.limit);
             return;
         }
-        if self.grid_motion(x, y) || self.device_motion(x, y) {
+        if self.sway_motion(x, y) || self.grid_motion(x, y) || self.device_motion(x, y) {
             return;
         }
         match self.patch_motion(x, y) {
@@ -797,6 +814,7 @@ impl Studio {
     }
     pub fn release(&mut self) -> Result<()> {
         self.panel.resize = None;
+        self.sway_release()?;
         self.grid_release()?;
         self.device_release()?;
         self.patch_release()?;

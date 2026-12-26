@@ -1176,7 +1176,7 @@ impl Studio {
     }
 }
 /// Whether two sessions would render the same.
-fn unchanged(a: &Session, b: &Session) -> bool {
+pub(in crate::studio) fn unchanged(a: &Session, b: &Session) -> bool {
     let lane = |l: &session::Lane| session::Lane {
         // Names never reach the engine.
         name: String::new(),

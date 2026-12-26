@@ -1883,6 +1883,7 @@ impl Studio {
             }
         }
         for (at, message) in events {
+            self.sway_midi(message, at.elapsed());
             if self.live.pads && !self.midi_recording() && !self.recording() && self.drag.is_none()
             {
                 if let LiveMidi::On {

@@ -705,8 +705,10 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "help.explain",
                         "automation.help",
                         "device.add-band",
+                        "go.modulators",
                     ];
-                    assert!(new.contains(&id(i)), "{told}");
+                    let row = registry().list[i].context == Context::Modulators;
+                    assert!(row || new.contains(&id(i)), "{told}");
                     continue;
                 } else {
                     continue;
@@ -972,7 +974,7 @@ fn heavy(id: &str) -> bool {
 type State = (&'static str, fn() -> Result<Studio>);
 #[test]
 fn reasons_agree_with_what_the_actions_do() -> Result<()> {
-    let states: [State; 24] = [
+    let states: [State; 27] = [
         ("devices", fresh),
         ("notes", notes),
         ("picked", || {
@@ -1068,6 +1070,27 @@ fn reasons_agree_with_what_the_actions_do() -> Result<()> {
         ("device", graph),
         ("performing over a device", || {
             let mut a = graph()?;
+            a.live.running = true;
+            Ok(a)
+        }),
+        ("a page with modulators", || {
+            let mut a = graph()?;
+            a.sway_add(crate::audio::modulation::Kind::Pad)?;
+            a.sway_add(crate::audio::modulation::Kind::Lfo)?;
+            Ok(a)
+        }),
+        ("assigning a modulator", || {
+            let mut a = graph()?;
+            a.sway_add(crate::audio::modulation::Kind::Pad)?;
+            a.sway_key(Sway::Assign)?;
+            a.sway_key(Sway::Target(1))?;
+            a.sway_key(Sway::Amount(1, false))?;
+            a.refresh_tools(740.);
+            Ok(a)
+        }),
+        ("performing over modulators", || {
+            let mut a = graph()?;
+            a.sway_add(crate::audio::modulation::Kind::Lfo)?;
             a.live.running = true;
             Ok(a)
         }),
@@ -1249,6 +1272,15 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         }
         a.adjust(3, 1)?;
         a.refresh_tools(740.);
+        look(&a);
+    }
+    // Every kind of modulator, in every state that shows other settings.
+    for kind in crate::audio::modulation::Kind::ALL {
+        let mut a = fresh()?;
+        a.sway_add(kind)?;
+        a.open_modulators()?;
+        a.refresh_tools(740.);
+        assert_eq!(a.sheet(), Some(Modulators));
         look(&a);
     }
     for mode in 1..=3 {
