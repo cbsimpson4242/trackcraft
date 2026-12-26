@@ -399,6 +399,12 @@ impl Studio {
                 pick: Pick::Scene(j),
             });
         }
+        // Projects that were open lately, for a search by name.
+        for mut e in self.list_entries(Scope::Recent) {
+            e.category = "Recent project".into();
+            e.about = format!("Open {}", e.about);
+            out.push(e);
+        }
         out
     }
     /// Run the selected row. The palette stays open on one that cannot run.

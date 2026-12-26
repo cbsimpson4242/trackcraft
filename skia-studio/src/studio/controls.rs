@@ -26,6 +26,8 @@ pub enum Sheet {
     Master,
     /// Notes, templates and snapshots of the project.
     Project,
+    /// How the program looks, saves and behaves.
+    Settings,
     Exchange,
     Library,
     Takes,
@@ -59,6 +61,7 @@ impl Sheet {
             | Self::Session
             | Self::Master
             | Self::Project
+            | Self::Settings
             | Self::Exchange
             | Self::Library => 0,
             Self::Takes => 1,
@@ -81,6 +84,7 @@ impl Sheet {
             Self::Session => "Session page",
             Self::Master => "Export page",
             Self::Project => "Project page",
+            Self::Settings => "Settings page",
             Self::Exchange => "Import and export page",
             Self::Library => "Library",
             Self::Takes => "Takes page",
@@ -111,6 +115,7 @@ impl Sheet {
             Self::Session => "session",
             Self::Master => "export",
             Self::Project => "project-page",
+            Self::Settings => "settings",
             Self::Exchange => "exchange",
             Self::Library => "library-page",
             Self::Takes => "takes",
@@ -196,7 +201,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
         &[
             ("Project", "New session", "opens notes, templates and snapshots", "@file.new"),
             ("Project", "Open or import", "=", "@file.browse"),
-            ("Project", "Save copy", "=", "@file.save"),
+            ("Project", "Save", "asks for a new name", "@file.save"),
             ("Project", "Export master", "opens format and loudness options", "@file.export"),
             ("Library", "Library / sessions", "browses saved sessions", "@file.library"),
             ("Library", "Recovery", "=", "Browse the automatic recovery copies"),
@@ -214,6 +219,10 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Exchange", "Import & export", "=", "@file.exchange"),
             ("Exchange", "DAWproject", "=", "@file.export-dawproject"),
             ("Exchange", "All MIDI", "=", "@file.export-midi"),
+            ("Program", "Settings", "=", "@go.settings"),
+            ("Program", "Shortcuts", "=", "@help.shortcuts"),
+            ("Program", "Computer keys", "=", "@keys.piano"),
+            ("Program", "Piano panel", "=", "@keys.panel"),
         ],
     ),
     (
@@ -284,6 +293,38 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Going back", "Snapshots", "=", "@project.versions"),
             ("Going back", "Snapshot now", "=", "@project.snapshot"),
             ("Going back", "Reopen closed", "=", "@project.reopen"),
+            ("Recent", "*", "takes it off the list", "Open this project"),
+        ],
+    ),
+    (
+        Sheet::Settings,
+        &[
+            ("Look", "Theme", "goes back one", "Dark, light, or high contrast"),
+            ("Look", "Contrast", "", "How far text and lines stand out from what is behind them"),
+            ("Look", "Interface scale", "goes back one", "Size of everything, as far as there is room. Automatic follows the window"),
+            ("Look", "Track height", "goes back one", "Height of the rows of the arrangement, here and in new projects"),
+            ("Look", "Back to session", "=", "Return to the session controls"),
+            ("Saving", "Autosave", "goes back one", "How often unsaved work gets a recovery copy. The project's file is not touched"),
+            ("Saving", "Snapshots", "=", "@project.versions"),
+            ("Saving", "Open last projects", "=", "@project.reopen-all"),
+            ("Saving", "Shortcuts", "=", "@help.shortcuts"),
+            ("Playing", "Space", "goes back one", "Where the playhead goes when Space stops playback"),
+            ("Playing", "Stop", "goes back one", "Where the playhead goes with the Stop button and key"),
+            ("Playing", "Follow playhead", "goes back one", "Turn the page when the playhead leaves the view, keep it in the middle, or stay"),
+            ("Playing", "Snap at first", "=", "Whether projects start with snap to grid"),
+            ("Playing", "Loop at first", "=", "Whether projects start with loop turned on"),
+            ("Editing", "Double-click clip", "goes back one", "What a double-click on a clip of the arrangement does"),
+            ("Editing", "Double-click track", "goes back one", "What a double-click on the name of a track does"),
+            ("Editing", "Note grid", "goes back one", "Grid of the piano roll"),
+            ("Editing", "Note length", "goes back one", "Length of a note that is added with a click"),
+            ("Editing", "Note velocity", "", "Velocity of new notes"),
+            ("Editing", "New sequence", "", "Bars of a new sequence"),
+            ("Playing notes", "Computer keys", "=", "@keys.piano"),
+            ("Playing notes", "Octave", "", "Octave of the computer keys"),
+            ("Playing notes", "Velocity", "", "Velocity of the computer keys"),
+            ("Playing notes", "Piano panel", "=", "@keys.panel"),
+            ("Playing notes", "Lowest key", "", "Where the keys of the piano panel begin"),
+            ("Playing notes", "Octaves shown", "", "How many octaves the piano panel shows"),
         ],
     ),
     (
@@ -299,7 +340,6 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Selected", "Close", "=", "@library.close"),
             ("Files", "*", "=", "Select this file"),
             ("More files", "*", "=", "Select this file"),
-            ("Save as", "*", "=", "Type a new file name. Enter saves and Esc cancels"),
             ("Rename track", "*", "=", "Type a track name. Enter renames and Esc cancels"),
             ("Rename project", "*", "=", "Type a project name. Enter renames and Esc cancels"),
         ],

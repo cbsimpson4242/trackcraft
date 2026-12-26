@@ -19,7 +19,7 @@ pub mod instrument;
 pub mod notefx;
 use notefx::Page;
 
-const GRIDS: [(u32, &str); 6] = [
+pub(super) const GRIDS: [(u32, &str); 6] = [
     (480, "1/4"),
     (240, "1/8"),
     (160, "1/8 T"),
@@ -27,7 +27,7 @@ const GRIDS: [(u32, &str); 6] = [
     (80, "1/16 T"),
     (60, "1/32"),
 ];
-const LENGTHS: [(u32, &str); 8] = [
+pub(super) const LENGTHS: [(u32, &str); 8] = [
     (60, "1/32"),
     (120, "1/16"),
     (240, "1/8"),
@@ -145,6 +145,16 @@ pub(super) struct MidiState {
 }
 impl MidiState {
     /// Keep what belongs to the program when another project is shown.
+    pub(super) fn begin_with(&mut self, grid: u32, length: u32, velocity: u8) {
+        let at = |all: &[(u32, &str)], n| all.iter().position(|g| g.0 == n);
+        self.grid = at(&GRIDS, grid).unwrap_or(self.grid);
+        self.length = at(&LENGTHS, length).unwrap_or(self.length);
+        self.velocity = velocity;
+    }
+    /// The output opened for previews is still in use.
+    pub(super) fn listened(&mut self) {
+        self.heard = Some(Instant::now());
+    }
     pub(super) fn take_over(&mut self, from: &mut Self) {
         self.monitor = from.monitor;
         self.reading = from.reading;
@@ -758,7 +768,10 @@ impl Studio {
             return Ok(());
         }
         if index == 0 {
-            let seq = Sequence::new(self.now.session.section(self.cursor).bpm, 1);
+            let seq = Sequence::new(
+                self.now.session.section(self.cursor).bpm,
+                self.prefs.set.bars,
+            );
             self.add_track(sequence_track("Sequence".into(), seq, Voice::Saw, 0, &[])?)?;
             self.midi.last = None;
             self.tab = Tab::Notes;
@@ -1413,6 +1426,7 @@ impl Studio {
                 return Ok(());
             }
             _ if up == 0. => return Ok(()),
+            _ if self.arrange_zoom(x, y, 1.5f64.powf(-up as f64)) => return Ok(()),
             _ => return self.action(if up > 0. { ZoomIn } else { ZoomOut }),
         };
         let grid = self.roll_grid();
@@ -1441,6 +1455,15 @@ impl Studio {
         }
         Ok(())
     }
+    pub(super) fn roll_show_selection(&mut self) {
+        let grid = self.roll_grid();
+        self.midi.roll.show_picked(grid);
+    }
+    pub(super) fn roll_pinch(&mut self, factor: f64, x: f32) {
+        let grid = self.roll_grid();
+        self.midi.roll.zoom(grid, factor, x);
+        self.midi.roll.follow = false;
+    }
     /// Cursor shape while the pointer is over, or dragging, the roll.
     pub fn roll_pointer(&self) -> Option<roll::Pointer> {
         if let Some(p) = self.patch_pointer() {
@@ -1456,7 +1479,7 @@ impl Studio {
     pub(super) fn roll_tick(&mut self) {
         self.roll_sync();
         if self.play.is_some() {
-            self.midi.roll.chase();
+            self.midi.roll.chase(self.prefs.set.follow);
         }
         let now = Instant::now();
         if self.midi.until.is_some_and(|t| now >= t) {
@@ -1626,12 +1649,27 @@ impl Studio {
         Ok(())
     }
 
-    fn midi_record(&mut self) -> Result<()> {
+    /// A take without any device behind it.
+    #[cfg(test)]
+    pub(super) fn midi_take_for_tests(&mut self) {
+        self.midi.take = Some(Take {
+            recorder: Recorder::default(),
+            began: Instant::now(),
+            anchor: 0,
+            bpm: 120,
+            synced: false,
+            aligned: false,
+            looping: false,
+        });
+    }
+    pub(super) fn midi_record(&mut self) -> Result<()> {
         ensure!(
             self.now.session.tracks.len() < session::MAX_TRACKS,
             "Track limit reached"
         );
-        self.midi_ready()?;
+        if !self.playing.on && !self.playing.panel {
+            self.midi_ready()?;
+        }
         self.pause()?;
         // Notes past a loop point would land away from what was heard.
         let looping = std::mem::replace(&mut self.looping, false);
@@ -1658,7 +1696,7 @@ impl Studio {
         Ok(())
     }
 
-    fn midi_finish(&mut self) -> Result<()> {
+    pub(super) fn midi_finish(&mut self) -> Result<()> {
         let events = self.control_messages();
         let Some(mut take) = self.midi.take.take() else {
             return Ok(());
@@ -1713,6 +1751,9 @@ impl Studio {
 
     /// Whether a track listens to a message from an open port.
     fn hears(&self, track: usize, slot: usize, m: LiveMidi) -> bool {
+        if slot == piano::SLOT {
+            return true;
+        }
         let port = self.control.ports.id_of(slot);
         let t = self.now.session.tracks.get(track);
         t.is_none_or(|t| t.lane.midi.input.hears(port, m.channel()))
@@ -2040,6 +2081,9 @@ impl Studio {
         let taking = self.midi.take.is_some();
         let lost = self.control.ports.overflowed();
         let mut full = None;
+        if lost || !connected {
+            self.playing.unheard();
+        }
         if lost || self.midi.idle_cue.as_ref().is_some_and(|c| c.failed()) {
             self.midi_silence();
         }
@@ -2052,10 +2096,11 @@ impl Studio {
                 }
             }
         }
-        if self.midi.monitor || self.midi.voiced.is_some() {
+        let own = !events.is_empty() || self.playing.holding();
+        if self.midi.monitor || self.midi.voiced.is_some() || own {
             self.midi_arm();
         }
-        if self.midi.monitor {
+        if self.midi.monitor || own {
             let s = &self.now.session;
             let seq = s
                 .tracks
@@ -2071,6 +2116,7 @@ impl Studio {
             }
         }
         for (at, message, slot) in events {
+            self.playing.watch(message, slot);
             if self.live.pads && !self.midi_recording() && !self.recording() && self.drag.is_none()
             {
                 if let LiveMidi::On {
@@ -2086,7 +2132,7 @@ impl Studio {
             if self.live.running && self.hears(self.live_listener(), slot, message) {
                 self.live_midi(at, message);
             }
-            if self.midi.monitor && mine {
+            if (self.midi.monitor || slot == piano::SLOT) && mine {
                 self.control.external.thru(self.now.track, message);
                 if let Some(cue) = self
                     .play

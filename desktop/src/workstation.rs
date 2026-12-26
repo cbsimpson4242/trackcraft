@@ -21,7 +21,8 @@ use sdl2::{
     keyboard::Mod,
     messagebox::{show_simple_message_box, MessageBoxFlag},
     mouse::{Cursor, MouseButton, SystemCursor},
-    video::{GLProfile, Window},
+    rect::Rect,
+    video::{GLProfile, Window, WindowPos},
 };
 use skia_safe::{gpu, ColorType, Surface};
 use std::{
@@ -46,12 +47,25 @@ struct Viewport {
     sy: f32,
 }
 
+/// Smallest size of the interface at a scale of one.
+const LEAST: (f32, f32) = (1160., 740.);
+/// Smallest window without a fixed scale. Everything is drawn smaller then.
+const SMALLEST: (u32, u32) = (860, 560);
+
 impl Viewport {
+    #[cfg(test)]
     fn new(window: (u32, u32), drawable: (u32, u32)) -> Self {
+        Self::scaled(window, drawable, None)
+    }
+    /// `fixed` is the scale the user has chosen. It gives way where the window
+    /// is too small for it, as nothing may fall off the edge.
+    fn scaled(window: (u32, u32), drawable: (u32, u32), fixed: Option<f32>) -> Self {
         let (w, h) = (window.0.max(1) as f32, window.1.max(1) as f32);
-        let scale = (w / 1160.)
-            .min(h / 740.)
-            .clamp(0.1, (w / 1440.).min(h / 900.).max(1.));
+        let most = (w / LEAST.0).min(h / LEAST.1);
+        let scale = match fixed {
+            Some(s) => s.min(most).max(0.1),
+            None => most.clamp(0.1, (w / 1440.).min(h / 900.).max(1.)),
+        };
         let (width, height) = (w / scale, h / scale);
         Self {
             width,
@@ -80,6 +94,34 @@ fn render_target(ctx: &mut gpu::DirectContext, size: (u32, u32)) -> Result<Surfa
     )
     .context("No Skia OpenGL surface")
 }
+/// Keep the window as large as a fixed scale needs, as far as there is a screen
+/// for it. It grows at once if it is smaller.
+fn fit_window(window: &mut Window, fixed: Option<f32>, room: Option<Rect>) {
+    let want = |least: f32, small: u32, most: Option<u32>| {
+        let n = fixed.map_or(small, |s| (least * s).ceil() as u32);
+        n.min(most.unwrap_or(n))
+            .max(small.min(most.unwrap_or(small)))
+    };
+    let w = want(LEAST.0, SMALLEST.0, room.map(|r| r.width()));
+    let h = want(LEAST.1, SMALLEST.1, room.map(|r| r.height()));
+    // Only a window that a program refuses to shrink would fail here.
+    let (now_w, now_h) = window.size();
+    let _ = window.set_minimum_size(w, h);
+    if now_w < w || now_h < h {
+        let (w, h) = (now_w.max(w), now_h.max(h));
+        let _ = window.set_size(w, h);
+        if let Some(r) = room {
+            // Grown at its lower right corner, it may reach past the screen.
+            let back = |at: i32, len: u32, from: i32, most: u32| {
+                at.min(from + most as i32 - len as i32).max(from)
+            };
+            let (x, y) = window.position();
+            let x = back(x, w, r.x(), r.width());
+            let y = back(y, h, r.y(), r.height());
+            window.set_position(WindowPos::Positioned(x), WindowPos::Positioned(y));
+        }
+    }
+}
 /// Where the pointer is in the window, also during a drag from outside.
 fn pointer(w: &Window) -> (f32, f32) {
     let (mut x, mut y) = (0, 0);
@@ -100,10 +142,12 @@ fn run() -> Result<()> {
     let folder = |name| std::env::var_os(name).map(PathBuf::from);
     let keys = Keymap::place(folder("XDG_CONFIG_HOME"), folder("HOME"));
     app.load_control(keys.as_ref().and_then(|p| Some(p.parent()?.to_owned())));
+    app.load_settings(keys.as_ref().map(|p| p.with_file_name("settings.json")));
     app.open_shelf(
         keys.as_ref().map(|p| p.with_file_name("projects.json")),
         path.is_none(),
     );
+    app.open_journal(keys.as_ref().map(|p| p.with_file_name("running")));
     app.load_keys(keys);
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
     let video = sdl.video().map_err(|e| anyhow!(e))?;
@@ -124,7 +168,14 @@ fn run() -> Result<()> {
         .allow_highdpi()
         .opengl()
         .build()?;
-    window.set_minimum_size(860, 560)?;
+    let mut fixed = app.fixed_scale();
+    let room = |video: &sdl2::VideoSubsystem, window: &Window| {
+        let at = window.display_index().unwrap_or(0);
+        video.display_usable_bounds(at).ok()
+    };
+    let there = room(&video, &window);
+    fit_window(&mut window, fixed, there);
+    let mut title = String::new();
     let _gl = window
         .gl_create_context()
         .map_err(|e| anyhow!("OpenGL 3.3 required: {e}"))?;
@@ -165,6 +216,16 @@ fn run() -> Result<()> {
                 text_input.stop()
             }
         }
+        if fixed != app.fixed_scale() {
+            fixed = app.fixed_scale();
+            let there = room(&video, &window);
+            fit_window(&mut window, fixed, there);
+            redraw = true;
+        }
+        if app.window_title() != title {
+            title = app.window_title();
+            let _ = window.set_title(&title);
+        }
         let mut events = Vec::new();
         if !redraw && !app.animating() {
             if let Some(e) = pump.wait_event_timeout(if app.busy() { 50 } else { 350 }) {
@@ -185,7 +246,8 @@ fn run() -> Result<()> {
             scale,
             sx,
             sy,
-        } = Viewport::new(window_size, size);
+        } = Viewport::scaled(window_size, size, fixed);
+        app.scaled(scale);
         for e in events {
             redraw = true;
             let m = sdl.keyboard().mod_state();
@@ -216,13 +278,32 @@ fn run() -> Result<()> {
                     app.offer(Path::new(&filename))
                 }
                 // Every key goes through the registry in studio/commands.rs.
+                // Letters that play notes are taken by their place instead.
                 Event::KeyDown {
-                    keycode: Some(key),
+                    keycode,
+                    scancode,
                     keymod: m,
                     repeat,
                     ..
-                } => app.key(Chord::of(key, m), repeat),
-                Event::KeyUp { keycode, .. } => app.key_up(keycode),
+                } => {
+                    // As it was with this key, not as it is by now.
+                    let held = Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::RALTMOD;
+                    match keycode {
+                        _ if app.piano_key(scancode, true, repeat, m.intersects(held)) => Ok(()),
+                        Some(key) => app.key(Chord::of(key, m), repeat),
+                        None => Ok(()),
+                    }
+                }
+                Event::KeyUp {
+                    keycode, scancode, ..
+                } => {
+                    app.piano_key(scancode, false, false, false);
+                    app.key_up(keycode)
+                }
+                // Two fingers on a touch screen or pad that reports them.
+                Event::MultiGesture { x, y, d_dist, .. } => {
+                    app.pinch(x * width, y * height, (d_dist * 5.).exp())
+                }
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Right,
                     x,
@@ -281,6 +362,9 @@ fn run() -> Result<()> {
                     win_event: WindowEvent::FocusLost,
                     ..
                 } => {
+                    if matches!(e, Event::Window { .. }) {
+                        app.piano_blur();
+                    }
                     sdl.mouse().capture(false);
                     app.release()
                 }
@@ -426,6 +510,125 @@ mod pixel_tests {
                 assert!((input / v.scale * density - physical * 0.75).abs() < 0.001);
             }
         }
+    }
+
+    /// A scale the user has chosen: honoured where there is room, and crisp.
+    #[test]
+    fn fixed_scales_fit_the_window_and_stay_sharp() -> Result<()> {
+        let fonts = paint::Fonts::new()?;
+        for percent in &studio::settings::SCALES[1..] {
+            let s = *percent as f32 / 100.;
+            let need = ((LEAST.0 * s).ceil() as u32, (LEAST.1 * s).ceil() as u32);
+            for (window, density) in [(need, 1), ((need.0 + 333, need.1 + 71), 1), (need, 2)] {
+                let v = Viewport::scaled(window, (window.0 * density, window.1 * density), Some(s));
+                assert!((v.scale - s).abs() < 1e-3, "{percent}% is {}", v.scale);
+                assert!(v.width >= LEAST.0 - 0.5 && v.height >= LEAST.1 - 0.5);
+                assert!((v.sx - s * density as f32).abs() < 0.01);
+            }
+            // Too small a window shows it as large as nothing is lost.
+            let v = Viewport::scaled((1160, 740), (1160, 740), Some(s));
+            assert!(v.width >= LEAST.0 - 0.5 && v.scale <= 1.001);
+
+            // Rules are whole pixels, and the stems of letters fill rows.
+            let mut surface = surfaces::raster_n32_premul((160, 160)).unwrap();
+            let canvas = surface.canvas();
+            canvas.clear(Color::BLACK);
+            canvas.scale((s, s));
+            let mut hits = vec![];
+            let mut draw = paint::Draw {
+                canvas,
+                fonts: &fonts,
+                hits: &mut hits,
+                sx: s,
+                sy: s,
+            };
+            draw.rect(4.3, 0., 1., 9., 0., 0xffffff);
+            draw.rect(20., 3.7, 20., 1., 0., 0xffffff);
+            draw.text(2., 25.3, 11., "EEEEE", 0xffffff);
+            let pixels = surface.peek_pixels().unwrap();
+            let bright = |x: i32, y: i32| pixels.get_color((x, y)).r();
+            let (mut across, mut down) = (0, 0);
+            for i in 0..(9. * s) as i32 {
+                let c = bright(i, (6. * s) as i32);
+                assert!(c == 0 || c == 255, "{percent}%: a grey rule");
+                across += u32::from(c == 255);
+                let c = bright((30. * s) as i32, i);
+                assert!(c == 0 || c == 255, "{percent}%: a grey rule");
+                down += u32::from(c == 255);
+            }
+            let whole = (s - 0.501).ceil().max(1.) as u32;
+            assert_eq!((across, down), (whole, whole), "{percent}%");
+            // Letters stand on a row of pixels: their last one is bright, and
+            // nothing of them bleeds into the next.
+            let lit = |y: i32, least: u8| {
+                let row = (0..(30. * s) as i32).filter(|x| bright(*x, y) > least);
+                row.count() as f32
+            };
+            let rows = (17. * s) as i32..(33. * s) as i32;
+            let last = rows.rev().find(|y| lit(*y, 24) > 0.).unwrap();
+            assert!(
+                lit(last, 140) > 12. * s,
+                "{percent}%: {} bright",
+                lit(last, 140)
+            );
+        }
+        Ok(())
+    }
+
+    /// Every page in every theme inside the window, at the scales people use.
+    #[test]
+    fn pages_stay_inside_the_window_at_every_scale_and_theme() -> Result<()> {
+        use studio::commands::index;
+        for percent in [75u32, 100, 150, 200, 300] {
+            let s = percent as f32 / 100.;
+            let window = ((LEAST.0 * s).ceil() as u32, (LEAST.1 * s).ceil() as u32);
+            let mut app = Studio::new(None)?;
+            app.perform(index("keys.panel"))?;
+            let pages = (0..12).map(bridge::Tab::Tools).chain([
+                bridge::Tab::Devices,
+                bridge::Tab::Mixer,
+                bridge::Tab::Notes,
+            ]);
+            for tab in pages {
+                app.action(Action::Tab(tab))?;
+                app.theme_step(1)?;
+                let v = Viewport::scaled(window, window, Some(s));
+                app.scaled(v.scale);
+                let mut surface =
+                    surfaces::raster_n32_premul((window.0 as i32, window.1 as i32)).unwrap();
+                for _ in 0..2 {
+                    app.tick()?;
+                    app.refresh_tools(v.height);
+                    let mut hits = vec![];
+                    let canvas = surface.canvas();
+                    canvas.save();
+                    canvas.scale((v.sx, v.sy));
+                    workspace::draw(
+                        &mut paint::Draw {
+                            canvas,
+                            fonts: &fonts()?,
+                            hits: &mut hits,
+                            sx: v.sx,
+                            sy: v.sy,
+                        },
+                        &app.view(),
+                        v.width,
+                        v.height,
+                    );
+                    canvas.restore();
+                    app.hits = hits;
+                }
+                for h in &app.hits {
+                    let inside = h.x > -5. && h.y > -5.;
+                    let right = h.x + h.w <= v.width + 5. && h.y + h.h <= v.height + 1.;
+                    assert!(inside && right, "{percent}% {tab:?}: {h:?}");
+                }
+            }
+        }
+        Ok(())
+    }
+    fn fonts() -> Result<paint::Fonts> {
+        paint::Fonts::new()
     }
 
     #[test]

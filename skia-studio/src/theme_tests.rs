@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Whether everything can be read, from the table and on the drawn pages.
+use super::*;
+use crate::{
+    bridge::{Action, Tab},
+    paint::audit,
+    studio::{shell_tests::*, Studio},
+};
+
+fn looks() -> impl Iterator<Item = Look> {
+    let steps = |theme| (-1..=3).map(move |contrast| Look { theme, contrast });
+    Theme::ALL.into_iter().flat_map(steps)
+}
+/// Least contrast of body text.
+fn least(look: Look) -> f32 {
+    match look.theme {
+        Theme::HighContrast => 7.,
+        _ => 4.5,
+    }
+}
+const HUES: [u32; 14] = [
+    ORANGE,
+    TEAL,
+    BLUE,
+    VIOLET,
+    PINK,
+    GREEN,
+    YELLOW,
+    LEAF,
+    SKY,
+    INDIGO,
+    CORAL,
+    GREY,
+    SLATE,
+    NEUTRAL_HUE,
+];
+
+#[test]
+fn text_is_readable_on_its_ground_in_every_theme_and_contrast() {
+    let grounds = [
+        WELL,
+        BASE,
+        PANEL,
+        RAISED,
+        KEY,
+        LANE,
+        VOID,
+        CANVAS,
+        STRIP_TOP,
+        STRIP_LOW,
+        STATUS,
+        HEADER_TOP,
+        HEADER_LOW,
+        BAR_HIGH,
+        BAR_LOW,
+        TABS,
+        TAB,
+        TAB_ON,
+        POPUP,
+        PLATE,
+        PLATE_TOP,
+        PLATE_IDLE,
+        RULER_TOP,
+        RULER_LOW,
+        FIELD,
+        FIELD_ON,
+        CHIP,
+        NODE,
+        HEAD_CORNER,
+        ROW,
+        ROW_ON,
+    ];
+    for look in looks() {
+        wear(look);
+        let need = least(look);
+        let check = |ink: u32, ground: u32| {
+            let r = ratio(ink, ground);
+            let (a, b) = (lookup(ink), lookup(ground));
+            assert!(r >= need, "{look:?}: {a:06x} on {b:06x} is {r:.2}");
+        };
+        for ground in grounds {
+            check(TEXT, ground);
+            check(MID, ground);
+        }
+        // Side notes only lie on the quieter surfaces.
+        for ground in [
+            WELL, BASE, PANEL, KEY, STRIP_TOP, STATUS, PLATE, BAR_HIGH, NODE,
+        ] {
+            check(DIM, ground);
+        }
+        for ground in [LIT, CHIP_LIT, PANEL, WELL, BASE, KEY, STATUS] {
+            check(HOT, ground);
+            check(TEXT, ground);
+        }
+        check(ON_RED, RED);
+        check(ON_AMBER, RED);
+        check(ON_AMBER, AMBER);
+        for hue in HUES {
+            // Names on clips, and the hue itself against the empty lane.
+            check(ink_on(hue), hue);
+            let seen = ratio(hue, BASE);
+            assert!(seen >= 3., "{look:?}: {:06x} is {seen:.2}", lookup(hue));
+        }
+    }
+    wear(Look::default());
+}
+
+#[test]
+fn contrast_steps_and_themes_differ_and_plain_colours_stay() {
+    let of = |look| {
+        wear(look);
+        ratio(DIM, PANEL)
+    };
+    for theme in Theme::ALL {
+        let all: Vec<f32> = (-1..=3)
+            .map(|contrast| of(Look { theme, contrast }))
+            .collect();
+        assert!(all.windows(2).all(|w| w[0] < w[1]), "{theme:?}: {all:?}");
+    }
+    wear(Look {
+        theme: Theme::Light,
+        contrast: 0,
+    });
+    assert!(ratio(TEXT, 0xFFFFFF) > 12. && lookup(0x123456) == 0x123456);
+    assert!((ratio(0xFFFFFF, 0) - 21.).abs() < 0.01);
+    wear(Look::default());
+    assert_eq!(lookup(BASE), 0x121214);
+    // Every row has a role that means something.
+    assert!(TABLE
+        .iter()
+        .all(|r| ["t", "l", "s", "o", "c", "x"].contains(&r.0)));
+    assert!(TABLE.iter().all(|r| r.1.iter().all(|c| c >> 24 == 0)));
+}
+
+/// No drawing code has a colour of its own.
+#[test]
+fn every_colour_is_in_the_table() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![root.join("workspace.rs"), root.join("paint.rs")];
+    let more = std::fs::read_dir(root.join("workspace")).unwrap().flatten();
+    files.extend(more.map(|e| e.path()));
+    assert!(files.len() > 14);
+    for f in files {
+        let text = std::fs::read_to_string(&f).unwrap();
+        for (n, line) in text.lines().enumerate() {
+            let hex = |s: &str| {
+                let digits = s.chars().take_while(char::is_ascii_hexdigit).count();
+                digits == 6
+            };
+            let found = line.match_indices("0x").any(|(i, _)| hex(&line[i + 2..]));
+            assert!(!found, "{}:{}: name it in theme.rs", f.display(), n + 1);
+        }
+    }
+}
+
+/// Draws the pages in every theme and looks at the pixels below each text.
+#[test]
+fn pages_are_readable_as_they_are_drawn() -> anyhow::Result<()> {
+    let mut poor = std::collections::BTreeMap::new();
+    let mut count = 0;
+    for theme in Theme::ALL {
+        for contrast in [0, 3] {
+            let mut a = Studio::new(None)?;
+            a.dress(theme, contrast);
+            let need = least(Look { theme, contrast });
+            let mut page = |a: &mut Studio, name: &str| {
+                see(a);
+                audit::begin();
+                see(a);
+                for (text, color, r) in audit::end() {
+                    count += 1;
+                    // What cannot be used now is meant to stand back.
+                    if color != FAINT && r < need {
+                        let key = format!("{theme:?} {contrast} {name}: \"{text}\"");
+                        poor.insert(key, r);
+                    }
+                }
+            };
+            for tab in (0..12)
+                .map(Tab::Tools)
+                .chain([Tab::Devices, Tab::Mixer, Tab::Notes])
+            {
+                a.action(Action::Tab(tab))?;
+                page(&mut a, &format!("{tab:?}"));
+            }
+            a.patch_key(crate::studio::patch::Key::Load, false)?;
+            keys(&mut a, "Esc")?;
+            a.action(Action::Select(1))?;
+            for k in [
+                "Ctrl+F12",
+                "3",
+                "Ctrl+2",
+                "Ctrl+3",
+                "Ctrl+1",
+                "Ctrl+Alt+J",
+                "Alt+P",
+            ] {
+                keys(&mut a, k)?;
+                page(&mut a, k);
+            }
+            keys(&mut a, "Ctrl+Alt+P")?;
+            page(&mut a, "letters");
+        }
+    }
+    assert!(count > 5_000, "only {count} texts seen");
+    let list: Vec<String> = poor.iter().map(|(k, r)| format!("{r:.2} {k}")).collect();
+    assert!(
+        list.is_empty(),
+        "{} hard to read:\n{}",
+        list.len(),
+        list.join("\n")
+    );
+    Ok(())
+}

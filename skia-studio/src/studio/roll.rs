@@ -581,6 +581,25 @@ impl Roll {
         }
         self.settle_rows(area);
     }
+    /// Fill the view with the selected notes.
+    pub fn show_picked(&mut self, area: Area) {
+        let picked = || self.notes.iter().zip(&self.picked).filter(|n| *n.1);
+        let from = picked().map(|n| n.0.tick).min();
+        let to = picked().map(|n| n.0.tick + n.0.len).max();
+        let low = picked().map(|n| n.0.key).min();
+        let high = picked().map(|n| n.0.key).max();
+        let (Some((from, to)), Some((low, high))) = (from.zip(to), low.zip(high)) else {
+            return;
+        };
+        let len = (to - from) as f64;
+        self.span = (len * 1.1).clamp(MIN_SPAN, self.longest());
+        self.start = from as f64 - (self.span - len) / 2.;
+        self.row = (area.h / ((high - low) as f32 + 3.)).clamp(ROWS.0, ROWS.1);
+        self.middle = (low as f32 + high as f32 + 1.) / 2.;
+        self.follow = false;
+        self.clamp();
+        self.settle_rows(area);
+    }
     /// First bar in view.
     pub fn bar(&self) -> u32 {
         ((self.start + self.span * 0.01) as u32 / BAR).min(self.ticks / BAR - 1)
@@ -629,12 +648,19 @@ impl Roll {
         }
         self.settle_rows(area);
     }
-    /// Keep a moving playhead in view, a page at a time.
-    pub fn chase(&mut self) {
+    /// Keep a moving playhead in view, a page at a time or in the middle.
+    pub fn chase(&mut self, how: super::settings::Follow) {
+        use super::settings::Follow;
         let Some(at) = self.playhead.filter(|_| self.follow && self.held.is_none()) else {
             return;
         };
-        if at < self.start || at >= self.start + self.span {
+        if how == Follow::Off {
+            return;
+        }
+        if how == Follow::Smooth {
+            self.start = at - self.span / 2.;
+            self.clamp();
+        } else if at < self.start || at >= self.start + self.span {
             self.start = at;
             self.clamp();
         }
@@ -2331,11 +2357,11 @@ mod tests {
         }
         r.follow = true;
         r.playhead = Some(BAR as f64 * 50.);
-        r.chase();
+        r.chase(Default::default());
         assert_eq!(r.bar(), 50);
         r.follow = false;
         r.playhead = Some(0.);
-        r.chase();
+        r.chase(Default::default());
         assert_eq!(r.bar(), 50);
         tap(&mut r, Key::Fit);
         assert_eq!(r.start, 0.);

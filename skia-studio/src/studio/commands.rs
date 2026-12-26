@@ -26,6 +26,7 @@ use super::{
     mixer::Key as Desk_,
     patch::{Key as Nodes, SETTINGS as WHOLE},
     roll::{Key as Note, Way},
+    settings::Rows as Heights,
     *,
 };
 use crate::bridge::Tab as Page;
@@ -296,6 +297,7 @@ fn build(r: &mut Rows) {
     views(r);
     pages(r);
     controllers(r);
+    keys(r);
     focus(r);
     help(r);
     arrangement(r);
@@ -322,6 +324,9 @@ fn transport(r: &mut Rows) {
     r.add("transport.record", &["R"], "Record audio", "Start or finish a take on new tracks", Do(Record));
     r.add("transport.loop", &["L"], "Loop", "Repeat the arrangement while playing", Do(Loop));
     r.add("transport.click", &["Ctrl+Shift+M"], "Metronome", "Hear every beat while playing. It stays out of exports", Run::Call(Studio::toggle_click));
+    r.add("transport.tap", &["Ctrl+Space"], "Tap tempo", "Tap the beat, and the tempo under the playhead follows", Run::Call(Studio::tap_tempo))
+        .when(recording_or_live)
+        .loose(0);
 }
 #[rustfmt::skip]
 fn files(r: &mut Rows) {
@@ -329,9 +334,13 @@ fn files(r: &mut Rows) {
     r.section("Files", Context::Global, SHIFT_ALT);
     r.add("file.new", &["Ctrl+N", "Ctrl+T"], "New session", "Start a new project in a tab of its own", Do(New));
     r.add("file.browse", &["Ctrl+I", "Ctrl+O"], "Open or import", "Browse for sessions, audio and MIDI files", Do(Browse));
-    r.add("file.save", &["Ctrl+S"], "Save a copy", "Write a new session file in Music/TrackCraft/Skia", Do(Save));
-    r.add("file.save-as", &["Ctrl+Shift+S"], "Save as", "Choose a name or full path for the session file", Call(|a| a.library_open(1)))
+    r.add("file.save", &["Ctrl+S"], "Save", "Write the project over its file, and keep the version before as a backup", Do(Save));
+    r.add("file.save-as", &["Ctrl+Shift+S"], "Save as", "Write the project under a new name, and go on with that file", Call(Studio::save_as))
         .when(prompts);
+    r.add("file.save-copy", &[], "Save a copy", "Write a copy with the time in its name. The project keeps its own file", Call(Studio::save_copy))
+        .when(|a| a.filing().then_some(BUSY));
+    r.add("file.open-backup", &[], "Open version before last save", "Open the backup beside the project's file in a tab of its own", Call(Studio::open_backup))
+        .when(|a| recording_or_live(a).or_else(|| a.no_backup()));
     r.add("file.export", &["Ctrl+E"], "Export master", "Render the song with the settings of the export page", Do(Export));
     r.add("file.export-options", &["Ctrl+Shift+E"], "Export and loudness options", "Choose range, format, loudness and tails, or measure the song", Call(Studio::open_mastering))
         .when(recording_or_live);
@@ -530,6 +539,14 @@ fn tracks(r: &mut Rows) {
         .when(mixable);
     r.add("track.solo", &[], "Solo track", "Hear only the selected track and other solos", Call(|a| a.action(Solo(a.now.track))))
         .when(mixable);
+    r.add("track.solo-only", &[], "Solo track alone", "Hear only the selected track, and clear every other solo", Call(Studio::solo_here))
+        .when(mixable);
+    r.add("track.solo-safe", &[], "Solo safe track", "Keep the selected track heard whatever else is soloed", Call(Studio::solo_safe_here))
+        .when(changeable);
+    r.add("track.clear-solos", &["Ctrl+U"], "Clear all solos", "Turn off every solo of tracks and buses", Call(Studio::solos_clear))
+        .when(|a| mixable(a).or_else(|| (!a.soloed()).then_some("Nothing is soloed")));
+    r.add("track.clear-mutes", &["Ctrl+Shift+U"], "Clear all mutes", "Turn off every mute of tracks and buses", Call(Studio::mutes_clear))
+        .when(|a| mixable(a).or_else(|| (!a.muted()).then_some("Nothing is muted")));
 }
 #[rustfmt::skip]
 fn views(r: &mut Rows) {
@@ -566,6 +583,20 @@ fn views(r: &mut Rows) {
         a.zoom_rows(-1);
         Ok(())
     }));
+    r.add("view.zoom-selection", &["Ctrl+Alt+F"], "Zoom to selection", "Fill the view with the selected clips, notes or marked time", Call(Studio::zoom_selection))
+        .when(|a| a.zoom_refusal());
+    r.add("view.rows-fit", &["Ctrl+Alt+H"], "Fit all rows", "Make the rows of the arrangement as low as it takes to see every track", Call(Studio::rows_fit))
+        .when(|a| a.now.session.tracks.is_empty().then_some(NO_TRACKS));
+    r.add("view.rows-small", &["Ctrl+Alt+1"], "Small rows", "Rows of the arrangement at 60 percent of their height", Call(|a| a.rows_preset(Heights::Small)));
+    r.add("view.rows-medium", &["Ctrl+Alt+2"], "Medium rows", "Rows of the arrangement at their normal height", Call(|a| a.rows_preset(Heights::Medium)));
+    r.add("view.rows-large", &["Ctrl+Alt+3"], "Large rows", "Rows of the arrangement at 160 percent of their height", Call(|a| a.rows_preset(Heights::Large)));
+    r.add("view.rows-huge", &["Ctrl+Alt+4"], "Very large rows", "Rows of the arrangement at 260 percent of their height", Call(|a| a.rows_preset(Heights::Huge)));
+    r.add("view.scale-up", &["Ctrl+Alt+9"], "Larger interface", "Draw everything one step larger", Call(|a| a.scale_step(1)))
+        .when(|a| a.scale_beside(1).is_none().then_some("This is the largest scale"));
+    r.add("view.scale-down", &["Ctrl+Alt+8"], "Smaller interface", "Draw everything one step smaller", Call(|a| a.scale_step(-1)))
+        .when(|a| a.scale_beside(-1).is_none().then_some("This is the smallest scale"));
+    r.add("view.scale-auto", &["Ctrl+Alt+0"], "Automatic interface scale", "Let the size of everything follow the window", Call(Studio::scale_auto));
+    r.add("view.theme", &[], "Next theme", "Go from dark to light to high contrast", Call(|a| a.theme_step(1)));
 }
 #[rustfmt::skip]
 fn pages(r: &mut Rows) {
@@ -576,6 +607,7 @@ fn pages(r: &mut Rows) {
     r.add("go.mixer", &["2"], "Go to Mixer", "Faders, pan and meters of every track", Do(Tab(Page::Mixer)));
     r.add("go.notes", &["3"], "Go to Notes", "Piano roll of the selected track, or the editor of its audio clip", Do(Tab(Page::Notes)));
     r.add("go.session", &["F1"], "Go to Session page", "Files, audio devices, tempo and export", tools(0));
+    r.add("go.settings", &["Ctrl+F12"], "Go to Settings", "Appearance, scale, autosave, playhead, mouse and new notes", Call(Studio::open_settings));
     r.add("go.takes", &["F2"], "Go to Takes page", "Recording, punch points, inputs and warp anchors", tools(1));
     r.add("go.clip", &["F3"], "Go to Clip page", "Slip, fades, comping, stretch and track edits", tools(2));
     r.add("go.stretch", &[], "Go to stretch markers", "Warp markers, pitch and tempo of the selected audio clip", Call(|a| a.open_sheet(Sheet::Stretch)));
@@ -629,6 +661,25 @@ fn controllers(r: &mut Rows) {
     r.add("control.learn", &["Ctrl+L"], "Learn focused control", "Bind the next knob that moves to the control with the focus", Call(Studio::learn_focused))
         .when(|a| a.focused_parameter().is_none().then_some("Move the focus to a control with a parameter first")
             .or_else(|| (!a.midi_ready_to_learn()).then_some("Choose a MIDI input on F4 first")));
+}
+/// Playing without a MIDI keyboard. See `piano.rs`.
+#[rustfmt::skip]
+fn keys(r: &mut Rows) {
+    use Run::Call;
+    r.section("Playing notes", Context::Global, 0);
+    r.add("keys.piano", &["Ctrl+Alt+P"], "Play with computer keys", "Turn two rows of letters into a piano for the selected track, or back into shortcuts", Call(Studio::piano_toggle));
+    r.add("keys.panel", &["Ctrl+Alt+J"], "Show or hide piano keys", "Keys along the lower edge that play with the pointer and show what arrives", Call(Studio::piano_panel));
+    r.add("keys.latch", &["Ctrl+Alt+L"], "Latch notes", "Let played notes go on until they are played again", Call(Studio::piano_latch));
+    r.add("keys.record", &["Ctrl+Alt+R"], "Record notes", "Start or finish a take of notes from MIDI and from the computer keys", Call(|a| a.notes_record()))
+        .when(|a| if a.midi_recording() { None } else { recording_or_live(a).or_else(|| a.filing().then_some(BUSY)) });
+    r.add("keys.octave-up", &[], "Computer keys octave up", "Let the letters play an octave higher", Call(|a| a.piano_octave(1)));
+    r.add("keys.octave-down", &[], "Computer keys octave down", "Let the letters play an octave lower", Call(|a| a.piano_octave(-1)));
+    r.add("keys.louder", &[], "Computer keys louder", "Raise the velocity of the letters", Call(|a| a.piano_velocity(8)));
+    r.add("keys.softer", &[], "Computer keys softer", "Lower the velocity of the letters", Call(|a| a.piano_velocity(-8)));
+    r.add("keys.range-up", &[], "Piano keys range up", "Move the range of the piano panel up an octave", Call(|a| a.piano_range(1, 0)));
+    r.add("keys.range-down", &[], "Piano keys range down", "Move the range of the piano panel down an octave", Call(|a| a.piano_range(-1, 0)));
+    r.add("keys.range-wider", &[], "More piano keys", "Show one more octave on the piano panel", Call(|a| a.piano_range(0, 1)));
+    r.add("keys.range-narrower", &[], "Fewer piano keys", "Show one octave less on the piano panel, with wider keys", Call(|a| a.piano_range(0, -1)));
 }
 #[rustfmt::skip]
 fn focus(r: &mut Rows) {
@@ -778,6 +829,8 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.clear", &["Backspace"], "Clear clip marks", "Forget which strips were too loud, and measure loudness from now on", K(Desk_::Clear));
     r.add("mixer.mute", &["M"], "Mute strip", "Silence the track, folder or bus, or bring it back", K(Desk_::Mute));
     r.add("mixer.solo", &["O"], "Solo strip", "Hear only this strip and other solos", K(Desk_::Solo));
+    r.add("mixer.solo-only", &["Shift+O"], "Solo strip alone", "Hear only this strip, and clear every other solo", K(Desk_::SoloOnly));
+    r.add("mixer.solo-safe", &["P"], "Solo safe strip", "Keep this strip heard whatever else is soloed, as returns often need", K(Desk_::SoloSafe));
     r.add("mixer.arm", &["E"], "Arm strip", "Let empty launcher slots of this track record", K(Desk_::Arm));
     r.add("mixer.help", &["H"], "List mixer keys", "List the keys of the mixer, and change them", Run::Call(|a| a.show_keys("Mixer")));
     r.add("mixer.fold", &["F"], "Fold strip", "Hide or show the strips in this folder", K(Desk_::Fold));
@@ -1484,6 +1537,7 @@ impl Studio {
             0 if self.exchange.active => Sheet::Exchange,
             0 if self.mastering.active => Sheet::Master,
             0 if self.shelf.page => Sheet::Project,
+            0 if self.prefs.page => Sheet::Settings,
             0 => Sheet::Session,
             1 => Sheet::Takes,
             2 if self.elastic.active => Sheet::Stretch,
@@ -1751,7 +1805,8 @@ impl Studio {
         match a {
             Undo if self.undo.is_empty() => Some("Nothing to undo"),
             Redo if self.redo.is_empty() => Some("Nothing to redo"),
-            New | Save | Export | Record if self.busy() => Some(BUSY),
+            New | Export | Record if self.busy() => Some(BUSY),
+            Save if self.filing() => Some(BUSY),
             Split if self.grouped() => self.split_refusal(),
             Duplicate if self.grouped() => None,
             Delete if self.grouped() => None,
@@ -1929,6 +1984,7 @@ impl Studio {
             Sheet::TrackMidi => self.open_control(control::pages::Kind::Track)?,
             Sheet::Buses => self.open_routing()?,
             Sheet::Project => self.open_project_page()?,
+            Sheet::Settings => self.open_settings()?,
             _ => {
                 self.action(Tab(Page::Tools(sheet.page())))?;
                 self.elastic.active = sheet == Sheet::Stretch;
@@ -2083,6 +2139,9 @@ fn action_of(a: Action) -> Option<usize> {
         Action::Project(projects::Part::New) => Some("file.new"),
         Action::Project(projects::Part::Close(_)) => Some("project.close"),
         Action::Project(projects::Part::Recent) => Some("project.recent"),
+        Action::Piano(piano::Part::Letters) => Some("keys.piano"),
+        Action::Piano(piano::Part::Latch) => Some("keys.latch"),
+        Action::Piano(piano::Part::Close) => Some("keys.panel"),
         Action::Inspect(inspector::Part::Fold) => Some("view.inspector"),
         Action::Arrange(arrange::Part::Fold(_)) => Some("track.fold"),
         _ => None,

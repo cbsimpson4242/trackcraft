@@ -932,7 +932,7 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
     } else {
         &p.text
     };
-    let ink = if p.text.is_empty() { FAINT } else { TEXT };
+    let ink = if p.text.is_empty() { DIM } else { TEXT };
     let text = fit(d, shown, 12., a.w - 40.);
     d.text(a.x + 16., a.y + 37., 12., &text, ink);
     let caret = if p.text.is_empty() {

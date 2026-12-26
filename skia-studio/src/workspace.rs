@@ -12,6 +12,7 @@ use crate::{
         arrange,
         commands::{self, key_of},
         mixer as strips,
+        piano::Part as Keys,
     },
     theme::*,
 };
@@ -39,6 +40,8 @@ mod mixer;
 pub mod palette;
 #[path = "workspace/patch.rs"]
 mod patch;
+#[path = "workspace/piano.rs"]
+mod piano;
 #[path = "workspace/roll.rs"]
 mod roll;
 #[path = "workspace/rows.rs"]
@@ -63,6 +66,8 @@ pub const FOOT: f32 = 24.;
 const SCROLL: f32 = 16.;
 /// Divider between the arrangement and the dock.
 const GRIP: f32 = 6.;
+/// Height of the panel with piano keys, above the status line.
+pub const PIANO: f32 = 92.;
 /// Shortest dock that still holds every panel.
 const DOCK_MIN: f32 = 216.;
 /// Shortest arrangement that keeps six usable rows.
@@ -83,7 +88,11 @@ const NAMES: [&str; 12] = [
 /// the status line, the inspector at its left, and whatever covers it all is
 /// drawn last, so that its hits come first.
 pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
+    wear(v.look);
     d.rect(0., 0., w, h, 0., INK);
+    // The piano keys take their room from everything but the status line.
+    let whole = h;
+    let h = h - if v.piano.panel { PIANO } else { 0. };
     let left = v.layout.left();
     if v.layout.mixing() {
         mixer::draw(d, v, left + 1., TOP, w - left - 1., h - FOOT - TOP);
@@ -100,6 +109,10 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     }
     tabs::draw(d, v, w);
     below(d, PROJECTS, |d| header(d, v, w));
+    if v.piano.panel {
+        piano::draw(d, v, 0., h - FOOT, w, PIANO);
+    }
+    let h = whole;
     footer(d, v, w, h - FOOT);
     entry::draw(d, v, w, h);
     palette::draw(d, v, w, h);
@@ -143,13 +156,6 @@ fn divider(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
 
 // ---------------------------------------------------------------- helpers
 
-fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let (a, b, t) = (lookup(a), lookup(b), t.clamp(0., 1.));
-    [16, 8, 0].iter().fold(0, |out, &s| {
-        let (p, q) = ((a >> s & 255) as f32, (b >> s & 255) as f32);
-        out | ((p + (q - p) * t).round() as u32) << s
-    })
-}
 fn color(i: usize) -> u32 {
     COLORS[i % COLORS.len()]
 }
@@ -185,16 +191,6 @@ fn heat(v: &View<'_>, a: Action) -> f32 {
         0.5
     } else {
         0.
-    }
-}
-/// Dark or light ink, whichever reads better on `bg`.
-fn ink_on(bg: u32) -> u32 {
-    let bg = lookup(bg);
-    let ch = |s: u32| (bg >> s & 255) as f32;
-    if ch(16) * 0.299 + ch(8) * 0.587 + ch(0) * 0.114 > 118. {
-        DARK_INK
-    } else {
-        TEXT
     }
 }
 fn trim(label: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
@@ -257,7 +253,8 @@ fn meter_at(x: f32) -> f32 {
     ((20. * x.max(1e-6).log10() + 54.) / 60.).clamp(0., 1.)
 }
 fn audible(v: &View<'_>, t: &Track) -> bool {
-    !t.lane.mute && (t.lane.solo || !v.session.tracks.iter().any(|t| t.lane.solo))
+    let free = t.lane.solo || t.lane.routing.safe;
+    !t.lane.mute && (free || !v.session.tracks.iter().any(|t| t.lane.solo))
 }
 /// Selected track, or the nearest one. None in an empty session.
 fn current<'a>(v: &View<'a>) -> Option<(usize, &'a Track)> {
@@ -326,7 +323,7 @@ fn fade(c: &Clip, src: f64) -> f32 {
 #[allow(clippy::too_many_arguments)]
 fn key(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, lit: bool, accent: u32, heat: f32) {
     let ((x, y, w, h), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
-    d.rect(x, y, w, h + uy, 4., INK);
+    d.rect(x, y, w, h + uy, 4., KEY_EDGE);
     let face = if lit { accent } else { KEY };
     let lift = mix(face, LIFT, if lit { 0.22 } else { 0.14 });
     d.rect(x + ux, y + uy, w - 2. * ux, h - 2. * uy, 3., lift);
@@ -515,7 +512,21 @@ fn latch(d: &mut Draw<'_>, v: &View<'_>, a: Action, x: f32, y: f32, w: f32, h: f
     key(d, x, y, w, h, on, accent, heat(v, a));
     let c = if on { ON_AMBER } else { MID };
     d.center(x + w / 2., y + h / 2., 11., label, c);
+    if matches!(a, Action::Solo(i) if v.session.tracks[i].lane.routing.safe) {
+        safe(d, x, y, w, on);
+    }
     d.hit(a, x, y, w, h);
+}
+/// Marks a solo key whose strip no other solo silences: a bar along its top.
+fn safe(d: &mut Draw<'_>, x: f32, y: f32, w: f32, lit: bool) {
+    d.rect(
+        x + 3.,
+        y + 2.,
+        w - 6.,
+        2.,
+        1.,
+        if lit { ON_AMBER } else { AMBER },
+    );
 }
 /// Machined rotary control. `value` is 0..1, `origin` is where the arc starts.
 #[allow(clippy::too_many_arguments)]
@@ -769,7 +780,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         12.,
         96.,
         27.,
-        "Save copy",
+        "Save",
         false,
         true,
     );
@@ -827,9 +838,19 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         true,
     );
     let ix = x + 202.;
-    d.text(ix, 17., 10., "In", if v.recording { TEXT } else { MID });
-    let c = if v.input_peak > 1. { HOT } else { TEXT };
-    d.right(ix + 68., 17., 10., &db(v.input_peak as f64), c);
+    if v.piano.on {
+        // The letters play. That has to be plain wherever one looks.
+        let a = Action::Piano(Keys::Letters);
+        d.rect(ix - 1., 7., 70., 17., 4., INK);
+        d.rect(ix, 8., 68., 15., 3., mix(HOT, LIFT, heat(v, a) * 0.3));
+        let label = format!("Keys {}", v.piano.octave_name());
+        d.center(ix + 34., 15.5, 10., &label, ink_on(HOT));
+        d.hit(a, ix - 1., 4., 70., 21.);
+    } else {
+        d.text(ix, 17., 10., "In", if v.recording { TEXT } else { MID });
+        let c = if v.input_peak > 1. { HOT } else { TEXT };
+        d.right(ix + 68., 17., 10., &db(v.input_peak as f64), c);
+    }
     level(d, ix, 26., 16, v.input_peak);
     let left = x;
     let x = x + 286.;
@@ -862,8 +883,21 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     d.text(x + 106., 36., 10., "Time", DIM);
     d.rect(x + 188., 13., 1., 24., 0., RULE);
     let now = v.session.section(v.cursor);
+    // The tempo takes taps.
+    let tap = Action::Command(commands::index("transport.tap") as u16);
+    let hot = heat(v, tap);
+    if hot > 0. {
+        d.rect(x + 192., 9., 34., 32., 3., mix(WELL, FAINT, hot));
+    }
     d.text(x + 198., 20., 13., &now.bpm.to_string(), TEXT);
-    d.text(x + 198., 36., 10., "BPM", DIM);
+    d.text(
+        x + 198.,
+        36.,
+        10.,
+        if hot > 0. { "Tap" } else { "BPM" },
+        DIM,
+    );
+    d.hit(tap, x + 189., 7., 40., 36.);
     d.right(x + 252., 20., 11., &format!("{}/4", now.meter), MID);
     if v.recording {
         d.right(x + 252., 36., 10., "REC", HOT);
@@ -2100,7 +2134,7 @@ fn hint(a: Action) -> &'static str {
         Action::Play => "Play or pause",
         Action::Stop => "Stop playback",
         Action::Loop => "Loop the arrangement",
-        Action::Save => "Save a new session file in Music/TrackCraft/Skia",
+        Action::Save => "Save the project",
         Action::Export => "Export a new audio file to Music/TrackCraft/Skia",
         Action::Undo => "Undo the last edit",
         Action::Redo => "Redo the last undone edit",
@@ -2122,7 +2156,9 @@ fn hint(a: Action) -> &'static str {
             "Click selects, drag moves this track, Ctrl or Shift+click selects more"
         }
         Action::Mute(_) => "Mute this track",
-        Action::Solo(_) => "Solo this track",
+        Action::Solo(_) => {
+            "Solo this track, Shift+click it alone, right-click keeps it from being silenced"
+        }
         Action::Volume(_) => {
             "Drag up or down to set track volume. In the mixer, right-click sets 0 dB"
         }
@@ -2149,6 +2185,7 @@ fn hint(a: Action) -> &'static str {
         Action::Arrange(part) => rows::describe(part),
         Action::Strip(part) => mixer::describe(part),
         Action::Project(part) => tabs::describe(part),
+        Action::Piano(part) => piano::describe(part),
         Action::Inspect(part) => inspector::describe(part),
         _ => "Use this control",
     }
@@ -2193,6 +2230,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     d.hit(open, bx, y + 1., bw, FOOT - 1.);
     // What fader moves do, while they are written.
     let (state, color) = match v.auto.mode {
+        _ if v.piano.on => ("Letters play notes, Esc ends".to_string(), HOT),
         0 => ("48 kHz stereo".to_string(), DIM),
         n => {
             let what = if v.auto.writing { "writing" } else { "armed" };

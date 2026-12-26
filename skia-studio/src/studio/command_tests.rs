@@ -676,6 +676,12 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "help.shortcuts",
                         "help.explain",
                         "file.exchange",
+                        "go.settings",
+                        "transport.tap",
+                        "keys.piano",
+                        "keys.panel",
+                        "keys.latch",
+                        "keys.record",
                     ];
                     let known = |i| new.contains(&id(i)) || later(id(i));
                     assert!(now.is_none_or(known), "{told}");
@@ -726,6 +732,12 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "remote.take",
                         "control.learn",
                         "file.exchange",
+                        "go.settings",
+                        "transport.tap",
+                        "keys.piano",
+                        "keys.panel",
+                        "keys.latch",
+                        "keys.record",
                     ];
                     let feel = [
                         "notes.lane-",
@@ -987,6 +999,8 @@ fn heavy(id: &str) -> bool {
         "transport.play"
             | "transport.record"
             | "file.save"
+            | "file.save-copy"
+            | "keys.record"
             | "file.export"
             | "file.browse"
             | "file.library"
@@ -1203,8 +1217,8 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     };
     use Sheet::*;
     for sheet in [
-        Session, Master, Exchange, Project, Takes, Clip, Stretch, Midi, Detail, NoteFx, Launch,
-        Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes, TrackMidi,
+        Session, Master, Exchange, Project, Settings, Takes, Clip, Stretch, Midi, Detail, NoteFx,
+        Launch, Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes, TrackMidi,
     ] {
         let mut a = fresh()?;
         if sheet == Mappings {
@@ -1216,6 +1230,9 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             };
             let m = Mapping::new(from, Goal::Master);
             a.now.session.mappings.push(m);
+        }
+        if sheet == Project {
+            a.shelf.settings.recent = vec!["/x/Song.tcs".into()];
         }
         a.desk.height = 740.;
         a.open_sheet(sheet)?;
@@ -1302,7 +1319,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         a.refresh_tools(740.);
         look(&a);
     }
-    for mode in 1..=3 {
+    for mode in 2..=3 {
         let mut a = fresh()?;
         a.library_open(mode)?;
         a.refresh_tools(740.);

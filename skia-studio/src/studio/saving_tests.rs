@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Saving as a person does it: keys, questions, tabs, crashes and recovery.
+use super::*;
+use crate::studio::{projects::Part, recovery::Lost, shell_tests::*};
+use std::time::Duration;
+
+/// A studio whose folders and settings are all in `root`.
+fn home(root: &Path, fresh: bool) -> Result<Studio> {
+    let mut a = Studio::new(None)?;
+    a.shelf.root = Some(root.join("music"));
+    a.load_settings(Some(root.join("config/settings.json")));
+    a.open_shelf(Some(root.join("config/projects.json")), fresh);
+    a.open_journal(Some(root.join("config/running")));
+    Ok(a)
+}
+/// Refresh until nothing is being written.
+fn settle(a: &mut Studio) -> Result<()> {
+    let limit = Instant::now() + Duration::from_secs(60);
+    loop {
+        a.tick()?;
+        if a.job.is_none() && a.panel.recovery.is_none() && !a.backing_up() {
+            return Ok(());
+        }
+        ensure!(Instant::now() < limit, "Timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+fn names(dir: &Path) -> Vec<String> {
+    let all = fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut all: Vec<String> = all.map(|e| short(&e.path())).collect();
+    all.sort();
+    all
+}
+fn asked(a: &Studio) -> &str {
+    a.desk.ask.as_ref().map_or("", |a| &a.title)
+}
+/// Let the recovery timer run out and wait for the copy.
+fn autosave(a: &mut Studio) -> Result<()> {
+    a.panel.hurry();
+    a.panel_tick()?;
+    settle(a)
+}
+
+#[test]
+fn the_first_save_asks_for_a_name_and_the_next_ones_go_over_that_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = home(dir.path(), true)?;
+    assert_eq!(a.window_title(), "After Hours • TrackCraft");
+    a.action(Mute(0))?;
+    assert_eq!(a.window_title(), "* After Hours • TrackCraft");
+    keys(&mut a, "Ctrl+S")?;
+    assert!(a.typing() && a.job.is_none());
+    // Esc leaves everything as it was.
+    keys(&mut a, "Esc")?;
+    assert!(!a.typing() && a.dirty() && a.file.is_none());
+    keys(&mut a, "Ctrl+S")?;
+    a.type_text("Night Drive")?;
+    keys(&mut a, "Enter")?;
+    settle(&mut a)?;
+    let skia = dir.path().join("music/Skia");
+    assert_eq!(names(&skia), ["Night Drive.tcs"]);
+    assert_eq!(a.window_title(), "Night Drive • TrackCraft");
+    assert!(!a.dirty());
+    // Again and again, always the same file with one backup.
+    for bpm in [90, 91, 92] {
+        a.change(|s, _, _| {
+            s.bpm = bpm;
+            Ok(())
+        })?;
+        keys(&mut a, "Ctrl+S")?;
+        settle(&mut a)?;
+        assert!(!a.dirty(), "{}", a.status);
+    }
+    assert_eq!(names(&skia), ["Night Drive.tcs", "Night Drive.tcs.bak"]);
+    let file = skia.join("Night Drive.tcs").canonicalize()?;
+    assert_eq!(Session::open(&file)?.bpm, 92);
+    assert_eq!(a.recent_files(), std::slice::from_ref(&file));
+    // The version before opens beside it, as unsaved work without a file.
+    a.perform(commands::index("file.open-backup"))?;
+    assert_eq!((a.now.session.bpm, a.tab_count()), (91, 2));
+    assert!(a.dirty() && a.file.is_none());
+    a.tab_step(-1)?;
+
+    // A copy is a copy: neither the file nor the changes are touched.
+    a.action(Mute(1))?;
+    a.perform(commands::index("file.save-copy"))?;
+    settle(&mut a)?;
+    assert!(a.dirty() && a.file.as_ref() == Some(&file));
+    assert_eq!(names(&skia).len(), 3);
+    assert_eq!(Session::open(&file)?.bpm, 92);
+
+    // Opened from its file elsewhere, it saves there.
+    let far = dir.path().join("far");
+    fs::create_dir_all(&far)?;
+    fs::copy(&file, far.join("Song.tcs"))?;
+    a.open_project(&far.join("Song.tcs"))?;
+    a.action(Mute(2))?;
+    keys(&mut a, "Ctrl+S")?;
+    settle(&mut a)?;
+    assert_eq!(names(&far), ["Song.tcs", "Song.tcs.bak"]);
+    assert!(Session::open(&far.join("Song.tcs"))?.tracks[2].lane.mute);
+    Ok(())
+}
+
+#[test]
+fn save_as_takes_a_new_file_and_replaces_one_only_when_told() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = home(dir.path(), true)?;
+    let far = dir.path().join("far");
+    fs::create_dir_all(&far)?;
+    let (one, two) = (far.join("One.tcs"), far.join("Two.tcs"));
+    a.now.session.save(&one, false)?;
+    fs::write(&two, "someone's work")?;
+    a.open_project(&one)?;
+    a.action(Mute(0))?;
+    keys(&mut a, "Ctrl+Shift+S")?;
+    a.type_text("Two")?;
+    keys(&mut a, "Enter")?;
+    assert_eq!(asked(&a), "Replace Two.tcs?");
+    // The safe answer comes first, and the name can still be changed.
+    keys(&mut a, "Enter")?;
+    assert!(a.typing() && a.job.is_none());
+    assert_eq!(fs::read_to_string(&two)?, "someone's work");
+    keys(&mut a, "Enter Left Enter")?;
+    settle(&mut a)?;
+    assert_eq!((a.title.as_str(), a.dirty()), ("Two", false));
+    assert!(Session::open(&two)?.tracks[0].lane.mute);
+    assert_eq!(fs::read_to_string(backup_of(&two))?, "someone's work");
+    // The first file stayed as it was, and further saves go to the second.
+    assert!(!Session::open(&one)?.tracks[0].lane.mute);
+    a.action(Mute(1))?;
+    keys(&mut a, "Ctrl+S")?;
+    settle(&mut a)?;
+    assert!(Session::open(&two)?.tracks[1].lane.mute);
+
+    // The file of another tab is not written from here.
+    a.open_project(&one)?;
+    keys(&mut a, "Ctrl+Shift+S")?;
+    a.type_text("Two")?;
+    let e = key(&mut a, "Enter").unwrap_err();
+    assert!(e.to_string().contains("another tab"), "{e}");
+    assert!(a.typing());
+    // The field is there whatever the window shows.
+    keys(&mut a, "Esc Ctrl+2 Ctrl+Shift+S")?;
+    assert!(a.layout.mixing() && a.entering());
+    look(&mut a, SIZES[1]);
+    find(&a, Action::Overlay(crate::bridge::Spot::Choice(0)));
+    // By pointer as well: the button and the answers.
+    keys(&mut a, "Esc Ctrl+Shift+S")?;
+    a.type_text("Three")?;
+    keys(&mut a, "Enter")?;
+    settle(&mut a)?;
+    a.action(Mute(1))?;
+    click(&mut a, Save)?;
+    settle(&mut a)?;
+    assert!(!a.dirty() && far.join("Three.tcs").is_file());
+    Ok(())
+}
+
+#[test]
+fn a_file_changed_by_something_else_is_asked_about() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = home(dir.path(), true)?;
+    let file = dir.path().join("Song.tcs");
+    a.now.session.save(&file, false)?;
+    a.open_project(&file)?;
+    a.action(Mute(0))?;
+    let theirs = {
+        let mut s = a.now.session.clone();
+        s.bpm = 77;
+        s.save(&file, true)?;
+        fs::read(&file)?
+    };
+    for answer in ["Esc", "End Enter"] {
+        keys(&mut a, "Ctrl+S")?;
+        assert_eq!(asked(&a), "Song.tcs was changed by something else");
+        keys(&mut a, answer)?;
+        settle(&mut a)?;
+        assert!(a.dirty() && fs::read(&file)? == theirs);
+    }
+    // Under another name, both are kept.
+    keys(&mut a, "Ctrl+S Enter")?;
+    assert!(a.typing());
+    keys(&mut a, "Esc")?;
+    keys(&mut a, "Ctrl+S Home Enter")?;
+    settle(&mut a)?;
+    assert!(!a.dirty() && Session::open(&file)?.bpm == 120);
+    assert!(fs::read(backup_of(&file))? == theirs);
+    // One that has gone is simply written again.
+    fs::remove_file(&file)?;
+    a.action(Mute(1))?;
+    keys(&mut a, "Ctrl+S")?;
+    settle(&mut a)?;
+    assert!(!a.dirty() && file.is_file());
+    Ok(())
+}
+
+#[test]
+fn a_failed_save_says_so_keeps_everything_and_offers_a_way() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = home(dir.path(), true)?;
+    let file = dir.path().join("Song.tcs");
+    a.now.session.save(&file, false)?;
+    let before = fs::read(&file)?;
+    a.open_project(&file)?;
+    a.action(Mute(0))?;
+    for step in [Step::Flush, Step::Check, Step::Backup, Step::Swap] {
+        a.keep.trouble = Some(step);
+        keys(&mut a, "Ctrl+S")?;
+        settle(&mut a)?;
+        assert_eq!(asked(&a), "Song was not saved", "{step:?}");
+        assert!(a.status.contains("space"), "{}", a.status);
+        assert!(a.dirty() && fs::read(&file)? == before);
+        keys(&mut a, "Esc")?;
+    }
+    // Closing waits for a save that failed instead of losing the work.
+    keys(&mut a, "Ctrl+W Enter")?;
+    settle(&mut a)?;
+    assert_eq!(asked(&a), "Song was not saved");
+    a.keep.trouble = None;
+    // "Try again" goes on where it was, and closes.
+    keys(&mut a, "Right Enter")?;
+    settle(&mut a)?;
+    a.tick()?;
+    assert!(a.file.is_none() && a.title == "Untitled");
+    assert!(Session::open(&file)?.tracks[0].lane.mute);
+    Ok(())
+}
+
+#[test]
+fn changes_made_while_saving_are_saved_when_asked_and_kept_unsaved_if_not() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = home(dir.path(), true)?;
+    let file = dir.path().join("Song.tcs");
+    a.now.session.save(&file, false)?;
+    a.open_project(&file)?;
+    a.action(Mute(0))?;
+    keys(&mut a, "Ctrl+S")?;
+    a.action(Mute(1))?;
+    settle(&mut a)?;
+    assert!(a.dirty(), "the second change is in no file");
+    keys(&mut a, "Ctrl+S")?;
+    a.action(Mute(2))?;
+    // Pressed again before the first one is done.
+    keys(&mut a, "Ctrl+S")?;
+    settle(&mut a)?;
+    assert!(!a.dirty());
+    let s = Session::open(&file)?;
+    assert!((0..3).all(|i| s.tracks[i].lane.mute));
+    Ok(())
+}
+
+#[test]
+fn closing_offers_save_discard_and_cancel() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = home(dir.path(), true)?;
+    a.action(Mute(0))?;
+    keys(&mut a, "Ctrl+N")?;
+    a.tab_step(-1)?;
+    // A name is asked for on the way, and Esc there keeps the tab open.
+    keys(&mut a, "Ctrl+W")?;
+    assert_eq!(asked(&a), "Close After Hours?");
+    assert_eq!(
+        a.desk.ask.as_ref().unwrap().choices,
+        ["Save", "Discard changes", "Cancel"]
+    );
+    keys(&mut a, "Enter")?;
+    a.tick()?;
+    assert!(a.typing() && a.tab_count() == 2);
+    keys(&mut a, "Esc")?;
+    a.tick()?;
+    assert!(a.tab_count() == 2 && !a.leaving);
+    a.tick()?;
+    assert_eq!(a.title, "After Hours");
+    // The window, by pointer, with the same way through.
+    assert!(!a.quit()?);
+    see(&mut a);
+    let save = Action::Overlay(crate::bridge::Spot::Choice(0));
+    click(&mut a, save)?;
+    a.type_text("Kept")?;
+    keys(&mut a, "Enter")?;
+    settle(&mut a)?;
+    a.tick()?;
+    assert!(a.finished());
+    assert!(dir.path().join("music/Skia/Kept.tcs").is_file());
+
+    // Discarded work leaves nothing behind that would be offered again.
+    let mut b = home(dir.path(), true)?;
+    b.action(Mute(0))?;
+    autosave(&mut b)?;
+    assert!(b.journal_copy().is_some_and(|p| p.is_file()));
+    assert!(!b.quit()?);
+    keys(&mut b, "Right Enter")?;
+    assert!(b.finished() && names(&dir.path().join("config/running")).is_empty());
+    Ok(())
+}
+
+/// What a crash leaves: the settings folder as it is, and a record of a
+/// process that is not there any more.
+fn crash(root: &Path) -> Result<()> {
+    let dir = root.join("config/running");
+    let all = names(&dir);
+    ensure!(all.len() == 1, "records: {all:?}");
+    let text = fs::read_to_string(dir.join(&all[0]))?;
+    let mut v: serde_json::Value = serde_json::from_str(&text)?;
+    v["started"] = 1.into();
+    fs::remove_file(dir.join(&all[0]))?;
+    fs::write(dir.join("999999.json"), serde_json::to_vec(&v)?)?;
+    Ok(())
+}
+
+#[test]
+fn unsaved_work_is_offered_after_a_crash_and_saves_to_its_own_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let file = root.join("Song.tcs");
+    let mut a = home(root, true)?;
+    a.now.session.save(&file, false)?;
+    let before = fs::read(&file)?;
+    a.open_project(&file)?;
+    a.toggle_reopen()?;
+    a.change(|s, _, _| {
+        s.bpm = 99;
+        Ok(())
+    })?;
+    autosave(&mut a)?;
+    // A recovery copy is no save.
+    assert!(a.dirty() && fs::read(&file)? == before);
+    // A second project, never saved, that is out of sight.
+    keys(&mut a, "Ctrl+N")?;
+    a.add_track(wide(1)?.now.session.tracks[0].clone())?;
+    a.tab_step(-1)?;
+    settle(&mut a)?;
+    // While it runs, nothing is offered to a second window.
+    let b = home(root, true)?;
+    assert!(b.desk.ask.is_none());
+    drop(b);
+    crash(root)?;
+    drop(a);
+
+    let mut b = home(root, true)?;
+    assert_eq!(asked(&b), "TrackCraft ended with unsaved work last time");
+    let lines = b.desk.ask.as_ref().unwrap().lines.join(" ");
+    assert!(
+        lines.contains("Song") && lines.contains("Untitled"),
+        "{lines}"
+    );
+    look(&mut b, SIZES[1]);
+    // Put off, it asks again.
+    keys(&mut b, "Esc")?;
+    drop(b);
+    let mut b = home(root, true)?;
+    keys(&mut b, "Enter")?;
+    assert!(b.status.starts_with("Recovered 2 projects"), "{}", b.status);
+    let songs: Vec<_> = b.tabs().into_iter().map(|t| (t.title, t.dirty)).collect();
+    // The tab of the last session gave way to the recovered one.
+    let count = |t: &str| songs.iter().filter(|s| s.0 == t).count();
+    assert_eq!((count("Song"), count("Untitled")), (1, 1), "{songs:?}");
+    let k = songs.iter().position(|s| s.0 == "Song").unwrap();
+    b.tab_show(k)?;
+    assert_eq!((b.now.session.bpm, b.dirty()), (99, true));
+    keys(&mut b, "Ctrl+S")?;
+    settle(&mut b)?;
+    assert!(!b.dirty(), "{} {}", asked(&b), b.status);
+    assert_eq!(Session::open(&file)?.bpm, 99);
+    // The other one is still unsaved, and still on record.
+    assert_eq!(names(&root.join("config/running")).len(), 1);
+    drop(b);
+
+    // Left among the snapshots, it is not offered again.
+    crash(root)?;
+    let mut c = home(root, true)?;
+    keys(&mut c, "Right Enter")?;
+    assert!(names(&root.join("config/running")).is_empty());
+    assert!(c.versions().iter().any(|v| v.title == "Untitled"));
+    let d = home(root, true)?;
+    assert!(d.desk.ask.is_none());
+    Ok(())
+}
+
+#[test]
+fn autosave_keeps_to_its_interval_and_never_stands_in_the_way() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = home(dir.path(), true)?;
+    let copies = dir.path().join("music/Recovery");
+    a.action(Mute(0))?;
+    // Nothing before its time.
+    a.panel_tick()?;
+    assert!(a.panel.recovery.is_none() && names(&copies).is_empty());
+    // Off is off, also for projects that go out of sight.
+    a.prefer(|s| s.autosave = 0);
+    a.panel.hurry();
+    a.panel_tick()?;
+    keys(&mut a, "Ctrl+N")?;
+    a.tab_step(-1)?;
+    settle(&mut a)?;
+    assert!(names(&copies).is_empty());
+    a.prefer(|s| s.autosave = 5);
+    a.panel.hurry();
+    a.panel_tick()?;
+    assert!(a.panel.recovery.is_some());
+    // Saving does not wait for it.
+    let file = dir.path().join("Now.tcs");
+    keys(&mut a, "Ctrl+S")?;
+    a.type_text(file.to_str().unwrap())?;
+    keys(&mut a, "Enter")?;
+    assert!(a.job.is_some(), "{}", a.status);
+    settle(&mut a)?;
+    assert!(!a.dirty() && file.is_file() && names(&copies).len() == 1);
+    // The newest copy of unsaved work outlives any number of others.
+    a.action(Mute(1))?;
+    autosave(&mut a)?;
+    let own = a.journal_copy().unwrap();
+    let lost = Lost {
+        copy: own.clone(),
+        title: "Now".into(),
+        file: None,
+        version: None,
+    };
+    assert_eq!(a.lost(own.clone()).copy, lost.copy);
+    for n in 0..8 {
+        let name = format!("Skia-{n}-Now.tcs");
+        fs::copy(&own, copies.join(name))?;
+    }
+    a.prune_versions();
+    assert!(own.is_file() && names(&copies).len() < 9);
+    Ok(())
+}
+
+#[test]
+fn recent_projects_show_what_is_missing_on_the_page_and_in_the_palette() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = home(dir.path(), true)?;
+    let files = ["Alpha", "Beta", "Gamma"].map(|n| dir.path().join(format!("{n}.tcs")));
+    for f in &files {
+        a.now.session.save(f, false)?;
+        a.open_project(f)?;
+    }
+    fs::remove_file(&files[1])?;
+    keys(&mut a, "Alt+P")?;
+    see(&mut a);
+    let rows = |a: &Studio| -> Vec<(String, String)> {
+        let all = a.panel.tools.iter().filter(|t| t.group == "Recent");
+        all.map(|t| (t.label.clone(), t.value.clone())).collect()
+    };
+    let want = [("Gamma", "Open"), ("Beta", "Missing"), ("Alpha", "Open")];
+    assert_eq!(rows(&a), want.map(|w| (w.0.to_string(), w.1.to_string())));
+    let e = a.action(Tool(17)).unwrap_err();
+    assert!(e.to_string().contains("is missing"), "{e}");
+    click(&mut a, Tool(18))?;
+    assert_eq!(a.title, "Alpha");
+    // The palette finds them by name.
+    keys(&mut a, "Ctrl+K")?;
+    a.type_text("gamma")?;
+    keys(&mut a, "Enter")?;
+    assert_eq!(a.title, "Gamma");
+    keys(&mut a, "Ctrl+R")?;
+    let list = &a.desk.palette.as_ref().unwrap().rows;
+    let why = |n: &str| list.iter().find(|r| r.name == n).unwrap().why;
+    assert_eq!(
+        (why("Beta"), why("Alpha")),
+        (Some("The file is missing"), None)
+    );
+    keys(&mut a, "Esc Alt+P")?;
+    // The right button takes one off the list.
+    see(&mut a);
+    let k = rows(&a).iter().position(|r| r.0 == "Beta").unwrap();
+    let (x, y) = middle(find(&a, Tool(16 + k)));
+    a.adjust_at(x, y, -1)?;
+    see(&mut a);
+    assert!(!rows(&a).iter().any(|r| r.0 == "Beta"));
+    // Tabs say by a dot, and in words, what is unsaved.
+    a.action(Mute(0))?;
+    see(&mut a);
+    find(&a, Action::Project(Part::Close(a.shelf.at)));
+    assert!(a.window_title().starts_with("* "));
+    Ok(())
+}

@@ -1,0 +1,510 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Settings of the program: how it looks, how it saves and how it behaves.
+//! They live in one small file, take effect at once and belong to no project.
+//! The settings page shows them as ordinary controls, so the palette finds
+//! every one of them.
+use super::{
+    midi::{GRIDS, LENGTHS},
+    *,
+};
+use crate::{bridge::Tool, theme};
+use serde_json::{Map, Value};
+use std::fs;
+
+/// Interface scales on offer, in percent. Zero follows the window.
+pub const SCALES: [u16; 14] = [
+    0, 75, 80, 90, 100, 110, 125, 150, 175, 200, 225, 250, 275, 300,
+];
+/// Minutes between recovery copies. Zero writes none.
+pub const AUTOSAVE: [u8; 4] = [0, 1, 5, 10];
+pub const CONTRASTS: std::ops::RangeInclusive<i8> = -1..=3;
+macro_rules! choices {
+    ($(#[$m:meta])* $name:ident { $($(#[$d:meta])* $v:ident $text:literal),* $(,)? }) => {
+        $(#[$m])*
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        pub enum $name { $($(#[$d])* $v),* }
+        impl $name {
+            const ALL: &'static [Self] = &[$(Self::$v),*];
+            pub fn name(self) -> &'static str {
+                match self { $(Self::$v => $text),* }
+            }
+            fn step(&mut self, d: i32) {
+                *self = turn(Self::ALL, *self, d);
+            }
+        }
+    };
+}
+choices! {
+    /// What Space does to the playhead when it stops playback.
+    Pause {
+        #[default] Stay "Stays where it is",
+        Return "Back to its start",
+    }
+}
+choices! {
+    /// Where the Stop key and button put the playhead.
+    Stop {
+        #[default] Song "Start of the song",
+        Return "Back to its start",
+        Stay "Stays where it is",
+    }
+}
+choices! {
+    /// How the view follows the playhead.
+    Follow {
+        #[default] Page "Page by page",
+        Smooth "Continuous",
+        Off "Off",
+    }
+}
+choices! {
+    /// A double-click on a clip of the arrangement.
+    OnClip {
+        #[default] Open "Open editor",
+        Name "Rename",
+        Nothing "Nothing",
+    }
+}
+choices! {
+    /// A double-click on the name of a track.
+    OnTrack {
+        #[default] Name "Rename",
+        Devices "Show devices",
+        Nothing "Nothing",
+    }
+}
+choices! {
+    /// Height of the rows of the arrangement.
+    Rows {
+        Small "Small",
+        #[default] Medium "Medium",
+        Large "Large",
+        Huge "Very large",
+    }
+}
+impl Rows {
+    pub fn zoom(self) -> f32 {
+        match self {
+            Self::Small => 0.6,
+            Self::Medium => 1.,
+            Self::Large => 1.6,
+            Self::Huge => 2.6,
+        }
+    }
+}
+/// The entry before or after one of a list whose ends meet.
+fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
+    let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
+    all[(at + d.signum()).rem_euclid(all.len() as i32) as usize]
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: theme::Theme,
+    pub contrast: i8,
+    /// Percent, or zero for automatic.
+    pub scale: u16,
+    pub rows: Rows,
+    /// Minutes between recovery copies of unsaved work.
+    pub autosave: u8,
+    pub pause: Pause,
+    pub stop: Stop,
+    pub follow: Follow,
+    pub on_clip: OnClip,
+    pub on_track: OnTrack,
+    /// Piano roll: grid, length and velocity of new notes, in ticks.
+    pub grid: u32,
+    pub length: u32,
+    pub velocity: u8,
+    /// Bars of a new sequence.
+    pub bars: u32,
+    /// Snap and loop in projects that are opened or made.
+    pub snap: bool,
+    pub looping: bool,
+    /// Lowest C of the piano panel, by octave, and how many octaves it shows.
+    pub low: u8,
+    pub octaves: u8,
+    /// Written by a later version, and kept.
+    #[serde(flatten)]
+    other: Map<String, Value>,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Default::default(),
+            contrast: 0,
+            scale: 0,
+            rows: Default::default(),
+            autosave: 1,
+            pause: Default::default(),
+            stop: Default::default(),
+            follow: Default::default(),
+            on_clip: Default::default(),
+            on_track: Default::default(),
+            grid: session::STEP,
+            length: session::STEP,
+            velocity: 96,
+            bars: 1,
+            snap: true,
+            looping: true,
+            low: 3,
+            octaves: 4,
+            other: Map::new(),
+        }
+    }
+}
+impl Settings {
+    fn valid(&self) -> bool {
+        CONTRASTS.contains(&self.contrast)
+            && SCALES.contains(&self.scale)
+            && AUTOSAVE.contains(&self.autosave)
+            && GRIDS.iter().any(|s| s.0 == self.grid)
+            && LENGTHS.iter().any(|s| s.0 == self.length)
+            && (1..=127).contains(&self.velocity)
+            && (1..=session::MAX_BARS).contains(&self.bars)
+            && (1..=7).contains(&self.octaves)
+            && self.low <= 9
+    }
+    /// Takes every entry that makes sense and leaves the others at what they
+    /// are by default. The second value counts those.
+    fn read(data: &[u8]) -> Result<(Self, usize)> {
+        let Value::Object(entries) = serde_json::from_slice(data)? else {
+            anyhow::bail!("No settings in it");
+        };
+        let (mut good, mut now, mut bad) = (Map::new(), Self::default(), 0);
+        for (key, value) in entries {
+            let mut next = good.clone();
+            next.insert(key, value);
+            match serde_json::from_value::<Self>(Value::Object(next.clone())) {
+                Ok(s) if s.valid() => (good, now) = (next, s),
+                _ => bad += 1,
+            }
+        }
+        Ok((now, bad))
+    }
+}
+
+/// The settings, where they are kept, and what else moves from project to
+/// project with them.
+pub struct Prefs {
+    pub set: Settings,
+    /// None keeps them in memory, as tests do.
+    file: Option<PathBuf>,
+    /// The settings page is shown in place of the session page.
+    pub page: bool,
+    /// Scale that the window has room for, and shows. The program tells.
+    pub shown: f32,
+    pub(super) journal: recovery::Journal,
+}
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            set: Default::default(),
+            file: None,
+            page: false,
+            shown: 1.,
+            journal: Default::default(),
+        }
+    }
+}
+
+fn on(x: bool) -> &'static str {
+    if x {
+        "On"
+    } else {
+        "Off"
+    }
+}
+fn ticks(all: &[(u32, &'static str)], n: u32) -> &'static str {
+    all.iter().find(|s| s.0 == n).map_or("", |s| s.1)
+}
+
+impl Studio {
+    /// Read the settings. Only the program itself calls this, so tests never
+    /// touch a real settings folder.
+    pub fn load_settings(&mut self, path: Option<PathBuf>) {
+        let Some(path) = path else { return };
+        let read = |p: &Path| -> Result<(Settings, usize)> {
+            ensure!(p.metadata()?.len() < 1 << 20, "File too large");
+            Settings::read(&fs::read(p)?)
+        };
+        match read(&path) {
+            Ok((set, bad)) => {
+                self.prefs.set = set;
+                if bad > 0 {
+                    self.status = format!("{bad} settings were not understood and are at default");
+                }
+            }
+            Err(_) if !path.exists() => {}
+            Err(e) => {
+                // A copy stays for whoever wants to repair it.
+                let _ = fs::copy(&path, path.with_extension("json.bak"));
+                self.status = format!("{} unreadable: {e:#}", path.display());
+            }
+        }
+        self.prefs.file = Some(path);
+        self.settle_prefs(true);
+    }
+    fn store_settings(&mut self) {
+        let Some(path) = &self.prefs.file else { return };
+        let write = || -> Result<()> {
+            fs::create_dir_all(path.parent().context("Missing settings folder")?)?;
+            session::atomic_file(path, true, |file| {
+                Ok(serde_json::to_writer_pretty(file, &self.prefs.set)?)
+            })
+        };
+        if let Err(e) = write() {
+            self.status = format!("Settings not saved: {e:#}");
+        }
+    }
+    /// Change something, let it take effect and keep it.
+    pub(super) fn prefer(&mut self, change: impl FnOnce(&mut Settings)) {
+        let before = self.prefs.set.clone();
+        change(&mut self.prefs.set);
+        if self.prefs.set == before {
+            return;
+        }
+        let (a, b) = (&before, &self.prefs.set);
+        if (a.grid, a.length, a.velocity) != (b.grid, b.length, b.velocity) {
+            self.midi.begin_with(b.grid, b.length, b.velocity);
+        }
+        if a.rows != b.rows {
+            self.arrange.zoom = b.rows.zoom();
+            self.reveal_row(session::folders::Row::Track(self.now.track));
+        }
+        self.store_settings();
+    }
+    /// A project that is new here begins with what is set.
+    pub(super) fn settle_prefs(&mut self, again: bool) {
+        if std::mem::replace(&mut self.keep.settled, true) && !again {
+            return;
+        }
+        let set = &self.prefs.set;
+        self.midi.begin_with(set.grid, set.length, set.velocity);
+        self.arrange.zoom = set.rows.zoom();
+        self.snap = set.snap;
+        self.looping = set.looping;
+    }
+    /// The colours that everything is drawn in.
+    pub fn look(&self) -> theme::Look {
+        theme::Look {
+            theme: self.prefs.set.theme,
+            contrast: self.prefs.set.contrast,
+        }
+    }
+    #[cfg(test)]
+    pub fn dress(&mut self, theme: theme::Theme, contrast: i8) {
+        self.prefer(|s| (s.theme, s.contrast) = (theme, contrast));
+    }
+    /// The scale that was chosen, if any.
+    pub fn fixed_scale(&self) -> Option<f32> {
+        match self.prefs.set.scale {
+            0 => None,
+            n => Some(n as f32 / 100.),
+        }
+    }
+    /// The scale the window is drawn at.
+    pub fn scaled(&mut self, shown: f32) {
+        self.prefs.shown = shown;
+    }
+    pub fn scale_step(&mut self, d: i32) -> Result<()> {
+        let next = self.scale_beside(d).context(match d > 0 {
+            true => "This is the largest scale",
+            false => "This is the smallest scale",
+        })?;
+        self.prefer(|s| s.scale = next);
+        self.status = format!("Interface at {next}%");
+        Ok(())
+    }
+    /// The next step. From automatic, it is the one beside what is shown.
+    pub(super) fn scale_beside(&self, d: i32) -> Option<u16> {
+        let now = match self.prefs.set.scale {
+            0 => (self.prefs.shown * 100.).round() as u16,
+            n => n,
+        };
+        let mut all = SCALES[1..].iter().copied();
+        match d > 0 {
+            true => all.find(|s| *s > now),
+            false => all.rev().find(|s| *s < now),
+        }
+    }
+    pub fn scale_auto(&mut self) -> Result<()> {
+        self.prefer(|s| s.scale = 0);
+        self.status = "Interface scale follows the window".into();
+        Ok(())
+    }
+    pub fn theme_step(&mut self, d: i32) -> Result<()> {
+        self.prefer(|s| s.theme = turn(&theme::Theme::ALL, s.theme, d));
+        self.status = format!("{} theme", self.prefs.set.theme.name());
+        Ok(())
+    }
+    pub fn rows_preset(&mut self, rows: Rows) -> Result<()> {
+        self.prefer(|s| s.rows = rows);
+        // Also when it was chosen before and the rows were changed since.
+        self.arrange.zoom = rows.zoom();
+        self.reveal_row(session::folders::Row::Track(self.now.track));
+        self.status = format!("{} rows", rows.name());
+        Ok(())
+    }
+    pub fn open_settings(&mut self) -> Result<()> {
+        if self.library_active() {
+            self.library_close()?;
+        }
+        self.action(Action::Tab(Tab::Tools(0)))?;
+        self.prefs.page = true;
+        self.status = "Settings   •   They apply at once   •   F1 returns to Session".into();
+        Ok(())
+    }
+    fn scale_text(&self) -> String {
+        let shown = (self.prefs.shown * 100.).round() as u16;
+        match self.prefs.set.scale {
+            0 => format!("Auto • {shown}%"),
+            n if shown + 1 < n => format!("{shown}% of {n}%"),
+            n => format!("{n}%"),
+        }
+    }
+    pub(super) fn settings_tools(&self) -> Vec<Tool> {
+        let s = &self.prefs.set;
+        let key = |id: &str| self.key_text(id);
+        let play = &self.playing;
+        vec![
+            tool("Look", "Theme", s.theme.name(), false),
+            tool(
+                "Look",
+                "Contrast",
+                theme::contrast_name(s.contrast),
+                s.contrast != 0,
+            ),
+            tool("Look", "Interface scale", self.scale_text(), s.scale != 0),
+            tool("Look", "Track height", s.rows.name(), false),
+            tool("Look", "Back to session", key("go.session"), false),
+            tool(
+                "Saving",
+                "Autosave",
+                match s.autosave {
+                    0 => "Off".to_string(),
+                    n => format!("Every {n} min"),
+                },
+                s.autosave != 0,
+            ),
+            tool("Saving", "Snapshots", key("project.versions"), false),
+            tool(
+                "Saving",
+                "Open last projects",
+                if self.shelf.settings.reopen {
+                    "On start"
+                } else {
+                    "Off"
+                },
+                self.shelf.settings.reopen,
+            ),
+            tool("Saving", "Shortcuts", key("help.shortcuts"), false),
+            tool("Playing", "Space", s.pause.name(), false),
+            tool("Playing", "Stop", s.stop.name(), false),
+            tool(
+                "Playing",
+                "Follow playhead",
+                s.follow.name(),
+                s.follow != Follow::Off,
+            ),
+            tool("Playing", "Snap at first", on(s.snap), s.snap),
+            tool("Playing", "Loop at first", on(s.looping), s.looping),
+            tool("Editing", "Double-click clip", s.on_clip.name(), false),
+            tool("Editing", "Double-click track", s.on_track.name(), false),
+            tool("Editing", "Note grid", ticks(&GRIDS, s.grid), false),
+            tool("Editing", "Note length", ticks(&LENGTHS, s.length), false),
+            tool("Editing", "Note velocity", s.velocity, false),
+            tool(
+                "Editing",
+                "New sequence",
+                arrange::count(s.bars as usize, "bar"),
+                false,
+            ),
+            tool("Playing notes", "Computer keys", key("keys.piano"), play.on),
+            tool("Playing notes", "Octave", play.octave_name(), false),
+            tool("Playing notes", "Velocity", play.velocity, false),
+            tool(
+                "Playing notes",
+                "Piano panel",
+                key("keys.panel"),
+                play.panel,
+            ),
+            tool(
+                "Playing notes",
+                "Lowest key",
+                format!("C{}", s.low as i32 - 1),
+                false,
+            ),
+            tool("Playing notes", "Octaves shown", s.octaves, false),
+        ]
+    }
+    pub(super) fn settings_tool(&mut self, k: usize, d: i32) -> Result<()> {
+        let what = self.panel.tools.get(k).map(|t| (t.group, t.label.clone()));
+        let (group, label) = what.context("Control changed")?;
+        let by = |n: u8, d: i32, low: i32, high: i32| (n as i32 + d).clamp(low, high) as u8;
+        match (group, label.as_str()) {
+            (_, "Theme") => return self.theme_step(d),
+            (_, "Contrast") => self.prefer(|s| {
+                let next = s.contrast as i32 + d;
+                s.contrast = next.clamp(*CONTRASTS.start() as i32, *CONTRASTS.end() as i32) as i8
+            }),
+            (_, "Interface scale") => {
+                self.prefer(|s| s.scale = turn(&SCALES, s.scale, d));
+            }
+            (_, "Track height") => {
+                let mut rows = self.prefs.set.rows;
+                rows.step(d);
+                return self.rows_preset(rows);
+            }
+            (_, "Back to session") => self.prefs.page = false,
+            (_, "Autosave") => {
+                self.prefer(|s| s.autosave = turn(&AUTOSAVE, s.autosave, d));
+                self.panel.restart();
+                self.status = match self.prefs.set.autosave {
+                    0 => "No recovery copies are written by themselves".into(),
+                    n => format!("Unsaved work gets a recovery copy every {n} min"),
+                };
+                return Ok(());
+            }
+            (_, "Snapshots") => return self.show_list(lists::Scope::Versions),
+            (_, "Open last projects") => return self.toggle_reopen(),
+            (_, "Shortcuts") => return self.perform(commands::index("help.shortcuts")),
+            (_, "Space") => self.prefer(|s| s.pause.step(d)),
+            (_, "Stop") => self.prefer(|s| s.stop.step(d)),
+            (_, "Follow playhead") => self.prefer(|s| s.follow.step(d)),
+            (_, "Snap at first") => self.prefer(|s| s.snap = !s.snap),
+            (_, "Loop at first") => self.prefer(|s| s.looping = !s.looping),
+            (_, "Double-click clip") => self.prefer(|s| s.on_clip.step(d)),
+            (_, "Double-click track") => self.prefer(|s| s.on_track.step(d)),
+            (_, "Note grid") => self.prefer(|s| s.grid = turn(&GRIDS.map(|g| g.0), s.grid, d)),
+            (_, "Note length") => {
+                self.prefer(|s| s.length = turn(&LENGTHS.map(|g| g.0), s.length, d))
+            }
+            (_, "Note velocity") => self.prefer(|s| s.velocity = by(s.velocity, d * 4, 1, 127)),
+            (_, "New sequence") => self.prefer(|s| {
+                s.bars = match d > 0 {
+                    true => (s.bars * 2).min(64),
+                    false => (s.bars / 2).max(1),
+                }
+            }),
+            (_, "Computer keys") => return self.piano_toggle(),
+            (_, "Octave") => return self.piano_octave(d),
+            (_, "Velocity") => return self.piano_velocity(d * 8),
+            (_, "Piano panel") => return self.piano_panel(),
+            (_, "Lowest key") => return self.piano_range(d, 0),
+            (_, "Octaves shown") => return self.piano_range(0, d),
+            _ => anyhow::bail!("Control changed"),
+        }
+        let value = self.settings_tools().into_iter().nth(k);
+        if let Some(t) = value {
+            self.status = format!("{}   •   {}", t.label, t.value);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "settings_tests.rs"]
+mod tests;

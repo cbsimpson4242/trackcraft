@@ -1370,6 +1370,30 @@ impl Studio {
         }
         true
     }
+    pub(super) fn wave_pinch(&mut self, factor: f64, x: f32) {
+        if let Ok(s) = self.wave_scene() {
+            let at = self.wave.frame(self.wave_area()).time(x);
+            self.wave.zoom(factor, at, s.limits);
+        }
+    }
+    pub(super) fn wave_region_marked(&self) -> bool {
+        self.wave_scene().is_ok_and(|s| s.region.is_some())
+    }
+    /// Fill the editor with the marked region. False if there is none.
+    pub(super) fn wave_show_region(&mut self) -> bool {
+        let Ok(s) = self.wave_scene() else {
+            return false;
+        };
+        let Some((a, b)) = s.region else {
+            return false;
+        };
+        let (a, b) = (a.min(b), a.max(b));
+        self.wave.span = (b - a) * 1.08;
+        self.wave.start = a - (b - a) * 0.04;
+        self.wave.whole = false;
+        self.wave.clamp(s.limits);
+        true
+    }
     pub(super) fn wave_hover(&mut self, x: f32) {
         self.wave.hover = match self.hover {
             Some(Wave(Part::Wave | Part::Markers | Part::Brace | Part::Ruler)) => {

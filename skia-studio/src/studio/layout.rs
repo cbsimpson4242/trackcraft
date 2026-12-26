@@ -176,7 +176,7 @@ impl Studio {
     /// it to whatever else is there.
     pub fn shell_wheel(&mut self, x: f32, y: f32, across: f32, up: f32) -> bool {
         use crate::workspace::{FOOT, HEAD, TOP};
-        let height = self.desk.height;
+        let height = self.desk.height - self.piano_room();
         let mixing = self.layout.mixing();
         let split = match mixing {
             true => height - FOOT,
@@ -194,7 +194,9 @@ impl Studio {
             self.mixer_wheel(across, up);
             return true;
         }
-        y < split && self.arrange_wheel(x < left + 1. + HEAD, across, up)
+        y < split
+            && (self.arrange_wheel(x < left + 1. + HEAD, across, up)
+                || self.arrange_zoom(x, y, 1.5f64.powf(-up as f64)))
     }
     /// Give the keys to the arrangement, or back to the panel below.
     pub fn switch_focus(&mut self) -> Result<()> {

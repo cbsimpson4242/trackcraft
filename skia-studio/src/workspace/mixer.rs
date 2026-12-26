@@ -295,7 +295,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         }
         let Some(i) = s.inserts.get(k) else {
             if k == 0 {
-                d.text(ix + 4., ly + 7.5, 10., "No inserts", FAINT);
+                d.text(ix + 4., ly + 7.5, 10., "No inserts", DIM);
             }
             continue;
         };
@@ -364,7 +364,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             None if k == s.sends.len() => {
                 let a = part(Part::AddSend(id));
                 let hot = heat(v, a);
-                let ink = mix(FAINT, TEXT, hot * 2.);
+                let ink = mix(DIM, TEXT, hot * 2.);
                 d.text(ix + 4., ly + 7.5, 10., "+ Send", ink);
                 d.hit(a, ix, ly - 1., iw, LINE);
             }
@@ -439,6 +439,9 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         key(d, kx, keys_y, kw, 19., lit, accent, heat(v, a));
         let ink = if lit { ON_AMBER } else { MID };
         d.center(kx + kw / 2., keys_y + 9.5, 11., label, ink);
+        if k == 1 && s.safe {
+            safe(d, kx, keys_y, kw, lit);
+        }
         d.hit(a, kx, keys_y - 1., kw, 21.);
     }
 }

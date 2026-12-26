@@ -156,7 +156,7 @@ fn put(d: &mut Draw<'_>, part: Part, a: Area) {
 }
 fn note_face(c: u32, velocity: u8) -> u32 {
     let v = velocity as f32 / 127.;
-    mix(mix(WELL, c, 0.38), mix(c, LIFT, 0.22), v)
+    mix(mix(WELL, c, note_floor()), mix(c, LIFT, 0.22), v)
 }
 fn length(ticks: u32) -> String {
     let steps = (ticks as f64 / STEP as f64 * 100.).round() / 100.;

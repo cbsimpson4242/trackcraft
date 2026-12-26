@@ -380,6 +380,7 @@ impl Studio {
         if let Some(c) = &self.midi.idle_cue {
             c.silence();
         }
+        self.piano_quiet();
         self.status = "All notes off".into();
         Ok(())
     }
@@ -413,6 +414,7 @@ impl Studio {
             self.midi_hush();
         }
         self.surfaces_show();
+        notes.extend(self.playing.drain());
         notes
     }
     /// Give a message to whatever wants it. True if something did.

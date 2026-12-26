@@ -581,6 +581,9 @@ fn folder(
             key(d, right - bx, p - kh / 2., 22., kh, lit, accent, heat(v, a));
             let ink = if lit { ON_AMBER } else { MID };
             d.center(right - bx + 11., p, 11., label, ink);
+            if label == "S" && s.safe {
+                safe(d, right - bx, p - kh / 2., 22., lit);
+            }
             d.hit(a, right - bx, p - kh / 2., 22., kh);
         }
         let l = v.mixer.level(s.lane);

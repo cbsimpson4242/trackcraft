@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Playing with letters and on the drawn keys, without any sound card.
+use super::*;
+use crate::studio::shell_tests::*;
+
+fn down(a: &mut Studio, code: S) -> bool {
+    a.piano_key(Some(code), true, false, false)
+}
+fn up(a: &mut Studio, code: S) {
+    a.piano_key(Some(code), false, false, false);
+}
+/// What was played, as key and velocity. Zero lets go.
+fn heard(a: &mut Studio) -> Vec<(u8, u8)> {
+    let all = a.playing.drain();
+    all.map(|(_, m, slot)| {
+        assert_eq!(slot, SLOT);
+        match m {
+            LiveMidi::On { key, velocity, .. } => (key, velocity),
+            LiveMidi::Off { key, .. } => (key, 0),
+            _ => panic!("{m:?}"),
+        }
+    })
+    .collect()
+}
+
+#[test]
+fn letters_are_a_piano_by_their_place_and_shortcuts_wait() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    assert!(!down(&mut a, S::A));
+    keys(&mut a, "Ctrl+Alt+P")?;
+    assert!(a.playing.on);
+    see(&mut a);
+    // The chip in the header is where the pointer turns it off again.
+    let chip = find(&a, Action::Piano(Part::Letters));
+    assert!(chip.y < 60. && chip.w > 60.);
+    // Two rows from middle C up, with every key in its place.
+    let rows = [
+        (S::A, 60),
+        (S::W, 61),
+        (S::S, 62),
+        (S::E, 63),
+        (S::D, 64),
+        (S::F, 65),
+        (S::T, 66),
+        (S::G, 67),
+        (S::Y, 68),
+        (S::H, 69),
+        (S::U, 70),
+        (S::J, 71),
+        (S::K, 72),
+        (S::O, 73),
+        (S::L, 74),
+        (S::P, 75),
+        (S::Semicolon, 76),
+        (S::Apostrophe, 77),
+    ];
+    for (code, key) in rows {
+        assert!(down(&mut a, code));
+        up(&mut a, code);
+        assert_eq!(heard(&mut a), [(key, 96), (key, 0)], "{code:?}");
+        assert!(a.playing.letter(key).is_some());
+    }
+    // A chord, held keys that repeat, and each let go by itself.
+    down(&mut a, S::A);
+    down(&mut a, S::D);
+    a.piano_key(Some(S::A), true, true, false);
+    down(&mut a, S::G);
+    up(&mut a, S::D);
+    assert_eq!(heard(&mut a), [(60, 96), (64, 96), (67, 96), (64, 0)]);
+    assert!(a.playing.lit(60) && !a.playing.lit(64));
+    // Octave and velocity reach the next notes, and held ones end as begun.
+    down(&mut a, S::X);
+    down(&mut a, S::C);
+    up(&mut a, S::A);
+    down(&mut a, S::A);
+    assert_eq!(heard(&mut a), [(60, 0), (72, 88)]);
+    // The window goes to the back: nothing hangs.
+    a.piano_blur();
+    assert_eq!(heard(&mut a), [(67, 0), (72, 0)]);
+    assert!(!a.playing.holding());
+    // Every letter waits, other keys and combinations go on.
+    let id = a.now.id;
+    for code in [S::S, S::R, S::Q, S::M, S::B, S::N, S::I, S::L] {
+        assert!(down(&mut a, code), "{code:?}");
+        up(&mut a, code);
+    }
+    assert!(!a.capturing() && a.now.id == id);
+    for code in [S::Space, S::F1, S::Num1, S::Left, S::Return] {
+        assert!(!down(&mut a, code), "{code:?}");
+    }
+    let saves = !a.piano_key(Some(S::S), true, false, true);
+    assert!(saves, "Ctrl+S still saves");
+    // Text fields and lists still take typing.
+    keys(&mut a, "Ctrl+K")?;
+    assert!(!down(&mut a, S::A) && !down(&mut a, S::Escape));
+    keys(&mut a, "Esc Ctrl+F2")?;
+    assert!(a.typing() && !down(&mut a, S::A));
+    keys(&mut a, "Esc")?;
+    heard(&mut a);
+    // Esc gives the letters back and lets go of what sounds.
+    down(&mut a, S::A);
+    assert!(down(&mut a, S::Escape) && !a.playing.on);
+    assert_eq!(heard(&mut a), [(72, 88), (72, 0)]);
+    assert!(!down(&mut a, S::A));
+    // The range of octaves keeps every letter on a key that exists.
+    for _ in 0..20 {
+        a.piano_octave(1)?;
+    }
+    a.piano_toggle()?;
+    down(&mut a, S::Apostrophe);
+    assert_eq!(heard(&mut a)[0].0, 125);
+    Ok(())
+}
+
+#[test]
+fn drawn_keys_play_with_the_pointer_and_show_what_arrives() -> Result<()> {
+    for size in SIZES {
+        let mut a = Studio::new(None)?;
+        look(&mut a, size);
+        let field = find(&a, Seek);
+        keys(&mut a, "Ctrl+Alt+J")?;
+        look(&mut a, size);
+        // The panel takes its room, and the rest makes it.
+        let h = find(&a, Action::Piano(Part::Keys));
+        assert!(h.y + h.h <= size.1 as f32 - 24. && h.w > 600.);
+        assert_eq!(find(&a, Seek).w, field.w);
+        let lowest = a.hits.iter().filter(|h| matches!(h.action, Tool(_) | Seek));
+        assert!(lowest.map(|h| h.y + h.h).fold(0., f32::max) <= h.y);
+        let shape = a.piano_shape(h.x, h.y, h.w, h.h);
+        assert_eq!((shape.low, shape.last()), (36, 84));
+        // Every key can be hit where it is drawn, softer above.
+        for key in shape.low..=shape.last() {
+            let (x, w, tall) = shape.place(key);
+            let at = |part: f32| shape.at(x + w / 2., h.y + tall * part);
+            let (soft, loud) = (at(0.05), at(0.95).unwrap());
+            assert_eq!(loud.0, key);
+            assert!(loud.1 > 110);
+            if black(key) {
+                assert!(soft.is_some_and(|s| s.0 == key && s.1 < 40));
+            }
+        }
+        let spot = |key: u8| {
+            let (x, w, tall) = shape.place(key);
+            (x + w / 2., h.y + tall * 0.9)
+        };
+        // A drag plays one key after the other.
+        a.press(spot(60).0, spot(60).1)?;
+        a.motion(spot(62).0, spot(62).1);
+        a.motion(spot(62).0 + 1., spot(62).1);
+        a.motion(spot(61).0, spot(61).1);
+        a.release()?;
+        let played = heard(&mut a);
+        let keys_: Vec<(u8, bool)> = played.iter().map(|p| (p.0, p.1 > 0)).collect();
+        assert_eq!(
+            keys_,
+            [
+                (60, true),
+                (60, false),
+                (62, true),
+                (62, false),
+                (61, true),
+                (61, false)
+            ]
+        );
+        // Latched, notes go on until they are played again.
+        keys(&mut a, "Ctrl+Alt+L")?;
+        for key in [60, 64] {
+            a.press(spot(key).0, spot(key).1)?;
+            a.release()?;
+        }
+        assert!(a.playing.lit(60) && a.playing.lit(64));
+        a.press(spot(60).0, spot(60).1)?;
+        a.release()?;
+        assert!(!a.playing.lit(60) && a.playing.lit(64));
+        keys(&mut a, "Ctrl+Alt+L")?;
+        assert!(!a.playing.holding());
+        let ons = heard(&mut a);
+        assert_eq!(ons.iter().filter(|m| m.1 > 0).count(), 2);
+        assert_eq!(ons.iter().filter(|m| m.1 == 0).count(), 2);
+        // Keys from a MIDI keyboard light up, and go out when it is lost.
+        let plain = look(&mut a, size);
+        let on = LiveMidi::On {
+            channel: 3,
+            key: 67,
+            velocity: 90,
+        };
+        a.playing.watch(on, 0);
+        let lit = look(&mut a, size);
+        let (x, y) = spot(67);
+        let px = (x as i32, y as i32 - 12);
+        assert_ne!(plain.get_color(px), lit.get_color(px));
+        a.playing.watch(
+            LiveMidi::Off {
+                channel: 3,
+                key: 67,
+            },
+            0,
+        );
+        assert_eq!(plain.get_color(px), look(&mut a, size).get_color(px));
+        // The buttons and their commands change the range within what MIDI has.
+        click(&mut a, Action::Piano(Part::Wide(1)))?;
+        click(&mut a, Action::Piano(Part::Low(1)))?;
+        assert_eq!((a.prefs.set.low, a.prefs.set.octaves), (4, 5));
+        for _ in 0..12 {
+            a.piano_range(1, 1)?;
+        }
+        let s = &a.prefs.set;
+        assert!(
+            s.low * 12 + s.octaves * 12 <= 127,
+            "{} {}",
+            s.low,
+            s.octaves
+        );
+        click(&mut a, Action::Piano(Part::Close))?;
+        assert!(!a.playing.panel);
+    }
+    Ok(())
+}
+
+#[test]
+fn takes_hear_the_letters_like_any_keyboard() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    a.action(New)?;
+    a.piano_toggle()?;
+    assert!(a.status.contains("plain tone"));
+    // The take that a MIDI port would be recorded into.
+    a.midi_take_for_tests();
+    down(&mut a, S::A);
+    a.tick()?;
+    down(&mut a, S::G);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    a.tick()?;
+    up(&mut a, S::A);
+    up(&mut a, S::G);
+    a.tick()?;
+    a.notes_record()?;
+    let t = a.now.session.tracks.last().context("no track")?;
+    let notes = &t.lane.sequence.as_ref().unwrap().notes;
+    let keys_: Vec<_> = notes.iter().map(|n| (n.key, n.velocity)).collect();
+    assert_eq!(keys_, [(60, 96), (67, 96)]);
+    // All notes off reaches what is held here, too.
+    down(&mut a, S::A);
+    a.panic()?;
+    assert!(!a.playing.holding());
+    Ok(())
+}

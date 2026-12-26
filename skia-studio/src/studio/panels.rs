@@ -59,6 +59,8 @@ pub(super) struct Panel {
     last_copy: Option<u64>,
     next: Option<Instant>,
     path: Option<PathBuf>,
+    /// The recovery copy that is being written.
+    writing: Option<(u64, PathBuf)>,
 }
 impl Panel {
     /// This state of the project is in a snapshot already.
@@ -70,6 +72,10 @@ impl Panel {
     }
     pub fn is_copied(&self, id: u64) -> bool {
         self.last_copy == Some(id)
+    }
+    /// Count from now again, with a new interval.
+    pub fn restart(&mut self) {
+        self.next = None;
     }
     /// The timer has run out.
     #[cfg(test)]
@@ -184,7 +190,10 @@ impl Studio {
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("Recovery worker stopped")));
             if let Err(e) = result {
                 self.panel.last_copy = None;
-                return Err(e.context("Recovery failed"));
+                return Err(e.context("No recovery copy was written"));
+            }
+            if let Some((_, path)) = self.panel.writing.take().filter(|_| self.dirty()) {
+                self.journal_note(self.key, self.lost(path));
             }
             self.prune_versions();
         }
@@ -193,11 +202,12 @@ impl Studio {
             || self.envelope_writing()
             || self.drag.is_some()
             || self.panel.last_copy == Some(self.now.id)
+            || self.prefs.set.autosave == 0
         {
             return Ok(());
         }
         let now = Instant::now();
-        let delay = Duration::from_secs(30);
+        let delay = Duration::from_secs(60 * self.prefs.set.autosave as u64);
         if now < *self.panel.next.get_or_insert(now + delay) {
             return Ok(());
         }
@@ -208,6 +218,7 @@ impl Studio {
         };
         let snapshot = self.now.session.clone();
         self.panel.last_copy = Some(self.now.id);
+        self.panel.writing = Some((self.now.id, path.clone()));
         self.panel.recovery = Some(std::thread::spawn(move || snapshot.save(&path, true)));
         Ok(())
     }
@@ -303,6 +314,7 @@ impl Studio {
                 Wave(part) => return self.wave_secondary(part, x, y),
                 Action::Arrange(part) => return self.arrange_secondary(part),
                 Strip(part) => return self.mixer_secondary(part),
+                Solo(i) => return self.solo_safe(Some(i), None),
                 Volume(_) | Pan(_) => {
                     if let Some(n) = self.strip_under(x, y) {
                         let part = match hit.action {
@@ -332,6 +344,7 @@ impl Studio {
     }
     pub fn refresh_tools(&mut self, height: f32) {
         self.desk.height = height;
+        let height = height - self.piano_room();
         let least = self.layout.least();
         self.panel.limit = crate::workspace::dock(height, f32::MAX, least);
         self.panel.effective = crate::workspace::dock(height, self.dock_want(), least);
@@ -399,10 +412,11 @@ impl Studio {
             0 if self.exchange.active => self.exchange_tools(),
             0 if self.mastering.active => self.mastering_tools(),
             0 if self.shelf.page => self.project_tools(),
+            0 if self.prefs.page => self.settings_tools(),
             0 => vec![
                 tool("Project", "New session", key("file.new"), false),
                 tool("Project", "Open or import", key("file.browse"), false),
-                tool("Project", "Save copy", key("file.save"), false),
+                tool("Project", "Save", key("file.save"), self.dirty()),
                 tool("Project", "Export master", key("file.export"), false),
                 tool("Library", "Library / sessions", key("file.library"), false),
                 tool("Library", "Recovery", "Browse", false),
@@ -440,6 +454,20 @@ impl Studio {
                 tool("Exchange", "Import & export", key("file.exchange"), false),
                 tool("Exchange", "DAWproject", "Export", false),
                 tool("Exchange", "All MIDI", "Export", false),
+                tool("Program", "Settings", key("go.settings"), false),
+                tool("Program", "Shortcuts", key("help.shortcuts"), false),
+                tool(
+                    "Program",
+                    "Computer keys",
+                    key("keys.piano"),
+                    self.playing.on,
+                ),
+                tool(
+                    "Program",
+                    "Piano panel",
+                    key("keys.panel"),
+                    self.playing.panel,
+                ),
             ],
             1 => vec![
                 tool(
@@ -565,6 +593,7 @@ impl Studio {
         ensure!(
             !self.live.running
                 || matches!(page, 4 | 7)
+                || page == 0 && self.prefs.page
                 || self.armed() && self.parameter(Tool(i)).is_some(),
             "Stop the performance before editing"
         );
@@ -592,6 +621,7 @@ impl Studio {
             (0, k) if self.exchange.active => self.exchange_tool(k, d)?,
             (0, k) if self.mastering.active => self.mastering_tool(k, d)?,
             (0, k) if self.shelf.page => self.project_tool(k, d)?,
+            (0, k) if self.prefs.page => self.settings_tool(k, d)?,
             (0, 0) if d < 0 => self.open_project_page()?,
             (0, 3) if d < 0 => self.open_mastering()?,
             (0, 4) if d > 0 => self.library_open(0)?,
@@ -647,6 +677,7 @@ impl Studio {
             (4, k) => self.launch_tool(k, d)?,
             (0, 0) => self.new_session()?,
             (0, 1) => self.browse(home()?)?,
+            (0, 2) if d < 0 => self.save_as()?,
             (0, 2) => self.action(Save)?,
             (0, 3) => self.action(Export)?,
             (0, 4) => self.browse(folder("Skia")?)?,
@@ -714,6 +745,10 @@ impl Studio {
             (0, 17) => self.open_exchange()?,
             (0, 18) => self.export_dawproject()?,
             (0, 19) => self.export_midi()?,
+            (0, 20) => self.open_settings()?,
+            (0, 21) => self.perform(commands::index("help.shortcuts"))?,
+            (0, 22) => self.piano_toggle()?,
+            (0, 23) => self.piano_panel()?,
             (1, 0) => self.toggle_record()?,
             (1, 2) => {
                 self.panel.compensation =
