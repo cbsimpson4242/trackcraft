@@ -7,11 +7,14 @@
 use super::{
     super::{
         elastic::{Chart, Edit},
+        expression::{self, LIFE},
+        folders::{Folder, Look, MAX_FOLDERS},
         launcher::{Cue, Scene},
         level::MAX_POINT,
         stretch::{Mode, Progress, Style},
         *,
     },
+    hue_rgb, nearest_hue,
     rack::{self, Player, Unit},
     Fate, Report,
 };
@@ -39,7 +42,10 @@ pub struct Song {
     pub tempo: Vec<Pace>,
     /// Beat, numerator and denominator.
     pub meter: Vec<(f64, u32, u32)>,
+    /// Named places.
     pub cues: Vec<(f64, String)>,
+    /// Places where bars are counted from anew though nothing else changes.
+    pub breaks: Vec<f64>,
     pub strips: Vec<Strip>,
     pub scenes: Vec<Scene>,
     pub master: Option<f64>,
@@ -58,8 +64,14 @@ pub struct Pace {
 pub enum Role {
     #[default]
     Track,
+    /// A bus for the tracks that play into it.
     Group,
     Return,
+    /// Tracks and folders lie in it. What feeds it is heard through a bus, if
+    /// it has one.
+    Folder {
+        bus: bool,
+    },
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Out {
@@ -76,6 +88,10 @@ pub struct Strip {
     pub key: String,
     pub name: String,
     pub role: Role,
+    /// The folder around it, by position in the song.
+    pub inside: Option<usize>,
+    /// 0xRRGGBB.
+    pub color: Option<u32>,
     pub out: Out,
     /// Linear.
     pub volume: f64,
@@ -249,6 +265,9 @@ pub struct Tone {
 pub struct Extra {
     /// Without clips, notes and devices.
     pub lane: Lane,
+    /// Its position in the project.
+    #[serde(default)]
+    pub place: usize,
     /// In the order of the clips in the file.
     pub clips: Vec<Clip>,
     pub slots: Option<Vec<Option<Clip>>>,
@@ -258,6 +277,20 @@ pub struct Extra {
     /// Notes that never play, which the format cannot mark.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<Note>,
+    /// Tick, key and expression of notes that have curves. Used while they are
+    /// still those in the file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feel: Vec<(u32, u8, sequence::Expression)>,
+    /// The stand-in for clips on a track without any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blank: Option<Clip>,
+    /// Files with the samples of an instrument that was printed to audio. Its
+    /// settings and notes are still in `lane`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<String>,
+    /// Pages of remote controls for the plug-in.
+    #[serde(default, skip_serializing_if = "control::Book::is_empty")]
+    pub remotes: control::Book,
     /// Values of plug-in parameters inside its saved state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bases: Vec<f64>,
@@ -286,6 +319,67 @@ pub struct Exact {
     pub groups: BTreeMap<String, u8>,
     #[serde(default)]
     pub retired: u16,
+    /// The folders and their names in the file, in their order here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<(String, Folder)>,
+    /// The project's title, where the piece has another.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// Levels of the older groups, whether or not a track uses them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub levels: Vec<f32>,
+    /// Tempo and meter, with the sections that change neither.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<Marker>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cues: Vec<range::Flag>,
+    #[serde(default, skip_serializing_if = "range::Info::is_default")]
+    pub info: Box<range::Info>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mappings: Vec<control::Mapping>,
+}
+impl Exact {
+    /// What is known without looking at tracks. Every field of a project is
+    /// named here: a new one has to be put in one of these places, or it is
+    /// lost on the way through a file of another program.
+    pub fn of(s: &Session) -> Self {
+        let Session {
+            // Written in words of the format.
+            bpm: _,
+            meter: _,
+            master: _,
+            // Written with the strips they belong to.
+            tracks: _,
+            folders: _,
+            // Belongs to the running program.
+            cycle: _,
+            play,
+            launcher,
+            quantum,
+            routing: routing::Routing { buses: _, retired },
+            markers,
+            bus_gain,
+            extra_groups,
+            cues,
+            info,
+            mappings,
+        } = s;
+        Self {
+            play: *play,
+            launcher: launcher.clone(),
+            quantum: *quantum,
+            retired: *retired,
+            levels: [&[*bus_gain], &extra_groups[..]].concat(),
+            sections: markers.clone(),
+            cues: cues.clone(),
+            info: info.clone(),
+            mappings: mappings.clone(),
+            ..Self::default()
+        }
+    }
+    fn folder(&self, key: &str) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.0 == key).map(|f| &f.1)
+    }
 }
 
 // ----------------------------------------------------------------- time
@@ -391,8 +485,8 @@ fn quarters(n: u32, d: u32, report: &mut Report) -> u8 {
     bar.clamp(1, 16) as u8
 }
 
-/// Set the tempo, meter and sections of a project, and get the clock that
-/// everything in the song is placed with.
+/// Set the tempo, meter, sections and markers of a project, and get the clock
+/// that everything in the song is placed with.
 pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock> {
     let tempo = steps(&song.tempo, report);
     let round = |bpm: f64| (bpm.round() as i64).clamp(30, 300) as u32;
@@ -426,10 +520,13 @@ pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock
         }
     }
     meter.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // Everything that begins a section, with what is known there.
-    let mut marks: Vec<(f64, Option<u32>, Option<u8>)> = vec![];
-    marks.extend(tempo.iter().map(|p| (p.beat, Some(round(p.bpm)), None)));
-    marks.extend(meter.iter().map(|m| (m.0, None, Some(m.1))));
+    // Everything that begins a section, with what is known there, and whether
+    // it does so even if it changes nothing.
+    let mut marks: Vec<(f64, Option<u32>, Option<u8>, bool)> = vec![];
+    marks.extend((tempo.iter()).map(|p| (p.beat, Some(round(p.bpm)), None, false)));
+    marks.extend(meter.iter().map(|m| (m.0, None, Some(m.1), false)));
+    let breaks = song.breaks.iter().take(MAX_EVENTS);
+    marks.extend((breaks.filter(|b| b.is_finite())).map(|b| (*b, None, None, true)));
     marks.sort_by(|a, b| a.0.total_cmp(&b.0));
     s.bpm = round(tempo[0].bpm);
     s.meter = meter
@@ -439,7 +536,7 @@ pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock
         .map_or(4, |m| m.1);
     let (mut bpm, mut bar) = (s.bpm, s.meter);
     let mut full = false;
-    for (beat, new_bpm, new_bar) in marks {
+    for (beat, new_bpm, new_bar, fresh) in marks {
         (bpm, bar) = (new_bpm.unwrap_or(bpm), new_bar.unwrap_or(bar));
         if beat < 1e-6 {
             continue;
@@ -447,7 +544,11 @@ pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock
         let clock = kept.clone().unwrap_or_else(|| Clock::of(s));
         let frame = clock.frame(beat).round() as u64;
         let now = s.section(frame);
-        if (now.bpm, now.meter) == (bpm, bar) || frame == 0 || frame >= MAX_FRAMES {
+        // A time signature that comes in the middle of a bar begins a new one.
+        let bars = (frame - now.frame) as f64 * now.bpm as f64 / (FRAMES * 60. * now.meter as f64);
+        let fresh = fresh || new_bar.is_some() && (bars - bars.round()).abs() > 1e-3;
+        let idle = (now.bpm, now.meter) == (bpm, bar) && (!fresh || now.frame == frame);
+        if idle || frame == 0 || frame >= MAX_FRAMES {
             continue;
         }
         if s.markers.len() == MAX_SECTIONS && now.frame != frame {
@@ -465,37 +566,48 @@ pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock
             "Tempo changes after the first {MAX_SECTIONS} sections"
         ));
     }
+    if let Some(own) = song.exact.as_ref().map(|x| &x.sections) {
+        // Only TrackCraft has sections that change nothing.
+        let turns = |all: &[Marker]| {
+            let mut now = (s.bpm, s.meter);
+            let mut out = all.to_vec();
+            out.retain(|m| std::mem::replace(&mut now, (m.bpm, m.meter)) != (m.bpm, m.meter));
+            out
+        };
+        if timing::valid(own) && turns(own) == turns(&s.markers) {
+            s.markers.clone_from(own);
+        }
+    }
     let clock = kept.unwrap_or_else(|| Clock::of(s));
-    let mut names = vec![];
-    for (beat, name) in song.cues.iter().take(MAX_EVENTS) {
-        let frame = clock.frame(*beat).round().max(0.) as u64;
-        let now = s.section(frame);
-        // A section starts a bar, so it can only stand on one.
-        let bars = (frame - now.frame) as f64 * now.bpm as f64 / (FRAMES * 60. * now.meter as f64);
-        let near = (bars - bars.round()).abs() < 1e-3;
-        let there = s.markers.len() < MAX_SECTIONS && near && (1..MAX_FRAMES).contains(&frame);
-        if there && now.frame != frame {
-            s.timing(Marker {
-                frame,
-                bpm: now.bpm,
-                meter: now.meter,
-            })?;
-        }
-        if !name.is_empty() {
-            names.push(name.clone());
-        }
-        if !there && frame > 0 {
-            report.lost(format!("Marker {name:?}, which is not at a bar line"));
-        }
-    }
-    if !names.is_empty() {
-        names.truncate(8);
-        report.rough(format!(
-            "Markers became sections, without their names: {}",
-            names.join(", ")
-        ));
-    }
+    flags(s, song, &clock, report);
     Ok(clock)
+}
+/// The named places of a song as markers.
+pub fn flags(s: &mut Session, song: &Song, clock: &Clock, report: &mut Report) {
+    let label = |name: &str| -> String {
+        let plain: String = name.chars().filter(|c| !c.is_control()).collect();
+        plain.trim().chars().take(80).collect()
+    };
+    let own = song.exact.as_ref().map_or(&[][..], |x| &x.cues);
+    for (i, (beat, name)) in song.cues.iter().enumerate() {
+        if s.cues.len() == range::MAX_FLAGS || i == MAX_EVENTS {
+            report.lost(format!("Markers after the first {}", s.cues.len()));
+            break;
+        }
+        if !beat.is_finite() {
+            continue;
+        }
+        let frame = clock.frame(*beat).round().clamp(0., MAX_FRAMES as f64) as u64;
+        let name = label(name);
+        let kept = own.iter().find(|f| f.frame == frame);
+        let kept = kept.filter(|f| label(&f.name) == name && f.name.chars().count() <= 80);
+        let name = kept.map_or(name, |f| f.name.clone());
+        match s.cues.binary_search_by_key(&frame, |f| f.frame) {
+            Ok(k) if s.cues[k].name == name => {}
+            Ok(_) => report.lost(format!("Marker {name:?}, where another one is already")),
+            Err(k) => s.cues.insert(k, range::Flag { frame, name }),
+        }
+    }
 }
 
 // ---------------------------------------------------------------- build
@@ -647,6 +759,20 @@ impl Builder<'_> {
             (s.play, s.quantum) = (x.play, x.quantum);
             s.launcher = x.launcher.clone();
         }
+        if let Some(x) = &exact {
+            let level = |l: &f32| (0. ..=2.).contains(l);
+            if let Some((first, rest)) = x.levels.split_first() {
+                if x.levels.len() <= MAX_GROUPS && x.levels.iter().all(level) {
+                    (s.bus_gain, s.extra_groups) = (*first, rest.to_vec());
+                }
+            }
+            if x.info.valid() {
+                s.info = x.info.clone();
+            }
+            if control::valid(&x.mappings) {
+                s.mappings.clone_from(&x.mappings);
+            }
+        }
         if let Some(v) = song.master {
             if v > 1.5 {
                 self.report
@@ -695,16 +821,19 @@ impl Builder<'_> {
             places[i] = Place::Tracks(made);
         }
         self.route(s, &song, &places);
+        self.folders(s, &song, &places, exact.as_ref());
         for (i, owner, gear) in lines {
             self.curves(s, owner, &song.strips[i], &places, &gear, clock)?;
         }
-        if let Some(x) = exact {
-            self.arrange(s, &song, &places, &x);
+        if let Some(x) = &exact {
+            self.arrange(s, &song, &places, x);
         }
+        s.settle_folders();
         if routing::check(s).is_err() {
             // Sidechains can close a loop that outputs and sends do not.
             for t in &mut s.tracks {
                 t.lane.routing.dynamics.key = routing::Key::None;
+                t.lane.modular.relisten(|_| 0);
             }
             for b in &mut s.routing.buses {
                 b.dynamics.key = routing::Key::None;
@@ -716,8 +845,10 @@ impl Builder<'_> {
     }
 
     fn bus(&mut self, s: &mut Session, strip: &Strip, exact: Option<&Exact>) -> Result<Place> {
-        if strip.role == Role::Track {
-            return Ok(Place::Tracks(vec![]));
+        match strip.role {
+            Role::Track => return Ok(Place::Tracks(vec![])),
+            Role::Folder { bus: false } => return Ok(Place::Gone),
+            _ => {}
         }
         if let Some(&n) = exact.and_then(|x| x.groups.get(&strip.key)) {
             let gain = strip.volume.clamp(0., 2.) as f32;
@@ -734,11 +865,18 @@ impl Builder<'_> {
             return Ok(Place::Group(n));
         }
         if s.routing.buses.len() == routing::MAX_BUSES {
-            self.report.rough(format!(
-                "There can be {} buses, so {:?} was left out of the way of its tracks",
-                routing::MAX_BUSES,
-                strip.name
-            ));
+            self.report.rough(match strip.role {
+                Role::Folder { .. } => format!(
+                    "There can be {} buses, so folder {:?} has none and its level is lost",
+                    routing::MAX_BUSES,
+                    strip.name
+                ),
+                _ => format!(
+                    "There can be {} buses, so {:?} was left out of the way of its tracks",
+                    routing::MAX_BUSES,
+                    strip.name
+                ),
+            });
             return Ok(Place::Gone);
         }
         let id = s.routing.add(&strip.name)?;
@@ -750,6 +888,14 @@ impl Builder<'_> {
         };
         let b = s.routing.buses.last_mut().context("Missing bus")?;
         b.id = id;
+        // A folder and its bus may have come to different names.
+        let title = exact.and_then(|x| x.folder(&strip.key));
+        let title = title.map(|f| &f.name).or(own.map(|b| &b.name));
+        if let (Some(own), Some(title)) = (own, title) {
+            if clean(title) == strip.name {
+                b.name.clone_from(&own.name);
+            }
+        }
         b.gain = strip.volume.clamp(0., 2.) as f32;
         b.pan = strip.pan.clamp(-1., 1.) as f32;
         (b.mute, b.solo) = (strip.mute, strip.solo);
@@ -1013,6 +1159,14 @@ impl Builder<'_> {
             let known = |n: &&Note| n.tick.saturating_add(n.len) <= end;
             let hidden = x.hidden.iter().filter(known).copied();
             seq.notes.extend(hidden);
+            for (tick, key, own) in &x.feel {
+                for n in &mut seq.notes {
+                    let here = (n.tick, n.key) == (*tick, *key) && own.valid();
+                    if here && alike(&n.expression, own) {
+                        n.expression = *own;
+                    }
+                }
+            }
             for (tick, key, ops) in &x.ops {
                 for n in &mut seq.notes {
                     if (n.tick, n.key) == (*tick, *key) && ops.valid() {
@@ -1039,7 +1193,6 @@ impl Builder<'_> {
         t.lane.name = name.into();
         let bpm = t.sequence()?.bpm;
         let whole = t.source_frames();
-        let blank = t.lane.clips[0].clone();
         t.lane.clips.clear();
         let mut slots: Vec<(usize, Clip)> = vec![];
         for (job, base, set) in music.clips {
@@ -1066,14 +1219,14 @@ impl Builder<'_> {
             dress(&mut c, &job, media, clock, whole);
             c.curves = self.inner(s, strip, p, media);
             if let Some(x) = &p.exact {
-                adopt(&mut c, x, whole);
+                adopt(&mut c, x, whole, job.slot.is_some());
             }
             match job.slot {
                 Some(i) => slots.push((i, c)),
                 None => t.lane.clips.push(c),
             }
         }
-        self.finish(s, t, strip, blank, slots)
+        self.finish(s, t, strip, slots)
     }
 
     fn audio(
@@ -1154,7 +1307,6 @@ impl Builder<'_> {
         files: &[(String, u64, Arc<Media>)],
         clock: &Clock,
     ) -> Result<()> {
-        let blank = t.lane.clips[0].clone();
         t.lane.clips.clear();
         let ours = strip.extra.is_some() && files.len() == 1;
         // The clips are worked on in a project of their own.
@@ -1257,7 +1409,7 @@ impl Builder<'_> {
             }
             c.curves = self.inner(s, strip, p, media);
             if let Some(x) = exact {
-                adopt(&mut c, x, whole);
+                adopt(&mut c, x, whole, job.slot.is_some());
             }
             match job.slot {
                 Some(i) => slots.push((i, c)),
@@ -1265,7 +1417,7 @@ impl Builder<'_> {
             }
         }
         let t = desk.tracks.pop().context("Missing track")?;
-        self.finish(s, t, strip, blank, slots)
+        self.finish(s, t, strip, slots)
     }
 
     /// Automation inside a clip. Its targets are settled with the track's.
@@ -1320,26 +1472,19 @@ impl Builder<'_> {
         s: &mut Session,
         mut t: Track,
         strip: &Strip,
-        blank: Clip,
         slots: Vec<(usize, Clip)>,
     ) -> Result<()> {
         ensure!(s.tracks.len() < MAX_TRACKS, "There are too many tracks");
+        let whole = t.source_frames();
         let l = &mut t.lane;
+        l.look.color = strip.color.map_or(0, nearest_hue);
         if strip.extra.is_none() {
             l.clips.sort_by_key(|c| c.start);
         }
         if l.clips.is_empty() {
-            l.clips.push(Clip {
-                silent: true,
-                ..blank
-            });
-            if slots.is_empty() {
-                self.report.of(
-                    Fate::Approximated,
-                    "Empty tracks have one silent clip now",
-                    strip.name.clone(),
-                );
-            }
+            let own = strip.extra.as_ref().and_then(|x| x.blank.clone());
+            let own = own.filter(|c| c.is_blank() && c.offset < whole && c.start < MAX_FRAMES);
+            l.clips.push(own.unwrap_or_else(Clip::blank));
         }
         let bank_kept = strip.extra.as_ref().is_some_and(|x| x.slots.is_some());
         if !slots.is_empty() || bank_kept {
@@ -1367,26 +1512,102 @@ impl Builder<'_> {
         l.pan = strip.pan.clamp(-1., 1.);
         (l.mute, l.solo) = (strip.mute, strip.solo);
         if let Some(x) = &strip.extra {
-            let o = &x.lane;
-            l.group = o.group;
-            l.follow = o.follow;
-            l.comp_group = o.comp_group;
-            (l.bus, l.duck) = (o.bus, o.duck);
-            l.period = o.period;
-            l.stepped = o.stepped;
-            if l.sequence.is_none() && l.notes.is_empty() {
-                l.has_appended_audio |= o.has_appended_audio;
-                l.effect_print.clone_from(&o.effect_print);
+            // Every field of a track is named here: a new one has to be read
+            // back in one of these places.
+            let Lane {
+                // From the format's own words and the devices it has.
+                volume: _,
+                mute: _,
+                solo: _,
+                modular: _,
+                sound: _,
+                plugin: _,
+                bypass: _,
+                chain: _,
+                fx: _,
+                cutoff: _,
+                depth: _,
+                pan_depth: _,
+                send: _,
+                // `curves` compares these with what is in the file.
+                curves: _,
+                automation: _,
+                pan_curve: _,
+                // Those of `Extra`, and the nesting in the file.
+                clips: _,
+                slots: _,
+                folder: _,
+                name,
+                look,
+                midi,
+                pan,
+                period,
+                stepped,
+                group,
+                follow,
+                comp_group,
+                bus,
+                duck,
+                routing,
+                has_appended_audio,
+                effect_print,
+                sequence,
+                notes,
+                voice,
+                swing,
+            } = &x.lane;
+            if clean(name) == l.name {
+                l.name.clone_from(name);
             }
-            l.routing.id = o.routing.id;
-            l.routing.dynamics = o.routing.dynamics;
-            if (l.pan - o.pan).abs() < 1e-9 {
-                l.pan = o.pan;
+            if look.valid() {
+                let same = |rgb: u32| rgb == hue_rgb(look.color, x.place);
+                let color = match strip.color.is_none_or(same) {
+                    true => look.color,
+                    false => l.look.color,
+                };
+                l.look = Look { color, ..*look };
+            }
+            l.midi = midi.clone();
+            (l.group, l.follow, l.comp_group) = (*group, *follow, *comp_group);
+            (l.bus, l.duck) = (*bus, *duck);
+            (l.period, l.stepped) = (*period, *stepped);
+            if l.sequence.is_none() && l.notes.is_empty() {
+                l.has_appended_audio |= has_appended_audio;
+                l.effect_print.clone_from(effect_print);
+                if l.has_appended_audio || l.effect_print.is_some() {
+                    // The notes it was printed from.
+                    l.sequence.clone_from(sequence);
+                    l.notes.clone_from(notes);
+                    (l.voice, l.swing) = (*voice, *swing);
+                }
+            }
+            l.routing.id = routing.id;
+            l.routing.dynamics = routing.dynamics;
+            if (l.pan - pan).abs() < 1e-9 {
+                l.pan = *pan;
             }
             ensure!(
-                l.valid_studio_settings() && l.routing.valid() && l.comp_group <= 16,
+                l.valid_studio_settings()
+                    && l.routing.valid()
+                    && l.midi.valid()
+                    && l.comp_group <= 16
+                    && edits::valid_notes(&l.notes)
+                    && l.sequence.as_ref().is_none_or(Sequence::valid),
                 "Invalid track settings"
             );
+            if l.has_appended_audio || l.effect_print.is_some() {
+                let files = x.samples.iter().take(bank::MAX_SAMPLES);
+                let samples: Result<Vec<_>> = files.map(|f| (self.fetch)(f)).collect();
+                let samples = samples.unwrap_or_default();
+                let frames: Vec<_> = samples.iter().map(|m| m.frames).collect();
+                let patch = l.sequence.as_ref().and_then(|s| s.patch.as_ref());
+                if patch.is_none_or(|p| p.fits(&frames)) {
+                    t.bank = samples;
+                } else {
+                    // The audio plays without what it was printed from.
+                    (l.sequence, l.notes) = (None, vec![]);
+                }
+            }
         }
         s.tracks.push(t);
         Ok(())
@@ -1414,7 +1635,11 @@ impl Builder<'_> {
                     } else {
                         // Nothing that a file names is run. The user picks the
                         // plug-in and approves it on this computer.
-                        l.plugin = Some((**p).clone());
+                        let mut own = (**p).clone();
+                        if let Some(x) = strip.extra.as_ref().filter(|x| x.remotes.valid()) {
+                            own.remotes.clone_from(&x.remotes);
+                        }
+                        l.plugin = Some(own);
                         l.bypass = !g.on || !p.approved();
                         if !p.approved() {
                             self.report.rough(format!(
@@ -1737,6 +1962,69 @@ impl Builder<'_> {
             self.report.rough("Sends reach +6 dB at most");
         }
     }
+    /// The folders as they are nested in the file, with the tracks in them.
+    fn folders(&mut self, s: &mut Session, song: &Song, places: &[Place], exact: Option<&Exact>) {
+        // Folders of the strips so far. One that was left out passes its
+        // content on to the one around it.
+        let mut ids: Vec<u16> = vec![];
+        let mut before = 0;
+        for (i, strip) in song.strips.iter().enumerate() {
+            let parent = strip.inside.and_then(|k| ids.get(k)).copied().unwrap_or(0);
+            ids.push(parent);
+            if let Place::Tracks(made) = &places[i] {
+                made.iter().for_each(|&t| s.tracks[t].lane.folder = parent);
+                before += made.len();
+            }
+            if !matches!(strip.role, Role::Folder { .. }) {
+                continue;
+            }
+            if s.folders.len() == MAX_FOLDERS {
+                self.report
+                    .lost(format!("Folders after the first {MAX_FOLDERS}"));
+                continue;
+            }
+            let own = exact.and_then(|x| x.folder(&strip.key));
+            let free = |id: &u16| *id != 0 && s.folder(*id).is_none();
+            let known = |id: &u16| exact.is_some_and(|x| x.folders.iter().any(|f| f.1.id == *id));
+            let id = own.map(|f| f.id).filter(free);
+            let id = id.or_else(|| (1..=u16::MAX).find(|id| free(id) && !known(id)));
+            let Some(id) = id else { continue };
+            let mut f = Folder {
+                id,
+                name: strip.name.clone(),
+                parent,
+                bus: match places[i] {
+                    Place::Bus(id) => id,
+                    _ => 0,
+                },
+                look: Look {
+                    color: strip.color.map_or(0, nearest_hue),
+                    ..Look::default()
+                },
+                at: before,
+                ..Folder::default()
+            };
+            if let Some(own) = own.filter(|o| o.look.valid()) {
+                (f.folded, f.at) = (own.folded, own.at);
+                if clean(&own.name) == f.name && own.name.chars().count() <= 80 {
+                    f.name.clone_from(&own.name);
+                }
+                let color = match strip.color {
+                    Some(rgb) if rgb != hue_rgb(own.look.color, 0) => f.look.color,
+                    _ => own.look.color,
+                };
+                f.look = Look { color, ..own.look };
+            }
+            s.folders.push(f);
+            ids[i] = id;
+        }
+        let own = exact.map_or(&[][..], |x| &x.folders);
+        s.folders.sort_by_key(|f| {
+            own.iter()
+                .position(|o| o.1.id == f.id)
+                .unwrap_or(usize::MAX)
+        });
+    }
     /// Put tracks and buses back in TrackCraft's order.
     fn arrange(&mut self, s: &mut Session, song: &Song, places: &[Place], x: &Exact) {
         let rank = |key: &str| x.order.iter().position(|k| k == key).unwrap_or(usize::MAX);
@@ -1764,6 +2052,18 @@ impl Builder<'_> {
         }
         let mut order: Vec<usize> = (0..ranks.len()).collect();
         order.sort_by_key(|&t| ranks[t]);
+        // Another program may have moved tracks between folders. Then its order
+        // counts, as the tracks of a folder have to follow each other.
+        let apart = |f: &Folder| {
+            let inside = |k: &usize| s.in_folder(order[*k], f.id);
+            let mut inside = (0..order.len()).filter(inside);
+            let first = inside.next();
+            let count = 1 + inside.clone().count();
+            first.is_some_and(|a| inside.next_back().unwrap_or(a) + 1 - a != count)
+        };
+        if s.folders.iter().any(apart) {
+            order.sort_unstable();
+        }
         let mut tracks: Vec<Option<Track>> = s.tracks.drain(..).map(Some).collect();
         s.tracks = order.iter().filter_map(|&t| tracks[t].take()).collect();
         let keys: HashMap<u16, usize> = song
@@ -1809,6 +2109,52 @@ fn has_instrument(strip: &Strip) -> bool {
         What::Plugin(p) => p.instrument(),
         _ => false,
     })
+}
+/// Give a note the points that a file has for its lanes. The older settings of
+/// notes are used where they say the same, and curves for everything else.
+pub fn express(
+    e: &mut sequence::Expression,
+    mut lines: Vec<(expression::Lane, Vec<expression::Point>)>,
+) {
+    use expression::Lane::*;
+    // What the older end level means depends on whether pressure has a curve.
+    lines.sort_by_key(|l| (l.0 == Gain, l.0));
+    for (lane, points) in lines {
+        let (Some(a), Some(b)) = (points.first(), points.last()) else {
+            continue;
+        };
+        let (a, b) = (a.1, b.1);
+        let mut plain = *e;
+        match lane {
+            Pitch => (plain.cents, plain.slide) = (a.clamp(-200, 200), (b - a).clamp(-1200, 1200)),
+            Pressure => plain.touch = (b / 10) as i8,
+            Timbre => plain.timbre = (a / 10) as i8,
+            Gain => plain.pressure = ((b - 1000) / 10).clamp(-100, 100) as i8,
+            Pan => plain.pan = (a / 10) as i8,
+        }
+        if follows_line(&plain, lane, &points, 0.) {
+            *e = plain;
+        } else {
+            e.curves = e.curves.with(lane, points);
+        }
+    }
+}
+/// Whether a note does what these points say, up to a distance.
+pub fn follows_line(
+    e: &sequence::Expression,
+    lane: expression::Lane,
+    points: &[expression::Point],
+    close: f32,
+) -> bool {
+    let near = |t: u16, v: f32| (e.at(lane, f64::from(t) / f64::from(LIFE)) - v).abs() <= close;
+    let ends = [0, LIFE].map(|t| (t, expression::read(points, t)));
+    let all = points.iter().map(|p| (p.0, f32::from(p.1)));
+    all.chain(ends).all(|(t, v)| near(t, v))
+}
+/// Two notes that sound alike, whatever says so.
+fn alike(a: &sequence::Expression, b: &sequence::Expression) -> bool {
+    let mut lanes = expression::Lane::ALL.iter();
+    lanes.all(|&l| a.points(l) == b.points(l))
 }
 pub fn clean(name: &str) -> String {
     let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
@@ -1863,10 +2209,17 @@ fn dress(c: &mut Clip, job: &Job, media: impl Fn(f64) -> f64, clock: &Clock, who
     c.fade_out = (down > 0).then_some((end - down, end));
 }
 /// Take over what TrackCraft kept about a clip, if it is still the same clip.
-fn adopt(c: &mut Clip, x: &Clip, whole: u64) {
-    if c.start != x.start || c.len.abs_diff(x.len) > 1 || c.silent != x.silent {
+fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) {
+    // A clip in the launcher may still know where it was in the arrangement.
+    let place = if slot { x.start } else { c.start };
+    if place != x.start
+        || place > MAX_FRAMES - c.len
+        || c.len.abs_diff(x.len) > 1
+        || c.silent != x.silent
+    {
         return;
     }
+    c.start = place;
     let moved = c.offset != x.offset;
     let shift = |v: u64| (v + c.offset).saturating_sub(x.offset).min(whole);
     let pair = |f: Option<(u64, u64)>| f.map(|(a, b)| (shift(a), shift(b))).filter(|(a, b)| a < b);
@@ -1962,7 +2315,11 @@ impl Set {
         self.notes
             .retain(|n| n.tick < to && n.tick.saturating_add(n.len) > from);
         for n in &mut self.notes {
-            n.len = n.len.min(to - n.tick);
+            let len = n.len.min(to - n.tick);
+            n.expression = n
+                .expression
+                .part(0., f64::from(len) / f64::from(n.len.max(1)));
+            n.len = len;
         }
         self.end = to;
     }
@@ -2258,6 +2615,7 @@ pub fn check(s: &Session) -> Result<()> {
             && s.play.valid()
             && s.launcher.valid()
             && s.routing.valid()
+            && control::valid(&s.mappings)
             && (0. ..=1.5).contains(&s.master)
             && s.tracks.len() <= MAX_TRACKS,
         "The project has settings that TrackCraft cannot keep"
@@ -2270,6 +2628,7 @@ pub fn check(s: &Session) -> Result<()> {
             !l.clips.is_empty()
                 && l.valid_studio_settings()
                 && l.routing.valid()
+                && l.midi.valid()
                 && l.modular.valid()
                 && l.sound.valid()
                 && (0. ..=2.).contains(&l.volume)
@@ -2302,5 +2661,5 @@ pub fn check(s: &Session) -> Result<()> {
             );
         }
     }
-    routing::check(s)
+    s.check_whole()
 }

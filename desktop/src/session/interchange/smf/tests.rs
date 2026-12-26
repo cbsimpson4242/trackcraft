@@ -351,3 +351,223 @@ fn damaged_files_are_errors() -> Result<()> {
     assert_eq!(m.tracks[0].lane.sequence.as_ref().unwrap().notes[0].len, 92);
     Ok(())
 }
+
+/// What a note does in a lane, at shares of its life.
+fn moves_of(n: &Note, lane: Move, at: &[f64]) -> Vec<f32> {
+    at.iter().map(|t| n.expression.at(lane, *t)).collect()
+}
+fn close(a: &[f32], b: &[f32], by: f32) {
+    let near = a.iter().zip(b).all(|(a, b)| (a - b).abs() <= by);
+    assert!(a.len() == b.len() && near, "{a:?} {b:?}");
+}
+#[test]
+fn single_notes_keep_their_movements() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut s = song()?;
+    let q = s.tracks[0].lane.sequence.as_mut().unwrap();
+    let e = &mut q.notes[0].expression;
+    e.draw(Move::Pitch, vec![(0, 0), (30_000, 700), (LIFE, -2_400)]);
+    e.draw(Move::Pressure, vec![(0, 0), (LIFE, 1_000)]);
+    // Two notes of one chord go their own ways.
+    let e = &mut q.notes[2].expression;
+    e.draw(Move::Timbre, vec![(0, -500), (40_000, 900)]);
+    e.draw(Move::Pan, vec![(0, 300)]);
+    let e = &mut q.notes[3].expression;
+    e.draw(Move::Pitch, vec![(0, -200), (LIFE, -100)]);
+    let q = s.tracks[1].lane.sequence.as_mut().unwrap();
+    let e = &mut q.notes[2].expression;
+    e.draw(Move::Pressure, vec![(0, 1_000), (LIFE, 0)]);
+    let mut report = Report::default();
+    let path = dir.path().join("a.mid");
+    assert_eq!(write(&s, "T", &path, true, &mut report)?, 2);
+    let text = report.to_string();
+    assert!(text.contains("The pan of single notes") && text.contains("as MPE"));
+    let quiet = Progress::default();
+    let m = read(&path, &Session::default(), true, Split::Channels, &quiet)?;
+    let names: Vec<_> = m.tracks.iter().map(|t| t.lane.name.as_str()).collect();
+    assert_eq!(names, ["Lead — Größe", "Kit"]);
+    let (a, b) = (&s.tracks[0].lane, &m.tracks[0].lane);
+    let (x, y) = (a.sequence.as_ref().unwrap(), b.sequence.as_ref().unwrap());
+    assert_eq!(y.program, Some(18));
+    assert!((a.volume - b.volume).abs() < 0.01 && b.pan == -1.);
+    let at = [0., 0.1, 0.3, 0.45, 0.6, 0.8, 0.95];
+    assert_eq!(x.notes.len(), y.notes.len());
+    for (m, n) in x.notes.iter().zip(&y.notes) {
+        assert_eq!((m.key, m.velocity), (n.key, n.velocity));
+        for (lane, by) in [
+            (Move::Pitch, 25.),
+            (Move::Pressure, 25.),
+            (Move::Timbre, 25.),
+        ] {
+            let (a, b) = (moves_of(m, lane, &at), moves_of(n, lane, &at));
+            close(&a, &b, by);
+        }
+    }
+    // Drums keep channel 10 and their own pressure for each key.
+    let q = m.tracks[1].lane.sequence.as_ref().unwrap();
+    assert_eq!(q.instrument, Instrument::Drums);
+    let got = moves_of(&q.notes[2], Move::Pressure, &[0.1, 0.5, 0.9]);
+    close(&got, &[900., 500., 100.], 60.);
+    assert!(q.notes[..2]
+        .iter()
+        .all(|n| n.expression == Default::default()));
+    // Written again, it says the same.
+    let mut back = Session {
+        tracks: m.tracks,
+        ..Session::default()
+    };
+    (back.bpm, back.meter, back.markers) = m.time.unwrap();
+    let again = dir.path().join("b.mid");
+    write(&back, "T", &again, true, &mut Report::default())?;
+    let n = read(&again, &Session::default(), true, Split::Channels, &quiet)?;
+    // Every note is where it was.
+    for (x, y) in all(&s)?.iter().flatten().zip(all(&back)?.iter().flatten()) {
+        assert!(
+            x.0.abs_diff(y.0) <= 50 && x.1.abs_diff(y.1) <= 80,
+            "{x:?} {y:?}"
+        );
+    }
+    let last = n.tracks[0].lane.sequence.as_ref().unwrap();
+    let y = back.tracks[0].lane.sequence.as_ref().unwrap();
+    for (m, n) in y.notes.iter().zip(&last.notes) {
+        for lane in LANES {
+            close(&moves_of(m, lane, &at), &moves_of(n, lane, &at), 30.);
+        }
+    }
+    Ok(())
+}
+#[test]
+fn channels_for_single_notes_are_known_with_and_without_a_word() -> Result<()> {
+    // Three notes on channels 2 to 4, each with movements of its own.
+    let on = |c: u8, key: u8| [0x90 | c, key, 100];
+    let off = |c: u8, key: u8| [0x80 | c, key, 0];
+    let bend = |c: u8, high: u8| [0xE0 | c, 0, high];
+    let body: Vec<(u32, Vec<u8>)> = vec![
+        (0, bend(1, 64).into()),
+        (0, vec![0xB1, 74, 64]),
+        (0, on(1, 60).into()),
+        (0, on(2, 64).into()),
+        (24, bend(1, 72).into()),
+        (0, vec![0xD2, 127]),
+        (24, vec![0xB1, 74, 127]),
+        (48, off(1, 60).into()),
+        (0, off(2, 64).into()),
+        (0, bend(3, 60).into()),
+        (0, on(3, 67).into()),
+        (96, off(3, 67).into()),
+    ];
+    let with = |head: &[(u32, Vec<u8>)], split: bool| {
+        let own: Vec<_> = match split {
+            true => body.clone(),
+            false => [head, &body[..]].concat(),
+        };
+        fn slices(all: &[(u32, Vec<u8>)]) -> Vec<(u32, &[u8])> {
+            all.iter().map(|e| (e.0, &e.1[..])).collect()
+        }
+        match split {
+            true => file(1, 96, &[&slices(head), &slices(&own)]),
+            false => file(1, 96, &[&slices(&own)]),
+        }
+    };
+    let rpn = |c: u8, n: u8, v: u8| {
+        vec![
+            (0, vec![0xB0 | c, 101, 0]),
+            (0, vec![0xB0 | c, 100, n]),
+            (0, vec![0xB0 | c, 6, v]),
+        ]
+    };
+    let said = [rpn(0, 6, 15), rpn(1, 0, 24)].concat();
+    let check = |m: &Music, range: f32| {
+        assert_eq!(m.tracks.len(), 1, "{:?}", m.report);
+        let q = m.tracks[0].lane.sequence.as_ref().unwrap();
+        assert_ne!(q.instrument, Instrument::Drums);
+        let keys: Vec<_> = q.notes.iter().map(|n| n.key).collect();
+        assert_eq!(keys, [60, 64, 67]);
+        // An eighth of the range up from the second quarter on.
+        let e = &q.notes[0].expression;
+        let up = range * 100. / 8.;
+        assert!(e.at(Move::Pitch, 0.2).abs() < 3.);
+        assert!((e.at(Move::Pitch, 0.3) - up).abs() < 3., "{e:?}");
+        assert!(e.at(Move::Timbre, 0.4) < 10. && e.at(Move::Timbre, 0.6) > 990.);
+        assert_eq!(e.at(Move::Pressure, 0.9), 0.);
+        let e = &q.notes[1].expression;
+        assert!(e.at(Move::Pitch, 0.9) == 0. && e.at(Move::Pressure, 0.3) > 990.);
+        // The third begins bent and stays there.
+        let e = &q.notes[2].expression;
+        assert!((e.at(Move::Pitch, 0.5) + up / 2.).abs() < 3., "{e:?}");
+    };
+    check(&load(with(&said, false), Split::Channels)?, 24.);
+    check(&load(with(&said, true), Split::Channels)?, 24.);
+    check(&load(with(&said, true), Split::Tracks)?, 24.);
+    let quiet = load(with(&[], false), Split::Channels)?;
+    check(&quiet, 48.);
+    assert!(quiet.report.to_string().contains("MPE"));
+    // Unless the user knows better.
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("a.mid");
+    std::fs::write(&path, with(&said, false))?;
+    let base = Session::default();
+    let by = |zones| {
+        let done = Progress::default();
+        read_as(&path, &base, true, Split::Channels, zones, &done)
+    };
+    assert_eq!(by(Some(Zones::default()))?.tracks.len(), 3);
+    check(&by(Some(Zones::mpe()))?, 24.);
+    // An ordinary song on several channels is not taken for one.
+    let plain = [(0, vec![0xC1, 5]), (0, vec![0xC2, 9])];
+    assert_eq!(load(with(&plain, false), Split::Channels)?.tracks.len(), 3);
+    Ok(())
+}
+#[test]
+fn pressure_of_keys_and_channels_becomes_curves() -> Result<()> {
+    let data = file(
+        0,
+        96,
+        &[&[
+            (0, &[0x90, 60, 100]),
+            (0, &[0x90, 64, 100]),
+            (24, &[0xA0, 60, 127]),
+            (24, &[0xA0, 60, 0]),
+            (24, &[0xD0, 64]),
+            (24, &[0x80, 60, 0]),
+            (0, &[0x80, 64, 0]),
+        ]],
+    );
+    let m = load(data, Split::Channels)?;
+    let q = m.tracks[0].lane.sequence.as_ref().unwrap();
+    let at = [0.2, 0.3, 0.45, 0.6, 0.8];
+    let first = moves_of(&q.notes[0], Move::Pressure, &at);
+    let second = moves_of(&q.notes[1], Move::Pressure, &at);
+    close(&first, &[0., 1000., 1000., 0., 503.], 6.);
+    close(&second, &[0., 0., 0., 0., 503.], 6.);
+    Ok(())
+}
+#[test]
+fn markers_have_names_and_sections_stay_sections() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("a.mid");
+    let mut s = song()?;
+    s.add_flag(0, "Intro")?;
+    s.add_flag(230_000, "Größe")?;
+    s.add_flag(3_000_000, "Section 9")?;
+    write(&s, "T", &path, true, &mut Report::default())?;
+    let quiet = Progress::default();
+    let m = read(&path, &Session::default(), true, Split::Channels, &quiet)?;
+    assert_eq!(m.time.as_ref().unwrap().2.len(), 3);
+    let names: Vec<_> = m.cues.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["Intro", "Größe", "Section 9"]);
+    for (a, b) in m.cues.iter().zip(&s.cues) {
+        assert!(a.frame.abs_diff(b.frame) <= 32, "{a:?} {b:?}");
+    }
+    // On the beats of a project that keeps its own tempo.
+    let project = Session {
+        bpm: 194,
+        ..Session::default()
+    };
+    let m = read(&path, &project, false, Split::Channels, &quiet)?;
+    assert!(m.time.is_none());
+    let beats = s.sections()[1].beats + (230_000. - 200_001.) * 140. / 2_880_000.;
+    let at = (beats * 2_880_000. / 194.) as u64;
+    assert!(m.cues[1].frame.abs_diff(at) <= 32, "{:?} {at}", m.cues[1]);
+    Ok(())
+}

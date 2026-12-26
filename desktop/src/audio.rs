@@ -46,9 +46,9 @@ mod launch_tests;
 #[allow(dead_code)] // Classic has no tests of its editor.
 pub mod simulated;
 #[cfg(test)]
-mod stage_tests;
+pub(crate) mod stage_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 mod warp_tests;
 

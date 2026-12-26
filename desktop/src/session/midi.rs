@@ -681,7 +681,11 @@ pub fn write_sequence_as(path: &Path, seq: &Sequence, zone: Option<Zone>) -> Res
     })
 }
 
-/// Channel messages as a file has them.
+/// Channel messages as a file has them, from the bytes of a `Spreader`.
+pub(super) fn messages(bytes: &[u8]) -> Vec<TrackEventKind<'static>> {
+    let mut parser = Raw::default();
+    bytes.iter().filter_map(|b| parser.feed(*b)).collect()
+}
 #[derive(Default)]
 struct Raw(Vec<u8>);
 impl Raw {

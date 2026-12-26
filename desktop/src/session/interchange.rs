@@ -27,7 +27,7 @@ pub use self::{
     dawproject::write as write_dawproject,
     export::{write_clips, write_parts},
     folder::write as write_folder,
-    smf::{read as read_midi, write as write_midi, Music, Split},
+    smf::{read as read_midi, read_as as read_midi_as, write as write_midi, Music, Split},
 };
 
 /// Colours of the clip launcher, which clips and scenes may choose from.
@@ -40,19 +40,38 @@ const TRACKS: [u32; 6] = [0xE08A4A, 0x3FAE9E, 0x6595DE, 0xA583DB, 0xD16F98, 0x93
 
 /// The launcher's closest colour, counted from one.
 fn nearest(rgb: u32) -> u8 {
+    closest(PALETTE.into_iter(), rgb)
+}
+/// The position of the closest colour, counted from one.
+fn closest(all: impl Iterator<Item = u32>, rgb: u32) -> u8 {
     let part = |c: u32, i: u32| (c >> (8 * i) & 255) as i32;
-    let far = |c: &u32| {
+    let far = |c: u32| {
         (0..3)
-            .map(|i| (part(*c, i) - part(rgb, i)).pow(2))
+            .map(|i| (part(c, i) - part(rgb, i)).pow(2))
             .sum::<i32>()
     };
-    let best = (0..PALETTE.len()).min_by_key(|&i| far(&PALETTE[i]));
-    best.map_or(0, |i| i as u8 + 1)
+    let best = all.zip(1..).min_by_key(|c| far(c.0));
+    best.map_or(0, |c| c.1)
+}
+
+/// The colour of a track or folder: the one it chose, or that of its position.
+fn hue_rgb(choice: u8, place: usize) -> u32 {
+    let own = usize::from(choice);
+    match own.checked_sub(PALETTE.len() + 1) {
+        _ if own == 0 => TRACKS[place % TRACKS.len()],
+        None => PALETTE[own - 1],
+        Some(i) => TRACKS[i % TRACKS.len()],
+    }
+}
+/// The closest colour that a track or folder can choose.
+fn nearest_hue(rgb: u32) -> u8 {
+    closest((1..=folders::MAX_HUE).map(|c| hue_rgb(c, 0)), rgb)
 }
 
 /// Largest text of a project, unpacked.
 const MAX_TEXT: u64 = 256 << 20;
-const MAX_STATE: u64 = 16 << 20;
+/// Largest state of one device. A patch may hold recordings.
+const MAX_STATE: u64 = 2 * MAX_HEADER;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fate {
@@ -154,6 +173,7 @@ impl Report {
         say(s.tracks.len(), "track", "tracks");
         say(lanes().map(|l| l.clips.len()).sum(), "clip", "clips");
         say(slots.count(), "launcher clip", "launcher clips");
+        say(s.folders.len(), "folder", "folders");
         say(s.routing.buses.len(), "bus", "buses");
         say(curves.sum(), "automation curve", "automation curves");
         say(
@@ -161,7 +181,8 @@ impl Report {
             "tempo or meter change",
             "tempo and meter changes",
         );
-        self.kept(format!("{} at {} BPM", parts.join(", "), s.bpm));
+        say(s.cues.len(), "marker", "markers");
+        self.kept(format!("{} BPM, {}", s.bpm, parts.join(", ")));
         self.sort();
     }
 }

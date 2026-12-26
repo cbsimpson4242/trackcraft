@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Standard MIDI files with everything around the notes: tempo and meter,
-//! names, programs, controllers and pitch bend. `midi.rs` keeps the plain
-//! reader and writer for single sequences.
+//! names, markers, programs, controllers, and what single notes do while they
+//! sound. `midi.rs` keeps the plain reader and writer for single sequences.
 use super::{
-    super::{notefx::Plan, *},
+    super::{
+        expression::{Lane as Move, Trail, LIFE},
+        mpe::{Channels, Resolver, Spreader, Use, Zone, Zones},
+        notefx::Plan,
+        *,
+    },
     song::{self, Body, Builder, Clock, Goal, Line, Pace, Piece, Song, Strip, Tone},
     Report,
 };
@@ -32,6 +37,8 @@ pub struct Music {
     pub tracks: Vec<Track>,
     /// Tempo, meter and sections of the file, if they were asked for.
     pub time: Option<(u32, u8, Vec<Marker>)>,
+    /// Its named places, where the tempo map that is used has them.
+    pub cues: Vec<range::Flag>,
     pub report: Report,
 }
 
@@ -64,11 +71,40 @@ fn norm(goal: Goal, v: u8) -> f64 {
     }
 }
 
+/// Lanes of a note that MIDI has messages for.
+const LANES: [Move; 3] = [Move::Pitch, Move::Pressure, Move::Timbre];
+/// A note that sounds.
+struct Held {
+    tone: Tone,
+    /// How far the pitch was bent at its start, in cents.
+    bent: f64,
+    /// Only the pedal still holds it.
+    pedal: bool,
+    trails: [Trail; 3],
+}
+impl Held {
+    fn push(&mut self, at: f64, k: usize, value: i16) {
+        // In ticks of a sequence, which is what a trail counts in.
+        let since = ((at - self.tone.at) * f64::from(PPQ)).round().max(0.) as u32;
+        self.trails[k].push(since, value);
+    }
+    fn finish(mut self, at: f64) -> Tone {
+        self.tone.len = (at - self.tone.at).max(1e-3);
+        let len = (self.tone.len * f64::from(PPQ)).round() as u32;
+        let e = &mut self.tone.expression;
+        for (lane, trail) in LANES.into_iter().zip(&self.trails) {
+            let points = trail.curve(lane, len);
+            // Two cents are not heard, and the rest comes in 127 steps.
+            if !points.is_empty() && !song::follows_line(e, lane, &points, 5.) {
+                e.curves = e.curves.with(lane, points);
+            }
+        }
+        self.tone
+    }
+}
 struct Channel {
     tones: Vec<Tone>,
-    /// Notes that sound: how far the pitch was bent at their start, and
-    /// whether only the pedal still holds them.
-    held: Vec<(Tone, f64, bool)>,
+    held: Vec<Held>,
     pedal: bool,
     /// In cents.
     bend: f64,
@@ -76,6 +112,8 @@ struct Channel {
     /// Registered parameter that data entry changes.
     rpn: (u8, u8),
     timbre: u8,
+    /// Thousandths, of the whole channel.
+    pressure: i16,
     program: Option<u8>,
     moves: BTreeMap<u8, Vec<(f64, u8)>>,
 }
@@ -89,22 +127,34 @@ impl Default for Channel {
             range: 200.,
             rpn: (127, 127),
             timbre: 64,
+            pressure: 0,
             program: None,
             moves: BTreeMap::new(),
         }
     }
 }
 impl Channel {
-    fn release(&mut self, at: f64, mut done: impl FnMut(&(Tone, f64, bool)) -> bool) {
-        let tones = &mut self.tones;
-        self.held.retain_mut(|h| {
-            let end = done(h);
-            if end {
-                h.0.len = (at - h.0.at).max(1e-3);
-                tones.push(h.0.clone());
+    fn release(&mut self, at: f64, mut done: impl FnMut(&Held) -> bool) {
+        for h in std::mem::take(&mut self.held) {
+            match done(&h) {
+                true => self.tones.push(h.finish(at)),
+                false => self.held.push(h),
             }
-            !end
-        });
+        }
+    }
+    /// A lane of every note on the channel, or of one key.
+    fn all(&mut self, at: f64, key: Option<u8>, k: usize, value: i16) {
+        let mine = |h: &&mut Held| key.is_none_or(|key| key == h.tone.key);
+        let held = self.held.iter_mut().filter(mine);
+        held.for_each(|h| h.push(at, k, value));
+    }
+    /// Notes that began on another channel of the same zone.
+    fn join(&mut self, mut other: Self) {
+        self.tones.append(&mut other.tones);
+        self.program = self.program.or(other.program);
+        for (n, moves) in other.moves {
+            self.moves.entry(n).or_insert(moves);
+        }
     }
 }
 
@@ -112,7 +162,108 @@ struct Parsed {
     song: Song,
     report: Report,
 }
-fn parse(path: &Path, split: Split) -> Result<Parsed> {
+/// How a track of the file uses its channels. Tracks can say so themselves, or
+/// one ahead of them does for all.
+fn zones_of(track: &[TrackEvent]) -> (Zones, bool) {
+    let mut r = Resolver::new(Zones::default());
+    let mut notes = false;
+    for e in track {
+        if let TrackEventKind::Midi { channel, message } = e.kind {
+            notes |= matches!(message, MidiMessage::NoteOn { .. });
+            if let Some(m) = live(channel.as_int(), message) {
+                r.feed(m, |_| {});
+            }
+        }
+    }
+    let zones = match r.announced && r.zones.valid() {
+        true => r.zones,
+        false => Zones::default(),
+    };
+    (zones, notes)
+}
+/// Many programs write notes on channels of their own without saying so. They
+/// are told by a track whose notes take turns on several channels, one at a
+/// time on each and none on the first, and that move by themselves.
+fn looks_zoned(track: &[TrackEvent]) -> bool {
+    let (mut held, mut used, mut moved) = ([0i32; 16], [0u32; 16], [false; 16]);
+    let mut programs = BTreeSet::new();
+    for e in track {
+        let TrackEventKind::Midi { channel, message } = e.kind else {
+            continue;
+        };
+        let c = usize::from(channel.as_int());
+        match message {
+            MidiMessage::NoteOn { vel, .. } if vel.as_int() > 0 => {
+                held[c] += 1;
+                used[c] += 1;
+                if held[c] > 1 {
+                    return false;
+                }
+            }
+            MidiMessage::NoteOn { .. } | MidiMessage::NoteOff { .. } => {
+                held[c] = (held[c] - 1).max(0);
+            }
+            MidiMessage::PitchBend { .. } | MidiMessage::ChannelAftertouch { .. } => {
+                moved[c] = true;
+            }
+            MidiMessage::Controller { controller, .. } if controller.as_int() == 74 => {
+                moved[c] = true;
+            }
+            MidiMessage::ProgramChange { .. } => {
+                programs.insert(c);
+            }
+            _ => {}
+        }
+    }
+    let count = |f: &dyn Fn(usize) -> bool| (0..16).filter(|c| f(*c)).count();
+    used[0] == 0
+        && count(&|c| used[c] > 0) >= 3
+        && count(&|c| used[c] > 0 && moved[c]) >= 2
+        && programs.iter().all(|c| used[*c] == 0)
+}
+/// Channel messages in the form that ports have them.
+fn live(channel: u8, message: MidiMessage) -> Option<LiveMidi> {
+    Some(match message {
+        MidiMessage::NoteOn { key, vel } => LiveMidi::On {
+            channel,
+            key: key.as_int(),
+            velocity: vel.as_int(),
+        },
+        MidiMessage::NoteOff { key, .. } => LiveMidi::Off {
+            channel,
+            key: key.as_int(),
+        },
+        MidiMessage::PitchBend { bend } => LiveMidi::Bend {
+            channel,
+            value: bend.as_int(),
+        },
+        MidiMessage::Aftertouch { key, vel } => LiveMidi::Pressure {
+            channel,
+            key: Some(key.as_int()),
+            value: vel.as_int(),
+        },
+        MidiMessage::ChannelAftertouch { vel } => LiveMidi::Pressure {
+            channel,
+            key: None,
+            value: vel.as_int(),
+        },
+        MidiMessage::Controller { controller, value } => LiveMidi::Control {
+            channel,
+            control: controller.as_int(),
+            value: value.as_int(),
+        },
+        MidiMessage::ProgramChange { .. } => return None,
+    })
+}
+/// The marker that `write` leaves where a section changes nothing.
+fn is_section(name: &str) -> bool {
+    let n = name.strip_prefix(SECTION);
+    n.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+const SECTION: &str = "Section ";
+
+/// `zones` takes the place of what the file says about its channels.
+fn parse(path: &Path, split: Split, zones: Option<Zones>) -> Result<Parsed> {
     ensure!(path.is_file(), "Select a regular MIDI file");
     let mut data = Vec::new();
     File::open(path)?
@@ -142,7 +293,27 @@ fn parse(path: &Path, split: Split) -> Result<Parsed> {
     let mut count = 0;
     let mut end = 0f64;
     let mut strips: Vec<(String, u8, Channel)> = vec![];
+    // Zones that a track without notes sets up for those after it.
+    let mut shared = Zones::default();
     for track in &file.tracks {
+        let (own, notes) = zones_of(track);
+        if !notes && !own.plain() {
+            shared = own;
+        }
+        let mut resolver = Resolver::new(match zones {
+            Some(z) => z,
+            None if !own.plain() => own,
+            None if !shared.plain() => shared,
+            None if looks_zoned(track) => {
+                report.rough(
+                    "Notes with channels of their own were read as MPE that bends 48 semitones. \
+                     \"Read as MPE\" on the MIDI ports page can change that",
+                );
+                Zones::mpe()
+            }
+            None => Zones::default(),
+        });
+        let zoned = resolver.zones;
         let mut raw = 0u64;
         let mut name = String::new();
         let mut channels: BTreeMap<u8, Channel> = BTreeMap::new();
@@ -166,6 +337,9 @@ fn parse(path: &Path, split: Split) -> Result<Parsed> {
                 TrackEventKind::Meta(MetaMessage::TimeSignature(n, d, _, _)) => {
                     song.meter.push((at, n.max(1).into(), 1 << d.min(7)));
                 }
+                TrackEventKind::Meta(MetaMessage::CuePoint(b)) if is_section(&text(b)) => {
+                    song.breaks.push(at);
+                }
                 TrackEventKind::Meta(MetaMessage::Marker(b) | MetaMessage::CuePoint(b)) => {
                     song.cues.push((at, text(b)));
                 }
@@ -175,8 +349,29 @@ fn parse(path: &Path, split: Split) -> Result<Parsed> {
                 }
                 TrackEventKind::Midi { channel, message } => {
                     let number = channel.as_int();
-                    let c = channels.entry(number).or_default();
-                    message_in(c, number, at, message, &mut report);
+                    if let MidiMessage::NoteOff { vel, .. } = message {
+                        if !matches!(vel.as_int(), 0 | 64) {
+                            report.lost("Release velocities of notes");
+                        }
+                    }
+                    if let MidiMessage::ProgramChange { program } = message {
+                        let c = channels.entry(number).or_default();
+                        let program = program.as_int();
+                        if c.program.is_some_and(|p| p != program) {
+                            report.lost("Program changes after the first of a channel");
+                        } else {
+                            c.program = Some(program);
+                        }
+                    }
+                    if let Some(m) = live(number, message) {
+                        // Zones have been read already, or were chosen.
+                        resolver.feed(m, |m| {
+                            let c = channels.entry(m.channel() & 15).or_default();
+                            message_in(c, at, m, &mut report);
+                        });
+                        resolver.zones.lower = zoned.lower.and(resolver.zones.lower);
+                        resolver.zones.upper = zoned.upper.and(resolver.zones.upper);
+                    }
                     count += usize::from(matches!(message, MidiMessage::NoteOn { .. }));
                     ensure!(count <= MAX_TONES, "This MIDI file has too many notes");
                     end = end.max(at);
@@ -185,6 +380,23 @@ fn parse(path: &Path, split: Split) -> Result<Parsed> {
             }
         }
         let last = raw as f64 / ticks;
+        // All channels of a zone play one part.
+        for upper in [false, true] {
+            let mine =
+                |c: &u8| [Use::Master(upper), Use::Member(upper)].contains(&zoned.channel(*c));
+            let list: Vec<u8> = channels.keys().copied().filter(mine).collect();
+            let mut whole = Channel::default();
+            for number in &list {
+                let mut c = channels.remove(number).unwrap_or_default();
+                c.release(last, |_| true);
+                c.tones.iter_mut().for_each(|t| t.channel = 0);
+                whole.join(c);
+            }
+            if !list.is_empty() {
+                // The part goes by its master, which never plays drums.
+                channels.insert(if upper { 15 } else { 0 }, whole);
+            }
+        }
         let many = channels
             .values()
             .filter(|c| !c.tones.is_empty() || !c.held.is_empty());
@@ -267,92 +479,97 @@ fn parse(path: &Path, split: Split) -> Result<Parsed> {
     }
     Ok(Parsed { song, report })
 }
-fn message_in(c: &mut Channel, number: u8, at: f64, message: MidiMessage, report: &mut Report) {
-    match message {
-        MidiMessage::NoteOn { key, vel } if vel.as_int() > 0 => {
-            let key = key.as_int();
+/// `m` comes from a resolver, so the notes of a zone hear of their own
+/// movements one by one.
+fn message_in(c: &mut Channel, at: f64, m: LiveMidi, report: &mut Report) {
+    let side = |v: u8| ((i32::from(v) - 64) * 100 / 63).clamp(-100, 100) as i8;
+    let fine = |v: u8| Move::Timbre.fit((f32::from(v) - 64.) / 63. * 1000.);
+    let share = |v: u8| (i32::from(v.min(127)) * 1000 / 127) as i16;
+    match m {
+        LiveMidi::On {
+            channel,
+            key,
+            velocity: velocity @ 1..,
+        } => {
             // The same key again ends what the pedal held of it.
-            c.release(at, |h| h.2 && h.0.key == key);
-            c.held.push((
-                Tone {
+            c.release(at, |h| h.pedal && h.tone.key == key);
+            let mut h = Held {
+                tone: Tone {
                     at,
                     len: 0.,
                     key,
-                    velocity: vel.as_int(),
-                    channel: number,
+                    velocity,
+                    channel: channel & 15,
                     expression: sequence::Expression {
                         cents: c.bend.round().clamp(-200., 200.) as i16,
-                        timbre: ((i32::from(c.timbre) - 64) * 100 / 63).clamp(-100, 100) as i8,
+                        timbre: side(c.timbre),
                         ..Default::default()
                     },
                     ops: Default::default(),
                 },
-                c.bend,
-                false,
-            ));
-            if c.bend.abs() > 200. {
-                report.rough("Notes that start bent by more than two semitones start closer");
-            }
-        }
-        MidiMessage::NoteOff { key, .. } | MidiMessage::NoteOn { key, .. } => {
-            let key = key.as_int();
-            if let MidiMessage::NoteOff { vel, .. } = message {
-                if !matches!(vel.as_int(), 0 | 64) {
-                    report.lost("Release velocities of notes");
+                bent: c.bend,
+                pedal: false,
+                trails: Default::default(),
+            };
+            let lanes = [Move::Pitch.fit(c.bend as f32), c.pressure, fine(c.timbre)];
+            for (k, value) in lanes.into_iter().enumerate() {
+                if value != 0 {
+                    h.push(at, k, value);
                 }
             }
-            let found = c.held.iter().position(|h| !h.2 && h.0.key == key);
+            c.held.push(h);
+        }
+        LiveMidi::Off { key, .. } | LiveMidi::On { key, .. } => {
+            let found = c.held.iter().position(|h| !h.pedal && h.tone.key == key);
             if let Some(i) = found {
                 if c.pedal {
-                    c.held[i].2 = true;
+                    c.held[i].pedal = true;
                 } else {
-                    let mut n = 0;
-                    c.release(at, |_| {
-                        n += 1;
-                        n == i + 1
-                    });
+                    let h = c.held.remove(i);
+                    c.tones.push(h.finish(at));
                 }
             }
         }
-        MidiMessage::PitchBend { bend } => {
-            c.bend = f64::from(bend.as_int()) / 8192. * c.range;
-            for (tone, from, _) in &mut c.held {
-                let slide = c.bend - *from;
-                if slide.abs() > 1200. {
-                    report.rough("Slides of more than an octave end sooner");
-                }
-                tone.expression.slide = slide.round().clamp(-1200., 1200.) as i16;
+        LiveMidi::Bend { value, .. } => {
+            c.bend = f64::from(value) / 8192. * c.range;
+            for h in &mut c.held {
+                let slide = (c.bend - h.bent).round().clamp(-1200., 1200.);
+                h.tone.expression.slide = slide as i16;
+            }
+            c.all(at, None, 0, Move::Pitch.fit(c.bend as f32));
+        }
+        LiveMidi::Pressure { key, value, .. } => {
+            if key.is_none() {
+                c.pressure = share(value);
+            }
+            let v = (i32::from(value) * 100 / 127) as i8;
+            let mine = |h: &&mut Held| key.is_none_or(|key| key == h.tone.key);
+            let held = c.held.iter_mut().filter(mine);
+            held.for_each(|h| h.tone.expression.touch = v);
+            c.all(at, key, 1, share(value));
+        }
+        LiveMidi::Express {
+            key, lane, value, ..
+        } => {
+            if let Some(k) = LANES.iter().position(|l| *l == lane) {
+                c.all(at, Some(key), k, value);
             }
         }
-        MidiMessage::Aftertouch { key, vel } => {
-            let v = (i32::from(vel.as_int()) * 100 / 127) as i8;
-            let key = key.as_int();
-            let mine = c.held.iter_mut().filter(|h| h.0.key == key);
-            mine.for_each(|h| h.0.expression.touch = v);
-        }
-        MidiMessage::ChannelAftertouch { vel } => {
-            let v = (i32::from(vel.as_int()) * 100 / 127) as i8;
-            c.held.iter_mut().for_each(|h| h.0.expression.touch = v);
-        }
-        MidiMessage::ProgramChange { program } => {
-            let program = program.as_int();
-            if c.program.is_some_and(|p| p != program) {
-                report.lost("Program changes after the first of a channel");
-            } else {
-                c.program = Some(program);
-            }
-        }
-        MidiMessage::Controller { controller, value } => {
-            let value = value.as_int();
-            match controller.as_int() {
+        LiveMidi::Control { control, value, .. } => {
+            match control {
                 64 => {
                     c.pedal = value >= 64;
                     if !c.pedal {
-                        c.release(at, |h| h.2);
+                        c.release(at, |h| h.pedal);
                     }
                 }
                 120 | 123 => c.release(at, |_| true),
-                121 => (c.pedal, c.bend) = (false, 0.),
+                121 => {
+                    (c.pedal, c.bend, c.pressure) = (false, 0., 0);
+                    c.release(at, |h| h.pedal);
+                    c.all(at, None, 0, 0);
+                    c.all(at, None, 1, 0);
+                }
                 101 => c.rpn.0 = value,
                 100 => c.rpn.1 = value,
                 98 | 99 => c.rpn = (127, 127),
@@ -363,10 +580,10 @@ fn message_in(c: &mut Channel, number: u8, at: f64, message: MidiMessage, report
                 6 | 38 | 96 | 97 => {}
                 74 => {
                     c.timbre = value;
-                    let v = ((i32::from(value) - 64) * 100 / 63).clamp(-100, 100) as i8;
-                    // Notes here keep one brightness, the one they begin with.
-                    let new = c.held.iter_mut().filter(|h| at - h.0.at < 0.02);
-                    new.for_each(|h| h.0.expression.timbre = v);
+                    // The brightness that a note begins with.
+                    let new = c.held.iter_mut().filter(|h| at - h.tone.at < 0.02);
+                    new.for_each(|h| h.tone.expression.timbre = side(value));
+                    c.all(at, None, 2, fine(value));
                 }
                 0 | 32 => {}
                 n if goal(n).is_some() => c.moves.entry(n).or_default().push((at, value)),
@@ -398,7 +615,18 @@ pub fn read(
     split: Split,
     progress: &Progress,
 ) -> Result<Music> {
-    let Parsed { song, mut report } = parse(path, split)?;
+    read_as(path, s, tempo, split, None, progress)
+}
+/// The same, with these zones in place of whatever the file says.
+pub fn read_as(
+    path: &Path,
+    s: &Session,
+    tempo: bool,
+    split: Split,
+    zones: Option<Zones>,
+    progress: &Progress,
+) -> Result<Music> {
+    let Parsed { song, mut report } = parse(path, split, zones)?;
     let mut base = Session {
         bpm: s.bpm,
         meter: s.meter,
@@ -420,7 +648,9 @@ pub fn read(
         if song.meter.iter().any(|m| (m.1, m.2) != (s.meter.into(), 4)) {
             report.lost("Time signatures of the file");
         }
-        Clock::of(s)
+        let clock = Clock::of(s);
+        song::flags(&mut base, &song, &clock, &mut report);
+        clock
     };
     let mut none = |_: &str| bail!("MIDI files hold no audio");
     Builder {
@@ -435,11 +665,18 @@ pub fn read(
     base.tracks.iter_mut().for_each(|t| t.lane.slots = None);
     let notes = base.tracks.iter().flat_map(|t| &t.lane.sequence);
     let notes: usize = notes.map(|q| q.notes.len()).sum();
-    report.kept(format!("{} tracks with {notes} notes", base.tracks.len()));
+    let mut held = format!("{} tracks with {notes} notes", base.tracks.len());
+    match base.cues.len() {
+        0 => {}
+        1 => held += " and 1 marker",
+        n => held += &format!(" and {n} markers"),
+    }
+    report.kept(held);
     report.sort();
     Ok(Music {
         time: tempo.then(|| (base.bpm, base.meter, base.markers.clone())),
         tracks: base.tracks,
+        cues: base.cues,
         report,
     })
 }
@@ -449,9 +686,9 @@ pub fn read(
 /// Events of one track with their place in ticks. Releases come before
 /// attacks, and settings before both.
 #[derive(Default)]
-struct Events<'a>(Vec<(u64, u8, TrackEventKind<'a>)>);
+struct Events<'a>(Vec<(u64, u32, TrackEventKind<'a>)>);
 impl<'a> Events<'a> {
-    fn midi(&mut self, at: u64, order: u8, channel: u8, message: MidiMessage) {
+    fn midi(&mut self, at: u64, order: u32, channel: u8, message: MidiMessage) {
         self.0.push((
             at,
             order,
@@ -484,10 +721,21 @@ impl<'a> Events<'a> {
 }
 /// A note as it is heard: start and end frame, key and velocity.
 type Heard = (u64, u64, u8, u8);
+/// The same with what it does meanwhile, and the frames over which that lasts.
+struct Sung {
+    note: Heard,
+    expression: sequence::Expression,
+    from: u64,
+    life: u64,
+}
 
 /// The notes of a track's arrangement. With `effects`, chance, repeats, note
 /// effects and groove are played, and otherwise the notes are as written.
+#[cfg(test)]
 fn heard(s: &Session, t: &Track, effects: bool) -> Result<Vec<Heard>> {
+    Ok(sung(s, t, effects)?.into_iter().map(|n| n.note).collect())
+}
+fn sung(s: &Session, t: &Track, effects: bool) -> Result<Vec<Sung>> {
     const SHIFT: u64 = 1 << 40;
     let mut seq = t.sequence()?;
     if !effects {
@@ -499,18 +747,24 @@ fn heard(s: &Session, t: &Track, effects: bool) -> Result<Vec<Heard>> {
         true => Plan::of(s, t, sections.clone()).unwrap_or_else(written),
         false => written(),
     };
-    let mut out: Vec<Heard> = vec![];
+    let mut out: Vec<Sung> = vec![];
     for part in Plan::parts(&t.lane.clips).iter().filter(|p| !p.silent) {
         let span = part.span(SHIFT);
         let (begin, end) = (part.begin + SHIFT, part.end + SHIFT);
         let mut pass = plan.pass(span);
-        let mut held: BTreeMap<u64, Heard> = BTreeMap::new();
+        let mut held: BTreeMap<u64, Sung> = BTreeMap::new();
         let mut take = |cue: notefx::Cue| {
             let at = cue.frame.max(begin);
             if cue.on {
-                held.insert(cue.id, (at, u64::MAX, cue.key, cue.velocity));
+                let note = Sung {
+                    note: (at, u64::MAX, cue.key, cue.velocity),
+                    expression: cue.expression,
+                    from: cue.frame,
+                    life: cue.glide.max(1),
+                };
+                held.insert(cue.id, note);
             } else if let Some(mut n) = held.remove(&cue.id) {
-                n.1 = at;
+                n.note.1 = at;
                 out.push(n);
             }
         };
@@ -520,21 +774,95 @@ fn heard(s: &Session, t: &Track, effects: bool) -> Result<Vec<Heard>> {
         }
         pass.advance(end + plan.tail(), &mut take);
         let rest = std::mem::take(&mut held);
-        out.extend(
-            rest.into_values()
-                .map(|n| (n.0, end.max(n.0 + 1), n.2, n.3)),
-        );
+        out.extend(rest.into_values().map(|mut n| {
+            n.note.1 = end.max(n.note.0 + 1);
+            n
+        }));
     }
     for n in &mut out {
-        n.0 -= SHIFT;
-        n.1 = (n.1 - SHIFT).max(n.0 + 1);
+        let (on, off) = (n.note.0 - SHIFT, n.note.1 - SHIFT);
+        (n.note.0, n.note.1) = (on, off.max(on + 1));
+        // It may have begun ahead of the song, where a clip cuts it.
+        n.from = n.from.wrapping_sub(SHIFT);
     }
-    out.sort_unstable();
+    out.sort_by_key(|n| n.note);
     Ok(out)
 }
 
-/// Write every track of notes, with tempo, meter, names, programs, levels and
-/// pan. An existing file is kept.
+/// The notes of a part that moves its notes one by one, spread over a zone.
+/// Frames between two values of a curve: 5 ms, as fine as the older writer.
+fn spread(e: &mut Events, notes: &[Sung], zone: Zone, tick: impl Fn(u64) -> u64, port: Option<u8>) {
+    const STEP: u64 = 240;
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Step {
+        Off(u8),
+        Move(u8, Move, i16),
+        On(usize),
+    }
+    if let Some(port) = port {
+        // Zones of several parts would share the channels of one port.
+        e.meta(0, MetaMessage::MidiPort(port.into()));
+    }
+    let mut spread = Spreader::new(Channels::Spread { upper: false, zone });
+    let mut bytes = vec![];
+    spread.setup(&mut bytes);
+    let mut order = 0;
+    let mut emit = |e: &mut Events, at: u64, bytes: &mut Vec<u8>| {
+        for message in midi::messages(bytes) {
+            // Everything in the order in which it was said.
+            order += 1;
+            e.0.push((at, 1 + order, message));
+        }
+        bytes.clear();
+    };
+    emit(e, 0, &mut bytes);
+    let mut steps: Vec<(u64, Step)> = vec![];
+    for (i, n) in notes.iter().enumerate() {
+        let (on, off, key, _) = n.note;
+        // The same key again ends the one before.
+        let next = notes[i + 1..].iter().find(|x| x.note.2 == key);
+        let off = off.min(next.map_or(u64::MAX, |x| x.note.0));
+        let (a, b) = (tick(on), tick(off).max(tick(on) + 1));
+        steps.push((a, Step::On(i)));
+        steps.push((b, Step::Off(key)));
+        for lane in LANES {
+            let mut last = lane.fit(value(n, lane, on));
+            for at in (on + STEP..off).step_by(STEP as usize) {
+                let v = lane.fit(value(n, lane, at));
+                if v != last && (a + 1..b).contains(&tick(at)) {
+                    steps.push((tick(at), Step::Move(key, lane, v)));
+                    last = v;
+                }
+            }
+        }
+    }
+    steps.sort_unstable();
+    for (at, step) in steps {
+        match step {
+            Step::Off(key) => spread.off(key, &mut bytes),
+            Step::Move(key, lane, v) => spread.express(key, lane, v, &mut bytes),
+            Step::On(i) => {
+                let n = &notes[i];
+                let start = LANES.map(|l| (l, l.fit(value(n, l, n.note.0))));
+                spread.on(n.note.2, n.note.3, &start, &mut bytes);
+            }
+        }
+        emit(e, at, &mut bytes);
+    }
+}
+/// What a note does in a lane at a frame.
+fn value(n: &Sung, lane: Move, at: u64) -> f32 {
+    let since = at.wrapping_sub(n.from) as f64;
+    n.expression.at(lane, since / n.life as f64)
+}
+/// Whether a lane leaves its rest anywhere.
+fn moves_in(e: &sequence::Expression, lane: Move) -> bool {
+    e.points(lane).iter().any(|p| p.1 != lane.rest())
+}
+
+/// Write every track of notes, with tempo, meter, markers, names, programs,
+/// levels and pan. Parts with notes that bend, or change pressure or timbre,
+/// use MPE. An existing file is kept.
 pub fn write(
     s: &Session,
     title: &str,
@@ -552,7 +880,7 @@ pub fn write(
     let mut lead = Events::default();
     lead.meta(0, MetaMessage::TrackName(title.as_bytes()));
     let names: Vec<String> = (0..map.len())
-        .map(|i| format!("Section {}", i + 1))
+        .map(|i| format!("{SECTION}{}", i + 1))
         .collect();
     for (i, x) in map.iter().enumerate() {
         let at = (x.beats * TICKS).round() as u64;
@@ -565,22 +893,35 @@ pub fn write(
             lead.meta(at, MetaMessage::TimeSignature(x.meter, 2, 24, 8));
         }
         if old == Some((x.bpm, x.meter)) {
-            lead.meta(at, MetaMessage::Marker(names[i].as_bytes()));
+            lead.meta(at, MetaMessage::CuePoint(names[i].as_bytes()));
         }
     }
+    for f in &s.cues {
+        lead.meta(tick(f.frame), MetaMessage::Marker(f.name.as_bytes()));
+    }
+    let end = end.max(s.cues.last().map_or(0, |f| tick(f.frame)));
     let header = Header::new(Format::Parallel, Timing::Metrical((TICKS as u16).into()));
     let mut file = Smf::new(header);
     file.tracks.push(lead.finish(end));
     let mut next = 0u8;
     let mut rich = BTreeSet::new();
+    let (mut parts, mut zoned) = (0, 0u8);
     for t in &s.tracks {
         let Ok(seq) = t.sequence() else { continue };
-        let notes = heard(s, t, effects)?;
+        let notes = sung(s, t, effects)?;
         if notes.is_empty() {
             continue;
         }
-        let channel = if seq.percussive() {
+        parts += 1;
+        let drums = seq.percussive();
+        let has = |lane| notes.iter().any(|n| moves_in(&n.expression, lane));
+        // Drums keep their channel, where only pressure belongs to a key.
+        let zone = !drums && LANES.into_iter().any(has);
+        let channel = if drums {
             9
+        } else if zone {
+            // The master of the zone.
+            0
         } else {
             // Channel 10 belongs to drums.
             let c = next % 15;
@@ -620,7 +961,21 @@ pub fn write(
         if l.volume > 1. {
             report.rough("Levels above unity are written as the loudest MIDI has");
         }
-        for (on, off, key, velocity) in &notes {
+        if zone {
+            let pitches = notes.iter().flat_map(|n| n.expression.points(Move::Pitch));
+            let far = pitches.map(|p| p.1.unsigned_abs()).max().unwrap_or(0);
+            let bend = if far > 4800 { 96 } else { 48 };
+            let zone = Zone {
+                bend,
+                ..Zone::default()
+            };
+            zoned = zoned.saturating_add(1);
+            // Port 1 is for the parts with a channel each.
+            let port = Some(zoned.min(127)).filter(|_| s.tracks.len() > 1);
+            spread(&mut e, &notes, zone, tick, port);
+        }
+        for n in notes.iter().filter(|_| !zone) {
+            let (on, off, key, velocity) = &n.note;
             let (a, b) = (tick(*on), tick(*off).max(tick(*on) + 1));
             let key = (*key).into();
             let vel = (*velocity).clamp(1, 127).into();
@@ -634,18 +989,40 @@ pub fn write(
                     vel: 64.into(),
                 },
             );
+            if drums && moves_in(&n.expression, Move::Pressure) {
+                let mut last = 0;
+                for at in (*on..*off).step_by(240) {
+                    let v = (value(n, Move::Pressure, at) * 127. / 1000.) as u8;
+                    if v != last {
+                        let vel = v.min(127).into();
+                        e.midi(tick(at), 4, channel, MidiMessage::Aftertouch { key, vel });
+                        last = v;
+                    }
+                }
+            }
         }
-        if seq.notes.iter().any(|n| n.expression != Default::default()) {
-            rich.insert(l.name.clone());
+        let mut left = vec![Move::Gain, Move::Pan];
+        if drums {
+            left.extend([Move::Pitch, Move::Timbre]);
         }
-        let last = notes.iter().map(|n| tick(n.1)).max().unwrap_or(0);
+        left.retain(|l| has(*l));
+        if !left.is_empty() {
+            let names: Vec<_> = left.iter().map(|l| l.name().to_lowercase()).collect();
+            rich.insert((l.name.clone(), names.join(" and ")));
+        }
+        let last = notes.iter().map(|n| tick(n.note.1)).max().unwrap_or(0);
         file.tracks.push(e.finish(end.max(last)));
     }
-    let count = file.tracks.len() - 1;
+    let count = parts;
     ensure!(count > 0, "Add notes before exporting MIDI");
-    for name in rich {
+    for (name, lanes) in rich {
         report.lost(format!(
-            "Slides, pan and pressure of single notes on {name:?}"
+            "The {lanes} of single notes on {name:?}, which MIDI has no messages for"
+        ));
+    }
+    if zoned > 0 {
+        report.kept(format!(
+            "{zoned} of them with bends, pressure and timbre of single notes, as MPE"
         ));
     }
     report.kept(format!("{count} tracks of notes with tempo and meter"));

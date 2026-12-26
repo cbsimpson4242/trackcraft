@@ -51,12 +51,16 @@ impl Playback {
 }
 
 pub(super) fn render(s: &Session) -> Result<Vec<f32>> {
-    let mut graph = Graph::new(s, 0, false)?;
+    excerpt(s, 0, usize::MAX)
+}
+/// So many frames from a place on, or what there is.
+pub(crate) fn excerpt(s: &Session, from: u64, most: usize) -> Result<Vec<f32>> {
+    let mut graph = Graph::new(s, from, false)?;
     let mut pcm = vec![];
     let mut buf = [[0.; 2]; BLOCK];
     loop {
         let frames = graph.block(&mut buf)?;
-        if frames == 0 {
+        if frames == 0 || pcm.len() / 2 >= most {
             return Ok(pcm);
         }
         pcm.extend(buf[..frames].iter().flatten().copied());

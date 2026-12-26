@@ -8,6 +8,7 @@ use crate::{
     },
     session::{
         elastic::{Edit, Warp},
+        expression::{self, LIFE},
         launcher::{After, Quantum},
         level::Fade,
         stretch::{Mode, Progress},
@@ -249,8 +250,219 @@ pub fn rich() -> Result<Session> {
     )?;
     s.tracks[3].lane.plugin = Some(made);
     s.tracks[3].lane.bypass = true;
+    shell(&mut s)?;
     super::super::song::check(&s)?;
     Ok(s)
+}
+/// Folders, markers, curves of notes and what else came with the shell, as far
+/// as the format has words for it.
+fn shell(s: &mut Session) -> Result<()> {
+    use expression::Lane as Move;
+    // Bass and chords in a folder, the chords in one without a bus inside it.
+    let (band, _) = s.fold_tracks(&[1, 2], "Band & <friends>")?;
+    let (keys, _) = s.fold_tracks(&[2], "Keys")?;
+    s.take_bus(keys)?;
+    let f = s.folder_mut(band).context("no folder")?;
+    (f.folded, f.look.color) = (true, 5);
+    let bus = f.bus;
+    let b = s.routing.index(bus).context("no bus")?;
+    s.routing.buses[b].gain = 0.77;
+    s.routing.buses[b].name = "Band bus".into();
+    s.routing.buses[b].effects = sound::Patch::preset(1);
+    // Nothing lies in this one yet.
+    s.add_folder(
+        "Later",
+        folders::Place {
+            folder: 0,
+            index: 5,
+        },
+    )?;
+    // The kick is heard with the band, but does not lie there.
+    s.tracks[0].lane.look.color = 9;
+    s.tracks[4].lane.look.height = 150;
+    s.add_flag(0, "Intro")?;
+    s.add_flag(100_001, "Größe <2> & more")?;
+    s.add_flag(400_000, "")?;
+    // A section that changes nothing, but begins a bar.
+    s.timing(Marker {
+        frame: 420_000,
+        bpm: 140,
+        meter: 4,
+    })?;
+    (s.info.author, s.info.comments) = ("Someone".into(), "Two\nlines".into());
+    let q = s.tracks[5].lane.sequence.as_mut().context("no notes")?;
+    let e = &mut q.notes[0].expression;
+    e.draw(Move::Pitch, vec![(0, 0), (20_000, 200), (40_001, -4_800)]);
+    e.draw(Move::Pressure, vec![(0, 0), (30_000, 1_000), (LIFE, 250)]);
+    e.draw(Move::Gain, vec![(0, 1_500)]);
+    let e = &mut q.notes[1].expression;
+    e.draw(Move::Timbre, vec![(7, -1_000), (LIFE, 1_000)]);
+    e.draw(Move::Pan, vec![(0, 5), (11, -5), (12, 999)]);
+    q.tidy();
+    Ok(())
+}
+/// The same with everything that only TrackCraft knows.
+pub fn richest() -> Result<Session> {
+    use control::{Book, Goal as To, Mapping, Page, Signal, Slot, Source};
+    let mut s = rich()?;
+    s.info.title = "Another name".into();
+    (s.bus_gain, s.extra_groups) = (0.9, vec![0.3, 0.55, 0.4]);
+    let page = |param: Param| {
+        let mut p = Page {
+            name: "Mine".into(),
+            ..Page::default()
+        };
+        p.slots[3] = Some(Slot {
+            name: "Knob".into(),
+            param,
+        });
+        Book(vec![p])
+    };
+    let from = |n| Source {
+        port: "Keys:0".into(),
+        channel: Some(2),
+        signal: Signal::Cc(n),
+    };
+    let id = s.tracks[0].lane.routing.id;
+    let bus = s.routing.buses[0].id;
+    let mut m = Mapping::new(from(1), To::Track(id, Param::Volume));
+    (m.low, m.invert, m.label) = (0.25, true, "Kick".into());
+    s.mappings = vec![
+        m,
+        Mapping::new(from(2), To::Bus(bus, Param::Volume)),
+        Mapping::new(from(3), To::Command("transport.play".into())),
+    ];
+    // An instrument outside, with a controller that moves.
+    let l = &mut s.tracks[6].lane;
+    l.midi.input.port = Some("Pads:1".into());
+    l.midi.output = Some(control::Output {
+        port: "Synth:0".into(),
+        channel: 4,
+        members: 5,
+        program: Some(9),
+        controls: vec![(74, 10), (71, 64)],
+        remotes: page(Param::Control(74)),
+        ..control::Output::default()
+    });
+    l.curves.push(Curve {
+        param: Param::Control(74),
+        label: String::new(),
+        points: vec![
+            Point::new(0, 0.5, Shape::Linear),
+            Point::new(9_000, 1., Shape::Hold),
+        ],
+    });
+    // Pages of every device that can have them.
+    let insert = Param::Insert {
+        device: 9,
+        fx: Fx::Delay,
+        knob: Knob::Mix,
+    };
+    s.tracks[2].lane.chain[1].remotes = page(insert);
+    s.tracks[2].lane.sound.remotes = page(Param::Macro(1));
+    s.tracks[5].lane.modular.remotes = page(Param::Volume);
+    if let Some(p) = &mut s.tracks[3].lane.plugin {
+        p.remotes = page(Param::Volume);
+    }
+    let q = s.tracks[7].lane.sequence.as_mut().context("no notes")?;
+    q.remotes = page(Param::Instrument(Dial::Release));
+    // Every sound device, on as many tracks as that takes, one with a
+    // recording of a room.
+    let kinds: Vec<_> = sound::Kind::ALL.into_iter().collect();
+    for (i, part) in kinds.chunks(9).enumerate() {
+        let mut t = s.tracks[0].clone();
+        t.lane = Session::demo()?.tracks[0].lane.clone();
+        t.lane.clips.truncate(1);
+        t.lane.clips[0].len = 30_000;
+        t.lane.name = format!("  Devices {i} ");
+        for kind in part {
+            let mut m = sound::Module::new(*kind);
+            if *kind == sound::Kind::Convolver {
+                let pcm: Vec<f32> = (0..999).map(|i| 0.5 / (1 + i) as f32).collect();
+                // As a project file has it, which keeps 16 bits of each value.
+                let made = sound::impulse::Impulse::new("Room", &pcm)?;
+                m.impulse = Some(serde_json::from_value(serde_json::to_value(made)?)?);
+                m.params[1] = sound::impulse::FILE as f32;
+            }
+            let last = t.lane.sound.len().checked_sub(1);
+            t.lane.sound.insert(last, m)?;
+        }
+        t.lane.sound.enabled = true;
+        s.tracks.push(t);
+    }
+    // Patches old and new, one that hears the kick, one with a recording.
+    for preset in [4, 20, modular::PRESETS.len() - 1] {
+        let mut t = Session::demo()?.tracks.remove(1);
+        t.lane.name = format!("Patch {preset}");
+        t.lane.modular = modular::Patch::preset(preset);
+        t.lane.modular.enabled = true;
+        let mut n = modular::Node::new(modular::Kind::Sample);
+        let pcm: Vec<f32> = (0..2_000).map(|i| (i as f32 * 0.1).sin()).collect();
+        n.sample = Some(modular::Sample::new(&pcm, 48_000)?);
+        n.name = "Mine".into();
+        t.lane.modular.add(n)?;
+        s.tracks.push(t);
+    }
+    // No clips at all, notes that were printed, and tracks in a folder of an
+    // empty name.
+    let mut t = Session::demo()?.tracks.remove(0);
+    t.lane.name = "Empty".into();
+    t.lane.clips = vec![Clip {
+        start: 77,
+        ..Clip::blank()
+    }];
+    s.tracks.push(t);
+    let mut t = s.tracks[4].clone();
+    t.lane.name = "Printed".into();
+    t.lane.effect_print = Some(("a".into(), "b".into(), "c".into()));
+    t.lane.curves.clear();
+    let (id, _) = {
+        s.tracks.push(t);
+        let n = s.tracks.len();
+        s.fold_tracks(&[n - 2, n - 1], "")?
+    };
+    s.folder_mut(id).context("no folder")?.look.height = 75;
+    super::super::song::check(&s)?;
+    Ok(s)
+}
+/// The sound of a project with everything in it. Without optimization that
+/// takes minutes, so only two places are heard there.
+fn part(s: &Session) -> Result<Vec<f32>> {
+    use crate::audio::tests::excerpt;
+    if !cfg!(debug_assertions) {
+        return excerpt(s, 0, usize::MAX);
+    }
+    Ok([excerpt(s, 0, 12_000)?, excerpt(s, s.end() / 2, 12_000)?].concat())
+}
+/// Two projects that are the same to the last value.
+fn same(s: &Session, b: &Session) {
+    assert_eq!(s.tracks.len(), b.tracks.len());
+    for (x, y) in s.tracks.iter().zip(&b.tracks) {
+        let (a, b) = (unlabelled(&x.lane), unlabelled(&y.lane));
+        // Short, as a whole track is thousands of lines.
+        assert_eq!(a.curves, b.curves, "{}", a.name);
+        assert_eq!(a.sequence, b.sequence, "{}", a.name);
+        assert!(a.sound == b.sound && a.modular == b.modular, "{}", a.name);
+        assert!(a == b, "{}: {a:?}\n{b:?}", a.name);
+        // Audio that no clip plays any more is left behind by the format.
+        let gone = x.lane.is_blank() && x.lane.sequence.is_none();
+        assert!(gone || x.media.frames == y.media.frames, "{}", a.name);
+        let frames = |t: &Track| t.bank.iter().map(|m| m.frames).collect::<Vec<_>>();
+        assert_eq!(frames(x), frames(y));
+    }
+    assert_eq!((s.bpm, s.meter, &s.markers), (b.bpm, b.meter, &b.markers));
+    let plain = |r: &routing::Routing| {
+        let mut r = r.clone();
+        let curves = r.buses.iter_mut().flat_map(|b| &mut b.curves);
+        curves.for_each(|c| c.label.clear());
+        r
+    };
+    assert_eq!(plain(&s.routing), plain(&b.routing));
+    assert_eq!((s.master, s.quantum, s.play), (b.master, b.quantum, b.play));
+    assert_eq!(s.launcher, b.launcher);
+    assert_eq!((s.bus_gain, &s.extra_groups), (b.bus_gain, &b.extra_groups));
+    assert_eq!((&s.folders, &s.cues), (&b.folders, &b.cues));
+    assert_eq!((&s.info, &s.mappings), (&b.info, &b.mappings));
 }
 fn round(s: &Session, dir: &Path, change: impl FnOnce(&mut Vec<Entry>)) -> Result<Imported> {
     let path = dir.join("a.dawproject");
@@ -321,30 +533,62 @@ fn a_rich_project_returns_exactly() -> Result<()> {
         (back.title.as_str(), b.tracks.len()),
         ("A song", s.tracks.len())
     );
-    for (x, y) in s.tracks.iter().zip(&b.tracks) {
-        assert_eq!(unlabelled(&x.lane), unlabelled(&y.lane), "{}", x.lane.name);
-        assert_eq!(x.media.frames, y.media.frames);
-    }
-    assert_eq!((s.bpm, s.meter, &s.markers), (b.bpm, b.meter, &b.markers));
-    let mut want = s.routing.clone();
-    want.buses
-        .iter_mut()
-        .flat_map(|b| &mut b.curves)
-        .for_each(|c| c.label.clear());
-    let mut got = b.routing.clone();
-    got.buses
-        .iter_mut()
-        .flat_map(|b| &mut b.curves)
-        .for_each(|c| c.label.clear());
-    assert_eq!(want, got);
-    assert_eq!((s.master, s.quantum, s.play), (b.master, b.quantum, b.play));
-    assert_eq!(s.launcher, b.launcher);
-    assert_eq!(s.extra_groups, b.extra_groups);
+    same(&s, b);
     assert!(heard(&s, dir.path(), "a.wav")? == heard(b, dir.path(), "b.wav")?);
     // And it is a project like any other.
     let path = dir.path().join("a.tcs");
     b.save(&path, false)?;
     assert_eq!(Session::open(&path)?.tracks[4].lane, b.tracks[4].lane);
+    Ok(())
+}
+
+#[test]
+fn everything_only_trackcraft_knows_returns_exactly() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let s = richest()?;
+    let back = round(&s, dir.path(), |_| {})?;
+    assert_eq!(back.title, "A song");
+    same(&s, &back.session);
+    let sound = part(&s)?;
+    assert!(part(&back.session)? == sound);
+    // And as a folder.
+    let path = dir.path().join("folder");
+    super::super::write_folder(&s, "A song", &path, &Progress::default())?;
+    let back = super::super::open(&path, &Progress::default())?;
+    same(&s, &back.session);
+    assert!(part(&back.session)? == sound);
+    let about = std::fs::read_to_string(path.join("About this project.txt"))?;
+    for line in [
+        "\nMarkers\n  0:00.000  Intro\n",
+        "\n  Band & <friends> (folder)\n    Bass (audio",
+        "\n    Keys (folder)\n      Chords (audio",
+        "By: Someone",
+    ] {
+        assert!(about.contains(line), "{line:?} in {about}");
+    }
+    Ok(())
+}
+/// Projects of every earlier stage of the program, through a DAWproject file
+/// and through a folder.
+#[test]
+fn projects_of_every_stage_return_exactly() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for (name, file) in crate::audio::stage_tests::files()? {
+        let path = dir.path().join(name).with_extension("tcs");
+        std::fs::write(&path, file)?;
+        let s = Session::open(&path)?;
+        let back = round(&s, dir.path(), |_| {}).context(name)?.session;
+        same(&s, &back);
+        let sound = part(&s)?;
+        // The stand-in for the rendered notes of that one is not what they
+        // sound like, and a DAWproject file has the notes alone.
+        assert!(name == "exchange" || part(&back)? == sound, "{name}");
+        let folder = dir.path().join(name);
+        super::super::write_folder(&s, "x", &folder, &Progress::default())?;
+        let back = super::super::open(&folder, &Progress::default())?.session;
+        same(&s, &back);
+        assert!(part(&back)? == sound, "{name}");
+    }
     Ok(())
 }
 
@@ -451,6 +695,24 @@ fn the_format_alone_carries_the_music() -> Result<()> {
     assert_eq!(kick.sends, [send]);
     // Numbered groups are buses to everyone else.
     assert_eq!(bus("Group 2").gain, 0.55);
+    // Folders are what is nested, and mix groups are not.
+    let folder = |name: &str| b.folders.iter().find(|f| f.name == name);
+    let band = folder("Band & <friends>").context("no folder")?;
+    let keys = folder("Keys").context("no folder")?;
+    assert_eq!((b.folders.len(), band.parent), (3, 0));
+    assert_eq!((keys.parent, keys.bus, band.look.color), (band.id, 0, 5));
+    let own = b.routing.bus(band.bus).context("no bus")?;
+    assert_eq!((own.name.as_str(), own.gain), ("Band & <friends>", 0.77));
+    for (name, id) in [("Bass", band.id), ("Chords", keys.id), ("Kit", 0)] {
+        assert_eq!(find(name)?.lane.folder, id, "{name}");
+    }
+    for name in ["Bass", "Chords"] {
+        assert_eq!(find(name)?.lane.routing.output, Output::Bus(band.bus));
+    }
+    let hue = find("Kick & <Snare> \"1\"")?.lane.look.color;
+    assert_eq!(super::super::hue_rgb(hue, 0), super::super::hue_rgb(9, 0));
+    assert_eq!(b.cues, s.cues);
+    assert_eq!(b.info, s.info);
     let slot = find("FM")?.lane.slot(1).context("no slot")?;
     let cue = slot.cue();
     assert_eq!((cue.loop_len, cue.name.as_str()), (40_000, "Loop"));
@@ -602,10 +864,20 @@ fn projects_of_other_programs_are_mapped() -> Result<()> {
         ..
     } = super::super::open(&path, &Progress::default())?;
     assert_eq!((title.as_str(), s.bpm, s.meter), ("Song", 150, 3));
-    // Everything keeps to the grid of the whole tempo.
+    // Everything keeps to the grid of the whole tempo. Markers are markers,
+    // and no longer stand for sections.
     let beat = 48_000 * 60 / 150;
     let marks: Vec<_> = s.markers.iter().map(|m| (m.frame, m.bpm)).collect();
-    assert_eq!(marks, [(12 * beat, 150), (24 * beat, 75)]);
+    assert_eq!(marks, [(24 * beat, 75)]);
+    let cues: Vec<_> = s.cues.iter().map(|f| (f.frame, f.name.as_str())).collect();
+    assert_eq!(cues, [(0, "Intro"), (12 * beat, "Verse")]);
+    let f = &s.folders[0];
+    assert_eq!((s.folders.len(), f.name.as_str()), (1, "Band"));
+    assert_eq!(
+        (f.bus, s.tracks[0].lane.folder),
+        (s.routing.buses[0].id, f.id)
+    );
+    assert_eq!(s.tracks[1].lane.folder, 0);
     let names: Vec<_> = s.tracks.iter().map(|t| t.lane.name.as_str()).collect();
     assert_eq!(names, ["Lead", "Drumloop"]);
     let band = &s.routing.buses[0];
@@ -690,12 +962,207 @@ fn projects_of_other_programs_are_mapped() -> Result<()> {
         "149.6",
         "6/8",
         "Nice Synth",
-        "Intro, Verse",
+        "2 markers",
         "channelController",
     ] {
         assert!(text.contains(word), "{word} in {text}");
     }
     assert!(report.count(super::super::Fate::Dropped) >= 3);
+    Ok(())
+}
+
+/// Folders with and without a channel, a mix group beside its tracks, markers
+/// in seconds, and notes that move in every way the format knows.
+#[test]
+fn folders_groups_and_moving_notes_of_other_programs() -> Result<()> {
+    use expression::Lane as Move;
+    let note = |lines: &str| {
+        format!(
+            r#"<Note time="0" duration="2" channel="3" key="60" vel="0.5"><Lanes>{lines}</Lanes></Note>"#
+        )
+    };
+    let line = |what: &str, unit: &str, points: &[(f64, f64, &str)]| {
+        let points: String = points
+            .iter()
+            .map(|(t, v, i)| format!(r#"<RealPoint time="{t}" value="{v}" interpolation="{i}"/>"#))
+            .collect();
+        format!(r#"<Points unit="{unit}"><Target expression="{what}"/>{points}</Points>"#)
+    };
+    let (to, hold) = ("linear", "hold");
+    let moves = [
+        line(
+            "transpose",
+            "semitones",
+            &[(0., 0., to), (1., 12., to), (3., -12., to)],
+        ),
+        line(
+            "pressure",
+            "normalized",
+            &[(0., 0.2, hold), (1., 0.8, hold)],
+        ),
+        line("timbre", "normalized", &[(0.5, 0., to), (1.5, 1., to)]),
+        line(
+            "gain",
+            "decibel",
+            &[(0., 0., to), (0.5, -6.020_599_913, to), (2., 0., to)],
+        ),
+        line("pan", "percent", &[(0., 25., to)]),
+        line("formant", "semitones", &[(0., 1., to)]),
+    ]
+    .concat();
+    let lifted = line("transpose", "semitones", &[(0., 7.25, to)]);
+    let xml = format!(
+        r##"<Project version="1.0"><Application name="Another" version="1"/>
+        <Transport><Tempo unit="bpm" value="120"/></Transport>
+        <Structure>
+          <Track id="f" name="Plain folder" contentType="tracks" color="#d16f98">
+            <Track id="g" name="Inner" contentType="tracks"><Channel id="gc" role="submix" destination="m"><Volume unit="linear" value="0.5"/></Channel>
+              <Track id="a" name="A" contentType="notes"><Channel id="ac" destination="gc"/></Track>
+              <Track id="b" name="B" contentType="notes"><Channel id="bc" destination="mix"/></Track>
+            </Track>
+            <Track id="c" name="C" contentType="notes"><Channel id="cc"/></Track>
+          </Track>
+          <Track id="e" name="Nothing in it" contentType="tracks"/>
+          <Track id="x" name="Mix group" contentType="audio"><Channel id="mix" role="submix" destination="m"/></Track>
+          <Track id="z" name="Master" contentType="audio"><Channel id="m" role="master"/></Track>
+        </Structure>
+        <Arrangement><Lanes timeUnit="beats">
+          <Lanes track="a"><Clips><Clip time="0" duration="4"><Notes>{}</Notes></Clip></Clips></Lanes>
+          <Lanes track="b"><Clips><Clip time="0" duration="4"><Notes>{}</Notes></Clip></Clips></Lanes>
+          </Lanes>
+          <Markers timeUnit="seconds"><Marker time="3" name="Drop"/><Marker time="3" name="Twice"/><Marker time="1.5"/></Markers>
+        </Arrangement></Project>"##,
+        note(&moves),
+        note(&lifted)
+    );
+    let (_dir, path) = file(&xml, &[])?;
+    let got = super::super::open(&path, &Progress::default())?;
+    let s = &got.session;
+    let (outer, inner) = (&s.folders[0], &s.folders[1]);
+    assert_eq!(
+        (outer.name.as_str(), outer.bus, outer.parent),
+        ("Plain folder", 0, 0)
+    );
+    assert_eq!(super::super::hue_rgb(outer.look.color, 0), 0xD16F98);
+    assert_eq!((inner.name.as_str(), inner.parent), ("Inner", outer.id));
+    let empty = &s.folders[2];
+    assert_eq!(
+        (empty.name.as_str(), empty.at, s.folders.len()),
+        ("Nothing in it", 3, 3)
+    );
+    let bus = |name: &str| s.routing.buses.iter().find(|b| b.name == name).unwrap().id;
+    assert_eq!((s.routing.buses.len(), inner.bus), (2, bus("Inner")));
+    let outs: Vec<_> = (s.tracks.iter())
+        .map(|t| (t.lane.name.as_str(), t.lane.folder, t.lane.routing.output))
+        .collect();
+    let want = [
+        ("A", inner.id, Output::Bus(inner.bus)),
+        ("B", inner.id, Output::Bus(bus("Mix group"))),
+        ("C", outer.id, Output::Master),
+    ];
+    assert_eq!(outs, want);
+    // A track without clips has none, and says nothing about it.
+    assert!(s.tracks[2].lane.is_blank());
+    let cues: Vec<_> = s.cues.iter().map(|f| (f.frame, f.name.as_str())).collect();
+    assert_eq!(cues, [(72_000, ""), (144_000, "Drop")]);
+
+    let n = &s.tracks[0]
+        .lane
+        .sequence
+        .as_ref()
+        .context("no notes")?
+        .notes[0];
+    let at = |lane, t: f64| n.expression.at(lane, t);
+    let half = f64::from(LIFE / 2) / f64::from(LIFE);
+    for (lane, t, want) in [
+        (Move::Pitch, 0.25, 600.),
+        (Move::Pitch, 0.5, 1200.),
+        // The point after the release tells the way there.
+        (Move::Pitch, 1., 0.),
+        (Move::Pressure, 0.4999, 200.),
+        (Move::Pressure, 0.5001, 800.),
+        (Move::Pressure, 1., 800.),
+        (Move::Timbre, 0., -1000.),
+        (Move::Timbre, half, 0.),
+        (Move::Gain, 0.25, 500.),
+        (Move::Gain, 1., 1000.),
+        (Move::Pan, 0.7, -500.),
+    ] {
+        assert!(
+            (at(lane, t) - want).abs() < 2.,
+            "{lane:?} {} at {t}",
+            at(lane, t)
+        );
+    }
+    assert_eq!((n.key, n.velocity), (60, 64));
+    // A note that is off its key all along is another key, a little sharp.
+    let n = &s.tracks[1]
+        .lane
+        .sequence
+        .as_ref()
+        .context("no notes")?
+        .notes[0];
+    assert_eq!((n.key, n.expression.cents), (67, 25));
+    let text = got.report.to_string();
+    for word in ["formant", "\"Twice\"", "3 folders", "2 markers"] {
+        assert!(text.contains(word), "{word} in {text}");
+    }
+    assert!(!text.contains("silent clip"));
+    // More folders than there can be, and deeper than anyone needs.
+    let deep = |n: usize| {
+        let open: String = (0..n)
+            .map(|i| format!(r#"<Track id="f{i}" name="F{i}" contentType="tracks"><Channel id="c{i}" role="submix"/>"#))
+            .collect();
+        format!(
+            r#"<Project version="1.0"><Structure>{open}<Track id="t" name="T" contentType="notes"><Channel id="tc"/></Track>{}</Structure>
+            <Arrangement><Lanes timeUnit="beats"><Lanes track="t"><Clips><Clip time="0" duration="4"><Notes>
+            <Note time="0" duration="1" channel="0" key="60"/></Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>"#,
+            "</Track>".repeat(n)
+        )
+    };
+    for n in [40, 200] {
+        let (_dir, path) = file(&deep(n), &[])?;
+        let got = super::super::open(&path, &Progress::default())?;
+        let s = &got.session;
+        assert_eq!(s.folders.len(), n.min(folders::MAX_FOLDERS));
+        assert_eq!(s.routing.buses.len(), routing::MAX_BUSES);
+        let last = s.routing.buses.last().unwrap();
+        assert_eq!(s.tracks[0].lane.routing.output, Output::Bus(last.id));
+        assert!(got.report.count(super::super::Fate::Approximated) > 0);
+    }
+    Ok(())
+}
+/// Tracks that another program moved keep the order it gave them, wherever that
+/// is needed to keep folders together.
+#[test]
+fn our_order_never_tears_folders() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut s = Session::demo()?;
+    s.fold_tracks(&[0, 1], "Both")?;
+    let names = |s: &Session| -> Vec<(String, u16)> {
+        let all = s.tracks.iter();
+        all.map(|t| (t.lane.name.clone(), t.lane.folder)).collect()
+    };
+    let was = names(&s);
+    let back = round(&s, dir.path(), |files| {
+        // Take the second track out of the folder and put it last.
+        let text = String::from_utf8(files[0].1.clone()).unwrap();
+        let at = text.find("name=\"Bass\"").unwrap();
+        let from = text[..at].rfind("<Track").unwrap();
+        let to = from + text[from..].find("</Track>").unwrap() + "</Track>".len();
+        let track = text[from..to].to_string();
+        let mut text = text.replacen(&track, "", 1);
+        let last = text.find("name=\"Master\"").unwrap();
+        let last = text[..last].rfind("<Track").unwrap();
+        text.insert_str(last, &track);
+        files[0].1 = text.into_bytes();
+    })?;
+    let now = names(&back.session);
+    // It is out of the folder. Our order of tracks still fits.
+    let id = was[0].1;
+    assert_eq!(now[0], was[0]);
+    assert_eq!(now[1], ("Bass".to_string(), 0));
+    assert_eq!(back.session.folder_tracks(id), 0..1);
     Ok(())
 }
 
@@ -903,7 +1370,7 @@ fn write_a_sample() -> Result<()> {
         return Ok(());
     };
     write(
-        &rich()?,
+        &richest()?,
         "Sample",
         Path::new(&to),
         &Progress::default(),

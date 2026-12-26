@@ -2,6 +2,9 @@
 use super::*;
 use crate::session::{
     elastic::Warp,
+    expression::{Lane as Move, LIFE},
+    folders::{Line, Row},
+    interchange::hue_rgb,
     stretch::{Mode, Progress},
 };
 
@@ -32,6 +35,9 @@ impl Names {
 #[derive(Clone, Copy, PartialEq)]
 enum Node {
     Track(usize),
+    /// By position, with the bus that belongs to it.
+    Folder(usize, Option<usize>),
+    /// A bus without a folder. It stands on its own, and what feeds it says so.
     Bus(usize),
     /// One of the older numbered groups.
     Group(u8),
@@ -47,6 +53,8 @@ struct Export<'a> {
     media: Vec<Option<String>>,
     tracks: Vec<Names>,
     buses: Vec<Names>,
+    /// Those of folders without a bus. The others go by that of their bus.
+    folders: Vec<Names>,
     groups: Vec<(u8, Names)>,
     /// Gain and pan curves that stand on the fader.
     on_fader: Vec<(bool, bool)>,
@@ -67,7 +75,16 @@ pub fn write(
     let mut e = Export::new(s, report);
     let project = e.project()?;
     let mut meta = Writer::new();
-    meta.start("MetaData").text("Title", title);
+    let info = &s.info;
+    e.exact.title = title.into();
+    meta.start("MetaData")
+        .text("Title", song_title(info, title));
+    if !info.author.is_empty() {
+        meta.text("Artist", &info.author);
+    }
+    if !info.comments.is_empty() {
+        meta.text("Comment", &info.comments);
+    }
     let files = e.files;
     let exact = serde_json::to_vec(&e.exact)?;
     let size = |i: &Item| match i {
@@ -102,6 +119,13 @@ pub fn write(
     Ok(())
 }
 
+/// The name of the piece, or else that of the project.
+pub(super) fn song_title<'a>(info: &'a range::Info, title: &'a str) -> &'a str {
+    match info.title.trim() {
+        "" => title,
+        own => own,
+    }
+}
 fn color(rgb: u32) -> String {
     format!("#{rgb:06x}")
 }
@@ -120,16 +144,11 @@ impl<'a> Export<'a> {
             media: vec![None; s.tracks.len()],
             tracks: vec![],
             buses: vec![],
+            folders: vec![],
             groups: vec![],
             on_fader: vec![],
             whole: s.tracks.iter().map(count).sum::<usize>() <= MAX_WRITTEN,
-            exact: Exact {
-                play: s.play,
-                launcher: s.launcher.clone(),
-                quantum: s.quantum,
-                retired: s.routing.retired,
-                ..Exact::default()
-            },
+            exact: Exact::of(s),
             report,
         }
     }
@@ -171,6 +190,10 @@ impl<'a> Export<'a> {
             let n = self.names();
             self.buses.push(n);
         }
+        for _ in &s.folders {
+            let n = self.names();
+            self.folders.push(n);
+        }
         for t in &s.tracks {
             let l = &t.lane;
             let used = l.bus && l.routing.output == Output::Master;
@@ -182,6 +205,13 @@ impl<'a> Export<'a> {
         }
         let names = self.tracks.iter().chain(&self.buses);
         self.exact.order = names.map(|n| n.track.clone()).collect();
+        for (k, f) in s.folders.iter().enumerate() {
+            let key = match self.folder(k) {
+                Node::Folder(_, Some(b)) => self.buses[b].track.clone(),
+                _ => self.folders[k].track.clone(),
+            };
+            self.exact.folders.push((key, f.clone()));
+        }
 
         let (tempo, meter) = (self.id(), self.id());
         self.xml.start("Project").attr("version", "1.0");
@@ -208,18 +238,16 @@ impl<'a> Export<'a> {
             .end()
             .end();
         self.xml.start("Structure");
-        for i in 0..s.tracks.len() {
-            if self.parent(Node::Track(i)).is_none() {
-                self.strip(Node::Track(i))?;
-            } else if let Some(top) = self.first(i) {
-                self.strip(top)?;
+        // Tracks nest as they do in folders. Where they are heard is a matter
+        // of each channel's destination.
+        self.rows(&s.outline(true))?;
+        for b in 0..s.routing.buses.len() {
+            if self.folder_of(b).is_none() {
+                self.strip(Node::Bus(b), &[])?;
             }
         }
-        for b in 0..s.routing.buses.len() {
-            let empty = self.first_of(Node::Bus(b)).is_none();
-            if self.parent(Node::Bus(b)).is_none() && empty {
-                self.strip(Node::Bus(b))?;
-            }
+        for g in 0..self.groups.len() {
+            self.strip(Node::Group(self.groups[g].0), &[])?;
         }
         self.master();
         self.xml.end();
@@ -233,78 +261,64 @@ impl<'a> Export<'a> {
         Ok(std::mem::replace(&mut self.xml, Writer::new()).finish())
     }
 
-    fn parent(&self, n: Node) -> Option<Node> {
-        let out = match n {
-            Node::Track(i) => {
-                let l = &self.s.tracks[i].lane;
-                if l.bus && l.routing.output == Output::Master {
-                    return Some(Node::Group(l.group));
-                }
-                l.routing.output
-            }
-            Node::Bus(i) => self.s.routing.buses[i].output,
-            Node::Group(_) => return None,
-        };
-        match out {
-            Output::Bus(id) => self.s.routing.index(id).map(Node::Bus),
-            _ => None,
+    /// A folder with its bus. A bus belongs to the first folder that names it.
+    fn folder(&self, k: usize) -> Node {
+        let b = self.s.routing.index(self.s.folders[k].bus);
+        Node::Folder(k, b.filter(|b| self.folder_of(*b) == Some(k)))
+    }
+    fn folder_of(&self, bus: usize) -> Option<usize> {
+        let id = self.s.routing.buses[bus].id;
+        self.s.folders.iter().position(|f| f.bus == id)
+    }
+    /// Tracks and folders, each with what lies in it.
+    fn rows(&mut self, lines: &[Line]) -> Result<()> {
+        let mut rest = lines;
+        while let Some((line, below)) = rest.split_first() {
+            let inner = below.iter().take_while(|l| l.depth > line.depth).count();
+            let (inside, after) = below.split_at(inner);
+            let n = match line.row {
+                Row::Track(i) => Node::Track(i),
+                Row::Folder(k) => self.folder(k),
+            };
+            self.strip(n, inside)?;
+            rest = after;
         }
-    }
-    fn children(&self, n: Node) -> Vec<Node> {
-        let tracks = (0..self.s.tracks.len()).map(Node::Track);
-        let buses = (0..self.s.routing.buses.len()).map(Node::Bus);
-        tracks
-            .chain(buses)
-            .filter(|c| self.parent(*c) == Some(n))
-            .collect()
-    }
-    /// The first track below a group, which decides where the group stands.
-    fn first_of(&self, n: Node) -> Option<usize> {
-        let below = self.children(n);
-        below
-            .into_iter()
-            .filter_map(|c| match c {
-                Node::Track(i) => Some(i),
-                c => self.first_of(c),
-            })
-            .min()
-    }
-    /// The outermost group that begins with this track.
-    fn first(&self, i: usize) -> Option<Node> {
-        let mut top = self.parent(Node::Track(i))?;
-        while let Some(up) = self.parent(top) {
-            top = up;
-        }
-        (self.first_of(top) == Some(i)).then_some(top)
+        Ok(())
     }
 
-    fn strip(&mut self, n: Node) -> Result<()> {
+    /// `inside` are the rows of a folder.
+    fn strip(&mut self, n: Node, inside: &[Line]) -> Result<()> {
         let s = self.s;
-        let children = self.children(n);
-        let names = |e: &Self| match n {
-            Node::Track(i) => (e.tracks[i].track.clone(), e.tracks[i].channel.clone()),
-            Node::Bus(i) => (e.buses[i].track.clone(), e.buses[i].channel.clone()),
-            Node::Group(g) => {
-                let n = e.groups.iter().find(|x| x.0 == g).map(|x| &x.1);
-                n.map_or(Default::default(), |n| (n.track.clone(), n.channel.clone()))
-            }
+        let names = match n {
+            Node::Track(i) => Some(&self.tracks[i]),
+            Node::Bus(i) | Node::Folder(_, Some(i)) => Some(&self.buses[i]),
+            Node::Folder(k, None) => Some(&self.folders[k]),
+            Node::Group(g) => self.groups.iter().find(|x| x.0 == g).map(|x| &x.1),
         };
-        let (track, channel) = names(self);
+        let (track, channel) =
+            names.map_or(Default::default(), |n| (n.track.clone(), n.channel.clone()));
         let (name, hue, kind, role) = match n {
             Node::Track(i) => {
                 let notes = s.tracks[i].sequence().is_ok();
                 let kind = if notes { "notes" } else { "audio" };
-                let hue = super::super::TRACKS[i % super::super::TRACKS.len()];
-                (s.tracks[i].lane.name.clone(), Some(hue), kind, "regular")
+                let l = &s.tracks[i].lane;
+                let hue = hue_rgb(l.look.color, i);
+                (l.name.clone(), Some(hue), kind, "regular")
+            }
+            Node::Folder(k, _) => {
+                let f = &s.folders[k];
+                let hue = (f.look.color > 0).then(|| hue_rgb(f.look.color, 0));
+                (f.name.clone(), hue, "tracks", "submix")
             }
             Node::Bus(i) => {
-                let name = s.routing.buses[i].name.clone();
-                match children.is_empty() {
-                    true => (name, None, "audio", "effect"),
-                    false => (name, None, "tracks", "submix"),
-                }
+                let b = &s.routing.buses[i];
+                let here = Output::Bus(b.id);
+                let fed = s.tracks.iter().any(|t| t.lane.routing.output == here)
+                    || s.routing.buses.iter().any(|b| b.output == here);
+                let role = if fed { "submix" } else { "effect" };
+                (b.name.clone(), None, "audio", role)
             }
-            Node::Group(g) => (format!("Group {g}"), None, "tracks", "submix"),
+            Node::Group(g) => (format!("Group {g}"), None, "audio", "submix"),
         };
         self.xml
             .start("Track")
@@ -315,27 +329,30 @@ impl<'a> Export<'a> {
         if let Some(hue) = hue {
             self.xml.attr("color", color(hue));
         }
+        if let Node::Folder(_, None) = n {
+            // Nothing is heard through it, so it has no channel.
+            self.rows(inside)?;
+            self.xml.end();
+            return Ok(());
+        }
         let output = match n {
-            Node::Track(i) => match self.parent(n) {
-                Some(Node::Group(_)) => Output::Master,
-                _ => s.tracks[i].lane.routing.output,
-            },
-            Node::Bus(i) => s.routing.buses[i].output,
-            Node::Group(_) => Output::Master,
+            Node::Track(i) => s.tracks[i].lane.routing.output,
+            Node::Bus(i) | Node::Folder(_, Some(i)) => s.routing.buses[i].output,
+            _ => Output::Master,
         };
-        let to = match (self.parent(n), output) {
-            (Some(Node::Group(g)), _) => {
-                let n = self.groups.iter().find(|x| x.0 == g);
-                n.map(|n| n.1.channel.clone())
+        let group = match n {
+            Node::Track(i) if output == Output::Master && s.tracks[i].lane.bus => {
+                let mine = |x: &&(u8, Names)| x.0 == s.tracks[i].lane.group;
+                self.groups.iter().find(mine).map(|g| g.1.channel.clone())
             }
-            (_, Output::Off) => None,
-            (_, Output::Bus(id)) => s
-                .routing
-                .index(id)
-                .map(|b| self.buses[b].channel.clone())
-                .or(Some(MASTER.into())),
-            _ => Some(MASTER.into()),
+            _ => None,
         };
+        let to = match output {
+            Output::Off => None,
+            Output::Bus(id) => (s.routing.index(id)).map(|b| self.buses[b].channel.clone()),
+            Output::Master => group,
+        };
+        let to = to.or_else(|| (output != Output::Off).then(|| MASTER.into()));
         if output == Output::Off {
             self.report.rough(format!(
                 "{name:?} has no output here. Other programs may send it to the master"
@@ -343,8 +360,8 @@ impl<'a> Export<'a> {
         }
         let solo = match n {
             Node::Track(i) => s.tracks[i].lane.solo,
-            Node::Bus(i) => s.routing.buses[i].solo,
-            Node::Group(_) => false,
+            Node::Bus(i) | Node::Folder(_, Some(i)) => s.routing.buses[i].solo,
+            _ => false,
         };
         self.xml
             .start("Channel")
@@ -355,24 +372,23 @@ impl<'a> Export<'a> {
         if let Some(to) = to {
             self.xml.attr("destination", to);
         }
-        let (owner, volume, pan, mute, sends): (_, f64, f64, _, &[routing::Send]) = match n {
+        let (volume, pan, mute, sends): (f64, f64, _, &[routing::Send]) = match n {
             Node::Track(i) => {
                 let l = &s.tracks[i].lane;
-                let owner = Some(Owner::Track(i));
-                (owner, l.volume, l.pan, l.mute, &l.routing.sends)
+                (l.volume, l.pan, l.mute, &l.routing.sends)
             }
-            Node::Bus(i) => {
+            Node::Bus(i) | Node::Folder(_, Some(i)) => {
                 let b = &s.routing.buses[i];
-                let owner = Some(Owner::Bus(b.id));
-                (owner, b.gain.into(), b.pan.into(), b.mute, &b.sends)
+                (b.gain.into(), b.pan.into(), b.mute, &b.sends)
             }
-            Node::Group(g) => (None, s.group_gain(g).into(), 0., false, &[]),
+            Node::Group(g) => (s.group_gain(g).into(), 0., false, &[]),
+            Node::Folder(_, None) => (1., 0., false, &[]),
         };
         let mut params = vec![];
         match n {
             Node::Track(i) => self.devices(i, &mut params)?,
-            Node::Bus(i) => self.bus_devices(i, &mut params)?,
-            Node::Group(_) => {}
+            Node::Bus(i) | Node::Folder(_, Some(i)) => self.bus_devices(i, &mut params)?,
+            _ => {}
         }
         let (mute_id, pan_id, volume_id) = (self.id(), self.id(), self.id());
         self.xml
@@ -407,22 +423,19 @@ impl<'a> Export<'a> {
         params.push((Param::Volume, volume_id));
         match n {
             Node::Track(i) => self.tracks[i].params = params,
-            Node::Bus(i) => self.buses[i].params = params,
-            Node::Group(_) => {}
+            Node::Bus(i) | Node::Folder(_, Some(i)) => self.buses[i].params = params,
+            _ => {}
         }
-        let _ = owner;
-        for c in children {
-            self.strip(c)?;
-        }
+        self.rows(inside)?;
         self.xml.end();
         match n {
             Node::Track(i) => self.keep(i, &track),
-            Node::Bus(i) => {
+            Node::Bus(i) | Node::Folder(_, Some(i)) => {
                 let mut b = s.routing.buses[i].clone();
                 b.effects = Default::default();
                 self.exact.buses.insert(track, b);
             }
-            Node::Group(_) => {}
+            _ => {}
         }
         Ok(())
     }
@@ -467,16 +480,29 @@ impl<'a> Export<'a> {
     fn keep(&mut self, i: usize, key: &str) {
         let t = &self.s.tracks[i];
         let mut lane = t.lane.clone();
-        let clips = std::mem::take(&mut lane.clips);
+        let (clips, blank): (Vec<_>, Vec<_>) = std::mem::take(&mut lane.clips)
+            .into_iter()
+            .partition(|c| !c.is_blank());
         let slots = lane.slots.take();
-        lane.sequence = None;
-        lane.notes.clear();
+        let mut samples = vec![];
+        if t.sequence().is_ok() {
+            lane.sequence = None;
+            lane.notes.clear();
+        } else {
+            // Printed notes go along, for as long as the audio is the same.
+            for m in &t.bank {
+                samples.push(self.audio("samples/sample", m, 0, m.frames));
+            }
+        }
         lane.chain.clear();
         lane.modular = Default::default();
         lane.sound = Default::default();
         lane.plugin = None;
-        let (mut ops, mut hidden) = (vec![], vec![]);
+        let (mut ops, mut hidden, mut feel) = (vec![], vec![], vec![]);
         if let Ok(seq) = t.sequence() {
+            let curved = |n: &&Note| !n.ops.mute && !n.expression.curves.is_empty();
+            let notes = seq.notes.iter().filter(curved);
+            feel.extend(notes.map(|n| (n.tick, n.key, n.expression)));
             for n in seq.notes.iter().filter(|n| !n.ops.is_default()) {
                 match n.ops.mute {
                     true => hidden.push(*n),
@@ -495,10 +521,19 @@ impl<'a> Export<'a> {
             key.into(),
             Extra {
                 lane,
+                place: i,
                 clips,
+                blank: blank.into_iter().next(),
                 slots,
                 ops,
                 hidden,
+                feel,
+                samples,
+                remotes: t
+                    .lane
+                    .plugin
+                    .as_ref()
+                    .map_or(Default::default(), |p| p.remotes.clone()),
                 bases: t
                     .lane
                     .plugin
@@ -734,7 +769,7 @@ impl<'a> Export<'a> {
             self.xml.start("Lanes").attr("id", id).attr("track", track);
             let id = self.id();
             self.xml.start("Clips").attr("id", id);
-            for c in &s.tracks[i].lane.clips {
+            for c in s.tracks[i].lane.clips.iter().filter(|c| !c.is_blank()) {
                 self.clip(i, c, false)?;
             }
             self.xml.end();
@@ -774,18 +809,14 @@ impl<'a> Export<'a> {
     }
     fn tempo(&mut self, tempo: &str, meter: &str) {
         let map = self.s.sections();
-        // Sections that change nothing only mark a place.
-        let marks: Vec<_> = (1..map.len())
-            .filter(|&i| (map[i].bpm, map[i].meter) == (map[i - 1].bpm, map[i - 1].meter))
-            .collect();
-        if !marks.is_empty() {
+        if !self.s.cues.is_empty() {
             let id = self.id();
             self.xml.start("Markers").attr("id", id);
-            for i in marks {
+            for f in &self.s.cues {
                 self.xml
                     .start("Marker")
-                    .number("time", map[i].beats)
-                    .attr("name", format!("Section {}", i + 1))
+                    .number("time", self.clock.beat(f.frame as f64))
+                    .attr("name", &f.name)
                     .end();
             }
             self.xml.end();
@@ -813,15 +844,14 @@ impl<'a> Export<'a> {
         let id = self.id();
         self.xml.start("TimeSignatureAutomation").attr("id", id);
         self.xml.start("Target").attr("parameter", meter).end();
-        for (i, x) in map.iter().enumerate() {
-            if i == 0 || map[i - 1].meter != x.meter {
-                self.xml
-                    .start("TimeSignaturePoint")
-                    .number("time", x.beats)
-                    .attr("numerator", x.meter)
-                    .attr("denominator", 4)
-                    .end();
-            }
+        // Every section begins a bar, whatever it changes.
+        for x in &map {
+            self.xml
+                .start("TimeSignaturePoint")
+                .number("time", x.beats)
+                .attr("numerator", x.meter)
+                .attr("denominator", 4)
+                .end();
         }
         self.xml.end();
     }
@@ -1165,34 +1195,33 @@ impl<'a> Export<'a> {
     }
     /// Expression of one note, with times counted from its start.
     fn expression(&mut self, n: &Note, len: f64) {
-        let e = n.expression;
-        let part = |x: i8| f64::from(x) / 100.;
+        let place = |t: u16| f64::from(t) / f64::from(LIFE) * len;
         let mut lines: Vec<Expression> = vec![];
-        if e.pan != 0 {
-            lines.push(("pan", "normalized", vec![(0., (part(e.pan) + 1.) / 2.)]));
-        }
-        if (e.cents, e.slide) != (0, 0) {
-            let (a, b) = (f64::from(e.cents) / 100., f64::from(e.slide) / 100.);
-            let mut points = vec![(0., a)];
-            if e.slide != 0 {
-                points.push((len, a + b));
+        for lane in [
+            Move::Pan,
+            Move::Pitch,
+            Move::Gain,
+            Move::Timbre,
+            Move::Pressure,
+        ] {
+            let points = n.expression.points(lane);
+            if points.is_empty() {
+                continue;
             }
-            lines.push(("transpose", "semitones", points));
-        }
-        if e.pressure != 0 {
-            let end = 1. + part(e.pressure);
-            lines.push(("gain", "linear", vec![(0., 1.), (len, end)]));
-        }
-        if e.timbre != 0 {
-            let v = (part(e.timbre) + 1.) / 2.;
-            lines.push(("timbre", "normalized", vec![(0., v)]));
-        }
-        if e.touch != 0 {
-            lines.push((
-                "pressure",
-                "normalized",
-                vec![(0., 0.), (len, part(e.touch))],
-            ));
+            let (name, unit) = match lane {
+                Move::Pan => ("pan", "normalized"),
+                Move::Pitch => ("transpose", "semitones"),
+                Move::Gain => ("gain", "linear"),
+                Move::Timbre => ("timbre", "normalized"),
+                Move::Pressure => ("pressure", "normalized"),
+            };
+            let value = |v: i16| match lane {
+                Move::Pan | Move::Timbre => (f64::from(v) / 1000. + 1.) / 2.,
+                Move::Pitch => f64::from(v) / 100.,
+                _ => f64::from(v) / 1000.,
+            };
+            let points = points.iter().map(|p| (place(p.0), value(p.1)));
+            lines.push((name, unit, points.collect()));
         }
         if lines.is_empty() {
             return;

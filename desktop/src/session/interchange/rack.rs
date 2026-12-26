@@ -18,6 +18,8 @@ const PREFIX: &str = "com.trackcraft.";
 pub enum Unit {
     NoteFx,
     Instrument,
+    /// An instrument outside of the computer, with the port it is behind.
+    External,
     Plugin,
     Modular,
     Sound,
@@ -35,6 +37,7 @@ impl Unit {
         let name = match self {
             Self::NoteFx => "note-effects",
             Self::Instrument => "instrument",
+            Self::External => "external-instrument",
             Self::Plugin => "plug-in",
             Self::Modular => "modular",
             Self::Sound => "sound",
@@ -52,6 +55,7 @@ impl Unit {
         [
             Self::NoteFx,
             Self::Instrument,
+            Self::External,
             Self::Modular,
             Self::Sound,
             Self::Insert(0),
@@ -69,7 +73,7 @@ impl Unit {
         let played = l.is_some_and(|l| l.sequence.is_some() || !l.notes.is_empty());
         match self {
             Self::NoteFx => "noteFX",
-            Self::Instrument => "instrument",
+            Self::Instrument | Self::External => "instrument",
             Self::Modular if played => "instrument",
             _ => "audioFX",
         }
@@ -78,6 +82,7 @@ impl Unit {
         match (self, p) {
             (Self::Instrument, p) => p.played(),
             (Self::Plugin, Param::Plugin { .. })
+            | (Self::External, Param::Control(_))
             | (Self::Modular, Param::Node { .. })
             | (Self::Sound, Param::Module { .. } | Param::Macro(_))
             | (Self::Quick, Param::Insert { device: 0, .. })
@@ -116,6 +121,9 @@ pub fn of_lane(t: &Track, envelope: bool) -> Vec<(Unit, bool)> {
             out.push((Unit::NoteFx, true));
         }
         out.push((Unit::Instrument, true));
+    }
+    if l.midi.output.is_some() {
+        out.push((Unit::External, true));
     }
     if envelope {
         out.push((Unit::Envelope, true));
@@ -179,6 +187,7 @@ pub fn name(t: Option<&Track>, unit: Unit) -> String {
             });
             format!("TrackCraft {own}")
         }
+        Unit::External => "TrackCraft External Instrument".into(),
         Unit::Plugin => l
             .and_then(|l| l.plugin.as_ref())
             .map_or("Plug-in".into(), |p| p.name()),
@@ -215,6 +224,7 @@ pub fn state(t: &Track, unit: Unit, samples: &[String], source: Option<&str>) ->
                 "source": source,
             })
         }
+        Unit::External => json!({ "output": l.midi.output }),
         Unit::Plugin => json!({}),
         Unit::Modular => json!({ "patch": l.modular }),
         Unit::Sound => json!({ "patch": l.sound }),
@@ -312,6 +322,12 @@ pub fn restore(l: &mut Lane, unit: Unit, on: bool, state: &Value) -> Result<()> 
     let get = |name: &str| state.get(name).cloned().unwrap_or(Value::Null);
     match unit {
         Unit::NoteFx | Unit::Instrument | Unit::Plugin | Unit::Envelope => {}
+        Unit::External => {
+            let mut midi = l.midi.clone();
+            midi.output = serde_json::from_value(get("output"))?;
+            ensure!(midi.valid(), "Invalid MIDI connection");
+            l.midi = midi;
+        }
         Unit::Modular => {
             let mut p: modular::Patch = serde_json::from_value(get("patch"))?;
             ensure!(p.valid(), "Invalid modular patch");

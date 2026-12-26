@@ -3,11 +3,12 @@ use super::*;
 use crate::{
     audio::sound,
     session::{
+        expression::{self, LIFE},
         interchange::{
             nearest,
             song::{
-                clean, Body, Builder, Gear, Goal, Line, Out, Pace, Piece, Role, Song, Sound, Strip,
-                Tone, What,
+                clean, express, Body, Builder, Gear, Goal, Line, Out, Pace, Piece, Role, Song,
+                Sound, Strip, Tone, What,
             },
             xml::Element,
             Fate, MAX_STATE, MAX_TEXT,
@@ -121,16 +122,16 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
     let doc = Document::parse(text).context("project.xml")?;
     let root = doc.root();
     ensure!(root.name() == "Project", "This is not a DAWproject file");
-    let title = match zip.has("metadata.xml") {
-        true => {
-            let meta = Document::parse(zip.read("metadata.xml", 1 << 20)?);
-            let title = meta
-                .ok()
-                .and_then(|m| Some(m.root().child("Title")?.text().into_owned()));
-            title.unwrap_or_default()
-        }
-        false => String::new(),
+    let meta = match zip.has("metadata.xml") {
+        true => Document::parse(zip.read("metadata.xml", 1 << 20)?).ok(),
+        false => None,
     };
+    let about = |name: &str| -> String {
+        let text = meta.as_ref().and_then(|m| m.root().child(name));
+        let text = text.map_or(String::new(), |t| t.text().into_owned());
+        text.trim().chars().take(range::Info::LONGEST).collect()
+    };
+    let title = about("Title");
     let ours = root
         .child("Application")
         .and_then(|a| a.attr("name"))
@@ -159,6 +160,13 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         report,
     };
     read.project(root)?;
+    let kept = read.song.exact.as_ref().filter(|x| x.info.valid());
+    let title = match kept {
+        // The piece may have another name than the project.
+        Some(x) if super::write::song_title(&x.info, &x.title).trim() == title => x.title.clone(),
+        _ => title,
+    };
+    let ours = kept.is_some();
     let Read {
         mut zip,
         song,
@@ -178,13 +186,16 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         known.insert(name.into(), media.clone());
         Ok(media)
     };
-    let s = Builder {
+    let mut s = Builder {
         fetch: &mut fetch,
         progress,
         report,
         pieces: 0,
     }
     .build(song)?;
+    if !ours {
+        (s.info.author, s.info.comments) = (about("Artist"), about("Comment"));
+    }
     Ok((s, title))
 }
 
@@ -196,11 +207,13 @@ fn unit_of(e: Element, inherited: bool) -> bool {
     }
 }
 fn hue(e: Element) -> u8 {
+    rgb(e).map_or(0, nearest)
+}
+fn rgb(e: Element) -> Option<u32> {
     let hex = e.attr("color").unwrap_or_default();
     let hex = hex.trim().trim_start_matches('#');
     let digits = hex.get(..6).filter(|_| matches!(hex.len(), 6 | 8));
-    let rgb = digits.and_then(|h| u32::from_str_radix(h, 16).ok());
-    rgb.map_or(0, nearest)
+    digits.and_then(|h| u32::from_str_radix(h, 16).ok())
 }
 
 impl<'a> Read<'a> {
@@ -378,8 +391,11 @@ impl<'a> Read<'a> {
                         self.output(t, channel);
                         None
                     } else {
+                        // Tracks lie in folders. A mix group is a channel that
+                        // others play into, wherever they stand.
+                        let bus = channel.is_some();
                         let role = match &*role {
-                            _ if group => Role::Group,
+                            _ if group && !self.grouped(t) => Role::Folder { bus },
                             "submix" => Role::Group,
                             "effect" => Role::Return,
                             _ => Role::Track,
@@ -402,6 +418,14 @@ impl<'a> Read<'a> {
             }
         }
         Ok(())
+    }
+    /// TrackCraft's own earlier files nest what plays into a group.
+    fn grouped(&self, t: Element<'a>) -> bool {
+        let key = t.attr("id").unwrap_or_default();
+        self.song.exact.as_ref().is_some_and(|x| {
+            let group = x.buses.contains_key(&*key) || x.groups.contains_key(&*key);
+            group && x.folders.iter().all(|f| f.0 != key)
+        })
     }
     fn output(&mut self, t: Element<'a>, channel: Option<Element<'a>>) {
         let Some(c) = channel else { return };
@@ -438,6 +462,8 @@ impl<'a> Read<'a> {
         let mut strip = Strip {
             key: t.attr("id").unwrap_or_default().into_owned(),
             role,
+            inside: parent,
+            color: rgb(t),
             notes,
             ..Strip::new(name)
         };
@@ -1332,81 +1358,93 @@ impl<'a> Read<'a> {
                     self.report.lost("Release velocities of notes");
                 }
             }
+            let mut lines = vec![];
             for c in n.children() {
                 match c.name() {
-                    "Points" => self.touch(c, len, &mut tone),
+                    "Points" => lines.extend(self.touch(c, len)),
                     "Lanes" => {
                         for p in c.children().filter(|p| p.name() == "Points") {
-                            self.touch(p, len, &mut tone);
+                            lines.extend(self.touch(p, len));
                         }
                     }
                     _ => {}
                 }
             }
+            for (lane, points) in &mut lines {
+                // A note that stays off its key by whole steps is another key.
+                let still = points.iter().all(|p| p.1 == points[0].1);
+                let first = f64::from(points[0].1);
+                if *lane == expression::Lane::Pitch && still && !self.ours && first.abs() > 200. {
+                    let steps = (first / 100.).round();
+                    let key = f64::from(tone.key) + steps;
+                    if (0. ..128.).contains(&key) {
+                        tone.key = key as u8;
+                        points.iter_mut().for_each(|p| p.1 -= steps as i16 * 100);
+                    }
+                }
+            }
+            express(&mut tone.expression, lines);
             out.push(tone);
         }
         out.sort_by(|a, b| a.at.total_cmp(&b.at).then(a.key.cmp(&b.key)));
         Ok(out)
     }
-    /// Expression of one note. TrackCraft keeps where it starts and ends.
-    fn touch(&mut self, e: Element<'a>, len: f64, tone: &mut Tone) {
+    /// What one note does over its length, in the units of the lane.
+    fn touch(
+        &mut self,
+        e: Element<'a>,
+        len: f64,
+    ) -> Option<(expression::Lane, Vec<expression::Point>)> {
+        use expression::Lane;
         let what = e.child("Target").and_then(|t| t.attr("expression"));
         let what = what.unwrap_or_default();
-        let unit = e.attr("unit").unwrap_or_default();
-        let points: Vec<(f64, f64)> = e
-            .children()
-            .filter_map(|p| p.number("time").zip(p.number("value")))
-            .take(4096)
-            .collect();
-        let Some((&first, &last)) = points.first().zip(points.last()) else {
-            return;
-        };
-        let line = |t: f64| first.1 + (last.1 - first.1) * (t / len.max(1e-9)).clamp(0., 1.);
-        let bent = points.len() > 2 && points.iter().any(|p| (p.1 - line(p.0)).abs() > 0.02);
-        if bent {
-            self.report
-                .rough("Curves inside notes became straight lines from start to end");
-        }
-        let hundred = |v: f64| (v * 100.).round().clamp(-100., 100.) as i8;
-        let x = &mut tone.expression;
-        match &*what {
-            "pan" => x.pan = hundred(sides(first.1, &unit)),
-            "transpose" => {
-                let (a, b) = (first.1 * 100., last.1 * 100.);
-                // Beyond two semitones the note itself moves.
-                let shift = if a.abs() > 200. {
-                    (a / 100.).round()
-                } else {
-                    0.
-                };
-                let key = f64::from(tone.key) + shift;
-                if (0. ..128.).contains(&key) {
-                    tone.key = key as u8;
-                }
-                x.cents = (a - shift * 100.).round().clamp(-200., 200.) as i16;
-                x.slide = (b - a).round().clamp(-1200., 1200.) as i16;
-                if (b - a).abs() > 1200. {
-                    self.report
-                        .rough("Slides of more than an octave end sooner");
-                }
-            }
-            "gain" => {
-                let (a, b) = (linear(first.1, &unit), linear(last.1, &unit));
-                if (a - 1.).abs() > 0.005 {
-                    let v = f64::from(tone.velocity) * a;
-                    tone.velocity = v.round().clamp(1., 127.) as u8;
-                }
-                x.pressure = hundred(b / a.max(1e-6) - 1.);
-            }
-            "timbre" => x.timbre = hundred(sides(first.1, &unit)),
-            "pressure" | "polyPressure" => {
-                x.touch = hundred(last.1).max(0);
-            }
+        let lane = match &*what {
+            "transpose" => Lane::Pitch,
+            "pressure" | "polyPressure" | "channelPressure" => Lane::Pressure,
+            "timbre" => Lane::Timbre,
+            "gain" => Lane::Gain,
+            "pan" => Lane::Pan,
             other => {
                 let other = other.to_string();
                 self.report.lost(format!("Expression of notes ({other})"));
+                return None;
+            }
+        };
+        let unit = e.attr("unit").unwrap_or_default();
+        let value = |v: f64| match lane {
+            Lane::Pitch => v * 100.,
+            Lane::Pressure | Lane::Gain => linear(v, &unit) * 1000.,
+            Lane::Timbre | Lane::Pan => sides(v, &unit) * 1000.,
+        };
+        let points = e.children().filter_map(|p| {
+            let (at, v) = p.number("time").zip(p.number("value"))?;
+            // Several programs leave this out, and mean a line.
+            let line = p.attr("interpolation").is_none_or(|i| i != "hold");
+            (at.is_finite() && v.is_finite()).then(|| (at, value(v), line))
+        });
+        let points: Vec<(f64, f64, bool)> = points.take(4096).collect();
+        let mut out: Vec<expression::Point> = vec![];
+        let mut put = |at: f64, v: f64| {
+            let at = (at / len * f64::from(LIFE)).round();
+            out.push((at.clamp(0., f64::from(LIFE)) as u16, lane.fit(v as f32)));
+        };
+        for (i, &(at, v, line)) in points.iter().enumerate() {
+            // What comes after the release is not played.
+            if at > len * (1. + 1e-9) {
+                break;
+            }
+            put(at, v);
+            let Some(&(next, to, _)) = points.get(i + 1).filter(|n| n.0 > at) else {
+                continue;
+            };
+            match line {
+                // Held until the next one.
+                false => put((next - len / f64::from(LIFE)).max(at).min(len), v),
+                true if next > len => put(len, v + (to - v) * (len - at) / (next - at)),
+                true => {}
             }
         }
+        (!out.is_empty()).then_some((lane, out))
     }
     fn scene(&mut self, i: usize, e: Element<'a>) -> Result<()> {
         if i >= launcher::MAX_SCENES {

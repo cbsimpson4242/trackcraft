@@ -114,8 +114,28 @@ fn describe(s: &Session, title: &str, audio: &[String]) -> String {
     for x in s.sections() {
         let _ = writeln!(out, "  {}  {} BPM, {}/4", time(x.frame), x.bpm, x.meter);
     }
+    if !s.cues.is_empty() {
+        let _ = writeln!(out, "\nMarkers");
+        for f in &s.cues {
+            let _ = writeln!(out, "  {}  {}", time(f.frame), f.name);
+        }
+    }
+    for (what, text) in [("By", &s.info.author), ("Notes", &s.info.comments)] {
+        if !text.is_empty() {
+            let _ = writeln!(out, "\n{what}: {text}");
+        }
+    }
     let _ = writeln!(out, "\nTracks");
-    for (t, file) in s.tracks.iter().zip(audio) {
+    for line in s.outline(true) {
+        let deep = "  ".repeat(line.depth.into());
+        let i = match line.row {
+            folders::Row::Track(i) => i,
+            folders::Row::Folder(k) => {
+                let _ = writeln!(out, "{deep}  {} (folder)", s.folders[k].name);
+                continue;
+            }
+        };
+        let (t, file) = (&s.tracks[i], &audio[i]);
         let l = &t.lane;
         let db = if l.volume > 0. {
             20. * l.volume.log10()
@@ -127,22 +147,22 @@ fn describe(s: &Session, title: &str, audio: &[String]) -> String {
         } else {
             "audio"
         };
-        let _ = writeln!(out, "  {} ({kind}: {file})", l.name);
+        let _ = writeln!(out, "{deep}  {} ({kind}: {file})", l.name);
         let _ = writeln!(
             out,
-            "    {db:.1} dB, pan {:.0}{}{}",
+            "{deep}    {db:.1} dB, pan {:.0}{}{}",
             l.pan * 100.,
             if l.mute { ", muted" } else { "" },
             if l.solo { ", solo" } else { "" }
         );
-        for c in &l.clips {
+        for c in l.clips.iter().filter(|c| !c.is_blank()) {
             let name = match c.cue().name.as_str() {
                 "" => String::new(),
                 n => format!(" \"{n}\""),
             };
             let _ = writeln!(
                 out,
-                "    {} to {}{name}, from {} in the file{}",
+                "{deep}    {} to {}{name}, from {} in the file{}",
                 time(c.start),
                 time(c.end()),
                 time(c.offset),

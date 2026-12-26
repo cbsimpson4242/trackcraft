@@ -35,13 +35,16 @@ fn flag(e: Element, path: &str) -> Option<bool> {
 
 /// Live's own colours, by number, as close as the launcher's palette comes.
 fn color(e: Element) -> u8 {
+    rgb(e).map_or(0, nearest)
+}
+fn rgb(e: Element) -> Option<u32> {
     const FIRST: [u32; 14] = [
         0xFF94A6, 0xFFA529, 0xCC9927, 0xF7F47C, 0xBFFB00, 0x1AFF2F, 0x25FFA8, 0x5CFFE8, 0x8BC5FF,
         0x5480E4, 0x92A7FF, 0xD86CE4, 0xE553A0, 0xFFFFFF,
     ];
     let n = number(e, "Color").or(number(e, "ColorIndex"));
     n.filter(|n| *n >= 0.)
-        .map_or(0, |n| nearest(FIRST[n as usize % FIRST.len()]))
+        .map(|n| FIRST[n as usize % FIRST.len()])
 }
 
 struct Read<'a> {
@@ -169,7 +172,7 @@ impl<'a> Read<'a> {
         for t in tracks.into_iter().flat_map(|t| t.children()) {
             let role = match t.name() {
                 "MidiTrack" | "AudioTrack" => Role::Track,
-                "GroupTrack" => Role::Group,
+                "GroupTrack" => Role::Folder { bus: true },
                 "ReturnTrack" => Role::Return,
                 other => {
                     self.report.lost(format!("A track of the kind {other:?}"));
@@ -198,6 +201,8 @@ impl<'a> Read<'a> {
         for (at, group) in std::mem::take(&mut self.groups) {
             if let Some(&g) = self.ids.get(&group) {
                 self.song.strips[at].out = Out::Strip(g);
+                // Groups come ahead of what lies in them.
+                self.song.strips[at].inside = Some(g).filter(|g| *g < at);
             }
         }
         let scenes = set.child("Scenes").or(set.child("SceneNames"));
@@ -299,6 +304,7 @@ impl<'a> Read<'a> {
             .find(|n| !n.trim().is_empty());
         let mut strip = Strip::new(clean(&name.unwrap_or_default()));
         strip.role = role;
+        strip.color = rgb(t);
         strip.notes = t.name() == "MidiTrack";
         if let Some(id) = t.attr("Id").and_then(|i| i.parse().ok()) {
             self.ids.insert(id, at);
@@ -779,6 +785,17 @@ mod tests {
         assert_eq!(names, ["Keys", "Loops", "Into the bus"]);
         let buses: Vec<_> = s.routing.buses.iter().map(|b| b.name.as_str()).collect();
         assert_eq!(buses, ["Band", "Side bus", "Verb"]);
+        // The group is a folder, and its bus carries what lies in it.
+        let f = &s.folders[0];
+        assert_eq!((s.folders.len(), f.name.as_str(), f.parent), (1, "Band", 0));
+        assert_eq!(f.bus, s.routing.buses[0].id);
+        assert!(f.look.color > 0 && s.tracks[0].lane.look == f.look);
+        let inside: Vec<_> = s.tracks.iter().map(|t| t.lane.folder).collect();
+        assert_eq!(inside, [f.id, 0, 0]);
+        // Locators are markers, also between the bars.
+        let beat = 32_000;
+        assert_eq!((s.cues.len(), s.cues[0].frame), (1, 6 * beat));
+        assert_eq!(s.cues[0].name, "Drop");
         use crate::audio::routing::Output;
         assert_eq!(s.routing.buses[1].output, Output::Off);
         let side = Output::Bus(s.routing.buses[1].id);
@@ -838,7 +855,7 @@ mod tests {
             "Lost.wav",
             "outside.wav",
             "only Live has",
-            "Drop",
+            "1 marker",
         ] {
             assert!(text.contains(word), "{word} in {text}");
         }

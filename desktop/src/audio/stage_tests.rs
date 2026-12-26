@@ -22,6 +22,24 @@ fn media(i: u32) -> Result<Vec<u8>> {
     w.finalize()?;
     Ok(wav.into_inner())
 }
+/// The files of all stages.
+pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
+    let many = [0, 1, 2, 4, 5, 6, 7, 8, 9, 10];
+    macro_rules! header {
+        ($name:literal) => {
+            &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
+        };
+    }
+    let all: [(_, _, &[u32]); 5] = [
+        ("launcher", header!("launcher"), &[0, 1, 2]),
+        ("devices", header!("devices"), &many),
+        ("control", header!("control"), &[0, 1, 2, 7]),
+        ("shell", header!("shell"), &[0, 1, 2]),
+        ("exchange", header!("exchange"), &[0, 1, 2]),
+    ];
+    let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
+    made.into_iter().collect()
+}
 /// The whole file, from its edit list and the numbers of its tracks.
 fn file(header: &[u8], tracks: &[u32]) -> Result<Vec<u8>> {
     let mut file = b"TCSTUD01".to_vec();
@@ -109,5 +127,21 @@ fn a_project_with_folders_markers_and_notes_about_it_is_unchanged() -> Result<()
     assert_eq!((s.folders.len(), s.cues.len()), (2, 1));
     assert_eq!(s.info.title, "A title");
     assert_eq!(s.tracks[0].lane.look.color, 2);
+    Ok(())
+}
+#[test]
+fn a_project_that_was_imported_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/exchange-header.json"),
+        include_bytes!("fixtures/exchange-mix.json"),
+        &[0, 1, 2],
+        1e-6,
+    )?;
+    let q = s.tracks[1].lane.sequence.as_ref().unwrap();
+    assert_eq!(q.program, Some(33));
+    // It waits for the user to find it, with all its settings.
+    let p = s.tracks[0].lane.plugin.as_ref().unwrap();
+    assert!(!p.approved() && s.tracks[0].lane.bypass && p.params().len() == 1);
+    assert!(s.tracks[2].lane.clips[0].silent && !s.tracks[2].lane.is_blank());
     Ok(())
 }
