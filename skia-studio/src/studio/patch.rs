@@ -924,7 +924,7 @@ impl Canvas {
                 (!any).then_some(TONAL)
             }
             Key::Mark(_) => (p.remarks.is_empty() && p.regions.is_empty())
-                .then_some("Write a text with E or frame nodes with D first"),
+                .then_some("Write a text with E or frame nodes with Shift+E first"),
             Key::Extend(..) => self.anchor(p).is_none().then_some("Add a module first"),
             Key::Toggle | Key::Rename => kind.is_none().then_some(NODE),
             Key::Nudge(..) | Key::Copy | Key::Cut | Key::Duplicate | Key::Power => none(),

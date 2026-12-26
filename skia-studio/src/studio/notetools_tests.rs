@@ -352,7 +352,7 @@ fn the_release_lane_takes_the_pointer() -> Result<()> {
     assert_eq!((lifts, steps(&a)), (vec![false, true, false], 1));
     assert!(s.notes[1].expression.lift.unwrap() > 110 && s.notes[1].velocity == 90);
     // By keys, over a project file.
-    keys(&mut a, "Ctrl+A D [")?;
+    keys(&mut a, "Ctrl+A D Shift+A")?;
     a.key_up(None)?;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("lift.tcs");

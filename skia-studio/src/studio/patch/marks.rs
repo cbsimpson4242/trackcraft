@@ -504,7 +504,7 @@ impl Canvas {
         let all: Vec<Mark> = texts.chain((0..p.regions.len()).map(Mark::Frame)).collect();
         ensure!(
             !all.is_empty(),
-            "Write a text with E or frame nodes with D first"
+            "Write a text with E or frame nodes with Shift+E first"
         );
         let now = self.mark.and_then(|m| all.iter().position(|a| *a == m));
         let next = match now {

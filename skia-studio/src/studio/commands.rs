@@ -1282,10 +1282,10 @@ fn canvas(r: &mut Rows) {
     r.add("patch.insert", &["I"], "Put module into cable", "Search a module and put it into the picked cable, or the cable of this port", P(Nodes::Insert)).loose(SHIFT);
     r.add("patch.swap", &["Q"], "Swap module", "Put another module in the place of this one and keep its cables", P(Nodes::Swap)).loose(SHIFT);
     r.add("patch.follow-key", &["K"], "Follow key of project", "Let the modules with a scale take root and scale from the project, or have their own", P(Nodes::Tonal)).loose(SHIFT);
-    r.add("patch.text", &["E"], "Write text on canvas", "Add a text to the canvas", P(Nodes::Write)).loose(SHIFT);
-    r.add("patch.frame", &["D"], "Frame nodes", "Put a coloured frame around the chosen nodes. It moves them along", P(Nodes::Frame)).loose(SHIFT);
-    r.add("patch.next-mark", &["U"], "Next text or frame", "Go through the texts and frames of the canvas", P(Nodes::Mark(1)));
-    r.add("patch.previous-mark", &["Shift+U"], "Previous text or frame", "Go through the texts and frames the other way", P(Nodes::Mark(-1)));
+    r.add("patch.text", &["E"], "Write text on canvas", "Add a text to the canvas", P(Nodes::Write));
+    r.add("patch.frame", &["Shift+E"], "Frame nodes", "Put a coloured frame around the chosen nodes. It moves them along", P(Nodes::Frame));
+    r.add("patch.next-mark", &["M"], "Next text or frame", "Go through the texts and frames of the canvas", P(Nodes::Mark(1)));
+    r.add("patch.previous-mark", &["Shift+M"], "Previous text or frame", "Go through the texts and frames the other way", P(Nodes::Mark(-1)));
     r.add("patch.enter", &["Enter", "Keypad Enter"], "Connect port or step choice", "Start or finish a cable at a port, or take the next choice of a setting", P(Nodes::Enter));
     r.add("patch.raise", &["Alt+Up", "Alt+Right"], "Raise setting or cable", "Turn up the setting with the focus, or the amount of a cable", P(Nodes::Adjust(1, false)));
     r.add("patch.lower", &["Alt+Down", "Alt+Left"], "Lower setting or cable", "Turn down the setting with the focus, or the amount of a cable", P(Nodes::Adjust(-1, false)));

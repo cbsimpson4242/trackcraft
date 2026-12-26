@@ -771,6 +771,37 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
     Ok(())
 }
 
+/// Where two sets of keys can be reached at once, none hides one of the other.
+/// Esc alone goes from one mode to the next.
+#[test]
+fn keys_that_work_together_never_hide_each_other() -> Result<()> {
+    let all_of = |a: &Studio, contexts: &[Context], place: &str| {
+        let rows = registry().list.iter();
+        for c in rows.filter(|c| contexts.contains(&c.context)) {
+            for k in c.defaults.iter().filter(|k| k.key != K::ESCAPE) {
+                assert_eq!(a.resolve(*k).map(id), Some(&*c.id), "{k} on {place}");
+            }
+        }
+    };
+    // The row of modulators below the pages it stands on.
+    for (place, a) in [
+        ("canvas", on(11)?),
+        ("device", graph()?),
+        ("instrument", playing(Kind::Polysynth)?),
+    ] {
+        assert!(a.layers().contains(&Context::Modulators), "{place}");
+        all_of(&a, &[Context::Modulators], place);
+    }
+    all_of(&on(11)?, &[Context::Canvas], "canvas");
+    // Step input while the page of note tools has the keys.
+    let mut a = notes()?;
+    a.midi.roll.tools.steps.on = true;
+    (a.midi.roll.tools.open, a.midi.roll.tools.focus) = (true, true);
+    assert_eq!(a.layers()[..2], [Context::NoteSteps, Context::NoteTools]);
+    all_of(&a, &[Context::NoteSteps, Context::NoteTools], "note tools");
+    Ok(())
+}
+
 #[test]
 fn text_fields_keep_every_key_they_need() -> Result<()> {
     let mut a = fresh()?;
