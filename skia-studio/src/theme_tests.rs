@@ -241,6 +241,15 @@ fn pages_are_readable_as_they_are_drawn() -> anyhow::Result<()> {
                 keys(&mut a, k)?;
                 page(&mut a, k);
             }
+            // Takes in their lanes, armed tracks and the pages for them.
+            a.perform(crate::studio::commands::index("record.arm"))?;
+            a.lanes_for_tests()?;
+            for k in ["F2", "Down", "A", "A"] {
+                keys(&mut a, k)?;
+                page(&mut a, &format!("takes {k}"));
+            }
+            a.perform(crate::studio::commands::index("record.page"))?;
+            page(&mut a, "record.page");
             for c in ["file.exchange", "project.page", "file.export-options"] {
                 a.perform(crate::studio::commands::index(c))?;
                 page(&mut a, c);

@@ -3,6 +3,8 @@
 use super::*;
 use crate::studio::shell_tests::*;
 
+type Keys = Vec<(u8, u8)>;
+
 fn down(a: &mut Studio, code: S) -> bool {
     a.piano_key(Some(code), true, false, false)
 }
@@ -11,16 +13,25 @@ fn up(a: &mut Studio, code: S) {
 }
 /// What was played, as key and velocity. Zero lets go.
 fn heard(a: &mut Studio) -> Vec<(u8, u8)> {
-    let all = a.playing.drain();
-    all.map(|(_, m, slot)| {
+    risen(a).0
+}
+/// The same, and how fast keys came up.
+fn risen(a: &mut Studio) -> (Keys, Keys) {
+    let (mut keys, mut rose) = (vec![], vec![]);
+    for (_, m, slot) in a.playing.drain() {
         assert_eq!(slot, SLOT);
         match m {
-            LiveMidi::On { key, velocity, .. } => (key, velocity),
-            LiveMidi::Off { key, .. } => (key, 0),
+            LiveMidi::On { key, velocity, .. } => keys.push((key, velocity)),
+            LiveMidi::Off { key, .. } => keys.push((key, 0)),
+            LiveMidi::Lift { key, velocity, .. } => {
+                // Right ahead of the end of its note.
+                assert!(keys.iter().rev().find(|k| k.0 == key).unwrap().1 > 0);
+                rose.push((key, velocity));
+            }
             _ => panic!("{m:?}"),
         }
-    })
-    .collect()
+    }
+    (keys, rose)
 }
 
 #[test]
@@ -183,7 +194,12 @@ fn drawn_keys_play_with_the_pointer_and_show_what_arrives() -> Result<()> {
         a.motion(spot(62).0 + 1., spot(62).1);
         a.motion(spot(61).0, spot(61).1);
         a.release()?;
-        let played = heard(&mut a);
+        let (played, rose) = risen(&mut a);
+        // A key also comes up as fast as the place of the pointer says.
+        assert!(
+            rose.iter().all(|r| r.1 > 100) && rose.len() == 3,
+            "{rose:?}"
+        );
         let keys_: Vec<(u8, bool)> = played.iter().map(|p| (p.0, p.1 > 0)).collect();
         assert_eq!(
             keys_,

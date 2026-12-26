@@ -596,7 +596,14 @@ fn notes() -> Result<Studio> {
 /// Actions that came with projects in tabs, folders, markers and layouts. They
 /// use keys that did nothing before.
 fn later(id: &str) -> bool {
-    let groups = ["project.", "marker.", "track.", "view."];
+    let groups = [
+        "project.",
+        "marker.",
+        "track.",
+        "view.",
+        "record.",
+        "launcher.record",
+    ];
     groups.iter().any(|g| id.starts_with(g)) || ["edit.history", "file.new"].contains(&id)
 }
 #[test]
@@ -1015,6 +1022,8 @@ fn heavy(id: &str) -> bool {
             | "track.bounce"
             | "help.write-keys"
             | "launcher.launch"
+            | "launcher.record"
+            | "launcher.record-take"
             | "launcher.scene"
             | "launcher.return"
             | "launcher.return-all"
@@ -1241,8 +1250,9 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     };
     use Sheet::*;
     for sheet in [
-        Session, Engine, Master, Exchange, Project, Settings, Takes, Clip, Stretch, Midi, Detail,
-        NoteFx, Launch, Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes, TrackMidi,
+        Session, Engine, Master, Exchange, Project, Settings, Takes, Recording, Clip, Stretch,
+        Midi, Detail, NoteFx, Launch, Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes,
+        TrackMidi,
     ] {
         let mut a = fresh()?;
         if sheet == Mappings {
@@ -1281,6 +1291,12 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
                 a.refresh_tools(740.);
                 look(&a);
             }
+        }
+        if sheet == Takes {
+            // Tracks of audio and of notes have other sources.
+            a.now.track = 1;
+            a.refresh_tools(740.);
+            look(&a);
         }
         if sheet == Exchange {
             a.exchange.last = Some(Default::default());

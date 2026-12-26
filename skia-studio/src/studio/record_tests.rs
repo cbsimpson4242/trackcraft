@@ -1,0 +1,976 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Recording as it is used, against devices that exist only here. Both have a
+//! delay that they tell, and a player who follows what is heard.
+use super::*;
+use crate::session::{takes::Place, MidiInput, Sequence};
+use audio::simulated::{Mouth, Output};
+
+const N: u64 = 512;
+const BEAT: u64 = 24_000;
+
+fn track(name: &str, frames: u64, x: impl Fn(u64) -> f32) -> Track {
+    let mut t = session::create(name.into(), |w| {
+        for n in 0..frames {
+            w.write_sample(x(n))?;
+            w.write_sample(x(n))?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    t.lane.volume = 1.;
+    t
+}
+fn keys() -> Track {
+    let seq = Sequence::new(120, 1);
+    let mut t = session::sequence_track("Keys".into(), seq, Voice::Saw, 0, &[]).unwrap();
+    t.lane.clips = vec![Clip::blank()];
+    t
+}
+/// What the player plays when frame `n` of the performance is heard.
+fn sung(n: i64) -> f32 {
+    ((n * 7).rem_euclid(50_000) + 1) as f32 / 131_072.
+}
+/// A studio with devices, whose time runs only when it is told to.
+struct Rig {
+    app: Studio,
+    base: Instant,
+    /// Blocks since the beginning of time.
+    turns: u64,
+    /// When the running playback began, in frames, and with which frame of the
+    /// performance.
+    since: Option<(u64, i64)>,
+    /// The same of the last playback. Its sound is still in the air when it
+    /// has stopped.
+    air: Option<(u64, i64)>,
+    outputs: usize,
+    mouth: Option<Mouth>,
+    late: (u64, u64),
+    heard: Vec<f32>,
+    _dir: tempfile::TempDir,
+}
+impl std::ops::Deref for Rig {
+    type Target = Studio;
+    fn deref(&self) -> &Studio {
+        &self.app
+    }
+}
+impl std::ops::DerefMut for Rig {
+    fn deref_mut(&mut self) -> &mut Studio {
+        &mut self.app
+    }
+}
+impl Rig {
+    fn new(tracks: Vec<Track>) -> Result<Self> {
+        let s = Session {
+            tracks,
+            master: 1.,
+            ..Session::default()
+        };
+        let mut app = Studio::from_session(s, "Test".into());
+        let dir = tempfile::tempdir()?;
+        app.shelf.root = Some(dir.path().into());
+        app.live.desk = Some(vec![]);
+        app.tape.room = Some((RATE, 4, vec![]));
+        app.set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+        app.looping = false;
+        let base = Instant::now();
+        app.live.moment = Some(base);
+        Ok(Self {
+            app,
+            base,
+            turns: 0,
+            since: None,
+            air: None,
+            outputs: 0,
+            mouth: None,
+            late: (700, 300),
+            heard: vec![],
+            _dir: dir,
+        })
+    }
+    fn time(&self, frame: u64) -> Instant {
+        self.base + Duration::from_nanos(frame * 1_000_000_000 / RATE as u64)
+    }
+    fn out(&mut self) -> Option<&mut Output> {
+        self.app.play.as_ref()?;
+        self.app.live.desk.as_mut()?.last_mut()
+    }
+    /// One callback of each device, and a refresh of the editor.
+    fn turn(&mut self) -> Result<()> {
+        let now = self.turns * N;
+        let at = self.time(now);
+        let late = self.late;
+        if let Some(mouth) = self.app.tape.room.as_mut().and_then(|r| r.2.pop()) {
+            self.mouth = Some(mouth);
+        }
+        let outputs = self.app.live.desk.as_ref().map_or(0, Vec::len);
+        if self.app.play.is_none() || outputs != self.outputs {
+            (self.since, self.outputs) = (None, outputs);
+        }
+        // What was played during the last block, as far as it has got.
+        if let Some(mouth) = &mut self.mouth {
+            let since = self.since.or(self.air);
+            let frame = |t: i64| match since {
+                Some((began, first)) => sung(t - (began + late.0) as i64 + first),
+                None => 0.,
+            };
+            let from = now as i64 - (N + late.1) as i64;
+            let data: Vec<f32> = (from..from + N as i64)
+                .flat_map(|t| {
+                    let x = frame(t);
+                    [x, -x, x / 2., 0.25]
+                })
+                .collect();
+            mouth.hear(&data, 4, late.1, at);
+        }
+        // Here time runs faster than any disk.
+        let until = Instant::now() + Duration::from_secs(20);
+        while self.app.tape_waits() > 0 {
+            assert!(Instant::now() < until, "the take writer never caught up");
+            std::thread::yield_now();
+        }
+        let fresh = self.app.play.is_some() && self.since.is_none();
+        if fresh {
+            let p = self.app.play.as_ref().unwrap();
+            self.since = Some((now, p.performed() as i64 - p.counting() as i64));
+            self.air = self.since;
+        }
+        if let Some(out) = self.out() {
+            out.delay(late.0 as u32);
+            let heard = out.play(N as usize, at);
+            self.heard.extend(heard);
+        }
+        self.turns += 1;
+        self.app.live.moment = Some(at);
+        self.app.tick()
+    }
+    /// Go on until so much of the performance has been played.
+    fn until(&mut self, frame: u64) -> Result<()> {
+        for _ in 0..10_000 {
+            let Some(p) = &self.app.play else { break };
+            if p.performed() >= frame && p.counting() == 0 {
+                break;
+            }
+            self.turn()?;
+        }
+        Ok(())
+    }
+    /// End the recording and wait for its last frames.
+    fn finish(&mut self) -> Result<()> {
+        self.app.toggle_record()?;
+        for _ in 0..100 {
+            if !self.app.recording() {
+                return Ok(());
+            }
+            self.turn()?;
+        }
+        panic!("the recording never ended");
+    }
+    fn arm(&mut self, tracks: &[usize]) -> Result<()> {
+        self.app.grid_tidy();
+        tracks.iter().try_for_each(|i| self.app.arm(*i))
+    }
+    /// What the clips of a track play between two frames, on the left.
+    fn plays(&self, i: usize, from: u64, to: u64) -> Vec<f32> {
+        let t = &self.app.now.session.tracks[i];
+        let mut out = vec![0f32; (to - from) as usize * 2];
+        let mut media = t.media.reader().unwrap();
+        for c in t.lane.clips.iter().filter_map(|c| c.slice(from, to)) {
+            let part = (c.start - from) as usize * 2..(c.end() - from) as usize * 2;
+            let part = &mut out[part];
+            let mut scratch = vec![0.; part.len()];
+            c.mix(&mut media, c.offset, part, &mut scratch).unwrap();
+        }
+        out.chunks_exact(2).map(|f| f[0]).collect()
+    }
+    /// A key, struck when a frame of the performance is heard.
+    fn key(&mut self, frame: u64, key: u8, velocity: u8) {
+        let at = self.when(frame);
+        let message = match velocity {
+            0 => LiveMidi::Off { channel: 0, key },
+            _ => LiveMidi::On {
+                channel: 0,
+                key,
+                velocity,
+            },
+        };
+        match self.app.live.running {
+            true => self.app.live_midi(at, message, 0),
+            false => self.app.tape_midi(at, message, 0),
+        }
+    }
+    fn when(&self, frame: u64) -> Instant {
+        let (began, first) = self.since.unwrap();
+        self.time((began as i64 + frame as i64 - first) as u64 + self.late.0)
+    }
+    /// Keys by the timeline frame that they are written at.
+    fn notes(&self, i: usize) -> Vec<(u64, u8)> {
+        let t = &self.app.now.session.tracks[i];
+        let seq = t.sequence().unwrap();
+        let mut out = vec![];
+        for c in t.lane.clips.iter().filter(|c| !c.is_blank()) {
+            for n in &seq.notes {
+                let at = seq.frame(n.tick, t.lane.swing);
+                if (c.offset..c.offset + c.len).contains(&at) {
+                    out.push((c.start + at - c.offset, n.key));
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+}
+fn takes(a: &Studio, i: usize, j: usize) -> usize {
+    a.now
+        .session
+        .takes(i, Place::Clip(j))
+        .map_or(0, |t| t.takes.len())
+}
+
+#[test]
+fn armed_tracks_record_their_own_inputs_where_they_were_played() -> Result<()> {
+    let old = |_| 0.4;
+    let mut r = Rig::new(vec![
+        track("Voice", 192_000, old),
+        track("Keys", 192_000, old),
+        track("Beat", 192_000, |_| 0.),
+    ])?;
+    r.now.session.tracks[1].lane.record.input = Input::Pair(1);
+    r.now.session.tracks[0].lane.record.input = Input::Mono(0);
+    r.arm(&[0, 1])?;
+    r.cursor = 48_000;
+    r.toggle_record()?;
+    assert!(r.recording() && r.undo.is_empty());
+    r.until(120_000)?;
+    // Another key does not start a second one, and edits wait.
+    assert!(r.action(Split).is_err());
+    let end = r.play.as_ref().unwrap().performed();
+    r.finish()?;
+    assert!(r.play.is_none());
+    // What was on these tracks was silent meanwhile.
+    assert!(r.heard[2_000..70_000].iter().all(|x| *x == 0.));
+    let tracks = &r.now.session.tracks;
+    assert_eq!((tracks.len(), tracks[0].lane.clips.len()), (3, 1));
+    assert_eq!(
+        (takes(&r, 0, 0), takes(&r, 1, 0), takes(&r, 2, 0)),
+        (2, 2, 0)
+    );
+    let x = r.plays(0, 0, 192_000);
+    let y = r.plays(1, 0, 192_000);
+    // Away from the joins, to the sample.
+    for at in 48_300..end - 300 {
+        let i = at as usize;
+        assert_eq!((x[i], y[i]), (sung(at as i64), -sung(at as i64)), "at {at}");
+    }
+    assert_eq!((x[47_000], x[end as usize + 300]), (0.4, 0.4));
+    assert_eq!(r.undo.len(), 1);
+    // The original is in the folder, and nothing is left to recover.
+    let files: Vec<_> = std::fs::read_dir(r._dir.path().join("Takes"))?
+        .flatten()
+        .map(|f| f.file_name().to_string_lossy().into_owned())
+        .collect();
+    let originals = files.iter().filter(|f| f.ends_with(".wav")).count();
+    assert_eq!(originals, 2, "{files:?}");
+    assert!(!files.iter().any(|f| f.ends_with(".journal")));
+    r.action(Undo)?;
+    assert!(r.plays(0, 0, 192_000).iter().all(|x| *x == 0.4));
+    // Moved by hand, a take lies that much earlier.
+    r.recorder_set(|s| s.offset = 100);
+    r.cursor = 48_000;
+    r.toggle_record()?;
+    r.until(100_000)?;
+    r.finish()?;
+    assert_eq!(r.plays(0, 60_000, 60_001), [sung(60_100)]);
+    Ok(())
+}
+
+#[test]
+fn nobody_armed_makes_a_new_track_and_the_song_goes_on_past_its_end() -> Result<()> {
+    let mut r = Rig::new(vec![])?;
+    r.toggle_record()?;
+    r.until(150_000)?;
+    assert_eq!(r.cursor, r.play.as_ref().unwrap().position());
+    r.finish()?;
+    let t = &r.now.session.tracks[0];
+    assert_eq!(
+        (r.now.session.tracks.len(), &t.lane.name[..]),
+        (1, "Recorded take")
+    );
+    let c = &t.lane.clips[0];
+    assert!((150_000..160_000).contains(&c.len) && c.start == 0);
+    let x = r.plays(0, 0, 150_000);
+    assert!(x.iter().enumerate().all(|(i, x)| *x == sung(i as i64)));
+    // The whole song repeats by default. A recording goes on over its end.
+    r.looping = true;
+    r.cursor = 100_000;
+    r.arm(&[0])?;
+    r.toggle_record()?;
+    r.until(200_000)?;
+    r.finish()?;
+    assert_eq!((r.now.session.tracks.len(), takes(&r, 0, 0)), (1, 2));
+    assert!(r.now.session.end() > 199_000);
+    assert_eq!(r.plays(0, 180_000, 180_001), [sung(180_000)]);
+    // Several inputs at once make as many tracks.
+    r.arm(&[0])?;
+    r.panel.io.channels = 3;
+    r.cursor = 0;
+    r.toggle_record()?;
+    r.until(20_000)?;
+    r.finish()?;
+    let names: Vec<_> = r
+        .now
+        .session
+        .tracks
+        .iter()
+        .map(|t| &t.lane.name[..])
+        .collect();
+    assert_eq!(names, ["Recorded take", "Input 1", "Input 2", "Input 3"]);
+    assert_eq!(r.plays(3, 9_000, 9_001), [sung(9_000) / 2.]);
+    Ok(())
+}
+
+#[test]
+fn punch_points_pre_roll_and_count_in_are_exact() -> Result<()> {
+    let mut r = Rig::new(vec![track("Voice", 480_000, |_| 0.3)])?;
+    r.arm(&[0])?;
+    (r.panel.punch_in, r.panel.punch_out) = (Some(192_010), Some(240_003));
+    r.recorder_set(|s| (s.pre_roll, s.count_in) = (1, 1));
+    r.cursor = 10_000;
+    r.toggle_record()?;
+    let p = r.play.as_ref().unwrap();
+    assert_eq!((p.position(), p.counting()), (96_010, 96_000));
+    r.until(300_000)?;
+    // One bar is counted. Then the song plays around the punch.
+    let count = &r.heard[..96_000];
+    let loud = |at: usize| count[at..at + 500].iter().fold(0f32, |m, x| m.max(x.abs()));
+    assert!((0..4).all(|k| loud(k * 24_000) > 0.1 && loud(k * 24_000 + 12_000) == 0.));
+    let song = |at: usize| r.heard[96_000 + at - 96_010];
+    assert_eq!((song(150_000), song(192_200), song(239_800)), (0.3, 0., 0.));
+    assert_eq!(song(240_300), 0.3);
+    r.finish()?;
+    let t = r.now.session.takes(0, Place::Clip(0))?;
+    assert_eq!((t.takes[1].start, t.takes[1].len), (192_010, 47_993));
+    r.now.session.edit_takes(0, Place::Clip(0), |t| {
+        t.fade = 0;
+        Ok(vec![])
+    })?;
+    let x = r.plays(0, 0, 480_000);
+    for (i, x) in x.iter().enumerate() {
+        let want = if (192_010..240_003).contains(&i) {
+            sung(i as i64)
+        } else {
+            0.3
+        };
+        assert_eq!(*x, want, "at {i}");
+    }
+    // From inside the punch, the pre-roll is not recorded either.
+    r.action(Undo)?;
+    r.cursor = 200_000;
+    r.toggle_record()?;
+    r.until(250_000)?;
+    r.finish()?;
+    let t = r.now.session.takes(0, Place::Clip(0))?;
+    assert_eq!((t.takes[1].start, t.takes[1].len), (200_000, 40_003));
+    // Out before In, or already behind it, is refused.
+    r.cursor = 300_000;
+    assert!(r.toggle_record().is_err());
+    Ok(())
+}
+
+#[test]
+fn every_round_of_a_loop_is_a_take_of_one_clip() -> Result<()> {
+    let mut r = Rig::new(vec![track("Voice", 480_000, |_| 0.)])?;
+    r.now.session.tracks[0].lane.clips = vec![Clip::blank()];
+    r.arm(&[0])?;
+    r.arrange.cycle = Some((96_000, 144_000));
+    r.looping = true;
+    r.cursor = 72_000;
+    r.toggle_record()?;
+    // In from before the loop, three times round, and a little of a fourth.
+    r.until(96_000 + 3 * 48_000 + 10_000)?;
+    let end = r.play.as_ref().unwrap().performed();
+    r.finish()?;
+    let clips = &r.now.session.tracks[0].lane.clips;
+    assert_eq!(
+        (clips.len(), clips[0].start, clips[0].len),
+        (1, 96_000, 48_000)
+    );
+    let t = r.now.session.takes(0, Place::Clip(0))?;
+    assert_eq!(t.takes.len(), 4);
+    assert_eq!(t.takes[3].len, end - 240_000);
+    for (k, take) in t.takes.iter().enumerate() {
+        let from = take.from.unwrap();
+        let x = r.now.session.tracks[0].media.samples(from, take.len)?;
+        for (i, f) in x.chunks_exact(2).enumerate() {
+            assert_eq!(
+                f[0],
+                sung((96_000 + k * 48_000 + i) as i64),
+                "take {k} at {i}"
+            );
+        }
+    }
+    // The last whole one plays, up to where the short one lies over it.
+    assert_eq!(
+        t.regions().map(|r| r.2).collect::<Vec<_>>(),
+        [Some(3), Some(2)]
+    );
+    Ok(())
+}
+
+#[test]
+fn recording_joins_running_playback_and_leaves_it_running() -> Result<()> {
+    let mut r = Rig::new(vec![track("Voice", 480_000, |_| 0.3)])?;
+    r.arm(&[0])?;
+    r.action(Play)?;
+    r.until(60_000)?;
+    r.toggle_record()?;
+    r.until(150_000)?;
+    r.toggle_record()?;
+    while r.recording() {
+        r.turn()?;
+    }
+    assert!(r.play.is_some());
+    let t = r.now.session.takes(0, Place::Clip(0))?;
+    let take = &t.takes[1];
+    assert!((59_000..64_000).contains(&take.start), "{}", take.start);
+    let x = r.plays(0, 0, 480_000);
+    for at in take.start + 300..take.start + take.len - 300 {
+        assert_eq!(x[at as usize], sung(at as i64), "at {at}");
+    }
+    // Playback goes on with the take in it.
+    r.until(200_000)?;
+    assert!(r.play.is_some());
+    r.action(Play)?;
+    assert!(r.play.is_none());
+    Ok(())
+}
+
+#[test]
+fn the_mix_can_be_recorded_in_place_of_an_input() -> Result<()> {
+    let mut r = Rig::new(vec![
+        track("Lead", 240_000, |n| (n % 1_000) as f32 / 2_000.),
+        track("Print", 240_000, |_| 0.),
+        track("All", 240_000, |_| 0.),
+    ])?;
+    r.now.session.master = 0.5;
+    let id = r.now.session.track_id(0)?;
+    r.now.session.tracks[1].lane.record.input = Input::Track(id);
+    r.now.session.tracks[2].lane.record.input = Input::Master;
+    r.arm(&[1, 2])?;
+    r.cursor = 24_000;
+    r.toggle_record()?;
+    // No device is opened for this.
+    assert!(r.tape.line.is_none());
+    r.until(100_000)?;
+    r.finish()?;
+    let (x, y) = (r.plays(1, 0, 90_000), r.plays(2, 0, 90_000));
+    for at in 25_000..90_000 {
+        let want = (at % 1_000) as f32 / 2_000.;
+        assert_eq!((x[at], y[at]), (want, want / 2.), "at {at}");
+    }
+    // The track is gone, so there is nothing to record.
+    r.now.session.tracks.remove(0);
+    r.grid_tidy();
+    r.arm(&[0])?;
+    assert!(r.toggle_record().is_err() && !r.recording());
+    Ok(())
+}
+
+#[test]
+fn notes_join_what_is_there_or_take_its_place() -> Result<()> {
+    let mut r = Rig::new(vec![keys()])?;
+    r.arm(&[0])?;
+    let play = |r: &mut Rig, notes: &[(u64, u8)]| -> Result<()> {
+        r.cursor = 0;
+        r.toggle_record()?;
+        for &(at, key) in notes {
+            r.until(at + 2_048)?;
+            r.key(at, key, 90);
+            r.key(at + 6_000, key, 0);
+        }
+        r.until(94_000)?;
+        r.finish()
+    };
+    play(&mut r, &[(0, 60), (BEAT, 62)])?;
+    assert_eq!(r.notes(0), [(0, 60), (BEAT, 62)]);
+    let c = &r.now.session.tracks[0].lane.clips;
+    assert_eq!((c.len(), c[0].start, c[0].len), (1, 0, 96_000));
+    // Overdubbed, both are there, and the earlier take is as it was.
+    play(&mut r, &[(2 * BEAT, 64)])?;
+    assert_eq!(r.notes(0), [(0, 60), (BEAT, 62), (2 * BEAT, 64)]);
+    assert_eq!(takes(&r, 0, 0), 2);
+    r.recorder_set(|s| s.replace = true);
+    play(&mut r, &[(3 * BEAT, 65)])?;
+    assert_eq!(r.notes(0), [(3 * BEAT, 65)]);
+    assert_eq!(takes(&r, 0, 0), 3);
+    // Played late, moved to the grid, and as it was played after one undo.
+    r.recorder_set(|s| s.grid = 4);
+    play(&mut r, &[(BEAT + 1_000, 70)])?;
+    assert_eq!(r.notes(0), [(BEAT, 70)]);
+    r.action(Undo)?;
+    let was = r.notes(0);
+    assert!(was[0].0.abs_diff(BEAT + 1_000) <= 50, "{was:?}");
+    r.action(Undo)?;
+    assert_eq!(r.notes(0), [(3 * BEAT, 65)]);
+    Ok(())
+}
+
+#[test]
+fn loops_of_notes_are_takes_or_one_and_are_heard_from_the_next_round() -> Result<()> {
+    for merge in [false, true] {
+        let mut r = Rig::new(vec![keys(), track("Long", 480_000, |_| 0.)])?;
+        r.arm(&[0])?;
+        r.recorder_set(|s| s.merge = merge);
+        r.arrange.cycle = Some((0, 96_000));
+        r.looping = true;
+        r.toggle_record()?;
+        for (round, key) in [(0, 60), (1, 62), (2, 64)] {
+            let at = round * 96_000 + round * BEAT;
+            r.until(at + 2_048)?;
+            r.key(at, key, 100);
+            r.key(at + 9_000, key, 0);
+        }
+        r.until(3 * 96_000 + 50_000)?;
+        let second = &r.heard[2 * 96_000 - 90_000..2 * 96_000 - 80_000];
+        assert_eq!(second.iter().any(|x| x.abs() > 0.02), merge);
+        r.finish()?;
+        let t = r.now.session.takes(0, Place::Clip(0))?;
+        if merge {
+            assert_eq!(t.takes.len(), 1);
+            assert_eq!(r.notes(0), [(0, 60), (BEAT, 62), (2 * BEAT, 64)]);
+        } else {
+            assert_eq!(t.takes.len(), 3);
+            assert_eq!(r.notes(0), [(2 * BEAT, 64)]);
+        }
+    }
+    Ok(())
+}
+
+/// The letters and the drawn keys of this program are recorded like the keys
+/// of any keyboard, without one: with a count-in, in rounds of a loop, with how
+/// fast a key comes up, and also when nobody had armed anything.
+#[test]
+fn letters_and_drawn_keys_are_recorded_onto_armed_tracks() -> Result<()> {
+    use crate::studio::{piano::Part as Panel, shell_tests as shell};
+    use sdl2::keyboard::Scancode as S;
+    let mut r = Rig::new(vec![keys(), track("Long", 480_000, |_| 0.)])?;
+    r.arm(&[0])?;
+    r.recorder_set(|s| s.count_in = 1);
+    r.arrange.cycle = Some((0, 96_000));
+    r.looping = true;
+    r.now.track = 0;
+    r.piano_toggle()?;
+    let letter = |r: &mut Rig, at: u64, code: S| -> Result<()> {
+        r.until(at + 2_048)?;
+        r.app.playing.clock = Some(r.when(at));
+        assert!(r.app.piano_key(Some(code), true, false, false));
+        r.app.playing.clock = Some(r.when(at + 9_000));
+        r.app.piano_key(Some(code), false, false, false);
+        Ok(())
+    };
+    r.toggle_record()?;
+    assert!(r.play.as_ref().unwrap().counting() > 0);
+    for (round, code) in [(0, S::A), (1, S::D), (2, S::G)] {
+        letter(&mut r, round * 96_000 + round * BEAT, code)?;
+    }
+    r.until(3 * 96_000 + 50_000)?;
+    r.finish()?;
+    let t = r.now.session.takes(0, Place::Clip(0))?;
+    assert_eq!(t.takes.len(), 3);
+    assert_eq!(r.notes(0), [(2 * BEAT, 67)]);
+    // By pointer, on the panel. Nobody is armed: the selected track is meant.
+    r.arm(&[0])?;
+    r.recorder_set(|s| s.count_in = 0);
+    r.arrange.cycle = None;
+    r.looping = false;
+    r.cursor = 0;
+    r.piano_toggle()?;
+    r.piano_panel()?;
+    shell::see(&mut r.app);
+    r.perform(commands::index("keys.record"))?;
+    assert!(r.recording(), "{}", r.status);
+    r.until(20_000)?;
+    let h = shell::find(&r.app, Action::Piano(Panel::Keys));
+    let (x, w, tall) = r.piano_shape(h.x, h.y, h.w, h.h).place(60);
+    r.app.playing.clock = Some(r.when(12_000));
+    r.press(x + w / 2., h.y + tall * 0.9)?;
+    r.motion(x + w / 2., h.y + tall * 0.7);
+    r.app.playing.clock = Some(r.when(18_000));
+    r.release()?;
+    r.until(60_000)?;
+    r.perform(commands::index("keys.record"))?;
+    while r.recording() {
+        r.turn()?;
+    }
+    let t = r.now.session.takes(0, Place::Clip(0))?;
+    let take = t.takes.last().context("no take")?;
+    let n = take.notes.iter().find(|n| n.key == 60).context("no note")?;
+    assert!(n.velocity > 100 && n.expression.lift.is_some(), "{n:?}");
+    // What was played while nothing recorded can be kept, too.
+    r.piano_toggle()?;
+    let now = r.time(r.turns * N);
+    r.app.playing.clock = Some(now);
+    r.app.piano_key(Some(S::K), true, false, false);
+    r.app.piano_key(Some(S::K), false, false, false);
+    r.turn()?;
+    r.capture_phrase()?;
+    let seq = r.now.session.tracks[0].sequence()?;
+    assert!(seq.notes.iter().any(|n| n.key == 72));
+    // Without a port and without the letters there is nobody to play.
+    r.control.ports = Default::default();
+    r.piano_toggle()?;
+    r.piano_panel()?;
+    r.arm(&[0])?;
+    let e = r
+        .toggle_record()
+        .map_or_else(|e| format!("{e:#}"), |()| r.status.clone());
+    assert!(e.contains("letters") || e.contains("MIDI"), "{e}");
+    Ok(())
+}
+
+/// How many threads mix makes no difference to what is heard and kept: with a
+/// count-in, a punch, a comp, a monitor and the mix itself as an input.
+#[test]
+fn recording_is_the_same_on_any_number_of_threads() -> Result<()> {
+    let run = |threads: usize| -> Result<(Vec<u32>, Vec<Vec<u32>>)> {
+        audio::pool::FORCED.set(threads);
+        let mut r = Rig::new(vec![
+            track("Voice", 480_000, |n| (n % 777) as f32 / 3_000.),
+            track("Print", 480_000, |_| 0.),
+            track("Bus", 480_000, |_| 0.),
+            track("All", 480_000, |_| 0.),
+            keys(),
+        ])?;
+        let s = &mut r.now.session;
+        let bus = s.routing.add("Room")?;
+        s.tracks[0].lane.routing.output = audio::routing::Output::Bus(bus);
+        let id = s.track_id(0)?;
+        s.tracks[1].lane.record.input = Input::Track(id);
+        s.tracks[2].lane.record.input = Input::Bus(bus);
+        s.tracks[3].lane.record.input = Input::Master;
+        s.tracks[0].lane.record.monitor = Monitor::On;
+        s.tracks[0].lane.sound.enabled = true;
+        let drive = audio::sound::Module::new(audio::sound::Kind::ALL[0]);
+        s.tracks[0].lane.sound.insert(None, drive)?;
+        // A comp of two takes to play beside it all.
+        let pass = |at: u64| Shot {
+            start: 30_000,
+            len: 90_000,
+            take: Take {
+                from: Some(at),
+                ..Take::default()
+            },
+            over: false,
+        };
+        s.lay_passes(0, &[pass(5_000), pass(200_000)])?;
+        s.edit_takes(0, Place::Clip(0), |t| {
+            t.choose(50_000, 80_000, Some(0))?;
+            Ok(vec![])
+        })?;
+        r.arm(&[1, 2, 3])?;
+        r.listen_toggle();
+        (r.panel.punch_in, r.panel.punch_out) = (Some(40_010), Some(90_003));
+        r.recorder_set(|s| (s.pre_roll, s.count_in) = (1, 1));
+        r.cursor = 10_000;
+        r.toggle_record()?;
+        r.until(120_000)?;
+        r.finish()?;
+        let bits = |x: &[f32]| x.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let kept = (1..4).map(|i| bits(&r.plays(i, 40_010, 90_003))).collect();
+        Ok((bits(&r.heard[..200_000]), kept))
+    };
+    let one = run(1)?;
+    assert!(one
+        .1
+        .iter()
+        .all(|t| t.iter().any(|x| f32::from_bits(*x) != 0.)));
+    for threads in [2, 4, 8] {
+        assert!(run(threads)? == one, "{threads} threads");
+    }
+    audio::pool::FORCED.set(0);
+    Ok(())
+}
+
+#[test]
+fn bends_pressure_pedal_and_controllers_are_recorded() -> Result<()> {
+    let mut r = Rig::new(vec![keys()])?;
+    r.now.session.tracks[0].lane.midi.output = Some(session::control::Output::default());
+    r.arm(&[0])?;
+    r.toggle_record()?;
+    r.until(20_000)?;
+    let channel = 0;
+    let press = |r: &mut Rig, at: u64, m: LiveMidi| {
+        let at = r.when(at);
+        r.app.tape_midi(at, m, 0);
+    };
+    let pedal = |value| LiveMidi::Control {
+        channel,
+        control: 64,
+        value,
+    };
+    press(&mut r, 1_000, pedal(127));
+    r.key(2_000, 60, 100);
+    r.key(4_000, 60, 0);
+    for k in 1..=10u64 {
+        let value = (k * 800) as i16;
+        press(&mut r, 3_000 + k * 500, LiveMidi::Bend { channel, value });
+        let value = k as u8 * 12;
+        let key = None;
+        let m = LiveMidi::Pressure {
+            channel,
+            key,
+            value,
+        };
+        press(&mut r, 3_000 + k * 500, m);
+        let m = LiveMidi::Control {
+            channel,
+            control: 1,
+            value,
+        };
+        press(&mut r, 3_000 + k * 500, m);
+    }
+    press(&mut r, 14_000, pedal(0));
+    r.until(90_000)?;
+    r.finish()?;
+    let t = &r.now.session.tracks[0];
+    let n = t.sequence()?.notes[0];
+    // The pedal holds the note, and it bends and swells.
+    assert!((n.len as i64 - 240).abs() <= 3, "{n:?}");
+    let curves = &n.expression.curves;
+    assert!(curves.line(session::expression::Lane::Pitch).is_some());
+    assert!(curves.line(session::expression::Lane::Pressure).is_some());
+    let c = &t.lane.clips[0];
+    let wheel = c.curves.iter().find(|c| c.param == Param::Control(1));
+    let points = &wheel.context("no curve for the controller")?.points;
+    assert_eq!(points.len(), 10);
+    assert!(points[0].at.abs_diff(c.offset + 3_500) <= 2);
+    assert!((points[9].value - 120. / 127.).abs() < 1e-6);
+    assert_eq!(t.lane.midi.output.as_ref().unwrap().controls, [(1, 12)]);
+    Ok(())
+}
+
+#[test]
+fn the_last_phrase_can_be_kept_after_it_was_played() -> Result<()> {
+    let mut r = Rig::new(vec![keys(), track("Long", 480_000, |_| 0.)])?;
+    assert!(r.capture_phrase().is_err());
+    // While nothing plays, a phrase begins with the bar of the playhead.
+    let base = r.base;
+    let at = |ms: u64| base + Duration::from_millis(ms);
+    let play = |r: &mut Rig, ms: u64, key: u8| {
+        r.app.tape_midi(
+            at(ms),
+            LiveMidi::On {
+                channel: 0,
+                key,
+                velocity: 80,
+            },
+            0,
+        );
+        r.app
+            .tape_midi(at(ms + 200), LiveMidi::Off { channel: 0, key }, 0);
+    };
+    // Something else, long before.
+    play(&mut r, 0, 40);
+    play(&mut r, 10_000, 60);
+    play(&mut r, 10_500, 62);
+    play(&mut r, 11_250, 64);
+    r.cursor = 100_000;
+    r.capture_phrase()?;
+    assert_eq!(r.notes(0), [(96_000, 60), (120_000, 62), (156_000, 64)]);
+    assert_eq!((r.undo.len(), r.now.track), (1, 0));
+    assert!(r.capture_phrase().is_err(), "it was used");
+    // Along with the song, it lies where it was heard, in the same clip.
+    r.cursor = 0;
+    r.action(Play)?;
+    r.until(130_000)?;
+    r.key(108_000, 70, 90);
+    r.key(110_000, 70, 0);
+    r.capture_phrase()?;
+    let notes = r.notes(0);
+    assert_eq!(notes.len(), 4);
+    assert!(
+        notes[1].1 == 70 && notes[1].0.abs_diff(108_000) <= 50,
+        "{notes:?}"
+    );
+    assert_eq!(r.now.session.tracks[0].lane.clips.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn inputs_are_heard_when_they_should_be() -> Result<()> {
+    let mut r = Rig::new(vec![
+        track("Auto", 96_000, |_| 0.1),
+        track("On", 96_000, |_| 0.1),
+        track("Off", 96_000, |_| 0.1),
+        track("Long", 480_000, |_| 0.),
+    ])?;
+    r.now.session.tracks[1].lane.record.monitor = Monitor::On;
+    r.now.session.tracks[2].lane.record.monitor = Monitor::Off;
+    r.arm(&[0, 2])?;
+    r.turn()?;
+    assert!(r.monitored().is_empty(), "monitoring is off at first");
+    r.listen_toggle();
+    r.turn()?;
+    assert_eq!(r.monitored(), [(0, true), (1, true)]);
+    // Not over what the track plays, but over empty time and while recording.
+    r.action(Play)?;
+    r.until(20_000)?;
+    assert_eq!(r.monitored(), [(0, false), (1, true)]);
+    r.until(110_000)?;
+    assert_eq!(r.monitored(), [(0, true), (1, true)]);
+    r.action(Play)?;
+    r.arm(&[2])?;
+    r.cursor = 10_000;
+    (r.panel.punch_in, r.panel.punch_out) = (Some(40_000), Some(60_000));
+    r.toggle_record()?;
+    r.until(30_000)?;
+    assert_eq!(r.monitored()[0], (0, false));
+    r.until(50_000)?;
+    assert_eq!(r.monitored()[0], (0, true));
+    r.until(70_000)?;
+    assert_eq!(r.monitored()[0], (0, false));
+    r.finish()?;
+    // Nothing of the monitor is in the take, and the input stays open for it.
+    assert_eq!(r.plays(0, 50_000, 50_001), [sung(50_000)]);
+    r.arm(&[0])?;
+    r.monitor_step(1, -1)?;
+    r.monitor_step(1, -1)?;
+    r.turn()?;
+    assert!(r.monitored().is_empty() && r.tape.line.is_none());
+    Ok(())
+}
+
+#[test]
+fn takes_of_a_program_that_died_come_back_as_they_were_recorded() -> Result<()> {
+    let mut r = Rig::new(vec![track("Voice", 96_000, |_| 0.)])?;
+    r.now.session.tracks[0].lane.clips = vec![Clip::blank()];
+    r.arm(&[0])?;
+    r.arrange.cycle = Some((0, 48_000));
+    r.looping = true;
+    r.toggle_record()?;
+    r.until(110_000)?;
+    // The program goes away here. Its number belongs to nobody now.
+    std::thread::sleep(Duration::from_millis(50));
+    let dir = r._dir.path().join("Takes");
+    let pid = std::process::id().to_string();
+    for f in std::fs::read_dir(&dir)?.flatten() {
+        if f.path().extension().is_some_and(|x| x == "journal") {
+            let text = std::fs::read_to_string(f.path())?;
+            std::fs::write(f.path(), text.replace(&pid, "4294967290"))?;
+        }
+    }
+    let mut next = Rig::new(vec![track("Other", 96_000, |_| 0.2)])?;
+    next.shelf.root = Some(r._dir.path().into());
+    next.takes_left();
+    assert!(next.status.contains("1 take left"), "{}", next.status);
+    next.takes_recover()?;
+    let t = &next.now.session.tracks[1];
+    assert_eq!((&t.lane.name[..], t.lane.clips.len()), ("Voice", 1));
+    let s = next.now.session.takes(1, Place::Clip(0))?;
+    assert!(s.takes.len() >= 2);
+    let x = t.media.samples(s.takes[0].from.unwrap(), 48_000)?;
+    assert!(x
+        .chunks_exact(2)
+        .enumerate()
+        .all(|(i, f)| f[0] == sung(i as i64)));
+    assert!(next.tape.left.is_empty() && next.takes_recover().is_err());
+    next.takes_left();
+    assert!(next.tape.left.is_empty());
+    Ok(())
+}
+
+#[test]
+fn takes_go_into_the_slots_of_every_armed_track() -> Result<()> {
+    let mut r = Rig::new(vec![
+        track("Voice", 480_000, |_| 0.),
+        keys(),
+        track("Bass", 480_000, |_| 0.),
+    ])?;
+    for t in &mut r.now.session.tracks {
+        t.lane.slots = Some(vec![None; 8]);
+    }
+    r.now
+        .session
+        .set_launch_quantum(session::launcher::Quantum::Bar);
+    r.now.session.launcher.take_bars = 1;
+    r.now.session.tracks[2].lane.record.input = Input::Mono(1);
+    r.now.session.put_slot(
+        2,
+        1,
+        Some(Clip {
+            len: 96_000,
+            ..Clip::default()
+        }),
+    )?;
+    r.tab = Tab::Tools(9);
+    r.arm(&[0, 1, 2])?;
+    r.live.slot = 1;
+    let round = |r: &mut Rig, over: bool| -> Result<(u64, u64)> {
+        r.app.take_all(over)?;
+        let start = r.app.live.take.as_ref().unwrap().start;
+        r.until(start + 30_000)?;
+        // The second time a little late, which the grid makes up for.
+        r.recorder_set(|s| s.grid = if over { 4 } else { 0 });
+        let late = if over { 700 } else { 0 };
+        r.key(start + BEAT + late, 60 + u8::from(over), 100);
+        r.key(start + BEAT + 9_000, 60 + u8::from(over), 0);
+        while r.app.live.take.is_some() {
+            r.turn()?;
+        }
+        Ok((start, start + 96_000))
+    };
+    let (from, to) = round(&mut r, false)?;
+    // Each went to the focused scene, or the next one that was free.
+    let filled = |r: &Rig, i: usize| {
+        let l = &r.now.session.tracks[i].lane;
+        (0..8).filter(|j| l.slot(*j).is_some()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        (filled(&r, 0), filled(&r, 1), filled(&r, 2)),
+        (vec![1], vec![1], vec![1, 2])
+    );
+    let slot = |r: &Rig, i: usize, j: usize| {
+        let t = &r.now.session.tracks[i];
+        let c = t.lane.slot(j).unwrap();
+        let x = t.media.samples(c.offset, c.len).unwrap();
+        x.chunks_exact(2).map(|f| f[0]).collect::<Vec<_>>()
+    };
+    let x = slot(&r, 0, 1);
+    let y = slot(&r, 2, 2);
+    assert!(x.len() == 96_000 && (0..96_000).all(|i| x[i] == sung((from + i as u64) as i64)));
+    assert!((0..96_000).all(|i| y[i] == -x[i]));
+    // They loop on from the bar where they ended.
+    r.until(to + 96_000 + 50_000)?;
+    let s = &r.now.session;
+    let c = s.tracks[1].lane.slot(1).unwrap();
+    let seq = s.tracks[1].sequence()?;
+    let base = seq.tick_at(c.offset, 0).round() as u32;
+    assert_eq!(
+        seq.notes
+            .iter()
+            .map(|n| (n.tick - base, n.key))
+            .collect::<Vec<_>>(),
+        [(480, 60)]
+    );
+    // Again over the same slots: another take of each, and all of it plays.
+    r.arm(&[2])?;
+    let (from, _) = round(&mut r, true)?;
+    for i in 0..2 {
+        assert_eq!(r.now.session.takes(i, Place::Slot(1))?.takes.len(), 2);
+    }
+    let x = slot(&r, 0, 1);
+    assert!((0..96_000).all(|i| x[i] == sung((from + i as u64) as i64)));
+    let s = &r.now.session;
+    let c = s.tracks[1].lane.slot(1).unwrap();
+    let seq = s.tracks[1].sequence()?;
+    let base = seq.tick_at(c.offset, 0).round() as u32;
+    let got: Vec<_> = seq
+        .notes
+        .iter()
+        .filter(|n| n.tick >= base)
+        .map(|n| (n.tick - base, n.key))
+        .collect();
+    assert_eq!(got, [(480, 60), (480, 61)]);
+    r.action(Play)?;
+    Ok(())
+}

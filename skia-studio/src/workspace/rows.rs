@@ -19,6 +19,7 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Fold(_) => "Fold or unfold this folder",
         Part::Folder(_) => "Click selects this folder, double-click folds it, drag moves it",
         Part::Clear => "Show all tracks again",
+        Part::Takes(p) => takes::describe(p),
     }
 }
 
@@ -83,14 +84,20 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
         match line.row {
             Row::Track(i) => {
                 let t = &v.session.tracks[i];
-                head(d, v, i, line.depth, t, (x, ry, rh));
+                let own = a.own.get(r).map_or(rh, |h| h.min(rh));
+                head(d, v, i, line.depth, t, (x, ry, own));
                 d.clip(axis.x, ry, axis.w, rh);
                 let score = score(t);
                 for (k, c) in t.lane.clips.iter().enumerate() {
-                    clip(d, v, &axis, (i, k), t, c, score.as_ref(), ry + 2., rh - 5.);
+                    clip(d, v, &axis, (i, k), t, c, score.as_ref(), ry + 2., own - 5.);
+                    takes::badge(d, v, &axis, (i, k), c, (ry + 2., own - 5.));
                 }
-                audio::extent(d, v, &axis, i, (ry, rh - 1.));
+                audio::extent(d, v, &axis, i, (ry, own - 1.));
+                takes::taping(d, v, &axis, i, ry, own - 1.);
                 d.restore();
+                if rh > own {
+                    takes::lanes(d, v, &axis, i, (x, ry + own, rh - own));
+                }
             }
             Row::Folder(k) => {
                 folder(d, v, (r, k), line.depth, (x, ry, rh));
@@ -366,6 +373,7 @@ pub(super) fn marked(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32, h: f32
         d.rect(l, y, 2., h - 1., 0., c);
         d.rect(r - 2., y, 2., h - 1., 0., c);
     }
+    takes::punch(d, v, axis, y, h - 1.);
     if let Some((a, b)) = v.arrange.range {
         let (l, r) = (axis.at(a as f64), axis.at(b as f64));
         d.wash(
@@ -473,7 +481,7 @@ fn head(
     } else {
         (y + (h - 1.) / 2., 0.)
     };
-    let room = w - 78.;
+    let room = w - 103.;
     let ink = if audible(v, t) { TEXT } else { DIM };
     if on {
         let name = fit_bold(d, &t.lane.name, 12., room);
@@ -484,6 +492,7 @@ fn head(
     }
     let right = x0 + HEAD;
     let kh = 18f32.min(h - 5.);
+    takes::arm(d, v, i, right - 81., p - kh / 2., 22., kh);
     latch(d, v, Action::Mute(i), right - 56., p - kh / 2., 22., kh);
     latch(d, v, Action::Solo(i), right - 31., p - kh / 2., 22., kh);
     // Loudness beside the name, as a thin bar.

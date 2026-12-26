@@ -134,6 +134,12 @@ pub struct Piano {
     heard: Vec<(u8, u8)>,
     /// The output could not be opened. It is not tried for every note.
     mute: bool,
+    /// How fast the key under the pointer would come up, from where the
+    /// pointer is on it.
+    rise: Option<u8>,
+    /// Stands in for the time in tests.
+    #[cfg(test)]
+    pub(super) clock: Option<Instant>,
 }
 impl Default for Piano {
     fn default() -> Self {
@@ -148,6 +154,9 @@ impl Default for Piano {
             queue: vec![],
             heard: vec![],
             mute: false,
+            rise: None,
+            #[cfg(test)]
+            clock: None,
         }
     }
 }
@@ -179,7 +188,11 @@ impl Piano {
         !self.down.is_empty() || !self.latched.is_empty()
     }
     fn say(&mut self, message: LiveMidi) {
-        self.queue.push((Instant::now(), message, SLOT));
+        #[cfg(test)]
+        let now = self.clock.unwrap_or_else(Instant::now);
+        #[cfg(not(test))]
+        let now = Instant::now();
+        self.queue.push((now, message, SLOT));
     }
     /// What was played since the last call, as if from a port.
     pub(super) fn drain(&mut self) -> impl Iterator<Item = (Instant, LiveMidi, usize)> {
@@ -215,7 +228,11 @@ impl Piano {
         if self.latch && !self.latched.contains(&key) {
             self.latched.push(key);
         }
+        let rise = self.rise.take().filter(|_| finger == Finger::Pointer);
         if !self.holds(key) {
+            if let Some(m) = rise.and_then(|v| LiveMidi::lift(CHANNEL, key, v)) {
+                self.say(m);
+            }
             self.say(LiveMidi::Off {
                 channel: CHANNEL,
                 key,
@@ -428,17 +445,6 @@ impl Studio {
             self.midi.listened();
         }
     }
-    /// Begin or finish a take of notes, from ports and from the letters.
-    pub(super) fn notes_record(&mut self) -> Result<()> {
-        if self.midi_recording() {
-            return self.midi_finish();
-        }
-        ensure!(!self.live.running, "Stop the performance first");
-        ensure!(!self.recording(), "Stop recording first");
-        self.release()?;
-        self.finish_write();
-        self.midi_record()
-    }
     fn piano_keys(&self) -> Option<Keys> {
         let part = Action::Piano(Part::Keys);
         let h = self.hits.iter().rfind(|h| h.action == part)?;
@@ -454,6 +460,7 @@ impl Studio {
                 if let Some((key, velocity)) = found {
                     self.piano_ready();
                     self.playing.press(Finger::Pointer, key, velocity);
+                    self.playing.rise = Some(velocity);
                     self.say_key(key, velocity);
                 }
                 Ok(())
@@ -478,10 +485,14 @@ impl Studio {
             return false;
         };
         let found = self.piano_keys().and_then(|k| k.at(x, y));
+        if let Some((_, velocity)) = found.filter(|f| f.0 == now) {
+            self.playing.rise = Some(velocity);
+        }
         if let Some((key, velocity)) = found.filter(|f| f.0 != now) {
             // Keys that are only passed over are not latched.
             let latch = std::mem::take(&mut self.playing.latch);
             self.playing.press(Finger::Pointer, key, velocity);
+            self.playing.rise = Some(velocity);
             self.playing.latch = latch;
             self.say_key(key, velocity);
         }

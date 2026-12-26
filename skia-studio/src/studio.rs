@@ -78,6 +78,8 @@ pub mod patch;
 pub mod piano;
 #[path = "studio/projects.rs"]
 pub mod projects;
+#[path = "studio/record.rs"]
+mod record;
 #[path = "studio/recovery.rs"]
 mod recovery;
 #[path = "studio/roll.rs"]
@@ -95,6 +97,8 @@ pub mod shell_tests;
 mod sound;
 #[path = "studio/sync.rs"]
 mod sync;
+#[path = "studio/takes.rs"]
+pub mod takes;
 #[path = "studio/timeline.rs"]
 mod timeline;
 #[path = "studio/tracks.rs"]
@@ -232,6 +236,7 @@ pub struct Studio {
     bounce: Option<Bounce>,
     envelope: envelope::Editor,
     panel: Panel,
+    tape: record::Tape,
     midi: midi::MidiState,
     timeline: timeline::Settings,
     sync: sync::Sync,
@@ -348,6 +353,7 @@ impl Studio {
             engine: Default::default(),
             envelope: Default::default(),
             panel: Panel::default(),
+            tape: Default::default(),
             midi: Default::default(),
             timeline: Default::default(),
             sync: Default::default(),
@@ -470,6 +476,7 @@ impl Studio {
             || self.wave_active()
             || self.patch_settles()
             || self.recording()
+            || self.tape.is_open()
             || self.arrange_active()
             || self.mixer_active()
             || self.play.is_some()
@@ -520,7 +527,7 @@ impl Studio {
         self.master_peak *= decay;
         if let Some(p) = &self.play {
             let seeking = |d: &Drag| matches!(d.hit.action, Seek | Roll(Part::Ruler));
-            if !self.recording() && !self.drag.as_ref().is_some_and(seeking) {
+            if !self.drag.as_ref().is_some_and(seeking) {
                 self.cursor = p.position();
             }
             self.live.listen(p);
@@ -529,11 +536,7 @@ impl Studio {
             if under > 0 && self.status.starts_with("Playing") {
                 self.status = format!("Playing   •   {under} buffer underruns")
             }
-            if p.done() && self.recording() {
-                self.play.take().unwrap().stop()?;
-                return Ok(());
-            }
-            if p.done() {
+            if p.done() && !self.recording() {
                 self.pause()?;
                 self.cursor = 0;
                 self.status = "Stopped".into();
@@ -548,6 +551,7 @@ impl Studio {
         self.grid_drift();
         self.patch_tick();
         self.sync_tick()?;
+        self.tape_tick()?;
         self.take_tick()?;
         self.wave_tick()?;
         self.roll_tick();
@@ -597,15 +601,20 @@ impl Studio {
         if self.settled() {
             return Ok(());
         }
+        if self.recording() {
+            return self.tape_rebuild();
+        }
         if self.sway_sync() {
             return Ok(());
         }
         self.patch_sync()?;
-        if self.live_sync()? || self.sound_sync() {
+        let whole = self.arrange.lanes_of.alone.is_none();
+        if whole && (self.live_sync()? || self.sound_sync()) {
             return Ok(());
         }
         if let Some(p) = &self.play {
-            if p.replace_graph(&self.now.session, self.looping)? {
+            let alone = self.lanes_heard()?;
+            if p.replace_graph(alone.as_ref().unwrap_or(&self.now.session), self.looping)? {
                 self.live.base = Some(self.now.session.clone());
                 self.hold_on();
                 return Ok(());
@@ -633,6 +642,7 @@ impl Studio {
         self.cursor = self.cursor.min(s.end());
         self.start = self.start.min(s.end().saturating_sub(self.span));
         self.grid_tidy();
+        self.lanes_tidy();
         self.arrange_refresh();
     }
     fn commit(&mut self, base: Revision) {
@@ -1237,6 +1247,7 @@ impl Studio {
                 self.routes = false;
                 self.shelf.page = false;
                 self.prefs.page = false;
+                self.tape.page = false;
                 self.arrange.focus = false;
                 self.inspector.focus = false;
                 self.midi.close_fx();

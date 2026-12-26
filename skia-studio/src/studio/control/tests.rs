@@ -1635,18 +1635,25 @@ fn the_metronome_is_heard_and_stays_out_of_the_mix() -> Result<()> {
 
 #[test]
 fn a_recorded_return_keeps_the_input_it_is_on() -> Result<()> {
+    let output = Output {
+        audio: Some(3),
+        ..Output::default()
+    };
+    let mut r = outside(vec![note(0, 60, 100)], output)?;
+    let name = r.now.session.tracks[r.now.track].lane.name.clone();
+    r.tape.room = Some((RATE, 4, vec![]));
+    r.live.desk = Some(vec![]);
+    let dir = tempfile::tempdir()?;
+    r.shelf.root = Some(dir.path().into());
+    r.open_control(Kind::Track)?;
+    r.refresh_tools(740.);
+    r.control_tool(15, 1)?;
+    let into = r.recorded_into();
+    let input = session::takes::Input::Mono(2);
+    assert_eq!(into, [(None, format!("{name} audio"), Some(input))]);
+    r.pause()?;
+    r.tape.pass = None;
     let mut a = Studio::new(None)?;
-    let mut takes: Vec<_> = a.now.session.tracks[..4].to_vec();
-    let third = takes[2].media.clone();
-    a.control.returning = Some((Some(2), "Bass".into()));
-    a.returned(&mut takes);
-    assert_eq!(takes.len(), 1);
-    assert_eq!(takes[0].lane.name, "Bass audio");
-    assert!(Arc::ptr_eq(&takes[0].media, &third));
-    // Any other take is left alone.
-    let mut takes: Vec<_> = a.now.session.tracks[..2].to_vec();
-    a.returned(&mut takes);
-    assert_eq!((takes.len(), &*takes[0].lane.name), (2, "Prism Arp"));
     // Without a track that sends notes there is no return to listen to.
     a.open_control(Kind::Track)?;
     a.refresh_tools(740.);

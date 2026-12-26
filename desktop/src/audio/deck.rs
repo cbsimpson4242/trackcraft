@@ -168,6 +168,16 @@ impl Take {
             skip,
         })
     }
+    /// Frames without a header.
+    pub fn raw(file: File, slot: usize, base: u64, skip: i64) -> Self {
+        Self {
+            slot,
+            file,
+            data: 0,
+            base,
+            skip,
+        }
+    }
     /// Like `Reel::lay`.
     fn lay(&mut self, clip: &Clip, offset: u64, dst: &mut [f32], ramps: Ramps) -> Result<()> {
         let mut scratch = [0.; BLOCK * 2];

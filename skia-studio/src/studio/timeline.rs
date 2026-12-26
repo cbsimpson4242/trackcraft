@@ -11,7 +11,7 @@ struct Workspace {
     snap: bool,
     looping: bool,
     io: audio::AudioConfig,
-    compensation: u64,
+    compensation: i64,
     map: Vec<(u8, midi::Target)>,
     /// Panels and their sizes. Missing in workspaces from before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -33,7 +33,7 @@ impl Studio {
             snap: self.snap,
             looping: self.looping,
             io: self.panel.io.clone(),
-            compensation: self.panel.compensation,
+            compensation: self.recorder().offset,
             map: self.midi.map.clone(),
             layout: Some(self.layout_kept()),
         };
@@ -50,7 +50,7 @@ impl Studio {
             data.io.channels <= 16
                 && matches!(data.io.buffer, 0 | 128 | 256 | 512 | 1024)
                 && data.io.valid_rate()
-                && data.compensation <= RATE as u64
+                && data.compensation.abs() <= record::Settings::FAR
                 && (0.0..=8192.).contains(&data.dock)
                 && data.layout.as_ref().is_none_or(layout::Layout::valid)
                 && data.map.iter().all(|p| p.0 < 120 && p.0 != 64),
@@ -58,7 +58,7 @@ impl Studio {
         );
         self.panel.io = data.io;
         self.panel.output_rate = None;
-        self.panel.compensation = data.compensation;
+        self.recorder_set(|r| r.offset = data.compensation);
         match data.layout {
             Some(l) => self.layout_take(l),
             None => self.panel.dock = data.dock,

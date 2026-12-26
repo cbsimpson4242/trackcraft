@@ -51,6 +51,8 @@ mod roll;
 mod rows;
 #[path = "workspace/tabs.rs"]
 mod tabs;
+#[path = "workspace/takes.rs"]
+mod takes;
 
 /// Track identity, shared by headers, clips, mixer and notes.
 const COLORS: [u32; 6] = [ORANGE, TEAL, BLUE, VIOLET, PINK, GREEN];

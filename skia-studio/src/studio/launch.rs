@@ -65,6 +65,8 @@ pub enum Key {
     Arrange,
     Pin,
     Overdub,
+    /// Record into every armed track, or another take of what is there.
+    Record(bool),
     Help,
     Escape,
 }
@@ -162,6 +164,8 @@ pub enum Knob {
     SceneRemove,
     PinClip,
     Take,
+    /// Which take of a slot plays.
+    Which,
     Global,
     TakeBars,
     Overdub,
@@ -598,7 +602,9 @@ impl Studio {
         self.status = format!("{what} • {end}");
     }
     pub(super) fn open_output(&mut self, opening: audio::performance::Opening) -> Result<Playback> {
-        let (s, at, cycle) = (&self.now.session, self.cursor, self.looping);
+        let alone = self.lanes_heard()?;
+        let s = alone.as_ref().unwrap_or(&self.now.session);
+        let (at, cycle) = (self.cursor, self.looping);
         #[cfg(test)]
         if let Some(desk) = &mut self.live.desk {
             let (play, out) = Playback::simulated_with(s, at, cycle, RATE, opening)?;
@@ -1001,6 +1007,11 @@ impl Studio {
             add(Knob::Plays, "After", plays, cue.plays > 1, false);
             add(Knob::Name, "Name", named(&cue.name), false, false);
             add(Knob::Color, "Color", color(cue.color), false, false);
+            if let Some(t) = &c.takes {
+                let now = t.whole().map_or("Comp".into(), |k| format!("{}", k + 1));
+                let text = format!("{now} of {}", t.takes.len());
+                add(Knob::Which, "Take", text, true, false);
+            }
         } else if live.armed(i) {
             add(Knob::Take, "Record", "Into slot".into(), true, false);
         } else {
@@ -1048,6 +1059,7 @@ impl Studio {
             Knob::SceneRemove => self.remove(),
             Knob::PinClip => self.pin(i, j),
             Knob::Take => self.take_begin(i, j),
+            Knob::Which => self.slot_take(i, j, d),
             Knob::Global => {
                 let q = s.launch_quantum().step(d);
                 self.grid_change(&format!("Launches wait for {}", q.name()), |s| {
@@ -1508,6 +1520,7 @@ impl Studio {
             Key::Arrange => self.arrange(i, j, self.cursor)?,
             Key::Pin => self.pin(i, j)?,
             Key::Overdub => self.dub_toggle()?,
+            Key::Record(over) => self.take_all(over)?,
             Key::Help | Key::Escape => {}
         }
         Ok(())
@@ -1592,6 +1605,10 @@ impl Studio {
                 };
                 (!any || self.play.is_none()).then_some("No launched clip to stop")
             }
+            Key::Record(over) if self.live.take.is_none() => {
+                let armed = (0..s.tracks.len()).any(|k| self.live.armed(k));
+                (!armed && !over).then_some("Arm a track first with A")
+            }
             Key::Overdub if !self.live.overdubbing() => {
                 let ready = |i: usize| {
                     let notes = s.tracks.get(i).is_some_and(session::Track::takes_notes);
@@ -1610,6 +1627,10 @@ impl Studio {
         }
         let t = self.now.session.tracks.get(self.now.track);
         let clip = t.and_then(|t| t.lane.slot(self.live.slot));
+        let single = clip.is_some_and(|c| c.takes.is_none()) && knob == Knob::Which;
+        if single {
+            return Some("There is one take in this slot");
+        }
         clip.is_none().then_some("This slot is empty")
     }
     /// The held launch key was let go.

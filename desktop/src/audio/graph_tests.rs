@@ -18,6 +18,7 @@ use session::{
     launcher::{After, Quantum},
     notefx::{Chain, Device as Effector, Kind as Note},
     stretch::Mode,
+    takes::{self, Input as Source_},
     Clip, Device, Marker, Sequence, Voice,
 };
 use std::time::Instant;
@@ -435,7 +436,51 @@ fn song(seed: u64) -> Result<Session> {
         let i = d.of(s.tracks.len());
         s.tracks[i].lane.solo = true;
     }
+    for i in 0..count {
+        if d.one(3) {
+            comped(d, &mut s, i)?;
+        }
+    }
     Ok(s)
+}
+/// Record a few takes over a track, and make a comp of them.
+fn comped(d: &mut Dice, s: &mut Session, i: usize) -> Result<()> {
+    let t = &s.tracks[i];
+    let (keys, frames) = (t.takes_notes(), t.media.frames);
+    let len = 6_000 + d.of(12_000) as u64;
+    if !keys && frames <= len || t.lane.midi.output.is_some() {
+        return Ok(());
+    }
+    let start = d.of(20_000) as u64;
+    let passes: Vec<_> = (0..2 + d.of(2))
+        .map(|k| takes::Pass {
+            start,
+            len,
+            take: takes::Take {
+                from: (!keys).then(|| d.of((frames - len) as usize) as u64),
+                notes: match keys {
+                    true => vec![session::Note {
+                        tick: 0,
+                        key: 50 + k as u8,
+                        len: 100,
+                        velocity: 90,
+                        expression: Default::default(),
+                        ops: Default::default(),
+                    }],
+                    false => vec![],
+                },
+                ..Default::default()
+            },
+            over: false,
+        })
+        .collect();
+    let hit = s.lay_passes(i, &passes)?;
+    let j = *hit.first().context("No clip")?;
+    let (a, k) = (d.of(3_000) as u64, d.of(2));
+    s.edit_takes(i, takes::Place::Clip(j), |t| {
+        t.choose(a, a + 2_500, Some(k))?;
+        Ok(vec![(a, a + 2_500)])
+    })
 }
 /// Which kinds of modulator a project has, and whether one of its followers
 /// listens to another track.
@@ -483,6 +528,21 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
     let heard = Arc::new(levels::Levels::default());
     let mut tap = levels::Tap::new(heard.clone());
     let mut out = [[0.; 2]; BLOCK];
+    // Parts of the mix are recorded on the way, as resampling does it.
+    let dir = tempfile::tempdir()?;
+    let keep = super::takes::Keep {
+        dir: dir.path().into(),
+        depth: Default::default(),
+    };
+    let some = &s.tracks[seed as usize % s.tracks.len()].lane.routing;
+    let mut inputs = vec![Source_::Master];
+    inputs.extend((some.id > 0).then_some(Source_::Track(some.id)));
+    inputs.extend(s.routing.buses.last().map(|b| Source_::Bus(b.id)));
+    let made = inputs
+        .iter()
+        .map(|x| super::takes::Tap::new(s, *x, &keep, "Print"));
+    let made = made.collect::<Result<Vec<_>>>()?;
+    let (mut taps, mut reels): (Vec<_>, Vec<_>) = made.into_iter().unzip();
     let mut block = 0;
     while take.mix.len() < frames * 2 {
         if block % 7 == 0 {
@@ -525,6 +585,9 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
         let n = g.block(&mut out)?;
         board.collect(&mut g);
         take.sent.extend(board.pulses());
+        for tap in &mut taps {
+            tap.hear(&g, began, &out[..n]);
+        }
         click.add(began, &mut out[..n]);
         tap.hear(&g.mixer, g.router.as_ref(), &out[..n]);
         let loud = heard.loud();
@@ -550,6 +613,17 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
             break;
         }
     }
+    drop(taps);
+    for reel in &mut reels {
+        reel.stop()?;
+        assert_eq!(reel.lost().0, 0);
+        let mut file = reel.files[0].tape.file()?;
+        file.seek(SeekFrom::Start(0))?;
+        let mut data = vec![];
+        file.read_to_end(&mut data)?;
+        let words = data.as_chunks::<4>().0.iter();
+        take.rest.extend(words.map(|b| u32::from_le_bytes(*b)));
+    }
     Ok(take)
 }
 /// The number of threads makes no difference, and neither does changing it on
@@ -574,7 +648,7 @@ pub(super) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) 
 fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
     // Without a router, with one, and with one that holds signals back.
     let mut ways = [0; 3];
-    let mut keys = [0; 9];
+    let mut keys = [0; 10];
     let mut kinds = std::collections::HashSet::new();
     for seed in 1..=if SLOW { 4 } else { 16 } {
         let s = song(seed)?;
@@ -594,6 +668,10 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
         kinds.extend(some);
         keys[7] += far as usize;
         let solo = s.tracks.iter().any(|t| t.lane.solo);
+        keys[9] += s
+            .tracks
+            .iter()
+            .any(|t| t.lane.clips.iter().any(|c| c.takes.is_some())) as usize;
         keys[8] += (solo && s.tracks.iter().any(|t| t.lane.routing.safe)) as usize;
     }
     assert!(

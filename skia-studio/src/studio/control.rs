@@ -113,8 +113,6 @@ pub struct Control {
     pub lost: Option<String>,
     /// The input of an outside instrument, heard beside the mix.
     pub listen: Option<audio::Recording>,
-    /// The input and name that a running take is for.
-    pub returning: Option<(Option<usize>, String)>,
 }
 impl Default for Control {
     fn default() -> Self {
@@ -141,7 +139,6 @@ impl Default for Control {
             opened: HashMap::new(),
             lost: None,
             listen: None,
-            returning: None,
         }
     }
 }
@@ -153,7 +150,6 @@ impl Control {
         self.learn = None;
         self.fresh = None;
         self.glance = None;
-        self.returning = None;
         self.focus = Default::default();
         self.grips.retain(|spot, _| spot.scope != Scope::Project);
         self.units.iter_mut().for_each(surface::Unit::moved_on);

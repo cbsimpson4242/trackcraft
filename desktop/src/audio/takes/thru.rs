@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Hearing an input through the devices of its track.
+//!
+//! The mix is rendered well ahead of the speakers, which is no good for playing
+//! along. So a thread of its own runs a second copy of each such track, with
+//! nothing on it but the input, in the smallest blocks there are, and on an
+//! output stream of its own. A recording is taken from the input ahead of all
+//! this and never has it in it. Sends and buses belong to the mix, and the
+//! monitor goes to the output without them.
+use super::*;
+use session::{Clip, Session, MAX_FRAMES};
+
+/// Blocks that may wait for the output. More than that is only delay.
+const AHEAD: usize = 4;
+/// How long a change of a gate takes, in frames.
+const FADE: f32 = 240.;
+
+/// A track that is listened to: the channels it takes, and whether they are
+/// heard now.
+#[derive(Clone)]
+pub struct Voice {
+    pub track: usize,
+    pub picks: Vec<usize>,
+}
+struct Channel {
+    graph: Box<Graph>,
+    /// Where its two sides are in the queue.
+    columns: [usize; 2],
+    gate: Arc<AtomicBool>,
+    level: f32,
+}
+enum News {
+    Graph(usize, Box<Graph>),
+}
+pub struct Thru {
+    voices: Vec<Voice>,
+    /// What each track was built from.
+    known: Vec<Session>,
+    gates: Vec<Arc<AtomicBool>>,
+    changes: mpsc::Sender<News>,
+    worker: Option<JoinHandle<()>>,
+    stream: Option<Stream>,
+    halt: Arc<AtomicBool>,
+    failed: Arc<Stats>,
+}
+/// A project with one track on it that plays only what it is given.
+fn alone(s: &Session, track: usize) -> Result<Session> {
+    let t = s.tracks.get(track).context("Choose a track")?;
+    let mut t = t.clone();
+    t.lane = session::Lane {
+        clips: vec![Clip {
+            start: MAX_FRAMES - 1,
+            ..Clip::blank()
+        }],
+        slots: None,
+        automation: vec![],
+        pan_curve: vec![],
+        curves: vec![],
+        routing: Default::default(),
+        record: Default::default(),
+        midi: Default::default(),
+        folder: 0,
+        group: 0,
+        bus: false,
+        duck: false,
+        solo: false,
+        look: Default::default(),
+        ..t.lane
+    };
+    t.lane.modular.relisten(|_| 0);
+    Ok(Session {
+        tracks: vec![t],
+        bpm: s.bpm,
+        meter: s.meter,
+        master: s.master,
+        ..Session::default()
+    })
+}
+fn graph(s: &Session) -> Result<Box<Graph>> {
+    let mut g = Graph::new(s, 0, false)?;
+    g.sources[0].feed = Some(Box::new([[0.; 2]; BLOCK]));
+    Ok(Box::new(g))
+}
+impl Thru {
+    /// Listen to tracks through their devices. The input gives its sound from
+    /// now on, until this is dropped or another one takes its place.
+    pub fn open(
+        line: &mut Line,
+        s: &Session,
+        voices: Vec<Voice>,
+        config: &AudioConfig,
+    ) -> Result<Self> {
+        let (d, c, format) = device(false, config)?;
+        let (mut thru, speaker) = Self::new(line, s, voices, c.sample_rate.0)?;
+        thru.failed = speaker.stats.clone();
+        let stream = speaker
+            .open(&d, &c, format)
+            .context("The monitor has no output. Use a shared output, or turn it off")?;
+        stream.play()?;
+        thru.stream = Some(stream);
+        Ok(thru)
+    }
+    pub(in crate::audio) fn new(
+        line: &mut Line,
+        s: &Session,
+        voices: Vec<Voice>,
+        rate: u32,
+    ) -> Result<(Self, Speaker)> {
+        let mut picks: Vec<usize> = voices.iter().flat_map(|v| v.picks.clone()).collect();
+        picks.sort_unstable();
+        picks.dedup();
+        ensure!(!picks.is_empty(), "Choose an input to listen to");
+        let place = |c: usize| picks.iter().position(|p| *p == c).unwrap_or(0);
+        let (mut known, mut gates, mut all) = (vec![], vec![], vec![]);
+        for v in &voices {
+            let own = alone(s, v.track)?;
+            let gate = Arc::new(AtomicBool::new(false));
+            let first = v.picks.first().copied().unwrap_or(0);
+            let last = v.picks.last().copied().unwrap_or(0);
+            all.push(Channel {
+                graph: graph(&own)?,
+                columns: [place(first), place(last)],
+                gate: gate.clone(),
+                level: 0.,
+            });
+            gates.push(gate);
+            known.push(own);
+        }
+        let (pipe, drain) = Pipe::new(picks, line.rate as usize / 4);
+        let (tx, speaker, _) = monitor(RATE, rate);
+        let halt = Arc::new(AtomicBool::new(false));
+        let (changes, news) = mpsc::channel();
+        let (from, stop) = (line.rate, halt.clone());
+        let thread = thread::Builder::new().name("monitor".into());
+        let worker = thread.spawn(move || run(drain, tx, all, news, from, stop))?;
+        line.swap(THRU, Some(pipe))?;
+        let thru = Self {
+            voices,
+            known,
+            gates,
+            changes,
+            worker: Some(worker),
+            stream: None,
+            halt,
+            failed: Default::default(),
+        };
+        Ok((thru, speaker))
+    }
+    /// Without an output, for tests of who is heard.
+    #[cfg(test)]
+    pub fn silent(line: &mut Line, s: &Session, voices: Vec<Voice>) -> Result<Self> {
+        Ok(Self::new(line, s, voices, RATE)?.0)
+    }
+    pub fn voices(&self) -> &[Voice] {
+        &self.voices
+    }
+    /// Let the input of a voice through, or not.
+    pub fn gate(&self, voice: usize, on: bool) {
+        if let Some(g) = self.gates.get(voice) {
+            g.store(on, Relaxed);
+        }
+    }
+    pub fn heard(&self, voice: usize) -> bool {
+        self.gates.get(voice).is_some_and(|g| g.load(Relaxed))
+    }
+    /// Follow changes of the devices and the faders.
+    pub fn follow(&mut self, s: &Session) -> Result<()> {
+        for (i, v) in self.voices.iter().enumerate() {
+            let own = alone(s, v.track)?;
+            let old = &self.known[i];
+            let same = own.tracks[0].lane == old.tracks[0].lane
+                && (own.bpm, own.meter, own.master) == (old.bpm, old.meter, old.master);
+            if !same {
+                let _ = self.changes.send(News::Graph(i, graph(&own)?));
+                self.known[i] = own;
+            }
+        }
+        Ok(())
+    }
+    pub fn failed(&self) -> bool {
+        self.failed.failed.load(Relaxed)
+    }
+}
+impl Drop for Thru {
+    fn drop(&mut self) {
+        self.stream.take();
+        self.halt.store(true, Relaxed);
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
+        }
+    }
+}
+
+fn run(
+    mut drain: Drain,
+    mut tx: Producer<Frame>,
+    mut all: Vec<Channel>,
+    news: mpsc::Receiver<News>,
+    rate: u32,
+    halt: Arc<AtomicBool>,
+) {
+    let width = drain.width;
+    // One converter for each two columns, as they come.
+    let mut convert: Vec<Option<Resampler>> = (0..width.div_ceil(2))
+        .map(|_| Resampler::new(rate, RATE))
+        .collect();
+    let mut heard = vec![];
+    // Input at the rate of the timeline, by column.
+    let mut waiting: Vec<Vec<f32>> = vec![Vec::with_capacity(BLOCK * 8); width];
+    let mut out = [[0f32; 2]; BLOCK];
+    let full = tx.buffer().capacity();
+    while !halt.load(Relaxed) && !tx.is_abandoned() {
+        for News::Graph(i, new) in news.try_iter() {
+            all[i].graph = new;
+        }
+        if !drain.take(BLOCK, &mut heard) {
+            if drain.rx.is_abandoned() {
+                break;
+            }
+            thread::sleep(Duration::from_micros(500));
+            continue;
+        }
+        for frame in heard.chunks_exact(width) {
+            for (k, pair) in frame.chunks(2).enumerate() {
+                let two = [pair[0], *pair.last().unwrap_or(&0.)];
+                let mut put = |x: Frame| {
+                    for (c, x) in x.iter().enumerate().take(pair.len()) {
+                        waiting[k * 2 + c].push(*x);
+                    }
+                };
+                match &mut convert[k] {
+                    None => put(two),
+                    Some(r) => {
+                        r.push(two);
+                        while let Some(x) = r.pull() {
+                            put(x);
+                        }
+                    }
+                }
+            }
+        }
+        while waiting[0].len() >= BLOCK {
+            let mut mix = [[0f32; 2]; BLOCK];
+            for c in &mut all {
+                let goal = if c.gate.load(Relaxed) { 1. } else { 0. };
+                if let Some(feed) = &mut c.graph.sources[0].feed {
+                    for (i, y) in feed.iter_mut().enumerate() {
+                        c.level += (goal - c.level).clamp(-1. / FADE, 1. / FADE);
+                        *y = c.columns.map(|k| waiting[k][i] * c.level);
+                    }
+                }
+                match c.graph.block(&mut out) {
+                    Ok(BLOCK) => {
+                        for (y, x) in mix.iter_mut().zip(&out) {
+                            y[0] += x[0];
+                            y[1] += x[1];
+                        }
+                    }
+                    // Twelve hours have passed, or a plug-in has stopped.
+                    _ => c.gate.store(false, Relaxed),
+                }
+            }
+            waiting.iter_mut().for_each(|w| drop(w.drain(..BLOCK)));
+            // Both clocks may differ. What runs ahead is left out.
+            if full - tx.slots() <= BLOCK * AHEAD {
+                for f in mix {
+                    let _ = tx.push(f);
+                }
+            }
+        }
+    }
+}

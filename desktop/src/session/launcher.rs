@@ -489,7 +489,7 @@ impl Clip {
     /// Take over what a copy of `old` says about its material, which lies
     /// elsewhere now: `f` gives the place of each frame counted from the start
     /// of the clip.
-    fn follow(&mut self, old: &Self, f: impl Fn(u64) -> u64) {
+    pub(super) fn follow(&mut self, old: &Self, f: impl Fn(u64) -> u64) {
         let place = |at: u64| f(at.clamp(old.offset, old.offset + old.len) - old.offset);
         self.curves = automation::remap(old, place);
         let points = &mut self.level.envelope;
@@ -709,6 +709,9 @@ impl Track {
     }
     /// Bring a clip of `from` onto this track, with its audio or its notes.
     pub(super) fn graft(&mut self, from: &Track, c: &Clip) -> Result<Clip> {
+        if let Some(clip) = self.graft_takes(from, c)? {
+            return Ok(clip);
+        }
         let mut clip = c.clone().unprinted();
         if Arc::ptr_eq(&self.media, &from.media) {
             return Ok(clip);

@@ -23,6 +23,10 @@ pub enum Field {
     Name,
     Color,
     Input,
+    /// What a track records from, its MIDI channel, and when that is heard.
+    Source,
+    Channel,
+    Heard,
     Output,
     Monitor,
     Arm,
@@ -592,6 +596,23 @@ impl Studio {
                 agree(all().map(|l| group(&l)), String::clone),
                 true,
             );
+            let from = tracks.iter().map(|i| self.source_name(*i));
+            row(
+                T,
+                Field::Source,
+                "Records",
+                agree(from, String::clone),
+                false,
+            );
+            let from = all().map(|l| l.midi.input.channel);
+            let text = |c: &Option<u8>| c.map_or("All".into(), |c| (c + 1).to_string());
+            if s.tracks[tracks[0]].takes_notes() {
+                row(T, Field::Channel, "Channel", agree(from, text), false);
+            } else {
+                let heard = all().map(|l| l.record.monitor);
+                let heard = agree(heard, |m| m.name().to_string());
+                row(T, Field::Heard, "Heard", heard, false);
+            }
             let io = &self.panel.io;
             let input = io.input.clone().unwrap_or("Default".into());
             row(T, Field::Input, "Input, all", (input, false), false);
@@ -931,6 +952,9 @@ impl Studio {
             Field::Name
                 | Field::ClipName
                 | Field::Input
+                | Field::Source
+                | Field::Channel
+                | Field::Heard
                 | Field::Output
                 | Field::Monitor
                 | Field::Arm
@@ -1025,6 +1049,16 @@ impl Studio {
         // These belong to the program, or have an editor that does the work.
         match (f, step) {
             (Field::Input, Some(d)) => return self.device_step(true, d),
+            (Field::Source | Field::Channel | Field::Heard, Some(d)) => {
+                for i in self.chosen().0 {
+                    match f {
+                        Field::Source => self.source_step(i, d)?,
+                        Field::Channel => self.channel_step(i, d)?,
+                        _ => self.monitor_step(i, d)?,
+                    }
+                }
+                return Ok(());
+            }
             (Field::Monitor, _) => {
                 self.panel.listen = match &change {
                     Change::Set(t) => switch(t)?,

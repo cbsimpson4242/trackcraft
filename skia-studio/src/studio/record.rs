@@ -1,0 +1,1374 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Recording into the arrangement: which tracks, from where, over what time,
+//! and what becomes of it.
+//!
+//! While it runs, everything that comes in is written down from before the
+//! first moment that counts to after the last. Where the passes lie in that is
+//! settled at the end, from two clocks and the delays that the devices tell. So
+//! punch points and loop ends are exact, however the program was kept waiting.
+//! Playback runs on a copy of the project, in which the time that is recorded
+//! is empty on the recorded tracks and the song has no end.
+use super::*;
+use crate::session::{LiveMidi, Note, Recorder, PPQ};
+use audio::{
+    automation::{Curve, Owner, Param, Point, Shape},
+    performance::Clock,
+    takes::{
+        journal::{self, Journal},
+        thru::{Thru, Voice as Heard},
+        Depth, Keep, Lane, Line, Reel, Roll, Tap, Watch,
+    },
+};
+use session::{
+    launcher::Lap,
+    takes::{Input, Monitor, Pass as Shot, Take},
+    Clip, Track,
+};
+use std::{collections::VecDeque, time::Duration};
+
+#[path = "record/input.rs"]
+mod input;
+#[path = "record/page.rs"]
+mod page;
+
+/// How long after the end the last input may still arrive.
+const TRAIL: Duration = Duration::from_millis(600);
+/// Shortest pass that is kept beside others, in frames.
+const LEAST: u64 = RATE as u64 / 20;
+/// Notes this early still mean the first beat: a thirty-second note.
+const EARLY: u32 = PPQ / 8;
+/// Played notes that are remembered, and for how long.
+const HEARD: usize = 32_768;
+const LONG: Duration = Duration::from_secs(600);
+/// A rest this long ends a phrase.
+const REST: Duration = Duration::from_secs(3);
+pub(super) const GRIDS: [(u32, &str); 7] = [
+    (0, "Off"),
+    (480, "1/4"),
+    (240, "1/8"),
+    (160, "1/8 T"),
+    (120, "1/16"),
+    (80, "1/16 T"),
+    (60, "1/32"),
+];
+
+/// How this user records. Kept with the settings of the program.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub depth: Depth,
+    /// Samples that takes are moved earlier, on top of what devices tell.
+    pub offset: i64,
+    /// Bars played before the recording, and bars counted before those.
+    pub pre_roll: u8,
+    pub count_in: u8,
+    /// Played notes take the place of what is there, instead of joining it.
+    pub replace: bool,
+    /// All rounds of a loop become one take of notes.
+    pub merge: bool,
+    /// Position in `GRIDS`.
+    pub grid: u8,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            depth: Depth::Float,
+            offset: 0,
+            pre_roll: 0,
+            count_in: 0,
+            replace: false,
+            merge: false,
+            grid: 0,
+        }
+    }
+}
+impl Settings {
+    pub const FAR: i64 = RATE as i64;
+}
+
+/// One track that is recorded.
+#[derive(Clone, Debug)]
+struct Target {
+    /// None makes a new track.
+    track: Option<usize>,
+    name: String,
+    /// None records notes.
+    input: Option<Input>,
+    /// Which recording it is in, and which file of that.
+    reel: usize,
+    file: usize,
+}
+/// A setting that was moved while notes were recorded.
+struct Move {
+    at: Instant,
+    track: usize,
+    param: Param,
+    value: f32,
+}
+pub(super) struct Pass {
+    targets: Vec<Target>,
+    reels: Vec<Reel>,
+    /// The first reel comes from a device. The others come from the mix.
+    device: bool,
+    watch: Watch,
+    clock: Clock,
+    /// Delay of the output when it was last heard of.
+    output: f64,
+    /// Performance frames where recording may begin and where it has ended.
+    begin: u64,
+    end: Option<(u64, Instant)>,
+    lap: Option<Lap>,
+    punch: Option<(u64, u64)>,
+    events: Vec<(Instant, LiveMidi, usize)>,
+    moves: Vec<Move>,
+    /// Playback was there before the recording and goes on after it.
+    joined: bool,
+    /// End of the song that playback goes by.
+    song: u64,
+    journal: Option<journal::Open>,
+    noted: bool,
+    /// Rounds of a loop whose notes can be heard already.
+    rounds: usize,
+    lost: u64,
+}
+/// A message that was played while nothing was recorded.
+struct Played {
+    at: Instant,
+    message: LiveMidi,
+    slot: usize,
+    /// Where the song was, on the timeline, if it was playing.
+    frame: Option<f64>,
+}
+#[derive(Default)]
+pub(super) struct Tape {
+    line: Option<Line>,
+    /// What the line was opened with.
+    wired: Option<audio::AudioConfig>,
+    thru: Option<Thru>,
+    /// The state of the project that the monitor knows.
+    seen: Option<(u64, u64)>,
+    /// The monitor could not be opened for these tracks.
+    refused: Option<Vec<usize>>,
+    pub(super) pass: Option<Pass>,
+    played: VecDeque<Played>,
+    /// Takes that a program has left when it died.
+    pub left: Vec<(PathBuf, Journal)>,
+    /// The page with the settings is shown in place of the Takes page.
+    pub page: bool,
+    /// Inputs of the device, once it was asked.
+    pub inputs: Option<usize>,
+    /// Stands in for the input device in tests: every line opened so far.
+    #[cfg(test)]
+    pub room: Option<(u32, usize, Vec<audio::simulated::Mouth>)>,
+}
+impl Tape {
+    /// Hand over what belongs to the program when another project is shown.
+    pub fn moved_on(&mut self) {
+        (self.thru, self.line, self.seen, self.refused) = (None, None, None, None);
+        self.played.clear();
+    }
+    pub fn line_mut(&mut self) -> Result<&mut Line> {
+        self.line.as_mut().context("The input is not open")
+    }
+    pub fn line_ref(&self) -> Option<&Line> {
+        self.line.as_ref()
+    }
+    pub fn is_open(&self) -> bool {
+        self.line.is_some()
+    }
+    /// The rate that the input runs at.
+    pub fn rate(&self) -> Option<u32> {
+        self.line.as_ref().map(|l| l.rate)
+    }
+}
+
+/// The parts of a performance that are recorded, as performance frame, timeline
+/// frame and length. A loop makes one for each round.
+fn stretches(
+    begin: u64,
+    end: u64,
+    lap: Option<Lap>,
+    punch: Option<(u64, u64)>,
+) -> Vec<(u64, u64, u64)> {
+    let (a, b) = punch.unwrap_or((0, u64::MAX));
+    let mut out = vec![];
+    let mut at = begin;
+    while at < end {
+        let (here, until) = match lap {
+            Some(lap) => (lap.timeline(at), lap.wrap(at)),
+            None => (at, u64::MAX),
+        };
+        let len = until.min(end) - at;
+        let (from, to) = (here.max(a), (here + len).min(b));
+        if from < to {
+            out.push((at + from - here, from, to - from));
+        }
+        at += len;
+    }
+    if out.len() > 1 {
+        // A round that was hardly begun was not meant.
+        out.retain(|s| s.2 >= LEAST);
+    }
+    out
+}
+/// Notes struck between two performance frames, in ticks from the first one.
+/// `held` keeps those that were down already when it began.
+pub(super) fn struck(
+    events: impl Iterator<Item = (Instant, LiveMidi)>,
+    frame: impl Fn(Instant) -> f64,
+    (start, end): (u64, u64),
+    bpm: u32,
+    bend: f32,
+    held: bool,
+) -> Result<Vec<Note>> {
+    let per = bpm as f64 * PPQ as f64 / (60. * RATE as f64);
+    // Everything counts from well before the start.
+    let lead = EARLY + session::BAR * 8;
+    let last = ((end - start) as f64 * per).round() as u32 + lead;
+    let mut recorder = Recorder::bending(bend);
+    for (at, message) in events {
+        let ticks = ((frame(at) - start as f64) * per).round() + lead as f64;
+        recorder.event(ticks.max(0.) as u32, message)?;
+    }
+    let from = if held { 0 } else { lead - EARLY };
+    let played = recorder.finish(last).into_iter().map(|n| n.1);
+    let mut out: Vec<Note> = played
+        .filter(|n| n.tick >= from && n.tick < last && n.tick + n.len > lead)
+        .map(|n| {
+            let tick = n.tick.max(lead);
+            let len = (n.tick + n.len).min(last) - tick;
+            Note {
+                tick: tick - lead,
+                len: len.max(1),
+                ..n
+            }
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup_by(|b, a| (a.tick, a.key) == (b.tick, b.key));
+    Ok(out)
+}
+fn bars(s: &Session, at: u64, n: u8) -> u64 {
+    let x = s.section(at);
+    (n as f64 * x.meter as f64 * RATE as f64 * 60. / x.bpm as f64).round() as u64
+}
+pub(in crate::studio) fn input_picks(input: Input, channels: usize) -> Vec<usize> {
+    match input {
+        Input::Mono(n) => vec![n as usize],
+        // A microphone with one channel is heard on both sides.
+        Input::Pair(0) if channels == 1 => vec![0],
+        Input::Pair(n) => vec![n as usize, n as usize + 1],
+        _ => vec![],
+    }
+}
+
+impl Studio {
+    pub fn recording(&self) -> bool {
+        self.tape.pass.is_some()
+    }
+    pub(super) fn recorder(&self) -> &Settings {
+        &self.shelf.settings.record
+    }
+    pub(super) fn recorder_set(&mut self, change: impl FnOnce(&mut Settings)) {
+        change(&mut self.shelf.settings.record);
+        self.keep_settings();
+    }
+    pub(super) fn keep(&self) -> Result<Keep> {
+        Ok(Keep {
+            dir: self.place("Takes")?,
+            depth: self.recorder().depth,
+        })
+    }
+    // ------------------------------------------------------------ recording
+
+    /// Arm the selected tracks, or stop recording onto them.
+    pub(super) fn arm_chosen(&mut self) -> Result<()> {
+        let (tracks, _) = self.chosen();
+        let all = tracks.iter().all(|i| self.live.armed(*i));
+        for i in tracks {
+            if self.live.armed(i) == all {
+                self.arm(i)?;
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn armed_tracks(&self) -> Vec<usize> {
+        let count = self.now.session.tracks.len();
+        (0..count).filter(|i| self.live.armed(*i)).collect()
+    }
+    /// Start to record, or finish what is being recorded.
+    pub(super) fn toggle_record(&mut self) -> Result<()> {
+        if self.recording() {
+            return self.tape_end();
+        }
+        let armed = self.armed_tracks();
+        let target = |track, name: String, input| Target {
+            track,
+            name,
+            input,
+            reel: 0,
+            file: 0,
+        };
+        let mut targets = vec![];
+        for i in armed {
+            let t = &self.now.session.tracks[i];
+            let input = (!t.takes_notes()).then_some(t.lane.record.input);
+            targets.push(target(Some(i), t.lane.name.clone(), input));
+        }
+        if targets.is_empty() {
+            // Nobody is armed: new tracks, as many as the page says.
+            match self.panel.io.channels {
+                0 => targets.push(target(None, "Recorded take".into(), Some(Input::default()))),
+                n => targets.extend(
+                    (0..n as u8)
+                        .map(|k| target(None, format!("Input {}", k + 1), Some(Input::Mono(k)))),
+                ),
+            }
+        }
+        self.tape_begin(targets)
+    }
+    /// Start or finish recording notes only: onto the armed tracks that have
+    /// some, else onto the selected one, else onto a new track.
+    pub(super) fn notes_record(&mut self) -> Result<()> {
+        if self.recording() {
+            return self.tape_end();
+        }
+        if self.midi_recording() {
+            return self.midi_finish();
+        }
+        ensure!(!self.live.running, "Stop the performance first");
+        let notes = |i: &usize| {
+            let t = self.now.session.tracks.get(*i);
+            t.is_some_and(Track::takes_notes)
+        };
+        let mut on: Vec<usize> = self.armed_tracks().into_iter().filter(notes).collect();
+        if on.is_empty() {
+            on.extend(Some(self.now.track).filter(notes));
+        }
+        if on.is_empty() {
+            self.release()?;
+            self.finish_write();
+            return self.midi_record();
+        }
+        let target = |i: usize| Target {
+            track: Some(i),
+            name: self.now.session.tracks[i].lane.name.clone(),
+            input: None,
+            reel: 0,
+            file: 0,
+        };
+        let targets = on.into_iter().map(target).collect();
+        self.tape_begin(targets)
+    }
+    /// Record one input onto a new track.
+    pub(super) fn record_new(&mut self, name: String, input: Input) -> Result<()> {
+        self.tape_begin(vec![Target {
+            track: None,
+            name,
+            input: Some(input),
+            reel: 0,
+            file: 0,
+        }])
+    }
+    fn tape_begin(&mut self, mut targets: Vec<Target>) -> Result<()> {
+        ensure!(!self.busy(), "Finish file work before recording");
+        ensure!(
+            !self.live.running && self.live.take.is_none(),
+            "Stop the performance before recording into the arrangement"
+        );
+        let more = targets.iter().filter(|t| t.track.is_none()).count();
+        ensure!(
+            self.now.session.tracks.len() + more <= session::MAX_TRACKS,
+            "Free a track before recording"
+        );
+        let punch = self.panel.punch_in.zip(self.panel.punch_out);
+        ensure!(
+            self.panel.punch_in.is_some() == self.panel.punch_out.is_some()
+                && punch.is_none_or(|(a, b)| a < b && self.cursor < b),
+            "Set both punch points in order and start before Out"
+        );
+        ensure!(self.cursor < MAX_FRAMES, "At timeline limit");
+        self.release()?;
+        self.finish_write();
+        self.lanes_alone(None)?;
+        let mut without = "";
+        if targets.iter().any(|t| t.input.is_none()) {
+            if let Err(e) = self.notes_ready() {
+                // Tracks of audio do not have to wait for a keyboard.
+                targets.retain(|t| t.input.is_some());
+                ensure!(!targets.is_empty(), e);
+                without = "   •   No notes, as there is no MIDI input";
+            }
+            self.control_messages();
+            self.control.ports.overflowed();
+        }
+        if self.play.as_ref().is_some_and(Playback::done) {
+            self.pause()?;
+        }
+        let joined = self.play.is_some();
+        // Loops are recorded in rounds, if one was marked. The whole song
+        // repeats by default, and that is not what a new part should end with.
+        let lap = self.arrange.cycle.filter(|_| self.looping);
+        let lap = match joined {
+            true => self.play.as_ref().and_then(Playback::lap),
+            false => lap.map(|(from, to)| Lap { from, to }),
+        };
+        let lap = lap.filter(|l| joined || self.cursor < l.to);
+        let punch = punch.or(lap.map(|l| (l.from, l.to)).filter(|_| !joined));
+        let set = *self.recorder();
+        let s = &self.now.session;
+        // Recording begins at the punch point or the playhead, and playback
+        // some bars before that.
+        let first = punch.map_or(self.cursor, |p| p.0.max(self.cursor));
+        let start = match (joined, set.pre_roll) {
+            (true, _) => self.play.as_ref().map_or(0, Playback::performed),
+            (_, 0) => self.cursor,
+            (_, n) => first.saturating_sub(bars(s, first.max(1) - 1, n)),
+        };
+        let begin = if joined { start } else { first };
+        let intro = match joined {
+            true => 0,
+            false => bars(s, start, set.count_in),
+        };
+        let from = punch.map_or(begin, |p| p.0.max(begin));
+        let song = match joined {
+            true => s.end(),
+            false => MAX_FRAMES,
+        };
+        let view = self.tape_view(&targets, (from, punch.map(|p| p.1)), lap, song)?;
+        // Inputs are open before the first frame is played.
+        let keep = self.keep()?;
+        let (mut reels, mut taps) = (vec![], vec![]);
+        let inputs = targets.iter().filter_map(|t| t.input);
+        let channels = inputs.map(Input::channels).max().unwrap_or(0);
+        let device = channels > 0;
+        let opened = (|| -> Result<()> {
+            if device {
+                self.line_ready(channels)?;
+                let line = self.tape.line.as_mut().context("No input")?;
+                let mut lanes = vec![];
+                let outside = |t: &&mut Target| t.input.is_some_and(|i| !i.inside());
+                for t in targets.iter_mut().filter(outside) {
+                    t.file = lanes.len();
+                    lanes.push(Lane {
+                        name: t.name.clone(),
+                        picks: input_picks(t.input.unwrap_or_default(), line.channels),
+                    });
+                }
+                reels.push(line.record(&keep, &lanes)?);
+            }
+            let inside = |t: &&mut Target| t.input.is_some_and(Input::inside);
+            for t in targets.iter_mut().filter(inside) {
+                t.reel = reels.len();
+                let input = t.input.unwrap_or_default();
+                let (tap, reel) = Tap::new(&view, input, &keep, &t.name)?;
+                taps.push(tap);
+                reels.push(reel);
+            }
+            if joined {
+                let p = self.play.as_ref().context("Start the transport first")?;
+                p.replace_graph(&view, p.lap().is_some())?;
+                p.record_from(taps);
+            } else {
+                let roll = Roll { intro, taps };
+                self.cursor = start;
+                self.play = Some(self.tape_output(&view, start, lap.is_some(), roll)?);
+                self.midi.idle_cue = None;
+                self.midi.roll.follow = true;
+                self.sync.play(self.play.as_ref().unwrap().clock());
+                self.control_play();
+                self.live.base = Some(self.now.session.clone());
+            }
+            Ok(())
+        })();
+        if let Err(e) = opened {
+            if let Some(line) = &mut self.tape.line {
+                line.finish();
+            }
+            for f in reels.iter_mut().flat_map(|r| {
+                let _ = r.stop();
+                &r.files
+            }) {
+                let _ = std::fs::remove_file(&f.original);
+            }
+            return Err(e);
+        }
+        let p = self.play.as_ref().context("Start the transport first")?;
+        let entry = |t: &Target| {
+            let reel = reels.get(t.reel)?;
+            Some(journal::Entry {
+                name: t.name.clone(),
+                file: reel.files.get(t.file)?.original.clone(),
+                place: start as i64,
+            })
+        };
+        let lanes: Vec<_> = targets
+            .iter()
+            .filter(|t| t.input.is_some())
+            .filter_map(entry)
+            .collect();
+        let note = Journal {
+            title: self.title.clone(),
+            lanes,
+            start: begin,
+            lap: lap.map(|l| (l.from, l.to)),
+            punch,
+            ..Journal::default()
+        };
+        let journal = match note.lanes.is_empty() {
+            true => None,
+            false => Some(journal::Open::new(&keep.dir, note)?),
+        };
+        self.tape.pass = Some(Pass {
+            targets,
+            reels,
+            device,
+            watch: Watch::default(),
+            clock: p.clock(),
+            output: p.latency(),
+            begin,
+            end: None,
+            lap,
+            punch,
+            events: vec![],
+            moves: vec![],
+            joined,
+            song,
+            journal,
+            noted: false,
+            rounds: 0,
+            lost: 0,
+        });
+        self.status = match (intro > 0, punch) {
+            (true, _) => "Counting in   •   R or Space to finish",
+            (_, Some(_)) => "Recording between the punch points   •   R or Space to finish",
+            _ => "Recording • R or Space to finish",
+        }
+        .to_string()
+            + without;
+        Ok(())
+    }
+    fn tape_output(&mut self, s: &Session, at: u64, cycle: bool, roll: Roll) -> Result<Playback> {
+        #[cfg(test)]
+        if let Some(desk) = &mut self.live.desk {
+            let (play, out) = Playback::simulated_roll(s, at, cycle, RATE, None, roll)?;
+            desk.push(out);
+            return Ok(play);
+        }
+        Playback::rolling(s, at, cycle, &self.panel.io, None, roll)
+            .context("Overdub output unavailable")
+    }
+    /// The project as it plays during a recording: without what is replaced,
+    /// and open at the end.
+    fn tape_view(
+        &self,
+        targets: &[Target],
+        (from, to): (u64, Option<u64>),
+        lap: Option<Lap>,
+        song: u64,
+    ) -> Result<Session> {
+        let mut s = self.now.session.clone();
+        let quiet = |t: &&Target| t.input.is_some() || self.recorder().replace;
+        let tracks: Vec<usize> = targets
+            .iter()
+            .filter(quiet)
+            .filter_map(|t| t.track)
+            .collect();
+        let to = to.unwrap_or(MAX_FRAMES);
+        if !tracks.is_empty() && from < to {
+            s.clear_range((from, to), Some(&tracks))?;
+        }
+        if s.tracks.is_empty() {
+            let mut t = session::import_rest()?;
+            t.lane.mute = true;
+            s.tracks.push(t);
+        }
+        // Holds the song open up to its end, or as far as there can be one.
+        s.tracks[0].lane.clips.push(Clip {
+            start: song - 1,
+            ..Clip::blank()
+        });
+        s.cycle = lap.map(|l| (l.from, l.to));
+        Ok(s)
+    }
+    /// Another state of the project while it is being recorded.
+    pub(super) fn tape_rebuild(&mut self) -> Result<()> {
+        let view = self.pass_view(&[])?;
+        if let Some(p) = &self.play {
+            p.replace_graph(&view, p.lap().is_some())?;
+        }
+        Ok(())
+    }
+    fn pass_view(&self, notes: &[(usize, Vec<Shot>)]) -> Result<Session> {
+        let pass = self.tape.pass.as_ref().context("Nothing is recorded")?;
+        let from = pass
+            .punch
+            .map_or(pass.begin, |p| p.0.max(pass.begin.min(p.1 - 1)));
+        let to = pass.punch.map(|p| p.1);
+        let mut s = self.tape_view(&pass.targets, (from, to), pass.lap, pass.song)?;
+        for (i, shots) in notes {
+            s.lay_passes(*i, shots)?;
+        }
+        if !notes.is_empty() && s.end() != pass.song {
+            // The stand-in went with the first real clip.
+            s.tracks[0].lane.clips.push(Clip {
+                start: pass.song - 1,
+                ..Clip::blank()
+            });
+        }
+        Ok(s)
+    }
+
+    /// Follow a running recording, and the monitor whether or not one runs.
+    pub(super) fn tape_tick(&mut self) -> Result<()> {
+        self.arrange.lanes_of.taping = self.tape_shown();
+        if let Some(line) = &self.tape.line {
+            let top = (0..line.channels).map(|c| line.peak(c));
+            self.panel.peak = top.fold(self.panel.peak * 0.8, f32::max);
+        }
+        self.monitor_tick();
+        let now = self.moment();
+        let Some(pass) = &mut self.tape.pass else {
+            return Ok(());
+        };
+        if let Some(p) = &self.play {
+            pass.output = p.latency();
+            if let Some(line) = self.tape.line.as_ref().filter(|_| pass.device) {
+                pass.watch.look(&pass.clock, line, now);
+            }
+        }
+        let lost: u64 = pass.reels.iter().map(|r| r.lost().0).sum();
+        if lost > pass.lost {
+            pass.lost = lost;
+            let times: u64 = pass.reels.iter().map(|r| r.lost().1).sum();
+            self.status = format!(
+                "{} in the recording, {lost} frames in all   •   Silence stands in their place",
+                arrange::count(times as usize, "gap")
+            );
+        }
+        if !pass.noted {
+            self.tape_note()?;
+        }
+        let Some(pass) = &self.tape.pass else {
+            return Ok(());
+        };
+        if let Some((end, since)) = pass.end {
+            let late = now.saturating_duration_since(since) > TRAIL;
+            if late || self.tape_whole(end) {
+                return self.tape_keep(end);
+            }
+            return Ok(());
+        }
+        let broken = pass.device && self.tape.line.as_ref().is_none_or(Line::failed);
+        let stuck = pass.reels.iter().any(|r| r.failed() || r.full());
+        let over = self
+            .play
+            .as_ref()
+            .is_none_or(|p| p.done() || p.performed() >= MAX_FRAMES - RATE as u64);
+        if broken || stuck || over {
+            self.tape_end()?;
+            if broken {
+                self.status = "The input was lost. What came until then is kept".into();
+            }
+            return Ok(());
+        }
+        self.tape_rounds()
+    }
+    /// What the arrangement shows of a running recording.
+    fn tape_shown(&self) -> Option<(Vec<usize>, u64, u64)> {
+        let pass = self.tape.pass.as_ref()?;
+        let p = self.play.as_ref()?;
+        let tracks = pass.targets.iter().filter_map(|t| t.track).collect();
+        let now = p.position();
+        let from = pass.punch.map_or(pass.begin, |x| x.0.max(pass.begin));
+        // Rounds of a loop begin with it.
+        let from = match pass.lap {
+            Some(lap) if now < from => lap.from,
+            _ => from,
+        };
+        let to = pass.punch.map_or(now, |x| now.min(x.1));
+        (from < to && p.counting() == 0).then_some((tracks, from, to))
+    }
+    /// Tell the journal where the files belong, once that is known.
+    fn tape_note(&mut self) -> Result<()> {
+        let places: Vec<Option<i64>> = {
+            let Some(pass) = &self.tape.pass else {
+                return Ok(());
+            };
+            (0..pass.reels.len()).map(|k| self.tape_place(k)).collect()
+        };
+        let Some(pass) = &mut self.tape.pass else {
+            return Ok(());
+        };
+        if places.iter().any(Option::is_none) {
+            return Ok(());
+        }
+        pass.noted = true;
+        if let Some(j) = &mut pass.journal {
+            let heard = pass.targets.iter().filter(|t| t.input.is_some());
+            for (e, t) in j.now.lanes.iter_mut().zip(heard) {
+                e.place = places[t.reel].unwrap_or(e.place);
+            }
+            j.write()?;
+        }
+        Ok(())
+    }
+    /// The performance frame that the first frame of a recording belongs to.
+    fn tape_place(&self, reel: usize) -> Option<i64> {
+        let pass = self.tape.pass.as_ref()?;
+        let began = pass.reels.get(reel)?.began()?;
+        if reel > 0 || !pass.device {
+            return Some(began as i64);
+        }
+        let offset = self.recorder().offset;
+        let line = self.tape.line.as_ref()?;
+        pass.watch.place(line, pass.output, offset, began)
+    }
+    /// Whether everything up to a performance frame has come in.
+    fn tape_whole(&self, end: u64) -> bool {
+        let Some(pass) = &self.tape.pass else {
+            return true;
+        };
+        (0..pass.reels.len()).all(|k| {
+            let place = self.tape_place(k);
+            place.is_some_and(|p| p + pass.reels[k].received() as i64 >= end as i64)
+        })
+    }
+    /// The end was asked for. The last sounds are still on their way.
+    pub(super) fn tape_end(&mut self) -> Result<()> {
+        let now = self.moment();
+        // Keys that were played before this.
+        self.tape_hear();
+        let Some(pass) = &mut self.tape.pass else {
+            return Ok(());
+        };
+        if pass.end.is_some() {
+            return Ok(());
+        }
+        let end = self.play.as_ref().map_or(pass.begin, Playback::performed);
+        pass.end = Some((end, now));
+        let joined = pass.joined;
+        let live = self.play.as_ref().is_some_and(|p| !p.done());
+        if !(joined && live) {
+            self.pause()?;
+        }
+        self.status = "Finishing the take".into();
+        if self.tape_whole(end) {
+            return self.tape_keep(end);
+        }
+        Ok(())
+    }
+    /// Take in what was played on MIDI ports since the last look.
+    fn tape_hear(&mut self) {
+        let notes = |p: &Pass| p.targets.iter().any(|t| t.input.is_none());
+        if self.tape.pass.as_ref().is_some_and(notes) {
+            for (at, message, slot) in self.control_messages() {
+                self.tape_midi(at, message, slot);
+            }
+        }
+    }
+    /// One message while a recording may be running, or not.
+    pub(super) fn tape_midi(&mut self, at: Instant, message: LiveMidi, slot: usize) {
+        if let Some(pass) = &mut self.tape.pass {
+            if pass.events.len() < HEARD * 8 && pass.end.is_none() {
+                pass.events.push((at, message, slot));
+            }
+            return;
+        }
+        let clock = self.play.as_ref().map(Playback::clock);
+        let late = self.play.as_ref().map_or(0., Playback::latency);
+        let frame = clock.and_then(|c| {
+            let f = c.count_at(at)? - late;
+            Some(c.timeline(f.max(0.) as u64) as f64 + f.fract().max(0.))
+        });
+        let played = &mut self.tape.played;
+        while played.len() >= HEARD
+            || played
+                .front()
+                .is_some_and(|p| at.saturating_duration_since(p.at) > LONG)
+        {
+            played.pop_front();
+        }
+        played.push_back(Played {
+            at,
+            message,
+            slot,
+            frame,
+        });
+    }
+    /// A control has moved a setting of a track whose notes are recorded. It is
+    /// heard, and written down in place of being changed for good.
+    pub(super) fn tape_move(&mut self, owner: Owner, param: &Param, value: f32) -> bool {
+        let now = self.moment();
+        let (Some(pass), Owner::Track(i)) = (&mut self.tape.pass, owner) else {
+            return false;
+        };
+        let mine = |t: &Target| t.track == Some(i) && t.input.is_none();
+        if !pass.targets.iter().any(mine) || pass.moves.len() >= HEARD {
+            return false;
+        }
+        pass.moves.push(Move {
+            at: now,
+            track: i,
+            param: param.clone(),
+            value,
+        });
+        if let Some(p) = &self.play {
+            p.touch(owner, param, Some(value));
+        }
+        true
+    }
+    /// The notes of a track, as passes over the timeline.
+    fn note_shots(&self, i: usize, end: u64) -> Result<Vec<Shot>> {
+        let pass = self.tape.pass.as_ref().context("Nothing is recorded")?;
+        let t = self.now.session.tracks.get(i).context("Track removed")?;
+        let seq = t.sequence()?;
+        let set = self.recorder();
+        let bend = seq.patch.as_ref().and_then(|p| p.bend_range());
+        let frame = |at: Instant| {
+            let f = pass.clock.count_at(at).unwrap_or(pass.begin as f64);
+            f - pass.output
+        };
+        let mine: Vec<(Instant, LiveMidi)> = pass
+            .events
+            .iter()
+            .filter(|e| self.hears(i, e.2, e.1))
+            .map(|e| (e.0, e.1))
+            .collect();
+        let lines = |from: u64, len: u64| -> Vec<Curve> {
+            let mut out: Vec<Curve> = vec![];
+            let controls = mine.iter().filter_map(|(at, m)| match m {
+                LiveMidi::Control { control, value, .. } if *control < 120 && *control != 64 => {
+                    let v = value.min(&127);
+                    Some((*at, Param::Control(*control), *v as f32 / 127.))
+                }
+                _ => None,
+            });
+            let moves = pass.moves.iter().filter(|m| m.track == i);
+            let moves = moves.map(|m| (m.at, m.param.clone(), m.value));
+            for (at, param, v) in controls.chain(moves) {
+                let at = frame(at) - from as f64;
+                if at < 0. || at >= len as f64 {
+                    continue;
+                }
+                let at = at as u64;
+                let k = out
+                    .iter()
+                    .position(|c| c.param == param)
+                    .unwrap_or_else(|| {
+                        out.push(Curve {
+                            param,
+                            label: String::new(),
+                            points: vec![],
+                        });
+                        out.len() - 1
+                    });
+                let points = &mut out[k].points;
+                if points.last().is_none_or(|p: &Point| p.at < at) {
+                    points.push(Point::new(at, v, Shape::Hold));
+                } else if let Some(p) = points.last_mut() {
+                    p.value = v;
+                }
+            }
+            out
+        };
+        let mut out: Vec<Shot> = vec![];
+        for (from, start, len) in stretches(pass.begin, end, pass.lap, pass.punch) {
+            let events = mine.iter().copied();
+            let notes = struck(
+                events,
+                frame,
+                (from, from + len),
+                seq.bpm,
+                bend.unwrap_or(2.),
+                false,
+            )?;
+            let mut take = Take {
+                notes,
+                lines: lines(from, len),
+                ..Take::default()
+            };
+            self.unswing(&mut take.notes, t, start)?;
+            if set.merge && pass.lap.is_some() {
+                if let Some(first) = out.first_mut() {
+                    merge(first, start, len, take, seq.bpm);
+                    continue;
+                }
+            }
+            out.push(Shot {
+                start,
+                len,
+                take,
+                over: !set.replace,
+            });
+        }
+        out.retain(|s| !s.take.notes.is_empty() || !s.take.lines.is_empty());
+        Ok(out)
+    }
+    /// Rounds of a loop that are merged are heard from the next round on.
+    fn tape_rounds(&mut self) -> Result<()> {
+        let Some((pass, p)) = self.tape.pass.as_ref().zip(self.play.as_ref()) else {
+            return Ok(());
+        };
+        let Some(lap) = pass.lap.filter(|_| self.recorder().merge) else {
+            return Ok(());
+        };
+        let now = p.performed();
+        let done = now.saturating_sub(lap.from) / lap.len();
+        // The very last keys of a round may come a moment after it.
+        let early = now < lap.from + done * lap.len() + RATE as u64 / 20;
+        if done as usize <= pass.rounds || early {
+            return Ok(());
+        }
+        let end = lap.from + done * lap.len();
+        let tracks = pass.targets.iter().filter(|t| t.input.is_none());
+        let mut all = vec![];
+        for i in tracks.filter_map(|t| t.track) {
+            all.push((i, self.note_shots(i, end)?));
+        }
+        let view = self.pass_view(&all)?;
+        if let Some(p) = &self.play {
+            p.replace_graph(&view, true)?;
+        }
+        if let Some(pass) = &mut self.tape.pass {
+            pass.rounds = done as usize;
+        }
+        Ok(())
+    }
+
+    /// Everything is there: put it into the project.
+    fn tape_keep(&mut self, end: u64) -> Result<()> {
+        let places: Vec<Option<i64>> = {
+            let count = self.tape.pass.as_ref().map_or(0, |p| p.reels.len());
+            (0..count).map(|k| self.tape_place(k)).collect()
+        };
+        let mut shots: Vec<(usize, Vec<Shot>)> = vec![];
+        let notes: Vec<(usize, usize)> = {
+            let Some(pass) = &self.tape.pass else {
+                return Ok(());
+            };
+            let all = pass.targets.iter().enumerate();
+            let notes = all.filter(|(_, t)| t.input.is_none());
+            notes.filter_map(|(k, t)| Some((k, t.track?))).collect()
+        };
+        for (k, i) in notes {
+            shots.push((k, self.note_shots(i, end)?));
+        }
+        if let Some(line) = self.tape.line.as_mut() {
+            line.finish();
+        }
+        let live = self.play.as_ref().filter(|p| !p.done());
+        if let Some(p) = live {
+            p.record_from(vec![]);
+        }
+        let Some(mut pass) = self.tape.pass.take() else {
+            return Ok(());
+        };
+        let mut trouble = Ok(());
+        for r in &mut pass.reels {
+            trouble = trouble.and(r.stop());
+        }
+        let done = self.tape_place_all(&mut pass, end, places, shots);
+        // Only now the files have another home than the folder of takes.
+        let kept = done.and_then(|()| {
+            if let Some(j) = pass.journal.take() {
+                j.close();
+            }
+            self.rebuild()
+        });
+        let path = pass.reels.first().and_then(|r| r.files.first());
+        let path = path.map(|f| f.original.display().to_string());
+        kept.and(trouble).with_context(|| match path {
+            Some(p) => format!("Check the take at {p}"),
+            None => "The notes were not kept".into(),
+        })
+    }
+    fn tape_place_all(
+        &mut self,
+        pass: &mut Pass,
+        end: u64,
+        places: Vec<Option<i64>>,
+        shots: Vec<(usize, Vec<Shot>)>,
+    ) -> Result<()> {
+        let mut next = self.now.clone();
+        let s = &mut next.session;
+        let (mut takes, mut clips, mut names) = (0, vec![], vec![]);
+        let mut raw = vec![];
+        for (k, target) in pass.targets.iter().enumerate() {
+            if target.input.is_none() {
+                let Some(i) = target.track else { continue };
+                let mine = shots.iter().find(|s| s.0 == k).map(|s| &s.1[..]);
+                let mine = mine.unwrap_or(&[]);
+                if mine.is_empty() {
+                    continue;
+                }
+                controls(&mut s.tracks[i], mine);
+                let hit = s.lay_passes(i, mine)?;
+                raw.push(i);
+                clips.extend(hit.into_iter().map(|j| (i, j)));
+                takes += mine.len();
+                names.push(target.name.clone());
+                continue;
+            }
+            let reel = &pass.reels[target.reel];
+            let file = &reel.files[target.file];
+            let place = places[target.reel].context("Nothing came from the input")?;
+            // The file may begin a moment after the recording did.
+            let begin = pass.begin.max(place.max(0) as u64);
+            let parts = stretches(begin, end, pass.lap, pass.punch);
+            if parts.is_empty() {
+                continue;
+            }
+            let name = file.original.file_name().unwrap_or_default();
+            let lay = |s: &mut Session, i: usize| -> Result<Vec<usize>> {
+                let mut list = vec![];
+                for &(from, start, len) in &parts {
+                    let at = s.tracks[i].append_tape(&file.tape, from as i64 - place, len)?;
+                    list.push(Shot {
+                        start,
+                        len,
+                        take: Take {
+                            from: Some(at),
+                            file: name.to_string_lossy().into_owned(),
+                            rate: reel.rate,
+                            ..Take::default()
+                        },
+                        over: false,
+                    });
+                }
+                s.lay_passes(i, &list)
+            };
+            let long: u64 = parts.iter().map(|p| p.2).sum();
+            let room = |i: &usize| {
+                let used = s.tracks[*i].media.frames;
+                used + long * 2 <= session::MAX_MEDIA
+            };
+            let i = match target.track.filter(room) {
+                Some(i) => i,
+                None => {
+                    // A new track, or one more where no more audio fits.
+                    ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
+                    let mut t = session::import_rest()?;
+                    t.lane.name = target.name.clone();
+                    t.lane.record.input = target.input.unwrap_or_default();
+                    s.tracks.push(t);
+                    s.tracks.len() - 1
+                }
+            };
+            let hit = lay(s, i)?;
+            clips.extend(hit.into_iter().map(|j| (i, j)));
+            takes += parts.len();
+            names.push(target.name.clone());
+        }
+        if takes == 0 {
+            self.status = "Nothing was recorded in this time".into();
+            return Ok(());
+        }
+        s.check_whole()?;
+        let whole = self.span >= self.now.session.end();
+        if let Some(&(i, j)) = clips.first() {
+            (next.track, next.clip) = (i, j);
+        }
+        let base = std::mem::replace(&mut self.now, next);
+        self.saying = Some(match takes {
+            1 => "Record a take".into(),
+            n => format!("Record {n} takes"),
+        });
+        self.commit(base);
+        self.saying = None;
+        self.quantize_new(&raw, &clips)?;
+        // The lanes show what has just been played.
+        self.arrange.lanes_of.take = usize::MAX;
+        self.lanes_tidy();
+        if whole {
+            self.start = 0;
+            self.span = self.song();
+        }
+        self.arrange_refresh();
+        let on = match &names[..] {
+            [one] => one.clone(),
+            all => arrange::count(all.len(), "track"),
+        };
+        let takes = arrange::count(takes, "take");
+        let lost = match pass.lost {
+            0 => String::new(),
+            n => format!("   •   {n} frames were lost"),
+        };
+        self.status = format!("{takes} kept on {on}{lost}   •   Ctrl+Z to undo");
+        Ok(())
+    }
+    /// Move what was just played to the grid that the settings ask for, as a
+    /// step of its own. Undone, it is as it was played.
+    fn quantize_new(&mut self, tracks: &[usize], clips: &[(usize, usize)]) -> Result<()> {
+        let (grid, name) = GRIDS[self.recorder().grid as usize % GRIDS.len()];
+        if grid == 0 || tracks.is_empty() {
+            return Ok(());
+        }
+        let mut next = self.now.clone();
+        for &(i, j) in clips.iter().filter(|c| tracks.contains(&c.0)) {
+            next.session
+                .quantize_take(i, session::takes::Place::Clip(j), grid)?;
+        }
+        let base = std::mem::replace(&mut self.now, next);
+        self.saying = Some(format!("Quantize the take to {name}"));
+        self.commit_step(base);
+        self.saying = None;
+        Ok(())
+    }
+
+    // ----------------------------------------------------------- afterwards
+
+    /// Make a clip of the last phrase that was played while nothing recorded.
+    pub fn capture_phrase(&mut self) -> Result<()> {
+        ensure!(!self.live.running, "Stop the performance first");
+        ensure!(!self.capturing(), commands::TAKING);
+        let i = self.now.track;
+        let own = self
+            .now
+            .session
+            .tracks
+            .get(i)
+            .is_some_and(Track::takes_notes);
+        let mut armed = self.armed_tracks().into_iter();
+        let armed = armed.find(|i| self.now.session.tracks[*i].takes_notes());
+        let track = armed.or(own.then_some(i));
+        let heard = |p: &&Played| track.is_none_or(|i| self.hears(i, p.slot, p.message));
+        let all: Vec<&Played> = self.tape.played.iter().filter(heard).collect();
+        let hit = |p: &Played| matches!(p.message, LiveMidi::On { velocity: 1.., .. });
+        // Back from the last key to the last long rest.
+        let last = all.iter().rposition(|p| hit(p));
+        let last = last.context("No notes were played since the last recording")?;
+        let mut first = last;
+        for k in (0..last).rev() {
+            if all[first].at.saturating_duration_since(all[k].at) > REST {
+                break;
+            }
+            first = k;
+        }
+        while !hit(all[first]) {
+            first += 1;
+        }
+        let until = all[last].at + LONG;
+        let phrase: Vec<(Instant, LiveMidi)> = all[first..]
+            .iter()
+            .take_while(|p| p.at <= until)
+            .map(|p| (p.at, p.message))
+            .collect();
+        let began = all[first].at;
+        let place = all[first].frame;
+        let s = &self.now.session;
+        // Played along, it lies where it was heard. Otherwise its first note
+        // begins the bar of the playhead.
+        let at = place.map_or(self.cursor, |f| f as u64);
+        let section = s.section(at);
+        let bar = RATE as f64 * 60. * section.meter as f64 / section.bpm as f64;
+        let n = ((at - section.frame) as f64 / bar + 1e-6).floor();
+        let zero = section.frame as f64 + n * bar;
+        let lead = place.map_or(0., |f| f - zero);
+        let frame =
+            |t: Instant| t.saturating_duration_since(began).as_secs_f64() * RATE as f64 + lead;
+        let over = phrase.last().map_or(0., |p| frame(p.0));
+        let long = (((over / bar).ceil().max(1.)) * bar).round() as u64;
+        let bpm = match track {
+            Some(i) => s.tracks[i].sequence()?.bpm,
+            None => section.bpm,
+        };
+        let bend = track.and_then(|i| {
+            let q = s.tracks[i].lane.sequence.as_ref()?;
+            q.patch.as_ref()?.bend_range()
+        });
+        let bend = bend.unwrap_or(2.);
+        let notes = struck(phrase.into_iter(), frame, (0, long), bpm, bend, true)?;
+        ensure!(
+            !notes.is_empty(),
+            "No notes were played since the last recording"
+        );
+        let count = notes.len();
+        let start = zero.round() as u64;
+        let mut take = Take {
+            notes,
+            ..Take::default()
+        };
+        if let Some(i) = track {
+            let t = self.now.session.tracks[i].clone();
+            self.unswing(&mut take.notes, &t, start)?;
+        }
+        let shot = Shot {
+            start,
+            len: long,
+            take,
+            over: !self.recorder().replace,
+        };
+        ensure!(start + long <= MAX_FRAMES, "At timeline limit");
+        let mut hit = (0, 0);
+        self.arrange_change("Capture what was played", |s| {
+            let i = match track {
+                Some(i) => i,
+                None => {
+                    ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
+                    let seq = session::Sequence::new(bpm, 1);
+                    let mut t =
+                        session::sequence_track("MIDI take".into(), seq, Voice::Saw, 0, &[])?;
+                    t.lane.clips = vec![Clip::blank()];
+                    s.tracks.push(t);
+                    s.tracks.len() - 1
+                }
+            };
+            controls(&mut s.tracks[i], std::slice::from_ref(&shot));
+            let j = s.lay_passes(i, &[shot])?;
+            hit = (i, j.first().copied().unwrap_or(0));
+            Ok(())
+        })?;
+        (self.now.track, self.now.clip) = hit;
+        self.tape.played.clear();
+        self.quantize_new(&[hit.0], &[hit])?;
+        self.rebuild()?;
+        self.status = format!(
+            "{} captured   •   Ctrl+Z to undo",
+            arrange::count(count, "note")
+        );
+        Ok(())
+    }
+
+    /// Look for takes that a program has left when it died.
+    pub(super) fn takes_left(&mut self) {
+        let Ok(dir) = self.place("Takes") else {
+            return;
+        };
+        journal::sweep(&dir);
+        self.tape.left = journal::left(&dir);
+        let count: usize = self.tape.left.iter().map(|l| l.1.lanes.len()).sum();
+        if count > 0 {
+            self.status = format!(
+                "{} left by a program that ended early   •   Recover on the Takes page",
+                arrange::count(count, "take")
+            );
+        }
+    }
+    /// Put them on new tracks, where they were being recorded.
+    pub fn takes_recover(&mut self) -> Result<()> {
+        ensure!(!self.tape.left.is_empty(), "No takes were left behind");
+        self.editable()?;
+        let left = std::mem::take(&mut self.tape.left);
+        let mut lost = vec![];
+        let mut found = 0;
+        let done = self.arrange_change("Recover takes", |s| {
+            for (_, j) in &left {
+                let lap = j.lap.map(|(from, to)| Lap { from, to });
+                let lap = lap.filter(|l| l.from < l.to);
+                for e in &j.lanes {
+                    let t = match audio::takes::journal::read(e) {
+                        Ok(t) => t,
+                        Err(why) => {
+                            lost.push(format!("{why:#}"));
+                            continue;
+                        }
+                    };
+                    ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
+                    let place = e.place.max(0) as u64;
+                    let end = (e.place + t.media.frames as i64).max(0) as u64;
+                    let begin = j.start.max(place);
+                    let mut t = t;
+                    t.lane.name = e.name.clone();
+                    t.lane.clips = vec![Clip::blank()];
+                    let file = e.file.file_name().unwrap_or_default();
+                    let shot = |(from, start, len): (u64, u64, u64)| Shot {
+                        start,
+                        len,
+                        take: Take {
+                            from: Some((from as i64 - e.place) as u64),
+                            file: file.to_string_lossy().into_owned(),
+                            ..Take::default()
+                        },
+                        over: false,
+                    };
+                    let parts = stretches(begin, end, lap, j.punch);
+                    let shots: Vec<Shot> = parts.into_iter().map(shot).collect();
+                    s.tracks.push(t);
+                    let i = s.tracks.len() - 1;
+                    if s.lay_passes(i, &shots)?.is_empty() {
+                        s.tracks.pop();
+                        lost.push(format!("Nothing usable in {}", e.file.display()));
+                        continue;
+                    }
+                    found += 1;
+                }
+            }
+            ensure!(found > 0, "No take could be read: {}", lost.join(", "));
+            Ok(())
+        });
+        if let Err(e) = done {
+            self.tape.left = left;
+            return Err(e);
+        }
+        for (path, _) in left {
+            let _ = std::fs::remove_file(path);
+        }
+        self.status = format!(
+            "{} recovered onto {}   •   Ctrl+Z to undo",
+            arrange::count(found, "take"),
+            if found == 1 {
+                "a new track"
+            } else {
+                "new tracks"
+            }
+        );
+        Ok(())
+    }
+}
+/// Give the instrument outside of a track the controllers that were recorded,
+/// so that they can be played back.
+fn controls(t: &mut Track, shots: &[Shot]) {
+    let Some(out) = &mut t.lane.midi.output else {
+        return;
+    };
+    for c in shots.iter().flat_map(|s| &s.take.lines) {
+        let Param::Control(n) = c.param else { continue };
+        if !out.controls.iter().any(|x| x.0 == n) && out.controls.len() < 128 {
+            let first = c.points.first().map_or(0., |p| p.value);
+            out.controls.push((n, (first * 127.).round() as u8));
+        }
+    }
+}
+/// Lay another round over the first one.
+fn merge(first: &mut Shot, start: u64, len: u64, take: Take, bpm: u32) {
+    let end = (first.start + first.len).max(start + len);
+    let per = bpm as f64 * PPQ as f64 / (60. * RATE as f64);
+    let shift = |by: u64| (by as f64 * per).round() as u32;
+    if start < first.start {
+        let by = shift(first.start - start);
+        first.take.notes.iter_mut().for_each(|n| n.tick += by);
+        for p in first.take.lines.iter_mut().flat_map(|c| &mut c.points) {
+            p.at += first.start - start;
+        }
+        first.start = start;
+    }
+    first.len = end - first.start;
+    let by = shift(start - first.start);
+    let notes = &mut first.take.notes;
+    notes.extend(take.notes.into_iter().map(|n| Note {
+        tick: n.tick + by,
+        ..n
+    }));
+    notes.sort_unstable();
+    notes.dedup_by(|b, a| {
+        let same = (a.tick, a.key) == (b.tick, b.key);
+        if same {
+            a.len = a.len.max(b.len);
+        }
+        same
+    });
+    for c in take.lines {
+        // The last round that moved a control is the one that counts.
+        first.take.lines.retain(|x| x.param != c.param);
+        let mut c = c;
+        c.points
+            .iter_mut()
+            .for_each(|p| p.at += start - first.start);
+        first.take.lines.push(c);
+    }
+}
+
+#[cfg(test)]
+#[path = "record_tests.rs"]
+mod tests;

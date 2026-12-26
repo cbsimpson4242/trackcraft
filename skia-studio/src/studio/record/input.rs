@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What tracks record from, and who is heard on the way in.
+use super::*;
+
+impl Studio {
+    pub(in crate::studio) fn input_name(&self, input: Input) -> String {
+        let s = &self.now.session;
+        match input {
+            Input::Mono(n) => format!("In {}", n + 1),
+            Input::Pair(n) => format!("In {}-{}", n + 1, n + 2),
+            Input::Master => "Master".into(),
+            Input::Track(id) => {
+                let t = s.tracks.iter().find(|t| t.lane.routing.id == id);
+                t.map_or("Missing track".into(), |t| t.lane.name.clone())
+            }
+            Input::Bus(id) => {
+                let b = s.routing.bus(id);
+                b.map_or("Missing bus".into(), |b| b.name.clone())
+            }
+        }
+    }
+    /// What a track records, in words.
+    pub(in crate::studio) fn source_name(&self, i: usize) -> String {
+        let Some(t) = self.now.session.tracks.get(i) else {
+            return String::new();
+        };
+        if !t.takes_notes() {
+            return self.input_name(t.lane.record.input);
+        }
+        let from = &t.lane.midi.input;
+        if from.off {
+            return "No notes".into();
+        }
+        let port = match &from.port {
+            None => "All ports".into(),
+            Some(id) => self.port_name(id),
+        };
+        match from.channel {
+            None => port,
+            Some(c) => format!("{port}, ch {}", c + 1),
+        }
+    }
+    /// How many inputs there are to choose from.
+    pub(in crate::studio) fn input_count(&mut self) -> usize {
+        #[cfg(test)]
+        if let Some(room) = &self.tape.room {
+            return room.1;
+        }
+        if self.tape.inputs.is_none() {
+            self.tape.inputs = audio::takes::inputs(&self.panel.io).ok();
+        }
+        self.tape.inputs.unwrap_or(2).max(1)
+    }
+    /// Choose the next thing for a track to record from: inputs one by one, in
+    /// pairs, then the master, buses and other tracks. Tracks of notes go
+    /// through ports.
+    pub(in crate::studio) fn source_step(&mut self, i: usize, d: i32) -> Result<()> {
+        ensure!(!self.capturing(), commands::TAKING);
+        let count = self.input_count() as u8;
+        let t = self.now.session.tracks.get(i).context("Choose a track")?;
+        if t.takes_notes() {
+            return self.source_notes(i, d);
+        }
+        let now = t.lane.record.input;
+        // Tracks are named by an identity that some do not have yet.
+        enum Choice {
+            Input(Input),
+            Track(usize),
+        }
+        let s = &self.now.session;
+        let mut all: Vec<Choice> = vec![];
+        let pairs = (0..count.saturating_sub(1)).step_by(2).map(Input::Pair);
+        all.extend(pairs.map(Choice::Input));
+        all.extend((0..count).map(|n| Choice::Input(Input::Mono(n))));
+        all.push(Choice::Input(Input::Master));
+        let buses = s.routing.buses.iter().map(|b| Input::Bus(b.id));
+        all.extend(buses.map(Choice::Input));
+        all.extend((0..s.tracks.len()).filter(|k| *k != i).map(Choice::Track));
+        let at = all.iter().position(|c| match (c, now) {
+            (Choice::Input(x), _) => *x == now,
+            (Choice::Track(k), Input::Track(id)) => s.tracks[*k].lane.routing.id == id,
+            _ => false,
+        });
+        let next = match at {
+            Some(at) => (at as i32 + d).rem_euclid(all.len() as i32) as usize,
+            None => 0,
+        };
+        let next = all.into_iter().nth(next).context("No inputs")?;
+        self.arrange_mark("Input of the track", |s| {
+            let input = match next {
+                Choice::Input(x) => x,
+                Choice::Track(k) => Input::Track(s.track_id(k)?),
+            };
+            s.tracks[i].lane.record.input = input;
+            Ok(())
+        })?;
+        self.status = format!(
+            "{} records {}",
+            self.now.session.tracks[i].lane.name,
+            self.source_name(i)
+        );
+        Ok(())
+    }
+    fn source_notes(&mut self, i: usize, d: i32) -> Result<()> {
+        // The page of the track's MIDI has the same choices.
+        let was = std::mem::replace(&mut self.now.track, i);
+        let done = self.track_tool(1, d);
+        self.now.track = was;
+        done?;
+        self.status = format!(
+            "{} records {}",
+            self.now.session.tracks[i].lane.name,
+            self.source_name(i)
+        );
+        Ok(())
+    }
+    pub(in crate::studio) fn channel_step(&mut self, i: usize, d: i32) -> Result<()> {
+        ensure!(!self.capturing(), commands::TAKING);
+        let was = std::mem::replace(&mut self.now.track, i);
+        let done = self.track_tool(2, d);
+        self.now.track = was;
+        done
+    }
+    pub(in crate::studio) fn monitor_step(&mut self, i: usize, d: i32) -> Result<()> {
+        let all = Monitor::ALL;
+        let t = self.now.session.tracks.get(i).context("Choose a track")?;
+        ensure!(!t.takes_notes(), "Notes are heard through MIDI cue on F4");
+        let at = all.iter().position(|m| *m == t.lane.record.monitor);
+        let next = all[(at.unwrap_or(0) as i32 + d).rem_euclid(3) as usize];
+        self.arrange_mark("Monitoring of the track", |s| {
+            s.tracks[i].lane.record.monitor = next;
+            Ok(())
+        })?;
+        self.status = match (next, self.panel.listen) {
+            (Monitor::Off, _) => "This input is not heard".into(),
+            (_, false) => "Turn on Monitor on the Takes page to hear inputs. Use headphones".into(),
+            (m, _) => format!("Monitor {}   •   Use headphones", m.name()),
+        };
+        Ok(())
+    }
+    pub(in crate::studio) fn listen_toggle(&mut self) {
+        self.panel.listen = !self.panel.listen;
+        self.tape.refused = None;
+        self.status = match self.panel.listen {
+            true => "Armed inputs are heard   •   Use headphones to prevent feedback",
+            false => "Inputs are not heard",
+        }
+        .into();
+    }
+
+    // ---------------------------------------------------------------- input
+
+    /// An open input with at least so many channels.
+    pub(in crate::studio) fn line_ready(&mut self, channels: usize) -> Result<()> {
+        let same = self.tape.wired.as_ref() == Some(&self.panel.io);
+        // One microphone stands in for a pair.
+        let enough = |l: &Line| l.channels >= channels || (l.channels, channels) == (1, 2);
+        let fits = |l: &Line| same && !l.failed() && enough(l);
+        if self.tape.line.as_ref().is_some_and(fits) {
+            return Ok(());
+        }
+        ensure!(
+            self.tape.pass.is_none(),
+            "The input is in use. Stop recording first"
+        );
+        (self.tape.thru, self.tape.line) = (None, None);
+        #[cfg(test)]
+        if let Some((rate, count, mouths)) = &mut self.tape.room {
+            ensure!(channels <= *count, "Input {channels} is not there");
+            let (line, mouth) = Line::simulated(*rate, *count);
+            mouths.push(mouth);
+            self.tape.line = Some(line);
+            self.tape.wired = Some(self.panel.io.clone());
+            return Ok(());
+        }
+        // The very first pair may turn out to be one channel.
+        let least = if channels == 2 { 1 } else { channels };
+        let line = Line::open(&self.panel.io, channels).or_else(|e| match least {
+            1 => Line::open(&self.panel.io, 1).map_err(|_| e),
+            _ => Err(e),
+        });
+        self.tape.line = Some(line.context("Check the audio input")?);
+        self.tape.wired = Some(self.panel.io.clone());
+        Ok(())
+    }
+    /// Tracks whose input should be heard, now or later.
+    fn listened(&self) -> Vec<usize> {
+        if !self.panel.listen {
+            return vec![];
+        }
+        let all = self.now.session.tracks.iter().enumerate();
+        all.filter(|(i, t)| {
+            let r = t.lane.record;
+            let on = match r.monitor {
+                Monitor::On => true,
+                Monitor::Auto => self.live.armed(*i),
+                Monitor::Off => false,
+            };
+            on && !r.input.inside() && !t.takes_notes()
+        })
+        .map(|t| t.0)
+        .collect()
+    }
+    /// Keep the monitor as the tracks want it, and let it be heard when it is
+    /// time for it.
+    pub(super) fn monitor_tick(&mut self) {
+        let want = self.listened();
+        let have = self.tape.thru.as_ref().map(|t| {
+            let picks = |v: &Heard| (v.track, v.picks.clone());
+            t.voices().iter().map(picks).collect::<Vec<_>>()
+        });
+        let channels = self.tape.line.as_ref().map_or(2, |l| l.channels);
+        let picks = |i: &usize| {
+            let input = self.now.session.tracks[*i].lane.record.input;
+            (*i, input_picks(input, channels))
+        };
+        let wished: Vec<_> = want.iter().map(picks).collect();
+        if want.is_empty() {
+            self.tape.thru = None;
+            self.tape.refused = None;
+            if self.tape.pass.is_none() && self.live.take.is_none() {
+                self.tape.line = None;
+            }
+            return;
+        }
+        let failed = self.tape.thru.as_ref().is_some_and(Thru::failed);
+        if failed {
+            self.tape.thru = None;
+            self.tape.refused = Some(want.clone());
+            self.status = "The monitor lost its output. Recording is not touched by that".into();
+        }
+        if have.as_ref() != Some(&wished) && self.tape.refused.as_ref() != Some(&want) {
+            if let Err(e) = self.monitor_open(&want) {
+                self.status = format!("Inputs are not heard: {e:#}");
+                self.tape.refused = Some(want.clone());
+            }
+        }
+        let now = (self.key, self.now.id);
+        let s = &self.now.session;
+        if let Some(thru) = &mut self.tape.thru {
+            if self.tape.seen != Some(now) && self.drag.is_none() {
+                self.tape.seen = Some(now);
+                if let Err(e) = thru.follow(s) {
+                    self.status = format!("The monitor plays as before: {e:#}");
+                }
+            }
+        }
+        let open: Vec<bool> = want.iter().map(|i| self.lets_through(*i)).collect();
+        if let Some(thru) = &self.tape.thru {
+            for (k, on) in open.into_iter().enumerate() {
+                thru.gate(k, on);
+            }
+        }
+    }
+    fn monitor_open(&mut self, want: &[usize]) -> Result<()> {
+        let s = &self.now.session;
+        let most = want.iter().map(|i| s.tracks[*i].lane.record.input);
+        self.line_ready(most.map(Input::channels).max().unwrap_or(1))?;
+        let line = self.tape.line.as_mut().context("No input")?;
+        let voice = |i: &usize| Heard {
+            track: *i,
+            picks: input_picks(self.now.session.tracks[*i].lane.record.input, line.channels),
+        };
+        let voices: Vec<Heard> = want.iter().map(voice).collect();
+        #[cfg(test)]
+        if self.tape.room.is_some() {
+            let thru = Thru::silent(line, &self.now.session, voices)?;
+            self.tape.thru = Some(thru);
+            return Ok(());
+        }
+        self.tape.thru = None;
+        let thru = Thru::open(line, &self.now.session, voices, &self.panel.io)?;
+        self.tape.thru = Some(thru);
+        self.tape.seen = None;
+        Ok(())
+    }
+    /// Whether the input of a track is heard at this moment.
+    fn lets_through(&self, i: usize) -> bool {
+        let t = &self.now.session.tracks[i];
+        if t.lane.record.monitor == Monitor::On {
+            return true;
+        }
+        let Some(p) = &self.play else { return true };
+        let taken = |x: &Target| x.track == Some(i);
+        if let Some(pass) = self
+            .tape
+            .pass
+            .as_ref()
+            .filter(|p| p.targets.iter().any(taken))
+        {
+            if p.counting() > 0 {
+                return true;
+            }
+            let at = p.position();
+            let on = p.performed() >= pass.begin;
+            if on && pass.punch.is_none_or(|(a, b)| a <= at && at < b) {
+                return true;
+            }
+        }
+        if self.taking(i) {
+            return true;
+        }
+        // Not over what the track plays itself.
+        let at = p.position();
+        let busy = |c: &Clip| !c.silent && c.start <= at && at < c.end();
+        !self.live.owns(i) && !t.lane.clips.iter().any(busy)
+    }
+    /// Frames that have come in and are not on the disk yet.
+    #[cfg(test)]
+    pub(in crate::studio) fn tape_waits(&self) -> u64 {
+        let own = self.tape.pass.iter().flat_map(|p| &p.reels);
+        let slots = self.live.take.iter().flat_map(|t| t.reels());
+        let waits = |r: &Reel| r.received().saturating_sub(r.written());
+        own.chain(slots).map(waits).max().unwrap_or(0)
+    }
+    /// What a running recording is for.
+    #[cfg(test)]
+    pub(in crate::studio) fn recorded_into(&self) -> Vec<(Option<usize>, String, Option<Input>)> {
+        let all = self.tape.pass.iter().flat_map(|p| &p.targets);
+        all.map(|t| (t.track, t.name.clone(), t.input)).collect()
+    }
+    #[cfg(test)]
+    pub(in crate::studio) fn monitored(&self) -> Vec<(usize, bool)> {
+        let thru = self.tape.thru.iter();
+        thru.flat_map(|t| {
+            let all = t.voices().iter().enumerate();
+            all.map(|(k, v)| (v.track, t.heard(k))).collect::<Vec<_>>()
+        })
+        .collect()
+    }
+}

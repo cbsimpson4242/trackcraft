@@ -1586,6 +1586,21 @@ impl Studio {
         }
         self.midi_open()
     }
+    /// Something is there that notes can come from: a port, or the keys that
+    /// this program has itself.
+    pub(super) fn notes_ready(&mut self) -> Result<()> {
+        let own = self.playing.on || self.playing.panel;
+        if own && cfg!(test) {
+            // Tests must not open ports.
+            return Ok(());
+        }
+        let port = self.midi_ready();
+        if own || port.is_ok() {
+            return Ok(());
+        }
+        let key = self.key_text("keys.piano");
+        port.with_context(|| format!("Nothing plays notes yet. {key} plays with the letters"))
+    }
     #[cfg(test)]
     pub(super) fn set_midi_input(&mut self, input: MidiInput) {
         self.control.ports.adopt(input);
@@ -1667,9 +1682,8 @@ impl Studio {
             self.now.session.tracks.len() < session::MAX_TRACKS,
             "Track limit reached"
         );
-        if !self.playing.on && !self.playing.panel {
-            self.midi_ready()?;
-        }
+        ensure!(!self.recording(), commands::TAKING);
+        self.notes_ready()?;
         self.pause()?;
         // Notes past a loop point would land away from what was heard.
         let looping = std::mem::replace(&mut self.looping, false);
@@ -1750,7 +1764,7 @@ impl Studio {
     }
 
     /// Whether a track listens to a message from an open port.
-    fn hears(&self, track: usize, slot: usize, m: LiveMidi) -> bool {
+    pub(super) fn hears(&self, track: usize, slot: usize, m: LiveMidi) -> bool {
         if slot == piano::SLOT {
             return true;
         }
@@ -1896,6 +1910,9 @@ impl Studio {
     /// A control outside of the screen sets a parameter. Moves of one control
     /// are one undo step.
     pub(super) fn param_moved(&mut self, owner: Owner, param: Param, v: f32) -> Result<()> {
+        if self.tape_move(owner, &param, v) {
+            return Ok(());
+        }
         if let (Owner::Track(i), true) = (owner, param.played()) {
             let setting = &mut self.midi.setting;
             setting.retain(|s| (s.0, &s.1) != (i, &param));
@@ -2129,8 +2146,13 @@ impl Studio {
                 }
             }
             let mine = self.hears(self.now.track, slot, message);
-            if self.live.running && self.hears(self.live_listener(), slot, message) {
-                self.live_midi(at, message);
+            if self.live.running {
+                self.live_midi(at, message, slot);
+            }
+            // Whatever goes nowhere else may be wanted afterwards.
+            let idle = self.live.take.is_none() && self.live.dub.is_none();
+            if self.midi.take.is_none() && idle {
+                self.tape_midi(at, message, slot);
             }
             if (self.midi.monitor || slot == piano::SLOT) && mine {
                 self.control.external.thru(self.now.track, message);
@@ -2145,7 +2167,7 @@ impl Studio {
                     }
                 }
             }
-            if self.live.running {
+            if self.live.running || self.recording() {
                 continue;
             }
             if let Some(take) = self.midi.take.as_mut().filter(|_| mine) {
