@@ -31,8 +31,11 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let Some((title, lines)) = v.results else {
         return;
     };
-    // As tall as the cards beside it.
-    let (x, y, w, h) = (SIDE - 2., y + 8., w - SIDE - 10., row_height(v, h).1);
+    // As tall as the cards beside it, or to the end of a panel that is much
+    // taller than they are.
+    let (room, cards) = (h - 20., row_height(v, h).1);
+    let tall = if room > cards + 60. { room } else { cards };
+    let (x, y, w, h) = (SIDE - 2., y + 8., w - SIDE - 10., tall);
     let title = match title {
         "" => "Results".into(),
         t => format!("Results: {t}"),

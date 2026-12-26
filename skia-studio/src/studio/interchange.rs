@@ -49,6 +49,8 @@ struct Settings {
     follow: bool,
     beat: Beat,
     split: Split,
+    /// How files use their channels, where that is not left to them.
+    zones: Option<session::mpe::Zones>,
     /// MIDI is written as it plays, with note effects.
     played: bool,
 }
@@ -60,6 +62,7 @@ impl Default for Settings {
             follow: true,
             beat: Beat::Auto,
             split: Split::Channels,
+            zones: None,
             played: true,
         }
     }
@@ -107,6 +110,8 @@ struct Added {
     files: usize,
     /// A MIDI file's tempo map, which its notes need.
     time: Option<(u32, u8, Vec<Marker>)>,
+    /// Named places of MIDI files.
+    cues: Vec<session::range::Flag>,
     /// Loops with their length in beats, by their audio.
     loops: Vec<(Arc<session::Media>, f64)>,
     fitted: usize,
@@ -233,8 +238,9 @@ fn import(s: &Session, files: &[PathBuf], set: Settings, shared: &Shared) -> Res
                 Beat::File => out.time.is_none(),
                 Beat::Project => false,
             };
-            let music = interchange::read_midi(path, s, own, set.split, progress);
+            let music = interchange::read_midi_as(path, s, own, set.split, set.zones, progress);
             music.map(|m| {
+                out.cues.extend(m.cues);
                 out.tracks.extend(m.tracks);
                 out.time = m.time.or(out.time.take());
                 for (fate, text) in m.report.0 {
@@ -388,6 +394,7 @@ impl Studio {
             return self.read_project(paths[0].clone());
         }
         let mut set = self.exchange.settings;
+        set.zones = self.midi_zones();
         set.row = (set.row != other) && paths.len() > 1;
         // Only tempo and meter matter, and whether there is anything yet.
         let s = self.project_of(key).context(CLOSED)?.now.session.clone();
@@ -626,23 +633,35 @@ impl Studio {
         let time = a
             .time
             .filter(|_| a.beat == Beat::File || self.now.session.tracks.is_empty());
+        // Markers of the project stay where a file has one in the same place.
+        let cues = a.cues;
+        let mark = move |s: &mut Session| {
+            let all = cues.iter();
+            all.filter(|f| s.add_flag(f.frame, &f.name).is_err())
+                .count()
+        };
+        let mut lost_cues = 0;
         match time {
             Some((bpm, meter, markers)) => self.change_inner(|r| {
                 let s = &mut r.session;
                 (s.bpm, s.meter, s.markers) = (bpm, meter, markers);
                 s.tracks.extend(tracks);
+                lost_cues = mark(s);
                 (r.track, r.clip) = (before, 0);
                 Ok(())
             })?,
             None => {
                 let base = self.now.clone();
                 self.now.session.tracks.extend(tracks);
+                lost_cues = mark(&mut self.now.session);
                 (self.now.track, self.now.clip) = (before, 0);
                 self.commit(base);
             }
         }
-        let last = self.now.session.tracks.len().saturating_sub(1);
-        self.now.track = self.now.track.min(last);
+        self.now.track = self
+            .now
+            .track
+            .min(self.now.session.tracks.len().saturating_sub(1));
         self.midi.last = None;
         let end = self.now.session.end().max(1);
         (self.start, self.span) = (0, end);
@@ -650,8 +669,9 @@ impl Studio {
         let mut text = match (count, a.files) {
             (1, 1) => "Track added".to_string(),
             (t, f) => format!(
-                "{f} files added on {t} {}",
-                if t == 1 { "track" } else { "tracks" }
+                "{} added on {}",
+                arrange::count(f, "file"),
+                arrange::count(t, "track")
             ),
         };
         if a.fitted > 0 {
@@ -666,6 +686,9 @@ impl Studio {
         self.exchange.loops = a.loops;
         self.status = text;
         let mut report = a.report;
+        if lost_cues > 0 {
+            report.lost(format!("{lost_cues} markers beyond the limit"));
+        }
         let lost = !failed.is_empty();
         if let Some(first) = failed.first() {
             self.status += &format!(" • {} failed: {first}", failed.len());
@@ -988,7 +1011,7 @@ impl Studio {
                     let rough = l.1.count(Fate::Approximated) + l.1.count(Fate::Dropped);
                     match rough {
                         0 => "All kept".into(),
-                        n => format!("{n} notes"),
+                        n => arrange::count(n, "note"),
                     }
                 }),
                 false,

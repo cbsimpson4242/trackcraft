@@ -1546,11 +1546,15 @@ impl Studio {
         }
     }
 
+    /// What takes the place of what a file says about its channels.
+    pub(super) fn midi_zones(&self) -> Option<Zones> {
+        [None, Some(Zones::mpe()), Some(Zones::default())][self.midi.reading % 3]
+    }
     pub(super) fn midi_drop(&mut self, path: &Path) -> Result<()> {
         self.release()?;
         ensure!(self.midi.take.is_none(), "Stop MIDI recording first");
         let bpm = self.now.session.bpm;
-        let zones = [None, Some(Zones::mpe()), Some(Zones::default())][self.midi.reading % 3];
+        let zones = self.midi_zones();
         let file = read_sequence_as(path, bpm, zones)?;
         ensure!(
             self.now.session.tracks.len() + file.parts.len() <= session::MAX_TRACKS,
