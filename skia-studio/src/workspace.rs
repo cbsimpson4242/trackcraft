@@ -1818,10 +1818,17 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
     }
     let (left, inner, cy) = (x + 13., w - 23., y + h / 2.);
     // Short labels lend the value their spare room.
-    let share = (inner - d.measure(&t.label, 11.) - 10.).max(inner * 0.45);
-    let value = fit(d, &t.value, 11., share);
+    let gap = 8.;
+    let spare = inner - d.measure(&t.label, 11.) - gap;
+    // Half the name of a key helps nobody. It gives way to the label.
+    let keys = ["Ctrl ", "Alt ", "Shift "];
+    let value = if keys.iter().any(|k| t.value.starts_with(k)) && d.measure(&t.value, 11.) > spare {
+        String::new()
+    } else {
+        fit(d, &t.value, 11., spare.max(inner * 0.45))
+    };
     let used = d.measure(&value, 11.);
-    let room = inner - if used > 0. { used + 10. } else { 0. };
+    let room = inner - if used > 0. { used + gap } else { 0. };
     let label = fit(d, &t.label, 11., room);
     d.text(left, cy, 11., &label, TEXT);
     d.right(

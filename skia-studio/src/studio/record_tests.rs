@@ -300,6 +300,9 @@ fn nobody_armed_makes_a_new_track_and_the_song_goes_on_past_its_end() -> Result<
     r.until(150_000)?;
     assert_eq!(r.cursor, r.play.as_ref().unwrap().position());
     r.finish()?;
+    // The meter of the input rests once nothing listens to it any more.
+    r.app.tick()?;
+    assert_eq!((r.tape.line.is_none(), r.panel.peak), (true, 0.));
     let t = &r.now.session.tracks[0];
     assert_eq!(
         (r.now.session.tracks.len(), &t.lane.name[..]),

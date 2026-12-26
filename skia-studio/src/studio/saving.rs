@@ -84,6 +84,7 @@ impl Studio {
         if self.writes() {
             // Whatever changed meanwhile is saved right after.
             self.keep.again = true;
+            self.status = "Saves what changed since right after this".into();
             return Ok(());
         }
         ensure!(!self.filing(), "Wait for the current file to finish");
@@ -309,7 +310,7 @@ impl Studio {
         match w.purpose {
             Purpose::Copy => {
                 self.status = format!("Copy saved   •   {}", w.path.display());
-                return Ok(());
+                return if again { self.save() } else { Ok(()) };
             }
             Purpose::Own { named } => {
                 if named {

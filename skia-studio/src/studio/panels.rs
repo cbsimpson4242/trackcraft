@@ -396,7 +396,7 @@ impl Studio {
                 tool("Timeline", "Snap", key("edit.snap"), self.snap),
                 tool("Timeline", "Loop", key("transport.loop"), self.looping),
                 tool("Timeline", "Fit", key("view.fit"), false),
-                tool("Exchange", "Import & export", key("file.exchange"), false),
+                tool("Exchange", "File formats", key("file.exchange"), false),
                 tool("Exchange", "DAWproject", "Export", false),
                 tool("Exchange", "All MIDI", "Export", false),
                 tool("Program", "Settings", key("go.settings"), false),

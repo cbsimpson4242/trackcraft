@@ -1883,7 +1883,7 @@ impl Studio {
         };
         kind.or_else(|| c.when.and_then(|why| why(self)))
     }
-    fn refusal(&self, a: Action) -> Option<&'static str> {
+    pub(super) fn refusal(&self, a: Action) -> Option<&'static str> {
         let s = &self.now.session;
         if let Auto(Piece::Do(c)) = a {
             return self.control_refusal(c, 1);
@@ -1949,7 +1949,8 @@ impl Studio {
             Undo if self.undo.is_empty() => Some("Nothing to undo"),
             Redo if self.redo.is_empty() => Some("Nothing to redo"),
             New | Export | Record if self.busy() => Some(BUSY),
-            Save if self.filing() => Some(BUSY),
+            // Pressed while the project is written, it saves right after.
+            Save if self.filing() && !self.writes() => Some(BUSY),
             Split if self.grouped() => self.split_refusal(),
             Duplicate if self.grouped() => None,
             Delete if self.grouped() => None,

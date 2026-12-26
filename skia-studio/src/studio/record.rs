@@ -651,6 +651,10 @@ impl Studio {
             self.panel.peak = top.fold(self.panel.peak * 0.8, f32::max);
         }
         self.monitor_tick();
+        if self.tape.line.is_none() {
+            // Nothing listens, so there is no level to show.
+            self.panel.peak = 0.;
+        }
         let now = self.moment();
         let Some(pass) = &mut self.tape.pass else {
             return Ok(());

@@ -452,6 +452,12 @@ impl Studio {
             }),
             (_, "Interface scale") => {
                 self.prefer(|s| s.scale = turn(&SCALES, s.scale, d));
+                // How much of it there is room for is known with the next picture.
+                match self.prefs.set.scale {
+                    0 => return self.scale_auto(),
+                    n => self.status = format!("Interface at {n}%"),
+                }
+                return Ok(());
             }
             (_, "Track height") => {
                 let mut rows = self.prefs.set.rows;

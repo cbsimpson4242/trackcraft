@@ -247,6 +247,15 @@ fn changes_made_while_saving_are_saved_when_asked_and_kept_unsaved_if_not() -> R
     assert!(!a.dirty());
     let s = Session::open(&file)?;
     assert!((0..3).all(|i| s.tracks[i].lane.mute));
+    // The button stays there for it, also while only a copy is written.
+    a.action(Mute(3))?;
+    a.save_copy()?;
+    assert!(a.writes());
+    assert!(a.refusal(Save).is_none());
+    keys(&mut a, "Ctrl+S")?;
+    assert!(a.status.starts_with("Saves"), "{}", a.status);
+    settle(&mut a)?;
+    assert!(!a.dirty() && Session::open(&file)?.tracks[3].lane.mute);
     Ok(())
 }
 
