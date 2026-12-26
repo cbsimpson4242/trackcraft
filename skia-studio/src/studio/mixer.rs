@@ -100,6 +100,8 @@ pub struct Level {
     pub(super) until: Option<Instant>,
     /// Went over full scale since the mark was last cleared.
     pub clip: bool,
+    /// Processor time the strip takes, of the time a block lasts.
+    pub load: f32,
 }
 impl Level {
     fn hear(&mut self, peak: f32, rms: f32, fall: f32, now: Instant) {
@@ -347,6 +349,7 @@ impl Studio {
         for (i, l) in self.mixer.tracks.iter_mut().enumerate() {
             let rms = play.map_or(0., |p| p.levels().track(i));
             l.hear(self.peaks.get(i).copied().unwrap_or(0.), rms, fall, now);
+            l.load = play.map_or(0., |p| p.load().track(i));
         }
         let old = std::mem::take(&mut self.mixer.buses);
         for (i, b) in s.routing.buses.iter().enumerate() {
@@ -360,6 +363,7 @@ impl Studio {
             });
             let rms = play.map_or(0., |p| p.levels().bus(i));
             l.hear(peak, rms, fall, now);
+            l.load = play.map_or(0., |p| p.load().bus(i));
             self.mixer.buses.push((b.id, l));
         }
         let rms = play.map_or(0., |p| p.levels().master());

@@ -27,6 +27,8 @@ mod draw_tests;
 mod edit;
 #[path = "studio/elastic.rs"]
 mod elastic;
+#[path = "studio/engine.rs"]
+mod engine;
 #[path = "studio/entry.rs"]
 pub mod entry;
 #[path = "studio/envelope.rs"]
@@ -210,6 +212,7 @@ pub struct Studio {
     done: bool,
     desk: commands::Desk,
     control: control::Control,
+    engine: engine::Engine,
     bounce: Option<Bounce>,
     envelope: envelope::Editor,
     panel: Panel,
@@ -319,6 +322,7 @@ impl Studio {
             done: false,
             desk: Default::default(),
             control: Default::default(),
+            engine: Default::default(),
             envelope: Default::default(),
             panel: Panel::default(),
             midi: Default::default(),
@@ -387,6 +391,7 @@ impl Studio {
             roll: &self.midi.roll,
             wave: &self.wave,
             instrument: self.inst(),
+            load: self.load_shown(),
             recording: self.recording() || self.midi_recording() || self.live.taping(),
             input_peak: self.panel.peak,
             dock_height: self.dock_want(),
@@ -487,6 +492,7 @@ impl Studio {
                 path.file_name().unwrap().to_string_lossy()
             );
         }
+        self.engine_tick();
         self.library_tick()?;
         self.exchange_tick()?;
         self.projects_tick()?;
@@ -1204,6 +1210,7 @@ impl Studio {
                 self.elastic.active = false;
                 self.mastering.active = false;
                 self.exchange.active = false;
+                self.engine.open = false;
                 self.routes = false;
                 self.shelf.page = false;
                 self.arrange.focus = false;

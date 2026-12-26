@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! One block of the mix as units that several threads can share.
+//!
+//! What has to wait for what, within a block:
+//!
+//! - A track waits for nobody. Its clips, notes, instrument, devices and
+//!   inserts are one unit. A modular patch that listens to another track, and
+//!   devices with a sidechain, hear the block before this one, which is copied
+//!   to them before the units start or after they are done. So they line up in
+//!   the same way for any number of threads, and with one.
+//! - The numbered groups add up the tracks in them, and turn down the ducked.
+//! - A track with a sidechain key gets its dynamics after the key is finished.
+//! - A bus waits for everything that is sent or put out to it, and its key.
+//!
+//! Units leave what they made in places of their own. Each sum is made by one
+//! thread, always in the same order, so the mix is the same bit by bit
+//! whatever the number of threads and whoever is first. `Graph::step` remains
+//! what one thread does on its own, and the measure for all of this. While a
+//! playback has little to do, the audio thread does the units alone.
+use super::{
+    pool::{Lent, Tasks},
+    routing::{self, shared::Ways},
+    *,
+};
+use std::{ops::Range, time::Instant};
+use trackcraft_native::mixer::Strip;
+
+enum Unit {
+    /// Everything of one track, up to where it has to wait for others.
+    Track(usize),
+    Groups,
+    /// What is left of a track in a group or with a key.
+    Rest(usize),
+    /// By position in the router.
+    Bus(usize),
+}
+
+pub(super) struct Plan {
+    units: Vec<Unit>,
+    tasks: Tasks,
+    ways: Option<Ways>,
+    /// Tracks that end with their first unit.
+    whole: Vec<bool>,
+    /// Tracks in the numbered groups, and those ducked by one.
+    members: Vec<usize>,
+    /// The pieces of the timeline in this block, and how far the performance
+    /// is ahead of each.
+    spans: Vec<(Range<i64>, u64)>,
+    faults: Vec<Option<anyhow::Error>>,
+    /// Time that each unit took lately. The longest are started first.
+    took: Vec<AtomicU64>,
+    blocks: u32,
+    /// The units in an order that one thread can take alone.
+    order: Vec<usize>,
+    /// Nanoseconds that all units took in the last block.
+    work: u64,
+}
+/// Blocks between two looks at which units take longest.
+const SORT: u32 = 64;
+
+impl Plan {
+    pub fn new(sources: &[Source], router: Option<&routing::Router>) -> Result<Self> {
+        let count = sources.len();
+        let ways = router.map(|r| r.ways());
+        let waits = router.zip(ways.as_ref()).map(|(r, w)| r.needs(w));
+        let grouped = |i: &usize| sources[*i].bus || sources[*i].duck;
+        let members: Vec<_> = (0..count).filter(grouped).collect();
+        let mut units: Vec<_> = (0..count).map(Unit::Track).collect();
+        let mut needs = vec![vec![]; count];
+        // The unit that finishes each node of the router.
+        let mut last: Vec<_> = (0..count).collect();
+        let mut whole = vec![true; count];
+        let groups = sources.iter().any(|s| s.bus).then_some(count);
+        if groups.is_some() {
+            units.push(Unit::Groups);
+            needs.push(members.clone());
+        }
+        if let Some(waits) = &waits {
+            for i in 0..count {
+                let held = groups.filter(|_| grouped(&i));
+                if held.is_some() || !waits[i].is_empty() {
+                    whole[i] = false;
+                    last[i] = units.len();
+                    units.push(Unit::Rest(i));
+                    needs.push(vec![held.unwrap_or(i)]);
+                }
+            }
+            for i in count..waits.len() {
+                last.push(units.len());
+                units.push(Unit::Bus(i));
+                needs.push(vec![]);
+            }
+            for (i, waits) in waits.iter().enumerate() {
+                needs[last[i]].extend(waits.iter().map(|&k| last[k]));
+            }
+        }
+        let tasks = Tasks::new(&needs).context("This routing would feed back into itself")?;
+        Ok(Self {
+            took: units.iter().map(|_| AtomicU64::new(0)).collect(),
+            order: tasks.order(),
+            // Unknown, so rather too much than too little.
+            work: u64::MAX,
+            tasks,
+            units,
+            ways,
+            whole,
+            members,
+            spans: Vec::with_capacity(BLOCK),
+            faults: (0..count).map(|_| None).collect(),
+            blocks: 0,
+        })
+    }
+    #[cfg(test)]
+    pub fn work(&self) -> u64 {
+        self.work
+    }
+    #[cfg(test)]
+    pub fn needs(&self) -> Vec<Vec<usize>> {
+        self.tasks.before()
+    }
+    /// Start with what takes longest, so that nobody waits for it in the end.
+    fn sort(&mut self) {
+        self.blocks += 1;
+        if self.blocks.is_multiple_of(SORT) {
+            let took = &self.took;
+            let time = |i: u16| took[i as usize].load(Relaxed);
+            let first = &mut self.tasks.first;
+            first.sort_unstable_by_key(|&i| (std::cmp::Reverse(time(i)), i));
+            for t in took {
+                t.store(t.load(Relaxed) / 2, Relaxed);
+            }
+        }
+    }
+}
+
+impl Graph {
+    /// Take over the threads and the clocks of the graph before this one.
+    pub(super) fn crew_from(&mut self, old: &mut Graph) {
+        self.pool = old.pool.take();
+        self.costs = old.costs.take();
+        self.mixer.time();
+    }
+    /// As `step`, shared with the pool.
+    pub(super) fn spread(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
+        self.open_end();
+        patching::feed(&mut self.sources, &self.mixer, self.router.as_ref());
+        let Self {
+            pool: Some(pool),
+            plan,
+            costs,
+            router,
+            sources,
+            mixer,
+            groups,
+            ahead,
+            ..
+        } = self
+        else {
+            return Ok(0);
+        };
+        let costs = costs.as_ref();
+        // Past the end the sources and buses run on until nothing is under way.
+        let mut beyond = ahead.run_on(&mut self.cursor);
+        let cursor = beyond.as_mut().map_or(&mut self.cursor, |b| &mut b.0);
+        let mut next = cursor.clone();
+        let mut frames = 0;
+        plan.sort();
+        plan.spans.clear();
+        while let Some(span) = next.next_span(BLOCK - frames) {
+            let shift = self.now + frames as u64 - span.start as u64;
+            frames += (span.end - span.start) as usize;
+            plan.spans.push((span, shift));
+        }
+        if frames == 0 {
+            return Ok(0);
+        }
+        stretches(
+            &mut self.spans,
+            &self.sections,
+            cursor.clone(),
+            self.now,
+            frames,
+        );
+        let solo = mixer.soloed();
+        let strips = mixer.strips().context("This mix cannot be shared")?;
+        {
+            let stage = router
+                .as_mut()
+                .zip(plan.ways.as_mut())
+                .map(|(r, w)| r.stage(w, &self.spans, frames, costs));
+            let stage = stage.as_ref();
+            let tracks = Lent::new(sources);
+            let strips = Lent::new(strips);
+            let faults = Lent::new(&mut plan.faults);
+            // The only unit that needs them takes all of them at once.
+            let groups = Lent::new(std::slice::from_mut(groups));
+            let (units, took, whole) = (&plan.units, &plan.took, &plan.whole);
+            let sum = AtomicU64::new(0);
+            let members = &plan.members[..];
+            let spans = &plan.spans[..];
+            let work = |unit: usize| {
+                let began = Instant::now();
+                // SAFETY: a track, its strip and its node belong to the unit
+                // `Track`. What `Rest` and `Groups` reach of them is theirs
+                // after that, since they wait for it, and `Rest` waits for
+                // `Groups`, too. A bus only reads nodes that it waits for.
+                unsafe {
+                    match units[unit] {
+                        Unit::Track(i) => {
+                            let (source, strip) = (&mut *tracks.at(i), &mut *strips.at(i));
+                            if let Err(e) = render(source, strip, solo, spans) {
+                                *faults.at(i) = Some(e);
+                            }
+                            if let Some(stage) = stage {
+                                stage.load(i, strip.stem(frames));
+                            }
+                            if let Some(costs) = costs {
+                                costs.add(i, began);
+                            }
+                            if let Some(stage) = stage.filter(|_| whole[i]) {
+                                stage.run(i);
+                            }
+                        }
+                        Unit::Groups => {
+                            let stem = |i| match stage {
+                                Some(stage) => stage.track(i),
+                                None => (*strips.at(i)).stem(frames),
+                            };
+                            add_groups(&tracks, members, &mut *groups.at(0), frames, stem);
+                        }
+                        Unit::Rest(i) => {
+                            if let Some(stage) = stage {
+                                let source = &*tracks.at(i);
+                                if source.bus || source.duck {
+                                    stage.scale(i, &source.post);
+                                }
+                                stage.run(i);
+                            }
+                        }
+                        Unit::Bus(i) => {
+                            if let Some(stage) = stage {
+                                stage.run(i);
+                            }
+                        }
+                    }
+                }
+                let nanos = began.elapsed().as_nanos() as u64;
+                took[unit].fetch_add(nanos, Relaxed);
+                sum.fetch_add(nanos, Relaxed);
+            };
+            if u128::from(plan.work) < pool.light.as_nanos() {
+                plan.order.iter().for_each(|&unit| work(unit));
+            } else {
+                pool.run(&plan.tasks, &work);
+            }
+            plan.work = sum.into_inner();
+        }
+        if let Some(e) = plan.faults.iter_mut().find_map(Option::take) {
+            return Err(e);
+        }
+        mixer.played(frames);
+        *cursor = next;
+        performance::finish_block(&mut self.now, frames, sources);
+        let out = &mut out[..frames];
+        if let Some(router) = router {
+            router.pass_keys(sources, frames);
+            out.fill([0.; 2]);
+            for j in (0..router.len()).filter(|&j| router.direct(j)) {
+                add(out, router.stem(j));
+            }
+        } else if self.routed {
+            out.fill([0.; 2]);
+            for (j, source) in sources.iter().enumerate() {
+                let stem = mixer.stem(j).unwrap_or(&[]).chunks_exact(2);
+                for ((dst, src), gain) in out.iter_mut().zip(stem).zip(&source.post) {
+                    dst[0] += src[0] * gain;
+                    dst[1] += src[1] * gain;
+                }
+            }
+        } else {
+            for (dst, src) in out.iter_mut().zip(mixer.sum().chunks_exact(2)) {
+                dst.copy_from_slice(src);
+            }
+        }
+        for x in out.as_flattened_mut() {
+            *x *= self.master;
+        }
+        Ok(beyond.map_or(frames, |b| b.1))
+    }
+}
+
+fn add(out: &mut [Frame], stem: &[f32]) {
+    for (dst, src) in out.iter_mut().zip(stem.chunks_exact(2)) {
+        dst[0] += src[0];
+        dst[1] += src[1];
+    }
+}
+/// One track through its strip.
+fn render(
+    source: &mut Source,
+    strip: &mut Strip,
+    solo: bool,
+    spans: &[(Range<i64>, u64)],
+) -> Result<()> {
+    let pieces = spans.iter().map(|s| s.0.clone());
+    strip.play(solo, pieces, |k, span, dst| {
+        source.deck.shift = spans[k].1;
+        source.pull(span, dst)
+    })
+}
+/// As `group_gains`, for the tracks that are in a group or follow one. The
+/// gains of all others are one from the start.
+///
+/// # Safety
+/// No other unit may reach these tracks at the same time.
+unsafe fn add_groups<'a>(
+    tracks: &Lent<'_, Source>,
+    members: &[usize],
+    groups: &mut [Group],
+    frames: usize,
+    stem: impl Fn(usize) -> &'a [f32],
+) {
+    for group in &mut *groups {
+        group.sum[..frames].fill([0.; 2]);
+    }
+    for &i in members {
+        let s = &*tracks.at(i);
+        if s.bus {
+            s.add_to(groups, &stem(i)[..frames * 2]);
+        }
+    }
+    groups.iter_mut().for_each(|g| g.follow(frames));
+    for &i in members {
+        (*tracks.at(i)).take_gain(groups, frames);
+    }
+}

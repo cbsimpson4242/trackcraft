@@ -12,6 +12,7 @@ pub(super) fn tool(group: &'static str, label: &str, value: impl ToString, activ
         label: label.into(),
         value: value.to_string(),
         active,
+        level: 0.,
     }
 }
 pub(super) fn home() -> Result<PathBuf> {
@@ -399,6 +400,7 @@ impl Studio {
             0 if self.exchange.active => self.exchange_tools(),
             0 if self.mastering.active => self.mastering_tools(),
             0 if self.shelf.page => self.project_tools(),
+            0 if self.engine.open => self.engine_tools(),
             0 => vec![
                 tool("Project", "New session", key("file.new"), false),
                 tool("Project", "Open or import", key("file.browse"), false),
@@ -440,7 +442,10 @@ impl Studio {
                 tool("Exchange", "Import & export", key("file.exchange"), false),
                 tool("Exchange", "DAWproject", "Export", false),
                 tool("Exchange", "All MIDI", "Export", false),
-            ],
+            ]
+            .into_iter()
+            .chain(self.engine_rows("Engine"))
+            .collect(),
             1 => vec![
                 tool(
                     "Capture",
@@ -565,6 +570,7 @@ impl Studio {
         ensure!(
             !self.live.running
                 || matches!(page, 4 | 7)
+                || self.engine_control(page, i)
                 || self.armed() && self.parameter(Tool(i)).is_some(),
             "Stop the performance before editing"
         );
@@ -592,7 +598,9 @@ impl Studio {
             (0, k) if self.exchange.active => self.exchange_tool(k, d)?,
             (0, k) if self.mastering.active => self.mastering_tool(k, d)?,
             (0, k) if self.shelf.page => self.project_tool(k, d)?,
+            (0, k) if self.engine.open => self.engine_tool(k, d)?,
             (0, 0) if d < 0 => self.open_project_page()?,
+            (0, k) if k >= engine::FIRST => self.engine_row(k - engine::FIRST, d)?,
             (0, 3) if d < 0 => self.open_mastering()?,
             (0, 4) if d > 0 => self.library_open(0)?,
             (1, 8) => {

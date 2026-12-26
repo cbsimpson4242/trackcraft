@@ -23,6 +23,7 @@ use std::{borrow::Cow, sync::OnceLock};
 pub enum Sheet {
     Files,
     Session,
+    Engine,
     Master,
     /// Notes, templates and snapshots of the project.
     Project,
@@ -57,6 +58,7 @@ impl Sheet {
         match self {
             Self::Files
             | Self::Session
+            | Self::Engine
             | Self::Master
             | Self::Project
             | Self::Exchange
@@ -79,6 +81,7 @@ impl Sheet {
         match self {
             Self::Files => "File list",
             Self::Session => "Session page",
+            Self::Engine => "Engine page",
             Self::Master => "Export page",
             Self::Project => "Project page",
             Self::Exchange => "Import and export page",
@@ -109,6 +112,7 @@ impl Sheet {
         match self {
             Self::Files => "files",
             Self::Session => "session",
+            Self::Engine => "engine-page",
             Self::Master => "export",
             Self::Project => "project-page",
             Self::Exchange => "exchange",
@@ -214,6 +218,9 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Exchange", "Import & export", "=", "@file.exchange"),
             ("Exchange", "DAWproject", "=", "@file.export-dawproject"),
             ("Exchange", "All MIDI", "=", "@file.export-midi"),
+            ("Engine", "Cores", "", "Cores that mix. Auto leaves one free, 1 mixes on the audio thread alone"),
+            ("Engine", "Load", "=", "@go.engine"),
+            ("Engine", "Late blocks", "=", "@engine.reset"),
         ],
     ),
     (
@@ -239,6 +246,19 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Results", "Earlier lines", "=", "Scroll the results up"),
             ("Results", "Later lines", "=", "Scroll the results down"),
             ("Results", "Save as text", "=", "Write the results to a text file"),
+        ],
+    ),
+    (
+        Sheet::Engine,
+        &[
+            ("Engine", "Page", "goes back one", "Show the next tracks and buses"),
+            ("Engine", "Cores", "", "Cores that mix. Auto leaves one free, 1 mixes on the audio thread alone"),
+            ("Engine", "Load", "=", "Time a block takes, of the time it lasts. Click to forget the peak"),
+            ("Engine", "Late blocks", "=", "Blocks that took longer than they last. Click to start again"),
+            ("Engine", "Back to session", "=", "Return to the Session page"),
+            ("Load by track", "*", "=", "Share of the work and time in every block. Click to select the track"),
+            ("More tracks", "*", "=", "Share of the work and time in every block. Click to select the track"),
+            ("Load by bus", "*", "=", "Share of the work and time in every block. Click for the bus pages"),
         ],
     ),
     (

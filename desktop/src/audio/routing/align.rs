@@ -8,7 +8,7 @@
 //! send, key and stem by the difference it needs. The finished mix is then a
 //! few blocks behind the cursor. `Graph::block` runs those ahead at the start
 //! and to their end after the song, so nothing outside sees the delay.
-use super::{Out, Router, Spans, BLOCK, MAX_GAIN};
+use super::{Node, Out, Router, Spans, BLOCK, MAX_GAIN};
 use crate::audio::{plugins::Host, sound::Wait, Frame, Graph, Source};
 use anyhow::Result;
 use trackcraft_native::transport::Transport;
@@ -180,56 +180,64 @@ impl Router {
     }
     /// As `feed`, with every way as long as it has to be. A way that is closed
     /// carries silence, so nothing old waits in it.
-    pub(super) fn feed_late(
-        &mut self,
-        i: usize,
-        spans: Spans<'_>,
-        frames: usize,
-        pre: &[f32],
-        post: &[f32],
-    ) {
+    pub(super) fn feed_late(&mut self, i: usize, spans: Spans<'_>, frames: usize) {
         let mut buf = [0f32; BLOCK * 2];
         let buf = &mut buf[..frames * 2];
         for s in 0..=self.nodes[i].links.sends.len() {
-            let n = &mut self.nodes[i];
-            let (to, level, early, open) = match s.checked_sub(1) {
-                None => match n.links.out {
-                    Out::Node(to) => (to, 1., false, n.open),
-                    _ => continue,
-                },
-                Some(s) => {
-                    let (to, level, early) = n.links.sends[s];
-                    (to, level, early, n.open_sends[s])
-                }
+            let Some((to, level)) = self.nodes[i].late(s, spans, buf) else {
+                continue;
             };
-            if open {
-                buf.copy_from_slice(&if early { pre } else { post }[..frames * 2]);
-            } else {
-                buf.fill(0.);
-            }
-            let line = s.checked_sub(1).and_then(|s| {
-                let line = n.strip.as_mut()?.sends[s].as_mut()?;
-                (!line.still()).then_some(line)
-            });
-            let level = match line {
-                Some(line) => {
-                    for (f, at) in buf.chunks_exact_mut(2).zip(super::frames(spans)) {
-                        let level = super::read(line, at) * MAX_GAIN;
-                        f[0] *= level;
-                        f[1] *= level;
-                    }
-                    1.
-                }
-                None => level,
-            };
-            match s.checked_sub(1) {
-                None => n.waits.out.run(buf),
-                Some(s) => n.waits.sends[s].run(buf),
-            }
             for (y, x) in self.nodes[to].pre.iter_mut().zip(&*buf) {
                 *y += x * level;
             }
         }
+    }
+}
+impl Node {
+    /// What arrives at the output, or at send `s - 1`, after its wait. Returns
+    /// where that is and the level it still has to take.
+    pub(super) fn late(
+        &mut self,
+        s: usize,
+        spans: Spans<'_>,
+        buf: &mut [f32],
+    ) -> Option<(usize, f32)> {
+        let n = self;
+        let (to, level, early, open) = match s.checked_sub(1) {
+            None => match n.links.out {
+                Out::Node(to) => (to, 1., false, n.open),
+                _ => return None,
+            },
+            Some(s) => {
+                let (to, level, early) = n.links.sends[s];
+                (to, level, early, n.open_sends[s])
+            }
+        };
+        if open {
+            buf.copy_from_slice(&if early { &n.pre } else { &n.post }[..buf.len()]);
+        } else {
+            buf.fill(0.);
+        }
+        let line = s.checked_sub(1).and_then(|s| {
+            let line = n.strip.as_mut()?.sends[s].as_mut()?;
+            (!line.still()).then_some(line)
+        });
+        let level = match line {
+            Some(line) => {
+                for (f, at) in buf.chunks_exact_mut(2).zip(super::frames(spans)) {
+                    let level = super::read(line, at) * MAX_GAIN;
+                    f[0] *= level;
+                    f[1] *= level;
+                }
+                1.
+            }
+            None => level,
+        };
+        match s.checked_sub(1) {
+            None => n.waits.out.run(buf),
+            Some(s) => n.waits.sends[s].run(buf),
+        }
+        Some((to, level))
     }
 }
 

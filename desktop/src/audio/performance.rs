@@ -80,7 +80,12 @@ impl Board {
         tx: &mpsc::Sender<Launch>,
     ) {
         self.horizon.store(graph.now, Relaxed);
-        for e in news.try_iter() {
+        let mut fresh: Vec<_> = news.try_iter().collect();
+        if graph.pool.is_some() {
+            // Tracks that mix at the same time announce in any order.
+            fresh.sort_by_key(|e| e.track);
+        }
+        for e in fresh {
             if let Ok(mut tap) = self.tap.lock() {
                 if tap.len() == TAPPED {
                     tap.pop_front();

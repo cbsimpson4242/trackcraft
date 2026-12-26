@@ -269,6 +269,7 @@ impl Studio {
         next.exchange = std::mem::take(&mut self.exchange);
         next.exchange.leave();
         next.desk = std::mem::take(&mut self.desk);
+        self.engine.pass_on(&mut next.engine);
         next.desk.palette = None;
         next.desk.editor = None;
         next.panel.io = self.panel.io.clone();

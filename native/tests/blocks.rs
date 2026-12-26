@@ -247,3 +247,70 @@ fn prepared_processing_does_not_touch_rust_heap() {
     });
     assert_eq!(calls, 0);
 }
+
+/// Strips that a host plays by itself, in any order, add up to the same block,
+/// over loop points, mutes, solos and the short block at the end.
+#[test]
+fn strips_played_one_by_one_match_the_whole_mix() {
+    let mut p = two_tracks();
+    p.tracks.push(p.tracks[0].clone());
+    p.tracks[0].send = 0.4;
+    p.tracks[2].pan = 0.3;
+    p.tracks[2].devices.push(Device {
+        kind: "delay".into(),
+        enabled: true,
+        params: Default::default(),
+    });
+    let prepare = |gain| BlockMixer::prepare(&p, 48000, 64, &[1, 2, 2], 2, gain).unwrap();
+    assert!(prepare(0.5).strips().is_none());
+    let (mut whole, mut parts) = (prepare(1.0), prepare(1.0));
+    let mut clock = Transport::new(0..1000).unwrap();
+    clock.set_loop(Some(100..300)).unwrap();
+    let sound = |track: usize, span: std::ops::Range<i64>, dst: &mut [f32]| {
+        let step = dst.len() / (span.end - span.start) as usize;
+        for (i, x) in dst.iter_mut().enumerate() {
+            let at = span.start as usize + i / step;
+            *x = ((at * (track + 7) * 31 + i) % 97) as f32 / 97.0 - 0.5;
+        }
+    };
+    let read = |track: usize, span: std::ops::Range<i64>, dst: &mut [f32]| {
+        sound(track, span, dst);
+        Ok::<_, ()>(())
+    };
+    for block in 0..40 {
+        if block == 12 {
+            // On to the end, which comes in the middle of a block.
+            clock.set_loop(None).unwrap();
+        }
+        for (track, mute, solo) in [(0, block % 7 == 3, false), (1, false, block % 5 == 4)] {
+            for m in [&mut whole, &mut parts] {
+                let c = m.controls(track).unwrap();
+                assert!(m.set_controls(track, Controls { mute, solo, ..c }));
+            }
+        }
+        let mut spans = vec![];
+        let mut next = clock.clone();
+        let mut frames = 0;
+        while let Some(span) = next.next_span(64 - frames) {
+            frames += (span.end - span.start) as usize;
+            spans.push(span);
+        }
+        let mix = whole.process_timeline(&mut clock, read).unwrap().to_vec();
+        assert_eq!(clock.position(), next.position());
+        if frames == 0 {
+            assert!(mix.is_empty());
+            return;
+        }
+        let solo = parts.soloed();
+        for (track, strip) in parts.strips().unwrap().iter_mut().enumerate().rev() {
+            let pieces = spans.iter().cloned();
+            strip.play(solo, pieces, |_, span, dst| read(track, span, dst)).unwrap();
+        }
+        parts.played(frames);
+        assert_eq!(parts.sum(), mix);
+        for track in 0..3 {
+            assert_eq!(parts.stem(track), whole.stem(track));
+        }
+    }
+    panic!("the song never ended");
+}

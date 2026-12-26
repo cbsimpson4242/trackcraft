@@ -162,6 +162,7 @@ impl Plan {
         let first = self.from - self.context().min(self.from);
         let end = (self.to + self.context()).min(MAX_FRAMES);
         let mut g = Graph::new(s, 0, false)?;
+        g.pool = pool::Pool::offline(pool::threads());
         g.cursor = Transport::new(0..end as i64).map_err(|_| anyhow!("Invalid export length"))?;
         let mut buf = [[0.; 2]; BLOCK];
         let mut pos = 0;

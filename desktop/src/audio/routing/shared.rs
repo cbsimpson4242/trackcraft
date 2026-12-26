@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The work of `Router::load` and `Router::run`, one node at a time, for
+//! several threads.
+//!
+//! `run` pushes what a node gives into the buses it feeds. Several threads
+//! would do that in any order, and sums of floats depend on their order. Here
+//! a node only leaves what it gives, and a bus adds up its inputs once all of
+//! them are there, in just the order in which `run` would have come by.
+use super::{Costs, Desk, Node, Out, Router, Spans, BLOCK, MAX_GAIN};
+use crate::audio::pool::Lent;
+use std::time::Instant;
+
+/// Where a bus finds one of its inputs.
+#[derive(Clone, Copy)]
+enum Way {
+    Closed,
+    /// The signal of the node ahead of its fader, or behind it.
+    Pre,
+    Post,
+    /// A signal of its own, which had to wait or whose level moves.
+    Own,
+}
+/// What a node gives to its output or to one of its sends.
+struct Gift {
+    way: Way,
+    level: f32,
+    /// Empty where nothing can need it.
+    own: Box<[f32]>,
+}
+/// Everything about the routing that stays as it is while the graph runs.
+pub(in crate::audio) struct Ways {
+    /// Position of each node's first gift: the output, then its sends.
+    first: Vec<usize>,
+    gifts: Vec<Gift>,
+    /// For each node, who gives what, in order.
+    takes: Vec<Vec<(usize, usize)>>,
+}
+
+impl Router {
+    pub fn ways(&self) -> Ways {
+        let (mut first, mut gifts) = (vec![], vec![]);
+        for n in &self.nodes {
+            first.push(gifts.len());
+            for s in 0..=n.links.sends.len() {
+                let line = s
+                    .checked_sub(1)
+                    .and_then(|s| n.strip.as_ref()?.sends.get(s));
+                let own = !n.waits.printed.is_empty() || matches!(line, Some(Some(_)));
+                gifts.push(Gift {
+                    way: Way::Closed,
+                    level: 1.,
+                    own: vec![0.; if own { BLOCK * 2 } else { 0 }].into(),
+                });
+            }
+        }
+        let mut takes = vec![vec![]; self.nodes.len()];
+        for &i in &self.order {
+            let l = &self.nodes[i].links;
+            if let Out::Node(to) = l.out {
+                takes[to].push((i, first[i]));
+            }
+            for (s, send) in l.sends.iter().enumerate() {
+                takes[send.0].push((i, first[i] + 1 + s));
+            }
+        }
+        Ways {
+            first,
+            gifts,
+            takes,
+        }
+    }
+    /// The nodes that must be finished before each one: whatever feeds it, and
+    /// its sidechain key.
+    pub fn needs(&self, ways: &Ways) -> Vec<Vec<usize>> {
+        let feeds = |i: usize| ways.takes[i].iter().map(|t| t.0);
+        (0..self.nodes.len())
+            .map(|i| feeds(i).chain(self.nodes[i].links.key).collect())
+            .collect()
+    }
+    /// Lend the nodes to the units of one block.
+    pub fn stage<'a>(
+        &'a mut self,
+        ways: &'a mut Ways,
+        spans: Spans<'a>,
+        frames: usize,
+        costs: Option<&'a Costs>,
+    ) -> Stage<'a> {
+        Stage {
+            nodes: Lent::new(&mut self.nodes),
+            gifts: Lent::new(&mut ways.gifts),
+            first: &ways.first,
+            takes: &ways.takes,
+            silence: &self.silence,
+            spans,
+            frames,
+            costs,
+        }
+    }
+}
+
+/// The nodes during one block. Every node belongs to one unit at a time, and
+/// once its `run` is over it is only read.
+pub(in crate::audio) struct Stage<'a> {
+    nodes: Lent<'a, Node>,
+    gifts: Lent<'a, Gift>,
+    first: &'a [usize],
+    takes: &'a [Vec<(usize, usize)>],
+    silence: &'a [f32],
+    spans: Spans<'a>,
+    frames: usize,
+    costs: Option<&'a Costs>,
+}
+impl Stage<'_> {
+    /// Take a track's signal, as `Router::load` does.
+    ///
+    /// # Safety
+    /// No other unit may reach this node at the same time.
+    pub unsafe fn load(&self, i: usize, stem: &[f32]) {
+        (*self.nodes.at(i)).load(stem, self.spans, self.frames);
+    }
+    /// As `Router::track`, for tracks that are loaded and not run yet.
+    ///
+    /// # Safety
+    /// No other unit may write this node while the result is in use.
+    pub unsafe fn track(&self, i: usize) -> &[f32] {
+        let n = self.nodes.at(i);
+        if (*n).open {
+            &(&(*n).post)[..]
+        } else {
+            self.silence
+        }
+    }
+    /// As `Router::scale`.
+    ///
+    /// # Safety
+    /// No other unit may reach this node at the same time.
+    pub unsafe fn scale(&self, i: usize, gains: &[f32; BLOCK]) {
+        (*self.nodes.at(i)).scale(gains);
+    }
+    /// Everything `Router::run` does for one node.
+    ///
+    /// # Safety
+    /// No other unit may reach this node at the same time, and all that
+    /// `Router::needs` names for it must have run in this block.
+    pub unsafe fn run(&self, i: usize) {
+        let began = self.costs.map(|_| Instant::now());
+        let (n, len) = (&mut *self.nodes.at(i), self.frames * 2);
+        if n.id != 0 {
+            let sum = &mut n.pre[..len];
+            sum.fill(0.);
+            for &(from, gift) in &self.takes[i] {
+                let (from, gift) = (self.nodes.at(from), &*self.gifts.at(gift));
+                // Only the signals of a finished node are shared, never all
+                // of it.
+                let heard: &[f32] = match gift.way {
+                    Way::Closed => continue,
+                    Way::Pre => &(&(*from).pre)[..len],
+                    Way::Post => &(&(*from).post)[..len],
+                    Way::Own => &gift.own[..len],
+                };
+                for (y, x) in sum.iter_mut().zip(heard) {
+                    *y += x * gift.level;
+                }
+            }
+        }
+        let key: Option<&[f32]> = n.links.key.map(|k| {
+            let k = self.nodes.at(k);
+            if n.dynamics.pre {
+                &(&(*k).pre)[..]
+            } else {
+                &(&(*k).post)[..]
+            }
+        });
+        n.play(key, self.spans, self.frames, &mut Desk::new());
+        for s in 0..=n.links.sends.len() {
+            self.give(n, s, &mut *self.gifts.at(self.first[i] + s));
+        }
+        n.print(self.silence, self.frames);
+        if let Some((costs, began)) = self.costs.zip(began) {
+            costs.add(i, began);
+        }
+    }
+    /// Leave what goes to the output, or to send `s - 1`.
+    fn give(&self, n: &mut Node, s: usize, gift: &mut Gift) {
+        let len = self.frames * 2;
+        (gift.way, gift.level) = (Way::Closed, 1.);
+        if !n.waits.printed.is_empty() {
+            if let Some((_, level)) = n.late(s, self.spans, &mut gift.own[..len]) {
+                (gift.way, gift.level) = (Way::Own, level);
+            }
+            return;
+        }
+        let Some(s) = s.checked_sub(1) else {
+            if n.open && matches!(n.links.out, Out::Node(_)) {
+                gift.way = Way::Post;
+            }
+            return;
+        };
+        if !n.open_sends[s] {
+            return;
+        }
+        let (_, level, early) = n.links.sends[s];
+        let line = n.strip.as_mut().and_then(|x| x.sends[s].as_mut());
+        let Some(line) = line.filter(|l| !l.still()) else {
+            (gift.way, gift.level) = (if early { Way::Pre } else { Way::Post }, level);
+            return;
+        };
+        let tap = if early { &n.pre } else { &n.post };
+        let own = gift.own[..len].chunks_exact_mut(2);
+        for ((y, x), at) in own.zip(tap.chunks_exact(2)).zip(super::frames(self.spans)) {
+            let level = super::read(line, at) * MAX_GAIN;
+            y[0] = x[0] * level;
+            y[1] = x[1] * level;
+        }
+        gift.way = Way::Own;
+    }
+}

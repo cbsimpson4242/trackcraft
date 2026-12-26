@@ -15,12 +15,16 @@
 #![allow(dead_code)] // Classic loads and plays routings but has no editor.
 use super::{
     automation::{self, follow, Curve, Line, Owner, Param, Visit, SOFT, TICK},
+    load::Costs,
     sound, BLOCK,
 };
 use crate::session::{Section, Session, RATE};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::{
+    sync::atomic::{AtomicU32, Ordering::Relaxed},
+    time::Instant,
+};
 use trackcraft_native::{
     dsp::pan_matrix,
     mixer::{BlockMixer, Controls},
@@ -31,6 +35,7 @@ pub(super) mod align;
 #[cfg(test)]
 mod align_tests;
 mod edit;
+pub(super) mod shared;
 use align::Waits;
 pub use edit::{Place, Watched};
 
@@ -519,6 +524,137 @@ impl Node {
     fn matrix(&self) -> [f32; 4] {
         pan_matrix(self.controls.pan, 2).map(|x| (x * self.controls.volume) as f32)
     }
+    /// A track's signal from the mixer.
+    fn load(&mut self, stem: &[f32], spans: Spans<'_>, frames: usize) {
+        let stem = &stem[..frames * 2];
+        self.pre[..frames * 2].copy_from_slice(stem);
+        if self.fader {
+            self.ahead(spans, frames);
+            self.fade(spans, frames);
+        } else {
+            self.post[..frames * 2].copy_from_slice(stem);
+        }
+        self.waits.early[0].run(&mut self.pre[..frames * 2]);
+        self.waits.early[1].run(&mut self.post[..frames * 2]);
+    }
+    /// Devices, dynamics and fader, once every input is there and the signal
+    /// of the key is finished. What it feeds comes later.
+    fn play(&mut self, key: Option<&[f32]>, spans: Spans<'_>, frames: usize, desk: &mut Desk) {
+        let n = self;
+        // Only buses have an identifier.
+        let bus = n.id != 0;
+        if let Some(key) = key.filter(|_| bus) {
+            // Devices that listen hear the key as late as their input.
+            let heard = &mut desk.scratch[..frames * 2];
+            heard.copy_from_slice(&key[..frames * 2]);
+            n.waits.hear.run(heard);
+            if let Some((_, rack)) = &mut n.rack {
+                rack.hear(heard);
+            }
+        }
+        if let Some((_, rack)) = &mut n.rack {
+            let mut rest = &mut n.pre[..frames * 2];
+            for &(start, count, section, shift) in spans {
+                if n.shift != shift {
+                    n.shift = shift;
+                    rack.visit(&mut |l| turn(l, Now(start, shift)));
+                }
+                let (chunk, tail) = std::mem::take(&mut rest).split_at_mut(count * 2);
+                rack.section(section);
+                rack.process(chunk, start);
+                rest = tail;
+            }
+        }
+        if let Some(key) = key {
+            n.detect(key, spans, frames, desk);
+            let gains = &desk.gains[..frames];
+            for (f, g) in n.pre.chunks_exact_mut(2).zip(gains) {
+                f[0] *= g;
+                f[1] *= g;
+            }
+            if !bus {
+                for (f, g) in n.post.chunks_exact_mut(2).zip(gains) {
+                    f[0] *= g;
+                    f[1] *= g;
+                }
+            }
+        }
+        if bus {
+            n.ahead(spans, frames);
+            n.fade(spans, frames);
+            if n.controls.mute {
+                n.pre[..frames * 2].fill(0.);
+                n.post[..frames * 2].fill(0.);
+            }
+        }
+        n.level = [0.; 2];
+        if n.open || n.open_sends.contains(&true) {
+            for f in n.post[..frames * 2].chunks_exact(2) {
+                n.level[0] = n.level[0].max(f[0].abs());
+                n.level[1] = n.level[1].max(f[1].abs());
+            }
+        }
+    }
+    fn scale(&mut self, gains: &[f32; BLOCK]) {
+        for (f, g) in self.post.chunks_exact_mut(2).zip(gains) {
+            f[0] *= g;
+            f[1] *= g;
+        }
+    }
+    /// Keep what stems and the master read, where that has to wait.
+    fn print(&mut self, silence: &[f32], frames: usize) {
+        if !self.waits.printed.is_empty() {
+            let heard = if self.open { &self.post } else { silence };
+            self.waits.printed.copy_from_slice(heard);
+            self.waits.stem.run(&mut self.waits.printed[..frames * 2]);
+        }
+    }
+    /// Fill the gains on the desk from the signal of the key.
+    fn detect(&mut self, key: &[f32], spans: Spans<'_>, frames: usize, desk: &mut Desk) {
+        let mut moving = self.strip.as_mut().map(|s| &mut s.response);
+        let mut times = self::frames(spans);
+        let mut d = self.dynamics;
+        let mut reduction = self.reduction;
+        let mut worst = 0f32;
+        let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).exp();
+        // Attack is the reaction to a key, so it opens a gate.
+        let poles = |d: &Dynamics| match d.mode {
+            Mode::Compress => (pole(d.attack_ms), pole(d.release_ms)),
+            Mode::Gate => (pole(d.release_ms), pole(d.attack_ms)),
+        };
+        let (mut up, mut down) = poles(&d);
+        let mut first = true;
+        desk.scratch[..frames * 2].copy_from_slice(&key[..frames * 2]);
+        self.waits.key.run(&mut desk.scratch[..frames * 2]);
+        let key = desk.scratch[..frames * 2].chunks_exact(2);
+        for (g, f) in desk.gains.iter_mut().zip(key) {
+            if let Some(lines) = moving.as_mut().filter(|l| !l.is_empty()) {
+                // The gain reduction has its own smoothing.
+                let Now(at, shift) = times.next().unwrap_or(Now(0, 0));
+                let first = std::mem::take(&mut first);
+                if first || at.is_multiple_of(TICK) {
+                    for l in lines.iter_mut() {
+                        if let Param::Sidechain(r) = l.param {
+                            turn(l, Now(at, shift));
+                            let v = automation::response(r, l.at(at | (TICK - 1)));
+                            *automation::response_mut(&mut d, r) = v;
+                        }
+                    }
+                    (up, down) = poles(&d);
+                }
+            }
+            let peak = f[0].abs().max(f[1].abs()).max(1e-6);
+            let target = d.target(20. * peak.log10());
+            reduction += (target - reduction) * if target > reduction { up } else { down };
+            if reduction < 1e-6 {
+                reduction = 0.;
+            }
+            worst = worst.max(reduction);
+            *g = 10f32.powf(-reduction / 20.);
+        }
+        self.reduction = reduction;
+        self.worst = worst;
+    }
     /// What moves ahead of the fader: mute, and the send to the room.
     fn ahead(&mut self, spans: Spans<'_>, count: usize) {
         let Some(strip) = &mut self.strip else {
@@ -595,11 +731,23 @@ pub(super) struct Router {
     nodes: Vec<Node>,
     order: Vec<usize>,
     tracks: usize,
-    gains: [f32; BLOCK],
     silence: [f32; BLOCK * 2],
     /// Frames the mix is behind the cursor.
     pub lead: usize,
+    desk: Desk,
+}
+/// Room to work on one node.
+struct Desk {
+    gains: [f32; BLOCK],
     scratch: [f32; BLOCK * 2],
+}
+impl Desk {
+    fn new() -> Self {
+        Self {
+            gains: [1.; BLOCK],
+            scratch: [0.; BLOCK * 2],
+        }
+    }
 }
 
 impl Router {
@@ -705,10 +853,9 @@ impl Router {
             nodes,
             order,
             tracks,
-            gains: [1.; BLOCK],
             silence: [0.; BLOCK * 2],
             lead: 0,
-            scratch: [0.; BLOCK * 2],
+            desk: Desk::new(),
         };
         router.solo();
         Ok(Some(router))
@@ -847,16 +994,7 @@ impl Router {
     pub fn load(&mut self, mixer: &BlockMixer, spans: Spans<'_>, frames: usize) {
         let (tracks, buses) = self.nodes.split_at_mut(self.tracks);
         for (i, n) in tracks.iter_mut().enumerate() {
-            let stem = &mixer.stem(i).unwrap()[..frames * 2];
-            n.pre[..frames * 2].copy_from_slice(stem);
-            if n.fader {
-                n.ahead(spans, frames);
-                n.fade(spans, frames);
-            } else {
-                n.post[..frames * 2].copy_from_slice(stem);
-            }
-            n.waits.early[0].run(&mut n.pre[..frames * 2]);
-            n.waits.early[1].run(&mut n.post[..frames * 2]);
+            n.load(mixer.stem(i).unwrap(), spans, frames);
         }
         for n in buses {
             n.pre[..frames * 2].fill(0.);
@@ -873,144 +1011,38 @@ impl Router {
     }
     /// Apply the older group gain or ducking to a track.
     pub fn scale(&mut self, i: usize, gains: &[f32; BLOCK]) {
-        for (f, g) in self.nodes[i].post.chunks_exact_mut(2).zip(gains) {
-            f[0] *= g;
-            f[1] *= g;
-        }
+        self.nodes[i].scale(gains);
     }
 
     /// Run dynamics, buses and sends. `spans` are the timeline pieces of this
     /// block, each inside one tempo section.
-    pub fn run(&mut self, spans: Spans<'_>, frames: usize) {
+    pub fn run(&mut self, spans: Spans<'_>, frames: usize, costs: Option<&Costs>) {
         for at in 0..self.order.len() {
             let i = self.order[at];
-            let keyed = self.nodes[i].links.key;
-            if let Some(k) = keyed.filter(|_| i >= self.tracks) {
-                // Devices that listen hear the key as late as their input.
-                let pre = self.nodes[i].dynamics.pre;
-                let key = &self.nodes[k];
-                let key = if pre { &key.pre } else { &key.post };
-                self.scratch[..frames * 2].copy_from_slice(&key[..frames * 2]);
-                let n = &mut self.nodes[i];
-                n.waits.hear.run(&mut self.scratch[..frames * 2]);
-                if let Some((_, rack)) = &mut n.rack {
-                    rack.hear(&self.scratch[..frames * 2]);
-                }
-            }
-            let n = &mut self.nodes[i];
-            if let Some((_, rack)) = &mut n.rack {
-                let mut rest = &mut n.pre[..frames * 2];
-                for &(start, count, section, shift) in spans {
-                    if n.shift != shift {
-                        n.shift = shift;
-                        rack.visit(&mut |l| turn(l, Now(start, shift)));
-                    }
-                    let (chunk, tail) = std::mem::take(&mut rest).split_at_mut(count * 2);
-                    rack.section(section);
-                    rack.process(chunk, start);
-                    rest = tail;
-                }
-            }
-            if let Some(k) = keyed {
-                self.detect(i, k, spans, frames);
-            }
-            let n = &mut self.nodes[i];
-            if keyed.is_some() {
-                for (f, g) in n.pre.chunks_exact_mut(2).zip(&self.gains[..frames]) {
-                    f[0] *= g;
-                    f[1] *= g;
-                }
-                if i < self.tracks {
-                    for (f, g) in n.post.chunks_exact_mut(2).zip(&self.gains[..frames]) {
-                        f[0] *= g;
-                        f[1] *= g;
-                    }
-                }
-            }
-            if i >= self.tracks {
-                n.ahead(spans, frames);
-                n.fade(spans, frames);
-                if n.controls.mute {
-                    n.pre[..frames * 2].fill(0.);
-                    n.post[..frames * 2].fill(0.);
-                }
-            }
-            n.level = [0.; 2];
-            if n.open || n.open_sends.contains(&true) {
-                for f in n.post[..frames * 2].chunks_exact(2) {
-                    n.level[0] = n.level[0].max(f[0].abs());
-                    n.level[1] = n.level[1].max(f[1].abs());
+            let began = costs.map(|_| Instant::now());
+            match self.nodes[i].links.key {
+                None => self.nodes[i].play(None, spans, frames, &mut self.desk),
+                Some(k) => {
+                    let pair = self.nodes.get_disjoint_mut([i, k]);
+                    let [n, key] = pair.expect("no node listens to itself");
+                    let key = if n.dynamics.pre { &key.pre } else { &key.post };
+                    n.play(Some(key), spans, frames, &mut self.desk);
                 }
             }
             self.feed(i, spans, frames);
-            let n = &mut self.nodes[i];
-            if !n.waits.printed.is_empty() {
-                let heard: &[f32] = if n.open { &n.post } else { &self.silence };
-                n.waits.printed.copy_from_slice(heard);
-                n.waits.stem.run(&mut n.waits.printed[..frames * 2]);
+            self.nodes[i].print(&self.silence, frames);
+            if let Some((costs, began)) = costs.zip(began) {
+                costs.add(i, began);
             }
         }
-    }
-    /// Fill `gains` for node `i` from the signal of node `k`.
-    fn detect(&mut self, i: usize, k: usize, spans: Spans<'_>, frames: usize) {
-        let mut strip = self.nodes[i].strip.take();
-        let mut moving = strip.as_mut().map(|s| &mut s.response);
-        let mut times = self::frames(spans);
-        let mut d = self.nodes[i].dynamics;
-        let mut reduction = self.nodes[i].reduction;
-        let mut worst = 0f32;
-        let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).exp();
-        // Attack is the reaction to a key, so it opens a gate.
-        let poles = |d: &Dynamics| match d.mode {
-            Mode::Compress => (pole(d.attack_ms), pole(d.release_ms)),
-            Mode::Gate => (pole(d.release_ms), pole(d.attack_ms)),
-        };
-        let (mut up, mut down) = poles(&d);
-        let mut first = true;
-        let key = &self.nodes[k];
-        let key = if d.pre { &key.pre } else { &key.post };
-        self.scratch[..frames * 2].copy_from_slice(&key[..frames * 2]);
-        self.nodes[i].waits.key.run(&mut self.scratch[..frames * 2]);
-        let key = &self.scratch;
-        for (g, f) in self.gains.iter_mut().zip(key[..frames * 2].chunks_exact(2)) {
-            if let Some(lines) = moving.as_mut().filter(|l| !l.is_empty()) {
-                // The gain reduction has its own smoothing.
-                let Now(at, shift) = times.next().unwrap_or(Now(0, 0));
-                let first = std::mem::take(&mut first);
-                if first || at.is_multiple_of(TICK) {
-                    for l in lines.iter_mut() {
-                        if let Param::Sidechain(r) = l.param {
-                            turn(l, Now(at, shift));
-                            let v = automation::response(r, l.at(at | (TICK - 1)));
-                            *automation::response_mut(&mut d, r) = v;
-                        }
-                    }
-                    (up, down) = poles(&d);
-                }
-            }
-            let peak = f[0].abs().max(f[1].abs()).max(1e-6);
-            let target = d.target(20. * peak.log10());
-            reduction += (target - reduction) * if target > reduction { up } else { down };
-            if reduction < 1e-6 {
-                reduction = 0.;
-            }
-            worst = worst.max(reduction);
-            *g = 10f32.powf(-reduction / 20.);
-        }
-        self.nodes[i].strip = strip;
-        self.nodes[i].reduction = reduction;
-        self.nodes[i].worst = worst;
     }
     fn feed(&mut self, i: usize, spans: Spans<'_>, frames: usize) {
+        if !self.nodes[i].waits.printed.is_empty() {
+            return self.feed_late(i, spans, frames);
+        }
         // Lend the buffers out so another node can be written. Moves only.
         let pre = std::mem::take(&mut self.nodes[i].pre);
         let post = std::mem::take(&mut self.nodes[i].post);
-        if !self.nodes[i].waits.printed.is_empty() {
-            self.feed_late(i, spans, frames, &pre, &post);
-            self.nodes[i].pre = pre;
-            self.nodes[i].post = post;
-            return;
-        }
         if let (Out::Node(to), true) = (self.nodes[i].links.out, self.nodes[i].open) {
             for (y, x) in self.nodes[to].pre.iter_mut().zip(&post[..frames * 2]) {
                 *y += x;

@@ -47,7 +47,8 @@ pub fn audible_tracks(p: &Project) -> Vec<bool> {
         .collect()
 }
 
-struct Strip {
+/// One track's inserts, fader and room send.
+pub struct Strip {
     controls: Controls,
     channels: usize,
     invert: bool,
@@ -58,6 +59,100 @@ struct Strip {
     input: Vec<f32>,
     // Stereo during processing, then compacted in place for mono stems.
     stem: Vec<f32>,
+    spent: std::time::Duration,
+}
+
+impl Strip {
+    pub fn audible(&self, any_solo: bool) -> bool {
+        self.controls.audible(any_solo)
+    }
+
+    /// Inserts, pan, fader and room, from the input to the stem. Tells whether
+    /// the strip is heard, or None where nothing has ever passed through it.
+    fn render(&mut self, frames: usize, outputs: usize, solo: bool) -> Option<bool> {
+        let strip = self;
+        let audible = strip.controls.audible(solo);
+        // Let stateful processors decay through silence instead of freezing
+        // an old delay line and replaying it when a channel is unmuted.
+        if !audible {
+            strip.input.fill(0.0);
+            if !strip.has_history {
+                return None;
+            }
+        } else {
+            strip.has_history = true;
+            if strip.invert {
+                strip.input.iter_mut().for_each(|x| *x = -*x);
+            }
+        }
+        let input = &mut strip.input[..frames * strip.channels];
+        let stem = &mut strip.stem[..frames * 2];
+        for effect in &mut strip.effects {
+            effect.process(input, strip.channels);
+        }
+        let matrix = pan_matrix(strip.controls.pan, strip.channels);
+        let volume = strip.controls.volume;
+        for (input, frame) in input
+            .chunks_exact(strip.channels)
+            .zip(stem.chunks_exact_mut(2))
+        {
+            let l = input[0] as f64;
+            let r = if strip.channels == 2 {
+                input[1] as f64
+            } else {
+                0.0
+            };
+            if outputs == 1 {
+                // Mono mixes skip panning. Keep the room return stereo.
+                let mono = if strip.channels == 1 {
+                    l
+                } else {
+                    (l + r) * 0.5
+                };
+                frame.fill((mono * volume) as f32);
+            } else {
+                frame[0] = ((matrix[0] * l + matrix[1] * r) * volume) as f32;
+                frame[1] = ((matrix[2] * l + matrix[3] * r) * volume) as f32;
+            }
+        }
+        strip.input.fill(0.0);
+        if let Some(room) = &mut strip.room {
+            room.mix(stem, strip.send);
+        }
+        Some(audible)
+    }
+
+    /// One block of this strip alone, for a host that shares the strips out
+    /// between threads. `spans` are the pieces of the timeline it covers, and
+    /// `read` fills the input from each. See `BlockMixer::strips`.
+    pub fn play<E>(
+        &mut self,
+        solo: bool,
+        spans: impl Iterator<Item = std::ops::Range<i64>>,
+        mut read: impl FnMut(usize, std::ops::Range<i64>, &mut [f32]) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        let mut filled = 0;
+        for (i, span) in spans.enumerate() {
+            let end = filled + (span.end - span.start) as usize;
+            if self.audible(solo) {
+                let ch = self.channels;
+                if let Err(err) = read(i, span, &mut self.input[filled * ch..end * ch]) {
+                    self.input.fill(0.0);
+                    return Err(err);
+                }
+            }
+            filled = end;
+        }
+        if self.render(filled, 2, solo) == Some(false) {
+            self.stem.fill(0.0);
+        }
+        Ok(())
+    }
+
+    /// Post-fader, as `BlockMixer::stem`.
+    pub fn stem(&self, frames: usize) -> &[f32] {
+        &self.stem[..frames * 2]
+    }
 }
 
 pub struct BlockMixer {
@@ -66,6 +161,7 @@ pub struct BlockMixer {
     gain: f32,
     outputs: usize,
     valid_frames: usize,
+    timed: bool,
 }
 
 impl BlockMixer {
@@ -128,6 +224,7 @@ impl BlockMixer {
                 send: track.send as f32,
                 input: vec![0.0; channels * frames],
                 stem: vec![0.0; 2 * frames],
+                spent: Default::default(),
             });
         }
         Ok(Self {
@@ -136,6 +233,7 @@ impl BlockMixer {
             gain,
             outputs,
             valid_frames: 0,
+            timed: false,
         })
     }
 
@@ -224,6 +322,48 @@ impl BlockMixer {
         Ok(self.process_frames(filled))
     }
 
+    /// Take the time of every strip from the next block on.
+    pub fn time(&mut self) {
+        self.timed = true;
+    }
+
+    /// What the inserts, fader and room of a track took in the last block,
+    /// without reading its input.
+    pub fn spent(&self, track: usize) -> std::time::Duration {
+        self.strips
+            .get(track)
+            .map_or_else(Default::default, |s| s.spent)
+    }
+
+    pub fn soloed(&self) -> bool {
+        self.strips.iter().any(|s| s.controls.solo)
+    }
+
+    /// The strips one by one, so that a host can `play` them on several
+    /// threads and add them up with `sum`. Only a stereo mix at unity gain can
+    /// be taken apart like this and still match `process_timeline` bit by bit.
+    pub fn strips(&mut self) -> Option<&mut [Strip]> {
+        (self.gain == 1.0 && self.outputs == 2).then_some(&mut self.strips)
+    }
+
+    /// Say how many frames every strip has played.
+    pub fn played(&mut self, frames: usize) {
+        self.valid_frames = frames;
+    }
+
+    /// Add up the strips in their order, after `played`.
+    pub fn sum(&mut self) -> &[f32] {
+        let solo = self.soloed();
+        let master = &mut self.master[..self.valid_frames * 2];
+        master.fill(0.0);
+        for strip in self.strips.iter().filter(|s| s.audible(solo)) {
+            for (sum, sample) in master.iter_mut().zip(&strip.stem) {
+                *sum += *sample;
+            }
+        }
+        master
+    }
+
     /// Consume exactly one quantum. No allocation, locking, decoding or I/O.
     pub fn process(&mut self) -> &[f32] {
         self.process_frames(self.master.len() / 2)
@@ -237,54 +377,13 @@ impl BlockMixer {
         let master = &mut self.master[..frames * 2];
         master.fill(0.0);
         for strip in &mut self.strips {
-            let audible = strip.controls.audible(solo);
-            // Let stateful processors decay through silence instead of freezing
-            // an old delay line and replaying it when a channel is unmuted.
-            if !audible {
-                strip.input.fill(0.0);
-                if !strip.has_history {
-                    continue;
-                }
-            } else {
-                strip.has_history = true;
-                if strip.invert {
-                    strip.input.iter_mut().for_each(|x| *x = -*x);
-                }
-            }
-            let input = &mut strip.input[..frames * strip.channels];
+            let began = self.timed.then(std::time::Instant::now);
+            let rendered = strip.render(frames, self.outputs, solo);
+            strip.spent = began.map_or(strip.spent, |t| t.elapsed());
+            let Some(audible) = rendered else {
+                continue;
+            };
             let stem = &mut strip.stem[..frames * 2];
-            for effect in &mut strip.effects {
-                effect.process(input, strip.channels);
-            }
-            let matrix = pan_matrix(strip.controls.pan, strip.channels);
-            let volume = strip.controls.volume;
-            for (input, frame) in input
-                .chunks_exact(strip.channels)
-                .zip(stem.chunks_exact_mut(2))
-            {
-                let l = input[0] as f64;
-                let r = if strip.channels == 2 {
-                    input[1] as f64
-                } else {
-                    0.0
-                };
-                if self.outputs == 1 {
-                    // Mono mixes skip panning. Keep the room return stereo.
-                    let mono = if strip.channels == 1 {
-                        l
-                    } else {
-                        (l + r) * 0.5
-                    };
-                    frame.fill((mono * volume) as f32);
-                } else {
-                    frame[0] = ((matrix[0] * l + matrix[1] * r) * volume) as f32;
-                    frame[1] = ((matrix[2] * l + matrix[3] * r) * volume) as f32;
-                }
-            }
-            strip.input.fill(0.0);
-            if let Some(room) = &mut strip.room {
-                room.mix(stem, strip.send);
-            }
             if audible {
                 for (sum, sample) in master.iter_mut().zip(stem.iter()) {
                     *sum += *sample;

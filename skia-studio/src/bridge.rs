@@ -106,6 +106,8 @@ pub struct Tool {
     pub label: String,
     pub value: String,
     pub active: bool,
+    /// Drawn as a bar along the control, from 0 to 1.
+    pub level: f32,
 }
 pub struct View<'a> {
     pub desk: &'a Desk,
@@ -124,6 +126,8 @@ pub struct View<'a> {
     pub roll: &'a roll::Roll,
     pub wave: &'a clip::Wave,
     pub instrument: Option<crate::studio::Shown<'a>>,
+    /// How hard the engine works, while something plays.
+    pub load: Option<crate::audio::load::Reading>,
     pub recording: bool,
     pub input_peak: f32,
     pub dock_height: f32,

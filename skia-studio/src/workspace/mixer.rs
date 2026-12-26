@@ -35,6 +35,31 @@ pub(super) fn describe(part: Part) -> &'static str {
     }
 }
 
+/// The same for a strip while something plays, with what it costs.
+pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
+    let about = describe(part);
+    let load = match part {
+        Part::Select(n) => v.mixer.strips.get(n as usize),
+        _ => None,
+    };
+    let load = load.map_or(0., |s| v.mixer.level(s.lane).load);
+    if load <= 0. {
+        return about.into();
+    }
+    format!("{:.1}% of the time of a block   •   {about}", load * 100.)
+}
+/// Processor time as a thin line under the name of a strip, up to a whole
+/// block. Most strips take little, so the line grows quickly at first.
+fn cost(d: &mut Draw<'_>, x: f32, y: f32, w: f32, load: f32) {
+    if load <= 0. {
+        return;
+    }
+    let (x, y, w, _) = d.snap(x, y, w, 2.);
+    d.rect(x, y, w, 2., 0., 0x2A2A2F);
+    let c = if load >= 1. { HOT } else { 0x9A9AA1 };
+    d.rect(x, y, load.min(1.).sqrt() * w, 2., 0., c);
+}
+
 /// How the height of the strips is shared out.
 struct Plan {
     y: f32,
@@ -263,6 +288,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         let name = fit(d, &s.name, 11., room);
         d.text(nx, y + 15., 11., &name, ink);
     }
+    cost(d, ix, y + 24., iw, m.level(s.lane).load);
     let mut at = y + 27.;
     if !s.sounds() {
         let count = v.session.folder_tracks(match s.lane {

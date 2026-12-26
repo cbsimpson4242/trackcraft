@@ -726,6 +726,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "remote.take",
                         "control.learn",
                         "file.exchange",
+                        "go.engine",
                     ];
                     let feel = [
                         "notes.lane-",
@@ -1203,8 +1204,8 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     };
     use Sheet::*;
     for sheet in [
-        Session, Master, Exchange, Project, Takes, Clip, Stretch, Midi, Detail, NoteFx, Launch,
-        Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes, TrackMidi,
+        Session, Engine, Master, Exchange, Project, Takes, Clip, Stretch, Midi, Detail, NoteFx,
+        Launch, Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes, TrackMidi,
     ] {
         let mut a = fresh()?;
         if sheet == Mappings {

@@ -41,6 +41,8 @@ type Frame = [f32; 2];
 #[cfg(test)]
 mod device_tests;
 #[cfg(test)]
+mod graph_tests;
+#[cfg(test)]
 mod launch_tests;
 #[cfg(test)]
 #[allow(dead_code)] // Classic has no tests of its editor.
@@ -55,11 +57,15 @@ mod warp_tests;
 pub mod audition;
 pub mod automation;
 mod click;
+mod crew;
 #[allow(dead_code)] // Classic launches clips but does not edit them live.
 mod deck;
+mod graph;
 #[allow(dead_code, unused_imports)]
 pub mod instruments;
 pub mod levels;
+#[allow(dead_code)] // Classic does not show it.
+pub mod load;
 pub mod mastering;
 #[allow(dead_code)] // Classic has no ports to send to.
 pub mod midiout;
@@ -69,6 +75,8 @@ mod patching;
 #[allow(dead_code)]
 pub mod performance;
 pub mod plugins;
+#[allow(dead_code)] // Classic always chooses by itself.
+pub mod pool;
 mod pulse;
 pub mod rate;
 pub mod resample;
@@ -178,6 +186,10 @@ pub struct Graph {
     master: f32,
     /// Blocks run ahead to make up for latency on buses.
     ahead: routing::align::Ahead,
+    /// Threads that share the work, how they do, and what each part costs.
+    pool: Option<pool::Pool>,
+    plan: graph::Plan,
+    costs: Option<load::Costs>,
 }
 
 /// A numbered group's sum over one block, and what it does to ducked tracks.
@@ -193,6 +205,34 @@ impl Group {
         duck: [1.; BLOCK],
         envelope: 0.,
     };
+    /// Turn the ducked tracks down while the group is loud.
+    fn follow(&mut self, frames: usize) {
+        let envelope = &mut self.envelope;
+        for (sum, duck) in self.sum[..frames].iter().zip(&mut self.duck) {
+            let peak = sum[0].abs().max(sum[1].abs());
+            let rate = if peak > *envelope { 0.01 } else { 0.0002 };
+            *envelope += rate * (peak - *envelope);
+            *duck = 1. / (1. + 6. * *envelope);
+        }
+    }
+}
+impl Source {
+    fn add_to(&self, groups: &mut [Group], stem: &[f32]) {
+        let sum = groups[self.group].sum.iter_mut();
+        for (sum, x) in sum.zip(stem.chunks_exact(2)) {
+            sum[0] += x[0] * self.gain;
+            sum[1] += x[1] * self.gain;
+        }
+    }
+    fn take_gain(&mut self, groups: &[Group], frames: usize) {
+        if self.bus {
+            self.post[..frames].fill(self.gain);
+        } else if self.duck {
+            self.post[..frames].copy_from_slice(&groups[self.group].duck[..frames]);
+        } else {
+            self.post[..frames].fill(1.);
+        }
+    }
 }
 
 /// Numbered groups and their ducking, from post-fader track signals.
@@ -206,28 +246,33 @@ fn group_gains<'a>(
         group.sum[..frames].fill([0.; 2]);
     }
     for (j, source) in sources.iter().enumerate().filter(|(_, s)| s.bus) {
-        let sum = groups[source.group].sum[..frames].iter_mut();
-        for (sum, x) in sum.zip(stem(j).chunks_exact(2)) {
-            sum[0] += x[0] * source.gain;
-            sum[1] += x[1] * source.gain;
-        }
+        source.add_to(groups, &stem(j)[..frames * 2]);
     }
-    for group in groups.iter_mut() {
-        let envelope = &mut group.envelope;
-        for (sum, duck) in group.sum[..frames].iter().zip(&mut group.duck) {
-            let peak = sum[0].abs().max(sum[1].abs());
-            let rate = if peak > *envelope { 0.01 } else { 0.0002 };
-            *envelope += rate * (peak - *envelope);
-            *duck = 1. / (1. + 6. * *envelope);
-        }
-    }
+    groups.iter_mut().for_each(|g| g.follow(frames));
     for source in sources.iter_mut() {
-        if source.bus {
-            source.post[..frames].fill(source.gain);
-        } else if source.duck {
-            source.post[..frames].copy_from_slice(&groups[source.group].duck[..frames]);
-        } else {
-            source.post[..frames].fill(1.);
+        source.take_gain(groups, frames);
+    }
+}
+
+/// Split the next frames at loops and tempo sections.
+fn stretches(
+    spans: &mut Vec<routing::Stretch>,
+    sections: &[session::Section],
+    mut clock: Transport,
+    mut now: u64,
+    frames: usize,
+) {
+    spans.clear();
+    let mut left = frames;
+    while let Some(mut span) = clock.next_span(left) {
+        left -= (span.end - span.start) as usize;
+        while span.start < span.end {
+            let at = span.start as u64;
+            let section = sections[sections.partition_point(|s| s.frame <= at) - 1];
+            let end = (span.end as u64).min(section.end);
+            spans.push((at, (end - at) as usize, section, now - at));
+            now += end - at;
+            span.start = end as i64;
         }
     }
 }
@@ -501,6 +546,9 @@ impl Graph {
         }
         sources.iter_mut().for_each(Source::settle);
         Ok(Self {
+            pool: None,
+            plan: graph::Plan::new(&sources, router.as_ref())?,
+            costs: None,
             router,
             spans: Vec::with_capacity(BLOCK),
             end,
@@ -519,41 +567,36 @@ impl Graph {
 
     /// Render one block at the cursor. `block` lines it up with the song.
     fn step(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
+        if self.pool.is_some() {
+            return self.spread(out);
+        }
         self.open_end();
         // The mixer still has what every track played in the last block.
         patching::feed(&mut self.sources, &self.mixer, self.router.as_ref());
         let mut laps = performance::Laps::new(self.now);
-        let mut now = self.now;
+        let now = self.now;
+        let costs = self.costs.as_ref();
         let sources = &mut self.sources;
         // Past the end the sources and buses run on until nothing is under way.
         let mut beyond = self.ahead.run_on(&mut self.cursor);
         let cursor = beyond.as_mut().map_or(&mut self.cursor, |b| &mut b.0);
-        let mut clock = cursor.clone();
+        let clock = cursor.clone();
         let pcm = self
             .mixer
             .process_timeline(cursor, |track, span, dst| -> Result<()> {
+                let began = costs.map(|_| std::time::Instant::now());
                 sources[track].deck.shift = laps.shift(track, &span);
-                sources[track].pull(span, dst)
+                let done = sources[track].pull(span, dst);
+                if let Some((costs, began)) = costs.zip(began) {
+                    costs.add(track, began);
+                }
+                done
             })?;
         let frames = pcm.len() / 2;
         performance::finish_block(&mut self.now, frames, sources);
         if let Some(router) = &mut self.router {
             // Bus effects follow the same loops and tempo sections as tracks.
-            self.spans.clear();
-            let mut left = frames;
-            while let Some(mut span) = clock.next_span(left) {
-                left -= (span.end - span.start) as usize;
-                while span.start < span.end {
-                    let at = span.start as u64;
-                    let section =
-                        self.sections[self.sections.partition_point(|s| s.frame <= at) - 1];
-                    let end = (span.end as u64).min(section.end);
-                    self.spans
-                        .push((at, (end - at) as usize, section, now - at));
-                    now += end - at;
-                    span.start = end as i64;
-                }
-            }
+            stretches(&mut self.spans, &self.sections, clock, now, frames);
             router.load(&self.mixer, &self.spans, frames);
             if self.routed {
                 group_gains(sources, &mut self.groups, frames, |i| router.track(i));
@@ -561,7 +604,7 @@ impl Graph {
                     router.scale(i, &source.post);
                 }
             }
-            router.run(&self.spans, frames);
+            router.run(&self.spans, frames, costs);
             router.pass_keys(sources, frames);
             for (i, dst) in out.iter_mut().take(frames).enumerate() {
                 *dst = [0.; 2];
@@ -873,6 +916,8 @@ enum Update {
     Sound(routing::Place, Vec<(u16, usize, f32)>),
     Watch(routing::Watched),
     Click(bool),
+    /// Other threads to share the mix with, or none.
+    Crew(Option<pool::Pool>),
 }
 pub struct Playback {
     /// Device rate. `stats` counts frames of it.
@@ -899,6 +944,7 @@ pub struct Playback {
     /// Frames the mix is behind the cursor. It never gets shorter, since what
     /// has been played cannot be taken back.
     lead: std::cell::Cell<usize>,
+    crew: crew::Crew,
 }
 impl Playback {
     pub fn start(s: &Session, start: u64, cycle: bool) -> Result<Self> {
@@ -948,6 +994,7 @@ impl Playback {
         graph.open_with(opening, &events);
         let patches = patching::Bench::default();
         patches.connect(&mut graph.sources);
+        let (crew, mut meter) = crew::Crew::hire(&mut graph);
         let (changes, updates) = mpsc::channel();
         let (ready, primed) = mpsc::sync_channel(1);
         let peaks: Arc<[AtomicU32]> = (0..s.tracks.len()).map(|_| AtomicU32::new(0)).collect();
@@ -988,6 +1035,7 @@ impl Playback {
                         Update::Patch(track, change) => graph.patch(track, change),
                         Update::Master(v) => graph.master = v,
                         Update::Sound(place, changes) => graph.set_sound(place, &changes),
+                        Update::Crew(pool) => meter.swap(&mut graph, pool),
                         Update::Watch(all) => {
                             graph.watch(&all);
                             watched = all;
@@ -1012,6 +1060,7 @@ impl Playback {
                                 }
                                 replacement.inherit(&graph);
                                 replacement.watch(&watched);
+                                replacement.crew_from(&mut graph);
                                 graph = *replacement;
                                 _media = media;
                             }
@@ -1019,7 +1068,7 @@ impl Playback {
                     }
                 }
                 let began = graph.now;
-                let n = graph.block(&mut buf)?;
+                let n = meter.block(&mut graph, &mut buf, startup.is_none())?;
                 shared.publish(&graph, &news, &tell);
                 shared.collect(&mut graph);
                 click.add(began, &mut buf[..n]);
@@ -1065,6 +1114,7 @@ impl Playback {
             }
             Ok(())
         });
+        crew.raise(&worker);
         let (cue, keys) = audition::Cue::pair(rate);
         let mut p = Self {
             rate,
@@ -1096,6 +1146,7 @@ impl Playback {
             cycle,
             range: s.cycle_range(),
             lead: lead.into(),
+            crew,
         };
         if primed.recv_timeout(Duration::from_secs(3)).is_err() {
             drop(rx);

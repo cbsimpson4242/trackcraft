@@ -102,6 +102,7 @@ fn run() -> Result<()> {
         keys.as_ref().map(|p| p.with_file_name("projects.json")),
         path.is_none(),
     );
+    app.load_engine(keys.as_ref().map(|p| p.with_file_name("engine.json")));
     app.load_keys(keys);
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
     let video = sdl.video().map_err(|e| anyhow!(e))?;
