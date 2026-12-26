@@ -348,6 +348,8 @@ pub struct Cue {
     spent: Consumer<Option<Box<Player>>>,
     voicing: Option<Voicing>,
     level: Arc<[AtomicU32; 2]>,
+    /// The knobs of the project, for modulators that read them.
+    knobs: player::Knobs,
     reset: Arc<AtomicBool>,
     stream: Option<Stream>,
     failed: Arc<AtomicBool>,
@@ -523,6 +525,7 @@ impl Cue {
                 player,
                 spent: gone,
                 voicing: None,
+                knobs: Default::default(),
                 level: level.clone(),
                 reset: reset.clone(),
                 stream: None,
@@ -574,7 +577,10 @@ impl Cue {
         let next = t.and_then(Voicing::of);
         if next != self.voicing && !self.player.is_full() {
             let player = match (&next, t) {
-                (Some(v), Some(t)) => Some(Box::new(v.player(t, self.rate)?)),
+                (Some(v), Some(t)) => {
+                    let knobs = self.knobs.clone();
+                    Some(Box::new(v.player(t, self.rate, knobs)?))
+                }
                 _ => None,
             };
             if self.player.push(player).is_ok() {
@@ -582,6 +588,13 @@ impl Cue {
             }
         }
         Ok(self.voicing.is_some())
+    }
+    /// Where the knobs of the project are.
+    #[allow(dead_code)]
+    pub fn turn(&self, globals: &session::globals::Globals) {
+        for (i, knob) in self.knobs.iter().enumerate() {
+            knob.store(globals.value(i).to_bits(), Relaxed);
+        }
     }
     /// Hear a message as the selected track's instrument would get it.
     #[allow(dead_code)]

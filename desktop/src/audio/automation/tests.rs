@@ -9,6 +9,7 @@ use std::path::Path;
 use tempfile::tempdir;
 
 mod devices;
+mod later;
 mod modulated;
 mod patches;
 mod voiced;

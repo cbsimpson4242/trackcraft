@@ -758,6 +758,8 @@ pub struct Sound {
     filter: Filter,
     velocity: f32,
     speed: f64,
+    /// Speed and cutoff as they were looked at last.
+    base: (f64, f32),
     gain: [f32; 2],
     /// Level and pan of the zone at both ends of this tick.
     side: [[f32; 2]; 2],
@@ -814,6 +816,7 @@ impl Voice for Sound {
             filter: Filter::default(),
             velocity: s.velocity,
             speed: 1.,
+            base: (1., 0.),
             gain: [0.; 2],
             side: [side; 2],
             frame: 0,
@@ -881,6 +884,7 @@ impl Voice for Sound {
         let tone = &set.tone;
         self.filter
             .tune(tone.mode, cutoff, tone.resonance, tone.drive);
+        self.base = (self.speed, cutoff);
         let gain = set.level
             * lerp(1., self.velocity, set.amp.1)
             * (1. + m.pressure * set.pressure_level)
@@ -888,6 +892,12 @@ impl Voice for Sound {
         self.gain = [if self.frame == 0 { gain } else { self.gain[1] }, gain];
         self.side = [self.side[1], z.side().map(|x| x * self.blend)];
         self.frame = 0;
+    }
+    fn hurry(&mut self, set: &Set, pitch: f32, cutoff: f32) {
+        self.speed = self.base.0 * (pitch as f64 / 12.).exp2();
+        let tone = &set.tone;
+        self.filter
+            .hurry(tone.mode, self.base.1, cutoff, tone.resonance, tone.drive);
     }
     fn render(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]]) {
         let z = set.zones.get(self.zone);

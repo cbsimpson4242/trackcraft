@@ -481,6 +481,8 @@ pub struct Sound {
     width: [f32; 2],
     tremolo: [f32; 2],
     frame: usize,
+    /// Pitch and cutoff as they were looked at last.
+    base: ([f32; 2], f32),
 }
 impl Voice for Sound {
     type Set = Set;
@@ -511,6 +513,7 @@ impl Voice for Sound {
             width: [0.5; 2],
             tremolo: [1.; 2],
             frame: 0,
+            base: ([0.; 2], 0.),
         }
     }
     fn strike(&mut self, velocity: f32) {
@@ -560,6 +563,7 @@ impl Voice for Sound {
         let tone = &set.tone;
         self.filter
             .tune(tone.mode, cutoff, tone.resonance, tone.drive);
+        self.base = (self.share, cutoff);
         let dip = |i: usize| 1. - set.sways[i].level * (0.5 - 0.5 * lfo[i]);
         let louder = 1. + m.pressure * set.touch.pressure_level;
         let level = dip(0) * dip(1) * louder * lerp(1., self.velocity, set.velocity) * set.level;
@@ -569,6 +573,13 @@ impl Voice for Sound {
             self.tremolo[0] = level;
         }
         self.frame = 0;
+    }
+    fn hurry(&mut self, set: &Set, pitch: f32, cutoff: f32) {
+        let factor = (pitch / 12.).exp2();
+        self.share = self.base.0.map(|x| x * factor);
+        let tone = &set.tone;
+        self.filter
+            .hurry(tone.mode, self.base.1, cutoff, tone.resonance, tone.drive);
     }
     fn render(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]]) {
         let t = tables();

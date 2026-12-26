@@ -2,7 +2,7 @@
 //! The row of modulators, their marks on knobs, and their page.
 use super::*;
 use crate::{
-    audio::modulation::{Kind, Modulator, STAGE_EACH, STAGE_HEAD, STEP_HEAD},
+    audio::modulation::{kernel, kinds, Kind, Modulator},
     studio::{
         mixer::Part as Lane,
         modulation::{forecast, hue, Chip, Mark, Part, Way, STRIP},
@@ -42,11 +42,26 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             Some(Kind::Macro | Kind::Midi) => "Drag up or down to turn it".into(),
             Some(Kind::Button) => "Click to switch it".into(),
             Some(Kind::Steps) => "Draw the steps. Right click puts one back".into(),
-            Some(Kind::Stages) => "Drag each stage to its level".into(),
+            Some(Kind::Stages | Kind::Path) => "Drag each stage to its level".into(),
+            Some(Kind::Blend) => {
+                "Drag the point between the corners. Right click puts it back".into()
+            }
+            Some(Kind::Select) => "Drag left or right to choose".into(),
+            Some(Kind::Global) => "Drag up or down to turn the knob for all tracks".into(),
+            Some(kind) if kind.drawn() => {
+                "Click for a point and drag it, right click removes it, Ctrl bends the line".into()
+            }
+            Some(kind) if kind.rows().is_some() => {
+                "Draw the values. Right click puts one back".into()
+            }
             Some(_) => "What this modulator gives over time".into(),
             None => String::new(),
         },
-        Part::Line(id) => line(id).map_or(String::new(), |l| l.name),
+        Part::Line(id) => line(id).map_or(String::new(), |l| match l.quick {
+            Some(true) => format!("{} follows the sound on every frame", l.name),
+            Some(false) => format!("{} looks at the sound every 16 frames", l.name),
+            None => l.name,
+        }),
         Part::Amount(id) => line(id).map_or(String::new(), |l| {
             format!(
                 "{} {}. Drag to change, right click for none",
@@ -56,6 +71,15 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         }),
         Part::Switch(_) => "Turn this route on or off".into(),
         Part::Drop(_) => "Remove this route".into(),
+        Part::Cell(route, step) => {
+            let all = s.sway_cells();
+            let cell = all.iter().find(|c| c.route == route);
+            cell.map_or(String::new(), |c| {
+                let amount = c.amounts.get(step as usize).copied().unwrap_or(0.);
+                format!("{} at step {}: {}", c.name, step + 1, percent(amount))
+            })
+        }
+        Part::Card(..) => "Drag to let the modulator move this setting".into(),
     }
 }
 
@@ -397,6 +421,32 @@ pub(super) fn tool_marks(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f3
     }
     bar_marks(d, &m, v.playing, x + 13., y + h - 4., w - 23.);
 }
+/// What modulators do to a setting on the card of a sound device. While one is
+/// being assigned, it can be dragged there.
+pub(super) fn card_marks(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    (index, param): (usize, usize),
+    (x, y, w, h): (f32, f32, f32, f32),
+) {
+    let part = Part::Card(index as u8, param as u8);
+    let Some(m) = v.studio.sway_mark(Action::Sway(part)) else {
+        return;
+    };
+    bar_marks(d, &m, v.playing, x + 4., y + h - 4., w - 8.);
+    if let Some(c) = m.open {
+        let c = if m.focus { TEXT } else { mix(INK, c, 0.8) };
+        for (x, y, w, h) in [
+            (x, y, w, 1.),
+            (x, y + h - 1., w, 1.),
+            (x, y, 1., h),
+            (x + w - 1., y, 1., h),
+        ] {
+            d.rect(x, y, w, h, 0., c);
+        }
+        put(d, part, x, y, w, h);
+    }
+}
 /// Marks for everything on a page that has not drawn its own.
 pub(super) fn page_marks(d: &mut Draw<'_>, v: &View<'_>, first: usize) {
     let hits: Vec<_> = d.hits[first..].to_vec();
@@ -501,22 +551,18 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
     let (l, t, r, b) = (x + 10., y + 24., x + w - 10., y + h - 9.);
     let (pw, ph) = (r - l, b - t);
     let now = s.sway_now();
-    let both = matches!(
-        m.kind,
-        Kind::Lfo | Kind::Steps | Kind::Random | Kind::Pad | Kind::Key | Kind::Timbre
-    ) || m.kind == Kind::Maths
-        || m.kind == Kind::Midi && m.param(0) == 1.
-        || m.kind == Kind::Macro && m.param(1) < 0.5;
+    let both = m.both();
     let up = |v: f32| {
         let v = if both { (v + 1.) / 2. } else { v };
         b - ph * v.clamp(0., 1.)
     };
-    let hand = m.kind.played().is_some() || matches!(m.kind, Kind::Steps | Kind::Stages);
+    let hand = m.kind.played().is_some() || m.kind.rows().is_some() || m.kind == Kind::Global;
     if hand {
         put(d, Part::Picture, l, t, pw, ph);
     }
     d.clip(x + 1., y + 1., w - 2., h - 2.);
-    if both && m.kind != Kind::Pad {
+    let plane = matches!(m.kind, Kind::Pad | Kind::Blend);
+    if both && !plane {
         d.rect(l, d.py(up(0.)), pw, 1., 0., 0x34343A);
     }
     let area = mix(WELL, c, 0.22);
@@ -548,26 +594,10 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
                 if on { INK } else { MID },
             );
         }
-        Kind::Steps => {
-            let n = m.param(0) as usize + 1;
-            let each = pw / n as f32;
-            let zero = up(0.);
-            for i in 0..n {
-                let v = m.param(STEP_HEAD + i);
-                let v = if m.param(4) < 0.5 { 2. * v - 1. } else { v };
-                let at = up(if m.param(4) < 0.5 { v } else { 2. * v - 1. });
-                let base = if m.param(4) < 0.5 { zero } else { b };
-                let gap = if each > 6. { 1. } else { 0. };
-                let on = i == s.sway_at();
-                let (sx, sw) = (l + i as f32 * each, each - gap);
-                if i % 4 == 0 {
-                    d.rect(sx, t, sw, ph, 0., 0x151518);
-                }
-                let fill = if on { c } else { mix(WELL, c, 0.55) };
-                d.rect(sx, base.min(at), sw, (base - at).abs().max(2.), 0., fill);
-            }
-        }
-        Kind::Stages => stages(d, m, s.sway_at(), (l, t, pw, ph), c),
+        Kind::Stages | Kind::Path => stages(d, m, s.sway_at(), (l, t, pw, ph), c),
+        Kind::Blend => blend(d, v, m, (l, t, pw, ph), c),
+        kind if kind.drawn() => curve(d, v, m, (l, t, pw, ph), c),
+        kind if kind.rows().is_some() => bars(d, v, m, (l, t, pw, ph), c),
         _ => {
             let line: Option<Vec<f32>> = forecast(m, (pw as usize).max(2));
             match line {
@@ -587,7 +617,7 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
                     let n = past.len();
                     if n < 2 {
                         let text = match m.kind {
-                            Kind::Macro => String::new(),
+                            Kind::Macro | Kind::Global | Kind::Select => String::new(),
                             _ => "Play to see it move".to_string(),
                         };
                         d.center((l + r) / 2., (t + b) / 2., 11., &text, DIM);
@@ -599,16 +629,23 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
                     }
                 }
             }
-            if let Some(i) = m.kind.played() {
+            let knob = match m.kind {
+                Kind::Select => {
+                    choices(d, m, (l, t, pw, ph), c);
+                    None
+                }
+                Kind::Global => Some(s.sway_project_knob(m)),
+                kind => kind.played().map(|i| m.param(i)),
+            };
+            if let Some(v) = knob {
                 // The knob itself, where it stands.
-                let v = m.param(i);
                 let at = b - ph * v;
                 d.rect(l, at - 1., pw, 2., 0., mix(WELL, c, 0.6));
                 d.rect(l + pw / 2. - 14., at - 4., 28., 8., 2., c);
             }
         }
     }
-    if v.playing && !matches!(m.kind, Kind::Pad) {
+    if v.playing && !plane && m.kind != Kind::Reshape {
         let at = up(now[0]);
         d.rect(r - 7., at - 1., 7., 2., 0., TEXT);
     }
@@ -623,13 +660,19 @@ fn stages(
     c: u32,
 ) {
     use crate::audio::automation::{value, Point, Shape};
-    let n = m.param(0) as usize + 1;
+    let n = m.used();
     let each = w / n as f32;
-    let part = |i: usize, k: usize| m.param(STAGE_HEAD + i * STAGE_EACH + k);
+    let Some(rows) = m.kind.rows() else { return };
+    let part = |i: usize, k: usize| m.param(rows.head + i * rows.each + k);
+    // Where the loop is set.
+    let (mode, first, last) = match m.kind {
+        Kind::Path => (4, 6, 7),
+        _ => (2, 3, 4),
+    };
     let up = |v: f32| t + h * (1. - v);
     // The loop lies behind it.
-    let (from, to) = (m.param(3) as usize, (m.param(4) as usize).min(n - 1));
-    if m.param(2) > 0. && from <= to {
+    let (from, to) = (m.param(first) as usize, (m.param(last) as usize).min(n - 1));
+    if m.param(mode) > 0. && from <= to {
         let (a, b) = (l + from as f32 * each, l + (to + 1) as f32 * each);
         d.rect(a, t, b - a, h, 0., 0x1D1D22);
         d.rect(a, t, b - a, 2., 0., mix(WELL, c, 0.6));
@@ -668,12 +711,193 @@ fn stages(
         }
     }
 }
+/// Values side by side, one of which is chosen: steps, notes, channels or
+/// voices.
+fn bars(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, (l, t, w, h): (f32, f32, f32, f32), c: u32) {
+    let Some(rows) = m.kind.rows() else { return };
+    let (n, chosen) = (m.used(), v.studio.sway_at());
+    let each = w / n as f32;
+    let specs = m.kind.specs();
+    let up = |t_: f32| t + h * (1. - t_);
+    // Some lie around a middle by themselves, and steps do if they are asked to.
+    let middle = specs[rows.head].min < 0. || m.kind == Kind::Steps && m.both();
+    let base = up(if middle { 0.5 } else { 0. });
+    let outs = v.studio.sway_outs();
+    let named = matches!(
+        m.kind,
+        Kind::Pitches | Kind::Channel | Kind::Voice | Kind::Sets
+    );
+    for i in 0..n {
+        let at = rows.head + i * rows.each + rows.level;
+        let level = up(specs[at].norm(m.param(at)));
+        let gap = if each > 6. { 1. } else { 0. };
+        let (x, wide) = (l + i as f32 * each, each - gap);
+        if i % 4 == 0 && !named {
+            d.rect(x, t, wide, h, 0., mix(WELL, PANEL, 0.75));
+        }
+        let fill = if i == chosen { c } else { mix(WELL, c, 0.55) };
+        let top = base.min(level);
+        d.rect(x, top, wide, (base - level).abs().max(2.), 0., fill);
+        if !named {
+            continue;
+        }
+        // Those with a value of their own show it when it counts.
+        let k = if m.kind == Kind::Sets { i } else { i + 1 };
+        let live = outs.get(k).copied().unwrap_or(0.);
+        if v.playing && live != 0. {
+            d.rect(x, t, wide, 3., 0., mix(WELL, TEXT, live.abs().min(1.)));
+        }
+        if each > 13. {
+            let text = match m.kind {
+                Kind::Pitches => kinds::NOTES[i % 12].to_string(),
+                _ => (i + 1).to_string(),
+            };
+            let ink = if i == chosen { TEXT } else { DIM };
+            d.center(x + wide / 2., t + h - 7., 9., &text, ink);
+        }
+    }
+}
+/// A drawn curve with its points.
+fn curve(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    m: &Modulator,
+    (l, t, w, h): (f32, f32, f32, f32),
+    c: u32,
+) {
+    let Some(rows) = m.kind.rows() else { return };
+    let (n, chosen) = (m.used(), v.studio.sway_at());
+    for i in 1..4 {
+        let k = i as f32 / 4.;
+        d.rect(d.px(l + w * k), t, 1., h, 0., RAISED);
+        d.rect(l, d.py(t + h * k), w, 1., 0., RAISED);
+    }
+    let place = |x: f32, y: f32| (l + w * x, t + h * (1. - y));
+    let steps = (w as usize).max(2);
+    let mut line = Vec::with_capacity(steps + 1 + n);
+    for i in 0..=steps {
+        let x = i as f32 / steps as f32;
+        line.push(place(x, kernel::curve(&m.params[rows.head..], n, x)));
+    }
+    let mut body = line.clone();
+    let base = t + h * if m.both() { 0.5 } else { 1. };
+    body.extend([(l + w, base), (l, base)]);
+    d.poly(&body, mix(WELL, c, 0.2));
+    d.path(&line, 1.8, c);
+    for i in 0..n {
+        let [x, y, _] = m.point(i);
+        let ((x, y), on) = (place(x, y), i == chosen);
+        d.circle(x, y, if on { 6. } else { 4.5 }, INK);
+        d.circle(x, y, if on { 5. } else { 3.5 }, if on { TEXT } else { c });
+    }
+}
+/// The corners of a blend and the point between them.
+fn blend(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    m: &Modulator,
+    (l, t, w, h): (f32, f32, f32, f32),
+    c: u32,
+) {
+    let line = m.param(1) < 0.5;
+    let (px, py) = (m.param(2), if line { 0.5 } else { m.param(3) });
+    let place = |x: f32, y: f32| (l + w * x, t + h * (1. - y));
+    let (x, y) = place(px, py);
+    d.rect(d.px(x), t, 1., h, 0., mix(WELL, c, 0.4));
+    if !line {
+        d.rect(l, d.py(y), w, 1., 0., mix(WELL, c, 0.4));
+    }
+    let outs = v.studio.sway_outs();
+    for i in 0..m.used() {
+        let [a, b] = kernel::corner(&m.params, i);
+        // Inside the edge, so that its number can be read.
+        let (cx, cy) = place(0.05 + a * 0.9, 0.12 + b * 0.76);
+        let value = m.param(kinds::BLEND_HEAD + i);
+        let on = i == v.studio.sway_at();
+        let r = 9. + 5. * value.abs();
+        d.circle(cx, cy, r + 1., if on { TEXT } else { INK });
+        let live = if v.playing {
+            outs[i + 1].abs().min(1.)
+        } else {
+            0.
+        };
+        d.circle(cx, cy, r, mix(EDGE, c, 0.25 + 0.75 * live));
+        d.center(cx, cy, 10., &(i + 1).to_string(), TEXT);
+    }
+    d.circle(x, y, 6., INK);
+    d.circle(x, y, 5., c);
+}
+/// Where a choice stands between those it can make.
+fn choices(d: &mut Draw<'_>, m: &Modulator, (l, t, w, h): (f32, f32, f32, f32), c: u32) {
+    let last = m.param(1) as usize + 1;
+    for i in 0..=last {
+        let x = l + w * i as f32 / last as f32;
+        d.rect(d.px(x).min(l + w - 1.), t, 1., h, 0., EDGE);
+        let at = x.clamp(l + 7., l + w - 7.);
+        d.center(at, t + h - 7., 10., &(i + 1).to_string(), MID);
+    }
+    let x = l + w * m.param(0);
+    d.rect(x - 1., t, 2., h, 0., mix(WELL, c, 0.6));
+    d.rect(x - 4., t + h / 2. - 14., 8., 28., 2., c);
+}
+/// Every setting that step amounts move, with a cell for each step.
+fn cells(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let all = v.studio.sway_cells();
+    if m.kind != Kind::Sets || all.is_empty() {
+        return false;
+    }
+    let c = hue(m.id);
+    let (n, row, step) = (m.used(), 21., v.studio.sway_at());
+    let rows = (((h - 26.) / row).floor() as usize).max(1);
+    let at = all.iter().position(|x| x.chosen).unwrap_or(0);
+    let first = (at + 1)
+        .saturating_sub(rows)
+        .min(all.len().saturating_sub(rows));
+    let count = format!("{} of {}", at + 1, all.len());
+    d.right(x + w - 10., y + 12., 10., &count, DIM);
+    let name = (w * 0.34).round();
+    let each = (w - name - 18.) / n as f32;
+    for (k, target) in all.iter().skip(first).take(rows).enumerate() {
+        let ry = y + 23. + k as f32 * row;
+        if target.chosen {
+            d.rect(x + 4., ry - 1., w - 8., row - 1., 3., RULE);
+        }
+        let label = fit(d, &target.name, 11., name - 12.);
+        d.text(x + 10., ry + 9., 11., &label, TEXT);
+        put(
+            d,
+            Part::Line(target.route),
+            x + 4.,
+            ry - 1.,
+            name - 2.,
+            row - 1.,
+        );
+        for (i, amount) in target.amounts.iter().enumerate() {
+            let cx = x + name + 8. + i as f32 * each;
+            let (wide, tall) = ((each - 2.).max(2.), row - 4.);
+            let on = target.chosen && i == step;
+            d.rect(cx, ry, wide, tall, 1., if on { EDGE } else { WELL });
+            let middle = d.py(ry + tall / 2.);
+            // Small amounts can be seen as well.
+            let least = if *amount == 0. { 0. } else { 2. };
+            let far = ((tall / 2. - 1.) * amount.abs().min(1.)).max(least) * amount.signum();
+            let fill = mix(WELL, c, if i == step { 1. } else { 0.7 });
+            d.rect(cx, middle.min(middle - far), wide, far.abs(), 0., fill);
+            d.rect(cx, middle, wide, 1., 0., FAINT);
+            put(d, Part::Cell(target.route, i as u8), cx, ry, wide, tall);
+        }
+    }
+    true
+}
 /// The routes of the chosen modulator, with their amounts.
 fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32, h: f32) {
     d.bezel(x, y, w, h, 5., EDGE, PANEL);
     let lines = v.studio.sway_lines();
     d.bold(x + 10., y + 12., 11., "Moves", TEXT);
     let c = hue(m.id);
+    if cells(d, v, m, x, y, w, h) {
+        return;
+    }
     if lines.is_empty() {
         let key = v.desk.map.label("modulator.assign");
         let text = format!("Nothing yet. Press {key} on a device page and drag its knobs.");
@@ -707,6 +931,14 @@ fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32,
         let mut name = l.name.clone();
         if let Some(o) = l.output {
             name = format!("{o}: {name}");
+        }
+        if let Some(quick) = l.quick {
+            let how = if quick {
+                "every frame"
+            } else {
+                "every 16 frames"
+            };
+            name = format!("{name}, {how}");
         }
         let name = fit(d, &name, 11., from - x - 18.);
         d.text(x + 10., cy, 11., &name, ink);

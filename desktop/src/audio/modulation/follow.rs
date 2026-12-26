@@ -5,15 +5,20 @@
 use crate::audio::BLOCK;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 
-/// Peaks of the latest frames, from whoever plays them.
+/// Peaks of the latest frames, from whoever plays them, and the sound itself
+/// where somebody asks for it.
 pub struct Ear {
     peaks: Box<[AtomicU32]>,
+    /// Both sides together, or nothing.
+    waves: Box<[AtomicU32]>,
     head: AtomicUsize,
 }
 impl Ear {
-    pub fn new() -> Self {
+    pub fn new(waves: bool) -> Self {
+        let cells = |n: usize| (0..n).map(|_| AtomicU32::new(0)).collect();
         Self {
-            peaks: (0..BLOCK * 8).map(|_| AtomicU32::new(0)).collect(),
+            peaks: cells(BLOCK * 8),
+            waves: cells(if waves { BLOCK * 8 } else { 0 }),
             head: AtomicUsize::new(0),
         }
     }
@@ -25,6 +30,11 @@ impl Ear {
             let peak = f[0].abs().max(f[1].abs());
             let peak = if peak.is_finite() { peak } else { 0. };
             self.peaks[head & mask].store(peak.to_bits(), Relaxed);
+            if let Some(cell) = self.waves.get(head & mask) {
+                let both = (f[0] + f[1]) / 2.;
+                let both = if both.is_finite() { both } else { 0. };
+                cell.store(both.to_bits(), Relaxed);
+            }
             head = head.wrapping_add(1);
         }
         self.head.store(head, Relaxed);
@@ -32,6 +42,22 @@ impl Ear {
     fn at(&self, place: usize) -> f32 {
         let mask = self.peaks.len() - 1;
         f32::from_bits(self.peaks[place & mask].load(Relaxed))
+    }
+    fn wave(&self, place: usize) -> f32 {
+        let mask = self.peaks.len() - 1;
+        let cell = self.waves.get(place & mask);
+        cell.map_or(0., |x| f32::from_bits(x.load(Relaxed)))
+    }
+    /// One number for the next frame.
+    pub(super) fn push(&self, x: f32) {
+        let head = self.head.load(Relaxed);
+        self.peaks[head & (self.peaks.len() - 1)].store(x.to_bits(), Relaxed);
+        self.head.store(head.wrapping_add(1), Relaxed);
+    }
+    /// The last frames, oldest first.
+    pub(super) fn latest(&self, frames: usize) -> impl Iterator<Item = f32> + '_ {
+        let head = self.head.load(Relaxed);
+        (0..frames).map(move |i| self.at(head.wrapping_sub(frames - i)))
     }
 }
 /// One follower's place in what it hears.
@@ -41,12 +67,17 @@ pub(super) struct Listener {
     pub key: Option<usize>,
     /// Next frame to read.
     at: usize,
-    /// Peaks of the frames at hand.
+    /// Peaks of the frames at hand, or the sound itself.
     pub now: Box<[f32; BLOCK]>,
+    waves: bool,
+    /// What it heard last goes on where nothing is known, as a held key does.
+    keeps: Option<f32>,
 }
 impl Listener {
-    pub fn new(ear: std::sync::Arc<Ear>, key: Option<usize>) -> Self {
+    pub fn new(ear: std::sync::Arc<Ear>, key: Option<usize>, waves: bool) -> Self {
         Self {
+            waves,
+            keeps: None,
             ear,
             key,
             at: 0usize.wrapping_sub(BLOCK),
@@ -58,23 +89,50 @@ impl Listener {
         self.at = self.ear.head.load(Relaxed);
         self.ear.write(stem);
     }
+    /// For the notes of another track.
+    pub fn of_notes(key: Option<usize>) -> Self {
+        Self {
+            keeps: Some(0.),
+            ..Self::new(std::sync::Arc::new(Ear::new(false)), key, false)
+        }
+    }
+    pub fn hears_notes(&self) -> bool {
+        self.keeps.is_some()
+    }
+    /// The same for its notes.
+    pub fn learn(&mut self, words: impl Iterator<Item = f32>) {
+        self.at = self.ear.head.load(Relaxed);
+        words.for_each(|x| self.ear.push(x));
+    }
     /// Peaks for the next frames. Of a sound close by they are a block old.
     pub fn listen(&mut self, frames: usize) {
         let head = self.ear.head.load(Relaxed);
         for x in &mut self.now[..frames] {
             // Of another track there is no more than the last block.
             let known = head.wrapping_sub(self.at) as isize > 0;
-            *x = if known { self.ear.at(self.at) } else { 0. };
+            *x = match known {
+                true if self.waves => self.ear.wave(self.at),
+                true => self.ear.at(self.at),
+                false => self.keeps.unwrap_or(0.),
+            };
+            if let Some(last) = &mut self.keeps {
+                *last = *x;
+            }
             self.at = self.at.wrapping_add(usize::from(known));
         }
     }
     /// Where the listener before this one was.
     pub fn follow(&mut self, old: &Self) {
+        self.keeps = self.keeps.and(old.keeps);
         for i in 1..=BLOCK * 2 {
             let peak = old.ear.at(old.ear.head.load(Relaxed).wrapping_sub(i));
             let head = self.ear.head.load(Relaxed);
             let mask = self.ear.peaks.len() - 1;
             self.ear.peaks[head.wrapping_sub(i) & mask].store(peak.to_bits(), Relaxed);
+            let wave = old.ear.wave(old.ear.head.load(Relaxed).wrapping_sub(i));
+            if let Some(cell) = self.ear.waves.get(head.wrapping_sub(i) & mask) {
+                cell.store(wave.to_bits(), Relaxed);
+            }
         }
     }
 }

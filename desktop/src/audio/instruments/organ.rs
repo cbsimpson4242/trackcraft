@@ -171,6 +171,8 @@ pub struct Sound {
     bars: [f32; BARS],
     percussion: u32,
     percussion_step: u32,
+    /// Both as they were looked at last.
+    base: ([[u32; BARS]; 2], u32),
     ping: Decay,
     struck: bool,
     noise: Noise,
@@ -193,6 +195,7 @@ impl Voice for Sound {
             bars: [0.; BARS],
             percussion: 0,
             percussion_step: 0,
+            base: ([[0; BARS]; 2], 0),
             ping: Decay::new(set.percussion_decay),
             struck: s.alone && set.percussion > 0,
             noise: Noise::new(s.seed),
@@ -237,6 +240,7 @@ impl Voice for Sound {
         }
         let harmonic = if set.percussion == 1 { 4. } else { 6. };
         self.percussion_step = step(increment(pitch) * harmonic);
+        self.base = (self.steps, self.percussion_step);
         let level = set.level
             * lerp(1., self.velocity, set.velocity)
             * (1. + m.pressure * set.swell)
@@ -245,6 +249,12 @@ impl Voice for Sound {
         let gain = [level * (1. - wide), level * (1. + wide)];
         self.gain = [if self.frame == 0 { gain } else { self.gain[1] }, gain];
         self.frame = 0;
+    }
+    fn hurry(&mut self, _: &Set, pitch: f32, _: f32) {
+        let factor = (pitch as f64 / 12.).exp2();
+        let faster = |x: u32| (x as f64 * factor) as u32;
+        self.steps = self.base.0.map(|side| side.map(faster));
+        self.percussion_step = faster(self.base.1);
     }
     fn render(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]]) {
         let sine = &tables().sine;

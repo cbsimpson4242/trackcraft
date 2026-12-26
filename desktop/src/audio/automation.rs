@@ -207,6 +207,9 @@ pub enum Owner {
     Clip(usize, usize),
 }
 impl Owner {
+    /// The project itself, whose knobs all tracks share. No bus is ever called
+    /// zero.
+    pub const PROJECT: Self = Self::Bus(0);
     /// Whose parameters are meant.
     pub fn host(self) -> Self {
         match self {
@@ -319,6 +322,8 @@ pub enum Param {
     /// Pitch, level or place of every voice of an instrument of the
     /// collection. It has no knob, and only modulators move it.
     Voice(Place),
+    /// A knob of the project, by number.
+    Global(u8),
 }
 impl Param {
     /// Belongs to the mixer strip, after a bounce's tap.
@@ -761,6 +766,11 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
     };
     let l = match owner {
         Owner::Track(i) | Owner::Clip(i, _) => &s.tracks.get(i)?.lane,
+        Owner::PROJECT => {
+            let Param::Global(k) = param else { return None };
+            let known = (*k as usize) < modulation::kinds::KNOBS;
+            return known.then(|| of("Project", &s.globals.name(*k as usize), PART))?;
+        }
         Owner::Bus(id) => {
             let b = s.routing.bus(id)?;
             return match param {
@@ -871,7 +881,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
             let (name, scale) = whole_scale(*place);
             of("Voices", name, scale)
         }
-        Param::Modulator { .. } | Param::Route { .. } => None,
+        Param::Modulator { .. } | Param::Route { .. } | Param::Global(_) => None,
     }
 }
 
@@ -934,6 +944,7 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
         }
     }
     match owner {
+        Owner::PROJECT => out.extend((0..modulation::kinds::KNOBS as u8).map(Param::Global)),
         Owner::Bus(id) => {
             let Some(b) = s.routing.bus(id) else {
                 return out;
@@ -1049,6 +1060,10 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
         Some(s.level as f64)
     };
     let plain = match owner {
+        Owner::PROJECT => {
+            let Param::Global(k) = param else { return None };
+            s.globals.value(*k as usize) as f64
+        }
         Owner::Bus(id) => {
             let b = s.routing.bus(id)?;
             match param {
@@ -1118,7 +1133,7 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                 Param::Control(cc) => external(l, *cc)?.1.into(),
                 Param::Voice(Place::Gain) => 1.,
                 Param::Voice(_) => 0.,
-                Param::Modulator { .. } | Param::Route { .. } => return None,
+                Param::Modulator { .. } | Param::Route { .. } | Param::Global(_) => return None,
             }
         }
     };
@@ -1207,7 +1222,7 @@ fn bus_slot<'a>(b: &'a mut routing::Bus, param: &Param) -> Option<Slot<'a>> {
 }
 fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
     Some(match param {
-        Param::Gain | Param::Pan | Param::Voice(_) => return None,
+        Param::Gain | Param::Pan | Param::Voice(_) | Param::Global(_) => return None,
         Param::Modulator { .. } | Param::Route { .. } => {
             return modulation::value_mut(&mut l.modulation, param).map(Slot::Single);
         }
@@ -1271,6 +1286,11 @@ fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
     })
 }
 
+fn global_slot<'a>(s: &'a mut Session, param: &Param) -> Option<Slot<'a>> {
+    let Param::Global(k) = param else { return None };
+    let knob = s.globals.knob_mut(*k as usize)?;
+    Some(Slot::Single(&mut knob.value))
+}
 fn external(l: &Lane, cc: u8) -> Option<&(u8, u8)> {
     let out = l.midi.output.as_ref()?;
     out.controls.iter().find(|c| c.0 == cc)
@@ -1296,6 +1316,7 @@ pub fn write(s: &mut Session, owner: Owner, param: &Param, norm: f32) -> Result<
     settle(s, owner, param);
     let slot = match owner {
         Owner::Track(i) | Owner::Clip(i, _) => lane_slot(&mut s.tracks[i].lane, param),
+        Owner::PROJECT => global_slot(s, param),
         Owner::Bus(id) => {
             let at = s.routing.index(id).context("Choose a bus")?;
             bus_slot(&mut s.routing.buses[at], param)
@@ -1314,6 +1335,14 @@ pub fn restore(s: &mut Session, from: &Session, owner: Owner, param: &Param) {
             if let (Some(a), Some(b)) = (lane_slot(&mut to.lane, param), lane_slot(&mut old, param))
             {
                 a.copy(b);
+            }
+        }
+        Owner::PROJECT => {
+            if let Param::Global(k) = param {
+                let value = from.globals.value(*k as usize);
+                if let Some(knob) = s.globals.knob_mut(*k as usize) {
+                    knob.value = value;
+                }
             }
         }
         Owner::Bus(id) => {
@@ -1353,6 +1382,7 @@ pub fn device_param(l: &Lane, at: usize, knob: Knob) -> Option<Param> {
 pub fn curves(s: &Session, owner: Owner) -> &[Curve] {
     match owner {
         Owner::Track(i) => s.tracks.get(i).map_or(&[], |t| &t.lane.curves),
+        Owner::PROJECT => &s.globals.curves,
         Owner::Bus(id) => s.routing.bus(id).map_or(&[], |b| &b.curves),
         Owner::Clip(i, j) => {
             let clip = s.tracks.get(i).and_then(|t| t.lane.clips.get(j));
@@ -1363,6 +1393,7 @@ pub fn curves(s: &Session, owner: Owner) -> &[Curve] {
 fn curves_mut(s: &mut Session, owner: Owner) -> Option<&mut Vec<Curve>> {
     match owner {
         Owner::Track(i) => s.tracks.get_mut(i).map(|t| &mut t.lane.curves),
+        Owner::PROJECT => Some(&mut s.globals.curves),
         Owner::Bus(id) => {
             let at = s.routing.index(id)?;
             Some(&mut s.routing.buses[at].curves)
@@ -1731,7 +1762,7 @@ pub fn handed(clips: &mut [Clip], track: usize, written: &[Written]) {
 pub fn unroll(s: &mut Session, lap: Lap, laps: u64, end: u64, written: &[Written]) -> Result<()> {
     let tracks = (0..s.tracks.len()).map(Owner::Track);
     let buses = s.routing.buses.iter().map(|b| Owner::Bus(b.id));
-    let owners: Vec<_> = tracks.chain(buses).collect();
+    let owners: Vec<_> = tracks.chain(buses).chain([Owner::PROJECT]).collect();
     let part = |points: &[Point], (from, to): (u64, u64), shift: u64| {
         let mut out = points.to_vec();
         cut(&mut out, from);
@@ -2555,7 +2586,7 @@ pub fn changed(old: &Session, new: &Session) -> Vec<(Owner, Param)> {
     let tracks = (0..new.tracks.len()).map(Owner::Track);
     let buses = new.routing.buses.iter().map(|b| Owner::Bus(b.id));
     let mut out = vec![];
-    for owner in tracks.chain(buses) {
+    for owner in tracks.chain(buses).chain([Owner::PROJECT]) {
         let mut all: Vec<_> = curves(new, owner).iter().map(|c| c.param.clone()).collect();
         if matches!(owner, Owner::Track(_)) {
             all.extend([Param::Gain, Param::Pan]);

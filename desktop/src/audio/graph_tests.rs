@@ -167,8 +167,15 @@ fn curves(d: &mut Dice, s: &Session, owner: Owner, count: usize) -> Vec<Curve> {
 }
 
 /// Modulators of any kind on one track or bus, with anything as their target.
-/// `heard` are the tracks that followers can listen to.
-fn movers(d: &mut Dice, s: &mut Session, owner: Owner, heard: &[Key]) -> Result<()> {
+/// `heard` are the tracks that followers can listen to. The kinds take turns
+/// from `turn` on, so that a few songs have all of them.
+fn movers(
+    d: &mut Dice,
+    s: &mut Session,
+    owner: Owner,
+    heard: &[Key],
+    turn: &mut usize,
+) -> Result<()> {
     let homes = modulation::homes(s, owner);
     for _ in 0..1 + d.of(5) {
         let home = d.pick(&homes).0;
@@ -179,30 +186,31 @@ fn movers(d: &mut Dice, s: &mut Session, owner: Owner, heard: &[Key]) -> Result<
             true => home,
             false => Home::Track,
         };
-        let mut m = Modulator::new(d.pick(&Mover::ALL), home);
+        *turn += 1;
+        let mut m = Modulator::new(Mover::ALL[*turn % Mover::ALL.len()], home);
         for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
             if d.one(2) {
                 *v = spec.land(d.real());
             }
         }
-        if m.kind == Mover::Follower && d.one(2) {
+        if m.kind.listens() && m.kind != Mover::Cue && d.one(2) {
             m.params[0] = 1.;
         }
-        if let (Mover::Follower, Key::Track(id)) = (m.kind, d.pick(heard)) {
+        if let (true, Key::Track(id)) = (m.kind.listens(), d.pick(heard)) {
             m.key = id;
         }
+        let kind = m.kind;
         let all = modulation::all_mut(s, owner).context("No place")?;
         let id = all.add(m)?;
         // Sums of others, and sums of those.
-        for k in 0..2 {
-            let others: Vec<u16> = all.list.iter().map(|m| m.id).collect();
+        for k in 0..kind.feeds().len() {
+            let others: Vec<_> = all.list.iter().map(|m| (m.id, m.kind)).collect();
+            let (modulator, other) = d.pick(&others);
             let from = Input {
-                modulator: d.pick(&others),
-                output: 0,
+                modulator,
+                output: d.of(other.outputs().len()) as u8,
             };
-            if all.get(id).is_some_and(|m| m.kind == Mover::Maths) {
-                let _ = all.wire(id, k, Some(from));
-            }
+            let _ = all.wire(id, k, Some(from));
         }
         let mut targets = automation::list(s, owner);
         targets.extend(automation::Place::ALL.map(automation::Param::Voice));
@@ -210,7 +218,8 @@ fn movers(d: &mut Dice, s: &mut Session, owner: Owner, heard: &[Key]) -> Result<
             // Whatever cannot be moved, or would go round in a circle, is
             // refused.
             let by = (d.real() - 0.5) * 0.6;
-            let _ = modulation::assign(s, owner, id, 0, &d.pick(&targets), by);
+            let output = d.of(kind.outputs().len()) as u8;
+            let _ = modulation::assign(s, owner, id, output, &d.pick(&targets), by);
         }
     }
     Ok(())
@@ -412,15 +421,23 @@ fn song(seed: u64) -> Result<Session> {
             s.routing.buses[i].curves = curves(d, &s, Owner::Bus(id), count);
         }
     }
+    for k in 0..modulation::kinds::KNOBS as u8 {
+        let knob = automation::Param::Global(k);
+        automation::write(&mut s, Owner::PROJECT, &knob, d.real())?;
+    }
+    if d.one(2) {
+        s.globals.curves = curves(d, &s, Owner::PROJECT, 3);
+    }
+    let mut turn = seed as usize * 13;
     for i in 0..rest {
         if d.one(2) {
-            movers(d, &mut s, Owner::Track(i), &keys)?;
+            movers(d, &mut s, Owner::Track(i), &keys, &mut turn)?;
         }
     }
     for i in 0..s.routing.buses.len() {
         if d.one(2) {
             let owner = Owner::Bus(s.routing.buses[i].id);
-            movers(d, &mut s, owner, &keys)?;
+            movers(d, &mut s, owner, &keys, &mut turn)?;
         }
     }
     s.set_launch_quantum(d.pick(&[Quantum::Off, Quantum::Quarter]));
@@ -432,7 +449,9 @@ fn moved(s: &Session) -> (Vec<Mover>, bool) {
     let tracks = s.tracks.iter().map(|t| &t.lane.modulation);
     let buses = s.routing.buses.iter().map(|b| &b.modulation);
     let all: Vec<_> = tracks.chain(buses).flat_map(|m| &m.list).collect();
-    let far = |m: &&Modulator| m.kind == Mover::Follower && m.param(0) > 0. && m.key != 0;
+    let far = |m: &&Modulator| {
+        m.kind == Mover::Cue && m.key != 0 || m.kind.listens() && m.param(0) > 0. && m.key != 0
+    };
     let far = all.iter().any(|m| far(m) && !m.routes.is_empty());
     let moving = all.iter().filter(|m| !m.routes.is_empty());
     (moving.map(|m| m.kind).collect(), far)
@@ -509,6 +528,10 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
                 let k = d.of(m.params.len());
                 g.tweak(owner, &m.address(k), d.real());
             }
+        }
+        if d.one(9) {
+            let knob = automation::Param::Global(d.of(8) as u8);
+            g.tweak(Owner::PROJECT, &knob, d.real());
         }
         let began = g.now;
         let n = g.block(&mut out)?;

@@ -379,7 +379,7 @@ fn homes_follow_the_page_and_the_keys() -> Result<()> {
     a.tick()?;
     assert_eq!(
         (a.sway_owner(), a.sway_name()),
-        (Some(Owner::Bus(bus)), "Bus".into())
+        (Some(Owner::Bus(bus)), "Group".into())
     );
     a.sway_add(Kind::Lfo)?;
     a.open_modulators()?;

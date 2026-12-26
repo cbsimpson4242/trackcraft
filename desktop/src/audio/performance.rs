@@ -606,6 +606,9 @@ impl Graph {
     /// and the cursor may lie past the arrangement.
     pub(super) fn adopt(&mut self, old: &mut Graph) -> bool {
         self.now = old.now;
+        // Whoever listens to other tracks takes their last block along.
+        old.overhear();
+        self.heard = true;
         for (new, old) in self.sources.iter_mut().zip(&mut old.sources) {
             std::mem::swap(&mut new.deck, &mut old.deck);
             if let Some(tap) = &mut new.external {
@@ -617,6 +620,10 @@ impl Graph {
             deck.install(slots, follow, None, None, false);
             if let (Some(new), Some(old)) = (&mut new.modulation, &mut old.modulation) {
                 new.adopt(old);
+            }
+            if new.mouth.is_some() && old.mouth.is_some() {
+                std::mem::swap(&mut new.mouth, &mut old.mouth);
+                new.mouth.iter_mut().for_each(|m| m.resume());
             }
             // Curves go on from where they are, on the same parameters.
             new.synth.adopt(&mut old.synth);

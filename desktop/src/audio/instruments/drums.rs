@@ -259,6 +259,8 @@ pub struct Sound {
     seed: u32,
     at: u64,
     pitch: f32,
+    /// The same as it was looked at last.
+    base: f32,
     phase: [u32; 6],
     noise: Noise,
     decay: [Decay; 3],
@@ -314,6 +316,7 @@ impl Voice for Sound {
             seed: s.seed,
             at: 0,
             pitch: s.key as f32,
+            base: 0.,
             // Struck metal never starts in step.
             phase: from_fn(|i| {
                 if matches!(x.engine, 4 | 8) {
@@ -339,6 +342,7 @@ impl Voice for Sound {
         let x = &set.pads[self.pad];
         let [a, b, ..] = x.knobs;
         self.pitch = m.pitch - m.key as f32 + x.tune;
+        self.base = self.pitch;
         self.pressure = 1. + m.pressure;
         let bright = m.timbre * 2. + stress(self.punch).1;
         self.open = [self.open[1], f32::from(x.open)];
@@ -374,6 +378,9 @@ impl Voice for Sound {
             _ => 1.,
         };
         self.sweep *= (-(TICK as f32) / Self::frames(time)).exp();
+    }
+    fn hurry(&mut self, _: &Set, pitch: f32, _: f32) {
+        self.pitch = self.base + pitch;
     }
     fn render(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]]) {
         let x = &set.pads[self.pad];
