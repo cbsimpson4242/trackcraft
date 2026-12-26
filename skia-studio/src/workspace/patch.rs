@@ -4,12 +4,18 @@
 //! lies under the pointer, so the two cannot disagree.
 use super::*;
 use crate::{
-    audio::modular::{Cable, Kind, Node, Normal, Patch, Signal, Unit, STEP_HEAD, TRACE},
+    audio::modular::{
+        self, Cable, Family, Kind, Node, Normal, Patch, Signal, Unit, POINT, STEP_HEAD, TRACE,
+    },
     studio::patch::{
-        along, curve, describe as tell, has_meter, knob_text, macros, places, setting, shape, At,
-        Canvas, End, Grab, Key, Loose, Part, Popup, Spot, GRID, HEAD as TITLE, SETTINGS,
+        along, curve, describe as tell, has_meter, knob_text, macros, mark_text, places, setting,
+        shape, shown_of, At, Canvas, End, Grab, Home, Key, Loose, Mark, Part, Popup, Spot, GRID,
+        HEAD as TITLE, SETTINGS,
     },
 };
+
+#[path = "patch/marks.rs"]
+mod marks;
 
 const SIDE_W: f32 = 152.;
 const STRIP: f32 = 26.;
@@ -19,7 +25,7 @@ const READ: f32 = 0.55;
 const PLAIN: f32 = 0.34;
 
 /// Key list, shown over the canvas. Gestures of the pointer come last.
-const KEYS: [roll::Line; 45] = [
+const KEYS: [roll::Line; 54] = [
     (&["patch.add"], "Add a module"),
     (
         &["patch.left", "patch.right", "patch.up", "patch.down"],
@@ -74,6 +80,15 @@ const KEYS: [roll::Line; 45] = [
     (&["patch.power"], "Bypass nodes, or not"),
     (&["patch.name"], "Name the node"),
     (&["patch.record"], "Recording of a Sample"),
+    (&["patch.insert"], "Put a module into a cable"),
+    (&["patch.swap"], "Another module, same cables"),
+    (&["patch.text"], "Write a text"),
+    (&["patch.frame"], "Frame the chosen nodes"),
+    (
+        &["patch.next-mark", "patch.previous-mark"],
+        "Texts and frames",
+    ),
+    (&["patch.home"], "Note patch, or the track's"),
     (&["patch.whole"], "Voices, stack and macros"),
     (&["patch.load"], "Load a patch"),
     (&["modules.beside"], "There: add it beside this one"),
@@ -94,6 +109,9 @@ const KEYS: [roll::Line; 45] = [
     (&[], "Drop a cable on empty to add a module"),
     (&[], "Drag a cable to set its amount"),
     (&[], "Drag a setting to turn it, Shift finely"),
+    (&[], "Double-click a curve to add a point"),
+    (&[], "Double-click a node to swap it"),
+    (&[], "Double-click a cable to put a module in"),
     (&[], "Alt+click a setting to automate it"),
     (&[], "Drag on empty to choose, Shift adds"),
     (&[], "Alt or middle drag, or the wheel, scrolls"),
@@ -132,7 +150,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         roll::key_list(d, v, "Keys for patches", &KEYS, close, (0., w, y, h));
         return;
     }
-    let p = c.drawn(&t.lane.modular);
+    let p = c.drawn(shown_of(t, c.home));
     side(d, v, p, 12., y + 6., SIDE_W, h - 12.);
     let (x, w) = (12. + SIDE_W + 8., w - SIDE_W - 32.);
     strip(d, v, p, x, y + 6., w);
@@ -155,10 +173,20 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32) {
         (Key::Add, "Add module", false),
         (Key::Load, "Patches", false),
         (Key::Save, "Save", false),
+        (Key::Write, "Text", false),
+        (Key::Frame, "Frame", false),
         (Key::Fit, "Fit", false),
         (Key::Full, "Whole window", v.patch.full),
         (Key::List, "List", false),
         (Key::Help, "Keys", false),
+        (
+            Key::Home,
+            match v.patch.home {
+                Home::Track => "Track patch",
+                Home::Notes(_) => "Note patch",
+            },
+            v.patch.home != Home::Track,
+        ),
     ] {
         let a = Action::Patch(Part::Do(key));
         // Room for the letter that it has now. Longer keys are in the hint.
@@ -294,6 +322,8 @@ fn canvas(
     };
     here.z = here.z.max(0.05);
     dots(d, &here, w, h);
+    marks::frames(d, c, p, &here);
+    marks::texts(d, c, p, &here);
     let all = places(p);
     let index: std::collections::HashMap<u16, usize> = (p.nodes.iter().enumerate())
         .map(|(i, n)| (n.id, i))
@@ -370,7 +400,7 @@ fn canvas(
     // The value in full, over the setting that is turned or pointed at.
     let told = match (c.grab(), c.hover) {
         (Some(Grab::Knob(id, k, _)), _) => Some((*id, At::Knob(*k))),
-        (Some(Grab::Steps(id)), _) => Some((*id, c.at)),
+        (Some(Grab::Steps(id) | Grab::Point(id, _)), _) => Some((*id, c.at)),
         (None, Some(Spot::Knob(id, k))) if over(v) => Some((id, At::Knob(k))),
         (None, Some(Spot::Step(id, k))) if over(v) => Some((id, At::Step(k))),
         (None, _) if c.panel.is_none() => c.focus.map(|id| (id, c.at)),
@@ -384,6 +414,12 @@ fn canvas(
                     let a = s.knobs[k as usize];
                     Some((k as usize, a.x + a.w / 2., a.y + a.h))
                 }
+                At::Param(k) => s.curve.zip(n.kind.drawn()).map(|(a, from)| {
+                    let point = (k as usize - from - 1) / POINT;
+                    let q = modular::curve::Curve::new(&n.params[from..]).place(point);
+                    let y = a.y + a.h * (0.5 - q.1 * 0.48);
+                    (k as usize, a.x + a.w * q.0, y.max(a.y + 14.))
+                }),
                 At::Step(k) => s.bars.map(|b| {
                     let cell = b.w / n.params[0].max(1.);
                     (STEP_HEAD + k as usize, b.x + cell * (k as f32 + 0.5), b.y)
@@ -392,8 +428,16 @@ fn canvas(
             };
             if let Some((k, x, y)) = spot {
                 let at = here.at((all[i][0] as f32 * GRID + x, all[i][1] as f32 * GRID + y));
-                let text = value(v, n, k);
-                let drop = if matches!(part, At::Knob(_)) { 9. } else { -9. };
+                let text = match part {
+                    // Three settings share one point.
+                    At::Param(_) => format!("{} {}", n.kind.info().params[k].name, value(v, n, k)),
+                    _ => value(v, n, k),
+                };
+                let drop = if matches!(part, At::Knob(_)) {
+                    9.
+                } else {
+                    -12.
+                };
                 tag(d, at.0, at.1 + drop, &text, true);
             }
         }
@@ -427,7 +471,7 @@ fn canvas(
         let (r, u) = (a.0.max(b.0), a.1.max(b.1));
         frame(d, l, t, r - l, u - t, HOT);
     }
-    if p.nodes.is_empty() {
+    if p.nodes.is_empty() && p.remarks.is_empty() {
         let (cx, cy) = (x + w / 2., y + h / 2.);
         d.center(cx, cy - 12., 14., "An empty patch", TEXT);
         d.center(
@@ -653,8 +697,18 @@ fn node(
             }
         } else {
             let quiet = !matches!(c.traces.get(i), Some(Some(t)) if t.peak > 0.);
-            if n.kind == Kind::Sample && quiet {
-                recording(d, n, (x, y, a.w * z, a.h * z), z, hue);
+            let here = (x, y, a.w * z, a.h * z);
+            if n.kind.records() && (quiet || n.sample.is_none()) {
+                recording(d, n, here, z, hue);
+            } else if n.kind.pictured() > 0 {
+                let k = p.picture(n.id);
+                let shown = k.and_then(|k| c.pictures.get(k)?.as_ref());
+                marks::picture(d, n, shown, here, z);
+            } else if n.kind == Kind::Readout {
+                let now = c.traces.get(i).and_then(|t| Some(t.as_ref()?.now));
+                let text = now.map_or("-".into(), |v| marks::in_unit(n.params[0], v));
+                let (cx, cy) = (x + a.w * z / 2., y + a.h * z / 2.);
+                d.center(cx, cy, print(17., z), &text, mix(hue, TEXT, 0.5));
             } else {
                 trace(d, c, i, (x, y, a.w * z, a.h * z), hue);
             }
@@ -712,6 +766,20 @@ fn node(
         let warm = hover == Some(Spot::Knob(n.id, k as u8));
         let lit = on || warm || busy == Some(k);
         knob(d, v, n, k, (x, y, a.w * z, a.h * z), z, lit, on);
+    }
+    if let Some(a) = s.curve {
+        let at = (b.x + a.x * z, b.y + a.y * z, a.w * z, a.h * z);
+        let on = match (focus, c.at, n.kind.drawn()) {
+            (true, At::Param(k), Some(from)) => Some(k as usize - from - 1),
+            (true, At::Knob(0 | 1), None) => Some(0),
+            _ => None,
+        };
+        let warm = match hover {
+            Some(Spot::Point(id, k)) if id == n.id => Some(k as usize),
+            Some(Spot::Pad(id)) if id == n.id => Some(0),
+            _ => None,
+        };
+        marks::curve(d, n, at, z, hue, on, warm);
     }
     if let Some(a) = s.bars {
         let at = (b.x + a.x * z, b.y + a.y * z, a.w * z, a.h * z);
@@ -894,10 +962,15 @@ fn bars(
         };
         let gap = (cell * 0.12).clamp(0.5, 2.);
         let (l, bw) = (bx + gap, (cell - 2. * gap).max(1.));
-        if n.kind == Kind::GateSteps {
+        if matches!(n.kind, Kind::GateSteps | Kind::AccentSteps) {
             match value as u8 {
                 0 => d.rect(l, y + h - 3., bw, 2., 0., 0x3A3A40),
                 1 => d.rect(l, y + h * 0.3, bw, h * 0.7 - 1., 1., ink),
+                2 if n.kind == Kind::AccentSteps => {
+                    // Taller and brighter than a plain one.
+                    let ink = mix(ink, HOT, 0.6);
+                    d.rect(l, y + 1., bw, h - 2., 1., ink);
+                }
                 // Tied to the next: no gap on the right.
                 _ => d.rect(
                     l,
@@ -936,13 +1009,18 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
     };
     d.right(a.x + a.w - 12., a.y + 13., 10., &found, DIM);
     d.bezel(a.x + 8., a.y + 25., a.w - 16., 24., 4., FAINT, WELL);
-    let shown = if p.text.is_empty() {
-        "Type a name or a family"
-    } else {
-        &p.text
-    };
     let ink = if p.text.is_empty() { FAINT } else { TEXT };
-    let text = fit(d, shown, 12., a.w - 40.);
+    // Of a long text the end, where the typing is.
+    let line = p.text.replace('\n', " / ");
+    let mut text = if line.is_empty() {
+        fit(d, p.hint(), 12., a.w - 40.)
+    } else {
+        line
+    };
+    while !p.text.is_empty() && d.measure(&text, 12.) > a.w - 40. {
+        let cut = text.char_indices().nth(4).map_or(text.len(), |c| c.0);
+        text.drain(..cut);
+    }
     d.text(a.x + 16., a.y + 37., 12., &text, ink);
     let caret = if p.text.is_empty() {
         0.
@@ -950,6 +1028,46 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
         d.measure(&text, 12.) + 1.
     };
     d.rect(a.x + 16. + caret, a.y + 30., 1., 14., 0., HOT);
+    // Families of modules stand beside them.
+    let a = match p.families() {
+        None => a,
+        Some(n) => {
+            for k in 0..=n {
+                let y = a.y + Popup::HEAD + k as f32 * Popup::LINE;
+                if y + Popup::LINE > a.y + a.h {
+                    break;
+                }
+                let on = p.family == k.checked_sub(1);
+                if on {
+                    d.rect(a.x + 6., y, Popup::SIDE - 10., Popup::LINE - 1., 3., EDGE);
+                }
+                let name = match k.checked_sub(1) {
+                    None => "All modules",
+                    Some(f) => Family::ALL[f].name(),
+                };
+                let cy = y + Popup::LINE / 2. - 0.5;
+                if let Some(f) = k.checked_sub(1) {
+                    d.rect(a.x + 9., y + 6., 3., Popup::LINE - 13., 1., color(f));
+                }
+                let name = fit(d, name, 11., Popup::SIDE - 26.);
+                d.text(a.x + 17., cy, 11., &name, if on { TEXT } else { MID });
+            }
+            let line = d.px(a.x + Popup::SIDE);
+            d.rect(
+                line,
+                a.y + Popup::HEAD,
+                1.,
+                a.h - Popup::HEAD - 6.,
+                0.,
+                EDGE,
+            );
+            crate::studio::patch::Area {
+                x: a.x + Popup::SIDE,
+                w: a.w - Popup::SIDE,
+                ..a
+            }
+        }
+    };
     for i in 0..p.shown() {
         let k = p.top + i;
         let Some(r) = p.row(k) else { break };
@@ -987,7 +1105,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         return String::new();
     };
     let c = v.patch;
-    let p = c.shown(&t.lane.modular);
+    let p = c.shown(shown_of(t, c.home));
     match part {
         Part::Setting(k) => match SETTINGS.get(k) {
             Some(name) => format!("{name}: {}", setting(p, k)),
@@ -1011,6 +1129,22 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
                 Some(Spot::Out(id, i)) => spot(id, At::Out(i)),
                 Some(Spot::Knob(id, i)) => spot(id, At::Knob(i)),
                 Some(Spot::Step(id, i)) => spot(id, At::Step(i)),
+                Some(Spot::Point(id, k)) => {
+                    let from = p.node(id).and_then(|n| n.kind.drawn()).unwrap_or(0);
+                    let at = At::Param((from + 2 + k as usize * POINT) as u8);
+                    format!("{} • drag to move, right-click removes", spot(id, at))
+                }
+                Some(Spot::Curve(_)) => "Double-click adds a point to the curve".into(),
+                Some(Spot::Pad(_)) => "Drag to set both values".into(),
+                Some(Spot::Text(i)) => format!(
+                    "{} • drag to move, double-click to edit",
+                    mark_text(p, Mark::Text(i))
+                ),
+                Some(Spot::Frame(i)) => format!(
+                    "{} • drag moves all in it, double-click names it",
+                    mark_text(p, Mark::Frame(i))
+                ),
+                Some(Spot::Corner(_)) => "Drag to size the frame".into(),
                 Some(Spot::Cable(k)) => {
                     format!(
                         "{} • drag to change, right-click removes",

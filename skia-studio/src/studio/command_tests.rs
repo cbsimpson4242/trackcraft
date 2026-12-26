@@ -597,7 +597,19 @@ fn notes() -> Result<Studio> {
 /// use keys that did nothing before.
 fn later(id: &str) -> bool {
     let groups = ["project.", "marker.", "track.", "view."];
-    groups.iter().any(|g| id.starts_with(g)) || ["edit.history", "file.new"].contains(&id)
+    // The canvas has learned more, on letters that did nothing there.
+    let canvas = [
+        "patch.insert",
+        "patch.swap",
+        "patch.text",
+        "patch.frame",
+        "patch.next-mark",
+        "patch.previous-mark",
+        "patch.home",
+    ];
+    groups.iter().any(|g| id.starts_with(g))
+        || ["edit.history", "file.new"].contains(&id)
+        || canvas.contains(&id)
 }
 #[test]
 fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
@@ -695,7 +707,12 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                     assert!(matches!(run, Some(Run::Patch(n)) if *n == want), "{told}");
                 } else if listing {
                     // Everything else was text for the list.
-                    let new = ["help.palette", "help.shortcuts"];
+                    let new = [
+                        "help.palette",
+                        "help.shortcuts",
+                        "modules.family-back",
+                        "modules.family-next",
+                    ];
                     assert!(now.is_none_or(|i| new.contains(&id(i))), "{told}");
                 } else if let Some(want) = points {
                     assert!(matches!(run, Some(Run::Device(n)) if *n == want), "{told}");

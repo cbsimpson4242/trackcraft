@@ -8,11 +8,17 @@
 use super::{envelope::Hold, modular::turn, roll::Mods, *};
 use crate::audio::automation::{self as auto, Owner, Param};
 use crate::audio::modular::{
-    preset_is_effect, Cable, Family, Kind, Node, Patch, Sample, Signal, Trace, Unit, MAX_AMOUNT,
-    MAX_DETUNE, MAX_GLIDE, MAX_NAME, MAX_PLACE, MAX_SECONDS, MAX_SLOTS, MAX_STACK, MAX_VOICES,
-    PRESETS, STEPS, STEP_HEAD,
+    self, preset_is_effect, preset_is_notes, Cable, Family, Kind, Node, Patch, Picture, Sample,
+    Signal, Trace, Unit, MAX_AMOUNT, MAX_DETUNE, MAX_GLIDE, MAX_NAME, MAX_PLACE, MAX_SECONDS,
+    MAX_SLOTS, MAX_STACK, MAX_VOICES, POINT, PRESETS, STEPS, STEP_HEAD,
 };
 use std::{collections::HashMap, fs, sync::OnceLock};
+
+#[path = "patch/marks.rs"]
+mod marks;
+pub use marks::{
+    frame_area, lines, mark_text, shown_of, text_area, Home, Mark, BAR, CORNER, LINE_H,
+};
 
 #[cfg(test)]
 #[path = "patch_tests.rs"]
@@ -63,6 +69,15 @@ pub enum Key {
     Save,
     Record,
     Rename,
+    /// Put a module into the picked cable, or in the place of the focused one.
+    Insert,
+    Swap,
+    /// Write a text, put a frame around nodes, and go through both.
+    Write,
+    Frame,
+    Mark(i32),
+    /// The track's own patch, or one among its note effects.
+    Home,
     Settings,
     Full,
     List,
@@ -72,6 +87,8 @@ pub enum Key {
     Pan(i32, i32),
     Escape,
     // While a list with a text field is open.
+    /// Another family of modules.
+    Family(i32),
     Pick(i32),
     Accept(bool),
     Erase,
@@ -89,6 +106,8 @@ impl Key {
                 | Self::Zoom(_)
                 | Self::Pan(..)
                 | Self::Pick(_)
+                | Self::Family(_)
+                | Self::Mark(_)
                 | Self::Erase
         )
     }
@@ -106,6 +125,7 @@ impl Key {
                 | Self::Duplicate
                 | Self::Power
                 | Self::Unplug
+                | Self::Frame
                 | Self::Accept(_)
         )
     }
@@ -119,6 +139,9 @@ pub const ROW: f32 = 14.;
 const SCREEN: f32 = 34.;
 const CELL: (f32, f32) = (40., 40.);
 const BARS: f32 = 62.;
+/// Heights of a drawn curve and of a large picture, and the side of a pad.
+const CURVE: f32 = 92.;
+const PAD: f32 = 120.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Area {
@@ -141,6 +164,8 @@ pub struct Shape {
     pub ports: f32,
     pub knobs: Vec<Area>,
     pub bars: Option<Area>,
+    /// A curve with its points, or a pad with one.
+    pub curve: Option<Area>,
 }
 impl Shape {
     pub fn input(&self, i: usize) -> (f32, f32) {
@@ -157,7 +182,20 @@ pub fn has_screen(kind: Kind) -> bool {
         Family::Oscillator | Family::Envelope | Family::Phase
     ) || matches!(
         kind,
-        Kind::Lfo | Kind::Clock | Kind::Drift | Kind::Dice | Kind::Scope | Kind::Hold
+        Kind::Lfo
+            | Kind::Clock
+            | Kind::Drift
+            | Kind::Dice
+            | Kind::Scope
+            | Kind::Hold
+            | Kind::DrawnLfo
+            | Kind::TableLfo
+            | Kind::TwinScope
+            | Kind::Spectrum
+            | Kind::Readout
+            | Kind::ValueOut
+            | Kind::PeakHold
+            | Kind::PitchFind
     )
 }
 /// Modules that show a level instead.
@@ -173,20 +211,25 @@ pub fn shape(kind: Kind) -> &'static Shape {
 }
 fn measure(kind: Kind) -> Shape {
     let info = kind.info();
-    let knobs = if kind.sequence() {
-        STEP_HEAD
-    } else {
-        info.params.len()
+    let knobs = match kind.drawn() {
+        _ if kind.sequence() => STEP_HEAD,
+        // The number of points is a knob as well.
+        Some(from) => from + 1,
+        None => info.params.len(),
     };
     let small = knobs <= 2 && !has_screen(kind) && !has_meter(kind);
     let w = match kind {
-        _ if kind.sequence() => 264.,
+        _ if kind.sequence() || kind.drawn().is_some() || kind.pictured() > 0 => 264.,
         _ if small => 112.,
         _ => 176.,
     };
     let mut y = HEAD;
     let screen = (has_screen(kind) || has_meter(kind)).then(|| {
-        let h = if has_screen(kind) { SCREEN } else { 10. };
+        let h = match kind {
+            _ if kind.pictured() > 0 => CURVE,
+            _ if has_screen(kind) => SCREEN,
+            _ => 10.,
+        };
         let a = Area {
             x: 8.,
             y: y + 6.,
@@ -209,6 +252,21 @@ fn measure(kind: Kind) -> Shape {
         y += BARS + 6.;
         a
     });
+    let curve = (kind.drawn().is_some() || kind == Kind::Pad).then(|| {
+        let (w2, h) = if kind == Kind::Pad {
+            (PAD, PAD)
+        } else {
+            (w - 16., CURVE)
+        };
+        let a = Area {
+            x: ((w - w2) / 2.).round(),
+            y: y + 4.,
+            w: w2,
+            h,
+        };
+        y += h + 10.;
+        a
+    });
     let across = (((w - 16.) / CELL.0) as usize).max(1);
     let wide = (w - 16.) / across.min(knobs.max(1)) as f32;
     let cells = (0..knobs)
@@ -228,6 +286,7 @@ fn measure(kind: Kind) -> Shape {
         ports,
         knobs: cells,
         bars,
+        curve,
     }
 }
 
@@ -331,7 +390,14 @@ pub enum Spot {
     Knob(u16, u8),
     /// A step of a sequence.
     Step(u16, u8),
+    /// A drawn curve, one of its points, and a pad.
+    Curve(u16),
+    Point(u16, u8),
+    Pad(u16),
     Cable(Cable),
+    Text(usize),
+    Frame(usize),
+    Corner(usize),
 }
 /// The part of the focused node that the keys act on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -342,6 +408,8 @@ pub enum At {
     Out(u8),
     Knob(u8),
     Step(u8),
+    /// A setting without a knob: place, level or bend of a point of a curve.
+    Param(u8),
 }
 /// One end of a cable that is being drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -372,6 +440,10 @@ pub enum Grab {
     Wire(Loose),
     Knob(u16, u8, f32),
     Steps(u16),
+    Point(u16, u8),
+    Pad(u16),
+    Mark(Mark),
+    Size(usize),
     Amount(Cable),
     /// Nothing more until the button is let go.
     Done,
@@ -414,6 +486,11 @@ enum Ask {
     Rename(u16),
     Record(u16),
     Listen(u16),
+    Into(Cable),
+    Swap(u16),
+    /// A text to change, or a new one for this place.
+    Write(Option<usize>, [i16; 2]),
+    Title(usize),
 }
 /// A list with a text field that narrows it down.
 pub struct Popup {
@@ -430,10 +507,27 @@ pub struct Popup {
     pub area: Area,
     /// Room for the list once it is long.
     most: f32,
+    /// The only family of modules it shows, by its place in `Family::ALL`.
+    pub family: Option<usize>,
 }
 impl Popup {
     pub const LINE: f32 = 20.;
     pub const HEAD: f32 = 58.;
+    /// Width of the column with the families, where there is one.
+    pub const SIDE: f32 = 118.;
+    /// Families to choose from, if this is a list of modules.
+    pub fn families(&self) -> Option<usize> {
+        Canvas::families(self)
+    }
+    /// What the text field is for.
+    pub fn hint(&self) -> &'static str {
+        match self.ask {
+            Ask::Write(..) => "Type the text",
+            Ask::Title(_) => "Type a title",
+            _ if self.families().is_some() => "Type a name, Left and Right choose a family",
+            _ => "Type a name or a family",
+        }
+    }
     pub fn shown(&self) -> usize {
         (((self.area.h - Self::HEAD - 4.) / Self::LINE) as usize).max(1)
     }
@@ -458,6 +552,11 @@ impl Popup {
             let (label, side) = (r.label.to_lowercase(), r.side.to_lowercase());
             if matches!(r.pick, Pick::Save | Pick::Rename) {
                 return Some(0);
+            }
+            if let (Pick::Kind(k), Some(f)) = (&r.pick, self.family) {
+                if k.family() != Family::ALL[f] {
+                    return None;
+                }
             }
             if words.is_empty() || matches!(self.ask, Ask::Rename(_)) {
                 return Some(1);
@@ -485,7 +584,12 @@ impl Popup {
         found.sort_unstable();
         self.rows = found.into_iter().map(|f| f.1).collect();
         (self.pick, self.top) = (0, 0);
-        let lines = Self::HEAD + self.rows.len().max(1) as f32 * Self::LINE + 6.;
+        let count = match self.families() {
+            // The column beside it keeps its height.
+            Some(n) => self.rows.len().max(n + 1),
+            None => self.rows.len().max(1),
+        };
+        let lines = Self::HEAD + count as f32 * Self::LINE + 6.;
         self.area.h = lines.min(self.most);
     }
     fn step(&mut self, d: i32) {
@@ -527,6 +631,7 @@ pub fn setting(p: &Patch, i: usize) -> String {
         0 => match (p.enabled, p.active()) {
             (false, _) => "Off".into(),
             (true, true) => "On".into(),
+            (true, false) if p.speaks() => "Notes".into(),
             (true, false) => "No output".into(),
         },
         1 => p.voices.to_string(),
@@ -546,6 +651,9 @@ fn change_setting(p: &mut Patch, i: usize, d: i32) -> &'static str {
             return match (p.enabled, p.active()) {
                 (false, _) => "Patch bypassed",
                 (true, true) => "Patch on. It replaces the track's own audio",
+                (true, false) if p.speaks() => {
+                    "Patch on. As a note patch it sends notes to the instrument"
+                }
                 (true, false) => "Patch on. Connect an Audio out to hear it",
             };
         }
@@ -617,6 +725,12 @@ pub struct Canvas {
     /// What the last frames sounded like, by node position.
     pub traces: Vec<Option<Trace>>,
     pub levels: Vec<f32>,
+    /// Large pictures by their place, see `Patch::picture`.
+    pub pictures: Vec<Option<Picture>>,
+    /// The text or frame that has the focus.
+    pub mark: Option<Mark>,
+    /// Whose patch this is.
+    pub home: Home,
     drag: Option<Drag>,
     /// The patch as it looks in the middle of a gesture.
     work: Option<Patch>,
@@ -659,6 +773,9 @@ impl Default for Canvas {
             hover: None,
             traces: vec![],
             levels: vec![],
+            pictures: vec![],
+            mark: None,
+            home: Home::Track,
             drag: None,
             work: None,
             heard: None,
@@ -742,6 +859,10 @@ fn put(p: &mut Patch, id: u16, param: u8, v: f32) -> Option<f32> {
     let n = p.node_mut(id)?;
     let s = n.kind.info().params.get(param as usize)?;
     let v = if s.whole() { v.round() } else { v }.clamp(s.min, s.max);
+    if n.kind.drawn() == Some(param as usize) {
+        // Points come and go without bending the curve.
+        marks::repoint(n, param as usize, v as usize);
+    }
     n.params[param as usize] = v;
     Some(v)
 }
@@ -760,6 +881,10 @@ impl Canvas {
         match self.find(p, x, y) {
             Spot::Knob(id, i) => Some((id, i)),
             Spot::Step(id, i) => Some((id, STEP_HEAD as u8 + i)),
+            Spot::Point(id, i) => {
+                let from = p.node(id)?.kind.drawn()?;
+                Some((id, (from + 2 + i as usize * POINT) as u8))
+            }
             _ => None,
         }
     }
@@ -769,7 +894,30 @@ impl Canvas {
         const SETTING: &str = "Move the focus to a setting or a port first";
         let none = || self.picked().is_empty().then_some(NODE);
         let kind = self.focus.and_then(|id| p.node(id)).map(|n| n.kind);
+        if self.mark.is_some() {
+            // Whatever acts on nodes acts on the text or frame instead.
+            let own = matches!(
+                k,
+                Key::Enter
+                    | Key::Rename
+                    | Key::Nudge(..)
+                    | Key::Extend(..)
+                    | Key::Adjust(..)
+                    | Key::Toggle
+                    | Key::Delete
+            );
+            if own {
+                return None;
+            }
+        }
         match k {
+            Key::Insert => {
+                let cable = self.current(p).is_none();
+                cable.then_some("Pick a cable with C first")
+            }
+            Key::Swap => kind.is_none().then_some(NODE),
+            Key::Mark(_) => (p.remarks.is_empty() && p.regions.is_empty())
+                .then_some("Write a text with E or frame nodes with D first"),
             Key::Extend(..) => self.anchor(p).is_none().then_some("Add a module first"),
             Key::Toggle | Key::Rename => kind.is_none().then_some(NODE),
             Key::Nudge(..) | Key::Copy | Key::Cut | Key::Duplicate | Key::Power => none(),
@@ -791,7 +939,7 @@ impl Canvas {
                 let any = p.cables.iter().any(mine);
                 (!any).then_some("Nothing is connected here")
             }
-            Key::Record if kind != Some(Kind::Sample) => {
+            Key::Record if !kind.is_some_and(Kind::records) => {
                 Some("Move the focus to a Sample module first")
             }
             Key::Enter if self.panel.is_some_and(|k| k < SETTINGS.len()) => None,
@@ -835,6 +983,14 @@ impl Canvas {
             let now = p.cables.iter().find(|d| d.parallel(&c));
             now.copied()
         });
+        let gone = match self.mark {
+            Some(Mark::Text(i)) => i >= p.remarks.len(),
+            Some(Mark::Frame(i)) => i >= p.regions.len(),
+            None => false,
+        };
+        if gone {
+            self.mark = None;
+        }
         let kind = self.focus.and_then(|id| p.node(id)).map(|n| n.kind);
         let Some(kind) = kind else {
             (self.focus, self.at) = (None, At::Body);
@@ -848,6 +1004,11 @@ impl Canvas {
             At::Out(i) => (i as usize) < info.outs.len(),
             At::Knob(i) => (i as usize) < shape(kind).knobs.len(),
             At::Step(i) => kind.sequence() && (i as usize) < STEPS,
+            At::Param(i) => kind.drawn().is_some_and(|from| {
+                let id = self.focus.unwrap_or_default();
+                let count = p.node(id).map_or(0, |n| n.params[from] as usize);
+                (from + 1..=from + count * POINT).contains(&(i as usize))
+            }),
         };
         if !there {
             self.at = At::Body;
@@ -869,7 +1030,12 @@ impl Canvas {
             low = (low.0.min(x), low.1.min(y));
             high = (high.0.max(x + s.w), high.1.max(y + s.h));
         }
-        if p.nodes.is_empty() {
+        let texts = p.remarks.iter().map(text_area);
+        for a in texts.chain(p.regions.iter().map(frame_area)) {
+            low = (low.0.min(a.x), low.1.min(a.y));
+            high = (high.0.max(a.x + a.w), high.1.max(a.y + a.h));
+        }
+        if low.0 > high.0 {
             (low, high) = ((0., 0.), (1., 1.));
         }
         let (w, h) = (high.0 - low.0 + 48., high.1 - low.1 + 32.);
@@ -897,18 +1063,26 @@ impl Canvas {
     fn reveal(&mut self, p: &Patch, id: u16) {
         let Some(i) = p.index_of(id) else { return };
         let (at, s) = (places(p)[i], shape(p.nodes[i].kind));
-        let (x, y) = (at[0] as f32 * GRID, at[1] as f32 * GRID);
+        self.show_area(Area {
+            x: at[0] as f32 * GRID,
+            y: at[1] as f32 * GRID,
+            w: s.w,
+            h: s.h,
+        });
+    }
+    /// Scroll as little as possible to show a part of the canvas.
+    fn show_area(&mut self, a: Area) {
         let (w, h) = (self.area.w / self.view.zoom, self.area.h / self.view.zoom);
         let slide = |view: f32, room: f32, from: f32, size: f32| {
             // The near edge wins where a node is larger than the view.
             view.max(from + size + 12. - room).min(from - 12.)
         };
-        self.view.x = slide(self.view.x, w, x, s.w);
-        self.view.y = slide(self.view.y, h, y, s.h);
+        self.view.x = slide(self.view.x, w, a.x, a.w);
+        self.view.y = slide(self.view.y, h, a.y, a.h);
     }
     fn focus_on(&mut self, p: &Patch, id: u16, at: At) {
         (self.focus, self.at) = (Some(id), at);
-        (self.panel, self.cable) = (None, None);
+        (self.panel, self.cable, self.mark) = (None, None, None);
         self.reveal(p, id);
     }
 
@@ -956,6 +1130,22 @@ impl Canvas {
                 let i = ((x - b.x) / b.w * len) as usize;
                 return Spot::Step(n.id, i.min(STEPS - 1) as u8);
             }
+            if let Some(a) = s.curve.filter(|a| a.has(x, y)) {
+                let Some(from) = n.kind.drawn() else {
+                    return Spot::Pad(n.id);
+                };
+                let curve = modular::curve::Curve::new(&n.params[from..]);
+                let off = |k: &usize| {
+                    let q = curve.place(*k);
+                    let (px, py) = (a.x + a.w * q.0, a.y + a.h * (0.5 - q.1 / 2.));
+                    (x - px).hypot(y - py)
+                };
+                let near = (0..curve.count()).min_by(|a, b| off(a).total_cmp(&off(b)));
+                return match near.filter(|k| off(k) < reach + 1.) {
+                    Some(k) => Spot::Point(n.id, k as u8),
+                    None => Spot::Curve(n.id),
+                };
+            }
             return Spot::Node(n.id);
         }
         let near = 5. / self.view.zoom;
@@ -985,7 +1175,7 @@ impl Canvas {
                 last = q;
             }
         }
-        Spot::Empty
+        self.find_mark(p, x, y).unwrap_or(Spot::Empty)
     }
 
     // ------------------------------------------------------------- pointer
@@ -1007,8 +1197,32 @@ impl Canvas {
         });
         self.click = Some((Instant::now(), x, y));
         let spot = self.find(p, x, y);
-        self.cable = None;
+        (self.cable, self.mark) = (None, None);
         match spot {
+            Spot::Text(_) | Spot::Frame(_) | Spot::Corner(_) => {
+                self.press_mark(p, spot, x, y, again);
+            }
+            Spot::Curve(id) => {
+                (self.focus, self.at) = (Some(id), At::Body);
+                self.begin(p, Grab::Done, x, y);
+                if again {
+                    return self.add_point(p, id, x, y);
+                }
+                return Outcome::Say(
+                    "Drag a point, double-click to add one, right-click to remove one".into(),
+                );
+            }
+            Spot::Point(id, k) => {
+                let from = p.node(id).and_then(|n| n.kind.drawn()).unwrap_or(0);
+                self.focus = Some(id);
+                self.at = At::Param((from + 2 + k as usize * POINT) as u8);
+                self.begin(p, Grab::Point(id, k), x, y);
+            }
+            Spot::Pad(id) => {
+                (self.focus, self.at) = (Some(id), At::Knob(0));
+                self.begin(p, Grab::Pad(id), x, y);
+                return self.drag_shape(p, x, y);
+            }
             Spot::Empty if m.alt => self.begin(p, Grab::Pan(self.view), x, y),
             Spot::Empty if again => {
                 self.begin(p, Grab::Done, x, y);
@@ -1021,6 +1235,17 @@ impl Canvas {
                 self.focus = None;
                 let grab = Grab::Band(self.world(x, y), self.chosen.clone());
                 self.begin(p, grab, x, y);
+            }
+            Spot::Node(id) if again && !(m.shift || m.ctrl || m.alt) => {
+                (self.focus, self.at) = (Some(id), At::Body);
+                self.begin(p, Grab::Done, x, y);
+                // Nothing can go wrong with a node that was just hit.
+                let _ = self.ask_swap(p);
+            }
+            Spot::Cable(c) if again => {
+                self.cable = Some(c);
+                self.begin(p, Grab::Done, x, y);
+                let _ = self.ask_into(p);
             }
             Spot::Node(id) => {
                 (self.focus, self.at) = (Some(id), At::Body);
@@ -1210,6 +1435,11 @@ impl Canvas {
                 }
             }
             Grab::Steps(_) => return self.draw_step(p, x, y),
+            Grab::Point(..) | Grab::Pad(_) => return self.drag_shape(p, x, y),
+            grab @ (Grab::Mark(_) | Grab::Size(_)) => {
+                let by = [snap(dx) as i32, snap(dy) as i32];
+                self.work = Some(marks::drag_mark(&d.base, &grab, by));
+            }
             Grab::Amount(c) => {
                 let mut work = d.base.clone();
                 let travel = if m.shift { 0.002 } else { 0.01 };
@@ -1255,6 +1485,10 @@ impl Canvas {
             }
             Grab::Knob(..) => done("Setting changed"),
             Grab::Steps(_) => done("Steps drawn"),
+            Grab::Point(..) => done("Curve changed"),
+            Grab::Pad(_) => done("Setting changed"),
+            Grab::Mark(_) => done("Moved"),
+            Grab::Size(_) => done("Frame sized"),
             Grab::Amount(_) => done("Cable amount changed"),
             Grab::Wire(wire) => {
                 let mut next = work.unwrap_or_else(|| p.clone());
@@ -1265,9 +1499,12 @@ impl Canvas {
                     _ if !d.moved => return Ok(Outcome::Nothing),
                     Spot::In(id, i) => Some(End::In(id, i)),
                     Spot::Out(id, i) => Some(End::Out(id, i)),
-                    Spot::Node(id) | Spot::Knob(id, _) | Spot::Step(id, _) => {
-                        suited(&next, id, wire)
-                    }
+                    Spot::Node(id)
+                    | Spot::Knob(id, _)
+                    | Spot::Step(id, _)
+                    | Spot::Curve(id)
+                    | Spot::Point(id, _)
+                    | Spot::Pad(id) => suited(&next, id, wire),
                     _ => None,
                 };
                 match end {
@@ -1280,6 +1517,8 @@ impl Canvas {
                         edit("Connected", next)
                     }
                     None if lifted => edit("Cable removed", next),
+                    // A cable dropped on another one goes nowhere.
+                    None if matches!(spot, Spot::Cable(_)) => Outcome::Nothing,
                     None => {
                         // A new module for the open end.
                         self.ask_add(Some(wire));
@@ -1298,6 +1537,24 @@ impl Canvas {
             Spot::Empty => {
                 self.ask_add(None);
                 Outcome::Nothing
+            }
+            Spot::Point(id, k) => self.drop_point(p, id, k),
+            Spot::Curve(_) => Outcome::Nothing,
+            Spot::Pad(id) => {
+                for k in 0..2 {
+                    put(&mut next, id, k, 0.5);
+                }
+                self.unless_same("Setting changed", p, next)
+            }
+            Spot::Text(i) => {
+                next.remarks.remove(i);
+                self.mark = None;
+                edit("Text removed", next)
+            }
+            Spot::Frame(i) | Spot::Corner(i) => {
+                next.regions.remove(i);
+                self.mark = None;
+                edit("Frame removed", next)
             }
             Spot::Node(id) => {
                 let Some(n) = next.node_mut(id) else {
@@ -1356,7 +1613,8 @@ impl Canvas {
     // ------------------------------------------------------------ keyboard
 
     /// Stops for Tab in the focused node: itself, inputs, settings, outputs.
-    fn stops(&self, kind: Kind) -> Vec<At> {
+    fn stops(&self, n: &Node) -> Vec<At> {
+        let kind = n.kind;
         let info = kind.info();
         let ins = (0..info.ins.len()).map(|i| At::In(i as u8));
         let outs = (0..info.outs.len()).map(|i| At::Out(i as u8));
@@ -1368,8 +1626,11 @@ impl Canvas {
                 let knobs = (0..shape(kind).knobs.len()).map(|i| At::Knob(i as u8));
                 let steps = if kind.sequence() { STEPS } else { 0 };
                 let steps = (0..steps).map(|i| At::Step(i as u8));
+                let from = kind.drawn().unwrap_or(0);
+                let points = kind.drawn().map_or(0, |k| n.params[k] as usize * POINT);
+                let points = (from + 1..=from + points).map(|i| At::Param(i as u8));
                 let all = std::iter::once(At::Body).chain(ins).chain(knobs);
-                all.chain(steps).chain(outs).collect()
+                all.chain(points).chain(steps).chain(outs).collect()
             }
         }
     }
@@ -1447,6 +1708,9 @@ impl Canvas {
         }
         self.help = false;
         self.tidy(p);
+        if let Some(out) = self.mark_key(p, k)? {
+            return Ok(out);
+        }
         let mut next = p.clone();
         match k {
             Key::Move(dx, dy) => return Ok(self.walk(p, dx, dy)),
@@ -1551,7 +1815,7 @@ impl Canvas {
                 let ids = self.picked();
                 ensure!(!ids.is_empty(), "Move the focus to a node first");
                 settle(&mut next);
-                self.clip = Some(next.piece(&ids));
+                self.clip = Some(marks::piece(&next, &ids));
                 self.pasted = 0;
                 if k == Key::Cut {
                     for id in &ids {
@@ -1588,7 +1852,7 @@ impl Canvas {
                 let ids = self.picked();
                 ensure!(!ids.is_empty(), "Move the focus to a node first");
                 settle(&mut next);
-                let piece = next.piece(&ids);
+                let piece = marks::piece(&next, &ids);
                 return self.insert(next, &piece, [3, 3], "Nodes duplicated");
             }
             Key::Power => {
@@ -1628,12 +1892,17 @@ impl Canvas {
                 return Ok(Outcome::Say(self.cable_text(p, &c)));
             }
             Key::Add => self.ask_add(None),
+            Key::Insert => self.ask_into(p)?,
+            Key::Swap => self.ask_swap(p)?,
+            Key::Write => self.ask_text(p, None),
+            Key::Frame => return self.frame(p),
+            Key::Mark(d) => return self.next_mark(p, d),
             Key::Load => self.ask_load(),
             Key::Save => self.ask_save(),
             Key::Record => {
                 let id = self.focus.filter(|id| {
                     let kind = p.node(*id).map(|n| n.kind);
-                    kind == Some(Kind::Sample)
+                    kind.is_some_and(Kind::records)
                 });
                 let id = id.context("Move the focus to a Sample module first")?;
                 self.ask(Ask::Record(id), "Recording for this module", vec![]);
@@ -1663,7 +1932,13 @@ impl Canvas {
                 self.seen = self.seen.map(|s| (s.0, SETTLE));
             }
             Key::List => self.list = !self.list,
-            Key::Help | Key::Escape | Key::Pick(_) | Key::Accept(_) | Key::Erase => {}
+            Key::Help
+            | Key::Escape
+            | Key::Home
+            | Key::Family(_)
+            | Key::Pick(_)
+            | Key::Accept(_)
+            | Key::Erase => {}
         }
         Ok(Outcome::Nothing)
     }
@@ -1694,6 +1969,7 @@ impl Canvas {
         let closed = std::mem::take(&mut self.help)
             || self.wire.take().is_some()
             || self.panel.take().is_some()
+            || self.mark.take().is_some()
             || self.cable.take().is_some();
         if closed {
             return;
@@ -1725,6 +2001,17 @@ impl Canvas {
                 return self.tell(p);
             }
         }
+        if let (At::Param(i), Some(from)) = (self.at, kind.and_then(Kind::drawn)) {
+            if dx != 0 {
+                // The same setting of the point beside this one.
+                let count = p.node(id).map_or(2, |n| n.params[from] as i32);
+                let at = i as i32 - from as i32 - 1;
+                let (k, part) = (at / POINT as i32, at % POINT as i32);
+                let k = (k + dx).clamp(0, count - 1);
+                self.at = At::Param((from as i32 + 1 + k * POINT as i32 + part) as u8);
+                return self.tell(p);
+            }
+        }
         if let Some(to) = self.beside(p, id, dx, dy) {
             // A cable on its way wants a port at once.
             let at = match self.wire.and_then(|w| suited(p, to, w)) {
@@ -1750,7 +2037,7 @@ impl Canvas {
             return self.tell(p);
         }
         if let Some(n) = p.node(id) {
-            let mut stops = self.stops(n.kind);
+            let mut stops = self.stops(n);
             // Steps past the end of a sequence are out of play.
             let len = n.params.first().map_or(0., |v| *v);
             stops.retain(|s| !matches!(s, At::Step(i) if *i as f32 >= len));
@@ -1800,7 +2087,7 @@ impl Canvas {
                         .into(),
                 ))
             }
-            (None, At::Knob(_) | At::Step(_)) => {
+            (None, At::Knob(_) | At::Step(_) | At::Param(_)) => {
                 // Named choices step on; a gate step opens and closes.
                 let (Some(id), Some(param)) = self.setting_at(p) else {
                     return Ok(Outcome::Nothing);
@@ -1840,7 +2127,7 @@ impl Canvas {
     pub fn rest(&mut self) {
         (self.drag, self.work, self.heard) = (None, None, None);
         (self.popup, self.wire) = (None, None);
-        (self.traces, self.levels) = (vec![], vec![]);
+        (self.traces, self.levels, self.pictures) = (vec![], vec![], vec![]);
     }
     /// The setting that has the focus, as node and position.
     fn setting_at(&self, p: &Patch) -> (Option<u16>, Option<u8>) {
@@ -1852,6 +2139,7 @@ impl Canvas {
         match self.at {
             At::Knob(i) => (self.focus, Some(i)),
             At::Step(i) => (self.focus, Some(STEP_HEAD as u8 + i)),
+            At::Param(i) => (self.focus, Some(i)),
             _ => (None, None),
         }
     }
@@ -1898,7 +2186,10 @@ impl Canvas {
 
     fn ask(&mut self, ask: Ask, title: &'static str, all: Vec<Row>) {
         let a = self.area;
-        let (w, h) = (300f32.min(a.w), 330f32.min(a.h - 8.).max(100.));
+        let modules = matches!(ask, Ask::Add(..) | Ask::Into(..) | Ask::Swap(_));
+        let w = if modules { 300. + Popup::SIDE } else { 300. };
+        let h = if modules { 410f32 } else { 330. };
+        let (w, h) = (w.min(a.w), h.min(a.h - 8.).max(100.));
         let (x, y) = match self.pointer.filter(|(x, y)| a.has(*x, *y)) {
             Some(at) => at,
             None => {
@@ -1924,6 +2215,7 @@ impl Canvas {
                 h,
             },
             most: h,
+            family: None,
         };
         popup.find();
         self.popup = Some(popup);
@@ -1936,25 +2228,13 @@ impl Canvas {
                 self.view.y + self.area.h / self.view.zoom / 4.,
             ),
         };
-        let mut rows = vec![];
-        for family in Family::ALL {
-            for &kind in Kind::ALL.iter().filter(|k| k.family() == family) {
-                let info = kind.info();
-                // A loose end needs a port that takes it.
-                let fits = match wire.map(|w| w.end) {
-                    Some(End::Out(..)) => !info.ins.is_empty(),
-                    Some(End::In(..)) => !info.outs.is_empty(),
-                    None => true,
-                };
-                if fits {
-                    rows.push(Row {
-                        label: info.name.into(),
-                        side: family.name().into(),
-                        pick: Pick::Kind(kind),
-                    });
-                }
-            }
-        }
+        // A loose end needs a port that takes it.
+        let fits = |kind: Kind| match wire.map(|w| w.end) {
+            Some(End::Out(..)) => !kind.info().ins.is_empty(),
+            Some(End::In(..)) => !kind.info().outs.is_empty(),
+            None => true,
+        };
+        let rows = Self::kinds(fits, |_| 0);
         let at = [snap(at.0), snap(at.1)];
         self.ask(Ask::Add(at, wire), "Add a module", rows);
     }
@@ -1970,7 +2250,9 @@ impl Canvas {
         rows.extend(PRESETS.iter().enumerate().map(|(i, name)| {
             Row {
                 label: (*name).into(),
-                side: if preset_is_effect(i) {
+                side: if preset_is_notes(i) {
+                    "Factory note patch"
+                } else if preset_is_effect(i) {
                     "Factory effect"
                 } else {
                     "Factory instrument"
@@ -2016,7 +2298,11 @@ impl Canvas {
         if std::mem::take(&mut popup.fresh) {
             popup.text.clear();
         }
-        let room = 60usize.saturating_sub(popup.text.chars().count());
+        let most = match popup.ask {
+            Ask::Write(..) => modular::MAX_TEXT,
+            _ => 60,
+        };
+        let room = most.saturating_sub(popup.text.chars().count());
         popup.text.extend(new.chars().take(room));
         popup.find();
     }
@@ -2026,6 +2312,15 @@ impl Canvas {
         };
         match k {
             Key::Pick(d) => popup.step(d),
+            Key::Family(d) => {
+                if let Some(n) = popup.families() {
+                    let now = popup.family.map_or(0, |f| f + 1) as i32;
+                    let next = (now + d).rem_euclid(n as i32 + 1) as usize;
+                    popup.family = next.checked_sub(1);
+                    popup.find();
+                }
+            }
+            Key::Accept(true) if matches!(popup.ask, Ask::Write(..)) => popup.text.push('\n'),
             Key::Erase => {
                 if std::mem::take(&mut popup.fresh) {
                     popup.text.clear();
@@ -2048,6 +2343,13 @@ impl Canvas {
             return false;
         }
         let row = ((y - popup.area.y - Popup::HEAD) / Popup::LINE).floor();
+        if let Some(n) = popup.families().filter(|_| x < popup.area.x + Popup::SIDE) {
+            if (0. ..=n as f32).contains(&row) {
+                popup.family = (row as usize).checked_sub(1);
+                popup.find();
+            }
+            return false;
+        }
         if row < 0. || row as usize >= popup.shown() {
             return false;
         }
@@ -2093,6 +2395,25 @@ impl Canvas {
                 self.popup = None;
                 self.focus_on(&next, id, At::Body);
                 return Ok(edit(label, next));
+            }
+            (Ask::Into(c), Pick::Kind(kind)) => return self.put_into(p, c, kind),
+            (Ask::Swap(id), Pick::Kind(kind)) => {
+                let mut next = p.clone();
+                marks::swap(&mut next, id, kind)?;
+                self.popup = None;
+                self.focus_on(&next, id, At::Body);
+                return Ok(edit("Module swapped", next));
+            }
+            (Ask::Write(i, at), _) => {
+                // The text itself, with the lines that were typed.
+                let text = popup.text.clone();
+                self.write(p, i, at, &text)?
+            }
+            (Ask::Title(i), _) => {
+                let mut next = p.clone();
+                let f = next.regions.get_mut(i).context("The frame is gone")?;
+                f.title = text;
+                self.unless_same("Frame named", p, next)
             }
             (Ask::Load, Pick::Factory(i)) => self.take(p, Patch::preset(i), other)?,
             (Ask::Load, Pick::Open(path)) => Outcome::Load(path, other),
@@ -2179,6 +2500,9 @@ impl Canvas {
             };
             return Outcome::Say(format!("{text} • Alt+arrows turn it"));
         }
+        if let Some(m) = self.mark {
+            return Outcome::Say(mark_text(p, m));
+        }
         let Some(n) = self.focus.and_then(|id| p.node(id)) else {
             return Outcome::Nothing;
         };
@@ -2226,6 +2550,11 @@ pub fn describe(p: &Patch, n: &Node, at: At) -> String {
             let k = STEP_HEAD + i as usize;
             format!("{title}, {}: {}", info.params[k].name, knob_text(n, k))
         }
+        At::Param(i) => format!(
+            "{title}, {}: {}",
+            info.params[i as usize].name,
+            knob_text(n, i as usize)
+        ),
     }
 }
 /// The place itself, or the next one below that covers no other node.
@@ -2330,6 +2659,10 @@ impl Studio {
     }
     /// The address of a setting of the selected track's patch.
     fn patch_address(&self, node: u16, param: u8) -> Option<(Owner, Param)> {
+        if self.patch_home() != Home::Track {
+            // Curves belong to the track's own patch.
+            return None;
+        }
         let kind = self.patch_now().ok()?.node(node)?.kind;
         Some((
             Owner::Track(self.now.track),
@@ -2361,6 +2694,9 @@ impl Studio {
     }
     /// The patch with its settings where their curves have them, if any does.
     fn patch_heard(&self) -> Option<Patch> {
+        if self.patch_home() != Home::Track {
+            return None;
+        }
         let owner = Owner::Track(self.now.track);
         let curves = auto::curves(&self.now.session, owner).iter();
         let mut out: Option<Patch> = None;
@@ -2384,7 +2720,10 @@ impl Studio {
     }
     fn patch_now(&self) -> Result<&Patch> {
         let track = self.now.session.tracks.get(self.now.track);
-        Ok(&track.context("Select a track first")?.lane.modular)
+        Ok(shown_of(
+            track.context("Select a track first")?,
+            self.patch.home,
+        ))
     }
     /// Height of the dock, which the canvas uses as far as it can.
     pub(super) fn dock_want(&self) -> f32 {
@@ -2413,7 +2752,8 @@ impl Studio {
         let shown = self.patch_ready();
         let settled = self.patch_area();
         if let Some(p) = &self.play {
-            p.tap().watch(shown.then_some(self.now.track));
+            let own = shown && self.patch_home() == Home::Track;
+            p.tap().watch(own.then_some(self.now.track));
         }
         let Some(track) = self
             .now
@@ -2425,12 +2765,15 @@ impl Studio {
             return;
         };
         let heard = self.patch_heard();
-        let (c, p) = (&mut self.patch, &track.lane.modular);
+        let p = shown_of(track, self.patch.home);
+        let c = &mut self.patch;
         c.heard = heard;
         if c.seen.is_none_or(|s| s.0 != self.now.track) {
             // Another track starts from a view of its whole patch.
             c.escape();
             (c.chosen, c.focus, c.at) = (vec![], None, At::Body);
+            // The track may have a patch of its own among its effects.
+            (c.home, c.mark) = (Home::Track, None);
             (c.wire, c.cable, c.panel) = (None, None, None);
             c.seen = Some((self.now.track, SETTLE));
         }
@@ -2453,6 +2796,13 @@ impl Studio {
             c.levels[i] = (c.levels[i] * 0.86).max(peak);
             c.traces[i] = trace;
         }
+        let count = p.nodes.iter().filter(|n| n.kind.pictured() > 0).count();
+        c.pictures.resize(count.min(modular::PICTURES), None);
+        for (k, old) in c.pictures.iter_mut().enumerate() {
+            let new = self.play.as_ref().and_then(|s| s.tap().picture(k));
+            // The last one stays when playback stops.
+            *old = new.or(old.take());
+        }
     }
     /// Cursor shape over the canvas, or while something on it is held.
     pub(super) fn patch_pointer(&self) -> Option<roll::Pointer> {
@@ -2463,12 +2813,14 @@ impl Studio {
         }
         Some(match (self.patch.grab(), self.patch.hover) {
             (Some(Grab::Knob(..) | Grab::Steps(_) | Grab::Amount(_)), _) => Level,
+            (Some(Grab::Point(..) | Grab::Pad(_) | Grab::Mark(_) | Grab::Size(_)), _) => Move,
             (Some(Grab::Move(_) | Grab::Pan(_)), _) => Move,
             (Some(Grab::Wire(_)), _) => Hand,
             (Some(_), _) => Arrow,
             _ if !over => return None,
             (_, Some(Spot::Knob(..) | Spot::Step(..) | Spot::Cable(_))) => Level,
             (_, Some(Spot::In(..) | Spot::Out(..))) => Hand,
+            (_, Some(Spot::Point(..) | Spot::Pad(_) | Spot::Frame(_) | Spot::Corner(_))) => Move,
             _ => Arrow,
         })
     }
@@ -2488,6 +2840,8 @@ impl Studio {
                     let v = kind.info().params[param as usize].norm(value);
                     self.take_hold(owner, address, v, Hold::Drag);
                     self.patch.written = true;
+                } else if self.patch_home() != Home::Track {
+                    // A note patch changes once the knob is let go.
                 } else if let Some(p) = self.play.as_ref().filter(|p| !p.done()) {
                     // Heard at once. The edit follows when the knob is let go.
                     p.tweak(self.now.track, node, param as usize, value)?;
@@ -2500,6 +2854,11 @@ impl Studio {
                 );
                 next.check()?;
                 self.finish_write();
+                if let Home::Notes(k) = self.patch_home() {
+                    self.patch_notes(k, label, *next)?;
+                    self.status = format!("{label} • Ctrl+Z to undo");
+                    return Ok(());
+                }
                 let track = self.now.track;
                 let base = self.now.clone();
                 self.now.session.tracks[track].lane.modular = *next;
@@ -2520,6 +2879,10 @@ impl Studio {
                 self.status = format!("Saved as {} • P lists your patches", name_of(&path));
             }
             Outcome::Listen(node, track) => {
+                ensure!(
+                    self.patch_home() == Home::Track,
+                    "Only the track's own patch can listen to other tracks"
+                );
                 ensure!(
                     !self.recording() && !self.midi_recording(),
                     "Stop recording first"
@@ -2564,6 +2927,7 @@ impl Studio {
     fn patch_with(&mut self, f: impl FnOnce(&mut Canvas, &Patch) -> Result<Outcome>) -> Result<()> {
         self.patch_area();
         let mut canvas = std::mem::take(&mut self.patch);
+        self.patch.home = canvas.home;
         let out = match self.patch_now() {
             Ok(p) => f(&mut canvas, p),
             Err(e) => Err(e),
@@ -2602,6 +2966,9 @@ impl Studio {
             }
             Part::Do(k) => c.key(p, k, false),
         })?;
+        if part == Part::Do(Key::Home) {
+            self.patch_go()?;
+        }
         self.patch_offer();
         self.patch_seed();
         Ok(())
@@ -2744,7 +3111,19 @@ impl Studio {
     }
     /// One key of the canvas, or of a list that is open on it.
     pub fn patch_key(&mut self, k: Key, repeat: bool) -> Result<()> {
+        if k == Key::Home {
+            self.release()?;
+            ensure!(
+                !self.recording() && !self.midi_recording(),
+                "Stop recording first"
+            );
+            return self.patch_go();
+        }
         if k == Key::List {
+            if self.patch_home() != Home::Track {
+                // The rows are for the track's own patch.
+                self.patch_show(Home::Track);
+            }
             // What was under the pointer leaves with the old page.
             self.hover = None;
             if self.patch.list {

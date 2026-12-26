@@ -4,6 +4,9 @@
 use super::*;
 use sdl2::keyboard::{Keycode as K, Mod};
 
+#[path = "patch/marks_tests.rs"]
+mod marks;
+
 /// What a key does on the canvas, or in a list that is open on it.
 fn patch_key(k: K, m: Mod, typing: bool) -> Option<Key> {
     let here = match typing {
@@ -177,9 +180,31 @@ fn every_part_of_every_module_can_be_hit() {
                     assert_eq!(find(at), Spot::Step(0, i as u8));
                 }
             }
+            if let Some(a) = s.curve {
+                assert!(inside(&a));
+                match kind.drawn() {
+                    None => assert_eq!(find(d.on(0, a.x + 20., a.y + 20.)), Spot::Pad(0)),
+                    Some(from) => {
+                        let c = modular::curve::Curve::new(&d.p.nodes[0].params[from..]);
+                        for k in 0..c.count() {
+                            let q = c.place(k);
+                            // The last pixel belongs to what lies beside it.
+                            let x = a.x + (a.w * q.0).clamp(1., a.w - 2.);
+                            let y = a.y + (a.h * (0.5 - q.1 / 2.)).clamp(1., a.h - 2.);
+                            assert_eq!(find(d.on(0, x, y)), Spot::Point(0, k as u8), "{kind:?}");
+                        }
+                    }
+                }
+            }
             assert_eq!(find(d.on(0, -30., -20.)), Spot::Empty);
         }
-        assert!(kind.sequence() || shape(kind).knobs.len() == kind.info().params.len());
+        // Knobs, steps and points together are all of its settings.
+        let rest = match kind.drawn() {
+            _ if kind.sequence() => STEPS,
+            Some(_) => modular::POINTS * POINT,
+            None => 0,
+        };
+        assert_eq!(shape(kind).knobs.len() + rest, kind.info().params.len());
     }
 }
 
@@ -630,7 +655,7 @@ fn lists_narrow_down_to_what_was_typed() {
     assert!(count(&d) >= 20);
     d.c.popup.as_mut().unwrap().text.clear();
     d.type_in("phaser");
-    assert_eq!(first(&d).as_deref(), Some("All-pass"));
+    assert_eq!(first(&d).as_deref(), Some("Phaser"));
     d.type_in("zzz");
     assert_eq!(count(&d), 0);
     assert!(d.fails(Key::Accept(false)).contains("Nothing matches"));
@@ -650,9 +675,9 @@ fn lists_narrow_down_to_what_was_typed() {
     let a = d.c.popup.as_ref().unwrap().area;
     assert!(d
         .c
-        .popup_press(a.x + 20., a.y + Popup::HEAD + Popup::LINE * 2.5));
+        .popup_press(a.x + 180., a.y + Popup::HEAD + Popup::LINE * 2.5));
     assert_eq!(d.c.popup.as_ref().unwrap().pick, 2);
-    assert!(!d.c.popup_press(a.x + 20., a.y + 5.) && d.c.popup.is_some());
+    assert!(!d.c.popup_press(a.x + 180., a.y + 5.) && d.c.popup.is_some());
     d.c.popup_wheel(-2.);
     assert_eq!(d.c.popup.as_ref().unwrap().top, 6);
     assert!(!d.c.popup_press(a.x - 5., a.y) && d.c.popup.is_none());
@@ -816,9 +841,10 @@ fn canvas_keys_leave_transport_file_and_page_keys_alone() {
         assert_eq!(patch_key(k, m, false), Some(want), "{k} with {m:?}");
     }
     // Letters are text while a list is open.
-    for k in [K::A, K::P, K::SPACE, K::NUM_0, K::MINUS, K::LEFT] {
+    for k in [K::A, K::P, K::SPACE, K::NUM_0, K::MINUS] {
         assert_eq!(patch_key(k, none, true), None);
     }
+    assert_eq!(patch_key(K::LEFT, none, true), Some(Key::Family(-1)));
     assert_eq!(patch_key(K::DOWN, none, true), Some(Key::Pick(1)));
     assert_eq!(patch_key(K::RETURN, shift, true), Some(Key::Accept(true)));
 }

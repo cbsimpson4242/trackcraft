@@ -201,6 +201,17 @@ impl Studio {
         })
     }
 
+    /// Change the note effects of the selected track.
+    pub(in crate::studio) fn midi_fx(
+        &mut self,
+        status: &str,
+        change: impl FnOnce(&mut Chain),
+    ) -> Result<()> {
+        let mut chain = self.fx_notes()?;
+        change(&mut chain);
+        self.fx_apply(status, chain)
+    }
+
     pub(super) fn fx_tools(&self, page: Page) -> Vec<Tool> {
         let e = &self.midi.fx;
         let chain = self.fx_chain();
@@ -266,7 +277,9 @@ impl Studio {
                 for i in 0..BANK {
                     let k = bank * BANK + i;
                     let group = if i < 4 { "Settings" } else { "More settings" };
+                    let canvas = device.is_some_and(|d| d.patch.is_some()) && i == 0;
                     out.push(match (device, specs.get(k)) {
+                        _ if canvas => tool(group, "Open patch", "Canvas", false),
                         (Some(d), Some(s)) => {
                             tool(group, s.name, s.show(d.get(k)), d.get(k) != s.default)
                         }
@@ -559,7 +572,14 @@ impl Studio {
                 format!("Moved to place {} of {count}", to + 1)
             }
             6 => {
-                e.bank = cycle(e.bank, specs.len().div_ceil(BANK), d);
+                e.bank = cycle(e.bank, specs.len().div_ceil(BANK).max(1), d);
+                return Ok(());
+            }
+            8 if device.patch.is_some() => {
+                // Its settings are on the canvas.
+                self.action(Action::Tab(Tab::Tools(11)))?;
+                self.patch_show(patch::Home::Notes(at));
+                self.status = "Y goes back to the track's own patch".into();
                 return Ok(());
             }
             7 => {
@@ -570,7 +590,7 @@ impl Studio {
                 "Device reset".into()
             }
             _ => {
-                let k = e.bank.min(specs.len().div_ceil(BANK) - 1) * BANK + i - 8;
+                let k = e.bank.min(specs.len().div_ceil(BANK).max(1) - 1) * BANK + i - 8;
                 let Some(spec) = specs.get(k) else {
                     return Ok(());
                 };
