@@ -331,6 +331,7 @@ fn run() -> Result<()> {
                 | Action::Strip(mixer::Part::Master),
             ) => 0,
             Some(Action::Grid(studio::launch::Part::Area)) => 0,
+            Some(Action::Sampler(part)) => part.pointer(),
             Some(Action::Overlay(bridge::Spot::Backdrop | bridge::Spot::Panel)) => 0,
             Some(_) => 1,
             None => 0,
@@ -406,6 +407,7 @@ mod pixel_tests {
     };
 
     mod modulators;
+    mod sampler;
 
     #[test]
     fn input_and_rendering_agree_across_display_densities() {

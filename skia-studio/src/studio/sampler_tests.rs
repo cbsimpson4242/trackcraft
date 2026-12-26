@@ -1,0 +1,567 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The pages of the sampler and the pad mixer, by keys and by pointer.
+use super::*;
+use crate::{audio::instruments::pad_place, bridge::Hit};
+use std::f64::consts::TAU;
+
+fn patch(a: &Studio) -> &Patch {
+    let t = &a.now.session.tracks[a.now.track];
+    t.lane.sequence.as_ref().unwrap().patch.as_ref().unwrap()
+}
+fn studio(kind: Kind) -> Result<Studio> {
+    let mut a = Studio::new(None)?;
+    a.midi_tool(0, 1)?;
+    while a.now.session.tracks[a.now.track]
+        .sequence()?
+        .patch
+        .is_none_or(|p| p.kind != kind)
+    {
+        a.inst_next(1)?;
+    }
+    a.midi.roll.audition = false;
+    a.open_instrument()?;
+    Ok(a)
+}
+fn open(a: &mut Studio, page: Page) {
+    let all = Page::all(patch(a).kind);
+    a.midi.inst.page = all.iter().position(|p| *p == page).unwrap();
+}
+fn finish(a: &mut Studio) -> Result<()> {
+    while a.midi.inst.loading() {
+        a.inst_tick()?;
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Ok(())
+}
+fn control(a: &mut Studio, label: &str, d: i32) -> Result<()> {
+    let tools = a.midi_tools();
+    let i = tools.iter().position(|t| t.label == label);
+    a.midi_tool(i.unwrap_or_else(|| panic!("no {label}")), d)
+}
+fn value(a: &Studio, label: &str) -> String {
+    let tools = a.midi_tools();
+    let t = tools.into_iter().find(|t| t.label == label);
+    t.unwrap_or_else(|| panic!("no {label}")).value
+}
+fn file(dir: &Path, name: &str, frames: &[f32]) -> Result<PathBuf> {
+    let path = dir.join(name);
+    std::fs::copy(&bank::keep(frames)?.path, &path)?;
+    Ok(path)
+}
+fn tone(key: f64, frames: usize) -> Vec<f32> {
+    let f = analysis::hertz(key);
+    let at = |i: usize| (TAU * f * i as f64 / RATE as f64).sin() as f32 * 0.4;
+    (0..frames).flat_map(|i| [at(i); 2]).collect()
+}
+/// Hits at every half second, two seconds in all.
+fn loop_of_hits() -> Vec<f32> {
+    let mut n = crate::audio::instruments::dsp::Noise::new(3);
+    (0..96_000)
+        .flat_map(|i| [n.white() * 0.6 * (-((i % 24_000) as f32) / 1_500.).exp(); 2])
+        .collect()
+}
+/// A picture of this part, a hundred wide for each octave or tenth.
+fn place(a: &mut Studio, part: Part, x: f32, y: f32, w: f32, h: f32) {
+    let action = Action::Sampler(part);
+    a.hits.push(Hit { action, x, y, w, h });
+}
+
+#[test]
+fn samples_that_are_dropped_together_are_laid_out_by_what_is_heard() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = studio(Kind::Sampler)?;
+    let files = [(50.1, "one.wav"), (57., "two.wav"), (62.8, "three.wav")]
+        .map(|(key, name)| file(dir.path(), name, &tone(key, 24_000)));
+    let undo = a.undo.len();
+    for f in files {
+        a.offer(&f?)?;
+    }
+    finish(&mut a)?;
+    assert_eq!(a.undo.len(), undo + 1, "one drop is one step");
+    let mut zones: Vec<_> = patch(&a).zones.iter().map(|z| (z.root, z.cents)).collect();
+    zones.sort_unstable();
+    let roots: Vec<u8> = zones.iter().map(|z| z.0).collect();
+    assert_eq!(roots, [50, 57, 63]);
+    for ((_, cents), want) in zones.iter().zip([-10, 0, 20]) {
+        assert!((cents - want).abs() <= 2, "{cents} is not {want}");
+    }
+    // Every key plays the nearest one.
+    let z = &patch(&a).zones;
+    assert!((0..128).all(|k| z.iter().filter(|z| z.holds(k, 64)).count() == 1));
+    assert!(a.status.contains("Pitch found in 3"), "{}", a.status);
+    a.action(Undo)?;
+    assert!(patch(&a).zones.is_empty());
+    // One alone says what it is, and how sure that is.
+    a.offer(&file(dir.path(), "bell.wav", &tone(69., 24_000))?)?;
+    finish(&mut a)?;
+    assert!(a.status.contains("Pitch A4"), "{}", a.status);
+    assert_eq!((patch(&a).zones[0].low, patch(&a).zones[0].high), (0, 127));
+    // Names count more than what is heard, but for the cents.
+    a.action(Undo)?;
+    a.offer(&file(dir.path(), "bell C3.wav", &tone(60.2, 24_000))?)?;
+    finish(&mut a)?;
+    let z = &patch(&a).zones[0];
+    assert!(
+        z.root == 48 && (z.cents + 20).abs() <= 2,
+        "{} {}",
+        z.root,
+        z.cents
+    );
+    // Files for pads fill one after the other.
+    let mut a = studio(Kind::Drums)?;
+    for name in ["one.wav", "two.wav", "three.wav"] {
+        a.offer(&dir.path().join(name))?;
+    }
+    finish(&mut a)?;
+    let names: Vec<_> = (0..3).map(|i| patch(&a).pad_name(i).unwrap()).collect();
+    assert_eq!(names, ["one", "two", "three"]);
+    Ok(())
+}
+
+#[test]
+fn the_zone_map_moves_and_stretches_by_keys_and_by_pointer() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = studio(Kind::Sampler)?;
+    for key in [48., 60.] {
+        let name = format!("{key}.wav");
+        a.offer(&file(dir.path(), &name, &tone(key, 24_000))?)?;
+    }
+    finish(&mut a)?;
+    open(&mut a, Page::Map);
+    a.inst_pick(0);
+    let z = |a: &Studio, i: usize| patch(a).zones[i].clone();
+    let first = z(&a, 0);
+    assert_eq!((first.low, first.high, first.root), (0, 54, 48));
+    let undo = a.undo.len();
+    for k in [
+        Key::Edge(Side::Low, 24),
+        Key::Edge(Side::High, -4),
+        Key::Shift(3),
+        Key::Edge(Side::Loud, -27),
+        Key::Lift(-10),
+        Key::Lift(5),
+        Key::Edge(Side::Soft, 9),
+    ] {
+        a.more_key(k)?;
+    }
+    let now = z(&a, 0);
+    assert_eq!((now.low, now.high, now.root), (27, 53, 51));
+    assert_eq!((now.soft, now.loud), (15, 105));
+    assert_eq!(a.undo.len(), undo + 1, "moves in a row are one step");
+    a.more_key(Key::Root(-2))?;
+    assert_eq!(z(&a, 0).root, 49);
+    // The pointer: a map of ten units for each key, and one for each velocity.
+    a.hits.clear();
+    place(&mut a, Part::Map, 0., 0., 1_280., 127.);
+    place(&mut a, Part::Zone(1), 550., 0., 730., 127.);
+    place(&mut a, Part::Edge(1, Side::Low), 545., 10., 10., 100.);
+    place(&mut a, Part::Edge(1, Side::Loud), 700., 0., 100., 8.);
+    let was = z(&a, 1);
+    assert_eq!((was.low, was.high), (55, 127));
+    let undo = a.undo.len();
+    a.press(551., 50.)?;
+    a.motion(605., 50.);
+    assert_eq!(a.inst().unwrap().patch.zones[1].low, 60, "seen at once");
+    assert_eq!(z(&a, 1).low, 55, "but the project waits");
+    a.release()?;
+    assert_eq!((z(&a, 1).low, a.undo.len()), (60, undo + 1));
+    a.press(750., 2.)?;
+    a.motion(750., 30.);
+    a.release()?;
+    assert_eq!(z(&a, 1).loud, 99);
+    a.press(900., 60.)?;
+    a.motion(700., 80.);
+    a.release()?;
+    // At the upper end it can only move down, and it keeps its size.
+    let now = z(&a, 1);
+    assert_eq!((now.low, now.high, now.root), (40, 107, 40));
+    assert_eq!((now.soft, now.loud), (1, 99));
+    a.action(Undo)?;
+    assert_eq!(z(&a, 1).low, 60);
+    a.more_key(Key::Fill)?;
+    assert_eq!((z(&a, 0).low, z(&a, 0).high, z(&a, 1).low), (0, 56, 57));
+    a.more_key(Key::Copy)?;
+    assert_eq!((patch(&a).zones.len(), a.midi.inst.zone), (3, 2));
+    a.more_key(Key::Remove)?;
+    assert_eq!(patch(&a).zones.len(), 2);
+    a.more_key(Key::Tuned)?;
+    assert_eq!((z(&a, 0).root, z(&a, 1).root, z(&a, 0).high), (48, 60, 54));
+    // Its keys work while the map is on show, and nowhere else.
+    use super::super::super::keymap::Chord;
+    a.refresh_tools(740.);
+    let press = |a: &mut Studio, k: &str| a.key(Chord::parse(k).unwrap(), false);
+    press(&mut a, "Ctrl+Right")?;
+    press(&mut a, "Shift+Up")?;
+    press(&mut a, "Page Up")?;
+    assert_eq!(a.midi.inst.zone, 0);
+    open(&mut a, Page::Zones);
+    a.refresh_tools(740.);
+    let before = patch(&a).clone();
+    press(&mut a, "Ctrl+Right")?;
+    assert_eq!(patch(&a), &before);
+    Ok(())
+}
+
+#[test]
+fn the_waveform_takes_markers_from_keys_and_from_the_pointer() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = studio(Kind::Sampler)?;
+    // One period is 480 frames, so that crossings are easy to count.
+    let x: Vec<f32> = (0..48_000)
+        .flat_map(|i| [((i as f64 + 0.5) * TAU / 480.).sin() as f32 * 0.4; 2])
+        .collect();
+    a.offer(&file(dir.path(), "a.wav", &x)?)?;
+    finish(&mut a)?;
+    open(&mut a, Page::Wave);
+    a.more_tick();
+    let z = |a: &Studio| patch(a).zones[0].clone();
+    assert!(a.inst().unwrap().sight.columns.iter().any(|c| c.1 > 0.3));
+    let go = |a: &mut Studio, n: i32| -> Result<()> { a.more_key(Key::Go(n)) };
+    go(&mut a, 10)?;
+    a.more_key(Key::Put(Mark::Start))?;
+    assert_eq!(z(&a).start, 4_800);
+    go(&mut a, 71)?;
+    a.more_key(Key::Put(Mark::End))?;
+    assert_eq!(z(&a).end % 480, 0, "{}", z(&a).end);
+    go(&mut a, -21)?;
+    a.more_key(Key::Put(Mark::LoopStart))?;
+    let (from, to) = z(&a).repeat.unwrap();
+    assert!(from % 480 == 0 && to == z(&a).end);
+    a.more_key(Key::Put(Mark::Fade))?;
+    a.more_key(Key::Pick(-1))?;
+    assert_eq!(a.midi.inst.more.mark, Mark::LoopEnd);
+    a.more_key(Key::CarryStep(-7))?;
+    assert_eq!(z(&a).repeat.unwrap().1, to - 7);
+    a.more_key(Key::Turns)?;
+    assert!(z(&a).bounce && z(&a).valid());
+    a.more_key(Key::Turns)?;
+    assert_eq!(z(&a).repeat, None);
+    // Cuts are kept in order, wherever the next one goes.
+    for at in [30_000, 12_000, 20_000] {
+        a.midi.inst.more.cursor = at;
+        a.more_key(Key::Slice)?;
+    }
+    let marks = z(&a).marks;
+    assert!(marks.len() == 3 && marks.windows(2).all(|w| w[0] < w[1]));
+    assert!(marks.iter().all(|m| m % 480 == 0));
+    assert_eq!(a.midi.inst.more.mark, Mark::Slice(1));
+    a.more_key(Key::Unslice)?;
+    assert_eq!(z(&a).marks, [marks[0], marks[2]]);
+    // Zooming keeps the cursor in view.
+    for _ in 0..6 {
+        a.more_key(Key::Zoom(1))?;
+    }
+    let (from, len) = a.inst().unwrap().sight.view;
+    assert!(len < 5_000 && (from..from + len).contains(&a.midi.inst.more.cursor));
+    a.more_tick();
+    // The pointer, over a picture that is as wide as a hundred frames each.
+    a.more_key(Key::Fit)?;
+    a.more_key(Key::Snap)?;
+    a.hits.clear();
+    place(&mut a, Part::Wave, 0., 0., 480., 100.);
+    place(&mut a, Part::Mark(Mark::Start), 46., 0., 4., 100.);
+    place(&mut a, Part::Mark(Mark::Slice(0)), 119., 0., 4., 100.);
+    a.press(48., 50.)?;
+    a.motion(60., 50.);
+    a.release()?;
+    assert_eq!(z(&a).start, 6_000);
+    a.secondary(120., 50.)?;
+    assert_eq!(z(&a).marks, [marks[2]]);
+    a.press(300., 50.)?;
+    a.release()?;
+    assert_eq!(a.midi.inst.more.cursor, 30_000);
+    assert!(a.more_wheel(300., 50., 0., 2.));
+    let (from, len) = a.inst().unwrap().sight.view;
+    assert!(len < 48_000 && from > 0);
+    // Marks never pass each other or leave the sample.
+    for k in [Key::Carry(-500), Key::Carry(500)] {
+        for _ in 0..12 {
+            a.more_key(k)?;
+            a.more_key(Key::Pick(1))?;
+            assert!(z(&a).valid());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_loop_is_cut_laid_on_keys_and_written_as_notes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = studio(Kind::Sampler)?;
+    a.offer(&file(dir.path(), "beat.wav", &loop_of_hits())?)?;
+    finish(&mut a)?;
+    open(&mut a, Page::Slices);
+    // Its beats were heard when it was loaded: four in two seconds.
+    assert_eq!(patch(&a).zones[0].beats, 4., "{}", value(&a, "Beats"));
+    assert_eq!(value(&a, "Find tempo"), "120.0 BPM");
+    control(&mut a, "Find slices", 1)?;
+    assert_eq!(value(&a, "Find slices"), "3 cuts");
+    control(&mut a, "Clear slices", 1)?;
+    control(&mut a, "Cut at", 1)?;
+    control(&mut a, "Slice length", -1)?;
+    assert_eq!(value(&a, "Slice length"), "1/8");
+    control(&mut a, "Find slices", 1)?;
+    assert_eq!(patch(&a).zones[0].marks.len(), 7);
+    let undo = a.undo.len();
+    control(&mut a, "Lay on keys", 1)?;
+    assert_eq!((patch(&a).zones.len(), a.undo.len()), (8, undo + 1));
+    let zones = &patch(&a).zones;
+    assert!(zones.iter().enumerate().all(|(i, z)| z.low == 36 + i as u8));
+    assert_eq!(a.now.session.tracks[a.now.track].bank.len(), 1);
+    // Every slice can be changed on its own, or all of them at once.
+    control(&mut a, "Each key", -1)?;
+    assert_eq!(value(&a, "Each key"), "Loop slice");
+    let zones = &patch(&a).zones;
+    assert!(zones.iter().all(|z| z.repeat == Some((z.start, z.end))));
+    control(&mut a, "Each key", -1)?;
+    assert!(patch(&a).zones.iter().all(|z| z.end == 96_000));
+    control(&mut a, "Each key", -1)?;
+    control(&mut a, "Each key", -1)?;
+    control(&mut a, "Write notes", 1)?;
+    let seq = a.now.session.tracks[a.now.track].sequence()?;
+    let notes: Vec<_> = seq.notes.iter().map(|n| (n.tick, n.key)).collect();
+    let want: Vec<_> = (0..8).map(|i| (i * 240, 36 + i as u8)).collect();
+    assert_eq!(notes, want);
+    // Together they are the loop again.
+    let t = &a.now.session.tracks[a.now.track];
+    let x = t.excerpt_frames(0, 90_000)?;
+    let y: Vec<f32> = loop_of_hits().into_iter().step_by(2).collect();
+    let gain = 10f32.powf(patch(&a).get("play.level").unwrap() / 20.);
+    let level = |x: &[f32]| (x.iter().map(|x| x * x).sum::<f32>() / x.len() as f32).sqrt();
+    for hit in 0..4 {
+        let part = hit * 24_000 + 100..hit * 24_000 + 2_000;
+        let (a, b) = (level(&x[part.clone()]), level(&y[part]) * gain);
+        assert!((a / b - 1.).abs() < 0.1, "hit {hit}: {a} against {b}");
+    }
+    Ok(())
+}
+
+#[test]
+fn one_zone_is_set_up_with_undo() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = studio(Kind::Sampler)?;
+    let held: Vec<f32> = tone(57.3, 96_000).iter().map(|x| x * 0.5).collect();
+    a.offer(&file(dir.path(), "held.wav", &held)?)?;
+    finish(&mut a)?;
+    open(&mut a, Page::Setup);
+    let z = |a: &Studio| patch(a).zones[0].clone();
+    a.zone_change(0, "", |z| {
+        (z.root, z.cents) = (20, 0);
+        Ok(())
+    })?;
+    control(&mut a, "Find pitch", 1)?;
+    assert_eq!((z(&a).root, (z(&a).cents + 30).abs() <= 2), (57, true));
+    assert!(a.status.contains("% sure"), "{}", a.status);
+    a.action(Undo)?;
+    assert_eq!(z(&a).root, 20);
+    a.action(Redo)?;
+    control(&mut a, "Normalize", 1)?;
+    assert!((z(&a).gain - 13.9).abs() < 0.11, "{}", z(&a).gain);
+    control(&mut a, "Find loop", 1)?;
+    assert!(z(&a).repeat.is_some_and(|(a, b)| b - a > 2_400));
+    for (label, d) in [
+        ("Plays as", 1i32),
+        ("Backwards", 1),
+        ("Loop after key", 1),
+        ("Starts", 1),
+        ("Low keys", 3),
+        ("High keys", 2),
+        ("Soft", 1),
+        ("Loud", 2),
+        ("Chance", 2),
+        ("Group", 1),
+        ("Cut off by", -1),
+        ("Own envelope", 1),
+        ("Attack", 2),
+        ("Hold", 3),
+        ("Decay", -1),
+        ("Sustain", -4),
+        ("Release", 1),
+    ] {
+        for _ in 0..d.unsigned_abs() {
+            control(&mut a, label, d.signum())?;
+        }
+        assert!(z(&a).valid(), "{label}");
+    }
+    let now = z(&a);
+    assert!(now.way == Way::Cycle && now.turned && now.leave && now.late);
+    assert_eq!((now.fades, now.chance), ([3, 2, 4, 8], Some((0.5, 1.))));
+    assert_eq!((now.choke, now.choked_by), (1, UNCHOKED));
+    let own = now.own.unwrap();
+    assert_eq!((own.attack, own.hold, own.sustain), (2., 3., 80.));
+    assert_eq!(value(&a, "Chance"), "2 of 2");
+    Ok(())
+}
+
+#[test]
+fn files_with_several_samples_come_and_go() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    file(dir.path(), "low.wav", &tone(48., 9_600))?;
+    file(dir.path(), "high.wav", &tone(72., 9_600))?;
+    let sfz = dir.path().join("Two tones.sfz");
+    std::fs::write(
+        &sfz,
+        "<region>sample=low.wav hikey=59 pitch_keycenter=48\n\
+         <region>sample=high.wav lokey=60 pitch_keycenter=72 lfo01_freq=3 fileg_depth=9",
+    )?;
+    let mut a = studio(Kind::Sampler)?;
+    let undo = a.undo.len();
+    a.offer(&sfz)?;
+    finish(&mut a)?;
+    let p = patch(&a);
+    assert_eq!((p.name.as_str(), p.zones.len()), ("Two tones", 2));
+    assert_eq!((a.undo.len(), a.midi.inst.zone), (undo + 1, 0));
+    assert!(a.status.contains("2 dropped"), "{}", a.status);
+    // Our own file holds the samples as well.
+    let out = dir.path().join("out");
+    a.sampler_save_in(out.clone())?;
+    finish(&mut a)?;
+    a.sampler_save_in(out.clone())?;
+    finish(&mut a)?;
+    let want = patch(&a).clone();
+    std::fs::remove_file(dir.path().join("low.wav"))?;
+    let mut b = studio(Kind::Sampler)?;
+    b.offer(&out.join("Two tones 2.tcsampler"))?;
+    finish(&mut b)?;
+    assert_eq!(patch(&b), &want);
+    // Without a sampler on show it comes on a track of its own.
+    let mut c = Studio::new(None)?;
+    let count = c.now.session.tracks.len();
+    c.offer(&out.join("Two tones.tcsampler"))?;
+    finish(&mut c)?;
+    assert_eq!(c.now.session.tracks.len(), count + 1);
+    assert_eq!(patch(&c), &want);
+    // What cannot be read says so, and leaves everything as it was.
+    let bad = dir.path().join("bad.sf2");
+    std::fs::write(&bad, b"RIFF....sfbk")?;
+    b.offer(&bad)?;
+    assert!(finish(&mut b).is_err() && !b.midi.inst.loading());
+    assert_eq!(patch(&b), &want);
+    open(&mut b, Page::Presets);
+    assert!(control(&mut b, "Program", 1).is_err());
+    Ok(())
+}
+
+#[test]
+fn the_pad_mixer_sets_levels_places_mutes_and_solos() -> Result<()> {
+    let mut a = studio(Kind::Drums)?;
+    open(&mut a, Page::Mixer);
+    let at = |a: &Studio, pad: usize, k: usize| patch(a).at(pad_place(pad, k));
+    control(&mut a, "Strip", 1)?;
+    assert_eq!((a.midi.inst.pad, value(&a, "Strip")), (1, "Pad 2".into()));
+    let level = at(&a, 1, 7);
+    control(&mut a, "Gain", 1)?;
+    control(&mut a, "Mute", 1)?;
+    control(&mut a, "Solo", 1)?;
+    control(&mut a, "Accent", 1)?;
+    control(&mut a, "Pan", -1)?;
+    assert_eq!(at(&a, 1, 7), level + 1.);
+    assert_eq!((at(&a, 1, MUTE), at(&a, 1, SOLO)), (1., 1.));
+    a.hits.clear();
+    place(&mut a, Part::Strip(4, Fader::Level), 0., 0., 20., 100.);
+    place(&mut a, Part::Strip(4, Fader::Pan), 0., 100., 20., 10.);
+    place(&mut a, Part::Strip(4, Fader::Mute), 0., 110., 20., 10.);
+    let undo = a.undo.len();
+    let was = at(&a, 4, 7);
+    a.press(10., 50.)?;
+    a.motion(10., 40.);
+    a.motion(10., 70.);
+    a.release()?;
+    assert!(at(&a, 4, 7) < was - 10. && a.undo.len() == undo + 1);
+    a.press(10., 105.)?;
+    a.motion(15., 105.);
+    a.release()?;
+    assert!(at(&a, 4, 8) > 10.);
+    a.press(10., 115.)?;
+    a.release()?;
+    assert_eq!((at(&a, 4, MUTE), a.midi.inst.pad), (1., 4));
+    a.secondary(10., 50.)?;
+    a.secondary(10., 105.)?;
+    assert_eq!((at(&a, 4, 7), at(&a, 4, 8)), (0., 0.));
+    Ok(())
+}
+
+#[test]
+fn pads_step_through_engines_and_drum_voices() -> Result<()> {
+    let mut a = studio(Kind::Drums)?;
+    open(&mut a, Page::Pads);
+    a.midi.inst.pad = 20;
+    let mut seen = vec![];
+    for _ in 0..pad_sounds() {
+        control(&mut a, "Sound", 1)?;
+        let name = value(&a, "Sound");
+        let p = patch(&a);
+        assert_eq!(p.pad_name(20).unwrap_or("Empty".into()), name);
+        for t in a.midi_tools() {
+            assert!(t.label.chars().count() <= 16 && t.value.chars().count() <= 15);
+        }
+        // Every knob that has a name turns, and those without say so.
+        if p.pad_model(20) > 0 {
+            for (i, knob) in p.pad_knobs(20).into_iter().enumerate() {
+                let before = patch(&a).at(pad_place(20, PAD_KNOBS[i]));
+                let done = a
+                    .midi_tool(14 + i, -1)
+                    .and_then(|_| a.midi_tool(14 + i, -1));
+                assert_eq!(done.is_err(), knob == "-", "{name} {knob}");
+                let after = patch(&a).at(pad_place(20, PAD_KNOBS[i]));
+                assert!(
+                    knob == "-" || before == 0. || after < before,
+                    "{name} {knob}"
+                );
+            }
+            control(&mut a, "Gain", -1)?;
+            assert!(patch(&a).at(pad_place(20, 7)) < 0.);
+            control(&mut a, "Gain", 1)?;
+        }
+        seen.push(name);
+    }
+    assert_eq!(seen.last().unwrap(), "Empty");
+    assert!(seen.contains(&"Bridge kick".into()) && seen.contains(&"Classic".into()));
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), pad_sounds());
+    // The instrument for one drum brings the usual knobs as well.
+    let mut a = studio(Kind::Drum)?;
+    let first = patch(&a).clone();
+    control(&mut a, "Sound", 1)?;
+    assert_eq!(patch(&a).alone(), first.alone() + 1);
+    let model = &percussion::MODELS[patch(&a).alone()];
+    assert_eq!(patch(&a).get("hit.decay"), Some(model.decay));
+    assert_eq!(patch(&a).get("knob.c"), Some(model.knobs[2].1));
+    a.more_tick();
+    assert!(a.inst().unwrap().sight.hit.iter().any(|x| *x > 0.3));
+    Ok(())
+}
+
+#[test]
+fn an_audio_clip_becomes_a_sampler_with_a_key_for_each_slice() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    let hits = loop_of_hits();
+    let t = session::create("Beat".into(), |w| {
+        hits.iter().try_for_each(|x| Ok(w.write_sample(*x)?))
+    })?;
+    a.add_track(t)?;
+    let count = a.now.session.tracks.len();
+    a.action(Action::Tab(crate::bridge::Tab::Notes))?;
+    for _ in 0..5_000 {
+        a.tick()?;
+        if a.wave.listened() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    a.slice_to_sampler(super::super::super::clip::Slices::Onsets)?;
+    for _ in 0..5_000 {
+        a.tick()?;
+        if a.now.session.tracks.len() > count {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(a.now.session.tracks.len(), count + 1);
+    let p = patch(&a);
+    assert_eq!((p.kind, p.zones.len()), (Kind::Sampler, 4));
+    assert_eq!(a.now.session.tracks[a.now.track].sequence()?.notes.len(), 4);
+    assert!(a.now.session.tracks[a.now.track - 1].lane.mute);
+    Ok(())
+}

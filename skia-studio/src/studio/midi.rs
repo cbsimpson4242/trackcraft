@@ -275,7 +275,10 @@ impl Studio {
     }
     /// Keep frames coming while hardware or a pending change needs attention.
     pub(super) fn midi_active(&self) -> bool {
-        self.control.ports.active() || self.midi.rebuild_at.is_some() || self.midi.inst.loading()
+        self.control.ports.active()
+            || self.midi.rebuild_at.is_some()
+            || self.midi.inst.loading()
+            || self.more_moves()
     }
 
     pub(super) fn midi_tools(&self) -> Vec<Tool> {
@@ -1136,6 +1139,10 @@ impl Studio {
                 self.release()?;
                 return self.patch_secondary(part, x, y);
             }
+            Some(Action::Sampler(part)) => {
+                self.release()?;
+                return self.more_secondary(part);
+            }
             _ => return self.adjust_at(x, y, -1),
         };
         // The left button's gesture goes on.
@@ -1404,6 +1411,9 @@ impl Studio {
     pub fn wheel(&mut self, x: f32, y: f32, across: f32, up: f32) -> Result<()> {
         if let Some(done) = self.device_wheel(x, y, across, up) {
             return done;
+        }
+        if self.more_wheel(x, y, across, up) {
+            return Ok(());
         }
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Roll(p)) if !matches!(p, Part::Do(_)) => p,

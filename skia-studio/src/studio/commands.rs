@@ -59,6 +59,9 @@ pub enum Context {
     Modulators,
     /// Knobs while a modulator is being assigned to them.
     Assigning,
+    /// The sampler's zones over keys and velocities, and the sample of one.
+    ZoneMap,
+    Sample,
     Library,
     /// Controls of one tool page.
     Sheet(Sheet),
@@ -86,6 +89,8 @@ impl Context {
             Self::Mixer => "Mixer",
             Self::Modulators => "Pages with modulators",
             Self::Assigning => "Assigning a modulator",
+            Self::ZoneMap => "Zone map",
+            Self::Sample => "Waveform of a sample",
             Self::Library => "Library list",
             Self::Sheet(s) => s.name(),
             Self::Text => "Text fields",
@@ -110,6 +115,8 @@ impl Context {
             Self::Mixer => "Open the mixer first",
             Self::Modulators => "Open a page of a device or track first",
             Self::Assigning => "Assign a modulator first",
+            Self::ZoneMap => "Open the zone map of a sampler first",
+            Self::Sample => "Open the waveform page of a sampler first",
             Self::Library => "Open the library first",
             Self::Sheet(_) => "Open its page first",
             Self::Text | Self::Chooser | Self::Modules | Self::List => "Only while typing",
@@ -315,6 +322,7 @@ fn build(r: &mut Rows) {
     launcher(r);
     curve(r);
     audio(r);
+    sampler(r);
     devices(r);
     canvas(r);
     modulators(r);
@@ -1116,6 +1124,13 @@ fn audio(r: &mut Rows) {
     r.add("audio.kit-grid", &["Alt+K"], "Drum kit from the grid", "Make a drum machine track with a pad for each grid step", W(Audio::Kit(Slices::Grid)));
     r.add("audio.kit-markers", &["Shift+K", "Alt+Shift+K"], "Drum kit from markers", "Make a drum machine track with a pad for each part between markers", W(Audio::Kit(Slices::Markers)));
 
+    r.add("audio.sampler", &["Y"], "Slice to sampler at onsets", "Make a sampler track with a key for each attack, and notes that replay the clip", Run::Call(|a| a.slice_to_sampler(Slices::Onsets)))
+        .when(|a| a.wave_refusal(Audio::Kit(Slices::Onsets)));
+    r.add("audio.sampler-grid", &["Alt+Y"], "Slice to sampler on the grid", "Make a sampler track with a key for each grid step", Run::Call(|a| a.slice_to_sampler(Slices::Grid)))
+        .when(|a| a.wave_refusal(Audio::Kit(Slices::Grid)));
+    r.add("audio.sampler-markers", &["Shift+Y"], "Slice to sampler at markers", "Make a sampler track with a key for each part between markers", Run::Call(|a| a.slice_to_sampler(Slices::Markers)))
+        .when(|a| a.wave_refusal(Audio::Kit(Slices::Markers)));
+
     r.section("Audio clip: level and pitch", here, 0);
     r.add("audio.lane-next", &["E"], "Edit warp, gain or pitch", "Choose what clicks on the waveform edit", W(Audio::Lane(1)));
     r.add("audio.lane-previous", &["Shift+E"], "Edit pitch, gain or warp", "Choose what clicks on the waveform edit, the other way", W(Audio::Lane(-1)));
@@ -1339,6 +1354,62 @@ fn instrument(r: &mut Rows) {
         .when(focused);
     r.add("instrument.lower-finely", &["Ctrl+Shift+Enter", "Ctrl+Shift+Keypad Enter"], "Lower focused control finely", "Make a small step down, like a right click with Ctrl held", Call(|a| a.fine_step(-1)))
         .when(focused);
+}
+/// Pictures of the sampler. See `sampler.rs`.
+#[rustfmt::skip]
+fn sampler(r: &mut Rows) {
+    use sampler::{Key as K, Mark, Side};
+    use Run::Call;
+    r.section("Zone map", Context::ZoneMap, 0);
+    r.add("zones.left", &["Left"], "Move zone down a key", "The root key goes along, so it sounds the same", Call(|a| a.more_key(K::Shift(-1)))).repeats();
+    r.add("zones.right", &["Right"], "Move zone up a key", "The root key goes along, so it sounds the same", Call(|a| a.more_key(K::Shift(1)))).repeats();
+    r.add("zones.up", &["Up"], "Move zone to harder notes", "Raise both velocities of the chosen zone", Call(|a| a.more_key(K::Lift(1)))).repeats();
+    r.add("zones.down", &["Down"], "Move zone to softer notes", "Lower both velocities of the chosen zone", Call(|a| a.more_key(K::Lift(-1)))).repeats();
+    r.add("zones.high-down", &["Shift+Left"], "Highest key down", "Make the zone end a key lower", Call(|a| a.more_key(K::Edge(Side::High, -1)))).repeats();
+    r.add("zones.high-up", &["Shift+Right"], "Highest key up", "Make the zone end a key higher", Call(|a| a.more_key(K::Edge(Side::High, 1)))).repeats();
+    r.add("zones.low-down", &["Ctrl+Left"], "Lowest key down", "Make the zone begin a key lower", Call(|a| a.more_key(K::Edge(Side::Low, -1)))).repeats();
+    r.add("zones.low-up", &["Ctrl+Right"], "Lowest key up", "Make the zone begin a key higher", Call(|a| a.more_key(K::Edge(Side::Low, 1)))).repeats();
+    r.add("zones.loud-up", &["Shift+Up"], "Loudest velocity up", "Let harder notes play the zone", Call(|a| a.more_key(K::Edge(Side::Loud, 1)))).repeats();
+    r.add("zones.loud-down", &["Shift+Down"], "Loudest velocity down", "Keep the hardest notes out of the zone", Call(|a| a.more_key(K::Edge(Side::Loud, -1)))).repeats();
+    r.add("zones.soft-up", &["Ctrl+Up"], "Softest velocity up", "Keep the softest notes out of the zone", Call(|a| a.more_key(K::Edge(Side::Soft, 1)))).repeats();
+    r.add("zones.soft-down", &["Ctrl+Down"], "Softest velocity down", "Let softer notes play the zone", Call(|a| a.more_key(K::Edge(Side::Soft, -1)))).repeats();
+    r.add("zones.root-down", &["Alt+Left"], "Root key down", "Play the sample a semitone higher on every key", Call(|a| a.more_key(K::Root(-1)))).repeats();
+    r.add("zones.root-up", &["Alt+Right"], "Root key up", "Play the sample a semitone lower on every key", Call(|a| a.more_key(K::Root(1)))).repeats();
+    r.add("zones.next", &["Page Down"], "Next zone", "Choose the next zone and hear it", Call(|a| a.more_key(K::Next(1)))).repeats();
+    r.add("zones.previous", &["Page Up"], "Previous zone", "Choose the zone before and hear it", Call(|a| a.more_key(K::Next(-1)))).repeats();
+    r.add("zones.copy", &["Insert"], "Double zone", "Add another zone that plays the same sample", Call(|a| a.more_key(K::Copy)));
+    r.add("zones.remove", &["Delete"], "Remove zone", "Take the chosen zone away", Call(|a| a.more_key(K::Remove)));
+    r.add("zones.fill", &["F"], "Fill gaps between zones", "Let zones reach half way to their neighbours", Call(|a| a.more_key(K::Fill)));
+    r.add("zones.pitch", &["P"], "Map zones by pitch", "Listen for the pitch of every sample, set its root key and lay the zones out", Call(|a| a.more_key(K::Tuned)));
+    r.add("zones.hear", &["H"], "Hear zone", "Play the chosen zone", Call(|a| a.more_key(K::Hear)));
+
+    r.section("Waveform of a sample", Context::Sample, 0);
+    r.add("sample.left", &["Left"], "Cursor left", "Move the cursor by a hundredth of the view", Call(|a| a.more_key(K::Go(-1)))).repeats();
+    r.add("sample.right", &["Right"], "Cursor right", "Move the cursor by a hundredth of the view", Call(|a| a.more_key(K::Go(1)))).repeats();
+    r.add("sample.frame-left", &["Shift+Left"], "Cursor left by a frame", "Move the cursor by a single frame", Call(|a| a.more_key(K::Step(-1)))).repeats();
+    r.add("sample.frame-right", &["Shift+Right"], "Cursor right by a frame", "Move the cursor by a single frame", Call(|a| a.more_key(K::Step(1)))).repeats();
+    r.add("sample.carry-left", &["Ctrl+Left"], "Move marker left", "Move the chosen marker by a hundredth of the view", Call(|a| a.more_key(K::Carry(-1)))).repeats();
+    r.add("sample.carry-right", &["Ctrl+Right"], "Move marker right", "Move the chosen marker by a hundredth of the view", Call(|a| a.more_key(K::Carry(1)))).repeats();
+    r.add("sample.carry-frame-left", &["Ctrl+Shift+Left"], "Move marker left by a frame", "Move the chosen marker by a single frame, without snapping", Call(|a| a.more_key(K::CarryStep(-1)))).repeats();
+    r.add("sample.carry-frame-right", &["Ctrl+Shift+Right"], "Move marker right by a frame", "Move the chosen marker by a single frame, without snapping", Call(|a| a.more_key(K::CarryStep(1)))).repeats();
+    r.add("sample.next-marker", &["."], "Next marker of the sample", "Choose the next marker: start, loop, end or a cut", Call(|a| a.more_key(K::Pick(1)))).repeats();
+    r.add("sample.previous-marker", &[","], "Previous marker of the sample", "Choose the marker before", Call(|a| a.more_key(K::Pick(-1)))).repeats();
+    r.add("sample.start", &["S"], "Start here", "The zone starts to play at the cursor", Call(|a| a.more_key(K::Put(Mark::Start))));
+    r.add("sample.end", &["E"], "End here", "The zone ends at the cursor", Call(|a| a.more_key(K::Put(Mark::End))));
+    r.add("sample.loop-start", &["["], "Loop from here", "The loop begins at the cursor", Call(|a| a.more_key(K::Put(Mark::LoopStart))));
+    r.add("sample.loop-end", &["]"], "Loop to here", "The loop ends at the cursor", Call(|a| a.more_key(K::Put(Mark::LoopEnd))));
+    r.add("sample.fade", &["F"], "Crossfade from here", "The end of the loop starts to blend into its beginning at the cursor", Call(|a| a.more_key(K::Put(Mark::Fade))));
+    r.add("sample.loop", &["B"], "Loop mode", "No loop, one way round, or back and forth", Call(|a| a.more_key(K::Turns)));
+    r.add("sample.find-loop", &["W"], "Find a loop", "Look for ends that fit together", Call(|a| a.more_key(K::FindLoop)));
+    r.add("sample.cut", &["C", "Insert"], "Cut the sample here", "Begin a slice at the cursor", Call(|a| a.more_key(K::Slice)));
+    r.add("sample.remove", &["Delete", "Backspace"], "Remove marker of the sample", "Take the chosen cut or the loop away", Call(|a| a.more_key(K::Unslice)));
+    r.add("sample.snap", &["X"], "Snap to zero crossings", "Move markers to where the sound crosses zero, or to any frame", Call(|a| a.more_key(K::Snap)));
+    r.add("sample.zoom-in", &["=", "Keypad +"], "Zoom into the sample", "Show less of the sample around the cursor", Call(|a| a.more_key(K::Zoom(1)))).loose(SHIFT).repeats();
+    r.add("sample.zoom-out", &["-", "Keypad -"], "Zoom out of the sample", "Show more of the sample", Call(|a| a.more_key(K::Zoom(-1)))).repeats();
+    r.add("sample.fit", &["Z"], "Show the whole sample", "Fit all of the sample in the picture", Call(|a| a.more_key(K::Fit)));
+    r.add("sample.next", &["Page Down"], "Waveform of the next zone", "Choose the next zone and hear it", Call(|a| a.more_key(K::Next(1)))).repeats();
+    r.add("sample.previous", &["Page Up"], "Waveform of the previous zone", "Choose the zone before and hear it", Call(|a| a.more_key(K::Next(-1)))).repeats();
+    r.add("sample.hear", &["H"], "Hear the sample", "Play the chosen zone", Call(|a| a.more_key(K::Hear)));
 }
 /// Every named control on a tool page is an action too. None has a key until
 /// the user gives it one.
@@ -1600,6 +1671,10 @@ impl Studio {
             _ if self.grid_ready() => Some(Context::Launcher),
             _ if self.curve_ready() => Some(Context::Curve),
             _ if self.device_ready_for_keys() => Some(Context::Device),
+            _ if self.more_shown().is_some() => match self.more_shown() {
+                Some(InstrumentPage::Map) => Some(Context::ZoneMap),
+                _ => Some(Context::Sample),
+            },
             Page::Devices => Some(Context::Devices),
             _ if self.patch_ready() => Some(Context::Canvas),
             _ => None,

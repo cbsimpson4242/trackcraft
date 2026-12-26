@@ -7,6 +7,7 @@ use crate::{
         controls::Sheet,
         device, envelope, inspector, launch, layout, mixer, modulation, patch, projects,
         roll::{self, Part},
+        sampler,
     },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +51,7 @@ pub enum Action {
     Tool(usize),
     /// A pad or zone on an instrument page.
     Cell(usize),
+    Sampler(sampler::Part), // pictures of the sampler and the pad mixer
     Record,
     Resize,
     New,
