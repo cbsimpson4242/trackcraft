@@ -2024,6 +2024,10 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         // Shape as well as colour marks an active control.
         d.rect(x + 4., y + 6., 3., h - 11., 1., HOT);
     }
+    if t.level > 0. {
+        let c = if t.level >= 1. { HOT } else { RED };
+        d.rect(x + 13., y + h - 5., (w - 23.) * t.level.min(1.), 2., 0., c);
+    }
     let (left, inner, cy) = (x + 13., w - 23., y + h / 2.);
     // Short labels lend the value their spare room.
     let share = (inner - d.measure(&t.label, 11.) - 10.).max(inner * 0.45);
@@ -2512,6 +2516,36 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         a => hint(a).into(),
     }
 }
+/// Processor load of the engine, up to `right`. Returns what is left. A mark
+/// stays at the highest load, and late blocks are counted beside it.
+fn load(d: &mut Draw<'_>, v: &View<'_>, right: f32, y: f32) -> f32 {
+    let Some(r) = v.load else { return right };
+    let open = Action::Command(commands::index("go.engine") as u16);
+    let label = match r.late {
+        0 => format!("Load {:.0}%", r.now * 100.),
+        n => format!("Load {:.0}%, {n} late", r.now * 100.),
+    };
+    // Room for three digits, so that nothing beside it moves with the load.
+    let room = d.measure(&label, 11.).max(d.measure("Load 100%", 11.));
+    let bar = 40.;
+    let x = d.px(right - room - bar - 22.);
+    let (cy, hot) = (y + FOOT / 2. + 0.5, heat(v, open));
+    let late = r.late > 0 || r.peak >= 1.;
+    let ink = if late { HOT } else { mix(DIM, TEXT, hot) };
+    d.text(x + bar + 8., cy, 11., &label, ink);
+    let (bx, by, bw, bh) = d.snap(x, y + 9., bar, 7.);
+    d.rect(bx, by, bw, bh, 0., 0x2A2A2F);
+    let full = |at: f32| at.clamp(0., 1.) * bw;
+    if r.now > 0.002 {
+        let c = if r.now >= 1. { HOT } else { RED };
+        d.rect(bx, by, full(r.now), bh, 0., c);
+    }
+    let ux = d.unit().0;
+    let mark = full(r.peak).max(ux) - ux;
+    d.rect(bx + mark, by, ux, bh, 0., if late { HOT } else { TEXT });
+    d.hit(open, x - 4., y + 1., bar + room + 16., FOOT - 1.);
+    x - 12.
+}
 fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     d.rect(0., y, w, FOOT, 0., 0x101012);
     d.rect(0., y, w, 1., 0., 0x303034);
@@ -2541,6 +2575,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     };
     d.right(bx - 12., cy, 11., &state, color);
     let right = bx - 24. - d.measure(&state, 11.);
+    let right = load(d, v, right, y);
     // Focus speaks up only while its page is showing.
     let page = matches!(v.tab, Tab::Tools(_));
     let focus = v.focus.filter(|_| page).map(Action::Tool);

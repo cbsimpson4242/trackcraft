@@ -705,6 +705,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "help.explain",
                         "automation.help",
                         "device.add-band",
+                        "go.engine",
                     ];
                     assert!(new.contains(&id(i)), "{told}");
                     continue;
@@ -1168,8 +1169,8 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     };
     use Sheet::*;
     for sheet in [
-        Session, Master, Takes, Clip, Stretch, Midi, Detail, NoteFx, Launch, Mix, Buses, Sound,
-        Time, Patch,
+        Session, Engine, Master, Takes, Clip, Stretch, Midi, Detail, NoteFx, Launch, Mix, Buses,
+        Sound, Time, Patch,
     ] {
         let mut a = fresh()?;
         a.desk.height = 740.;

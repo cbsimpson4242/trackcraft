@@ -125,7 +125,9 @@ fn run() -> Result<()> {
     let path = std::env::args_os().nth(1).map(PathBuf::from);
     let mut app = Studio::new(path.as_deref())?;
     let folder = |name| std::env::var_os(name).map(PathBuf::from);
-    app.load_keys(Keymap::place(folder("XDG_CONFIG_HOME"), folder("HOME")));
+    let keys = Keymap::place(folder("XDG_CONFIG_HOME"), folder("HOME"));
+    app.load_engine(keys.as_ref().map(|p| p.with_file_name("engine.json")));
+    app.load_keys(keys);
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
     let video = sdl.video().map_err(|e| anyhow!(e))?;
     let attrs = video.gl_attr();

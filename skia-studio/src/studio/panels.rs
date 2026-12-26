@@ -12,6 +12,7 @@ pub(super) fn tool(group: &'static str, label: &str, value: impl ToString, activ
         label: label.into(),
         value: value.to_string(),
         active,
+        level: 0.,
     }
 }
 pub(super) fn home() -> Result<PathBuf> {
@@ -67,6 +68,7 @@ impl Studio {
     pub(super) fn replace_session(&mut self, mut next: Self) {
         next.library = std::mem::take(&mut self.library);
         next.desk = std::mem::take(&mut self.desk);
+        next.engine = std::mem::take(&mut self.engine);
         next.panel.io = self.panel.io.clone();
         next.panel.output_rate = self.panel.output_rate;
         next.panel.compensation = self.panel.compensation;
@@ -380,6 +382,7 @@ impl Studio {
         let key = |id: &str| self.key_text(id);
         match page {
             0 if self.mastering.active => self.mastering_tools(),
+            0 if self.engine.open => self.engine_tools(),
             0 => vec![
                 tool("Project", "New session", key("file.new"), false),
                 tool("Project", "Open or import", key("file.browse"), false),
@@ -418,7 +421,10 @@ impl Studio {
                 tool("Timeline", "Snap", key("edit.snap"), self.snap),
                 tool("Timeline", "Loop", key("transport.loop"), self.looping),
                 tool("Timeline", "Fit", key("view.fit"), false),
-            ],
+            ]
+            .into_iter()
+            .chain(self.engine_rows("Engine"))
+            .collect(),
             1 => vec![
                 tool(
                     "Capture",
@@ -518,6 +524,7 @@ impl Studio {
         ensure!(
             !self.live.running
                 || matches!(page, 4 | 7)
+                || self.engine_control(page, i)
                 || self.armed() && self.parameter(Tool(i)).is_some(),
             "Stop the performance before editing"
         );
@@ -543,6 +550,8 @@ impl Studio {
         }
         match (page, i) {
             (0, k) if self.mastering.active => self.mastering_tool(k, d)?,
+            (0, k) if self.engine.open => self.engine_tool(k, d)?,
+            (0, k) if k >= engine::FIRST => self.engine_row(k - engine::FIRST, d)?,
             (0, 3) if d < 0 => self.open_mastering()?,
             (0, 4) if d > 0 => self.library_open(0)?,
             (1, 8) => {

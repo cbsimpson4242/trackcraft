@@ -20,6 +20,8 @@ pub mod controls;
 mod edit;
 #[path = "studio/elastic.rs"]
 mod elastic;
+#[path = "studio/engine.rs"]
+mod engine;
 #[path = "studio/envelope.rs"]
 pub mod envelope;
 #[path = "studio/keymap.rs"]
@@ -163,6 +165,7 @@ struct Bounce {
 }
 pub struct Studio {
     desk: commands::Desk,
+    engine: engine::Engine,
     bounce: Option<Bounce>,
     envelope: envelope::Editor,
     panel: Panel,
@@ -248,6 +251,7 @@ impl Studio {
         let count = session.tracks.len();
         Self {
             desk: Default::default(),
+            engine: Default::default(),
             envelope: Default::default(),
             panel: Panel::default(),
             midi: Default::default(),
@@ -307,6 +311,7 @@ impl Studio {
             roll: &self.midi.roll,
             wave: &self.wave,
             instrument: self.inst(),
+            load: self.load_shown(),
             recording: self.recording() || self.midi_recording() || self.live.taping(),
             input_peak: self.panel.peak,
             dock_height: self.dock_want(),
@@ -402,6 +407,7 @@ impl Studio {
                 path.file_name().unwrap().to_string_lossy()
             );
         }
+        self.engine_tick();
         self.library_tick()?;
         self.mastering_tick()?;
         let decay = (-5.0 * self.meter_time.elapsed().as_secs_f32()).exp();
@@ -1078,6 +1084,7 @@ impl Studio {
                 self.envelope.leave();
                 self.elastic.active = false;
                 self.mastering.active = false;
+                self.engine.open = false;
                 self.routes = false;
                 self.midi.close_fx();
                 // What was under the pointer may have left with the old page.

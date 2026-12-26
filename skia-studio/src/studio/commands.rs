@@ -270,6 +270,7 @@ impl Rows {
 }
 fn build(r: &mut Rows) {
     transport(r);
+    engine(r);
     files(r);
     editing(r);
     tracks(r);
@@ -297,6 +298,17 @@ fn transport(r: &mut Rows) {
     r.add("transport.stop", &["Home"], "Stop and rewind", "Stop and return to the start of the song", Do(Stop));
     r.add("transport.record", &["R"], "Record audio", "Start or finish a take on new tracks", Do(Record));
     r.add("transport.loop", &["L"], "Loop", "Repeat the arrangement while playing", Do(Loop));
+}
+#[rustfmt::skip]
+fn engine(r: &mut Rows) {
+    use Run::Call;
+    r.section("Engine", Context::Global, 0);
+    r.add("go.engine", &["Ctrl+Shift+F1"], "Go to engine load", "How hard the processor works, and which tracks and buses that goes to", Call(Studio::open_engine))
+        .when(|a| a.capturing().then_some(TAKING));
+    r.add("engine.more-cores", &[], "Mix on more cores", "Share the mix between more processor cores. Playback goes on", Call(|a| a.step_cores(1)));
+    r.add("engine.fewer-cores", &[], "Mix on fewer cores", "Leave more of the processor to other programs. Playback goes on", Call(|a| a.step_cores(-1)));
+    r.add("engine.auto-cores", &[], "Choose cores automatically", "Mix on every processor core but one", Call(Studio::auto_cores));
+    r.add("engine.reset", &[], "Reset peak load", "Forget the highest load and the count of late blocks", Call(Studio::forget_load));
 }
 #[rustfmt::skip]
 fn files(r: &mut Rows) {
@@ -928,7 +940,7 @@ fn page_controls(r: &mut Rows) {
     // The library's own category continues here.
     let mut all: Vec<_> = controls::all().collect();
     let place = |c: &controls::Control| {
-        let own = c.sheet == Sheet::Instrument;
+        let own = matches!(c.sheet, Sheet::Instrument | Sheet::Engine);
         (c.sheet != Sheet::Library, c.sheet.page(), own)
     };
     all.sort_by_key(place);
@@ -946,6 +958,7 @@ fn page_controls(r: &mut Rows) {
         let category = match c.sheet {
             Sheet::Library => "Library",
             Sheet::Instrument => INSTRUMENT,
+            Sheet::Engine => "Engine page",
             s => match s.page() {
                 0 => "Session page",
                 1 => "Takes page",
@@ -1108,6 +1121,7 @@ impl Studio {
             0 if self.panel.browser.is_some() => Sheet::Files,
             0 if self.library_active() => Sheet::Library,
             0 if self.mastering.active => Sheet::Master,
+            0 if self.engine.open => Sheet::Engine,
             0 => Sheet::Session,
             1 => Sheet::Takes,
             2 if self.elastic.active => Sheet::Stretch,
@@ -1519,6 +1533,7 @@ impl Studio {
             Sheet::Files => self.action(Browse)?,
             Sheet::Library => self.library_open(0)?,
             Sheet::Master => self.open_mastering()?,
+            Sheet::Engine => self.open_engine()?,
             Sheet::NoteFx => self.open_note_effects()?,
             Sheet::Instrument => self.open_instrument()?,
             Sheet::Buses => self.open_routing()?,
