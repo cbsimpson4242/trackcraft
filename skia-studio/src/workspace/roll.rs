@@ -3,8 +3,8 @@
 //! its `Frame` with this module, so what is drawn is exactly what can be grabbed.
 use super::*;
 use crate::{
-    session::{expression::Lane, PPQ},
-    studio::roll::{level, place, plural, Area, Frame, Key, Part, Roll, Way, Zone},
+    session::{expression::Lane, key::note_name, PPQ},
+    studio::roll::{level, place, plural, tools::Act, Area, Frame, Key, Part, Roll, Way, Zone},
 };
 
 const GUTTER: f32 = 52.;
@@ -15,7 +15,8 @@ const THUMB: f32 = 9.;
 const CLOSE: f64 = 6.;
 
 /// Key list, shown over the notes. Keys come from the registry.
-const KEYS: [Line; 48] = [
+const KEYS: [Line; 49] = [
+    (&["notes.tools"], "Note tools"),
     (
         &["notes.left", "notes.right", "notes.up", "notes.down"],
         "Move the note cursor",
@@ -185,9 +186,15 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     let c = hue(v, i);
     let x = 12. + GUTTER;
-    let gw = (w - x - THUMB - PANE - 34.).max(60.);
+    let side = if roll.tools.open {
+        notetools::WIDTH
+    } else {
+        PANE
+    };
+    let gw = (w - x - THUMB - side - 34.).max(60.);
     let foot = y + h - 6. - THUMB;
-    let lane_h = (h * 0.21).clamp(30., 72.);
+    let lifts = roll.tools.release;
+    let lane_h = (h * if lifts { 0.16 } else { 0.21 }).clamp(30., 72.);
     // The expression lane takes its room from the notes.
     let feel = roll.feel.lane.map(|_| {
         let h = (h * 0.27).clamp(40., 110.);
@@ -198,9 +205,15 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             h,
         }
     });
-    let lane = Area {
+    let release = lifts.then(|| Area {
         x,
         y: feel.map_or(foot, |a| a.y) - 3. - lane_h,
+        w: gw,
+        h: lane_h,
+    });
+    let lane = Area {
+        x,
+        y: release.or(feel).map_or(foot, |a| a.y) - 3. - lane_h,
         w: gw,
         h: lane_h,
     };
@@ -225,8 +238,14 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let root = root.filter(|_| kind == Instrument::Sampler).map(|s| s.root);
 
     rows(d, roll, &f, c, drums, root);
+    notetools::ghosts(d, v, &f);
     notes(d, roll, &f, c, drums);
+    notetools::plans(d, roll, &f, c);
     velocities(d, roll, &f, lane, c, v.playing);
+    if let Some(a) = release {
+        notetools::releases(d, roll, &f, a, c);
+        put(d, Part::Release, a);
+    }
     if let Some(a) = feel {
         expression(d, roll, &f, a, c, v.playing);
     }
@@ -296,6 +315,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let (a, b) = roll.time_thumb();
     thumb(d, v, Part::TimeBar, time, (a as f32, b as f32));
     thumb(d, v, Part::PitchBar, pitch, roll.pitch_thumb(grid));
+    if roll.tools.open {
+        notetools::page(d, v, (w - 14. - side, y, side, h));
+        return;
+    }
     pane(d, v, t, kind, root, (w - 14. - PANE, y, PANE, h));
 }
 
@@ -369,7 +392,8 @@ fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Opt
     let (from, to) = roll.window.map_or((a.x, end), |(p, q)| (f.x(p), f.x(q)));
     let (from, to) = (from.clamp(a.x, end), to.clamp(a.x, end));
     let pointed = roll.point.map(|p| p.1 as i32);
-    for key in f.keys() {
+    let spans = notetools::spans(roll, f, end);
+    for key in f.lines() {
         let sharp = NAMES[key as usize % 12].contains('#');
         let mut base = if sharp && !drums { 0x141416 } else { 0x1E1E21 };
         if root == Some(key as u8) {
@@ -380,8 +404,12 @@ fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Opt
         }
         let y = f.y(key);
         for (l, r, lit) in [(a.x, from, false), (from, to, true), (to, end, false)] {
-            let base = if lit { base } else { mix(base, 0, 0.42) };
-            d.rect(l, y, r - l, f.row, 0., base);
+            for (p, q, tonal) in &spans {
+                let (l, r) = (l.max(*p), r.min(*q));
+                let base = tonal.map_or(base, |k| notetools::face(k, key));
+                let base = if lit { base } else { mix(base, 0, 0.42) };
+                d.rect(l, y, r - l, f.row, 0., base);
+            }
         }
         // Octaves are always marked. Other rows need room for a rule.
         if key % 12 == 0 || f.row >= 10. {
@@ -394,6 +422,7 @@ fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Opt
         d.rect(x, a.y, 1., a.h, 0., line_ink(tick));
     });
     guides(d, roll, f);
+    notetools::changes(d, roll, f);
     let close = f.x(roll.ticks() as f64);
     if close <= a.x + a.w {
         d.rect(close, a.y, 2. * ux, a.h, 0., MID);
@@ -420,14 +449,18 @@ fn notes(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool) {
             let n = roll.shown(i);
             if seen(&n) {
                 let zone = hover.filter(|h| h.0 == i).map(|h| h.1);
-                note(d, f, &n, c, drums, on, zone);
+                match f.drums {
+                    true => notetools::hit(d, f, &n, c, on, zone.is_some()),
+                    false => note(d, f, &n, notetools::named(roll, &n), c, drums, on, zone),
+                }
+                notetools::touched(d, roll, f, i, &n);
             }
         }
     }
     if let Some(n) = roll.ghost() {
-        note(d, f, &n, c, drums, true, None);
+        note(d, f, &n, notetools::named(roll, &n), c, drums, true, None);
     }
-    if f.row >= 8. {
+    if f.row >= 8. && !f.drums {
         for i in 0..roll.notes().len() {
             let n = roll.shown(i);
             if seen(&n) {
@@ -567,7 +600,17 @@ fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
     }
     d.restore();
 }
-fn note(d: &mut Draw<'_>, f: &Frame, n: &Note, c: u32, drums: bool, on: bool, zone: Option<Zone>) {
+#[allow(clippy::too_many_arguments)]
+fn note(
+    d: &mut Draw<'_>,
+    f: &Frame,
+    n: &Note,
+    mut name: String,
+    c: u32,
+    drums: bool,
+    on: bool,
+    zone: Option<Zone>,
+) {
     let (ux, uy) = d.unit();
     let (x, w) = f.bar(n);
     let left = d.px(x);
@@ -651,7 +694,6 @@ fn note(d: &mut Draw<'_>, f: &Frame, n: &Note, c: u32, drums: bool, on: bool, zo
         room -= size + 3.;
     }
     if h >= 11. && w >= 34. {
-        let mut name = key_name(n.key);
         if marked {
             let full = format!("{name}  {}", n.ops.summary());
             if d.measure(&full, 9.) <= room {
@@ -795,7 +837,8 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
     d.clip(12., a.y, w, a.h);
     let sounding = v.roll.sounding().map(i32::from);
     let pointed = v.roll.point.map(|p| p.1 as i32);
-    for key in f.keys() {
+    let tonal = v.roll.key_in_view().filter(|_| !drums);
+    for key in f.lines() {
         let y = f.y(key);
         let top = d.py(y);
         let h = (d.py(y + f.row) - top - if f.row >= 8. { uy } else { 0. }).max(uy);
@@ -807,6 +850,9 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
             (_, _, true) => 0x3A3A3F,
             _ => 0xD6D6D3,
         };
+        if v.roll.tools.shade && tonal.is_some_and(|k| k.is_root(key)) {
+            face = mix(face, HOT, 0.75);
+        }
         if lit {
             face = mix(c, 0xFFFFFF, 0.35);
         } else if pointed == Some(key) {
@@ -827,17 +873,23 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
         let mid = y + f.row / 2.;
         let track = current(v).filter(|_| drums);
         let named = track.and_then(|(_, t)| hit_name(t, key as u8));
-        let label = named.map_or_else(|| key_name(key as u8), String::from);
+        let label = named.map_or_else(|| note_name(key as u8, tonal), String::from);
         if sharp && !drums {
             d.text(15., mid, 9., &label, ink_on(face));
         } else {
-            let label = fit(d, &label, 9., w - 6.);
-            d.right(12. + w - 3., mid, 9., &label, ink_on(face));
+            let spare = if f.drums { 18. } else { 6. };
+            let label = fit(d, &label, 9., w - spare);
+            d.right(12. + w - spare + 3., mid, 9., &label, ink_on(face));
+        }
+    }
+    let area = Area { x: 12., w, ..a };
+    put(d, Part::Keys, area);
+    if f.drums {
+        for key in f.lines() {
+            notetools::row_mute(d, v, f, key as u8, 12. + w);
         }
     }
     d.restore();
-    let area = Area { x: 12., w, ..a };
-    put(d, Part::Keys, area);
 }
 
 fn heading(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
@@ -946,7 +998,10 @@ fn pane(
     lines.push(("Selected", format!("{count} of {total}")));
     if let Some(i) = roll.first() {
         let n = roll.shown(i);
-        lines.push(("Key", key_name(n.key)));
+        lines.push(("Key", notetools::named(roll, &n)));
+        if let Some(chord) = roll.chord_name(v.playing).filter(|_| count > 1) {
+            lines.push(("Chord", chord));
+        }
         if !n.ops.is_default() {
             lines.push(("Plays", n.ops.summary()));
         }
@@ -965,7 +1020,14 @@ fn pane(
         lines.push(("Velocity", loud));
     } else {
         let (tick, key) = roll.cursor;
-        lines.push(("Cursor", format!("{} {}", key_name(key), place(tick))));
+        let name = note_name(key, roll.key_at(tick));
+        lines.push(("Cursor", format!("{name} {}", place(tick))));
+        if let Some(chord) = roll.chord_name(v.playing) {
+            lines.push(("Chord", chord));
+        }
+        if let Some(k) = roll.tools.here {
+            lines.push(("Key", k.label()));
+        }
         lines.push((
             "Plays",
             match kind {
@@ -990,7 +1052,7 @@ fn pane(
     }
     // Controls always stay. A short panel drops the last details.
     let (kh, gap) = if h < 240. { (18., 3.) } else { (22., 4.) };
-    let foot = y + h - 6. - 4. * kh - 3. * gap;
+    let foot = y + h - 6. - 5. * kh - 4. * gap;
     let step = 17.;
     let mut ry = y + 22. + step / 2.;
     for (label, value) in &lines {
@@ -1041,6 +1103,17 @@ fn pane(
     let help = Action::Roll(Part::Do(Key::Help));
     let label = format!("Keys  {}", key_of(v, help));
     control(Key::Help, x, 3., label.trim_end(), false);
+    // The page of note tools, across both columns.
+    let tools = Action::Roll(Part::Do(Key::Desk(Act::Open, 1)));
+    let on = notetools::state(roll);
+    let ty = foot + 4. * (kh + gap);
+    let lit = mix(TINT, RED, 0.17);
+    key(d, x, ty, w, kh, on.is_some(), lit, heat(v, tools));
+    let label = format!("{}  {}", on.unwrap_or("Note tools"), key_of(v, tools));
+    let label = fit(d, label.trim_end(), 11., w - 8.);
+    let ink = if on.is_some() { HOT } else { TEXT };
+    d.center(x + w / 2., ty + kh / 2., 11., &label, ink);
+    d.hit(tools, x, ty, w, kh);
     let (a, y) = (Action::Tab(Tab::Tools(MIDI)), foot + 3. * (kh + gap));
     key(d, right, y, half, kh, false, 0, heat(v, a));
     let label = format!("MIDI  {}", key_of(v, a));
@@ -1110,9 +1183,9 @@ pub(super) fn key_list(
 /// Status line text for the part under the pointer or in use.
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let roll = v.roll;
-    let name = |key: u8| match current(v).and_then(|(_, t)| hit_name(t, key)) {
-        Some(n) => format!("{} {n}", key_name(key)),
-        None => key_name(key),
+    let name = |key: u8, tick: u32| match current(v).and_then(|(_, t)| hit_name(t, key)) {
+        Some(n) => format!("{} {n}", note_name(key, roll.key_at(tick))),
+        None => note_name(key, roll.key_at(tick)),
     };
     let tell = |n: Note| {
         let ops = match n.ops.summary() {
@@ -1121,26 +1194,32 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         };
         format!(
             "{} at {}, length {}, velocity {}{ops}",
-            name(n.key),
+            name(n.key, n.tick),
             place(n.tick),
             length(n.len),
             n.velocity
         )
     };
     match part {
-        Part::Grid | Part::Keyboard | Part::Velocity if roll.holding() => match roll.focus() {
-            Some(n) => tell(n),
-            None => format!("{} selected", plural(roll.count())),
-        },
+        Part::Grid | Part::Keyboard | Part::Velocity | Part::Release if roll.holding() => {
+            match roll.focus() {
+                Some(n) => tell(n),
+                None => format!("{} selected", plural(roll.count())),
+            }
+        }
         Part::Grid => match (roll.focus(), roll.point) {
             (Some(n), _) => format!("{}: drag, or right-click to delete", tell(n)),
             (_, Some((tick, key))) => {
                 let verb = if roll.select { "select" } else { "draw" };
-                format!("{} at {}: drag to {verb}", name(key), place(tick))
+                format!("{} at {}: drag to {verb}", name(key, tick), place(tick))
             }
             _ => String::new(),
         },
         Part::Velocity => "Drag a bar, or drag across bars for a ramp".into(),
+        Part::Release => "How fast keys come up. Drag a bar, or drag across bars".into(),
+        Part::Panel => "Note tools".into(),
+        Part::Tools(_) => "Show this page of tools".into(),
+        Part::RowMute(key) => format!("Mute {}, or bring it back", name(key, 0)),
         Part::Feel => match roll.feel_says().filter(|_| roll.holding()) {
             Some(says) => says,
             None => {
@@ -1148,7 +1227,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             }
         },
         Part::Keys => match roll.point {
-            Some((_, key)) => format!("Hear {}", name(key)),
+            Some((tick, key)) => format!("Hear {}", name(key, tick)),
             None => "Hear this key".into(),
         },
         Part::Ruler => "Click or drag to move the playhead".into(),
@@ -1164,6 +1243,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             Key::Operators => "Chance, repeats and conditions of the selected notes",
             Key::Effects => "Arpeggiator, chords, echo and other note effects",
             Key::Feel(_) => "Next expression lane, right-click for the one before",
+            Key::Desk(act, way) => return notetools::describe(roll, act, way),
             _ => "Use this control",
         }
         .into(),

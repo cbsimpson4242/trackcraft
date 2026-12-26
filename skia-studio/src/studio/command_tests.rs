@@ -728,6 +728,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "file.exchange",
                         "go.engine",
                         "go.modulators",
+                        "notes.tools",
                     ];
                     let feel = [
                         "notes.lane-",

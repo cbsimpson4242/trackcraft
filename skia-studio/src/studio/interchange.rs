@@ -112,6 +112,8 @@ struct Added {
     time: Option<(u32, u8, Vec<Marker>)>,
     /// Named places of MIDI files.
     cues: Vec<session::range::Flag>,
+    /// Its key signatures, which belong to that tempo map.
+    tonal: Box<session::key::Tonal>,
     /// Loops with their length in beats, by their audio.
     loops: Vec<(Arc<session::Media>, f64)>,
     fitted: usize,
@@ -242,6 +244,9 @@ fn import(s: &Session, files: &[PathBuf], set: Settings, shared: &Shared) -> Res
             music.map(|m| {
                 out.cues.extend(m.cues);
                 out.tracks.extend(m.tracks);
+                if m.time.is_some() {
+                    out.tonal = m.tonal;
+                }
                 out.time = m.time.or(out.time.take());
                 for (fate, text) in m.report.0 {
                     out.report.0.push((fate, format!("{name}: {text}")));
@@ -660,10 +665,14 @@ impl Studio {
                 .count()
         };
         let mut lost_cues = 0;
+        let tonal = Some(a.tonal).filter(|t| !t.is_default());
         match time {
             Some((bpm, meter, markers)) => self.change_inner(|r| {
                 let s = &mut r.session;
                 (s.bpm, s.meter, s.markers) = (bpm, meter, markers);
+                if let Some(keys) = tonal {
+                    s.tonal = keys;
+                }
                 s.tracks.extend(tracks);
                 lost_cues = mark(s);
                 (r.track, r.clip) = (before, 0);

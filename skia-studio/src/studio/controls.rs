@@ -867,6 +867,10 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Library", "Recent takes", "=", "Browse recorded takes"),
             ("Library", "Recovery", "=", "Browse the automatic recovery copies"),
             ("Library", "Latest copy", "=", "Open the newest readable recovery copy"),
+            ("Key", "Root", "", "Root of the key at the playhead"),
+            ("Key", "Scale", "goes back one", "Scale of the key at the playhead"),
+            ("Key", "From list", "begins the key at the playhead", "Choose root and scale from the list of all keys"),
+            ("Key", "Remove key", "=", "@key.remove"),
         ],
     ),
     (

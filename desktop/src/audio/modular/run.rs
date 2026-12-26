@@ -277,23 +277,19 @@ fn gate(on: bool) -> f32 {
     f32::from(u8::from(on))
 }
 fn scale(kind: usize) -> u16 {
-    // Bit 0 is the root.
-    const NOTES: [u16; 14] = [
-        0xFFF,
-        0b1010_1011_0101,
-        0b0101_1010_1101,
-        0b1001_1010_1101,
-        0b0110_1010_1101,
-        0b0101_1010_1011,
-        0b1010_1101_0101,
-        0b0110_1011_0101,
-        0b0010_1001_0101,
-        0b0100_1010_1001,
-        0b0100_1110_1001,
-        0b0101_0101_0101,
-        0b0000_0000_0001,
-        0b0000_1000_0001,
-    ];
+    use crate::session::key::SCALES;
+    // Places in the table that everything shares, in the order of this node.
+    const PLACES: [usize; 12] = [13, 0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12];
+    // Bit 0 is the root. The last two are an octave and a fifth.
+    const NOTES: [u16; 14] = {
+        let mut out = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0b1000_0001];
+        let mut i = 0;
+        while i < PLACES.len() {
+            out[i] = SCALES[PLACES[i]].steps;
+            i += 1;
+        }
+        out
+    };
     NOTES[kind.min(NOTES.len() - 1)]
 }
 /// Nearest note of a scale, the lower one of two. Pitches in octaves.

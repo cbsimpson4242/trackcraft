@@ -11,7 +11,7 @@
 //! transport did earlier. Playback, export, stems, bounces and a playhead that
 //! lands in the middle therefore agree on every note.
 use super::sequence::{Expression, Note, Sequence, BAR, PPQ, STEP};
-use super::*;
+use super::{key::in_scale, *};
 use std::{cmp::Reverse, collections::BinaryHeap};
 
 /// Musical time in the engine, in `SUB`ths of a tick from the first note.
@@ -58,39 +58,23 @@ const EIGHTH: i16 = 8;
 /// Slowest rate for repeating devices, one bar.
 const SLOWEST: i16 = 16;
 
-const KEYS: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
-/// Scales as semitones above the root, one bit each.
-const SCALES: [(&str, u16); 14] = [
-    ("Major", 0b1010_1011_0101),
-    ("Minor", 0b0101_1010_1101),
-    ("Harmonic min", 0b1001_1010_1101),
-    ("Melodic min", 0b1010_1010_1101),
-    ("Dorian", 0b0110_1010_1101),
-    ("Phrygian", 0b0101_1010_1011),
-    ("Lydian", 0b1010_1101_0101),
-    ("Mixolydian", 0b0110_1011_0101),
-    ("Locrian", 0b0101_0110_1011),
-    ("Major penta", 0b0010_1001_0101),
-    ("Minor penta", 0b0100_1010_1001),
-    ("Blues", 0b0100_1110_1001),
-    ("Whole tone", 0b0101_0101_0101),
-    ("Chromatic", 0b1111_1111_1111),
-];
-const SCALE_NAMES: [&str; 14] = {
-    let mut out = [""; 14];
+const KEYS: [&str; 12] = key::SHARPS;
+/// The scales that projects could name before they had keys.
+#[cfg(test)]
+const SCALES: [(&str, u16); 14] = {
+    let mut out = [("", 0); 14];
     let mut i = 0;
     while i < 14 {
-        out[i] = SCALES[i].0;
+        out[i] = (key::SCALES[i].short, key::SCALES[i].steps);
         i += 1;
     }
     out
 };
-fn in_scale(key: i32, root: i16, scale: i16) -> bool {
-    let degree = (key - root as i32).rem_euclid(12);
-    SCALES[scale as usize % SCALES.len()].1 >> degree & 1 != 0
-}
+const SCALE_NAMES: [&str; key::SCALES.len()] = key::SHORT;
+/// Setting of the scale effect that takes the key of the project.
+pub const FOLLOW: usize = 3;
+/// Keys by the time from which they hold.
+type Keys = Arc<[(Time, Option<key::Key>)]>;
 
 /// Mixes two numbers into one that looks random and always comes out the same.
 pub fn hash(a: u64, b: u64) -> u64 {
@@ -591,6 +575,7 @@ impl Kind {
                         choice("Root", &KEYS),
                         choice("Scale", &SCALE_NAMES),
                         choice("Other notes", &["Nearest", "Up", "Down", "Remove"]),
+                        choice("Key from", &["This effect", "Project"]),
                     ]
                 }
             }
@@ -773,6 +758,26 @@ impl Chain {
     pub fn active(&self) -> bool {
         self.0.iter().any(|d| d.on)
     }
+    /// A device takes the key of the project.
+    pub fn follows(&self) -> bool {
+        let follows = |d: &Device| d.on && d.kind == Kind::Scale && d.get(FOLLOW) != 0;
+        self.0.iter().any(follows)
+    }
+    /// The same with one key in place of the project's, for playing live.
+    pub fn in_key(&self, key: Option<key::Key>) -> std::borrow::Cow<'_, Self> {
+        use std::borrow::Cow;
+        if !self.follows() {
+            return Cow::Borrowed(self);
+        }
+        let mut out = self.clone();
+        for d in &mut out.0 {
+            if d.kind == Kind::Scale && d.get(FOLLOW) != 0 {
+                let (root, scale) = key.map_or((0, 13), |k| (k.root, k.scale));
+                d.values = vec![root.into(), scale.into(), d.get(2), 0];
+            }
+        }
+        Cow::Owned(out)
+    }
     pub fn valid(&self) -> bool {
         self.0.len() <= MAX_DEVICES && self.0.iter().all(Device::valid)
     }
@@ -925,6 +930,8 @@ struct Stage {
     sounding: Vec<(Time, u64)>,
     chord: Time,
     flip: bool,
+    /// What a scale follows, if it does.
+    keys: Keys,
 }
 /// Name for note `k` made from another one. `place` keeps devices apart, so
 /// that a chord note and an echo of the same note never share a name.
@@ -967,6 +974,7 @@ impl Stage {
             sounding: Vec::with_capacity(if arp { HELD } else { 0 }),
             chord: Time::MIN / 2,
             flip: false,
+            keys: Arc::from([]),
         }
     }
     fn reset(&mut self) {
@@ -1075,7 +1083,17 @@ impl Stage {
                 self.pitched(e, key, out)
             }
             Kind::Scale if on => {
-                let fits = |k: &i32| (0..128).contains(k) && in_scale(*k, v[0], v[1]);
+                let own = |k: i32| in_scale(k, v[0], v[1]);
+                let now = self.keys.partition_point(|k| k.0 <= e.at).max(1) - 1;
+                let key = self.keys.get(now).and_then(|k| k.1);
+                // Without a key in the project every note belongs.
+                let fits = |k: &i32| {
+                    let inside = match v[FOLLOW] {
+                        0 => own(*k),
+                        _ => key.is_none_or(|key| key.has(*k)),
+                    };
+                    (0..128).contains(k) && inside
+                };
                 let key = e.key as i32;
                 let found = match v[2] {
                     0 => (0..12).flat_map(|d| [key - d, key + d]).find(fits),
@@ -1538,6 +1556,12 @@ impl Engine {
             to: Vec::with_capacity(QUEUE),
         }
     }
+    /// Give the keys of the project to the devices that follow them.
+    fn keyed(mut self, keys: Keys) -> Self {
+        let scales = self.stages.iter_mut().filter(|s| s.kind == Kind::Scale);
+        scales.for_each(|s| s.keys = keys.clone());
+        self
+    }
     /// Start over, as if nothing had been played. Frees and allocates nothing.
     pub fn reset(&mut self) {
         self.stages.iter_mut().for_each(Stage::reset);
@@ -1630,6 +1654,8 @@ pub struct Plan {
     bpm: u32,
     straight: Timing,
     groovy: Option<Timing>,
+    /// The keys of the project, if an effect follows them.
+    tonal: Box<key::Tonal>,
 }
 /// One play of part of a sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1796,7 +1822,13 @@ impl Plan {
             || crate::audio::modulation::plays_live(&t.lane)
             || groove && t.lane.clips.iter().any(|c| !c.straight)
             || groove && t.lane.slots.iter().flatten().flatten().any(|c| !c.straight);
-        used.then(|| Self::new(&seq, t.lane.swing, s.play, sections))
+        used.then(|| {
+            let mut plan = Self::new(&seq, t.lane.swing, s.play, sections);
+            if plan.fx.follows() {
+                plan.tonal = s.tonal.clone();
+            }
+            plan
+        })
     }
     pub(crate) fn new(seq: &Sequence, swing: u8, play: Play, sections: Arc<[Section]>) -> Self {
         let groove = Some(play.groove).filter(|g| g.audible() && !seq.straight);
@@ -1809,6 +1841,7 @@ impl Plan {
             bpm: seq.bpm,
             straight: Timing::new(seq.bpm, swing, None),
             groovy: groove.map(|g| Timing::new(seq.bpm, swing, Some(g))),
+            tonal: Default::default(),
         }
     }
     /// Just the notes, for the audio kept with a track.
@@ -1828,6 +1861,7 @@ impl Plan {
             && swing(self) == swing(other)
             && self.groovy.is_some() == other.groovy.is_some()
             && self.sections == other.sections
+            && self.tonal == other.tonal
     }
     /// Whether it matters where in the song a pass lies.
     pub fn fills(&self) -> bool {
@@ -1926,6 +1960,26 @@ impl Plan {
         }
         (out, places)
     }
+    /// The keys that a span goes through, wherever it lies in the song.
+    fn keys(&self, span: &Span, timing: &Timing) -> Keys {
+        let mut out: Vec<(Time, Option<key::Key>)> = vec![];
+        let mut at = span.from;
+        while !self.tonal.is_default() && at < span.to {
+            let place = span.song.frame((at - span.from) as i64);
+            let key = self.tonal.at(place);
+            if out.last().is_none_or(|k| k.1 != key) {
+                out.push((timing.time(at), key));
+            }
+            // Up to the next change, or to the end of a loop around it all.
+            let lap = Some(span.song.from + span.song.lap).filter(|e| *e > place);
+            let next = self.tonal.next(place).into_iter().chain(lap).min();
+            match next {
+                Some(next) => at += next - place,
+                None => break,
+            }
+        }
+        out.into()
+    }
     pub fn pass(&self, span: Span) -> Pass {
         let timing = self.groovy.filter(|_| !span.straight);
         let accent = timing.is_some() && self.play.groove.accent > 0;
@@ -2013,7 +2067,8 @@ impl Plan {
         Pass {
             input,
             next: 0,
-            engine: Engine::new(&self.fx, hash(seed, 0xF0), self.bpm),
+            engine: Engine::new(&self.fx, hash(seed, 0xF0), self.bpm)
+                .keyed(self.keys(&span, &timing)),
             timing,
             accent: accent.then_some(self.play.groove),
             span,
