@@ -101,6 +101,12 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, from: f32, w: f32, y: f32) {
     d.rect(from, y, w, 1., 0., INK);
     d.rect(from, y + 1., w, 1., 0., 0x2C2C31);
     let top = y + 6.;
+    if s.sway_name().is_empty() {
+        let text = "Only tracks and buses have modulators. A folder needs a bus first";
+        let text = fit(d, text, 11., w - 24.);
+        d.text(from + 12., top + 10., 11., &text, DIM);
+        return;
+    }
     // Whose they are.
     let name = fit(d, &s.sway_name(), 11., 150.);
     let title = "Modulators of";
@@ -137,10 +143,7 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, from: f32, w: f32, y: f32) {
     let room = right - x - d.measure(add, 11.) - 26.;
     if chips.is_empty() {
         x += text_key(d, v, Part::Add, x, top, add) + 10.;
-        let text = match s.sway_name().is_empty() {
-            true => "Give the folder a bus first, or choose another strip",
-            false => "Nothing moves by itself here yet",
-        };
+        let text = "Nothing moves by itself here yet";
         d.text(
             x,
             top + 10.,

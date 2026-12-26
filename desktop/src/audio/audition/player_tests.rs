@@ -483,3 +483,64 @@ fn modulators_follow_fingers_note_by_note_without_allocating() -> Result<()> {
     }
     Ok(())
 }
+/// A keyboard that tells how fast its keys come up ends each note its own way.
+#[test]
+fn the_speed_of_a_key_that_comes_up_is_heard() -> Result<()> {
+    use crate::audio::{
+        automation::{Owner, Param, Place},
+        modulation::{all_mut, assign, Home, Kind as Mover, Modulator},
+    };
+    let mut p = Patch::new(Kind::Polysynth);
+    let layout = Kind::Polysynth.layout();
+    let release = (0..layout.len()).find(|&i| layout.param(i).id.ends_with("release"));
+    p.put(release.context("no release")?, 1_500.);
+    let mut seq = Sequence::new(120, 1);
+    seq.play_with(p);
+    let mut s = Session {
+        tracks: vec![instrument_track("Keys".into(), seq, 0, vec![])?],
+        ..Session::default()
+    };
+    let owner = Owner::Track(0);
+    let m = Modulator::new(Mover::Lift, Home::Instrument).with(&[("Where unknown", 0.)]);
+    let id = all_mut(&mut s, owner).unwrap().add(m)?;
+    // A fast one leaves nothing of the note.
+    assign(&mut s, owner, id, 0, &Param::Voice(Place::Gain), -0.5)?;
+    let tail = |speeds: [Option<u8>; 2]| -> Result<f32> {
+        let (mut cue, mut keys) = Cue::pair(RATE);
+        assert!(cue.voice(Some(&s.tracks[0]), 1.)?);
+        for key in [48, 60] {
+            cue.send(on(key, 100))?;
+        }
+        let mut out = vec![];
+        for block in 0..80 {
+            if block == 40 {
+                for (key, speed) in [48, 60].into_iter().zip(speeds) {
+                    if let Some(velocity) = speed {
+                        cue.send(Lift {
+                            channel: 0,
+                            key,
+                            velocity,
+                        })?;
+                    }
+                    cue.send(off(key))?;
+                }
+            }
+            let mut buf = [[0f32; 2]; 256];
+            let count = allocations(|| {
+                keys.drain();
+                buf.iter_mut().for_each(|y| *y = keys.frame());
+            });
+            assert_eq!(count, 0);
+            out.extend(buf);
+        }
+        Ok(power(&out[45 * 256..]))
+    };
+    let (none, one, both) = (
+        tail([None; 2])?,
+        tail([Some(127), None])?,
+        tail([Some(127); 2])?,
+    );
+    assert!(none > 0. && both < none * 1e-3, "{none} {one} {both}");
+    assert!(one > none * 0.1 && one < none * 0.9, "{none} {one} {both}");
+    Ok(())
+}
