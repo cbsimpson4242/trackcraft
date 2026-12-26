@@ -137,13 +137,19 @@ impl Vocoder {
         let need = self.at + speed * TICK as f64 + REACH as f64 + 2.;
         self.write(x, view, cuts, set, need);
     }
-    /// Go on writing until everything up to this place is there.
+    /// Everything up to this place is there.
+    fn ready(&self) -> f64 {
+        (self.next - LENGTHS[self.size] as i64 / 2) as f64
+    }
+    /// Go on writing until everything up to this place is there. It needs much
+    /// room for its work, which most frames can do without.
+    #[inline(never)]
     fn write(&mut self, x: &[f32], view: &View, cuts: &[i64], set: &Bending, need: f64) {
         let n = LENGTHS[self.size];
         let hop = (n / OVER) as i64;
         let (place, rate, speed, apart) = self.now;
         let place = place + rate * self.read as f64;
-        while need > (self.next - n as i64 / 2) as f64 {
+        while need > self.ready() {
             // Where the playhead is once this window is heard.
             let c = self.next as f64;
             let pace = rate / speed;
@@ -359,9 +365,14 @@ impl Vocoder {
     ) {
         let (t, mask) = (tables(), self.ring.len() as i64 - 1);
         let speed = speed.clamp(1. / FASTEST, FASTEST);
+        let mut ready = self.ready();
         for y in out {
             // Frames that are faster than the last look knew need more of it.
-            self.write(x, view, cuts, set, self.at + REACH as f64 + 2.);
+            let need = self.at + REACH as f64 + 2.;
+            if need > ready {
+                self.write(x, view, cuts, set, need);
+                ready = self.ready();
+            }
             let base = self.at.floor();
             let first = base as i64 - REACH as i64 + 1;
             for (k, w) in t.between((self.at - base) as f32).iter().enumerate() {
