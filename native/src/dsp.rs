@@ -155,8 +155,15 @@ fn param(d: &crate::project::Device, key: &str, min: f64, max: f64, default: f64
     d.params.get(key).and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(default).clamp(min, max)
 }
 
+/// The points of `shaper`. They are worked out when the first drive is made,
+/// so that playing one only reads them.
+fn curve() -> &'static [f64] {
+    static ALL: std::sync::OnceLock<Box<[f64]>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| (0..4097).map(|i| ((i as f64 - 2048.0) / 2048.0).tanh()).collect())
+}
+
 /// The shaping curve the browser uses: tanh sampled at 4097 points.
-fn shaper(x: f64) -> f64 {
+fn shaper(curve: &[f64], x: f64) -> f64 {
     const N: f64 = 4097.0;
     let v = (N - 1.0) / 2.0 * (x + 1.0);
     if v <= 0.0 {
@@ -167,8 +174,8 @@ fn shaper(x: f64) -> f64 {
     }
     let k = v.floor();
     let f = v - k;
-    let c = |i: f64| ((i - 2048.0) / 2048.0).tanh();
-    (1.0 - f) * c(k) + f * c(k + 1.0)
+    let k = k as usize;
+    (1.0 - f) * curve[k] + f * curve[k + 1]
 }
 
 /// Web Audio low-pass coefficients. `q` is a resonance in dB.
@@ -192,11 +199,14 @@ impl Effect {
                 let (b, a) = lowpass(f0, q, fs);
                 Effect::Filter { enabled: d.enabled, b, a, z: vec![[0.0; 2]; channels] }
             }
-            "drive" => Effect::Drive {
-                enabled: d.enabled,
-                pre: crate::util::db_to_gain(param(d, "drive", 0.0, 24.0, 5.0)),
-                post: crate::util::db_to_gain(param(d, "output", -24.0, 3.0, -4.0)),
-            },
+            "drive" => {
+                curve();
+                Effect::Drive {
+                    enabled: d.enabled,
+                    pre: crate::util::db_to_gain(param(d, "drive", 0.0, 24.0, 5.0)),
+                    post: crate::util::db_to_gain(param(d, "output", -24.0, 3.0, -4.0)),
+                }
+            }
             _ => {
                 let time = param(d, "time", 0.0625, 2.0, 0.75) * 60.0 / bpm;
                 let delay = (time.min(4.0) * fs).max(128.0);
@@ -236,8 +246,9 @@ impl Effect {
                 if !*enabled {
                     return;
                 }
+                let curve = curve();
                 for v in x.iter_mut() {
-                    *v = (shaper(*v as f64 * *pre) * *post) as f32;
+                    *v = (shaper(curve, *v as f64 * *pre) * *post) as f32;
                 }
             }
             Effect::Delay { enabled, mix, feedback, delay, buf, pos } => {

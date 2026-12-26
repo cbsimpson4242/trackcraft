@@ -1272,6 +1272,8 @@ struct Proc {
     id: u16,
     /// The values as set, while `to` is on its way to them.
     rest: Vec<f32>,
+    /// Which of them were worked out from where their curve is.
+    landed: Vec<bool>,
     moving: bool,
     /// Latency of everything before this module.
     lag: usize,
@@ -1336,6 +1338,7 @@ impl Proc {
             to: m.params.clone(),
             id: m.id,
             rest: m.params.clone(),
+            landed: vec![false; m.params.len()],
             moving: false,
             lag,
             wait: Wait::new(m.latency()),
@@ -1353,19 +1356,30 @@ impl Proc {
                 .collect(),
             dsp,
         };
-        p.tune();
+        p.tune(true);
         p
     }
-    fn tune(&mut self) {
-        let p = &self.to;
+    /// Work the filters out from the settings, but only those whose settings
+    /// have moved unless `all` is set.
+    fn tune(&mut self, all: bool) {
+        let (from, p) = (&self.from, &self.to);
+        let moved = |r: std::ops::Range<usize>| all || from[r.clone()] != p[r];
         match &mut self.dsp {
-            Dsp::Filter(f) => f.pass(self.kind, p[1], p[2]),
+            Dsp::Filter(f) if moved(1..3) => f.pass(self.kind, p[1], p[2]),
             Dsp::Eq([low, peak, high]) => {
-                low.shelf(false, p[1], p[2], p[3]);
-                peak.bell(p[4], p[5], p[6]);
-                high.shelf(true, p[7], p[8], p[9]);
+                if moved(1..4) {
+                    low.shelf(false, p[1], p[2], p[3]);
+                }
+                if moved(4..7) {
+                    peak.bell(p[4], p[5], p[6]);
+                }
+                if moved(7..10) {
+                    high.shelf(true, p[7], p[8], p[9]);
+                }
             }
-            Dsp::Split(f, ..) if self.kind == Kind::Split => f.low.pass(Kind::Lowpass, p[1], 0.5),
+            Dsp::Split(f, ..) if self.kind == Kind::Split && moved(1..2) => {
+                f.low.pass(Kind::Lowpass, p[1], 0.5)
+            }
             _ => {}
         }
     }
@@ -1385,12 +1399,17 @@ impl Proc {
                 // Where the curve will be as this tick ends. Modulation is
                 // smoothed on top, the curve itself never lags.
                 let v = line.at(at | (GRID - 1));
+                if v == self.base[*i] && v == self.norm[*i] && self.landed[*i] {
+                    // Nothing moved since it was worked out last.
+                    continue;
+                }
                 self.norm[*i] += v - self.base[*i];
                 self.base[*i] = v;
                 if !self.mods.iter().any(|m| m.param == *i) {
                     self.norm[*i] = v;
                     self.to[*i] = self.kind.specs()[*i].land(v);
                     self.rest[*i] = self.to[*i];
+                    self.landed[*i] = true;
                 }
             }
             // About 2 ms, so square and stepped sources do not click. The
@@ -1425,10 +1444,10 @@ impl Proc {
                 }
             }
             self.moving &= self.from != self.to;
+            self.tune(false);
             if t.snap {
                 self.from.copy_from_slice(&self.to);
             }
-            self.tune();
         }
         match &mut self.dsp {
             Dsp::Split(_, _, chains) => {

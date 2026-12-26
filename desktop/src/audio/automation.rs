@@ -2406,9 +2406,24 @@ impl Line {
     pub fn hard(&mut self, frame: u64) -> f32 {
         self.run(frame, true)
     }
+    /// It has no curve to follow, and stands where its knob is. Most lines that
+    /// modulators move are like this.
+    fn idle(&self) -> bool {
+        self.data.points.is_empty()
+            && self.runs.is_empty()
+            && self.touch.is_none()
+            && !self.moved
+            && self.left == 0
+            && self.last.is_some_and(|(_, v)| v == self.rest)
+    }
     fn run(&mut self, frame: u64, hard: bool) -> f32 {
-        let v = self.bare(frame, hard);
         let now = self.heard(frame);
+        let v = if self.idle() {
+            self.last = Some((now, self.rest));
+            self.rest
+        } else {
+            self.bare(frame, hard)
+        };
         match &mut self.sway {
             Some(sway) => {
                 let add = sway.next(now);

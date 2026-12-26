@@ -154,6 +154,7 @@ impl Rack {
                         return;
                     }
                     p.rest[param] = value;
+                    p.landed[param] = false;
                     p.base[param] = specs[param].norm(value);
                     p.moving = true;
                 }
