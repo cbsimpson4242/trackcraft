@@ -54,6 +54,8 @@ mod library;
 pub mod lists;
 #[path = "studio/looper.rs"]
 mod looper;
+#[path = "studio/manners.rs"]
+mod manners;
 #[path = "studio/mastering.rs"]
 mod mastering;
 #[path = "studio/midi.rs"]
@@ -72,12 +74,20 @@ pub mod palette;
 mod panels;
 #[path = "studio/patch.rs"]
 pub mod patch;
+#[path = "studio/piano.rs"]
+pub mod piano;
 #[path = "studio/projects.rs"]
 pub mod projects;
+#[path = "studio/recovery.rs"]
+mod recovery;
 #[path = "studio/roll.rs"]
 pub mod roll;
 #[path = "studio/routing.rs"]
 mod routing;
+#[path = "studio/saving.rs"]
+mod saving;
+#[path = "studio/settings.rs"]
+pub mod settings;
 #[cfg(test)]
 #[path = "studio/shell_tests.rs"]
 pub mod shell_tests;
@@ -185,7 +195,7 @@ struct Drag {
     base: Revision,
     changed: bool,
 }
-type OutputJob = JoinHandle<Result<(PathBuf, u64)>>;
+type OutputJob = JoinHandle<Result<saving::Written>>;
 
 struct Bounce {
     id: u64,
@@ -200,6 +210,10 @@ pub struct Studio {
     key: u64,
     /// File this project was opened from or saved to last.
     file: Option<PathBuf>,
+    keep: saving::Keeping,
+    prefs: settings::Prefs,
+    playing: piano::Piano,
+    manners: manners::Manners,
     shelf: projects::Shelf,
     layout: layout::Layout,
     arrange: arrange::Arrange,
@@ -273,8 +287,10 @@ impl Studio {
             }
             if p.extension().is_some_and(|s| s.eq_ignore_ascii_case("tcs")) {
                 let title = projects::unstamped(&name).to_string();
+                let disk = session::saving::Stamp::of(p);
                 let mut app = Self::from_session(Session::open(p)?, title);
                 app.file = Some(std::fs::canonicalize(p)?);
+                app.keep.disk = disk;
                 return Ok(app);
             } else if session::interchange::is_project(p) {
                 // It has no file of its own yet.
@@ -314,6 +330,10 @@ impl Studio {
         let mut a = Self {
             key: projects::new_key(),
             file: None,
+            keep: Default::default(),
+            prefs: Default::default(),
+            playing: Default::default(),
+            manners: Default::default(),
             shelf: Default::default(),
             layout: Default::default(),
             arrange: Default::default(),
@@ -386,6 +406,9 @@ impl Studio {
             inspector: &self.inspector,
             mixer: &self.mixer,
             layout: &self.layout,
+            look: self.look(),
+            piano: &self.playing,
+            settings: &self.prefs.set,
             tabs: self.tabs(),
             devices: [&self.panel.io.output, &self.panel.io.input].map(|d| d.as_deref()),
             sheet: self.sheet(),
@@ -483,21 +506,8 @@ impl Studio {
             self.status = "Bounced to audio   •   Original muted   •   Ctrl+Z to undo".into();
         }
         self.mix_tick()?;
-        if self.job.as_ref().is_some_and(|j| j.is_finished()) {
-            let (path, id) = self
-                .job
-                .take()
-                .unwrap()
-                .join()
-                .map_err(|_| anyhow::anyhow!("Output worker stopped"))??;
-            self.saved = id;
-            self.wrote(&path);
-            self.status = format!(
-                "Saved   •   ~/Music/TrackCraft/Skia/{}",
-                path.file_name().unwrap().to_string_lossy()
-            );
-        }
         self.engine_tick();
+        self.save_tick()?;
         self.library_tick()?;
         self.exchange_tick()?;
         self.projects_tick()?;
@@ -528,11 +538,7 @@ impl Studio {
                 self.cursor = 0;
                 self.status = "Stopped".into();
             }
-            if self.cursor < self.start || self.cursor >= self.start + self.span {
-                self.start = self
-                    .cursor
-                    .min(self.now.session.end().saturating_sub(self.span));
-            }
+            self.follow_playhead();
         }
         self.mixer_tick(decay);
         self.arrange_tick();
@@ -545,6 +551,7 @@ impl Studio {
         self.take_tick()?;
         self.wave_tick()?;
         self.roll_tick();
+        self.piano_tick();
         self.midi_tick()
     }
     fn pause(&mut self) -> Result<()> {
@@ -695,6 +702,9 @@ impl Studio {
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
             }
+            if let Action::Piano(part) = hit.action {
+                return self.piano_press(part, x, y);
+            }
             if hit.action == Action::Patch(patch::Part::Canvas) {
                 self.patch_point(x, y);
             }
@@ -761,6 +771,9 @@ impl Studio {
                 self.mixer_touch(n, hit.action)?;
             }
             match hit.action {
+                Solo(i) if mods.shift => return self.solo_only(Some(i), None),
+                Clip(i, j) if self.clip_twice(i, j)? => return Ok(()),
+                Select(i) if self.track_twice(i)? => return Ok(()),
                 Action::Project(part) => return self.tab_press(part, x),
                 Action::Inspect(part) => return self.inspect_press(part, x, y),
                 Strip(part) => return self.mixer_press(part, hit, x, y),
@@ -852,7 +865,8 @@ impl Studio {
             self.panel.dock = (base + from - y).clamp(216., self.panel.limit);
             return;
         }
-        if self.sway_motion(x, y)
+        if self.piano_motion(x, y)
+            || self.sway_motion(x, y)
             || self.grid_motion(x, y)
             || self.device_motion(x, y)
             || self.tab_motion(x, y)
@@ -976,6 +990,7 @@ impl Studio {
     }
     pub fn release(&mut self) -> Result<()> {
         self.panel.resize = None;
+        self.piano_release();
         self.tab_release();
         self.sway_release()?;
         self.grid_release()?;
@@ -1019,18 +1034,6 @@ impl Studio {
         Ok(())
     }
 
-    fn save_copy(&mut self) -> Result<()> {
-        ensure!(!self.busy(), "Wait for the current file to finish");
-        let path = self.next_file()?;
-        let id = self.now.id;
-        let s = self.now.session.clone();
-        self.status = "Saving project copy…".into();
-        self.job = Some(std::thread::spawn(move || {
-            s.save(&path, false)?;
-            Ok((path, id))
-        }));
-        Ok(())
-    }
     pub fn home(&mut self) -> Result<()> {
         self.pause()?;
         self.start = 0;
@@ -1211,18 +1214,19 @@ impl Studio {
                 if self.play.is_some() {
                     // Stopping may have more to say, about a take or a print.
                     self.status = "Paused".into();
-                    self.pause()?
+                    self.pause_here()?
                 } else {
+                    self.manners.origin = Some(self.cursor);
                     self.start_playing()?
                 }
             }
-            Stop => self.home()?,
+            Stop => self.stop_here()?,
             Loop => {
                 self.looping = !self.looping;
                 self.rebuild()?;
             }
             Export => self.mastering_start(mastering::Work::Master)?,
-            Save => self.save_copy()?,
+            Save => self.save()?,
             Snap => self.snap = !self.snap,
             Tab(tab) => {
                 self.envelope.leave();
@@ -1232,6 +1236,7 @@ impl Studio {
                 self.engine.open = false;
                 self.routes = false;
                 self.shelf.page = false;
+                self.prefs.page = false;
                 self.arrange.focus = false;
                 self.inspector.focus = false;
                 self.midi.close_fx();

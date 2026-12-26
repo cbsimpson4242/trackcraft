@@ -5,7 +5,7 @@ use crate::{
         arrange, clip,
         commands::Desk,
         controls::Sheet,
-        device, envelope, inspector, launch, layout, mixer, modulation, patch, projects,
+        device, envelope, inspector, launch, layout, mixer, modulation, patch, piano, projects,
         roll::{self, Part},
     },
 };
@@ -47,6 +47,7 @@ pub enum Action {
     Inspect(inspector::Part),
     Strip(mixer::Part),
     Project(projects::Part),
+    Piano(piano::Part),
     Tool(usize),
     /// A pad or zone on an instrument page.
     Cell(usize),
@@ -118,6 +119,9 @@ pub struct View<'a> {
     pub inspector: &'a inspector::Inspector,
     pub mixer: &'a mixer::Mixer,
     pub layout: &'a layout::Layout,
+    pub look: crate::theme::Look,
+    pub piano: &'a piano::Piano,
+    pub settings: &'a crate::studio::settings::Settings,
     /// Audio devices in use, output and input. None is the default one.
     pub devices: [Option<&'a str>; 2],
     pub tabs: Vec<projects::Label>,

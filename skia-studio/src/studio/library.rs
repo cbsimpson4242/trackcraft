@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Searchable samples, MIDI and projects, plus the Save As and rename prompts.
+//! Searchable samples, MIDI and projects, plus the rename prompts.
 //! Indexing and preview decoding run off the UI thread. Nothing is decoded or
 //! played until the user asks, and a project preview never hosts its plugins.
 use super::*;
@@ -116,7 +116,6 @@ impl Settings {
 enum Field {
     Search,
     Folder,
-    SaveAs,
     /// Position and name when the prompt opened.
     Track(usize, String),
     Project,
@@ -152,7 +151,6 @@ pub(super) struct Library {
     /// File waiting for its decoder. Cleared when the user cancels.
     wanted: Option<String>,
     preview: Option<(Playback, u64)>,
-    saving: Option<(PathBuf, u64, Arc<AtomicBool>)>,
 }
 
 impl Library {
@@ -319,12 +317,6 @@ fn file_name(path: &Path) -> String {
         .to_string_lossy()
         .into_owned()
 }
-fn stem(path: &Path) -> String {
-    path.file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
-}
 /// End of the text being typed, with a caret.
 fn typed(e: &Edit) -> String {
     if e.fresh {
@@ -355,9 +347,19 @@ fn clean_name(text: &str) -> Result<String> {
     );
     Ok(name.into())
 }
-/// A bare name goes in `dir`. A path must name an existing folder. Existing
-/// files are refused here and again when the finished file is put in place.
+/// A place for a new file. Existing files are refused here and again when the
+/// finished file is put in place.
 pub(super) fn target(text: &str, dir: impl FnOnce() -> Result<PathBuf>) -> Result<PathBuf> {
+    let path = any_target(text, dir)?;
+    ensure!(
+        path.symlink_metadata().is_err(),
+        "{} already exists. Choose another name",
+        file_name(&path)
+    );
+    Ok(path)
+}
+/// A bare name goes in `dir`. A path must name an existing folder.
+pub(super) fn any_target(text: &str, dir: impl FnOnce() -> Result<PathBuf>) -> Result<PathBuf> {
     let text = text.trim();
     ensure!(
         !text.is_empty() && !text.ends_with('/'),
@@ -386,11 +388,6 @@ pub(super) fn target(text: &str, dir: impl FnOnce() -> Result<PathBuf>) -> Resul
     ensure!(
         path.parent().is_some_and(Path::is_dir),
         "That folder does not exist"
-    );
-    ensure!(
-        path.symlink_metadata().is_err(),
-        "{} already exists. Choose another name",
-        file_name(&path)
     );
     Ok(path)
 }
@@ -452,9 +449,9 @@ impl Studio {
     #[allow(dead_code)]
     pub fn library_pending(&self) -> bool {
         let l = &self.library;
-        l.scan.is_some() || l.wanted.is_some() || l.preview.is_some() || l.saving.is_some()
+        l.scan.is_some() || l.wanted.is_some() || l.preview.is_some()
     }
-    /// Opens the library (0), Save As (1), rename track (2), rename project (3)
+    /// Opens the library (0), asks for a file name (1), rename track (2), rename project (3)
     /// or rename the focused clip or scene (4).
     pub fn library_open(&mut self, mode: usize) -> Result<()> {
         ensure!(
@@ -470,11 +467,7 @@ impl Studio {
         self.envelope.mode = 0;
         let (field, text, status) = match mode {
             0 => (None, String::new(), ""),
-            1 => (
-                Some(Field::SaveAs),
-                self.title.replace('/', "-"),
-                "Type a name or full path • Enter saves • Esc cancels • Existing files are kept",
-            ),
+            1 => return self.save_as(),
             2 => {
                 let t = self
                     .now
@@ -508,6 +501,11 @@ impl Studio {
             ),
             _ => anyhow::bail!("Unknown library page"),
         };
+        if self.layout.mixing() {
+            // The page needs the panel that the mixer has taken. A field that
+            // nobody sees would swallow every key.
+            self.layout_show(layout::Kind::Arrange)?;
+        }
         if !self.library_active() {
             self.library.back = Some(self.tab);
         }
@@ -551,7 +549,6 @@ impl Studio {
         let l = &self.library;
         if let Some(e) = l.prompt() {
             let (group, label, confirm) = match e.field {
-                Field::SaveAs => ("Save as", "File", "Save"),
                 Field::Track(..) => ("Rename track", "Name", "Rename"),
                 Field::Launch(Some(_), _) => ("Rename clip", "Name", "Rename"),
                 Field::Launch(..) => ("Rename scene", "Name", "Rename"),
@@ -774,7 +771,6 @@ impl Studio {
     pub(super) fn library_leave(&mut self) -> Result<()> {
         self.library_close()?;
         self.library.back = None;
-        self.library.saving = None;
         Ok(())
     }
     pub(super) fn library_tick(&mut self) -> Result<()> {
@@ -782,14 +778,6 @@ impl Studio {
             self.library_close()?;
         }
         self.library_index_tick()?;
-        if self.job.is_none() {
-            if let Some((path, id, done)) = self.library.saving.take() {
-                if done.load(Relaxed) && self.saved == id {
-                    self.title = stem(&path);
-                    self.status = format!("Saved as {}", path.display());
-                }
-            }
-        }
         if self
             .library
             .decode
@@ -897,7 +885,7 @@ impl Studio {
             e.text.pop();
         } else {
             let limit = match e.field {
-                Field::Folder | Field::SaveAs => MAX_PATH,
+                Field::Folder => MAX_PATH,
                 _ => MAX_NAME,
             };
             let mut new = text.chars().filter(|c| !c.is_control()).peekable();
@@ -965,20 +953,6 @@ impl Studio {
                 self.library.rescan();
                 self.status = format!("Indexing {}…", path.display());
             }
-            Field::SaveAs => {
-                ensure!(!self.busy(), "Wait for the current file to finish");
-                let path = target(&text, || folder("Skia"))?;
-                self.library_close()?;
-                let (s, id) = (self.now.session.clone(), self.now.id);
-                let done = Arc::<AtomicBool>::default();
-                self.library.saving = Some((path.clone(), id, done.clone()));
-                self.status = format!("Saving {}…", file_name(&path));
-                self.job = Some(std::thread::spawn(move || {
-                    s.save(&path, false)?;
-                    done.store(true, Relaxed);
-                    Ok((path, id))
-                }));
-            }
             Field::Track(i, old) => {
                 let name = clean_name(&text)?;
                 ensure!(
@@ -1039,7 +1013,7 @@ mod tests {
     }
     fn wait(a: &mut Studio) -> Result<()> {
         let limit = Instant::now() + Duration::from_secs(30);
-        while a.library.scan.is_some() || a.job.is_some() || a.library.saving.is_some() {
+        while a.library.scan.is_some() || a.job.is_some() {
             ensure!(Instant::now() < limit, "Timed out");
             a.tick()?;
             a.library_tick()?;
@@ -1169,7 +1143,7 @@ mod tests {
     }
 
     #[test]
-    fn save_as_names_the_project_and_never_overwrites() -> Result<()> {
+    fn file_names_are_checked_before_anything_is_written() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let base = || Ok(dir.path().to_owned());
         assert_eq!(target("Mix v1.2", base)?, dir.path().join("Mix v1.2.tcs"));
@@ -1177,36 +1151,17 @@ mod tests {
         for bad in ["", "  ", "a/", "../x", ".hidden", ".tcs", "/", "/no/such/x"] {
             assert!(target(bad, base).is_err(), "{bad:?}");
         }
-        let mut a = Studio::new(None)?;
-        a.action(Mute(0))?;
-        assert!(a.dirty());
-        let taken = dir.path().join("Taken.tcs");
-        fs::write(&taken, "keep")?;
-        a.library_open(1)?;
-        assert!(a.library_typing());
-        assert_eq!(a.library_tools()[0].value, "[After Hours]");
-        a.library_text(taken.to_str().unwrap())?;
-        assert!(press(&mut a, "\n").is_err() && a.library_typing());
-        assert_eq!(fs::read_to_string(&taken)?, "keep");
-        press(&mut a, &"\u{8}".repeat("Taken.tcs".len()))?;
-        press(&mut a, "Night Drive\n")?;
-        assert_eq!(a.tab, crate::bridge::Tab::Devices);
-        wait(&mut a)?;
-        assert_eq!(a.title, "Night Drive");
-        assert!(!a.dirty());
-        let saved = Session::open(&dir.path().join("Night Drive.tcs"))?;
-        assert!(saved.tracks[0].lane.mute);
-        // A failed write leaves the name and the unsaved state alone.
-        a.action(Mute(0))?;
-        a.library.saving = Some((taken, a.now.id, Default::default()));
-        a.library_tick()?;
-        assert!(a.title == "Night Drive" && a.dirty());
         Ok(())
     }
 
     #[test]
     fn rename_track_and_project() -> Result<()> {
         let mut a = Studio::new(None)?;
+        // From the mixer in the whole window, the page with the field appears.
+        a.layout_show(layout::Kind::Mix)?;
+        a.library_open(2)?;
+        assert!(!a.layout.mixing() && a.library_typing());
+        press(&mut a, "\u{1b}")?;
         a.action(Select(1))?;
         a.library_open(2)?;
         press(&mut a, "\u{8}s\n")?;

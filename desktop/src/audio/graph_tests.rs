@@ -424,6 +424,17 @@ fn song(seed: u64) -> Result<Session> {
         }
     }
     s.set_launch_quantum(d.pick(&[Quantum::Off, Quantum::Quarter]));
+    // Drawn last, so that everything before is as it was without it.
+    if !plain && d.one(2) {
+        for t in &mut s.tracks {
+            t.lane.routing.safe = d.one(4);
+        }
+        for b in &mut s.routing.buses {
+            b.safe = d.one(4);
+        }
+        let i = d.of(s.tracks.len());
+        s.tracks[i].lane.solo = true;
+    }
     Ok(s)
 }
 /// Which kinds of modulator a project has, and whether one of its followers
@@ -563,7 +574,7 @@ pub(super) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) 
 fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
     // Without a router, with one, and with one that holds signals back.
     let mut ways = [0; 3];
-    let mut keys = [0; 8];
+    let mut keys = [0; 9];
     let mut kinds = std::collections::HashSet::new();
     for seed in 1..=if SLOW { 4 } else { 16 } {
         let s = song(seed)?;
@@ -582,6 +593,8 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
         let (some, far) = moved(&s);
         kinds.extend(some);
         keys[7] += far as usize;
+        let solo = s.tracks.iter().any(|t| t.lane.solo);
+        keys[8] += (solo && s.tracks.iter().any(|t| t.lane.routing.safe)) as usize;
     }
     assert!(
         SLOW || ways.iter().chain(&keys).all(|n| *n > 1),

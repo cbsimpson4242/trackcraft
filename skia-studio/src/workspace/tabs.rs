@@ -20,7 +20,7 @@ const LAYOUTS: [(&str, &str); 3] = [
 
 pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     let h = PROJECTS;
-    d.rect(0., 0., w, h, 0., 0x0E0E10);
+    d.rect(0., 0., w, h, 0., TABS);
     d.rect(0., h - 1., w, 1., 0., INK);
     // Layouts at the right.
     let mut x = w - 8.;
@@ -31,9 +31,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         let on = v.layout.kind as usize == n;
         let hot = heat(v, a);
         let face = if on {
-            0x4A1F1B
+            LIT
         } else {
-            mix(0x1C1C1F, 0xFFFFFF, hot * 0.14)
+            mix(TAB_LOW, LIFT, hot * 0.14)
         };
         d.bezel(x, 4., bw, h - 8., 3., if on { RED } else { RULE }, face);
         d.center(x + bw / 2., h / 2., 11., label, if on { TEXT } else { MID });
@@ -53,10 +53,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         let tw = each - 3.;
         if t.shown {
             d.rect(x, 3., tw, h - 3., 4., EDGE);
-            d.rect(x + 1., 4., tw - 2., h - 4., 3., 0x2A2A2E);
+            d.rect(x + 1., 4., tw - 2., h - 4., 3., TAB_ON);
             d.rect(x + 4., 3., tw - 8., 2., 1., RED);
         } else {
-            d.rect(x, 5., tw, h - 6., 4., mix(0x18181B, 0xFFFFFF, hot * 0.12));
+            d.rect(x, 5., tw, h - 6., 4., mix(TAB, LIFT, hot * 0.12));
         }
         d.hit(me, x, 0., tw, h);
         let cy = h / 2. + 1.;
@@ -72,7 +72,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         if tw > 48. {
             let lit = heat(v, close);
             if lit > 0. {
-                d.rect(x + tw - 19., cy - 8., 16., 16., 3., 0x3A3A40);
+                d.rect(x + tw - 19., cy - 8., 16., 16., 3., TAB_CLOSE);
             }
             let ink = if lit > 0. { TEXT } else { DIM };
             rows::cross(d, x + tw - 11., cy, ink);
@@ -89,7 +89,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
             24.,
             h - 9.,
             4.,
-            mix(0x18181B, 0xFFFFFF, 0.04 + hot * 0.16),
+            mix(TAB, LIFT, 0.04 + hot * 0.16),
         );
         let ink = if hot > 0. { TEXT } else { MID };
         let (cx, cy) = (d.px(x + 14.), d.py(h / 2. + 0.5));

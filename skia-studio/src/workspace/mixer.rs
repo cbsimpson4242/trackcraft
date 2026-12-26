@@ -55,8 +55,8 @@ fn cost(d: &mut Draw<'_>, x: f32, y: f32, w: f32, load: f32) {
         return;
     }
     let (x, y, w, _) = d.snap(x, y, w, 2.);
-    d.rect(x, y, w, 2., 0., 0x2A2A2F);
-    let c = if load >= 1. { HOT } else { 0x9A9AA1 };
+    d.rect(x, y, w, 2., 0., COST_WELL);
+    let c = if load >= 1. { HOT } else { COST };
     d.rect(x, y, load.min(1.).sqrt() * w, 2., 0., c);
 }
 
@@ -146,14 +146,18 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f3
 fn plate(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, on: bool, keys: bool, c: u32) {
     let ((x, y, w, h), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
     let (ix, iw) = (x + ux, w - 2. * ux);
-    let top = if on { mix(0x27272B, c, 0.14) } else { 0x222226 };
+    let top = if on {
+        mix(PLATE_TOP, c, 0.14)
+    } else {
+        PLATE_IDLE
+    };
     let rim = match (on, keys) {
         (true, true) => TEXT,
         (true, false) => c,
-        _ => 0x36363B,
+        _ => RIM_LOW,
     };
-    d.bezel(x, y, w, h, 5., rim, 0x18181B);
-    d.shade(ix, y + 6., iw, h - 12., top, 0x18181B);
+    d.bezel(x, y, w, h, 5., rim, PANEL);
+    d.shade(ix, y + 6., iw, h - 12., top, PANEL);
     d.rect(x + 3., y + uy, w - 6., 3., 1., c);
 }
 /// One line of a strip with a name and, maybe, a level behind it.
@@ -178,7 +182,7 @@ fn line(
             (w - 2.) * l.clamp(0., 1.),
             LINE - 4.,
             1.,
-            0x3A2623,
+            SEND_BAR,
         );
     }
     let text = fit(d, label, 10., w - 8.);
@@ -191,9 +195,9 @@ fn bars(d: &mut Draw<'_>, x: f32, y: f32, h: f32, l: Level, accent: u32) {
     d.rect(x - 1., y - 1., 16., h + 2., 2., INK);
     for (bx, bw, level, c) in [
         (x, 8., l.peak, accent),
-        (x + 9., 5., l.rms, mix(accent, 0xFFFFFF, 0.45)),
+        (x + 9., 5., l.rms, mix(accent, LIFT, 0.45)),
     ] {
-        d.rect(bx, y, bw, h, 0., 0x1E1E21);
+        d.rect(bx, y, bw, h, 0., METER_WELL);
         let tall = meter_at(level) * h;
         if level > 0.002 {
             d.rect(bx, y + h - tall, bw, tall, 0., mix(c, INK, 0.2));
@@ -224,7 +228,7 @@ fn held(d: &mut Draw<'_>, v: &View<'_>, n: usize, (x, y, w): (f32, f32, f32), l:
         x if x < 0.002 => "-inf".to_string(),
         x => format!("{:.1}", 20. * x.log10() + 0.),
     };
-    let ink = if l.clip { 0x1A0806 } else { MID };
+    let ink = if l.clip { ON_RED } else { MID };
     d.center(x + w / 2., y + 8., 10., &text, ink);
     d.hit(a, x, y, w, 16.);
 }
@@ -238,14 +242,14 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     let c = match s.lane {
         Lane::Track(i) => hue(v, i),
         Lane::Folder(k, _) => rows::folder_hue(v, k),
-        Lane::Bus(_) => 0x7E8CA8,
+        Lane::Bus(_) => SLATE,
     };
     let (y, w, h) = (p.y, WIDTH, p.h);
     plate(d, x, y, w, h, on, main && keys, c);
     if s.depth > 0 {
         // Strips inside a folder carry its band along the top.
         for k in 0..s.depth.min(4) {
-            d.rect(x, y - 6. + k as f32 * 2., w + GAP, 1., 0., 0xB4B4BC);
+            d.rect(x, y - 6. + k as f32 * 2., w + GAP, 1., 0., NEUTRAL_HUE);
         }
     }
     d.hit(part(Part::Select(id)), x, y, w, h);
@@ -317,7 +321,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         }
         let Some(i) = s.inserts.get(k) else {
             if k == 0 {
-                d.text(ix + 4., ly + 7.5, 10., "No inserts", FAINT);
+                d.text(ix + 4., ly + 7.5, 10., "No inserts", DIM);
             }
             continue;
         };
@@ -348,7 +352,11 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             ix + 6.,
             ly + 7.5,
             3.5,
-            if i.on { RED } else { mix(0x47474D, TEXT, hot) },
+            if i.on {
+                RED
+            } else {
+                mix(INSERT_RIM, TEXT, hot)
+            },
         );
         d.hit(power, ix - 2., ly - 1., 15., LINE);
     }
@@ -382,7 +390,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             None if k == s.sends.len() => {
                 let a = part(Part::AddSend(id));
                 let hot = heat(v, a);
-                let ink = mix(FAINT, TEXT, hot * 2.);
+                let ink = mix(DIM, TEXT, hot * 2.);
                 d.text(ix + 4., ly + 7.5, 10., "+ Send", ink);
                 d.hit(a, ix, ly - 1., iw, LINE);
             }
@@ -416,7 +424,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     };
     let py = at + 11.;
     if focus(Spot::Pan) {
-        d.bezel(ix - 2., py - 11., iw + 4., 22., 3., TEXT, 0x18181B);
+        d.bezel(ix - 2., py - 11., iw + 4., 22., 3., TEXT, PANEL);
     }
     let act = track.map_or(part(Part::Pan(id)), Action::Pan);
     slider(d, v, act, ix + 4., py, 50., gain[1] as f32, c);
@@ -431,7 +439,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     d.text(ix, at + 8., 10., &value, TEXT);
     let act = track.map_or(part(Part::Volume(id)), Action::Volume);
     if focus(Spot::Volume) {
-        d.bezel(x + 27., fy - 12., 34., fh + 26., 4., TEXT, 0x18181B);
+        d.bezel(x + 27., fy - 12., 34., fh + 26., 4., TEXT, PANEL);
     }
     fader(d, v, act, x + 44., fy, fh, gain[0] as f32, 2., c);
     bars(d, x + w - 26., at + 18., fh + 22., level, c);
@@ -444,7 +452,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     };
     for (k, (a, label, lit, accent)) in [
         (mute, "M", s.mute, RED),
-        (solo, "S", s.solo, 0xF0C04A),
+        (solo, "S", s.solo, AMBER),
         (part(Part::Arm(id)), "A", armed, RED),
     ]
     .into_iter()
@@ -455,8 +463,11 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         }
         let kx = ix + k as f32 * (kw + 3.);
         key(d, kx, keys_y, kw, 19., lit, accent, heat(v, a));
-        let ink = if lit { 0x1A0E06 } else { MID };
+        let ink = if lit { ON_AMBER } else { MID };
         d.center(kx + kw / 2., keys_y + 9.5, 11., label, ink);
+        if k == 1 && s.safe {
+            safe(d, kx, keys_y, kw, lit);
+        }
         d.hit(a, kx, keys_y - 1., kw, 21.);
     }
 }
@@ -481,9 +492,9 @@ fn slider(d: &mut Draw<'_>, v: &View<'_>, a: Action, x: f32, cy: f32, w: f32, p:
         6. + ux,
         10.,
         1.5,
-        mix(0x9A9AA1, TEXT, hot),
+        mix(PAN_THUMB, TEXT, hot),
     );
-    d.rect(at, cy - 4., ux, 8., 0., 0x222226);
+    d.rect(at, cy - 4., ux, 8., 0., SLOT);
 }
 fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     let m = v.mixer;
@@ -510,7 +521,7 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     d.text(x + 10., y + 35., 10., &db(gain as f64), TEXT);
     held(d, v, n, (x + 62., y + 27., 34.), m.master);
     if on && keys {
-        d.bezel(x + 31., fy - 12., 34., fh + 26., 4., TEXT, 0x18181B);
+        d.bezel(x + 31., fy - 12., 34., fh + 26., 4., TEXT, PANEL);
     }
     fader(d, v, Action::Master, x + 48., fy, fh, gain, 1.5, RED);
     bars(d, x + 74., fy - 6., fh + 12., m.master, RED);

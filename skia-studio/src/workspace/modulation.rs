@@ -97,9 +97,9 @@ fn text_key(d: &mut Draw<'_>, v: &View<'_>, part: Part, x: f32, y: f32, label: &
 /// begins at `from`.
 pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, from: f32, w: f32, y: f32) {
     let s = v.studio;
-    d.rect(from, y, w, STRIP, 0., 0x161619);
+    d.rect(from, y, w, STRIP, 0., SWAY_ROW);
     d.rect(from, y, w, 1., 0., INK);
-    d.rect(from, y + 1., w, 1., 0., 0x2C2C31);
+    d.rect(from, y + 1., w, 1., 0., SWAY_RULE);
     let top = y + 6.;
     if s.sway_name().is_empty() {
         let text = "Only tracks and buses have modulators. A folder needs a bus first";
@@ -228,11 +228,7 @@ fn chip(d: &mut Draw<'_>, v: &View<'_>, c: &Chip, x: f32, y: f32, w: f32) {
     let color = if c.on { hue(c.id) } else { FAINT };
     let a = Action::Sway(Part::Chip(c.id));
     let hot = heat(v, a);
-    let face = mix(
-        if c.chosen { 0x34343A } else { 0x222226 },
-        0xFFFFFF,
-        hot * 0.1,
-    );
+    let face = mix(if c.chosen { ROW_ON } else { SLOT }, LIFT, hot * 0.1);
     d.bezel(x, y, w, 20., 3., if c.chosen { color } else { EDGE }, face);
     d.rect(x + 1., y + 1., 3., 18., 0., color);
     let title = fit(d, &c.title, 11., 110.);
@@ -245,9 +241,9 @@ fn chip(d: &mut Draw<'_>, v: &View<'_>, c: &Chip, x: f32, y: f32, w: f32) {
     if c.assigning {
         d.rect(at + 1., y + 1., x + w - at - 2., 18., 2., color);
     } else if heat(v, a) > 0. {
-        d.rect(at + 1., y + 1., x + w - at - 2., 18., 2., 0x3E3E45);
+        d.rect(at + 1., y + 1., x + w - at - 2., 18., 2., SWAY_HOT);
     }
-    let ink = if c.assigning { INK } else { color };
+    let ink = if c.assigning { ink_on(color) } else { color };
     handle(d, (at + x + w) / 2., y + 10.5, ink);
     put(d, Part::Handle(c.id), at, y, x + w - at, 20.);
 }
@@ -517,14 +513,14 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
     }
     d.clip(x + 1., y + 1., w - 2., h - 2.);
     if both && m.kind != Kind::Pad {
-        d.rect(l, d.py(up(0.)), pw, 1., 0., 0x34343A);
+        d.rect(l, d.py(up(0.)), pw, 1., 0., LINE_HIGH);
     }
     let area = mix(WELL, c, 0.22);
     match m.kind {
         Kind::Pad => {
             for i in 1..4 {
                 let k = i as f32 / 4.;
-                let rule = if i == 2 { 0x3A3A41 } else { 0x222226 };
+                let rule = if i == 2 { BEFORE_LINE } else { GRID_BEAT };
                 d.rect(d.px(l + pw * k), t, 1., ph, 0., rule);
                 d.rect(l, d.py(t + ph * k), pw, 1., 0., rule);
             }
@@ -539,13 +535,13 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
             let size = (ph / 2. - 6.).min(26.);
             let (cx, cy) = ((l + r) / 2., (t + b) / 2.);
             d.circle(cx, cy, size + 3., INK);
-            d.circle(cx, cy, size, if on { c } else { 0x34343A });
+            d.circle(cx, cy, size, if on { c } else { ROW_ON });
             d.center(
                 cx,
                 cy,
                 11.,
                 if on { "On" } else { "Off" },
-                if on { INK } else { MID },
+                if on { ink_on(c) } else { MID },
             );
         }
         Kind::Steps => {
@@ -561,7 +557,7 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
                 let on = i == s.sway_at();
                 let (sx, sw) = (l + i as f32 * each, each - gap);
                 if i % 4 == 0 {
-                    d.rect(sx, t, sw, ph, 0., 0x151518);
+                    d.rect(sx, t, sw, ph, 0., STEP_BAR);
                 }
                 let fill = if on { c } else { mix(WELL, c, 0.55) };
                 d.rect(sx, base.min(at), sw, (base - at).abs().max(2.), 0., fill);
@@ -631,7 +627,7 @@ fn stages(
     let (from, to) = (m.param(3) as usize, (m.param(4) as usize).min(n - 1));
     if m.param(2) > 0. && from <= to {
         let (a, b) = (l + from as f32 * each, l + (to + 1) as f32 * each);
-        d.rect(a, t, b - a, h, 0., 0x1D1D22);
+        d.rect(a, t, b - a, h, 0., STAGE_LOOP);
         d.rect(a, t, b - a, 2., 0., mix(WELL, c, 0.6));
     }
     let mut points = vec![(l, up(m.param(1)))];
@@ -646,7 +642,14 @@ fn stages(
             points.push((at, up(value(&line, k).unwrap_or(0.))));
         }
         start = part(i, 1);
-        d.rect(d.px(l + each * (i + 1) as f32) - 1., t, 1., h, 0., 0x26262B);
+        d.rect(
+            d.px(l + each * (i + 1) as f32) - 1.,
+            t,
+            1.,
+            h,
+            0.,
+            STAGE_LINE,
+        );
     }
     let mut body = points.clone();
     body.extend([(l + w, t + h), (l, t + h)]);
@@ -692,7 +695,7 @@ fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32,
     for (k, l) in lines.iter().skip(first).take(rows).enumerate() {
         let ry = y + 23. + k as f32 * row;
         if l.chosen {
-            d.rect(x + 4., ry - 1., w - 8., row - 1., 3., 0x2C2C32);
+            d.rect(x + 4., ry - 1., w - 8., row - 1., 3., ROUTE_ON);
         }
         let cy = ry + 9.;
         let bar = (w * 0.3).round();
@@ -725,7 +728,7 @@ fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32,
         let fill = if l.on && !l.stale {
             mix(WELL, c, 0.75)
         } else {
-            0x3A3A41
+            CHOICE_HOT
         };
         d.rect(middle.min(to), ry + 4., (to - middle).abs(), 10., 0., fill);
         d.rect(middle, ry + 2., 1., 14., 0., FAINT);
@@ -734,7 +737,7 @@ fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32,
         d.center(from + bar * side, cy, 10., &percent(l.amount), TEXT);
         put(d, Part::Amount(l.id), from, ry, bar, row - 3.);
         let a = Action::Sway(Part::Switch(l.id));
-        key(d, switch, ry + 1., 28., 16., l.on, 0x4A1F1B, heat(v, a));
+        key(d, switch, ry + 1., 28., 16., l.on, LIT, heat(v, a));
         let text = if l.on { "On" } else { "Off" };
         d.center(switch + 14., cy, 10., text, if l.on { HOT } else { MID });
         put(d, Part::Switch(l.id), switch, ry, 28., row - 3.);

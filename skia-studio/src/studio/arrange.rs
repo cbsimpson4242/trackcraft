@@ -369,7 +369,7 @@ pub(super) fn count(n: usize, what: &str) -> String {
 /// Lowest automatic row, which still shows a clip and its name.
 const LOW: f32 = 34.;
 /// Lowest and highest usual row height, against the automatic one.
-const ZOOM: (f32, f32) = (0.5, 4.);
+pub(super) const ZOOM: (f32, f32) = (0.5, 4.);
 
 impl Studio {
     // --------------------------------------------------------------- rows

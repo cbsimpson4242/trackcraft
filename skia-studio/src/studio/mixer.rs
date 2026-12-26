@@ -72,6 +72,8 @@ pub struct Strip {
     pub pan: f64,
     pub mute: bool,
     pub solo: bool,
+    /// Heard whatever else is soloed.
+    pub safe: bool,
     pub output: String,
     pub group: String,
     /// Bus, name, level, and whether it is taken before the fader.
@@ -136,6 +138,9 @@ pub enum Key {
     Fine(i32),
     Mute,
     Solo,
+    /// This strip alone, and one that solos do not silence.
+    SoloOnly,
+    SoloSafe,
     Arm,
     Bypass,
     Open,
@@ -231,6 +236,7 @@ impl Studio {
             pan: b.pan as f64,
             mute: b.mute,
             solo: b.solo,
+            safe: b.safe,
             output: self.output_name(b.output),
             group: String::new(),
             sends: sends(&b.sends),
@@ -272,6 +278,7 @@ impl Studio {
                         pan: l_.pan,
                         mute: l_.mute,
                         solo: l_.solo,
+                        safe: l_.routing.safe,
                         output: self.output_name(l_.routing.output),
                         group: match (l_.bus, l_.duck) {
                             (true, _) => format!("Group {}", l_.group as u16 + 1),
@@ -532,6 +539,7 @@ impl Studio {
                 }
             }
             Part::Mute(_) => return self.mixer_do(Key::Mute),
+            Part::Solo(_) if self.midi.roll.mods.shift => return self.mixer_do(Key::SoloOnly),
             Part::Solo(_) => return self.mixer_do(Key::Solo),
             Part::Arm(_) => return self.mixer_do(Key::Arm),
             Part::Output(_) | Part::Group(_) => return self.mixer_do(Key::Turn(1)),
@@ -666,13 +674,14 @@ impl Studio {
     pub(super) fn mixer_secondary(&mut self, part: Part) -> Result<()> {
         let n = match part {
             Part::Output(n) | Part::Group(n) | Part::Send(n, _) | Part::Insert(n, _) => n,
-            Part::Volume(n) | Part::Pan(n) => n,
+            Part::Volume(n) | Part::Pan(n) | Part::Solo(n) => n,
             Part::Device(input) => return self.device_step(input, -1),
             _ => return Ok(()),
         };
         self.strip(n)?;
         self.mixer_select(n as usize)?;
         match part {
+            Part::Solo(_) => return self.mixer_do(Key::SoloSafe),
             Part::Output(_) => self.mixer.spot = Spot::Output,
             Part::Group(_) => self.mixer.spot = Spot::Group,
             Part::Send(_, k) => {
@@ -757,7 +766,10 @@ impl Studio {
         );
         if !views {
             ensure!(!self.capturing(), commands::TAKING);
-            let level = matches!(k, Key::Turn(_) | Key::Fine(_) | Key::Mute | Key::Solo);
+            let level = matches!(
+                k,
+                Key::Turn(_) | Key::Fine(_) | Key::Mute | Key::Solo | Key::SoloOnly
+            );
             ensure!(!self.live.running || level, commands::LIVE);
         }
         match k {
@@ -782,6 +794,25 @@ impl Studio {
             Key::Turn(d) | Key::Fine(d) => {
                 let fine = matches!(k, Key::Fine(_));
                 self.mixer_turn(d, fine)?;
+            }
+            Key::SoloOnly | Key::SoloSafe => {
+                let s = strip.context("The master has no mute or solo")?;
+                let tracks = match s.lane {
+                    Lane::Track(i) => vec![i],
+                    // It has no bus, so this is about what is in it.
+                    Lane::Folder(f, 0) => {
+                        let s = &self.now.session;
+                        let id = s.folders.get(f).context("This folder is gone")?.id;
+                        s.folder_tracks(id).collect()
+                    }
+                    _ => vec![],
+                };
+                let bus = s.bus();
+                ensure!(bus.is_some() || !tracks.is_empty(), "This folder is empty");
+                return match k {
+                    Key::SoloOnly => self.solo_these(&tracks, bus),
+                    _ => self.safe_these(&tracks, bus),
+                };
             }
             Key::Mute | Key::Solo => {
                 let s = strip.context("The master has no mute or solo")?;
@@ -1085,15 +1116,19 @@ impl Studio {
         }
         let level = matches!(
             k,
-            Key::Turn(_) | Key::Fine(_) | Key::Mute | Key::Solo | Key::Arm
+            Key::Turn(_) | Key::Fine(_) | Key::Mute | Key::Solo | Key::SoloOnly | Key::Arm
         );
         if self.live.running && !views && !level {
             return Some(commands::LIVE);
         }
         let insert = matches!(m.spot, Spot::Insert(_));
         match k {
-            Key::Mute | Key::Solo | Key::AddSend if s.is_none() => Some("Select a strip first"),
-            Key::Mute | Key::Solo | Key::AddSend if s.is_some_and(|s| !s.sounds()) => {
+            Key::Mute | Key::Solo | Key::SoloOnly | Key::SoloSafe | Key::AddSend if s.is_none() => {
+                Some("Select a strip first")
+            }
+            Key::Mute | Key::Solo | Key::SoloOnly | Key::SoloSafe | Key::AddSend
+                if s.is_some_and(|s| !s.sounds()) =>
+            {
                 Some("This folder has no bus")
             }
             Key::AddSend if self.now.session.routing.buses.len() >= routing::MAX_BUSES => {

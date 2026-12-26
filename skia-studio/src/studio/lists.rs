@@ -87,7 +87,7 @@ impl Studio {
                         "Project".into(),
                         p.display().to_string(),
                     );
-                    e.why = e.why.or(gone.then_some("The file is gone"));
+                    e.why = e.why.or(gone.then_some("The file is missing"));
                     e
                 };
                 self.recent_files().iter().enumerate().map(line).collect()
@@ -173,7 +173,7 @@ impl Studio {
             Scope::History => self.history_jump(n),
             Scope::Recent => {
                 let path = self.recent_files().get(n).context(gone)?.clone();
-                self.open_project(&path)
+                self.open_recent(&path)
             }
             Scope::Templates => self.template_open(name),
             Scope::Versions => {

@@ -37,6 +37,7 @@ pub mod notefx;
 pub mod onsets;
 #[allow(dead_code)] // Classic edits one clip at a time.
 pub mod range;
+pub mod saving;
 #[allow(dead_code)]
 pub(crate) mod sequence;
 pub mod stretch;
@@ -607,25 +608,27 @@ impl Session {
             path.extension().is_some_and(|s| s == "tcs"),
             "Use a .tcs project filename"
         );
+        atomic_file(path, replace, |out| self.write_to(out))
+    }
+    /// The bytes of the project file.
+    fn write_to<W: Write>(&self, out: &mut W) -> Result<()> {
         let (manifest, banked) = self.manifest();
         let header = serde_json::to_vec(&manifest)?;
         ensure!(
             header.len() as u64 <= MAX_HEADER && self.tracks.len() <= MAX_TRACKS,
             "Edit list too large"
         );
-        atomic_file(path, replace, |out| {
-            out.write_all(MAGIC)?;
-            out.write_all(&(header.len() as u64).to_le_bytes())?;
-            out.write_all(&header)?;
-            for (t, (_, bytes)) in self.tracks.iter().zip(&manifest.tracks) {
-                ensure!(t.media.store(out)? == *bytes, "Media changed during save");
-            }
-            for m in &banked {
-                let copied = io::copy(&mut File::open(&m.path)?, out)?;
-                ensure!(copied == m.bytes, "Sample changed during save");
-            }
-            Ok(())
-        })
+        out.write_all(MAGIC)?;
+        out.write_all(&(header.len() as u64).to_le_bytes())?;
+        out.write_all(&header)?;
+        for (t, (_, bytes)) in self.tracks.iter().zip(&manifest.tracks) {
+            ensure!(t.media.store(out)? == *bytes, "Media changed during save");
+        }
+        for m in &banked {
+            let copied = io::copy(&mut File::open(&m.path)?, out)?;
+            ensure!(copied == m.bytes, "Sample changed during save");
+        }
+        Ok(())
     }
 
     pub fn open(path: &Path) -> Result<Self> {

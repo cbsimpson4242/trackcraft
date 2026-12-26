@@ -56,7 +56,7 @@ fn cover(d: &mut Draw<'_>, w: f32, h: f32) {
 }
 fn panel(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
     d.bezel(x - 1., y - 1., w + 2., h + 2., 9., INK, INK);
-    d.bezel(x, y, w, h, 8., 0x4A4A50, PANEL);
+    d.bezel(x, y, w, h, 8., FRAME, PANEL);
     d.hit(Action::Overlay(Spot::Panel), x, y, w, h);
 }
 /// Key caps, right-aligned. Returns the left edge.

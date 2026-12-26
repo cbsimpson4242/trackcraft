@@ -13,10 +13,10 @@ use crate::{
 };
 
 /// Second curve, second channel, and the signal before a device.
-const COOL: u32 = 0x6FA8DC;
-const BEFORE: u32 = 0x3A3A41;
-const GRID: u32 = 0x232327;
-const ZERO: u32 = 0x4A4A50;
+const COOL: u32 = COOL_BLUE;
+const BEFORE: u32 = BEFORE_LINE;
+const GRID: u32 = SCREEN_GRID;
+const ZERO: u32 = ZERO_LINE;
 /// Floor of the live spectrum behind a response.
 const FLOOR: f32 = -90.;
 
@@ -265,7 +265,7 @@ pub(super) fn graph(
     let labels = !small && w > 160. && h > 90.;
     let p = Plot::new(x, y, w, h, labels);
     let on = s.module.on;
-    let accent = if on { RED } else { 0x77777E };
+    let accent = if on { RED } else { IDLE };
     if !small {
         put(d, Part::Plot, p.l, p.t, p.r - p.l, p.b - p.t);
     }
@@ -371,10 +371,10 @@ fn behind(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32) {
         (db - FLOOR) / -FLOOR
     };
     let before = outline(p, spectrum, 0, false, place);
-    p.fill(d, &before, p.b, 0x1D1D21);
+    p.fill(d, &before, p.b, GHOST);
     d.path(&before, 1., BEFORE);
     let after = outline(p, spectrum, 1, false, place);
-    d.path(&after, 1.2, mix(WELL, mix(accent, 0xFFFFFF, 0.35), 0.55));
+    d.path(&after, 1.2, mix(WELL, mix(accent, LIFT, 0.35), 0.55));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -408,7 +408,7 @@ fn response(
         let c = match (kind, i) {
             // Bands of a split each have a colour of their own.
             (Kind::Multiband | Kind::FreqSplit | Kind::Split, i) => {
-                [accent, 0xE08A4A, 0x93AD4C, COOL][i % 4]
+                [accent, ORANGE, GREEN, COOL][i % 4]
             }
             (_, 0) => accent,
             _ => COOL,
@@ -513,7 +513,7 @@ fn levels(
     }
     trace(d, &points, accent, true);
     let (mx, mw) = (d.px(p.r + 6.), if labels { 8. } else { 6. });
-    d.rect(mx, p.t, mw, p.b - p.t, 1., 0x18181B);
+    d.rect(mx, p.t, mw, p.b - p.t, 1., PANEL);
     if !v.playing {
         return;
     }
@@ -579,7 +579,7 @@ fn echoes(
     let mut n = 0;
     while n as f32 * every * beat <= span {
         let x = d.px(p.x(n as f32 * every * beat / span));
-        d.rect(x, p.t, 1., p.b - p.t, 0., 0x26262A);
+        d.rect(x, p.t, 1., p.b - p.t, 0., LINE_LOW);
         if labels {
             d.center(x, p.b + 9., 9., &format!("{}", n as f32 * every), DIM);
         }
@@ -649,7 +649,7 @@ fn decay(
     }
     for (i, curve) in curves.iter().enumerate().rev() {
         // Middle, treble, then bass.
-        let c = [accent, COOL, 0xE08A4A][i % 3];
+        let c = [accent, COOL, ORANGE][i % 3];
         trace(
             d,
             &p.curve(curve, (-66., 0.)),
@@ -661,7 +661,7 @@ fn decay(
         let y = p.t + 7.;
         d.right(p.r - 4., y, 9., "Middle", accent);
         d.right(p.r - 4., y + 12., 9., "Treble", COOL);
-        d.right(p.r - 4., y + 24., 9., "Bass", 0xE08A4A);
+        d.right(p.r - 4., y + 24., 9., "Bass", ORANGE);
     }
 }
 fn waves(d: &mut Draw<'_>, p: &Plot, curves: &[Vec<f32>], seconds: f32, accent: u32, labels: bool) {
@@ -867,7 +867,7 @@ fn spectrum(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32, labels: bool) {
         };
         let points = outline(p, data, side, false, place);
         if side == 0 {
-            p.fill(d, &points, p.b, if own { TINT } else { 0x1D1D21 });
+            p.fill(d, &points, p.b, if own { TINT } else { GHOST });
         }
         d.path(&points, 1.4, c);
         if own && q[3] >= 0.5 {
@@ -933,10 +933,10 @@ fn vector(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32, labels: bool) {
     }
     let (bl, br) = (d.px(p.l + 8.), d.px(p.r - 8.));
     let y = d.py(p.b + if labels { 5. } else { -5. });
-    d.rect(bl, y, br - bl, 5., 1., 0x1D1D21);
+    d.rect(bl, y, br - bl, 5., 1., GHOST);
     let middle = d.px((bl + br) / 2.);
     let at = middle + s.correlation.clamp(-1., 1.) * (br - bl) / 2.;
-    let c = if s.correlation < 0. { HOT } else { 0x93AD4C };
+    let c = if s.correlation < 0. { HOT } else { GREEN };
     d.rect(middle.min(at), y, (at - middle).abs().max(1.), 5., 1., c);
     d.rect(middle, y - 2., 1., 9., 0., MID);
     if labels {
@@ -996,7 +996,7 @@ fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Han
     }
     d.circle(x, y, r + 1., INK);
     let face = if h.on { accent } else { FAINT };
-    d.circle(x, y, r, if hot { mix(face, 0xFFFFFF, 0.25) } else { face });
+    d.circle(x, y, r, if hot { mix(face, LIFT, 0.25) } else { face });
     if s.handles.len() > 1 {
         d.center(x, y, 10., &(i + 1).to_string(), INK);
     } else {
@@ -1075,12 +1075,12 @@ fn frame(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, heat: f32) {
     let ((sx, sy, sw, sh), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
     let (ix, iw) = (sx + ux, sw - 2. * ux);
     d.rect(sx, sy + uy, sw, sh + uy, 6., INK);
-    d.bezel(x, y, w, h, 6., mix(0x47474D, MID, heat * 0.5), 0x1B1B1E);
-    d.rect(ix, sy + uy, iw, 12., 5., 0x27272B);
-    d.shade(ix, sy + 6., iw, sh - 12., 0x27272B, 0x1B1B1E);
+    d.bezel(x, y, w, h, 6., mix(PLATE_RIM, MID, heat * 0.5), PLATE);
+    d.rect(ix, sy + uy, iw, 12., 5., PLATE_TOP);
+    d.shade(ix, sy + 6., iw, sh - 12., PLATE_TOP, PLATE);
     let ry = d.py(y + 29.);
-    d.rect(ix, ry, iw, uy, 0., 0x111113);
-    d.rect(ix, ry + uy, iw, uy, 0., 0x333338);
+    d.rect(ix, ry, iw, uy, 0., SEAM);
+    d.rect(ix, ry + uy, iw, uy, 0., GLINT);
 }
 
 /// Widths of all devices of a track, and the first and last whole ones in

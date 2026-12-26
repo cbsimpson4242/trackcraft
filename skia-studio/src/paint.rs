@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! All coordinates are logical. Straight edges, rules and text baselines land on
 //! physical pixels. Curves and diagonals stay anti-aliased.
-use crate::bridge::{Action, Hit};
+use crate::{
+    bridge::{Action, Hit},
+    theme::{lookup, BASE},
+};
 use skia_safe::{
     gradient_shader, paint::Cap, Canvas, Color, Font, FontHinting, FontMgr, FontStyle, Paint,
     PathBuilder, Rect, TileMode, Typeface,
@@ -49,6 +52,7 @@ fn span(v: f32, len: f32, s: f32, rule: bool) -> (f32, f32) {
     (a, b)
 }
 fn argb(c: u32) -> Color {
+    let c = lookup(c);
     Color::from_argb(255, (c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 fn fill(c: u32) -> Paint {
@@ -95,7 +99,7 @@ impl Draw<'_> {
             return;
         }
         let rect = self.pixels(x, y, w, h, false);
-        let mut p = fill(0x121214);
+        let mut p = fill(BASE);
         p.set_alpha_f(alpha).set_anti_alias(false);
         self.canvas.draw_rect(rect, &p);
     }
@@ -249,6 +253,14 @@ impl Draw<'_> {
         };
         let cap = (cap * self.sy).round();
         let base = (y * self.sy - cap / 2. + SLOP).round() + cap;
+        #[cfg(test)]
+        audit::text(
+            self.canvas,
+            &font,
+            (self.px(x), base / self.sy),
+            label,
+            color,
+        );
         self.canvas
             .draw_str(label, (self.px(x), base / self.sy), &font, &fill(color));
     }
@@ -263,5 +275,46 @@ impl Draw<'_> {
     }
     pub fn bold(&mut self, x: f32, y: f32, size: f32, t: &str, c: u32) {
         self.label(x, y, size, t, c, 0., true)
+    }
+}
+
+/// Lets a test see how readable every text is where it was really drawn.
+#[cfg(test)]
+pub mod audit {
+    use crate::theme::ratio;
+    use skia_safe::{AlphaType, Canvas, ColorType, Font, ImageInfo};
+    use std::cell::RefCell;
+
+    /// A text, its colour by name, and its contrast with what was below it.
+    pub type Seen = (String, u32, f32);
+    thread_local!(static SEEN: RefCell<Option<Vec<Seen>>> = const { RefCell::new(None) });
+    pub fn begin() {
+        SEEN.with(|s| *s.borrow_mut() = Some(vec![]));
+    }
+    pub fn end() -> Vec<Seen> {
+        SEEN.with(|s| s.borrow_mut().take()).unwrap_or_default()
+    }
+    pub fn text(canvas: &Canvas, font: &Font, at: (f32, f32), label: &str, color: u32) {
+        let on = SEEN.with(|s| s.borrow().is_some());
+        if !on || label.trim().is_empty() {
+            return;
+        }
+        // The middle of the text, before it is drawn.
+        let (w, h) = (font.measure_str(label, None).0, font.size() * 0.35);
+        let p = canvas
+            .local_to_device_as_3x3()
+            .map_point((at.0 + w / 2., at.1 - h));
+        let clip = canvas.device_clip_bounds().unwrap_or_default();
+        let inside = |v: f32, a: i32, b: i32| (a..b).contains(&(v as i32));
+        if !inside(p.x, clip.left, clip.right) || !inside(p.y, clip.top, clip.bottom) {
+            return;
+        }
+        let info = ImageInfo::new((1, 1), ColorType::BGRA8888, AlphaType::Unpremul, None);
+        let mut px = [0u8; 4];
+        if canvas.read_pixels(&info, &mut px, 4, (p.x as i32, p.y as i32)) {
+            let ground = (px[2] as u32) << 16 | (px[1] as u32) << 8 | px[0] as u32;
+            let seen = (label.to_string(), color, ratio(color, ground));
+            SEEN.with(|s| s.borrow_mut().as_mut().map(|s| s.push(seen)));
+        }
     }
 }

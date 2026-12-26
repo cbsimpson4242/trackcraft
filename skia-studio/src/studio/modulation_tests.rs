@@ -91,7 +91,7 @@ fn a_modulator_is_added_assigned_and_removed_by_keys_alone() -> Result<()> {
     press(&mut a, "]")?;
     assert_eq!(a.sway_id(), Some(1));
     press(&mut a, "[")?;
-    press(&mut a, "Ctrl+Shift+U")?;
+    press(&mut a, "Alt+Shift+U")?;
     assert_eq!(list(&a).iter().map(|m| m.id).collect::<Vec<_>>(), [1]);
     // Every step can be taken back.
     while a.undo.len() > base {

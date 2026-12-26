@@ -13,7 +13,7 @@ use serde_json::json;
 const TRACKS: usize = 10;
 const BUSES: usize = 4;
 /// Where the readings begin on the Session page.
-pub(super) const FIRST: usize = 20;
+pub(super) const FIRST: usize = 24;
 
 #[derive(Default)]
 pub(super) struct Engine {

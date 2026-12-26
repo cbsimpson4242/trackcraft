@@ -25,6 +25,8 @@ use std::{
 
 pub const MOST_TABS: usize = 16;
 const RECENT: usize = 20;
+/// Recent projects that have a row on the project page.
+const SHOWN: usize = 5;
 /// Snapshots kept of one project, and the room they may take together.
 const VERSIONS: usize = 24;
 const VERSION_BYTES: u64 = 4 << 30;
@@ -80,8 +82,8 @@ impl Settings {
 }
 
 struct Backup {
-    /// The project it is of, and that project's name.
-    of: (u64, String),
+    /// The project it is of, and what is noted about its unsaved work.
+    of: (u64, Result<recovery::Lost>),
     work: std::thread::JoinHandle<Result<()>>,
 }
 pub struct Shelf {
@@ -133,7 +135,7 @@ pub(super) fn new_key() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Relaxed)
 }
-fn stem(path: &Path) -> String {
+pub(super) fn stem(path: &Path) -> String {
     let name = path.file_stem().unwrap_or_default();
     name.to_string_lossy().into_owned()
 }
@@ -242,6 +244,30 @@ impl Studio {
         self.master_peak = 0.;
         Ok(())
     }
+    /// The file belongs to a project in another tab.
+    pub(super) fn open_elsewhere(&self, path: &Path) -> bool {
+        self.shelf.slots.iter().any(|s| match s {
+            Slot::Here => false,
+            Slot::Open(a) => a.file.as_deref() == Some(path),
+            Slot::File(p) => p == path,
+        })
+    }
+    /// Close other tabs of the same file that hold nothing of their own.
+    pub(super) fn drop_twins(&mut self) {
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        let twin = |s: &Slot| match s {
+            Slot::Here => false,
+            Slot::Open(a) => a.file.as_ref() == Some(&file) && !a.dirty(),
+            Slot::File(p) => *p == file,
+        };
+        while let Some(k) = self.shelf.slots.iter().position(twin) {
+            self.shelf.slots.remove(k);
+            self.shelf.at -= usize::from(k < self.shelf.at);
+        }
+        self.note_open();
+    }
     /// Let go of whatever can be made again.
     fn rest(&mut self) {
         self.hits = vec![];
@@ -279,6 +305,11 @@ impl Studio {
         next.panel.listen = self.panel.listen;
         next.midi.take_over(&mut self.midi);
         next.sway.wheels = std::mem::take(&mut self.sway.wheels);
+        next.prefs = std::mem::take(&mut self.prefs);
+        next.playing = std::mem::take(&mut self.playing);
+        // What was on show has a view of its own by now.
+        self.keep.settled = true;
+        next.settle_prefs(false);
         next.live.clipboard = self.live.clipboard.take();
         next.sound.copied = self.sound.copied.take();
         next.modular.copied = self.modular.copied.take();
@@ -446,6 +477,8 @@ impl Studio {
     /// Show a project that was read from its file.
     pub(super) fn show_read(&mut self, mut next: Self, path: &Path) -> Result<()> {
         let path = fs::canonicalize(path)?;
+        let now = session::saving::Stamp::of(&path);
+        next.keep.disk = next.keep.disk.or(now);
         next.title = unstamped(&stem(&path)).to_string();
         next.file = Some(path.clone());
         self.tab_open(next)?;
@@ -462,17 +495,27 @@ impl Studio {
             ensure!(!self.capturing(), "Stop recording first");
         }
         if tab.dirty {
-            let lines = vec!["It has changes that are not in any file yet.".to_string()];
+            let lines = vec![match self.tab_file(k) {
+                Some(p) => format!("It has changes that are not in {} yet.", saving::short(&p)),
+                None => "It has never been saved.".to_string(),
+            }];
             self.ask(Ask {
                 matter: Matter::Close(k),
                 title: format!("Close {}?", tab.title),
                 lines,
-                choices: vec!["Save and close", "Discard changes", "Keep open"],
+                choices: vec!["Save", "Discard changes", "Cancel"],
                 at: 0,
             });
             return Ok(());
         }
         self.tab_drop(k)
+    }
+    fn tab_file(&self, k: usize) -> Option<PathBuf> {
+        match self.shelf.slots.get(k)? {
+            Slot::Here => self.file.clone(),
+            Slot::Open(a) => a.file.clone(),
+            Slot::File(p) => Some(p.clone()),
+        }
     }
     fn tab_drop(&mut self, k: usize) -> Result<()> {
         ensure!(k < self.shelf.slots.len(), "This tab is gone");
@@ -486,6 +529,7 @@ impl Studio {
         }
         if let Some(key) = key {
             self.exchange_orphan(key);
+            self.journal_forget(key);
         }
         if k == self.shelf.at {
             if self.shelf.slots.len() == 1 {
@@ -524,7 +568,7 @@ impl Studio {
         match n {
             0 => {
                 self.tab_show(k)?;
-                self.save_copy()?;
+                self.save()?;
                 self.leaving = true;
                 Ok(())
             }
@@ -565,7 +609,11 @@ impl Studio {
             "Press Space to finish the performance before closing"
         );
         ensure!(!self.capturing(), "Stop recording with R before closing");
-        ensure!(!self.busy(), "Finishing output. Close when complete.");
+        if self.busy() {
+            // Everything in the background ends by itself.
+            self.quit_soon();
+            return Ok(false);
+        }
         if let Some(k) = self.tabs().iter().position(|t| t.dirty) {
             self.tab_close(k)?;
             self.closing = true;
@@ -574,6 +622,7 @@ impl Studio {
         // Nothing is unsaved by now, so a failed snapshot loses no work.
         let _ = self.backups_tick(true);
         self.exchange_quit();
+        self.journal_close();
         self.note_open();
         self.done = true;
         Ok(true)
@@ -593,7 +642,7 @@ impl Studio {
             }
         }
         self.backups_tick(false)?;
-        if self.job.is_some() {
+        if self.job.is_some() || self.leaving && self.save_waits() {
             return Ok(());
         }
         if let Some(r) = self.shelf.report.take() {
@@ -906,8 +955,20 @@ impl Studio {
     pub(super) fn prune_versions(&self) {
         self.prune_titled(&self.title);
     }
+    /// What is noted about unsaved work whose copy is at `copy`.
+    pub(super) fn lost(&self, copy: PathBuf) -> recovery::Lost {
+        recovery::Lost {
+            copy,
+            title: self.title.clone(),
+            file: self.file.clone(),
+            version: self.keep.disk,
+        }
+    }
     fn prune_titled(&self, title: &str) {
         for path in Self::stale(&self.versions(), &plain(title)) {
+            if self.prefs.journal.holds(&path) {
+                continue;
+            }
             let _ = fs::remove_file(path);
         }
     }
@@ -918,6 +979,7 @@ impl Studio {
         let path = self.next_version()?;
         self.now.session.save(&path, true)?;
         self.panel.copied(self.now.id);
+        self.journal_note(self.key, self.lost(path));
         self.prune_versions();
         self.status = "Snapshot written   •   Snapshots lists them all".into();
         Ok(())
@@ -927,15 +989,27 @@ impl Studio {
     fn back_up(&mut self, old: &mut Self) {
         // Tests without a folder of their own never write to the user's.
         let nowhere = cfg!(test) && self.shelf.root.is_none();
-        if nowhere || !old.dirty() || old.panel.is_copied(old.now.id) {
+        let off = self.prefs.set.autosave == 0;
+        if nowhere || off || !old.dirty() || old.panel.is_copied(old.now.id) {
             return;
         }
         let (title, snapshot) = (old.title.clone(), old.now.session.clone());
         let path = self.version_path(&title);
         old.panel.copied(old.now.id);
+        let (note, work) = match path {
+            Ok(p) => {
+                let write = p.clone();
+                let work = std::thread::spawn(move || snapshot.save(&write, true));
+                (Ok(old.lost(p)), work)
+            }
+            Err(e) => (
+                Err(anyhow::anyhow!("{title}")),
+                std::thread::spawn(|| Err(e)),
+            ),
+        };
         self.shelf.backups.push(Backup {
-            of: (old.key, title),
-            work: std::thread::spawn(move || snapshot.save(&path?, true)),
+            of: (old.key, note),
+            work,
         });
     }
     #[cfg(test)]
@@ -950,7 +1024,11 @@ impl Studio {
                 self.shelf.backups.push(b);
                 continue;
             }
-            let (key, title) = b.of;
+            let (key, note) = b.of;
+            let title = match &note {
+                Ok(l) => l.title.clone(),
+                Err(e) => e.to_string(),
+            };
             let done = b.work.join();
             if let Err(e) = done.unwrap_or_else(|_| Err(anyhow::anyhow!("The writer stopped"))) {
                 // It is tried again when the project is next shown or left.
@@ -966,6 +1044,11 @@ impl Studio {
                 }
                 result = Err(e.context(format!("No snapshot of {title}")));
             } else {
+                // It may have been saved or closed meanwhile.
+                let unsaved = self.project_of(key).is_some_and(|a| a.dirty());
+                if let (Ok(lost), true) = (note, unsaved) {
+                    self.journal_note(key, lost);
+                }
                 self.prune_titled(&title);
             }
         }
@@ -1029,7 +1112,12 @@ impl Studio {
             if let Ok(mut r) = report.lock() {
                 *r = Some(text);
             }
-            Ok((path, id))
+            Ok(saving::Written {
+                path,
+                id,
+                purpose: saving::Purpose::Collected,
+                stamp: None,
+            })
         }));
         Ok(())
     }
@@ -1107,6 +1195,13 @@ impl Studio {
                 false,
             ),
         ]
+        .into_iter()
+        .chain(s.recent.iter().take(SHOWN).map(|p| {
+            let gone = !p.is_file();
+            let value = if gone { "Missing" } else { "Open" };
+            tool("Recent", &stem(p), value, false)
+        }))
+        .collect()
     }
     pub(super) fn project_tool(&mut self, k: usize, d: i32) -> Result<()> {
         match k {
@@ -1149,8 +1244,30 @@ impl Studio {
             12 => self.show_list(Scope::History),
             13 => self.show_list(Scope::Versions),
             14 => self.snapshot(),
-            _ => self.tab_reopen(),
+            15 => self.tab_reopen(),
+            _ => {
+                let recent = &self.shelf.settings.recent;
+                let path = recent.get(k - 16).context("This list has changed")?.clone();
+                if d < 0 {
+                    self.forget_recent(&path);
+                    self.status = format!("{} is off the list. The file stays", stem(&path));
+                    return Ok(());
+                }
+                self.open_recent(&path)
+            }
         }
+    }
+    fn forget_recent(&mut self, path: &Path) {
+        self.shelf.settings.recent.retain(|p| p != path);
+        self.keep_settings();
+    }
+    pub(super) fn open_recent(&mut self, path: &Path) -> Result<()> {
+        ensure!(
+            path.is_file(),
+            "{} is missing. It was moved, renamed or deleted",
+            path.display()
+        );
+        self.open_project(path)
     }
     pub(super) fn recent_files(&self) -> &[PathBuf] {
         &self.shelf.settings.recent

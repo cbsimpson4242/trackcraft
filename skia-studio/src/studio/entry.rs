@@ -22,6 +22,8 @@ pub enum What {
     Info(usize),
     /// Name of a template made from this project.
     Template,
+    /// File of the project.
+    SaveAs,
     /// File that a self-contained copy goes to.
     Collect,
     /// Name of a bus.
@@ -44,6 +46,14 @@ pub struct Entry {
 pub enum Matter {
     /// Close a project with changes, by position in the row of tabs.
     Close(usize),
+    /// Put the project in place of the file of this name.
+    Replace(PathBuf),
+    /// Its file was changed by something else.
+    Overwrite,
+    /// Saving has failed.
+    Unsaved,
+    /// Bring back what an earlier run has left unsaved.
+    Recover,
 }
 pub struct Ask {
     pub matter: Matter,
@@ -57,7 +67,7 @@ impl Studio {
     pub(super) fn enter(&mut self, what: What, title: &str, text: String, note: &str) {
         let limit = match what {
             What::Info(2) => session::range::Info::LONGEST,
-            What::Collect => 1024,
+            What::Collect | What::SaveAs => 1024,
             _ => 80,
         };
         self.desk.entry = Some(Entry {
@@ -147,6 +157,7 @@ impl Studio {
             What::Info(n) => self.info_set(*n, text),
             What::Template => self.template_save(text),
             What::Collect => self.collect(text),
+            What::SaveAs => self.save_named(text),
             What::Bus(id) => self.bus_name(*id, text),
         }
     }
@@ -199,6 +210,8 @@ impl Studio {
         };
         match a.matter {
             Matter::Close(tab) => self.close_answer(tab, n),
+            Matter::Recover => self.recover_answer(n),
+            other => self.save_answer(&other, n),
         }
     }
 }

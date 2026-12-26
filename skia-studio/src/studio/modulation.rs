@@ -19,6 +19,7 @@ use crate::{
         routing::{self, Key as Side},
     },
     bridge::Tool,
+    theme::*,
 };
 use envelope::Hold;
 use session::LiveMidi;
@@ -46,7 +47,7 @@ const FINE: f32 = 0.01;
 const TRAIL: usize = 240;
 /// A colour for each modulator, by its identity.
 const HUES: [u32; 8] = [
-    0x4FC3F7, 0xFFB74D, 0x9CCC65, 0xBA8CF2, 0xF48FB1, 0x4DD0B1, 0xE6D35A, 0xFF8A65,
+    SWAY_1, SWAY_2, SWAY_3, SWAY_4, SWAY_5, SWAY_6, SWAY_7, SWAY_8,
 ];
 pub fn hue(id: u16) -> u32 {
     HUES[id.wrapping_sub(1) as usize % HUES.len()]

@@ -58,7 +58,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         // The word says it, and the mark beside it only helps to find it.
         let (mark, color) = match fate {
             Fate::Kept => (FAINT, DIM),
-            Fate::Approximated => (0xD9B84C, TEXT),
+            Fate::Approximated => (YELLOW, TEXT),
             Fate::Dropped => (RED, HOT),
         };
         d.rect(x + 14., at, 3., tall - 4., 1., mark);
