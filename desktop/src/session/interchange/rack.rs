@@ -6,7 +6,9 @@ use super::super::{notefx::Chain, *};
 use crate::audio::{
     automation::{self, Knob, Owner, Param},
     instruments::{self, Kind},
-    modular, routing, sound,
+    modular,
+    modulation::Modulators,
+    routing, sound,
 };
 use serde_json::{json, Value};
 
@@ -31,6 +33,8 @@ pub enum Unit {
     Envelope,
     Room,
     Sidechain,
+    /// All modulators of a track or bus. They follow the devices they move.
+    Modulators,
 }
 impl Unit {
     pub fn id(self) -> String {
@@ -47,6 +51,7 @@ impl Unit {
             Self::Envelope => "envelope",
             Self::Room => "room",
             Self::Sidechain => "sidechain",
+            Self::Modulators => "modulators",
         };
         format!("{PREFIX}{name}")
     }
@@ -64,6 +69,7 @@ impl Unit {
             Self::Envelope,
             Self::Room,
             Self::Sidechain,
+            Self::Modulators,
         ]
         .into_iter()
         .find(|u| u.id() == id)
@@ -89,7 +95,8 @@ impl Unit {
             | (Self::Motion, Param::Tremolo | Param::AutoPan)
             | (Self::Envelope, Param::Gain | Param::Pan)
             | (Self::Room, Param::Room)
-            | (Self::Sidechain, Param::Sidechain(_)) => true,
+            | (Self::Sidechain, Param::Sidechain(_))
+            | (Self::Modulators, Param::Modulator { .. } | Param::Route { .. }) => true,
             (Self::Insert(i), Param::Insert { device, .. }) if *device != 0 => l
                 .and_then(|l| automation::devices(l).nth(i))
                 .is_some_and(|d| d.0 == *device),
@@ -160,6 +167,9 @@ pub fn of_lane(t: &Track, envelope: bool) -> Vec<(Unit, bool)> {
             l.routing.dynamics.key != routing::Key::None,
         ));
     }
+    if !l.modulation.is_empty() {
+        out.push((Unit::Modulators, true));
+    }
     out
 }
 pub fn of_bus(b: &routing::Bus) -> Vec<(Unit, bool)> {
@@ -170,6 +180,9 @@ pub fn of_bus(b: &routing::Bus) -> Vec<(Unit, bool)> {
     let moves = |c: &automation::Curve| matches!(c.param, Param::Sidechain(_));
     if b.dynamics != Default::default() || b.curves.iter().any(moves) {
         out.push((Unit::Sidechain, b.dynamics.key != routing::Key::None));
+    }
+    if !b.modulation.is_empty() {
+        out.push((Unit::Modulators, true));
     }
     out
 }
@@ -202,6 +215,7 @@ pub fn name(t: Option<&Track>, unit: Unit) -> String {
         Unit::Envelope => "TrackCraft Envelope".into(),
         Unit::Room => "TrackCraft Room Send".into(),
         Unit::Sidechain => "TrackCraft Sidechain".into(),
+        Unit::Modulators => "TrackCraft Modulators".into(),
     }
 }
 
@@ -236,11 +250,13 @@ pub fn state(t: &Track, unit: Unit, samples: &[String], source: Option<&str>) ->
         Unit::Envelope => json!({}),
         Unit::Room => json!({ "send": l.send }),
         Unit::Sidechain => json!({ "dynamics": l.routing.dynamics }),
+        Unit::Modulators => json!({ "modulation": l.modulation }),
     })
 }
 pub fn bus_state(b: &routing::Bus, unit: Unit) -> Value {
     match unit {
         Unit::Sound => json!({ "patch": b.effects }),
+        Unit::Modulators => json!({ "modulation": b.modulation }),
         _ => json!({ "dynamics": b.dynamics }),
     }
 }
@@ -362,6 +378,7 @@ pub fn restore(l: &mut Lane, unit: Unit, on: bool, state: &Value) -> Result<()> 
             l.send = send;
         }
         Unit::Sidechain => l.routing.dynamics = dynamics(state)?,
+        Unit::Modulators => l.modulation = modulators(state)?,
     }
     Ok(())
 }
@@ -371,6 +388,12 @@ pub fn effects(state: &Value, on: bool) -> Result<sound::Patch> {
     ensure!(p.valid(), "Invalid effect settings");
     p.enabled = on;
     Ok(p)
+}
+pub fn modulators(state: &Value) -> Result<Modulators> {
+    let m = state.get("modulation").cloned().unwrap_or(Value::Null);
+    let m: Modulators = serde_json::from_value(m)?;
+    ensure!(m.valid(), "Invalid modulators");
+    Ok(m)
 }
 pub fn dynamics(state: &Value) -> Result<routing::Dynamics> {
     let d = state.get("dynamics").cloned().unwrap_or(Value::Null);

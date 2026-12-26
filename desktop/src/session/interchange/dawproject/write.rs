@@ -433,6 +433,7 @@ impl<'a> Export<'a> {
             Node::Bus(i) | Node::Folder(_, Some(i)) => {
                 let mut b = s.routing.buses[i].clone();
                 b.effects = Default::default();
+                b.modulation = Default::default();
                 self.exact.buses.insert(track, b);
             }
             _ => {}
@@ -496,6 +497,7 @@ impl<'a> Export<'a> {
         }
         lane.chain.clear();
         lane.modular = Default::default();
+        lane.modulation = Default::default();
         lane.sound = Default::default();
         lane.plugin = None;
         let (mut ops, mut hidden, mut feel) = (vec![], vec![], vec![]);
@@ -647,6 +649,12 @@ impl<'a> Export<'a> {
             self.xml.end();
         }
         self.enabled(on);
+        if unit == Unit::Modulators {
+            self.report.rough(
+                "Modulators are kept for TrackCraft. In other programs every setting stays where \
+                 its knob or curve is",
+            );
+        }
         let file = format!("plugins/device-{}.json", self.files.len() + 1);
         self.files.push((
             file.clone(),

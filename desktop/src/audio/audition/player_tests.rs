@@ -353,3 +353,133 @@ fn notes_of_a_zone_bend_apart_while_they_are_played() -> Result<()> {
     }
     Ok(())
 }
+
+/// Notes that are played by hand have the modulators of the track, each its
+/// own, with the pressure and the slide of every finger.
+#[test]
+fn modulators_follow_fingers_note_by_note_without_allocating() -> Result<()> {
+    use crate::audio::{
+        automation::{Owner, Param, Place},
+        modulation::{all_mut, assign, Home, Kind as Mover, Modulator},
+    };
+    let mut seq = Sequence::new(120, 1);
+    seq.play_with(Patch::new(Kind::Polysynth));
+    let t = instrument_track("Keys".into(), seq, 0, vec![])?;
+    let build = |movers: &[(Modulator, Param, f32)]| -> Result<session::Track> {
+        let mut s = Session {
+            tracks: vec![t.clone()],
+            ..Session::default()
+        };
+        let owner = Owner::Track(0);
+        for (m, to, by) in movers {
+            let id = all_mut(&mut s, owner).unwrap().add(m.clone())?;
+            assign(&mut s, owner, id, 0, to, *by)?;
+        }
+        Ok(s.tracks.remove(0))
+    };
+    let on = |channel| On {
+        channel,
+        key: 48 + channel * 7,
+        velocity: 100,
+    };
+    let press = |channel, value| Pressure {
+        channel,
+        key: None,
+        value,
+    };
+    let slide = |channel, value| Express {
+        channel,
+        key: 48 + channel * 7,
+        lane: instruments::Lane::Timbre,
+        value,
+    };
+    let hear = |t: &session::Track, part: &[(usize, LiveMidi)]| -> Result<Vec<Frame>> {
+        let (mut cue, mut keys) = Cue::pair(RATE);
+        assert!(cue.voice(Some(t), 1.)?);
+        let mut out = vec![];
+        for block in 0..150 {
+            for (_, msg) in part.iter().filter(|x| x.0 == block) {
+                cue.send(*msg)?;
+            }
+            let mut buf = [[0f32; 2]; 256];
+            let count = allocations(|| {
+                keys.drain();
+                buf.iter_mut().for_each(|y| *y = keys.frame());
+            });
+            assert_eq!(count, 0);
+            out.extend(buf);
+        }
+        Ok(out)
+    };
+    let new = |k| Modulator::new(k, Home::Instrument);
+    let level = Param::Voice(Place::Gain);
+    let still = build(&[])?;
+    for (kind, touch) in [
+        (Mover::Pressure, [press(1, 127), press(2, 20)]),
+        (Mover::Timbre, [slide(1, 1000), slide(2, -400)]),
+    ] {
+        let moved = build(&[(new(kind), level.clone(), -0.4)])?;
+        let one = |c: u8| [(0, on(c)), (60, touch[c as usize - 1])];
+        let (a, b) = (hear(&moved, &one(1))?, hear(&moved, &one(2))?);
+        let both = hear(&moved, &[one(1), one(2)].concat())?;
+        // Together they are what each is on its own.
+        let sum: Vec<Frame> = a
+            .iter()
+            .zip(&b)
+            .map(|(a, b)| [a[0] + b[0], a[1] + b[1]])
+            .collect();
+        assert!(
+            apart(&sum, &both) < 2e-4,
+            "{kind:?}: {}",
+            apart(&sum, &both)
+        );
+        // It sounds as before until the finger moves, and other than before
+        // from then on.
+        let plain = hear(&still, &one(1))?;
+        assert!(apart(&a[..60 * 256], &plain[..60 * 256]) < 1e-6, "{kind:?}");
+        assert!(
+            power(&a[80 * 256..]) < 0.5 * power(&plain[80 * 256..]),
+            "{kind:?}"
+        );
+    }
+    // What follows the song or a wheel moves notes that are played, too.
+    let trem = build(&[(new(Mover::Lfo).with(&[("Rate", 8.)]), level.clone(), 0.3)])?;
+    let part = [(0, on(1))];
+    assert!(apart(&hear(&trem, &part)?, &hear(&still, &part)?) > 0.02);
+    let wheel = build(&[(new(Mover::Midi), level, -0.5)])?;
+    let turned = Control {
+        channel: 1,
+        control: 1,
+        value: 127,
+    };
+    let x = hear(&wheel, &[(0, on(1)), (50, turned)])?;
+    let (before, after) = (
+        power(&x[30 * 256..50 * 256]),
+        power(&x[80 * 256..100 * 256]),
+    );
+    assert!(after < before * 0.01, "{before} {after}");
+    // Settings of the instrument and of modulators are changed under it.
+    let (mut cue, mut keys) = Cue::pair(RATE);
+    let mut t = build(&[(new(Mover::Pressure), Param::Voice(Place::Gain), -0.4)])?;
+    assert!(cue.voice(Some(&t), 1.)?);
+    cue.send(on(1))?;
+    for k in 0..40 {
+        if k % 4 == 1 {
+            if let Some(p) = t.lane.sequence.as_mut().and_then(|s| s.patch.as_mut()) {
+                p.put(0, k as f32 / 100.);
+            }
+        }
+        if k == 21 {
+            t.lane.modulation.list[0].routes[0].amount = 0.2;
+        }
+        cue.voice(Some(&t), 1.)?;
+        let count = allocations(|| {
+            keys.drain();
+            (0..256).for_each(|_| {
+                keys.frame();
+            });
+        });
+        assert_eq!(count, 0, "block {k}");
+    }
+    Ok(())
+}

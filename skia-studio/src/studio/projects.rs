@@ -237,6 +237,7 @@ impl Studio {
         self.pause()?;
         self.midi.idle_cue = None;
         self.elastic.active = false;
+        self.sway.assign = false;
         self.peaks.iter_mut().for_each(|p| *p = 0.);
         self.master_peak = 0.;
         Ok(())
@@ -277,6 +278,7 @@ impl Studio {
         next.panel.compensation = self.panel.compensation;
         next.panel.listen = self.panel.listen;
         next.midi.take_over(&mut self.midi);
+        next.sway.wheels = std::mem::take(&mut self.sway.wheels);
         next.live.clipboard = self.live.clipboard.take();
         next.sound.copied = self.sound.copied.take();
         next.modular.copied = self.modular.copied.take();

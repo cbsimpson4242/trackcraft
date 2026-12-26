@@ -10,7 +10,10 @@
 //! looping and offline export agree whatever the block size.
 #![allow(dead_code)] // Classic loads patches but has no patch editor.
 #![allow(clippy::needless_range_loop)] // Channels index several arrays at once.
-use super::automation::{follow, Line as Curve, Param, Visit, TICK as GRID};
+use super::{
+    automation::{follow, Line as Curve, Param, Visit, TICK as GRID},
+    modulation::Ear,
+};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -92,7 +95,7 @@ pub struct Spec {
     /// Changing it prepares the sound again. Modulation leaves it alone.
     pub fixed: bool,
 }
-const fn lin(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Spec {
+pub(super) const fn lin(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Spec {
     Spec {
         name,
         min,
@@ -103,7 +106,7 @@ const fn lin(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -
         fixed: false,
     }
 }
-const fn log(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Spec {
+pub(super) const fn log(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Spec {
     Spec {
         name,
         min,
@@ -114,7 +117,11 @@ const fn log(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -
         fixed: false,
     }
 }
-const fn pick(name: &'static str, names: &'static [&'static str], default: usize) -> Spec {
+pub(super) const fn pick(
+    name: &'static str,
+    names: &'static [&'static str],
+    default: usize,
+) -> Spec {
     lin(
         name,
         0.,
@@ -124,7 +131,7 @@ const fn pick(name: &'static str, names: &'static [&'static str], default: usize
     )
 }
 impl Spec {
-    const fn fixed(self) -> Self {
+    pub(super) const fn fixed(self) -> Self {
         Spec {
             fixed: true,
             ..self
@@ -841,7 +848,8 @@ impl Patch {
     /// Add all modules of another sound at the end, under addresses that no
     /// curve or route here uses. The first sound of an empty one brings its
     /// modulation along, which has to be the same for all modules of a sound.
-    pub fn append(&mut self, other: &Patch) -> Result<()> {
+    /// Returns the address that each had and the one it has here.
+    pub fn append(&mut self, other: &Patch) -> Result<Vec<(u16, u16)>> {
         fn renew(m: &mut Module, next: &mut dyn FnMut() -> u16, ids: &mut Vec<(u16, u16)>) {
             let id = next();
             ids.push((m.id, id));
@@ -895,7 +903,7 @@ impl Patch {
             });
         }
         ensure!(self.valid(), "These devices do not fit here");
-        Ok(())
+        Ok(ids)
     }
     /// Append a single module to one of a split's chains.
     pub fn nest(&mut self, split: usize, chain: usize, m: Module) -> Result<usize> {
@@ -1270,6 +1278,8 @@ struct Proc {
     /// Holds the dry signal back for the module's own latency.
     wait: Wait,
     tap: Option<Arc<Tap>>,
+    /// A follower that listens to what comes in here.
+    ear: Option<Arc<Ear>>,
 }
 impl Proc {
     fn chain(list: &[Module], routes: &[Route], mut lag: usize) -> Vec<Self> {
@@ -1330,6 +1340,7 @@ impl Proc {
             lag,
             wait: Wait::new(m.latency()),
             tap: None,
+            ear: None,
             mods: routes
                 .iter()
                 .filter(|r| r.module == m.id)
@@ -1451,6 +1462,9 @@ impl Proc {
     }
     /// Process frames of the current tick, beginning at frame `at` within it.
     fn run(&mut self, buf: &mut [f32], at: usize, cue: &Cue) {
+        if let Some(ear) = &self.ear {
+            ear.write(buf);
+        }
         let (from, to) = (&self.from, &self.to);
         let time = |i: usize| (at + i + 1) as f32 / TICK as f32;
         let ramp = |a: f32, b: f32, i: usize| a + (b - a) * time(i);

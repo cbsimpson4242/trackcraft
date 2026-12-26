@@ -682,6 +682,9 @@ impl Default for Step {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Device {
+    /// Lasting identity for modulators. Zero until one belongs to it.
+    #[serde(default, skip_serializing_if = "unused")]
+    pub id: u16,
     pub kind: Kind,
     pub on: bool,
     /// In the order of the kind's specs. Missing ones keep their default.
@@ -689,9 +692,13 @@ pub struct Device {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
 }
+fn unused(id: &u16) -> bool {
+    *id == 0
+}
 impl Device {
     pub fn new(kind: Kind) -> Self {
         Self {
+            id: 0,
             kind,
             on: true,
             values: kind.specs().iter().map(|s| s.default).collect(),
@@ -1785,6 +1792,8 @@ impl Plan {
         let groove = s.play.groove.audible() && !seq.straight;
         let used = seq.fx.active()
             || seq.notes.iter().any(|n| !n.ops.is_default())
+            // Rendered audio cannot follow modulators.
+            || crate::audio::modulation::plays_live(&t.lane)
             || groove && t.lane.clips.iter().any(|c| !c.straight)
             || groove && t.lane.slots.iter().flatten().flatten().any(|c| !c.straight);
         used.then(|| Self::new(&seq, t.lane.swing, s.play, sections))

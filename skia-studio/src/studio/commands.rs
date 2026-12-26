@@ -24,6 +24,7 @@ use super::{
     layout::Kind,
     lists::Scope,
     mixer::Key as Desk_,
+    modulation::Key as Sway,
     patch::{Key as Nodes, SETTINGS as WHOLE},
     roll::{Key as Note, Way},
     *,
@@ -54,6 +55,10 @@ pub enum Context {
     /// The panel at the left.
     Inspector,
     Mixer,
+    /// The row of modulators under a page.
+    Modulators,
+    /// Knobs while a modulator is being assigned to them.
+    Assigning,
     Library,
     /// Controls of one tool page.
     Sheet(Sheet),
@@ -79,6 +84,8 @@ impl Context {
             Self::Arrange => "Arrangement",
             Self::Inspector => "Inspector",
             Self::Mixer => "Mixer",
+            Self::Modulators => "Pages with modulators",
+            Self::Assigning => "Assigning a modulator",
             Self::Library => "Library list",
             Self::Sheet(s) => s.name(),
             Self::Text => "Text fields",
@@ -101,6 +108,8 @@ impl Context {
             Self::Arrange => "Click the arrangement first, or press ` for its keys",
             Self::Inspector => "Give the inspector the keys first",
             Self::Mixer => "Open the mixer first",
+            Self::Modulators => "Open a page of a device or track first",
+            Self::Assigning => "Assign a modulator first",
             Self::Library => "Open the library first",
             Self::Sheet(_) => "Open its page first",
             Self::Text | Self::Chooser | Self::Modules | Self::List => "Only while typing",
@@ -308,6 +317,7 @@ fn build(r: &mut Rows) {
     audio(r);
     devices(r);
     canvas(r);
+    modulators(r);
     library(r);
     page_controls(r);
     fixed(r);
@@ -618,6 +628,8 @@ fn pages(r: &mut Rows) {
     r.add("go.launcher", &["F10"], "Go to clip launcher", "Grid of clips and scenes", tools(9));
     r.add("go.automation", &["F11"], "Go to automation page", "Curves for every parameter of a track, a clip or a bus", tools(10));
     r.add("go.automate", &["A"], "Automate focused control", "Show the curve of the control with the focus, or choose a parameter", Do(Auto(Piece::Focused)));
+    r.add("go.modulators", &["Ctrl+F11"], "Go to Modulator page", "Settings and routes of the modulators of this device or track", Call(Studio::open_modulators))
+        .when(|a| a.now.session.tracks.is_empty().then_some(NO_TRACKS));
     r.add("go.patch", &["F12"], "Go to Patch page", "Canvas of nodes and cables for modular instruments and effects", tools(11));
 }
 #[rustfmt::skip]
@@ -1259,6 +1271,40 @@ fn canvas(r: &mut Rows) {
         }
     }
 }
+/// The row of modulators, and knobs while one is assigned to them. What each
+/// key does is in `modulation.rs`, and so are the reasons why it cannot.
+#[rustfmt::skip]
+fn modulators(r: &mut Rows) {
+    use Run::Call;
+    macro_rules! key {
+        ($id:literal, $keys:expr, $name:literal, $about:literal, $key:expr) => {
+            r.add($id, &$keys, $name, $about, Call(|a| a.sway_key($key))).when(|a| a.sway_refusal($key))
+        };
+    }
+    r.section("Modulators", Context::Modulators, 0);
+    key!("modulator.assign", ["U"], "Assign modulator", "Choose knobs on this page that the chosen modulator moves", Sway::Assign);
+    key!("modulator.add", ["Shift+U"], "Add modulator", "Add a modulator to the device of this page", Sway::Add);
+    key!("modulator.next", ["]"], "Next modulator", "Choose the next modulator of this device", Sway::Next(1)).repeats();
+    key!("modulator.previous", ["["], "Previous modulator", "Choose the modulator before", Sway::Next(-1)).repeats();
+    key!("modulator.kind-next", ["D"], "Next kind of modulator", "Turn it into the next kind. Its routes stay", Sway::Kind(1));
+    key!("modulator.kind-previous", ["Shift+D"], "Previous kind of modulator", "Turn it into the kind before", Sway::Kind(-1));
+    key!("modulator.home-next", ["Shift+]"], "Modulators of next device", "Show the modulators of the next device of this track or bus", Sway::Home(1));
+    key!("modulator.home-previous", ["Shift+["], "Modulators of previous device", "Show the modulators of the device before", Sway::Home(-1));
+    key!("modulator.later", ["Alt+Shift+]"], "Move modulator later", "Move the chosen modulator to the right in its row", Sway::Move(1));
+    key!("modulator.earlier", ["Alt+Shift+["], "Move modulator earlier", "Move the chosen modulator to the left in its row", Sway::Move(-1));
+    key!("modulator.power", ["Alt+U"], "Modulator on or off", "Stop the chosen modulator, or let it move again", Sway::Power);
+    key!("modulator.output", ["Ctrl+U"], "Other value of XY pad", "Assign the other of the two values of a pad", Sway::Output);
+    key!("modulator.remove", ["Ctrl+Shift+U"], "Remove modulator", "Delete the chosen modulator and its routes", Sway::Remove);
+    r.section("Assigning a modulator", Context::Assigning, 0);
+    key!("modulator.target-next", ["Tab"], "Next knob to modulate", "Go to the next knob that can be modulated", Sway::Target(1)).repeats();
+    key!("modulator.target-previous", ["Shift+Tab"], "Previous knob to modulate", "Go to the knob before", Sway::Target(-1)).repeats();
+    key!("modulator.more", ["Enter", "Keypad Enter", "Up"], "Modulate more", "Move the knob with the focus further, by five percent", Sway::Amount(1, false)).repeats();
+    key!("modulator.less", ["Shift+Enter", "Shift+Keypad Enter", "Down"], "Modulate less", "Move the knob with the focus less, or the other way", Sway::Amount(-1, false)).repeats();
+    key!("modulator.more-fine", ["Shift+Up"], "Modulate slightly more", "Move the knob with the focus further, by one percent", Sway::Amount(1, true)).repeats();
+    key!("modulator.less-fine", ["Shift+Down"], "Modulate slightly less", "Move the knob with the focus less, by one percent", Sway::Amount(-1, true)).repeats();
+    key!("modulator.unassign", ["Delete", "Backspace"], "Stop modulating knob", "Take the route to the knob with the focus away", Sway::Unassign);
+    key!("modulator.leave", ["Esc"], "Done assigning", "Let the knobs be turned again", Sway::Leave);
+}
 fn library(r: &mut Rows) {
     r.section("Library", Context::Library, ANY);
     r.add(
@@ -1328,6 +1374,7 @@ fn page_controls(r: &mut Rows) {
                 5 => "Mix page",
                 6 => "Sound page",
                 8 => "Time page",
+                modulation::PAGE => "Modulator page",
                 _ => "Patch page",
             },
         };
@@ -1521,6 +1568,7 @@ impl Studio {
             8 => Sheet::Time,
             // Otherwise the canvas is on show, with a context of its own.
             11 if !self.patch_ready() => Sheet::Patch,
+            modulation::PAGE => Sheet::Modulators,
             _ => return None,
         })
     }
@@ -1557,8 +1605,13 @@ impl Studio {
             _ => None,
         };
         let sheet = self.sheet().map(Context::Sheet);
-        own.into_iter()
-            .chain(sheet)
+        // While the arrangement or the inspector has the keys, theirs go first.
+        let away = self.arrange.focus || self.inspector.focus;
+        let assigning = (self.sway.assign && !away).then_some(Context::Assigning);
+        let row = self.sway_strip().then_some(Context::Modulators);
+        let mine = assigning.filter(|_| row.is_some()).into_iter().chain(own);
+        mine.chain(sheet)
+            .chain(row)
             .chain([Context::Global])
             .collect()
     }
@@ -1831,6 +1884,7 @@ impl Studio {
                 let none = self.exchange.last.is_none();
                 return none.then_some("Nothing was imported or exported yet");
             }
+            (Sheet::Modulators, ..) => return self.sway_missing(group, label),
             (Sheet::Midi, "Instrument", "Preset" | "Listen") => true,
             (Sheet::Detail, "Touch", _) => true,
             (Sheet::Midi, "Instrument", "Voice" | "Attack" | "Release") => false,
@@ -2083,6 +2137,9 @@ fn action_of(a: Action) -> Option<usize> {
         Grid(Spot::Help) => Some(Clips::Help),
         _ => None,
     };
+    if let Action::Sway(part) = a {
+        return modulation::action_of(part).and_then(|id| registry().find(id));
+    }
     use mixer::Part as M;
     let strip = match a {
         Strip(M::Mute(_)) => Some(Desk_::Mute),

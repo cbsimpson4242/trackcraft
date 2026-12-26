@@ -308,13 +308,7 @@ impl Studio {
         m.at = m.at.min(m.strips.len());
         m.left = m.left.min(m.strips.len().saturating_sub(m.shown.max(1)));
         // The selected track and the strip with the focus are one thing.
-        let here = match self.focus_row() {
-            Row::Track(i) => Lane::Track(i),
-            Row::Folder(k) => {
-                let id = self.now.session.folders[k].bus;
-                Lane::Folder(k, id)
-            }
-        };
+        let here = self.mixer_row();
         let m = &mut self.mixer;
         let moved = m.here.replace(here) != Some(here);
         let row = m.strips.get(m.at).map(|s| s.lane);
@@ -324,6 +318,13 @@ impl Studio {
                 m.at = n;
                 self.mixer_reveal();
             }
+        }
+    }
+    /// The strip of the selected row.
+    fn mixer_row(&self) -> Lane {
+        match self.focus_row() {
+            Row::Track(i) => Lane::Track(i),
+            Row::Folder(k) => Lane::Folder(k, self.now.session.folders[k].bus),
         }
     }
     fn mixer_reveal(&mut self) {
@@ -408,6 +409,19 @@ impl Studio {
             .get(n as usize)
             .context("This strip is gone")
     }
+    /// The track or bus of the strip with the focus. The master and folders
+    /// without a bus have nothing that could be moved.
+    pub(super) fn mixer_owner(&self) -> Option<Owner> {
+        if self.mixer.strips.is_empty() {
+            // Not put together yet.
+            return Some(Owner::Track(self.now.track));
+        }
+        match self.mixer.strips.get(self.mixer.at)?.lane {
+            Lane::Track(i) => Some(Owner::Track(i)),
+            Lane::Folder(_, 0) => None,
+            Lane::Folder(_, id) | Lane::Bus(id) => Some(Owner::Bus(id)),
+        }
+    }
     /// The parameter that a part of the mixer sets.
     pub(super) fn mixer_param(&self, part: Part) -> Option<(Owner, Param)> {
         let owner = |n: u16| match self.mixer.strips.get(n as usize)?.lane {
@@ -450,7 +464,12 @@ impl Studio {
                 self.arrange.on = On::Tracks;
             }
             Some(Lane::Folder(k, _)) => self.pick_folder(self.now.session.folders[k].id),
-            _ => self.arrange.folder = None,
+            _ => {
+                self.arrange.folder = None;
+                // A bus has no row. The one that is selected now has not been
+                // chosen by anybody, so it does not take the focus.
+                self.mixer.here = Some(self.mixer_row());
+            }
         }
         self.mixer_reveal();
         Ok(())

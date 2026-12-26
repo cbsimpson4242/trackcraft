@@ -1881,3 +1881,111 @@ fn a_bent_note_a_learned_knob_and_a_look_elsewhere_end_in_stems_that_add_up() ->
     assert!((high / low - 2.).abs() < 0.05, "{low} to {high}");
     Ok(())
 }
+
+// -------------------------------------------------------------- modulators
+
+/// Macros, buttons, pads and settings are learned like any other knob, have
+/// pages of remote controls, and the modulator for MIDI listens to one port
+/// and channel or to all of them.
+#[test]
+fn modulators_are_played_from_several_keyboards() -> Result<()> {
+    use crate::audio::modulation::{all_mut, assign, Home, Kind as Mover, Modulator};
+    let ports = [("keys", "Keys"), ("pads", "Pads")];
+    let mut r = Rig::new(Studio::new(None)?, &ports)?;
+    for id in ["keys", "pads"] {
+        r.control.ports.setup_mut(id).roles.notes = true;
+    }
+    r.control.ports.setup_mut("keys").roles.surface = true;
+    r.tick()?;
+    let track = Owner::Track(0);
+    let all = all_mut(&mut r.now.session, track).unwrap();
+    let mac = all.add(Modulator::new(Mover::Macro, Home::Track))?;
+    let pad = all.add(Modulator::new(Mover::Pad, Home::Track))?;
+    let any = all.add(Modulator::new(Mover::Midi, Home::Track).with(&[("Smooth", 0.1)]))?;
+    let mut one =
+        Modulator::new(Mover::Midi, Home::Track).with(&[("Channel", 3.), ("Smooth", 0.1)]);
+    one.port = "pads".into();
+    let one = all.add(one)?;
+    let button = all.add(Modulator::new(Mover::Button, Home::Track))?;
+    let (value, up) = (
+        all.get(mac).unwrap().address(0),
+        all.get(pad).unwrap().address(1),
+    );
+    assign(&mut r.now.session, track, any, 0, &Param::Volume, 0.1)?;
+    let bus = r.now.session.routing.add("Group")?;
+    let there = all_mut(&mut r.now.session, Owner::Bus(bus)).unwrap();
+    let far = there.add(Modulator::new(Mover::Macro, Home::Track))?;
+    let far = there.get(far).unwrap().address(0);
+
+    // Learned one after another, on a track and on a bus.
+    for (cc, owner, param) in [
+        (20, track, &value),
+        (21, track, &up),
+        (22, Owner::Bus(bus), &far),
+    ] {
+        r.learn(owner, param.clone(), 1)?;
+        for v in [10, 60, 127] {
+            r.send_from("keys", &[0xB0, cc, v])?;
+        }
+        r.control.learn = None;
+        // It takes over once it has passed the value that is there.
+        for v in [127, 60, 0, 60, 127] {
+            r.send_from("keys", &[0xB0, cc, v])?;
+        }
+        let now = auto::read(&r.now.session, owner, param).unwrap();
+        near(now, 1.);
+    }
+    // All of them are on the pages of a device called Modulators.
+    let places = remote::places(&r.now.session.tracks[0].lane);
+    let place = places.iter().position(|p| p.0 == Place::Modulators);
+    r.control.focus.device = place.context("no place")?;
+    let count = remote::params(&r.now.session, 0, Place::Modulators).len();
+    covers(&r, Place::Modulators, count);
+    let shown = r.remote(0).context("no knob")?;
+    assert_eq!((&shown.param, &*shown.name), (&value, "Value"));
+    let switch = Param::Modulator {
+        modulator: button,
+        kind: Mover::Button,
+        param: 0,
+    };
+    assert!(
+        auto::info(&r.now.session, track, &switch)
+            .unwrap()
+            .scale
+            .steps()
+            == 1
+    );
+    // Pages that were changed stay with the track, and the file.
+    r.remote_rename(true, "Bite")?;
+    assert!(!r.now.session.tracks[0].lane.modulation.remotes.is_empty());
+    let lane = &r.now.session.tracks[0].lane;
+    let again: session::Lane = serde_json::from_str(&serde_json::to_string(lane)?)?;
+    assert_eq!(again.modulation, lane.modulation);
+
+    // Who hears the wheel of which keyboard.
+    r.play()?;
+    r.sway_tick();
+    let at = |r: &Rig, id: u16| {
+        let all = &r.now.session.tracks[0].lane.modulation;
+        let scope = r.play.as_ref().unwrap().scope();
+        scope.read(all.index(id).unwrap())[0]
+    };
+    let owner = r.sway_owner();
+    assert_eq!(owner, Some(track));
+    for (port, channel, v, heard) in [
+        ("keys", 2, 127, (1., 0.)),
+        ("pads", 0, 0, (0., 0.)),
+        ("pads", 2, 127, (1., 1.)),
+        ("keys", 2, 0, (0., 1.)),
+    ] {
+        r.send_from(port, &[0xB0 | channel, 1, v])?;
+        r.run(24_000)?;
+        near(at(&r, any), heard.0);
+        near(at(&r, one), heard.1);
+    }
+    // Both stay where the wheels are when the graph is made anew.
+    r.rebuild()?;
+    r.run(24_000)?;
+    near(at(&r, one), 1.);
+    Ok(())
+}

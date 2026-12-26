@@ -252,6 +252,12 @@ mod tests {
     use super::*;
     use crate::audio::simulated::Output;
 
+    /// The number of cores is the same for the whole program, so tests that
+    /// change it take turns.
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
     fn at(a: &Studio, label: &str) -> usize {
         let i = a.panel.tools.iter().position(|t| t.label == label);
         i.unwrap_or_else(|| panic!("no {label}"))
@@ -276,6 +282,7 @@ mod tests {
 
     #[test]
     fn cores_change_by_pointer_and_key_and_are_kept() -> Result<()> {
+        let _turn = alone();
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("not/there/yet/engine.json");
         let most = pool::cores();
@@ -326,6 +333,7 @@ mod tests {
 
     #[test]
     fn load_is_read_while_playing_and_shared_out_to_tracks() -> Result<()> {
+        let _turn = alone();
         let mut a = session_page()?;
         let bus = a.now.session.routing.add("Drums")?;
         a.now.session.tracks[1].lane.routing.output = audio::routing::Output::Bus(bus);

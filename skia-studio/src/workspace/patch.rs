@@ -819,6 +819,8 @@ fn knob(
             let text = fit(d, &self::value(v, n, k), print(9., z), w - 5. * z);
             d.center(cx, cy, print(9., z), &text, TEXT);
         }
+        let area = (x + 1.5 * z, cy - 8. * z, w - 3. * z, 16. * z);
+        modulation::node_marks(d, v, n.id, k, area, false);
     } else {
         let r = 10. * z;
         let (from, sweep) = (135., 270.);
@@ -848,6 +850,7 @@ fn knob(
             polar(cx, cy, r * 0.62, from + sweep * at),
         );
         d.line(a.0, a.1, b.0, b.1, (1.8 * z).max(1.), TEXT);
+        modulation::node_marks(d, v, n.id, k, (cx - r, cy - r, 2. * r, 2. * r), true);
     }
     if z >= READ {
         let text = fit(d, spec.name, print(8.5, z), w - 1.);

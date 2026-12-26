@@ -11,7 +11,7 @@
 //!
 //! Settings of the instrument collection are not listed one by one. They come
 //! from the lists the instruments keep themselves, and `SOUND` describes them.
-use super::{clip, device, envelope, patch};
+use super::{clip, device, envelope, modulation, patch};
 use crate::{
     audio::instruments::{Kind, Unit, KNOBS},
     bridge::Action,
@@ -47,6 +47,7 @@ pub enum Sheet {
     Sound,
     Time,
     Patch,
+    Modulators,
     /// Drawn by the automation page itself, not from a list of tools.
     Automation,
     /// The same for the editor of an audio clip on the Notes tab.
@@ -73,8 +74,9 @@ impl Sheet {
             Self::Time => 8,
             Self::Automation => 10,
             Self::Patch => 11,
+            Self::Modulators => modulation::PAGE,
             // Not a tool page.
-            Self::Audio => 12,
+            Self::Audio => 13,
         }
     }
     pub fn name(self) -> &'static str {
@@ -103,6 +105,7 @@ impl Sheet {
             Self::Sound => "Sound pages",
             Self::Time => "Time page",
             Self::Patch => "Patch pages",
+            Self::Modulators => "Modulator page",
             Self::Automation => "Automation page",
             Self::Audio => "Audio clip editor",
         }
@@ -134,6 +137,7 @@ impl Sheet {
             Self::Sound => "sound",
             Self::Time => "time",
             Self::Patch => "patch",
+            Self::Modulators => "modulator-page",
             Self::Automation => "curves",
             Self::Audio => "waveform",
         }
@@ -912,6 +916,26 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Track", "Clear patch", "=", "Remove every node and cable"),
         ],
     ),
+    // Settings of the modulators are not listed. They come from their kinds.
+    (
+        Sheet::Modulators,
+        &[
+            ("Modulator", "Of", "goes back one", "Track, bus or device whose modulators are shown"),
+            ("Modulator", "Modulator", "goes back one", "Choose the next modulator of this device"),
+            ("Modulator", "Kind", "goes back one", "Turn it into another kind of modulator. Its routes stay"),
+            ("Modulator", "Add or remove", "removes this one", "Add a modulator to this device"),
+            ("Modulator", "Move", "moves it earlier", "Move this modulator later in its row"),
+            ("Modulator", "Power", "=", "Turn this modulator on or off"),
+            ("Modulator", "Assign", "=", "Choose knobs that this modulator moves"),
+            ("Route", "Route", "goes back one", "Choose the next setting that it moves"),
+            ("Route", "Goes to", "goes back one", "Let this route move the next setting instead"),
+            ("Route", "Amount", "", "How far it moves the setting, up or down"),
+            ("Route", "Fine amount", "", "The same in steps of one percent"),
+            ("Route", "Active", "=", "Turn this route on or off"),
+            ("Route", "Add route or remove", "removes this route", "Add a route. Assigning on a device page is quicker"),
+            ("Route", "Uses", "goes back one", "Which of the two values of a pad this route takes"),
+        ],
+    ),
     // Every control of these two stands for an action of its own.
     (
         Sheet::Automation,
@@ -1137,6 +1161,10 @@ fn table() -> &'static [Control] {
             let about = format!("Setting of {}{more}", first.join(", "));
             let about = Box::leak(about.into_boxed_str());
             all.push(row(Sheet::Sound, &(device::GROUP, label, right, about)));
+        }
+        // And those of every kind of modulator.
+        for setting in modulation::settings() {
+            all.push(row(Sheet::Modulators, &setting));
         }
         all
     })

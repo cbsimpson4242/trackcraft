@@ -408,6 +408,87 @@ impl Program {
             self.refresh();
         }
     }
+    pub(crate) fn settings(&self) -> &[f32] {
+        &self.values
+    }
+    /// Where a setting is, in its own unit.
+    pub(crate) fn at(&self, spot: Spot) -> f32 {
+        match (spot, &self.set) {
+            (Spot::Value(i), _) => self.values.get(i).copied().unwrap_or(0.),
+            (Spot::Zone(i, place), Set::Sampler(s)) => s.zones.get(i).map_or(0., |z| match place {
+                Place::Tune => z.cents.into(),
+                Place::Gain => z.gain,
+                Place::Pan => z.pan,
+            }),
+            _ => 0.,
+        }
+    }
+    /// The same place, 0 to 1 of the setting's range.
+    pub(crate) fn norm(&self, spot: Spot, value: f32) -> f32 {
+        match (spot, self.kind) {
+            (Spot::Value(i), Some(kind)) => kind.layout().param(i).norm(value),
+            (Spot::Zone(_, place), _) => automation::placed(place, value),
+            _ => 0.,
+        }
+    }
+    /// Which way a setting makes notes longer: up, down or not at all.
+    pub(crate) fn lengthens(&self, spot: Spot) -> f32 {
+        match (spot, self.kind) {
+            (Spot::Value(i), Some(kind)) => match kind.layout().param(i).id {
+                "release" | "decay" => 1.,
+                "tune" | "fine" => -1.,
+                _ => 0.,
+            },
+            (Spot::Zone(_, Place::Tune), _) => -1.,
+            _ => 0.,
+        }
+    }
+    /// Whether every setting is the other's, apart from some.
+    pub(crate) fn near(&self, other: &Self, but: impl Fn(usize) -> bool) -> bool {
+        let mut all = self.values.iter().zip(&other.values).enumerate();
+        all.all(|(i, (a, b))| a == b || but(i))
+    }
+    /// Take the settings of another program of the same kind, with some of
+    /// them elsewhere, 0 to 1 of their range. `next` is room to work in.
+    pub(crate) fn pose(
+        &mut self,
+        base: &Self,
+        next: &mut Vec<f32>,
+        moved: impl Iterator<Item = (Spot, f32)>,
+    ) {
+        let Some(kind) = self.kind else { return };
+        if let (Set::Sampler(a), Set::Sampler(b)) = (&mut self.set, &base.set) {
+            for (a, b) in a.zones.iter_mut().zip(&b.zones) {
+                (a.cents, a.gain, a.pan) = (b.cents, b.gain, b.pan);
+            }
+        }
+        next.clear();
+        next.extend_from_slice(&base.values);
+        for (spot, norm) in moved {
+            match spot {
+                Spot::Value(i) => {
+                    if let Some(x) = next.get_mut(i) {
+                        *x = kind.layout().param(i).plain(norm);
+                    }
+                }
+                Spot::Zone(..) => self.turn(std::iter::once((spot, norm))),
+            }
+        }
+        if self.values != *next {
+            self.values.copy_from_slice(next);
+            self.refresh();
+        }
+    }
+    /// Play samples so many semitones lower, for finding out how long they can
+    /// last.
+    pub(crate) fn lower(&mut self, semitones: f32) {
+        self.refresh();
+        match &mut self.set {
+            Set::Sampler(s) => s.lower(semitones),
+            Set::Drums(s) => s.lower(semitones),
+            _ => {}
+        }
+    }
     /// Longest time a note rings after its key while these settings move.
     pub(crate) fn longest(&self, dials: &[Spot]) -> u64 {
         // Any one of them may lengthen it, at either end of its range.
@@ -476,6 +557,13 @@ impl Program {
             Set::Organ(s) => s.release as u64 + 1,
         }
     }
+}
+
+/// Make every wavetable, so that none has to be made while notes play.
+pub(super) fn warm() {
+    (0..analog::WAVETABLES.len()).for_each(|i| {
+        analog::wavetable(i);
+    });
 }
 
 /// Whether a source file can be used from where it is. Longer ones are read

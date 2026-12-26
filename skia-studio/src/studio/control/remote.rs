@@ -18,6 +18,8 @@ pub enum Place {
     /// A module of the sound rack, and a device of the chain, by identity.
     Module(u16),
     Insert(u16),
+    /// All modulators of the track.
+    Modulators,
 }
 
 /// The devices of a track in signal order, with their names.
@@ -45,6 +47,9 @@ pub fn places(l: &session::Lane) -> Vec<(Place, String)> {
     for (id, d) in auto::device_ids(l).into_iter().zip(&l.chain) {
         out.push((Place::Insert(id), format!("{:?}", d.fx)));
     }
+    if !l.modulation.list.is_empty() {
+        out.push((Place::Modulators, "Modulators".into()));
+    }
     out
 }
 /// Every parameter of one of them, in order.
@@ -53,7 +58,8 @@ pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
         (Place::Instrument, p) => p.played(),
         (Place::Plugin, Param::Plugin { .. })
         | (Place::External, Param::Control(_))
-        | (Place::Patch, Param::Node { .. }) => true,
+        | (Place::Patch, Param::Node { .. })
+        | (Place::Modulators, Param::Modulator { .. } | Param::Route { .. }) => true,
         (Place::Module(id), Param::Module { module, .. }) => *module == id,
         (Place::Module(_), Param::Macro(_)) => false,
         (Place::Insert(id), Param::Insert { device, .. }) => *device == id,
@@ -83,6 +89,7 @@ fn book(l: &session::Lane, place: Place) -> Option<&Book> {
             let at = auto::device_ids(l).iter().position(|x| *x == id)?;
             &l.chain.get(at)?.remotes
         }
+        Place::Modulators => &l.modulation.remotes,
     })
 }
 fn book_mut(l: &mut session::Lane, place: Place) -> Option<&mut Book> {
@@ -102,6 +109,7 @@ fn book_mut(l: &mut session::Lane, place: Place) -> Option<&mut Book> {
             let at = auto::device_ids(l).iter().position(|x| *x == id)?;
             &mut l.chain.get_mut(at)?.remotes
         }
+        Place::Modulators => &mut l.modulation.remotes,
     })
 }
 /// Pages made from the parameters: a new one for each group, and wherever one

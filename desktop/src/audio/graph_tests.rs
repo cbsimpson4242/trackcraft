@@ -5,6 +5,7 @@ use super::{
     automation::{self, Curve, Owner, Point, Shape},
     device_tests::allocations,
     instruments, modular,
+    modulation::{self, Home, Input, Kind as Mover, Modulator},
     performance::Command,
     pool::Pool,
     routing::{self, Key, Output, Send},
@@ -163,6 +164,56 @@ fn curves(d: &mut Dice, s: &Session, owner: Owner, count: usize) -> Vec<Curve> {
         });
     }
     out
+}
+
+/// Modulators of any kind on one track or bus, with anything as their target.
+/// `heard` are the tracks that followers can listen to.
+fn movers(d: &mut Dice, s: &mut Session, owner: Owner, heard: &[Key]) -> Result<()> {
+    let homes = modulation::homes(s, owner);
+    for _ in 0..1 + d.of(5) {
+        let home = d.pick(&homes).0;
+        modulation::settle(s, owner, home);
+        // Where note effects have only been given a name just now.
+        let known = modulation::homes(s, owner);
+        let home = match known.iter().any(|h| h.0 == home) {
+            true => home,
+            false => Home::Track,
+        };
+        let mut m = Modulator::new(d.pick(&Mover::ALL), home);
+        for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
+            if d.one(2) {
+                *v = spec.land(d.real());
+            }
+        }
+        if m.kind == Mover::Follower && d.one(2) {
+            m.params[0] = 1.;
+        }
+        if let (Mover::Follower, Key::Track(id)) = (m.kind, d.pick(heard)) {
+            m.key = id;
+        }
+        let all = modulation::all_mut(s, owner).context("No place")?;
+        let id = all.add(m)?;
+        // Sums of others, and sums of those.
+        for k in 0..2 {
+            let others: Vec<u16> = all.list.iter().map(|m| m.id).collect();
+            let from = Input {
+                modulator: d.pick(&others),
+                output: 0,
+            };
+            if all.get(id).is_some_and(|m| m.kind == Mover::Maths) {
+                let _ = all.wire(id, k, Some(from));
+            }
+        }
+        let mut targets = automation::list(s, owner);
+        targets.extend(automation::Place::ALL.map(automation::Param::Voice));
+        for _ in 0..1 + d.of(3) {
+            // Whatever cannot be moved, or would go round in a circle, is
+            // refused.
+            let by = (d.real() - 0.5) * 0.6;
+            let _ = modulation::assign(s, owner, id, 0, &d.pick(&targets), by);
+        }
+    }
+    Ok(())
 }
 
 /// Any project at all.
@@ -361,8 +412,30 @@ fn song(seed: u64) -> Result<Session> {
             s.routing.buses[i].curves = curves(d, &s, Owner::Bus(id), count);
         }
     }
+    for i in 0..rest {
+        if d.one(2) {
+            movers(d, &mut s, Owner::Track(i), &keys)?;
+        }
+    }
+    for i in 0..s.routing.buses.len() {
+        if d.one(2) {
+            let owner = Owner::Bus(s.routing.buses[i].id);
+            movers(d, &mut s, owner, &keys)?;
+        }
+    }
     s.set_launch_quantum(d.pick(&[Quantum::Off, Quantum::Quarter]));
     Ok(s)
+}
+/// Which kinds of modulator a project has, and whether one of its followers
+/// listens to another track.
+fn moved(s: &Session) -> (Vec<Mover>, bool) {
+    let tracks = s.tracks.iter().map(|t| &t.lane.modulation);
+    let buses = s.routing.buses.iter().map(|b| &b.modulation);
+    let all: Vec<_> = tracks.chain(buses).flat_map(|m| &m.list).collect();
+    let far = |m: &&Modulator| m.kind == Mover::Follower && m.param(0) > 0. && m.key != 0;
+    let far = all.iter().any(|m| far(m) && !m.routes.is_empty());
+    let moving = all.iter().filter(|m| !m.routes.is_empty());
+    (moving.map(|m| m.kind).collect(), far)
 }
 
 /// Everything that can be told about a mix from outside: the mix, the stems,
@@ -427,6 +500,16 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
             };
             g.set_controls(i, c);
         }
+        if d.one(6) {
+            // A hand on a macro, or on whatever else modulators have.
+            let owner = Owner::Track(d.of(s.tracks.len()));
+            let all = modulation::all(s, owner).unwrap();
+            if !all.list.is_empty() {
+                let m = d.pick(&all.list);
+                let k = d.of(m.params.len());
+                g.tweak(owner, &m.address(k), d.real());
+            }
+        }
         let began = g.now;
         let n = g.block(&mut out)?;
         board.collect(&mut g);
@@ -480,7 +563,8 @@ pub(super) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) 
 fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
     // Without a router, with one, and with one that holds signals back.
     let mut ways = [0; 3];
-    let mut keys = [0; 7];
+    let mut keys = [0; 8];
+    let mut kinds = std::collections::HashSet::new();
     for seed in 1..=if SLOW { 4 } else { 16 } {
         let s = song(seed)?;
         let g = Graph::new(&s, 0, false)?;
@@ -495,11 +579,15 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
         let sequences = s.tracks.iter().filter_map(|t| t.lane.sequence.as_ref());
         let mut notes = sequences.flat_map(|q| &q.notes);
         keys[6] += notes.any(|n| !n.expression.curves.is_empty()) as usize;
+        let (some, far) = moved(&s);
+        kinds.extend(some);
+        keys[7] += far as usize;
     }
     assert!(
         SLOW || ways.iter().chain(&keys).all(|n| *n > 1),
         "{ways:?} {keys:?}"
     );
+    assert!(SLOW || kinds.len() == Mover::ALL.len(), "{kinds:?}");
     Ok(())
 }
 /// Fewer projects, but over and over, to catch threads in each other's way.
@@ -627,12 +715,14 @@ fn playback_goes_on_untouched_while_threads_come_and_go() -> Result<()> {
             // Playback has to start in time, also on one busy thread.
             t.lane.sound = Default::default();
             t.lane.modular = Default::default();
+            t.lane.modulation = Default::default();
             t.lane.curves.clear();
         }
     }
     if SLOW {
         s.routing.buses.iter_mut().for_each(|b| {
             b.effects = Default::default();
+            b.modulation = Default::default();
             b.curves.clear();
         });
     }

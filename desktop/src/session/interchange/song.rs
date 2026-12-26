@@ -822,6 +822,7 @@ impl Builder<'_> {
         }
         self.route(s, &song, &places);
         self.folders(s, &song, &places, exact.as_ref());
+        self.modulators(s, exact.is_some());
         for (i, owner, gear) in lines {
             self.curves(s, owner, &song.strips[i], &places, &gear, clock)?;
         }
@@ -907,6 +908,9 @@ impl Builder<'_> {
             let done = match &g.what {
                 What::Own(Unit::Sound, state) => rack::effects(state, g.on).map(|p| b.effects = p),
                 What::Own(Unit::Sidechain, state) => rack::dynamics(state).map(|d| b.dynamics = d),
+                What::Own(Unit::Modulators, state) => {
+                    rack::modulators(state).map(|m| b.modulation = m)
+                }
                 What::Module(m, _) => {
                     b.effects.enabled = true;
                     let mut m = m.clone();
@@ -1520,6 +1524,7 @@ impl Builder<'_> {
                 mute: _,
                 solo: _,
                 modular: _,
+                modulation: _,
                 sound: _,
                 plugin: _,
                 bypass: _,
@@ -1960,6 +1965,34 @@ impl Builder<'_> {
         }
         if levels {
             self.report.rough("Sends reach +6 dB at most");
+        }
+    }
+    /// Say which tracks have modulators. They name buses and tracks as
+    /// TrackCraft did, which only its own notes on the project can tell apart.
+    fn modulators(&mut self, s: &mut Session, exact: bool) {
+        let tracks = s.tracks.iter_mut().map(|t| &mut t.lane);
+        let tracks = tracks.map(|l| (&l.name, &mut l.modulation));
+        let buses = s.routing.buses.iter_mut();
+        let buses = buses.map(|b| (&b.name, &mut b.modulation));
+        for (name, all) in tracks.chain(buses) {
+            if all.list.is_empty() {
+                continue;
+            }
+            self.report.of(
+                Fate::Kept,
+                "Modulators, which only TrackCraft can store",
+                name,
+            );
+            let lost = match exact {
+                true => vec![],
+                false => all.repoint(|_| None, |_| None),
+            };
+            if !lost.is_empty() {
+                self.report.lost(format!(
+                    "Modulation on {name:?}, whose other end is not known: {}",
+                    lost.join(", ")
+                ));
+            }
         }
     }
     /// The folders as they are nested in the file, with the tracks in them.
@@ -2631,6 +2664,7 @@ pub fn check(s: &Session) -> Result<()> {
                 && l.midi.valid()
                 && l.modular.valid()
                 && l.sound.valid()
+                && l.modulation.valid()
                 && (0. ..=2.).contains(&l.volume)
                 && (-1. ..=1.).contains(&l.pan)
                 && (0. ..=1.).contains(&l.send)

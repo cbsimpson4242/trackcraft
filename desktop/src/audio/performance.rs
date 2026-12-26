@@ -2,6 +2,7 @@
 //! Launching clips while the transport runs, and reading each track's audio.
 use super::{
     deck::{after_lap, bank, Launch, Reel, Take},
+    modulation::run::Tap,
     *,
 };
 use session::{
@@ -594,6 +595,7 @@ impl Graph {
                 s.deck.report = Some(tx.clone());
                 s.deck.install(b.slots, b.follow, b.take, old, b.same);
                 s.told = None;
+                s.tie_again();
                 if let Some(change) = b.patch {
                     self.patch(b.track, change);
                 }
@@ -613,6 +615,9 @@ impl Graph {
             deck.quantum = fresh.quantum;
             let (slots, follow) = fresh.surrender();
             deck.install(slots, follow, None, None, false);
+            if let (Some(new), Some(old)) = (&mut new.modulation, &mut old.modulation) {
+                new.adopt(old);
+            }
             // Curves go on from where they are, on the same parameters.
             new.synth.adopt(&mut old.synth);
             let mut lines = vec![];
@@ -773,10 +778,11 @@ impl Source {
                     host.timing(at as u64, section, jump && first)?;
                 }
             }
-            self.input(at..end, buf, section)?;
+            self.input(at..end, buf, section, jump && first)?;
             if !self.instrument {
                 self.effect(at as u64, buf, jump && first, lapped)?;
             }
+            self.hear(Tap::Whole, buf);
             at = end;
         }
         Ok(())
@@ -804,6 +810,9 @@ impl Source {
             if (first && (jump || lapped)) || here == section.frame && at >= late {
                 host.moved(at, here, section, first && jump)?;
             }
+            if let Some(m) = &self.modulation {
+                m.hear(Tap::Hosted, part);
+            }
             host.process(part)?;
             first = false;
             at += n;
@@ -815,6 +824,7 @@ impl Source {
         span: std::ops::Range<i64>,
         dst: &mut [f32],
         section: session::Section,
+        jump: bool,
     ) -> Result<()> {
         let (start, end, shift) = (span.start as u64, span.end as u64, self.deck.shift);
         // Hosted instruments and notes played live leave the stored audio out.
@@ -840,6 +850,9 @@ impl Source {
         }
         if let Some(notes) = &mut self.notes {
             notes.finish(end + shift);
+        }
+        self.sway((start + shift, end + shift), shift, &section, jump);
+        if let Some(notes) = &mut self.notes {
             if let Some(tap) = &mut self.external {
                 tap.take(start + shift, end + shift, shift, notes);
             }
@@ -853,6 +866,7 @@ impl Source {
                 notes.render(dst);
             }
         }
+        self.hear(Tap::Played, dst);
         self.synth.section(section);
         if let Some(notes) = &self.notes {
             for &(key, touch) in &notes.tells {
@@ -865,6 +879,7 @@ impl Source {
             self.notes.as_ref().map_or(&[], |n| n.events.as_slice()),
             span.start as u64,
         );
+        self.hear(Tap::Patched, dst);
         if self.instrument && self.envelope.late() > 0 {
             // The plug-in's sound comes late, and may be in an earlier tempo.
             let late = self.envelope.late();

@@ -400,6 +400,9 @@ impl Studio {
                 (p.role(h.slot), p.id_of(h.slot).to_string())
             };
             let learning = self.control.learn.is_some() && (roles.surface || roles.notes);
+            if !learning {
+                self.sway_midi(h.message, &id, h.at.elapsed());
+            }
             let used = (roles.surface || learning) && self.control_message(&h, &id);
             if used || !roles.notes {
                 continue;

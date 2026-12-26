@@ -8,6 +8,7 @@ use super::{
 };
 use crate::audio::{
     automation::Param,
+    modulation,
     routing::{self, Bus, Key, Output},
 };
 
@@ -49,6 +50,30 @@ pub(super) fn equal(a: &Media, b: &Media, from: u64, len: u64) -> bool {
         Ok(true)
     };
     from + len <= a.frames.min(b.frames) && read().unwrap_or(false)
+}
+
+/// Let the address of a send follow its bus. False if there is none.
+fn follow_bus(param: &mut Param, bus: impl Fn(u16) -> Option<u16>) -> bool {
+    if let Param::Send(x) = param {
+        match bus(*x) {
+            Some(new) => *x = new,
+            None => return false,
+        }
+    }
+    true
+}
+impl Tracks {
+    /// Names of followers that listen to a track which did not come along.
+    pub fn deaf(&self) -> Vec<String> {
+        let known = |id: u16| self.tracks.iter().any(|t| t.lane.routing.id == id);
+        let tracks = self.tracks.iter().map(|t| &t.lane.modulation);
+        let all = tracks.chain(self.own.iter().map(|b| &b.modulation));
+        all.flat_map(|all| {
+            let deaf = all.list.iter().filter(|m| m.key != 0 && !known(m.key));
+            deaf.map(|m| all.title(m.id))
+        })
+        .collect()
+    }
 }
 
 impl Session {
@@ -123,6 +148,7 @@ impl Session {
                 (t.lane.sound, t.lane.chain, t.lane.plugin) = (keep, chain, plugin);
                 // Its routing starts over, and so does what its patch hears.
                 t.lane.modular.relisten(|_| 0);
+                t.lane.modulation.repoint(|_| None, |_| None);
                 self.tracks.push(t);
                 to = self.tracks.len() - 1;
             }
@@ -292,6 +318,10 @@ impl Session {
             if let (Key::Track(_), false) = (b.dynamics.key, home) {
                 b.dynamics.key = Key::None;
             }
+            for x in b.modulation.sends().filter(|x| bus(*x).is_none()) {
+                lose(x);
+            }
+            b.curves.retain_mut(|c| follow_bus(&mut c.param, bus));
         }
         // Tracks that others listen to need an identity nobody has.
         let mut ids: Vec<(u16, u16)> = vec![];
@@ -301,11 +331,12 @@ impl Session {
                 let taken = |id: u16| {
                     self.tracks.iter().any(|t| {
                         t.lane.routing.id == id || t.lane.routing.dynamics.key == Key::Track(id)
-                    }) || self
-                        .routing
-                        .buses
-                        .iter()
-                        .any(|b| b.dynamics.key == Key::Track(id))
+                    }) || modulation::listened(self, id)
+                        || self
+                            .routing
+                            .buses
+                            .iter()
+                            .any(|b| b.dynamics.key == Key::Track(id))
                         || ids.iter().any(|x| x.1 == id)
                 };
                 let new = (1..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
@@ -313,6 +344,12 @@ impl Session {
             }
         }
         let track = |id: u16| ids.iter().find(|x| x.0 == id).map(|x| x.1);
+        // What followers listen to, which may be here already.
+        let heard = |id: u16| track(id).or(home.then_some(id));
+        for (_, id) in &buses[..what.own.len()] {
+            let i = self.routing.index(*id).unwrap();
+            self.routing.buses[i].modulation.repoint(bus, heard);
+        }
         let mut fresh = vec![];
         for t in &what.tracks {
             let mut t = t.clone();
@@ -356,16 +393,11 @@ impl Session {
             // Patches listen to tracks, too.
             l.modular
                 .relisten(|x| track(x).unwrap_or(if home { x } else { 0 }));
-            l.curves.retain_mut(|c| match &mut c.param {
-                Param::Send(x) => match bus(*x) {
-                    Some(new) => {
-                        *x = new;
-                        true
-                    }
-                    None => false,
-                },
-                _ => true,
-            });
+            l.curves.retain_mut(|c| follow_bus(&mut c.param, bus));
+            for x in l.modulation.sends().filter(|x| bus(*x).is_none()) {
+                lose(x);
+            }
+            l.modulation.repoint(bus, heard);
             fresh.push(t);
         }
         // Several old buses may have led to one of the same name.

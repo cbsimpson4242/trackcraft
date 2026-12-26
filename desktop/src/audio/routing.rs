@@ -16,6 +16,11 @@
 use super::{
     automation::{self, follow, Curve, Line, Owner, Param, Visit, SOFT, TICK},
     load::Costs,
+    modulation::{
+        self,
+        run::{Engine, Tap},
+        Modulators,
+    },
     sound, BLOCK,
 };
 use crate::session::{Section, Session, RATE};
@@ -172,6 +177,9 @@ pub struct Bus {
     pub dynamics: Dynamics,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<Curve>,
+    /// Modulators of the bus and of its effects.
+    #[serde(skip_serializing_if = "Modulators::is_empty")]
+    pub modulation: Modulators,
 }
 impl Default for Bus {
     fn default() -> Self {
@@ -187,6 +195,7 @@ impl Default for Bus {
             effects: Default::default(),
             dynamics: Default::default(),
             curves: vec![],
+            modulation: Modulators::default(),
         }
     }
 }
@@ -226,6 +235,7 @@ impl Routing {
                     && b.dynamics.valid()
                     && b.effects.valid()
                     && automation::valid(&b.curves)
+                    && b.modulation.valid()
                     && (0. ..=MAX_GAIN).contains(&b.gain)
                     && (-1. ..=1.).contains(&b.pan)
             })
@@ -304,6 +314,7 @@ pub fn track_key(s: &mut Session, track: usize) -> Result<Key> {
             let key = Key::Track(id);
             s.tracks.iter().any(|t| t.lane.routing.dynamics.key == key)
                 || s.routing.buses.iter().any(|b| b.dynamics.key == key)
+                || modulation::listened(s, id)
         };
         id = (1..=u16::MAX)
             .find(|&id| !taken(id, s) && !stale(id))
@@ -519,6 +530,8 @@ struct Node {
     waits: Waits,
     /// How far the performance was ahead when the rack was last told.
     shift: u64,
+    /// Modulators of a bus. Those of a track work with its source.
+    modulation: Option<Box<Engine>>,
 }
 impl Node {
     fn matrix(&self) -> [f32; 4] {
@@ -551,6 +564,10 @@ impl Node {
             if let Some((_, rack)) = &mut n.rack {
                 rack.hear(heard);
             }
+        }
+        if let Some(m) = &mut n.modulation {
+            m.run_bus(spans);
+            m.hear(Tap::Whole, &n.pre[..frames * 2]);
         }
         if let Some((_, rack)) = &mut n.rack {
             let mut rest = &mut n.pre[..frames * 2];
@@ -801,6 +818,7 @@ impl Router {
         }
         let mut nodes = Vec::with_capacity(links.len());
         for (i, links) in links.into_iter().enumerate() {
+            let mut modulation = None;
             let (controls, rack) = if i < tracks {
                 let l = &s.tracks[i].lane;
                 (
@@ -814,6 +832,7 @@ impl Router {
                 )
             } else {
                 let b = &s.routing.buses[i - tracks];
+                modulation = Engine::new(s, Owner::Bus(b.id), &mut lines[i]);
                 let modules = |p: &Param| matches!(p, Param::Module { .. } | Param::Macro(_));
                 let mut rack = sound::Rack::new(&b.effects, bpm)?;
                 rack.bind(automation::take(&mut lines[i], modules));
@@ -847,6 +866,7 @@ impl Router {
                 worst: 0.,
                 waits: Waits::default(),
                 shift: 0,
+                modulation,
             });
         }
         let mut router = Self {
@@ -908,9 +928,19 @@ impl Router {
                 new.reduction = old.reduction;
             }
             new.gain = old.gain;
+            if let (Some(a), Some(b)) = (&mut new.modulation, &mut old.modulation) {
+                a.adopt(b);
+                let mut lines = vec![];
+                b.visit(&mut |l| lines.push(std::mem::replace(l, l.blank())));
+                a.visit(&mut |l| follow(l, &mut lines));
+            }
             if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
                 if a.0 == b.0 {
                     a.1.resume(&mut b.1);
+                    // The rack that goes on still speaks to the old followers.
+                    for (id, ear) in new.modulation.iter().flat_map(|m| m.modules()) {
+                        a.1.overhear(*id, ear);
+                    }
                 }
                 new.shift = old.shift;
             }
@@ -987,6 +1017,52 @@ impl Router {
         }
         if let Some((_, rack)) = &mut node.rack {
             rack.visit(f);
+        }
+        if let Some(m) = &mut node.modulation {
+            m.visit(f);
+        }
+    }
+    pub(super) fn engines(&mut self) -> impl Iterator<Item = &mut Box<Engine>> {
+        self.nodes.iter_mut().filter_map(|n| n.modulation.as_mut())
+    }
+    pub(super) fn engine(&mut self, owner: Owner) -> Option<&mut Box<Engine>> {
+        let mut nodes = self.nodes[self.tracks..].iter_mut();
+        nodes
+            .find(|n| owner == Owner::Bus(n.id))?
+            .modulation
+            .as_mut()
+    }
+    /// Tie the lines of buses to their modulators.
+    pub(super) fn tie(&mut self) {
+        for i in self.tracks..self.nodes.len() {
+            let Some(mut m) = self.nodes[i].modulation.take() else {
+                continue;
+            };
+            let owner = Owner::Bus(self.nodes[i].id);
+            let mut late = 0;
+            self.visit(owner, &mut |l| late = l.late().max(late));
+            m.reach(late);
+            self.visit(owner, &mut |l| m.tie(l));
+            if let Some((_, rack)) = &mut self.nodes[i].rack {
+                m.modules()
+                    .iter()
+                    .for_each(|(id, ear)| rack.overhear(*id, ear));
+            }
+            self.nodes[i].modulation = Some(m);
+        }
+    }
+    /// Let followers on buses hear what their tracks played in the last block.
+    pub(super) fn overhear(&mut self) {
+        let (tracks, buses) = self.nodes.split_at_mut(self.tracks);
+        for m in buses.iter_mut().filter_map(|n| n.modulation.as_mut()) {
+            m.feed(|k| {
+                let n = &tracks[k];
+                if n.open {
+                    &n.post[..]
+                } else {
+                    &self.silence[..]
+                }
+            });
         }
     }
 

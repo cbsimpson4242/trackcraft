@@ -260,6 +260,17 @@ impl Studio {
         })
     }
 
+    /// The bus that the page is about, if it is about one.
+    pub(super) fn routing_owner(&self) -> Option<auto::Owner> {
+        let (r, e) = (&self.now.session.routing, &self.routing);
+        let bus = match e.page % PAGES.len() {
+            1 | 3 => true,
+            2 => e.on_bus,
+            _ => false,
+        };
+        let at = e.bus(r).filter(|_| bus)?;
+        Some(auto::Owner::Bus(r.buses[at].id))
+    }
     pub(super) fn routing_tools(&self) -> Vec<Tool> {
         let s = &self.now.session;
         let Some(track) = s.tracks.get(self.now.track) else {

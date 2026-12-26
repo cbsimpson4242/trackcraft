@@ -138,6 +138,9 @@ impl Set {
             pad.key = r.raw() as u8;
         }
     }
+    pub fn lower(&mut self, semitones: f32) {
+        self.pads.iter_mut().for_each(|p| p.tune -= semitones);
+    }
     fn wave<'a>(&self, waves: &'a [Wave], pad: usize) -> Option<&'a Wave> {
         waves.get(self.samples[pad]? as usize)
     }

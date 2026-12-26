@@ -422,8 +422,104 @@ pub fn richest() -> Result<Session> {
         s.fold_tracks(&[n - 2, n - 1], "")?
     };
     s.folder_mut(id).context("no folder")?.look.height = 75;
+    moved(&mut s)?;
     super::super::song::check(&s)?;
     Ok(s)
+}
+/// Every kind of modulator, with routes to whatever there is, on the tracks
+/// with a sidechain, with devices and with an instrument, and on a bus.
+fn moved(s: &mut Session) -> Result<()> {
+    use crate::audio::modulation::{all_mut, assign, homes, settle, Home, Input, Kind, Modulator};
+    let racks = s.tracks.iter().position(|t| t.lane.sound.len() > 1);
+    let owners = [
+        Owner::Track(0),
+        Owner::Track(6),
+        Owner::Track(racks.context("no rack")?),
+        Owner::Bus(s.routing.buses[0].id),
+    ];
+    let heard = s.tracks[0].lane.routing.id;
+    ensure!(heard != 0, "nobody to listen to");
+    for (n, owner) in owners.into_iter().enumerate() {
+        let places: Vec<Home> = homes(s, owner).into_iter().map(|h| h.0).collect();
+        places.iter().for_each(|h| settle(s, owner, *h));
+        let places: Vec<Home> = homes(s, owner).into_iter().map(|h| h.0).collect();
+        for (i, kind) in Kind::ALL.into_iter().enumerate() {
+            let mut m = Modulator::new(kind, places[i % places.len()]);
+            m.name = if i % 5 == 1 {
+                "Größe".into()
+            } else {
+                String::new()
+            };
+            m.on = i % 7 != 3;
+            for (v, spec) in m.params.iter_mut().zip(m.kind.specs()).step_by(2) {
+                *v = spec.land(0.3 + 0.1 * n as f32);
+            }
+            if kind == Kind::Follower {
+                (m.params[0], m.key) = (1., heard);
+            }
+            if kind == Kind::Midi {
+                m.port = "Pads:1".into();
+            }
+            let all = all_mut(s, owner).context("no place")?;
+            let id = all.add(m)?;
+            if kind == Kind::Maths {
+                let from = |modulator| {
+                    Some(Input {
+                        modulator,
+                        output: 0,
+                    })
+                };
+                all.wire(id, 0, from(1))?;
+                all.wire(id, 1, from(2))?;
+            }
+            let mut to = automation::list(s, owner);
+            to.retain(|p| !p.envelope());
+            for k in 0..3 {
+                let p = to[(i * 37 + k * 11) % to.len()].clone();
+                let _ = assign(s, owner, id, 0, &p, 0.05 * (k as f32 - 1.));
+            }
+        }
+        let all = all_mut(s, owner).context("no place")?;
+        // One that is gone, so that its number is never given again.
+        let gone = all.add(Modulator::new(Kind::Lfo, Home::Track))?;
+        all.remove(gone);
+        let sends: Vec<u16> = match owner {
+            Owner::Track(i) => s.tracks[i]
+                .lane
+                .routing
+                .sends
+                .iter()
+                .map(|x| x.bus)
+                .collect(),
+            _ => vec![],
+        };
+        for bus in sends {
+            assign(s, owner, 1, 0, &Param::Send(bus), 0.2)?;
+        }
+        // A curve for a setting, and one for the amount of a route.
+        let all = all_mut(s, owner).context("no place")?;
+        let m = all.list.iter().find(|m| m.kind == Kind::Macro);
+        let m = m.context("no macro")?;
+        let route = m.routes.first().context("no route")?;
+        let amount = Param::Route {
+            modulator: m.id,
+            route: route.id,
+        };
+        for p in [m.address(0), amount] {
+            let line = vec![
+                Point::new(3, 0.25, Shape::Linear),
+                Point::new(50_001, 0.75, Shape::Curve(0.3)),
+                Point::new(90_000, 0.5, Shape::Hold),
+            ];
+            automation::store(s, owner, &p, line)?;
+        }
+        let all = all_mut(s, owner).context("no place")?;
+        all.remotes = control::Book(vec![control::Page {
+            name: "Mine".into(),
+            ..Default::default()
+        }]);
+    }
+    Ok(())
 }
 /// The sound of a project with everything in it. Without optimization that
 /// takes minutes, so only two places are heard there.
@@ -549,6 +645,9 @@ fn everything_only_trackcraft_knows_returns_exactly() -> Result<()> {
     let back = round(&s, dir.path(), |_| {})?;
     assert_eq!(back.title, "A song");
     same(&s, &back.session);
+    let report = back.report.to_string();
+    let line = "Kept: Modulators, which only TrackCraft can store: ";
+    assert!(report.contains(line), "{report}");
     let sound = part(&s)?;
     assert!(part(&back.session)? == sound);
     // And as a folder.
@@ -566,6 +665,34 @@ fn everything_only_trackcraft_knows_returns_exactly() -> Result<()> {
     ] {
         assert!(about.contains(line), "{line:?} in {about}");
     }
+    Ok(())
+}
+/// Another program may leave out what TrackCraft added to the file. Modulators
+/// are still there, but no route leads to a bus that only looks right.
+#[test]
+fn modulators_outlast_other_programs_without_naming_wrong_buses() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut s = richest()?;
+    s.tracks.truncate(7);
+    s.folders.clear();
+    s.tracks.iter_mut().for_each(|t| t.lane.folder = 0);
+    let back = round(&s, dir.path(), |all| all.retain(|e| e.0 != EXTRA))?;
+    let kept: Vec<_> = back
+        .session
+        .tracks
+        .iter()
+        .map(|t| &t.lane.modulation)
+        .collect();
+    let was = &s.tracks[0].lane.modulation;
+    assert!(was.sends().next().is_some());
+    let now = kept
+        .iter()
+        .find(|m| !m.list.is_empty())
+        .context("none left")?;
+    assert_eq!(now.list.len(), was.list.len());
+    assert!(now.sends().next().is_none() && now.list.iter().all(|m| m.key == 0));
+    let report = back.report.to_string();
+    assert!(report.contains("whose other end is not known"), "{report}");
     Ok(())
 }
 /// Projects of every earlier stage of the program, through a DAWproject file

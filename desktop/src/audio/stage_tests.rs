@@ -30,12 +30,14 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 5] = [
+    let all: [(_, _, &[u32]); 7] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
         ("shell", header!("shell"), &[0, 1, 2]),
         ("exchange", header!("exchange"), &[0, 1, 2]),
+        ("engine", header!("engine"), &[0, 1, 2, 3, 4]),
+        ("modulators", header!("modulators"), &[0, 1, 2]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -143,5 +145,34 @@ fn a_project_that_was_imported_is_unchanged() -> Result<()> {
     let p = s.tracks[0].lane.plugin.as_ref().unwrap();
     assert!(!p.approved() && s.tracks[0].lane.bypass && p.params().len() == 1);
     assert!(s.tracks[2].lane.clips[0].silent && !s.tracks[2].lane.is_blank());
+    Ok(())
+}
+/// Written by the first build that mixes on several cores.
+#[test]
+fn a_project_with_groups_buses_and_keys_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/engine-header.json"),
+        include_bytes!("fixtures/engine-mix.json"),
+        &[0, 1, 2, 3, 4],
+        1e-6,
+    )?;
+    assert_eq!(s.routing.buses.len(), 2);
+    assert!(s.tracks[0].lane.bus && s.tracks[1].lane.duck);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+#[test]
+fn a_project_with_every_kind_of_modulator_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/modulators-header.json"),
+        include_bytes!("fixtures/modulators-mix.json"),
+        &[0, 1, 2],
+        1e-6,
+    )?;
+    let kinds = |i: usize| s.tracks[i].lane.modulation.list.len();
+    // All of the first sixteen kinds, one of them twice.
+    assert_eq!((kinds(0), kinds(1)), (10, 7));
+    assert_eq!(s.routing.buses[0].modulation.list.len(), 2);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

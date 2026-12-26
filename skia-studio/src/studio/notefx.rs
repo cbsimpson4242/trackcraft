@@ -178,6 +178,12 @@ impl Studio {
         self.status = format!("{}   •   Page changes section   •   F4 closes", page.name());
         Ok(())
     }
+    /// The effect whose settings are shown, by its place in the chain.
+    pub(in crate::studio) fn fx_at(&self) -> Option<usize> {
+        self.midi.fx.page?;
+        let n = self.fx_chain().map_or(0, |c| c.0.len());
+        Some(self.midi.fx.device.min(n.saturating_sub(1)))
+    }
     /// Notes effects now apply to, or nothing on tracks without notes.
     fn fx_chain(&self) -> Option<Chain> {
         let t = self.now.session.tracks.get(self.now.track)?;

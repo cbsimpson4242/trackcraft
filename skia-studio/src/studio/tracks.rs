@@ -554,6 +554,10 @@ impl Studio {
                 lost.join(", ")
             ),
         };
+        let deaf = if home { vec![] } else { what.deaf() };
+        if !deaf.is_empty() {
+            self.status += &format!("   •   What {} listened to is not here", deaf.join(" and "));
+        }
         Ok(())
     }
     /// Everything that shapes the sound of the selected track, for another one.
@@ -576,28 +580,17 @@ impl Studio {
         let tracks = self.reached();
         ensure!(!tracks.is_empty(), "Select a track first");
         let label = format!("Paste {}", count(new.count(), "device"));
-        self.arrange_change(&label, |s| {
+        let lost = self.arrange_change(&label, |s| {
+            let mut lost = vec![];
             for i in tracks {
-                let l = &mut s.tracks[i].lane;
-                if let Some(why) = new.refusal(l) {
-                    anyhow::bail!(why);
-                }
-                // Curves name devices by identity, so copies start without one.
-                let chain = new.chain.iter();
-                l.chain.extend(chain.map(|d| Device { id: 0, ..d.clone() }));
-                l.sound.append(&new.sound)?;
-                if !new.modular.nodes.is_empty() {
-                    let retired = l.modular.retired.max(new.modular.retired);
-                    l.modular = new.modular.clone();
-                    l.modular.retired = retired;
-                    if !home {
-                        // The track that it listens to is not here.
-                        l.modular.relisten(|_| 0);
-                    }
-                }
+                lost = new.put(&mut s.tracks[i].lane, home)?;
             }
-            Ok(())
-        })
+            Ok(lost)
+        })?;
+        if !lost.is_empty() {
+            self.status = format!("{label}   •   Left behind: {}", lost.join(", "));
+        }
+        Ok(())
     }
     /// The next colour for the chosen tracks, or for the folder.
     pub fn track_color(&mut self, d: i32) -> Result<()> {

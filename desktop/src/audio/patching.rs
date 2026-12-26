@@ -87,6 +87,7 @@ impl Graph {
                 // Its curves have to follow what plays, and as late as it is.
                 s.told = None;
                 s.settle();
+                s.tie_again();
             }
             Change::Setting(node, param, value) => s.synth.tweak(node, param, value),
         }

@@ -597,7 +597,8 @@ impl Session {
                 let taken = |id: u16| {
                     self.tracks.iter().any(|t| {
                         t.lane.routing.id == id || t.lane.routing.dynamics.key == Key::Track(id)
-                    }) || ids.iter().any(|x| x.1 == id)
+                    }) || crate::audio::modulation::listened(self, id)
+                        || ids.iter().any(|x| x.1 == id)
                 };
                 let new = (1..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
                 c.lane.routing.id = new;
@@ -614,6 +615,8 @@ impl Session {
                 let copy = ids.iter().find(|x| x.0 == id);
                 copy.map_or(id, |x| x.1)
             });
+            let copy = |id: u16| ids.iter().find(|x| x.0 == id).map_or(id, |x| x.1);
+            c.lane.modulation.repoint(Some, |id| Some(copy(id)));
         }
         for f in &mut self.folders {
             if f.at >= at {

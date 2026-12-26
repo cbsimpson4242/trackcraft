@@ -12,6 +12,7 @@ use crate::{
         arrange,
         commands::{self, key_of},
         mixer as strips,
+        modulation::{PAGE as MODULATORS, STRIP},
     },
 };
 use std::borrow::Cow;
@@ -34,6 +35,8 @@ mod instrument;
 mod launcher;
 #[path = "workspace/mixer.rs"]
 mod mixer;
+#[path = "workspace/modulation.rs"]
+mod modulation;
 #[path = "workspace/palette.rs"]
 pub mod palette;
 #[path = "workspace/patch.rs"]
@@ -99,7 +102,13 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     d.rect(0., 0., w, h, 0., INK);
     let left = v.layout.left();
     if v.layout.mixing() {
-        mixer::draw(d, v, left + 1., TOP, w - left - 1., h - FOOT - TOP);
+        let row = if v.studio.sway_strip() { STRIP } else { 0. };
+        let (x, first) = (left + 1., d.hits.len());
+        mixer::draw(d, v, x, TOP, w - x, h - FOOT - TOP - row);
+        if row > 0. {
+            modulation::page_marks(d, v, first);
+            modulation::strip(d, v, x, w - x, h - FOOT - row);
+        }
         inspector::draw(d, v, TOP, h - FOOT - TOP);
     } else {
         let split = h - FOOT - dock(h, v.dock_height, v.layout.least());
@@ -127,8 +136,9 @@ fn below(d: &mut Draw<'_>, by: f32, draw: impl FnOnce(&mut Draw<'_>)) {
     d.canvas.restore();
     d.hits[first..].iter_mut().for_each(|h| h.y += by);
 }
-/// Dock height including its divider. Zero asks for the automatic size, and
-/// infinity for all there is. Otherwise the arrangement keeps `least`.
+/// Dock height including its divider. Zero asks for the automatic size, less
+/// for so much more than that, and infinity for all there is. Otherwise the
+/// arrangement keeps `least`.
 pub fn dock(h: f32, want: f32, least: f32) -> f32 {
     if want == f32::INFINITY {
         return h - FOOT - TOP;
@@ -137,7 +147,7 @@ pub fn dock(h: f32, want: f32, least: f32) -> f32 {
     let want = if want > 0. {
         want
     } else {
-        (h * 0.33).clamp(273., 325.)
+        (h * 0.33).clamp(273., 325.) - want
     };
     want.clamp(DOCK_MIN, most)
 }
@@ -628,6 +638,7 @@ fn control(
         if hot > 0. { TEXT } else { MID },
     );
     dial(d, cx, cy, r, value, 0., accent, 20, hot);
+    modulation::dial_marks(d, v, a, cx, cy, r);
     d.center(cx - r * 0.98, cy + r * 1.2, 10., ends.0, DIM);
     d.center(cx + r * 0.98, cy + r * 1.2, 10., ends.1, DIM);
     let y = cy + r * 1.28 + 11.;
@@ -1621,12 +1632,19 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         d.rect(x - 14., y + 12., 8., 8., 2., hue(v, i));
     }
     let (y, h) = (y + 31., h - 31.);
+    let row = v.studio.sway_strip();
+    let h = if row { h - STRIP } else { h };
+    let first = d.hits.len();
     match v.tab {
         Tab::Devices => devices(d, v, w, y, h),
         Tab::Mixer => mixer::draw(d, v, 0., y, w, h),
         Tab::Notes if audio::shown(v) => audio::draw(d, v, w, y, h),
         Tab::Notes => roll::draw(d, v, w, y, h),
         Tab::Tools(page) => tools(d, v, page, w, y, h),
+    }
+    if row {
+        modulation::page_marks(d, v, first);
+        modulation::strip(d, v, 0., w, y + h);
     }
 }
 /// Panel tabs, each with its shortcut. Returns the right edge.
@@ -1700,6 +1718,7 @@ fn card(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, title: &str) {
 fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
     match page {
         LAUNCHER => return launcher::draw(d, v, w, y, h),
+        MODULATORS if !v.tools.is_empty() => return modulation::draw(d, v, w, y, h),
         CURVE => return curve::draw(d, v, w, y, h),
         MIDI if !v.tools.is_empty() => {
             if let Some(s) = &v.instrument {
@@ -1786,6 +1805,7 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         &value,
         if t.active { HOT } else { MID },
     );
+    modulation::tool_marks(d, v, i, x, y, w, h);
     d.hit(a, x, y, w, h);
 }
 fn empty(d: &mut Draw<'_>, w: f32, y: f32, h: f32, title: &str, body: &str) {
@@ -2183,6 +2203,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Cell(i) => instrument::describe(v, i),
         Action::Device(part) => device::describe(v, part),
         Action::Patch(part) => patch::describe(v, part),
+        Action::Sway(part) => modulation::describe(v, part),
         Action::Wave(part) => audio::describe(v, part),
         Action::Strip(part) => mixer::spoken(v, part),
         Action::Overlay(_) => String::new(),

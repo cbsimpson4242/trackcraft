@@ -211,6 +211,12 @@ pub struct Lane {
     pub folder: u16,
     #[serde(default, skip_serializing_if = "folders::Look::is_default")]
     pub look: folders::Look,
+    /// Modulators of the track and of its devices.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::audio::modulation::Modulators::is_empty"
+    )]
+    pub modulation: crate::audio::modulation::Modulators,
 }
 
 pub struct Media {
@@ -348,6 +354,7 @@ impl Track {
             midi: Default::default(),
             folder: 0,
             look: Default::default(),
+            modulation: Default::default(),
         };
         Self {
             lane,
@@ -699,6 +706,7 @@ impl Session {
                         .iter()
                         .all(|&(x, y)| x <= MAX_FRAMES && (0.0..=2.).contains(&y))
                     && crate::audio::automation::valid(&lane.curves)
+                    && lane.modulation.valid()
                     && edits::valid_notes(&lane.notes)
                     && (30.0..=20000.0).contains(&lane.cutoff),
                 "Invalid track settings"

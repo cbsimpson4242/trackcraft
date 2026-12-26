@@ -405,6 +405,8 @@ mod pixel_tests {
         envelope::{Key as CurveKey, Part as CurvePart},
     };
 
+    mod modulators;
+
     #[test]
     fn input_and_rendering_agree_across_display_densities() {
         for (window, drawable) in [

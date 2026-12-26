@@ -5,7 +5,7 @@ use crate::{
         arrange, clip,
         commands::Desk,
         controls::Sheet,
-        device, envelope, inspector, launch, layout, mixer, patch, projects,
+        device, envelope, inspector, launch, layout, mixer, modulation, patch, projects,
         roll::{self, Part},
     },
 };
@@ -34,9 +34,10 @@ pub enum Action {
     /// Any registered action, by its position in the registry.
     Command(u16),
     Overlay(Spot),
-    Grid(launch::Part),   // clip launcher
-    Device(device::Part), // sound devices
-    Patch(patch::Part),   // patch canvas
+    Grid(launch::Part),     // clip launcher
+    Device(device::Part),   // sound devices
+    Patch(patch::Part),     // patch canvas
+    Sway(modulation::Part), // modulators
     Curve,
     /// The automation page around the graph.
     Auto(envelope::Part),
@@ -110,6 +111,8 @@ pub struct Tool {
     pub level: f32,
 }
 pub struct View<'a> {
+    /// For what is worked out only where it is drawn.
+    pub studio: &'a crate::studio::Studio,
     pub desk: &'a Desk,
     pub arrange: &'a arrange::Arrange,
     pub inspector: &'a inspector::Inspector,

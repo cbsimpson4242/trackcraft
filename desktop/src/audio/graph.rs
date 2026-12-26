@@ -4,13 +4,17 @@
 //! What has to wait for what, within a block:
 //!
 //! - A track waits for nobody. Its clips, notes, instrument, devices and
-//!   inserts are one unit. A modular patch that listens to another track, and
-//!   devices with a sidechain, hear the block before this one, which is copied
-//!   to them before the units start or after they are done. So they line up in
-//!   the same way for any number of threads, and with one.
+//!   inserts are one unit, and so are the modulators of all of these, down to
+//!   those of single voices. A modular patch that listens to another track, a
+//!   follower that does, and devices with a sidechain hear the block before
+//!   this one, which is copied to them before the units start or after they
+//!   are done. So they line up in the same way for any number of threads, and
+//!   with one.
 //! - The numbered groups add up the tracks in them, and turn down the ducked.
 //! - A track with a sidechain key gets its dynamics after the key is finished.
-//! - A bus waits for everything that is sent or put out to it, and its key.
+//! - A bus waits for everything that is sent or put out to it, and its key. The
+//!   bus of a folder waits for all that is in the folder. Modulators of a bus
+//!   are worked out in its unit.
 //!
 //! Units leave what they made in places of their own. Each sum is made by one
 //! thread, always in the same order, so the mix is the same bit by bit
@@ -144,6 +148,7 @@ impl Graph {
     pub(super) fn spread(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
         self.open_end();
         patching::feed(&mut self.sources, &self.mixer, self.router.as_ref());
+        self.overhear();
         let Self {
             pool: Some(pool),
             plan,

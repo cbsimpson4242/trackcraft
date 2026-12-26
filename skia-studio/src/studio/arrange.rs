@@ -4,6 +4,10 @@
 //! What the edits mean for the project is in `session/range.rs`. Tracks and
 //! folders as such are looked after in `tracks.rs`.
 use super::*;
+use crate::audio::{
+    automation::Param,
+    modulation::{Home, Modulators},
+};
 use session::{
     folders::{Line, Row},
     range::Piece,
@@ -124,20 +128,110 @@ pub enum Copied {
     Devices(Box<Carried>),
 }
 /// Everything a track does to its sound: the device chain, the sound devices
-/// and the patch.
+/// and the patch, with the modulators that belong to them or move them.
 #[derive(Clone, Default)]
 pub struct Carried {
     pub chain: Vec<Device>,
+    /// What each device of the chain is called there.
+    ids: Vec<u16>,
     pub sound: audio::sound::Patch,
     pub modular: audio::modular::Patch,
+    pub modulation: Modulators,
+    /// Routes that lead to something else on the track, by name.
+    pub left: Vec<String>,
 }
 impl Carried {
     pub fn of(l: &session::Lane) -> Self {
+        let ids = audio::automation::device_ids(l);
+        let patched = !l.modular.nodes.is_empty();
+        let module = |id: u16| l.sound.index_of(id).is_some();
+        let (modulation, left) = l.modulation.alongside(
+            |h| match h {
+                Home::Module(id) => module(id),
+                Home::Insert(id) => ids.contains(&id),
+                Home::Patch => patched,
+                _ => false,
+            },
+            |p| match p {
+                Param::Module { module: id, .. } => module(*id),
+                Param::Macro(_) => !l.sound.is_empty(),
+                Param::Insert { device, .. } => ids.contains(device),
+                Param::Node { .. } => patched,
+                _ => false,
+            },
+        );
         Self {
             chain: l.chain.clone(),
+            ids,
             sound: l.sound.clone(),
             modular: l.modular.clone(),
+            modulation,
+            left,
         }
+    }
+    /// Add all of it to a track. Returns what modulators lost on the way.
+    /// `home` if this is the project it was copied in.
+    pub fn put(&self, l: &mut session::Lane, home: bool) -> Result<Vec<String>> {
+        if let Some(why) = self.refusal(l) {
+            anyhow::bail!(why);
+        }
+        // Curves and routes name devices by identity, so copies start without
+        // one. They only get theirs stored once a route needs it.
+        let bare = l.sound.is_empty();
+        let from = l.chain.len();
+        let copies = self.chain.iter().map(|d| Device { id: 0, ..d.clone() });
+        l.chain.extend(copies);
+        let all = audio::automation::device_ids(l);
+        if !self.modulation.list.is_empty() {
+            l.chain.iter_mut().zip(&all).for_each(|(d, id)| d.id = *id);
+        }
+        let old = self.ids.iter().copied();
+        let devices: Vec<(u16, u16)> = old.zip(all[from..].iter().copied()).collect();
+        let modules = l.sound.append(&self.sound)?;
+        if !self.modular.nodes.is_empty() {
+            let retired = l.modular.retired.max(self.modular.retired);
+            l.modular = self.modular.clone();
+            l.modular.retired = retired;
+            if !home {
+                // The track that it listens to is not here.
+                l.modular.relisten(|_| 0);
+            }
+        }
+        let new = |all: &[(u16, u16)], id: u16| all.iter().find(|x| x.0 == id).map(|x| x.1);
+        let mut all = self.modulation.clone();
+        let mut lost = self.left.clone();
+        lost.extend(all.repoint(|_| None, |id| home.then_some(id)));
+        l.modulation.graft(
+            &all,
+            |h| match h {
+                Home::Module(id) => new(&modules, id).map_or(Home::Track, Home::Module),
+                Home::Insert(id) => new(&devices, id).map_or(Home::Track, Home::Insert),
+                Home::Patch => Home::Patch,
+                _ => Home::Track,
+            },
+            |p| {
+                Some(match p.clone() {
+                    Param::Module {
+                        module,
+                        kind,
+                        param,
+                    } => Param::Module {
+                        module: new(&modules, module)?,
+                        kind,
+                        param,
+                    },
+                    Param::Insert { device, fx, knob } => Param::Insert {
+                        device: new(&devices, device)?,
+                        fx,
+                        knob,
+                    },
+                    // The macros of a sound that is here already stay its own.
+                    Param::Macro(_) if !bare => return None,
+                    p => p,
+                })
+            },
+        )?;
+        Ok(lost)
     }
     /// Devices, where a patch counts as one.
     pub fn count(&self) -> usize {

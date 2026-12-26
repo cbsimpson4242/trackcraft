@@ -4,7 +4,11 @@
 //! selected, a row says whether they agree, and an edit reaches all of them.
 //! Stepping keeps the differences between them, typing makes them equal.
 use super::{arrange::On, Change as Operate, *};
-use crate::audio::routing::Output;
+use crate::audio::{
+    automation::Owner,
+    modulation::{self, Modulator, Modulators},
+    routing::Output,
+};
 use session::{
     folders::{Row as Line, MAX_HUE},
     launcher::{Quantum, MAX_COLOR},
@@ -64,6 +68,8 @@ pub enum Field {
     Module(u16),
     Patch,
     Plugin,
+    /// A modulator of the track, or of the folder's bus.
+    Modulator(u16),
 }
 /// Parts of the panel that can be pointed at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +129,18 @@ enum Change {
     Set(String),
 }
 
+/// A row for each modulator: its kind, whether it is on, and how much it moves.
+fn modulators(all: &Modulators) -> Vec<(Field, &'static str, String)> {
+    let one = |m: &Modulator| {
+        let routes = arrange::count(m.routes.len(), "route");
+        let mut text = format!("{}, {routes}", on_off(m.on));
+        if !m.name.is_empty() {
+            text = format!("{}, {}", on_off(m.on), m.name);
+        }
+        (Field::Modulator(m.id), m.kind.name(), text)
+    };
+    all.list.iter().map(one).collect()
+}
 /// Whether all values are the same, and the first of them in words.
 fn agree<T: PartialEq>(
     mut all: impl Iterator<Item = T>,
@@ -507,6 +525,11 @@ impl Studio {
                 one(format!("{}%", f.look.percent())),
                 true,
             );
+            if let Some(b) = s.routing.bus(f.bus) {
+                for (field, label, value) in modulators(&b.modulation) {
+                    row("Modulators", field, label, one(value), true);
+                }
+            }
         } else if let Some(t) = s.tracks.get(self.now.track) {
             const T: &str = "Track";
             let (tracks, _) = self.chosen();
@@ -641,6 +664,9 @@ impl Studio {
                 };
                 row(D, Field::Plugin, "Plug-in", (text, false), true);
             }
+            for (field, label, value) in modulators(&t.lane.modulation) {
+                row("Modulators", field, label, (value, false), true);
+            }
         }
         // Colours and switches are drawn as such.
         let clip = clips.first().map(|&(i, j)| {
@@ -753,6 +779,15 @@ impl Studio {
         let names = matches!(r.field, Field::Name | Field::ClipName);
         names.then_some("Type a name with T")
     }
+    /// The track, or the bus of the folder, that the rows are about.
+    fn inspected_owner(&self) -> Owner {
+        let folder = self.arrange.folder;
+        let folder = folder.and_then(|id| self.now.session.folder(id));
+        match folder.filter(|f| f.bus != 0) {
+            Some(f) => Owner::Bus(f.bus),
+            None => Owner::Track(self.now.track),
+        }
+    }
     /// Show the page that edits what a property belongs to.
     pub fn inspect_open(&mut self) -> Result<()> {
         if let Some(why) = self.inspect_open_refusal() {
@@ -772,6 +807,9 @@ impl Studio {
             Field::Patch => self.action(Action::Tab(Tab::Tools(11)))?,
             Field::Plugin => {
                 self.show_control(controls::Sheet::Mix, "Plugin", "Bypass")?;
+            }
+            Field::Modulator(id) => {
+                self.show_modulator(self.inspected_owner(), id)?;
             }
             Field::Instrument | Field::Preset => {
                 let seq = self.now.session.tracks[track].lane.sequence.as_ref();
@@ -796,7 +834,10 @@ impl Studio {
         if self.capturing() {
             return Some(commands::TAKING);
         }
-        let own = matches!(r.section, "Devices" | "Clip" | "Notes" | "In the launcher");
+        let own = matches!(
+            r.section,
+            "Devices" | "Modulators" | "Clip" | "Notes" | "In the launcher"
+        );
         (!own).then_some("This property has no page of its own")
     }
     /// One property of the selected track, from elsewhere.
@@ -1121,6 +1162,13 @@ impl Studio {
                 Change::Step(d, fine) => now as i32 + d * if *fine { 5 } else { 25 },
             })
         };
+        if let Field::Modulator(id) = f {
+            let all = modulation::all_mut(s, self.inspected_owner());
+            let m = all.and_then(|all| all.get_mut(id));
+            let m = m.context("This modulator is gone")?;
+            m.on = flip(m.on)?;
+            return Ok(());
+        }
         if let Some(id) = self.arrange.folder {
             let folder = s.folder_mut(id).context("This folder is gone")?;
             match f {

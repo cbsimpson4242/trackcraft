@@ -1,0 +1,743 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The row of modulators, their marks on knobs, and their page.
+use super::*;
+use crate::{
+    audio::modulation::{Kind, Modulator, STAGE_EACH, STAGE_HEAD, STEP_HEAD},
+    studio::{
+        mixer::Part as Lane,
+        modulation::{forecast, hue, Chip, Mark, Part, Way, STRIP},
+    },
+};
+
+fn put(d: &mut Draw<'_>, part: Part, x: f32, y: f32, w: f32, h: f32) {
+    d.hit(Action::Sway(part), x, y, w, h);
+}
+fn percent(v: f32) -> String {
+    format!("{:+.0}%", v * 100. + 0.)
+}
+
+/// What the status line says about a part.
+pub(super) fn describe(v: &View<'_>, part: Part) -> String {
+    let s = v.studio;
+    let title = |id: u16| {
+        let chips = s.sway_chips().into_iter();
+        let mut found = chips.filter(|c| c.id == id).map(|c| c.title);
+        found.next().unwrap_or_default()
+    };
+    let line = |id: u16| s.sway_lines().into_iter().find(|l| l.id == id);
+    match part {
+        Part::Home => format!("Modulators of {}. Click for the next device", s.sway_name()),
+        Part::Chip(id) => format!("Choose {}. Right click turns it on or off", title(id)),
+        Part::Handle(id) => format!("Assign {} to knobs on this page", title(id)),
+        Part::Scroll(d) if d < 0 => "Earlier modulators".into(),
+        Part::Scroll(_) => "Later modulators".into(),
+        Part::Add => "Add a modulator to this device".into(),
+        Part::Kind => match s.sway_chosen() {
+            Some(m) => format!("{}: {}", m.kind.name(), m.kind.about()),
+            None => String::new(),
+        },
+        Part::Open => "Settings and routes of this modulator".into(),
+        Part::Picture => match s.sway_chosen().map(|m| m.kind) {
+            Some(Kind::Pad) => "Drag the point. Right click puts it back".into(),
+            Some(Kind::Macro | Kind::Midi) => "Drag up or down to turn it".into(),
+            Some(Kind::Button) => "Click to switch it".into(),
+            Some(Kind::Steps) => "Draw the steps. Right click puts one back".into(),
+            Some(Kind::Stages) => "Drag each stage to its level".into(),
+            Some(_) => "What this modulator gives over time".into(),
+            None => String::new(),
+        },
+        Part::Line(id) => line(id).map_or(String::new(), |l| l.name),
+        Part::Amount(id) => line(id).map_or(String::new(), |l| {
+            format!(
+                "{} {}. Drag to change, right click for none",
+                l.name,
+                percent(l.amount)
+            )
+        }),
+        Part::Switch(_) => "Turn this route on or off".into(),
+        Part::Drop(_) => "Remove this route".into(),
+    }
+}
+
+// ---------------------------------------------------------------------- row
+
+/// Three quarters of a ring with a dot: the sign of a handle.
+fn handle(d: &mut Draw<'_>, x: f32, y: f32, c: u32) {
+    d.arc(x, y, 5., 135., 270., 1.6, c);
+    d.circle(x, y, 1.8, c);
+}
+/// A level in a slot of 26 by 4 points, from its middle or its left end.
+fn level(d: &mut Draw<'_>, x: f32, y: f32, live: f32, both: bool, c: u32) {
+    let w = 26.;
+    d.rect(x, y, w, 4., 1., WELL);
+    let live = live.clamp(-1., 1.);
+    let (from, to) = if both {
+        (w / 2., w / 2. * (1. + live))
+    } else {
+        (0., w * live.max(0.))
+    };
+    let (a, b) = (from.min(to), from.max(to));
+    if b - a > 0.2 {
+        d.rect(x + a, y, b - a, 4., 0., c);
+    }
+    if both {
+        d.rect(x + w / 2., y - 1., 1., 6., 0., FAINT);
+    }
+}
+fn text_key(d: &mut Draw<'_>, v: &View<'_>, part: Part, x: f32, y: f32, label: &str) -> f32 {
+    let w = d.measure(label, 11.) + 18.;
+    let a = Action::Sway(part);
+    key(d, x, y, w, 20., false, RED, heat(v, a));
+    d.center(x + w / 2., y + 10., 11., label, TEXT);
+    put(d, part, x, y, w, 20.);
+    w
+}
+
+/// The row of modulators along the bottom of the panel or of the mixer, which
+/// begins at `from`.
+pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, from: f32, w: f32, y: f32) {
+    let s = v.studio;
+    d.rect(from, y, w, STRIP, 0., 0x161619);
+    d.rect(from, y, w, 1., 0., INK);
+    d.rect(from, y + 1., w, 1., 0., 0x2C2C31);
+    let top = y + 6.;
+    // Whose they are.
+    let name = fit(d, &s.sway_name(), 11., 150.);
+    let title = "Modulators of";
+    let lead = d.measure(title, 10.) + 6.;
+    let home = lead + d.measure(&name, 11.) + 20.;
+    let a = Action::Sway(Part::Home);
+    key(d, from + 12., top, home, 20., false, RED, heat(v, a));
+    d.text(from + 20., top + 10., 10., title, DIM);
+    d.text(from + 20. + lead, top + 10., 11., &name, TEXT);
+    put(d, Part::Home, from + 12., top, home, 20.);
+    let chips = s.sway_chips();
+    let assigning = chips.iter().find(|c| c.assigning);
+    // What can be done stands on the right.
+    let mut right = from + w - 12.;
+    if let Some(c) = assigning {
+        let leave = v.desk.map.label("modulator.leave");
+        let text = format!("Drag knobs to let {} move them. {leave} ends", c.title);
+        let text = fit(d, &text, 11., (w - home) * 0.45);
+        d.right(right, top + 10., 11., &text, hue(c.id));
+        right -= d.measure(&text, 11.) + 10.;
+    } else if let Some(m) = s.sway_chosen() {
+        let open = "Edit";
+        right -= d.measure(open, 11.) + 18.;
+        text_key(d, v, Part::Open, right, top, open);
+        let kind = m.kind.name();
+        right -= d.measure(kind, 11.) + 18. + 5.;
+        text_key(d, v, Part::Kind, right, top, kind);
+        right -= 6.;
+        d.right(right, top + 10., 10., "Kind", DIM);
+        right -= d.measure("Kind", 10.) + 10.;
+    }
+    let mut x = from + 12. + home + 8.;
+    let add = "Add";
+    let room = right - x - d.measure(add, 11.) - 26.;
+    if chips.is_empty() {
+        x += text_key(d, v, Part::Add, x, top, add) + 10.;
+        let text = match s.sway_name().is_empty() {
+            true => "Give the folder a bus first, or choose another strip",
+            false => "Nothing moves by itself here yet",
+        };
+        d.text(
+            x,
+            top + 10.,
+            11.,
+            &fit(d, text, 11., (right - x).max(0.)),
+            DIM,
+        );
+        return;
+    }
+    // As many as fit, from the first one on show.
+    let widths: Vec<f32> = chips.iter().map(|c| chip_width(d, c)).collect();
+    let fits = |from: usize, room: f32| {
+        let mut used = 0.;
+        widths[from..]
+            .iter()
+            .take_while(|w| {
+                used += *w + 5.;
+                used <= room
+            })
+            .count()
+            .max(1)
+    };
+    let all = fits(0, room) >= chips.len();
+    let room = if all { room } else { room - 44. };
+    let mut first = s.sway_first().unwrap_or(0).min(chips.len() - 1);
+    if all {
+        first = 0;
+    }
+    if s.sway_first().is_none() {
+        // The chosen one stays in view.
+        let at = chips.iter().position(|c| c.chosen).unwrap_or(0);
+        while first < at && at >= first + fits(first, room) {
+            first += 1;
+        }
+    }
+    s.sway_begins(first);
+    if !all {
+        arrow(d, v, -1, x, top, first > 0);
+        x += 22.;
+    }
+    let count = fits(first, room).min(chips.len() - first);
+    for (c, cw) in chips.iter().zip(&widths).skip(first).take(count) {
+        chip(d, v, c, x, top, *cw);
+        x += cw + 5.;
+    }
+    if !all {
+        arrow(d, v, 1, x, top, first + count < chips.len());
+        x += 22.;
+    }
+    text_key(d, v, Part::Add, x + 3., top, add);
+}
+fn arrow(d: &mut Draw<'_>, v: &View<'_>, way: i32, x: f32, y: f32, more: bool) {
+    let a = Action::Sway(Part::Scroll(way));
+    key(
+        d,
+        x,
+        y,
+        17.,
+        20.,
+        false,
+        RED,
+        if more { heat(v, a) } else { 0. },
+    );
+    let (cx, cy, s) = (x + 8.5, y + 10., way as f32);
+    let c = if more { TEXT } else { FAINT };
+    d.poly(
+        &[
+            (cx - 2. * s, cy - 4.),
+            (cx + 3. * s, cy),
+            (cx - 2. * s, cy + 4.),
+        ],
+        c,
+    );
+    if more {
+        put(d, Part::Scroll(way), x, y, 17., 20.);
+    }
+}
+fn chip_width(d: &Draw<'_>, c: &Chip) -> f32 {
+    12. + d.measure(&fit(d, &c.title, 11., 110.), 11.) + 8. + 26. + 8. + 20.
+}
+fn chip(d: &mut Draw<'_>, v: &View<'_>, c: &Chip, x: f32, y: f32, w: f32) {
+    let color = if c.on { hue(c.id) } else { FAINT };
+    let a = Action::Sway(Part::Chip(c.id));
+    let hot = heat(v, a);
+    let face = mix(
+        if c.chosen { 0x34343A } else { 0x222226 },
+        0xFFFFFF,
+        hot * 0.1,
+    );
+    d.bezel(x, y, w, 20., 3., if c.chosen { color } else { EDGE }, face);
+    d.rect(x + 1., y + 1., 3., 18., 0., color);
+    let title = fit(d, &c.title, 11., 110.);
+    d.text(x + 11., y + 10., 11., &title, if c.on { TEXT } else { DIM });
+    let mut at = x + 11. + d.measure(&title, 11.) + 8.;
+    level(d, at, y + 8., c.live, c.both, color);
+    at += 26. + 4.;
+    put(d, Part::Chip(c.id), x, y, at - x, 20.);
+    let a = Action::Sway(Part::Handle(c.id));
+    if c.assigning {
+        d.rect(at + 1., y + 1., x + w - at - 2., 18., 2., color);
+    } else if heat(v, a) > 0. {
+        d.rect(at + 1., y + 1., x + w - at - 2., 18., 2., 0x3E3E45);
+    }
+    let ink = if c.assigning { INK } else { color };
+    handle(d, (at + x + w) / 2., y + 10.5, ink);
+    put(d, Part::Handle(c.id), at, y, x + w - at, 20.);
+}
+
+// -------------------------------------------------------------------- marks
+
+/// Both ends of what a route does to a knob, with the nearer one first.
+fn reach(value: f32, w: &Way) -> (f32, f32) {
+    let low = if w.both { value - w.amount } else { value };
+    (low.clamp(0., 1.), (value + w.amount).clamp(0., 1.))
+}
+fn tone(w: &Way) -> u32 {
+    if w.on {
+        w.hue
+    } else {
+        FAINT
+    }
+}
+/// Arcs around a dial, beyond its own.
+pub(super) fn dial_marks(d: &mut Draw<'_>, v: &View<'_>, a: Action, cx: f32, cy: f32, r: f32) {
+    let Some(m) = v.studio.sway_mark(a) else {
+        return;
+    };
+    let (start, sweep) = (135., 270.);
+    if m.focus {
+        d.arc(cx, cy, r + 9., 0., 360., 1.5, TEXT);
+    }
+    if let Some(c) = m.open {
+        d.arc(cx, cy, r + 6.5, start, sweep, 1., mix(WELL, c, 0.65));
+    }
+    for (i, w) in m.ways.iter().take(3).enumerate() {
+        let r = r + 4. + i as f32 * 3.;
+        let (from, to) = reach(m.value, w);
+        let wide = if w.chosen { 3. } else { 2. };
+        d.arc(
+            cx,
+            cy,
+            r,
+            start + sweep * from,
+            sweep * (to - from),
+            wide,
+            tone(w),
+        );
+    }
+    if v.playing && !m.ways.is_empty() {
+        let live: f32 = m.ways.iter().map(|w| w.live).sum();
+        let at = start + sweep * (m.value + live).clamp(0., 1.);
+        let p = polar(cx, cy, r, at);
+        d.circle(p.0, p.1, 2.2, TEXT);
+    }
+}
+/// The same for a setting on the patch canvas, on its knob or its key.
+pub(super) fn node_marks(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    node: u16,
+    param: usize,
+    (x, y, w, h): (f32, f32, f32, f32),
+    round: bool,
+) {
+    let Some(m) = v.studio.sway_node(node, param) else {
+        return;
+    };
+    let (cx, cy, r) = (x + w / 2., y + h / 2., w / 2.);
+    let ring = if m.focus { Some(TEXT) } else { m.open };
+    if let (Some(c), false) = (ring, round) {
+        d.path(
+            &[(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)],
+            1.2,
+            c,
+        );
+    }
+    if !round {
+        if !m.ways.is_empty() {
+            bar_marks(d, &m, v.playing, x + 2., y + h - 2., w - 4.);
+        }
+        return;
+    }
+    if let Some(c) = ring {
+        let wide = if m.focus { 1.6 } else { 0.8 };
+        d.arc(cx, cy, r * 1.42, 0., 360., wide, c);
+    }
+    for (i, w) in m.ways.iter().take(2).enumerate() {
+        let r = r * (1.18 + 0.2 * i as f32);
+        let (from, to) = reach(m.value, w);
+        let wide = (r * 0.2).max(1.2);
+        d.arc(
+            cx,
+            cy,
+            r,
+            135. + 270. * from,
+            270. * (to - from),
+            wide,
+            tone(w),
+        );
+    }
+}
+/// The same along a line from `x` to `x + w`, upwards from `y`.
+pub(super) fn bar_marks(d: &mut Draw<'_>, m: &Mark, playing: bool, x: f32, y: f32, w: f32) {
+    let place = |t: f32| x + w * t;
+    for (i, way) in m.ways.iter().take(3).enumerate() {
+        let (a, b) = reach(m.value, way);
+        let (a, b) = (place(a.min(b)), place(a.max(b)));
+        let tall = if way.chosen { 3. } else { 2. };
+        let y = y - i as f32 * 3.;
+        d.rect(a, y, (b - a).max(1.), tall, 0., tone(way));
+    }
+    if m.ways.is_empty() && m.open.is_none() {
+        return;
+    }
+    d.rect(place(m.value), y - 2., 1., 5., 0., TEXT);
+    if playing && !m.ways.is_empty() {
+        let live: f32 = m.ways.iter().map(|w| w.live).sum();
+        let at = place((m.value + live).clamp(0., 1.));
+        d.rect(at - 1., y - 1., 3., 4., 0., TEXT);
+    }
+}
+/// Up a fader: `x` is where its bars begin.
+fn fader_marks(d: &mut Draw<'_>, m: &Mark, playing: bool, x: f32, y: f32, h: f32) {
+    let place = |t: f32| y + h * (1. - t);
+    if let Some(c) = m.open {
+        d.rect(x - 1., y, 1., h, 0., mix(WELL, c, 0.65));
+    }
+    for (i, way) in m.ways.iter().take(2).enumerate() {
+        let (a, b) = reach(m.value, way);
+        let (a, b) = (place(a.max(b)), place(a.min(b)));
+        let wide = if way.chosen { 3. } else { 2. };
+        d.rect(x + i as f32 * 3., a, wide, (b - a).max(1.), 0., tone(way));
+    }
+    if playing && !m.ways.is_empty() {
+        let live: f32 = m.ways.iter().map(|w| w.live).sum();
+        let at = place((m.value + live).clamp(0., 1.));
+        d.rect(x - 2., at - 1., 7., 2., 0., TEXT);
+    }
+}
+/// Mark a control of a tool page.
+pub(super) fn tool_marks(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, w: f32, h: f32) {
+    let Some(m) = v.studio.sway_mark(Action::Tool(i)) else {
+        return;
+    };
+    if let Some(c) = m.open {
+        let c = mix(INK, c, 0.8);
+        d.rect(x, y, w, 1., 0., c);
+        d.rect(x, y + h - 1., w, 1., 0., c);
+        d.rect(x, y, 1., h, 0., c);
+        d.rect(x + w - 1., y, 1., h, 0., c);
+    }
+    bar_marks(d, &m, v.playing, x + 13., y + h - 4., w - 23.);
+}
+/// Marks for everything on a page that has not drawn its own.
+pub(super) fn page_marks(d: &mut Draw<'_>, v: &View<'_>, first: usize) {
+    let hits: Vec<_> = d.hits[first..].to_vec();
+    let mut done = vec![];
+    for h in hits {
+        // Dials and controls of tool pages have drawn theirs.
+        let own = matches!(
+            h.action,
+            Action::Tool(_)
+                | Action::Amount(_)
+                | Action::Feedback(_)
+                | Action::Mix(_)
+                | Action::Sway(_)
+        );
+        if own || done.contains(&h.action) || h.w <= 0. {
+            continue;
+        }
+        done.push(h.action);
+        let Some(m) = v.studio.sway_mark(h.action) else {
+            continue;
+        };
+        if m.focus {
+            let (x, y, w, h) = (h.x - 1., h.y - 1., h.w + 2., h.h + 2.);
+            for (x, y, w, h) in [
+                (x, y, w, 1.),
+                (x, y + h - 1., w, 1.),
+                (x, y, 1., h),
+                (x + w - 1., y, 1., h),
+            ] {
+                d.rect(x, y, w, h, 0., TEXT);
+            }
+        }
+        match h.action {
+            // As these are laid out in `fader` and `pan`.
+            Action::Volume(_) | Action::Strip(Lane::Volume(_)) => {
+                fader_marks(d, &m, v.playing, h.x + 55., h.y + 12., h.h - 24.)
+            }
+            Action::Pan(_) | Action::Strip(Lane::Pan(_)) => {
+                if let Some(c) = m.open {
+                    d.rect(h.x + 4., h.y + h.h, h.w - 8., 1., 0., mix(WELL, c, 0.65));
+                }
+                bar_marks(d, &m, v.playing, h.x + 4., h.y + h.h - 1., h.w - 8.);
+            }
+            Action::Mute(_) | Action::Strip(Lane::Mute(_)) => {}
+            _ => {
+                if let Some(c) = m.open {
+                    let c = mix(WELL, c, 0.8);
+                    for (x, y, w, h) in [
+                        (h.x, h.y, h.w, 1.),
+                        (h.x, h.y + h.h - 1., h.w, 1.),
+                        (h.x, h.y, 1., h.h),
+                        (h.x + h.w - 1., h.y, 1., h.h),
+                    ] {
+                        d.rect(x, y, w, h, 0., c);
+                    }
+                }
+                if h.w > 16. {
+                    bar_marks(d, &m, v.playing, h.x + 3., h.y + h.h - 4., h.w - 6.);
+                }
+            }
+        }
+    }
+}
+
+// --------------------------------------------------------------------- page
+
+pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
+    let s = v.studio;
+    let side = (w * 0.34).clamp(320., 480.).round();
+    cards(d, v, w - side - 2., y, h);
+    let (x, top, high) = (w - side - 4., y + 8., h - 16.);
+    let Some(m) = s.sway_chosen() else {
+        screen(d, x, top, side - 8., high);
+        let cx = x + side / 2. - 4.;
+        d.center(
+            cx,
+            top + high / 2. - 9.,
+            13.,
+            "No modulators here yet",
+            TEXT,
+        );
+        let add = v.desk.map.label("modulator.add");
+        let text = format!("Raise Add or remove, or press {add}.");
+        d.center(cx, top + high / 2. + 10., 11., &text, MID);
+        return;
+    };
+    let w = side - 8.;
+    let upper = (high * 0.5).round();
+    picture(d, v, m, x, top, w, upper);
+    routes(d, v, m, x, top + upper + 6., w, high - upper - 6.);
+}
+fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32, h: f32) {
+    let s = v.studio;
+    screen(d, x, y, w, h);
+    let c = if m.on { hue(m.id) } else { FAINT };
+    let title = s.sway_chips().into_iter().find(|c| c.id == m.id);
+    let title = title.map_or(String::new(), |c| c.title);
+    d.bold(x + 9., y + 11., 11., &title, c);
+    let used = d.measure_bold(&title, 11.) + 24.;
+    let note = fit(d, m.kind.about(), 10., w - used - 10.);
+    d.right(x + w - 9., y + 11., 10., &note, DIM);
+    let (l, t, r, b) = (x + 10., y + 24., x + w - 10., y + h - 9.);
+    let (pw, ph) = (r - l, b - t);
+    let now = s.sway_now();
+    let both = matches!(
+        m.kind,
+        Kind::Lfo | Kind::Steps | Kind::Random | Kind::Pad | Kind::Key | Kind::Timbre
+    ) || m.kind == Kind::Maths
+        || m.kind == Kind::Midi && m.param(0) == 1.
+        || m.kind == Kind::Macro && m.param(1) < 0.5;
+    let up = |v: f32| {
+        let v = if both { (v + 1.) / 2. } else { v };
+        b - ph * v.clamp(0., 1.)
+    };
+    let hand = m.kind.played().is_some() || matches!(m.kind, Kind::Steps | Kind::Stages);
+    if hand {
+        put(d, Part::Picture, l, t, pw, ph);
+    }
+    d.clip(x + 1., y + 1., w - 2., h - 2.);
+    if both && m.kind != Kind::Pad {
+        d.rect(l, d.py(up(0.)), pw, 1., 0., 0x34343A);
+    }
+    let area = mix(WELL, c, 0.22);
+    match m.kind {
+        Kind::Pad => {
+            for i in 1..4 {
+                let k = i as f32 / 4.;
+                let rule = if i == 2 { 0x3A3A41 } else { 0x222226 };
+                d.rect(d.px(l + pw * k), t, 1., ph, 0., rule);
+                d.rect(l, d.py(t + ph * k), pw, 1., 0., rule);
+            }
+            let (px, py) = (l + pw * m.param(0), b - ph * m.param(1));
+            d.rect(d.px(px), t, 1., ph, 0., mix(WELL, c, 0.4));
+            d.rect(l, d.py(py), pw, 1., 0., mix(WELL, c, 0.4));
+            d.circle(px, py, 6., INK);
+            d.circle(px, py, 5., c);
+        }
+        Kind::Button => {
+            let on = m.param(0) >= 0.5;
+            let size = (ph / 2. - 6.).min(26.);
+            let (cx, cy) = ((l + r) / 2., (t + b) / 2.);
+            d.circle(cx, cy, size + 3., INK);
+            d.circle(cx, cy, size, if on { c } else { 0x34343A });
+            d.center(
+                cx,
+                cy,
+                11.,
+                if on { "On" } else { "Off" },
+                if on { INK } else { MID },
+            );
+        }
+        Kind::Steps => {
+            let n = m.param(0) as usize + 1;
+            let each = pw / n as f32;
+            let zero = up(0.);
+            for i in 0..n {
+                let v = m.param(STEP_HEAD + i);
+                let v = if m.param(4) < 0.5 { 2. * v - 1. } else { v };
+                let at = up(if m.param(4) < 0.5 { v } else { 2. * v - 1. });
+                let base = if m.param(4) < 0.5 { zero } else { b };
+                let gap = if each > 6. { 1. } else { 0. };
+                let on = i == s.sway_at();
+                let (sx, sw) = (l + i as f32 * each, each - gap);
+                if i % 4 == 0 {
+                    d.rect(sx, t, sw, ph, 0., 0x151518);
+                }
+                let fill = if on { c } else { mix(WELL, c, 0.55) };
+                d.rect(sx, base.min(at), sw, (base - at).abs().max(2.), 0., fill);
+            }
+        }
+        Kind::Stages => stages(d, m, s.sway_at(), (l, t, pw, ph), c),
+        _ => {
+            let line: Option<Vec<f32>> = forecast(m, (pw as usize).max(2));
+            match line {
+                Some(line) => {
+                    let last = (line.len() - 1) as f32;
+                    let place = |(i, v): (usize, &f32)| (l + pw * i as f32 / last, up(*v));
+                    let points: Vec<_> = line.iter().enumerate().map(place).collect();
+                    let base = if both { up(0.) } else { b };
+                    let mut body = points.clone();
+                    body.extend([(r, base), (l, base)]);
+                    d.poly(&body, area);
+                    d.path(&points, 1.8, c);
+                }
+                // What it did a moment ago says more than a guess.
+                None => {
+                    let past: Vec<f32> = s.sway_trail().collect();
+                    let n = past.len();
+                    if n < 2 {
+                        let text = match m.kind {
+                            Kind::Macro => String::new(),
+                            _ => "Play to see it move".to_string(),
+                        };
+                        d.center((l + r) / 2., (t + b) / 2., 11., &text, DIM);
+                    } else {
+                        let step = pw / 239.;
+                        let place = |(i, v): (usize, &f32)| (r - (n - 1 - i) as f32 * step, up(*v));
+                        let points: Vec<_> = past.iter().enumerate().map(place).collect();
+                        d.path(&points, 1.6, c);
+                    }
+                }
+            }
+            if let Some(i) = m.kind.played() {
+                // The knob itself, where it stands.
+                let v = m.param(i);
+                let at = b - ph * v;
+                d.rect(l, at - 1., pw, 2., 0., mix(WELL, c, 0.6));
+                d.rect(l + pw / 2. - 14., at - 4., 28., 8., 2., c);
+            }
+        }
+    }
+    if v.playing && !matches!(m.kind, Kind::Pad) {
+        let at = up(now[0]);
+        d.rect(r - 7., at - 1., 7., 2., 0., TEXT);
+    }
+    d.restore();
+}
+/// The long envelope, each stage as wide as the others.
+fn stages(
+    d: &mut Draw<'_>,
+    m: &Modulator,
+    chosen: usize,
+    (l, t, w, h): (f32, f32, f32, f32),
+    c: u32,
+) {
+    use crate::audio::automation::{value, Point, Shape};
+    let n = m.param(0) as usize + 1;
+    let each = w / n as f32;
+    let part = |i: usize, k: usize| m.param(STAGE_HEAD + i * STAGE_EACH + k);
+    let up = |v: f32| t + h * (1. - v);
+    // The loop lies behind it.
+    let (from, to) = (m.param(3) as usize, (m.param(4) as usize).min(n - 1));
+    if m.param(2) > 0. && from <= to {
+        let (a, b) = (l + from as f32 * each, l + (to + 1) as f32 * each);
+        d.rect(a, t, b - a, h, 0., 0x1D1D22);
+        d.rect(a, t, b - a, 2., 0., mix(WELL, c, 0.6));
+    }
+    let mut points = vec![(l, up(m.param(1)))];
+    let mut start = m.param(1);
+    for i in 0..n {
+        let line = [
+            Point::new(0, start, Shape::bent(part(i, 2))),
+            Point::new(24, part(i, 1), Shape::Linear),
+        ];
+        for k in 1..=24u64 {
+            let at = l + each * (i as f32 + k as f32 / 24.);
+            points.push((at, up(value(&line, k).unwrap_or(0.))));
+        }
+        start = part(i, 1);
+        d.rect(d.px(l + each * (i + 1) as f32) - 1., t, 1., h, 0., 0x26262B);
+    }
+    let mut body = points.clone();
+    body.extend([(l + w, t + h), (l, t + h)]);
+    d.poly(&body, mix(WELL, c, 0.2));
+    d.path(&points, 1.8, c);
+    for i in 0..n {
+        let on = i == chosen;
+        let (x, y) = (l + each * (i + 1) as f32 - 2., up(part(i, 1)));
+        d.circle(x, y, if on { 5. } else { 3.5 }, INK);
+        d.circle(x, y, if on { 4. } else { 2.5 }, if on { TEXT } else { c });
+        let ms = part(i, 0);
+        let text = if ms >= 1000. {
+            format!("{:.1} s", ms / 1000.)
+        } else {
+            format!("{ms:.0} ms")
+        };
+        if each > 34. {
+            d.center(l + each * (i as f32 + 0.5), t + h - 6., 9., &text, DIM);
+        }
+    }
+}
+/// The routes of the chosen modulator, with their amounts.
+fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32, h: f32) {
+    d.bezel(x, y, w, h, 5., EDGE, PANEL);
+    let lines = v.studio.sway_lines();
+    d.bold(x + 10., y + 12., 11., "Moves", TEXT);
+    let c = hue(m.id);
+    if lines.is_empty() {
+        let key = v.desk.map.label("modulator.assign");
+        let text = format!("Nothing yet. Press {key} on a device page and drag its knobs.");
+        let text = fit(d, &text, 11., w - 24.);
+        d.center(x + w / 2., y + h / 2. + 6., 11., &text, DIM);
+        return;
+    }
+    let row = 21.;
+    let rows = (((h - 26.) / row).floor() as usize).max(1);
+    let at = lines.iter().position(|l| l.chosen).unwrap_or(0);
+    let first = (at + 1)
+        .saturating_sub(rows)
+        .min(lines.len().saturating_sub(rows));
+    let count = format!("{} of {}", at + 1, lines.len());
+    d.right(x + w - 10., y + 12., 10., &count, DIM);
+    for (k, l) in lines.iter().skip(first).take(rows).enumerate() {
+        let ry = y + 23. + k as f32 * row;
+        if l.chosen {
+            d.rect(x + 4., ry - 1., w - 8., row - 1., 3., 0x2C2C32);
+        }
+        let cy = ry + 9.;
+        let bar = (w * 0.3).round();
+        let end = x + w - 8.;
+        let (drop, switch) = (end - 18., end - 18. - 32.);
+        let from = switch - 6. - bar;
+        let ink = match (l.stale, l.on) {
+            (true, _) => FAINT,
+            (_, true) => TEXT,
+            _ => DIM,
+        };
+        let mut name = l.name.clone();
+        if let Some(o) = l.output {
+            name = format!("{o}: {name}");
+        }
+        let name = fit(d, &name, 11., from - x - 18.);
+        d.text(x + 10., cy, 11., &name, ink);
+        put(
+            d,
+            Part::Line(l.id),
+            x + 4.,
+            ry - 1.,
+            from - x - 6.,
+            row - 1.,
+        );
+        // From the middle, either way.
+        d.rect(from, ry + 3., bar, 12., 2., WELL);
+        let middle = d.px(from + bar / 2.);
+        let to = middle + (bar / 2. - 2.) * l.amount;
+        let fill = if l.on && !l.stale {
+            mix(WELL, c, 0.75)
+        } else {
+            0x3A3A41
+        };
+        d.rect(middle.min(to), ry + 4., (to - middle).abs(), 10., 0., fill);
+        d.rect(middle, ry + 2., 1., 14., 0., FAINT);
+        d.center(from + bar / 2., cy, 10., &percent(l.amount), TEXT);
+        put(d, Part::Amount(l.id), from, ry, bar, row - 3.);
+        let a = Action::Sway(Part::Switch(l.id));
+        key(d, switch, ry + 1., 28., 16., l.on, 0x4A1F1B, heat(v, a));
+        let text = if l.on { "On" } else { "Off" };
+        d.center(switch + 14., cy, 10., text, if l.on { HOT } else { MID });
+        put(d, Part::Switch(l.id), switch, ry, 28., row - 3.);
+        let a = Action::Sway(Part::Drop(l.id));
+        let ink = mix(MID, HOT, heat(v, a) * 2.);
+        let (cx, s) = (drop + 9., 3.5);
+        d.line(cx - s, cy - s, cx + s, cy + s, 1.5, ink);
+        d.line(cx - s, cy + s, cx + s, cy - s, 1.5, ink);
+        put(d, Part::Drop(l.id), drop, ry, 18., row - 3.);
+    }
+}

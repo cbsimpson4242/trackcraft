@@ -3,7 +3,16 @@
 //! made by the interface and handed over whole. Here it frees and allocates
 //! nothing.
 use super::*;
-use crate::audio::instruments::{Act as Do, Curve, Event as Note, Host, Lane, Program, Wave};
+use crate::audio::{
+    automation::Param,
+    instruments::{Act as Do, Curve, Event as Note, Host, Lane, Program, Wave},
+    modulation::{
+        run::{Engine, Tap},
+        voices::Guide,
+        Kind as Mover, Modulators,
+    },
+    notes::Touch,
+};
 use session::{sequence::read_frames, Instrument, Sequence, Track};
 
 /// Timeline frames made at once.
@@ -16,8 +25,92 @@ struct Down {
     /// Up again, but held by the pedal.
     sustained: bool,
 }
+/// The track's modulators, as far as they move its instrument. The song stands
+/// still, so what follows it runs on from its beginning.
+struct Movers {
+    engine: Box<Engine>,
+    section: session::Section,
+    /// What it was made from, to tell whether another one goes on with it.
+    source: Modulators,
+    events: Vec<(u16, u8, u8)>,
+    touches: Vec<Touch>,
+    /// Those that listen to a keyboard: a controller, bend or pressure, its
+    /// number, the channel or any, and the setting that follows.
+    wheels: Vec<(u8, u8, u8, Param)>,
+}
+impl Movers {
+    /// Modulation is worked out this far ahead of the voices.
+    const AHEAD: u64 = CHUNK as u64;
+    const MOST: usize = 256;
+    fn new(t: &Track, bpm: u32, program: &Program) -> Option<(Self, Box<Guide>)> {
+        let mut lane = t.lane.clone();
+        // Neither notes nor clips have anything to do with it.
+        if let Some(seq) = &mut lane.sequence {
+            seq.notes.clear();
+        }
+        let source = lane.modulation.clone();
+        let t = Track { lane, ..t.clone() };
+        let s = Session {
+            bpm,
+            tracks: vec![t],
+            ..Session::default()
+        };
+        let mut engine = Engine::alone(&s)?;
+        let section = s.sections()[0];
+        engine.run((0, Self::AHEAD), 0, &section, (&[], &[]), false);
+        let guide = Guide::new(&engine.voices()?, program, -(Self::AHEAD as i64))?;
+        let wheels = source.list.iter().filter(|m| m.kind == Mover::Midi);
+        let wheels = wheels.map(|m| {
+            let [from, number, channel] = [0, 1, 2].map(|i| m.param(i) as u8);
+            (from, number, channel, m.address(3))
+        });
+        let movers = Self {
+            wheels: wheels.collect(),
+            engine,
+            section,
+            source,
+            events: Vec::with_capacity(Self::MOST),
+            touches: Vec::with_capacity(Self::MOST),
+        };
+        Some((movers, guide))
+    }
+    fn note(&mut self, key: u8, velocity: u8) {
+        if self.events.len() < Self::MOST {
+            self.events.push((0, key, velocity));
+        }
+    }
+    fn touch(&mut self, key: u8, lane: Lane, value: f32) {
+        if self.touches.len() < Self::MOST {
+            let at = 0;
+            self.touches.push(Touch {
+                at,
+                key,
+                lane,
+                value,
+            });
+        }
+    }
+    /// Something with a position was moved, 0 to 1.
+    fn wheel(&mut self, from: u8, number: u8, channel: u8, value: f32) {
+        for (f, n, c, param) in &self.wheels {
+            if *f == from && (from != 0 || *n == number) && (*c == 0 || *c == channel + 1) {
+                self.engine.tweak(param, value);
+            }
+        }
+    }
+    /// Work out the next frames, from `now` on the voices' clock.
+    fn run(&mut self, now: u64) {
+        let from = now + Self::AHEAD;
+        let notes = (&self.events[..], &self.touches[..]);
+        let span = (from, from + CHUNK as u64);
+        self.engine.run(span, 0, &self.section, notes, false);
+        self.events.clear();
+        self.touches.clear();
+    }
+}
 pub struct Player {
     host: Host,
+    movers: Option<Movers>,
     /// Set when the device runs at another rate than the instruments.
     convert: Option<resample::Resampler>,
     chunk: [Frame; CHUNK],
@@ -33,6 +126,7 @@ impl Player {
     fn new(program: Program, rate: u32) -> Self {
         Self {
             host: Host::new(program),
+            movers: None,
             convert: resample::Resampler::new(RATE, rate),
             chunk: [[0.; 2]; CHUNK],
             at: CHUNK,
@@ -49,7 +143,18 @@ impl Player {
     }
     /// Take over from `next`, which leaves with what is no longer needed.
     pub(super) fn change(&mut self, next: &mut Self) {
-        if !self.host.swap(&mut next.host) {
+        let moved = match (&self.movers, &next.movers) {
+            (None, None) => false,
+            (Some(a), Some(b)) => a.source != b.source,
+            _ => true,
+        };
+        if moved {
+            // Voices cannot be handed from one set of modulators to another.
+            std::mem::swap(&mut self.host, &mut next.host);
+            std::mem::swap(&mut self.movers, &mut next.movers);
+            (self.now, self.at) = (0, CHUNK);
+            self.keys.clear();
+        } else if !self.host.swap(&mut next.host) {
             // Other instruments cannot go on with these voices.
             self.keys.clear();
         }
@@ -61,6 +166,7 @@ impl Player {
         self.chunk = [[0.; 2]; CHUNK];
     }
     fn tell(&mut self, channel: u8, id: u64, act: Do) {
+        self.host.place(self.now);
         self.host.event(&Note {
             at: self.now,
             act,
@@ -74,13 +180,63 @@ impl Player {
         while i < self.keys.len() {
             if done(&self.keys[i]) {
                 let k = self.keys.remove(i);
+                if let Some(m) = &mut self.movers {
+                    m.note(k.key, 0);
+                }
                 self.tell(k.channel, k.id, Do::Off);
             } else {
                 i += 1;
             }
         }
     }
+    /// Let modulators know of wheels, and of fingers on keys that are down.
+    fn moved(&mut self, msg: LiveMidi) {
+        let Some(m) = &mut self.movers else { return };
+        let mut each = |channel: u8, only: Option<u8>, lane: Lane, value: f32| {
+            for k in &self.keys {
+                if k.channel == channel && only.is_none_or(|key| key == k.key) {
+                    m.touch(k.key, lane, value);
+                }
+            }
+        };
+        match msg {
+            Pressure {
+                channel,
+                key,
+                value,
+            } => {
+                let v = value.min(127) as f32 / 127.;
+                each(channel, key, Lane::Pressure, v);
+                if key.is_none() {
+                    m.wheel(2, 0, channel, v);
+                }
+            }
+            Express {
+                channel,
+                key,
+                lane,
+                value,
+            } => each(channel, Some(key), lane, lane.plain(value as f32)),
+            Control {
+                channel,
+                control,
+                value,
+            } => {
+                if control == 74 {
+                    let v = (value as f32 - 64.) / 63.;
+                    each(channel, None, Lane::Timbre, v);
+                }
+                m.wheel(0, control, channel, value.min(127) as f32 / 127.);
+            }
+            Bend { channel, value } => {
+                let v = value as f32 / 8192.;
+                m.wheel(1, 0, channel, (v.clamp(-1., 1.) + 1.) / 2.);
+            }
+            _ => {}
+        }
+    }
     pub(super) fn event(&mut self, msg: LiveMidi) {
+        self.moved(msg);
         match msg {
             On {
                 channel,
@@ -107,6 +263,9 @@ impl Player {
                 if self.keys.len() == KEYS {
                     let oldest = self.keys[0].id;
                     self.lift(|k| k.id == oldest);
+                }
+                if let Some(m) = &mut self.movers {
+                    m.note(key, velocity);
                 }
                 self.serial += 1;
                 let id = self.serial;
@@ -200,8 +359,15 @@ impl Player {
     fn timeline(&mut self) -> Frame {
         if self.at == CHUNK {
             self.chunk = [[0.; 2]; CHUNK];
+            if let Some(m) = &mut self.movers {
+                m.run(self.now);
+                self.host.place(self.now);
+            }
             self.host.render(&mut self.chunk, None);
             self.host.program.finish(&mut self.chunk);
+            if let Some(m) = &self.movers {
+                m.engine.hear(Tap::Played, self.chunk.as_flattened());
+            }
             (self.at, self.now) = (0, self.now + CHUNK as u64);
         }
         self.at += 1;
@@ -237,6 +403,7 @@ pub(super) struct Voicing {
     voice: session::Voice,
     /// Where the samples are. Each file is only written once.
     files: Vec<PathBuf>,
+    modulation: Modulators,
 }
 impl Voicing {
     /// None if only the mixing engine can play this track: audio tracks have
@@ -278,6 +445,7 @@ impl Voicing {
             seq,
             voice: lane.voice,
             files,
+            modulation: lane.modulation.clone(),
         })
     }
     pub fn player(&self, t: &Track, rate: u32) -> Result<Player> {
@@ -297,6 +465,15 @@ impl Voicing {
                 Program::classic(seq, self.voice, Wave::Memory(source.into()))
             }
         };
-        Ok(Player::new(program, rate))
+        let movers = match self.modulation.list.is_empty() {
+            true => None,
+            false => Movers::new(t, seq.bpm, &program),
+        };
+        let mut player = Player::new(program, rate);
+        if let Some((movers, guide)) = movers {
+            player.host = player.host.guided(Some(guide));
+            player.movers = Some(movers);
+        }
+        Ok(player)
     }
 }
