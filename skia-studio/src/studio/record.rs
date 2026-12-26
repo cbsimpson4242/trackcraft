@@ -155,6 +155,9 @@ pub(super) struct Tape {
     played: VecDeque<Played>,
     /// Takes that a program has left when it died.
     pub left: Vec<(PathBuf, Journal)>,
+    /// Takes that are part of a project, by its key, and in none of its files
+    /// yet.
+    unsaved: Vec<(u64, journal::Open)>,
     /// The page with the settings is shown in place of the Takes page.
     pub page: bool,
     /// Inputs of the device, once it was asked.
@@ -528,6 +531,7 @@ impl Studio {
             .collect();
         let note = Journal {
             title: self.title.clone(),
+            file: self.file.clone(),
             lanes,
             start: begin,
             lap: lap.map(|l| (l.from, l.to)),
@@ -999,10 +1003,11 @@ impl Studio {
             trouble = trouble.and(r.stop());
         }
         let done = self.tape_place_all(&mut pass, end, places, shots);
-        // Only now the files have another home than the folder of takes.
+        // The project has them, but only until it closes. The note about them
+        // stays until one of its files has them, too.
         let kept = done.and_then(|()| {
             if let Some(j) = pass.journal.take() {
-                j.close();
+                self.takes_unsaved(j);
             }
             self.rebuild()
         });
@@ -1106,6 +1111,10 @@ impl Studio {
         });
         self.commit(base);
         self.saying = None;
+        if !raw.is_empty() {
+            // Nothing but this program has the notes, so a copy is made soon.
+            self.panel.soon();
+        }
         self.quantize_new(&raw, &clips)?;
         // The lanes show what has just been played.
         self.arrange.lanes_of.take = usize::MAX;
@@ -1261,6 +1270,20 @@ impl Studio {
         Ok(())
     }
 
+    /// These takes are in the project now, and nowhere else.
+    pub(super) fn takes_unsaved(&mut self, j: journal::Open) {
+        self.tape.unsaved.push((self.key, j));
+    }
+    /// A file or a recovery copy of this project has all of its takes, or it
+    /// was closed without them.
+    pub(super) fn takes_settled(&mut self, key: Option<u64>) {
+        let (done, rest) = std::mem::take(&mut self.tape.unsaved)
+            .into_iter()
+            .partition(|u| key.is_none_or(|k| k == u.0));
+        self.tape.unsaved = rest;
+        let done: Vec<(u64, journal::Open)> = done;
+        done.into_iter().for_each(|u| u.1.close());
+    }
     /// Look for takes that a program has left when it died.
     pub(super) fn takes_left(&mut self) {
         let Ok(dir) = self.place("Takes") else {
@@ -1282,12 +1305,26 @@ impl Studio {
         self.editable()?;
         let left = std::mem::take(&mut self.tape.left);
         let mut lost = vec![];
-        let mut found = 0;
+        let (mut found, mut known) = (0, 0);
+        let has = |s: &Session, name: &str| {
+            let clips = s.tracks.iter().flat_map(|t| {
+                let slots = t.lane.slots.iter().flatten().flatten();
+                t.lane.clips.iter().chain(slots)
+            });
+            let mut takes = clips.flat_map(|c| &c.takes).flat_map(|t| &t.takes);
+            takes.any(|t| t.file == name)
+        };
         let done = self.arrange_change("Recover takes", |s| {
             for (_, j) in &left {
                 let lap = j.lap.map(|(from, to)| Lap { from, to });
                 let lap = lap.filter(|l| l.from < l.to);
                 for e in &j.lanes {
+                    let name = e.file.file_name().unwrap_or_default();
+                    if has(s, &name.to_string_lossy()) {
+                        // A copy of the project had it already.
+                        known += 1;
+                        continue;
+                    }
                     let t = match audio::takes::journal::read(e) {
                         Ok(t) => t,
                         Err(why) => {
@@ -1325,15 +1362,26 @@ impl Studio {
                     found += 1;
                 }
             }
-            ensure!(found > 0, "No take could be read: {}", lost.join(", "));
+            ensure!(
+                found + known > 0,
+                "No take could be read: {}",
+                lost.join(", ")
+            );
             Ok(())
         });
         if let Err(e) = done {
             self.tape.left = left;
             return Err(e);
         }
-        for (path, _) in left {
-            let _ = std::fs::remove_file(path);
+        for (path, j) in left {
+            // They are only safe again once this project is saved.
+            self.tape
+                .unsaved
+                .push((self.key, journal::Open::adopt(path, j)?));
+        }
+        if found == 0 {
+            self.status = "The project has these takes already".into();
+            return Ok(());
         }
         self.status = format!(
             "{} recovered onto {}   •   Ctrl+Z to undo",

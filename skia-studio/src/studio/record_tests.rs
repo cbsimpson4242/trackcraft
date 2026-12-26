@@ -264,14 +264,23 @@ fn armed_tracks_record_their_own_inputs_where_they_were_played() -> Result<()> {
     }
     assert_eq!((x[47_000], x[end as usize + 300]), (0.4, 0.4));
     assert_eq!(r.undo.len(), 1);
-    // The original is in the folder, and nothing is left to recover.
-    let files: Vec<_> = std::fs::read_dir(r._dir.path().join("Takes"))?
-        .flatten()
-        .map(|f| f.file_name().to_string_lossy().into_owned())
-        .collect();
-    let originals = files.iter().filter(|f| f.ends_with(".wav")).count();
-    assert_eq!(originals, 2, "{files:?}");
-    assert!(!files.iter().any(|f| f.ends_with(".journal")));
+    // The original is in the folder. A note says so for as long as no file of
+    // the project has the takes, and nothing is left to recover once it does.
+    let files = |r: &Rig, end: &str| -> usize {
+        let all = std::fs::read_dir(r._dir.path().join("Takes")).unwrap();
+        let all = all.flatten().map(|f| f.file_name());
+        all.filter(|f| f.to_string_lossy().ends_with(end)).count()
+    };
+    assert_eq!((files(&r, ".wav"), files(&r, ".journal")), (2, 1));
+    let path = r._dir.path().join("Song.tcs");
+    r.save_named(path.to_str().unwrap())?;
+    let until = Instant::now() + Duration::from_secs(60);
+    while r.dirty() {
+        assert!(Instant::now() < until, "{}", r.status);
+        r.app.tick()?;
+    }
+    r.app.tick()?;
+    assert_eq!((files(&r, ".wav"), files(&r, ".journal")), (2, 0));
     r.action(Undo)?;
     assert!(r.plays(0, 0, 192_000).iter().all(|x| *x == 0.4));
     // Moved by hand, a take lies that much earlier.

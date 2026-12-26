@@ -81,6 +81,10 @@ impl Panel {
     /// The timer has run out.
     #[cfg(test)]
     pub fn hurry(&mut self) {
+        self.soon();
+    }
+    /// Write a recovery copy at the next occasion.
+    pub fn soon(&mut self) {
         self.next = Some(Instant::now());
     }
 }
@@ -182,8 +186,11 @@ impl Studio {
                 self.panel.last_copy = None;
                 return Err(e.context("No recovery copy was written"));
             }
-            if let Some((_, path)) = self.panel.writing.take().filter(|_| self.dirty()) {
+            if let Some((id, path)) = self.panel.writing.take().filter(|_| self.dirty()) {
                 self.journal_note(self.key, self.lost(path));
+                if id == self.now.id {
+                    self.takes_settled(Some(self.key));
+                }
             }
             self.prune_versions();
         }

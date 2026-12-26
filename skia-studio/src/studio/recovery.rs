@@ -7,6 +7,7 @@ use super::{
     entry::{Ask, Matter},
     *,
 };
+use audio::takes::journal as reels;
 use session::saving::Stamp;
 use std::fs;
 
@@ -130,7 +131,10 @@ impl Studio {
         self.prefs.journal.dir = dir;
         self.prefs.journal.look();
         let found = &self.prefs.journal.found;
-        if found.is_empty() {
+        // Takes that were being recorded, or that no file has yet.
+        let left = self.tape.left.iter().filter(|l| !l.1.later);
+        let left: Vec<_> = left.collect();
+        if found.is_empty() && left.is_empty() {
             return;
         }
         let line = |l: &Lost| {
@@ -142,20 +146,44 @@ impl Studio {
         if found.len() > 5 {
             lines.push(format!("and {} more", found.len() - 5));
         }
+        for (path, j) in left.iter().take(3) {
+            let at = path.metadata().and_then(|m| m.modified());
+            let when = at.map_or(String::new(), projects::ago);
+            let takes = arrange::count(j.lanes.len(), "recording");
+            lines.push(format!("{takes} in {}   •   {when}", j.title));
+        }
+        if left.len() > 3 {
+            lines.push(format!("and {} more", left.len() - 3));
+        }
+        let leave = match left.is_empty() {
+            true => "Leave in snapshots",
+            false => "Not now",
+        };
         lines.push("Esc asks again at the next start.".into());
         self.ask(Ask {
             matter: Matter::Recover,
             title: "TrackCraft ended with unsaved work last time".into(),
             lines,
-            choices: vec!["Recover", "Leave in snapshots"],
+            choices: vec!["Recover", leave],
             at: 0,
         });
     }
     pub(super) fn recover_answer(&mut self, n: usize) -> Result<()> {
         if n != 0 {
+            let copies = !self.prefs.journal.found.is_empty();
             self.prefs.journal.settled();
             let key = self.key_text("project.versions");
-            self.status = format!("The copies are among the snapshots   •   {key}");
+            let mut said = vec![];
+            if copies {
+                said.push(format!("The copies are among the snapshots, {key}"));
+            }
+            for (path, j) in &mut self.tape.left {
+                reels::put_off(path, j)?;
+            }
+            if !self.tape.left.is_empty() {
+                said.push("Recordings wait on the Takes page, F2".into());
+            }
+            self.status = said.join("   •   ");
             return Ok(());
         }
         let (mut back, mut trouble) = (0, None);
@@ -166,14 +194,56 @@ impl Studio {
             }
         }
         self.prefs.journal.settled();
+        let takes = match self.takes_home() {
+            Ok(n) => n,
+            Err(e) => {
+                trouble.get_or_insert(format!("{e:#}"));
+                0
+            }
+        };
+        let mut what = vec![];
+        if back > 0 || takes == 0 {
+            what.push(arrange::count(back, "project"));
+        }
+        if takes > 0 {
+            what.push(arrange::count(takes, "recording"));
+        }
         self.status = match trouble {
             Some(e) => format!("Not everything came back   •   {e}"),
-            None => format!(
-                "Recovered {}   •   Save keeps it",
-                arrange::count(back, "project")
-            ),
+            None => format!("Recovered {}   •   Save keeps it", what.join(" and ")),
         };
         Ok(())
+    }
+    /// Bring recordings back into the projects that they were made for: one
+    /// that is open by now, one that has a file, or else a new one of that name.
+    fn takes_home(&mut self) -> Result<usize> {
+        let mut left = std::mem::take(&mut self.tape.left);
+        let mut count = 0;
+        while let Some((_, first)) = left.first() {
+            let (file, title) = (first.file.clone(), first.title.clone());
+            let same = |j: &(PathBuf, _)| {
+                let j: &reels::Journal = &j.1;
+                (&j.file, &j.title) == (&file, &title)
+            };
+            let (mine, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(same);
+            left = rest;
+            let lanes: usize = mine.iter().map(|j| j.1.lanes.len()).sum();
+            let there = match self.tab_of(file.as_deref(), &title) {
+                Some(k) => self.tab_show(k),
+                None => match file.filter(|p| p.is_file()) {
+                    Some(p) => self.open_project(&p),
+                    None => self.tab_open(Self::from_session(Session::default(), title)),
+                },
+            };
+            self.tape.left = mine;
+            if let Err(e) = there.and_then(|()| self.takes_recover()) {
+                // Nothing is lost: all that is left waits on the Takes page.
+                self.tape.left.extend(left);
+                return Err(e);
+            }
+            count += lanes;
+        }
+        Ok(count)
     }
     fn recover(&mut self, lost: &Lost) -> Result<()> {
         let mut next = Self::new(Some(&lost.copy))?;
@@ -201,6 +271,7 @@ impl Studio {
             j.work.retain(|w| w.0 != key);
             self.journal_write();
         }
+        self.takes_settled(Some(key));
     }
     fn journal_write(&mut self) {
         if let Err(e) = self.prefs.journal.write() {
@@ -211,6 +282,7 @@ impl Studio {
     pub(super) fn journal_close(&mut self) {
         self.prefs.journal.work.clear();
         self.journal_write();
+        self.takes_settled(None);
     }
     /// The copy of this project that would be offered after a crash.
     #[cfg(test)]

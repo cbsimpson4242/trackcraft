@@ -378,6 +378,128 @@ fn unsaved_work_is_offered_after_a_crash_and_saves_to_its_own_file() -> Result<(
     Ok(())
 }
 
+/// One question brings back unsaved projects and recordings alike, each to the
+/// project that it was made for. Recordings stay on record until a file of the
+/// project has them.
+#[test]
+fn one_question_brings_projects_and_recordings_back() -> Result<()> {
+    use audio::takes::journal::{Entry, Journal};
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let file = root.join("Song.tcs");
+    let mut a = home(root, true)?;
+    a.now.session.save(&file, false)?;
+    a.open_project(&file)?;
+    a.change(|s, _, _| {
+        s.bpm = 99;
+        Ok(())
+    })?;
+    autosave(&mut a)?;
+    // As a program leaves them that dies while it records, for this project
+    // and for one that was never saved.
+    let takes = root.join("music/Takes");
+    fs::create_dir_all(&takes)?;
+    let left = |name: &str, title: &str, file: Option<PathBuf>| -> Result<()> {
+        let (mut line, mut mouth) = audio::takes::Line::simulated(RATE, 2);
+        let keep = audio::takes::Keep {
+            dir: takes.clone(),
+            depth: Default::default(),
+        };
+        let lane = audio::takes::Lane {
+            name: name.into(),
+            picks: vec![0, 1],
+        };
+        let mut reel = line.record(&keep, &[lane])?;
+        mouth.hear(&[0.25; 48_000], 2, 0, Instant::now());
+        reel.stop()?;
+        let wav = reel.files[0].original.clone();
+        let j = Journal {
+            pid: 4_294_967_290,
+            title: title.into(),
+            file,
+            lanes: vec![Entry {
+                name: name.into(),
+                file: wav,
+                place: 24_000,
+            }],
+            start: 24_000,
+            ..Default::default()
+        };
+        let text = serde_json::to_vec(&j)?;
+        Ok(fs::write(takes.join(format!("Take-{name}.journal")), text)?)
+    };
+    let own = file.canonicalize()?;
+    left("Voice", "Song", Some(own.clone()))?;
+    left("Guitar", "Jam", None)?;
+    let waiting = |root: &Path| -> usize {
+        let all = names(&root.join("music/Takes"));
+        all.iter().filter(|n| n.ends_with(".journal")).count()
+    };
+    crash(root)?;
+    drop(a);
+
+    // Put off, they are no reason to ask again, but still there.
+    let mut b = home(root, true)?;
+    let ask = b.desk.ask.as_ref().context("nothing was asked")?;
+    let lines = ask.lines.join(" ");
+    for part in ["Song", "1 recording in Song", "1 recording in Jam"] {
+        assert!(lines.contains(part), "{lines}");
+    }
+    assert_eq!(ask.choices, ["Recover", "Not now"]);
+    look(&mut b, SIZES[1]);
+    // A copy of what goes out of sight would do as well as a save.
+    b.prefer(|s| s.autosave = 0);
+    keys(&mut b, "Enter")?;
+    assert_eq!(
+        b.status,
+        "Recovered 1 project and 2 recordings   •   Save keeps it"
+    );
+    let titles: Vec<_> = b.tabs().into_iter().map(|t| t.title).collect();
+    let count = |t: &str| titles.iter().filter(|s| *s == t).count();
+    assert_eq!((count("Song"), count("Jam")), (1, 1), "{titles:?}");
+    let k = b.tab_of(Some(&own), "").context("no tab")?;
+    b.tab_show(k)?;
+    let named = |a: &Studio, name: &str| {
+        let mut all = a.now.session.tracks.iter();
+        all.any(|t| t.lane.name == name && t.lane.clips[0].start == 24_000)
+    };
+    assert!(named(&b, "Voice") && !named(&b, "Guitar") && b.now.session.bpm == 99);
+    // A copy or a save of the one project says nothing about the other.
+    assert_eq!(waiting(root), 2);
+    keys(&mut b, "Ctrl+S")?;
+    settle(&mut b)?;
+    b.tick()?;
+    assert!(!b.dirty(), "{}", b.status);
+    assert_eq!(waiting(root), 1);
+    let read = Session::open(&file)?;
+    let clip = &read.tracks.last().context("no track")?.lane.clips[0];
+    assert!(clip.takes.is_some());
+    // The program dies again before the other one was saved anywhere.
+    for name in names(&takes).iter().filter(|n| n.ends_with(".journal")) {
+        let path = takes.join(name);
+        let mut j: Journal = serde_json::from_slice(&fs::read(&path)?)?;
+        assert_eq!(j.pid, std::process::id());
+        j.pid = 4_294_967_290;
+        fs::write(&path, serde_json::to_vec(&j)?)?;
+    }
+    fs::remove_dir_all(root.join("config/running"))?;
+    drop(b);
+    let mut c = home(root, true)?;
+    let lines = c.desk.ask.as_ref().context("not asked")?.lines.join(" ");
+    assert!(lines.contains("Jam") && !lines.contains("Song"), "{lines}");
+    keys(&mut c, "Right Enter")?;
+    assert!(c.status.contains("Takes page"), "{}", c.status);
+    let mut d = home(root, true)?;
+    assert!(d.desk.ask.is_none() && d.tape.left.len() == 1);
+    d.takes_recover()?;
+    assert!(named(&d, "Guitar"));
+    // Closed on purpose without it, nothing is left to ask about.
+    assert!(!d.quit()?);
+    keys(&mut d, "Right Enter")?;
+    assert!(d.finished() && waiting(root) == 0);
+    Ok(())
+}
+
 #[test]
 fn autosave_keeps_to_its_interval_and_never_stands_in_the_way() -> Result<()> {
     let dir = tempfile::tempdir()?;

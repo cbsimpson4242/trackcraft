@@ -246,6 +246,19 @@ impl Studio {
         self.master_peak = 0.;
         Ok(())
     }
+    /// The tab of a project by its file, or by its name if it has none.
+    pub(super) fn tab_of(&self, file: Option<&Path>, title: &str) -> Option<usize> {
+        let same = |f: Option<&Path>, t: &str| match file {
+            Some(_) => f == file,
+            None => f.is_none() && t == title,
+        };
+        let mut slots = self.shelf.slots.iter();
+        slots.position(|s| match s {
+            Slot::Here => same(self.file.as_deref(), &self.title),
+            Slot::Open(a) => same(a.file.as_deref(), &a.title),
+            Slot::File(p) => file == Some(p),
+        })
+    }
     /// The file belongs to a project in another tab.
     pub(super) fn open_elsewhere(&self, path: &Path) -> bool {
         self.shelf.slots.iter().any(|s| match s {
@@ -988,6 +1001,7 @@ impl Studio {
         self.now.session.save(&path, true)?;
         self.panel.copied(self.now.id);
         self.journal_note(self.key, self.lost(path));
+        self.takes_settled(Some(self.key));
         self.prune_versions();
         self.status = "Snapshot written   •   Snapshots lists them all".into();
         Ok(())
@@ -1056,6 +1070,7 @@ impl Studio {
                 let unsaved = self.project_of(key).is_some_and(|a| a.dirty());
                 if let (Ok(lost), true) = (note, unsaved) {
                     self.journal_note(key, lost);
+                    self.takes_settled(Some(key));
                 }
                 self.prune_titled(&title);
             }

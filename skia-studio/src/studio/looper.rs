@@ -13,7 +13,7 @@ use super::{
 use crate::session::{LiveMidi, Note, Recorder, PPQ};
 use audio::{
     performance::Clock,
-    takes::{Lane, Reel, Tap, Watch},
+    takes::{journal, Lane, Reel, Tap, Watch},
     Launch,
 };
 use session::{
@@ -60,6 +60,10 @@ pub(super) struct Take {
     again: bool,
     /// The engine has a first version.
     sent: bool,
+    /// Finds the files again if the program dies, and whether it knows yet
+    /// where they belong.
+    journal: Option<journal::Open>,
+    noted: bool,
 }
 impl Take {
     pub fn is(&self, track: usize, slot: usize) -> bool {
@@ -274,6 +278,28 @@ impl Studio {
         };
         ensure!(end.unwrap_or(start) < MAX_FRAMES, "At the timeline limit");
         let output = p.latency();
+        let named = items.iter().filter_map(|i: &Item| {
+            let (reel, file) = i.file?;
+            Some(journal::Entry {
+                name: self.now.session.tracks[i.track].lane.name.clone(),
+                file: reels[reel].files[file].original.clone(),
+                place: start as i64,
+            })
+        });
+        let lanes: Vec<_> = named.collect();
+        let journal = match lanes.is_empty() {
+            true => None,
+            false => Some(journal::Open::new(
+                &keep.dir,
+                journal::Journal {
+                    title: self.title.clone(),
+                    file: self.file.clone(),
+                    lanes,
+                    start,
+                    ..Default::default()
+                },
+            )?),
+        };
         self.live.take = Some(Take {
             items,
             reels,
@@ -287,6 +313,8 @@ impl Studio {
             end,
             again: true,
             sent: false,
+            journal,
+            noted: false,
         });
         self.status = match (same, bars) {
             (Some(_), _) => "Recording another take from the next launch point".into(),
@@ -445,6 +473,12 @@ impl Studio {
     /// Close the files of a take that has no place. Returns where one is.
     fn take_drop(&mut self, mut take: Take, keep: bool) -> Option<String> {
         self.take_close(&mut take);
+        if let Some(j) = take.journal.take() {
+            match keep {
+                true => self.takes_unsaved(j),
+                false => j.close(),
+            }
+        }
         let mut out = None;
         for f in take.reels.iter().flat_map(|r| &r.files) {
             if keep {
@@ -491,6 +525,18 @@ impl Studio {
         let lost: u64 = take.reels.iter().map(|r| r.lost().0).sum();
         if lost > 0 {
             self.status = format!("{lost} frames were lost   •   Silence stands in their place");
+        }
+        if !take.noted {
+            if let Some(skips) = self.take_skips(take) {
+                take.noted = true;
+                if let Some(j) = &mut take.journal {
+                    let files = take.items.iter().filter_map(|i| i.file);
+                    for (e, (reel, _)) in j.now.lanes.iter_mut().zip(files) {
+                        e.place = take.start as i64 - skips[reel];
+                    }
+                    j.write()?;
+                }
+            }
         }
         let Some(end) = take.end else {
             return Ok(false);
@@ -590,6 +636,11 @@ impl Studio {
             }
             Ok(())
         })?;
+        match take.journal.take() {
+            Some(j) => self.takes_unsaved(j),
+            // Nothing but this program has the notes, so a copy is made soon.
+            None => self.panel.soon(),
+        }
         if count == 0 {
             self.status = "No notes received. The slot loops in silence".into();
             return Ok(());

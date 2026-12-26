@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! A note beside the files of a recording for as long as they belong to no
-//! project. If the program dies, the next one finds it and knows where the
-//! takes were being recorded.
+//! A note beside the files of a recording for as long as they are in no project
+//! file and no recovery copy. If the program dies, the next one finds it and
+//! knows where the takes were being recorded, and for which project.
 use super::*;
 use serde::{Deserialize, Serialize};
 
@@ -9,8 +9,13 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Journal {
     pub pid: u32,
-    /// Name of the project.
+    /// Name of the project, and its file if it has one.
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<PathBuf>,
+    /// The user was asked once and has put it off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub later: bool,
     pub lanes: Vec<Entry>,
     /// Performance frame where the transport began, and what it repeats.
     pub start: u64,
@@ -28,7 +33,7 @@ pub struct Entry {
     pub place: i64,
 }
 
-/// A journal on disk. It goes once everything has a place in the project.
+/// A journal on disk. It goes once everything is in a file of the project.
 pub struct Open {
     path: PathBuf,
     pub now: Journal,
@@ -41,6 +46,13 @@ impl Open {
             .suffix(".journal")
             .tempfile_in(dir)?;
         let (_, path) = made.keep()?;
+        let open = Self { path, now };
+        open.write()?;
+        Ok(open)
+    }
+    /// Look after one that another program has left, as if it were our own.
+    pub fn adopt(path: PathBuf, mut now: Journal) -> Result<Self> {
+        (now.pid, now.later) = (std::process::id(), false);
         let open = Self { path, now };
         open.write()?;
         Ok(open)
@@ -63,6 +75,11 @@ fn runs(pid: u32) -> bool {
         // Somebody else's, or gone.
         _ => false,
     }
+}
+/// Do not ask about it again. It stays for whoever looks for it.
+pub fn put_off(path: &Path, j: &mut Journal) -> Result<()> {
+    j.later = true;
+    session::atomic_file(path, true, |f| Ok(serde_json::to_writer_pretty(f, &j)?))
 }
 /// What programs that are gone have left in a folder.
 pub fn left(dir: &Path) -> Vec<(PathBuf, Journal)> {
