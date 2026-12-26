@@ -726,7 +726,9 @@ fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32,
         };
         d.rect(middle.min(to), ry + 4., (to - middle).abs(), 10., 0., fill);
         d.rect(middle, ry + 2., 1., 14., 0., FAINT);
-        d.center(from + bar / 2., cy, 10., &percent(l.amount), TEXT);
+        // In the half that is left free.
+        let side = if l.amount < 0. { 0.75 } else { 0.25 };
+        d.center(from + bar * side, cy, 10., &percent(l.amount), TEXT);
         put(d, Part::Amount(l.id), from, ry, bar, row - 3.);
         let a = Action::Sway(Part::Switch(l.id));
         key(d, switch, ry + 1., 28., 16., l.on, 0x4A1F1B, heat(v, a));

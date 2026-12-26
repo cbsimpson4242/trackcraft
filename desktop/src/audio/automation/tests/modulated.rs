@@ -834,3 +834,148 @@ fn modulators_reach_controllers_of_instruments_outside() -> Result<()> {
     assert!((low - middle + 32.).abs() < 2., "{low} {high}");
     Ok(())
 }
+/// The same crowd shared between threads, by the clock on the wall:
+/// `cargo test --release how_fast_threads_play -- --ignored --nocapture`
+#[test]
+#[ignore = "measures the machine"]
+fn how_fast_threads_play_a_crowd_of_modulators() -> Result<()> {
+    let s = crowd()?;
+    let mut mix = None;
+    for threads in [1, 2, 4, 8] {
+        let mut best = 0f64;
+        for _ in 0..3 {
+            let mut g = Graph::new(&s, 0, true)?;
+            g.pool = crate::audio::pool::Pool::offline(threads);
+            let mut out = [[0.; 2]; BLOCK];
+            let (mut frames, mut sum) = (0, 0u64);
+            let began = std::time::Instant::now();
+            while frames < RATE as usize * 4 {
+                frames += g.block(&mut out)?;
+                for x in out.as_flattened() {
+                    sum = sum.rotate_left(5) ^ u64::from(x.to_bits());
+                }
+            }
+            let speed = frames as f64 / RATE as f64 / began.elapsed().as_secs_f64();
+            best = best.max(speed);
+            assert_eq!(*mix.get_or_insert(sum), sum, "{threads} threads");
+        }
+        println!(
+            "200 modulators, 1000 routes, 20 tracks, {threads} threads: {best:.2} times real time"
+        );
+    }
+    Ok(())
+}
+
+/// A curve or a hand gives the value, modulators add to it, and the sum stays
+/// within the range, on every sound device and on nodes of a patch.
+#[test]
+fn curves_hands_and_modulators_agree_on_every_device() -> Result<()> {
+    let mut places: Vec<(Session, Param)> = vec![];
+    let every = if cfg!(debug_assertions) { 9 } else { 1 };
+    for (i, kind) in sound::Kind::ALL.into_iter().enumerate() {
+        let mut s = Session {
+            master: 1.,
+            tracks: vec![sound(LEN, |n| [noise(n), noise(n + 77)])?],
+            ..Session::default()
+        };
+        let p = &mut s.tracks[0].lane.sound;
+        p.enabled = true;
+        p.insert(None, sound::Module::new(kind))?;
+        let all: Vec<_> = list(&s, TRACK)
+            .into_iter()
+            .filter(|p| matches!(p, Param::Module { .. }))
+            .filter(|p| modulation::refusal(&s, TRACK, p).is_none())
+            .filter(|p| info(&s, TRACK, p).unwrap().scale.steps() == 0)
+            .collect();
+        places.extend(
+            all.into_iter()
+                .skip(i % every)
+                .step_by(every)
+                .map(|p| (s.clone(), p)),
+        );
+    }
+    let mut patched = steady(LEN)?;
+    patched.tracks[0].lane.modular = modular::Patch::preset(20);
+    patched.tracks[0].lane.modular.enabled = true;
+    let nodes: Vec<_> = list(&patched, TRACK)
+        .into_iter()
+        .filter(|p| matches!(p, Param::Node { .. }))
+        .filter(|p| modulation::refusal(&patched, TRACK, p).is_none())
+        .filter(|p| info(&patched, TRACK, p).unwrap().scale.steps() == 0)
+        .collect();
+    places.extend(
+        nodes
+            .into_iter()
+            .step_by(every)
+            .map(|p| (patched.clone(), p)),
+    );
+    assert!(places.len() > 300 / every, "{}", places.len());
+    let mut bad = vec![];
+    for (base, param) in places {
+        for (value, by) in [(0.4f32, 0.25f32), (0.8, 0.5)] {
+            let mut moved = base.clone();
+            store(&mut moved, TRACK, &param, pts(&[(0, value, LINE)]))?;
+            let m = full(&mut moved, TRACK)?;
+            assign(&mut moved, TRACK, m, 0, &param, by)?;
+            let mut fixed = base.clone();
+            let sum = pts(&[(0, (value + by).min(1.), LINE)]);
+            store(&mut fixed, TRACK, &param, sum)?;
+            let error = apart(&render(&fixed)?, &render(&moved)?);
+            // The same under a hand, whatever the curve says meanwhile.
+            let hold = |s: &Session, v: f32| {
+                render_with(s, LEN as usize, |g, i| {
+                    if i == 0 {
+                        g.line(TRACK, &param, |l| l.touch(Some(v)));
+                    }
+                })
+            };
+            let held = apart(&hold(&fixed, (0.3 + by).min(1.))?, &hold(&moved, 0.3)?);
+            if error > 1e-4 || held > 1e-4 {
+                let what = info(&base, TRACK, &param).unwrap().label();
+                bad.push(format!("{what} {value}: {error} {held}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+    Ok(())
+}
+/// Nor do they on the threads that help, with followers across tracks and
+/// modulators on a bus.
+#[test]
+fn threads_that_help_do_not_allocate_for_modulators_either() -> Result<()> {
+    let mut s = crowd()?;
+    let bus = s.routing.add("Group")?;
+    let key = match routing::track_key(&mut s, 3)? {
+        routing::Key::Track(id) => id,
+        _ => unreachable!(),
+    };
+    for (i, t) in s.tracks.iter_mut().enumerate() {
+        if i % 2 == 0 {
+            t.lane.routing.output = routing::Output::Bus(bus);
+        }
+        for m in &mut t.lane.modulation.list {
+            if m.kind == Kind::Follower {
+                (m.params[0], m.key) = (1., key);
+            }
+        }
+    }
+    let owner = Owner::Bus(bus);
+    let lfo = add(&mut s, owner, make(Kind::Lfo, &[]))?;
+    assign(&mut s, owner, lfo, 0, &Param::Volume, 0.2)?;
+    let mut g = Graph::new(&s, 0, true)?;
+    g.pool = crate::audio::pool::Pool::offline(4);
+    let mut out = [[0.; 2]; BLOCK];
+    let mut run = |g: &mut Graph, blocks: usize| -> Result<u64> {
+        for _ in 0..blocks {
+            g.block(&mut out)?;
+        }
+        Ok(std::mem::take(g.plan.allocated.get_mut()))
+    };
+    // Files are read into memory that is there from the first time on.
+    run(&mut g, 20)?;
+    assert_eq!(
+        run(&mut g, if cfg!(debug_assertions) { 20 } else { 200 })?,
+        0
+    );
+    Ok(())
+}

@@ -29,9 +29,13 @@ unsafe impl GlobalAlloc for Counted {
 #[global_allocator]
 static COUNTED: Counted = Counted;
 pub(super) fn allocations(f: impl FnOnce()) -> u64 {
-    let before = ALLOCATIONS.with(Cell::get);
+    let before = allocated();
     f();
-    ALLOCATIONS.with(Cell::get) - before
+    allocated() - before
+}
+/// What this thread has allocated so far.
+pub(super) fn allocated() -> u64 {
+    ALLOCATIONS.with(Cell::get)
 }
 
 fn track(frames: u64, mut x: impl FnMut(u64) -> f32) -> Result<session::Track> {

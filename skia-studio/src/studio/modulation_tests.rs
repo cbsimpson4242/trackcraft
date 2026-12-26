@@ -546,7 +546,15 @@ fn strips_of_tracks_buses_and_folders_have_modulators_in_every_layout() -> Resul
             let (x, y) = middle(find(&a, fader));
             drag(&mut a, (x, y), (x, y - 62.))?;
             see(&mut a);
-            keys(&mut a, "Tab Enter Esc")?;
+            keys(&mut a, "Tab Enter")?;
+            let focused = |n: u16| {
+                let mark = a.sway_mark(Strip(M::Pan(n)));
+                mark.is_some_and(|m| m.focus) as usize
+            };
+            // On this strip alone.
+            let all = 0..a.mixer.strips.len() as u16;
+            assert!(all.map(focused).sum::<usize>() < 2, "{name}");
+            keys(&mut a, "Esc")?;
             let routes = &model::all(&a.now.session, owner).unwrap().list[0].routes;
             assert_eq!((&routes[0].to, routes[0].amount), (&Param::Volume, 0.4));
             assert_eq!(routes.len(), 2, "{name}");

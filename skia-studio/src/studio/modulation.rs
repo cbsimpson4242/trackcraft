@@ -618,7 +618,8 @@ impl Studio {
             value: value?,
             ways,
             open,
-            focus: self.sway.assign && focus,
+            // The same knob of another strip is another knob.
+            focus: self.sway.assign && focus && mine,
         })
     }
     /// Why the chosen modulator cannot move a parameter.

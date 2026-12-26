@@ -58,6 +58,9 @@ pub(super) struct Plan {
     order: Vec<usize>,
     /// Nanoseconds that all units took in the last block.
     work: u64,
+    /// What units have allocated, on whichever thread they were.
+    #[cfg(test)]
+    pub allocated: AtomicU64,
 }
 /// Blocks between two looks at which units take longest.
 const SORT: u32 = 64;
@@ -104,6 +107,8 @@ impl Plan {
             order: tasks.order(),
             // Unknown, so rather too much than too little.
             work: u64::MAX,
+            #[cfg(test)]
+            allocated: AtomicU64::new(0),
             tasks,
             units,
             ways,
@@ -203,8 +208,12 @@ impl Graph {
             let sum = AtomicU64::new(0);
             let members = &plan.members[..];
             let spans = &plan.spans[..];
+            #[cfg(test)]
+            let allocated = &plan.allocated;
             let work = |unit: usize| {
                 let began = Instant::now();
+                #[cfg(test)]
+                let before = device_tests::allocated();
                 // SAFETY: a track, its strip and its node belong to the unit
                 // `Track`. What `Rest` and `Groups` reach of them is theirs
                 // after that, since they wait for it, and `Rest` waits for
@@ -249,6 +258,8 @@ impl Graph {
                         }
                     }
                 }
+                #[cfg(test)]
+                allocated.fetch_add(device_tests::allocated() - before, Relaxed);
                 let nanos = began.elapsed().as_nanos() as u64;
                 took[unit].fetch_add(nanos, Relaxed);
                 sum.fetch_add(nanos, Relaxed);

@@ -749,11 +749,16 @@ fn playback_goes_on_untouched_while_threads_come_and_go() -> Result<()> {
     Ok(())
 }
 
-/// Master and stems in every format that needs no other program.
-#[test]
-fn exports_are_the_same_files_for_any_number_of_threads() -> Result<()> {
-    use mastering::{Dither, Format, Options, Progress, Spec};
-    let dir = tempfile::tempdir()?;
+/// Export a song as a mix and as stems with each number of threads, and compare
+/// every byte with what the first one wrote. Returns how many were made. Mixes
+/// that are not finite are refused, whoever makes them.
+fn compare_exports(
+    s: &Session,
+    what: &str,
+    opts: mastering::Options,
+    threads: &[usize],
+) -> Result<usize> {
+    use mastering::Progress;
     let read = |path: &Path| -> Result<Vec<(PathBuf, Vec<u8>)>> {
         let mut all = vec![];
         let mut open = vec![path.to_owned()];
@@ -769,63 +774,100 @@ fn exports_are_the_same_files_for_any_number_of_threads() -> Result<()> {
         all.sort();
         Ok(all)
     };
+    let dir = tempfile::tempdir()?;
+    let (mut first, mut done) = (None, 0);
+    for (n, &threads) in threads.iter().enumerate() {
+        pool::FORCED.set(threads);
+        let ext = opts.spec.format.extension();
+        let mix = dir.path().join(format!("{n}.{ext}"));
+        let stems = dir.path().join(format!("{n}.stems"));
+        let made = mastering::render(s, &mix, opts, &Progress::default());
+        let apart = mastering::render_stems(s, &stems, opts, &Progress::default());
+        pool::FORCED.set(0);
+        let files = match (made, apart) {
+            (Ok(_), Ok(_)) => Ok([read(&mix)?, read(&stems)?].concat()),
+            (Err(e), _) | (_, Err(e)) => Err(format!("{e:#}")),
+        };
+        done += files.is_ok() as usize;
+        let first = first.get_or_insert_with(|| files.clone());
+        match (&*first, &files) {
+            (Ok(a), Ok(b)) => {
+                assert_eq!(a.len(), b.len(), "{what}, {threads} threads");
+                for (a, b) in a.iter().zip(b) {
+                    let name = a.0.display();
+                    let which = format!("{what}, {threads} threads, {name}");
+                    assert_eq!((&a.0, a.1.len()), (&b.0, b.1.len()), "{which}");
+                    let apart = a.1.iter().zip(&b.1).position(|(a, b)| a != b);
+                    assert_eq!(apart, None, "{which}");
+                }
+            }
+            (a, b) => assert_eq!(a.as_ref().err(), b.as_ref().err(), "{what}"),
+        }
+        // Many stems take a lot of room.
+        let _ = std::fs::remove_file(&mix);
+        let _ = std::fs::remove_dir_all(&stems);
+    }
+    Ok(done)
+}
+fn dithered() -> mastering::Spec {
+    use mastering::{Dither, Format, Spec};
+    Spec {
+        format: Format::Flac,
+        bits: 16,
+        rate: 44_100,
+        dither: Dither::Tpdf,
+        ..Spec::default()
+    }
+}
+/// Master and stems in every format that needs no other program.
+#[test]
+fn exports_are_the_same_files_for_any_number_of_threads() -> Result<()> {
     let mut done = 0;
     let threads: &[usize] = if SLOW { &[1, 4] } else { &[1, 2, 4, 8] };
     for seed in 40..if SLOW { 41 } else { 43 } {
-        // Mixes that are not finite are refused, whoever makes them.
         let s = song(seed)?;
-        for (n, spec) in [
-            Spec::default(),
-            Spec {
-                format: Format::Flac,
-                bits: 16,
-                rate: 44_100,
-                dither: Dither::Tpdf,
-                ..Spec::default()
-            },
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let opts = Options {
+        for spec in [mastering::Spec::default(), dithered()] {
+            let opts = mastering::Options {
                 spec,
                 tail: !SLOW as u32,
                 range: SLOW.then_some((3_000, 12_000)),
-                ..Options::default()
+                ..Default::default()
             };
-            let mut first = None;
-            for &threads in threads {
-                pool::FORCED.set(threads);
-                let name = format!("{seed}-{n}-{threads}");
-                let mix = dir
-                    .path()
-                    .join(format!("{name}.{}", spec.format.extension()));
-                let stems = dir.path().join(format!("{name}.stems"));
-                let made = mastering::render(&s, &mix, opts, &Progress::default());
-                let apart = mastering::render_stems(&s, &stems, opts, &Progress::default());
-                let files = match (made, apart) {
-                    (Ok(_), Ok(_)) => Ok([read(&mix)?, read(&stems)?].concat()),
-                    (Err(e), _) | (_, Err(e)) => Err(format!("{e:#}")),
-                };
-                done += files.is_ok() as usize;
-                let first = first.get_or_insert_with(|| files.clone());
-                match (&*first, &files) {
-                    (Ok(a), Ok(b)) => {
-                        assert_eq!(a.len(), b.len());
-                        for (a, b) in a.iter().zip(b) {
-                            assert_eq!((&a.0, a.1.len()), (&b.0, b.1.len()));
-                            let apart = a.1.iter().zip(&b.1).position(|(a, b)| a != b);
-                            let name = a.0.display();
-                            assert_eq!(apart, None, "seed {seed}, {threads} threads, {name}");
-                        }
-                    }
-                    (a, b) => assert_eq!(a.as_ref().err(), b.as_ref().err()),
-                }
-            }
+            done += compare_exports(&s, &format!("seed {seed}"), opts, threads)?;
         }
     }
-    pool::FORCED.set(0);
     assert!(SLOW || done > 15, "only {done} exports were made");
+    Ok(())
+}
+/// The same with short pieces of many songs, for as long as somebody wants to
+/// wait: `ROUNDS=500 cargo test --release over_and_over -- --ignored`
+#[test]
+#[ignore = "takes a while"]
+fn exports_stay_the_same_over_and_over() -> Result<()> {
+    let rounds = std::env::var("ROUNDS").ok().and_then(|n| n.parse().ok());
+    let rounds: u64 = rounds.unwrap_or(12);
+    let first = std::env::var("FIRST").ok().and_then(|n| n.parse().ok());
+    let first: u64 = first.unwrap_or(5_000);
+    let mut done = 0;
+    for k in 0..rounds {
+        // Each song comes several times, as chance has a part in threads.
+        let seed = first + k / 4;
+        let s = song(seed)?;
+        let from = (k * 1_777) % 9_000;
+        let opts = mastering::Options {
+            spec: if k % 3 == 2 {
+                dithered()
+            } else {
+                Default::default()
+            },
+            range: Some((from, from + 5_000)),
+            ..Default::default()
+        };
+        let what = format!("round {k}, seed {seed}");
+        done += compare_exports(&s, &what, opts, &[1, 2, 4, 8, 3])?;
+    }
+    println!("{rounds} comparisons of {done} exports");
+    assert!(done as u64 > rounds);
     Ok(())
 }
 
