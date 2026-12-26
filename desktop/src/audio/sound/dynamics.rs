@@ -556,8 +556,8 @@ impl Device for Ess {
 
 /// Taps of a linear-phase crossover. With the block of the filter bank its
 /// delay is a whole number of ticks.
-const TAPS: usize = 3073;
-const LINEAR: usize = (TAPS - 1) / 2 + Bank::BLOCK;
+pub(super) const TAPS: usize = 3073;
+pub(super) const LINEAR: usize = (TAPS - 1) / 2 + Bank::BLOCK;
 
 /// Fourth order crossover whose halves add up to an allpass.
 #[derive(Clone, Copy, Default)]

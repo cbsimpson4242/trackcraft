@@ -93,6 +93,9 @@ impl Tape {
             at: 0,
         }
     }
+    pub fn clear(&mut self) {
+        self.data.fill([0.; 2]);
+    }
     pub fn longest(&self) -> f32 {
         self.mask as f32 - 4.
     }
@@ -376,6 +379,22 @@ impl Cell {
     pub fn turn(&mut self, hz: f64, q: f64) {
         let g = (PI * hz / RATE as f64).tan();
         self.set(g, 1. / q, [1., -1. / q, 1.]);
+    }
+    /// Allpass with the phase of two stacked cuts of the first order.
+    pub fn turn_once(&mut self, hz: f64) {
+        let g = (PI * hz / RATE as f64).tan();
+        self.set(g, 2., [-1., 0., 1.]);
+    }
+    /// Low, high, band or notch by number, plain and cheap to move.
+    pub fn pass(&mut self, kind: usize, hz: f64, q: f64) {
+        let g = (PI * hz / RATE as f64).tan();
+        let mix = match kind {
+            0 => [0., 0., 1.],
+            1 => [1., 0., 0.],
+            2 => [0., 1. / q, 0.],
+            _ => [1., 0., 1.],
+        };
+        self.set(g, 1. / q, mix);
     }
     /// Resonator with a gain of one at its centre, however sharp.
     pub fn resonate(&mut self, hz: f64, q: f64) {

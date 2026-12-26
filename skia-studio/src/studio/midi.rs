@@ -2097,6 +2097,7 @@ impl Studio {
             if let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) {
                 cue.effects(chain, seed, bpm);
             }
+            self.fx_board();
         }
         for (at, message, slot) in events {
             if self.live.pads && !self.midi_recording() && !self.recording() && self.drag.is_none()

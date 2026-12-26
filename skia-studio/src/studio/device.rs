@@ -5,10 +5,10 @@
 use super::*;
 use crate::audio::automation as auto;
 use crate::audio::sound::{
-    catalog, eq,
+    catalog, contour, eq,
     impulse::{self, Impulse},
     picture::{self, Handle, Picture},
-    presets,
+    pitch, presets,
     tap::{Tap, LEVELS, VIEW},
     view, Spec, Unit,
 };
@@ -69,6 +69,8 @@ pub struct Shown {
     /// The latest frames, for the views that draw them, once there are any.
     pub frames: Vec<[f32; 4]>,
     pub fresh: bool,
+    /// What a tuner hears.
+    pub tuning: Option<Box<pitch::Reading>>,
     pub correlation: f32,
     /// Peaks before and after, falling slowly.
     pub peaks: [f32; 2],
@@ -97,6 +99,7 @@ impl Shown {
             spectrum: None,
             frames: vec![],
             fresh: false,
+            tuning: (module.kind == Kind::Tuner).then(Default::default),
             correlation: 0.,
             peaks: [0.; 2],
             bpm,
@@ -137,6 +140,9 @@ impl Shown {
         hold.is_some_and(|i| self.module.params[i] >= 0.5 && s_switch(&specs[i]))
     }
     fn listen(&mut self, seconds: f32) {
+        if let Some(t) = &mut self.tuning {
+            t.update(&self.tap, &self.module.params, seconds);
+        }
         let count = self.tap.count();
         if count == self.seen {
             return;
@@ -194,6 +200,9 @@ impl Shown {
     fn quiet(&mut self) {
         self.levels = [0.; LEVELS];
         self.peaks = [0.; 2];
+        if let Some(t) = &mut self.tuning {
+            t.now = None;
+        }
         if let Some(s) = self
             .spectrum
             .as_mut()
@@ -213,6 +222,8 @@ struct Grab {
     from: (f32, f32),
     start: Handle,
     changed: bool,
+    /// The last point of a curve that is being drawn.
+    draw: Option<usize>,
     /// Directions the pointer went in, far enough to mean it.
     ways: [bool; 2],
 }
@@ -222,6 +233,8 @@ pub struct Viewer {
     pub open: bool,
     /// Which band, tap or voice the page shows.
     pub set: usize,
+    /// The setting the keys work on.
+    pub param: usize,
     /// First device of the row, and the last one it can start with, which the
     /// drawing finds out.
     pub scroll: usize,
@@ -247,7 +260,7 @@ impl Viewer {
         visible(m, self.set).get(n).copied()
     }
     pub fn grabbed(&self) -> Option<usize> {
-        self.grab.as_ref().map(|g| g.handle)
+        self.grab.as_ref().map(|g| g.draw.unwrap_or(g.handle))
     }
 }
 
@@ -609,6 +622,7 @@ impl Studio {
         let v = &mut self.viewer;
         v.open = open;
         v.set = self.sound.set;
+        v.param = self.sound.param;
         v.playing = self.play.is_some();
         let same_place = v.place.replace(place) == Some(place);
         let mut old = std::mem::take(&mut v.shown);
@@ -766,11 +780,16 @@ impl Studio {
                     from: (x, y),
                     start,
                     changed: false,
+                    draw: None,
                     ways: [false; 2],
                 });
             }
             Part::Plot => {
                 // A click on the empty graph puts the next free band there.
+                let shown = self.viewer.shown.first();
+                if shown.is_some_and(|s| s.module.kind == Kind::Contour) {
+                    return self.device_draw_from(x, y);
+                }
                 self.device_ready(false)?;
                 if let Some((hz, db)) = self.under(x, y) {
                     self.device_band(hz, db)?;
@@ -847,14 +866,62 @@ impl Studio {
         if kind == Some(Kind::EqPlus) {
             self.sound.set = handle;
         }
+        if kind == Some(Kind::Contour) {
+            self.sound.set = handle / contour::EACH;
+        }
         if let Some(n) = self
             .viewer
             .shown
             .first()
-            .and_then(|s| s.handles.get(handle)?.across)
+            .and_then(|s| s.handles.get(handle).and_then(|h| h.across.or(h.up)))
         {
             self.sound.param = n;
         }
+    }
+    /// Press on the graph of a drawn curve, which starts to follow the pointer.
+    fn device_draw_from(&mut self, x: f32, y: f32) -> Result<()> {
+        self.device_ready(true)?;
+        let start = self.viewer.shown.first().and_then(|s| s.handles.first());
+        let start = *start.context("Nothing to move here")?;
+        self.viewer.grab = Some(Grab {
+            handle: 0,
+            base: self.now.clone(),
+            from: (x, y),
+            start,
+            changed: false,
+            draw: None,
+            ways: [false; 2],
+        });
+        self.device_draw(x, y)
+    }
+    /// Put the points between the last place of the pointer and this one on a
+    /// line. The curve with the chosen points is the one that is drawn.
+    fn device_draw(&mut self, x: f32, y: f32) -> Result<()> {
+        let (Some((hz, db)), Some(g)) = (self.under(x, y), &self.viewer.grab) else {
+            return Ok(());
+        };
+        let second = self.sound.set >= contour::POINTS / contour::EACH;
+        let first = usize::from(second) * contour::POINTS;
+        let to = first + contour::nearest(hz);
+        let from = g.draw.unwrap_or(to);
+        let shown = self.viewer.shown.first().context("This device is gone")?;
+        let specs = shown.module.kind.specs();
+        let old = shown.module.params[contour::HEAD + from];
+        let fit = |n: usize, v: f32| v.clamp(specs[n].min, specs[n].max);
+        let changes: Vec<_> = (from.min(to)..=from.max(to))
+            .filter(|i| *i != from || from == to)
+            .map(|i| {
+                let t = (i as f32 - from as f32) / (to as f32 - from as f32);
+                let n = contour::HEAD + i;
+                let v = if from == to { db } else { old + (db - old) * t };
+                (n, fit(n, v))
+            })
+            .collect();
+        self.device_choose(to);
+        if let Some(g) = &mut self.viewer.grab {
+            (g.changed, g.draw) = (true, Some(to));
+        }
+        self.device_put(changes, Hold::Drag)
     }
     fn device_scroll(&mut self, d: i32) {
         let v = &mut self.viewer;
@@ -872,7 +939,6 @@ impl Studio {
     ) -> Result<()> {
         let mut p = self.sound_patch().context("Select a track")?.clone();
         let at = self.sound.focus(&p).module.context("Add a device first")?;
-        let place = self.sound_place();
         // Steps are taken from what is shown, which a curve may have moved.
         self.device_follow(&mut p, at);
         let shown = p.module(at).context("This device is gone")?;
@@ -889,6 +955,17 @@ impl Studio {
         if let Some(n) = h.wide.filter(|_| wide != 0.) {
             changes.push((n, specs[n].value(specs[n].norm(m.params[n]) + wide)));
         }
+        self.device_put(changes, how)
+    }
+    /// Give settings of the module on the page new values. While curves are
+    /// being written they get the movement.
+    fn device_put(&mut self, changes: Vec<(usize, f32)>, how: Hold) -> Result<()> {
+        let p = self.sound_patch().context("Select a track")?;
+        let at = self.sound.focus(p).module.context("Add a device first")?;
+        let place = self.sound_place();
+        let m = p.module(at).context("This device is gone")?.clone();
+        let m = &m;
+        let specs = m.kind.specs();
         if self.armed() {
             let owner = self.sound_owner();
             let mut moves = vec![];
@@ -921,6 +998,10 @@ impl Studio {
         let Some(g) = &self.viewer.grab else {
             return false;
         };
+        if g.draw.is_some() {
+            let _ = self.device_draw(x, y);
+            return true;
+        }
         let (from, start, i) = (g.from, g.start, g.handle);
         self.hover = Some(Device(Part::Handle(i)));
         if !g.changed && (x - from.0).abs().max((y - from.1).abs()) < 2. {
@@ -1048,7 +1129,8 @@ impl Studio {
         if s.module.kind == Kind::EqPlus {
             return Some(self.sound.set.min(s.handles.len() - 1));
         }
-        let of = |h: &Handle| h.across == Some(self.sound.param);
+        let param = Some(self.sound.param);
+        let of = |h: &Handle| h.across == param || h.up == param;
         Some(s.handles.iter().position(of).unwrap_or(0))
     }
     /// Whether a graph with points is what the keys work on.

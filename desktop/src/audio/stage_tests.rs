@@ -96,8 +96,10 @@ fn a_project_with_every_device_and_module_is_unchanged() -> Result<()> {
     let kinds: Vec<_> = racks
         .flat_map(|p| (0..p.len()).filter_map(|i| Some(p.module(i)?.kind)))
         .collect();
-    // All that came after the first ten.
-    assert!(sound::Kind::ALL[10..].iter().all(|k| kinds.contains(k)));
+    // All that came after the first ten, up to that build.
+    let known = |k: &&sound::Kind| **k as usize <= sound::Kind::Vector as usize;
+    let mut then = sound::Kind::ALL[10..].iter().filter(known);
+    assert!(then.all(|k| kinds.contains(k)));
     assert!(s.tracks[2].lane.modular.nodes.len() > modular::Kind::ALL.len());
     Ok(())
 }

@@ -1310,6 +1310,24 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             look(&a);
         }
     }
+    // Note effects with long patterns have more pages of steps.
+    let mut a = fresh()?;
+    a.desk.height = 740.;
+    a.open_sheet(NoteFx)?;
+    a.midi_effects_for_test(session::notefx::Kind::ALL)?;
+    a.refresh_tools(740.);
+    for _ in session::notefx::Kind::ALL {
+        a.adjust(1, 1)?;
+        a.refresh_tools(740.);
+        look(&a);
+    }
+    a.adjust(0, 1)?;
+    a.refresh_tools(740.);
+    for _ in 0..4 {
+        a.adjust(20, 1)?;
+        a.refresh_tools(740.);
+        look(&a);
+    }
     // Every device has settings of its own, and buses have devices as well.
     for kind in Kinds::ALL {
         let mut a = graph()?;

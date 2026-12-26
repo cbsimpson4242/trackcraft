@@ -92,6 +92,7 @@ mod tracks;
 pub use midi::{
     instrument::{Page as InstrumentPage, Shown},
     notefx::Change,
+    notefx::NoteDevice,
 };
 use panels::*;
 use roll::Part;
@@ -397,6 +398,7 @@ impl Studio {
             wave: &self.wave,
             instrument: self.inst(),
             load: self.load_shown(),
+            note: self.note_device(),
             recording: self.recording() || self.midi_recording() || self.live.taping(),
             input_peak: self.panel.peak,
             dock_height: self.dock_want(),
