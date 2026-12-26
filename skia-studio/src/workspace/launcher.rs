@@ -12,7 +12,7 @@ const PALETTE: [u32; 12] = [
 const REC: u32 = 0xFF4A40;
 
 /// Key list, shown over the grid. Mirrors `grid_key`.
-const KEYS: [roll::Line; 28] = [
+const KEYS: [roll::Line; 29] = [
     (
         &[
             "launcher.previous",
@@ -47,6 +47,10 @@ const KEYS: [roll::Line; 28] = [
         "Back to arrangement, all",
     ),
     (&["launcher.arm"], "Arm for recording"),
+    (
+        &["launcher.record", "launcher.record-take"],
+        "Record all armed, or a take",
+    ),
     (&["launcher.overdub"], "Overdub notes"),
     (&["transport.play"], "Start or end"),
     (
@@ -683,6 +687,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
 }
 fn about(knob: Knob, live: &Live) -> &'static str {
     match knob {
+        Knob::Which => "Which of the takes in this slot plays",
         Knob::Length => "How much of the source this slot holds",
         Knob::Quantum => "Where a launch waits for. Default follows the project",
         Knob::Mode => "Trigger starts, Gate plays while held, Toggle starts and stops",

@@ -27,6 +27,8 @@ pub enum Part {
     Folder(usize),
     /// Clears the track filter.
     Clear,
+    /// Lanes with the takes of a track.
+    Takes(takes::Part),
 }
 /// What the keys and menus of the arrangement do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +178,9 @@ pub struct Arrange {
     /// Visible rows, and how high they are.
     pub rows: Vec<Line>,
     pub heights: Vec<f32>,
+    /// The part of each height that is for the row itself, above its takes.
+    pub own: Vec<f32>,
+    pub lanes_of: takes::Lanes,
     /// Usual row height against the automatic one.
     pub zoom: f32,
     /// Height of the lanes in view.
@@ -204,6 +209,8 @@ impl Default for Arrange {
             flag: None,
             rows: vec![],
             heights: vec![],
+            own: vec![],
+            lanes_of: Default::default(),
             zoom: 1.,
             room: 240.,
             filter: String::new(),
@@ -314,7 +321,14 @@ impl Studio {
             };
             (base * look.percent() as f32 / 100.).clamp(22., 640.)
         };
-        a.heights = a.rows.iter().map(high).collect();
+        a.own = a.rows.iter().map(high).collect();
+        a.lanes_of.punch = self.panel.punch_in.zip(self.panel.punch_out);
+        let below = |l: &Line| match l.row {
+            Row::Track(i) => a.lanes_of.count(s, i) as f32 * takes::LANE,
+            Row::Folder(_) => 0.,
+        };
+        let below: Vec<f32> = a.rows.iter().map(below).collect();
+        a.heights = a.own.iter().zip(below).map(|(h, b)| h + b).collect();
         self.first = self.first.min(self.arrange.last());
     }
     pub(super) fn last_row(&self) -> usize {
@@ -416,6 +430,16 @@ impl Studio {
                 }
             }
             self.live.armed = armed;
+        }
+        if !still {
+            let old = std::mem::take(&mut self.arrange.lanes_of.open);
+            let mut open = vec![false; s.tracks.len()];
+            for (i, _) in old.iter().enumerate().filter(|o| *o.1) {
+                if let Some(k) = track(i) {
+                    open[k] = true;
+                }
+            }
+            self.arrange.lanes_of.open = open;
         }
         let a = &mut self.arrange;
         a.clips = if clips.len() > 1 { clips } else { vec![] };
@@ -1273,6 +1297,7 @@ impl Studio {
         // The one clip that is always selected counts once it was meant.
         let meant = self.arrange.focus && self.arrange.on == On::Clips;
         self.arrange.focus = true;
+        self.arrange.lanes_of.focus = false;
         let whole = matches!(a, Clip(..));
         self.arrange.folder = None;
         if whole && mods.shift && (i, j) != (self.now.track, self.now.clip) {
@@ -1450,6 +1475,10 @@ impl Studio {
     }
     pub(super) fn arrange_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
         self.arrange.focus = true;
+        if let Part::Takes(p) = part {
+            return self.lanes_press(p, x);
+        }
+        self.arrange.lanes_of.focus = false;
         match part {
             Part::Clear => {
                 self.arrange.filter.clear();
@@ -1583,6 +1612,9 @@ impl Studio {
     }
     /// The pointer moved while something of the arrangement is held.
     pub(super) fn arrange_motion(&mut self, x: f32, y: f32) -> bool {
+        if self.lanes_motion(x) {
+            return true;
+        }
         if self.arrange.held.is_none() || self.drag.is_some() {
             return false;
         }
@@ -1713,6 +1745,9 @@ impl Studio {
     }
     /// The pointer was let go. False if the arrangement held nothing.
     pub(super) fn arrange_release(&mut self) -> Result<bool> {
+        if self.lanes_release()? {
+            return Ok(true);
+        }
         if self.drag.is_some() {
             return Ok(false);
         }
@@ -1822,6 +1857,7 @@ impl Studio {
     pub(super) fn arrange_secondary(&mut self, part: Part) -> Result<()> {
         self.arrange.focus = true;
         match part {
+            Part::Takes(p) => self.lanes_secondary(p),
             Part::Flag(i) => {
                 self.arrange.flag = self.now.session.cues.get(i).map(|f| f.frame);
                 self.flag_remove()

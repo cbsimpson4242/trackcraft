@@ -66,6 +66,8 @@ pub struct Settings {
     pub reopen: bool,
     /// Template of new projects, by name.
     pub template: Option<String>,
+    /// How takes are recorded and kept.
+    pub(super) record: record::Settings,
 }
 impl Settings {
     fn load(path: &Path) -> Result<Self> {
@@ -268,12 +270,13 @@ impl Studio {
         // Imports and exports go on, whichever project is on show.
         next.exchange = std::mem::take(&mut self.exchange);
         next.exchange.leave();
+        next.tape = std::mem::take(&mut self.tape);
+        next.tape.moved_on();
         next.desk = std::mem::take(&mut self.desk);
         next.desk.palette = None;
         next.desk.editor = None;
         next.panel.io = self.panel.io.clone();
         next.panel.output_rate = self.panel.output_rate;
-        next.panel.compensation = self.panel.compensation;
         next.panel.listen = self.panel.listen;
         next.midi.take_over(&mut self.midi);
         next.live.clipboard = self.live.clipboard.take();
@@ -676,6 +679,7 @@ impl Studio {
             }
         }
         self.shelf.config = Some(path);
+        self.takes_left();
         let s = &self.shelf.settings;
         if s.reopen && !s.open.is_empty() {
             let there = s.open.iter().filter(|p| p.is_file()).cloned();
@@ -701,7 +705,7 @@ impl Studio {
             }
         }
     }
-    fn keep_settings(&mut self) {
+    pub(super) fn keep_settings(&mut self) {
         let Some(path) = &self.shelf.config else {
             return;
         };

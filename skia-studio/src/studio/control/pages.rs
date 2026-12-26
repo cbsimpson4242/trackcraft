@@ -787,7 +787,7 @@ impl Studio {
             )
         })
     }
-    fn track_tool(&mut self, k: usize, d: i32) -> Result<()> {
+    pub(in crate::studio) fn track_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let ports: Vec<_> = self.control.ports.all().into_iter().map(|p| p.0).collect();
         match k {
             1 => self.track_change("", |m| {
@@ -965,29 +965,19 @@ impl Studio {
         if self.recording() {
             return self.toggle_record();
         }
-        let (config, only) = self.return_config()?;
-        let name = self.now.session.tracks[self.now.track].lane.name.clone();
-        let heard = self.control.listen.take().is_some();
-        let before = (self.panel.io.channels, self.panel.listen);
-        (self.panel.io.channels, self.panel.listen) = (config.channels, heard || before.1);
-        let done = self.toggle_record();
-        (self.panel.io.channels, self.panel.listen) = before;
-        done?;
-        self.control.returning = Some((only, name));
+        let (_, only) = self.return_config()?;
+        let name = &self.now.session.tracks[self.now.track].lane.name;
+        let name = format!("{name} audio").chars().take(80).collect();
+        self.control.listen = None;
+        self.record_new(
+            name,
+            match only {
+                Some(n) => session::takes::Input::Mono(n as u8),
+                None => session::takes::Input::Pair(0),
+            },
+        )?;
         self.status = "Recording the instrument   •   R or Space to finish".into();
         Ok(())
-    }
-    /// Keep what the instrument sent of a take with many inputs.
-    pub(in crate::studio) fn returned(&mut self, tracks: &mut Vec<session::Track>) {
-        let Some((only, name)) = self.control.returning.take() else {
-            return;
-        };
-        if let Some(i) = only.filter(|i| *i < tracks.len()) {
-            *tracks = vec![tracks.swap_remove(i)];
-        }
-        for t in tracks {
-            t.lane.name = format!("{name} audio").chars().take(80).collect();
-        }
     }
 
     pub(in crate::studio) fn control_tool(&mut self, k: usize, d: i32) -> Result<()> {

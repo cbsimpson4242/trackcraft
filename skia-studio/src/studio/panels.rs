@@ -50,9 +50,7 @@ pub(super) struct Panel {
     pub focus: Option<usize>,
     pub browser: Option<Browser>,
     pub peak: f32,
-    pub recording: Option<audio::Recording>,
     pub listen: bool,
-    pub compensation: u64,
     pub punch_in: Option<u64>,
     pub punch_out: Option<u64>,
     pub recovery: Option<JoinHandle<Result<()>>>,
@@ -78,9 +76,6 @@ impl Panel {
     }
 }
 impl Studio {
-    pub fn recording(&self) -> bool {
-        self.panel.recording.is_some()
-    }
     /// An empty project, or one from the chosen template, in a tab of its own.
     pub(super) fn new_session(&mut self) -> Result<()> {
         ensure!(!self.busy(), "Wait for output first");
@@ -158,15 +153,7 @@ impl Studio {
         Ok(())
     }
     pub(super) fn panel_tick(&mut self) -> Result<()> {
-        if let Some(r) = &self.panel.recording {
-            self.cursor = r.position().min(MAX_FRAMES);
-            self.panel.peak = r.peak();
-            if r.failed() || r.full() || self.cursor >= MAX_FRAMES {
-                return self.toggle_record();
-            }
-            if r.monitor_failed() {
-                self.status = "Monitor failed • recording continues".into();
-            }
+        if self.recording() {
             return Ok(());
         }
         if self
@@ -209,69 +196,6 @@ impl Studio {
         let snapshot = self.now.session.clone();
         self.panel.last_copy = Some(self.now.id);
         self.panel.recovery = Some(std::thread::spawn(move || snapshot.save(&path, true)));
-        Ok(())
-    }
-    pub(super) fn toggle_record(&mut self) -> Result<()> {
-        if let Some(mut take) = self.panel.recording.take() {
-            self.panel.peak = 0.;
-            let result = take.stop();
-            let paused = self.pause();
-            result.with_context(|| format!("Check partial take {}", take.path.display()))?;
-            let punch = self.panel.punch_in.zip(self.panel.punch_out);
-            let mut tracks = Vec::new();
-            for (channel, path) in take.paths.iter().enumerate() {
-                let mut track =
-                    session::Track::punch(path, take.start, self.panel.compensation, punch)?;
-                if take.paths.len() > 1 {
-                    track.lane.name = format!("Input {}", channel + 1);
-                }
-                tracks.push(track);
-            }
-            self.returned(&mut tracks);
-            let base = self.now.clone();
-            self.now.track = self.now.session.tracks.len();
-            self.now.clip = 0;
-            self.now.session.tracks.extend(tracks);
-            self.commit(base);
-            self.action(Fit)?;
-            self.status = format!(
-                "{} take(s) kept • {}",
-                take.paths.len(),
-                take.path.display()
-            );
-            return paused;
-        }
-        ensure!(
-            !self.busy()
-                && self.now.session.tracks.len() + usize::from(self.panel.io.channels.max(1))
-                    <= session::MAX_TRACKS,
-            "Finish file work or free a track before recording"
-        );
-        ensure!(
-            self.panel.punch_in.is_some() == self.panel.punch_out.is_some()
-                && self
-                    .panel
-                    .punch_in
-                    .zip(self.panel.punch_out)
-                    .is_none_or(|(a, b)| a < b && self.cursor < b),
-            "Set both punch points in order and start before Out"
-        );
-        self.pause()?;
-        let at = self.cursor;
-        ensure!(at < MAX_FRAMES, "At timeline limit");
-        let mut take =
-            audio::Recording::configured(&folder("Takes")?, at, self.panel.listen, &self.panel.io)?;
-        if at < self.now.session.end() {
-            match Playback::configured(&self.now.session, at, false, &self.panel.io) {
-                Ok(p) => self.play = Some(p),
-                Err(e) => {
-                    take.stop()?;
-                    return Err(e.context("Overdub output unavailable"));
-                }
-            }
-        }
-        self.panel.recording = Some(take);
-        self.status = "Recording • R or Space to finish".into();
         Ok(())
     }
     pub(super) fn move_focus(&mut self, step: i32) {
@@ -441,58 +365,63 @@ impl Studio {
                 tool("Exchange", "DAWproject", "Export", false),
                 tool("Exchange", "All MIDI", "Export", false),
             ],
-            1 => vec![
-                tool(
-                    "Capture",
-                    "Record / stop",
-                    key("transport.record"),
-                    self.recording(),
-                ),
-                tool(
-                    "Capture",
-                    "Headphone thru",
-                    if p.listen { "On" } else { "Off" },
-                    p.listen,
-                ),
-                tool("Capture", "Offset frames", p.compensation, false),
-                tool("Capture", "Takes", "Browse", false),
-                tool(
-                    "Punch",
-                    "In at cursor",
-                    point(p.punch_in),
-                    p.punch_in.is_some(),
-                ),
-                tool(
-                    "Punch",
-                    "Out at cursor",
-                    point(p.punch_out),
-                    p.punch_out.is_some(),
-                ),
-                tool("Punch", "Clear range", "Reset", false),
-                tool("Punch", "Go to in", "Seek", false),
-                tool(
-                    "Inputs",
-                    "Track mode",
-                    if p.io.channels == 0 {
-                        "Stereo".into()
-                    } else {
-                        format!("{} mono", p.io.channels)
-                    },
-                    p.io.channels > 0,
-                ),
-                tool("Inputs", "Export stems", "Render", false),
-                tool("Inputs", "Meter", format!("{}/4", s.meter), false),
-                tool("Inputs", "Tempo", s.bpm, false),
-                tool(
-                    "Warp",
-                    "Set anchor",
-                    point(p.warp.map(|x| x.3)),
-                    p.warp.is_some(),
-                ),
-                tool("Warp", "Move anchor", "To cursor", false),
-                tool("Warp", "Nudge left", "10 ms", false),
-                tool("Warp", "Nudge right", "10 ms", false),
-            ],
+            1 if self.tape.page => self.recording_tools(),
+            1 => {
+                let mut all = vec![
+                    tool(
+                        "Capture",
+                        "Record / stop",
+                        key("transport.record"),
+                        self.recording(),
+                    ),
+                    tool(
+                        "Capture",
+                        "Headphone thru",
+                        if p.listen { "On" } else { "Off" },
+                        p.listen,
+                    ),
+                    tool("Capture", "Offset frames", self.recorder().offset, false),
+                    tool("Capture", "Takes", "Browse", false),
+                    tool(
+                        "Punch",
+                        "In at cursor",
+                        point(p.punch_in),
+                        p.punch_in.is_some(),
+                    ),
+                    tool(
+                        "Punch",
+                        "Out at cursor",
+                        point(p.punch_out),
+                        p.punch_out.is_some(),
+                    ),
+                    tool("Punch", "Clear range", "Reset", false),
+                    tool("Punch", "Go to in", "Seek", false),
+                    tool(
+                        "Inputs",
+                        "Track mode",
+                        if p.io.channels == 0 {
+                            "Stereo".into()
+                        } else {
+                            format!("{} mono", p.io.channels)
+                        },
+                        p.io.channels > 0,
+                    ),
+                    tool("Inputs", "Export stems", "Render", false),
+                    tool("Inputs", "Meter", format!("{}/4", s.meter), false),
+                    tool("Inputs", "Tempo", s.bpm, false),
+                    tool(
+                        "Warp",
+                        "Set anchor",
+                        point(p.warp.map(|x| x.3)),
+                        p.warp.is_some(),
+                    ),
+                    tool("Warp", "Move anchor", "To cursor", false),
+                    tool("Warp", "Nudge left", "10 ms", false),
+                    tool("Warp", "Nudge right", "10 ms", false),
+                ];
+                all.extend(self.record_track_tools());
+                all
+            }
             2 if self.elastic.active => self.elastic_tools(),
             2 => self.clip_tools(),
             3 => self.midi_tools(),
@@ -511,7 +440,7 @@ impl Studio {
     fn rate_text(&self) -> String {
         let p = &self.panel;
         let output = p.output_rate;
-        let input = p.recording.as_ref().map(audio::Recording::rate);
+        let input = self.tape.rate();
         let set = p.io.rate;
         match (input, output) {
             (Some(i), Some(o)) if i != o => {
@@ -575,7 +504,10 @@ impl Studio {
             return self.perform(commands::index(commands::QUICK[i]));
         }
         if self.recording() {
-            ensure!(matches!((page, i), (1, 0)), "Stop recording first");
+            ensure!(
+                (page, i) == (1, 0) && !self.tape.page,
+                "Stop recording first"
+            );
             return self.toggle_record();
         }
         ensure!(
@@ -595,6 +527,8 @@ impl Studio {
             (0, 0) if d < 0 => self.open_project_page()?,
             (0, 3) if d < 0 => self.open_mastering()?,
             (0, 4) if d > 0 => self.library_open(0)?,
+            (1, k) if self.tape.page => self.recording_tool(k, d)?,
+            (1, k @ 16..) => self.track_record_tool(k - 16, d)?,
             (1, 8) => {
                 self.panel.io.channels = (self.panel.io.channels as i32 + d).rem_euclid(17) as u16
             }
@@ -699,8 +633,7 @@ impl Studio {
                 };
             }
             (0, 12) | (1, 1) => {
-                self.panel.listen = !self.panel.listen;
-                self.status = "Use headphones for monitoring to prevent feedback".into()
+                self.listen_toggle();
             }
             (0, 13) | (1, 11) => {
                 self.change(|session, _, _| {
@@ -716,8 +649,8 @@ impl Studio {
             (0, 19) => self.export_midi()?,
             (1, 0) => self.toggle_record()?,
             (1, 2) => {
-                self.panel.compensation =
-                    (self.panel.compensation as i64 + 48 * d as i64).clamp(0, RATE as i64) as u64
+                let far = record::Settings::FAR;
+                self.recorder_set(|r| r.offset = (r.offset + 48 * d as i64).clamp(-far, far));
             }
             (1, 4) => self.panel.punch_in = Some(self.cursor),
             (1, 5) => self.panel.punch_out = Some(self.cursor),

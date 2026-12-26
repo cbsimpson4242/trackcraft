@@ -51,6 +51,8 @@ pub enum Context {
     Canvas,
     /// The arrangement, once it was clicked or given the keys.
     Arrange,
+    /// The lanes with the takes of a clip.
+    Takes,
     /// The panel at the left.
     Inspector,
     Mixer,
@@ -77,6 +79,7 @@ impl Context {
             Self::Devices => "Devices tab",
             Self::Canvas => "Patch canvas",
             Self::Arrange => "Arrangement",
+            Self::Takes => "Take lanes",
             Self::Inspector => "Inspector",
             Self::Mixer => "Mixer",
             Self::Library => "Library list",
@@ -99,6 +102,7 @@ impl Context {
             Self::Devices => "Open the Devices tab first",
             Self::Canvas => "Open the patch canvas first",
             Self::Arrange => "Click the arrangement first, or press ` for its keys",
+            Self::Takes => "Show the takes of a recorded clip first",
             Self::Inspector => "Give the inspector the keys first",
             Self::Mixer => "Open the mixer first",
             Self::Library => "Open the library first",
@@ -299,6 +303,7 @@ fn build(r: &mut Rows) {
     focus(r);
     help(r);
     arrangement(r);
+    recording(r);
     inspector(r);
     mixer(r);
     notes(r);
@@ -319,7 +324,7 @@ fn transport(r: &mut Rows) {
     r.section("Transport", Context::Global, SHIFT_ALT);
     r.add("transport.play", &["Space"], "Play or pause", "Start at the playhead, or pause there", Do(Play));
     r.add("transport.stop", &["Home"], "Stop and rewind", "Stop and return to the start of the song", Do(Stop));
-    r.add("transport.record", &["R"], "Record audio", "Start or finish a take on new tracks", Do(Record));
+    r.add("transport.record", &["R"], "Record audio", "Start or finish recording onto the armed tracks, or a new one if none is armed", Do(Record));
     r.add("transport.loop", &["L"], "Loop", "Repeat the arrangement while playing", Do(Loop));
     r.add("transport.click", &["Ctrl+Shift+M"], "Metronome", "Hear every beat while playing. It stays out of exports", Run::Call(Studio::toggle_click));
 }
@@ -896,6 +901,46 @@ fn notes(r: &mut Rows) {
     r.add("notes.fit", &["F"], "Show all notes", "Fit the whole sequence in the piano roll", N(Note::Fit)).loose(SHIFT);
     r.add("notes.help", &["H"], "Piano roll keys", "Show or hide the list of piano roll keys", N(Note::Help)).loose(SHIFT);
 }
+/// Recording, and the take lanes while they have the keys. What each does is in
+/// `record.rs` and `takes.rs`.
+#[rustfmt::skip]
+fn recording(r: &mut Rows) {
+    use Run::Call;
+    let some_track = |a: &Studio| a.now.session.tracks.is_empty().then_some(NO_TRACKS);
+    r.section("Recording", Context::Global, 0);
+    r.add("record.arm", &["Ctrl+Alt+A"], "Arm tracks", "Let the selected tracks record, or no longer", Call(Studio::arm_chosen)).when(some_track);
+    r.add("record.phrase", &["Ctrl+Alt+R"], "Keep what was just played", "Make a clip of the last phrase that was played on a MIDI port while nothing recorded", Call(Studio::capture_phrase)).when(Studio::phrase_refusal);
+    r.add("record.punch", &[], "Punch over marked time", "Record only inside the marked time, or else the loop", Call(Studio::punch_marked)).when(Studio::punch_refusal);
+    r.add("record.punch-clear", &[], "Clear punch points", "Record from the playhead until the recording ends", Call(Studio::punch_clear)).when(|a| a.capturing().then_some(TAKING));
+    r.add("record.page", &[], "Recording settings", "Count-in, pre-roll, how notes are recorded, and how takes are kept", Call(Studio::open_recording));
+    r.add("record.recover", &[], "Recover takes", "Bring back takes of a program that ended in the middle of a recording", Call(Studio::takes_recover)).when(Studio::recover_refusal);
+    r.section("Arrangement: takes", Context::Arrange, 0);
+    r.add("arrange.takes", &["V"], "Show or hide takes", "Open the lanes with every take of the clips on this track", Call(Studio::lanes_toggle)).when(Studio::lanes_refusal);
+    let here = Context::Takes;
+    r.section("Take lanes", here, 0);
+    r.add("takes.up", &["Up"], "Take above", "Choose the take above", Call(|a| a.lanes_take(-1))).repeats();
+    r.add("takes.down", &["Down"], "Take below", "Choose the take below", Call(|a| a.lanes_take(1))).repeats();
+    r.add("takes.previous", &["Left"], "Previous region", "Choose the region of the comp before", Call(|a| a.lanes_region(-1))).repeats();
+    r.add("takes.next", &["Right"], "Next region", "Choose the following region of the comp", Call(|a| a.lanes_region(1))).repeats();
+    r.add("takes.use", &["Enter", "Keypad Enter"], "Use take in this region", "Let the chosen take play in the chosen region", Call(Studio::lanes_use));
+    r.add("takes.use-marked", &["Shift+Enter", "Shift+Keypad Enter"], "Use take over marked time", "Let the chosen take play in the marked time, or all through the clip", Call(Studio::lanes_use_marked));
+    r.add("takes.alone", &["A"], "Hear take alone", "Play the chosen take in place of the comp, or the comp again", Call(Studio::lanes_audition));
+    r.add("takes.split", &["X"], "Split region at playhead", "Cut the comp at the playhead, so that both sides can have a take", Call(Studio::lanes_split));
+    r.add("takes.split-bars", &["B"], "Split takes at bars", "Cut the comp at every bar line", Call(Studio::lanes_bars));
+    r.add("takes.split-onsets", &["O"], "Split takes at onsets", "Cut the comp where the chosen take has its notes or hits", Call(Studio::lanes_onsets));
+    r.add("takes.join", &["J"], "Join with region before", "Take the boundary before this region away", Call(Studio::lanes_join));
+    r.add("takes.rest", &["Shift+Delete", "Shift+Backspace"], "Silence region", "Let no take play in this region", Call(Studio::lanes_rest));
+    r.add("takes.left", &["Ctrl+Left"], "Boundary to the left", "Move the start of this region to the grid line before", Call(|a| a.lanes_shift(-1, false))).repeats();
+    r.add("takes.right", &["Ctrl+Right"], "Boundary to the right", "Move the start of this region to the next grid line", Call(|a| a.lanes_shift(1, false))).repeats();
+    r.add("takes.fine-left", &["Ctrl+Shift+Left"], "Boundary 1 ms left", "Move the start of this region by a millisecond", Call(|a| a.lanes_shift(-1, true))).repeats();
+    r.add("takes.fine-right", &["Ctrl+Shift+Right"], "Boundary 1 ms right", "Move the start of this region by a millisecond", Call(|a| a.lanes_shift(1, true))).repeats();
+    r.add("takes.fade-longer", &["]"], "Longer crossfades", "Fade longer from one take to the next", Call(|a| a.lanes_fade(1)));
+    r.add("takes.fade-shorter", &["["], "Shorter crossfades", "Fade shorter from one take to the next", Call(|a| a.lanes_fade(-1)));
+    r.add("takes.remove", &["Delete", "Backspace"], "Remove take", "Take the chosen take away. Its regions go to the one above", Call(Studio::lanes_remove));
+    r.add("takes.flatten", &["W"], "Flatten comp", "Write the comp into an ordinary clip. Again, let go of its takes", Call(Studio::lanes_flatten));
+    r.add("takes.leave", &["Esc"], "Leave take lanes", "Drop a drag, or give the keys back to the arrangement", Call(Studio::lanes_leave));
+    r.add("takes.help", &["H"], "List take keys", "List the keys of the take lanes, and change them", Call(|a| a.show_keys("Take lanes")));
+}
 /// The grid of the clip launcher. What each does is in `launch.rs`, and so are
 /// the reasons why it cannot.
 #[rustfmt::skip]
@@ -926,6 +971,8 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.return", &["B"], "Return track to arrangement", "Stop the launched clip and follow the arrangement", G(Clips::Back(false)));
     r.add("launcher.return-all", &["Shift+B"], "Return all tracks to arrangement", "Stop every launched clip and follow the arrangement", G(Clips::Back(true)));
     r.add("launcher.arm", &["A"], "Arm track for slots", "Let empty slots of this track record", G(Clips::Arm)).loose(SHIFT);
+    r.add("launcher.record", &["T"], "Record into slots", "Record into this scene, or the next free slot, on every armed track. Again to finish", G(Clips::Record(false)));
+    r.add("launcher.record-take", &["Shift+T"], "Record another take", "Record over the clips of this scene on every armed track. The old takes stay", G(Clips::Record(true)));
     r.add("launcher.overdub", &["O"], "Overdub notes", "Add the notes you play to the note clip that is playing, or stop adding", G(Clips::Overdub)).loose(SHIFT);
 
     r.section("Clip launcher: edit", here, 0);
@@ -963,7 +1010,8 @@ type Setting = (
 );
 /// Settings under the grid that have no key of their own.
 #[rustfmt::skip]
-const KNOBS: [Setting; 13] = [
+const KNOBS: [Setting; 14] = [
+    ("launcher.set.take", Some("launcher.set.take.lower"), Knob::Which, "Slot take", "Which of the takes in this slot plays"),
     ("launcher.set.length", Some("launcher.set.length.lower"), Knob::Length, "Slot length", "How much of the source this slot holds"),
     ("launcher.set.launch-at", Some("launcher.set.launch-at.lower"), Knob::Quantum, "Slot launch point", "Where a launch of this slot waits for. Default follows the project"),
     ("launcher.set.mode", Some("launcher.set.mode.lower"), Knob::Mode, "Slot launch mode", "Trigger starts, Gate plays while held, Toggle starts and stops"),
@@ -1485,6 +1533,7 @@ impl Studio {
             0 if self.mastering.active => Sheet::Master,
             0 if self.shelf.page => Sheet::Project,
             0 => Sheet::Session,
+            1 if self.tape.page => Sheet::Recording,
             1 => Sheet::Takes,
             2 if self.elastic.active => Sheet::Stretch,
             2 => Sheet::Clip,
@@ -1528,6 +1577,10 @@ impl Studio {
     }
     /// The same without the palette and text fields.
     pub(super) fn layers_below(&self) -> Vec<Context> {
+        if self.lanes_ready() && !self.inspector.focus {
+            // Everything else in the arrangement stays in reach.
+            return vec![Context::Takes, Context::Arrange, Context::Global];
+        }
         let own = match self.tab {
             _ if self.inspector.focus => Some(Context::Inspector),
             _ if self.arrange.focus => Some(Context::Arrange),
@@ -1817,6 +1870,14 @@ impl Studio {
                 let none = self.exchange.last.is_none();
                 return none.then_some("Nothing was imported or exported yet");
             }
+            (Sheet::Takes, "Track", "Channel" | "Heard") => {
+                let t = self.now.session.tracks.get(self.now.track)?;
+                return match (label, t.takes_notes()) {
+                    ("Channel", false) => Some("Only tracks of notes record a MIDI channel"),
+                    ("Heard", true) => Some("Notes are heard through MIDI cue on F4"),
+                    _ => None,
+                };
+            }
             (Sheet::Midi, "Instrument", "Preset" | "Listen") => true,
             (Sheet::Detail, "Touch", _) => true,
             (Sheet::Midi, "Instrument", "Voice" | "Attack" | "Release") => false,
@@ -1929,6 +1990,7 @@ impl Studio {
             Sheet::TrackMidi => self.open_control(control::pages::Kind::Track)?,
             Sheet::Buses => self.open_routing()?,
             Sheet::Project => self.open_project_page()?,
+            Sheet::Recording => self.open_recording()?,
             _ => {
                 self.action(Tab(Page::Tools(sheet.page())))?;
                 self.elastic.active = sheet == Sheet::Stretch;

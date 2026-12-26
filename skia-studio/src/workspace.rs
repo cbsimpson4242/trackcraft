@@ -44,6 +44,8 @@ mod roll;
 mod rows;
 #[path = "workspace/tabs.rs"]
 mod tabs;
+#[path = "workspace/takes.rs"]
+mod takes;
 
 const INK: u32 = 0x070708;
 const WELL: u32 = 0x0C0C0E;

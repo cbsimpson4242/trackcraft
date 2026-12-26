@@ -1631,6 +1631,7 @@ impl Studio {
             self.now.session.tracks.len() < session::MAX_TRACKS,
             "Track limit reached"
         );
+        ensure!(!self.recording(), commands::TAKING);
         self.midi_ready()?;
         self.pause()?;
         // Notes past a loop point would land away from what was heard.
@@ -1712,7 +1713,7 @@ impl Studio {
     }
 
     /// Whether a track listens to a message from an open port.
-    fn hears(&self, track: usize, slot: usize, m: LiveMidi) -> bool {
+    pub(super) fn hears(&self, track: usize, slot: usize, m: LiveMidi) -> bool {
         let port = self.control.ports.id_of(slot);
         let t = self.now.session.tracks.get(track);
         t.is_none_or(|t| t.lane.midi.input.hears(port, m.channel()))
@@ -1855,6 +1856,9 @@ impl Studio {
     /// A control outside of the screen sets a parameter. Moves of one control
     /// are one undo step.
     pub(super) fn param_moved(&mut self, owner: Owner, param: Param, v: f32) -> Result<()> {
+        if self.tape_move(owner, &param, v) {
+            return Ok(());
+        }
         if let (Owner::Track(i), true) = (owner, param.played()) {
             let setting = &mut self.midi.setting;
             setting.retain(|s| (s.0, &s.1) != (i, &param));
@@ -2083,8 +2087,13 @@ impl Studio {
                 }
             }
             let mine = self.hears(self.now.track, slot, message);
-            if self.live.running && self.hears(self.live_listener(), slot, message) {
-                self.live_midi(at, message);
+            if self.live.running {
+                self.live_midi(at, message, slot);
+            }
+            // Whatever goes nowhere else may be wanted afterwards.
+            let idle = self.live.take.is_none() && self.live.dub.is_none();
+            if self.midi.take.is_none() && idle {
+                self.tape_midi(at, message, slot);
             }
             if self.midi.monitor && mine {
                 self.control.external.thru(self.now.track, message);
@@ -2099,7 +2108,7 @@ impl Studio {
                     }
                 }
             }
-            if self.live.running {
+            if self.live.running || self.recording() {
                 continue;
             }
             if let Some(take) = self.midi.take.as_mut().filter(|_| mine) {

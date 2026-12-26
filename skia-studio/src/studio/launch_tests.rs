@@ -4,7 +4,7 @@
 use super::launch::{Key, Now, Part};
 use super::*;
 use crate::session::{Beat, LiveMidi, MidiInput};
-use audio::simulated::{Input, Output};
+use audio::simulated::{Mouth, Output};
 use session::{
     launcher::{After, Mode, Quantum},
     Instrument, Track,
@@ -65,10 +65,14 @@ struct Rig {
     began: Instant,
     played: u64,
     heard: Vec<f32>,
-    mic: Option<(Input, u64)>,
+    mic: Option<(Mouth, u64)>,
+    _takes: tempfile::TempDir,
 }
 impl Rig {
     fn new(mut app: Studio) -> Result<Self> {
+        let takes = tempfile::tempdir()?;
+        app.shelf.root = Some(takes.path().into());
+        app.tape.room = Some((RATE, 2, vec![]));
         let s = &app.now.session;
         let (p, out) = Playback::simulated(s, app.cursor, app.looping, RATE)?;
         app.live.base = Some(s.clone());
@@ -83,6 +87,7 @@ impl Rig {
             played: 0,
             heard: vec![],
             mic: None,
+            _takes: takes,
         })
     }
     fn time(&self, frame: u64) -> Instant {
@@ -97,14 +102,25 @@ impl Rig {
                 // The input delivers what was played during the last block.
                 let first = self.played.saturating_sub(BLOCK).max(*from);
                 let data: Vec<f32> = (first..self.played).flat_map(|n| [sung(n); 2]).collect();
-                mic.record(&data, at);
-                mic.settle();
+                mic.hear(&data, 2, 0, at);
+                let until = Instant::now() + Duration::from_secs(20);
+                while self.app.tape_waits() > 0 {
+                    assert!(Instant::now() < until, "the take writer never caught up");
+                    std::thread::yield_now();
+                }
             }
             self.heard.extend(self.out.play(BLOCK as usize, at));
             self.played += BLOCK;
             self.app.live.moment = Some(at);
             self.app.tick()?;
         }
+        Ok(())
+    }
+    /// Record into an empty slot, from an input that opens now.
+    fn sing(&mut self, i: usize, j: usize, from: u64) -> Result<()> {
+        self.app.take_begin(i, j)?;
+        let room = self.app.tape.room.as_mut().unwrap();
+        self.mic = Some((room.2.pop().unwrap(), from));
         Ok(())
     }
     /// Refresh until background work is done, without letting time pass.
@@ -617,7 +633,7 @@ fn notes_recorded_into_a_slot_loop_from_the_next_frame() -> Result<()> {
         } else {
             LiveMidi::Off { channel, key }
         };
-        rig.app.live_midi(at, message);
+        rig.app.live_midi(at, message, 0);
     };
     // Too early to count, a little early for the first beat, on the second
     // beat, and one held over the end.
@@ -678,9 +694,7 @@ fn audio_recorded_into_a_slot_loops_in_place_without_a_gap() -> Result<()> {
         rig.run(10_240)?;
         // The input opens some time after playback began.
         let dir = tempfile::tempdir()?;
-        let (take, mic) = audio::Recording::simulated(dir.path(), RATE)?;
-        rig.mic = Some((mic, rig.played));
-        rig.app.take_audio(1, 2, take)?;
+        rig.sing(1, 2, rig.played)?;
         rig.out.settle();
         rig.run(150_016)?;
         assert_eq!(rig.state(1, 2), Now::Recording);
@@ -728,10 +742,7 @@ fn a_take_ends_for_another_clip_or_with_the_transport() -> Result<()> {
     let mut app = studio()?;
     app.arm(0)?;
     let mut rig = Rig::new(app)?;
-    let dir = tempfile::tempdir()?;
-    let (take, mic) = audio::Recording::simulated(dir.path(), RATE)?;
-    rig.mic = Some((mic, 0));
-    rig.app.take_audio(0, 3, take)?;
+    rig.sing(0, 3, 0)?;
     rig.out.settle();
     rig.run(150_016)?;
     rig.app.action(Grid(Part::Play(0, 0)))?;
@@ -753,9 +764,7 @@ fn a_take_ends_for_another_clip_or_with_the_transport() -> Result<()> {
     app.arm(1)?;
     app.now.track = 1;
     let mut rig = Rig::new(app)?;
-    let (take, mic) = audio::Recording::simulated(dir.path(), RATE)?;
-    rig.mic = Some((mic, 0));
-    rig.app.take_audio(1, 0, take)?;
+    rig.sing(1, 0, 0)?;
     rig.run(230_400)?;
     rig.mic = None;
     rig.app.action(Play)?;
@@ -768,8 +777,7 @@ fn a_take_ends_for_another_clip_or_with_the_transport() -> Result<()> {
     let mut app = studio()?;
     app.arm(1)?;
     let mut rig = Rig::new(app)?;
-    let (take, _mic) = audio::Recording::simulated(dir.path(), RATE)?;
-    rig.app.take_audio(1, 0, take)?;
+    rig.sing(1, 0, 0)?;
     rig.app.take_finish(true)?;
     assert!(rig.app.live.take.is_none() && rig.app.undo.is_empty());
     rig.run(200_192)?;
@@ -800,10 +808,10 @@ fn overdubbed_notes_join_the_clip_as_it_goes_round() -> Result<()> {
             velocity: 90,
         };
         rig.run(from)?;
-        rig.app.live_midi(rig.time(from), on);
+        rig.app.live_midi(rig.time(from), on, 0);
         rig.run(to)?;
         let off = LiveMidi::Off { channel: 0, key };
-        rig.app.live_midi(rig.time(to), off);
+        rig.app.live_midi(rig.time(to), off, 0);
         rig.run(to + 2_048)
     };
     // On the second beat, on the third beat a cycle later, and one that is
@@ -1082,10 +1090,11 @@ fn strike(rig: &mut Rig, key: u8, from: u64, to: u64) -> Result<()> {
             key,
             velocity: 90,
         },
+        0,
     );
     rig.run(to)?;
     rig.app
-        .live_midi(rig.time(to), LiveMidi::Off { channel, key });
+        .live_midi(rig.time(to), LiveMidi::Off { channel, key }, 0);
     rig.run(to + 2_048)
 }
 fn power(x: &[f32]) -> f32 {
