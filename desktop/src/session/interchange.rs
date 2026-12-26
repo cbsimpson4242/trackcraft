@@ -71,7 +71,8 @@ fn nearest_hue(rgb: u32) -> u8 {
 /// Largest text of a project, unpacked.
 const MAX_TEXT: u64 = 256 << 20;
 /// Largest state of one device. A patch may hold recordings.
-const MAX_STATE: u64 = 2 * MAX_HEADER;
+/// Text around the longest state of a plug-in.
+const MAX_STATE: u64 = 1 << 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fate {
@@ -265,7 +266,13 @@ pub fn open(path: &Path, progress: &Progress) -> Result<Imported> {
         Kind::Live => als::read,
         Kind::Folder => folder::read,
     };
-    let (session, title) = read(path, progress, &mut report)?;
+    let (mut session, title) = read(path, progress, &mut report)?;
+    // Nothing that a file names is run. The user picks each plug-in and
+    // approves it on this computer.
+    for name in session.hold_plugins() {
+        report.rough(song::waits(&name));
+    }
+    session.settle_plugins();
     report.contents(&session);
     let title = match title.trim() {
         "" => decode::stem(path),

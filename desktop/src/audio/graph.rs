@@ -6,9 +6,10 @@
 //! - A track waits for nobody. Its clips, notes, instrument, devices and
 //!   inserts are one unit, and so are the modulators of all of these, down to
 //!   those of single voices. A modular patch that listens to another track, a
-//!   follower that does, and devices with a sidechain hear the block before
-//!   this one, which is copied to them before the units start or after they
-//!   are done. So they line up in the same way for any number of threads, and
+//!   follower that does, and devices and plug-ins with a sidechain hear the
+//!   block before this one, which is copied to them before the units start or
+//!   after they are done. So is what a plug-in instrument gives to tracks of
+//!   their own. So they line up in the same way for any number of threads, and
 //!   with one.
 //! - The numbered groups add up the tracks in them, and turn down the ducked.
 //! - A track with a sidechain key gets its dynamics after the key is finished.
@@ -154,6 +155,7 @@ impl Graph {
         self.open_end();
         patching::feed(&mut self.sources, &self.mixer, self.router.as_ref());
         self.overhear();
+        hosted::pass_outs(&mut self.sources);
         let Self {
             pool: Some(pool),
             plan,
@@ -280,6 +282,8 @@ impl Graph {
         let out = &mut out[..frames];
         if let Some(router) = router {
             router.pass_keys(sources, frames);
+            router.pass_ears(sources, frames);
+            router.trouble()?;
             out.fill([0.; 2]);
             for j in (0..router.len()).filter(|&j| router.direct(j)) {
                 add(out, router.stem(j));

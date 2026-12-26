@@ -12,19 +12,21 @@
 //! approval list, written by [`Plugin::approve`] after an explicit user action,
 //! holds that path and the binary is unchanged since then.
 //!
-//! Instruments receive sample-accurate notes on one channel. Their mono or stereo
-//! main output is heard and further outputs are discarded.
+//! Plugins run at 48 kHz, the rate of the whole engine, in blocks of 1 to 256
+//! frames, whatever the audio device does: its rate is made from the finished
+//! mix. Notes, controllers and automated parameters arrive on their frame. An
+//! instrument may have further outputs, and any plugin another input to listen
+//! with. Buses wider than stereo are folded, see `helper::fold`.
+//!
+//! There are two ways to run one. An export or a check opens a process of its
+//! own, waits for every block and stops with an error. Playback shares one
+//! process per instance between the mixes that follow each other, and never
+//! waits long for it; see `live.rs`.
 //!
 //! Notes with curves are followed while they are held, as note expressions, or
 //! as channels of their own in a plugin that takes MIDI or maps it.
 //!
-//! Limits: 48 kHz, blocks of 1 to 256 frames, stereo main output, and for effects
-//! a stereo main input. There are no MIDI controllers or sidechain feeds. Automated parameters arrive with their frame within the
-//! block, at most sixteen frames apart while they move.
-//! [`Plugin::edit`] shows a plugin's own editor in an X11 window that belongs to
-//! another child. Floating CLAP editors and display scaling are not supported.
-//! Latency is reported but not compensated, tails end with the arrangement, at
-//! most 256 parameters are listed and plugin state is limited to 1 MiB.
+//! System-exclusive messages, MIDI 2 and 64-bit audio are not supported.
 use super::{
     automation::{Dial, Line, Visit},
     notes::Touch,
@@ -37,11 +39,12 @@ use std::{
     fs,
     io::{ErrorKind, Read, Write},
     os::{
-        fd::OwnedFd,
+        fd::{AsRawFd, OwnedFd},
         unix::{fs::MetadataExt, net::UnixStream, process::CommandExt},
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex, MutexGuard},
     thread,
     time::{Duration, Instant},
 };
@@ -49,24 +52,45 @@ use std::{
 mod clap;
 mod editor;
 mod helper;
-mod spread;
+#[allow(dead_code)] // Classic plays instances but shows nothing of them.
+pub mod live;
 #[cfg(test)]
-mod tests;
+mod live_tests;
+pub mod presets;
+mod spread;
+mod stage;
+mod state;
+#[cfg(test)]
+pub(crate) mod studio_tests;
+#[cfg(test)]
+pub(crate) mod tests;
 mod vst3;
+mod wire;
+#[allow(unused_imports)]
+pub use editor::Place;
+#[allow(unused_imports)] // Classic does not listen to plugins.
+pub use helper::News;
+#[allow(unused_imports)]
+pub use state::{State, Store};
+#[allow(unused_imports)]
+pub use wire::{Midi, Opened, Output, Wanted};
 
 /// Hidden argument that turns the executable into a plugin child process.
 const HELPER: &str = "--trackcraft-plugin-helper";
 const MAX_FRAMES: usize = 256;
-const MAX_PARAMS: usize = 256;
-const MAX_STATE: usize = 1 << 20;
-const MAX_MESSAGE: usize = 4 << 20;
+/// Beyond what any plugin has, so that a broken one cannot exhaust the memory.
+const MAX_PARAMS: usize = 1 << 16;
+const MAX_STATE: usize = 1 << 30;
+const MAX_MESSAGE: usize = MAX_STATE + (64 << 20);
+/// Curves on the parameters of one instance.
+const MAX_DIALS: usize = 4096;
 const MAX_CLASSES: usize = 64;
 /// Note events in one block.
 const MAX_NOTES: usize = 4096;
 /// Movements of notes in one block.
 const MAX_TOUCHES: usize = 16384;
 /// Parameter changes in one block.
-const MAX_CHANGES: usize = MAX_PARAMS * MAX_FRAMES;
+const MAX_CHANGES: usize = MAX_DIALS * MAX_FRAMES;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 20 });
 const BLOCK_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -80,7 +104,7 @@ pub fn run_helper() -> bool {
 }
 
 /// One adjustable parameter. CLAP values are plain, VST3 values normalized.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Param {
     pub id: u32,
@@ -93,10 +117,56 @@ pub struct Param {
     /// The value contained in the saved state. Only a differing `value` is sent.
     pub base: f64,
     pub value: f64,
+    /// Switches the plugin off by its own means.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub bypass: bool,
+    /// What the plugin groups it under.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub group: String,
+}
+fn plain<T: Default + PartialEq>(x: &T) -> bool {
+    *x == T::default()
+}
+
+/// What a side-chain input listens to, before or behind its fader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tap {
+    pub key: super::routing::Key,
+    pub pre: bool,
+}
+
+/// The number of an instance. One that was only lent, to a plug-in whose file
+/// says none, is for the running program alone: the file stays as it was.
+#[derive(Clone, Copy, Debug, Default)]
+struct Uid {
+    n: u64,
+    lent: bool,
+}
+impl Uid {
+    fn unstored(&self) -> bool {
+        self.n == 0 || self.lent
+    }
+}
+impl PartialEq for Uid {
+    fn eq(&self, other: &Self) -> bool {
+        self.n == other.n || self.unstored() && other.unstored()
+    }
+}
+impl Serialize for Uid {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_u64(self.n)
+    }
+}
+impl<'de> Deserialize<'de> for Uid {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let n = u64::deserialize(d)?;
+        Ok(Self { n, lent: false })
+    }
 }
 
 /// Everything a session stores about an insert.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plugin {
     path: PathBuf,
@@ -105,16 +175,43 @@ pub struct Plugin {
     label: String,
     #[serde(default)]
     params: Vec<Param>,
-    /// Base64 of the plugin's own opaque state.
+    /// The plugin's own opaque state.
     #[serde(default)]
-    state: String,
+    state: State,
     /// Makes sound from notes. Left out of effects, so their documents are unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     instrument: bool,
     /// Pages of remote controls, where they are not the usual ones.
     #[serde(default, skip_serializing_if = "Book::is_empty")]
     pub remotes: Book,
+    /// Tells the instances of a project apart. Zero until it needs to be known.
+    #[serde(default, skip_serializing_if = "Uid::unstored")]
+    uid: Uid,
+    /// What it was found to have when it last ran.
+    #[serde(default, skip_serializing_if = "plain")]
+    has: Opened,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub key: Option<Tap>,
+    /// Where its editor was, and its scale in percent, if not the screen's own.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub window: Option<(i32, i32)>,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub scale: Option<u16>,
+    /// MIDI controllers it is sent, with their values at rest. 128 is channel
+    /// pressure, 129 the pitch bend and 130 the program.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub controls: Vec<(u8, u8)>,
+    /// Most seconds that it may ring on behind the end of the song.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub ring: u16,
+    /// It was on in the project that it came with, and is off only until its
+    /// file is approved on this computer.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub held: bool,
 }
+/// The usual limit for a tail, in seconds, and the longest one.
+const RING: u16 = 10;
+pub const MAX_RING: u16 = 60;
 
 #[derive(Serialize, Deserialize)]
 struct Class {
@@ -126,16 +223,12 @@ struct Class {
 struct OpenRequest {
     mark: Mark,
     id: String,
-    state: String,
     changes: Vec<(u32, f64)>,
     /// Needs a display; the plugin is told that it may show its editor.
     editor: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Snapshot {
-    params: Vec<Param>,
-    state: String,
+    /// The same, but for when it is asked to.
+    live: bool,
+    wanted: Wanted,
 }
 
 #[allow(dead_code)]
@@ -168,47 +261,176 @@ impl Plugin {
         state: &[u8],
         instrument: bool,
     ) -> Result<Self> {
-        let known = |p: &Param| {
-            [p.min, p.max, p.base, p.value]
-                .iter()
-                .all(|x| x.is_finite())
-                && p.min <= p.value
-                && p.value <= p.max
-                && p.min <= p.base
-                && p.base <= p.max
-        };
-        ensure!(
-            params.len() <= MAX_PARAMS && params.iter().all(known) && state.len() <= MAX_STATE,
-            "The plugin's settings are too large or damaged"
-        );
-        Ok(Self {
+        let p = Self {
             path,
             id,
             label,
             params,
-            state: encode(state),
+            state: State::new(state),
             instrument,
-            remotes: Book::default(),
-        })
-    }
-    /// The plugin's own opaque state.
-    pub fn state(&self) -> Result<Vec<u8>> {
-        decode(&self.state)
+            ring: RING,
+            ..Self::default()
+        };
+        ensure!(
+            p.valid() && state.len() <= MAX_STATE,
+            "The plugin's settings are too large or damaged"
+        );
+        Ok(p)
     }
     /// This plugin with the settings that `old` had, if both are the same one
     /// and `old` only waited for a file.
-    pub fn resuming(mut self, old: Option<&Self>) -> Self {
-        if let Some(old) = old.filter(|o| o.id == self.id && !o.approved()) {
-            self.state.clone_from(&old.state);
-            self.remotes.clone_from(&old.remotes);
-            for p in &mut self.params {
-                if let Some(o) = old.params.iter().find(|o| o.id == p.id) {
-                    p.base = o.base.clamp(p.min, p.max);
-                    p.value = o.value.clamp(p.min, p.max);
-                }
+    pub fn resuming(self, old: Option<&Self>) -> Self {
+        match old.filter(|o| o.id == self.id && !o.approved()) {
+            Some(old) => {
+                let mut new = old.clone();
+                new.found(&self);
+                new
+            }
+            None => self,
+        }
+    }
+    /// The file is somewhere else. What is approved there is another matter.
+    pub fn relocate(&mut self, path: PathBuf) {
+        self.path = path;
+    }
+    /// Without its state, which is kept elsewhere.
+    pub fn outline(&self) -> Self {
+        Self {
+            state: State::default(),
+            ..self.clone()
+        }
+    }
+    /// The settings of this outline around a state, with values as they are in
+    /// `read`, which says the same in words that every program knows.
+    pub fn with_state(self, read: &Self) -> Option<Self> {
+        let same = |(a, b): (&Param, &Param)| a.id == b.id;
+        let known = self.id == read.id
+            && self.instrument == read.instrument
+            && self.params.len() == read.params.len()
+            && self.params.iter().zip(&read.params).all(same);
+        if !known {
+            return None;
+        }
+        let mut new = Self {
+            state: read.state.clone(),
+            path: read.path.clone(),
+            ..self
+        };
+        for (p, r) in new.params.iter_mut().zip(&read.params) {
+            p.value = r.value.clamp(p.min, p.max);
+        }
+        new.valid().then_some(new)
+    }
+    /// Makes nothing but notes, for an instrument behind it.
+    pub fn plays_notes(&self) -> bool {
+        self.instrument && self.has.sends && self.has.silent
+    }
+    /// What it was found to have when it last ran.
+    pub fn has(&self) -> &Opened {
+        &self.has
+    }
+    pub fn uid(&self) -> u64 {
+        self.uid.n
+    }
+    /// Makes it an instance of its own, for a copy.
+    pub fn renew(&mut self) {
+        self.uid = Uid {
+            n: live::fresh(),
+            lent: false,
+        };
+    }
+    /// The same where nobody has asked for anything, as when an older project
+    /// is opened. Its file does not hear of it.
+    pub fn lend_uid(&mut self) {
+        if self.uid.unstored() {
+            self.uid = Uid {
+                n: live::fresh(),
+                lent: true,
+            };
+        } else {
+            self.renew();
+        }
+    }
+    pub fn latency(&self) -> u32 {
+        self.has.latency
+    }
+    /// Frames that it rings on for, as far as it may.
+    pub fn rings(&self) -> u64 {
+        let most = u64::from(self.ring) * u64::from(super::RATE);
+        u64::from(self.has.tail).min(most)
+    }
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+    pub(crate) fn state_mut(&mut self) -> &mut State {
+        &mut self.state
+    }
+    pub fn valid(&self) -> bool {
+        let known = |p: &Param| {
+            let finite = [p.min, p.max, p.base, p.value]
+                .iter()
+                .all(|x| x.is_finite());
+            finite && p.min <= p.value && p.value <= p.max && p.min <= p.base && p.base <= p.max
+        };
+        self.params.len() <= MAX_PARAMS
+            && self.params.iter().all(known)
+            && self.remotes.valid()
+            && self.has.latency <= super::RATE * 2
+            && self.scale.is_none_or(|s| (50..=800).contains(&s))
+            && self.ring <= MAX_RING
+            && self.controls.len() <= 131
+            && self.controls.iter().enumerate().all(|(i, c)| {
+                c.0 < 131 && c.1 < 128 && self.controls[..i].iter().all(|x| x.0 != c.0)
+            })
+    }
+    /// Whether an instance that runs as `old` only needs other settings to run
+    /// as this one.
+    pub fn alike(&self, old: &Self) -> bool {
+        (
+            self.uid(),
+            &self.path,
+            &self.id,
+            self.instrument,
+            self.key,
+            &self.controls,
+        ) == (
+            old.uid(),
+            &old.path,
+            &old.id,
+            old.instrument,
+            old.key,
+            &old.controls,
+        ) && self.has.latency == old.has.latency
+    }
+    /// Takes over the parameters as the plugin lists them now. The curves on
+    /// them stay where they are, by the plugin's own numbers.
+    pub fn learn(&mut self, params: Vec<Param>) {
+        self.params = params;
+    }
+    /// Takes over what an instance has saved.
+    pub fn absorb(&mut self, params: Vec<Param>, state: State) {
+        (self.params, self.state) = (params, state);
+    }
+    /// The same plugin is in this file here. The settings stay, and what it is
+    /// now known to have comes along.
+    pub fn found(&mut self, here: &Self) {
+        (self.path, self.label) = (here.path.clone(), here.label.clone());
+        (self.has, self.instrument) = (here.has.clone(), here.instrument);
+        let old = std::mem::replace(&mut self.params, here.params.clone());
+        for p in &mut self.params {
+            if let Some(o) = old.iter().find(|o| o.id == p.id) {
+                p.base = o.base.clamp(p.min, p.max);
+                p.value = o.value.clamp(p.min, p.max);
             }
         }
-        self
+        self.held = false;
+    }
+    pub fn note(&mut self, has: Opened) {
+        self.has = has;
+    }
+    /// The parameter that switches the plugin off, if it has one.
+    pub fn own_bypass(&self) -> Option<&Param> {
+        self.params.iter().find(|p| p.bypass)
     }
 
     /// Stores a parameter value for the next [`Host::open`]. Mirror it with
@@ -251,7 +473,7 @@ impl Plugin {
         Self::inspect(path, None, true)?
             .into_iter()
             .next()
-            .context("No stereo effect or instrument found")
+            .context("No effect or instrument found")
     }
 
     /// As [`Self::approve`], returning every usable plugin in the file.
@@ -292,8 +514,8 @@ impl Plugin {
         let mut host = Host::launch(self, true)?;
         host.show(&self.label)
             .with_context(|| format!("Cannot show the editor of {}", self.label))?;
-        host.link.request(helper::RUN, &[], None)?;
-        host.link.request(helper::DETACH, &[], OPEN_TIMEOUT)?;
+        host.link().request(helper::RUN, &[], None)?;
+        host.link().request(helper::DETACH, &[], OPEN_TIMEOUT)?;
         // The first block delivers the last edits to the sound. The second gives the
         // plugin the main thread, should it have asked for it.
         for _ in 0..2 {
@@ -303,11 +525,13 @@ impl Plugin {
             .map(|p| self.lend(p))
     }
 
-    /// Its own pages for another state of it.
+    /// Everything around the settings for another state of it.
     fn lend(&self, p: Plugin) -> Plugin {
         Plugin {
-            remotes: self.remotes.clone(),
-            ..p
+            params: p.params,
+            state: p.state,
+            has: p.has,
+            ..self.clone()
         }
     }
 
@@ -315,7 +539,7 @@ impl Plugin {
         let path = fs::canonicalize(path).context("Plugin not found")?;
         ensure!(path.to_str().is_some(), "The plugin path is not UTF-8");
         let mark = Mark::of(&path)?;
-        let mut link = Link::spawn()?;
+        let mut link = Link::spawn(None)?;
         let reply = link.request(helper::SCAN, &serde_json::to_vec(&mark)?, OPEN_TIMEOUT)?;
         let classes: Vec<Class> = serde_json::from_slice(reply)?;
         drop(link);
@@ -326,19 +550,23 @@ impl Plugin {
                 continue;
             }
             let test = || -> Result<Plugin> {
-                let mut host = Host::start(&OpenRequest {
-                    mark: mark.clone(),
-                    id: class.id.clone(),
-                    state: String::new(),
-                    changes: vec![],
-                    editor: false,
-                })?;
+                let mut host = Host::start(
+                    &OpenRequest {
+                        mark: mark.clone(),
+                        id: class.id.clone(),
+                        changes: vec![],
+                        editor: false,
+                        live: false,
+                        wanted: Wanted::default(),
+                    },
+                    &[],
+                )?;
                 host.process(&mut [0.; 2 * MAX_FRAMES])?;
                 host.snapshot(path.clone(), class.id.clone(), class.name.clone())
             };
             match test() {
                 Ok(p) => {
-                    found.push(p);
+                    found.push(Plugin { ring: RING, ..p });
                     if first {
                         break;
                     }
@@ -347,7 +575,7 @@ impl Plugin {
             }
         }
         if found.is_empty() {
-            return Err(problem.context("The file has no usable stereo effect or instrument"));
+            return Err(problem.context("The file has no usable effect or instrument"));
         }
         ensure!(
             Mark::of(&path)? == mark,
@@ -392,6 +620,13 @@ fn kind(path: &Path) -> Option<&str> {
     path.extension()?
         .to_str()
         .filter(|x| matches!(*x, "clap" | "vst3"))
+}
+
+/// Whether the user approved this very file before.
+#[allow(dead_code)] // Classic approves nothing.
+pub fn trusted(path: &Path) -> bool {
+    let mark = fs::canonicalize(path).map(|p| Mark::of(&p));
+    matches!((mark, approvals()), (Ok(Ok(mark)), Ok(all)) if all.contains(&mark))
 }
 
 /// The shared object behind a plugin path, found without loading anything.
@@ -521,15 +756,39 @@ fn update_approvals(edit: impl FnOnce(&mut Vec<Mark>)) -> Result<()> {
     Ok(())
 }
 
-/// A running plugin instance in its own process.
+/// What a block brings to a plugin besides its input and notes.
+#[derive(Clone, Copy, Default)]
+pub struct Feed<'a> {
+    pub midi: &'a [Midi],
+    /// As long as the block, or empty.
+    pub side: &'a [f32],
+}
+
+/// A plugin at one place of one mix. It has a process of its own, or takes
+/// turns on a shared one that plays; see `live.rs`.
 pub struct Host {
-    link: Link,
+    link: Option<Link>,
+    live: Option<live::Lease>,
     latency: u32,
     instrument: bool,
+    has: Opened,
     message: Vec<u8>,
     /// Timeline frame of the next block.
     frame: u64,
     dials: Vec<Dial>,
+    outs: usize,
+    /// What goes along with the next block.
+    place: Option<[u8; 42]>,
+    transport: Option<wire::Transport>,
+    sets: Vec<(u32, f64)>,
+    /// What came with the last one.
+    back: wire::Received,
+    /// The input as late as the plugin's sound, for blocks that it misses.
+    dry: super::sound::Wait,
+    missed: bool,
+    /// Nothing has been played on this instance yet.
+    fresh: bool,
+    params: Vec<Param>,
 }
 
 #[allow(dead_code)]
@@ -538,26 +797,48 @@ impl Host {
     pub fn open(plugin: &Plugin) -> Result<Self> {
         Self::launch(plugin, false)
     }
+    /// For a mix. One that plays shares its instances with the mix before it
+    /// and goes on without those that fail; any other has its own.
+    pub(super) fn for_mix(plugin: &Plugin, outs: usize) -> Result<Self> {
+        let wanted = Wanted {
+            side: plugin.key.is_some(),
+            outs: outs.min(plugin.has.outs.len()) as u8,
+            offline: false,
+        };
+        if let Some(lease) = live::lease(plugin, wanted) {
+            let has = lease.has(plugin);
+            let fresh = lease.fresh;
+            return Ok(Self {
+                fresh,
+                params: plugin.params.clone(),
+                ..Self::with(None, Some(lease), has, wanted)
+            });
+        }
+        let offline = Wanted {
+            offline: true,
+            ..wanted
+        };
+        Ok(Self {
+            params: plugin.params.clone(),
+            ..Self::run(plugin, false, offline)?
+        })
+    }
+    /// Whether its first block starts from silence, rather than going on from
+    /// the mix before.
+    pub(super) fn fresh(&self) -> bool {
+        self.fresh
+    }
+    pub(super) fn has(&self) -> &Opened {
+        &self.has
+    }
 
     fn launch(plugin: &Plugin, editor: bool) -> Result<Self> {
-        let mark = plugin.check()?;
-        ensure!(
-            plugin.params.len() <= MAX_PARAMS && plugin.state.len() <= MAX_STATE.div_ceil(3) * 4,
-            "The saved plugin settings are too large"
-        );
-        let host = Self::start(&OpenRequest {
-            mark,
-            id: plugin.id.clone(),
-            state: plugin.state.clone(),
-            changes: plugin
-                .params
-                .iter()
-                .filter(|p| p.value != p.base)
-                .map(|p| (p.id, p.value))
-                .collect(),
-            editor,
-        })
-        .with_context(|| format!("Cannot open {}", plugin.label))?;
+        Self::run(plugin, editor, Wanted::default())
+    }
+    fn run(plugin: &Plugin, editor: bool, wanted: Wanted) -> Result<Self> {
+        let request = plugin.request(editor, false, wanted)?;
+        let host = Self::start(&request, plugin.state.bytes()?)
+            .with_context(|| format!("Cannot open {}", plugin.label))?;
         ensure!(
             host.instrument || !plugin.instrument,
             "{} is not an instrument",
@@ -566,43 +847,91 @@ impl Host {
         Ok(host)
     }
 
-    fn start(request: &OpenRequest) -> Result<Self> {
-        let mut link = Link::spawn()?;
-        let reply = link.request(helper::OPEN, &serde_json::to_vec(request)?, OPEN_TIMEOUT)?;
-        let (latency, instrument) = reply.split_at_checked(4).context("Invalid plugin reply")?;
-        let latency = u32::from_ne_bytes(latency.try_into()?);
-        let instrument = instrument == [1];
-        Ok(Self {
+    fn start(request: &OpenRequest, state: &[u8]) -> Result<Self> {
+        let mut link = Link::spawn(None)?;
+        let has = link.open(request, state)?;
+        Ok(Self::with(Some(link), None, has, request.wanted))
+    }
+    fn with(link: Option<Link>, live: Option<live::Lease>, has: Opened, wanted: Wanted) -> Self {
+        let latency = has.latency;
+        let late = if live.is_some() { latency as usize } else { 0 };
+        Self {
             link,
+            live,
             latency,
-            instrument,
-            message: Vec::with_capacity(MAX_FRAMES * 8 + 1024),
+            instrument: has.instrument,
+            has,
+            message: Vec::with_capacity(MAX_FRAMES * 24 + 4096),
             frame: 0,
             dials: vec![],
-        })
+            outs: wanted.outs.into(),
+            place: None,
+            transport: None,
+            sets: Vec::with_capacity(64),
+            back: wire::Received::default(),
+            dry: super::sound::Wait::new(late),
+            missed: false,
+            fresh: true,
+            params: vec![],
+        }
+    }
+    /// The connection of a process of its own.
+    fn link(&mut self) -> &mut Link {
+        self.link.as_mut().expect("a process of its own")
     }
 
     /// Put curves on the plugin's parameters. They follow the position given
     /// by [`Self::timing`] or [`Self::locate`].
     pub(super) fn bind(&mut self, lines: impl IntoIterator<Item = Line>, plugin: &Plugin) {
-        let dials = lines.into_iter().filter_map(|l| Dial::new(l, plugin));
-        self.dials.extend(dials);
-        self.dials.truncate(MAX_PARAMS);
-        self.message.reserve(self.dials.len() * MAX_FRAMES * 14);
+        self.params.clone_from(&plugin.params);
+        lines.into_iter().for_each(|l| self.bind_line(l));
+    }
+    pub(super) fn bind_line(&mut self, line: Line) {
+        if let Some(dial) = Dial::new(line, &self.params).filter(|_| self.dials.len() < MAX_DIALS) {
+            self.dials.push(dial);
+            self.message.reserve(MAX_FRAMES);
+        }
     }
     pub(super) fn visit(&mut self, f: Visit) {
         self.dials.iter_mut().for_each(|d| f(d.line()));
     }
 
     fn show(&mut self, title: &str) -> Result<()> {
-        self.link
+        self.link()
             .request(helper::EDIT, title.as_bytes(), OPEN_TIMEOUT)
             .map(drop)
     }
 
-    /// Delay in frames reported on opening. The host does not compensate it.
+    /// Delay in frames when this host was made. The mix makes up for it.
     pub fn latency(&self) -> u32 {
         self.latency
+    }
+    /// Frames that the plugin rings on for, as of its last block.
+    pub fn tail(&self) -> u32 {
+        match &self.live {
+            Some(lease) => lease.tail(),
+            None => self.has.tail.max(self.back.tail),
+        }
+    }
+    /// The plugin had nothing for the last block, and the track went on without.
+    pub fn lost(&self) -> bool {
+        self.missed
+    }
+    /// How many further outputs come back.
+    pub fn outs(&self) -> usize {
+        self.outs
+    }
+    /// Notes and controllers that the plugin sent in the last block.
+    pub fn heard(&self) -> &[Midi] {
+        &self.back.heard
+    }
+    /// Its first further outputs in the last block, stereo one after another.
+    pub fn further(&self) -> &[f32] {
+        &self.back.outs
+    }
+    /// Tells where the song repeats and whether it plays, from the next block on.
+    pub fn transport(&mut self, playing: bool, cycle: Option<((f64, f64), (f64, f64))>) {
+        self.transport = Some((playing, false, cycle));
     }
 
     /// Processes 1 to 256 interleaved stereo frames in place. On error `pcm` is
@@ -630,6 +959,17 @@ impl Host {
         events: &[(u16, u8, u8)],
         touches: &[Touch],
     ) -> Result<()> {
+        self.process_fed(pcm, events, touches, Feed::default())
+    }
+
+    /// The same with everything else that a plugin can hear.
+    pub fn process_fed(
+        &mut self,
+        pcm: &mut [f32],
+        events: &[(u16, u8, u8)],
+        touches: &[Touch],
+        feed: Feed<'_>,
+    ) -> Result<()> {
         ensure!(
             pcm.len().is_multiple_of(2) && (1..=MAX_FRAMES).contains(&(pcm.len() / 2)),
             "Plugin blocks must have 1 to 256 stereo frames"
@@ -647,33 +987,54 @@ impl Host {
                     && velocity < 128),
             "Invalid plugin note"
         );
-        // Layout: with curves, the number of parameter changes and each one's
-        // frame, id and value in time order. Then the number of events, the
-        // events in time order, and interleaved audio.
+        ensure!(
+            feed.side.is_empty() || feed.side.len() == pcm.len(),
+            "The side-chain must be as long as the block"
+        );
+        if let Some(lease) = &self.live {
+            if lease.wishes(&mut self.sets) {
+                // Curves come first, also over a value that was set by hand.
+                self.dials.iter_mut().for_each(Dial::renew);
+            }
+        }
+        // Layout: whatever goes along, and the operation it is for. Then, with
+        // curves, the number of parameter changes and each one's frame, id and
+        // value in time order. Then the number of events, the events in time
+        // order, and interleaved audio.
         let message = &mut self.message;
         message.clear();
         let frames = pcm.len() / 2;
-        // Whatever moves goes ahead of all that, before the operation it is
-        // meant for.
+        let also = wire::Also {
+            locate: self.place.as_ref().map(|p| &p[..]),
+            transport: self.transport.take(),
+            sets: std::mem::take(&mut self.sets),
+            midi: vec![],
+            side: None,
+            outs: self.outs,
+        };
+        also.write(message, feed.midi, Some(feed.side));
+        self.sets = also.sets;
+        self.sets.clear();
+        self.place = None;
+        // Whatever moves goes ahead of the operation it is meant for.
         let touches = &touches[..touches.len().min(MAX_TOUCHES)];
-        let touched = !touches.is_empty() && self.instrument;
-        if touched {
+        let inner = if self.dials.is_empty() {
+            helper::PROCESS
+        } else {
+            helper::AUTOMATE
+        };
+        if !touches.is_empty() && self.instrument {
+            message.push(helper::EXPRESS);
             message.extend((touches.len() as u32).to_ne_bytes());
             for t in touches {
                 message.extend(t.at.to_ne_bytes());
                 message.extend([t.key, t.lane as u8]);
                 message.extend(t.value.to_ne_bytes());
             }
-            message.push(if self.dials.is_empty() {
-                helper::PROCESS
-            } else {
-                helper::AUTOMATE
-            });
         }
-        let head = message.len();
-        let op = if self.dials.is_empty() {
-            helper::PROCESS
-        } else {
+        message.push(inner);
+        if !self.dials.is_empty() {
+            let head = message.len();
             message.extend([0; 4]);
             let mut count = 0u32;
             for at in 0..frames {
@@ -687,9 +1048,7 @@ impl Host {
                 }
             }
             message[head..head + 4].copy_from_slice(&count.to_ne_bytes());
-            helper::AUTOMATE
-        };
-        let op = if touched { helper::EXPRESS } else { op };
+        }
         self.frame += frames as u64;
         message.extend((events.len() as u32).to_ne_bytes());
         let mut add = |&(at, key, velocity): &(u16, u8, u8)| {
@@ -704,25 +1063,43 @@ impl Host {
             sorted.iter().for_each(&mut add);
         }
         message.extend(pcm.iter().flat_map(|x| x.to_ne_bytes()));
-        let reply = self.link.request(op, &self.message, BLOCK_TIMEOUT)?;
-        ensure!(
-            reply.len() == pcm.len() * 4,
-            "Plugin returned a partial block"
-        );
-        for (x, bytes) in pcm.iter_mut().zip(reply.chunks_exact(4)) {
-            *x = f32::from_ne_bytes(bytes.try_into().unwrap());
+        match (&mut self.link, &self.live) {
+            (Some(link), _) => {
+                let reply = link.request(helper::ALSO, &self.message, BLOCK_TIMEOUT)?;
+                self.back.read(reply, self.outs, pcm)
+            }
+            (_, Some(lease)) => {
+                let mut late = [0.; 2 * MAX_FRAMES];
+                let late = &mut late[..pcm.len()];
+                late.copy_from_slice(pcm);
+                self.dry.run(late);
+                let done = lease.block(&self.message, self.outs, pcm, &mut self.back);
+                if !done {
+                    // The track goes on without it: an effect lets its input
+                    // through, and an instrument is silent.
+                    if self.instrument {
+                        pcm.fill(0.);
+                    } else {
+                        pcm.copy_from_slice(late);
+                    }
+                    self.back.heard.clear();
+                    self.back.outs.clear();
+                    self.back.outs.resize(pcm.len() * self.outs, 0.);
+                }
+                if std::mem::replace(&mut self.missed, !done) && done {
+                    self.dials.iter_mut().for_each(Dial::renew);
+                }
+                Ok(())
+            }
+            _ => bail!("The plugin is not open"),
         }
-        Ok(())
     }
 
     /// Changes a parameter from the start of the next block.
     pub fn set(&mut self, id: u32, value: f64) -> Result<()> {
         ensure!(value.is_finite(), "Plugin parameters must be finite");
-        let mut data = id.to_ne_bytes().to_vec();
-        data.extend(value.to_ne_bytes());
-        self.link
-            .request(helper::SET, &data, BLOCK_TIMEOUT)
-            .map(drop)
+        self.sets.push((id, value));
+        Ok(())
     }
 
     /// Clears delay lines, releases every key and sets the musical position. Use at start, after a
@@ -731,11 +1108,22 @@ impl Host {
         ensure!(bpm.is_finite() && bpm > 0., "Invalid plugin tempo");
         self.frame = frame;
         self.dials.iter_mut().for_each(Dial::renew);
-        let mut data = frame.to_ne_bytes().to_vec();
-        data.extend(bpm.to_ne_bytes());
-        self.link
-            .request(helper::LOCATE, &data, BLOCK_TIMEOUT)
-            .map(drop)
+        self.stand(frame, bpm, (0, 0., 0, 4), true);
+        Ok(())
+    }
+    /// Notes the position for the next block. A reset that is still to come
+    /// does not get lost.
+    fn stand(&mut self, at: u64, bpm: f64, section: (u64, f64, u64, u8), reset: bool) {
+        let reset = reset || self.place.is_some_and(|p| p[41] != 0);
+        let (start, beats, bar, meter) = section;
+        let mut data = [0; 42];
+        data[..8].copy_from_slice(&at.to_ne_bytes());
+        data[8..16].copy_from_slice(&bpm.to_ne_bytes());
+        data[16..24].copy_from_slice(&start.to_ne_bytes());
+        data[24..32].copy_from_slice(&beats.to_ne_bytes());
+        data[32..40].copy_from_slice(&bar.to_ne_bytes());
+        (data[40], data[41]) = (meter, reset.into());
+        self.place = Some(data);
     }
 
     pub(super) fn timing(
@@ -759,40 +1147,76 @@ impl Host {
         if reset {
             self.dials.iter_mut().for_each(Dial::renew);
         }
-        let mut data = at.to_ne_bytes().to_vec();
-        data.extend((s.bpm as f64).to_ne_bytes());
-        data.extend(s.frame.to_ne_bytes());
-        data.extend(s.beats.to_ne_bytes());
-        data.extend((s.bar - 1).to_ne_bytes());
-        data.extend([s.meter, reset as u8]);
-        self.link
-            .request(helper::LOCATE, &data, BLOCK_TIMEOUT)
-            .map(drop)
+        self.stand(
+            at,
+            s.bpm as f64,
+            (s.frame, s.beats, s.bar - 1, s.meter),
+            reset,
+        );
+        Ok(())
     }
     fn snapshot(&mut self, path: PathBuf, id: String, label: String) -> Result<Plugin> {
-        let reply = self.link.request(helper::SNAPSHOT, &[], OPEN_TIMEOUT)?;
-        let Snapshot { params, state } = serde_json::from_slice(reply)?;
+        let has = self.has.clone();
+        let sets = std::mem::take(&mut self.sets);
+        let link = self.link();
+        for (id, value) in sets {
+            let mut data = id.to_ne_bytes().to_vec();
+            data.extend(value.to_ne_bytes());
+            link.request(helper::SET, &data, BLOCK_TIMEOUT)?;
+        }
+        let reply = link.request(helper::SNAPSHOT, &[], OPEN_TIMEOUT)?;
+        let (params, state): (Vec<Param>, _) = wire::read_state(reply)?;
         Ok(Plugin {
             path,
             id,
             label,
             params,
-            state,
-            instrument: self.instrument,
-            remotes: Book::default(),
+            state: State::new(state),
+            instrument: has.instrument,
+            has,
+            ..Plugin::default()
         })
+    }
+}
+impl Plugin {
+    fn request(&self, editor: bool, live: bool, wanted: Wanted) -> Result<OpenRequest> {
+        let mark = self.check()?;
+        ensure!(
+            self.params.len() <= MAX_PARAMS,
+            "The saved plugin settings are too large"
+        );
+        Ok(OpenRequest {
+            mark,
+            id: self.id.clone(),
+            changes: self.moved(),
+            editor,
+            live,
+            wanted,
+        })
+    }
+    /// Parameters that differ from the saved state.
+    fn moved(&self) -> Vec<(u32, f64)> {
+        let moved = self.params.iter().filter(|p| p.value != p.base);
+        moved.map(|p| (p.id, p.value)).collect()
     }
 }
 
 /// Parent side of the child connection. The first failure ends the child.
 struct Link {
-    child: Child,
+    /// Shared with whoever may have to end it from another thread.
+    child: Arc<Mutex<Child>>,
     socket: UnixStream,
+    /// The reply as far as it has arrived, behind its head.
     reply: Vec<u8>,
+    have: usize,
     failed: bool,
 }
+fn locked<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 impl Link {
-    fn spawn() -> Result<Self> {
+    /// `second` is another connection that the child is to have.
+    fn spawn(second: Option<&UnixStream>) -> Result<Self> {
         let (socket, other) = UnixStream::pair()?;
         let exe = std::env::current_exe().context("Cannot locate TrackCraft")?;
         let mut command = Command::new(exe);
@@ -811,6 +1235,21 @@ impl Link {
                 None => command.env_remove("DISPLAY"),
             };
         }
+        if let Some(second) = second {
+            extern "C" {
+                fn fcntl(fd: i32, command: i32, ...) -> i32;
+            }
+            const SET_FLAGS: i32 = 2;
+            let fd = second.as_raw_fd();
+            command.env(helper::SECOND, fd.to_string());
+            // Closed in every other child, so only this one holds it.
+            unsafe {
+                command.pre_exec(move || match fcntl(fd, SET_FLAGS, 0) {
+                    -1 => Err(std::io::Error::last_os_error()),
+                    _ => Ok(()),
+                });
+            }
+        }
         // A plugin's console output cannot reach the protocol on descriptor 0.
         let child = command
             .stdin(Stdio::from(OwnedFd::from(other)))
@@ -820,11 +1259,17 @@ impl Link {
             .spawn()
             .context("Cannot start the plugin process")?;
         Ok(Self {
-            child,
+            child: Arc::new(Mutex::new(child)),
             socket,
             reply: vec![],
+            have: 0,
             failed: false,
         })
+    }
+    fn open(&mut self, request: &OpenRequest, state: &[u8]) -> Result<Opened> {
+        let data = wire::with_state(request, state)?;
+        let reply = self.request(helper::OPEN, &data, OPEN_TIMEOUT)?;
+        Ok(serde_json::from_slice(reply)?)
     }
 
     /// Without a limit, waits for the reply for as long as the child lives.
@@ -847,27 +1292,60 @@ impl Link {
     }
 
     fn exchange(&mut self, op: u8, data: &[u8], limit: Option<Duration>) -> Result<()> {
-        let end = Instant::now() + limit.unwrap_or(BLOCK_TIMEOUT);
+        self.ask(op, data, limit.unwrap_or(BLOCK_TIMEOUT))?;
+        ensure!(self.answer(limit)?, late());
+        self.finish()
+    }
+    /// Sends a request. The limit is for each piece of a long one.
+    fn ask(&mut self, op: u8, data: &[u8], limit: Duration) -> Result<()> {
         ensure!(data.len() <= MAX_MESSAGE, "Plugin request is too large");
         let mut head = [op, 0, 0, 0, 0];
         head[1..].copy_from_slice(&(data.len() as u32).to_ne_bytes());
-        self.write(&head, end)?;
-        self.write(data, end)?;
-        self.read(5, limit.map(|_| end))?;
-        let end = limit.map_or_else(|| Instant::now() + BLOCK_TIMEOUT, |_| end);
+        self.write(&head, limit)?;
+        self.write(data, limit)
+    }
+    /// Goes on reading a reply until it is complete, for so long without any
+    /// progress. False if there is more to come.
+    fn answer(&mut self, limit: Option<Duration>) -> Result<bool> {
+        loop {
+            let size = match self.reply.get(1..5).filter(|_| self.have >= 5) {
+                Some(size) => 5 + u32::from_ne_bytes(size.try_into().unwrap()) as usize,
+                None => 5,
+            };
+            ensure!(size <= MAX_MESSAGE + 5, "Plugin reply is too large");
+            if self.have >= 5 && self.have == size {
+                return Ok(true);
+            }
+            // Large ones grow as they arrive, whatever their head claims.
+            let room = size.min(self.have + (1 << 20));
+            if self.reply.len() < room {
+                self.reply.resize(room, 0);
+            }
+            self.socket.set_read_timeout(limit)?;
+            match self.socket.read(&mut self.reply[self.have..room]) {
+                Ok(0) => return Err(self.died()),
+                Ok(n) => self.have += n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(false),
+                Err(_) => return Err(self.died()),
+            }
+        }
+    }
+    /// Takes the head off a complete reply.
+    fn finish(&mut self) -> Result<()> {
         let status = self.reply[0];
-        let size = u32::from_ne_bytes(self.reply[1..5].try_into().unwrap()) as usize;
-        ensure!(size <= MAX_MESSAGE, "Plugin reply is too large");
-        self.read(size, Some(end))?;
+        let size = std::mem::take(&mut self.have) - 5;
+        self.reply.copy_within(5..5 + size, 0);
+        self.reply.truncate(size);
         if status != 0 {
             bail!("{}", String::from_utf8_lossy(&self.reply));
         }
         Ok(())
     }
 
-    fn write(&mut self, mut data: &[u8], end: Instant) -> Result<()> {
+    fn write(&mut self, mut data: &[u8], limit: Duration) -> Result<()> {
+        self.socket.set_write_timeout(Some(limit))?;
         while !data.is_empty() {
-            self.socket.set_write_timeout(Some(left(end)?))?;
             match self.socket.write(data) {
                 Ok(0) => return Err(self.died()),
                 Ok(n) => data = &data[n..],
@@ -879,26 +1357,10 @@ impl Link {
         Ok(())
     }
 
-    fn read(&mut self, size: usize, end: Option<Instant>) -> Result<()> {
-        self.reply.resize(size, 0);
-        let mut at = 0;
-        while at < size {
-            self.socket.set_read_timeout(end.map(left).transpose()?)?;
-            match self.socket.read(&mut self.reply[at..]) {
-                Ok(0) => return Err(self.died()),
-                Ok(n) => at += n,
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) if e.kind() == ErrorKind::WouldBlock => return Err(late()),
-                Err(_) => return Err(self.died()),
-            }
-        }
-        Ok(())
-    }
-
     fn wait(&mut self, limit: Duration) -> Option<std::process::ExitStatus> {
         let end = Instant::now() + limit;
         loop {
-            match self.child.try_wait() {
+            match locked(&self.child).try_wait() {
                 Ok(None) if Instant::now() < end => thread::sleep(Duration::from_millis(2)),
                 Ok(status) => return status,
                 Err(_) => return None,
@@ -914,15 +1376,7 @@ impl Link {
     }
 
     fn kill(&mut self) {
-        extern "C" {
-            fn kill(pid: i32, signal: i32) -> i32;
-        }
-        // Unreaped, so the id still belongs to our child and its group.
-        if let Ok(None) = self.child.try_wait() {
-            unsafe { kill(-(self.child.id() as i32), 9) };
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
+        end(&mut locked(&self.child));
     }
 }
 impl Drop for Link {
@@ -942,54 +1396,17 @@ impl Drop for Link {
     }
 }
 
-fn left(end: Instant) -> Result<Duration> {
-    end.checked_duration_since(Instant::now())
-        .filter(|d| !d.is_zero())
-        .ok_or_else(late)
+fn end(child: &mut Child) {
+    extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    // Unreaped, so the id still belongs to our child and its group.
+    if let Ok(None) = child.try_wait() {
+        unsafe { kill(-(child.id() as i32), 9) };
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 fn late() -> anyhow::Error {
     anyhow!("The plugin did not respond in time")
-}
-
-fn encode(data: &[u8]) -> String {
-    const SET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for c in data.chunks(3) {
-        let n = c
-            .iter()
-            .enumerate()
-            .fold(0, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
-        for i in 0..4 {
-            out.push(if i <= c.len() {
-                SET[(n >> (18 - 6 * i)) as usize & 63] as char
-            } else {
-                '='
-            });
-        }
-    }
-    out
-}
-
-fn decode(text: &str) -> Result<Vec<u8>> {
-    ensure!(text.len().is_multiple_of(4), "Damaged plugin state");
-    let text = text.trim_end_matches('=');
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let (mut bits, mut have) = (0u32, 0);
-    for b in text.bytes() {
-        let v = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => bail!("Damaged plugin state"),
-        };
-        bits = (bits << 6 | u32::from(v)) & 0xffffff;
-        have += 6;
-        if have >= 8 {
-            have -= 8;
-            out.push((bits >> have) as u8);
-        }
-    }
-    Ok(out)
 }

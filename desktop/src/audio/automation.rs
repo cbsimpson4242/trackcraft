@@ -303,6 +303,16 @@ pub enum Param {
         plugin: String,
         id: u32,
     },
+    /// The same of a plug-in among the sound devices, by the device's address.
+    Hosted {
+        module: u16,
+        id: u32,
+    },
+    /// The same of a plug-in ahead of the instrument, by its position.
+    Player {
+        at: u8,
+        id: u32,
+    },
     /// A controller of the instrument outside that plays the track's notes.
     Control(u8),
     /// A setting of a modulator of the track or bus.
@@ -370,6 +380,8 @@ enum Unit {
     Cents,
     Number,
     Whole,
+    /// Whatever the plug-in calls it: its instance and parameter.
+    Hosted(u64, u32),
 }
 /// Range, unit and taper of a parameter.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -485,6 +497,12 @@ impl Scale {
             Unit::Cents => format!("{:+.0} ct", v),
             Unit::Number => format!("{v:.3}"),
             Unit::Whole => format!("{v:.0}"),
+            Unit::Hosted(uid, id) => match plugins::live::text(uid, id, v) {
+                Some(text) => text,
+                None if r.steps == 1 => if norm >= 0.5 { "On" } else { "Off" }.into(),
+                None if r.steps > 0 => format!("{v:.0}"),
+                None => format!("{v:.3}"),
+            },
         }
     }
 }
@@ -503,12 +521,12 @@ impl Info {
     }
 }
 
-fn plugin_scale(p: &plugins::Param) -> Scale {
+fn plugin_scale(uid: u64, p: &plugins::Param) -> Scale {
     Scale::Own(Range {
         min: p.min,
         max: p.max,
         taper: Taper::Lin,
-        unit: Unit::Number,
+        unit: Unit::Hosted(uid, p.id),
         steps: p.steps,
     })
 }
@@ -733,6 +751,25 @@ fn sound_info(patch: &sound::Patch, word: &str, id: u16, kind: sound::Kind, k: u
         scale: Scale::Sound(spec),
     })
 }
+/// One parameter of a plug-in, in the group that the plug-in has it in.
+fn hosted_info(host: &plugins::Plugin, id: u32) -> Option<Info> {
+    let p = host.params().iter().find(|p| p.id == id)?;
+    Some(Info {
+        group: match p.group.trim_matches('/') {
+            "" => host.name(),
+            group => format!("{} {}", host.name(), group.replace('/', " ")),
+        },
+        name: p.name.clone(),
+        scale: plugin_scale(host.uid(), p),
+    })
+}
+fn module_host(p: &sound::Patch, id: u16) -> Option<&plugins::Plugin> {
+    p.module(p.index_of(id)?)?.hosted.as_deref()
+}
+fn module_host_mut(p: &mut sound::Patch, id: u16) -> Option<&mut plugins::Plugin> {
+    let at = p.index_of(id)?;
+    p.module_mut(at)?.hosted.as_deref_mut()
+}
 fn send_info(s: &Session, sends: &[routing::Send], bus: u16) -> Option<Info> {
     sends.iter().find(|x| x.bus == bus)?;
     Some(Info {
@@ -776,6 +813,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
                     kind,
                     param,
                 } => sound_info(&b.effects, "Effect", *module, *kind, *param),
+                Param::Hosted { module, id } => hosted_info(module_host(&b.effects, *module)?, *id),
                 Param::Macro(n) if *n < 4 => of("Effects", &format!("Macro {}", n + 1), PART),
                 _ => None,
             };
@@ -857,13 +895,18 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
             )
         }
         Param::Plugin { plugin, id } => {
-            let host = l.plugin.as_ref().filter(|p| p.id() == plugin)?;
-            let p = host.params().iter().find(|p| p.id == *id)?;
-            of(&host.name(), &p.name, plugin_scale(p))
+            hosted_info(l.plugin.as_ref().filter(|p| p.id() == plugin)?, *id)
         }
+        Param::Hosted { module, id } => hosted_info(module_host(&l.sound, *module)?, *id),
+        Param::Player { at, id } => hosted_info(&l.players.get(*at as usize)?.plugin, *id),
         Param::Control(cc) => {
             external(l, *cc)?;
-            of("External", &format!("CC {cc}"), CONTROL)
+            let group = if l.midi.output.is_some() {
+                "External"
+            } else {
+                "Controllers"
+            };
+            of(group, &control_name(*cc), CONTROL)
         }
         Param::Voice(place) => {
             patch(l)?;
@@ -927,6 +970,11 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
                 kind: m.kind,
                 param: k as u8,
             }));
+            let hosted = m.hosted.iter().flat_map(|h| h.params());
+            out.extend(hosted.map(|x| Param::Hosted {
+                module: m.id,
+                id: x.id,
+            }));
         }
         if !p.is_empty() {
             out.extend((0..4).map(Param::Macro));
@@ -974,15 +1022,19 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
                     zones.flat_map(|zone| Place::ALL.map(|place| Param::Zone { zone, place })),
                 );
             }
+            for (at, p) in l.players.iter().enumerate() {
+                out.extend(p.plugin.params().iter().map(|x| Param::Player {
+                    at: at as u8,
+                    id: x.id,
+                }));
+            }
             if let Some(p) = &l.plugin {
                 out.extend(p.params().iter().map(|x| Param::Plugin {
                     plugin: p.id().into(),
                     id: x.id,
                 }));
             }
-            if let Some(o) = &l.midi.output {
-                out.extend(o.controls.iter().map(|c| Param::Control(c.0)));
-            }
+            out.extend(controls(l).iter().map(|c| Param::Control(c.0)));
             for n in &l.modular.nodes {
                 out.extend((0..n.params.len()).map(|k| Param::Node {
                     node: n.id,
@@ -1039,6 +1091,10 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
         let plain = modulation::value(modulation::all(s, owner)?, param)?;
         return Some(scale.norm(*plain as f64));
     }
+    let hosted = |p: &plugins::Plugin, id: u32| {
+        let p = p.params().iter().find(|p| p.id == id)?;
+        Some(p.value)
+    };
     let sound = |p: &sound::Patch, id: u16, k: u8| {
         let m = p.module(p.index_of(id)?)?;
         m.params.get(k as usize).map(|v| *v as f64)
@@ -1057,6 +1113,7 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                 Param::Send(to) => send(&b.sends, *to)?,
                 Param::Sidechain(r) => response_of(&b.dynamics, *r) as f64,
                 Param::Module { module, param, .. } => sound(&b.effects, *module, *param)?,
+                Param::Hosted { module, id } => hosted(module_host(&b.effects, *module)?, *id)?,
                 Param::Macro(n) => b.effects.macros[*n as usize] as f64,
                 _ => return None,
             }
@@ -1110,10 +1167,9 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                         Place::Pan => z.pan.into(),
                     }
                 }
-                Param::Plugin { id, .. } => {
-                    let p = l.plugin.as_ref()?.params();
-                    p.iter().find(|p| p.id == *id)?.value
-                }
+                Param::Plugin { id, .. } => hosted(l.plugin.as_ref()?, *id)?,
+                Param::Hosted { module, id } => hosted(module_host(&l.sound, *module)?, *id)?,
+                Param::Player { at, id } => hosted(&l.players.get(*at as usize)?.plugin, *id)?,
                 Param::Control(cc) => external(l, *cc)?.1.into(),
                 Param::Voice(Place::Gain) => 1.,
                 Param::Voice(_) => 0.,
@@ -1197,6 +1253,9 @@ fn bus_slot<'a>(b: &'a mut routing::Bus, param: &Param) -> Option<Slot<'a>> {
         Param::Module { module, param, .. } => {
             return module_slot(&mut b.effects, *module, *param);
         }
+        Param::Hosted { module, id } => {
+            Slot::Plugin(module_host_mut(&mut b.effects, *module)?, *id)
+        }
         Param::Macro(n) => Slot::Single(b.effects.macros.get_mut(*n as usize)?),
         Param::Modulator { .. } | Param::Route { .. } => {
             return modulation::value_mut(&mut b.modulation, param).map(Slot::Single);
@@ -1262,17 +1321,38 @@ fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
             }
         }
         Param::Plugin { id, .. } => Slot::Plugin(l.plugin.as_mut()?, *id),
+        Param::Hosted { module, id } => Slot::Plugin(module_host_mut(&mut l.sound, *module)?, *id),
+        Param::Player { at, id } => Slot::Plugin(&mut l.players.get_mut(*at as usize)?.plugin, *id),
         Param::Control(cc) => {
-            let out = l.midi.output.as_mut()?;
-            let found = out.controls.iter_mut().find(|c| c.0 == *cc);
+            let all = match &mut l.midi.output {
+                Some(out) => &mut out.controls,
+                None => &mut l.plugin.as_mut()?.controls,
+            };
+            let found = all.iter_mut().find(|c| c.0 == *cc);
             Slot::Data(&mut found?.1)
         }
     })
 }
 
+/// The controllers that whatever plays the notes is sent.
+fn controls(l: &Lane) -> &[(u8, u8)] {
+    match (&l.midi.output, &l.plugin) {
+        (Some(out), _) => &out.controls,
+        (None, Some(p)) if p.instrument() => &p.controls,
+        _ => &[],
+    }
+}
 fn external(l: &Lane, cc: u8) -> Option<&(u8, u8)> {
-    let out = l.midi.output.as_ref()?;
-    out.controls.iter().find(|c| c.0 == cc)
+    controls(l).iter().find(|c| c.0 == cc)
+}
+/// Name of a controller, with those that are messages of their own.
+pub fn control_name(cc: u8) -> String {
+    match cc {
+        128 => "Channel pressure".into(),
+        129 => "Pitch bend".into(),
+        130 => "Program".into(),
+        cc => format!("CC {cc}"),
+    }
 }
 /// A controller has 128 steps.
 const CONTROL: Scale = Scale::Own(Range {
@@ -2896,15 +2976,17 @@ pub(super) struct Dial {
     sent: Option<f64>,
 }
 impl Dial {
-    pub fn new(line: Line, plugin: &plugins::Plugin) -> Option<Self> {
-        let Param::Plugin { id, .. } = line.param else {
+    pub fn new(line: Line, params: &[plugins::Param]) -> Option<Self> {
+        let (Param::Plugin { id, .. } | Param::Hosted { id, .. } | Param::Player { id, .. }) =
+            line.param
+        else {
             return None;
         };
-        let p = plugin.params().iter().find(|p| p.id == id)?;
+        let p = params.iter().find(|p| p.id == id)?;
         Some(Self {
             id,
             line,
-            scale: plugin_scale(p),
+            scale: plugin_scale(0, p),
             sent: None,
         })
     }

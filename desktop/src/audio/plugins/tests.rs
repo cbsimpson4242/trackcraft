@@ -13,7 +13,36 @@ fn helper_entry() {
     }
 }
 
-fn build(dir: &Path, kind: &str, flags: &[&str]) -> PathBuf {
+/// Compile one of the fixtures that need no options, or a single one.
+pub(super) fn compile(dir: &Path, source: &str, name: &str) -> PathBuf {
+    compile_with(dir, source, name, "-DPLAIN")
+}
+pub(crate) fn compile_with(dir: &Path, source: &str, name: &str, flag: &str) -> PathBuf {
+    let path = dir.join(name);
+    let output = if name.ends_with(".vst3") {
+        let code = path.join(format!("Contents/{}-linux", std::env::consts::ARCH));
+        fs::create_dir_all(&code).unwrap();
+        code.join("Plugin.so")
+    } else {
+        path.clone()
+    };
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/plugins")
+        .join(source);
+    let status = Command::new("cc")
+        .args(["-std=c11", "-O1", "-shared", "-fPIC", "-fvisibility=hidden"])
+        .args(["-D_DEFAULT_SOURCE", "-Wall", "-Werror"])
+        .args(["-Wno-unused-const-variable", "-Wno-unused-variable", flag])
+        .arg(source)
+        .arg("-o")
+        .arg(output)
+        .arg("-lm")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    fs::canonicalize(path).unwrap()
+}
+pub(super) fn build(dir: &Path, kind: &str, flags: &[&str]) -> PathBuf {
     let path = dir.join(format!("Gain.{kind}"));
     let output = if kind == "vst3" {
         let code = path.join(format!("Contents/{}-linux", std::env::consts::ARCH));
@@ -43,7 +72,7 @@ fn build(dir: &Path, kind: &str, flags: &[&str]) -> PathBuf {
     assert!(status.success());
     fs::canonicalize(path).unwrap()
 }
-fn setup() -> TempDir {
+pub(crate) fn setup() -> TempDir {
     let dir = tempdir().unwrap();
     use_config(&dir.path().join("config"));
     dir
@@ -115,7 +144,7 @@ fn hosts_parameters_and_state_for_both_formats() -> Result<()> {
         assert_eq!(pcm, scaled(&signal(64), 0.5));
 
         let mut damaged = folded.clone();
-        damaged.state = encode(&[1, 2, 3]);
+        damaged.state = State::new(&[1, 2, 3]);
         assert!(Host::open(&damaged).is_err());
     }
     Ok(())
@@ -502,7 +531,7 @@ fn helper_rejects_malformed_blocks() -> Result<()> {
     let good = message(1, &[note(1, 60, 1)], 2);
     let mut host = Host::open(&synth)?;
     assert_eq!(
-        host.link
+        host.link()
             .request(helper::PROCESS, &good, BLOCK_TIMEOUT)?
             .len(),
         16
@@ -520,7 +549,7 @@ fn helper_rejects_malformed_blocks() -> Result<()> {
     ] {
         let mut host = Host::open(plugin)?;
         let error = host
-            .link
+            .link()
             .request(helper::PROCESS, &bad, BLOCK_TIMEOUT)
             .unwrap_err();
         assert!(error.to_string().contains("Invalid"), "{error}");
@@ -537,7 +566,9 @@ fn helper_rejects_malformed_blocks() -> Result<()> {
         data
     };
     let good = changed(2, &[(0, 1.), (1, 2.)], 2);
-    let reply = host.link.request(helper::AUTOMATE, &good, BLOCK_TIMEOUT)?;
+    let reply = host
+        .link()
+        .request(helper::AUTOMATE, &good, BLOCK_TIMEOUT)?;
     assert_eq!(reply.len(), 16);
     for bad in [
         vec![],
@@ -549,7 +580,7 @@ fn helper_rejects_malformed_blocks() -> Result<()> {
     ] {
         let mut host = Host::open(&effect)?;
         let error = host
-            .link
+            .link()
             .request(helper::AUTOMATE, &bad, BLOCK_TIMEOUT)
             .unwrap_err();
         assert!(error.to_string().contains("Invalid"), "{error}");
@@ -595,6 +626,7 @@ fn candidates_are_sorted_unique_and_not_loaded() -> Result<()> {
 
 #[test]
 fn state_text_round_trips() {
+    use state::{decode, encode};
     for n in 0..70 {
         let data: Vec<u8> = (0..n).map(|i: u8| i.wrapping_mul(151)).collect();
         assert_eq!(decode(&encode(&data)).unwrap(), data);
@@ -797,11 +829,11 @@ fn curves_reach_plugins_on_their_frame() -> Result<()> {
 }
 
 /// A private X server, so that no window reaches the user's desktop.
-struct Screen(Child);
+pub(super) struct Screen(Child);
 impl Screen {
     /// `None`, with a note, on computers without Xvfb. The editor tests that need
     /// no window run everywhere.
-    fn open() -> Option<Self> {
+    pub(super) fn open() -> Option<Self> {
         let server = Command::new("Xvfb")
             .args(["-displayfd", "1", "-screen", "0", "1024x768x24"])
             // Without this it starts over when its last window closes, and
@@ -841,7 +873,7 @@ impl Drop for Screen {
 }
 
 const FORMATS: [(&str, &[&str]); 3] = [("clap", &[]), ("vst3", &[]), ("vst3", &["-DSINGLE"])];
-fn editable(dir: &TempDir, kind: &str, mode: u8, flags: &[&str]) -> Result<Plugin> {
+pub(super) fn editable(dir: &TempDir, kind: &str, mode: u8, flags: &[&str]) -> Result<Plugin> {
     let mode = format!("-DEDITOR={mode}");
     let flags = [&[mode.as_str()], flags].concat();
     Plugin::approve(&build(dir.path(), kind, &flags))
@@ -895,7 +927,7 @@ fn editing_starts_from_unsaved_parameters() -> Result<()> {
 
         let mut host = Host::launch(&plugin, true)?;
         host.show("")?;
-        host.link.request(helper::DETACH, &[], OPEN_TIMEOUT)?;
+        host.link().request(helper::DETACH, &[], OPEN_TIMEOUT)?;
         host.process(&mut [0.; 2])?;
         let edited = host.snapshot(plugin.path.clone(), plugin.id.clone(), plugin.name())?;
         assert_eq!(edited.params()[0].base, gain(&plugin, 0.5));
@@ -971,10 +1003,10 @@ fn an_open_editor_ends_with_its_connection() -> Result<()> {
         let plugin = editable(&dir, kind, 5, &[])?;
         let mut host = Host::launch(&plugin, true)?;
         host.show("Gain")?;
-        let end = Instant::now() + BLOCK_TIMEOUT;
-        host.link.write(&[helper::RUN, 0, 0, 0, 0], end)?;
+        host.link()
+            .write(&[helper::RUN, 0, 0, 0, 0], BLOCK_TIMEOUT)?;
         thread::sleep(Duration::from_millis(200));
-        assert!(host.link.child.try_wait()?.is_none());
+        assert!(locked(&host.link().child).try_wait()?.is_none());
         // Checks for an orderly exit, which includes the editor's teardown.
         drop(host);
     }
@@ -994,7 +1026,7 @@ fn editors_need_approval_a_display_and_an_editing_process() -> Result<()> {
         );
         for op in [helper::EDIT, helper::RUN] {
             let mut host = Host::open(&plugin)?;
-            let error = host.link.request(op, &[], BLOCK_TIMEOUT).unwrap_err();
+            let error = host.link().request(op, &[], BLOCK_TIMEOUT).unwrap_err();
             assert!(error.to_string().contains("editing"), "{error}");
         }
         plugin.revoke()?;

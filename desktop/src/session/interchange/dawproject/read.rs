@@ -193,6 +193,12 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         pieces: 0,
     }
     .build(song)?;
+    s.hosted_mut(&mut |p| {
+        let near = p.path().to_str().filter(|t| t.starts_with("~/"));
+        if let Some(path) = near.map(long) {
+            p.relocate(path);
+        }
+    });
     if !ours {
         (s.info.author, s.info.comments) = (about("Artist"), about("Comment"));
     }
@@ -646,7 +652,7 @@ impl<'a> Read<'a> {
                 let bases = extra.and_then(|x| Some(&x.tracks.get(&strip.key)?.bases));
                 let bases = bases.filter(|b| b.len() == params.len());
                 let mut list = vec![];
-                for (n, p) in params.iter().take(256).enumerate() {
+                for (n, p) in params.iter().enumerate() {
                     let get = |n: &str| p.number(n);
                     let (min, max) = (get("min").unwrap_or(0.), get("max").unwrap_or(1.));
                     let flag = p.flag("value").map_or(0., |b| f64::from(u8::from(b)));
@@ -670,6 +676,7 @@ impl<'a> Read<'a> {
                         steps: 0,
                         base,
                         value,
+                        ..Default::default()
                     });
                 }
                 let id = match vst {
@@ -682,8 +689,12 @@ impl<'a> Read<'a> {
                     PathBuf::from(format!("{}.{ext}", name.replace('/', "-")))
                 });
                 let keys = d.attr("deviceRole").is_some_and(|r| r == "instrument");
+                let own = extra.and_then(|x| x.tracks.get(&strip.key)?.own.clone());
                 match plugins::Plugin::received(path, id, name.clone(), list, &state, keys) {
-                    Ok(p) => What::Plugin(Box::new(p)),
+                    Ok(p) => {
+                        let exact = own.and_then(|own| own.with_state(&p));
+                        What::Plugin(Box::new(exact.unwrap_or(p)))
+                    }
                     Err(e) => {
                         self.report.lost(format!("Plug-in {name:?}: {e:#}"));
                         What::Unknown

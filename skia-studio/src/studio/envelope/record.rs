@@ -259,6 +259,19 @@ impl Studio {
         }
         self.write_tick();
     }
+    /// The same for one parameter, whose own hand let go elsewhere.
+    pub(in crate::studio) fn let_go_of(&mut self, owner: Owner, param: &Param) {
+        if self.envelope.mode != 1 {
+            return;
+        }
+        if let Some(pass) = &mut self.envelope.pass {
+            let mine = |h: &&mut Hand| h.owner == owner && h.param == *param;
+            for h in pass.hands.iter_mut().filter(mine) {
+                h.until = Some(Instant::now());
+            }
+        }
+        self.write_tick();
+    }
     /// Go on writing up to the place that is heard now.
     pub(in crate::studio) fn write_tick(&mut self) {
         if !self.armed() {

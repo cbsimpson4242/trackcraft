@@ -312,6 +312,7 @@ fn build(r: &mut Rows) {
     pages(r);
     controllers(r);
     keys(r);
+    hosted(r);
     focus(r);
     help(r);
     arrangement(r);
@@ -685,6 +686,9 @@ fn controllers(r: &mut Rows) {
     r.add("remote.previous-page", &[], "Previous remote page", "Put the eight knobs on the page before", Call(|a| a.remote_turn(-1))).when(devices);
     r.add("remote.next-device", &[], "Next remote device", "Put the eight knobs on the next device of the track", Call(|a| a.remote_device(1))).when(devices);
     r.add("remote.previous-device", &[], "Previous remote device", "Put the eight knobs on the device before", Call(|a| a.remote_device(-1))).when(devices);
+    r.add("control.learn-last", &["Ctrl+Alt+G"], "Learn last touched plug-in knob", "Bind the next knob that moves to the one last turned in a plug-in's own window", Call(Studio::learn_touched))
+        .when(|a| a.hosted_touched().is_none().then_some("Turn a knob in the window of a plug-in first")
+            .or_else(|| (!a.midi_ready_to_learn()).then_some("Choose a MIDI input on F4 first")));
     r.add("remote.take", &["Ctrl+Shift+R"], "Add focused control to remotes", "Put the control with the focus on a free knob of its device", Call(Studio::remote_take))
         .when(|a| recording_or_live(a).or_else(|| a.focused_parameter().is_none().then_some("Move the focus to a control with a parameter first")));
     r.add("control.learn", &["Ctrl+L"], "Learn focused control", "Bind the next knob that moves to the control with the focus", Call(Studio::learn_focused))
@@ -709,6 +713,23 @@ fn keys(r: &mut Rows) {
     r.add("keys.range-down", &[], "Piano keys range down", "Move the range of the piano panel down an octave", Call(|a| a.piano_range(-1, 0)));
     r.add("keys.range-wider", &[], "More piano keys", "Show one more octave on the piano panel", Call(|a| a.piano_range(0, 1)));
     r.add("keys.range-narrower", &[], "Fewer piano keys", "Show one octave less on the piano panel, with wider keys", Call(|a| a.piano_range(0, -1)));
+}
+#[rustfmt::skip]
+fn hosted(r: &mut Rows) {
+    use Run::Call;
+    fn tracks(a: &Studio) -> Option<&'static str> {
+        recording_or_live(a).or_else(|| a.now.session.tracks.is_empty().then_some(NO_TRACKS))
+    }
+    r.section("Plug-ins", Context::Global, 0);
+    r.add("plugin.page", &["Ctrl+Alt+X"], "Plug-in page", "Show the hosted plug-ins of the channel on the sound pages", Call(Studio::open_plugins)).when(|a| a.now.session.tracks.is_empty().then_some(NO_TRACKS));
+    r.add("plugin.add", &["Ctrl+Alt+Shift+X"], "Add plug-in", "Choose a CLAP or VST3 file for this track or bus", Call(Studio::add_plugin)).when(tracks);
+    r.add("plugin.window", &["Ctrl+Alt+W"], "Plug-in's own window", "Open or close the window of the plug-in on show", Call(Studio::plugin_window_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
+    r.add("plugin.reload", &["Ctrl+Alt+Shift+W"], "Reload plug-in", "Start the plug-in on show again with the settings of the project", Call(Studio::plugin_reload_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
+    r.add("plugin.next-preset", &["Ctrl+Alt+."], "Next plug-in preset", "Load the next preset that the plug-in on show offers", Call(|a| a.plugin_preset_now(1))).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
+    r.add("plugin.previous-preset", &["Ctrl+Alt+,"], "Previous plug-in preset", "Load the preset before", Call(|a| a.plugin_preset_now(-1))).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
+    r.add("plugin.outputs", &["Ctrl+Alt+T"], "Tracks for plug-in outputs", "Add a track for every further output of this track's plug-in instrument", Call(Studio::plugin_outputs)).when(|a| tracks(a).or_else(|| a.outputs_refusal()));
+    r.add("plugin.record", &["Ctrl+Alt+K"], "Record plug-in notes", "Note down what the plug-ins of this track play, or end it", Call(Studio::capture_notes)).when(|a| tracks(a).or_else(|| a.capture_refusal()));
+    r.add("plugin.mix", &["Ctrl+Alt+U"], "Effects on the whole mix", "Show the bus that everything goes through on its way to the master", Call(Studio::mix_effects)).when(tracks);
 }
 #[rustfmt::skip]
 fn focus(r: &mut Rows) {
@@ -1001,7 +1022,7 @@ fn recording(r: &mut Rows) {
     r.add("takes.next", &["Right"], "Next region", "Choose the following region of the comp", Call(|a| a.lanes_region(1))).repeats();
     r.add("takes.use", &["Enter", "Keypad Enter"], "Use take in this region", "Let the chosen take play in the chosen region", Call(Studio::lanes_use));
     r.add("takes.use-marked", &["Shift+Enter", "Shift+Keypad Enter"], "Use take over marked time", "Let the chosen take play in the marked time, or all through the clip", Call(Studio::lanes_use_marked));
-    r.add("takes.alone", &["A"], "Hear take alone", "Play the chosen take in place of the comp, or the comp again", Call(Studio::lanes_audition));
+    r.add("takes.alone", &["I"], "Hear take alone", "Play the chosen take in place of the comp, or the comp again", Call(Studio::lanes_audition));
     r.add("takes.split", &["X"], "Split region at playhead", "Cut the comp at the playhead, so that both sides can have a take", Call(Studio::lanes_split));
     r.add("takes.split-bars", &["B"], "Split takes at bars", "Cut the comp at every bar line", Call(Studio::lanes_bars));
     r.add("takes.split-onsets", &["O"], "Split takes at onsets", "Cut the comp where the chosen take has its notes or hits", Call(Studio::lanes_onsets));
@@ -1473,6 +1494,7 @@ fn page_controls(r: &mut Rows) {
                 3 => "MIDI page",
                 4 => "Launch page",
                 5 => "Mix page",
+                6 if s == Sheet::Hosted => "Plug-in pages",
                 6 => "Sound page",
                 8 => "Time page",
                 modulation::PAGE => "Modulator page",
@@ -1667,6 +1689,7 @@ impl Studio {
             4 => Sheet::Launch,
             5 if self.routes => Sheet::Buses,
             5 => Sheet::Mix,
+            6 if self.hosted_open() => Sheet::Hosted,
             6 => Sheet::Sound,
             8 => Sheet::Time,
             // Otherwise the canvas is on show, with a context of its own.
@@ -1971,6 +1994,7 @@ impl Studio {
                         .then_some("The chosen pad has no such control")
                 })
             }
+            (Sheet::Hosted, ..) => return self.hosted_missing(group, label),
             (Sheet::Stretch, "Sound", "Fill gaps" | "Formants") => {
                 use crate::session::stretch::Mode;
                 let slices = |c: &session::Clip| {
@@ -2113,6 +2137,7 @@ impl Studio {
             Sheet::Remotes => self.open_control(control::pages::Kind::Remote)?,
             Sheet::TrackMidi => self.open_control(control::pages::Kind::Track)?,
             Sheet::Buses => self.open_routing()?,
+            Sheet::Hosted => self.open_plugins()?,
             Sheet::Project => self.open_project_page()?,
             Sheet::Settings => self.open_settings()?,
             Sheet::Recording => self.open_recording()?,

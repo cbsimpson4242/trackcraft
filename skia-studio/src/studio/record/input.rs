@@ -27,6 +27,10 @@ impl Studio {
         if !t.takes_notes() {
             return self.input_name(t.lane.record.input);
         }
+        if let Some(k) = self.notes_from(i) {
+            let name = &self.now.session.tracks[k].lane.name;
+            return format!("Plug-ins of {name}");
+        }
         let from = &t.lane.midi.input;
         if from.off {
             return "No notes".into();
@@ -101,12 +105,75 @@ impl Studio {
         );
         Ok(())
     }
+    /// The track whose plug-ins' notes a track records, in place of a port's.
+    pub(in crate::studio) fn notes_from(&self, i: usize) -> Option<usize> {
+        let all = &self.now.session.tracks;
+        let t = all.get(i).filter(|t| t.takes_notes())?;
+        let Input::Track(id) = t.lane.record.input else {
+            return None;
+        };
+        all.iter().position(|t| id != 0 && t.lane.routing.id == id)
+    }
+    /// What the plug-ins of track `from` have sent, as track `i` hears it, with
+    /// performance frames.
+    pub(in crate::studio) fn sent_notes(
+        &self,
+        i: usize,
+        from: usize,
+        sent: &[audio::Sent],
+    ) -> Vec<(f64, LiveMidi)> {
+        let channel = self.now.session.tracks[i].lane.midi.input.channel;
+        let mut out: Vec<(f64, LiveMidi)> = vec![];
+        for s in sent.iter().filter(|s| s.track == from) {
+            session::midi_messages(s.data, |m| {
+                if channel.is_none_or(|c| c == m.channel() % 16) {
+                    out.push((s.frame as f64, m));
+                }
+            });
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out
+    }
     fn source_notes(&mut self, i: usize, d: i32) -> Result<()> {
-        // The page of the track's MIDI has the same choices.
-        let was = std::mem::replace(&mut self.now.track, i);
-        let done = self.track_tool(1, d);
-        self.now.track = was;
+        // Behind the ports come the tracks whose plug-ins send notes.
+        let sends = |t: &session::Track| {
+            let all = t.lane.hosted();
+            all.iter().any(|x| x.1 && x.2.has().sends)
+        };
+        let all = self.now.session.tracks.iter().enumerate();
+        let all = all.filter(|(k, t)| *k != i && sends(t));
+        let senders: Vec<usize> = all.map(|x| x.0).collect();
+        let place = senders.iter().position(|k| Some(*k) == self.notes_from(i));
+        let input = &self.now.session.tracks[i].lane.midi.input;
+        let first = input.port.is_none() && !input.off;
+        let (mut next, mut done) = (place.map(|p| p as i32 + d), Ok(()));
+        if place.is_none() && !(d < 0 && first) {
+            // The page of the track's MIDI has the same choices.
+            let was = std::mem::replace(&mut self.now.track, i);
+            done = self.track_tool(1, d);
+            self.now.track = was;
+            let input = &self.now.session.tracks[i].lane.midi.input;
+            if d > 0 && input.port.is_none() && !input.off {
+                next = Some(0);
+            }
+        } else if place.is_none() {
+            next = Some(senders.len() as i32 - 1);
+        }
         done?;
+        if let Some(next) = next.filter(|_| !senders.is_empty()) {
+            let to = usize::try_from(next)
+                .ok()
+                .and_then(|n| senders.get(n))
+                .copied();
+            self.arrange_mark("Input of the track", |s| {
+                let input = match to {
+                    Some(k) => Input::Track(s.track_id(k)?),
+                    None => Input::default(),
+                };
+                s.tracks[i].lane.record.input = input;
+                Ok(())
+            })?;
+        }
         self.status = format!(
             "{} records {}",
             self.now.session.tracks[i].lane.name,

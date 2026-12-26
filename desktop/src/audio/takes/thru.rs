@@ -42,6 +42,8 @@ pub struct Thru {
     stream: Option<Stream>,
     halt: Arc<AtomicBool>,
     failed: Arc<Stats>,
+    /// Tells its plug-in instances from those of the playback.
+    tenant: u64,
 }
 /// A project with one track on it that plays only what it is given.
 fn alone(s: &Session, track: usize) -> Result<Session> {
@@ -76,9 +78,14 @@ fn alone(s: &Session, track: usize) -> Result<Session> {
         ..Session::default()
     })
 }
-fn graph(s: &Session) -> Result<Box<Graph>> {
+/// Its plug-ins run as those of a playback do: each is waited for only so long,
+/// and goes on when the track around it changes. What they delay is heard late,
+/// and never moves the take.
+fn graph(s: &Session, tenant: u64) -> Result<Box<Graph>> {
+    let stage = plugins::live::Stage::enter(tenant);
     let mut g = Graph::new(s, 0, false)?;
-    g.sources[0].feed = Some(Box::new([[0.; 2]; BLOCK]));
+    drop(stage);
+    g.sources[0].outside = Some(Box::new([[0.; 2]; BLOCK]));
     Ok(Box::new(g))
 }
 impl Thru {
@@ -110,6 +117,7 @@ impl Thru {
         picks.sort_unstable();
         picks.dedup();
         ensure!(!picks.is_empty(), "Choose an input to listen to");
+        let tenant = plugins::live::fresh();
         let place = |c: usize| picks.iter().position(|p| *p == c).unwrap_or(0);
         let (mut known, mut gates, mut all) = (vec![], vec![], vec![]);
         for v in &voices {
@@ -118,7 +126,7 @@ impl Thru {
             let first = v.picks.first().copied().unwrap_or(0);
             let last = v.picks.last().copied().unwrap_or(0);
             all.push(Channel {
-                graph: graph(&own)?,
+                graph: graph(&own, tenant)?,
                 columns: [place(first), place(last)],
                 gate: gate.clone(),
                 level: 0.,
@@ -143,6 +151,7 @@ impl Thru {
             stream: None,
             halt,
             failed: Default::default(),
+            tenant,
         };
         Ok((thru, speaker))
     }
@@ -171,7 +180,7 @@ impl Thru {
             let same = own.tracks[0].lane == old.tracks[0].lane
                 && (own.bpm, own.meter, own.master) == (old.bpm, old.meter, old.master);
             if !same {
-                let _ = self.changes.send(News::Graph(i, graph(&own)?));
+                let _ = self.changes.send(News::Graph(i, graph(&own, self.tenant)?));
                 self.known[i] = own;
             }
         }
@@ -243,7 +252,7 @@ fn run(
             let mut mix = [[0f32; 2]; BLOCK];
             for c in &mut all {
                 let goal = if c.gate.load(Relaxed) { 1. } else { 0. };
-                if let Some(feed) = &mut c.graph.sources[0].feed {
+                if let Some(feed) = &mut c.graph.sources[0].outside {
                     for (i, y) in feed.iter_mut().enumerate() {
                         c.level += (goal - c.level).clamp(-1. / FADE, 1. / FADE);
                         *y = c.columns.map(|k| waiting[k][i] * c.level);

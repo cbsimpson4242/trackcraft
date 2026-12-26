@@ -71,6 +71,9 @@ pub struct Board {
     tap: Mutex<VecDeque<Launch>>,
     /// Notes for instruments outside.
     pub(super) midi: Mutex<VecDeque<midiout::Pulse>>,
+    /// What plug-ins sent, for a recording of it.
+    pub(super) heard: Mutex<VecDeque<hosted::Sent>>,
+    pub recording: AtomicBool,
 }
 impl Board {
     /// Pass on what the last block announced.
@@ -499,7 +502,8 @@ impl Graph {
     /// once every track is back.
     pub(super) fn open_end(&mut self) {
         let busy = self.sources.iter().any(|s| s.deck.busy());
-        if !busy && self.limit == self.end || self.sources.iter().any(|s| s.deck.lap.is_some()) {
+        let end = self.end + self.tail;
+        if !busy && self.limit == end || self.sources.iter().any(|s| s.deck.lap.is_some()) {
             return;
         }
         // Blocks may have been run past the end already to get buses in time.
@@ -513,7 +517,7 @@ impl Graph {
                 // Devices with a latency have it read some time before.
                 false => s.deck.turned(),
             })
-            .fold(self.end, u64::max)
+            .fold(end, u64::max)
             .max(at)
             .min(MAX_FRAMES);
         if limit != self.limit {
@@ -651,7 +655,7 @@ impl Graph {
             new.visit(&mut |l| automation::follow(l, &mut lines));
         }
         self.open_end();
-        self.limit > self.end
+        self.limit > self.end + self.tail
     }
 }
 
@@ -689,6 +693,9 @@ impl Source {
     /// Frames of media read before they are heard: the latency of a hosted
     /// plug-in and of the sound devices.
     pub(super) fn ahead(&self) -> u64 {
+        if self.feed.is_some() {
+            return 0;
+        }
         let host = self.host.as_ref().map_or(0, plugins::Host::latency);
         host as u64 + self.rack.ahead() as u64
     }
@@ -804,7 +811,9 @@ impl Source {
                     host.timing(at as u64, section, jump && first)?;
                 }
             }
-            self.input(at..end, buf, section, jump && first)?;
+            let begins = jump && first;
+            self.lead_in(at as u64, section, begins, lapped);
+            self.input(at..end, buf, section, begins)?;
             if !self.instrument {
                 self.effect(at as u64, buf, jump && first, lapped)?;
             }
@@ -874,24 +883,37 @@ impl Source {
             )?;
             at = to;
         }
-        if let Some(feed) = &self.feed {
-            let all = dst.iter_mut().zip(feed.as_flattened());
+        if let Some(outside) = &self.outside {
+            let all = dst.iter_mut().zip(outside.as_flattened());
             all.for_each(|(y, x)| *y += x);
+        }
+        if let Some(feed) = &mut self.feed {
+            feed.run(dst);
         }
         if let Some(notes) = &mut self.notes {
             notes.finish(end + shift);
         }
+        // Ahead of the note effects, whose settings it moves as well.
         self.sway((start + shift, end + shift), shift, &section, jump);
         if let Some(notes) = &mut self.notes {
+            for p in &mut self.players {
+                p.run(notes, (end - start) as usize)?;
+            }
             if let Some(tap) = &mut self.external {
                 tap.take(start + shift, end + shift, shift, notes);
             }
+            self.note_players(start + shift);
+            let notes = self.notes.as_mut().context("Missing notes")?;
             if self.instrument {
                 dst.fill(0.);
-                self.host
-                    .as_mut()
-                    .context("Missing instrument host")?
-                    .process_touched(dst, &notes.events, &notes.touches)?;
+                let midi = self.heard.take(start, end, &self.players);
+                let host = self.host.as_mut().context("Missing instrument host")?;
+                let feed = plugins::Feed { midi, side: &[] };
+                host.process_fed(dst, &notes.events, &notes.touches, feed)?;
+                if let Some(outs) = &mut self.outs {
+                    outs.take(host, dst.len() / 2);
+                }
+                self.heard.note(host, start + shift);
             } else if self.external.is_none() {
                 notes.render(dst);
             }
@@ -930,7 +952,7 @@ impl Source {
             self.rack.play(&notes.events);
         }
         self.rack.process(dst, start);
-        Ok(())
+        self.rack.trouble()
     }
 }
 

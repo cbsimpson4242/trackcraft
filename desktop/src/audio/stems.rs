@@ -45,7 +45,14 @@ pub fn render(
         .unwrap_or(Path::new("."));
     ensure!(!path.try_exists()?, "Choose a new stems folder");
     let plan = Plan::new(session, &opts)?;
-    let router = routing::Router::new(session, session.bpm)?;
+    // Only how the channels hang together. The mix itself has the devices.
+    let mut outline = session.clone();
+    outline.routing.buses.iter_mut().for_each(|b| {
+        if b.id != 0 {
+            b.effects = Default::default();
+        }
+    });
+    let router = routing::Router::new(&outline, session.bpm)?;
     // Every stem keeps its file open beside the source it plays from.
     allow_open_files();
     let stage = tempfile::tempdir_in(parent)?;

@@ -718,6 +718,45 @@ pub fn write_sequence_as(path: &Path, seq: &Sequence, zone: Option<Zone>) -> Res
     })
 }
 
+/// A message of three bytes, as a plug-in sends it.
+#[allow(dead_code)] // Classic records nothing from plug-ins.
+pub fn midi_messages([status, a, b]: [u8; 3], mut f: impl FnMut(LiveMidi)) {
+    let (channel, a, b) = (status & 15, a & 127, b & 127);
+    let message = match status >> 4 {
+        0x9 if b > 0 => LiveMidi::On {
+            channel,
+            key: a,
+            velocity: b,
+        },
+        0x8 | 0x9 => {
+            if let Some(lift) = LiveMidi::lift(channel, a, b).filter(|_| status >> 4 == 8) {
+                f(lift);
+            }
+            LiveMidi::Off { channel, key: a }
+        }
+        0xa => LiveMidi::Pressure {
+            channel,
+            key: Some(a),
+            value: b,
+        },
+        0xb => LiveMidi::Control {
+            channel,
+            control: a,
+            value: b,
+        },
+        0xd => LiveMidi::Pressure {
+            channel,
+            key: None,
+            value: a,
+        },
+        0xe => LiveMidi::Bend {
+            channel,
+            value: (i16::from(b) << 7 | i16::from(a)) - 8192,
+        },
+        _ => return,
+    };
+    f(message);
+}
 /// Channel messages as a file has them, from the bytes of a `Spreader`.
 pub(super) fn messages(bytes: &[u8]) -> Vec<TrackEventKind<'static>> {
     let mut parser = Raw::default();

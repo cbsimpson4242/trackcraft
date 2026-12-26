@@ -27,6 +27,13 @@ pub struct Written {
     pub purpose: Purpose,
     pub stamp: Option<Stamp>,
 }
+/// What to write, and where.
+#[derive(Clone)]
+struct Next {
+    path: PathBuf,
+    expect: Expect,
+    purpose: Purpose,
+}
 /// What belongs to one project and its file.
 #[derive(Default)]
 pub struct Keeping {
@@ -36,6 +43,10 @@ pub struct Keeping {
     pub(super) settled: bool,
     /// Saving was asked for again while it was going on.
     again: bool,
+    /// A file that is written as soon as every plug-in has handed over its
+    /// settings, and since when that is waited for.
+    next: Option<Next>,
+    since: Option<Instant>,
     /// The window closes as soon as background files are written.
     quitting: bool,
     /// Where saving is to fail.
@@ -55,8 +66,12 @@ impl Studio {
         self.bounce.is_some()
             || self.mastering_busy()
             || self.exchange_writing()
-            || self.job.is_some()
+            || self.writes()
             || self.mix.pending.is_some()
+    }
+    /// The project or a copy of it is being written, or will be in a moment.
+    pub(super) fn writes(&self) -> bool {
+        self.job.is_some() || self.keep.next.is_some()
     }
     /// Title of the window.
     pub fn window_title(&self) -> String {
@@ -66,7 +81,7 @@ impl Studio {
     /// Save over the project's file. One without a file gets a name first.
     pub fn save(&mut self) -> Result<()> {
         ensure!(!self.capturing(), "Stop recording first");
-        if self.job.is_some() {
+        if self.writes() {
             // Whatever changed meanwhile is saved right after.
             self.keep.again = true;
             return Ok(());
@@ -158,8 +173,49 @@ impl Studio {
         self.save_to(path, Expect::Nothing, true)
     }
     fn save_to(&mut self, path: PathBuf, expect: Expect, named: bool) -> Result<()> {
-        let (s, id) = (self.now.session.clone(), self.now.id);
         self.status = format!("Saving {}…", short(&path));
+        self.write_soon(Next {
+            path,
+            expect,
+            purpose: Purpose::Own { named },
+        });
+        Ok(())
+    }
+    /// Write a file once plug-ins have said what they have not told yet. The
+    /// window goes on meanwhile.
+    fn write_soon(&mut self, next: Next) {
+        self.keep.next = Some(next);
+        self.write_waiting();
+    }
+    fn write_waiting(&mut self) {
+        let Some(next) = self.keep.next.take() else {
+            return;
+        };
+        let mut since = self.keep.since;
+        let ready = self.hosted_ready(&mut since);
+        self.keep.since = since;
+        if !ready {
+            self.keep.next = Some(next);
+            return;
+        }
+        let Next {
+            path,
+            expect,
+            purpose,
+        } = next;
+        let (s, id) = (self.now.session.clone(), self.now.id);
+        if purpose == Purpose::Copy {
+            self.job = Some(std::thread::spawn(move || {
+                s.save(&path, false)?;
+                Ok(Written {
+                    path,
+                    id,
+                    purpose,
+                    stamp: None,
+                })
+            }));
+            return;
+        }
         #[cfg(test)]
         let trouble = self.keep.trouble;
         #[cfg(not(test))]
@@ -173,28 +229,22 @@ impl Studio {
             Ok(Written {
                 path,
                 id,
-                purpose: Purpose::Own { named },
+                purpose,
                 stamp: Some(stamp),
             })
         }));
-        Ok(())
     }
     /// A copy under a new name. The project keeps its file and its changes.
     pub fn save_copy(&mut self) -> Result<()> {
         ensure!(!self.filing(), "Wait for the current file to finish");
         self.finish_write();
         let path = self.next_file()?;
-        let (s, id) = (self.now.session.clone(), self.now.id);
         self.status = "Saving a copy…".into();
-        self.job = Some(std::thread::spawn(move || {
-            s.save(&path, false)?;
-            Ok(Written {
-                path,
-                id,
-                purpose: Purpose::Copy,
-                stamp: None,
-            })
-        }));
+        self.write_soon(Next {
+            path,
+            expect: Expect::Nothing,
+            purpose: Purpose::Copy,
+        });
         Ok(())
     }
     /// The version that saving replaced last, in a tab of its own.
@@ -218,6 +268,7 @@ impl Studio {
     }
     /// Look after the file being written.
     pub(super) fn save_tick(&mut self) -> Result<()> {
+        self.write_waiting();
         if self.keep.quitting && !self.busy() {
             self.keep.quitting = false;
             self.quit()?;

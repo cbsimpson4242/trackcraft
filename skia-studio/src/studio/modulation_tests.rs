@@ -607,7 +607,7 @@ fn the_inspector_lists_switches_and_opens_modulators() -> Result<()> {
         all.position(|r| r.field == Field::Modulator(id)).unwrap()
     };
     let r = &a.inspector.rows[row(&a, lfo)];
-    assert_eq!((r.section, r.label), ("Modulators", "LFO"));
+    assert_eq!((r.section, &*r.label), ("Modulators", "LFO"));
     assert_eq!((&*r.value, r.on), ("On, 1 route", true));
     a.inspect_enter()?;
     a.inspector.at = row(&a, mac);

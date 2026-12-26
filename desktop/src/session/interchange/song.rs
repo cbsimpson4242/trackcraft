@@ -291,12 +291,18 @@ pub struct Extra {
     /// Pages of remote controls for the plug-in.
     #[serde(default, skip_serializing_if = "control::Book::is_empty")]
     pub remotes: control::Book,
+    /// The plug-in with all that the format has no words for, without its state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<Box<Plugin>>,
     /// Values of plug-in parameters inside its saved state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bases: Vec<f64>,
     /// The gain curve stands on the fader in the file, and the pan curve too.
     #[serde(default)]
     pub on_fader: (bool, bool),
+}
+fn is_none(id: &u16) -> bool {
+    *id == 0
 }
 /// The same for the project.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -319,6 +325,9 @@ pub struct Exact {
     pub groups: BTreeMap<String, u8>,
     #[serde(default)]
     pub retired: u16,
+    /// The bus that everything passes on its way to the master.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub main: u16,
     /// The folders and their names in the file, in their order here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<(String, Folder)>,
@@ -356,7 +365,12 @@ impl Exact {
             play,
             launcher,
             quantum,
-            routing: routing::Routing { buses: _, retired },
+            routing:
+                routing::Routing {
+                    buses: _,
+                    retired,
+                    main,
+                },
             markers,
             bus_gain,
             extra_groups,
@@ -369,6 +383,7 @@ impl Exact {
             launcher: launcher.clone(),
             quantum: *quantum,
             retired: *retired,
+            main: *main,
             levels: [&[*bus_gain], &extra_groups[..]].concat(),
             sections: markers.clone(),
             cues: cues.clone(),
@@ -820,6 +835,15 @@ impl Builder<'_> {
             }
             places[i] = Place::Tracks(made);
         }
+        if exact.is_none() {
+            // Nobody knows any more which track or bus had which number.
+            let mut lost = 0;
+            s.hosted_mut(&mut |p| lost += usize::from(p.key.take().is_some()));
+            if lost > 0 {
+                self.report
+                    .lost("What plug-ins listened to, as its other end is not known");
+            }
+        }
         self.route(s, &song, &places);
         self.folders(s, &song, &places, exact.as_ref());
         self.modulators(s, exact.is_some());
@@ -918,7 +942,16 @@ impl Builder<'_> {
                     let last = b.effects.len().checked_sub(1);
                     b.effects.insert(last, m).map(drop)
                 }
-                What::Plugin(_) => Err(anyhow::anyhow!("buses here have built-in effects only")),
+                What::Plugin(p) if p.instrument() => {
+                    Err(anyhow::anyhow!("an instrument cannot stand on a bus"))
+                }
+                What::Plugin(p) => {
+                    b.effects.enabled = true;
+                    let mut m = sound::Module::host((**p).clone());
+                    m.on = g.on;
+                    let last = b.effects.len().checked_sub(1);
+                    b.effects.insert(last, m).map(drop)
+                }
                 _ => Err(anyhow::anyhow!("it is part of another program")),
             };
             if let Err(e) = done {
@@ -1527,6 +1560,7 @@ impl Builder<'_> {
                 modulation: _,
                 sound: _,
                 plugin: _,
+                players: _,
                 bypass: _,
                 chain: _,
                 fx: _,
@@ -1546,6 +1580,7 @@ impl Builder<'_> {
                 look,
                 midi,
                 record,
+                feed,
                 pan,
                 period,
                 stepped,
@@ -1575,6 +1610,7 @@ impl Builder<'_> {
             }
             l.midi = midi.clone();
             l.record = *record;
+            l.feed = *feed;
             (l.group, l.follow, l.comp_group) = (*group, *follow, *comp_group);
             (l.bus, l.duck) = (*bus, *duck);
             (l.period, l.stepped) = (*period, *stepped);
@@ -1626,6 +1662,10 @@ impl Builder<'_> {
     fn gear(&mut self, s: &mut Session, track: usize, strip: &Strip) -> Vec<usize> {
         let mut places = vec![];
         let keyed = s.tracks[track].sequence().is_ok();
+        // One effect behind all others stands in the track's own place, as it
+        // always did. Any more go among the devices, in their order.
+        let effect = |g: &&Gear| matches!(&g.what, What::Plugin(p) if !p.instrument());
+        let several = strip.gear.iter().filter(effect).count() > 1;
         for g in &strip.gear {
             let l = &mut s.tracks[track].lane;
             let mut place = 0;
@@ -1635,9 +1675,20 @@ impl Builder<'_> {
                     rack::restore(l, *unit, g.on, state)
                 }
                 What::Own(unit, state) => rack::restore(l, *unit, g.on, state),
+                What::Plugin(p) if !p.instrument() && (several || l.plugin.is_some()) => {
+                    let mut m = sound::Module::host((**p).clone());
+                    m.on = g.on;
+                    if l.sound.is_empty() {
+                        l.sound.enabled = true;
+                    }
+                    let last = l.sound.len().checked_sub(1);
+                    l.sound.insert(last, m).map(|i| {
+                        place = l.sound.module(i).map_or(0, |m| m.id.into());
+                    })
+                }
                 What::Plugin(p) => {
                     if l.plugin.is_some() {
-                        Err(anyhow::anyhow!("a track here has one plug-in"))
+                        Err(anyhow::anyhow!("a track here has one instrument"))
                     } else if p.instrument() && !keyed {
                         Err(anyhow::anyhow!("it plays notes, and this track has none"))
                     } else {
@@ -1647,14 +1698,13 @@ impl Builder<'_> {
                         if let Some(x) = strip.extra.as_ref().filter(|x| x.remotes.valid()) {
                             own.remotes.clone_from(&x.remotes);
                         }
+                        own.held |= g.on && !p.approved();
+                        // No number of a module.
+                        place = usize::MAX;
                         l.plugin = Some(own);
                         l.bypass = !g.on || !p.approved();
                         if !p.approved() {
-                            self.report.rough(format!(
-                                "Plug-in {:?} is kept with its settings, and bypassed until you \
-                                 choose it on the Inserts page",
-                                p.name()
-                            ));
+                            self.report.rough(waits(&p.name()));
                         }
                         Ok(())
                     }
@@ -1681,6 +1731,17 @@ impl Builder<'_> {
         }
         places
     }
+    /// Modules of a bus stand in the order of its devices.
+    fn before(strip: &Strip, gear: usize) -> usize {
+        let before = strip.gear[..gear].iter();
+        before
+            .filter(|g| match &g.what {
+                What::Module(..) => true,
+                What::Plugin(p) => !p.instrument(),
+                _ => false,
+            })
+            .count()
+    }
     /// The parameter an automation target stands for.
     fn param(
         s: &Session,
@@ -1698,20 +1759,28 @@ impl Builder<'_> {
                 };
                 rack::params(s, owner, unit).get(n).cloned()
             }
-            What::Plugin(p) => Some(Param::Plugin {
-                plugin: p.id().into(),
-                id: p.params().get(n)?.id,
-            }),
+            What::Plugin(p) => {
+                let id = p.params().get(n)?.id;
+                let module = match owner {
+                    Owner::Bus(bus) => {
+                        let p = &s.routing.bus(bus)?.effects;
+                        Some(p.module(Self::before(strip, gear))?.id)
+                    }
+                    _ => u16::try_from(*places.get(gear)?).ok(),
+                };
+                Some(match module {
+                    None => Param::Plugin {
+                        plugin: p.id().into(),
+                        id,
+                    },
+                    Some(module) => Param::Hosted { module, id },
+                })
+            }
             What::Module(m, map) => {
                 let module = match owner {
                     Owner::Bus(id) => {
                         let p = &s.routing.bus(id)?.effects;
-                        // Modules of a bus stand in the order of its devices.
-                        let before = strip.gear[..gear].iter();
-                        let k = before
-                            .filter(|g| matches!(g.what, What::Module(..)))
-                            .count();
-                        p.module(k)?.id
+                        p.module(Self::before(strip, gear))?.id
                     }
                     _ => *places.get(gear)? as u16,
                 };
@@ -1905,8 +1974,20 @@ impl Builder<'_> {
             (Output::Master, None)
         };
         let mut levels = false;
+        let main = song.exact.as_ref().map_or(0, |x| x.main);
+        if s.routing.index(main).is_some() {
+            s.routing.main = main;
+        }
         for (i, strip) in song.strips.iter().enumerate() {
-            let (output, group) = resolve(strip.out);
+            let (mut output, group) = resolve(strip.out);
+            if output == Output::Bus(s.routing.main) && s.routing.main != 0 {
+                // On the way to the master, which others have to be told.
+                let own = strip.extra.as_ref().map(|x| x.lane.routing.output);
+                let bus = song.exact.as_ref().and_then(|x| x.buses.get(&strip.key));
+                if own.or(bus.map(|b| b.output)) == Some(Output::Master) {
+                    output = Output::Master;
+                }
+            }
             let mut sends: Vec<routing::Send> = vec![];
             for &(to, level, pre) in &strip.sends {
                 // Some programs give every channel a closed send to itself.
@@ -2138,6 +2219,13 @@ fn usual(s: &Session, jobs: &[Job], clock: &Clock) -> u32 {
     }
     let most = time.into_iter().max_by_key(|t| t.1);
     most.filter(|t| t.1 > 0).map_or(s.bpm, |t| t.0)
+}
+/// What to say about a plug-in that was not approved on this computer.
+pub fn waits(name: &str) -> String {
+    format!(
+        "Plug-in {name:?} is kept with its settings, and bypassed until you choose it on the \
+         Inserts page"
+    )
 }
 fn has_instrument(strip: &Strip) -> bool {
     strip.gear.iter().any(|g| match &g.what {

@@ -60,6 +60,8 @@ pub(super) struct Panel {
     path: Option<PathBuf>,
     /// The recovery copy that is being written.
     writing: Option<(u64, PathBuf)>,
+    /// Since when plug-ins are waited for ahead of one.
+    since: Option<Instant>,
 }
 impl Panel {
     /// This state of the project is in a snapshot already.
@@ -103,7 +105,7 @@ impl Studio {
                     .unwrap_or_default()
                     .to_string_lossy()
                     .starts_with('.')
-                    && (p.is_dir() || interchange::offered(p))
+                    && (p.is_dir() || self.hosted_wants(p) || interchange::offered(p))
             })
             .collect();
         entries.sort_by_cached_key(|p| (!p.is_dir(), p.file_name().unwrap_or_default().to_owned()));
@@ -197,6 +199,13 @@ impl Studio {
         let now = Instant::now();
         let delay = Duration::from_secs(60 * self.prefs.set.autosave as u64);
         if now < *self.panel.next.get_or_insert(now + delay) {
+            return Ok(());
+        }
+        // Plug-ins say what they have not told yet, while the window goes on.
+        let mut since = self.panel.since;
+        let ready = self.hosted_ready(&mut since);
+        self.panel.since = since;
+        if !ready {
             return Ok(());
         }
         self.panel.next = Some(now + delay);
@@ -464,6 +473,7 @@ impl Studio {
             // Otherwise the canvas is on show.
             11 if self.patch.list => self.modular_tools(),
             8 => self.timeline_tools(),
+            6 if self.hosted_open() => self.hosted_tools(),
             6 => self.sound_tools(),
             5 if self.routes => self.routing_tools(),
             5 => self.mix_tools(),
@@ -617,6 +627,7 @@ impl Studio {
             (2, k) => self.clip_tool(k, d)?,
             (3, k) => self.midi_tool(k, d)?,
             (8, k) => self.timeline_tool(k, d)?,
+            (6, k) if self.hosted_open() => self.hosted_tool(k, d)?,
             (6, k) => self.sound_tool(k, d)?,
             (5, k) if self.routes => self.routing_tool(k, d)?,
             (5, 0) if d < 0 => self.open_routing()?,

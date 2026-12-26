@@ -413,7 +413,7 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             }
         }
         Kind::Gain | Kind::Tool | Kind::Stereo => Picture::Field(field(m)),
-        Kind::Freeze | Kind::Scope | Kind::Spectrum | Kind::Vector => Picture::Live,
+        Kind::Freeze | Kind::Scope | Kind::Spectrum | Kind::Vector | Kind::Plugin => Picture::Live,
         Kind::Split | Kind::HarmonicSplit | Kind::TransientSplit | Kind::LoudSplit => {
             let name = |i: usize| match (m.kind.parts().get(i), m.routing) {
                 (Some(name), _) => name.to_string(),

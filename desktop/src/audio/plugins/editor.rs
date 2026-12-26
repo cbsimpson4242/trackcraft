@@ -5,14 +5,13 @@
 //! work without a display. The loop serves the window, the timers and descriptors
 //! the plugin registers, and silent audio blocks that carry edits to the sound.
 use super::{
-    helper::{Clock, Effect, Library},
+    helper::{Effect, Library, Player},
     *,
 };
 use std::{
     ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void, CStr, CString},
     os::fd::RawFd,
     ptr::null_mut,
-    sync::{Mutex, MutexGuard},
 };
 
 /// Largest editor side, below the X11 limit of 32767.
@@ -27,18 +26,21 @@ const POLL_NVAL: i16 = 32;
 
 /// The editor half of a plugin. Called on the plugin's main thread only.
 pub trait View {
-    /// Creates the editor and returns its first size.
-    fn prepare(&mut self) -> Result<(u32, u32)>;
+    /// Creates the editor, at this scale if it takes one, and returns its first
+    /// size. None if it has a window of its own.
+    fn prepare(&self, scale: Option<f64>) -> Result<Option<(u32, u32)>>;
     /// Shows the prepared editor inside an X11 window.
-    fn embed(&mut self, window: c_ulong) -> Result<()>;
+    fn embed(&self, window: c_ulong) -> Result<()>;
+    /// Shows one with a window of its own.
+    fn float(&self, title: &CStr) -> Result<()>;
     fn size(&self) -> Option<(u32, u32)>;
     fn resizable(&self) -> bool;
     /// Fits the editor into a window the user resized.
-    fn resize(&mut self, width: u32, height: u32);
-    fn timer(&mut self, key: usize);
-    fn ready(&mut self, key: usize, fd: RawFd, events: i16);
+    fn resize(&self, width: u32, height: u32);
+    fn timer(&self, key: usize);
+    fn ready(&self, key: usize, fd: RawFd, events: i16);
     /// Destroys the editor. Harmless when there is none.
-    fn detach(&mut self);
+    fn detach(&self);
 }
 
 // ---- Requests from the plugin ----------------------------------------------
@@ -47,6 +49,13 @@ struct Timer {
     key: usize,
     period: Duration,
     due: Instant,
+}
+/// Where an editor goes and how large its contents are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub at: Option<(i32, i32)>,
+    /// None follows the screen.
+    pub scale: Option<f64>,
 }
 #[derive(Clone, Copy)]
 struct Watch {
@@ -122,6 +131,61 @@ pub fn request_size(width: u32, height: u32) -> bool {
 }
 pub fn request_close() {
     requests().closed = true;
+}
+/// Calls the timers that are due.
+pub fn timers(effect: &dyn Effect) {
+    let now = Instant::now();
+    let mut due = vec![];
+    for t in requests().timers.iter_mut().filter(|t| t.due <= now) {
+        t.due = now + t.period;
+        due.push(t.key);
+    }
+    for key in due {
+        // An earlier callback may have removed it.
+        let live = requests().timers.iter().any(|t| t.key == key);
+        if live {
+            effect.timer(key);
+        }
+    }
+}
+/// Sleeps until something needs attention, at most until `tick`, and serves the
+/// descriptors of the plugin. Tells which of the caller's own are ready.
+pub fn wait<const N: usize>(effect: &dyn Effect, tick: Instant, own: [RawFd; N]) -> [bool; N] {
+    let (watches, until) = {
+        let r = requests();
+        let first = r.timers.iter().map(|t| t.due).min();
+        (r.watches.clone(), first.map_or(tick, |t| t.min(tick)))
+    };
+    let entry = |fd, events| PollFd {
+        fd,
+        events,
+        found: 0,
+    };
+    let mut list: Vec<_> = own.iter().map(|fd| entry(*fd, POLL_IN)).collect();
+    list.extend(watches.iter().map(|w| entry(w.fd, w.events)));
+    let left = until.saturating_duration_since(Instant::now());
+    // Rounded up, so that the last millisecond is not spent spinning.
+    let left = left.as_micros().div_ceil(1000).min(60_000) as c_int;
+    if unsafe { poll(list.as_mut_ptr(), list.len() as c_ulong, left) } <= 0 {
+        return [false; N];
+    }
+    for (w, found) in watches.iter().zip(list[N..].iter().map(|p| p.found)) {
+        if found & POLL_NVAL != 0 {
+            // Closed without being unregistered; polling it again would spin.
+            requests()
+                .watches
+                .retain(|o| (o.key, o.fd) != (w.key, w.fd));
+        } else if found != 0 {
+            let live = requests()
+                .watches
+                .iter()
+                .any(|o| (o.key, o.fd) == (w.key, w.fd));
+            if live {
+                effect.ready(w.key, w.fd, found);
+            }
+        }
+    }
+    std::array::from_fn(|i| list[i].found != 0)
 }
 
 // ---- Xlib -------------------------------------------------------------------
@@ -253,6 +317,9 @@ xlib! {
     XMapRaised(Dpy, Window) -> c_int;
     XMapWindow(Dpy, Window) -> c_int;
     XResizeWindow(Dpy, Window, c_uint, c_uint) -> c_int;
+    XMoveWindow(Dpy, Window, c_int, c_int) -> c_int;
+    XTranslateCoordinates(Dpy, Window, Window, c_int, c_int, *mut c_int, *mut c_int, *mut Window) -> c_int;
+    XGetDefault(Dpy, *const c_char, *const c_char) -> *const c_char;
     XQueryTree(Dpy, Window, *mut Window, *mut Window, *mut *mut Window, *mut c_uint) -> c_int;
     XFree(*mut c_void) -> c_int;
     XNextRequest(Dpy) -> c_ulong;
@@ -301,11 +368,22 @@ struct Atoms {
     embed_info: Atom,
 }
 
+/// Xlib has to know before anyone uses it that several threads will. A plugin
+/// may use it on its own, so this comes ahead of loading one.
+pub fn prepare_threads() {
+    if let Ok(x) = Xlib::load() {
+        unsafe { (x.XInitThreads)() };
+    }
+}
 pub struct Editor {
     x: Xlib,
     display: Dpy,
     atoms: Atoms,
     window: Window,
+    /// The plugin has a window of its own.
+    floating: bool,
+    /// Where the window's contents are on the screen.
+    pub at: Option<(i32, i32)>,
     size: (u32, u32),
     /// Older geometry reports are out of date.
     since: c_ulong,
@@ -338,6 +416,8 @@ impl Editor {
                 display,
                 atoms,
                 window: 0,
+                floating: false,
+                at: None,
                 size: (0, 0),
                 since: 0,
                 clients: vec![],
@@ -346,21 +426,61 @@ impl Editor {
     }
 
     /// Opens the window with the plugin's editor in it.
-    pub fn show(&mut self, title: &str, effect: &mut dyn Effect) -> Result<()> {
-        ensure!(self.window == 0, "The editor is already open");
-        let shown = self.try_show(title, effect);
+    pub fn show(&mut self, title: &str, place: Place, effect: &dyn Effect) -> Result<()> {
+        ensure!(
+            self.window == 0 && !self.floating,
+            "The editor is already open"
+        );
+        (requests().closed, requests().size) = (false, None);
+        let shown = self.try_show(title, place, effect);
         if shown.is_err() {
             effect.detach();
         }
         shown
     }
-    fn try_show(&mut self, title: &str, effect: &mut dyn Effect) -> Result<()> {
-        let size = effect.prepare()?;
+    /// Pixels for one point, as the desktop has them set.
+    fn scale(&self) -> Option<f64> {
+        let dpi = unsafe {
+            let text = (self.x.XGetDefault)(self.display, c"Xft".as_ptr(), c"dpi".as_ptr());
+            (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
+        };
+        let scale = dpi?.trim().parse::<f64>().ok()? / 96.;
+        (0.5..=8.).contains(&scale).then_some(scale)
+    }
+    /// Puts the window in front of others.
+    pub fn raise(&self) {
+        if self.window != 0 {
+            unsafe {
+                (self.x.XMapRaised)(self.display, self.window);
+                (self.x.XSync)(self.display, 0);
+            }
+        }
+    }
+    pub fn fd(&self) -> RawFd {
+        unsafe { (self.x.XConnectionNumber)(self.display) }
+    }
+    /// Also flushes. Waiting events would not wake up the descriptor.
+    pub fn pending(&self) -> bool {
+        unsafe { (self.x.XPending)(self.display) > 0 }
+    }
+    fn try_show(&mut self, title: &str, place: Place, effect: &dyn Effect) -> Result<()> {
+        let title: String = title
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(200)
+            .collect();
+        let title = CString::new(format!("{title} - TrackCraft")).unwrap_or_default();
+        let scale = place.scale.or_else(|| self.scale()).filter(|s| *s != 1.);
+        let Some(size) = effect.prepare(scale)? else {
+            effect.float(&title)?;
+            self.floating = true;
+            return Ok(());
+        };
         ensure!(
             valid(size.0, size.1),
             "The plugin's editor has an invalid size"
         );
-        self.create(title, size, effect.resizable());
+        self.create(&title, size, place.at, effect.resizable());
         effect.embed(self.window)?;
         self.find_clients();
         // Some editors know their size only now.
@@ -373,18 +493,13 @@ impl Editor {
         Ok(())
     }
 
-    fn create(&mut self, title: &str, size: (u32, u32), resizable: bool) {
-        let title: String = title
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(200)
-            .collect();
-        let title = CString::new(format!("{title} - TrackCraft")).unwrap_or_default();
+    fn create(&mut self, title: &CStr, size: (u32, u32), at: Option<(i32, i32)>, resizable: bool) {
         let (x, d) = (&self.x, self.display);
         self.size = size;
         unsafe {
             let root = (x.XDefaultRootWindow)(d);
-            self.window = (x.XCreateSimpleWindow)(d, root, 0, 0, size.0, size.1, 0, 0, 0);
+            let (left, top) = at.unwrap_or_default();
+            self.window = (x.XCreateSimpleWindow)(d, root, left, top, size.0, size.1, 0, 0, 0);
             let w = self.window;
             let mask = STRUCTURE_MASK | SUBSTRUCTURE_MASK | FOCUS_MASK;
             (x.XSelectInput)(d, w, mask);
@@ -400,13 +515,13 @@ impl Editor {
                 null_mut(),
                 null_mut(),
                 0,
-                &mut hints(size, resizable),
+                &mut hints(size, at, resizable),
                 null_mut(),
                 &mut class,
             );
             (x.XStoreName)(d, w, title.as_ptr());
             let atom = |name: &CStr| (x.XInternAtom)(d, name.as_ptr(), 0);
-            let text = title.as_bytes();
+            let text = title.to_bytes();
             (x.XChangeProperty)(
                 d,
                 w,
@@ -432,95 +547,66 @@ impl Editor {
             let mut protocols = [self.atoms.delete, self.atoms.ping];
             (x.XSetWMProtocols)(d, w, protocols.as_mut_ptr(), 2);
             (x.XMapRaised)(d, w);
+            if at.is_some() {
+                // Some window managers only follow a move of their own.
+                (x.XMoveWindow)(d, w, left, top);
+            }
             // The plugin has its own connection and must find the window.
             (x.XSync)(d, 0);
         }
     }
 
+    /// Serves the window once. True when it should close.
+    pub fn turn(&mut self, effect: &dyn Effect) -> bool {
+        if self.events(effect) || requests().closed {
+            return true;
+        }
+        if !self.floating {
+            self.apply_size(effect);
+        }
+        false
+    }
+    /// Takes the plugin's editor down, and the window with it.
+    pub fn close(&mut self, effect: &dyn Effect) {
+        if self.window != 0 {
+            self.place();
+        }
+        effect.detach();
+        if self.window != 0 {
+            unsafe {
+                (self.x.XDestroyWindow)(self.display, self.window);
+                (self.x.XSync)(self.display, 0);
+            }
+        }
+        (self.window, self.floating) = (0, false);
+        self.clients.clear();
+    }
     /// Serves the editor until the user closes it. An error means that the
     /// connection to TrackCraft ended or the plugin failed.
-    pub fn run(&mut self, effect: &mut dyn Effect, clock: &mut Clock, parent: RawFd) -> Result<()> {
-        ensure!(self.window != 0, "No editor is open");
+    pub fn run(&mut self, effect: &dyn Effect, player: &mut Player, parent: RawFd) -> Result<()> {
+        ensure!(self.window != 0 || self.floating, "No editor is open");
         let mut tick = Instant::now();
         loop {
-            if self.events(effect) || requests().closed {
+            if self.turn(effect) {
                 return Ok(());
             }
-            self.apply_size(effect);
-            let now = Instant::now();
-            if now >= tick {
+            if Instant::now() >= tick {
                 // Moves edits from the editor to the sound, whose state is saved.
-                let mut pcm = [0.; 2 * MAX_FRAMES];
-                effect.process(&mut pcm, &[], clock)?;
-                clock.advance(MAX_FRAMES as u64);
+                effect.tend()?;
+                player.idle(effect)?;
                 tick = Instant::now() + TICK;
             }
-            let mut due = vec![];
-            for t in requests().timers.iter_mut().filter(|t| t.due <= now) {
-                t.due = now + t.period;
-                due.push(t.key);
-            }
-            for key in due {
-                // An earlier callback may have removed it.
-                let live = requests().timers.iter().any(|t| t.key == key);
-                if live {
-                    effect.timer(key);
-                }
-            }
-            self.wait(effect, tick, parent)?;
-        }
-    }
-
-    /// Sleeps until something needs attention and serves descriptors.
-    fn wait(&mut self, effect: &mut dyn Effect, tick: Instant, parent: RawFd) -> Result<()> {
-        // Also flushes. Waiting events would not wake up the descriptor.
-        if unsafe { (self.x.XPending)(self.display) } > 0 {
-            return Ok(());
-        }
-        let (watches, until) = {
-            let r = requests();
-            let first = r.timers.iter().map(|t| t.due).min();
-            (r.watches.clone(), first.map_or(tick, |t| t.min(tick)))
-        };
-        let entry = |fd, events| PollFd {
-            fd,
-            events,
-            found: 0,
-        };
-        let mut list = vec![
-            entry(unsafe { (self.x.XConnectionNumber)(self.display) }, POLL_IN),
-            entry(parent, POLL_IN),
-        ];
-        list.extend(watches.iter().map(|w| entry(w.fd, w.events)));
-        let left = until.saturating_duration_since(Instant::now());
-        // Rounded up, so that the last millisecond is not spent spinning.
-        let left = left.as_micros().div_ceil(1000) as c_int;
-        if unsafe { poll(list.as_mut_ptr(), list.len() as c_ulong, left) } <= 0 {
-            return Ok(());
-        }
-        // TrackCraft sends nothing while it waits for the editor.
-        ensure!(list[1].found == 0, "TrackCraft closed the editor");
-        for (w, found) in watches.iter().zip(list[2..].iter().map(|p| p.found)) {
-            if found & POLL_NVAL != 0 {
-                // Closed without being unregistered; polling it again would spin.
-                requests()
-                    .watches
-                    .retain(|o| (o.key, o.fd) != (w.key, w.fd));
-            } else if found != 0 {
-                let live = requests()
-                    .watches
-                    .iter()
-                    .any(|o| (o.key, o.fd) == (w.key, w.fd));
-                if live {
-                    effect.ready(w.key, w.fd, found);
-                }
+            timers(effect);
+            if !self.pending() {
+                // TrackCraft sends nothing while it waits for the editor.
+                let [_, parent] = wait(effect, tick, [self.fd(), parent]);
+                ensure!(!parent, "TrackCraft closed the editor");
             }
         }
-        Ok(())
     }
 
     /// Handles waiting window events. True once the window should close.
-    fn events(&mut self, effect: &mut dyn Effect) -> bool {
+    fn events(&mut self, effect: &dyn Effect) -> bool {
         let mut size = None;
         while unsafe { (self.x.XPending)(self.display) } > 0 {
             let mut event = Event { full: [0; 24] };
@@ -528,6 +614,9 @@ impl Editor {
             match unsafe { event.kind } {
                 CONFIGURE => {
                     let c = unsafe { event.configure };
+                    if c.window == self.window {
+                        self.place();
+                    }
                     if c.window == self.window && c.serial >= self.since {
                         size = Some((c.width.max(1) as u32, c.height.max(1) as u32));
                     }
@@ -581,15 +670,36 @@ impl Editor {
         false
     }
 
+    /// Remembers where the window is, which its own position inside a frame
+    /// does not tell.
+    fn place(&mut self) {
+        let (mut x, mut y, mut child) = (0, 0, 0);
+        let known = unsafe {
+            let root = (self.x.XDefaultRootWindow)(self.display);
+            (self.x.XTranslateCoordinates)(
+                self.display,
+                self.window,
+                root,
+                0,
+                0,
+                &mut x,
+                &mut y,
+                &mut child,
+            )
+        };
+        if known != 0 {
+            self.at = Some((x, y));
+        }
+    }
     /// Carries out the plugin's last size request.
-    fn apply_size(&mut self, effect: &mut dyn Effect) {
+    fn apply_size(&mut self, effect: &dyn Effect) {
         let Some(size) = requests().size.take().filter(|s| *s != self.size) else {
             return;
         };
         let resizable = effect.resizable();
         let (x, d, w) = (&self.x, self.display, self.window);
         unsafe {
-            (x.XSetWMNormalHints)(d, w, &mut hints(size, resizable));
+            (x.XSetWMNormalHints)(d, w, &mut hints(size, None, resizable));
             self.since = (x.XNextRequest)(d);
             (x.XResizeWindow)(d, w, size.0, size.1);
         }
@@ -694,7 +804,7 @@ impl Drop for Editor {
     }
 }
 
-fn hints(size: (u32, u32), resizable: bool) -> SizeHints {
+fn hints(size: (u32, u32), at: Option<(i32, i32)>, resizable: bool) -> SizeHints {
     let size = [size.0 as c_int, size.1 as c_int];
     let mut hints = SizeHints {
         // Program-chosen size.
@@ -702,6 +812,11 @@ fn hints(size: (u32, u32), resizable: bool) -> SizeHints {
         size,
         ..Default::default()
     };
+    if let Some((x, y)) = at {
+        // Where the user had it, by its contents and not by its frame.
+        hints.flags |= 1 | 1 << 9;
+        (hints.position, hints.gravity) = ([x, y], 10);
+    }
     if !resizable {
         // Smallest and largest size.
         hints.flags |= 1 << 4 | 1 << 5;

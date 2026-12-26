@@ -244,7 +244,7 @@ fn pages_are_readable_as_they_are_drawn() -> anyhow::Result<()> {
             // Takes in their lanes, armed tracks and the pages for them.
             a.perform(crate::studio::commands::index("record.arm"))?;
             a.lanes_for_tests()?;
-            for k in ["F2", "Down", "A", "A"] {
+            for k in ["F2", "Down", "I", "I"] {
                 keys(&mut a, k)?;
                 page(&mut a, &format!("takes {k}"));
             }

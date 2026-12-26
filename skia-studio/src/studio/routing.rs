@@ -465,14 +465,13 @@ impl Studio {
                     tool(
                         "Bus effects",
                         "Module",
-                        module
-                            .map_or_else(none, |(i, _, m)| format!("{} {}", i + 1, m.kind.name())),
+                        module.map_or_else(none, |(i, _, m)| format!("{} {}", i + 1, m.title())),
                         false,
                     ),
                     tool(
                         "Bus effects",
                         "Type",
-                        module.map_or("None", |(.., m)| m.kind.name()),
+                        module.map_or("None".into(), |(.., m)| m.title()),
                         false,
                     ),
                     tool("Bus effects", "Add or remove module", count, false),
@@ -756,6 +755,10 @@ impl Studio {
                             ensure!(
                                 m.chains.iter().all(Vec::is_empty),
                                 "Remove the modules inside this split first"
+                            );
+                            ensure!(
+                                m.hosted.is_none(),
+                                "Remove the plug-in to have another device here"
                             );
                             let kind = Kind::ALL.iter().position(|x| *x == m.kind).unwrap();
                             let (id, on) = (m.id, m.on);

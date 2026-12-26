@@ -70,11 +70,17 @@ impl Router {
         }
     }
     /// The nodes that must be finished before each one: whatever feeds it, and
-    /// its sidechain key.
+    /// its sidechain key. A bus also waits for all that its plug-ins listen to.
+    /// Those of a track hear the block before.
     pub fn needs(&self, ways: &Ways) -> Vec<Vec<usize>> {
         let feeds = |i: usize| ways.takes[i].iter().map(|t| t.0);
+        let ears = |i: usize| {
+            let l = self.nodes[i].links.ears.iter();
+            l.filter(move |_| i >= self.tracks).map(|e| e.1)
+        };
         (0..self.nodes.len())
-            .map(|i| feeds(i).chain(self.nodes[i].links.key).collect())
+            .map(|i| feeds(i).chain(self.nodes[i].links.key).chain(ears(i)))
+            .map(Iterator::collect)
             .collect()
     }
     /// Lend the nodes to the units of one block.
@@ -163,6 +169,19 @@ impl Stage<'_> {
                 }
             }
         }
+        let mut desk = Desk::new();
+        if n.id != 0 {
+            for e in 0..n.links.ears.len() {
+                let (ear, k) = n.links.ears[e];
+                let k = self.nodes.at(k);
+                let key: &[f32] = if ear.pre {
+                    &(&(*k).pre)[..]
+                } else {
+                    &(&(*k).post)[..]
+                };
+                n.listen(e, key, self.frames, &mut desk);
+            }
+        }
         let key: Option<&[f32]> = n.links.key.map(|k| {
             let k = self.nodes.at(k);
             if n.dynamics.pre {
@@ -171,7 +190,7 @@ impl Stage<'_> {
                 &(&(*k).post)[..]
             }
         });
-        n.play(key, self.spans, self.frames, &mut Desk::new());
+        n.play(key, self.spans, self.frames, &mut desk);
         for s in 0..=n.links.sends.len() {
             self.give(n, s, &mut *self.gifts.at(self.first[i] + s));
         }

@@ -72,6 +72,10 @@ pub fn write(
     report: &mut Report,
 ) -> Result<()> {
     ensure!(!s.tracks.is_empty(), "Add a track before exporting");
+    // The file is for others, so it does not say whose folder a plug-in is in.
+    let mut plain = s.clone();
+    plain.hosted_mut(&mut |p| p.relocate(short(p.path()).into()));
+    let s = &plain;
     let mut e = Export::new(s, report);
     let project = e.project()?;
     let mut meta = Writer::new();
@@ -350,7 +354,12 @@ impl<'a> Export<'a> {
         let to = match output {
             Output::Off => None,
             Output::Bus(id) => (s.routing.index(id)).map(|b| self.buses[b].channel.clone()),
-            Output::Master => group,
+            Output::Master => group.or_else(|| {
+                // Everything passes this one, except itself.
+                let main = s.routing.index(s.routing.main)?;
+                let itself = matches!(n, Node::Bus(i) | Node::Folder(_, Some(i)) if i == main);
+                (!itself).then(|| self.buses[main].channel.clone())
+            }),
         };
         let to = to.or_else(|| (output != Output::Off).then(|| MASTER.into()));
         if output == Output::Off {
@@ -500,6 +509,7 @@ impl<'a> Export<'a> {
         lane.modulation = Default::default();
         lane.sound = Default::default();
         lane.plugin = None;
+        lane.players.clear();
         let (mut ops, mut hidden, mut feel) = (vec![], vec![], vec![]);
         if let Ok(seq) = t.sequence() {
             let more = |e: &sequence::Expression| !e.curves.is_empty() || e.lift.is_some();
@@ -544,6 +554,7 @@ impl<'a> Export<'a> {
                     .plugin
                     .as_ref()
                     .map_or(Default::default(), |p| p.remotes.clone()),
+                own: t.lane.plugin.as_ref().map(|p| Box::new(p.outline())),
                 bases: t
                     .lane
                     .plugin
@@ -686,7 +697,7 @@ impl<'a> Export<'a> {
             return Ok(());
         };
         let vst = p.path().extension().is_some_and(|e| e == "vst3");
-        let state = p.state()?;
+        let state = p.state().bytes()?;
         let (element, id, state, ext) = match vst {
             true => {
                 let hex = p.id().to_ascii_lowercase();
@@ -701,10 +712,15 @@ impl<'a> Export<'a> {
                     ),
                     false => hex,
                 };
-                let state = preset::pack(p.id(), &state);
+                let state = preset::pack(p.id(), state);
                 ("Vst3Plugin", id, state, "vstpreset")
             }
-            false => ("ClapPlugin", p.id().to_string(), state, "clap-preset"),
+            false => (
+                "ClapPlugin",
+                p.id().to_string(),
+                state.to_vec(),
+                "clap-preset",
+            ),
         };
         let own = self.id();
         self.xml

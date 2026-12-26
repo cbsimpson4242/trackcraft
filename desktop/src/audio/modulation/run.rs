@@ -716,7 +716,7 @@ impl Engine {
                 continue;
             }
             let tap = match m.home {
-                Home::Instrument | Home::Notes(_) => Tap::Played,
+                Home::Instrument | Home::Notes(_) | Home::Player(_) => Tap::Played,
                 Home::Patch => Tap::Patched,
                 Home::Plugin => Tap::Hosted,
                 Home::Track | Home::Insert(_) => Tap::Whole,

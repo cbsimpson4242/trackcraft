@@ -52,6 +52,8 @@ pub(super) struct Take {
     /// Where each take starts in its file, once that had to be decided.
     skips: Option<Vec<i64>>,
     events: Vec<(Instant, LiveMidi, usize)>,
+    /// What plug-ins have sent, if a track records that.
+    notes: Vec<audio::Sent>,
     pub start: u64,
     end: Option<u64>,
     /// Play it from its end on. Otherwise something else is launched there.
@@ -188,7 +190,14 @@ impl Studio {
             (!t.takes_notes()).then_some(t.lane.record.input)
         };
         let inputs: Vec<_> = slots.iter().map(|x| input(x.0)).collect();
-        if inputs.iter().any(Option::is_none) {
+        let notes: Vec<usize> = slots
+            .iter()
+            .zip(&inputs)
+            .filter(|x| x.1.is_none())
+            .map(|x| x.0 .0)
+            .collect();
+        let sends = notes.iter().any(|i| self.notes_from(*i).is_some());
+        if notes.iter().any(|i| self.notes_from(*i).is_none()) {
             self.notes_ready()?;
         }
         let channels = inputs.iter().flatten().map(|i| i.channels()).max();
@@ -233,6 +242,10 @@ impl Studio {
         if !taps.is_empty() {
             p.record_from(taps);
         }
+        if sends {
+            p.sent();
+            p.note_down(true);
+        }
         let start = p.next_boundary(q, AHEAD);
         let mut items = vec![];
         for (&(track, slot), file) in slots.iter().zip(files) {
@@ -269,6 +282,7 @@ impl Studio {
             output,
             skips: None,
             events: vec![],
+            notes: vec![],
             start,
             end,
             again: true,
@@ -346,12 +360,18 @@ impl Studio {
             made.rate = take.reels[reel].rate;
         } else {
             let seq = t.sequence()?;
-            let mine = take.events.iter();
-            let mine = mine.filter(|e| self.hears(item.track, e.2, e.1));
+            let frame = |at| clock.count_at(at).unwrap_or(take.start as f64) - take.output;
+            let mine: Vec<_> = match self.notes_from(item.track) {
+                Some(from) => self.sent_notes(item.track, from, &take.notes),
+                None => {
+                    let own = take.events.iter();
+                    let own = own.filter(|e| self.hears(item.track, e.2, e.1));
+                    own.map(|e| (frame(e.0), e.1)).collect()
+                }
+            };
             let bend = seq.patch.as_ref().and_then(|p| p.bend_range());
             made.notes = struck(
-                mine.map(|e| (e.0, e.1)),
-                |at| clock.count_at(at).unwrap_or(take.start as f64) - take.output,
+                mine.into_iter(),
                 (take.start, end),
                 seq.bpm,
                 bend.unwrap_or(2.),
@@ -442,6 +462,7 @@ impl Studio {
             }
         }
         if let Some(p) = self.play.as_ref().filter(|p| !p.done()) {
+            p.note_down(false);
             p.record_from(vec![]);
         }
         for r in &mut take.reels {
@@ -457,6 +478,7 @@ impl Studio {
         let now = self.moment();
         let at = clock.frame_at(now).unwrap_or(p.performed() as f64);
         take.output = p.latency();
+        take.notes.extend(p.sent());
         if take.device {
             let line = self.tape.line_ref().context("The input was lost")?;
             take.watch.look(&clock, line, now);
@@ -603,7 +625,7 @@ impl Studio {
         }
         let end = take.end.unwrap_or(end);
         let notes = take.items.iter().all(|i| i.file.is_none());
-        if notes && take.events.is_empty() {
+        if notes && take.events.is_empty() && take.notes.is_empty() {
             self.status = "No notes received".into();
             return Ok(());
         }

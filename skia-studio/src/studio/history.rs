@@ -51,7 +51,9 @@ fn weigh(t: &Track) -> u64 {
     let notes = l.sequence.as_ref().map_or(0, |s| s.notes.len());
     // Settings and names of a node or a sound device, roughly.
     let devices = (l.modular.nodes.len() + l.sound.len()) * 256;
+    let hosted = l.hosted().iter().map(|x| x.2.params().len()).sum::<usize>() * 160;
     (devices
+        + hosted
         + std::mem::size_of::<Track>()
         + clips
         + (curves + l.automation.len()) * 16
@@ -289,6 +291,7 @@ fn kind(a: &Track, b: &Track) -> &'static str {
         (l.sound != m.sound, "Sound"),
         (l.modular != m.modular, "Modular patch"),
         (l.plugin != m.plugin || l.bypass != m.bypass, "Plug-in"),
+        (l.players != m.players, "Note effects"),
         (l.routing != m.routing, "Routing"),
         (l.midi != m.midi, "MIDI connections"),
         (

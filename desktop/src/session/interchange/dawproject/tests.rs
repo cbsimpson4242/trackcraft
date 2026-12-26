@@ -238,6 +238,7 @@ pub fn rich() -> Result<Session> {
         steps: 0,
         base: 0.5,
         value: 2.,
+        ..Default::default()
     };
     let state = [3, 0, 0, 0, 1, 2, 3, 9, 9];
     let made = plugins::Plugin::received(
@@ -667,6 +668,165 @@ fn everything_only_trackcraft_knows_returns_exactly() -> Result<()> {
     }
     Ok(())
 }
+/// A plug-in that nobody has approved here, with everything a project can say
+/// about one.
+fn hosted(name: &str, instrument: bool, state: &[u8]) -> Result<plugins::Plugin> {
+    let param = |id: u32| plugins::Param {
+        id,
+        name: format!("Knob {id}"),
+        max: 10.,
+        steps: id % 3,
+        base: 1.,
+        value: 1. + id as f64,
+        bypass: id == 1,
+        group: "Tone".into(),
+        ..Default::default()
+    };
+    let home = std::env::var_os("HOME").map_or("/opt".into(), PathBuf::from);
+    let mut p = plugins::Plugin::received(
+        home.join(format!("plug-ins/{name}.clap")),
+        format!("com.example.{name}"),
+        name.into(),
+        (1..5).map(param).collect(),
+        state,
+        instrument,
+    )?;
+    p.note(plugins::Opened {
+        latency: 64,
+        side: !instrument,
+        instrument,
+        hears: true,
+        sends: true,
+        outs: vec![plugins::Output {
+            name: "Drums".into(),
+            channels: 2,
+        }],
+        ..Default::default()
+    });
+    p.window = Some((40, 50));
+    p.scale = Some(150);
+    p.ring = 7;
+    p.renew();
+    Ok(p)
+}
+/// Plug-ins ahead of an instrument, as one, among the devices of tracks, inside
+/// of splits, on a bus and on the whole mix, with side-chains, outputs on other
+/// tracks, controllers, curves, modulators and long states.
+fn with_plugins() -> Result<Session> {
+    use crate::{
+        audio::modulation::{all_mut, assign, Home, Kind as Mover, Modulator},
+        session::hosted::{Feed, Player},
+    };
+    let mut s = rich()?;
+    let keys = (0..s.tracks.len()).find(|&i| {
+        let l = &s.tracks[i].lane;
+        s.tracks[i].takes_notes() && l.plugin.is_none() && l.midi.output.is_none()
+    });
+    let keys = keys.context("no notes")?;
+    let kick = routing::track_key(&mut s, 0)?;
+    let main = s.routing.whole_mix()?;
+    let long: Vec<u8> = (0..400_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let l = &mut s.tracks[keys].lane;
+    for (n, on) in [(1, true), (2, false)] {
+        let plugin = hosted(&format!("Player {n}"), true, &[n])?;
+        l.players.push(Player { plugin, on });
+    }
+    let mut synth = hosted("Synth", true, &[9; 40])?;
+    synth.controls = vec![(1, 12), (129, 64)];
+    l.plugin = Some(synth);
+    l.bypass = false;
+    let routing::Key::Track(from) = routing::track_key(&mut s, keys)? else {
+        unreachable!()
+    };
+    s.tracks[0].lane.feed = Some(Feed { from, out: 0 });
+    let listens = |p: &mut plugins::Plugin, key| p.key = Some(plugins::Tap { key, pre: true });
+    let sound = &mut s.tracks[1].lane.sound;
+    sound.enabled = true;
+    let mut far = hosted("Squeeze", false, &long)?;
+    listens(&mut far, kick);
+    let at = sound.insert(None, sound::Module::host(far))?;
+    let module = sound.module(at).context("gone")?.id;
+    let split = sound.insert(Some(at), sound::Module::new(sound::Kind::Split))?;
+    sound.nest(
+        split,
+        0,
+        sound::Module::host(hosted("Inside", false, &[4])?),
+    )?;
+    let b = s.routing.index(main).context("no bus")?;
+    let mut last = sound::Module::host(hosted("Glue", false, &[5; 9])?);
+    last.on = false;
+    s.routing.buses[b].effects.insert(None, last)?;
+    let line = || {
+        vec![
+            Point::new(0, 0.2, Shape::Linear),
+            Point::new(9_000, 0.7, Shape::Linear),
+        ]
+    };
+    let (one, two) = (Owner::Track(keys), Owner::Track(1));
+    automation::store(&mut s, one, &Param::Player { at: 1, id: 3 }, line())?;
+    automation::store(&mut s, one, &Param::Control(1), line())?;
+    let id = "com.example.Synth".to_string();
+    automation::store(&mut s, one, &Param::Plugin { plugin: id, id: 4 }, line())?;
+    automation::store(&mut s, two, &Param::Hosted { module, id: 2 }, line())?;
+    for (owner, home, to) in [
+        (two, Home::Module(module), Param::Hosted { module, id: 4 }),
+        (one, Home::Player(0), Param::Player { at: 0, id: 2 }),
+    ] {
+        let m = Modulator::new(Mover::Lfo, home);
+        let id = all_mut(&mut s, owner).context("no place")?.add(m)?;
+        assign(&mut s, owner, id, 0, &to, 0.3)?;
+    }
+    super::super::song::check(&s)?;
+    Ok(s)
+}
+#[test]
+fn plugins_anywhere_return_with_all_they_have_and_wait_to_be_approved() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    plugins::use_config(dir.path());
+    let mut s = with_plugins()?;
+    // Nobody approved any of them here, so those that were on are off, and
+    // the project remembers which.
+    let mut held = s.clone();
+    let names = held.hold_plugins();
+    let on = |s: &Session| s.seats().iter().filter(|x| x.1).count();
+    assert_eq!((names.len(), on(&held)), (4, 0));
+    let back = round(&s, dir.path(), |all| {
+        // The file does not say where anybody's own folder is.
+        let home = std::env::var("HOME").unwrap_or("/nobody".into());
+        let says = |d: &[u8]| d.windows(home.len()).any(|w| w == home.as_bytes());
+        assert!(home.len() < 5 || all.iter().all(|e| !says(&e.1)));
+    })?;
+    same(&held, &back.session);
+    for name in ["Inside", "Squeeze", "Player 1", "Synth"] {
+        let line = super::super::song::waits(name);
+        assert!(back.report.to_string().contains(name), "{line}");
+    }
+    let folder = dir.path().join("folder");
+    super::super::write_folder(&s, "A song", &folder, &Progress::default())?;
+    assert!(folder.join("plug-ins/0001.state").is_file());
+    same(
+        &held,
+        &super::super::open(&folder, &Progress::default())?.session,
+    );
+    // Its state must be the one that was exported.
+    std::fs::write(folder.join("plug-ins/0001.state"), [1, 2, 3])?;
+    assert!(super::super::open(&folder, &Progress::default()).is_err());
+    // Once approved, one goes on again with what it had.
+    let seats: Vec<_> = held.seats().iter().map(|x| (x.0, x.2.held)).collect();
+    for (seat, was) in seats {
+        if was {
+            held.power_plugin(seat, true)?;
+        }
+    }
+    same(&s, &held);
+    // In a file that lost what TrackCraft added, no plug-in listens to a track
+    // that only has the right number.
+    s.hold_plugins();
+    let back = round(&s, dir.path(), |all| all.retain(|e| e.0 != EXTRA))?;
+    let seats = back.session.seats();
+    assert!(seats.len() > 4 && seats.iter().all(|x| x.2.key.is_none()));
+    Ok(())
+}
 /// Another program may leave out what TrackCraft added to the file. Modulators
 /// are still there, but no route leads to a bus that only looks right.
 #[test]
@@ -707,9 +867,10 @@ fn projects_of_every_stage_return_exactly() -> Result<()> {
         let back = round(&s, dir.path(), |_| {}).context(name)?.session;
         same(&s, &back);
         let sound = part(&s)?;
-        // The stand-in for the rendered notes of that one is not what they
-        // sound like, and a DAWproject file has the notes alone.
-        assert!(name == "exchange" || part(&back)? == sound, "{name}");
+        // The stand-in for the rendered notes of these is not what they sound
+        // like, and a DAWproject file has the notes alone.
+        let printed = ["exchange", "takes"].contains(&name);
+        assert!(printed || part(&back)? == sound, "{name}");
         let folder = dir.path().join(name);
         super::super::write_folder(&s, "x", &folder, &Progress::default())?;
         let back = super::super::open(&folder, &Progress::default())?.session;
@@ -846,7 +1007,7 @@ fn the_format_alone_carries_the_music() -> Result<()> {
     assert_eq!(b.launcher.scenes[1].name, "Verse");
     let p = find("Hi-hat")?.lane.plugin.as_ref().unwrap();
     let old = s.tracks[3].lane.plugin.as_ref().unwrap();
-    assert_eq!((p.id(), p.state()?), (old.id(), old.state()?));
+    assert_eq!((p.id(), p.state()), (old.id(), old.state()));
     let (p, old) = (&p.params()[0], &old.params()[0]);
     assert_eq!((p.id, &p.name, p.value), (old.id, &old.name, old.value));
     assert_eq!((p.min, p.max), (old.min, old.max));

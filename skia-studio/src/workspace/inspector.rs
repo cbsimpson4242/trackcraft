@@ -185,9 +185,9 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
         d.rect(5., y, w - 12., LINE, 3., FIELD);
     }
     let cy = y + LINE / 2.;
-    d.text(12., cy, 11., r.label, MID);
+    d.text(12., cy, 11., &r.label, MID);
     let right = w - 14.;
-    let left = 12. + d.measure(r.label, 11.) + 10.;
+    let left = 12. + d.measure(&r.label, 11.) + 10.;
     let value = if r.mixed { "Mixed" } else { &r.value };
     let mut end = right;
     if let Some(t) = r.color {

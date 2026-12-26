@@ -120,6 +120,8 @@ pub(super) struct Pass {
     lap: Option<Lap>,
     punch: Option<(u64, u64)>,
     events: Vec<(Instant, LiveMidi, usize)>,
+    /// What plug-ins have sent, if a track records that.
+    sent: Vec<audio::Sent>,
     moves: Vec<Move>,
     /// Playback was there before the recording and goes on after it.
     joined: bool,
@@ -212,10 +214,10 @@ fn stretches(
     out
 }
 /// Notes struck between two performance frames, in ticks from the first one.
-/// `held` keeps those that were down already when it began.
+/// Messages come with their frames. `held` keeps those that were down already
+/// when it began.
 pub(super) fn struck(
-    events: impl Iterator<Item = (Instant, LiveMidi)>,
-    frame: impl Fn(Instant) -> f64,
+    events: impl Iterator<Item = (f64, LiveMidi)>,
     (start, end): (u64, u64),
     bpm: u32,
     bend: f32,
@@ -227,7 +229,7 @@ pub(super) fn struck(
     let last = ((end - start) as f64 * per).round() as u32 + lead;
     let mut recorder = Recorder::bending(bend);
     for (at, message) in events {
-        let ticks = ((frame(at) - start as f64) * per).round() + lead as f64;
+        let ticks = ((at - start as f64) * per).round() + lead as f64;
         recorder.event(ticks.max(0.) as u32, message)?;
     }
     let from = if held { 0 } else { lead - EARLY };
@@ -371,7 +373,7 @@ impl Studio {
         }])
     }
     fn tape_begin(&mut self, mut targets: Vec<Target>) -> Result<()> {
-        ensure!(!self.busy(), "Finish file work before recording");
+        ensure!(!self.filing(), "Finish file work before recording");
         ensure!(
             !self.live.running && self.live.take.is_none(),
             "Stop the performance before recording into the arrangement"
@@ -390,12 +392,24 @@ impl Studio {
         ensure!(self.cursor < MAX_FRAMES, "At timeline limit");
         self.release()?;
         self.finish_write();
+        if self.hosted_capturing() {
+            // Both would take away what the other waits for.
+            self.capture_notes()?;
+        }
         self.lanes_alone(None)?;
         let mut without = "";
-        if targets.iter().any(|t| t.input.is_none()) {
+        let ported = |t: &Target| {
+            let from = t.track.and_then(|i| self.notes_from(i));
+            t.input.is_none() && from.is_none()
+        };
+        if targets.iter().any(ported) {
             if let Err(e) = self.notes_ready() {
                 // Tracks of audio do not have to wait for a keyboard.
-                targets.retain(|t| t.input.is_some());
+                let rest = targets.into_iter().filter(|t| {
+                    let from = t.track.and_then(|i| self.notes_from(i));
+                    t.input.is_some() || from.is_some()
+                });
+                targets = rest.collect();
                 ensure!(!targets.is_empty(), e);
                 without = "   •   No notes, as there is no MIDI input";
             }
@@ -436,6 +450,9 @@ impl Studio {
             false => MAX_FRAMES,
         };
         let view = self.tape_view(&targets, (from, punch.map(|p| p.1)), lap, song)?;
+        let sends = targets.iter().filter(|t| t.input.is_none());
+        let mut sends = sends.filter_map(|t| t.track);
+        let notes = sends.any(|i| self.notes_from(i).is_some());
         // Inputs are open before the first frame is played.
         let keep = self.keep()?;
         let (mut reels, mut taps) = (vec![], vec![]);
@@ -469,8 +486,10 @@ impl Studio {
                 let p = self.play.as_ref().context("Start the transport first")?;
                 p.replace_graph(&view, p.lap().is_some())?;
                 p.record_from(taps);
+                p.sent();
+                p.note_down(notes);
             } else {
-                let roll = Roll { intro, taps };
+                let roll = Roll { intro, taps, notes };
                 self.cursor = start;
                 self.play = Some(self.tape_output(&view, start, lap.is_some(), roll)?);
                 self.midi.idle_cue = None;
@@ -531,6 +550,7 @@ impl Studio {
             lap,
             punch,
             events: vec![],
+            sent: vec![],
             moves: vec![],
             joined,
             song,
@@ -633,6 +653,9 @@ impl Studio {
         };
         if let Some(p) = &self.play {
             pass.output = p.latency();
+            if pass.end.is_none() {
+                pass.sent.extend(p.sent());
+            }
             if let Some(line) = self.tape.line.as_ref().filter(|_| pass.device) {
                 pass.watch.look(&pass.clock, line, now);
             }
@@ -746,6 +769,10 @@ impl Studio {
             return Ok(());
         }
         let end = self.play.as_ref().map_or(pass.begin, Playback::performed);
+        if let Some(p) = &self.play {
+            // The mix is ahead of what is heard, so all of it is there.
+            pass.sent.extend(p.sent());
+        }
         pass.end = Some((end, now));
         let joined = pass.joined;
         let live = self.play.as_ref().is_some_and(|p| !p.done());
@@ -829,12 +856,15 @@ impl Studio {
             let f = pass.clock.count_at(at).unwrap_or(pass.begin as f64);
             f - pass.output
         };
-        let mine: Vec<(Instant, LiveMidi)> = pass
-            .events
-            .iter()
-            .filter(|e| self.hears(i, e.2, e.1))
-            .map(|e| (e.0, e.1))
-            .collect();
+        let mine: Vec<(f64, LiveMidi)> = match self.notes_from(i) {
+            // A plug-in tells the very frame.
+            Some(from) => self.sent_notes(i, from, &pass.sent),
+            None => {
+                let own = pass.events.iter();
+                let own = own.filter(|e| self.hears(i, e.2, e.1));
+                own.map(|e| (frame(e.0), e.1)).collect()
+            }
+        };
         let lines = |from: u64, len: u64| -> Vec<Curve> {
             let mut out: Vec<Curve> = vec![];
             let controls = mine.iter().filter_map(|(at, m)| match m {
@@ -845,9 +875,9 @@ impl Studio {
                 _ => None,
             });
             let moves = pass.moves.iter().filter(|m| m.track == i);
-            let moves = moves.map(|m| (m.at, m.param.clone(), m.value));
+            let moves = moves.map(|m| (frame(m.at), m.param.clone(), m.value));
             for (at, param, v) in controls.chain(moves) {
-                let at = frame(at) - from as f64;
+                let at = at - from as f64;
                 if at < 0. || at >= len as f64 {
                     continue;
                 }
@@ -877,7 +907,6 @@ impl Studio {
             let events = mine.iter().copied();
             let notes = struck(
                 events,
-                frame,
                 (from, from + len),
                 seq.bpm,
                 bend.unwrap_or(2.),
@@ -959,6 +988,7 @@ impl Studio {
         }
         let live = self.play.as_ref().filter(|p| !p.done());
         if let Some(p) = live {
+            p.note_down(false);
             p.record_from(vec![]);
         }
         let Some(mut pass) = self.tape.pass.take() else {
@@ -1178,7 +1208,8 @@ impl Studio {
             q.patch.as_ref()?.bend_range()
         });
         let bend = bend.unwrap_or(2.);
-        let notes = struck(phrase.into_iter(), frame, (0, long), bpm, bend, true)?;
+        let phrase = phrase.into_iter().map(|p| (frame(p.0), p.1));
+        let notes = struck(phrase, (0, long), bpm, bend, true)?;
         ensure!(
             !notes.is_empty(),
             "No notes were played since the last recording"

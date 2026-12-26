@@ -35,6 +35,8 @@ pub mod entry;
 pub mod envelope;
 #[path = "studio/history.rs"]
 mod history;
+#[path = "studio/hosted.rs"]
+mod hosted;
 #[path = "studio/inspector.rs"]
 pub mod inspector;
 #[path = "studio/interchange.rs"]
@@ -241,6 +243,7 @@ pub struct Studio {
     timeline: timeline::Settings,
     sync: sync::Sync,
     sound: sound::Editor,
+    hosted: hosted::Rack,
     viewer: device::Viewer,
     library: library::Library,
     routing: routing::Editor,
@@ -358,6 +361,7 @@ impl Studio {
             timeline: Default::default(),
             sync: Default::default(),
             sound: Default::default(),
+            hosted: Default::default(),
             viewer: Default::default(),
             library: Default::default(),
             routing: Default::default(),
@@ -462,7 +466,7 @@ impl Studio {
         self.bounce.is_some()
             || self.mastering_busy()
             || self.exchange_writing()
-            || self.job.is_some()
+            || self.writes()
             || self.panel.recovery.is_some()
             || self.mix.pending.is_some()
     }
@@ -479,6 +483,7 @@ impl Studio {
             || self.tape.is_open()
             || self.arrange_active()
             || self.mixer_active()
+            || self.hosted.active()
             || self.play.is_some()
             || self.master_peak > 0.001
             || self.peaks.iter().any(|v| *v > 0.001)
@@ -513,6 +518,7 @@ impl Studio {
             self.status = "Bounced to audio   •   Original muted   •   Ctrl+Z to undo".into();
         }
         self.mix_tick()?;
+        self.hosted_tick();
         self.engine_tick();
         self.save_tick()?;
         self.library_tick()?;
@@ -608,8 +614,10 @@ impl Studio {
             return Ok(());
         }
         self.patch_sync()?;
+        // Plug-ins get their settings in any case.
+        let hosted = self.hosted_follow();
         let whole = self.arrange.lanes_of.alone.is_none();
-        if whole && (self.live_sync()? || self.sound_sync()) {
+        if whole && (hosted || self.live_sync()? || self.sound_sync()) {
             return Ok(());
         }
         if let Some(p) = &self.play {
@@ -658,6 +666,7 @@ impl Studio {
             // Whatever was added inside a folder belongs to it.
             self.now.session.settle_folders();
         }
+        self.now.session.settle_plugins();
         self.arrange_follow(&base.session);
         self.undo.push(base, label);
         self.redo.clear();
@@ -1074,6 +1083,7 @@ impl Studio {
         self.release()?;
         self.finish_write();
         let track = self.now.track;
+        self.hosted_flush();
         let session = self.now.session.clone();
         ensure!(track < session.tracks.len(), "Select a track");
         self.bounce = Some(Bounce {
@@ -1245,6 +1255,7 @@ impl Studio {
                 self.exchange.active = false;
                 self.engine.open = false;
                 self.routes = false;
+                self.hosted.close();
                 self.shelf.page = false;
                 self.prefs.page = false;
                 self.tape.page = false;

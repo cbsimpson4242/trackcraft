@@ -155,7 +155,7 @@ impl Carried {
                 _ => false,
             },
             |p| match p {
-                Param::Module { module: id, .. } => module(*id),
+                Param::Module { module: id, .. } | Param::Hosted { module: id, .. } => module(*id),
                 Param::Macro(_) => !l.sound.is_empty(),
                 Param::Insert { device, .. } => ids.contains(device),
                 Param::Node { .. } => patched,
@@ -172,8 +172,8 @@ impl Carried {
         }
     }
     /// Add all of it to a track. Returns what modulators lost on the way.
-    /// `home` if this is the project it was copied in.
-    pub fn put(&self, l: &mut session::Lane, home: bool) -> Result<Vec<String>> {
+    /// `home` if this is the project it was copied in, which has these buses.
+    pub fn put(&self, l: &mut session::Lane, home: bool, buses: &[u16]) -> Result<Vec<String>> {
         if let Some(why) = self.refusal(l) {
             anyhow::bail!(why);
         }
@@ -189,7 +189,14 @@ impl Carried {
         }
         let old = self.ids.iter().copied();
         let devices: Vec<(u16, u16)> = old.zip(all[from..].iter().copied()).collect();
-        let modules = l.sound.append(&self.sound)?;
+        let mut sound = self.sound.clone();
+        session::hosted::Renamed {
+            track: &|_| None,
+            bus: &|id| buses.contains(&id).then_some(id),
+            home,
+        }
+        .sound(&mut sound);
+        let modules = l.sound.append(&sound)?;
         if !self.modular.nodes.is_empty() {
             let retired = l.modular.retired.max(self.modular.retired);
             l.modular = self.modular.clone();
@@ -221,6 +228,10 @@ impl Carried {
                         module: new(&modules, module)?,
                         kind,
                         param,
+                    },
+                    Param::Hosted { module, id } => Param::Hosted {
+                        module: new(&modules, module)?,
+                        id,
                     },
                     Param::Insert { device, fx, knob } => Param::Insert {
                         device: new(&devices, device)?,

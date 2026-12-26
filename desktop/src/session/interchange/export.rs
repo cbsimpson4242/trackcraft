@@ -43,6 +43,7 @@ fn alone(s: &Session, track: usize, clip: usize) -> Result<Session> {
     (l.send, l.depth, l.pan_depth) = (0., 0., 0.);
     (l.bus, l.duck, l.group) = (false, false, 0);
     l.routing = Default::default();
+    l.feed = None;
     l.routing.output = Output::Master;
     l.sound = Default::default();
     (l.fx, l.chain) = (Fx::Dry, vec![]);

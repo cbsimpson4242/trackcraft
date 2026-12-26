@@ -19,6 +19,9 @@ struct Folder {
     /// Files of the tracks and of the samples, in the order of the project.
     audio: Vec<String>,
     samples: Vec<String>,
+    /// Files with the longer states of plug-ins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    states: Vec<String>,
     project: Value,
 }
 
@@ -41,7 +44,7 @@ pub fn write(s: &Session, title: &str, path: &Path, progress: &Progress) -> Resu
     let parent = parent.unwrap_or(Path::new("."));
     let stage = tempfile::tempdir_in(parent)?;
     // What a project file would say, up to the audio.
-    let (project, banked) = s.manifest();
+    let (project, banked, long) = s.manifest();
     let project = serde_json::to_value(&project)?;
     let digits = if s.tracks.len() > 99 { 3 } else { 2 };
     let audio: Vec<String> = s
@@ -68,6 +71,17 @@ pub fn write(s: &Session, title: &str, path: &Path, progress: &Progress) -> Resu
         frames(m, 0, m.frames, progress, &mut |b| Ok(out.write_all(b)?))?;
         out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     }
+    let states: Vec<String> = (1..=long.sizes().len())
+        .map(|i| format!("plug-ins/{i:04}.state"))
+        .collect();
+    if !states.is_empty() {
+        fs::create_dir(stage.path().join("plug-ins"))?;
+    }
+    for (bytes, name) in long.all().zip(&states) {
+        let mut out = File::create(stage.path().join(name))?;
+        out.write_all(bytes)?;
+        out.sync_all()?;
+    }
     let text = describe(s, title, &audio);
     fs::write(stage.path().join("About this project.txt"), text)?;
     let folder = Folder {
@@ -76,6 +90,7 @@ pub fn write(s: &Session, title: &str, path: &Path, progress: &Progress) -> Resu
         title: title.into(),
         audio,
         samples,
+        states,
         project,
     };
     let mut out = File::create(stage.path().join(PROJECT))?;
@@ -209,7 +224,9 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
     let mut m: Manifest = serde_json::from_value(folder.project).context("project.json")?;
     let old = m.samples.sizes().to_vec();
     ensure!(
-        folder.audio.len() == m.tracks.len() && folder.samples.len() == old.len(),
+        folder.audio.len() == m.tracks.len()
+            && folder.samples.len() == old.len()
+            && folder.states.len() == m.states.len(),
         "The project description does not fit its files"
     );
     // Any file is read as audio, whatever program wrote it last.
@@ -239,6 +256,17 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         }
         known.insert(name, media);
     }
+    let mut states = vec![];
+    for (name, size) in folder.states.iter().zip(&m.states) {
+        let file = fs::canonicalize(dir.join(inside(name)?))
+            .with_context(|| format!("{name} is missing"))?;
+        ensure!(file.starts_with(&dir), "{name} leads out of the folder");
+        ensure!(
+            file.is_file() && file.metadata()?.len() == *size,
+            "{name} is not the state that was exported"
+        );
+        states.push(file);
+    }
     let find = |name: &String| known.get(name).context("Missing audio");
     for (t, name) in m.tracks.iter_mut().zip(&folder.audio) {
         t.1 = find(name)?.bytes;
@@ -254,6 +282,10 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
     out.write_all(&head)?;
     for name in folder.audio.iter().chain(&folder.samples) {
         find(name)?.store(&mut out)?;
+        progress.step(0)?;
+    }
+    for file in states {
+        std::io::copy(&mut File::open(file)?, &mut out)?;
         progress.step(0)?;
     }
     drop(out);

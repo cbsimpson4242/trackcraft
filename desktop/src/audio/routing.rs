@@ -41,6 +41,7 @@ pub(super) mod align;
 mod align_tests;
 mod edit;
 pub(super) mod shared;
+use super::plugins::Tap as Ear;
 use align::Waits;
 pub use edit::{Place, Watched};
 
@@ -218,6 +219,10 @@ pub struct Routing {
     /// of sends to the old one never reach a different bus.
     #[serde(skip_serializing_if = "unused")]
     pub retired: u16,
+    /// The bus that everything on its way to the master goes through, or zero.
+    /// Its effects are those of the whole mix.
+    #[serde(skip_serializing_if = "unused")]
+    pub main: u16,
 }
 impl Routing {
     /// Bus references must resolve and must not loop. A sidechain key naming a
@@ -246,10 +251,18 @@ impl Routing {
                     && (0. ..=MAX_GAIN).contains(&b.gain)
                     && (-1. ..=1.).contains(&b.pan)
             })
-            && plan(self, &[]).is_ok()
+            && (self.main == 0 || known(self.main))
+            && plan(self, &[], &[]).is_ok()
     }
     pub fn is_default(&self) -> bool {
-        self.buses.is_empty() && self.retired == 0
+        self.buses.is_empty() && self.retired == 0 && self.main == 0
+    }
+    /// The bus for effects on the whole mix, made if there is none.
+    pub fn whole_mix(&mut self) -> Result<u16> {
+        if self.bus(self.main).is_none() {
+            self.main = self.add("Mix")?;
+        }
+        Ok(self.main)
     }
     pub fn index(&self, id: u16) -> Option<usize> {
         self.buses.iter().position(|b| b.id == id)
@@ -277,7 +290,13 @@ impl Routing {
 /// Reject loops that only appear once tracks and buses are put together.
 pub fn check(s: &Session) -> Result<()> {
     let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
-    plan(&s.routing, &channels).map(|_| ())
+    plan(&s.routing, &channels, &ears(s)).map(|_| ())
+}
+/// What the plug-ins of each track listen to.
+fn ears(s: &Session) -> Vec<Vec<Ear>> {
+    let all = s.tracks.iter();
+    all.map(|t| crate::session::hosted::keys(&t.lane.sound))
+        .collect()
 }
 
 /// Remove a bus. Whatever fed it now feeds its former output.
@@ -285,6 +304,14 @@ pub fn remove_bus(s: &mut Session, id: u16) -> Result<()> {
     let at = s.routing.index(id).context("Choose a bus")?;
     let output = s.routing.buses.remove(at).output;
     s.routing.retired = s.routing.retired.max(id);
+    if s.routing.main == id {
+        s.routing.main = 0;
+    }
+    s.hosted_mut(&mut |p| {
+        if p.key.is_some_and(|t| t.key == Key::Bus(id)) {
+            p.key = None;
+        }
+    });
     let repair = |out: &mut Output, sends: &mut Vec<Send>, dynamics: &mut Dynamics| {
         if *out == Output::Bus(id) {
             *out = output;
@@ -322,6 +349,7 @@ pub fn track_key(s: &mut Session, track: usize) -> Result<Key> {
             s.tracks.iter().any(|t| t.lane.routing.dynamics.key == key)
                 || s.routing.buses.iter().any(|b| b.dynamics.key == key)
                 || modulation::listened(s, id)
+                || s.is_heard(id)
         };
         id = (1..=u16::MAX)
             .find(|&id| !taken(id, s) && !stale(id))
@@ -345,19 +373,35 @@ struct Links {
     /// The bus each of them goes to.
     buses: Vec<u16>,
     key: Option<usize>,
+    /// What plug-ins listen to, and whether ahead of its fader.
+    ears: Vec<(Ear, usize)>,
 }
 
 /// Resolve references and find an order in which every input and key of a
 /// node is ready before the node itself. A track's reference to a missing bus
 /// falls back to the master, or is ignored for a send or key.
-fn plan(routing: &Routing, channels: &[&Channel]) -> Result<(Vec<Links>, Vec<usize>)> {
+fn plan(
+    routing: &Routing,
+    channels: &[&Channel],
+    heard: &[Vec<Ear>],
+) -> Result<(Vec<Links>, Vec<usize>)> {
     let first = channels.len();
     let node = |id| routing.index(id).map(|i| first + i);
-    let link = |output: Output, sends: &[Send], d: &Dynamics| Links {
+    let source = |key: Key| match key {
+        Key::None => None,
+        Key::Bus(id) => node(id),
+        Key::Track(id) => channels.iter().position(|c| id != 0 && c.id == id),
+    };
+    let master = node(routing.main).map_or(Out::Master, Out::Node);
+    let link = |output: Output, sends: &[Send], d: &Dynamics, ears: &[Ear]| Links {
+        ears: ears
+            .iter()
+            .filter_map(|e| Some((*e, source(e.key)?)))
+            .collect(),
         out: match output {
-            Output::Master => Out::Master,
+            Output::Master => master,
             Output::Off => Out::Off,
-            Output::Bus(id) => node(id).map_or(Out::Master, Out::Node),
+            Output::Bus(id) => node(id).map_or(master, Out::Node),
         },
         sends: sends
             .iter()
@@ -368,22 +412,22 @@ fn plan(routing: &Routing, channels: &[&Channel]) -> Result<(Vec<Links>, Vec<usi
             .map(|s| s.bus)
             .filter(|&bus| node(bus).is_some())
             .collect(),
-        key: match d.key {
-            Key::None => None,
-            Key::Bus(id) => node(id),
-            Key::Track(id) => channels.iter().position(|c| id != 0 && c.id == id),
-        },
+        key: source(d.key),
     };
-    let links: Vec<_> = channels
-        .iter()
-        .map(|c| link(c.output, &c.sends, &c.dynamics))
-        .chain(
-            routing
-                .buses
-                .iter()
-                .map(|b| link(b.output, &b.sends, &b.dynamics)),
-        )
+    let none = vec![];
+    let ears = |i: usize| heard.get(i).unwrap_or(&none);
+    let tracks = channels.iter().enumerate();
+    let mut links: Vec<_> = tracks
+        .map(|(i, c)| link(c.output, &c.sends, &c.dynamics, ears(i)))
         .collect();
+    links.extend(routing.buses.iter().map(|b| {
+        let ears = crate::session::hosted::keys(&b.effects);
+        let mut links = link(b.output, &b.sends, &b.dynamics, &ears);
+        if b.id == routing.main && b.output == Output::Master {
+            links.out = Out::Master;
+        }
+        links
+    }));
     let mut needs = vec![vec![]; links.len()];
     for (i, l) in links.iter().enumerate() {
         if let Out::Node(to) = l.out {
@@ -393,6 +437,7 @@ fn plan(routing: &Routing, channels: &[&Channel]) -> Result<(Vec<Links>, Vec<usi
             needs[s.0].push(i);
         }
         needs[i].extend(l.key);
+        needs[i].extend(l.ears.iter().map(|e| e.1));
     }
     let mut done = vec![false; links.len()];
     let mut order = Vec::with_capacity(links.len());
@@ -520,6 +565,9 @@ struct Node {
     links: Links,
     /// Fader handled here. Otherwise the mixer has already applied it.
     fader: bool,
+    /// Its instrument also plays on tracks of their own, so it keeps running
+    /// while this one is silent, and mute is handled here as well.
+    shared: bool,
     controls: Controls,
     /// Fader matrix at the end of the last block, for smooth live changes.
     gain: Option<[f32; 4]>,
@@ -556,8 +604,28 @@ impl Node {
         } else {
             self.post[..frames * 2].copy_from_slice(stem);
         }
+        if self.shared && self.controls.mute {
+            self.pre[..frames * 2].fill(0.);
+            self.post[..frames * 2].fill(0.);
+        }
         self.waits.early[0].run(&mut self.pre[..frames * 2]);
         self.waits.early[1].run(&mut self.post[..frames * 2]);
+    }
+    /// What a plug-in here listens to on its own, by its place in the list, as
+    /// late as the input of this bus is.
+    fn listen(&mut self, e: usize, key: &[f32], frames: usize, desk: &mut Desk) {
+        let heard = &mut desk.scratch[..frames * 2];
+        heard.copy_from_slice(&key[..frames * 2]);
+        if let Some(wait) = self.waits.ears.get_mut(e) {
+            wait.run(heard);
+        }
+        if let Some((_, rack)) = &mut self.rack {
+            let ear = self.links.ears[e].0;
+            let found = rack.ears().position(|x| x == ear);
+            if let Some(n) = found {
+                rack.listen(n, heard);
+            }
+        }
     }
     /// Devices, dynamics and fader, once every input is there and the signal
     /// of the key is finished. What it feeds comes later.
@@ -789,7 +857,7 @@ impl Router {
             "Invalid routing"
         );
         let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
-        let (links, order) = plan(&s.routing, &channels)?;
+        let (links, order) = plan(&s.routing, &channels, &ears(s))?;
         let tracks = channels.len();
         let mut lines: Vec<_> = (0..tracks)
             .map(Owner::Track)
@@ -801,9 +869,9 @@ impl Router {
             && s.routing.buses.is_empty()
             && !channels.iter().any(|c| c.safe)
             && !lines.iter().any(strips)
-            && links
-                .iter()
-                .all(|l| l.out == Out::Master && l.sends.is_empty() && l.key.is_none())
+            && links.iter().all(|l| {
+                l.out == Out::Master && l.sends.is_empty() && l.key.is_none() && l.ears.is_empty()
+            })
         {
             return Ok(None);
         }
@@ -824,6 +892,9 @@ impl Router {
         for (l, d) in links.iter().zip(&dynamics) {
             if let (Some(k), true) = (l.key, d.pre) {
                 early[k] = true;
+            }
+            for (_, k) in l.ears.iter().filter(|(e, _)| e.pre) {
+                early[*k] = true;
             }
         }
         let mut nodes = Vec::with_capacity(links.len());
@@ -868,7 +939,8 @@ impl Router {
                 },
                 open_sends: vec![true; links.sends.len()],
                 links,
-                fader: i >= tracks || early[i],
+                fader: i >= tracks || early[i] || s.outs_of(i) > 0,
+                shared: i < tracks && s.outs_of(i) > 0,
                 controls,
                 gain: None,
                 rack,
@@ -910,6 +982,7 @@ impl Router {
         if n.fader {
             (c.volume, c.pan) = (1., 0.);
         }
+        c.mute &= !n.shared;
         c
     }
     pub fn set_controls(&mut self, mixer: &mut BlockMixer, i: usize, c: Controls) {
@@ -1117,6 +1190,15 @@ impl Router {
         for at in 0..self.order.len() {
             let i = self.order[at];
             let began = costs.map(|_| Instant::now());
+            if i >= self.tracks {
+                for e in 0..self.nodes[i].links.ears.len() {
+                    let (ear, k) = self.nodes[i].links.ears[e];
+                    let pair = self.nodes.get_disjoint_mut([i, k]);
+                    let [n, key] = pair.expect("no node listens to itself");
+                    let key = if ear.pre { &key.pre } else { &key.post };
+                    n.listen(e, key, frames, &mut self.desk);
+                }
+            }
             match self.nodes[i].links.key {
                 None => self.nodes[i].play(None, spans, frames, &mut self.desk),
                 Some(k) => {
@@ -1132,6 +1214,19 @@ impl Router {
                 costs.add(i, began);
             }
         }
+    }
+    /// The plug-ins on buses.
+    pub fn hosts(&mut self) -> impl Iterator<Item = &mut super::plugins::Host> {
+        let racks = self.nodes.iter_mut().filter_map(|n| n.rack.as_mut());
+        racks.flat_map(|r| r.1.hosts())
+    }
+    /// What kept a plug-in on a bus from working, in a mix that insists on it.
+    pub fn trouble(&mut self) -> Result<()> {
+        let racks = self.nodes.iter_mut().filter_map(|n| n.rack.as_mut());
+        for (_, rack) in racks {
+            rack.trouble()?;
+        }
+        Ok(())
     }
     fn feed(&mut self, i: usize, spans: Spans<'_>, frames: usize) {
         if !self.nodes[i].waits.printed.is_empty() {

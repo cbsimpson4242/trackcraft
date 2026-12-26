@@ -359,7 +359,7 @@ impl Studio {
     }
     /// The same for one file. Tests see the result at once.
     pub fn drop_file(&mut self, path: &Path) -> Result<()> {
-        if self.impulse_drop(path)? {
+        if self.impulse_drop(path)? || self.plugin_preset_file(path)? {
             return Ok(());
         }
         ensure!(!self.live.running, "Stop the performance before importing");

@@ -628,6 +628,55 @@ fn letters_and_drawn_keys_are_recorded_onto_armed_tracks() -> Result<()> {
     Ok(())
 }
 
+/// What a note effect makes of the notes of its track is recorded on another
+/// one, as takes like those of a keyboard, on the very frame.
+#[test]
+fn notes_of_plugins_become_takes_of_an_armed_track() -> Result<()> {
+    use crate::audio::plugins::{studio_tests::studio as plugin, tests::setup};
+    let _dir = setup();
+    let mut played = session::synth(120, vec![(4, 40, 100)], Voice::Sine, 0)?;
+    played.lane.name = "Arp".into();
+    let mut r = Rig::new(vec![played, keys(), track("Long", 480_000, |_| 0.)])?;
+    for name in ["octave", "multi"] {
+        let to = Owner::Track(0);
+        session::hosted::insert(&mut r.now.session, to, plugin(name), None)?;
+    }
+    r.now.session.settle_plugins();
+    // Behind all the ports, and back to them.
+    r.source_step(1, -1)?;
+    assert_eq!(
+        (r.notes_from(1), r.source_name(1)),
+        (Some(0), "Plug-ins of Arp".into())
+    );
+    r.source_step(1, 1)?;
+    assert_eq!(r.notes_from(1), None);
+    r.source_step(1, -1)?;
+    r.arm(&[1])?;
+    r.recorder_set(|s| s.count_in = 1);
+    r.arrange.cycle = Some((0, 96_000));
+    r.looping = true;
+    // It needs no keyboard.
+    r.control.ports = Default::default();
+    r.toggle_record()?;
+    r.until(96_000 + 70_000)?;
+    r.finish()?;
+    let t = r.now.session.takes(1, Place::Clip(0))?;
+    assert_eq!(t.takes.len(), 2, "{}", r.status);
+    for take in &t.takes {
+        let notes: Vec<_> = take
+            .notes
+            .iter()
+            .map(|n| (n.tick, n.key, n.velocity))
+            .collect();
+        assert_eq!(notes, [(session::BAR / 4, 52, 100)]);
+    }
+    // The track keeps what it records from when others move, and in its file.
+    let path = r._dir.path().join("a.tcs");
+    r.now.session.save(&path, false)?;
+    assert!(Session::open(&path)?.tracks[1].lane.record.input.inside());
+    Ok(())
+}
+
 /// How many threads mix makes no difference to what is heard and kept: with a
 /// count-in, a punch, a comp, a monitor and the mix itself as an input.
 #[test]

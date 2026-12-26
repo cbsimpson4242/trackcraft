@@ -29,6 +29,8 @@ mod device;
 mod entry;
 #[path = "workspace/exchange.rs"]
 mod exchange;
+#[path = "workspace/hosted.rs"]
+mod hosted;
 #[path = "workspace/inspector.rs"]
 mod inspector;
 #[path = "workspace/instrument.rs"]

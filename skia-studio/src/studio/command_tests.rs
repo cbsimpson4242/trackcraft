@@ -603,8 +603,10 @@ fn later(id: &str) -> bool {
         "view.",
         "record.",
         "launcher.record",
+        "plugin.",
     ];
-    groups.iter().any(|g| id.starts_with(g)) || ["edit.history", "file.new"].contains(&id)
+    groups.iter().any(|g| id.starts_with(g))
+        || ["edit.history", "file.new", "control.learn-last"].contains(&id)
 }
 #[test]
 fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
@@ -1398,7 +1400,8 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         // The library page is covered by its own tests, which have a folder.
         // The last two draw their own controls, which are looked at there, and
         // so are the parts of a device's graph.
-        let own = matches!(c.sheet, Library | Automation | Audio)
+        // Those of plug-ins have tests that bring one along.
+        let own = matches!(c.sheet, Library | Automation | Audio | Hosted)
             || c.label == "Root key"
             || (c.sheet, c.group) == (Sound, "Graph")
             || (c.sheet, c.group) == (Patch, "Canvas");

@@ -23,6 +23,8 @@ pub mod elastic;
 pub mod expression;
 #[allow(dead_code)] // Classic shows no folders.
 pub mod folders;
+#[allow(dead_code)] // Classic plays plug-ins but has no pages for them.
+pub mod hosted;
 pub mod interchange;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
@@ -54,8 +56,9 @@ pub use timing::{Marker, Section};
 mod studio;
 #[allow(unused_imports)]
 pub use midi::{
-    midi_inputs, read_midi, read_sequence, read_sequence_as, write_midi, write_sequence,
-    write_sequence_as, Beat, LiveMidi, MidiInput, Parser as Parsed, Recorder, CHANNELS,
+    midi_inputs, midi_messages, read_midi, read_sequence, read_sequence_as, write_midi,
+    write_sequence, write_sequence_as, Beat, LiveMidi, MidiInput, Parser as Parsed, Recorder,
+    CHANNELS,
 };
 #[allow(unused_imports)]
 pub use sequence::{
@@ -154,6 +157,12 @@ pub struct Lane {
     pub plugin: Option<crate::audio::plugins::Plugin>,
     #[serde(default)]
     pub bypass: bool,
+    /// Plug-ins that change its notes, ahead of the instrument.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub players: Vec<hosted::Player>,
+    /// It carries an output of another track's instrument.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed: Option<hosted::Feed>,
     #[serde(default)]
     pub group: u8,
     #[serde(default)]
@@ -307,6 +316,10 @@ struct Manifest {
     cues: Vec<range::Flag>,
     #[serde(default, skip_serializing_if = "range::Info::is_default")]
     info: Box<range::Info>,
+    /// Sizes of the plug-in states behind the audio, for those that are too long
+    /// to stand in here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    states: Vec<u64>,
 }
 
 impl Track {
@@ -331,6 +344,8 @@ impl Track {
             sound: Default::default(),
             plugin: None,
             bypass: false,
+            players: vec![],
+            feed: None,
             group: 0,
             pan_curve: vec![],
             stepped: false,
@@ -578,7 +593,7 @@ impl Session {
     /// Everything a project file says ahead of its audio, and the samples it
     /// holds. Every field is named here, so that a new one is never left out of
     /// files and project folders by mistake.
-    fn manifest(&self) -> (Manifest, Vec<Arc<Media>>) {
+    fn manifest(&self) -> (Manifest, Vec<Arc<Media>>, crate::audio::plugins::Store) {
         let Self {
             play,
             launcher,
@@ -598,12 +613,17 @@ impl Session {
             mappings,
         } = self;
         let (samples, banked) = bank::Listing::new(tracks);
+        let mut plain: Vec<Lane> = tracks.iter().map(|t| t.lane.clone()).collect();
+        let mut routing = routing.clone();
+        // Long states of plug-ins go behind everything else.
+        let states = hosted::store_states(&mut plain, &mut routing);
         let manifest = Manifest {
             mappings: mappings.clone(),
             samples,
             play: *play,
             launcher: launcher.clone(),
-            routing: routing.clone(),
+            routing,
+            states: states.sizes(),
             meter: *meter,
             markers: markers.clone(),
             bpm: *bpm,
@@ -614,12 +634,12 @@ impl Session {
             folders: folders.clone(),
             cues: cues.clone(),
             info: info.clone(),
-            tracks: tracks
-                .iter()
-                .map(|t| (t.lane.clone(), t.media.bytes))
+            tracks: plain
+                .into_iter()
+                .zip(tracks.iter().map(|t| t.media.bytes))
                 .collect(),
         };
-        (manifest, banked)
+        (manifest, banked, states)
     }
     pub fn save(&self, path: &Path, replace: bool) -> Result<()> {
         ensure!(
@@ -630,7 +650,7 @@ impl Session {
     }
     /// The bytes of the project file.
     fn write_to<W: Write>(&self, out: &mut W) -> Result<()> {
-        let (manifest, banked) = self.manifest();
+        let (manifest, banked, states) = self.manifest();
         let header = serde_json::to_vec(&manifest)?;
         ensure!(
             header.len() as u64 <= MAX_HEADER && self.tracks.len() <= MAX_TRACKS,
@@ -646,7 +666,7 @@ impl Session {
             let copied = io::copy(&mut File::open(&m.path)?, out)?;
             ensure!(copied == m.bytes, "Sample changed during save");
         }
-        Ok(())
+        Ok(states.write(out)?)
     }
 
     pub fn open(path: &Path) -> Result<Self> {
@@ -710,11 +730,7 @@ impl Session {
                     && lane.record.valid()
                     && lane.modular.valid()
                     && lane.sound.valid()
-                    && lane.plugin.as_ref().is_none_or(|p| p.params().len() <= 256
-                        && p.params().iter().all(|p| p.min <= p.value
-                            && p.value <= p.max
-                            && p.min <= p.base
-                            && p.base <= p.max))
+                    && lane.valid_plugins()
                     && lane.pan_curve.windows(2).all(|w| w[0].0 < w[1].0)
                     && lane
                         .pan_curve
@@ -780,10 +796,12 @@ impl Session {
             });
         }
         m.samples.read(&mut input, &mut session.tracks)?;
+        session.take_states(&crate::audio::plugins::Store::read(&m.states, &mut input)?);
         ensure!(input.read(&mut buf)? == 0, "Unexpected data after session");
         crate::audio::routing::check(&session)?;
         session.check_whole()?;
         session.settle_folders();
+        session.settle_plugins();
         Ok(session)
     }
 }

@@ -307,6 +307,7 @@ fn tracks_buses_and_the_master_are_recorded_as_they_are_heard() -> Result<()> {
         let roll = Roll {
             intro: 48_000,
             taps,
+            notes: false,
         };
         let (mut p, mut out) = Playback::simulated_roll(&s, 5_000, false, RATE, None, roll)?;
         let mut heard = vec![];
@@ -394,6 +395,71 @@ fn the_monitor_goes_through_the_devices_and_never_into_the_take() -> Result<()> 
     mouth.hear(&[0.; 2], 2, 0, Instant::now());
     reel.stop()?;
     assert!(tape(&reel.files[0]).iter().all(|f| *f == [0.2; 2]));
+    Ok(())
+}
+
+/// A plug-in on the way to the ears is heard as late as it is, which is said
+/// nowhere in the take. Its process goes on when the track around it changes.
+#[test]
+fn the_monitor_hears_plugins_as_late_as_they_are() -> Result<()> {
+    use plugins::{live, studio_tests::studio, tests::setup};
+    let _plugins = setup();
+    let dir = tempdir()?;
+    let mut s = Session {
+        tracks: vec![track(4_800, |_| 0.)],
+        master: 1.,
+        ..Session::default()
+    };
+    s.tracks[0].lane.volume = 1.;
+    let late = |s: &Session, id: Option<u64>| -> Result<usize> {
+        let (mut line, mut mouth) = Line::simulated(RATE, 1);
+        let voices = vec![thru::Voice {
+            track: 0,
+            picks: vec![0],
+        }];
+        let (mut thru, speaker) = thru::Thru::new(&mut line, s, voices, RATE)?;
+        thru.gate(0, true);
+        let mut out = simulated::Output::of(speaker);
+        let mut reel = line.record(&keep(dir.path(), Depth::Float), &[lane("A", &[0])])?;
+        let (mut sung, mut heard) = (vec![], vec![]);
+        let mut turn = |out: &mut simulated::Output, heard: &mut Vec<f32>| {
+            let block: Vec<f32> = (0..N).map(|i| noise(sung.len() + i)).collect();
+            mouth.hear(&block, 1, 0, Instant::now());
+            sung.extend(block);
+            out.waits(N);
+            heard.extend(out.frames(N).iter().map(|f| f[0]));
+        };
+        for k in 0..24 {
+            turn(&mut out, &mut heard);
+            let Some(id) = id else { continue };
+            // It joins in once it is there.
+            let i = live::find(id).context("no instance")?;
+            assert!(i.ready(Instant::now() + Duration::from_secs(20)));
+            if k == 8 {
+                let mut other = s.clone();
+                other.tracks[0].lane.name = "Another".into();
+                other.tracks[0].lane.send = 0.;
+                other.tracks[0].lane.cutoff = 300.;
+                thru.follow(&other)?;
+                assert!(Arc::ptr_eq(&i, &live::find(id).context("gone")?));
+            }
+        }
+        line.finish();
+        turn(&mut out, &mut heard);
+        reel.stop()?;
+        let kept = tape(&reel.files[0]);
+        assert!(kept.len() >= 24 * N);
+        assert!(kept.iter().zip(&sung).all(|(a, b)| *a == [*b; 2]));
+        let from = 18 * N;
+        let near = |d: &usize| (from..from + 2_000).all(|i| (heard[i] - sung[i - d]).abs() < 1e-5);
+        (0..6 * N).find(near).context("never the same")
+    };
+    let plain = late(&s, None)?;
+    let owner = automation::Owner::Track(0);
+    let seat = session::hosted::insert(&mut s, owner, studio("late"), None)?;
+    let id = s.plugin(seat).context("gone")?.uid();
+    // A hundred frames, in ticks of sixteen.
+    assert_eq!(late(&s, Some(id))? - plain, 112);
     Ok(())
 }
 

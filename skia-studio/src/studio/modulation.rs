@@ -426,6 +426,10 @@ impl Studio {
     fn sway_suggested(&self, homes: &[(Home, String)]) -> usize {
         let find = |f: &dyn Fn(&Home) -> bool| homes.iter().position(|h| f(&h.0));
         let found = match self.tab {
+            Tab::Tools(6) if self.hosted_open() => {
+                let home = self.hosted_home();
+                home.and_then(|home| find(&|h| *h == home))
+            }
             Tab::Tools(6) => {
                 let m = self.sound_at().1.map(|m| m.id);
                 m.and_then(|id| find(&|h| *h == Home::Module(id)))
@@ -1883,7 +1887,10 @@ fn beside(home: Home, p: &Param) -> bool {
         (Home::Instrument | Home::Notes(_), p) => p.played(),
         (Home::Patch, Param::Node { .. }) => true,
         (Home::Plugin, Param::Plugin { .. }) => true,
-        (Home::Module(id), Param::Module { module, .. }) => *module == id,
+        (Home::Player(i), Param::Player { at, .. }) => *at == i,
+        (Home::Module(id), Param::Module { module, .. } | Param::Hosted { module, .. }) => {
+            *module == id
+        }
         (Home::Insert(id), Param::Insert { device, .. }) => *device == id,
         _ => false,
     }

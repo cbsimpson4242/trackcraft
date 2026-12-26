@@ -19,10 +19,14 @@ const PREFIX: &str = "com.trackcraft.";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
     NoteFx,
+    /// Hosted plug-ins that change notes ahead of the instrument.
+    Players,
     Instrument,
     /// An instrument outside of the computer, with the port it is behind.
     External,
     Plugin,
+    /// Controllers that a hosted instrument is sent. They follow it.
+    Controls,
     Modular,
     Sound,
     /// A filter, drive or delay by its place in the chain.
@@ -40,9 +44,11 @@ impl Unit {
     pub fn id(self) -> String {
         let name = match self {
             Self::NoteFx => "note-effects",
+            Self::Players => "note-plug-ins",
             Self::Instrument => "instrument",
             Self::External => "external-instrument",
             Self::Plugin => "plug-in",
+            Self::Controls => "plug-in-controllers",
             Self::Modular => "modular",
             Self::Sound => "sound",
             Self::Insert(_) => "insert",
@@ -59,8 +65,10 @@ impl Unit {
     pub fn of(id: &str) -> Option<Self> {
         [
             Self::NoteFx,
+            Self::Players,
             Self::Instrument,
             Self::External,
+            Self::Controls,
             Self::Modular,
             Self::Sound,
             Self::Insert(0),
@@ -78,7 +86,7 @@ impl Unit {
     pub fn role(self, l: Option<&Lane>) -> &'static str {
         let played = l.is_some_and(|l| l.sequence.is_some() || !l.notes.is_empty());
         match self {
-            Self::NoteFx => "noteFX",
+            Self::NoteFx | Self::Players => "noteFX",
             Self::Instrument | Self::External => "instrument",
             Self::Modular if played => "instrument",
             _ => "audioFX",
@@ -88,9 +96,10 @@ impl Unit {
         match (self, p) {
             (Self::Instrument, p) => p.played(),
             (Self::Plugin, Param::Plugin { .. })
-            | (Self::External, Param::Control(_))
+            | (Self::Players, Param::Player { .. })
+            | (Self::External | Self::Controls, Param::Control(_))
             | (Self::Modular, Param::Node { .. })
-            | (Self::Sound, Param::Module { .. } | Param::Macro(_))
+            | (Self::Sound, Param::Module { .. } | Param::Hosted { .. } | Param::Macro(_))
             | (Self::Quick, Param::Insert { device: 0, .. })
             | (Self::Motion, Param::Tremolo | Param::AutoPan)
             | (Self::Envelope, Param::Gain | Param::Pan)
@@ -127,6 +136,9 @@ pub fn of_lane(t: &Track, envelope: bool) -> Vec<(Unit, bool)> {
         if !seq.fx.is_empty() {
             out.push((Unit::NoteFx, true));
         }
+        if !l.players.is_empty() {
+            out.push((Unit::Players, true));
+        }
         out.push((Unit::Instrument, true));
     }
     if l.midi.output.is_some() {
@@ -137,6 +149,10 @@ pub fn of_lane(t: &Track, envelope: bool) -> Vec<(Unit, bool)> {
     }
     if l.plugin.is_some() {
         out.push((Unit::Plugin, !l.bypass));
+    }
+    let controls = l.plugin.as_ref().map_or(0, |p| p.controls.len());
+    if controls > 0 && l.midi.output.is_none() {
+        out.push((Unit::Controls, true));
     }
     if l.modular != modular::Patch::default() {
         out.push((Unit::Modular, l.modular.enabled));
@@ -200,6 +216,8 @@ pub fn name(t: Option<&Track>, unit: Unit) -> String {
             });
             format!("TrackCraft {own}")
         }
+        Unit::Players => "TrackCraft Note Plug-ins".into(),
+        Unit::Controls => "TrackCraft Plug-in Controllers".into(),
         Unit::External => "TrackCraft External Instrument".into(),
         Unit::Plugin => l
             .and_then(|l| l.plugin.as_ref())
@@ -239,7 +257,8 @@ pub fn state(t: &Track, unit: Unit, samples: &[String], source: Option<&str>) ->
             })
         }
         Unit::External => json!({ "output": l.midi.output }),
-        Unit::Plugin => json!({}),
+        Unit::Players => json!({ "players": l.players }),
+        Unit::Plugin | Unit::Controls => json!({}),
         Unit::Modular => json!({ "patch": l.modular }),
         Unit::Sound => json!({ "patch": l.sound }),
         Unit::Insert(i) => json!({ "device": l.chain.get(i).context("Missing device")? }),
@@ -337,7 +356,14 @@ impl Player {
 pub fn restore(l: &mut Lane, unit: Unit, on: bool, state: &Value) -> Result<()> {
     let get = |name: &str| state.get(name).cloned().unwrap_or(Value::Null);
     match unit {
-        Unit::NoteFx | Unit::Instrument | Unit::Plugin | Unit::Envelope => {}
+        Unit::NoteFx | Unit::Instrument | Unit::Plugin | Unit::Controls | Unit::Envelope => {}
+        Unit::Players => {
+            let players: Vec<hosted::Player> = serde_json::from_value(get("players"))?;
+            let mut test = l.clone();
+            test.players = players;
+            ensure!(test.valid_plugins(), "Invalid note plug-ins");
+            *l = test;
+        }
         Unit::External => {
             let mut midi = l.midi.clone();
             midi.output = serde_json::from_value(get("output"))?;

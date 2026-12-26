@@ -340,6 +340,7 @@ pub(super) fn edit(
             m.chains.iter().all(Vec::is_empty),
             "Remove the devices inside this split first"
         );
+        ensure!(m.hosted.is_none(), super::PLUGIN);
         let (id, on) = (m.id, m.on);
         *m = Module {
             id,
@@ -479,7 +480,12 @@ impl Studio {
                 m.map_or("None", |m| catalog::FAMILIES[catalog::family(m.kind)].0),
                 false,
             ),
-            tool("Device", "Type", m.map_or("None", |m| m.kind.name()), false),
+            tool(
+                "Device",
+                "Type",
+                m.map_or("None".into(), |m| m.title()),
+                false,
+            ),
             tool("Device", "Preset", preset, false),
             tool("Chain", "Add or remove", p.len(), false),
             tool(
@@ -559,6 +565,7 @@ impl Studio {
     /// Whether the page is what the keys and the pointer work on.
     pub(in crate::studio) fn device_open(&self) -> bool {
         self.tab == Tab::Tools(6)
+            && !self.hosted_open()
             && self.sound.page % PAGES.len() == DEVICE
             && self.panel.browser.is_none()
             && !self.library_active()
@@ -573,12 +580,15 @@ impl Studio {
         self.sound.module = index;
         (self.sound.param, self.sound.chain, self.sound.set) = (0, 0, 0);
         self.status = "Left click raises, right click lowers, Ctrl makes fine steps".into();
+        self.hosted_instead();
         Ok(())
     }
     /// The same for the effects of a bus.
     pub fn open_bus_device(&mut self, bus: u16, index: usize) -> Result<()> {
         self.open_device(index)?;
         self.sound.bus = Some(bus);
+        self.hosted.close();
+        self.hosted_instead();
         Ok(())
     }
 

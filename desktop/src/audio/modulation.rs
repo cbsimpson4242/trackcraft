@@ -413,6 +413,8 @@ pub enum Home {
     Patch,
     /// The hosted plug-in.
     Plugin,
+    /// A hosted note effect ahead of the instrument, by its position.
+    Player(u8),
     /// A sound device.
     Module(u16),
     /// A filter, drive or delay of the older device chain.
@@ -1183,7 +1185,7 @@ pub fn homes(s: &Session, owner: Owner) -> Vec<(Home, String)> {
         (0..p.len())
             .filter_map(|i| {
                 let m = p.module(i)?;
-                Some((Home::Module(m.id), named(word, i, m.kind.name())))
+                Some((Home::Module(m.id), named(word, i, &m.title())))
             })
             .collect::<Vec<_>>()
     };
@@ -1205,6 +1207,10 @@ pub fn homes(s: &Session, owner: Owner) -> Vec<(Home, String)> {
                 for (i, d) in seq.fx.0.iter().enumerate() {
                     out.push((Home::Notes(d.id), named("Notes", i, d.kind.name())));
                 }
+            }
+            for (i, p) in l.players.iter().enumerate() {
+                let name = named("Notes plug-in", i, &p.plugin.name());
+                out.push((Home::Player(i as u8), name));
             }
             if plays(l) {
                 let kind = l.sequence.as_ref().and_then(|s| s.patch.as_ref());
@@ -1266,6 +1272,7 @@ pub(super) fn stands(l: &Lane, home: Home) -> bool {
         Home::Instrument => l.sequence.is_some() || !l.notes.is_empty(),
         Home::Patch => !l.modular.nodes.is_empty(),
         Home::Plugin => l.plugin.is_some(),
+        Home::Player(at) => l.players.len() > at.into(),
         Home::Module(id) => l.sound.index_of(id).is_some(),
         Home::Insert(id) => automation::devices(l).any(|d| d.0 == id),
         Home::Notes(id) => {

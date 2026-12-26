@@ -685,6 +685,8 @@ pub struct Roll {
     /// Timeline frames of clicks before the first frame is played.
     pub intro: u64,
     pub taps: Vec<Tap>,
+    /// Keep the notes that plug-ins send, from the first one on.
+    pub notes: bool,
 }
 
 #[cfg(test)]

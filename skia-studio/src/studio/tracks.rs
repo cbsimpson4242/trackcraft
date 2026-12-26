@@ -581,9 +581,14 @@ impl Studio {
         ensure!(!tracks.is_empty(), "Select a track first");
         let label = format!("Paste {}", count(new.count(), "device"));
         let lost = self.arrange_change(&label, |s| {
+            // What a side-chain listened to is only here if nothing moved.
+            let buses: Vec<u16> = match home {
+                true => s.routing.buses.iter().map(|b| b.id).collect(),
+                false => vec![],
+            };
             let mut lost = vec![];
             for i in tracks {
-                lost = new.put(&mut s.tracks[i].lane, home)?;
+                lost = new.put(&mut s.tracks[i].lane, home, &buses)?;
             }
             Ok(lost)
         })?;
