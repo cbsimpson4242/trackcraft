@@ -89,6 +89,11 @@ impl Quantize {
 impl Extra for Quantize {
     fn take(&mut self, e: Event, now: &Now, out: &mut Vec<Event>) {
         match e.act {
+            // Notes still wait here, and the end waits with them.
+            Act::Close if self.wait > 0 => self.later.pass(Event {
+                at: e.at + self.wait,
+                ..e
+            }),
             Act::Close => out.push(e),
             Act::On => {
                 if self.held.len() == HELD || !self.later.room() {
@@ -115,6 +120,18 @@ impl Extra for Quantize {
                 };
                 self.later.off(at.max(e.at), e.id);
             }
+            Act::Control | Act::Shape => {}
+        }
+    }
+    fn aside(&mut self, e: Event, out: &mut Vec<Event>) {
+        let by = match e.act {
+            Act::Shape => self.held.iter().find(|h| h.id == e.id).map(|h| h.by),
+            _ => Some(self.wait),
+        };
+        match by {
+            Some(0) => out.push(e),
+            Some(by) => self.later.pass(Event { at: e.at + by, ..e }),
+            None => {}
         }
     }
     fn due(&self) -> Option<Time> {
@@ -303,6 +320,7 @@ impl Extra for Steps {
                     }
                 }
             }
+            Act::Control | Act::Shape => {}
         }
     }
     fn due(&self) -> Option<Time> {

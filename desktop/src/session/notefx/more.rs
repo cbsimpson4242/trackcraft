@@ -9,6 +9,11 @@ use std::sync::atomic::{AtomicI64, AtomicU32, Ordering::Relaxed};
 pub(super) trait Extra: Send {
     /// A note comes in, at `e.at`. What it starts right away goes to `out`.
     fn take(&mut self, e: Event, now: &Now, out: &mut Vec<Event>);
+    /// A controller or a movement of a note that sounds, which a patch before
+    /// it has sent. They go on as they are, unless the notes come later.
+    fn aside(&mut self, e: Event, out: &mut Vec<Event>) {
+        out.push(e);
+    }
     /// The next moment when it does something by itself.
     fn due(&self) -> Option<Time>;
     /// Do what is due at `t`.
@@ -132,6 +137,12 @@ impl Later {
     pub fn off(&mut self, at: Time, id: u64) {
         self.heap.push(Reverse(Event::off(at, id)));
         self.owed = self.owed.saturating_sub(1);
+    }
+    /// Something else than an attack that comes later as well.
+    pub fn pass(&mut self, e: Event) {
+        if self.heap.len() + self.owed < QUEUE {
+            self.heap.push(Reverse(e));
+        }
     }
     /// A note that ends by itself. Its attack goes out now.
     pub fn whole(&mut self, e: Event, len: Time, out: &mut Vec<Event>) {

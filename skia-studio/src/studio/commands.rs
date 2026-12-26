@@ -1279,6 +1279,12 @@ fn canvas(r: &mut Rows) {
 
     r.section("Patch: edit", here, 0);
     r.add("patch.add", &["A", "Insert"], "Add module", "Search all modules and add one to the patch", P(Nodes::Add)).loose(SHIFT);
+    r.add("patch.insert", &["I"], "Put module into cable", "Search a module and put it into the picked cable, or the cable of this port", P(Nodes::Insert)).loose(SHIFT);
+    r.add("patch.swap", &["Q"], "Swap module", "Put another module in the place of this one and keep its cables", P(Nodes::Swap)).loose(SHIFT);
+    r.add("patch.text", &["E"], "Write text on canvas", "Add a text to the canvas", P(Nodes::Write)).loose(SHIFT);
+    r.add("patch.frame", &["D"], "Frame nodes", "Put a coloured frame around the chosen nodes. It moves them along", P(Nodes::Frame)).loose(SHIFT);
+    r.add("patch.next-mark", &["U"], "Next text or frame", "Go through the texts and frames of the canvas", P(Nodes::Mark(1)));
+    r.add("patch.previous-mark", &["Shift+U"], "Previous text or frame", "Go through the texts and frames the other way", P(Nodes::Mark(-1)));
     r.add("patch.enter", &["Enter", "Keypad Enter"], "Connect port or step choice", "Start or finish a cable at a port, or take the next choice of a setting", P(Nodes::Enter));
     r.add("patch.raise", &["Alt+Up", "Alt+Right"], "Raise setting or cable", "Turn up the setting with the focus, or the amount of a cable", P(Nodes::Adjust(1, false)));
     r.add("patch.lower", &["Alt+Down", "Alt+Left"], "Lower setting or cable", "Turn down the setting with the focus, or the amount of a cable", P(Nodes::Adjust(-1, false)));
@@ -1307,6 +1313,7 @@ fn canvas(r: &mut Rows) {
     r.section("Patch: files and view", here, 0);
     r.add("patch.load", &["P"], "Load patch", "Choose a factory patch or one of your own", P(Nodes::Load));
     r.add("patch.save", &["Shift+P"], "Save patch", "Keep this patch in Music/TrackCraft/Skia/Patches", P(Nodes::Save));
+    r.add("patch.home", &["Y"], "Note patch or track patch", "Show the patch among the track's note effects, which makes and changes notes, or the track's own", P(Nodes::Home)).loose(SHIFT);
     r.add("patch.full", &["O"], "Whole window", "Use the whole window for the canvas, or give the arrangement back", P(Nodes::Full)).loose(SHIFT);
     r.add("patch.list", &["V"], "Patch as rows of controls", "Edit the patch with rows of controls instead of the canvas", P(Nodes::List)).loose(SHIFT);
     r.add("patch.fit", &["F"], "Show whole patch", "Fit every node into view", P(Nodes::Fit)).loose(SHIFT);
@@ -1482,6 +1489,8 @@ fn fixed(r: &mut Rows) {
     r.add("modules.down", &["Down"], "Module below", "Mark the row below", Run::Patch(Nodes::Pick(1)));
     r.add("modules.page-up", &["Page Up"], "Module list up", "Move up by a page", Run::Patch(Nodes::Pick(-8)));
     r.add("modules.page-down", &["Page Down"], "Module list down", "Move down by a page", Run::Patch(Nodes::Pick(8)));
+    r.add("modules.family-back", &["Left"], "Previous family of modules", "Show only the family before", Run::Patch(Nodes::Family(-1)));
+    r.add("modules.family-next", &["Right"], "Next family of modules", "Show only the next family", Run::Patch(Nodes::Family(1)));
     r.add("modules.next", &["Tab"], "Next module", "Mark the row below", Run::Patch(Nodes::Pick(1)));
     r.add("modules.previous", &["Shift+Tab"], "Previous module", "Mark the row above", Run::Patch(Nodes::Pick(-1)));
     r.add("modules.accept", &["Enter", "Keypad Enter"], "Take module", "Add the marked module, or load the marked patch", Run::Patch(Nodes::Accept(false)));

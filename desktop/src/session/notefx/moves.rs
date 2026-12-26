@@ -152,6 +152,25 @@ impl Extra for Delay {
                     self.later.off(at, child(self.place, e.id, k));
                 }
             }
+            Act::Control | Act::Shape => {}
+        }
+    }
+    fn aside(&mut self, e: Event, out: &mut Vec<Event>) {
+        if self.dry || e.act == Act::Control {
+            out.push(e);
+        }
+        if let Some(h) = self
+            .held
+            .iter()
+            .find(|h| h.id == e.id && e.act == Act::Shape)
+        {
+            for k in 0..h.copies {
+                self.later.pass(Event {
+                    at: e.at + self.by * (k as Time + 1),
+                    id: child(self.place, e.id, k),
+                    ..e
+                });
+            }
         }
     }
     fn due(&self) -> Option<Time> {

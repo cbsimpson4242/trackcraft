@@ -36,6 +36,15 @@ impl Shade {
         let bend = self.from as f64 * (1. - self.way(since));
         (self.cents as f64 + bend) as f32
     }
+    /// Where a lane is that something else moves to `value`, so long after the
+    /// attack.
+    pub fn join(&self, (lane, value): (Lane, i16), since: Time) -> i16 {
+        match lane {
+            Lane::Pitch => lane.fit(value as f32 + self.at(since as f64)),
+            Lane::Pan => lane.fit(value as f32 + self.pan as f32),
+            _ => value,
+        }
+    }
     /// Whether it still moves then.
     pub fn moves(&self, since: f64) -> bool {
         self.from != 0 && since <= self.wait as f64 + self.time as f64

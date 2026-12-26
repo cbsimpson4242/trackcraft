@@ -145,3 +145,54 @@ fn any_old_patch_sounds_exactly_as_it_did() {
         "{made} patches, {loops} with loops"
     );
 }
+
+/// Files of the patches that earlier builds came with, byte for byte: what was
+/// added since leaves no trace in a patch that does not use it.
+#[test]
+fn earlier_patches_are_written_as_they_were() {
+    // Sums of the files that the build before the second part wrote.
+    const SUMS: [u64; 31] = [
+        0xa41813db2e439672,
+        0xc2f0b6ea7432e9d1,
+        0x65138da6a4d0539e,
+        0x75d6a3b2b8d76d6a,
+        0x922477918fc7fd47,
+        0xd930a8e9bbd2cd60,
+        0xffa20a69a19c4a15,
+        0x743db8bf4b4586ec,
+        0x52ad66bb8d21ff82,
+        0xd4ccbe025cd126ff,
+        0x8285e4f1d85f49da,
+        0xdf44c3701aadec14,
+        0x899aebce955f89c2,
+        0x20d147f2a0ee1cec,
+        0x0c10ad8e2f99b79e,
+        0xdcaa7b2949b3a1fe,
+        0x65c4562131b06b64,
+        0xb24a8505c2327fe3,
+        0xc32490f7fd77e38d,
+        0xc689ba192e4f5eaf,
+        0x6961f920aa2e4cf2,
+        0x71e20776997fba67,
+        0x836e5e22598edbc1,
+        0x66afb71ab93b20bf,
+        0x47fad27c2451da99,
+        0x116d22fa7dfb0d2b,
+        0xc7c07a70eafeaa6e,
+        0x505cd6d353c53c6e,
+        0x53c1a9683d793fda,
+        0x67eb377a883f8e0b,
+        0xe6b38d8a1403d887,
+    ];
+    for (i, want) in SUMS.into_iter().enumerate() {
+        let text = Patch::preset(i).to_json().unwrap();
+        let sum = |b: &[u8]| {
+            b.iter()
+                .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(*b as u64))
+        };
+        assert_eq!(sum(&text), want, "{}", PRESETS[i]);
+        // Opened and saved again they are the same.
+        let back = Patch::from_json(&text).unwrap();
+        assert_eq!(back.to_json().unwrap(), text, "{}", PRESETS[i]);
+    }
+}

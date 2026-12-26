@@ -252,6 +252,17 @@ impl Extra for Hits {
                     self.balls.swap_remove(i);
                 }
             }
+            Act::Control | Act::Shape => {}
+        }
+    }
+    fn aside(&mut self, e: Event, out: &mut Vec<Event>) {
+        if e.act == Act::Control {
+            return out.push(e);
+        }
+        // The strike that sounds now moves in place of the note.
+        let ball = self.balls.iter().find(|b| b.note.id == e.id);
+        if let Some((id, _)) = ball.and_then(|b| b.sounds).filter(|s| s.1 > e.at) {
+            out.push(Event { id, ..e });
         }
     }
     fn due(&self) -> Option<Time> {

@@ -105,6 +105,7 @@ impl Extra for ChordFit {
                 }
                 None => out.push(e),
             },
+            Act::Control | Act::Shape => {}
         }
     }
     fn due(&self) -> Option<Time> {

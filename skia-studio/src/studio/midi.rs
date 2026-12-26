@@ -2135,6 +2135,9 @@ impl Studio {
                     }
                 }
             }
+            if let (true, LiveMidi::Control { .. }) = (mine, message) {
+                self.patch_control(message);
+            }
             if self.live.running {
                 continue;
             }

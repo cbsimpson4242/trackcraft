@@ -19,11 +19,17 @@ mod grid;
 mod hits;
 mod more;
 mod moves;
+mod pass;
+mod patch;
 mod shade;
 mod tuning;
 pub use chords::{source, Chords};
 pub use grid::steps;
 pub use more::Board;
+pub use pass::Pass;
+use pass::Setup;
+pub use patch::Program;
+use patch::Speaker;
 pub use shade::Shade;
 pub use tuning::{pitch_of, ScaleFile, FILE, NOTES, OWN, TUNINGS};
 // Classic has no pages for these.
@@ -405,6 +411,8 @@ pub enum Kind {
     Delay,
     ChannelFilter,
     ChannelMap,
+    /// A modular patch that takes notes and gives other ones.
+    Patch,
 }
 
 /// How a value reads.
@@ -499,7 +507,7 @@ pub mod arp {
 }
 
 impl Kind {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Arpeggiator,
         Self::Chord,
         Self::Echo,
@@ -524,6 +532,7 @@ impl Kind {
         Self::Delay,
         Self::ChannelFilter,
         Self::ChannelMap,
+        Self::Patch,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -551,6 +560,7 @@ impl Kind {
             Self::Delay => "Note delay",
             Self::ChannelFilter => "Channels",
             Self::ChannelMap => "To channel",
+            Self::Patch => "Note patch",
         }
     }
     pub fn specs(self) -> &'static [Spec] {
@@ -757,6 +767,8 @@ pub struct Device {
     /// The scale of a file, for a tuning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<ScaleFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<Program>,
 }
 fn unused(id: &u16) -> bool {
     *id == 0
@@ -770,6 +782,7 @@ impl Device {
             values: kind.specs().iter().map(|s| s.default).collect(),
             steps: vec![],
             scale: None,
+            patch: (kind == Kind::Patch).then(Program::default),
         }
     }
     pub fn with(mut self, i: usize, value: i16) -> Self {
@@ -798,6 +811,7 @@ impl Device {
             && self.steps.len() <= self.kind.pattern()
             && (self.scale.is_none() || self.kind == Kind::Retune)
             && self.scale.iter().all(ScaleFile::valid)
+            && self.patch.is_some() == (self.kind == Kind::Patch)
             && self.steps.iter().all(|s| {
                 s.velocity <= 200
                     && (5..=200).contains(&s.gate)
@@ -819,6 +833,7 @@ impl Device {
                 1 => longest * (self.get(2) as Time - 100).max(0) / 100,
                 _ => 0,
             },
+            Kind::Patch => patch::TAIL,
             _ => more::tail(self, unit),
         }
     }
@@ -952,7 +967,12 @@ pub enum Act {
     Off,
     /// Nothing more comes from the clip. What is held by an effect lets go.
     Close,
+    /// A controller moves: `key` is its number and `velocity` its value.
+    Control,
     On,
+    /// A lane of a note that sounds moves: `key` is its place in `Lane::ALL`,
+    /// and `len` holds the value in the lane's unit.
+    Shape,
 }
 /// A note starting or ending. The order of the fields is the playing order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -992,6 +1012,13 @@ impl Event {
         Self {
             act: Act::Off,
             ..Self::on(at, id, 0, 0, 0)
+        }
+    }
+    pub fn control(at: Time, channel: u8, cc: u8, value: u8) -> Self {
+        Self {
+            act: Act::Control,
+            channel,
+            ..Self::on(at, 0, cc, value, 0)
         }
     }
     fn close(at: Time) -> Self {
@@ -1061,6 +1088,7 @@ struct Stage {
     late: Time,
     /// The effects with files of their own.
     extra: Option<Box<dyn more::Extra>>,
+    patch: Option<Box<Speaker>>,
 }
 /// Name for note `k` made from another one. `place` keeps devices apart, so
 /// that a chord note and an echo of the same note never share a name.
@@ -1111,11 +1139,19 @@ impl Stage {
             flip: false,
             late,
             extra,
+            patch: d
+                .patch
+                .as_ref()
+                .and_then(|p| Speaker::new(p, place, seed, bpm, late))
+                .map(Box::new),
         }
     }
     fn reset(&mut self) {
         if let Some(x) = &mut self.extra {
             x.reset();
+        }
+        if let Some(p) = &mut self.patch {
+            p.reset();
         }
         self.queue.clear();
         self.held.clear();
@@ -1132,6 +1168,7 @@ impl Stage {
         self.queue.is_empty()
             && self.held.is_empty()
             && self.extra.as_ref().is_none_or(|x| x.idle())
+            && self.patch.as_ref().is_none_or(|p| p.idle())
     }
     fn rate(&self, i: usize) -> Time {
         RATES[self.v[i] as usize].0 as Time * SUB
@@ -1175,6 +1212,9 @@ impl Stage {
             grid: now.grid - self.late,
             ..*now
         };
+        if let Some(p) = &mut self.patch {
+            return p.run(input, until, out);
+        }
         let mut input = input.iter().copied().peekable();
         loop {
             let queued = self.queue.peek().map(|e| e.0.at);
@@ -1187,6 +1227,7 @@ impl Stage {
             self.flush(t, out);
             while let Some(e) = input.next_if(|e| e.at <= t) {
                 match &mut self.extra {
+                    Some(x) if matches!(e.act, Act::Control | Act::Shape) => x.aside(e, out),
                     Some(x) => x.take(e, &now, out),
                     None => self.take(e, out, &now),
                 }
@@ -1204,7 +1245,7 @@ impl Stage {
         }
     }
     fn limit(&self, now: &[Event]) -> usize {
-        now.partition_point(|e| e.act != Act::On) + BURST
+        now.partition_point(|e| e.act < Act::On) + BURST
     }
     fn flush(&mut self, t: Time, out: &mut Vec<Event>) {
         while self.queue.peek().is_some_and(|e| e.0.at <= t) {
@@ -1213,6 +1254,9 @@ impl Stage {
     }
 
     fn take(&mut self, e: Event, out: &mut Vec<Event>, now: &more::Now) {
+        if matches!(e.act, Act::Control | Act::Shape) {
+            return out.push(e);
+        }
         let v = self.v;
         if e.act == Act::Close {
             self.closed = true;
@@ -1383,7 +1427,8 @@ impl Stage {
                     }
                 }
             }
-            // The others have files of their own, and never get here.
+            // The others have files of their own, and never get here, except for
+            // a patch that says nothing yet and leaves the notes as they are.
             _ => out.push(e),
         }
     }
@@ -1750,6 +1795,16 @@ impl Engine {
     fn idle(&self) -> bool {
         self.stages.iter().all(Stage::idle)
     }
+    /// The patches among the effects, which make notes by themselves.
+    fn patches(&mut self) -> impl Iterator<Item = &mut Speaker> {
+        self.stages
+            .iter_mut()
+            .filter_map(|s| s.patch.as_deref_mut())
+    }
+    /// Whether an effect listens to controllers.
+    pub fn hears(&self) -> bool {
+        self.stages.iter().any(|s| s.patch.is_some())
+    }
     /// Give all input before `until`, in order, and get everything that sounds
     /// before then. The result does not depend on how time is divided.
     pub fn run(&mut self, input: &[Event], until: Time) -> &[Event] {
@@ -1833,6 +1888,13 @@ pub struct Cue {
     pub until: Option<u64>,
     /// Frames a slide takes.
     pub glide: u64,
+}
+
+/// What a patch says besides notes, in timeline frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aside {
+    pub frame: u64,
+    pub event: Event,
 }
 
 /// Everything about a track that its passes share.
@@ -2279,158 +2341,11 @@ impl Plan {
             bpm: self.bpm,
             chords: chords.collect(),
             keys: self.keys(&span, &timing),
+            first,
+            skip: None,
         };
-        let engine = setup.engine();
-        Pass {
-            input,
-            next: 0,
-            // Only a pass that looks ahead ever has to start again.
-            setup: (engine.wait > 0).then_some(setup),
-            engine,
-            timing,
-            accent: accent.then_some(self.play.groove),
-            span,
-            end,
-            now: Time::MIN,
-        }
-    }
-}
-
-/// Everything the engine of a pass was made from.
-struct Setup {
-    fx: Chain,
-    seed: u64,
-    bpm: u32,
-    chords: Vec<(u16, Vec<(Time, u16)>)>,
-    keys: Keys,
-}
-impl Setup {
-    fn engine(&self) -> Engine {
-        let engine = Engine::new(&self.fx, self.seed, self.bpm);
-        let mut engine = engine.keyed(self.keys.clone());
-        for (track, list) in &self.chords {
-            engine.chords(*track, list);
-        }
-        engine
-    }
-}
-
-/// The notes of one span, made as they are needed.
-pub struct Pass {
-    input: Vec<Event>,
-    next: usize,
-    engine: Engine,
-    setup: Option<Setup>,
-    timing: Timing,
-    accent: Option<Groove>,
-    span: Span,
-    /// When the clip ends and only effects still sound.
-    end: Time,
-    now: Time,
-}
-impl Pass {
-    fn local(&self, frame: u64) -> u64 {
-        (frame + self.span.from).saturating_sub(self.span.start)
-    }
-    /// Hand over everything that happens before timeline frame `before`.
-    pub fn advance(&mut self, before: u64, mut sink: impl FnMut(Cue)) {
-        // Work in short stretches, however far a seek jumps.
-        const STRIDE: Time = PPQ as Time * SUB;
-        // Effects that wait are run that much ahead, and come out in time.
-        let wait = self.engine.wait;
-        let until = self.timing.time(self.local(before)) + wait;
-        if self.engine.idle() {
-            // Nothing happens before the next note.
-            let first = self.input.get(self.next).map_or(until, |e| e.at);
-            self.now = self.now.max(first.min(until));
-        }
-        while self.now < until && !self.done() {
-            let to = (self.now + STRIDE).min(until);
-            let given = &self.input[self.next..];
-            let given = &given[..given.partition_point(|e| e.at < to)];
-            self.next += given.len();
-            self.now = to;
-            let (span, timing) = (self.span, self.timing);
-            let place = |t: Time| {
-                let at = timing.frame(t).max(span.from);
-                let at = if t <= self.end { at.min(span.to) } else { at };
-                span.start + at - span.from
-            };
-            for e in self.engine.run(given, to) {
-                if e.act == Act::Close {
-                    continue;
-                }
-                let e = Event {
-                    at: e.at - wait,
-                    ..*e
-                };
-                let (expression, glide) = e.shaded();
-                let frame = place(e.at);
-                let tick = e.at as f64 / SUB as f64;
-                sink(Cue {
-                    frame,
-                    id: e.id,
-                    on: e.act == Act::On,
-                    key: e.key,
-                    velocity: self
-                        .accent
-                        .map_or(e.velocity, |g| g.velocity(tick, e.velocity)),
-                    channel: e.channel,
-                    expression,
-                    until: (e.len > 0).then(|| place(e.at + e.len as Time)),
-                    glide: (place(e.at + glide as Time) - frame).max(1),
-                });
-            }
-        }
-    }
-    /// Stop taking notes at a timeline frame that has not been reached yet.
-    pub fn close(&mut self, at: u64) {
-        let mut at = self.timing.time(self.local(at));
-        if at >= self.end {
-            return;
-        }
-        if let Some(setup) = &self.setup {
-            // It has looked at notes that will not come now. What came out so
-            // far is the same without them.
-            self.engine = setup.engine();
-            let kept = self.input.iter().filter(|e| e.act != Act::On || e.at < at);
-            let kept = kept.map(|e| Event {
-                at: e.at.min(at),
-                ..*e
-            });
-            self.input = kept.collect();
-            self.input.sort_unstable();
-            self.end = at;
-            self.next = self.input.partition_point(|e| e.at < self.now);
-            let mut done = Time::MIN;
-            while done < self.now && self.next > 0 {
-                // In strides again, as each has only so much room.
-                let first = self.input[self.input.partition_point(|e| e.at < done)..].first();
-                let from = done.max(first.map_or(self.now, |e| e.at).min(self.now));
-                let to = (from + PPQ as Time * SUB).min(self.now);
-                let a = self.input.partition_point(|e| e.at < done);
-                let b = self.input.partition_point(|e| e.at < to);
-                self.engine.run(&self.input[a..b], to);
-                done = to;
-            }
-            return;
-        }
-        at = at.max(self.now);
-        let rest = self.input.split_off(self.next);
-        let kept = rest.into_iter().filter(|e| e.act != Act::On || e.at < at);
-        self.input = kept
-            .map(|e| Event {
-                at: e.at.min(at),
-                ..e
-            })
-            .collect();
-        self.input.sort_unstable();
-        self.next = 0;
-        self.end = at;
-    }
-    /// Nothing is left to play.
-    pub fn done(&self) -> bool {
-        self.next == self.input.len() && self.engine.idle()
+        let accent = accent.then_some(self.play.groove);
+        Pass::new(input, setup, timing, accent, span, end)
     }
 }
 
@@ -2488,7 +2403,7 @@ mod tests {
                         n.1 .1 = at;
                     }
                 }
-                Act::Close => {}
+                Act::Close | Act::Control | Act::Shape => {}
             }
         }
         assert!(out.iter().all(|n| n.1 .1 >= n.1 .0), "{out:?}");

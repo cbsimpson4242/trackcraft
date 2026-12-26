@@ -80,9 +80,10 @@ pub enum Family {
     Math,
     Logic,
     Sequence,
+    Display,
 }
 impl Family {
-    pub const ALL: [Family; 15] = [
+    pub const ALL: [Family; 16] = [
         Family::Io,
         Family::Oscillator,
         Family::Phase,
@@ -98,6 +99,7 @@ impl Family {
         Family::Math,
         Family::Logic,
         Family::Sequence,
+        Family::Display,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -116,6 +118,7 @@ impl Family {
             Family::Math => "Maths",
             Family::Logic => "Logic",
             Family::Sequence => "Sequences",
+            Family::Display => "Displays",
         }
     }
 }
@@ -161,6 +164,8 @@ macro_rules! kinds {
 }
 
 pub(super) const LEGACY: usize = 21;
+/// The first kind whose work is in `run/`.
+const SECOND: usize = Kind::Trio as usize;
 pub(super) const SYNC: &[&str] = &["Free", "Tempo"];
 const RANGE: &[&str] = &["Both ways", "Positive"];
 const OFF_ON: &[&str] = &["Off", "On"];
@@ -239,6 +244,112 @@ const fn steps(third: Spec, step: Spec) -> [Spec; STEP_HEAD + STEPS] {
     let mut i = 0;
     while i < STEPS {
         out[STEP_HEAD + i].name = STEP_NAMES[i];
+        i += 1;
+    }
+    out
+}
+
+/// Most points of a drawn curve, and settings of each: where it is, its level
+/// and how the line to the next one bends.
+pub const POINTS: usize = 16;
+pub const POINT: usize = 3;
+const DRAWN: usize = 1 + POINTS * POINT;
+const POINT_NAMES: [[&str; POINT]; POINTS] = [
+    ["1 at", "1 level", "1 bend"],
+    ["2 at", "2 level", "2 bend"],
+    ["3 at", "3 level", "3 bend"],
+    ["4 at", "4 level", "4 bend"],
+    ["5 at", "5 level", "5 bend"],
+    ["6 at", "6 level", "6 bend"],
+    ["7 at", "7 level", "7 bend"],
+    ["8 at", "8 level", "8 bend"],
+    ["9 at", "9 level", "9 bend"],
+    ["10 at", "10 level", "10 bend"],
+    ["11 at", "11 level", "11 bend"],
+    ["12 at", "12 level", "12 bend"],
+    ["13 at", "13 level", "13 bend"],
+    ["14 at", "14 level", "14 bend"],
+    ["15 at", "15 level", "15 bend"],
+    ["16 at", "16 level", "16 bend"],
+];
+/// Settings that end in a drawn curve. The first point always lies at the
+/// start and the last one in use at the end.
+const fn drawn<const H: usize, const N: usize>(
+    head: [Spec; H],
+    points: &[[f32; POINT]],
+) -> [Spec; N] {
+    let mut out = [lin("Points", 2., POINTS as f32, points.len() as f32, Whole); N];
+    let mut i = 0;
+    while i < H {
+        out[i] = head[i];
+        i += 1;
+    }
+    let mut k = 0;
+    while k < POINTS {
+        let at = H + 1 + k * POINT;
+        let p = if k < points.len() {
+            points[k]
+        } else {
+            [1., 0., 0.]
+        };
+        out[at] = lin(POINT_NAMES[k][0], 0., 1., p[0], Percent);
+        out[at + 1] = lin(POINT_NAMES[k][1], -1., 1., p[1], Number);
+        out[at + 2] = lin(POINT_NAMES[k][2], -1., 1., p[2], Number);
+        k += 1;
+    }
+    out
+}
+
+const TAKE: Spec = lin("Number", 1., 32., 1., Whole);
+const CHANNEL: Spec = choice(
+    "Channel",
+    &[
+        "All", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
+        "16",
+    ],
+);
+const ONE_CHANNEL: Spec = choice(
+    "Channel",
+    &[
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+    ],
+);
+/// Zero sends on the channel that the note came in on.
+const SEND_CHANNEL: Spec = choice(
+    "Channel",
+    &[
+        "As played",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+    ],
+);
+const NOTE_LEVEL: Port = ctl("Level").or(Normal::Gate);
+const DRIVE: Spec = lin("Drive", 0., 36., 0., Db);
+const OUTPUT: Spec = lin("Output", -36., 12., 0., Db);
+const ON_OFF: &[&str] = &["On", "Off"];
+/// Copies a stack may have.
+const COPIES: usize = 8;
+const fn copies(names: [[&'static str; COPIES]; 3]) -> [Spec; COPIES * 3] {
+    let mut out = [lin("", 0., 2., 1., Percent); COPIES * 3];
+    let mut i = 0;
+    while i < COPIES {
+        out[i].name = names[0][i];
+        out[COPIES + i] = lin(names[1][i], -1., 1., 0., Number);
+        out[COPIES * 2 + i] = choice(names[2][i], &["On", "Off", "Alone"]);
         i += 1;
     }
     out
@@ -712,8 +823,8 @@ kinds! {
             lin("High", 0., 1., 1., Percent),
             lin("Curve", -1., 1., 0., Number)
         ];
-    Meter "Meter" Level "Shows a level and passes it on" [AUDIO] [AUDIO] [];
-    Scope "Scope" Level "Draws a signal and passes it on" [ctl("In")] [ctl("Out")] [];
+    Meter "Meter" Display "Shows a level and passes it on" [AUDIO] [AUDIO] [];
+    Scope "Scope" Display "Draws a signal and passes it on" [ctl("In")] [ctl("Out")] [];
 
     // ------------------------------------------------------------- pitch
     PitchIn "Pitch in" Pitch "Pitch of the note with glide" [] [pitch("Pitch")] [];
@@ -735,7 +846,7 @@ kinds! {
         [NOTE_PITCH] [ctl("Out")]
         [lin("Centre", 0., 127., 60., Whole), lin("Amount", -2., 2., 1., Number)];
     VoiceInfo "Voice" Pitch "Number of the voice, its place in the stack and a random value"
-        [] [ctl("Number"), ctl("Stack"), ctl("Random")] [];
+        [] [ctl("Number"), ctl("Stack"), ctl("Random"), ctl("Copy"), ctl("Copies")] [];
 
     // ------------------------------------------------------------- maths
     Constant "Constant" Math "A steady value over a wide range"
@@ -842,6 +953,740 @@ kinds! {
             choice("Range", &["Positive", "Both ways"]),
             log("Smooth", 0.1, 1000., 10., Ms)
         ];
+
+    // -------------------------------------------- oscillators, second part
+    Trio "Wave blend" Oscillator "Pulse, saw and triangle in step, each with its level, and drift"
+        [NOTE_PITCH, ctl("FM"), phase("Phase"), gate("Reset"), LEVEL_IN, ctl("Width")] [AUDIO]
+        [
+            TUNE,
+            FINE,
+            LEVEL,
+            KEYS,
+            WIDTH,
+            lin("Pulse", 0., 1., 0.5, Percent),
+            lin("Saw", 0., 1., 0.5, Percent),
+            lin("Triangle", 0., 1., 0., Percent),
+            lin("Drift", 0., 1., 0.1, Percent)
+        ];
+    Duo "Cross pair" Oscillator "Two oscillators that sync, bend and multiply each other"
+        [NOTE_PITCH, ctl("Cross FM"), ctl("Cross width"), pitch("B pitch"), LEVEL_IN] [AUDIO]
+        [
+            TUNE,
+            FINE,
+            LEVEL,
+            KEYS,
+            choice("A shape", &["Sine", "Triangle", "Saw", "Pulse"]),
+            choice("B shape", &["Sine", "Triangle", "Saw", "Pulse"]),
+            lin("B offset", -48., 48., 0., Semitones),
+            choice("Sync", OFF_ON),
+            lin("A bends B", 0., 4., 0., Number),
+            lin("B widens A", 0., 1., 0., Percent),
+            lin("A level", 0., 1., 0.5, Percent),
+            lin("B level", 0., 1., 0.5, Percent),
+            lin("A x B", 0., 1., 0., Percent)
+        ];
+    PhaseWarp "Warped sine" Oscillator "Sine read at an uneven pace, from pure to bright"
+        [NOTE_PITCH, ctl("FM"), phase("Phase"), gate("Reset"), LEVEL_IN, ctl("Warp")] [AUDIO]
+        [
+            TUNE,
+            FINE,
+            LEVEL,
+            KEYS,
+            choice("Way", &["Saw", "Square", "Pulse", "Double", "Peak", "Stairs"]),
+            lin("Warp", 0., 1., 0.5, Percent)
+        ];
+    DrawnWave "Drawn wave" Oscillator "One cycle drawn with up to sixteen points"
+        [NOTE_PITCH, ctl("FM"), phase("Phase"), gate("Reset"), LEVEL_IN] [AUDIO]
+        drawn::<4, { 4 + DRAWN }>(
+            [TUNE, FINE, LEVEL, KEYS],
+            &[[0., 0., 0.4], [0.2, 1., 0.], [0.5, -0.3, 0.], [0.7, 0.3, -0.5], [1., 0., 0.]]
+        );
+    TableScan "Table scan" Oscillator "Wavetable made of a recording, cut into cycles"
+        [NOTE_PITCH, ctl("FM"), phase("Phase"), gate("Reset"), LEVEL_IN, ctl("Position")] [AUDIO]
+        [
+            TUNE,
+            FINE,
+            LEVEL,
+            KEYS,
+            choice("Cycle", &["256", "512", "1024", "2048"]),
+            POSITION
+        ];
+    Burst "Noise burst" Oscillator "A short hit to excite combs and filters"
+        [NOTE_TRIGGER, LEVEL_IN] [AUDIO]
+        [
+            choice("Kind", &["Noise", "Click", "Chirp"]),
+            log("Length", 0.05, 500., 8., Ms),
+            lin("Darkness", 0., 1., 0.2, Percent),
+            lin("Fade", 0., 1., 1., Percent),
+            LEVEL
+        ];
+    PhaseTri "Phase tri" Oscillator "Triangle read by a phase signal"
+        [phase("Phase"), LEVEL_IN] [AUDIO] [LEVEL];
+    PhaseWindow "Phase window" Oscillator "Fades in and out once a cycle, to shape grains"
+        [phase("Phase"), LEVEL_IN] [ctl("Window")]
+        [
+            LEVEL,
+            choice("Shape", &["Cosine", "Triangle", "Flat top", "Bell"]),
+            lin("Edge", 0.02, 1., 0.5, Percent)
+        ];
+
+    // -------------------------------------------------- phase, second part
+    StepRange "Step range" Phase "Leads a sequence through some of its steps, with the song"
+        [ctl("Offset")] [phase("Phase"), gate("Gate")]
+        [
+            lin("Steps", 1., 64., 16., Whole),
+            lin("Length", 1., 64., 8., Whole),
+            lin("Offset", 0., 63., 0., Whole),
+            log("Step", 0.0625, 16., 0.25, Beats)
+        ];
+    PhaseCurve "Phase curve" Phase "Hurries at the start of the cycle or at its end"
+        [phase("Phase"), ctl("Curve")] [phase("Phase")] [lin("Curve", -1., 1., 0.5, Number)];
+    PhaseRate "Phase rate" Phase "Runs faster or slower in step, over several cycles"
+        [phase("Phase"), gate("Reset")] [phase("Phase")]
+        [lin("Times", 1., 32., 1., Whole), lin("Over", 1., 32., 2., Whole)];
+    PhaseFocus "Phase focus" Phase "Zooms in on the middle of the cycle and waits on both sides"
+        [phase("Phase"), ctl("Zoom")] [phase("Phase")] [log("Zoom", 1., 32., 2., Number)];
+    PhaseLag "Phase lag" Phase "Follows a phase the shorter way round, with a delay"
+        [phase("Phase")] [phase("Phase")] [log("Time", 0.1, 10000., 20., Ms)];
+    PhaseMirror "Phase mirror" Phase "Scales a phase and folds it back at both ends"
+        [phase("Phase"), ctl("Scale")] [phase("Phase")] [lin("Scale", 0., 32., 2., Number)];
+    PhaseWave "Phase wave" Phase "Bends a phase by a sine that runs along with it"
+        [phase("Phase"), ctl("Depth")] [phase("Phase")]
+        [
+            lin("Depth", 0., 1., 0.1, Percent),
+            lin("Times", 1., 16., 1., Whole),
+            lin("Shift", 0., 1., 0., Percent)
+        ];
+    PhaseSplit "Phase split" Phase "Each part of the cycle runs an output of its own"
+        [phase("Phase")]
+        [
+            phase("Part 1"),
+            phase("Part 2"),
+            phase("Part 3"),
+            phase("Part 4"),
+            phase("Part 5"),
+            phase("Part 6"),
+            phase("Part 7"),
+            phase("Part 8")
+        ]
+        [lin("Parts", 1., 8., 4., Whole), choice("After it", &["Zero", "Stay"])];
+
+    // ---------------------------------------------- sequences, second part
+    AccentSteps "Accent steps" Sequence "Pattern of plain and accented hits on two outputs"
+        [phase("Phase")] [gate("Plain"), gate("Accent"), phase("Phase")]
+        steps(lin("Width", 0.02, 0.98, 0.5, Percent), choice("", &["Off", "Plain", "Accent"]));
+    DrawnPhase "Drawn curve" Sequence "Curve of up to sixteen points, read by a phase or the song"
+        [phase("Phase")] [ctl("Out")]
+        drawn::<2, { 2 + DRAWN }>(
+            [LENGTH, choice("Range", RANGE)],
+            &[[0., 0., 0.], [0.25, 1., 0.5], [0.6, 0.2, 0.], [1., 0., 0.]]
+        );
+    Pulses "Even pulses" Sequence "So many gates in each cycle, evenly spaced"
+        [phase("Phase"), ctl("Count")] [gate("Gate"), phase("Phase")]
+        [
+            lin("Count", 1., 64., 4., Whole),
+            lin("Width", 0.02, 0.98, 0.5, Percent),
+            LENGTH
+        ];
+    Spread "Spread hits" Sequence "Shares some hits out over the steps as evenly as they go"
+        [phase("Phase"), ctl("Hits")] [gate("Gate"), gate("Rest"), phase("Phase")]
+        [
+            lin("Steps", 1., 32., 16., Whole),
+            lin("Hits", 0., 32., 5., Whole),
+            lin("Rotate", 0., 31., 0., Whole),
+            log("Step", 0.0625, 16., 0.25, Beats),
+            lin("Width", 0.02, 0.98, 0.5, Percent)
+        ];
+    TableWrite "Table write" Sequence "Lookup table that a signal writes while another phase reads"
+        [phase("Read"), phase("Write"), ctl("In"), gate("Record").or(Normal::Fixed(1.))]
+        [ctl("Out")]
+        [
+            choice("Size", &["16", "32", "64", "128", "256", "512", "1024", "2048", "4096"]),
+            choice("Join", &["Steps", "Lines"])
+        ];
+
+    // ------------------------------------ slow waves and drawn envelopes
+    DrawnLfo "Drawn LFO" Clock "Slow wave drawn with up to sixteen points"
+        [gate("Reset"), pitch("Rate"), phase("Phase")] [ctl("Out")]
+        drawn::<6, { 6 + DRAWN }>(
+            [
+                choice("Clock", SYNC),
+                RATE,
+                LENGTH,
+                lin("Phase", 0., 1., 0., Percent),
+                choice("Range", RANGE),
+                log("Smooth", 0.1, 1000., 0.1, Ms)
+            ],
+            &[[0., -1., 0.], [0.3, 1., 0.4], [0.5, 0.2, 0.], [1., -1., 0.]]
+        );
+    TableLfo "Table LFO" Clock "Slow wave out of a wavetable, with a position to move"
+        [gate("Reset"), pitch("Rate"), ctl("Position")] [ctl("Out")]
+        [
+            choice("Clock", SYNC),
+            RATE,
+            LENGTH,
+            lin("Phase", 0., 1., 0., Percent),
+            choice("Range", RANGE),
+            choice("Table", TABLES),
+            POSITION
+        ];
+    DrawnEnv "Drawn env" Envelope "Envelope of up to sixteen points that can hold or loop"
+        [NOTE_GATE] [ctl("Out"), gate("End")]
+        drawn::<6, { 6 + DRAWN }>(
+            [
+                choice("Clock", &["Time", "Tempo"]),
+                log("Length", 1., 60000., 1000., Ms),
+                log("Beats", 0.0625, 64., 4., Beats),
+                choice("Held", &["Through", "Hold", "Loop", "Bounce"]),
+                lin("Hold at", 1., 16., 3., Whole),
+                lin("Loop at", 1., 16., 2., Whole)
+            ],
+            &[[0., 0., 0.], [0.05, 1., 0.5], [0.3, 0.6, 0.], [1., 0., 0.]]
+        );
+
+    // ------------------------------------------------ filters, second part
+    PoleMix "Pole mix" Filter "Four stages mixed into fifteen kinds of filter"
+        [AUDIO, pitch("Cutoff"), ctl("Resonance")] [AUDIO]
+        [
+            CUTOFF,
+            RESONANCE,
+            DRIVE,
+            choice(
+                "Mode",
+                &[
+                    "Low 6 dB", "Low 12 dB", "Low 18 dB", "Low 24 dB", "High 6 dB", "High 12 dB",
+                    "High 18 dB", "High 24 dB", "Band 6 dB", "Band 12 dB", "Low-band", "High-band",
+                    "Notch", "Notch-low", "Phase",
+                ]
+            )
+        ];
+    WarmLadder "Warm ladder" Filter "Ladder that saturates in every stage and in the mix after it"
+        [AUDIO, pitch("Cutoff"), ctl("Resonance")] [AUDIO]
+        [CUTOFF, RESONANCE, DRIVE, lin("Warmth", 0., 1., 0.3, Percent)];
+    SallenKey "Sallen-Key" Filter "Two poles around one amplifier that clips when pushed"
+        [AUDIO, pitch("Cutoff"), ctl("Resonance")] [AUDIO]
+        [
+            CUTOFF,
+            RESONANCE,
+            DRIVE,
+            choice(
+                "Model",
+                &["Low 12 dB", "Low 24 dB", "High 12 dB", "High 24 dB", "Band 6 dB", "Band 12 dB"]
+            ),
+            choice("Clips", &["Softly", "Hard", "One side"])
+        ];
+    DriveSvf "Driven multi" Filter "Low, band and high from a filter that growls when driven"
+        [AUDIO, pitch("Cutoff"), ctl("Resonance")]
+        [audio("Low"), audio("Band"), audio("High"), audio("Notch")]
+        [CUTOFF, RESONANCE, DRIVE];
+    Slopes "Slope filter" Filter "Clean low or high-pass from 6 to 48 dB an octave"
+        [AUDIO, pitch("Cutoff")] [AUDIO]
+        [
+            CUTOFF,
+            choice("Mode", &["Low-pass", "High-pass"]),
+            choice("Slope", &["6 dB", "12 dB", "18 dB", "24 dB", "36 dB", "48 dB"])
+        ];
+    PassGate "Lowpass gate" Filter "Opens in level and brightness at once and rings shut"
+        [AUDIO, NOTE_LEVEL] [AUDIO, ctl("Light")]
+        [
+            choice("Mode", &["Both", "Level", "Filter"]),
+            log("Attack", 0.1, 100., 1., Ms),
+            log("Decay", 5., 5000., 250., Ms),
+            lin("Colour", 0., 1., 0.7, Percent)
+        ];
+    Nodes "Node filter" Filter "Low-pass around three peaks that spread and turn"
+        [AUDIO, pitch("Cutoff"), ctl("Spread")] [AUDIO]
+        [
+            CUTOFF,
+            DRIVE,
+            lin("Feedback", -1., 1., 0.5, Number),
+            lin("Turn", -1., 1., 0., Number),
+            lin("Spread", -1., 1., 0.3, Number),
+            choice("Layout", &["Odd", "Even"])
+        ];
+    Peaks "Peak filter" Filter "Filter with sharp peaks that move past its cutoff"
+        [AUDIO, pitch("Cutoff"), ctl("Bright")] [AUDIO]
+        [
+            CUTOFF,
+            RESONANCE,
+            DRIVE,
+            choice("Type", &["Low-pass", "Band-pass"]),
+            lin("Bright", -1., 1., 0., Number),
+            choice("Peaks", &["Slide", "Pull", "Both"])
+        ];
+    LoopFilter "Loop filter" Filter "A second filter in the feedback path, up to a howl"
+        [AUDIO, pitch("Cutoff"), pitch("Loop")] [AUDIO]
+        [
+            CUTOFF,
+            DRIVE,
+            lin("Feedback", -1., 1., 0.5, Number),
+            log("Loop", 20., 20000., 800., Hz),
+            choice("Nature", &["Smooth", "Narrow", "Rough"])
+        ];
+    Quadrature "Quadrature" Filter "Two copies a quarter turn apart, with their size and angle"
+        [AUDIO] [audio("Real"), audio("Imaginary"), ctl("Size"), phase("Angle")] [];
+    Smear "Smear" Filter "Many all-pass stages that draw a click out into a chirp"
+        [AUDIO, pitch("Centre")] [AUDIO]
+        [
+            log("Centre", 20., 20000., 800., Hz),
+            lin("Stages", 1., 64., 24., Whole),
+            log("Sharpness", 0.1, 10., 0.7, Number),
+            MIX
+        ];
+
+    // ------------------------------------------------ shapers, second part
+    DiodeClip "Diode clip" Shaper "Two diodes and a capacitor, solved for every sample"
+        [AUDIO, ctl("Drive"), ctl("Bias")] [AUDIO]
+        [
+            lin("Drive", 0., 48., 18., Db),
+            lin("Bias", -1., 1., 0., Number),
+            log("Cutoff", 200., 20000., 6000., Hz),
+            OUTPUT,
+            MIX
+        ];
+    Halves "Halves" Shaper "Separate gains above and below zero"
+        [AUDIO, ctl("Upper"), ctl("Lower")] [AUDIO]
+        [lin("Upper", -2., 2., 1., Number), lin("Lower", -2., 2., 1., Number)];
+    Knees "Loud quiet" Shaper "Rounds off what is loud and lifts or sinks what is quiet"
+        [AUDIO, ctl("Drive")] [AUDIO]
+        [
+            lin("Drive", -24., 36., 0., Db),
+            lin("Loud from", -36., 0., -6., Db),
+            lin("Loud", 0., 1., 0.7, Percent),
+            lin("Quiet to", -72., -6., -30., Db),
+            lin("Quiet", -1., 1., 0., Number),
+            lin("Loud skew", -1., 1., 0., Number),
+            lin("Quiet skew", -1., 1., 0., Number),
+            MIX
+        ];
+    DrawnShape "Drawn shape" Shaper "Level out for level in, drawn with up to sixteen points"
+        [AUDIO, ctl("Drive")] [AUDIO]
+        drawn::<4, { 4 + DRAWN }>(
+            [
+                lin("Drive", -24., 24., 0., Db),
+                choice("Below zero", &["Drawn", "Mirror", "Silent"]),
+                choice("Smooth", OFF_ON),
+                MIX
+            ],
+            &[[0., -1., 0.], [0.25, -0.7, 0.], [0.5, 0., 0.], [0.75, 0.9, 0.4], [1., 1., 0.]]
+        );
+    Character "Colour drive" Shaper "Five drives behind one knob, from round to splintered"
+        [AUDIO, ctl("Drive")] [AUDIO]
+        [
+            choice("Colour", &["Round", "Snap", "Lift", "Whistle", "Splinter"]),
+            lin("Drive", 0., 1., 0.4, Percent),
+            choice("Smooth", OFF_ON),
+            OUTPUT,
+            MIX
+        ];
+
+    // ------------------------------------------------- delays, second part
+    LineIn "Line in" Delay "Writes the delay line that Line outs of its number read"
+        [AUDIO] [AUDIO] [TAKE];
+    LineOut "Line out" Delay "Reads a Line in so much later. A loop may run through it"
+        [pitch("Time")] [AUDIO]
+        [
+            TAKE,
+            choice("Clock", SYNC),
+            log("Time", 0.02, 20000., 250., Ms),
+            log("Length", 0.0625, 32., 1., Beats),
+            choice("Moves", &["Glide", "Jump"])
+        ];
+    Recorder "Recorder" Delay "Keeps up to twenty seconds for the Take outs of its number"
+        [AUDIO, gate("Record"), gate("Clear")] [AUDIO, phase("Place"), gate("Running")]
+        [
+            TAKE,
+            choice("Mode", &["New take", "Go on", "Round"]),
+            log("Length", 10., 20000., 5000., Ms),
+            lin("Keep", 0., 1., 0., Percent)
+        ];
+    TakeOut "Take out" Delay "Plays what a Recorder keeps, by note or by a phase"
+        [NOTE_GATE, NOTE_PITCH, phase("Place"), LEVEL_IN] [AUDIO, gate("End")]
+        [
+            TAKE,
+            TUNE,
+            FINE,
+            lin("Start", 0., 1., 0., Percent),
+            lin("End", 0., 1., 1., Percent),
+            choice("Loop", OFF_ON),
+            choice("Runs", &["Forward", "Backward"]),
+            LEVEL,
+            KEYS
+        ];
+    Chorus "Chorus" Delay "Two or more wandering copies for width"
+        [AUDIO, ctl("Rate")] [AUDIO]
+        [
+            choice("Style", &["Two voices", "Four voices", "Ensemble", "Vibrato"]),
+            log("Rate", 0.01, 20., 0.6, Hz),
+            lin("Depth", 0., 1., 0.4, Percent),
+            lin("Spread", 0., 1., 1., Percent),
+            lin("Mix", 0., 1., 0.5, Percent)
+        ];
+    Flanger "Flanger" Delay "Sweeping comb, up to a jet"
+        [AUDIO, ctl("Sweep")] [AUDIO]
+        [
+            choice("Style", &["Plus", "Minus", "Through zero", "Crossed"]),
+            log("Rate", 0.01, 20., 0.15, Hz),
+            log("Time", 0.1, 20., 2., Ms),
+            lin("Depth", 0., 1., 0.7, Percent),
+            lin("Feedback", -0.97, 0.97, 0.5, Number),
+            lin("Spread", 0., 1., 0.25, Percent),
+            lin("Mix", 0., 1., 0.5, Percent)
+        ];
+    Phaser "Phaser" Delay "Sweeping notches from a chain of all-passes"
+        [AUDIO, ctl("Sweep")] [AUDIO]
+        [
+            choice("Style", &["4 stages", "6 stages", "8 stages", "12 stages"]),
+            log("Rate", 0.01, 20., 0.3, Hz),
+            log("Centre", 50., 10000., 800., Hz),
+            lin("Depth", 0., 1., 0.6, Percent),
+            lin("Feedback", -0.95, 0.95, 0.4, Number),
+            lin("Spread", 0., 1., 0.25, Percent),
+            lin("Mix", 0., 1., 0.5, Percent)
+        ];
+    FreqShift "Freq shift" Delay "Moves every frequency by the same number of hertz"
+        [AUDIO, ctl("Shift"), phase("Phase")] [audio("Up"), audio("Down")]
+        [
+            lin("Shift", -1., 1., 0.1, Number),
+            choice("Range", &["10 Hz", "100 Hz", "1 kHz", "10 kHz", "By tempo"]),
+            log("Length", 0.0625, 16., 1., Beats),
+            lin("Feedback", -0.95, 0.95, 0., Number),
+            log("Delay", 0.02, 1000., 0.02, Ms),
+            lin("Sides", 0., 1., 0., Percent),
+            MIX
+        ];
+    PitchShift "Pitch shift" Delay "Moves a sound by semitones in overlapping grains"
+        [AUDIO, pitch("Pitch"), pitch("Grain")] [AUDIO]
+        [
+            lin("Semitones", -48., 48., 12., Semitones),
+            lin("Cents", -100., 100., 0., Cents),
+            log("Grain", 5., 200., 50., Ms),
+            lin("Fade", 0.05, 1., 1., Percent),
+            MIX
+        ];
+
+    // ------------------------------------------------- mixing, second part
+    TwoBands "Two bands" Mix "Splits at a frequency. Both together are flat again"
+        [AUDIO, pitch("Split")] [audio("Low"), audio("High")]
+        [log("Split", 20., 20000., 500., Hz)];
+    ThreeBands "Three bands" Mix "Splits at two frequencies. All together are flat again"
+        [AUDIO, pitch("Lower"), pitch("Upper")] [audio("Low"), audio("Middle"), audio("High")]
+        [log("Lower", 20., 20000., 200., Hz), log("Upper", 20., 20000., 2500., Hz)];
+    ScanIn "Scan in" Mix "Fades through eight inputs, one or two at a time"
+        [
+            audio("In 1"),
+            audio("In 2"),
+            audio("In 3"),
+            audio("In 4"),
+            audio("In 5"),
+            audio("In 6"),
+            audio("In 7"),
+            audio("In 8"),
+            ctl("Place")
+        ]
+        [AUDIO]
+        [
+            lin("Inputs", 2., 8., 4., Whole),
+            lin("Place", 0., 1., 0., Percent),
+            choice("Ends", &["Stop", "Round"]),
+            choice("Law", &["Linear", "Equal power"])
+        ];
+    ScanOut "Scan out" Mix "Fades one signal through eight outputs"
+        [AUDIO, ctl("Place")]
+        [
+            audio("Out 1"),
+            audio("Out 2"),
+            audio("Out 3"),
+            audio("Out 4"),
+            audio("Out 5"),
+            audio("Out 6"),
+            audio("Out 7"),
+            audio("Out 8")
+        ]
+        [
+            lin("Outputs", 2., 8., 4., Whole),
+            lin("Place", 0., 1., 0., Percent),
+            choice("Ends", &["Stop", "Round"]),
+            choice("Law", &["Linear", "Equal power"])
+        ];
+    SideGains "Side gains" Mix "Left and right with a gain each"
+        [AUDIO, ctl("Left"), ctl("Right")] [AUDIO]
+        [lin("Left", -60., 24., 0., Db), lin("Right", -60., 24., 0., Db)];
+    StackMix "Stack mixer" Mix "Level, place and switch for every copy of a stack"
+        [AUDIO] [AUDIO]
+        copies([
+            ["Level 1", "Level 2", "Level 3", "Level 4", "Level 5", "Level 6", "Level 7", "Level 8"],
+            ["Pan 1", "Pan 2", "Pan 3", "Pan 4", "Pan 5", "Pan 6", "Pan 7", "Pan 8"],
+            ["Copy 1", "Copy 2", "Copy 3", "Copy 4", "Copy 5", "Copy 6", "Copy 7", "Copy 8"],
+        ]);
+    StackGate "Stack switch" Mix "Lets some copies of a stack through"
+        [AUDIO, ctl("Only")] [AUDIO, gate("Open")]
+        [
+            choice("Copy 1", ON_OFF),
+            choice("Copy 2", ON_OFF),
+            choice("Copy 3", ON_OFF),
+            choice("Copy 4", ON_OFF),
+            choice("Copy 5", ON_OFF),
+            choice("Copy 6", ON_OFF),
+            choice("Copy 7", ON_OFF),
+            choice("Copy 8", ON_OFF)
+        ];
+    Flatten "Voice sum" Mix "One signal out of all voices, in five ways"
+        [ctl("In")] [ctl("Out"), ctl("Voices")]
+        [choice("Take", &["Newest", "Sum", "Average", "Lowest", "Highest"])];
+    OnSwitch "On switch" Mix "Lets a signal through or not, without a click"
+        [AUDIO, gate("Flip")] [AUDIO] [choice("Signal", ON_OFF), log("Fade", 0.1, 1000., 5., Ms)];
+
+    // -------------------------------------------------- level, second part
+    DbValue "Level value" Level "A steady gain set in decibels"
+        [] [ctl("Out")] [lin("Level", -96., 36., 0., Db)];
+    VeloGain "Velo gain" Level "Scales a signal by how hard the note was played"
+        [AUDIO] [AUDIO] [lin("Amount", 0., 1., 1., Percent), lin("Curve", -1., 1., 0., Number)];
+    Average "Average" Level "Mean of the last moments"
+        [ctl("In")] [ctl("Out")]
+        [log("Time", 0.05, 1000., 10., Ms), choice("Of", &["Values", "Power"])];
+    Bender "Curve" Level "Bends a signal between 0 and 1, or on both sides of 0"
+        [ctl("In"), ctl("Bend")] [ctl("Out")]
+        [lin("Bend", -1., 1., 0.5, Number), choice("Range", &["Positive", "Both ways"])];
+    SCurve "S-curve" Level "Slow in the middle and fast at the ends, or the other way"
+        [ctl("In"), ctl("Bend")] [ctl("Out")]
+        [
+            lin("Bend", -1., 1., 0.5, Number),
+            choice("Range", &["Positive", "Both ways"])
+        ];
+    DbRange "dB range" Level "Turns 0 to 1 into a gain between two levels"
+        [ctl("In")] [ctl("Gain")]
+        [lin("From", -96., 36., -48., Db), lin("To", -96., 36., 0., Db)];
+    PeakHold "Peak hold" Level "Keeps the highest value for a while, then lets go"
+        [ctl("In"), gate("Reset")] [ctl("Out")]
+        [
+            log("Hold", 0.1, 10000., 100., Ms),
+            log("Release", 0.1, 10000., 100., Ms),
+            choice("Of", &["Highest", "Size"])
+        ];
+    ShiftLine "Shift line" Level "Each trigger moves a value on by one output"
+        [ctl("In"), NOTE_TRIGGER, gate("Clear")]
+        [
+            ctl("Out 1"),
+            ctl("Out 2"),
+            ctl("Out 3"),
+            ctl("Out 4"),
+            ctl("Out 5"),
+            ctl("Out 6"),
+            ctl("Out 7"),
+            ctl("Out 8")
+        ]
+        [lin("Length", 1., 8., 8., Whole), choice("Round", OFF_ON)];
+    Polarity "Polarity" Level "From -1 to 1 into 0 to 1, or back"
+        [ctl("In")] [ctl("Out")] [choice("To", &["Positive", "Both ways"])];
+
+    // -------------------------------------------------- pitch, second part
+    FixedPitch "Fixed pitch" Pitch "One note, whatever is played"
+        [] [pitch("Pitch")] [lin("Key", 0., 127., 60., Key), lin("Cents", -100., 100., 0., Cents)];
+    NotePick "Note picker" Pitch "Moves a pitch to chosen notes, or to the keys held now"
+        [NOTE_PITCH] [pitch("Pitch"), gate("Changed")]
+        [
+            choice("Notes", &["Chosen", "Held keys"]),
+            choice("C", ON_OFF),
+            choice("C#", ON_OFF),
+            choice("D", ON_OFF),
+            choice("D#", ON_OFF),
+            choice("E", ON_OFF),
+            choice("F", ON_OFF),
+            choice("F#", ON_OFF),
+            choice("G", ON_OFF),
+            choice("G#", ON_OFF),
+            choice("A", ON_OFF),
+            choice("A#", ON_OFF),
+            choice("B", ON_OFF)
+        ];
+    RatioSnap "Ratio snap" Pitch "Moves a pitch to pure ratios above a root"
+        [NOTE_PITCH] [pitch("Pitch")]
+        [
+            choice("Root", ROOTS),
+            choice("Ratios", &["Pure major", "Pure minor", "Pure twelve", "Fifths", "Harmonics", "Sevenths"])
+        ];
+    PitchSum "Pitch sum" Pitch "Adds six signals, each scaled in semitones"
+        [pitch("In 1"), pitch("In 2"), pitch("In 3"), pitch("In 4"), pitch("In 5"), pitch("In 6")]
+        [pitch("Pitch")]
+        [
+            lin("In 1", -36., 36., 12., Semitones),
+            lin("In 2", -36., 36., 12., Semitones),
+            lin("In 3", -36., 36., 12., Semitones),
+            lin("In 4", -36., 36., 12., Semitones),
+            lin("In 5", -36., 36., 12., Semitones),
+            lin("In 6", -36., 36., 12., Semitones)
+        ];
+    PitchFind "Pitch finder" Pitch "Guesses the pitch of one voice from where it crosses zero"
+        [AUDIO] [pitch("Pitch"), gate("Found")]
+        [
+            log("Lowest", 20., 2000., 60., Hz),
+            log("Highest", 100., 8000., 1500., Hz),
+            lin("Quiet", -80., 0., -50., Db)
+        ];
+    HzToPitch "Hz to pitch" Pitch "Reads a signal as a frequency"
+        [ctl("In")] [pitch("Pitch")]
+        [choice("1.0 is", &["1 kHz", "100 Hz", "1 Hz"]), lin("Sides", 0., 20., 0., Hz)];
+    PitchToHz "Pitch to Hz" Pitch "The frequency of a pitch as a signal"
+        [NOTE_PITCH] [ctl("Out")]
+        [choice("1.0 is", &["1 kHz", "100 Hz", "1 Hz"]), lin("Sides", 0., 20., 0., Hz)];
+    PitchToDc "Pitch to DC" Pitch "Steady level for gear that takes pitch as a voltage"
+        [NOTE_PITCH] [ctl("Out")]
+        [
+            lin("Octaves", 1., 12., 10., Number),
+            lin("Root key", 0., 127., 60., Key),
+            lin("Trim", -100., 100., 0., Cents)
+        ];
+    DcToPitch "DC to pitch" Pitch "Pitch from the level of gear that sends it as a voltage"
+        [ctl("In")] [pitch("Pitch")]
+        [
+            lin("Octaves", 1., 12., 10., Number),
+            lin("Root key", 0., 127., 60., Key),
+            log("Smooth", 0.1, 1000., 1., Ms),
+            choice("Snap", &["Off", "Semitones"])
+        ];
+
+    // -------------------------------------------------- maths, second part
+    Reciprocal "Reciprocal" Math "1 divided by the input, and 0 where that is 0"
+        [ctl("In")] [ctl("Out")] [];
+    SignOf "Sign" Math "How large a signal is, and on which side of 0"
+        [ctl("In")] [ctl("Size"), ctl("Sign")] [];
+    Product "Product" Math "Multiplies up to eight signals"
+        [
+            ctl("In 1"),
+            ctl("In 2"),
+            ctl("In 3"),
+            ctl("In 4"),
+            ctl("In 5"),
+            ctl("In 6"),
+            ctl("In 7"),
+            ctl("In 8")
+        ]
+        [ctl("Out")] [];
+    ExpBase "Exp" Math "2, e or 10 to the power of the input"
+        [ctl("In")] [ctl("Out")] [choice("Base", &["2", "e", "10"])];
+    LogBase "Log" Math "Which power of 2, e or 10 the input is"
+        [ctl("In")] [ctl("Out")] [choice("Base", &["2", "e", "10"])];
+    ToDb "To dB" Math "Decibels of a level" [ctl("In")] [ctl("Out")] [];
+    FromDb "From dB" Math "Level of so many decibels" [ctl("In")] [ctl("Out")] [];
+    WholePower "Whole power" Math "The input multiplied by itself so many times"
+        [ctl("In")] [ctl("Out")] [lin("Power", -9., 9., 2., Whole)];
+    Root "Root" Math "Square, cube and higher roots, keeping the sign"
+        [ctl("In")] [ctl("Out")] [lin("Degree", 1., 9., 2., Whole)];
+
+    // -------------------------------------------------- logic, second part
+    Button "Button" Logic "A switch on the module that opens a gate"
+        [] [gate("Gate")]
+        [choice("Button", OFF_ON), choice("Gives", &["Gate", "Pulse"]), log("Length", 0.1, 10000., 10., Ms)];
+    ClockWait "Clock wait" Logic "Holds a trigger back until the next clock pulse"
+        [gate("Trigger"), gate("Clock")] [gate("Gate")]
+        [choice("Clock", &["Patched", "Song"]), log("Length", 0.0625, 16., 1., Beats)];
+    GateRepeat "Gate repeat" Logic "Pulses for as long as the gate is open"
+        [NOTE_GATE, pitch("Rate")] [gate("Gate"), phase("Phase")]
+        [
+            choice("Clock", SYNC),
+            log("Rate", 0.1, 1000., 8., Hz),
+            log("Length", 0.0625, 16., 0.25, Beats),
+            lin("Width", 0.02, 0.98, 0.5, Percent)
+        ];
+    GateDelay "Gate delay" Logic "Opens and closes later, each by a time of its own"
+        [NOTE_GATE] [gate("Gate")]
+        [log("Open after", 0.02, 10000., 100., Ms), log("Close after", 0.02, 10000., 100., Ms)];
+    Turns "Take turns" Logic "Each trigger opens the next output"
+        [gate("Trigger"), gate("Reset"), ctl("Number")]
+        [
+            gate("Gate 1"),
+            gate("Gate 2"),
+            gate("Gate 3"),
+            gate("Gate 4"),
+            gate("Gate 5"),
+            gate("Gate 6"),
+            gate("Gate 7"),
+            gate("Gate 8")
+        ]
+        [lin("Outputs", 2., 8., 4., Whole), choice("Order", &["Up", "Down", "Random"])];
+    Nand "Nand" Logic "Closed only while both are open"
+        [gate("A"), gate("B")] [gate("Gate")] [];
+    Nor "Nor" Logic "Open only while both are closed"
+        [gate("A"), gate("B")] [gate("Gate")] [];
+    Xnor "Xnor" Logic "Open while both are alike"
+        [gate("A"), gate("B")] [gate("Gate")] [];
+
+    // --------------------------------------------- in and out, second part
+    NoteGain "Note gain" Io "Level of each note as its curve or its end sets it"
+        [] [ctl("Gain")] [];
+    NoteIn "Note in" Io "All that a note says, in the order that Note out takes it"
+        [] [
+            gate("Gate"),
+            pitch("Pitch"),
+            ctl("Velocity"),
+            ctl("Channel"),
+            ctl("Pressure"),
+            ctl("Timbre"),
+            ctl("Gain"),
+            ctl("Pan")
+        ]
+        [CHANNEL];
+    NoteOut "Note out" Io "Plays notes on the instrument behind a note patch"
+        [
+            NOTE_GATE,
+            NOTE_PITCH,
+            ctl("Velocity").or(Normal::Param(0)),
+            ctl("Channel").or(Normal::Param(1)),
+            ctl("Pressure"),
+            ctl("Timbre"),
+            ctl("Gain").or(Normal::Fixed(1.)),
+            ctl("Pan")
+        ]
+        []
+        [lin("Velocity", 0., 1., 0.8, Percent), SEND_CHANNEL, KEYS];
+    ControlIn "CC in" Io "A MIDI controller as it arrives, 0 to 1"
+        [] [ctl("Out")]
+        [
+            lin("CC", 0., 127., 1., Whole),
+            CHANNEL,
+            log("Smooth", 0.1, 1000., 5., Ms),
+            choice("Range", &["Positive", "Both ways"])
+        ];
+    ControlOut "CC out" Io "Sends a MIDI controller from a note patch"
+        [ctl("Value").or(Normal::Param(2))] []
+        [
+            lin("CC", 0., 127., 1., Whole),
+            ONE_CHANNEL,
+            lin("Value", 0., 1., 0., Percent),
+            choice("Range", &["Positive", "Both ways"])
+        ];
+    KeyGate "Key gate" Io "Open while one key is held, whoever plays it"
+        [] [gate("Gate"), ctl("Velocity")] [lin("Key", 0., 127., 36., Key), CHANNEL];
+    KeysHeld "Keys held" Io "How many keys are down, and the lowest and highest"
+        [] [ctl("Count"), gate("Any"), pitch("Lowest"), pitch("Highest")] [];
+    ValueOut "Value out" Io "Offers a value under this module's name, and passes it on"
+        [ctl("In")] [ctl("Out")] [choice("Range", &["Both ways", "Positive"])];
+
+    // ---------------------------------------------------------- displays
+    TwinScope "Twin scope" Display "Draws two signals over each other and passes them on"
+        [ctl("A"), ctl("B")] [ctl("A"), ctl("B")]
+        [
+            log("Time", 1., 4000., 20., Ms),
+            log("Height", 0.01, 32., 1., Number),
+            choice("Range", RANGE),
+            choice("Voices", &["Newest", "All"])
+        ];
+    Spectrum "Spectrum" Display "Draws the frequencies of up to four sounds and passes them on"
+        [audio("In 1"), audio("In 2"), audio("In 3"), audio("In 4")]
+        [audio("Out 1"), audio("Out 2"), audio("Out 3"), audio("Out 4")]
+        [lin("Floor", -120., -30., -90., Number), lin("Tilt", 0., 6., 3., Number)];
+    Readout "Read-out" Display "Shows a value in the unit it is meant in"
+        [ctl("In")] [ctl("Out")]
+        [choice("Unit", &["Number", "Percent", "Decibels", "Hertz", "Note", "Semitones", "Gate"])];
+    Pad "XY pad" Display "Two values set by one point"
+        [] [ctl("X"), ctl("Y")]
+        [
+            lin("X", 0., 1., 0.5, Percent),
+            lin("Y", 0., 1., 0.5, Percent),
+            choice("Range", &["Positive", "Both ways"]),
+            log("Smooth", 0.1, 1000., 10., Ms)
+        ];
 }
 
 impl Kind {
@@ -855,6 +1700,43 @@ impl Kind {
     pub(super) fn legacy(self) -> bool {
         (self as usize) < LEGACY
     }
+    pub(super) fn second(self) -> bool {
+        self as usize >= SECOND
+    }
+    /// Where the settings of a drawn curve begin, with the number of points.
+    pub fn drawn(self) -> Option<usize> {
+        Some(match self {
+            Kind::DrawnWave | Kind::DrawnShape => 4,
+            Kind::DrawnPhase => 2,
+            Kind::DrawnLfo | Kind::DrawnEnv => 6,
+            _ => return None,
+        })
+    }
+    /// Can hold a recording.
+    pub fn records(self) -> bool {
+        matches!(self, Kind::Sample | Kind::TableScan)
+    }
+    /// Says something to whoever hosts the patch, other than by sound.
+    pub fn speaks(self) -> bool {
+        matches!(self, Kind::NoteOut | Kind::ControlOut)
+    }
+    /// The kind whose lines or takes this one reads, by the number that both
+    /// have as their first setting.
+    pub(super) fn reads(self) -> Option<Kind> {
+        match self {
+            Kind::LineOut => Some(Kind::LineIn),
+            Kind::TakeOut => Some(Kind::Recorder),
+            _ => None,
+        }
+    }
+    /// Signals it shows in a large picture.
+    pub fn pictured(self) -> usize {
+        match self {
+            Kind::TwinScope => 2,
+            Kind::Spectrum => 4,
+            _ => 0,
+        }
+    }
     /// Always runs once, summing any voices it is fed.
     pub(super) fn single(self) -> bool {
         matches!(
@@ -866,6 +1748,10 @@ impl Kind {
                 | Kind::LongDelay
                 | Kind::Sides
                 | Kind::Sidechain
+                | Kind::LineIn
+                | Kind::Recorder
+                | Kind::Flatten
+                | Kind::ControlOut
         )
     }
     /// Reads the played note without any input that could replace it.
@@ -879,12 +1765,18 @@ impl Kind {
                 | Kind::GateIn
                 | Kind::Expression
                 | Kind::Release
+                | Kind::VeloGain
+                | Kind::StackMix
+                | Kind::StackGate
+                | Kind::NoteGain
+                | Kind::NoteIn
         )
     }
     /// Its first input is not something to pass on while it is switched off.
     pub(super) fn generates(self) -> bool {
         match self {
             Kind::Lag | Kind::Slope | Kind::Slew | Kind::Hold => false,
+            Kind::LineOut | Kind::TakeOut => true,
             _ => matches!(
                 self.family(),
                 Family::Oscillator
@@ -910,6 +1802,12 @@ impl Kind {
                 | Kind::Join
                 | Kind::FromMidSide
                 | Kind::Sidechain
+                | Kind::StackMix
+                | Kind::Chorus
+                | Kind::Flanger
+                | Kind::Phaser
+                | Kind::FreqShift
+                | Kind::SideGains
                 // Where the signal comes from decides, see `Engine::new`.
                 | Kind::Return
         )
@@ -920,6 +1818,8 @@ impl Kind {
             Kind::Follower | Kind::Slew | Kind::Lag | Kind::Slope | Kind::Hold | Kind::Compare => {
                 false
             }
+            // Either side has a pitch of its own.
+            Kind::HzToPitch | Kind::PitchToHz => false,
             _ => matches!(
                 self.family(),
                 Family::Phase
@@ -936,7 +1836,9 @@ impl Kind {
     pub(super) fn flat(self, output: usize) -> bool {
         match self {
             Kind::Follower | Kind::Split | Kind::MidSide => true,
-            Kind::Sample => output == 1,
+            Kind::Sample | Kind::TakeOut | Kind::PassGate | Kind::StackGate => output == 1,
+            Kind::Recorder => output > 0,
+            Kind::Flatten => output == 1,
             _ => false,
         }
     }
@@ -944,7 +1846,16 @@ impl Kind {
     pub(super) fn holds(self) -> bool {
         matches!(
             self,
-            Kind::Envelope | Kind::Ad | Kind::Ar | Kind::Adsr | Kind::Ahdsr | Kind::Pluck
+            Kind::Envelope
+                | Kind::Ad
+                | Kind::Ar
+                | Kind::Adsr
+                | Kind::Ahdsr
+                | Kind::Pluck
+                | Kind::DrawnEnv
+                | Kind::PassGate
+                | Kind::GateDelay
+                | Kind::NoteOut
         )
     }
     /// The setting that chooses between the note and a fixed pitch.
@@ -958,11 +1869,27 @@ impl Kind {
         self.keys() == Some(param)
             || matches!(
                 (self, param),
-                (Kind::Send | Kind::Return | Kind::Sidechain, 0) | (Kind::Colour, 2)
+                (Kind::Send | Kind::Return | Kind::Sidechain, 0)
+                    | (Kind::Colour, 2)
+                    | (
+                        Kind::LineIn | Kind::LineOut | Kind::Recorder | Kind::TakeOut,
+                        0
+                    )
+                    | (Kind::HzToPitch | Kind::PitchToHz, 1)
+                    | (Kind::TableScan, 4)
+                    | (Kind::NoteIn, 0)
             )
     }
     /// Steps start behind the other settings of a sequence.
     pub fn sequence(self) -> bool {
-        self.family() == Family::Sequence
+        matches!(
+            self,
+            Kind::Steps
+                | Kind::GateSteps
+                | Kind::PitchSteps
+                | Kind::ChanceSteps
+                | Kind::Array
+                | Kind::AccentSteps
+        )
     }
 }

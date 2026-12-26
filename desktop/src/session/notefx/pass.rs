@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! One play of a clip on its way through the effects: what the engine makes of
+//! its notes, handed out in timeline frames.
+use super::*;
+use std::collections::VecDeque;
+
+/// Work in short stretches, however far a seek jumps.
+const STRIDE: Time = PPQ as Time * SUB;
+/// Controllers that wait for an engine that runs behind.
+const DIALS: usize = 256;
+
+/// Everything the engine of a pass is made from.
+pub(super) struct Setup {
+    pub fx: Chain,
+    pub seed: u64,
+    pub bpm: u32,
+    pub chords: Vec<(u16, Vec<(Time, u16)>)>,
+    pub keys: Keys,
+    /// When patches begin to play, and from when on all of it counts.
+    pub first: Time,
+    pub skip: Option<Time>,
+}
+impl Setup {
+    /// Patches play from the first frame on, with or without notes.
+    fn start(&self, engine: &Engine) -> Time {
+        if engine.hears() {
+            self.first
+        } else {
+            Time::MIN
+        }
+    }
+    fn engine(&self) -> Engine {
+        let engine = Engine::new(&self.fx, self.seed, self.bpm);
+        let mut engine = engine.keyed(self.keys.clone());
+        for (track, list) in &self.chords {
+            engine.chords(*track, list);
+        }
+        engine.patches().for_each(|p| p.start(self.first));
+        if let Some(to) = self.skip {
+            engine.patches().for_each(|p| p.skip(to));
+        }
+        engine
+    }
+}
+/// The same engine once more, held back by as much as the first one looks
+/// ahead. It has never heard of a note that may still be called off, so when
+/// a pass is closed early, it takes over.
+struct Trail {
+    engine: Engine,
+    next: usize,
+    now: Time,
+    /// Controllers it has not got to yet.
+    dials: VecDeque<Event>,
+}
+impl Trail {
+    fn new(setup: &Setup, now: Time) -> Self {
+        Self {
+            engine: setup.engine(),
+            next: 0,
+            now,
+            dials: VecDeque::with_capacity(DIALS),
+        }
+    }
+    fn run(&mut self, input: &[Event], until: Time, mut heard: impl FnMut(&Event)) {
+        while self.now < until {
+            if self.engine.idle() {
+                // Nothing happens before the next note.
+                let first = input.get(self.next).map_or(until, |e| e.at);
+                self.now = self.now.max(first.min(until));
+            }
+            let mut to = self.now.saturating_add(STRIDE).min(until);
+            while let Some(d) = self.dials.front().copied() {
+                if d.at > self.now {
+                    to = to.min(d.at);
+                    break;
+                }
+                self.dials.pop_front();
+                self.engine.patches().for_each(|p| p.dial(d));
+            }
+            let given = &input[self.next..];
+            let given = &given[..given.partition_point(|e| e.at < to)];
+            self.next += given.len();
+            self.now = to;
+            self.engine.run(given, to).iter().for_each(&mut heard);
+        }
+    }
+}
+/// A note that sounds, by what effects do to its pitch and place.
+#[derive(Clone, Copy)]
+struct Sounding {
+    id: u64,
+    since: Time,
+    shade: Shade,
+}
+
+/// The notes of one span, made as they are needed.
+pub struct Pass {
+    input: Vec<Event>,
+    next: usize,
+    engine: Engine,
+    setup: Setup,
+    /// Only a pass that looks ahead has one.
+    trail: Option<Trail>,
+    timing: Timing,
+    accent: Option<Groove>,
+    span: Span,
+    /// When the clip ends and only effects still sound.
+    end: Time,
+    now: Time,
+    sounding: Vec<Sounding>,
+    /// Notes that would not have come or would be over if the end had been
+    /// known, and when they are let go.
+    stray: Vec<u64>,
+    cut: Time,
+}
+impl Pass {
+    pub(super) fn new(
+        input: Vec<Event>,
+        setup: Setup,
+        timing: Timing,
+        accent: Option<Groove>,
+        span: Span,
+        end: Time,
+    ) -> Self {
+        let engine = setup.engine();
+        let now = setup.start(&engine);
+        Self {
+            input,
+            next: 0,
+            trail: (engine.wait > 0).then(|| Trail::new(&setup, now)),
+            engine,
+            setup,
+            timing,
+            accent,
+            span,
+            end,
+            now,
+            sounding: Vec::with_capacity(HELD),
+            stray: vec![],
+            cut: 0,
+        }
+    }
+    fn local(&self, frame: u64) -> u64 {
+        (frame + self.span.from).saturating_sub(self.span.start)
+    }
+    /// Hand over everything that happens before timeline frame `before`.
+    pub fn advance(&mut self, before: u64, sink: impl FnMut(Cue)) {
+        self.follow(before, sink, |_| {});
+    }
+    /// The rest of the way to a timeline frame has to be made up for. What a
+    /// patch did long before it is left out, as nobody could hear it.
+    pub fn catch_up(&mut self, to: u64) {
+        let to = self.timing.time(self.local(to));
+        self.setup.skip = Some(to);
+        self.engine.patches().for_each(|p| p.skip(to));
+        if let Some(t) = &mut self.trail {
+            t.engine.patches().for_each(|p| p.skip(to));
+        }
+    }
+    /// A controller that arrives while the pass plays.
+    pub fn control(&mut self, channel: u8, cc: u8, value: u8) {
+        let e = Event::control(self.now, channel, cc, value);
+        self.engine.patches().for_each(|p| p.dial(e));
+        if let Some(t) = self.trail.as_mut().filter(|t| t.dials.len() < DIALS) {
+            t.dials.push_back(e);
+        }
+    }
+    /// The same, with controllers and movements of notes that patches make.
+    pub fn follow(&mut self, before: u64, mut sink: impl FnMut(Cue), mut also: impl FnMut(Aside)) {
+        // Effects that wait are run that much ahead, and come out in time.
+        let wait = self.engine.wait;
+        let until = self.timing.time(self.local(before)) + wait;
+        let (span, timing, end) = (self.span, self.timing, self.end);
+        let place = |t: Time| {
+            let at = timing.frame(t).max(span.from);
+            let at = if t <= end { at.min(span.to) } else { at };
+            span.start + at - span.from
+        };
+        for id in self.stray.drain(..) {
+            sink(Cue {
+                frame: place(self.cut),
+                id,
+                on: false,
+                key: 0,
+                velocity: 0,
+                channel: 0,
+                expression: Expression::default(),
+                until: None,
+                glide: 1,
+            });
+        }
+        if self.engine.idle() {
+            // Nothing happens before the next note.
+            let first = self.input.get(self.next).map_or(until, |e| e.at);
+            self.now = self.now.max(first.min(until));
+        }
+        while self.now < until && !self.done() {
+            let to = (self.now + STRIDE).min(until);
+            let given = &self.input[self.next..];
+            let given = &given[..given.partition_point(|e| e.at < to)];
+            self.next += given.len();
+            self.now = to;
+            for e in self.engine.run(given, to) {
+                let mut e = Event {
+                    at: e.at - wait,
+                    ..*e
+                };
+                let mine = self.sounding.iter().position(|s| s.id == e.id);
+                let frame = place(e.at);
+                match e.act {
+                    Act::Close => continue,
+                    Act::Control => {
+                        also(Aside { frame, event: e });
+                        continue;
+                    }
+                    Act::Shape => {
+                        if let Some((s, moved)) = mine.zip(e.moved()) {
+                            let s = &self.sounding[s];
+                            let to = s.shade.join(moved, e.at - s.since);
+                            e.len = to as i32 as u32;
+                        }
+                        also(Aside { frame, event: e });
+                        continue;
+                    }
+                    Act::On if self.sounding.len() < HELD => self.sounding.push(Sounding {
+                        id: e.id,
+                        since: e.at,
+                        shade: e.shade,
+                    }),
+                    Act::Off => drop(mine.map(|i| self.sounding.swap_remove(i))),
+                    Act::On => {}
+                }
+                let (expression, glide) = e.shaded();
+                let tick = e.at as f64 / SUB as f64;
+                sink(Cue {
+                    frame,
+                    id: e.id,
+                    on: e.act == Act::On,
+                    key: e.key,
+                    velocity: self
+                        .accent
+                        .map_or(e.velocity, |g| g.velocity(tick, e.velocity)),
+                    channel: e.channel,
+                    expression,
+                    until: (e.len > 0).then(|| place(e.at + e.len as Time)),
+                    glide: (place(e.at + glide as Time) - frame).max(1),
+                });
+            }
+        }
+        if let Some(t) = &mut self.trail {
+            t.run(&self.input, self.now.saturating_sub(wait), |_| {});
+        }
+    }
+    /// Stop taking notes at a timeline frame that has not been reached yet.
+    pub fn close(&mut self, at: u64) {
+        let wait = self.engine.wait;
+        let mut at = self.timing.time(self.local(at));
+        if wait == 0 {
+            at = at.max(self.now);
+        }
+        if at >= self.end {
+            return;
+        }
+        if wait == 0 {
+            self.input.drain(..self.next);
+            (self.next, self.end) = (0, at);
+            return self.shorten(at);
+        }
+        // It has looked at notes that will not come now. The other engine has
+        // not, and goes on from where it is. A pass that is closed for the
+        // second time while it plays has to come all the way again.
+        let start = self.setup.start(&self.engine);
+        if self.now == start {
+            self.shorten(at);
+            self.end = at;
+            return;
+        }
+        let mut t = self.trail.take().unwrap_or_else(|| {
+            let mut t = Trail::new(&self.setup, start);
+            let done = self.now.saturating_sub(wait);
+            t.run(&self.input, done, |_| {});
+            t
+        });
+        self.shorten(at);
+        let from = t.now;
+        let (mut begun, mut over) = (vec![], vec![]);
+        t.run(&self.input, self.now, |e| match e.act {
+            Act::On => begun.push(e.id),
+            Act::Off => over.push(e.id),
+            _ => {}
+        });
+        // What came out so far is the same, but for notes that were moved
+        // forward: some from behind the end do not come, and others end
+        // sooner.
+        let stray =
+            |s: &Sounding| s.since + wait >= from && !begun.contains(&s.id) || over.contains(&s.id);
+        let all = self.sounding.iter().filter(|s| stray(s)).map(|s| s.id);
+        self.stray.extend(all);
+        self.sounding.retain(|s| !stray(s));
+        self.cut = at;
+        (self.engine, self.next, self.end) = (t.engine, t.next, at);
+    }
+    /// Leave out the notes from `at` on, and end the others there.
+    fn shorten(&mut self, at: Time) {
+        self.input.retain(|e| e.act != Act::On || e.at < at);
+        for e in &mut self.input {
+            e.at = e.at.min(at);
+        }
+        self.input.sort_unstable();
+    }
+    /// Nothing is left to play.
+    pub fn done(&self) -> bool {
+        self.next == self.input.len() && self.engine.idle()
+    }
+}
