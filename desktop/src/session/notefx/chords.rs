@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Moves notes into the chord that is held on another track, or on a MIDI
+//! channel of the same one.
+//!
+//! In a song the chords of the other track are read from its notes, with their
+//! effects, wherever the timeline is. No audio and no other thread is involved,
+//! so playback, export and stems agree. Live keys are told the chord of the
+//! moment by the interface.
+use super::{more::*, *};
+
+pub(super) const TRACK: usize = 1;
+pub(super) const SPECS: &[Spec] = &[
+    choice("Chord from", &["Track", "MIDI channel"]),
+    spec("Track", (0, i16::MAX), 0, 1, Show::Named("None")),
+    spec("Channel", (1, 16), 16, 1, Show::Number),
+    choice("Move", &["Nearest", "Up", "Down"]),
+    choice("No chord", &["Last chord", "Play as is", "Silent"]),
+];
+/// The identity of the track a device listens to, if it does.
+pub fn source(d: &Device) -> Option<u16> {
+    let track = d.kind == Kind::ChordFit && d.get(0) == 0 && d.get(TRACK) > 0;
+    track.then(|| d.get(TRACK) as u16)
+}
+
+pub(super) struct ChordFit {
+    /// The MIDI channel that says the chord.
+    channel: Option<u8>,
+    way: i16,
+    without: i16,
+    held: Vec<(u64, u8)>,
+    list: Vec<(Time, u16)>,
+    last: u16,
+}
+impl ChordFit {
+    pub fn new(m: &Make) -> Self {
+        Self {
+            channel: m.on(0).then(|| m.d.get(2) as u8 - 1),
+            way: m.d.get(3),
+            without: m.d.get(4),
+            held: Vec::with_capacity(HELD),
+            list: vec![],
+            last: 0,
+        }
+    }
+    fn chord(&mut self, at: Time, now: &Now) -> u16 {
+        let held = match (self.channel, now.board) {
+            (Some(_), _) => self.held.iter().fold(0, |c, h| c | 1 << (h.1 % 12)),
+            (None, Some(board)) => board.chord(),
+            (None, None) => {
+                let i = self.list.partition_point(|c| c.0 <= at);
+                let (now, before) = self.list[..i]
+                    .split_last()
+                    .map_or((0, &[][..]), |x| (x.0 .1, x.1));
+                // What was held last, also when no note asked for it then.
+                let known = before.iter().rev().map(|c| c.1).find(|c| *c != 0);
+                self.last = known.unwrap_or(self.last);
+                now
+            }
+        };
+        if held != 0 {
+            self.last = held;
+        }
+        match self.without {
+            0 if held == 0 => self.last,
+            _ => held,
+        }
+    }
+}
+/// The key of a chord that a key goes to.
+fn fit(key: i32, chord: u16, way: i16) -> Option<i32> {
+    let there = |k: &i32| (0..128).contains(k) && chord >> k.rem_euclid(12) & 1 != 0;
+    match way {
+        1 => (key..key + 12).find(there),
+        2 => (key - 11..=key).rev().find(there),
+        _ => (0..12).flat_map(|d| [key - d, key + d]).find(there),
+    }
+}
+impl Extra for ChordFit {
+    fn take(&mut self, e: Event, now: &Now, out: &mut Vec<Event>) {
+        match e.act {
+            Act::Close => out.push(e),
+            Act::On => {
+                if self.channel == Some(e.channel & 15) {
+                    if self.held.len() < HELD {
+                        self.held.push((e.id, e.key));
+                        self.last = self.held.iter().fold(0, |c, h| c | 1 << (h.1 % 12));
+                    }
+                    return;
+                }
+                let chord = self.chord(e.at + now.grid, now);
+                if chord == 0 {
+                    if self.without != 2 {
+                        out.push(e);
+                    }
+                } else if let Some(key) = fit(e.key as i32, chord, self.way) {
+                    out.push(Event {
+                        key: key as u8,
+                        ..e
+                    });
+                }
+            }
+            Act::Off => match self.held.iter().position(|h| h.0 == e.id) {
+                Some(i) => {
+                    self.held.swap_remove(i);
+                }
+                None => out.push(e),
+            },
+        }
+    }
+    fn due(&self) -> Option<Time> {
+        None
+    }
+    fn play(&mut self, _: Time, _: &Now, _: &mut Vec<Event>) {}
+    fn idle(&self) -> bool {
+        self.held.is_empty()
+    }
+    fn reset(&mut self) {
+        self.held.clear();
+        self.last = 0;
+    }
+    fn chords(&mut self, list: &[(Time, u16)]) {
+        self.list = list.to_vec();
+    }
+}
+
+/// Pitch classes that are held on a track, from each frame of the timeline on.
+pub type Chords = Arc<[(u64, u16)]>;
+impl Plan {
+    /// What the devices of a track that listen to other tracks need to know.
+    pub(super) fn listen(
+        s: &Session,
+        t: &Track,
+        fx: &Chain,
+        sections: &Arc<[Section]>,
+    ) -> Vec<(u16, Chords)> {
+        let mut out: Vec<(u16, Chords)> = vec![];
+        for id in fx.0.iter().filter(|d| d.on).filter_map(source) {
+            let known = out.iter().any(|x| x.0 == id);
+            let other = s.tracks.iter().find(|o| o.lane.routing.id == id);
+            // A track that is gone, or listens to itself, says nothing.
+            let Some(other) = other.filter(|o| !known && !std::ptr::eq(*o, t)) else {
+                continue;
+            };
+            out.push((id, Self::held(s, other, sections)));
+        }
+        out
+    }
+    /// Every change of the notes a track holds along the timeline. A track that
+    /// is muted still says its chords, so a guide need not be heard.
+    pub fn held(s: &Session, t: &Track, sections: &Arc<[Section]>) -> Chords {
+        const SHIFT: u64 = RATE as u64 * 600;
+        let Ok(mut seq) = t.sequence() else {
+            return Arc::new([]);
+        };
+        // What it hears itself is left out, so no two tracks wait in a ring.
+        for d in seq.fx.0.iter_mut().filter(|d| source(d).is_some()) {
+            d.on = false;
+        }
+        let plan = Self::new(&seq, t.lane.swing, s.play, sections.clone());
+        let mut moves: Vec<(u64, i8, u8)> = vec![];
+        for part in Self::parts(&t.lane.clips).iter().filter(|p| !p.silent) {
+            let span = part.span(SHIFT);
+            let (begin, end) = (part.begin + SHIFT, part.end + SHIFT);
+            let mut pass = plan.pass(span);
+            let mut held: Vec<(u64, u64, u8)> = vec![];
+            let mut take = |cue: Cue| {
+                if cue.on {
+                    held.push((cue.id, cue.frame.max(begin), cue.key));
+                } else if let Some(i) = held.iter().position(|h| h.0 == cue.id) {
+                    let (_, from, key) = held.swap_remove(i);
+                    let to = cue.frame.min(end);
+                    if to > from {
+                        moves.extend([(from, 1, key % 12), (to, -1, key % 12)]);
+                    }
+                }
+            };
+            pass.advance(end, &mut take);
+            if end < span.end() {
+                pass.close(end);
+            }
+            pass.advance(end + plan.tail(), &mut take);
+        }
+        moves.sort_unstable();
+        let mut count = [0i32; 12];
+        let mut out: Vec<(u64, u16)> = vec![];
+        for (i, &(at, by, class)) in moves.iter().enumerate() {
+            count[class as usize] += by as i32;
+            if moves.get(i + 1).is_some_and(|n| n.0 == at) {
+                continue;
+            }
+            let chord = (0..12).filter(|c| count[*c] > 0).map(|c| 1 << c).sum();
+            if out.last().map_or(0, |o| o.1) != chord {
+                out.push((at.saturating_sub(SHIFT), chord));
+            }
+        }
+        out.into()
+    }
+    /// Chords of the timeline on the clock of one pass, which may lie in a loop
+    /// or play at another place than it was written for.
+    pub(super) fn chords(&self, list: &Chords, span: &Span, timing: &Timing) -> Vec<(Time, u16)> {
+        /// Echoes may ask for a while after the end.
+        const AFTER: i64 = RATE as i64 * 20;
+        let mut out: Vec<(Time, u16)> = vec![];
+        let end = (span.to - span.from) as i64 + AFTER;
+        let song = span.song;
+        let mut p = 0i64;
+        while p < end && out.len() < 200_000 {
+            let frame = song.frame(p);
+            let i = list.partition_point(|c| c.0 <= frame);
+            let chord = i.checked_sub(1).map_or(0, |i| list[i].1);
+            if out.last().is_none_or(|o| o.1 != chord) {
+                out.push((timing.time(span.from + p as u64), chord));
+            }
+            // Within a loop, and before the timeline begins, the place in the
+            // song is not where the pass has got to.
+            let place = song.at + p;
+            let (from, to) = (song.from as i64, (song.from + song.lap) as i64);
+            let looped = song.lap > 0 && (from == 0 || place >= from);
+            let here = if looped { frame as i64 } else { place };
+            let mut next = list.get(i).map_or(i64::MAX, |c| c.0 as i64 - here);
+            if looped {
+                next = next.min(to - here);
+            } else if song.lap > 0 {
+                next = next.min(from - here);
+            }
+            if next == i64::MAX {
+                break;
+            }
+            p += next.max(1);
+        }
+        out
+    }
+}

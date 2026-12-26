@@ -34,6 +34,8 @@ mod instrument;
 mod launcher;
 #[path = "workspace/mixer.rs"]
 mod mixer;
+#[path = "workspace/notefx.rs"]
+mod notefx;
 #[path = "workspace/palette.rs"]
 pub mod palette;
 #[path = "workspace/patch.rs"]
@@ -1702,6 +1704,9 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         LAUNCHER => return launcher::draw(d, v, w, y, h),
         CURVE => return curve::draw(d, v, w, y, h),
         MIDI if !v.tools.is_empty() => {
+            if let Some(n) = v.note.as_ref().filter(|n| notefx::draws(n)) {
+                return notefx::draw(d, v, n, w, y, h);
+            }
             if let Some(s) = &v.instrument {
                 return instrument::draw(d, v, s, w, y, h);
             }

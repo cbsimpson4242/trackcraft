@@ -104,7 +104,7 @@ impl Event {
             } else {
                 Act::Off
             },
-            channel: 0,
+            channel: cue.channel,
             tag,
             id: cue.id,
         }

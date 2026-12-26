@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Note effects with files of their own, and what they share. Each keeps its
+//! own memory, all of it taken when it is made.
+use super::*;
+use std::sync::atomic::{AtomicI64, AtomicU32, Ordering::Relaxed};
+
+/// A running effect. Its events come out in the order of time, whichever way
+/// time is divided.
+pub(super) trait Extra: Send {
+    /// A note comes in, at `e.at`. What it starts right away goes to `out`.
+    fn take(&mut self, e: Event, now: &Now, out: &mut Vec<Event>);
+    /// The next moment when it does something by itself.
+    fn due(&self) -> Option<Time>;
+    /// Do what is due at `t`.
+    fn play(&mut self, t: Time, now: &Now, out: &mut Vec<Event>);
+    fn idle(&self) -> bool;
+    fn reset(&mut self);
+    /// Chords of another track, by the time they begin.
+    fn chords(&mut self, _: &[(Time, u16)]) {}
+}
+/// What an effect may know about the moment.
+pub(super) struct Now<'a> {
+    /// Add this to a time to get the place on the grid of the song: devices
+    /// before this one may have held the notes back, and live keys count from
+    /// any moment.
+    pub grid: Time,
+    pub board: Option<&'a Board>,
+}
+/// What an effect is made from.
+pub(super) struct Make<'a> {
+    pub d: &'a Device,
+    pub place: u64,
+    pub seed: u64,
+    /// Engine time in one millisecond.
+    pub unit: f64,
+}
+impl Make<'_> {
+    pub fn on(&self, i: usize) -> bool {
+        self.d.get(i) != 0
+    }
+    pub fn share(&self, i: usize) -> f64 {
+        self.d.get(i) as f64 / 100.
+    }
+    /// A time that is set as a note value or in milliseconds.
+    pub fn time(&self, how: usize, rate: usize, ms: usize) -> Time {
+        length(self.d, self.unit, how, rate, ms)
+    }
+}
+pub(super) fn length(d: &Device, unit: f64, how: usize, rate: usize, ms: usize) -> Time {
+    if d.get(how) == 0 {
+        RATES[d.get(rate) as usize].0 as Time * SUB
+    } else {
+        (d.get(ms) as f64 * unit) as Time
+    }
+}
+pub(super) const TIMING: &[&str] = &["Beats", "Time"];
+
+/// What the interface tells the effects of live keys: the chord on another
+/// track at this moment, and where the song is. Read by the audio callback, so
+/// neither side ever waits.
+#[derive(Default)]
+pub struct Board {
+    /// A bit for each pitch class that is held.
+    chord: AtomicU32,
+    /// Added to the clock of the effects to get the time of the song.
+    shift: AtomicI64,
+    now: AtomicI64,
+}
+impl Board {
+    pub fn hold(&self, chord: u16) {
+        self.chord.store(chord as u32, Relaxed);
+    }
+    pub(super) fn chord(&self) -> u16 {
+        self.chord.load(Relaxed) as u16
+    }
+    /// The song is at this time now. Both clocks are read in blocks, so small
+    /// differences are only followed slowly.
+    pub fn sync(&self, song: Time, bpm: u32) {
+        let (old, new) = (self.shift.load(Relaxed), song - self.now.load(Relaxed));
+        let near = (new - old).abs() as f64 <= 25. * unit(bpm);
+        let next = if near { old + (new - old) / 16 } else { new };
+        self.shift.store(next, Relaxed);
+    }
+    pub(super) fn tick(&self, now: Time) {
+        self.now.store(now, Relaxed);
+    }
+    pub(super) fn shift(&self) -> Time {
+        self.shift.load(Relaxed)
+    }
+}
+
+/// Events that wait for their time.
+pub(super) struct Later {
+    heap: BinaryHeap<Reverse<Event>>,
+    /// Releases that still have to fit.
+    owed: usize,
+}
+impl Later {
+    pub fn new() -> Self {
+        Self {
+            heap: BinaryHeap::with_capacity(QUEUE),
+            owed: 0,
+        }
+    }
+    pub fn clear(&mut self) {
+        self.heap.clear();
+        self.owed = 0;
+    }
+    pub fn empty(&self) -> bool {
+        self.heap.is_empty()
+    }
+    pub fn due(&self) -> Option<Time> {
+        self.heap.peek().map(|e| e.0.at)
+    }
+    /// Whether a whole note still fits.
+    pub fn room(&self) -> bool {
+        self.heap.len() + self.owed + 2 <= QUEUE
+    }
+    /// A note whose release is not known yet.
+    pub fn on(&mut self, e: Event) {
+        self.heap.push(Reverse(e));
+        self.owed += 1;
+    }
+    pub fn off(&mut self, at: Time, id: u64) {
+        self.heap.push(Reverse(Event::off(at, id)));
+        self.owed = self.owed.saturating_sub(1);
+    }
+    /// A note that ends by itself. Its attack goes out now.
+    pub fn whole(&mut self, e: Event, len: Time, out: &mut Vec<Event>) {
+        let len = len.max(1);
+        out.push(e.lasting(len));
+        self.heap.push(Reverse(Event::off(e.at + len, e.id)));
+    }
+    pub fn play(&mut self, t: Time, out: &mut Vec<Event>) {
+        while self.heap.peek().is_some_and(|e| e.0.at <= t) {
+            out.extend(self.heap.pop().map(|e| e.0));
+        }
+    }
+}
+
+pub(super) fn build(m: &Make) -> Option<Box<dyn Extra>> {
+    Some(match m.d.kind {
+        Kind::Bend => Box::new(moves::Bend::new(m)),
+        Kind::Bounce | Kind::Reflect => Box::new(hits::Hits::new(m)),
+        Kind::Quantize => Box::new(grid::Quantize::new(m)),
+        Kind::StepPlayer => Box::new(grid::Steps::new(m)),
+        Kind::ChordFit => Box::new(chords::ChordFit::new(m)),
+        Kind::NoteMap | Kind::Retune => Box::new(tuning::Tuning::new(m)),
+        Kind::Delay => Box::new(moves::Delay::new(m)),
+        Kind::ChannelFilter | Kind::ChannelMap => Box::new(moves::Channels::new(m)),
+        _ => return None,
+    })
+}
+pub(super) fn specs(kind: Kind) -> &'static [Spec] {
+    match kind {
+        Kind::Bend => moves::BEND,
+        Kind::Bounce => hits::BOUNCE,
+        Kind::Reflect => hits::REFLECT,
+        Kind::Quantize => grid::QUANTIZE,
+        Kind::StepPlayer => grid::STEPS,
+        Kind::ChordFit => chords::SPECS,
+        Kind::NoteMap => tuning::MAP,
+        Kind::Retune => tuning::RETUNE,
+        Kind::Delay => moves::DELAY,
+        Kind::ChannelFilter => moves::PASS,
+        Kind::ChannelMap => moves::SEND,
+        _ => &[],
+    }
+}
+/// How long a device holds every note back to be able to play some earlier.
+pub(super) fn wait(d: &Device) -> Time {
+    match d.kind {
+        Kind::Quantize => grid::wait(d),
+        _ => 0,
+    }
+}
+/// Longest time by which a device can outlast what it was given.
+pub(super) fn tail(d: &Device, unit: f64) -> Time {
+    match d.kind {
+        Kind::Bounce | Kind::Reflect => hits::tail(d, unit),
+        Kind::Quantize => grid::reach(d),
+        Kind::Delay => {
+            let one = length(d, unit, 0, 1, 2);
+            one * (1 + d.get(3) as Time)
+        }
+        _ => 0,
+    }
+}

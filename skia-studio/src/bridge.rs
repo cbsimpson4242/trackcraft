@@ -124,6 +124,8 @@ pub struct View<'a> {
     pub roll: &'a roll::Roll,
     pub wave: &'a clip::Wave,
     pub instrument: Option<crate::studio::Shown<'a>>,
+    /// The note effect on the F4 page.
+    pub note: Option<crate::studio::NoteDevice<'a>>,
     pub recording: bool,
     pub input_peak: f32,
     pub dock_height: f32,

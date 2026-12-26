@@ -55,6 +55,7 @@ fn cue(key: u8, velocity: u8) -> Cue {
         expression: Default::default(),
         until: None,
         glide: 1,
+        channel: 0,
     }
 }
 
