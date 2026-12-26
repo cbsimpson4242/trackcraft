@@ -494,6 +494,25 @@ fn modules_with_a_scale_follow_the_project() {
     d.c.focus_on(&d.p, 0, At::Knob(1));
     let why = d.c.refusal(&d.p, Key::Adjust(1, false));
     assert!(why.is_some_and(|w| w.contains("K lets")), "{why:?}");
+    let before = d.p.clone();
+    for k in [Key::Adjust(1, false), Key::Reset, Key::Enter] {
+        assert!(d.c.refusal(&d.p, k).is_some());
+        assert!(d.fails(k).contains("K lets"));
+    }
+    // Nor does the pointer turn what cannot be heard.
+    d.c.fit(&d.p);
+    let at = places(&d.p)[0];
+    let k = shape(Kind::Scale).knobs[1];
+    let (x, y) = (
+        at[0] as f32 * GRID + k.x + k.w / 2.,
+        at[1] as f32 * GRID + k.y + 14.,
+    );
+    let (x, y) = d.c.screen(x, y);
+    assert_eq!(d.c.find(&d.p, x, y), Spot::Knob(0, 1));
+    d.drag((x, y), (x, y - 40.), NONE);
+    d.drag((x, y), (x, y), NONE);
+    assert_eq!(d.p, before);
+    d.c.focus_on(&d.p, 0, At::Knob(1));
     d.key(Key::Tonal);
     assert_eq!(on(&d), [false, true, false]);
     assert_eq!(words(&d, 0, 1), "Chromatic");

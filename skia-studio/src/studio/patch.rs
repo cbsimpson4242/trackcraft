@@ -932,9 +932,7 @@ impl Canvas {
             Key::Paste => self.clip.is_none().then_some("Copy some nodes first"),
             Key::Adjust(..) if self.panel.is_some_and(|k| k < SETTINGS.len()) => None,
             Key::Adjust(..) | Key::Reset => match self.setting_at(p) {
-                (Some(id), Some(i)) if p.node(id).is_some_and(|n| given(n, i.into())) => {
-                    Some("The project gives it. K lets the module have its own key")
-                }
+                _ if self.given_here(p) => Some(GIVEN),
                 (Some(id), Some(i)) if k != Key::Reset && listens(p, id, i) => {
                     Some("Enter lists the tracks to listen to")
                 }
@@ -955,6 +953,7 @@ impl Canvas {
             Key::Enter if self.panel.is_some_and(|k| k < SETTINGS.len()) => None,
             Key::Enter => match (self.setting_at(p), self.wire) {
                 _ if kind.is_none() && self.panel.is_none() => Some(NODE),
+                (_, None) if self.given_here(p) => Some(GIVEN),
                 ((Some(id), Some(i)), None) if !listens(p, id, i) => {
                     let kind = p.node(id)?.kind;
                     let named = matches!(kind.info().params[i as usize].unit, Unit::Choice(_));
@@ -1309,6 +1308,10 @@ impl Canvas {
             }
             Spot::Knob(id, i) => {
                 (self.focus, self.at) = (Some(id), At::Knob(i));
+                if self.given_here(p) {
+                    self.begin(p, Grab::Done, x, y);
+                    return Outcome::Say(GIVEN.into());
+                }
                 if listens(p, id, i) {
                     self.begin(p, Grab::Done, x, y);
                     self.ask_track(id);
@@ -1587,6 +1590,9 @@ impl Canvas {
             }
             Spot::Knob(id, i) => {
                 (self.focus, self.at) = (Some(id), At::Knob(i));
+                if self.given_here(p) {
+                    return Outcome::Say(GIVEN.into());
+                }
                 let Some(s) = p.node(id).map(|n| &n.kind.info().params[i as usize]) else {
                     return Outcome::Nothing;
                 };
@@ -1721,6 +1727,12 @@ impl Canvas {
         if let Some(out) = self.mark_key(p, k)? {
             return Ok(out);
         }
+        let turns = match k {
+            Key::Adjust(..) | Key::Reset => true,
+            Key::Enter => self.wire.is_none(),
+            _ => false,
+        };
+        ensure!(!(turns && self.given_here(p)), GIVEN);
         let mut next = p.clone();
         match k {
             Key::Move(dx, dy) => return Ok(self.walk(p, dx, dy)),
@@ -2169,6 +2181,13 @@ impl Canvas {
             _ => (None, None),
         }
     }
+    /// The setting with the focus comes from the key of the project.
+    fn given_here(&self, p: &Patch) -> bool {
+        let (Some(id), Some(i)) = self.setting_at(p) else {
+            return false;
+        };
+        p.node(id).is_some_and(|n| given(n, i.into()))
+    }
     fn adjust(&mut self, p: &Patch, d: i32, fine: bool) -> Result<Outcome> {
         if let Some(k) = self.panel.filter(|k| *k < SETTINGS.len()) {
             return Ok(self.set(p, k, d));
@@ -2536,6 +2555,7 @@ impl Canvas {
     }
 }
 const TONAL: &str = "Move the focus to a Scale, Note picker or Ratio snap module first";
+const GIVEN: &str = "The project gives it. K lets the module have its own key";
 fn tonal(p: &Patch, id: u16) -> bool {
     p.node(id).is_some_and(|n| n.kind.tonal())
 }
