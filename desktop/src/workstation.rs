@@ -10,6 +10,8 @@ mod paint;
 mod session;
 #[path = "../../skia-studio/src/studio.rs"]
 mod studio;
+#[path = "../../skia-studio/src/theme.rs"]
+mod theme;
 #[path = "../../skia-studio/src/workspace.rs"]
 mod workspace;
 use anyhow::{anyhow, Context, Result};

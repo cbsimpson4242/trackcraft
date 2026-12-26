@@ -129,7 +129,7 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
             };
             let area = frame(d, area, &title, &note);
             let (x, y, w, h) = area;
-            d.rect(x, y + h / 2., w, 1., 0., 0x2F2F34);
+            d.rect(x, y + h / 2., w, 1., 0., LINE_ZERO);
             trace(d, area, accent, false, |t| {
                 0.5 + 0.46 * pictures::cycle(p, i, t)
             });
@@ -152,7 +152,7 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
             let area = frame(d, area, title, &format!("{long:.2} s"));
             let (x, y, w, h) = area;
             for at in [adsr.attack, on, up] {
-                d.rect(x + w * at / all, y, 1., h, 0., 0x2A2A2F);
+                d.rect(x + w * at / all, y, 1., h, 0., LINE_MID);
             }
             trace(d, area, accent, true, |t| {
                 let at = t * all;
@@ -186,7 +186,7 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
             let title = if g == "lfo1" { "LFO 1" } else { "LFO 2" };
             let area = frame(d, area, title, &note);
             let (x, y, w, h) = area;
-            d.rect(x, y + h / 2., w, 1., 0., 0x2F2F34);
+            d.rect(x, y + h / 2., w, 1., 0., LINE_ZERO);
             trace(d, area, accent, false, |t| 0.5 + 0.44 * slow.at(t * 3.));
         }
         Picture::Matrix => matrix(d, p, area, accent),
@@ -203,10 +203,10 @@ fn filter(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
     // From +24 dB at the top to -48 dB.
     let level = |g: f32| ((20. * g.max(1e-6).log10() + 48.) / 72.).clamp(0., 1.);
     for (f, label) in [(100., "100"), (1_000., "1k"), (10_000., "10k")] {
-        d.rect(place(f), y, 1., h, 0., 0x26262A);
+        d.rect(place(f), y, 1., h, 0., LINE_LOW);
         d.center(place(f), y + h + 6., 9., label, DIM);
     }
-    d.rect(x, y + h * (1. - 48. / 72.), w, 1., 0., 0x3A3A40);
+    d.rect(x, y + h * (1. - 48. / 72.), w, 1., 0., GROOVE);
     let open = mode <= 1 && cutoff >= 20_000.;
     let gain = |f: f32| {
         if open {
@@ -234,7 +234,7 @@ fn matrix(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
         for j in 0..4 {
             let depth = p.get(&format!("to{}.from{}", i + 1, j + 1)).unwrap_or(0.);
             let cx = x + 16. + j as f32 * cw;
-            let face = mix(0x1C1C20, accent, depth / 100.);
+            let face = mix(POPUP, accent, depth / 100.);
             d.bezel(cx + 1., ry + 1., cw - 3., rh - 3., 2., RULE, face);
             if depth > 0. && rh >= 14. {
                 let ink = ink_on(face);
@@ -247,14 +247,12 @@ fn drawbars(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
     let (x, y, w, h) = frame(d, area, "Drawbars", "3 dB each step");
     let cw = w / 9.;
     // The colours that these bars have on the instrument.
-    const CAPS: [u32; 9] = [
-        0x8A5A3A, 0x8A5A3A, 0xE8E8E4, 0xE8E8E4, 0x4A4A50, 0xE8E8E4, 0x4A4A50, 0x4A4A50, 0xE8E8E4,
-    ];
+    const CAPS: [u32; 9] = [WOOD, WOOD, IVORY, IVORY, EBONY, IVORY, EBONY, EBONY, IVORY];
     for (i, cap) in CAPS.into_iter().enumerate() {
         let value = p.at(i);
         let cx = x + (i as f32 + 0.5) * cw;
         let len = (h - 22.) * value / 8.;
-        d.rect(cx - 1.5, y, 3., h - 14., 1., 0x2A2A2F);
+        d.rect(cx - 1.5, y, 3., h - 14., 1., ROD);
         d.rect(cx - 3., y, 6., len + 1., 1., mix(WELL, accent, 0.7));
         d.rect(cx - cw * 0.35, y + len, cw * 0.7, 9., 2., cap);
         d.center(cx, y + h - 4., 10., &format!("{value}"), TEXT);
@@ -280,7 +278,7 @@ fn pads(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, h
             WELL
         };
         let rim = if on { TEXT } else { EDGE };
-        let face = mix(base, 0xFFFFFF, hot * 0.16 + if on { 0.08 } else { 0. });
+        let face = mix(base, LIFT, hot * 0.16 + if on { 0.08 } else { 0. });
         let (bw, bh) = (gw - 4., gh - 4.);
         d.bezel(px, py, bw, bh, 4., rim, face);
         let ink = if name.is_some() { TEXT } else { DIM };
@@ -325,7 +323,7 @@ fn zones(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, 
     let (kw, vh) = (mw / 128., mh / 127.);
     for octave in 0..11 {
         let kx = mx + octave as f32 * 12. * kw;
-        d.rect(kx, my, 1., mh, 0., 0x26262A);
+        d.rect(kx, my, 1., mh, 0., LINE_LOW);
         if octave % 2 == 1 {
             d.text(kx + 2., my + mh + 6., 9., &key_name(octave * 12), DIM);
         }
@@ -339,7 +337,7 @@ fn zones(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, 
         let top = my + (127 - z.loud) as f32 * vh;
         let zh = (z.loud - z.soft + 1) as f32 * vh;
         let base = mix(WELL, c, if on { 0.6 } else { 0.28 });
-        let face = mix(base, 0xFFFFFF, heat(v, a) * 0.2);
+        let face = mix(base, LIFT, heat(v, a) * 0.2);
         d.bezel(
             zx,
             top,
@@ -397,7 +395,7 @@ fn zones(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, 
         let tall = (peak / top * wh).max(1.);
         let place = wx + i as f32;
         let inside = (at(z.start)..=at(z.end)).contains(&place);
-        let ink = if inside { c } else { 0x3A3A40 };
+        let ink = if inside { c } else { GROOVE };
         d.rect(place, wy + (wh - tall) / 2., 1., tall, 0., ink);
     }
     for f in [z.start, z.end] {

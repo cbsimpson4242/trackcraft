@@ -194,7 +194,7 @@ fn over(
                     Row::Folder(_) => a.lanes.is_none(),
                 };
                 if on {
-                    d.wash(l, ry, r - l, rh - 1., 0xFFFFFF, 26);
+                    d.wash(l, ry, r - l, rh - 1., LIFT, 26);
                 }
             }
             d.rect(l, lanes, ux, tall, 0., MID);
@@ -208,7 +208,7 @@ fn over(
         let (t, b) = (lanes + p.1 - top, lanes + q.1 - top);
         let (t, b) = (t.max(lanes), b.min(lanes + tall));
         if r > l && b > t {
-            d.wash(l, t, r - l, b - t, 0xFFFFFF, 22);
+            d.wash(l, t, r - l, b - t, LIFT, 22);
             frame(d, l, t, r - l, b - t, TEXT);
         }
     }
@@ -310,7 +310,7 @@ pub(super) fn flags(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
         axis.w,
         FLAGS,
         0.,
-        mix(0x141417, 0xFFFFFF, hot * 0.04),
+        mix(HEAD_CORNER, LIFT, hot * 0.04),
     );
     d.rect(axis.x, y + FLAGS - 1., axis.w, 1., 0., INK);
     d.hit(strip, axis.x, y, axis.w, FLAGS);
@@ -338,13 +338,9 @@ pub(super) fn flags(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
         if x + w < axis.x {
             continue;
         }
-        let face = if on {
-            HOT
-        } else {
-            mix(0x4A4A52, TEXT, hot * 0.4)
-        };
+        let face = if on { HOT } else { mix(FLAG, TEXT, hot * 0.4) };
         d.rect(x, y + 1., w, FLAGS - 3., 2., face);
-        d.rect(x, y + 1., 2., FLAGS - 1., 0., mix(face, 0xFFFFFF, 0.4));
+        d.rect(x, y + 1., 2., FLAGS - 1., 0., mix(face, LIFT, 0.4));
         d.text(x + 6., y + 7., 10., &label, ink_on(face));
         let l = x.max(axis.x);
         d.hit(a, l, y, x + w - l, FLAGS - 1.);
@@ -357,7 +353,7 @@ pub(super) fn marked(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32, h: f32
     let strip = Action::Arrange(Part::Time);
     let hot = heat(v, strip);
     if hot > 0. {
-        d.rect(axis.x, y, axis.w, h - 1., 0., mix(BASE, 0xFFFFFF, 0.05));
+        d.rect(axis.x, y, axis.w, h - 1., 0., mix(BASE, LIFT, 0.05));
     }
     // Pointing at the bars still seeks, and lies below this.
     d.hit(Action::Seek, axis.x, y - BARS, axis.w, h + BARS);
@@ -377,7 +373,7 @@ pub(super) fn marked(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32, h: f32
             y,
             r.min(end) - l.max(axis.x),
             h - 1.,
-            0xFFFFFF,
+            LIFT,
             60,
         );
     }
@@ -390,7 +386,7 @@ pub(super) fn marked(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32, h: f32
             }
             let e = Action::Arrange(Part::Edge(late));
             let hot = heat(v, e);
-            d.rect(x - 1., y, 3., h - 1., 0., mix(MID, 0xFFFFFF, hot));
+            d.rect(x - 1., y, 3., h - 1., 0., mix(MID, LIFT, hot));
             let l = (x - 4.).max(axis.x);
             d.hit(e, l, y, (x + 5.).min(end) - l, h);
         }
@@ -409,7 +405,7 @@ fn overview(
     let end = v.session.end().max(v.start + v.span).max(1) as f64;
     let at = |f: f64| axis.x + (f / end) as f32 * axis.w;
     let (a, b) = (at(axis.start), at(axis.start + axis.span));
-    d.rect(a, y + 1., b - a, SCROLL - 2., 0., 0x26262A);
+    d.rect(a, y + 1., b - a, SCROLL - 2., 0., VIEW_THUMB);
     let tracks = places.iter().filter_map(|p| match v.arrange.rows[p.0].row {
         Row::Track(i) => Some(i),
         _ => None,
@@ -435,7 +431,7 @@ fn overview(
 // ------------------------------------------------------------------- heads
 
 /// Folders without a colour of their own.
-pub(super) const NEUTRAL: u32 = 0xB4B4BC;
+pub(super) const NEUTRAL: u32 = NEUTRAL_HUE;
 /// How far the names in a folder are moved in.
 const STEP_IN: f32 = 9.;
 /// The bands that show in which folders a row lies. Returns the left edge.
@@ -464,7 +460,7 @@ fn head(
     let w = HEAD - (x - x0);
     let base = if on { mix(RAISED, c, 0.14) } else { PANEL };
     let hot = heat(v, Action::Select(i));
-    let lift = mix(base, 0xFFFFFF, 0.05 + hot * 0.06);
+    let lift = mix(base, LIFT, 0.05 + hot * 0.06);
     d.shade(x, y, w, h - 1., lift, base);
     d.rect(x0, y + h - 1., HEAD, 1., 0., INK);
     d.rect(x, y, if on { 6. } else { 4. }, h - 1., 0., c);
@@ -499,7 +495,7 @@ fn head(
         3.,
         level,
         0.,
-        mix(c, 0xFFFFFF, 0.2),
+        mix(c, LIFT, 0.2),
     );
     if !tall {
         return;
@@ -541,18 +537,11 @@ fn folder(
     let me = Action::Arrange(Part::Folder(r));
     let hot = heat(v, me);
     let base = mix(
-        if on { 0x2E2E33 } else { 0x1E1E22 },
+        if on { FOLDER_ON } else { FOLDER },
         c,
         if on { 0.2 } else { 0.08 },
     );
-    d.shade(
-        x,
-        y,
-        w,
-        h - 1.,
-        mix(base, 0xFFFFFF, 0.06 + hot * 0.06),
-        base,
-    );
+    d.shade(x, y, w, h - 1., mix(base, LIFT, 0.06 + hot * 0.06), base);
     d.rect(x0, y + h - 1., HEAD, 1., 0., INK);
     d.rect(x, y, if on { 6. } else { 4. }, h - 1., 0., c);
     d.hit(me, x0, y, HEAD, h - 1.);
@@ -586,11 +575,11 @@ fn folder(
         let kh = 18f32.min(h - 5.);
         for (a, bx, label, lit, accent) in [
             (strips::Part::Mute(r as u16), 56., "M", s.mute, RED),
-            (strips::Part::Solo(r as u16), 31., "S", s.solo, 0xF0C04A),
+            (strips::Part::Solo(r as u16), 31., "S", s.solo, AMBER),
         ] {
             let a = Action::Strip(a);
             key(d, right - bx, p - kh / 2., 22., kh, lit, accent, heat(v, a));
-            let ink = if lit { 0x1A0E06 } else { MID };
+            let ink = if lit { ON_AMBER } else { MID };
             d.center(right - bx + 11., p, 11., label, ink);
             d.hit(a, right - bx, p - kh / 2., 22., kh);
         }
@@ -603,7 +592,7 @@ fn folder(
             3.,
             level,
             0.,
-            mix(c, 0xFFFFFF, 0.2),
+            mix(c, LIFT, 0.2),
         );
     }
     d.hit(fold, x + 4., p - 11., 23., 22.);
@@ -646,7 +635,11 @@ fn summary(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, k: usize, y: f32, h: f32
             }
             last = r;
             let ink = clip_hue(v, i, c);
-            let ink = if live && !c.silent { ink } else { 0x5A5A60 };
+            let ink = if live && !c.silent {
+                ink
+            } else {
+                OFF_ICON_SOFT
+            };
             let ink = mix(WELL, ink, shade);
             d.rect(l, at, (r - l - 1.).max(1.), (line - 1.).max(1.), 0., ink);
         }

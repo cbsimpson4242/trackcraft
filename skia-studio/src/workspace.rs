@@ -13,6 +13,7 @@ use crate::{
         commands::{self, key_of},
         mixer as strips,
     },
+    theme::*,
 };
 use std::borrow::Cow;
 
@@ -45,22 +46,8 @@ mod rows;
 #[path = "workspace/tabs.rs"]
 mod tabs;
 
-const INK: u32 = 0x070708;
-const WELL: u32 = 0x0C0C0E;
-const BASE: u32 = 0x121214;
-const PANEL: u32 = 0x18181B;
-const RAISED: u32 = 0x232327;
-const EDGE: u32 = 0x38383D;
-const RULE: u32 = 0x2B2B2F;
-const TEXT: u32 = 0xF2F2F0;
-const MID: u32 = 0xC4C4C8;
-const DIM: u32 = 0xA4A4AA;
-const FAINT: u32 = 0x66666D;
-const RED: u32 = 0xEA423A;
-const HOT: u32 = 0xFF7A68;
-const TINT: u32 = 0x2A1311;
 /// Track identity, shared by headers, clips, mixer and notes.
-const COLORS: [u32; 6] = [0xE08A4A, 0x3FAE9E, 0x6595DE, 0xA583DB, 0xD16F98, 0x93AD4C];
+const COLORS: [u32; 6] = [ORANGE, TEAL, BLUE, VIOLET, PINK, GREEN];
 
 /// Row of open projects, and the transport below it.
 const PROJECTS: f32 = 26.;
@@ -157,7 +144,7 @@ fn divider(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
 // ---------------------------------------------------------------- helpers
 
 fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let t = t.clamp(0., 1.);
+    let (a, b, t) = (lookup(a), lookup(b), t.clamp(0., 1.));
     [16, 8, 0].iter().fold(0, |out, &s| {
         let (p, q) = ((a >> s & 255) as f32, (b >> s & 255) as f32);
         out | ((p + (q - p) * t).round() as u32) << s
@@ -202,9 +189,10 @@ fn heat(v: &View<'_>, a: Action) -> f32 {
 }
 /// Dark or light ink, whichever reads better on `bg`.
 fn ink_on(bg: u32) -> u32 {
+    let bg = lookup(bg);
     let ch = |s: u32| (bg >> s & 255) as f32;
     if ch(16) * 0.299 + ch(8) * 0.587 + ch(0) * 0.114 > 118. {
-        0x0D0D0F
+        DARK_INK
     } else {
         TEXT
     }
@@ -339,13 +327,13 @@ fn fade(c: &Clip, src: f64) -> f32 {
 fn key(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, lit: bool, accent: u32, heat: f32) {
     let ((x, y, w, h), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
     d.rect(x, y, w, h + uy, 4., INK);
-    let face = if lit { accent } else { 0x2C2C31 };
-    let lift = mix(face, 0xFFFFFF, if lit { 0.22 } else { 0.14 });
+    let face = if lit { accent } else { KEY };
+    let lift = mix(face, LIFT, if lit { 0.22 } else { 0.14 });
     d.rect(x + ux, y + uy, w - 2. * ux, h - 2. * uy, 3., lift);
     let face = if heat >= 1. {
         mix(face, INK, 0.3)
     } else {
-        mix(face, 0xFFFFFF, heat * 0.18)
+        mix(face, LIFT, heat * 0.18)
     };
     d.rect(x + ux, y + 2. * uy, w - 2. * ux, h - 3. * uy, 3., face);
 }
@@ -366,10 +354,10 @@ fn button(
     let hot = if enabled { heat(v, a) } else { 0. };
     // Running transport is solid. Mode toggles stay quieter.
     let solid = matches!(a, Action::Play | Action::Record);
-    key(d, x, y, w, h, lit, if solid { RED } else { 0x4A1F1B }, hot);
+    key(d, x, y, w, h, lit, if solid { RED } else { LIT }, hot);
     let ink = match (enabled, lit) {
         (false, _) => FAINT,
-        (true, true) if solid => 0x1A0806,
+        (true, true) if solid => ON_RED,
         (true, true) => HOT,
         (true, false) => TEXT,
     };
@@ -430,8 +418,8 @@ fn icon(d: &mut Draw<'_>, a: Action, x: f32, y: f32, c: u32) {
         }
         Action::Save => {
             d.rect(x - 6., y - 6., 12., 12., 2., c);
-            d.rect(x - 3., y - 6., 6., 4., 0., 0x2C2C31);
-            d.rect(x - 4., y + 1., 8., 5., 0., 0x2C2C31);
+            d.rect(x - 3., y - 6., 6., 4., 0., KEY);
+            d.rect(x - 4., y + 1., 8., 5., 0., KEY);
             d.rect(x + 1., y - 5., 1., 2., 0., c);
         }
         Action::Export => {
@@ -516,7 +504,7 @@ fn icon(d: &mut Draw<'_>, a: Action, x: f32, y: f32, c: u32) {
 fn latch(d: &mut Draw<'_>, v: &View<'_>, a: Action, x: f32, y: f32, w: f32, h: f32) {
     let (label, on, accent) = match a {
         Action::Mute(i) => ("M", v.session.tracks[i].lane.mute, RED),
-        Action::Solo(i) => ("S", v.session.tracks[i].lane.solo, 0xF0C04A),
+        Action::Solo(i) => ("S", v.session.tracks[i].lane.solo, AMBER),
         _ => return,
     };
     let label = match (w > 40., label) {
@@ -525,7 +513,7 @@ fn latch(d: &mut Draw<'_>, v: &View<'_>, a: Action, x: f32, y: f32, w: f32, h: f
         _ => label,
     };
     key(d, x, y, w, h, on, accent, heat(v, a));
-    let c = if on { 0x1A0E06 } else { MID };
+    let c = if on { ON_AMBER } else { MID };
     d.center(x + w / 2., y + h / 2., 11., label, c);
     d.hit(a, x, y, w, h);
 }
@@ -545,7 +533,7 @@ fn dial(
     let (start, sweep, s) = (135., 270., r / 28.5);
     let value = value.clamp(0., 1.);
     let end = start + sweep * value;
-    let hot = mix(accent, 0xFFFFFF, 0.3 + heat * 0.3);
+    let hot = mix(accent, LIFT, 0.3 + heat * 0.3);
     if ticks > 0 {
         for i in 0..=ticks {
             let major = i % 5 == 0;
@@ -560,7 +548,7 @@ fn dial(
                 q.0,
                 q.1,
                 1.,
-                if major { 0x9A9AA0 } else { 0x5A5A60 },
+                if major { TICK_MAJOR } else { TICK },
             );
         }
     }
@@ -574,34 +562,34 @@ fn dial(
     let p = polar(cx, cy, r, end);
     d.circle(p.0, p.1, (2.8 * s).max(1.6), hot);
     // Cap: contact shadow, satin skirt, knurl, recessed face.
-    d.circle(cx, cy + 2.5 * s, 24. * s, 0x0B0B0D);
-    d.circle(cx, cy, 23.5 * s, 0x08080A);
+    d.circle(cx, cy + 2.5 * s, 24. * s, SHADOW);
+    d.circle(cx, cy, 23.5 * s, SHADOW_DEEP);
     let n = if s < 0.6 { 3 } else { 8 };
     for i in 0..n {
         let t = i as f32 / (n - 1) as f32;
-        let c = mix(mix(0x5B5B62, 0x7A7A82, heat), 0x2E2E33, t);
+        let c = mix(mix(KNURL, KNURL_HOT, heat), SKIRT, t);
         d.circle(cx, cy + (-0.8 + 1.4 * t) * s, (22.5 - 2.8 * t) * s, c);
     }
     if s >= 0.6 {
         for i in 0..30 {
             let a = end + i as f32 * 12.;
             let (p, q) = (polar(cx, cy, 18.8 * s, a), polar(cx, cy, 21.4 * s, a));
-            d.line(p.0, p.1, q.0, q.1, 1., 0x1A1A1D);
+            d.line(p.0, p.1, q.0, q.1, 1., KNURL_LINE);
         }
-        d.circle(cx, cy + 0.6 * s, 17. * s, 0x131315);
+        d.circle(cx, cy + 0.6 * s, 17. * s, CAP_EDGE);
         for i in 0..8 {
             let t = i as f32 / 7.;
             d.circle(
                 cx,
                 cy + t * s,
                 (16.4 - 6. * t) * s,
-                mix(0x404046, 0x29292D, t),
+                mix(CAP_TOP, CAP_LOW, t),
             );
         }
-        d.arc(cx, cy, 15.9 * s, 205., 130., 1., 0x74747B);
+        d.arc(cx, cy, 15.9 * s, 205., 130., 1., CAP_SHINE);
     }
     let (p, q) = (polar(cx, cy, 7. * s, end), polar(cx, cy, 18.5 * s, end));
-    d.line(p.0, p.1, q.0, q.1, (4.5 * s).max(2.6), 0x131315);
+    d.line(p.0, p.1, q.0, q.1, (4.5 * s).max(2.6), CAP_EDGE);
     d.line(p.0, p.1, q.0, q.1, (2.5 * s).max(1.5), TEXT);
 }
 /// Labelled dial with end stops and a readout well.
@@ -664,9 +652,9 @@ fn pan(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, cy: f32, w: f32, accent
         6. + ux,
         10.,
         1.5,
-        mix(0x9A9AA1, TEXT, hot),
+        mix(PAN_THUMB, TEXT, hot),
     );
-    d.rect(at, cy - 4., ux, 8., 0., 0x222226);
+    d.rect(at, cy - 4., ux, 8., 0., FADER_LINE);
 }
 /// Linear channel fader. `max` is full-scale gain, matching the drag range.
 #[allow(clippy::too_many_arguments)]
@@ -696,7 +684,7 @@ fn fader(
             continue;
         }
         let ty = d.py(y + h * (1. - gain / max));
-        let c = if gain == 1. { MID } else { 0x4E4E54 };
+        let c = if gain == 1. { MID } else { FADER_TICK };
         d.rect(x - 16., ty, 32., 1., 0., c);
         d.right(
             x - 20.,
@@ -711,18 +699,18 @@ fn fader(
     let at = d.py(y + h * (1. - (value / max).clamp(0., 1.)));
     d.rect(x - 1., at, 2., y + h - at, 0., accent);
     d.rect(x - 13., at - 9., 26., 22., 3., INK);
-    d.rect(x - 12., at - 10., 24., 20., 3., 0x7E7E86);
+    d.rect(x - 12., at - 10., 24., 20., 3., FADER_RIM);
     d.shade(
         x - 12.,
         at - 8.,
         24.,
         8.,
-        mix(0x5C5C63, 0x85858D, hot),
-        0x38383D,
+        mix(FADER_TOP, FADER_HOT, hot),
+        FADER_FACE,
     );
-    d.shade(x - 12., at, 24., 8., 0x2E2E33, 0x4A4A50);
+    d.shade(x - 12., at, 24., 8., FADER_LOW, FADER_LIP);
     for k in [-6., -4., 4., 6.] {
-        d.rect(x - 9., at + k, 18., 1., 0., 0x222226);
+        d.rect(x - 9., at + k, 18., 1., 0., FADER_LINE);
     }
     d.rect(
         x - 12.,
@@ -730,21 +718,21 @@ fn fader(
         24.,
         2.,
         0.,
-        mix(accent, 0xFFFFFF, 0.25 + hot * 0.4),
+        mix(accent, LIFT, 0.25 + hot * 0.4),
     );
 }
 
 // ---------------------------------------------------------------- top bar
 
 fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
-    d.shade(0., 0., w, HEADER - 1., 0x2A2A2E, 0x1B1B1E);
-    d.rect(0., 0., w, 1., 0., 0x3E3E43);
+    d.shade(0., 0., w, HEADER - 1., HEADER_TOP, HEADER_LOW);
+    d.rect(0., 0., w, 1., 0., BAR_SHINE);
     d.rect(0., HEADER - 1., w, 1., 0., INK);
     d.rect(12., 14., 24., 24., 5., INK);
     d.rect(12., 13., 24., 24., 5., HOT);
     d.rect(12., 14., 24., 23., 5., RED);
     for (x, h) in [(17., 7.), (20., 14.), (23., 5.), (26., 11.), (29., 7.)] {
-        d.rect(x, 25.5 - h / 2., 2., h, 1., 0xFFF1EE);
+        d.rect(x, 25.5 - h / 2., 2., h, 1., LOGO_INK);
     }
 
     // Right group first, so the transport can yield to it.
@@ -845,7 +833,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     level(d, ix, 26., 16, v.input_peak);
     let left = x;
     let x = x + 286.;
-    d.rect(x, 7., 262., 38., 5., 0x3A3A3F);
+    d.rect(x, 7., 262., 38., 5., BAR_EDGE);
     d.bezel(
         x,
         6.,
@@ -931,9 +919,9 @@ fn level(d: &mut Draw<'_>, x: f32, y: f32, n: usize, peak: f32) {
         let t = (i + 1) as f32 / n as f32;
         let on = peak > 0.002 && at >= t - 0.5 / n as f32;
         let c = match on {
-            false => 0x242428,
+            false => METER_OFF,
             true if t > 0.9 => TEXT,
-            true => mix(0xA7302A, HOT, t),
+            true => mix(METER_LOW, HOT, t),
         };
         let from = x + 2. + i as f32 * 4.;
         let (l, r) = (d.px(from), d.px(from + 4.));
@@ -1006,7 +994,7 @@ fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
 fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     let several = v.arrange.clips.len();
     let timed = v.arrange.on == arrange::On::Time && v.arrange.range.is_some();
-    d.shade(x, y, w, TOOLS - 1., 0x1F1F23, PANEL);
+    d.shade(x, y, w, TOOLS - 1., STRIP_TOP, PANEL);
     d.rect(x, y + TOOLS - 1., w, 1., 0., INK);
     let (cy, h) = (y + 6., 23.);
     let clip = v
@@ -1160,13 +1148,13 @@ fn grid(d: &mut Draw<'_>, axis: &Axis, sections: &[Section], y: f32, h: f32) {
     lines(axis, sections, |i, l| {
         let c = if i > 0 && l.beat == 0. {
             // Tempo and meter changes stand out from ordinary bars.
-            0x55555C
+            GRID_CHANGE
         } else if l.beat % l.bar == 0. {
-            0x303035
+            GRID_BAR
         } else if l.beat % 1. == 0. && l.fine < 1. {
-            0x222226
+            GRID_BEAT
         } else {
-            0x18181B
+            GRID_LOW
         };
         d.rect(l.x, y, 1., h, 0., c);
     });
@@ -1182,8 +1170,8 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], x: f
         y,
         axis.w,
         20.,
-        mix(0x29292D, 0x36363B, hot),
-        0x202024,
+        mix(RULER_TOP, RIM_LOW, hot),
+        RULER_LOW,
     );
     let tall = RULER - FLAGS;
     d.rect(axis.x, y + 20., axis.w, tall - 20., 0., BASE);
@@ -1200,11 +1188,11 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], x: f
         let bar = s.bar + l.beat as u64 / meter;
         let quarter = l.beat as u64 % meter + 1;
         let (label, size, c) = if l.beat % l.bar == 0. {
-            d.rect(x, y, 1., 20., 0., 0x85858C);
+            d.rect(x, y, 1., 20., 0., BAR_TICK);
             (bar.to_string(), 11., TEXT)
         } else {
             let t = if whole { 6. } else { 3. };
-            d.rect(x, y + 20. - t, 1., t, 0., 0x5C5C62);
+            d.rect(x, y + 20. - t, 1., t, 0., BEAT_TICK);
             // Close zoom has no bar line in view, so name beats and sixteenths.
             if whole && l.fine <= 1. && px >= 60. {
                 (format!("{bar}.{quarter}"), 10., MID)
@@ -1385,7 +1373,7 @@ fn clip(
     };
     let live = audible(v, t) && !c.silent;
     let hue = clip_hue(v, i, c);
-    let hue = if live { hue } else { mix(hue, 0x4A4A4F, 0.72) };
+    let hue = if live { hue } else { mix(hue, ASH, 0.72) };
     let hot = heat(v, Action::Clip(i, k));
     // Keep rounded corners off-screen only as far as needed for huge clips.
     let (sl, sr) = (l.max(axis.x - 8.), (r - 1.).min(axis.x + axis.w + 8.));
@@ -1406,7 +1394,7 @@ fn clip(
     } else {
         15f32.min(h * 0.45)
     };
-    let cap = mix(hue, 0xFFFFFF, if on { 0.18 } else { hot * 0.12 });
+    let cap = mix(hue, LIFT, if on { 0.18 } else { hot * 0.12 });
     if w > 2. * bx {
         d.rect(sl + bx, sy + by, w - 2. * bx, bar, 1., cap);
     }
@@ -1445,7 +1433,7 @@ fn clip(
             }
             let (x, nw) = (at(from), (at(to) - at(from) - 1.).max(1.));
             let ny = wy + (wh - nh) * (1. - (n.key - score.low) as f32 / span);
-            let ink = mix(hue, 0xFFFFFF, 0.1 + n.velocity as f32 / 127. * 0.45);
+            let ink = mix(hue, LIFT, 0.1 + n.velocity as f32 / 127. * 0.45);
             match score.kind {
                 // Drums are struck, so only the attack carries meaning.
                 Instrument::Drums => d.rect(x, ny, nw.min(3.), nh, 0., ink),
@@ -1454,7 +1442,7 @@ fn clip(
                 Instrument::Sampler => {
                     d.rect(x, ny, nw, nh, 1., mix(body, ink, 0.7));
                     if struck {
-                        d.rect(x, ny, nw.min(2.), nh, 0., mix(ink, 0xFFFFFF, 0.5));
+                        d.rect(x, ny, nw.min(2.), nh, 0., mix(ink, LIFT, 0.5));
                     }
                 }
             }
@@ -1469,7 +1457,7 @@ fn clip(
         (c.fade_out, false, c.level.shape.1),
     ] {
         if let Some((a, b)) = span.filter(|(a, b)| b > a) {
-            let ink = mix(hue, 0xFFFFFF, 0.55);
+            let ink = mix(hue, LIFT, 0.55);
             audio::curve(d, (at(a), at(b)), (wy, wh), rise, shape, ink);
         }
     }
@@ -1587,18 +1575,18 @@ fn waveform(
     };
     d.poly(&shape(&top), ink);
     if !ghost {
-        d.poly(&shape(&core), mix(ink, 0xFFFFFF, 0.28));
+        d.poly(&shape(&core), mix(ink, LIFT, 0.28));
     }
 }
 
 fn lamp(d: &mut Draw<'_>, x: f32, y: f32, on: bool) {
     d.circle(x, y, 5., INK);
     if on {
-        d.circle(x, y, 4., 0x7A241F);
+        d.circle(x, y, 4., LAMP_RIM);
         d.circle(x, y, 3., RED);
-        d.circle(x - 0.7, y - 0.8, 1.1, 0xFFC4B8);
+        d.circle(x - 0.7, y - 0.8, 1.1, SPARK);
     } else {
-        d.circle(x, y, 3.2, 0x47474D);
+        d.circle(x, y, 3.2, LAMP_OFF);
     }
 }
 
@@ -1606,8 +1594,8 @@ fn lamp(d: &mut Draw<'_>, x: f32, y: f32, on: bool) {
 
 fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     d.rect(0., y, w, h, 0., BASE);
-    d.shade(0., y, w, 30., 0x222226, 0x1A1A1D);
-    d.rect(0., y, w, 1., 0., 0x3A3A3F);
+    d.shade(0., y, w, 30., BAR_HIGH, BAR_LOW);
+    d.rect(0., y, w, 1., 0., BAR_EDGE);
     d.rect(0., y + 30., w, 1., 0., INK);
     let end = tabs(d, v, w, y);
     if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer && w - end > 88.) {
@@ -1678,7 +1666,7 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
             d.rect(x + ux, y + uy, w - 2. * ux, h - uy, 3., BASE);
             d.rect(x + ux, y, w - 2. * ux, 2., 1., RED);
         } else if hot > 0. {
-            d.rect(x, y + 5., tw, 23., 4., 0x2E2E33);
+            d.rect(x, y + 5., tw, 23., 4., TAB_HOVER);
         }
         let kw = d.measure(key, 9.) + 6.;
         let label = fit(d, label, 11., tw - kw - 7.);
@@ -1762,7 +1750,7 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         d.rect(x - 3., y - 2., w + 6., h + 5., 5., TEXT);
         d.rect(x - 1., y - 0.5, w + 2., h + 2., 4., INK);
     }
-    key(d, x, y, w, h, t.active, 0x4A1F1B, heat(v, a));
+    key(d, x, y, w, h, t.active, LIT, heat(v, a));
     if t.active {
         // Shape as well as colour marks an active control.
         d.rect(x + 4., y + 6., 3., h - 11., 1., HOT);
@@ -1826,12 +1814,12 @@ fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32
     let ((sx, sy, sw, sh), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
     let (ix, iw) = (sx + ux, sw - 2. * ux);
     d.rect(sx, sy + uy, sw, sh + uy, 6., INK);
-    d.bezel(x, y, w, h, 6., 0x47474D, 0x1B1B1E);
-    d.rect(ix, sy + uy, iw, 12., 5., 0x27272B);
-    d.shade(ix, sy + 6., iw, sh - 12., 0x27272B, 0x1B1B1E);
+    d.bezel(x, y, w, h, 6., PLATE_RIM, PLATE);
+    d.rect(ix, sy + uy, iw, 12., 5., PLATE_TOP);
+    d.shade(ix, sy + 6., iw, sh - 12., PLATE_TOP, PLATE);
     let ry = d.py(y + 29.);
-    d.rect(ix, ry, iw, uy, 0., 0x111113);
-    d.rect(ix, ry + uy, iw, uy, 0., 0x333338);
+    d.rect(ix, ry, iw, uy, 0., SEAM);
+    d.rect(ix, ry + uy, iw, uy, 0., GLINT);
     let a = Action::ToggleFx(k);
     key(d, x + 9., y + 6., 46., 18., false, RED, heat(v, a));
     lamp(d, x + 20., y + 15., dev.enabled);
@@ -1858,7 +1846,7 @@ fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32
     };
     d.right(x + w - 12., y + 15., 11., kind, DIM);
 
-    let accent = if dev.enabled { RED } else { 0x77777E };
+    let accent = if dev.enabled { RED } else { IDLE };
     let r = ((h - 128.) / 2.5).clamp(26., 38.);
     let cy = y + 31. + (h - 31.) / 2. - 5.;
     let (value, readout) = amount(dev);
@@ -1950,7 +1938,7 @@ fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32
 }
 fn screen(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
     let ((x, y, w, h), uy) = (d.snap(x, y, w, h), d.unit().1);
-    d.rect(x, y + uy, w, h, 4., 0x3E3E43);
+    d.rect(x, y + uy, w, h, 4., SCREEN_EDGE);
     d.bezel(x, y, w, h, 4., INK, WELL);
 }
 /// The engine's biquad low pass, evaluated at its own coefficients.
@@ -1987,7 +1975,7 @@ fn response(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
     let end = curve.last().map_or(l, |p| p.0);
     let mut fill = curve.clone();
     fill.extend([(end, b), (l, b)]);
-    d.poly(&fill, if dev.enabled { TINT } else { 0x1A1A1D });
+    d.poly(&fill, if dev.enabled { TINT } else { GHOST_FILL });
     for g in [12, 0, -12, -24, -36] {
         let yy = d.py(dy(g as f64));
         d.rect(
@@ -1996,7 +1984,7 @@ fn response(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
             r - l,
             1.,
             0.,
-            if g == 0 { 0x4A4A50 } else { 0x29292D },
+            if g == 0 { ZERO_LINE } else { SCREEN_LINE },
         );
         let label = if g > 0 {
             format!("+{g}")
@@ -2016,7 +2004,7 @@ fn response(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
         (10000., "10k"),
     ] {
         let xx = d.px(fx(f));
-        d.rect(xx, t, 1., b - t, 0., 0x232327);
+        d.rect(xx, t, 1., b - t, 0., SCREEN_GRID);
         d.center(xx, b + 9., 9., label, DIM);
     }
     let cx = fx(dev.amount.clamp(20., 20000.));
@@ -2040,7 +2028,7 @@ fn transfer(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
     let (cx, cy) = ((l + r) / 2., (t + b) / 2.);
     for i in 0..=4 {
         let k = i as f32 / 4.;
-        let c = if i == 2 { 0x4A4A50 } else { 0x232327 };
+        let c = if i == 2 { ZERO_LINE } else { SCREEN_GRID };
         d.rect(l + (r - l) * k, t, 1., b - t, 0., c);
         d.rect(l, t + (b - t) * k, r - l, 1., 0., c);
     }
@@ -2055,7 +2043,7 @@ fn transfer(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
     }
     let mut fill = curve.clone();
     fill.extend([(r, cy), (l, cy)]);
-    d.poly(&fill, if dev.enabled { TINT } else { 0x1A1A1D });
+    d.poly(&fill, if dev.enabled { TINT } else { GHOST_FILL });
     d.path(&curve, 5., mix(WELL, accent, 0.3));
     d.path(&curve, 2., accent);
     d.circle(cx, cy, 2., TEXT);
@@ -2072,12 +2060,12 @@ fn echoes(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, accent
     let at = |k: f32| l + (r - l) * k / beats;
     for k in 0..=beats as usize {
         let xx = d.px(at(k as f32));
-        d.rect(xx, t, 1., b - t, 0., 0x26262A);
+        d.rect(xx, t, 1., b - t, 0., LINE_LOW);
         if beats < 5. || k % 2 == 0 {
             d.center(xx, b + 9., 10., &k.to_string(), DIM);
         }
     }
-    d.rect(l, b, r - l, 1., 0., 0x4A4A50);
+    d.rect(l, b, r - l, 1., 0., ZERO_LINE);
     let (mix_, fb) = (dev.mix as f32 / 100., dev.feedback as f32 / 100.);
     // Square root spread keeps the tail of a quiet mix legible.
     let tall = |g: f32| (b - t) * g.clamp(0., 1.).sqrt();
@@ -2101,7 +2089,7 @@ fn echoes(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, accent
         let x = d.px(x);
         d.rect(x - 3., b - g, 6., g, 1., mix(WELL, accent, 0.4));
         d.rect(x - 1., b - g, 2., g, 1., accent);
-        d.circle(x, b - g, 2.8, mix(accent, 0xFFFFFF, 0.3));
+        d.circle(x, b - g, 2.8, mix(accent, LIFT, 0.3));
     }
 }
 
@@ -2185,8 +2173,8 @@ fn spoken(v: &View<'_>, a: Action) -> String {
     }
 }
 fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
-    d.rect(0., y, w, FOOT, 0., 0x101012);
-    d.rect(0., y, w, 1., 0., 0x303034);
+    d.rect(0., y, w, FOOT, 0., STATUS);
+    d.rect(0., y, w, 1., 0., STATUS_EDGE);
     let cy = y + FOOT / 2. + 0.5;
     let live = v.playing || v.recording;
     d.circle(15., cy, 3., if live { RED } else { FAINT });

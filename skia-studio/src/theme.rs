@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Every colour of the editor, in one table. Drawing code names a colour, and
+//! the name is looked up when something is painted or mixed. A name is a
+//! number that no plain colour can be, so it passes wherever a colour does.
+use std::cell::Cell;
+
+/// Marks a number as a name from the table instead of a colour.
+const NAMED: u32 = 0xFF00_0000;
+
+macro_rules! table {
+    ($($name:ident $value:literal)*) => {
+        #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+        enum Place { $($name),* }
+        $(pub const $name: u32 = NAMED | Place::$name as u32;)*
+        const VALUES: &[u32] = &[$($value),*];
+    };
+}
+table! {
+    INK 0x070708
+    WELL 0x0C0C0E
+    BASE 0x121214
+    PANEL 0x18181B
+    RAISED 0x232327
+    EDGE 0x38383D
+    RULE 0x2B2B2F
+    TEXT 0xF2F2F0
+    MID 0xC4C4C8
+    DIM 0xA4A4AA
+    FAINT 0x66666D
+    RED 0xEA423A
+    HOT 0xFF7A68
+    TINT 0x2A1311
+    ORANGE 0xE08A4A
+    TEAL 0x3FAE9E
+    BLUE 0x6595DE
+    VIOLET 0xA583DB
+    PINK 0xD16F98
+    GREEN 0x93AD4C
+    DARK_INK 0x0D0D0F
+    KEY 0x2C2C31
+    LIFT 0xFFFFFF
+    LIT 0x4A1F1B
+    ON_RED 0x1A0806
+    AMBER 0xF0C04A
+    ON_AMBER 0x1A0E06
+    TICK_MAJOR 0x9A9AA0
+    TICK 0x5A5A60
+    SHADOW 0x0B0B0D
+    SHADOW_DEEP 0x08080A
+    KNURL 0x5B5B62
+    KNURL_HOT 0x7A7A82
+    SKIRT 0x2E2E33
+    KNURL_LINE 0x1A1A1D
+    CAP_EDGE 0x131315
+    CAP_TOP 0x404046
+    CAP_LOW 0x29292D
+    CAP_SHINE 0x74747B
+    PAN_THUMB 0x9A9AA1
+    FADER_LINE 0x222226
+    FADER_TICK 0x4E4E54
+    FADER_RIM 0x7E7E86
+    FADER_TOP 0x5C5C63
+    FADER_HOT 0x85858D
+    FADER_FACE 0x38383D
+    FADER_LOW 0x2E2E33
+    FADER_LIP 0x4A4A50
+    HEADER_TOP 0x2A2A2E
+    HEADER_LOW 0x1B1B1E
+    BAR_SHINE 0x3E3E43
+    LOGO_INK 0xFFF1EE
+    BAR_EDGE 0x3A3A3F
+    METER_OFF 0x242428
+    METER_LOW 0xA7302A
+    STRIP_TOP 0x1F1F23
+    GRID_CHANGE 0x55555C
+    GRID_BAR 0x303035
+    GRID_BEAT 0x222226
+    GRID_LOW 0x18181B
+    RULER_TOP 0x29292D
+    RIM_LOW 0x36363B
+    RULER_LOW 0x202024
+    BAR_TICK 0x85858C
+    BEAT_TICK 0x5C5C62
+    ASH 0x4A4A4F
+    LAMP_RIM 0x7A241F
+    SPARK 0xFFC4B8
+    LAMP_OFF 0x47474D
+    BAR_HIGH 0x222226
+    BAR_LOW 0x1A1A1D
+    TAB_HOVER 0x2E2E33
+    PLATE_RIM 0x47474D
+    PLATE 0x1B1B1E
+    PLATE_TOP 0x27272B
+    SEAM 0x111113
+    GLINT 0x333338
+    IDLE 0x77777E
+    SCREEN_EDGE 0x3E3E43
+    GHOST_FILL 0x1A1A1D
+    ZERO_LINE 0x4A4A50
+    SCREEN_LINE 0x29292D
+    SCREEN_GRID 0x232327
+    LINE_LOW 0x26262A
+    STATUS 0x101012
+    STATUS_EDGE 0x303034
+    TABS 0x0E0E10
+    TAB_LOW 0x1C1C1F
+    TAB_ON 0x2A2A2E
+    TAB 0x18181B
+    TAB_CLOSE 0x3A3A40
+    FRAME 0x4A4A50
+    PICKED 0x5A2A24
+    LINE_BAR 0x5A5A62
+    LINE_BEAT 0x46464C
+    VOID 0x0A0A0B
+    LANE 0x17171A
+    GRID_STRONG 0x4A4A51
+    GRID_MIDDLE 0x303035
+    GRID_FINE 0x232327
+    STRIP_FACE 0x1C1C1F
+    ONSET_NOTE 0x8C8C94
+    ONSET_NEAR 0x77777F
+    ONSET 0x3F3F45
+    TROUGH 0x141416
+    LINE_HIGH 0x34343A
+    YELLOW 0xD9B84C
+    LEAF 0x4FAE6A
+    SKY 0x4BA8D0
+    INDIGO 0x7F7FE0
+    CORAL 0xD9695F
+    GREY 0xA8A8AE
+    TAPE 0xFF4A40
+    SCENE_COLUMN 0x2A2A2F
+    OFF_ICON 0x4A4A50
+    CHIP_LIT 0x3A211E
+    CHIP 0x26262A
+    CHIP_RIM 0x7A3A33
+    WIRE_AUDIO 0xF0A050
+    WIRE_CONTROL 0x6BA8F2
+    WIRE_GATE 0x8CCB58
+    WIRE_PITCH 0xC490F2
+    WIRE_PHASE 0xF07098
+    CANVAS 0x0A0A0C
+    DOT 0x2E2E34
+    NODE_RIM 0x44444A
+    NODE 0x1E1E22
+    NODE_OFF 0x141416
+    LINE_THIN 0x2C2C31
+    CHOICE_HOT 0x3A3A41
+    CHOICE 0x2A2A2F
+    CHOICE_EDGE 0x4A4A51
+    GROOVE 0x3A3A40
+    CAP_HOT 0x55555D
+    CAP 0x36363C
+    POPUP 0x1C1C20
+    HEAD_CORNER 0x141417
+    FLAG 0x4A4A52
+    VIEW_THUMB 0x26262A
+    NEUTRAL_HUE 0xB4B4BC
+    FOLDER_ON 0x2E2E33
+    FOLDER 0x1E1E22
+    OFF_ICON_SOFT 0x5A5A60
+    LINE_ZERO 0x2F2F34
+    LINE_MID 0x2A2A2F
+    WOOD 0x8A5A3A
+    IVORY 0xE8E8E4
+    EBONY 0x4A4A50
+    ROD 0x2A2A2F
+    ROLL_SHARP 0x141416
+    ROLL_ROW 0x1E1E21
+    SHADE 0x000000
+    OCTAVE 0x3E3E44
+    ROLL_LINE 0x101012
+    LINE_BEAT_ROLL 0x4A4A52
+    NOTCH 0x2E2E33
+    DRUM_KEY 0x2E2E33
+    BLACK_KEY 0x3A3A3F
+    WHITE_KEY 0xD6D6D3
+    WHITE_KEY_LOW 0xB9B9B6
+    KEY_JOINT 0x55555A
+    COOL_BLUE 0x6FA8DC
+    BEFORE_LINE 0x3A3A41
+    GHOST 0x1D1D21
+    PLATE_IDLE 0x222226
+    SEND_BAR 0x3A2623
+    METER_WELL 0x1E1E21
+    SLATE 0x7E8CA8
+    INSERT_RIM 0x47474D
+    SLOT 0x222226
+    STRIP_LOW 0x161618
+    FIELD_ON 0x2A2A2F
+    FIELD 0x26262A
+    ROW_ON 0x34343A
+    ROW 0x1E1E22
+}
+const COUNT: usize = VALUES.len();
+
+thread_local! {
+    /// The colours in force. Only the thread that draws looks at them.
+    static NOW: [Cell<u32>; COUNT] = std::array::from_fn(|i| Cell::new(VALUES[i]));
+}
+/// The colour behind a name. Colours that are none stay as they are.
+pub fn lookup(c: u32) -> u32 {
+    match c >> 24 {
+        0 => c,
+        _ => NOW.with(|n| n[(c & 0xFFFF) as usize].get()),
+    }
+}

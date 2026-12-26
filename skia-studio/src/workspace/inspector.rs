@@ -35,13 +35,13 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     let fold = Action::Inspect(Part::Fold);
     if !v.layout.side_open() {
         let hot = heat(v, fold);
-        d.shade(0., y, w, h, mix(0x1F1F23, 0xFFFFFF, hot * 0.1), 0x161618);
+        d.shade(0., y, w, h, mix(STRIP_TOP, LIFT, hot * 0.1), STRIP_LOW);
         d.rect(w, y, 1., h, 0., INK);
         arrow(d, v, w / 2., y + 18., false);
         d.hit(fold, 0., y, w, h);
         return;
     }
-    d.shade(0., y, w, h, 0x1F1F23, 0x161618);
+    d.shade(0., y, w, h, STRIP_TOP, STRIP_LOW);
     d.rect(w, y, 1., h, 0., INK);
     d.hit(Action::Inspect(Part::Panel), 0., y, w, h);
     let i = v.inspector;
@@ -171,7 +171,7 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
         mw * meter_at(level),
         4.,
         1.,
-        mix(c, 0xFFFFFF, 0.15),
+        mix(c, LIFT, 0.15),
     );
 }
 fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
@@ -180,9 +180,9 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
     let hot = heat(v, a);
     let on = v.inspector.focus && v.inspector.at == k;
     if on {
-        d.bezel(5., y, w - 12., LINE, 3., TEXT, 0x2A2A2F);
+        d.bezel(5., y, w - 12., LINE, 3., TEXT, FIELD_ON);
     } else if hot > 0. {
-        d.rect(5., y, w - 12., LINE, 3., 0x26262A);
+        d.rect(5., y, w - 12., LINE, 3., FIELD);
     }
     let cy = y + LINE / 2.;
     d.text(12., cy, 11., r.label, MID);

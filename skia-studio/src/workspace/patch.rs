@@ -109,11 +109,11 @@ fn print(size: f32, z: f32) -> f32 {
 }
 pub(super) fn tint(s: Signal) -> u32 {
     match s {
-        Signal::Audio => 0xF0A050,
-        Signal::Control => 0x6BA8F2,
-        Signal::Gate => 0x8CCB58,
-        Signal::Pitch => 0xC490F2,
-        Signal::Phase => 0xF07098,
+        Signal::Audio => WIRE_AUDIO,
+        Signal::Control => WIRE_CONTROL,
+        Signal::Gate => WIRE_GATE,
+        Signal::Pitch => WIRE_PITCH,
+        Signal::Phase => WIRE_PHASE,
     }
 }
 fn accent(k: Kind) -> u32 {
@@ -137,7 +137,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let (x, w) = (12. + SIDE_W + 8., w - SIDE_W - 32.);
     strip(d, v, p, x, y + 6., w);
     let (y, h) = (y + 6. + STRIP, h - 12. - STRIP);
-    d.bezel(x - 1., y - 1., w + 2., h + 2., 3., EDGE, 0x0A0A0C);
+    d.bezel(x - 1., y - 1., w + 2., h + 2., 3., EDGE, CANVAS);
     d.clip(x, y, w, h);
     canvas(d, v, c, p, (x, y, w, h));
     put(d, Part::Canvas, x, y, w, h);
@@ -174,7 +174,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32) {
             d.measure(&letter, 9.) + 6.
         };
         let bw = lead + d.measure(label, 11.) + 18.;
-        super::key(d, at, y, bw, 20., lit, 0x4A1F1B, heat(v, a));
+        super::key(d, at, y, bw, 20., lit, LIT, heat(v, a));
         if lead > 0. {
             d.text(at + 9., y + 10., 9., &letter, if lit { HOT } else { DIM });
         }
@@ -209,16 +209,7 @@ fn side(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32, h: f3
         let a = Action::Patch(Part::Setting(k));
         ring(d, k, ry);
         let lit = k == 0 && p.enabled;
-        super::key(
-            d,
-            x + 6.,
-            ry + 1.,
-            w - 12.,
-            line - 4.,
-            lit,
-            0x4A1F1B,
-            heat(v, a),
-        );
+        super::key(d, x + 6., ry + 1., w - 12., line - 4., lit, LIT, heat(v, a));
         let cy = ry + (line - 2.) / 2.;
         d.text(x + 14., cy, 11., label, if lit { HOT } else { TEXT });
         d.right(
@@ -363,7 +354,7 @@ fn canvas(
         if picked {
             wire(d, &line, here.z * 2.2, 1., TEXT);
         }
-        wire(d, &line, here.z * 1.3, k.amount, mix(ink, 0xFFFFFF, 0.25));
+        wire(d, &line, here.z * 1.3, k.amount, mix(ink, LIFT, 0.25));
         let m = along(&line, 0.5);
         tag(d, m.0, m.1, &format!("{:+.2}", k.amount), picked);
     }
@@ -488,7 +479,7 @@ fn dots(d: &mut Draw<'_>, here: &Place, w: f32, h: f32) {
     for i in 0..nx as i32 {
         for j in 0..ny as i32 {
             let q = here.at(((fx + i as f32) * step, (fy + j as f32) * step));
-            d.rect(q.0, q.1, 1., 1., 0., 0x2E2E34);
+            d.rect(q.0, q.1, 1., 1., 0., DOT);
         }
     }
 }
@@ -519,7 +510,7 @@ fn loose_end(d: &mut Draw<'_>, p: &Patch, w: Loose, a: (f32, f32), b: (f32, f32)
         ),
     };
     let ink = s.map_or(MID, tint);
-    wire(d, &line, z.max(0.7) * 1.3, 1., mix(ink, 0xFFFFFF, 0.3));
+    wire(d, &line, z.max(0.7) * 1.3, 1., mix(ink, LIFT, 0.3));
     d.circle(b.0, b.1, 4., ink);
 }
 /// Hairline frame of whole pixels.
@@ -597,17 +588,17 @@ fn node(
     } else if focus {
         MID
     } else {
-        0x44444A
+        NODE_RIM
     };
     if focus || chosen {
         d.rect(b.x - 2., b.y - 2., b.w + 4., b.h + 4., 6. * z, rim);
         d.rect(b.x - 1., b.y - 1., b.w + 2., b.h + 2., 5. * z, INK);
     }
-    let face = if n.on { 0x1E1E22 } else { 0x141416 };
+    let face = if n.on { NODE } else { NODE_OFF };
     d.bezel(b.x, b.y, b.w, b.h, 5. * z, rim, face);
     let warm = hover == Some(Spot::Node(n.id));
     let top = mix(face, hue, if n.on { 0.3 } else { 0.1 });
-    let top = if warm { mix(top, 0xFFFFFF, 0.08) } else { top };
+    let top = if warm { mix(top, LIFT, 0.08) } else { top };
     d.rect(b.x + 1., b.y + 1., b.w - 2., (TITLE - 2.) * z, 4. * z, top);
     d.rect(b.x + 1., b.y + 1., 3. * z, (TITLE - 2.) * z, 1., hue);
     let ink = if n.on { TEXT } else { DIM };
@@ -755,7 +746,7 @@ fn value(v: &View<'_>, n: &Node, k: usize) -> String {
 /// What a node did lately. Quiet ones show their middle line.
 fn trace(d: &mut Draw<'_>, c: &Canvas, i: usize, (x, y, w, h): (f32, f32, f32, f32), hue: u32) {
     let mid = d.py(y + h / 2.);
-    d.rect(x + 2., mid, w - 4., 1., 0., 0x2C2C31);
+    d.rect(x + 2., mid, w - 4., 1., 0., LINE_THIN);
     let Some(Some(t)) = c.traces.get(i) else {
         return;
     };
@@ -782,7 +773,7 @@ fn trace(d: &mut Draw<'_>, c: &Canvas, i: usize, (x, y, w, h): (f32, f32, f32, f
             (px, py)
         })
         .collect();
-    d.path(&points, 1.4, mix(hue, 0xFFFFFF, 0.25));
+    d.path(&points, 1.4, mix(hue, LIFT, 0.25));
 }
 #[allow(clippy::too_many_arguments)]
 fn knob(
@@ -805,14 +796,14 @@ fn knob(
     let on = if n.on { RED } else { FAINT };
     if matches!(spec.unit, Unit::Choice(_)) || n.kind == Kind::Sidechain && k == 0 {
         // A choice shows its name on a key.
-        let face = if lit { 0x3A3A41 } else { 0x2A2A2F };
+        let face = if lit { CHOICE_HOT } else { CHOICE };
         d.bezel(
             x + 1.5 * z,
             cy - 8. * z,
             w - 3. * z,
             16. * z,
             3. * z,
-            0x4A4A51,
+            CHOICE_EDGE,
             face,
         );
         if z >= READ {
@@ -830,7 +821,7 @@ fn knob(
             0.
         };
         let wide = (2.6 * z).max(1.2);
-        d.arc(cx, cy, r, from, sweep, wide, 0x3A3A40);
+        d.arc(cx, cy, r, from, sweep, wide, GROOVE);
         if (at - zero).abs() > 0.002 {
             d.arc(
                 cx,
@@ -842,7 +833,7 @@ fn knob(
                 on,
             );
         }
-        d.circle(cx, cy, r * 0.62, if lit { 0x55555D } else { 0x36363C });
+        d.circle(cx, cy, r * 0.62, if lit { CAP_HOT } else { CAP });
         let (a, b) = (
             polar(cx, cy, r * 0.12, from + sweep * at),
             polar(cx, cy, r * 0.62, from + sweep * at),
@@ -884,11 +875,11 @@ fn bars(
     for k in 0..count {
         let bx = x + k as f32 * cell;
         if k % 4 == 0 && k > 0 {
-            d.rect(bx, y, 1., h, 0., 0x34343A);
+            d.rect(bx, y, 1., h, 0., LINE_HIGH);
         }
         let value = n.params[STEP_HEAD + k];
         let ink = if now == Some(k) {
-            mix(hue, 0xFFFFFF, 0.45)
+            mix(hue, LIFT, 0.45)
         } else {
             hue
         };
@@ -896,7 +887,7 @@ fn bars(
         let (l, bw) = (bx + gap, (cell - 2. * gap).max(1.));
         if n.kind == Kind::GateSteps {
             match value as u8 {
-                0 => d.rect(l, y + h - 3., bw, 2., 0., 0x3A3A40),
+                0 => d.rect(l, y + h - 3., bw, 2., 0., GROOVE),
                 1 => d.rect(l, y + h * 0.3, bw, h * 0.7 - 1., 1., ink),
                 // Tied to the next: no gap on the right.
                 _ => d.rect(
@@ -926,7 +917,7 @@ fn bars(
 fn list(d: &mut Draw<'_>, p: &Popup) {
     let a = p.area;
     d.rect(a.x - 3., a.y - 1., a.w + 6., a.h + 6., 7., INK);
-    d.bezel(a.x, a.y, a.w, a.h, 6., MID, 0x1C1C20);
+    d.bezel(a.x, a.y, a.w, a.h, 6., MID, POPUP);
     put(d, Part::Popup, a.x, a.y, a.w, a.h);
     d.bold(a.x + 12., a.y + 13., 11., p.title, TEXT);
     let found = match p.rows.len() {
@@ -956,7 +947,7 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
         let y = a.y + Popup::HEAD + i as f32 * Popup::LINE;
         let on = k == p.pick;
         if on {
-            d.rect(a.x + 6., y, a.w - 12., Popup::LINE - 1., 3., 0x4A1F1B);
+            d.rect(a.x + 6., y, a.w - 12., Popup::LINE - 1., 3., LIT);
             d.rect(a.x + 6., y + 3., 3., Popup::LINE - 7., 1., HOT);
         }
         let cy = y + Popup::LINE / 2. - 0.5;

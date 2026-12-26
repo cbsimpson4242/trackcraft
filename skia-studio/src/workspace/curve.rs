@@ -16,7 +16,6 @@ const MARGIN: f32 = 9.;
 const LINE: f32 = 20.;
 /// Narrowest column of the chooser.
 const COLUMN: f32 = 250.;
-const LIT: u32 = 0x4A1F1B;
 
 /// Key list, shown over the graph. Keys come from the registry.
 const KEYS: [roll::Line; 24] = [
@@ -361,7 +360,7 @@ fn lanes(d: &mut Draw<'_>, v: &View<'_>, p: &Page, (x, y, w, h): (f32, f32, f32,
         let (on, a) = (n == p.lane, Action::Auto(Part::Lane(n)));
         let hot = heat(v, a);
         if on || hot > 0. {
-            let face = if on { 0x34343A } else { 0x1E1E22 };
+            let face = if on { ROW_ON } else { ROW };
             d.rect(x + 2., ry, w - 4., row, 2., face);
         }
         if on {
@@ -374,7 +373,7 @@ fn lanes(d: &mut Draw<'_>, v: &View<'_>, p: &Page, (x, y, w, h): (f32, f32, f32,
             (_, true, _) => d.center(x + 14., cy, 11., "!", HOT),
             (_, _, 0) => {
                 d.circle(x + 14., cy, 3.5, FAINT);
-                d.circle(x + 14., cy, 2., if on { 0x34343A } else { WELL });
+                d.circle(x + 14., cy, 2., if on { ROW_ON } else { WELL });
             }
             _ => d.circle(x + 14., cy, 3.5, MID),
         }
@@ -501,7 +500,7 @@ fn graph(
     h: f32,
 ) {
     // A bus has no clips of its own, and no track's colour.
-    let hue = if p.bus { 0xC4C4C8 } else { hue(v, i) };
+    let hue = if p.bus { MID } else { hue(v, i) };
     let (x, w) = (axis.x, axis.w);
     let (top, tall) = (y + HEADING, h - HEADING);
     let hot = heat(v, Action::Curve);
@@ -535,7 +534,7 @@ fn graph(
         let value = 1. - n as f32 / marks as f32;
         let ly = d.py(e.at(value));
         let middle = n * 2 == marks;
-        d.rect(x, ly, w, 1., 0., if middle { 0x46464C } else { 0x2C2C31 });
+        d.rect(x, ly, w, 1., 0., if middle { LINE_BEAT } else { LINE_THIN });
         d.rect(x - 5., ly, 5., 1., 0., FAINT);
         let text = p.show(value);
         if text != last {
@@ -565,7 +564,7 @@ fn graph(
     if at >= x && at <= x + w {
         d.rect(d.px(at), top, 1., tall, 0., HOT);
     }
-    let bright = mix(hue, 0xFFFFFF, 0.25 + hot * 0.25);
+    let bright = mix(hue, LIFT, 0.25 + hot * 0.25);
     // A clip's curve ends with the clip.
     let part = p.clip.map(|(a, b)| {
         let (l, r) = (axis.at(a as f64).max(x), axis.at(b as f64).min(x + w));

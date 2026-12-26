@@ -223,7 +223,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
 
 fn heading(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], a: Area) {
     let hot = heat(v, Action::Wave(Part::Ruler));
-    d.rect(a.x, a.y, a.w, a.h, 0., mix(PANEL, 0xFFFFFF, hot * 0.06));
+    d.rect(a.x, a.y, a.w, a.h, 0., mix(PANEL, LIFT, hot * 0.06));
     d.clip(a.x, a.y, a.w, a.h);
     let mut clear = f32::NEG_INFINITY;
     lines(axis, sections, |i, l| {
@@ -246,7 +246,7 @@ fn heading(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], a:
             1.,
             tall,
             0.,
-            if strong { 0x5A5A62 } else { 0x46464C },
+            if strong { LINE_BAR } else { LINE_BEAT },
         );
         let label = if strong {
             bar.to_string()
@@ -290,19 +290,19 @@ fn wave(
     let a = f.area;
     let (ux, uy) = d.unit();
     d.clip(a.x, a.y, a.w, a.h);
-    d.rect(a.x, a.y, a.w, a.h, 0., 0x0A0A0B);
+    d.rect(a.x, a.y, a.w, a.h, 0., VOID);
     let draft = v.wave.drafted(c).is_some();
     let len = if draft { map.len() } else { c.len } as f64;
     let (l, r) = (f.x(0.), f.x(len));
     let (vl, vr) = (l.max(a.x), r.min(a.x + a.w));
-    d.rect(vl, a.y, vr - vl, a.h, 0., mix(0x17171A, hue, 0.05));
+    d.rect(vl, a.y, vr - vl, a.h, 0., mix(LANE, hue, 0.05));
     lines(axis, sections, |_, l| {
         let ink = if l.beat % l.bar == 0. {
-            0x4A4A51
+            GRID_STRONG
         } else if l.beat % 1. == 0. {
-            0x303035
+            GRID_MIDDLE
         } else {
-            0x232327
+            GRID_FINE
         };
         d.rect(l.x, a.y, 1., a.h, 0., ink);
     });
@@ -319,15 +319,15 @@ fn wave(
     let split = a.h >= 84.;
     let half = if split { a.h / 2. } else { a.h };
     let lit = !c.silent;
-    let ink = if lit { mix(hue, 0xFFFFFF, 0.12) } else { FAINT };
-    let core = mix(ink, 0xFFFFFF, 0.3);
-    let still = mix(0x0A0A0B, hue, 0.3);
+    let ink = if lit { mix(hue, LIFT, 0.12) } else { FAINT };
+    let core = mix(ink, LIFT, 0.3);
+    let still = mix(VOID, hue, 0.3);
     for (ch, mid) in [(0, a.y + half / 2.), (2, a.y + a.h - half / 2.)] {
         if ch == 2 && !split {
             break;
         }
         let mid = d.py(mid);
-        d.rect(vl, mid, vr - vl, uy, 0., mix(0x17171A, hue, 0.3));
+        d.rect(vl, mid, vr - vl, uy, 0., mix(LANE, hue, 0.3));
         let room = half / 2. - 2.;
         let mut strips: Vec<(f32, f32, f32, bool)> = Vec::with_capacity(n);
         for (i, y) in columns.iter().enumerate() {
@@ -409,7 +409,7 @@ fn fades(d: &mut Draw<'_>, f: &Frame, c: &Clip, hue: u32) {
                 (a.y, a.h),
                 rise,
                 shape,
-                mix(hue, 0xFFFFFF, 0.6),
+                mix(hue, LIFT, 0.6),
             );
         }
     }
@@ -499,7 +499,7 @@ pub(super) fn handles(
         let hot = heat(v, action);
         let y = y + 1.;
         d.rect(x - 4., y, 9., 9., 1.5, INK);
-        d.rect(x - 3., y + 1., 7., 7., 1., mix(MID, 0xFFFFFF, hot));
+        d.rect(x - 3., y + 1., 7., 7., 1., mix(MID, LIFT, hot));
         d.hit(action, x - 6., y - 1., 13., 12.);
     }
 }
@@ -521,7 +521,7 @@ pub(super) fn extent(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, i: usize, (y, 
 fn markers(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: &Clip, map: &Warp) {
     let (ux, uy) = d.unit();
     let hot = heat(v, Action::Wave(Part::Markers));
-    d.rect(a.x, a.y, a.w, a.h, 0., mix(0x1C1C1F, 0xFFFFFF, hot * 0.04));
+    d.rect(a.x, a.y, a.w, a.h, 0., mix(STRIP_FACE, LIFT, hot * 0.04));
     d.rect(a.x, a.y + a.h - uy, a.w, uy, 0., INK);
     let below = f.area;
     d.clip(a.x, a.y, a.w, below.y + below.h - a.y);
@@ -538,7 +538,7 @@ fn markers(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: &Clip, map: &W
         }
         last = x;
         let near = hot > 0. && pointed.is_some_and(|p| (p - x).abs() <= 6.);
-        let ink = if near { TEXT } else { 0x8C8C94 };
+        let ink = if near { TEXT } else { ONSET_NOTE };
         d.rect(x, a.y + 4., ux, a.h - 5., 0., ink);
         d.rect(x - ux, a.y + a.h - 4., 3. * ux, 3. * uy, 0., ink);
         if warping {
@@ -548,7 +548,7 @@ fn markers(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: &Clip, map: &W
                 ux,
                 below.h,
                 0.,
-                if near { 0x77777F } else { 0x3F3F45 },
+                if near { ONSET_NEAR } else { ONSET },
             );
         }
     }
@@ -569,7 +569,7 @@ fn markers(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: &Clip, map: &W
                 ux,
                 below.h,
                 0.,
-                mix(0x17171A, ink, if on { 1. } else { 0.7 }),
+                mix(LANE, ink, if on { 1. } else { 0.7 }),
             );
         }
         let m = x + ux / 2.;
@@ -592,7 +592,7 @@ fn markers(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: &Clip, map: &W
 fn region(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: &Clip, hue: u32) {
     let (ux, uy) = d.unit();
     let hot = heat(v, Action::Wave(Part::Brace));
-    d.rect(a.x, a.y, a.w, a.h, 0., 0x141416);
+    d.rect(a.x, a.y, a.w, a.h, 0., TROUGH);
     let Some((p, q)) = c.brace else {
         return;
     };
@@ -603,9 +603,9 @@ fn region(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: &Clip, hue: u32
     let ink = if v.wave.looping {
         HOT
     } else {
-        mix(hue, 0xFFFFFF, 0.35)
+        mix(hue, LIFT, 0.35)
     };
-    let ink = mix(ink, 0xFFFFFF, hot * 0.4);
+    let ink = mix(ink, LIFT, hot * 0.4);
     let y = d.py(a.y + a.h) - 4. * uy;
     d.rect(l, y, r - l, 3. * uy, 0., ink);
     for (x, dir) in [(l, 1.), (r, -1.)] {
@@ -623,7 +623,7 @@ fn region(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: &Clip, hue: u32
             ux,
             below.h,
             0.,
-            mix(0x17171A, ink, 0.7),
+            mix(LANE, ink, 0.7),
         );
     }
     d.restore();
@@ -642,13 +642,13 @@ fn envelope(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: &Clip, map: &Warp, hue
     for (value, label) in marks {
         let y = d.py(at(*value));
         let zero = matches!(*label, "0" | "0 dB");
-        d.rect(a.x, y, a.w, uy, 0., if zero { 0x5A5A62 } else { 0x34343A });
+        d.rect(a.x, y, a.w, uy, 0., if zero { LINE_BAR } else { LINE_HIGH });
         let w = d.measure(label, 9.) + 6.;
-        d.rect(a.x + a.w - w, y - 12., w, 12., 0., 0x17171A);
+        d.rect(a.x + a.w - w, y - 12., w, 12., 0., LANE);
         d.right(a.x + a.w - 3., y - 6., 9., label, MID);
     }
     let points = v.wave.points(c, map);
-    let ink = mix(hue, 0xFFFFFF, 0.7);
+    let ink = mix(hue, LIFT, 0.7);
     let rest = if lane == Lane::Gain { 1. } else { 0. };
     let (first, last) = match (points.first(), points.last()) {
         (Some(p), Some(q)) => (p.1, q.1),
@@ -875,7 +875,7 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, c: &Clip, map: &Warp, (x, y, w, h): (f32
             let rim = if hot > 0. { FAINT } else { EDGE };
             d.bezel(cx, cy, cw, ch, 3., rim, mix(WELL, RAISED, hot));
         } else {
-            key(d, cx, cy, cw, ch, on, 0x4A1F1B, heat(v, a));
+            key(d, cx, cy, cw, ch, on, LIT, heat(v, a));
         }
         let mid = cy + ch / 2.;
         let value = fit(d, &value, 11., cw * 0.56);

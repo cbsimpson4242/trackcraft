@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! All coordinates are logical. Straight edges, rules and text baselines land on
 //! physical pixels. Curves and diagonals stay anti-aliased.
-use crate::bridge::{Action, Hit};
+use crate::{
+    bridge::{Action, Hit},
+    theme::{lookup, BASE},
+};
 use skia_safe::{
     gradient_shader, paint::Cap, Canvas, Color, Font, FontHinting, FontMgr, FontStyle, Paint,
     PathBuilder, Rect, TileMode, Typeface,
@@ -49,6 +52,7 @@ fn span(v: f32, len: f32, s: f32, rule: bool) -> (f32, f32) {
     (a, b)
 }
 fn argb(c: u32) -> Color {
+    let c = lookup(c);
     Color::from_argb(255, (c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 fn fill(c: u32) -> Paint {
@@ -95,7 +99,7 @@ impl Draw<'_> {
             return;
         }
         let rect = self.pixels(x, y, w, h, false);
-        let mut p = fill(0x121214);
+        let mut p = fill(BASE);
         p.set_alpha_f(alpha).set_anti_alias(false);
         self.canvas.draw_rect(rect, &p);
     }

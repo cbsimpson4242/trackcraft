@@ -6,10 +6,9 @@ use crate::studio::launch::{Knob, Layout, Live, Now, Part};
 
 /// Colours a clip or scene may choose instead of its track's.
 const PALETTE: [u32; 12] = [
-    0xE08A4A, 0xD9B84C, 0x93AD4C, 0x4FAE6A, 0x3FAE9E, 0x4BA8D0, 0x6595DE, 0x7F7FE0, 0xA583DB,
-    0xD16F98, 0xD9695F, 0xA8A8AE,
+    ORANGE, YELLOW, GREEN, LEAF, TEAL, SKY, BLUE, INDIGO, VIOLET, PINK, CORAL, GREY,
 ];
-const REC: u32 = 0xFF4A40;
+const REC: u32 = TAPE;
 
 /// Key list, shown over the grid. Mirrors `grid_key`.
 const KEYS: [roll::Line; 28] = [
@@ -173,7 +172,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     if cols.contains(&live.slot) {
         let x = l.col(live.slot - left);
         let foot = l.line(rows.len()) - l.y;
-        d.rect(x, l.y - 2., l.cell, foot, 4., 0x2A2A2F);
+        d.rect(x, l.y - 2., l.cell, foot, 4., SCENE_COLUMN);
     }
     corner(d, v, &l, scenes);
     for j in cols.clone() {
@@ -301,7 +300,7 @@ fn label(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, h: f32) {
     let (part, c, on) = (Part::Label(i), hue(v, i), i == v.selected);
     let w = Layout::LABEL - 6.;
     let base = if on { mix(RAISED, c, 0.16) } else { PANEL };
-    let face = mix(base, 0xFFFFFF, warm(v, part) * 0.1);
+    let face = mix(base, LIFT, warm(v, part) * 0.1);
     d.bezel(x, y, w, h, 3., if on { c } else { RULE }, face);
     d.rect(x + 1., y + 1., if on { 6. } else { 4. }, h - 2., 0., c);
     put(d, part, x, y, w, h);
@@ -325,7 +324,7 @@ fn label(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, h: f32) {
         let ink = match (enabled, armed) {
             (_, true) => REC,
             (true, _) => MID,
-            _ => 0x4A4A50,
+            _ => OFF_ICON,
         };
         let kx = kx + 10.;
         match part {
@@ -427,11 +426,11 @@ fn slot(d: &mut Draw<'_>, v: &View<'_>, (i, j): (usize, usize), x: f32, y: f32, 
     let hue = if audible(v, t) && !c.silent {
         base
     } else {
-        mix(base, 0x4A4A4F, 0.72)
+        mix(base, ASH, 0.72)
     };
     let lit = matches!(now, Now::Playing | Now::Stopping);
     let face = if lit {
-        mix(hue, 0xFFFFFF, hot * 0.2)
+        mix(hue, LIFT, hot * 0.2)
     } else {
         mix(WELL, hue, 0.24 + hot * 0.16)
     };
@@ -446,7 +445,7 @@ fn slot(d: &mut Draw<'_>, v: &View<'_>, (i, j): (usize, usize), x: f32, y: f32, 
             zone - ux,
             sh - 2. * uy,
             2.,
-            mix(face, 0xFFFFFF, 0.16),
+            mix(face, LIFT, 0.16),
         );
     }
     put(d, Part::Play(i, j), x, y, zone, h);
@@ -573,9 +572,9 @@ fn chips(d: &mut Draw<'_>, v: &View<'_>, l: &Layout) {
             d.rect(x - 1., y - 1., w + 2., h + 2., 4., INK);
         }
         let hot = warm(v, part);
-        let face = if c.on { 0x3A211E } else { 0x26262A };
-        let face = mix(face, 0xFFFFFF, hot * 0.12);
-        d.bezel(x, y, w, h, 3., if c.on { 0x7A3A33 } else { EDGE }, face);
+        let face = if c.on { CHIP_LIT } else { CHIP };
+        let face = mix(face, LIFT, hot * 0.12);
+        d.bezel(x, y, w, h, 3., if c.on { CHIP_RIM } else { EDGE }, face);
         if c.on {
             // Shape as well as colour marks a setting in use.
             d.rect(x + 3., y + 5., 2., h - 10., 0., HOT);

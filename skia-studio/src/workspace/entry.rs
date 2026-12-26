@@ -10,7 +10,7 @@ fn cover(d: &mut Draw<'_>, w: f32, h: f32, dark: u8) {
 }
 fn panel(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
     d.bezel(x - 1., y - 1., w + 2., h + 2., 9., INK, INK);
-    d.bezel(x, y, w, h, 8., 0x4A4A50, PANEL);
+    d.bezel(x, y, w, h, 8., FRAME, PANEL);
     d.hit(Action::Overlay(Spot::Panel), x, y, w, h);
 }
 #[allow(clippy::too_many_arguments)]
@@ -20,7 +20,7 @@ fn press(d: &mut Draw<'_>, v: &View<'_>, n: u8, x: f32, y: f32, w: f32, label: &
         d.rect(x - 2., y - 2., w + 4., 30., 5., TEXT);
         d.rect(x - 0.5, y - 0.5, w + 1., 27., 4., INK);
     }
-    key(d, x, y, w, 26., on, 0x4A1F1B, heat(v, a));
+    key(d, x, y, w, 26., on, LIT, heat(v, a));
     d.center(x + w / 2., y + 13., 11., label, TEXT);
     d.hit(a, x, y, w, 26.);
 }
@@ -64,7 +64,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         let tw = d.measure(&shown, 13.);
         if e.fresh && !shown.is_empty() {
             // Suggested text is marked, as typing replaces it.
-            d.rect(fx + 8., cy - 9., tw + 4., 18., 2., 0x5A2A24);
+            d.rect(fx + 8., cy - 9., tw + 4., 18., 2., PICKED);
         }
         d.text(fx + 10., cy, 13., &shown, TEXT);
         let end = d.px(fx + 11. + tw);

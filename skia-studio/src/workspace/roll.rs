@@ -156,7 +156,7 @@ fn put(d: &mut Draw<'_>, part: Part, a: Area) {
 }
 fn note_face(c: u32, velocity: u8) -> u32 {
     let v = velocity as f32 / 127.;
-    mix(mix(WELL, c, 0.38), mix(c, 0xFFFFFF, 0.22), v)
+    mix(mix(WELL, c, 0.38), mix(c, LIFT, 0.22), v)
 }
 fn length(ticks: u32) -> String {
     let steps = (ticks as f64 / STEP as f64 * 100.).round() / 100.;
@@ -252,16 +252,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     };
     let action = Action::Roll(Part::Do(Key::Feel(Way::Lane(1))));
     let on = feel.is_some();
-    key(
-        d,
-        more.x,
-        more.y,
-        more.w,
-        more.h,
-        on,
-        0x4A1F1B,
-        heat(v, action),
-    );
+    key(d, more.x, more.y, more.w, more.h, on, LIT, heat(v, action));
     let ink = if on { HOT } else { TEXT };
     d.center(
         more.x + more.w / 2.,
@@ -352,18 +343,18 @@ fn guides(d: &mut Draw<'_>, roll: &Roll, f: &Frame) {
 }
 fn line_ink(tick: u32) -> u32 {
     if tick.is_multiple_of(BAR) {
-        0x5A5A62
+        LINE_BAR
     } else if tick.is_multiple_of(PPQ) {
-        0x3A3A40
+        GROOVE
     } else {
-        0x2A2A2F
+        LINE_MID
     }
 }
 fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Option<u8>) {
     let a = f.area;
     let (ux, uy) = d.unit();
     d.clip(a.x, a.y, a.w, a.h);
-    d.rect(a.x, a.y, a.w, a.h, 0., 0x0A0A0B);
+    d.rect(a.x, a.y, a.w, a.h, 0., VOID);
     // What the selected clip plays is lit. The rest of the sequence is dimmer.
     let end = f.x(roll.ticks() as f64).min(a.x + a.w);
     let (from, to) = roll.window.map_or((a.x, end), |(p, q)| (f.x(p), f.x(q)));
@@ -371,21 +362,25 @@ fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Opt
     let pointed = roll.point.map(|p| p.1 as i32);
     for key in f.keys() {
         let sharp = NAMES[key as usize % 12].contains('#');
-        let mut base = if sharp && !drums { 0x141416 } else { 0x1E1E21 };
+        let mut base = if sharp && !drums {
+            ROLL_SHARP
+        } else {
+            ROLL_ROW
+        };
         if root == Some(key as u8) {
             base = mix(base, c, 0.12);
         }
         if pointed == Some(key) {
-            base = mix(base, 0xFFFFFF, 0.03);
+            base = mix(base, LIFT, 0.03);
         }
         let y = f.y(key);
         for (l, r, lit) in [(a.x, from, false), (from, to, true), (to, end, false)] {
-            let base = if lit { base } else { mix(base, 0, 0.42) };
+            let base = if lit { base } else { mix(base, SHADE, 0.42) };
             d.rect(l, y, r - l, f.row, 0., base);
         }
         // Octaves are always marked. Other rows need room for a rule.
         if key % 12 == 0 || f.row >= 10. {
-            let ink = if key % 12 == 0 { 0x3E3E44 } else { 0x101012 };
+            let ink = if key % 12 == 0 { OCTAVE } else { ROLL_LINE };
             let y = d.py(y + f.row) - uy;
             d.rect(a.x, y, end - a.x, uy, 0., ink);
         }
@@ -477,9 +472,9 @@ fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
         d.right(a.x - 4., a.y + a.h - 6., 9., &brief(low), MID);
     }
     d.clip(a.x, a.y, a.w, a.h);
-    d.rect(a.x, a.y, a.w, a.h, 0., 0x0A0A0B);
+    d.rect(a.x, a.y, a.w, a.h, 0., VOID);
     let end = f.x(roll.ticks() as f64).min(a.x + a.w);
-    d.rect(a.x, a.y, end - a.x, a.h, 0., 0x17171A);
+    d.rect(a.x, a.y, end - a.x, a.h, 0., LANE);
     each_line(roll, f, |tick, x| {
         if tick.is_multiple_of(PPQ) {
             d.rect(x, a.y, 1., a.h, 0., mix(line_ink(tick), WELL, 0.35));
@@ -491,12 +486,12 @@ fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
         let n = roll.shown(i);
         let (x, w) = f.bar(&n);
         let (l, r) = (d.px(x), d.px(x + w));
-        d.rect(l, a.y, r - l, a.h, 0., mix(0x17171A, c, 0.14));
-        d.rect(l, a.y, ux, a.h, 0., mix(0x17171A, c, 0.5));
-        d.rect(r - ux, a.y, ux, a.h, 0., mix(0x17171A, c, 0.3));
+        d.rect(l, a.y, r - l, a.h, 0., mix(LANE, c, 0.14));
+        d.rect(l, a.y, ux, a.h, 0., mix(LANE, c, 0.5));
+        d.rect(r - ux, a.y, ux, a.h, 0., mix(LANE, c, 0.3));
     }
     let rest = d.py(roll.feel_y(&a, lane.rest()));
-    d.rect(a.x, rest, end - a.x, uy, 0., 0x4A4A52);
+    d.rect(a.x, rest, end - a.x, uy, 0., LINE_BEAT_ROLL);
     playhead(d, roll, f, a, playing);
     if shown.is_empty() {
         let middle = a.x + a.w / 2.;
@@ -518,7 +513,7 @@ fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
         let mut from = ends[0];
         let way = points.iter().map(|p| place(*p)).chain([ends[1]]);
         for to in way {
-            d.line(from.0, from.1, to.0, to.1, 1.5, mix(c, 0xFFFFFF, 0.45));
+            d.line(from.0, from.1, to.0, to.1, 1.5, mix(c, LIFT, 0.45));
             from = to;
         }
         // Crowded points of a recording stay a line until there is room.
@@ -578,7 +573,7 @@ fn note(d: &mut Draw<'_>, f: &Frame, n: &Note, c: u32, drums: bool, on: bool, zo
     let h = (d.py(y + f.row) - uy - top).max(2. * uy);
     let mut face = note_face(c, n.velocity);
     if zone.is_some() {
-        face = mix(face, 0xFFFFFF, 0.16);
+        face = mix(face, LIFT, 0.16);
     }
     let marked = !n.ops.is_default();
     if w < 6. || h < 6. {
@@ -588,7 +583,7 @@ fn note(d: &mut Draw<'_>, f: &Frame, n: &Note, c: u32, drums: bool, on: bool, zo
         }
         return;
     }
-    let rim = mix(face, 0xFFFFFF, 0.34);
+    let rim = mix(face, LIFT, 0.34);
     if n.ops.mute {
         // A muted note is an empty frame.
         face = mix(WELL, face, 0.14);
@@ -612,7 +607,7 @@ fn note(d: &mut Draw<'_>, f: &Frame, n: &Note, c: u32, drums: bool, on: bool, zo
     d.rect(left + edge.0, top + edge.1, iw, ih, 0., face);
     if drums {
         // A drum's attack matters more than its length.
-        d.rect(left, top, 3. * ux, h, 0., mix(face, 0xFFFFFF, 0.7));
+        d.rect(left, top, 3. * ux, h, 0., mix(face, LIFT, 0.7));
     }
     if zone.is_some() && w >= 14. {
         let grip = (h - 6.).max(3.);
@@ -670,15 +665,15 @@ fn velocities(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
         d.text(14., a.y + 22., 11., &n.velocity.to_string(), TEXT);
     }
     d.clip(a.x, a.y, a.w, a.h);
-    d.rect(a.x, a.y, a.w, a.h, 0., 0x0A0A0B);
+    d.rect(a.x, a.y, a.w, a.h, 0., VOID);
     let end = f.x(roll.ticks() as f64).min(a.x + a.w);
-    d.rect(a.x, a.y, end - a.x, a.h, 0., 0x17171A);
+    d.rect(a.x, a.y, end - a.x, a.h, 0., LANE);
     each_line(roll, f, |tick, x| {
         if tick.is_multiple_of(PPQ) {
             d.rect(x, a.y, 1., a.h, 0., mix(line_ink(tick), WELL, 0.35));
         }
     });
-    d.rect(a.x, a.y + a.h - level(&a, 64), end - a.x, 1., 0., 0x2E2E33);
+    d.rect(a.x, a.y + a.h - level(&a, 64), end - a.x, 1., 0., NOTCH);
     playhead(d, roll, f, a, playing);
     let base = d.py(a.y + a.h);
     let bar = |d: &Draw<'_>, n: &Note| {
@@ -719,7 +714,7 @@ fn velocities(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
             if on {
                 flag(d, (x, top));
             } else {
-                let ink = mix(note_face(c, n.velocity), 0xFFFFFF, 0.3);
+                let ink = mix(note_face(c, n.velocity), LIFT, 0.3);
                 d.rect(x, top, 6. * ux, 3. * uy, 0., ink);
             }
         }
@@ -803,19 +798,19 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
         let lit = sounding == Some(key);
         let mut face = match (root == Some(key as u8), drums, sharp) {
             (true, ..) => c,
-            (_, true, _) => 0x2E2E33,
-            (_, _, true) => 0x3A3A3F,
-            _ => 0xD6D6D3,
+            (_, true, _) => DRUM_KEY,
+            (_, _, true) => BLACK_KEY,
+            _ => WHITE_KEY,
         };
         if lit {
-            face = mix(c, 0xFFFFFF, 0.35);
+            face = mix(c, LIFT, 0.35);
         } else if pointed == Some(key) {
             face = mix(face, c, 0.45);
         }
         if sharp && !drums {
             // A black key is short, with the white keys' joint behind its tip.
-            d.rect(12., top, w, h, 0., 0xB9B9B6);
-            d.rect(12. + w * 0.62, top + h / 2., w * 0.38, uy, 0., 0x55555A);
+            d.rect(12., top, w, h, 0., WHITE_KEY_LOW);
+            d.rect(12. + w * 0.62, top + h / 2., w * 0.38, uy, 0., KEY_JOINT);
             d.rect(12., top, w * 0.62, h, 0., face);
         } else {
             d.rect(12., top, w, h, 0., face);
@@ -846,7 +841,7 @@ fn heading(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
     d.text(14., a.y + a.h / 2., 10., "Bar", MID);
     d.clip(a.x, a.y, a.w, a.h);
     let hot = heat(v, Action::Roll(Part::Ruler));
-    d.rect(a.x, a.y, a.w, a.h, 0., mix(PANEL, 0xFFFFFF, hot * 0.06));
+    d.rect(a.x, a.y, a.w, a.h, 0., mix(PANEL, LIFT, hot * 0.06));
     let per = a.w as f64 / f.span;
     // Number bars, thinned when they crowd, and beats when there is room.
     let mut step = if PPQ as f64 * per >= 42. { PPQ } else { BAR };
@@ -876,7 +871,7 @@ fn heading(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
         let y = d.py(a.y + a.h) - 3. * uy;
         d.rect(l, y, r - l, 3. * uy, 0., mix(PANEL, c, 0.75));
         for x in [l, r - 3. * ux] {
-            d.rect(x, y - 4. * uy, 3. * ux, 7. * uy, 0., mix(c, 0xFFFFFF, 0.3));
+            d.rect(x, y - 4. * uy, 3. * ux, 7. * uy, 0., mix(c, LIFT, 0.3));
         }
     }
     let end = f.x(roll.ticks() as f64);
@@ -1007,7 +1002,7 @@ fn pane(
     let right = x + half + gap;
     let mut control = |k: Key, x: f32, row: f32, label: &str, on: bool| {
         let (a, y) = (Action::Roll(Part::Do(k)), foot + row * (kh + gap));
-        key(d, x, y, half, kh, on, 0x4A1F1B, heat(v, a));
+        key(d, x, y, half, kh, on, LIT, heat(v, a));
         let label = fit(d, label, 11., half - 8.);
         let ink = if on { HOT } else { TEXT };
         d.center(x + half / 2., y + kh / 2., 11., &label, ink);
