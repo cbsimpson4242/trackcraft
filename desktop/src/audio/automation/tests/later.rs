@@ -34,8 +34,15 @@ fn keys(patch: Patch, notes: Part) -> Result<Session> {
             ops: Default::default(),
         })
         .collect();
+    let mut samples = vec![];
+    if patch.kind == instruments::Kind::Sampler {
+        let tone: Vec<f32> = (0..60_000)
+            .map(|i| ((i / 2) as f32 * 0.03).sin() * 0.4)
+            .collect();
+        samples = vec![session::bank::keep(&tone)?];
+    }
     seq.play_with(patch);
-    let mut t = session::sequence::instrument_track("Keys".into(), seq, 0, vec![])?;
+    let mut t = session::sequence::instrument_track("Keys".into(), seq, 0, samples)?;
     t.lane.volume = 1.;
     Ok(Session {
         master: 1.,
@@ -197,14 +204,22 @@ fn a_sound_moves_pitch_filter_and_level_of_voices_on_every_frame() -> Result<()>
     assert!(worst < 0.01, "{worst}");
     // Every instrument follows, and none the way it does with a slow one: a
     // tone that comes round in exactly 16 frames looks the same at every tick.
-    for kind in [I::Polysynth, I::Wavetable, I::Fm, I::Phase, I::Organ] {
+    for kind in I::ALL {
         let mut targets = vec![tune.clone(), level.clone(), Param::Voice(Place::Pan)];
-        if kind != I::Organ {
+        if !matches!(kind, I::Organ | I::Drums) {
             targets.push(cutoff(kind));
         }
         for to in targets {
             let build = |amount: f32| -> Result<Vec<f32>> {
-                let p = instruments::factory(kind).swap_remove(0);
+                let mut p = match kind {
+                    I::Sampler => Patch::new(kind),
+                    _ => instruments::factory(kind).swap_remove(0),
+                };
+                if kind == I::Sampler {
+                    p.zones = instruments::zones::map(&[("a A2".into(), 30_000)]);
+                    p.zones[0].repeat = Some((8_000, 21_000));
+                }
+                let part = [(0, if kind == I::Drums { 36 } else { 57 }, 900, 100)];
                 let mut s = keys(p, &part)?;
                 let mut t = session::create("Tone".into(), |w| {
                     for i in 0..60_000u32 {
@@ -227,7 +242,7 @@ fn a_sound_moves_pitch_filter_and_level_of_voices_on_every_frame() -> Result<()>
             };
             let (still, moved) = (build(0.)?, build(0.2)?);
             assert!(moved.iter().all(|x| x.is_finite()));
-            let far = apart(&still[4000..30_000], &moved[4000..30_000]);
+            let far = apart(&still[2000..30_000], &moved[2000..30_000]);
             assert!(far > 1e-3, "{kind:?} {to:?}: {far}");
         }
     }

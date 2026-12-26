@@ -544,3 +544,96 @@ fn the_speed_of_a_key_that_comes_up_is_heard() -> Result<()> {
     assert!(one > none * 0.1 && one < none * 0.9, "{none} {one} {both}");
     Ok(())
 }
+
+/// Notes from a keyboard have a channel, a count and a place in their chord,
+/// and hear the knobs of the project.
+#[test]
+fn channels_counts_and_the_projects_knobs_reach_notes_that_are_played() -> Result<()> {
+    use crate::audio::{
+        automation::{Owner, Param, Place},
+        modulation::{all_mut, assign, Home, Kind as Mover, Modulator},
+    };
+    let mut seq = Sequence::new(120, 1);
+    seq.play_with(Patch::new(Kind::Polysynth));
+    let t = instrument_track("Keys".into(), seq, 0, vec![])?;
+    let build = |m: Option<Modulator>, output: u8| -> Result<session::Track> {
+        let mut s = Session {
+            tracks: vec![t.clone()],
+            ..Session::default()
+        };
+        if let Some(m) = m {
+            let id = all_mut(&mut s, Owner::Track(0)).unwrap().add(m)?;
+            let to = Param::Voice(Place::Gain);
+            assign(&mut s, Owner::Track(0), id, output, &to, -0.5)?;
+        }
+        Ok(s.tracks.remove(0))
+    };
+    // One key after another, each on a channel of its own, all of them held.
+    let hear = |t: &session::Track, knob: f32, only: Option<u8>| -> Result<Vec<Frame>> {
+        let (mut cue, mut keys) = Cue::pair(RATE);
+        let mut globals = session::globals::Globals::default();
+        globals.knob_mut(3).unwrap().value = knob;
+        cue.turn(&globals);
+        assert!(cue.voice(Some(t), 1.)?);
+        let mut out = vec![];
+        for block in 0..80 {
+            let key = |n: u8| On {
+                channel: n + 4,
+                key: 48 + 7 * n,
+                velocity: 100,
+            };
+            if block % 20 == 10 {
+                let n = (block / 20) as u8;
+                if only.is_none_or(|x| x == n) {
+                    cue.send(key(n))?;
+                }
+            }
+            let mut buf = [[0f32; 2]; 256];
+            let count = allocations(|| {
+                keys.drain();
+                buf.iter_mut().for_each(|y| *y = keys.frame());
+            });
+            assert_eq!(count, 0);
+            out.extend(buf);
+        }
+        Ok(out)
+    };
+    let plain = build(None, 0)?;
+    let loud = |out: &[Frame], n: usize| power(&out[(n * 20 + 12) * 256..(n * 20 + 28) * 256]);
+    let new = |k, set: &[(&str, f32)]| Some(Modulator::new(k, Home::Instrument).with(set));
+    // The third note falls silent: by its channel, its count and its place.
+    let steps = [
+        ("Steps", 3.),
+        ("Values", 1.),
+        ("Step 1", 0.),
+        ("Step 2", 0.),
+    ];
+    let more = [("Step 3", 1.), ("Step 4", 0.)];
+    let count = Modulator::new(Mover::Count, Home::Instrument).with(&steps);
+    for (m, output) in [
+        (new(Mover::Channel, &[]), 1 + 6),
+        (Some(count.with(&more)), 0),
+        (new(Mover::Voice, &[]), 1 + 2),
+    ] {
+        let kind = m.as_ref().map(|m| m.kind);
+        let out = hear(&build(m, output)?, 0., None)?;
+        // What is left are the other three.
+        let mut rest = vec![[0f32; 2]; out.len()];
+        for n in [0, 1, 3] {
+            for (y, x) in rest.iter_mut().zip(hear(&plain, 0., Some(n))?) {
+                (y[0], y[1]) = (y[0] + x[0], y[1] + x[1]);
+            }
+        }
+        assert!(
+            apart(&out, &rest) < 2e-3,
+            "{kind:?}: {}",
+            apart(&out, &rest)
+        );
+        assert!(loud(&out, 1) > 0.1);
+    }
+    // All the way up, the knob of the project silences everything.
+    let knob = build(new(Mover::Global, &[("Knob", 3.), ("Smooth", 0.1)]), 0)?;
+    let (up, down) = (hear(&knob, 1., None)?, hear(&knob, 0., None)?);
+    assert!(loud(&up, 1) < 1e-3 && loud(&down, 1) > 0.1);
+    Ok(())
+}
