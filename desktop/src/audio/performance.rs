@@ -228,7 +228,7 @@ impl Playback {
         rate: u32,
         buffer: usize,
     ) -> Result<(Self, Speaker)> {
-        Self::prime(s, start, cycle, rate, buffer, None)
+        Self::prime(s, start, cycle, rate, buffer, None, Default::default())
     }
     fn command(&self, c: Command) -> Result<()> {
         ensure!(!self.done(), "Playback has stopped");
@@ -304,6 +304,7 @@ impl Playback {
         self.install(track, new, bank)
     }
     /// The same with one slot that plays from a recording in progress.
+    #[allow(dead_code)] // Skia Studio records to another kind of file.
     pub fn bank_take(
         &self,
         track: usize,
@@ -316,6 +317,22 @@ impl Playback {
         let clip = t.lane.slot(slot).context("Empty slot")?;
         let mut bank = Bank::new(track, Some(t), t, s)?;
         bank.take = Some(Take::open(path, slot, clip.offset, skip)?);
+        self.install(track, t, bank)
+    }
+    /// The same for a recording that is a scratch file of its own.
+    #[allow(dead_code)] // Classic writes another kind.
+    pub fn bank_tape(
+        &self,
+        track: usize,
+        t: &session::Track,
+        slot: usize,
+        tape: &session::takes::Tape,
+        skip: i64,
+        s: &Session,
+    ) -> Result<()> {
+        let clip = t.lane.slot(slot).context("Empty slot")?;
+        let mut bank = Bank::new(track, Some(t), t, s)?;
+        bank.take = Some(Take::raw(tape.file()?, slot, clip.offset, skip));
         self.install(track, t, bank)
     }
     fn install(&self, track: usize, t: &session::Track, bank: Bank) -> Result<()> {
@@ -337,8 +354,7 @@ impl Playback {
     /// Frames played, counting on over loops and past the arrangement's end.
     /// Starts at the frame where playback began.
     pub fn performed(&self) -> u64 {
-        let at = self.start + elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
-        self.limited(at)
+        self.limited(self.begun())
     }
     pub(super) fn limited(&self, at: u64) -> u64 {
         if self.cycle {
@@ -360,6 +376,7 @@ impl Playback {
             sections: self.sections.clone().into(),
             rate: self.rate,
             start: self.start,
+            intro: self.intro,
             end: self.end,
             lap: self.lap(),
         }
@@ -379,6 +396,7 @@ pub struct Clock {
     pub sections: Arc<[Section]>,
     rate: u32,
     pub start: u64,
+    intro: u64,
     pub end: u64,
     pub lap: Option<Lap>,
 }
@@ -388,7 +406,15 @@ impl Clock {
     pub fn read(&self) -> Option<(f64, std::time::Instant)> {
         let (frames, at) = self.stats.pulse.read()?;
         let frames = frames as f64 * RATE as f64 / self.rate as f64;
-        Some((self.start as f64 + frames, at))
+        // Before the start during a count-in.
+        Some((self.start as f64 + frames - self.intro as f64, at))
+    }
+    /// The same at some moment near now, also before the start.
+    pub fn count_at(&self, at: std::time::Instant) -> Option<f64> {
+        let (frame, then) = self.read()?;
+        let ahead = at.saturating_duration_since(then).as_secs_f64();
+        let behind = then.saturating_duration_since(at).as_secs_f64();
+        Some(frame + (ahead.min(0.25) - behind) * RATE as f64)
     }
     /// The performance frame at some moment near now.
     pub fn frame_at(&self, at: std::time::Instant) -> Option<f64> {
@@ -832,6 +858,10 @@ impl Source {
                 dst,
             )?;
             at = to;
+        }
+        if let Some(feed) = &self.feed {
+            let all = dst.iter_mut().zip(feed.as_flattened());
+            all.for_each(|(y, x)| *y += x);
         }
         if let Some(notes) = &mut self.notes {
             notes.finish(end + shift);

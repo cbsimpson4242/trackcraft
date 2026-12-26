@@ -75,6 +75,8 @@ pub mod resample;
 pub mod routing;
 pub mod sound;
 mod stems;
+#[allow(dead_code)] // Classic records onto new tracks only.
+pub mod takes;
 pub use deck::Launch;
 pub use performance::automation as curve_value;
 use resample::{elapsed, Resampler, RATES};
@@ -111,6 +113,8 @@ struct Source {
     duck: bool,
     reel: deck::Reel,
     clips: Vec<session::Clip>,
+    /// Sound from outside that is heard in place of clips, for the monitor.
+    feed: Option<Box<[Frame; BLOCK]>>,
 }
 
 impl Source {
@@ -474,6 +478,7 @@ impl Graph {
                 told: None,
                 reel: deck::Reel::new(media, live),
                 clips: lane.clips.clone(),
+                feed: None,
             });
         }
         let p = Project {
@@ -626,6 +631,8 @@ struct Stats {
     underruns: AtomicU64,
     /// A take has reached the longest file it can be kept in.
     full: AtomicBool,
+    /// Device frames between a callback and the sound, as the device tells.
+    late: AtomicU32,
 }
 impl Stats {
     fn advance(&self, n: usize, peak: f32) {
@@ -668,6 +675,22 @@ fn speed(rate: u32) -> usize {
     (rate / RATES[0]).max(1) as usize
 }
 fn find(input: bool, config: &AudioConfig) -> Result<(Device, Vec<SupportedStreamConfigRange>)> {
+    let (d, mut options) = find_any(input, config)?;
+    let split = config.channels;
+    options.retain(|r| {
+        if input && split > 0 {
+            r.channels() == split && split <= 16
+        } else {
+            r.channels() == 2 || (input && r.channels() == 1)
+        }
+    });
+    Ok((d, options))
+}
+/// The chosen device and all it offers that can be used.
+fn find_any(
+    input: bool,
+    config: &AudioConfig,
+) -> Result<(Device, Vec<SupportedStreamConfigRange>)> {
     let host = cpal::default_host();
     let name = if input { &config.input } else { &config.output };
     let d = if let Some(name) = name {
@@ -687,18 +710,13 @@ fn find(input: bool, config: &AudioConfig) -> Result<(Device, Vec<SupportedStrea
         host.default_output_device()
     }
     .context("No default audio device")?;
-    let split = config.channels;
     let mut options: Vec<_> = if input {
         d.supported_input_configs()?.collect()
     } else {
         d.supported_output_configs()?.collect()
     };
     options.retain(|r| {
-        (if input && split > 0 {
-            r.channels() == split && split <= 16
-        } else {
-            r.channels() == 2 || (input && r.channels() == 1)
-        }) && matches!(
+        matches!(
             r.sample_format(),
             SampleFormat::F32 | SampleFormat::I16 | SampleFormat::I32
         )
@@ -762,6 +780,15 @@ impl Offer {
 fn device(input: bool, config: &AudioConfig) -> Result<(Device, StreamConfig, SampleFormat)> {
     let (d, options) = find(input, config)?;
     let (rate, range) = negotiate(input, &options, config.rate)?;
+    let (stream, format) = settle(range, rate, config);
+    Ok((d, stream, format))
+}
+/// How a stream is opened at a rate that was agreed on.
+fn settle(
+    range: &SupportedStreamConfigRange,
+    rate: u32,
+    config: &AudioConfig,
+) -> (StreamConfig, SampleFormat) {
     let mut stream = range.with_sample_rate(cpal::SampleRate(rate)).config();
     if let cpal::SupportedBufferSize::Range { min, max } = *range.buffer_size() {
         let frames = if config.buffer == 0 {
@@ -771,7 +798,7 @@ fn device(input: bool, config: &AudioConfig) -> Result<(Device, StreamConfig, Sa
         };
         stream.buffer_size = cpal::BufferSize::Fixed((frames * speed(rate) as u32).clamp(min, max));
     }
-    Ok((d, stream, range.sample_format()))
+    (stream, range.sample_format())
 }
 
 /// The output callback's state. Everything it uses was allocated beforehand.
@@ -852,9 +879,17 @@ impl Speaker {
         c: &StreamConfig,
     ) -> Result<Stream> {
         let error = self.stats.clone();
+        let rate = c.sample_rate.0 as f64;
         Ok(d.build_output_stream(
             c,
-            move |data: &mut [T], _| self.fill(data),
+            move |data: &mut [T], info| {
+                let t = info.timestamp();
+                if let Some(late) = t.playback.duration_since(&t.callback) {
+                    let late = (late.as_secs_f64() * rate).round() as u32;
+                    self.stats.late.store(late, Relaxed);
+                }
+                self.fill(data)
+            },
             move |_| error.failed.store(true, Relaxed),
             None,
         )?)
@@ -873,6 +908,8 @@ enum Update {
     Sound(routing::Place, Vec<(u16, usize, f32)>),
     Watch(routing::Watched),
     Click(bool),
+    /// Record these parts of the mix from the next block on, or none.
+    Taps(Vec<takes::Tap>),
 }
 pub struct Playback {
     /// Device rate. `stats` counts frames of it.
@@ -893,6 +930,8 @@ pub struct Playback {
     changes: mpsc::Sender<Update>,
     start: u64,
     end: u64,
+    /// Timeline frames of the count-in before `start`.
+    intro: u64,
     cycle: bool,
     /// What repeats while `cycle` is set.
     range: (u64, u64),
@@ -912,12 +951,24 @@ impl Playback {
         config: &AudioConfig,
         opening: performance::Opening,
     ) -> Result<Self> {
+        Self::rolling(s, start, cycle, config, opening, Default::default())
+    }
+    /// The same with what a recording needs.
+    pub fn rolling(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        config: &AudioConfig,
+        opening: performance::Opening,
+        roll: takes::Roll,
+    ) -> Result<Self> {
         let (d, c, format) = device(false, config)?;
         let buffer = match c.buffer_size {
             cpal::BufferSize::Fixed(n) => n as usize,
             cpal::BufferSize::Default => 0,
         };
-        let (mut p, speaker) = Self::prime(s, start, cycle, c.sample_rate.0, buffer, opening)?;
+        let (mut p, speaker) =
+            Self::prime(s, start, cycle, c.sample_rate.0, buffer, opening, roll)?;
         // ALSA can invoke the callback during construction, before play().
         p.stream = Some(speaker.open(&d, &c, format)?);
         p.stream.as_ref().unwrap().play()?;
@@ -931,7 +982,14 @@ impl Playback {
         rate: u32,
         buffer: usize,
         opening: performance::Opening,
+        roll: takes::Roll,
     ) -> Result<(Self, Speaker)> {
+        let first = if cycle && start >= s.cycle_range().1 {
+            s.cycle_range().0
+        } else {
+            start
+        };
+        let takes::Roll { intro, mut taps } = roll;
         let mut graph = Graph::new(s, start, cycle)?;
         let lead = graph.lead();
         let clock = std::time::SystemTime::UNIX_EPOCH.elapsed();
@@ -963,6 +1021,9 @@ impl Playback {
             let mut buf = [[0.; 2]; BLOCK];
             let mut startup = Some(ready);
             let mut watched = routing::Watched::new();
+            // Performance frame of the next one that is handed on, and what is
+            // left of the count-in.
+            let (mut made, mut counting) = (first, intro);
             while !tx.is_abandoned() && !shared.halted.load(Relaxed) {
                 if tx.slots() < room {
                     thread::sleep(Duration::from_millis(1));
@@ -993,6 +1054,7 @@ impl Playback {
                             watched = all;
                         }
                         Update::Click(on) => click.on = on,
+                        Update::Taps(new) => taps = new,
                         Update::Replace(mut replacement, media) => {
                             let frame = graph.cursor.position();
                             // The last moments of a song are left as they are.
@@ -1018,12 +1080,24 @@ impl Playback {
                         }
                     }
                 }
-                let began = graph.now;
-                let n = graph.block(&mut buf)?;
+                let count = counting > 0;
+                let n = if count {
+                    click.count(made, counting, &mut buf)
+                } else {
+                    graph.block(&mut buf)?
+                };
                 shared.publish(&graph, &news, &tell);
                 shared.collect(&mut graph);
-                click.add(began, &mut buf[..n]);
-                if n > 0 {
+                if count {
+                    counting -= n as u64;
+                } else {
+                    for tap in &mut taps {
+                        tap.hear(&graph, made, &buf[..n]);
+                    }
+                    click.add(made, &mut buf[..n]);
+                    made += n as u64;
+                }
+                if n > 0 && !count {
                     for (i, peak) in meters.iter().enumerate() {
                         peak.fetch_max(graph.track_peak(i).to_bits(), Relaxed);
                     }
@@ -1039,7 +1113,7 @@ impl Playback {
                             }
                         }
                         // The filter still holds the last moments of the song.
-                        if n < BLOCK {
+                        if n < BLOCK && !count {
                             while let Some(frame) = convert.flush() {
                                 while tx.is_full() && !tx.is_abandoned() {
                                     thread::sleep(Duration::from_millis(1));
@@ -1059,7 +1133,7 @@ impl Playback {
                         let _ = r.send(());
                     }
                 }
-                if n < BLOCK {
+                if n < BLOCK && !count {
                     break;
                 }
             }
@@ -1087,12 +1161,9 @@ impl Playback {
             stats,
             worker: Some(worker),
             changes,
-            start: if cycle && start >= s.cycle_range().1 {
-                s.cycle_range().0
-            } else {
-                start
-            },
+            start: first,
             end: s.end(),
+            intro,
             cycle,
             range: s.cycle_range(),
             lead: lead.into(),
@@ -1168,7 +1239,7 @@ impl Playback {
     /// The timeline frame at the device. Conversion adds nothing to it: the
     /// queue is filled ahead and its frames are centred on their own instant.
     pub fn position(&self) -> u64 {
-        let at = self.start + elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
+        let at = self.begun();
         if self.cycle {
             let (from, to) = self.range;
             if at < to {
@@ -1179,6 +1250,28 @@ impl Playback {
         } else {
             self.limited(at)
         }
+    }
+    /// Performance frames that have been played, from where it began.
+    fn begun(&self) -> u64 {
+        let played = elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
+        self.start + played.saturating_sub(self.intro)
+    }
+    /// Timeline frames of the count-in that are still to come.
+    #[allow(dead_code)]
+    pub fn counting(&self) -> u64 {
+        let played = elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
+        self.intro.saturating_sub(played)
+    }
+    /// Timeline frames between a frame leaving the program and being heard, as
+    /// the device tells.
+    #[allow(dead_code)]
+    pub fn latency(&self) -> f64 {
+        self.stats.late.load(Relaxed) as f64 * RATE as f64 / self.rate as f64
+    }
+    /// Record parts of the mix from the next block on, or stop doing so.
+    #[allow(dead_code)]
+    pub fn record_from(&self, taps: Vec<takes::Tap>) {
+        let _ = self.changes.send(Update::Taps(taps));
     }
     pub fn done(&self) -> bool {
         self.stats.finished.load(Relaxed) || self.stats.failed.load(Relaxed)

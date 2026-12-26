@@ -21,11 +21,60 @@ impl Playback {
         rate: u32,
         opening: performance::Opening,
     ) -> Result<(Self, Output)> {
-        let (p, speaker) = Self::prime(s, start, cycle, rate, 512, opening)?;
+        Self::simulated_roll(s, start, cycle, rate, opening, Default::default())
+    }
+    pub fn simulated_roll(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        rate: u32,
+        opening: performance::Opening,
+        roll: takes::Roll,
+    ) -> Result<(Self, Output)> {
+        let (p, speaker) = Self::prime(s, start, cycle, rate, 512, opening, roll)?;
         Ok((p, Output(speaker)))
     }
 }
+/// The input callback of a line.
+pub struct Mouth(takes::Ear);
+impl takes::Line {
+    pub fn simulated(rate: u32, channels: usize) -> (Self, Mouth) {
+        let (line, ear) = Self::new(rate, channels);
+        (line, Mouth(ear))
+    }
+}
+impl Mouth {
+    /// One callback with interleaved samples at some moment. `late` is how many
+    /// frames before the end of the block its last one was heard.
+    pub fn hear(&mut self, data: &[f32], channels: usize, late: u64, at: Instant) {
+        self.0
+            .hear(data, Some(late + (data.len() / channels) as u64));
+        let total = self.0.stats.frames.load(Relaxed);
+        self.0.stats.pulse.set(total, at);
+    }
+}
 impl Output {
+    /// What the device tells about its delay, in its own frames.
+    pub fn delay(&self, late: u32) {
+        self.0.stats.late.store(late, Relaxed);
+    }
+    pub(super) fn of(speaker: Speaker) -> Self {
+        Self(speaker)
+    }
+    /// Wait for so many frames.
+    pub fn waits(&self, frames: usize) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.0.rx.slots() < frames && !self.0.rx.is_abandoned() {
+            assert!(Instant::now() < deadline, "the queue never filled");
+            thread::yield_now();
+        }
+    }
+    /// One callback with both channels, whatever is there.
+    pub fn frames(&mut self, frames: usize) -> Vec<Frame> {
+        let mut data = vec![0f32; frames * 2];
+        self.0.fill(&mut data);
+        data.as_chunks::<2>().0.to_vec()
+    }
     /// Wait until the renderer has nothing left to do.
     pub fn settle(&self) {
         let deadline = Instant::now() + Duration::from_secs(20);

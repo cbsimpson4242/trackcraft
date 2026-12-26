@@ -39,6 +39,33 @@ impl Click {
             (n as u64).is_multiple_of(s.meter.max(1) as u64),
         )
     }
+    /// The beats before frame `start`, with `left` frames to go. Always heard.
+    pub fn count(&self, start: u64, left: u64, out: &mut [Frame]) -> usize {
+        let n = (out.len() as u64).min(left) as usize;
+        let frame = self.lap.map_or(start, |lap| lap.timeline(start));
+        let i = self.sections.partition_point(|s| s.frame <= frame).max(1) - 1;
+        let s = &self.sections[i];
+        let length = RATE as f64 * 60. / s.bpm as f64;
+        for (i, y) in out[..n].iter_mut().enumerate() {
+            let left = left - i as u64;
+            // Whole beats to go, and the frames since the last of them.
+            let beats = (left as f64 / length - 1e-9).ceil();
+            let since = ((beats * length).round() as u64).saturating_sub(left);
+            let first = (beats as u64).is_multiple_of(s.meter.max(1) as u64);
+            *y = [Self::sound(since, first); 2];
+        }
+        n
+    }
+    fn sound(since: u64, first: bool) -> f32 {
+        if since >= LEN {
+            return 0.;
+        }
+        let t = since as f64 / RATE as f64;
+        let hertz = if first { HIGH } else { LOW };
+        let fade = (1. - since as f64 / LEN as f64).powi(2);
+        let level = if first { 0.35 } else { 0.22 };
+        ((t * hertz * std::f64::consts::TAU).sin() * fade * level) as f32
+    }
     /// `at` is the performance frame of the first one.
     pub fn add(&self, at: u64, out: &mut [Frame]) {
         if !self.on {
@@ -48,15 +75,9 @@ impl Click {
             let at = at + i as u64;
             let frame = self.lap.map_or(at, |lap| lap.timeline(at));
             let (since, first) = self.beat(frame);
-            if since < LEN {
-                let t = since as f64 / RATE as f64;
-                let hertz = if first { HIGH } else { LOW };
-                let fade = (1. - since as f64 / LEN as f64).powi(2);
-                let level = if first { 0.35 } else { 0.22 };
-                let x = (t * hertz * std::f64::consts::TAU).sin() * fade * level;
-                y[0] += x as f32;
-                y[1] += x as f32;
-            }
+            let x = Self::sound(since, first);
+            y[0] += x;
+            y[1] += x;
         }
     }
 }
