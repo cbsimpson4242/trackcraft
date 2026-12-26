@@ -15,8 +15,12 @@
 //! Where a clip is joined, it first plays what was struck before in silence.
 use super::*;
 use crate::audio::{
-    automation::{tone, Line, Tone as Setting, Visit, TICK},
+    automation::{tone, tone as tone_of, Line, Tone as Setting, Visit, TICK},
     instruments::{Event, Host, Program, Spot},
+    modulation::{
+        run::Voiced,
+        voices::{Guide, Older, Solo},
+    },
 };
 
 /// Longest span played at once.
@@ -72,10 +76,96 @@ pub(crate) struct Moving {
     /// Settings of the collection instead. They change on ticks of the
     /// performance, wherever a block begins.
     dials: Vec<Dial>,
+    /// The settings are those of an instrument of the collection.
+    collected: bool,
     shift: u64,
     next: Option<u64>,
+    /// Modulators that every voice works out for itself.
+    voiced: Option<Voiced>,
+    /// The same for the older instruments, and their settings as shares of
+    /// their ranges.
+    older: Option<Older>,
+    norms: Box<[[f32; 3]; SPAN]>,
+}
+/// The settings of an older instrument as one of its voices has them, over
+/// the frames that `Moving::begin` was given.
+pub(crate) struct Alone {
+    values: [[f32; 2]; SPAN],
+    rates: [f64; SPAN],
+    start: i64,
+}
+impl Alone {
+    pub fn new() -> Self {
+        Self {
+            values: [[0.; 2]; SPAN],
+            rates: [1.; SPAN],
+            start: 0,
+        }
+    }
+    #[inline(always)]
+    pub fn here(&self, frame: i64) -> ([f32; 2], f64) {
+        let i = (frame - self.start) as usize;
+        (self.values[i], self.rates[i])
+    }
 }
 impl Moving {
+    pub fn older(&self) -> Option<&Older> {
+        self.older.as_ref()
+    }
+    /// Work out the settings of one note for frames `from..to` of a clock that
+    /// is `ahead` of the performance. Takes its attack where it is struck, and
+    /// its release where its key comes up.
+    #[allow(clippy::too_many_arguments)]
+    pub fn alone(
+        &self,
+        note: &mut Solo,
+        s: &mut Strike,
+        tone: &Tone,
+        (from, to): (u64, u64),
+        ahead: i64,
+        out: &mut Alone,
+    ) {
+        let Some(older) = &self.older else { return };
+        out.start = self.start as i64;
+        let mut clock = s.start.max(from);
+        while clock < to {
+            let frame = clock as i64 - ahead;
+            let (fresh, held) = (note.fresh(), note.holds());
+            let gate = s.gate.saturating_sub(s.start);
+            let goal = older.look(note, frame, clock - s.start, gate);
+            if fresh {
+                note.at = goal;
+                tone.onset_by(s, &goal);
+            }
+            if fresh || held && !note.holds() {
+                tone.gate_by(s, &goal);
+            }
+            // In a straight line up to the end of this tick.
+            let left = TICK as i64 - frame.rem_euclid(TICK as i64);
+            let mut end = (clock + left as u64).min(to);
+            if s.gate > clock {
+                end = end.min(s.gate);
+            }
+            let step: [f32; 5] = std::array::from_fn(|i| (goal[i] - note.at[i]) / left as f32);
+            for clock in clock..end {
+                for (x, d) in note.at.iter_mut().zip(step) {
+                    *x += d;
+                }
+                let i = (clock - from) as usize;
+                let [mix, fm, interval] = self.norms[i];
+                let moved = |t: Setting, norm: f32| {
+                    tone_of(t, (norm + note.at[t as usize]).clamp(0., 1.)) as f32
+                };
+                out.values[i] = [
+                    moved(Setting::SecondSine, mix),
+                    moved(Setting::PhaseMod, fm) * 100.,
+                ];
+                let interval = (interval + goal[Setting::Interval as usize]).clamp(0., 1.);
+                out.rates[i] = (tone_of(Setting::Interval, interval) / 12.).exp2();
+            }
+            clock = end;
+        }
+    }
     /// Longest release a curve can ask for, in frames.
     pub const RELEASE: u64 = RATE as u64 * 5;
     pub fn new(tones: [Line; 5]) -> Self {
@@ -85,9 +175,27 @@ impl Moving {
             rates: [1.; SPAN],
             start: 0,
             dials: vec![],
+            collected: false,
             shift: 0,
             next: None,
+            voiced: None,
+            older: None,
+            norms: Box::new([[0.; 3]; SPAN]),
         }
+    }
+    pub(crate) fn sway(&mut self, voiced: Option<Voiced>) {
+        let older = voiced.as_ref().filter(|_| !self.collected);
+        self.older = older.and_then(Older::new);
+        self.voiced = voiced;
+    }
+    /// What a host of the collection needs for its voices. Its clock is this
+    /// much ahead of the performance.
+    pub(crate) fn guide(&self, program: &Program, ahead: i64) -> Option<Box<Guide>> {
+        Guide::new(self.voiced.as_ref()?, program, ahead)
+    }
+    /// Whether voices would still move the same way with it.
+    pub(crate) fn serves(&self, guide: &Guide) -> bool {
+        self.voiced.as_ref().is_some_and(|v| guide.serves(v))
     }
     /// For an instrument of the collection.
     pub fn dials(lines: Vec<(Line, Spot)>) -> Self {
@@ -105,6 +213,7 @@ impl Moving {
             values: [0.; SPAN / TICK as usize + 2],
             now: 0.,
         };
+        out.collected = true;
         out.dials = lines.into_iter().map(dial).collect();
         out
     }
@@ -112,7 +221,7 @@ impl Moving {
         self.dials.iter().map(|d| d.spot).collect()
     }
     pub fn visit(&mut self, f: Visit) {
-        if self.dials.is_empty() {
+        if !self.collected {
             self.tones.iter_mut().for_each(f);
         } else {
             self.dials.iter_mut().for_each(|d| f(&mut d.line));
@@ -151,27 +260,35 @@ impl Moving {
         let tick = TICK as usize;
         (self.phase() + i) / tick * tick + tick - self.phase()
     }
-    fn plain(&self, t: Setting, frame: i64) -> f32 {
-        tone(t, self.tones[t as usize].aim(frame)) as f32
+    fn plain(&self, t: Setting, (frame, known): (i64, i64), by: &[f32; 5]) -> f32 {
+        let norm = self.tones[t as usize].aim_since(frame, known) + by[t as usize];
+        tone(t, norm.clamp(0., 1.)) as f32
     }
     fn ratio(&self, frame: i64) -> f64 {
         let frame = frame.div_euclid(TICK as i64) * TICK as i64 + TICK as i64 - 1;
         let line = &self.tones[Setting::Interval as usize];
         (tone(Setting::Interval, line.aim(frame)) / 12.).exp2()
     }
-    /// Attack in frames and the decay of drums for a note struck here.
-    pub fn onset(&self, frame: i64) -> (f32, f32) {
-        let attack = frames_of(self.plain(Setting::Attack, frame)).max(48);
-        let stretch = self.plain(Setting::Release, frame) / 40.;
+    /// Attack in frames and the decay of drums for a note struck here, whose
+    /// own modulators move them `by` so much.
+    pub fn onset(&self, frame: i64, by: &[f32; 5]) -> (f32, f32) {
+        let attack = frames_of(self.plain(Setting::Attack, (frame, frame), by)).max(48);
+        let stretch = self.plain(Setting::Release, (frame, frame), by) / 40.;
         (attack as f32, stretch.clamp(0.25, 4.))
     }
-    /// Release in frames for a key that comes up here.
-    pub fn release(&self, frame: i64) -> u64 {
-        frames_of(self.plain(Setting::Release, frame)).max(240)
+    /// Release in frames for a key that comes up here, as far as modulation is
+    /// `known`.
+    pub fn release(&self, frame: i64, known: i64, by: &[f32; 5]) -> u64 {
+        frames_of(self.plain(Setting::Release, (frame, known), by)).max(240)
+    }
+    /// Modulators move these settings, so that they are only known once a
+    /// block is about to be played.
+    pub fn swayed(&self) -> bool {
+        self.tones.iter().any(Line::sways)
     }
     /// The interval moves, so the second oscillator has to be followed.
     pub fn turning(&self) -> bool {
-        !self.tones[Setting::Interval as usize].still()
+        !self.tones[Setting::Interval as usize].still() || self.older.is_some()
     }
     /// Second sine and phase modulation, and the interval's ratio, at one of
     /// the frames given to `begin`.
@@ -184,7 +301,7 @@ impl Moving {
     /// performance is `shift` ahead of.
     pub fn begin(&mut self, start: u64, shift: u64, frames: usize) {
         (self.start, self.shift) = (start, shift);
-        if !self.dials.is_empty() {
+        if self.collected {
             let phase = self.phase();
             let on = self.next == Some(start + shift);
             for d in &mut self.dials {
@@ -204,8 +321,10 @@ impl Moving {
         let mut last = None;
         for i in 0..frames.min(SPAN) {
             let frame = start + i as u64;
-            let [mix, fm] = [Setting::SecondSine, Setting::PhaseMod]
-                .map(|t| tone(t, self.tones[t as usize].at(frame)) as f32);
+            let norms =
+                [Setting::SecondSine, Setting::PhaseMod].map(|t| self.tones[t as usize].at(frame));
+            let mix = tone(Setting::SecondSine, norms[0]) as f32;
+            let fm = tone(Setting::PhaseMod, norms[1]) as f32;
             self.values[i] = [mix, fm * 100.];
             let tick = frame | (TICK - 1);
             let rate = match last {
@@ -217,6 +336,10 @@ impl Moving {
             };
             last = Some((tick, rate));
             self.rates[i] = rate;
+            if self.older.is_some() {
+                let interval = self.tones[Setting::Interval as usize].at(tick);
+                self.norms[i] = [norms[0], norms[1], interval];
+            }
         }
     }
     /// Phase of the second oscillator where a note is first met. `place` is

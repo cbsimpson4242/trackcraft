@@ -18,7 +18,7 @@ use std::{
 
 mod live;
 pub use live::Live;
-pub(crate) use live::{Moving, Second};
+pub(crate) use live::{Alone, Moving, Second};
 
 pub const PPQ: u32 = 480;
 pub const BAR: u32 = PPQ * 4;
@@ -514,6 +514,8 @@ pub(crate) struct Tone<'a> {
     moving: Option<&'a Moving>,
     /// Timeline frame of the frame that notes count from.
     place: i64,
+    /// Settings of the one note that is played.
+    own: Option<&'a Alone>,
 }
 impl<'a> Tone<'a> {
     pub fn new(seq: &'a Sequence, voice: Voice, source: &'a [f32]) -> Self {
@@ -532,12 +534,18 @@ impl<'a> Tone<'a> {
             fm: seq.fm as f32,
             moving: None,
             place: 0,
+            own: None,
         }
     }
     /// Follow these settings along the timeline. Frame zero of the notes is
     /// at timeline frame `place`.
     pub fn moving(mut self, moving: Option<&'a Moving>, place: i64) -> Self {
         (self.moving, self.place) = (moving, place);
+        self
+    }
+    /// Play a note with settings of its own.
+    pub fn alone(mut self, own: &'a Alone) -> Self {
+        self.own = Some(own);
         self
     }
     /// A sampler whose keys play parts of a recording.
@@ -570,15 +578,37 @@ impl<'a> Tone<'a> {
     }
     /// Take the settings of the frame where a note is struck.
     fn onset(&self, s: &mut Strike) {
+        self.onset_by(s, &[0.; 5]);
+    }
+    /// The same for a note that moves them by some shares of their ranges.
+    pub(super) fn onset_by(&self, s: &mut Strike, by: &[f32; 5]) {
         (s.attack, s.stretch) = match self.moving {
-            Some(m) => m.onset(self.place + s.start as i64),
+            Some(m) => m.onset(self.place + s.start as i64, by),
             None => (self.attack, self.stretch),
         };
     }
+    /// Take settings that modulators move again for frames `from..to`, where
+    /// they are known now.
+    pub fn again(&self, s: &mut Strike, from: u64, to: u64) {
+        let struck = (from..to).contains(&s.start);
+        if struck {
+            self.onset(s);
+        }
+        if struck || (from..to).contains(&s.gate) && !s.inside {
+            self.gate(s);
+        }
+    }
     /// Take the settings of the frame where its key comes up.
     fn gate(&self, s: &mut Strike) {
+        self.gate_by(s, &[0.; 5]);
+    }
+    pub(super) fn gate_by(&self, s: &mut Strike, by: &[f32; 5]) {
         s.release = match self.moving {
-            Some(m) if s.gate < u64::MAX => m.release(self.place + s.gate as i64),
+            Some(m) if s.gate < u64::MAX => {
+                // A fade inside the note begins before its key comes up.
+                let known = if s.inside { s.start } else { s.gate };
+                m.release(self.place + s.gate as i64, self.place + known as i64, by)
+            }
             _ => self.release,
         };
         s.stop = self.stop(s);
@@ -657,7 +687,10 @@ impl<'a> Tone<'a> {
         });
         for (at, y) in (from..to).zip(out) {
             let frame = self.place + at as i64;
-            let (values, rate) = m.here(frame);
+            let (values, rate) = match self.own {
+                Some(own) => own.here(frame),
+                None => m.here(frame),
+            };
             if let Some(x) = x.as_mut().filter(|_| at > s.start) {
                 x.turn(frame, rate, || p.time(at - s.start).1 * p.delta);
             }

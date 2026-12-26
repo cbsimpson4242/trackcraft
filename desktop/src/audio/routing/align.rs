@@ -71,7 +71,7 @@ impl Router {
     pub fn line_up(&mut self, sources: &mut [Source], lead: usize) -> Ahead {
         let needs = |s: &Source| Needs {
             listens: s.rack.listens(),
-            tied: s.key.is_some() && s.rack.latency() > 0,
+            tied: s.tied() && s.rack.latency() > 0,
             rack: s.rack.latency(),
             effect: s
                 .host

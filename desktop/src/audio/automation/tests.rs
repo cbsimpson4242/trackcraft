@@ -9,7 +9,9 @@ use std::path::Path;
 use tempfile::tempdir;
 
 mod devices;
+mod modulated;
 mod patches;
+mod voiced;
 
 const LEN: u64 = 6000;
 const HOLD: Shape = Shape::Hold;

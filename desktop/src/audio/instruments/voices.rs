@@ -5,7 +5,13 @@ use super::{
     dsp::{hash, lerp, TICK},
     operators, organ, sampler, Program, Set,
 };
-use crate::session::{notefx::Cue, sequence::Expression};
+use crate::{
+    audio::modulation::{
+        kernel::Struck,
+        voices::{Crew, Guide},
+    },
+    session::{notefx::Cue, sequence::Expression},
+};
 
 /// Most notes an instrument sounds at once.
 pub const MAX_VOICES: usize = 64;
@@ -625,6 +631,8 @@ pub struct Voice {
     /// Level and pan at both ends of this tick.
     level: [f32; 2],
     pan: [f32; 2],
+    /// Pitch, level and place that modulators add, now and a tick ago.
+    whole: [[f32; 3]; 2],
     core: Core,
 }
 impl Voice {
@@ -651,6 +659,7 @@ impl Voice {
             wheels: s.wheels.map(|x| Ramp::new(Curve::flat(x))),
             level: [0.; 2],
             pan: [0.; 2],
+            whole: [[0., 1., 0.]; 2],
             core: Core::new(p, s),
         }
     }
@@ -710,18 +719,19 @@ impl Voice {
         let [a, b, c, gain, pan] = &mut self.lanes;
         let [d, e, f, wheel, side] = &mut self.wheels;
         let bend = p.rules().bend.max(0.);
+        let [now, was] = self.whole;
         let mods = Mods {
-            pitch: self.key.middle() + a.middle() + d.middle() * bend,
+            pitch: self.key.middle() + a.middle() + d.middle() * bend + now[0],
             pressure: (b.middle() + e.middle()).clamp(0., 1.),
             timbre: (c.middle() + f.middle()).clamp(-1., 1.),
             velocity: self.velocity,
             key: self.note,
         };
         let limit = |x: f32| x.clamp(-1., 1.);
-        self.level[0] = gain.now * wheel.now;
-        self.pan[0] = limit(pan.now + side.now);
-        self.level[1] = gain.end() * wheel.end();
-        self.pan[1] = limit(pan.end() + side.end());
+        self.level[0] = gain.now * wheel.now * was[1];
+        self.pan[0] = limit(pan.now + side.now + was[2]);
+        self.level[1] = gain.end() * wheel.end() * now[1];
+        self.pan[1] = limit(pan.end() + side.end() + now[2]);
         core!(self.core, &p.set, x, s => x.look(s, p, &mods));
     }
     /// Add the next frames. `shape` scales single frames, counted from the
@@ -804,6 +814,117 @@ impl Voice {
     }
 }
 
+/// Play one voice whose settings are moved for itself.
+fn guided(
+    v: &mut Voice,
+    slot: usize,
+    crew: &mut Crew,
+    program: &Program,
+    out: &mut [[f32; 2]],
+    shape: Option<Shape>,
+) {
+    let mut at = 0;
+    while at < out.len() && !v.done() {
+        let phase = (v.age % TICK as u64) as usize;
+        let n = (TICK - phase).min(out.len() - at);
+        crew.turn(slot, v.age, at, phase == 0, program);
+        if phase == 0 {
+            let now = crew.whole(slot);
+            v.whole = [now, if v.age == 0 { now } else { v.whole[0] }];
+        }
+        let part = |tag: u32, i: usize| shape.map_or([1.; 2], |s| s(tag, at + i));
+        let part: Shape = &part;
+        let part = shape.is_some().then_some(part);
+        v.render(crew.program(), &mut out[at..at + n], part);
+        at += n;
+    }
+}
+/// What a voice's own modulators hear of an order. Leaves the program where
+/// the voice has its settings.
+fn heard(crew: &mut Crew, slot: usize, v: &Voice, order: &Order, program: &Program) {
+    match *order {
+        Order::Move {
+            key,
+            velocity,
+            strike,
+            ..
+        } => {
+            let key = key as f32;
+            if strike {
+                let seed = hash(v.age as u32, key as u32);
+                let note = Struck {
+                    key,
+                    velocity,
+                    seed,
+                };
+                crew.again(slot, v.age, note);
+            } else {
+                crew.slide(slot, key);
+            }
+        }
+        Order::Release(_) => crew.lift(slot, v.age),
+        _ => {}
+    }
+    crew.turn(slot, v.age, 0, false, program);
+}
+/// A voice that was struck before it is heard, in the state it has at `now`
+/// after these orders.
+fn follow(
+    g: &mut Guide,
+    slot: usize,
+    p: &mut Program,
+    orders: &[(u64, u64, Order)],
+    now: u64,
+    turn: Turn,
+) -> Voice {
+    const STEP: u64 = TICK as u64;
+    let (mut at, Order::Start(start)) = (orders[0].1, &orders[0].2) else {
+        unreachable!("voices begin with their start");
+    };
+    g.place(at, p);
+    g.crew.strike(slot, at, struck(start), p);
+    let mut v = Voice::new(g.crew.program(), start);
+    let mut waste = [[0f32; 2]; TICK];
+    let ends = orders[1..].iter().map(|o| (o.1, Some(&o.2)));
+    for (to, order) in ends.chain([(now, None)]) {
+        let pose = |g: &mut Guide, p: &mut Program, at: u64| {
+            if let Some(turn) = turn {
+                turn(p, at);
+            }
+            g.place(at, p);
+        };
+        if to.saturating_sub(at) > PLAYED * 6 {
+            // What nobody hears of a long wait is estimated in one go.
+            pose(g, p, at);
+            let next = v.age.is_multiple_of(STEP);
+            g.crew.turn(slot, v.age, 0, next, p);
+            v.pass(g.crew.program(), to - PLAYED - at);
+            at = to - PLAYED;
+        }
+        while at < to && !v.done() {
+            let next = (at / STEP * STEP + STEP).min(to);
+            pose(g, p, at);
+            let part = &mut waste[..(next - at) as usize];
+            guided(&mut v, slot, &mut g.crew, p, part, None);
+            at = next;
+        }
+        at = at.max(to);
+        if let Some(order) = order {
+            pose(g, p, at);
+            heard(&mut g.crew, slot, &v, order, p);
+            v.order(g.crew.program(), order);
+        }
+    }
+    v
+}
+fn struck(s: &Start) -> Struck {
+    Struck {
+        key: s.key as f32,
+        velocity: s.velocity,
+        seed: s.seed,
+    }
+}
+
 /// Frames of a wait that are always played out.
 const PLAYED: u64 = 48_000 * 4;
 /// Puts moving settings where they are at a frame.
@@ -816,6 +937,8 @@ pub struct Host {
     /// Slots in use, in the order their voices began. Adding them up in the
     /// same order everywhere gives the same rounding everywhere.
     order: Vec<u8>,
+    /// Gives each voice movement of its own.
+    guide: Option<Box<Guide>>,
 }
 impl Host {
     pub fn new(program: Program) -> Self {
@@ -824,23 +947,59 @@ impl Host {
             allocator: Allocator::new(),
             slots: vec![None; POOL],
             order: Vec::with_capacity(POOL),
+            guide: None,
+        }
+    }
+    /// Give each voice movement of its own.
+    pub(crate) fn guided(mut self, guide: Option<Box<Guide>>) -> Self {
+        self.guide = guide;
+        self
+    }
+    /// Voices are over, and another host may use what moved them.
+    pub(crate) fn unguided(&mut self) -> Option<Box<Guide>> {
+        self.guide.take()
+    }
+    /// What comes next is at this frame of the clock that events use.
+    pub(crate) fn place(&mut self, clock: u64) {
+        if let Some(g) = &mut self.guide {
+            g.place(clock, &self.program);
         }
     }
     /// The event happens on the frame that is rendered next.
     pub fn event(&mut self, e: &Event) {
-        let (p, slots, order) = (&self.program, &mut self.slots, &mut self.order);
-        self.allocator.event(p, e, &mut |serial, o| {
+        let (p, slots, order) = (&*self.program, &mut self.slots, &mut self.order);
+        let (rules, mut crew) = match self.guide.as_deref_mut() {
+            Some(Guide { wide, crew }) => (&*wide, Some(crew)),
+            None => (p, None),
+        };
+        self.allocator.event(rules, e, &mut |serial, o| {
             if let Order::Start(s) = &o {
                 let free = slots.iter().position(Option::is_none);
                 let Some(i) = free.filter(|_| order.len() < order.capacity()) else {
                     return;
                 };
+                let p = match crew.as_deref_mut() {
+                    Some(crew) => {
+                        crew.strike(i, e.at, struck(s), p);
+                        crew.program()
+                    }
+                    None => p,
+                };
                 slots[i] = Some((serial, Voice::new(p, s)));
                 order.push(i as u8);
                 return;
             }
-            let mine = |x: &&mut (u64, Voice)| x.0 == serial;
-            if let Some((_, v)) = slots.iter_mut().flatten().find(mine) {
+            let mut all = slots.iter_mut().enumerate();
+            let mine = |x: &(u64, Voice)| x.0 == serial;
+            let found = all.find_map(|(i, x)| x.as_mut().filter(|x| mine(x)).map(|x| (i, x)));
+            if let Some((i, (_, v))) = found {
+                let p = match crew.as_deref_mut() {
+                    Some(crew) => {
+                        heard(crew, i, v, &o, p);
+                        crew.program()
+                    }
+                    None => p,
+                };
                 v.order(p, &o);
             }
         });
@@ -870,7 +1029,10 @@ impl Host {
     pub fn render(&mut self, out: &mut [[f32; 2]], shape: Option<Shape>) {
         for &i in &self.order {
             if let Some((_, v)) = &mut self.slots[i as usize] {
-                v.render(&self.program, out, shape);
+                match &mut self.guide {
+                    None => v.render(&self.program, out, shape),
+                    Some(g) => guided(v, i as usize, &mut g.crew, &self.program, out, shape),
+                }
             }
         }
         self.sweep();
@@ -897,8 +1059,15 @@ impl Host {
             if let Some(turn) = turn {
                 turn(p, e.at);
             }
+            let rules = match &mut self.guide {
+                Some(g) => {
+                    g.place(e.at, p);
+                    &g.wide
+                }
+                None => &**p,
+            };
             let sink = &mut |serial, order| told.push((serial, e.at, order));
-            self.allocator.event(p, e, sink);
+            self.allocator.event(rules, e, sink);
         }
         let ringing = self.allocator.ringing(now);
         told.retain(|x| ringing.binary_search(&x.0).is_ok());
@@ -909,6 +1078,16 @@ impl Host {
             };
             if let Some(turn) = turn {
                 turn(p, at);
+            }
+            let free = self.slots.iter().position(Option::is_none);
+            if let Some(g) = &mut self.guide {
+                let Some(i) = free.filter(|_| self.order.len() < POOL) else {
+                    continue;
+                };
+                let v = follow(g, i, p, orders, now, turn);
+                self.slots[i] = Some((serial, v));
+                self.order.push(i as u8);
+                continue;
             }
             let mut v = Voice::new(p, &start);
             let pass = |v: &mut Voice, p: &mut Program, mut at: u64, to: u64| {
@@ -933,7 +1112,6 @@ impl Host {
                 at = *next;
             }
             pass(&mut v, p, at, now);
-            let free = self.slots.iter().position(Option::is_none);
             if let Some(i) = free.filter(|_| self.order.len() < POOL) {
                 self.slots[i] = Some((serial, v));
                 self.order.push(i as u8);
@@ -950,6 +1128,9 @@ impl Host {
         let same = self.program.follows(program);
         if same {
             *self.program = program.clone();
+            if let Some(g) = &mut self.guide {
+                g.tune(program);
+            }
         }
         same
     }

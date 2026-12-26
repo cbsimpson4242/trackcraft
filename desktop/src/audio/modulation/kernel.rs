@@ -1,0 +1,535 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What each kind of modulator gives at a frame.
+//!
+//! A `State` is moved on by any number of frames at once and then read. How
+//! the way is divided makes no difference while the settings stand still, so
+//! the size of a block never changes the outcome.
+use super::{Kind, STAGE_EACH, STAGE_HEAD, STEP_HEAD};
+use crate::{
+    audio::automation::ease,
+    session::{notefx, RATE},
+};
+
+const FS: f64 = RATE as f64;
+
+/// Beats of the lengths a modulator can follow.
+pub struct Lengths;
+impl Lengths {
+    pub fn beats(i: f32) -> f64 {
+        let last = notefx::RATES.len() - 1;
+        let ticks = notefx::RATES[(i.max(0.) as usize).min(last)].0;
+        ticks as f64 / crate::session::PPQ as f64
+    }
+}
+
+/// The place in the song a state is moved to.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Moment {
+    /// Timeline frame and beat.
+    pub frame: f64,
+    pub beat: f64,
+    /// Beats in one frame here.
+    pub tempo: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Stage {
+    #[default]
+    Idle,
+    /// Of the settings of the kind, by number.
+    Run(u8),
+    /// The key is still down and nothing moves.
+    Held,
+    Release,
+}
+
+/// Everything a modulator remembers.
+#[derive(Clone, Copy, Debug)]
+pub struct State {
+    stage: Stage,
+    /// Share of the stage that has passed, and the level it began at.
+    t: f32,
+    from: f32,
+    /// Where it is, for all that move towards something.
+    level: f32,
+    /// Cycles passed, or how far those of the song have been moved.
+    phase: f64,
+    /// Cycles in one frame or beat when it was last looked at, and which.
+    rate: f64,
+    beats: bool,
+    /// Frames since it was started over.
+    age: f64,
+    pub key: f32,
+    velocity: f32,
+    lift: Option<f32>,
+    gate: bool,
+    seed: u32,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            stage: Stage::Idle,
+            t: 0.,
+            from: 0.,
+            level: 0.,
+            phase: 0.,
+            rate: f64::NAN,
+            beats: false,
+            age: 0.,
+            key: 60.,
+            velocity: 0.,
+            lift: None,
+            gate: false,
+            seed: 0,
+        }
+    }
+}
+
+/// An even number from 0 to 1 that is always the same for these two.
+fn draw(seed: u32, i: i64) -> f32 {
+    let h = notefx::hash(seed as u64, i as u64);
+    ((h >> 40) as f64 / (1u64 << 24) as f64) as f32
+}
+fn soft(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+/// Frames of a time setting. The shortest one counts as none.
+fn frames(ms: f32) -> f32 {
+    if ms <= super::LEAST {
+        0.
+    } else {
+        ms * RATE as f32 / 1000.
+    }
+}
+/// A shape at a place in its cycle, from -1 to 1. Random ones count cycles.
+pub fn shape(kind: usize, cycles: f64, width: f32, seed: u32) -> f32 {
+    let p = cycles.rem_euclid(1.) as f32;
+    let i = cycles.floor() as i64;
+    match kind {
+        0 => (std::f32::consts::TAU * p).sin(),
+        1 => 1. - 4. * ((p + 0.25).fract() - 0.5).abs(),
+        2 => 2. * p - 1.,
+        3 => 1. - 2. * p,
+        4 => {
+            if p < width {
+                1.
+            } else {
+                -1.
+            }
+        }
+        5 => 2. * draw(seed, i) - 1.,
+        _ => 2. * lerp(draw(seed, i - 1), draw(seed, i), soft(p)) - 1.,
+    }
+}
+fn ranged(x: f32, unipolar: f32) -> f32 {
+    if unipolar >= 0.5 {
+        (x + 1.) / 2.
+    } else {
+        x
+    }
+}
+
+/// Attack, hold, decay and release in frames, and the held level.
+struct Hill {
+    lens: [f32; 3],
+    sustain: f32,
+    release: f32,
+    up: f32,
+    down: f32,
+}
+impl Hill {
+    fn new(kind: Kind, p: &[f32]) -> Self {
+        match kind {
+            Kind::Adsr => Self {
+                lens: [frames(p[0]), 0., frames(p[1])],
+                sustain: p[2],
+                release: frames(p[3]),
+                up: p[4],
+                down: p[5],
+            },
+            _ => Self {
+                lens: [frames(p[0]), frames(p[1]), frames(p[2])],
+                sustain: p[3],
+                release: frames(p[4]),
+                up: p[5],
+                down: p[6],
+            },
+        }
+    }
+    fn level(&self, s: &State) -> f32 {
+        match s.stage {
+            Stage::Idle => 0.,
+            Stage::Run(0) => lerp(s.from, 1., ease(s.t, self.up)),
+            Stage::Run(1) => 1.,
+            Stage::Run(_) => lerp(1., self.sustain, ease(s.t, self.down)),
+            Stage::Held => self.sustain,
+            Stage::Release => lerp(s.from, 0., ease(s.t, self.down)),
+        }
+    }
+    fn next(&self, stage: Stage) -> Stage {
+        match stage {
+            Stage::Run(i) if i < 2 => Stage::Run(i + 1),
+            Stage::Run(_) => Stage::Held,
+            _ => Stage::Idle,
+        }
+    }
+    fn len(&self, stage: Stage) -> Option<f32> {
+        match stage {
+            Stage::Run(i) => Some(self.lens[i as usize]),
+            Stage::Release => Some(self.release),
+            _ => None,
+        }
+    }
+}
+/// The long envelope.
+struct Path<'a>(&'a [f32]);
+impl Path<'_> {
+    fn count(&self) -> usize {
+        self.0[0] as usize + 1
+    }
+    fn each(&self, i: u8) -> &[f32] {
+        &self.0[STAGE_HEAD + i as usize * STAGE_EACH..][..STAGE_EACH]
+    }
+    fn level(&self, s: &State) -> f32 {
+        match s.stage {
+            Stage::Idle => 0.,
+            Stage::Run(i) => {
+                let e = self.each(i);
+                lerp(s.from, e[1], ease(s.t, e[2]))
+            }
+            Stage::Held => self.each(self.count() as u8 - 1)[1],
+            Stage::Release => lerp(s.from, 0., ease(s.t, self.0[7])),
+        }
+    }
+    fn next(&self, s: &State) -> Stage {
+        let Stage::Run(i) = s.stage else {
+            return Stage::Idle;
+        };
+        let last = self.count() - 1;
+        let (from, to) = (self.0[3] as usize, (self.0[4] as usize).min(last));
+        let on = match self.0[2] as usize {
+            0 => false,
+            1 => s.gate,
+            _ => true,
+        };
+        if on && i as usize == to && from <= to {
+            Stage::Run(from as u8)
+        } else if i as usize >= last {
+            Stage::Held
+        } else {
+            Stage::Run(i + 1)
+        }
+    }
+    fn len(&self, stage: Stage) -> Option<f32> {
+        match stage {
+            // A loop of stages without any length must still get on.
+            Stage::Run(i) => Some(frames(self.each(i)[0]).max(1.)),
+            Stage::Release => Some(frames(self.0[6])),
+            _ => None,
+        }
+    }
+}
+
+impl State {
+    /// Cycles of a setting in hertz or in beats, by the place in the song. A
+    /// rate that changes goes on from where it is.
+    fn song(&mut self, now: &Moment, beats: bool, rate: f64) {
+        let at = |beats: bool| if beats { now.beat } else { now.frame / FS };
+        if self.rate.is_nan() || self.beats != beats {
+            self.phase = 0.;
+        } else if self.rate != rate {
+            self.phase += at(beats) * (self.rate - rate);
+        }
+        (self.rate, self.beats) = (rate, beats);
+    }
+    fn cycles(&self, now: &Moment, noted: bool) -> f64 {
+        if noted {
+            return self.phase;
+        }
+        let at = if self.beats { now.beat } else { now.frame / FS };
+        at * self.rate + self.phase
+    }
+    /// Move the clock of a repeating kind.
+    fn turn(&mut self, now: &Moment, dt: f32, noted: bool, beats: bool, rate: f64) {
+        if noted {
+            let each = if beats { now.tempo } else { 1. / FS };
+            self.phase += dt as f64 * each * rate;
+            (self.rate, self.beats) = (rate, beats);
+        } else {
+            self.song(now, beats, rate);
+        }
+    }
+    /// Move on by `dt` frames, up to `now`. `heard` has the peaks of these
+    /// frames for a follower.
+    pub fn advance(&mut self, kind: Kind, p: &[f32], now: &Moment, dt: f32, heard: &[f32]) {
+        self.age += dt as f64;
+        match kind {
+            Kind::Lfo => {
+                let beats = p[1] >= 0.5;
+                let rate = if beats {
+                    1. / Lengths::beats(p[3])
+                } else {
+                    p[2] as f64
+                };
+                self.turn(now, dt, p[7] >= 0.5, beats, rate);
+            }
+            Kind::Steps => {
+                self.turn(now, dt, p[5] >= 0.5, true, 1. / Lengths::beats(p[1]));
+            }
+            Kind::Random => {
+                let beats = p[0] >= 0.5;
+                let rate = if beats {
+                    1. / Lengths::beats(p[2])
+                } else {
+                    p[1] as f64
+                };
+                self.turn(now, dt, p[5] >= 0.5, beats, rate);
+            }
+            Kind::Adsr | Kind::Ahdsr => {
+                let hill = Hill::new(kind, p);
+                self.run(dt, |s| hill.len(s.stage), |s| hill.next(s.stage));
+            }
+            Kind::Stages => {
+                let path = Path(p);
+                let mut left = dt;
+                while let Some(len) = path.len(self.stage).filter(|_| left > 0.) {
+                    let need = (1. - self.t) * len;
+                    if left < need {
+                        self.t += left / len;
+                        break;
+                    }
+                    left -= need;
+                    let at = match self.stage {
+                        Stage::Run(i) => path.each(i)[1],
+                        _ => 0.,
+                    };
+                    (self.stage, self.t, self.from) = (path.next(self), 0., at);
+                }
+            }
+            Kind::Follower => {
+                let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).exp();
+                let rates = [pole(p[1]), pole(p[2])];
+                for x in heard {
+                    let rate = rates[usize::from(*x <= self.level)];
+                    self.level += (x - self.level) * rate;
+                }
+                if self.level < 1e-15 {
+                    self.level = 0.;
+                }
+            }
+            Kind::Gate | Kind::Button => {
+                let (on, rise, fall) = match kind {
+                    Kind::Gate => (self.gate, p[0], p[1]),
+                    _ => (p[0] >= 0.5, p[1], p[2]),
+                };
+                let (to, len) = if on {
+                    (1., frames(rise))
+                } else {
+                    (0., frames(fall))
+                };
+                // A button stood where it is before anything was heard.
+                let first = kind == Kind::Button && self.rate.is_nan();
+                self.rate = 0.;
+                let step = if len > 0. && !first { dt / len } else { 1. };
+                self.level += (to - self.level).clamp(-step, step);
+            }
+            Kind::Midi => {
+                let to = if p[0] == 1. { p[3] * 2. - 1. } else { p[3] };
+                self.glide(to, p[4], dt);
+            }
+            _ => {}
+        }
+    }
+    /// Move towards a value, two thirds of the way in `ms`.
+    fn glide(&mut self, to: f32, ms: f32, dt: f32) {
+        let len = frames(ms);
+        if len <= 0. || self.rate.is_nan() {
+            // It stood there before anything was heard.
+            (self.level, self.rate) = (to, 0.);
+        } else {
+            self.level = to + (self.level - to) * (-dt / len).exp();
+        }
+    }
+    /// Go through stages of known lengths.
+    fn run(
+        &mut self,
+        mut left: f32,
+        len: impl Fn(&Self) -> Option<f32>,
+        next: impl Fn(&Self) -> Stage,
+    ) {
+        while let Some(len) = len(self) {
+            let need = (1. - self.t) * len;
+            if left < need {
+                self.t += left / len;
+                return;
+            }
+            left -= need;
+            (self.stage, self.t) = (next(self), 0.);
+        }
+    }
+    /// Work the maths out, where this is one of the kinds that take others in.
+    pub fn combine(&mut self, p: &[f32], [a, b]: [f32; 2], dt: f32) -> f32 {
+        match p[0] as usize {
+            0 => a + b,
+            1 => a * b,
+            2 => a.min(b),
+            3 => a.max(b),
+            4 => lerp(a, b, p[1]),
+            5 => {
+                let steps = p[2] + 1.;
+                ((a + b) * steps).round() / steps
+            }
+            _ => {
+                self.glide(a + b, p[3], dt);
+                self.level
+            }
+        }
+    }
+    /// What it gives now. A pad gives two values.
+    pub fn read(&self, kind: Kind, p: &[f32], now: &Moment, own: u32) -> [f32; 2] {
+        let one = |x: f32| [x, 0.];
+        // Notes that start it over each draw numbers of their own.
+        let seed = |noted: bool| if noted { own ^ self.seed } else { own };
+        match kind {
+            Kind::Lfo => {
+                let noted = p[7] >= 0.5;
+                let cycles = self.cycles(now, noted) + p[4] as f64;
+                let x = shape(p[0] as usize, cycles, p[5], seed(noted));
+                let fade = match frames(p[8]) {
+                    n if n > 0. => (self.age as f32 / n).min(1.),
+                    _ => 1.,
+                };
+                one(ranged(x, p[6]) * fade)
+            }
+            Kind::Adsr | Kind::Ahdsr => one(Hill::new(kind, p).level(self)),
+            Kind::Stages => one(Path(p).level(self)),
+            Kind::Steps => {
+                let noted = p[5] >= 0.5;
+                let cycles = self.cycles(now, noted);
+                let count = p[0] as i64 + 1;
+                let level = |i: i64| {
+                    let i = match p[3] as usize {
+                        0 => i.rem_euclid(count),
+                        1 => count - 1 - i.rem_euclid(count),
+                        2 if count > 1 => {
+                            let way = i.rem_euclid(2 * count - 2);
+                            way.min(2 * count - 2 - way)
+                        }
+                        2 => 0,
+                        _ => ((draw(seed(noted), i) * count as f32) as i64).min(count - 1),
+                    };
+                    p[STEP_HEAD + i as usize]
+                };
+                let (i, f) = (cycles.floor() as i64, cycles.rem_euclid(1.) as f32);
+                let mut x = level(i);
+                // The first step after a note has none to come from.
+                if f < p[2] && !(noted && i == 0) {
+                    x = lerp(level(i - 1), x, f / p[2]);
+                }
+                one(ranged(2. * x - 1., p[4]))
+            }
+            Kind::Random => {
+                let noted = p[5] >= 0.5;
+                let own = own ^ (p[6] as u32).wrapping_mul(0x9E37_79B9);
+                let x = if noted {
+                    // One number for each note, on the way from the last one.
+                    let to = draw(own ^ self.seed, 0);
+                    let t = if p[3] > 0. {
+                        soft(self.phase as f32 / p[3])
+                    } else {
+                        1.
+                    };
+                    lerp(self.from, to, t)
+                } else {
+                    let cycles = self.cycles(now, false);
+                    let (i, f) = (cycles.floor() as i64, cycles.rem_euclid(1.) as f32);
+                    let x = draw(own, i);
+                    if f < p[3] {
+                        lerp(draw(own, i - 1), x, soft(f / p[3]))
+                    } else {
+                        x
+                    }
+                };
+                one(ranged(2. * x - 1., p[4]))
+            }
+            Kind::Follower => one((self.level * 10f32.powf(p[3] / 20.)).min(1.)),
+            Kind::Macro => one(ranged(2. * p[0] - 1., p[1])),
+            Kind::Pad => [0, 1].map(|i| ranged(2. * p[i] - 1., p[2])),
+            Kind::Velocity => one(ease(self.velocity, p[0])),
+            Kind::Key => one(((self.key - p[0]) / p[1]).clamp(-1., 1.)),
+            Kind::Lift => one(self.lift.unwrap_or(p[0])),
+            Kind::Button | Kind::Gate | Kind::Midi | Kind::Maths => one(self.level),
+        }
+    }
+    /// A key goes down. `own` and the note's seed make its random numbers.
+    pub fn strike(&mut self, kind: Kind, p: &[f32], note: &Struck, own: u32) {
+        match kind {
+            Kind::Adsr | Kind::Ahdsr => {
+                // From wherever it is, so that nothing jumps.
+                self.from = Hill::new(kind, p).level(self);
+                (self.stage, self.t) = (Stage::Run(0), 0.);
+            }
+            Kind::Stages => {
+                let now = Path(p).level(self);
+                let idle = self.stage == Stage::Idle;
+                self.from = if idle { p[1] } else { now };
+                (self.stage, self.t) = (Stage::Run(0), 0.);
+            }
+            Kind::Random if p[5] >= 0.5 => {
+                let seed = p[6] as u32;
+                let own = own ^ seed.wrapping_mul(0x9E37_79B9);
+                let first = self.velocity == 0.;
+                let old = draw(own ^ self.seed, 0);
+                let t = if p[3] > 0. {
+                    soft(self.phase as f32 / p[3])
+                } else {
+                    1.
+                };
+                self.from = if first {
+                    draw(own ^ note.seed, 0)
+                } else {
+                    lerp(self.from, old, t)
+                };
+                self.phase = 0.;
+            }
+            Kind::Lfo if p[7] >= 0.5 => self.phase = 0.,
+            Kind::Steps if p[5] >= 0.5 => self.phase = 0.,
+            _ => {}
+        }
+        (self.age, self.gate, self.seed) = (0., true, note.seed);
+        (self.key, self.velocity) = (note.key, note.velocity.max(1e-3));
+        self.lift = None;
+    }
+    /// The last key comes up, at some speed if that is known.
+    pub fn lift(&mut self, kind: Kind, p: &[f32], speed: Option<f32>) {
+        (self.gate, self.lift) = (false, speed);
+        match kind {
+            Kind::Adsr | Kind::Ahdsr if !matches!(self.stage, Stage::Idle | Stage::Release) => {
+                self.from = Hill::new(kind, p).level(self);
+                (self.stage, self.t) = (Stage::Release, 0.);
+            }
+            Kind::Stages if p[5] < 0.5 && !matches!(self.stage, Stage::Idle | Stage::Release) => {
+                self.from = Path(p).level(self);
+                (self.stage, self.t) = (Stage::Release, 0.);
+            }
+            _ => {}
+        }
+    }
+    /// Another key goes on with the same note.
+    pub fn slide(&mut self, key: f32) {
+        self.key = key;
+    }
+}
+
+/// What a modulator hears of a note.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Struck {
+    pub key: f32,
+    /// 0 to 1.
+    pub velocity: f32,
+    pub seed: u32,
+}

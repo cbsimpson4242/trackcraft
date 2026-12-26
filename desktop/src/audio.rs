@@ -58,6 +58,7 @@ mod deck;
 pub mod instruments;
 pub mod mastering;
 pub mod modular;
+pub mod modulation;
 mod notes;
 mod patching;
 #[allow(dead_code)]
@@ -95,6 +96,7 @@ struct Source {
     envelope: automation::Envelope,
     /// Devices whose settings move, taken over from the mixer.
     inserts: Option<automation::Inserts>,
+    modulation: Option<Box<modulation::run::Engine>>,
     deck: deck::Deck,
     /// What automation was told last: what plays, and how far the performance
     /// is ahead of the timeline.
@@ -133,6 +135,10 @@ impl Source {
         }
         Ok(())
     }
+    /// Something on this track listens to another one.
+    fn tied(&self) -> bool {
+        self.key.is_some() || self.modulation.as_ref().is_some_and(|m| m.tied())
+    }
     fn visit(&mut self, f: automation::Visit) {
         self.envelope.visit(f);
         self.synth.visit(f);
@@ -146,6 +152,9 @@ impl Source {
         self.reel.visit(f);
         if let Some(notes) = &mut self.notes {
             notes.visit(f);
+        }
+        if let Some(m) = &mut self.modulation {
+            m.visit(f);
         }
     }
 }
@@ -321,6 +330,7 @@ impl Graph {
             let lane = &t.lane;
             let owner = automation::Owner::Track(i);
             let mut lines = automation::lines(s, owner);
+            let modulation = modulation::run::Engine::new(s, owner, &mut lines);
             let mut devices = vec![];
             let mut ids = vec![];
             if lane.fx != Fx::Dry {
@@ -437,6 +447,7 @@ impl Graph {
                 key: patching::key(s, &lane.modular),
                 envelope,
                 inserts,
+                modulation,
                 notes,
                 rack,
                 host,
@@ -470,7 +481,7 @@ impl Graph {
         };
         let mut mixer = BlockMixer::prepare(&p, RATE, BLOCK, &vec![2; s.tracks.len()], 2, 1.)?;
         // Others may have to wait for a track that cannot be read ahead.
-        let tied = |s: &Source| s.key.is_some() && s.rack.latency() > 0;
+        let tied = |s: &Source| s.tied() && s.rack.latency() > 0;
         let wanted = lead > 0 || sources.iter().any(tied);
         let mut router = routing::Router::wanted(s, s.bpm, wanted)?;
         let mut ahead = Default::default();
@@ -479,7 +490,7 @@ impl Graph {
             ahead = router.line_up(&mut sources, lead);
         }
         sources.iter_mut().for_each(Source::settle);
-        Ok(Self {
+        let mut graph = Self {
             router,
             spans: Vec::with_capacity(BLOCK),
             end,
@@ -493,7 +504,9 @@ impl Graph {
             sources,
             master: s.master,
             ahead,
-        })
+        };
+        graph.tie();
+        Ok(graph)
     }
 
     /// Render one block at the cursor. `block` lines it up with the song.
@@ -501,6 +514,7 @@ impl Graph {
         self.open_end();
         // The mixer still has what every track played in the last block.
         patching::feed(&mut self.sources, &self.mixer, self.router.as_ref());
+        self.overhear();
         let mut laps = performance::Laps::new(self.now);
         let mut now = self.now;
         let sources = &mut self.sources;
@@ -851,6 +865,8 @@ enum Update {
     Master(f32),
     Sound(routing::Place, Vec<(u16, usize, f32)>),
     Watch(routing::Watched),
+    /// A setting of a modulator, or the amount of a route.
+    Tweak(automation::Owner, automation::Param, f32),
 }
 pub struct Playback {
     /// Device rate. `stats` counts frames of it.
@@ -863,6 +879,7 @@ pub struct Playback {
     sections: Vec<session::Section>,
     peaks: Arc<[AtomicU32]>,
     routing: Arc<routing::Meters>,
+    scope: Arc<modulation::Scope>,
     bpm: u32,
     stream: Option<Stream>,
     stats: Arc<Stats>,
@@ -931,6 +948,9 @@ impl Playback {
         let meters = peaks.clone();
         let routing = Arc::new(routing::Meters::default());
         let routes = routing.clone();
+        let scope = Arc::new(modulation::Scope::default());
+        let shown = scope.clone();
+        graph.show(&shown);
         let snapshot = s.clone();
         let worker = thread::spawn(move || -> Result<()> {
             let mut _media = snapshot;
@@ -966,6 +986,7 @@ impl Playback {
                             graph.watch(&all);
                             watched = all;
                         }
+                        Update::Tweak(owner, param, v) => graph.tweak(owner, &param, v),
                         Update::Replace(mut replacement, media) => {
                             let frame = graph.cursor.position();
                             // The last moments of a song are left as they are.
@@ -985,6 +1006,7 @@ impl Playback {
                                 }
                                 replacement.inherit(&graph);
                                 replacement.watch(&watched);
+                                replacement.show(&shown);
                                 graph = *replacement;
                                 _media = media;
                             }
@@ -1042,6 +1064,7 @@ impl Playback {
             feedback: performance::Feedback::new(feedback),
             peaks,
             routing,
+            scope,
             sections: s.sections(),
             board,
             slots: s

@@ -347,6 +347,11 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
     // Curves of the strip move on to the new track with its controls.
     let (before, strip) = automation::printed(&l.curves);
     mono.curves = before;
+    // So do modulators, which work on it again there.
+    let carried = l.modulation.carried();
+    let mine = &mut mono.modulation.list;
+    mine.iter_mut()
+        .for_each(|m| m.routes.retain(|r| !r.to.strip()));
     let song = Session {
         tracks: vec![track],
         master: 1.,
@@ -383,6 +388,9 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
     dest.duck = l.duck;
     dest.routing = l.routing.clone();
     dest.curves = strip;
+    let own = l.curves.iter().filter(|c| carried.has(&c.param));
+    dest.curves.extend(own.cloned());
+    dest.modulation = carried;
     Ok(printed)
 }
 

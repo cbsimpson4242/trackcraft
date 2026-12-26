@@ -18,7 +18,7 @@ use super::{
 use session::{
     launcher::{Lap, Round, BLEND},
     notefx::{Cue, Part, Pass, Plan, Song, Span},
-    sequence::{Moving, Second, Sequence, Strike, Tone},
+    sequence::{Alone, Moving, Second, Sequence, Strike, Tone},
     Clip, MAX_FRAMES,
 };
 use std::{
@@ -30,6 +30,11 @@ pub type Event = (u16, u8, u8);
 const CROWD: usize = 2048;
 /// Voices one pass of a built-in instrument may sound at once.
 const VOICES: usize = 512;
+/// Stages whose modulators are kept ready.
+const STAGES: usize = 3;
+/// They come and go by their boxes, which are never made anew.
+#[allow(clippy::vec_box)]
+type Spares<T> = Vec<Box<T>>;
 
 /// What comes after a transition.
 pub(super) enum Next<'a> {
@@ -73,7 +78,10 @@ impl Notes {
                 ..Self::default()
             }));
         }
-        let wanted = hosted || t.lane.modular.active() || t.lane.sound.follows();
+        let wanted = hosted
+            || t.lane.modular.active()
+            || t.lane.sound.follows()
+            || modulation::listens(&t.lane);
         Ok(wanted.then(|| Self::new(t)))
     }
     /// The notes are played here, so the rendered audio must stay silent.
@@ -92,8 +100,20 @@ impl Notes {
         }
     }
     pub fn visit(&mut self, f: automation::Visit) {
-        if let Some(moving) = self.live.as_mut().and_then(|l| l.moving.as_mut()) {
-            moving.visit(f);
+        if let Some(live) = &mut self.live {
+            // The version that comes with the next block, too.
+            let next = live.next.as_mut().and_then(|l| l.moving.as_mut());
+            live.moving.iter_mut().chain(next).for_each(|m| m.visit(f));
+        }
+    }
+    /// Let voices of a built-in instrument follow modulators of their own.
+    pub fn sway(&mut self, tide: Option<modulation::run::Voiced>) {
+        if let Some(live) = &mut self.live {
+            let next = live.next.as_mut().and_then(|l| l.moving.as_mut());
+            for m in live.moving.iter_mut().chain(next) {
+                m.sway(tide.clone());
+            }
+            live.furnish();
         }
     }
     /// Add what a built-in instrument plays from `begin` to `finish`.
@@ -260,6 +280,18 @@ struct Voice {
     held: bool,
     /// Its second oscillator, while the interval moves.
     second: Option<Second>,
+    /// Modulators of its own.
+    solo: Option<Box<modulation::voices::Solo>>,
+}
+impl Voice {
+    /// What its modulators hear.
+    fn struck(&self) -> modulation::kernel::Struck {
+        modulation::kernel::Struck {
+            key: self.strike.key as f32,
+            velocity: self.velocity.min(127) as f32 / 127.,
+            seed: session::notefx::hash(self.id, 0) as u32,
+        }
+    }
 }
 /// What a pass was started for, so that it is started only once.
 #[derive(Clone, Copy, Debug)]
@@ -391,6 +423,7 @@ impl Stage {
             if let Some(m) = moving {
                 m.turn(&mut self.host.program, from);
             }
+            self.host.place(now);
             while let Some(e) = next.next_if(|e| e.at <= now) {
                 self.host.event(e);
             }
@@ -452,6 +485,10 @@ struct Live {
     next: Option<Box<Live>>,
     /// Keys that the version before has left held, for this one to take on.
     loose: Option<[bool; 128]>,
+    /// Modulators of notes that are over, for the next ones.
+    spares: Spares<modulation::voices::Solo>,
+    /// The same for voices of whole stages.
+    guides: Spares<modulation::voices::Guide>,
     /// Pass and note that own each key of a hosted instrument.
     owners: [Option<(u32, u64)>; 128],
     cues: Cues,
@@ -518,9 +555,39 @@ impl Live {
             turned: None,
             next: None,
             loose: None,
+            spares: vec![],
+            guides: vec![],
             owners: [None; 128],
             cues: vec![],
         })
+    }
+    /// Make what voices need to be moved before the first ones are struck.
+    fn furnish(&mut self) {
+        if let (Some(m), Some(p)) = (&self.moving, &self.player.program) {
+            self.guides.retain(|g| m.serves(g));
+            while self.guides.len() < STAGES {
+                let Some(g) = m.guide(p, EPOCH as i64) else {
+                    break;
+                };
+                self.guides.push(g);
+            }
+        }
+    }
+    /// Keep what moved the voices of a stage that is over.
+    fn strip(guides: &mut Spares<modulation::voices::Guide>, s: &mut Stage) {
+        if let Some(g) = s.host.unguided().filter(|_| guides.len() < STAGES) {
+            guides.push(g);
+        }
+    }
+    /// Something that gives the voices of a new stage movement of their own.
+    fn guide(&mut self, program: &Program) -> Option<Box<modulation::voices::Guide>> {
+        let moving = self.moving.as_ref()?;
+        while let Some(g) = self.guides.pop() {
+            if moving.serves(&g) {
+                return Some(g);
+            }
+        }
+        moving.guide(program, EPOCH as i64)
     }
     fn steer(&mut self, moving: Moving) {
         let ring = match &self.player.program {
@@ -561,7 +628,9 @@ impl Live {
         }
         if jump {
             self.running.clear();
-            self.stages.clear();
+            for mut s in self.stages.drain(..) {
+                Self::strip(&mut self.guides, &mut s);
+            }
             self.owners = [None; 128];
             self.loose = None;
             self.turned = None;
@@ -590,6 +659,9 @@ impl Live {
                     if let Some(p) = &next.player.program {
                         s.host.tune(p);
                     }
+                }
+                if let Some(p) = &next.player.program {
+                    self.guides.iter_mut().for_each(|g| g.tune(p));
                 }
                 (self.player, self.reach) = (next.player.clone(), next.reach);
             }
@@ -691,9 +763,10 @@ impl Live {
     }
     fn clip(&mut self, c: &Clip, at: u64, offset: u64, shift: u64) {
         let origin = (at - shift) as i64 - offset as i64;
-        let all = self.index.get(&(c.start, origin)).cloned();
-        for i in all.unwrap_or_default() {
+        let mut n = 0;
+        while let Some(&i) = (self.index.get(&(c.start, origin))).and_then(|all| all.get(n)) {
             self.start_part(i, at + EPOCH, shift + EPOCH);
+            n += 1;
         }
     }
     fn start_part(&mut self, i: usize, at: u64, shift: u64) {
@@ -779,7 +852,8 @@ impl Live {
     }
     /// The stage for a pass that starts, or is joined, at frame `at`.
     fn stage(&mut self, source: Source, at: u64, begun: bool) -> Option<u32> {
-        let program = self.player.program.as_ref()?;
+        let player = self.player.clone();
+        let program = player.program.as_ref()?;
         // As far as the arrangement goes, this is known beforehand.
         let turn = match source {
             Source::Part(i, shift) if self.turns[i] > 0 => self.turns[i] + shift,
@@ -804,12 +878,13 @@ impl Live {
             }
             at
         };
+        let guide = self.guide(program);
         let place = self.stages.partition_point(|s| s.since <= since);
         let stage = Stage {
             id: self.serial,
             since,
             over: false,
-            host: Host::new(program.clone()),
+            host: Host::new(program.clone()).guided(guide),
             events: vec![],
             past: None,
         };
@@ -956,8 +1031,14 @@ impl Live {
     fn sweep(&mut self, end: u64) {
         for r in &mut self.running {
             let mute = self.hosted || r.stage.is_some();
-            r.voices
-                .retain(|v| v.held || (!mute && v.strike.stop > end));
+            let spares = &mut self.spares;
+            r.voices.retain_mut(|v| {
+                let on = v.held || (!mute && v.strike.stop > end);
+                if !on {
+                    spares.extend(v.solo.take());
+                }
+                on
+            });
         }
         let stages = &self.stages;
         self.running.retain(|r| {
@@ -971,8 +1052,14 @@ impl Live {
         });
         let last = self.stages.last().map(|s| s.id);
         let running = &self.running;
-        self.stages.retain(|s| {
-            Some(s.id) == last || !s.idle() || running.iter().any(|r| r.stage == Some(s.id))
+        let guides = &mut self.guides;
+        self.stages.retain_mut(|s| {
+            let on =
+                Some(s.id) == last || !s.idle() || running.iter().any(|r| r.stage == Some(s.id));
+            if !on {
+                Self::strip(guides, s);
+            }
+            on
         });
     }
     fn render(&mut self, base: u64, dst: &mut [f32]) {
@@ -1001,8 +1088,32 @@ impl Live {
             let player = r.player.clone();
             let tone = player.tone(moving, place);
             block.fill([0.; 2]);
-            for v in &mut r.voices {
-                tone.carry(&v.strike, base, block, &mut v.second);
+            match moving.and_then(|m| Some((m, m.older()?))) {
+                None => {
+                    let swayed = moving.is_some_and(Moving::swayed);
+                    for v in &mut r.voices {
+                        if swayed {
+                            let to = base + block.len() as u64;
+                            tone.again(&mut v.strike, base, to);
+                        }
+                        tone.carry(&v.strike, base, block, &mut v.second);
+                    }
+                }
+                Some((m, older)) => {
+                    let mut own = Alone::new();
+                    let to = base + block.len() as u64;
+                    for v in r.voices.iter_mut().filter(|v| v.strike.start < to) {
+                        let struck = v.struck();
+                        let spares = &mut self.spares;
+                        let note = v
+                            .solo
+                            .get_or_insert_with(|| older.solo(struck, spares.pop()));
+                        let ahead = EPOCH as i64;
+                        m.alone(note, &mut v.strike, &tone, (base, to), ahead, &mut own);
+                        let tone = player.tone(moving, place).alone(&own);
+                        tone.carry(&v.strike, base, block, &mut v.second);
+                    }
+                }
             }
             for (i, (y, x)) in dst.chunks_exact_mut(2).zip(&*block).enumerate() {
                 let [left, right] = r.gain(base + i as u64);
@@ -1043,6 +1154,7 @@ impl Running {
                     velocity: cue.velocity,
                     held: true,
                     second: None,
+                    solo: None,
                 });
             } else {
                 let Some(v) = voices.iter_mut().find(|v| v.held && v.id == cue.id) else {

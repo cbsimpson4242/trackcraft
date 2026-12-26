@@ -190,6 +190,12 @@ pub struct Lane {
     /// they are bent. Left out when empty, as before this field existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<crate::audio::automation::Curve>,
+    /// Modulators of the track and of its devices.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::audio::modulation::Modulators::is_empty"
+    )]
+    pub modulation: crate::audio::modulation::Modulators,
 }
 
 pub struct Media {
@@ -302,6 +308,7 @@ impl Track {
             duck: false,
             automation: vec![],
             curves: vec![],
+            modulation: Default::default(),
         };
         Self {
             lane,
@@ -673,6 +680,7 @@ impl Session {
                         .iter()
                         .all(|&(x, y)| x <= MAX_FRAMES && (0.0..=2.).contains(&y))
                     && crate::audio::automation::valid(&lane.curves)
+                    && lane.modulation.valid()
                     && edits::valid_notes(&lane.notes)
                     && (30.0..=20000.0).contains(&lane.cutoff),
                 "Invalid track settings"

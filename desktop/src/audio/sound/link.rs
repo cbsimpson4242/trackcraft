@@ -160,6 +160,12 @@ impl Rack {
             });
         }
     }
+    /// Let a follower listen to what comes into a module.
+    pub(in crate::audio) fn overhear(&mut self, module: u16, ear: &Arc<Ear>) {
+        if let Some(p) = self.modules.iter_mut().find_map(|p| p.find(module)) {
+            p.ear = Some(ear.clone());
+        }
+    }
     /// Show these modules, and no others.
     pub(in crate::audio) fn watch<'a>(
         &mut self,

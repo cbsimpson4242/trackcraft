@@ -21,7 +21,11 @@
 //! goes back to the track's between clips. A printed performance has the same
 //! clips in the arrangement, whose curves `laid` puts in the same places.
 #![allow(dead_code)] // Classic plays curves but only edits the gain envelope.
-use super::{instruments, modular, plugins, routing, sound, BLOCK};
+use super::{
+    instruments, modular,
+    modulation::{self, run::Sway},
+    plugins, routing, sound, BLOCK,
+};
 use crate::session::{
     launcher::{Lap, Motion},
     Clip, Fx, Instrument, Lane, Section, Session, MAX_FRAMES, RATE,
@@ -73,7 +77,7 @@ impl Shape {
 fn weight(amount: f32) -> f32 {
     (6. * amount).exp2()
 }
-fn ease(t: f32, amount: f32) -> f32 {
+pub(super) fn ease(t: f32, amount: f32) -> f32 {
     t / (t + (1. - t) * weight(amount))
 }
 
@@ -299,6 +303,20 @@ pub enum Param {
         plugin: String,
         id: u32,
     },
+    /// A setting of a modulator of the track or bus.
+    Modulator {
+        modulator: u16,
+        kind: modulation::Kind,
+        param: u8,
+    },
+    /// How far a route of a modulator reaches.
+    Route {
+        modulator: u16,
+        route: u16,
+    },
+    /// Pitch, level or place of every voice of an instrument of the
+    /// collection. It has no knob, and only modulators move it.
+    Voice(Place),
 }
 impl Param {
     /// Belongs to the mixer strip, after a bounce's tap.
@@ -318,7 +336,7 @@ impl Param {
     pub fn played(&self) -> bool {
         matches!(
             self,
-            Param::Instrument(_) | Param::Patch { .. } | Param::Zone { .. }
+            Param::Instrument(_) | Param::Patch { .. } | Param::Zone { .. } | Param::Voice(_)
         )
     }
     /// One of the two curves every track has.
@@ -540,6 +558,20 @@ fn place_scale(p: Place) -> (&'static str, Scale) {
         Place::Pan => ("Pan", SIDES),
     }
 }
+/// Where a setting of a zone is within its range.
+pub(crate) fn placed(p: Place, value: f32) -> f32 {
+    place_scale(p).1.norm(value as f64)
+}
+/// What modulators can do to a voice as a whole.
+fn whole_scale(p: Place) -> (&'static str, Scale) {
+    use Taper::*;
+    let pitch = modulation::voices::PITCH as f64;
+    match p {
+        Place::Tune => ("Pitch", range(-pitch, pitch, Lin, Unit::Semitones)),
+        Place::Gain => ("Level", FADER),
+        Place::Pan => ("Pan", SIDES),
+    }
+}
 /// The instrument of the collection that plays a lane's notes.
 fn patch(l: &Lane) -> Option<&instruments::Patch> {
     let printed = l.has_appended_audio || l.effect_print.is_some();
@@ -553,6 +585,13 @@ fn zone_ids(l: &Lane, p: &instruments::Patch) -> Vec<u16> {
         _ => None,
     });
     identities(p.zones.iter().map(|z| z.id), used)
+}
+/// The place of the zone that an address names.
+pub(super) fn zone_at(l: &Lane, param: &Param) -> Option<usize> {
+    match param {
+        Param::Zone { zone: id, .. } => zone(l, *id),
+        _ => None,
+    }
 }
 fn zone(l: &Lane, id: u16) -> Option<usize> {
     let p = patch(l)?;
@@ -694,6 +733,9 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
         return None;
     }
     let owner = owner.host();
+    if let Param::Modulator { .. } | Param::Route { .. } = param {
+        return modulation::info(modulation::all(s, owner)?, param);
+    }
     let of = |group: &str, name: &str, scale| {
         Some(Info {
             group: group.into(),
@@ -804,6 +846,12 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
             let p = host.params().iter().find(|p| p.id == *id)?;
             of(&host.name(), &p.name, plugin_scale(p))
         }
+        Param::Voice(place) => {
+            patch(l)?;
+            let (name, scale) = whole_scale(*place);
+            of("Voices", name, scale)
+        }
+        Param::Modulator { .. } | Param::Route { .. } => None,
     }
 }
 
@@ -811,6 +859,14 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
 /// their latency, tables and files out before they play, and patches how their
 /// nodes run.
 pub fn fixed(s: &Session, owner: Owner, param: &Param) -> Option<&'static str> {
+    if let Param::Modulator { kind, param, .. } = param {
+        let spec = kind.specs().get(*param as usize)?;
+        let why = "The modulator is built from this setting, so it cannot move while playing";
+        return spec.fixed.then_some(why);
+    }
+    if let Param::Voice(_) = param {
+        return Some("Only modulators move this, for each note by itself");
+    }
     if let (Param::Node { node, kind, param }, Owner::Track(i)) = (param, owner.host()) {
         let n = s.tracks.get(i)?.lane.modular.node(*node)?;
         let still = n.kind == *kind && kind.settled(*param as usize);
@@ -923,6 +979,11 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
             out.extend(RESPONSES.map(Param::Sidechain));
         }
     }
+    out.extend(
+        modulation::all(s, owner)
+            .into_iter()
+            .flat_map(modulation::list),
+    );
     out
 }
 
@@ -952,6 +1013,10 @@ pub(super) fn response_mut(d: &mut routing::Dynamics, r: Response) -> &mut f32 {
 /// Where the control itself stands, 0 to 1, whatever its curve does.
 pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
     let scale = info(s, owner, param)?.scale;
+    if let Param::Modulator { .. } | Param::Route { .. } = param {
+        let plain = modulation::value(modulation::all(s, owner)?, param)?;
+        return Some(scale.norm(*plain as f64));
+    }
     let sound = |p: &sound::Patch, id: u16, k: u8| {
         let m = p.module(p.index_of(id)?)?;
         m.params.get(k as usize).map(|v| *v as f64)
@@ -1027,6 +1092,9 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                     let p = l.plugin.as_ref()?.params();
                     p.iter().find(|p| p.id == *id)?.value
                 }
+                Param::Voice(Place::Gain) => 1.,
+                Param::Voice(_) => 0.,
+                Param::Modulator { .. } | Param::Route { .. } => return None,
             }
         }
     };
@@ -1104,12 +1172,18 @@ fn bus_slot<'a>(b: &'a mut routing::Bus, param: &Param) -> Option<Slot<'a>> {
             return module_slot(&mut b.effects, *module, *param);
         }
         Param::Macro(n) => Slot::Single(b.effects.macros.get_mut(*n as usize)?),
+        Param::Modulator { .. } | Param::Route { .. } => {
+            return modulation::value_mut(&mut b.modulation, param).map(Slot::Single);
+        }
         _ => return None,
     })
 }
 fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
     Some(match param {
-        Param::Gain | Param::Pan => return None,
+        Param::Gain | Param::Pan | Param::Voice(_) => return None,
+        Param::Modulator { .. } | Param::Route { .. } => {
+            return modulation::value_mut(&mut l.modulation, param).map(Slot::Single);
+        }
         Param::Volume => Slot::Double(&mut l.volume),
         Param::Balance => Slot::Double(&mut l.pan),
         Param::Mute => Slot::Switch(&mut l.mute),
@@ -1818,6 +1892,8 @@ pub struct Line {
     wrap: Option<(u64, u64)>,
     /// The stretch read last.
     here: Option<Stretch>,
+    /// What modulators add.
+    pub(super) sway: Option<Sway>,
 }
 impl Line {
     pub fn new(param: Param, data: Data, rest: f32) -> Self {
@@ -1837,6 +1913,7 @@ impl Line {
             lag: 0,
             wrap: None,
             here: None,
+            sway: None,
         }
         .ready()
     }
@@ -1872,13 +1949,36 @@ impl Line {
             && self.touch.is_none()
             && self.left == 0
             && !self.moved
+            && self.sway.is_none()
     }
     pub fn rest(&self) -> f32 {
         self.rest
     }
+    /// Modulators add something.
+    pub fn sways(&self) -> bool {
+        self.sway.is_some()
+    }
     /// The signal reaches this line so many frames after it was read.
     pub(super) fn behind(&mut self, frames: usize) {
         self.lag = frames as u64;
+    }
+    pub(super) fn late(&self) -> usize {
+        self.lag as usize
+    }
+    /// A value of the curve or knob with what modulators add at a performance
+    /// frame. The sum stays within the range.
+    fn swayed(&self, v: f32, frame: i64) -> f32 {
+        match &self.sway {
+            Some(sway) => self.within_range(v, sway.at(frame)),
+            None => v,
+        }
+    }
+    fn within_range(&self, v: f32, add: f32) -> f32 {
+        match (&self.param, self.data.plain) {
+            (Param::Gain, true) => (v + 2. * add).clamp(0., 2.),
+            (_, true) => (v + 2. * add).clamp(-1., 1.),
+            _ => (v + add).clamp(0., 1.),
+        }
     }
     pub fn set(&mut self, data: Data) {
         if data.plain != self.data.plain {
@@ -2131,7 +2231,12 @@ impl Line {
     /// Continue from another line for the same parameter without a click.
     pub fn follow(&mut self, old: &Line) {
         if self.data.plain == old.data.plain {
-            self.last = old.last;
+            // Modulation that has come or gone is made up for on the way.
+            let plain = if self.data.plain { 2. } else { 1. };
+            let add = |l: &Line, at| l.sway.as_ref().map_or(0., |s| s.at(at) * plain);
+            self.last = old
+                .last
+                .map(|(at, v)| (at, v + add(old, at) - add(self, at)));
             if self.data.own.is_some() {
                 self.runs.clear();
                 self.runs.extend(old.runs.iter().cloned());
@@ -2216,6 +2321,15 @@ impl Line {
     /// Where the value is meant to be at any frame, in any order. A performance
     /// may have begun before the timeline did.
     pub fn aim(&self, frame: i64) -> f32 {
+        self.aim_since(frame, frame)
+    }
+    /// The same with modulation as it was at an earlier frame. Of what comes
+    /// only curves are known beforehand.
+    pub fn aim_since(&self, frame: i64, known: i64) -> f32 {
+        let base = self.base(frame);
+        self.swayed(base, known.wrapping_add(self.shift as i64))
+    }
+    fn base(&self, frame: i64) -> f32 {
         self.touch.unwrap_or_else(|| match self.moment(frame) {
             Some(at) => self.roam(self.stretch(at), at, false),
             None => self.pure(frame.max(0) as u64),
@@ -2249,6 +2363,18 @@ impl Line {
         self.run(frame, true)
     }
     fn run(&mut self, frame: u64, hard: bool) -> f32 {
+        let v = self.bare(frame, hard);
+        let now = self.heard(frame);
+        match &mut self.sway {
+            Some(sway) => {
+                let add = sway.next(now);
+                self.within_range(v, add)
+            }
+            None => v,
+        }
+    }
+    /// The same without modulation.
+    fn bare(&mut self, frame: u64, hard: bool) -> f32 {
         let now = self.heard(frame);
         let goal = self.goal(now, hard);
         let Some((then, value)) = self.last else {
@@ -2328,6 +2454,13 @@ fn track_of(s: &Session, owner: Owner) -> Option<&Lane> {
 /// Every curve of a track or bus that has something to act on.
 pub(super) fn lines(s: &Session, owner: Owner) -> Vec<Line> {
     let mut params: Vec<_> = curves(s, owner).iter().map(|c| &c.param).collect();
+    let routes = modulation::all(s, owner).into_iter().flat_map(|m| &m.list);
+    for r in routes.filter(|m| m.on).flat_map(|m| &m.routes) {
+        let own = matches!(r.to, Param::Modulator { .. } | Param::Route { .. });
+        if r.on && !own && !params.contains(&&r.to) {
+            params.push(&r.to);
+        }
+    }
     if let Some(l) = track_of(s, owner) {
         for c in played(l).flat_map(|c| &c.curves) {
             if !params.contains(&&c.param) {
@@ -2338,7 +2471,7 @@ pub(super) fn lines(s: &Session, owner: Owner) -> Vec<Line> {
     params
         .into_iter()
         .filter(|p| !p.envelope() && info(s, owner, p).is_some())
-        .filter(|p| fixed(s, owner, p).is_none())
+        .filter(|p| matches!(p, Param::Voice(_)) || fixed(s, owner, p).is_none())
         .map(|p| Line::of(s, owner, p.clone()))
         .collect()
 }
@@ -2374,15 +2507,19 @@ pub fn changed(old: &Session, new: &Session) -> Vec<(Owner, Param)> {
 }
 /// The same for a lane, whichever session it belongs to.
 pub fn moves(l: &Lane) -> bool {
-    let known = |p: &Param| match p {
+    stored(l).any(|c| !c.points.is_empty() && played_here(l, &c.param)) || modulation::plays_live(l)
+}
+/// Whether the lane's own instrument has this setting.
+pub(super) fn played_here(l: &Lane, p: &Param) -> bool {
+    match p {
         Param::Instrument(t) => tones(l).contains(t),
         Param::Patch { kind, id } => {
             patch(l).is_some_and(|p| p.kind == *kind) && kind.layout().find(id).is_some()
         }
         Param::Zone { zone: id, .. } => zone(l, *id).is_some(),
+        Param::Voice(_) => patch(l).is_some(),
         _ => false,
-    };
-    stored(l).any(|c| !c.points.is_empty() && known(&c.param))
+    }
 }
 /// How long a note of a track can ring after its key while its settings move,
 /// if they do.

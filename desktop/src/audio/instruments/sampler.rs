@@ -342,6 +342,9 @@ impl Set {
         self.pressure_level = r.share();
         self.timbre_cutoff = r.raw();
     }
+    pub fn lower(&mut self, semitones: f32) {
+        self.tune -= semitones;
+    }
     fn speed(&self, z: &Zone, pitch: f32) -> f64 {
         let up = pitch - z.root as f32 + z.cents as f32 / 100. + self.tune;
         (up as f64 / 12.).exp2()
