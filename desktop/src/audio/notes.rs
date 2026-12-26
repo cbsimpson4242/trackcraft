@@ -136,6 +136,9 @@ pub(super) struct Notes {
     /// Attacks of this block that belong to notes from before it, as when
     /// playback starts inside a note.
     pub carried: Vec<(u16, u8)>,
+    /// Keys struck in this block with their MIDI channels from zero, which note
+    /// effects may have set.
+    pub channels: Vec<(u8, u8)>,
     feels: Vec<Feel>,
     /// Attacks of this block with their first frame, length and expression.
     struck: Vec<(u16, Feel)>,
@@ -230,6 +233,7 @@ impl Notes {
         self.lifts.clear();
         self.controls.clear();
         self.carried.clear();
+        self.channels.clear();
         self.struck.clear();
         if jump {
             self.feels.clear();
@@ -381,7 +385,12 @@ impl Notes {
     }
     pub fn finish(&mut self, end: u64) {
         if let Some(live) = &mut self.live {
-            let news = (&mut self.struck, &mut self.carried, &mut self.tells);
+            let news = (
+                &mut self.struck,
+                &mut self.carried,
+                &mut self.tells,
+                &mut self.channels,
+            );
             live.finish(self.base, end, &mut self.events, news);
             live.aside(self.base, end, &mut self.controls, &mut self.touches);
         } else {
@@ -429,6 +438,7 @@ const EPOCH: u64 = 2 * MAX_FRAMES;
 
 struct Voice {
     id: u64,
+    channel: u8,
     strike: Strike,
     velocity: u8,
     /// Its release has not come yet.
@@ -659,6 +669,7 @@ type News<'a> = (
     &'a mut Vec<(u16, Feel)>,
     &'a mut Vec<(u16, u8)>,
     &'a mut Vec<(u8, modular::Touch)>,
+    &'a mut Vec<(u8, u8)>,
 );
 /// Frame, attack or release, key, velocity, pass and note.
 type Cues = Vec<(u64, bool, u8, u8, u32, u64)>;
@@ -1138,7 +1149,7 @@ impl Live {
         self.running.push(r);
     }
     fn finish(&mut self, base: u64, end: u64, events: &mut Vec<Event>, news: News) {
-        let (struck, carried, tells) = news;
+        let (struck, carried, tells, channels) = news;
         let (base, end) = (base + EPOCH, end + EPOCH);
         let jumped = std::mem::take(&mut self.jumped);
         if let Some(shift) = self.arranged.filter(|_| jumped) {
@@ -1182,6 +1193,8 @@ impl Live {
                 *owner = me;
                 let running = self.running.iter().find(|r| r.serial == serial);
                 let voice = running.and_then(|r| r.voices.iter().find(|v| v.id == id));
+                let channel = voice.map_or(0, |v| v.channel);
+                channels.push((key, channel));
                 if let Some((expression, start, glide)) = voice.map(|v| v.strike.feel()) {
                     if start < frame.max(base) {
                         carried.push((at, key));
@@ -1368,6 +1381,7 @@ impl Running {
                 }
                 voices.push(Voice {
                     id: cue.id,
+                    channel: cue.channel,
                     strike: tone.strike(&cue),
                     velocity: cue.velocity,
                     held: true,

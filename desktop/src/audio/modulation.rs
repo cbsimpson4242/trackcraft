@@ -1159,8 +1159,21 @@ pub fn all_mut(s: &mut Session, owner: Owner) -> Option<&mut Modulators> {
         Owner::Track(i) | Owner::Clip(i, _) => s.tracks.get_mut(i).map(|t| &mut t.lane.modulation),
     }
 }
-/// Whether a follower anywhere listens to a track of this routing identity.
+/// Whether a follower, a note effect or a patch anywhere listens to a track of
+/// this routing identity.
 pub(crate) fn listened(s: &Session, id: u16) -> bool {
+    use super::modular::Kind::Sidechain;
+    let notes = |l: &Lane| {
+        let mut all = l.sequence.iter().flat_map(|q| &q.fx.0);
+        all.any(|d| notefx::source(d) == Some(id))
+    };
+    let patch = |l: &Lane| {
+        let mut all = l.modular.nodes.iter().filter(|n| n.kind == Sidechain);
+        all.any(|n| n.params.first() == Some(&f32::from(id)))
+    };
+    if s.tracks.iter().any(|t| notes(&t.lane) || patch(&t.lane)) {
+        return true;
+    }
     let tracks = s.tracks.iter().map(|t| &t.lane.modulation);
     let buses = s.routing.buses.iter().map(|b| &b.modulation);
     let mut all = tracks.chain(buses).flat_map(|m| &m.list);

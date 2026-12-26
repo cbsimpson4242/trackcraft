@@ -119,7 +119,10 @@ fn recall(dir: &Path, slot: usize) -> Result<Chain> {
     std::fs::File::open(path)?
         .take((1 << 20) + 1)
         .read_to_end(&mut data)?;
-    Chain::from_json(&data)
+    let mut chain = Chain::from_json(&data)?;
+    // The tracks it listened to belong to the project it was made in.
+    chain.relisten(|_| 0);
+    Ok(chain)
 }
 fn next_of(all: &[(u32, &str)], now: u32, d: i32) -> u32 {
     let i = all.iter().position(|x| x.0 == now).unwrap_or(0);

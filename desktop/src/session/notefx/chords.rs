@@ -7,6 +7,7 @@
 //! so playback, export and stems agree. Live keys are told the chord of the
 //! moment by the interface.
 use super::{more::*, *};
+use std::{collections::VecDeque, sync::Mutex};
 
 pub(super) const TRACK: usize = 1;
 pub(super) const SPECS: &[Spec] = &[
@@ -27,6 +28,18 @@ pub(super) const STAY: i16 = 3;
 pub fn source(d: &Device) -> Option<u16> {
     let track = d.kind == Kind::ChordFit && d.get(0) == 0 && d.get(TRACK) > 0;
     track.then(|| d.get(TRACK) as u16)
+}
+
+impl Chain {
+    /// Let its devices hear other tracks, by their routing identities. Zero is
+    /// none.
+    pub fn relisten(&mut self, to: impl Fn(u16) -> u16) {
+        for d in &mut self.0 {
+            if let (Some(id), Some(v)) = (source(d), d.values.get_mut(TRACK)) {
+                *v = i16::try_from(to(id)).unwrap_or(0);
+            }
+        }
+    }
 }
 
 pub(super) struct ChordFit {
@@ -151,6 +164,9 @@ impl Extra for ChordFit {
 
 /// Pitch classes that are held on a track, from each frame of the timeline on.
 pub type Chords = Arc<[(u64, u16)]>;
+/// Chords of the last tracks with patches among their effects.
+type Heard = (Plan, Vec<Clip>, Chords);
+static HEARD: Mutex<VecDeque<Heard>> = Mutex::new(VecDeque::new());
 impl Plan {
     /// What the devices of a track that listen to other tracks need to know.
     pub(super) fn listen(
@@ -183,6 +199,18 @@ impl Plan {
             d.on = false;
         }
         let plan = Self::within(s, t, &seq, sections.clone());
+        // Patches work for every frame of the song, which is only worth it
+        // once for the same notes.
+        let costly = plan.fx.0.iter().any(|d| d.on && d.patch.is_some());
+        let clips = &t.lane.clips;
+        let known = || HEARD.lock().unwrap_or_else(|e| e.into_inner());
+        if costly {
+            let all = known();
+            let found = all.iter().find(|h| h.1 == *clips && h.0.same(&plan));
+            if let Some(h) = found {
+                return h.2.clone();
+            }
+        }
         let mut moves: Vec<(u64, i8, u8)> = vec![];
         for part in Self::parts(&t.lane.clips).iter().filter(|p| !p.silent) {
             let span = part.span(SHIFT);
@@ -219,7 +247,15 @@ impl Plan {
                 out.push((at.saturating_sub(SHIFT), chord));
             }
         }
-        out.into()
+        let out: Chords = out.into();
+        if costly {
+            let mut all = known();
+            if all.len() == 8 {
+                all.pop_front();
+            }
+            all.push_back((plan, clips.clone(), out.clone()));
+        }
+        out
     }
     /// Chords of the timeline on the clock of one pass, which may lie in a loop
     /// or play at another place than it was written for.

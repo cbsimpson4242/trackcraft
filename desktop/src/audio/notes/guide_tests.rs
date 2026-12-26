@@ -270,3 +270,85 @@ fn moved_tracks_move_alone_and_stems_add_up() -> Result<()> {
     assert!(apart(&sum, &mix) < 1e-5);
     Ok(())
 }
+
+/// Copies listen to the copy of their guide, and to nothing where there is
+/// none. A track that is gone leaves no name behind for another one.
+#[test]
+fn copies_listen_to_the_copy_of_their_guide() -> Result<()> {
+    let mut s = pair()?;
+    let hears = |s: &Session, i: usize| {
+        let q = s.tracks[i].lane.sequence.as_ref().unwrap();
+        q.fx.0.first().and_then(session::notefx::source)
+    };
+    let id = s.tracks[0].lane.routing.id;
+    assert_eq!(hears(&s, 1), Some(id));
+    let mut both = s.clone();
+    both.duplicate_rows(&[0, 1], None)?;
+    let ids: Vec<_> = both.tracks.iter().map(|t| t.lane.routing.id).collect();
+    let at = |id: Option<u16>| ids.iter().position(|x| Some(*x) == id);
+    let heard: Vec<_> = (0..4)
+        .filter(|&i| hears(&both, i).is_some())
+        .map(|i| at(hears(&both, i)).unwrap())
+        .collect();
+    assert_eq!(heard.len(), 2);
+    assert_ne!(heard[0], heard[1]);
+    // Alone, it goes on listening to the first one, or in another project to
+    // nobody.
+    let mut one = s.clone();
+    one.duplicate_rows(&[1], None)?;
+    assert_eq!((hears(&one, 1), hears(&one, 2)), (Some(id), Some(id)));
+    let mut other = Session::default();
+    let end = |index: usize| session::folders::Place { folder: 0, index };
+    let piece = s.lift_tracks(&[1], &[])?;
+    other.drop_tracks(&piece, end(0), false)?;
+    assert_eq!(hears(&other, 0), None);
+    let piece = s.lift_tracks(&[0, 1], &[])?;
+    other.drop_tracks(&piece, end(1), false)?;
+    assert_eq!(hears(&other, 2), Some(other.tracks[1].lane.routing.id));
+    // Its name is not given to another track.
+    s.tracks.remove(0);
+    s.tracks.push(other.tracks.remove(0));
+    assert_ne!(routing::track_key(&mut s, 1)?, routing::Key::Track(id));
+    Ok(())
+}
+
+/// The channel that a note effect gives is the one that a patch behind it
+/// hears.
+#[test]
+fn channels_of_note_effects_reach_the_patch_of_the_track() -> Result<()> {
+    use modular::{Cable, Kind as Module, Node, Patch};
+    let mut t = track(vec![note(0, 60, 1900)], vec![])?;
+    let mut p = Patch {
+        enabled: true,
+        ..Patch::default()
+    };
+    for kind in [Module::NoteIn, Module::Output] {
+        p.add(Node::new(kind))?;
+    }
+    // The fourth output is the channel, from one.
+    p.connect(Cable {
+        from: 0,
+        output: 3,
+        to: 1,
+        input: 0,
+        amount: 0.01,
+    })?;
+    t.lane.modular = p;
+    let level = |fx: Vec<Device>| -> Result<f32> {
+        let mut t = t.clone();
+        t.lane.sequence.as_mut().unwrap().fx = Chain(fx);
+        let s = Session {
+            master: 1.,
+            tracks: vec![t],
+            ..Default::default()
+        };
+        Ok(render(&s)?[20_000])
+    };
+    let one = level(vec![Device::new(Kind::Transpose)])?;
+    let five = level(vec![Device::new(Kind::ChannelMap).with(1, 5)])?;
+    assert!(
+        one.abs() > 1e-4 && (five / one - 5.).abs() < 1e-3,
+        "{one} {five}"
+    );
+    Ok(())
+}

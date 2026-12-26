@@ -616,6 +616,9 @@ impl Session {
                 copy.map_or(id, |x| x.1)
             });
             let copy = |id: u16| ids.iter().find(|x| x.0 == id).map_or(id, |x| x.1);
+            if let Some(q) = &mut c.lane.sequence {
+                q.fx.relisten(copy);
+            }
             c.lane.modulation.repoint(Some, |id| Some(copy(id)));
         }
         for f in &mut self.folders {

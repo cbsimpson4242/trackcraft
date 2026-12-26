@@ -869,6 +869,9 @@ impl Source {
         self.hear(Tap::Played, dst);
         self.synth.section(section);
         if let Some(notes) = &self.notes {
+            for &(key, channel) in &notes.channels {
+                self.synth.channel(key, channel);
+            }
             for &(key, touch) in &notes.tells {
                 self.synth.touch(key, touch);
             }
