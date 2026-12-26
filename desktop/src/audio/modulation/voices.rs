@@ -283,6 +283,8 @@ impl Guide {
     pub fn trade(&mut self, next: &mut Self) {
         std::mem::swap(&mut self.wide, &mut next.wide);
         std::mem::swap(&mut self.crew.spare, &mut next.crew.spare);
+        self.wide.succeed(&mut next.wide);
+        self.crew.spare.succeed(&mut next.crew.spare);
         self.crew.rests.fill((f32::NAN, 0.));
     }
     /// Frames that are played next begin here on the host's clock. The program
@@ -308,8 +310,8 @@ impl Guide {
         // Falls and releases at their longest, and samples at their slowest.
         let ends = c.seats.iter().zip(&c.rests);
         let ends = ends.map(|((_, spot, most), (_, rest))| {
-            let way = program.lengthens(*spot);
-            (*spot, (rest + way * most).clamp(0., 1.))
+            let reach = ((rest - most).max(0.), (rest + most).min(1.));
+            (*spot, program.longest_at(*spot, *rest, reach))
         });
         self.wide.pose(program, &mut c.next, ends);
         self.wide.lower(c.fall);

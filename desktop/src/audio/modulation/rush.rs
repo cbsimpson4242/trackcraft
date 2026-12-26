@@ -17,7 +17,10 @@ use crate::{
     },
     session::Lane,
 };
-use std::sync::atomic::{AtomicI64, AtomicU32, Ordering::Relaxed};
+use std::{
+    ops::Range,
+    sync::atomic::{AtomicI64, AtomicU32, Ordering::Relaxed},
+};
 
 /// Where a setting takes in single frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +46,7 @@ pub fn reach(lane: Option<&Lane>, to: &Param) -> Option<Reach> {
         Param::Voice(Place::Pan) => lane.map(|_| Reach::Pan),
         Param::Patch { kind, id } if id == "filter.cutoff" => matches!(
             kind,
-            Kind::Polysynth | Kind::Wavetable | Kind::Fm | Kind::Phase | Kind::Sampler
+            Kind::Polysynth | Kind::Wavetable | Kind::Fm | Kind::Phase | Kind::Sampler | Kind::Drum
         )
         .then_some(Reach::Cutoff),
         _ => None,
@@ -67,6 +70,31 @@ impl Default for Rush {
             level: 1.,
             pan: 0.,
         }
+    }
+}
+
+/// The first two of these for a few frames in a row, for the part of a voice
+/// that they move. Nothing moves without them.
+#[derive(Clone, Copy, Default)]
+pub struct Rushes<'a> {
+    pub pitch: Option<&'a [f32]>,
+    pub cutoff: Option<&'a [f32]>,
+}
+/// Go through frames, as many at a time as are in the same place. Most of what
+/// a voice does on a frame is getting ready for it.
+#[inline(always)]
+pub fn runs(all: Option<&[f32]>, frames: usize, mut f: impl FnMut(Range<usize>, Option<f32>)) {
+    let Some(all) = all else {
+        return f(0..frames, None);
+    };
+    let mut from = 0;
+    while from < frames {
+        let mut to = from + 1;
+        while to < frames && all[to] == all[from] {
+            to += 1;
+        }
+        f(from..to, Some(all[from]));
+        from = to;
     }
 }
 

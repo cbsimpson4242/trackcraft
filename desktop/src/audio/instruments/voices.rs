@@ -9,7 +9,7 @@ pub use crate::session::expression::Lane;
 use crate::{
     audio::modulation::{
         kernel::Struck,
-        rush::Rush,
+        rush::{Rush, Rushes},
         voices::{Crew, Guide},
     },
     session::{expression::Line, notefx::Cue, sequence::Expression, CHANNELS},
@@ -649,11 +649,16 @@ pub trait Sound: Sized {
     fn release(&mut self, _set: &Self::Set, _p: &Program) {}
     /// Look at slow changes, once every `TICK` frames.
     fn look(&mut self, set: &Self::Set, p: &Program, m: &Mods);
-    /// Add up to `TICK` frames.
-    fn render(&mut self, set: &Self::Set, p: &Program, out: &mut [[f32; 2]]);
-    /// Take the next frame so many semitones and octaves of the filter away from
-    /// where the last look has put it. Instruments that cannot do so stay.
-    fn hurry(&mut self, _set: &Self::Set, _pitch: f32, _cutoff: f32) {}
+    /// Add up to `TICK` frames. An instrument has this one or the next.
+    fn render(&mut self, set: &Self::Set, p: &Program, out: &mut [[f32; 2]]) {
+        self.rush(set, p, out, Rushes::default());
+    }
+    /// The same, with each frame so many semitones, and its filter so many
+    /// octaves, away from where the last look has put it. Instruments that
+    /// cannot do so stay.
+    fn rush(&mut self, set: &Self::Set, p: &Program, out: &mut [[f32; 2]], _: Rushes) {
+        self.render(set, p, out);
+    }
     /// Move on by whole ticks without making anything.
     fn skip(&mut self, _set: &Self::Set, _p: &Program, _frames: u64) {}
 }
@@ -916,19 +921,25 @@ impl Voice {
             }
             let n = (TICK - phase).min(out.len() - i);
             let n = n.min(self.left.min(TICK as u64) as usize);
-            let fast = rush.map(|r| r[i]);
-            let n = if fast.is_some() { 1 } else { n };
-            if let Some(r) = fast {
-                core!(self.core, &p.set, x, s => x.hurry(s, r.pitch, r.cutoff));
-            }
-            let fast = fast.map_or((1., 0.), |r| (r.level, r.pan));
+            let fast = rush.map(|r| &r[i..i + n]);
+            let (mut pitch, mut cutoff) = ([0f32; TICK], [0f32; TICK]);
+            let moves = fast.map_or(Rushes::default(), |r| {
+                for ((r, p), c) in r.iter().zip(&mut pitch).zip(&mut cutoff) {
+                    (*p, *c) = (r.pitch, r.cutoff);
+                }
+                Rushes {
+                    pitch: Some(&pitch[..n]),
+                    cutoff: Some(&cutoff[..n]),
+                }
+            });
             let mut block = [[0f32; 2]; TICK];
             let block = &mut block[..n];
-            core!(self.core, &p.set, x, s => x.render(s, p, block));
+            core!(self.core, &p.set, x, s => x.rush(s, p, block, moves));
             let ([a, b], [l, r]) = (self.level, self.pan);
             for (j, (y, x)) in out[i..i + n].iter_mut().zip(block).enumerate() {
                 let t = (phase + j) as f32 / TICK as f32;
-                let mut gain = lerp(a, b, t) * fast.0;
+                let own = fast.map_or((1., 0.), |r| (r[j].level, r[j].pan));
+                let mut gain = lerp(a, b, t) * own.0;
                 if !exact && self.left - (j as u64) < LAST {
                     gain *= (self.left - j as u64) as f32 / LAST as f32;
                 }
@@ -948,7 +959,7 @@ impl Voice {
                     Some((tag, left)) if left > 1 => Some((tag, left - 1)),
                     _ => None,
                 };
-                let pan = (lerp(l, r, t) + fast.1).clamp(-1., 1.);
+                let pan = (lerp(l, r, t) + own.1).clamp(-1., 1.);
                 y[0] += x[0] * (gain * sides[0]) * (1. - pan.max(0.));
                 y[1] += x[1] * (gain * sides[1]) * (1. + pan.min(0.));
             }
@@ -1335,6 +1346,7 @@ impl Host {
         let same = self.program.follows(&next.program);
         if same {
             std::mem::swap(&mut self.program, &mut next.program);
+            self.program.succeed(&mut next.program);
             if let (Some(own), Some(next)) = (&mut self.guide, &mut next.guide) {
                 own.trade(next);
             }

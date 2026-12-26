@@ -510,16 +510,35 @@ impl Program {
             _ => 0.,
         }
     }
-    /// Which way a setting makes notes longer: up, down or not at all.
-    pub(crate) fn lengthens(&self, spot: Spot) -> f32 {
-        match (spot, self.kind) {
-            (Spot::Value(i), Some(kind)) => match kind.layout().param(i).id {
-                "release" | "decay" | "hold" => 1.,
-                "tune" | "fine" | "speed" => -1.,
-                _ => 0.,
-            },
-            (Spot::Zone(_, Place::Tune), _) => -1.,
-            _ => 0.,
+    /// Where notes last longest while a setting goes between two places, as
+    /// shares of its range. That is where it rests if it makes no difference.
+    pub(crate) fn longest_at(&self, spot: Spot, rest: f32, (low, high): (f32, f32)) -> f32 {
+        let (Spot::Value(i), Some(kind)) = (spot, self.kind) else {
+            return if matches!(spot, Spot::Zone(_, Place::Tune)) {
+                low
+            } else {
+                rest
+            };
+        };
+        let layout = kind.layout();
+        let param = layout.param(i);
+        let sampler = kind == Kind::Sampler;
+        match (layout.prefix(i), param.id) {
+            (_, "release" | "decay" | "hold") => high,
+            ("grains", "size") => high,
+            (_, "tune" | "fine") => low,
+            // A playhead takes longest where it all but stands still.
+            ("motion", "speed") => param.norm(0.).clamp(low, high),
+            // These bend the pitch down as far as up.
+            ("pitch_env", "depth") | ("lfo1_to", "pitch") if sampler => {
+                let far = |x: f32| param.plain(x).abs();
+                if far(low) > far(high) {
+                    low
+                } else {
+                    high
+                }
+            }
+            _ => rest,
         }
     }
     /// Whether every setting is the other's, apart from some.
@@ -556,6 +575,12 @@ impl Program {
         if self.values != *next {
             self.values.copy_from_slice(next);
             self.refresh();
+        }
+    }
+    /// Go on after a program whose voices still sound under this one.
+    pub(crate) fn succeed(&mut self, old: &mut Self) {
+        if let (Set::Sampler(new), Set::Sampler(old)) = (&mut self.set, &mut old.set) {
+            new.succeed(old);
         }
     }
     /// Play samples so many semitones lower, for finding out how long they can

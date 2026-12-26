@@ -645,7 +645,11 @@ pub(super) fn everything() -> Result<Session> {
         (1000, 48, 200, 99),
     ];
     let kind = instruments::Kind::Polysynth;
-    let mut s = keys(instruments::factory(kind).swap_remove(1), &part)?;
+    let s = keys(instruments::factory(kind).swap_remove(1), &part)?;
+    everything_on(s, &cutoff(kind))
+}
+/// The same on a track of another instrument, one of whose settings moves.
+pub(super) fn everything_on(mut s: Session, setting: &Param) -> Result<Session> {
     s.tracks.push(steady(90_000)?.tracks.remove(0));
     let bus = s.routing.add("Group")?;
     s.tracks[1].lane.routing.output = routing::Output::Bus(bus);
@@ -684,7 +688,7 @@ pub(super) fn everything() -> Result<Session> {
             }
             let to = match (owner, i % 4) {
                 (TRACK, 0) => Param::Voice(Place::Tune),
-                (TRACK, 1) => cutoff(instruments::Kind::Polysynth),
+                (TRACK, 1) => setting.clone(),
                 (_, 2) => Param::Balance,
                 _ => Param::Volume,
             };

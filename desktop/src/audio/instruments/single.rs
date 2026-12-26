@@ -7,6 +7,7 @@ use super::{
     voices::{Layer, Mods, Rules, Sound as Voice, Start, LAYERS},
     Program,
 };
+use crate::audio::modulation::rush::Rushes;
 
 const HIT: &[Param] = &[
     choice("model", "Sound", percussion::ALONE, 0),
@@ -104,6 +105,8 @@ pub struct Sound {
     hit: Hit,
     shaper: Env,
     filter: Filter,
+    /// Cutoff as it was looked at last.
+    base: f32,
     velocity: f32,
     punch: f32,
     /// Of both channels, at both ends of this tick.
@@ -118,6 +121,7 @@ impl Voice for Sound {
             hit: Hit::new(&set.strike, s.seed),
             shaper: Env::default(),
             filter: Filter::default(),
+            base: 0.,
             velocity: s.velocity,
             punch: punch(s.velocity, set.accent),
             gain: [[0.; 2]; 2],
@@ -138,15 +142,17 @@ impl Voice for Sound {
         let octaves = env * t.envelope + (m.pitch - MIDDLE) / 12. * t.track;
         let cutoff = (t.cutoff * octaves.exp2()).clamp(16., 20_000.);
         self.filter.tune(t.mode, cutoff, t.resonance, t.drive);
+        self.base = cutoff;
         let level = lerp(1., self.velocity, set.velocity) * stress(self.punch).0;
         let gain = set.gain.map(|g| g * level * (1. + m.pressure));
         let was = if self.begun { self.gain[1] } else { gain };
         (self.gain, self.begun) = ([was, gain], true);
         self.frame = 0;
     }
-    fn render(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]]) {
-        self.hit.render(&set.strike, out);
-        self.filter.run(out);
+    fn rush(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]], rush: Rushes) {
+        self.hit.rush(&set.strike, rush.pitch, out);
+        let aim = (set.tone.mode, self.base, set.tone.resonance);
+        self.filter.rush(aim, rush.cutoff, out);
         let [a, b] = self.gain;
         for (i, y) in out.iter_mut().enumerate() {
             let t = (self.frame + i) as f32 / TICK as f32;

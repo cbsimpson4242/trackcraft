@@ -6,8 +6,9 @@
 //! A hit falls 60 dB over its decay. Every model starts from silence, so none
 //! of them clicks unless one of its knobs asks for it.
 use super::dsp::{
-    hash, lerp, level, read, soften, step, tables, Decay, Filter, Noise, FS, SIZE, TICK,
+    hash, lerp, level, read, soften, step, tables, Aim, Decay, Filter, Noise, FS, SIZE, TICK,
 };
+use crate::audio::modulation::rush::runs;
 use std::array::from_fn;
 
 /// Names in the order that projects count them. New ones go to the end.
@@ -131,12 +132,20 @@ impl Strike {
 struct Mode {
     now: [f32; 2],
     by: [f32; 2],
+    /// Where the last look has put it: its pitch in hertz, and what is left of
+    /// it after a frame.
+    aim: [f32; 2],
 }
 impl Mode {
     /// `frames` is the time over which it falls by 60 dB.
     fn tune(&mut self, hertz: f32, frames: f32) {
-        let fall = (-6.907_755 / frames.max(1.)).exp();
-        let (s, c) = (std::f32::consts::TAU * (hertz / FS).min(0.47)).sin_cos();
+        self.aim = [hertz, (-6.907_755 / frames.max(1.)).exp()];
+        self.turn(1.);
+    }
+    /// Ring at so many times its pitch.
+    fn turn(&mut self, factor: f32) {
+        let [hertz, fall] = self.aim;
+        let (s, c) = (std::f32::consts::TAU * (hertz * factor / FS).min(0.47)).sin_cos();
         self.by = [c * fall, s * fall];
     }
     /// Push it with `x`, and move on by a frame.
@@ -165,6 +174,34 @@ fn push_of(hertz: f32) -> u64 {
     (FS / hertz.max(20.) * 0.12).clamp(6., 40.) as u64
 }
 
+/// A filter that remembers where the last look has put it.
+#[derive(Clone, Default)]
+struct Tone {
+    filter: Filter,
+    aim: Aim,
+}
+impl Tone {
+    fn tune(&mut self, mode: usize, cutoff: f32, resonance: f32) {
+        self.aim = (mode, cutoff, resonance);
+        self.filter.tune(mode, cutoff, resonance, 0.);
+    }
+    fn hurry(&mut self, octaves: f32) {
+        self.filter.hurry(self.aim, octaves);
+    }
+    fn run(&mut self, out: &mut [[f32; 2]]) {
+        self.filter.run(out);
+    }
+}
+/// Which of its two filters go up and down with the pitch of a model.
+fn pitched(model: usize) -> [bool; 2] {
+    match model {
+        8 | 13 | 24 => [true, false],
+        6 | 18 | 19 => [false, true],
+        20 => [true, true],
+        _ => [false; 2],
+    }
+}
+
 #[derive(Clone)]
 pub struct Hit {
     model: usize,
@@ -174,9 +211,12 @@ pub struct Hit {
     /// What falls, with a meaning of its own for each model.
     fall: [Decay; 4],
     modes: [Mode; 5],
-    filter: [Filter; 2],
-    /// Pitch against the usual one.
+    filter: [Tone; 2],
+    /// Pitch against the usual one, and the same as it was looked at last.
     ratio: f32,
+    base: f32,
+    /// Partials of struck metal, as they were looked at last.
+    metal: [f32; 6],
     /// The last output, for feedback.
     last: f32,
     push: u64,
@@ -264,6 +304,8 @@ impl Hit {
             modes: [Mode::default(); 5],
             filter: Default::default(),
             ratio: 1.,
+            base: 1.,
+            metal: METAL,
             last: 0.,
             push: 40,
         }
@@ -280,6 +322,7 @@ impl Hit {
     pub fn look(&mut self, s: &Strike, pitch: f32, bright: f32) {
         let k = s.knobs;
         self.ratio = (pitch / 12.).exp2();
+        self.base = self.ratio;
         let (hz, lift) = (MODELS[self.model].root * self.ratio, bright.exp2());
         if self.at == 0 {
             self.push = push_of(if self.model == 11 { hz * 5. } else { hz });
@@ -292,55 +335,59 @@ impl Hit {
         let m = &mut self.modes;
         m.iter_mut().for_each(Mode::rest);
         self.fall.iter_mut().for_each(Decay::rest);
+        if metal(self.model) {
+            // How far its partials lie apart.
+            let dense = lerp(0.6, 1.5, if self.model < 11 { k[2] } else { k[5] });
+            self.metal = METAL.map(|m| m.powf(dense));
+        }
         match self.model {
-            1 | 3 => one.tune(0, up(1_200., 7_000., 0.5), 0., 0.),
+            1 | 3 => one.tune(0, up(1_200., 7_000., 0.5), 0.),
             2 => {
                 let bend = 1. + k[2] * 1.4 * (-t / 0.006).exp();
                 m[0].tune(hz * bend, long);
                 m[1].tune(hz * 2.9 * bend, long * 0.25);
-                one.tune(0, up(150., 12_000., k[1]), 0., 0.);
+                one.tune(0, up(150., 12_000., k[1]), 0.);
             }
-            4 => one.tune(3, up(600., 8_000., k[1]), 0.1, 0.),
+            4 => one.tune(3, up(600., 8_000., k[1]), 0.1),
             5 => {
                 m[0].tune(hz, long);
                 m[1].tune(hz * 1.87, long * 0.6);
-                one.tune(3, up(600., 8_000., k[1]), 0.1, 0.);
+                one.tune(3, up(600., 8_000., k[1]), 0.1);
             }
             6 => {
-                one.tune(0, up(900., 16_000., k[5]), 0., 0.);
-                two.tune(3, 120. * self.ratio, 0., 0.);
+                one.tune(0, up(900., 16_000., k[5]), 0.);
+                two.tune(3, 120. * self.ratio, 0.);
             }
             7 => {
                 m[0].tune(hz, long);
                 m[1].tune(hz * lerp(2.2, 4.4, k[1]), long * 0.7);
                 m[2].tune(hz * 5.9, long * 0.35);
-                one.tune(3, up(120., 1_800., k[4]), 0.1, 0.);
+                one.tune(3, up(120., 1_800., k[4]), 0.1);
             }
             8 => {
                 let centre = up(600., 2_800., k[4]) * self.ratio;
-                one.tune(2, centre.min(12_000.), 0.35, 0.);
-                two.tune(3, 300., 0., 0.);
+                one.tune(2, centre.min(12_000.), 0.35);
+                two.tune(3, 300., 0.);
             }
-            9 | 10 => one.tune(3, up(2_500., 12_000., k[1]), 0.15, 0.),
+            9 | 10 => one.tune(3, up(2_500., 12_000., k[1]), 0.15),
             11 => {
-                one.tune(3, up(1_800., 9_000., k[1]), 0.1, 0.);
+                one.tune(3, up(1_800., 9_000., k[1]), 0.1);
                 for (m, r) in m.iter_mut().zip([2.93, 4.61, 7.07]) {
                     m.tune(hz * r, long * 0.8);
                 }
             }
-            12 => one.tune(3, up(900., 7_000., k[1]), 0.05, 0.),
+            12 => one.tune(3, up(900., 7_000., k[1]), 0.05),
             13 => one.tune(
                 2,
                 up(500., 5_000., k[1]) * self.ratio.min(3.),
                 lerp(0.1, 0.6, k[4]),
-                0.,
             ),
             14 => {
                 m[0].tune(hz, long);
                 m[1].tune(hz * 1.51, long * 0.6);
-                one.tune(0, up(1_500., 19_000., k[2]), 0., 0.);
+                one.tune(0, up(1_500., 19_000., k[2]), 0.);
             }
-            15..=17 => one.tune(0, up(400., 12_000., k[5]), 0., 0.),
+            15..=17 => one.tune(0, up(400., 12_000., k[5]), 0.),
             18 | 19 => {
                 let bend = 1. + k[4] * 0.5 * (-t / 0.015).exp();
                 let short = lerp(1., 0.5, k[0]);
@@ -348,13 +395,13 @@ impl Hit {
                 m[1].tune(hz * 1.53 * bend, long * 0.5);
                 m[2].tune(hz * 2.18 * bend, long * 0.35);
                 m[3].tune(hz * 3.41, long * 0.25);
-                one.tune(0, up(500., 14_000., k[5]), 0., 0.);
-                two.tune(2, 1_900. * self.ratio.min(4.), 0.3, 0.);
+                one.tune(0, up(500., 14_000., k[5]), 0.);
+                two.tune(2, 1_900. * self.ratio.min(4.), 0.3);
             }
             20 => {
                 let centre = up(2_500., 11_000., k[1]) * self.ratio;
-                one.tune(2, centre.min(18_000.), 0.2, 0.);
-                two.tune(3, centre.min(18_000.) * 0.5, 0., 0.);
+                one.tune(2, centre.min(18_000.), 0.2);
+                two.tune(3, centre.min(18_000.) * 0.5, 0.);
             }
             21 => {
                 for (i, r) in [1., 1.171, 1.433, 1.724, 2.051].into_iter().enumerate() {
@@ -362,11 +409,11 @@ impl Hit {
                 }
                 // Below the jingles, or there would be nothing left.
                 let floor = up(1_500., 9_000., k[1]).min(hz.max(400.) * 1.1);
-                one.tune(3, floor, 0.1, 0.);
-                two.tune(0, 700., 0., 0.);
+                one.tune(3, floor, 0.1);
+                two.tune(0, 700., 0.);
             }
-            22 => one.tune(0, 16_000., 0., 0.),
-            23 => one.tune(0, up(3_000., 19_000., 0.8), 0., 0.),
+            22 => one.tune(0, 16_000., 0.),
+            23 => one.tune(0, up(3_000., 19_000., 0.8), 0.),
             24 => {
                 let way = if k[4] >= 0.5 { -1. } else { 1. };
                 let span = k[0] * 5.;
@@ -376,7 +423,7 @@ impl Hit {
                 let left = (-6.907_755 * self.at as f32 / frames(between(40., 2_000., k[1]))).exp();
                 let octaves = lerp(end, start, left);
                 let centre = 260. * self.ratio * octaves.exp2() * lift;
-                one.tune(2, centre.clamp(40., 18_000.), lerp(0.1, 0.85, k[2]), 0.);
+                one.tune(2, centre.clamp(40., 18_000.), lerp(0.1, 0.85, k[2]));
             }
             25 => {
                 for (i, mode) in m.iter_mut().enumerate() {
@@ -389,20 +436,45 @@ impl Hit {
                 m[0].tune(hz, long);
                 m[1].tune(hz * lerp(1.25, 1.75, k[0]), long * 0.8);
                 m[2].tune(hz * 2.6, long * 0.3);
-                one.tune(0, up(800., 16_000., k[4]), 0., 0.);
+                one.tune(0, up(800., 16_000., k[4]), 0.);
             }
             _ => {}
         }
     }
-    /// Add the bank of struck metal to both sides, with `hiss` in between.
-    fn bank(&mut self, s: &Strike, spread: f32, wide: f32, out: &mut [[f32; 2]]) {
+    /// Write frames that are so many semitones away each.
+    pub fn rush(&mut self, s: &Strike, pitch: Option<&[f32]>, out: &mut [[f32; 2]]) {
+        runs(pitch, out.len(), |part, by| {
+            if let Some(by) = by {
+                self.hurry(by);
+            }
+            self.render(s, &mut out[part]);
+        });
+    }
+    /// Take the next frames so many semitones away from where the last look has
+    /// put it.
+    fn hurry(&mut self, pitch: f32) {
+        let factor = (pitch / 12.).exp2();
+        let ratio = self.base * factor;
+        if ratio == self.ratio {
+            return;
+        }
+        self.ratio = ratio;
+        // Those that this model has no use for were never put anywhere.
+        let modes = self.modes.iter_mut().filter(|m| m.aim[1] > 0.);
+        modes.for_each(|m| m.turn(factor));
+        for (tone, own) in self.filter.iter_mut().zip(pitched(self.model)) {
+            if own {
+                tone.hurry(pitch / 12.);
+            }
+        }
+    }
+    /// Add the bank of struck metal to both sides.
+    fn bank(&mut self, wide: f32, out: &mut [[f32; 2]]) {
         let t = tables();
         let hz = MODELS[self.model].root * self.ratio;
-        let dense = lerp(0.6, 1.5, spread);
-        let shares: [f32; 6] = from_fn(|i| hz * METAL[i].powf(dense) / FS);
+        let shares = self.metal.map(|m| hz * m / FS);
         let steps = shares.map(step);
         let saws = shares.map(|x| t.saw.at(level(x)));
-        let _ = s;
         for y in out.iter_mut() {
             for i in 0..6 {
                 let z = pulse(saws[i], self.phase[i]);
@@ -567,7 +639,7 @@ impl Hit {
                     .for_each(|y| *y = y.map(|x| drive(x * 1.8, k[3])));
             }
             9 | 10 => {
-                self.bank(s, k[2], k[3], out);
+                self.bank(k[3], out);
                 for y in out.iter_mut() {
                     let hiss = self.noise.white();
                     let (fall, tick) = (self.fall[0].next(), self.fall[1].next() * k[4]);
@@ -577,7 +649,7 @@ impl Hit {
                 out.iter_mut().for_each(|y| *y = y.map(|x| drive(x, k[5])));
             }
             11 => {
-                self.bank(s, k[5], k[3], out);
+                self.bank(k[3], out);
                 for y in out.iter_mut() {
                     let hiss = self.noise.white();
                     let (wash, long) = (self.fall[2].next(), self.fall[3].next());
@@ -593,7 +665,7 @@ impl Hit {
                 }
             }
             12 => {
-                self.bank(s, k[5], k[3], out);
+                self.bank(k[3], out);
                 let rise = frames(between(0.5, 90., k[2]));
                 for (i, y) in out.iter_mut().enumerate() {
                     let (a, b) = (self.noise.white(), self.noise.white());

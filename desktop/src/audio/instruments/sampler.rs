@@ -8,8 +8,9 @@ use super::{
     motion::{self, Bending, Cutting, Cycling, Grains, Lease, Lens, Motion, Pool, View, Way},
     params::*,
     voices::{Layer, Mods, Rules, Sound as Voice, Start, LAYERS},
-    Program, Wave,
+    Program, Wave, MAX_VOICES,
 };
+use crate::audio::modulation::rush::{runs, Rushes};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -18,6 +19,8 @@ pub const MAX_ZONES: usize = 1024;
 pub const MAX_MARKS: usize = 1024;
 /// Zones can wait for so many others to have their turn.
 pub const TURNS: u8 = 64;
+/// Notes that are struck at the same time, as far as room is made for them.
+const CHORD: usize = 8;
 
 /// Where and how one sample plays. Positions are frames of the sample.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -567,9 +570,31 @@ impl Set {
             // The longest window, as the setting may move while notes play.
             bins::length(2)
         });
-        // As many as can sound, and as many that fade out.
-        let count = self.rules.voices.clamp(8, 64) * 2;
+        // As many as can sound. The chord before may still fade out, and one
+        // that is struck at once starts all of its layers before it ends any.
+        let voices = self.rules.voices.clamp(8, MAX_VOICES);
+        let count = voices + voices.max(CHORD * self.overlap()) + CHORD;
         self.pool = Some(Pool::new(count, bins));
+    }
+    /// Most zones that one key can start.
+    fn overlap(&self) -> usize {
+        let mut all = [0usize; 128];
+        for z in &self.zones {
+            let keys = all[z.low as usize & 127..=z.high as usize & 127].iter_mut();
+            keys.for_each(|n| *n += 1);
+        }
+        let most = all.into_iter().max().unwrap_or(0);
+        most.min(self.layers).min(LAYERS)
+    }
+    /// Go on after a set whose voices still sound. Their desks belong to its
+    /// pool, which stays, so that the last of them does not have to take it
+    /// apart while others play.
+    pub fn succeed(&mut self, old: &mut Self) {
+        let Some(was) = &old.pool else { return };
+        match &self.pool {
+            Some(new) if !was.serves(new) => new.outlive(was),
+            _ => std::mem::swap(&mut self.pool, &mut old.pool),
+        }
     }
     pub fn read(&mut self, r: &mut Reader) {
         self.tune = r.raw() + r.share();
@@ -758,8 +783,10 @@ pub struct Sound {
     filter: Filter,
     velocity: f32,
     speed: f64,
-    /// Speed and cutoff as they were looked at last.
-    base: (f64, f32),
+    /// Speed, pitch and cutoff as they were looked at last, and how much faster
+    /// the next frames are.
+    base: (f64, f32, f32),
+    rush: f64,
     gain: [f32; 2],
     /// Level and pan of the zone at both ends of this tick.
     side: [[f32; 2]; 2],
@@ -816,7 +843,8 @@ impl Voice for Sound {
             filter: Filter::default(),
             velocity: s.velocity,
             speed: 1.,
-            base: (1., 0.),
+            base: (1., 0., 0.),
+            rush: 1.,
             gain: [0.; 2],
             side: [side; 2],
             frame: 0,
@@ -884,7 +912,7 @@ impl Voice for Sound {
         let tone = &set.tone;
         self.filter
             .tune(tone.mode, cutoff, tone.resonance, tone.drive);
-        self.base = (self.speed, cutoff);
+        (self.base, self.rush) = ((self.speed, self.pitch, cutoff), 1.);
         let gain = set.level
             * lerp(1., self.velocity, set.amp.1)
             * (1. + m.pressure * set.pressure_level)
@@ -893,35 +921,25 @@ impl Voice for Sound {
         self.side = [self.side[1], z.side().map(|x| x * self.blend)];
         self.frame = 0;
     }
-    fn hurry(&mut self, set: &Set, pitch: f32, cutoff: f32) {
-        self.speed = self.base.0 * (pitch as f64 / 12.).exp2();
-        let tone = &set.tone;
-        self.filter
-            .hurry(tone.mode, self.base.1, cutoff, tone.resonance, tone.drive);
-    }
-    fn render(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]]) {
+    fn rush(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]], rush: Rushes) {
         let z = set.zones.get(self.zone);
         let Some((z, wave)) = z.and_then(|z| Some((z, p.waves.get(z.sample as usize)?))) else {
             return;
         };
         let waits = (self.wait as usize).min(out.len());
         self.wait -= waits as u32;
-        let play = &mut out[waits..];
-        match &mut self.path {
-            Path::Tape => self.tape.play(wave, &z.reel(), self.speed, play),
-            Path::View(v, at) => {
-                let lens = Lens::new(self.speed);
-                for y in play {
-                    let f = lens.read(wave, v, *at);
-                    *y = [y[0] + f[0], y[1] + f[1]];
-                    *at += self.speed;
-                }
+        let bends = rush.pitch.map(|all| &all[waits..]);
+        runs(bends, out.len() - waits, |part, by| {
+            if let Some(by) = by {
+                self.rush = (by as f64 / 12.).exp2();
+                self.speed = self.base.0 * self.rush;
+                self.pitch = self.base.1 + by;
             }
-            Path::Desk(desk) => {
-                desk.render(wave, z, &set.motion, (self.pitch, self.speed), play);
-            }
-        }
-        self.filter.run(out);
+            let part = part.start + waits..part.end + waits;
+            self.source(set, z, wave, &mut out[part]);
+        });
+        let aim = (set.tone.mode, self.base.2, set.tone.resonance);
+        self.filter.rush(aim, rush.cutoff, out);
         let mut env = [0f32; TICK];
         let amp = z.own.map_or(set.amp.0, |o| o.envelope());
         self.amp.fill(&amp, &mut env[waits..out.len()]);
@@ -933,6 +951,27 @@ impl Voice for Sound {
             *y = [y[0] * gain * side[0], y[1] * gain * side[1]];
         }
         self.frame += out.len();
+    }
+}
+impl Sound {
+    /// Add what is read of the sample.
+    fn source(&mut self, set: &Set, z: &Zone, wave: &Wave, out: &mut [[f32; 2]]) {
+        match &mut self.path {
+            Path::Tape => self.tape.play(wave, &z.reel(), self.speed, out),
+            Path::View(v, at) => {
+                let lens = Lens::new(self.speed);
+                for y in out {
+                    let f = lens.read(wave, v, *at);
+                    *y = [y[0] + f[0], y[1] + f[1]];
+                    *at += self.speed;
+                }
+            }
+            Path::Desk(desk) => {
+                let cuts = set.cuts.get(self.zone).map_or(&[][..], |c| &c[..]);
+                let now = (self.pitch, self.speed, self.rush);
+                desk.render(wave, z, cuts, &set.motion, now, out);
+            }
+        }
     }
 }
 impl Zone {

@@ -9,6 +9,7 @@ use super::{
     voices::{Mods, Rules, Sound as Voice, Start},
     Program,
 };
+use crate::audio::modulation::rush::{runs, Rushes};
 
 /// Harmonics of the 16 foot pipe that the drawbars add.
 const BARS: usize = 9;
@@ -250,17 +251,42 @@ impl Voice for Sound {
         self.gain = [if self.frame == 0 { gain } else { self.gain[1] }, gain];
         self.frame = 0;
     }
-    fn hurry(&mut self, _: &Set, pitch: f32, _: f32) {
-        let factor = (pitch as f64 / 12.).exp2();
-        let faster = |x: u32| (x as f64 * factor) as u32;
-        self.steps = self.base.0.map(|side| side.map(faster));
-        self.percussion_step = faster(self.base.1);
-    }
-    fn render(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]]) {
-        let sine = &tables().sine;
+    fn rush(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]], rush: Rushes) {
         let n = out.len();
         let mut mix = [0f32; TICK];
         let mix = &mut mix[..n];
+        runs(rush.pitch, n, |part, by| {
+            if let Some(by) = by {
+                let factor = (by as f64 / 12.).exp2();
+                let faster = |x: u32| (x as f64 * factor) as u32;
+                self.steps = self.base.0.map(|side| side.map(faster));
+                self.percussion_step = faster(self.base.1);
+            }
+            self.pipes(set, &mut mix[part]);
+        });
+        let mut env = [0f32; TICK];
+        self.env.fill(&set.env, &mut env[..n]);
+        let [a, b] = self.gain;
+        let drive = 1. + set.drive * 6.;
+        for (i, (y, x)) in out.iter_mut().zip(mix).enumerate() {
+            let click = self.noise.next(0.6) * self.click.next() * self.click_level;
+            let x = *x * env[i] * 0.16 + click * 0.5;
+            let x = if set.drive > 0. {
+                soften(x * drive) / drive.sqrt()
+            } else {
+                x
+            };
+            let t = (self.frame + i) as f32 / TICK as f32;
+            y[0] += x * lerp(a[0], b[0], t);
+            y[1] += x * lerp(a[1], b[1], t);
+        }
+        self.frame += n;
+    }
+}
+impl Sound {
+    /// The drawbars and the percussion.
+    fn pipes(&mut self, set: &Set, mix: &mut [f32]) {
+        let sine = &tables().sine;
         for i in 0..BARS {
             let level = self.bars[i];
             let mut add = |phase: &mut u32, step: u32, level: f32| {
@@ -281,22 +307,5 @@ impl Voice for Sound {
                 self.percussion = self.percussion.wrapping_add(self.percussion_step);
             }
         }
-        let mut env = [0f32; TICK];
-        self.env.fill(&set.env, &mut env[..n]);
-        let [a, b] = self.gain;
-        let drive = 1. + set.drive * 6.;
-        for (i, (y, x)) in out.iter_mut().zip(mix).enumerate() {
-            let click = self.noise.next(0.6) * self.click.next() * self.click_level;
-            let x = *x * env[i] * 0.16 + click * 0.5;
-            let x = if set.drive > 0. {
-                soften(x * drive) / drive.sqrt()
-            } else {
-                x
-            };
-            let t = (self.frame + i) as f32 / TICK as f32;
-            y[0] += x * lerp(a[0], b[0], t);
-            y[1] += x * lerp(a[1], b[1], t);
-        }
-        self.frame += n;
     }
 }

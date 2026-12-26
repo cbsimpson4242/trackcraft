@@ -285,6 +285,10 @@ impl Layout {
         let group = &self.groups[g];
         format!("{}.{}", group.prefix, group.params[k].id)
     }
+    /// The first part of that.
+    pub fn prefix(&self, i: usize) -> &str {
+        &self.groups[self.places[i].0].prefix
+    }
     pub fn find(&self, id: &str) -> Option<usize> {
         self.index.get(id).copied()
     }

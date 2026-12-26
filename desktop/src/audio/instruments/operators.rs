@@ -8,6 +8,7 @@ use super::{
     voices::{Mods, Rules, Sound as Voice, Start},
     Program,
 };
+use crate::audio::modulation::rush::Rushes;
 use std::array::from_fn;
 
 const N: usize = 4;
@@ -391,18 +392,7 @@ impl Voice for Sound {
         let fall = (-6.9 * TICK as f32 / set.noise_decay).exp();
         self.noise_env = set.noise_hold + (self.noise_env - set.noise_hold) * fall;
     }
-    fn hurry(&mut self, set: &Set, pitch: f32, cutoff: f32) {
-        let factor = (pitch as f64 / 12.).exp2();
-        for ((step, base), op) in self.steps.iter_mut().zip(self.base.0).zip(&set.ops) {
-            if op.fixed.is_none() {
-                *step = (base as f64 * factor) as u32;
-            }
-        }
-        let tone = &set.tone;
-        self.filter
-            .hurry(tone.mode, self.base.1, cutoff, tone.resonance, tone.drive);
-    }
-    fn render(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]]) {
+    fn rush(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]], rush: Rushes) {
         let sine = &tables().sine;
         let n = out.len();
         let mut env = [[0f32; TICK]; N];
@@ -423,6 +413,14 @@ impl Voice for Sound {
             }
         }
         for (f, y) in out.iter_mut().enumerate() {
+            if let Some(all) = rush.pitch.filter(|all| f == 0 || all[f] != all[f - 1]) {
+                let factor = (all[f] as f64 / 12.).exp2();
+                for ((step, base), op) in self.steps.iter_mut().zip(self.base.0).zip(&set.ops) {
+                    if op.fixed.is_none() {
+                        *step = (base as f64 * factor) as u32;
+                    }
+                }
+            }
             let past = &self.past;
             let mut now = [0f32; N];
             for &i in &set.used[..set.count] {
@@ -467,7 +465,8 @@ impl Voice for Sound {
                 *y = y.map(|y| y + x);
             }
         }
-        self.filter.run(out);
+        let aim = (set.tone.mode, self.base.1, set.tone.resonance);
+        self.filter.rush(aim, rush.cutoff, out);
         let [a, b] = self.gain;
         for (i, y) in out.iter_mut().enumerate() {
             let gain = lerp(a, b, (self.frame + i) as f32 / TICK as f32);

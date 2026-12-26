@@ -13,7 +13,10 @@ use super::{
     voices::{Layer, Mods, Sound as Voice, Start, LAYERS},
     Group, Layout, Pad, Program, Wave,
 };
-use crate::session::sequence::{decay as classic_decay, drum as classic};
+use crate::{
+    audio::modulation::rush::{runs, Rushes},
+    session::sequence::{decay as classic_decay, drum as classic},
+};
 use std::{array::from_fn, borrow::Cow};
 
 pub const PADS: usize = 64;
@@ -379,15 +382,26 @@ impl Voice for Sound {
         };
         self.sweep *= (-(TICK as f32) / Self::frames(time)).exp();
     }
-    fn hurry(&mut self, _: &Set, pitch: f32, _: f32) {
-        self.pitch = self.base + pitch;
-    }
-    fn render(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]]) {
+    fn rush(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]], rush: Rushes) {
         let x = &set.pads[self.pad];
-        if let Some(hit) = &mut self.hit {
-            hit.render(&x.strike, out);
-            return self.strip(x, out);
+        match &mut self.hit {
+            Some(hit) => hit.rush(&x.strike, rush.pitch, out),
+            None => runs(rush.pitch, out.len(), |part, by| {
+                if let Some(by) = by {
+                    self.pitch = self.base + by;
+                }
+                let n = part.len() as u64;
+                self.sources(set, p, &mut out[part]);
+                self.at += n;
+            }),
         }
+        self.strip(x, out);
+    }
+}
+impl Sound {
+    /// What the engines make, ahead of the strip of the pad.
+    fn sources(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]]) {
+        let x = &set.pads[self.pad];
         let [a, b, c, d] = x.knobs;
         let t = tables();
         let hertz = |f: f32| f / FS * (self.pitch / 12.).exp2();
@@ -553,10 +567,7 @@ impl Voice for Sound {
             }
             _ => {}
         }
-        self.strip(x, out);
     }
-}
-impl Sound {
     /// Level, place and mute of the pad.
     fn strip(&mut self, x: &Settings, out: &mut [[f32; 2]]) {
         let level = self.level * self.pressure;
@@ -572,7 +583,6 @@ impl Sound {
             }
         }
         self.frame += out.len();
-        self.at += out.len() as u64;
     }
 }
 

@@ -77,6 +77,9 @@ pub struct Vocoder {
     /// sound. `struck` once a window has taken its phases.
     lock: Option<(f64, f64)>,
     struck: bool,
+    /// What `look` was told last, and frames that were read since.
+    now: (f64, f64, f64, f32),
+    read: u32,
 }
 impl Vocoder {
     /// Room for windows of up to `most` frames.
@@ -96,6 +99,8 @@ impl Vocoder {
             begun: false,
             lock: None,
             struck: false,
+            now: (0., 0., 1., 0.),
+            read: 0,
         }
     }
     pub fn begin(&mut self, size: usize) {
@@ -118,9 +123,9 @@ impl Vocoder {
         now: (f64, f64, f64, f32),
         first: bool,
     ) {
-        let n = LENGTHS[self.size];
-        let hop = (n / OVER) as i64;
-        let (place, rate, speed) = (now.0, now.1, now.2.clamp(1. / FASTEST, FASTEST));
+        let hop = (LENGTHS[self.size] / OVER) as i64;
+        let (place, speed) = (now.0, now.2.clamp(1. / FASTEST, FASTEST));
+        (self.now, self.read) = ((now.0, now.1, speed, now.3), 0);
         if first {
             self.ring.fill([0.; 2]);
             (self.next, self.at) = (-hop, 0.);
@@ -130,6 +135,14 @@ impl Vocoder {
             self.struck = false;
         }
         let need = self.at + speed * TICK as f64 + REACH as f64 + 2.;
+        self.write(x, view, cuts, set, need);
+    }
+    /// Go on writing until everything up to this place is there.
+    fn write(&mut self, x: &[f32], view: &View, cuts: &[i64], set: &Bending, need: f64) {
+        let n = LENGTHS[self.size];
+        let hop = (n / OVER) as i64;
+        let (place, rate, speed, apart) = self.now;
+        let place = place + rate * self.read as f64;
         while need > (self.next - n as i64 / 2) as f64 {
             // Where the playhead is once this window is heard.
             let c = self.next as f64;
@@ -161,7 +174,7 @@ impl Vocoder {
                     (fresh, self.struck) = (true, true);
                 }
             }
-            let how = (speed, now.3 * n as f32, fresh);
+            let how = (speed, apart * n as f32, fresh);
             self.window(x, view, set, p.round() as i64, how);
             self.next += hop;
         }
@@ -335,10 +348,20 @@ impl Vocoder {
         }
         out.into_iter()
     }
-    pub fn render(&mut self, speed: f64, out: &mut [[f32; 2]]) {
+    pub fn render(
+        &mut self,
+        x: &[f32],
+        view: &View,
+        cuts: &[i64],
+        set: &Bending,
+        speed: f64,
+        out: &mut [[f32; 2]],
+    ) {
         let (t, mask) = (tables(), self.ring.len() as i64 - 1);
         let speed = speed.clamp(1. / FASTEST, FASTEST);
         for y in out {
+            // Frames that are faster than the last look knew need more of it.
+            self.write(x, view, cuts, set, self.at + REACH as f64 + 2.);
             let base = self.at.floor();
             let first = base as i64 - REACH as i64 + 1;
             for (k, w) in t.between((self.at - base) as f32).iter().enumerate() {
@@ -347,6 +370,7 @@ impl Vocoder {
                 y[1] += w * f[1];
             }
             self.at += speed;
+            self.read += 1;
         }
     }
 }

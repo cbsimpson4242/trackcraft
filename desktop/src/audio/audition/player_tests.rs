@@ -294,6 +294,80 @@ fn a_turned_knob_keeps_notes_sounding_and_frees_nothing_here() -> Result<()> {
     Ok(())
 }
 
+/// The same for the sampler, whose voices borrow what they need from the
+/// instrument they began with.
+#[test]
+fn turned_knobs_of_a_sampler_free_nothing_here_either() -> Result<()> {
+    use crate::audio::{
+        automation::{Owner, Param},
+        instruments::Way,
+        modulation::{self, assign, Home, Modulator},
+    };
+    let tone: Vec<f32> = (0..96_000)
+        .map(|i| ((i / 2) as f32 * 0.03).sin() * 0.3)
+        .collect();
+    let bank = vec![bank::keep(&tone)?];
+    let build = |(way, voices, release): (Way, f32, f32), moving: bool| -> Result<Session> {
+        let mut p = Patch::new(Kind::Sampler).with(&[
+            ("voice.count", voices),
+            ("more.layers", 8.),
+            ("amp_env.release", release),
+        ]);
+        let mut z = zones::map(&[("a A3".into(), 48_000)]).remove(0);
+        (z.way, z.repeat) = (way, Some((12_000, 40_000)));
+        p.zones = vec![z; 6];
+        let mut seq = sequence(false);
+        seq.play_with(p);
+        let mut s = Session {
+            tracks: vec![instrument_track("A".into(), seq, 0, bank.clone())?],
+            ..Session::default()
+        };
+        if moving {
+            let owner = Owner::Track(0);
+            let m = Modulator::new(modulation::Kind::Adsr, Home::Instrument);
+            let id = modulation::all_mut(&mut s, owner).unwrap().add(m)?;
+            let to = Param::Patch {
+                kind: Kind::Sampler,
+                id: "motion.position".into(),
+            };
+            assign(&mut s, owner, id, 0, &to, 0.2)?;
+        }
+        Ok(s)
+    };
+    let all = [
+        (Way::Texture, 8., 90.),
+        (Way::Texture, 8., 200.),
+        (Way::Cycle, 24., 90.),
+        (Way::Spectral, 12., 90.),
+        (Way::Repitch, 12., 90.),
+        (Way::Spectral, 32., 90.),
+        (Way::Fragments, 8., 90.),
+    ];
+    // Without optimization there is only time for one round.
+    let rounds = if cfg!(debug_assertions) { 1 } else { 2 };
+    for moving in [false, true] {
+        let (mut cue, mut keys) = Cue::pair(RATE);
+        for round in 0..all.len() * rounds {
+            let s = build(all[round % all.len()], moving)?;
+            cue.voice(Some(&s.tracks[0]), 1.)?;
+            // Another chord while the one before still rings, and the oldest
+            // of its voices make way.
+            for key in [45, 52, 57, 61, 64, 69] {
+                cue.send(off(key))?;
+                cue.send(on(key, 100))?;
+            }
+            let mut x = vec![[0f32; 2]; 14_400];
+            let count = allocations(|| {
+                keys.drain();
+                x.iter_mut().for_each(|y| *y = keys.frame());
+            });
+            assert_eq!(count, 0, "round {round}, moving: {moving}");
+            assert!(power(&x) > 1., "round {round} is silent");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn notes_of_a_zone_bend_apart_while_they_are_played() -> Result<()> {
     use crate::session::expression::Lane;

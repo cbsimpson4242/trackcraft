@@ -11,6 +11,7 @@ use super::{
     voices::{Mods, Rules, Sound as Voice, Start},
     Program,
 };
+use crate::audio::modulation::rush::{runs, Rushes};
 use std::{array::from_fn, sync::OnceLock};
 
 const WIDE: usize = 8;
@@ -574,14 +575,42 @@ impl Voice for Sound {
         }
         self.frame = 0;
     }
-    fn hurry(&mut self, set: &Set, pitch: f32, cutoff: f32) {
-        let factor = (pitch / 12.).exp2();
-        self.share = self.base.0.map(|x| x * factor);
-        let tone = &set.tone;
-        self.filter
-            .hurry(tone.mode, self.base.1, cutoff, tone.resonance, tone.drive);
+    fn rush(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]], rush: Rushes) {
+        let n = out.len();
+        runs(rush.pitch, n, |part, by| {
+            if let Some(by) = by {
+                let factor = (by / 12.).exp2();
+                self.share = self.base.0.map(|x| x * factor);
+            }
+            self.sources(set, &mut out[part]);
+        });
+        let aim = (set.tone.mode, self.base.1, set.tone.resonance);
+        if set.unison == 1 {
+            let mut mono = [[0f32]; TICK];
+            let mono = &mut mono[..n];
+            for (x, y) in mono.iter_mut().zip(&*out) {
+                x[0] = y[0];
+            }
+            self.filter.rush(aim, rush.cutoff, mono);
+            for (y, x) in out.iter_mut().zip(mono) {
+                *y = [x[0]; 2];
+            }
+        } else {
+            self.filter.rush(aim, rush.cutoff, out);
+        }
+        let mut env = [0f32; TICK];
+        self.amp.fill(&set.amp, &mut env[..n]);
+        let [a, b] = self.tremolo;
+        for (i, (y, e)) in out.iter_mut().zip(env).enumerate() {
+            let gain = e * lerp(a, b, (self.frame + i) as f32 / TICK as f32);
+            *y = y.map(|x| x * gain);
+        }
+        self.frame += n;
     }
-    fn render(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]]) {
+}
+impl Sound {
+    /// What goes into the filter.
+    fn sources(&mut self, set: &Set, out: &mut [[f32; 2]]) {
         let t = tables();
         let n = out.len();
         for u in 0..set.unison {
@@ -654,27 +683,6 @@ impl Voice for Sound {
                 *y = y.map(|y| y + x);
             }
         }
-        if set.unison == 1 {
-            let mut mono = [[0f32]; TICK];
-            let mono = &mut mono[..n];
-            for (x, y) in mono.iter_mut().zip(&*out) {
-                x[0] = y[0];
-            }
-            self.filter.run_mono(mono);
-            for (y, x) in out.iter_mut().zip(mono) {
-                *y = [x[0]; 2];
-            }
-        } else {
-            self.filter.run(out);
-        }
-        let mut env = [0f32; TICK];
-        self.amp.fill(&set.amp, &mut env[..n]);
-        let [a, b] = self.tremolo;
-        for (i, (y, e)) in out.iter_mut().zip(env).enumerate() {
-            let gain = e * lerp(a, b, (self.frame + i) as f32 / TICK as f32);
-            *y = y.map(|x| x * gain);
-        }
-        self.frame += n;
     }
 }
 

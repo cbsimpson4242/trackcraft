@@ -24,7 +24,7 @@ use std::{
     ptr,
     sync::{
         atomic::{AtomicPtr, Ordering::*},
-        Arc,
+        Arc, OnceLock,
     },
 };
 
@@ -586,14 +586,15 @@ impl Desk {
             }
         }
     }
-    /// Add up to a tick of frames. `pitch` is what should be heard, and
-    /// `frame` counts within the tick.
+    /// Add up to a tick of frames. `pitch` is what should be heard at which
+    /// `speed`, and `rush` how much faster that is than at the last look.
     pub fn render(
         &mut self,
         x: &[f32],
         z: &Zone,
+        cuts: &[i64],
         m: &Motion,
-        (pitch, speed): (f32, f64),
+        (pitch, speed, rush): (f32, f64, f64),
         out: &mut [[f32; 2]],
     ) {
         match self.way {
@@ -601,7 +602,7 @@ impl Desk {
             Way::Cycle => self.turn(x, z, m, pitch, out),
             Way::Texture => {
                 for g in self.grains.iter_mut().filter(|g| g.len > 0) {
-                    g.play(x, &self.view, out);
+                    g.play(x, &self.view, rush, out);
                 }
             }
             Way::Fragments => {
@@ -612,7 +613,7 @@ impl Desk {
             }
             Way::Spectral => {
                 if let Some(b) = &mut self.bins {
-                    b.render(speed, out);
+                    b.render(x, &self.view, cuts, &m.bins, speed, out);
                 }
             }
         }
@@ -871,8 +872,10 @@ impl Desk {
     }
 }
 impl Grain {
-    fn play(&mut self, x: &[f32], view: &View, out: &mut [[f32; 2]]) {
-        let (t, lens) = (tables(), Lens::new(self.step));
+    /// It moves at the pitch it began with, times `rush`.
+    fn play(&mut self, x: &[f32], view: &View, rush: f64, out: &mut [[f32; 2]]) {
+        let step = self.step * rush;
+        let (t, lens) = (tables(), Lens::new(step));
         for y in out {
             if self.age < 0 {
                 self.age += 1;
@@ -887,7 +890,7 @@ impl Grain {
             let f = lens.read(x, view, self.at);
             y[0] += f[0] * w * self.gain[0];
             y[1] += f[1] * w * self.gain[1];
-            self.at += self.step;
+            self.at += step;
             self.age += 1;
         }
     }
@@ -959,6 +962,8 @@ impl Slice {
 pub struct Pool {
     spare: Box<[AtomicPtr<Desk>]>,
     bins: Option<usize>,
+    /// The one before, while its desks may still be out.
+    elder: OnceLock<Arc<Self>>,
 }
 impl Pool {
     pub fn new(count: usize, bins: Option<usize>) -> Arc<Self> {
@@ -966,7 +971,16 @@ impl Pool {
         Arc::new(Self {
             spare: (0..count).map(desk).collect(),
             bins,
+            elder: OnceLock::new(),
         })
+    }
+    /// Whether voices that were to have the other one can take this.
+    pub fn serves(&self, other: &Self) -> bool {
+        self.spare.len() >= other.spare.len() && self.bins >= other.bins
+    }
+    /// Keep another one for as long as this is there.
+    pub fn outlive(&self, old: &Arc<Self>) {
+        let _ = self.elder.set(old.clone());
     }
     pub fn lease(self: &Arc<Self>) -> Lease {
         for slot in &self.spare {
