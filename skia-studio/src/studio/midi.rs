@@ -7,8 +7,8 @@ use crate::audio::automation::{self as auto, Owner, Param, Tone};
 use crate::session::MidiInput;
 use crate::session::{
     mpe::{Zone, Zones},
-    read_sequence_as, sequence_track, write_sequence_as, Instrument, LiveMidi, Recorder, Sequence,
-    BAR, MAX_BARS, MAX_NOTES, STEP,
+    sequence_track, write_sequence_as, Instrument, LiveMidi, Recorder, Sequence, BAR, MAX_BARS,
+    MAX_NOTES, STEP,
 };
 use crate::{audio::instruments::Patch, bridge::Tool};
 use std::time::Duration;
@@ -1553,36 +1553,7 @@ impl Studio {
     pub(super) fn midi_drop(&mut self, path: &Path) -> Result<()> {
         self.release()?;
         ensure!(self.midi.take.is_none(), "Stop MIDI recording first");
-        let bpm = self.now.session.bpm;
-        let zones = self.midi_zones();
-        let file = read_sequence_as(path, bpm, zones)?;
-        ensure!(
-            self.now.session.tracks.len() + file.parts.len() <= session::MAX_TRACKS,
-            "Track limit reached"
-        );
-        let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        // Render every part before changing the session.
-        let mut tracks = vec![];
-        for seq in file.parts {
-            let name = if seq.instrument == Instrument::Drums {
-                format!("Drums {name}")
-            } else {
-                name.to_string()
-            };
-            tracks.push(sequence_track(short_name(&name), seq, Voice::Saw, 0, &[])?);
-        }
-        for t in tracks {
-            self.add_track(t)?;
-        }
-        self.midi.last = None;
-        self.status = match file.bpm {
-            _ if file.tempo_changes => {
-                format!("MIDI added at {bpm} BPM. Tempo changes in the file were not used")
-            }
-            Some(own) if own != bpm => format!("MIDI added at {bpm} BPM. The file says {own}"),
-            _ => "MIDI added at the beginning of the timeline".into(),
-        };
-        Ok(())
+        self.import_now(path)
     }
 
     /// Open a port unless one is open.

@@ -527,6 +527,45 @@ fn imported_tracks_show_in_the_inspector_and_the_mixer() -> Result<()> {
     assert_eq!(a.mixer.strips.iter().filter(|s| s.depth == 1).count(), 2);
     Ok(())
 }
+/// As a file manager starts the program.
+#[test]
+fn files_named_at_the_start_come_whole_and_say_what_is_missing() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (midi, daw) = (
+        dir.path().join("Tune.mid"),
+        dir.path().join("Set.dawproject"),
+    );
+    let mut s = Session {
+        bpm: 91,
+        meter: 3,
+        ..Session::default()
+    };
+    s.tracks
+        .push(session::synth(91, vec![(0, 60, 90)], Voice::Saw, 0)?);
+    s.tracks[0].lane.chain = rack(0);
+    s.add_flag(48_000, "Here")?;
+    interchange::write_midi(&s, "x", &midi, true, &mut Report::default())?;
+    interchange::write_dawproject(
+        &s,
+        "Set",
+        &daw,
+        &Progress::default(),
+        &mut Report::default(),
+    )?;
+    let a = Studio::new(Some(&midi))?;
+    let now = &a.now.session;
+    assert_eq!((a.title.as_str(), now.bpm, now.meter), ("Tune", 91, 3));
+    assert_eq!((now.tracks.len(), now.cues.len()), (1, 1));
+    let a = Studio::new(Some(&daw))?;
+    assert_eq!((a.title.as_str(), a.now.session.cues.len()), ("Set", 1));
+    // It is not in a file of ours yet, and its report can be read.
+    assert!(a.dirty() && a.file.is_none() && a.exchange.last.is_some());
+    assert!(a.status.starts_with("Opened Set"), "{}", a.status);
+    let bad = dir.path().join("Bad.mid");
+    std::fs::write(&bad, b"MThd")?;
+    assert!(Studio::new(Some(&bad)).is_err());
+    Ok(())
+}
 #[test]
 fn the_reading_of_channels_counts_for_every_import() -> Result<()> {
     let dir = tempfile::tempdir()?;

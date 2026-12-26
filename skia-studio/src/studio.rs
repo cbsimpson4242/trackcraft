@@ -273,8 +273,10 @@ impl Studio {
             } else if session::interchange::is_project(p) {
                 // It has no file of its own yet.
                 let read = session::interchange::open(p, &Default::default())?;
-                let mut app = Self::from_session(read.session, read.title);
+                let mut app = Self::from_session(read.session, read.title.clone());
                 app.saved = u64::MAX;
+                app.status = format!("Opened {}", read.title);
+                app.exchange_note(read.title, read.report, true);
                 return Ok(app);
             } else {
                 let mut t = session::import(p)?;

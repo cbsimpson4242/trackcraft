@@ -404,6 +404,19 @@ impl Studio {
             import(&s, &paths, set, shared).map(|a| Done::Added(Box::new(a)))
         })
     }
+    /// Import one file at once, for a window that is not there yet.
+    pub(super) fn import_now(&mut self, path: &Path) -> Result<()> {
+        let mut set = self.exchange.settings;
+        set.zones = self.midi_zones();
+        let mut done = import(
+            &self.now.session,
+            &[path.to_owned()],
+            set,
+            &Shared::default(),
+        )?;
+        ensure!(done.failed.is_empty(), "{}", done.failed.remove(0));
+        self.exchange_added(done, true)
+    }
     /// Open a project in the background, in a tab of its own.
     fn read_project(&mut self, path: PathBuf) -> Result<()> {
         if session_file(&path) && self.show_open(&path)? {
@@ -561,14 +574,20 @@ impl Studio {
         }
     }
     /// Remember what a job said, and show it if something was lost.
-    fn exchange_note(&mut self, title: String, report: Report, show: bool) {
+    pub(super) fn exchange_note(&mut self, title: String, report: Report, show: bool) {
         if report.0.is_empty() {
             return;
         }
         let rough = report.count(Fate::Approximated);
         let lost = report.count(Fate::Dropped);
-        if rough + lost > 0 {
-            self.status += &format!(" • {rough} approximated, {lost} dropped");
+        match rough + lost {
+            0 => {}
+            1 => {
+                // A single thing can be said at once.
+                let line = report.0.iter().find(|l| l.0 != Fate::Kept);
+                self.status += &line.map_or(String::new(), |l| format!(" • {}", l.1));
+            }
+            _ => self.status += &format!(" • {rough} approximated, {lost} dropped"),
         }
         self.exchange.last = Some((title, report));
         self.exchange.top = 0;
