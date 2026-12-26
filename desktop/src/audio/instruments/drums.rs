@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Drum machine: four banks of sixteen pads. Each plays a sample or one of
-//! the drum synths here, or a sound of the older fixed kit.
+//! the drum synths here, a sound of the older fixed kit, or one of the drum
+//! voices in `percussion.rs`.
 use super::{
     dsp::{
         hash, lerp, level, read, soften, step, tables, Decay, Filter, Noise, FS, REACH, SIZE, TICK,
     },
     params::*,
+    percussion::{self, Hit, Strike},
     sampler::{Reel, Tape},
+    single::{punch, stress},
     voices::{Layer, Mods, Sound as Voice, Start, LAYERS},
     Group, Layout, Pad, Program, Wave,
 };
@@ -59,7 +62,23 @@ const PAD: &[Param] = &[
     percent("velocity", "Velocity", 80.),
     percent("start", "Start", 0.),
     key("key", "Classic key", 127., 36.),
+    // These came later. Files that number the settings have them at the end.
+    choice("model", "Drum voice", percussion::NAMES, 0),
+    percent("e", "E", 50.),
+    percent("f", "F", 0.),
+    percent("accent", "Accent", 0.),
+    choice("mute", "Mute", &["Off", "On"], 0),
+    choice("solo", "Solo", &["Off", "On"], 0),
 ];
+/// Settings that pads had first.
+pub const FIRST: usize = 13;
+/// Settings of one pad.
+pub const PAD_SIZE: usize = PAD.len();
+/// Where some of them are.
+pub const MODEL: usize = 13;
+pub const ACCENT: usize = 16;
+pub const MUTE: usize = 17;
+pub const SOLO: usize = 18;
 const KIT: &[Param] = &[
     key("base", "First key", 64., 36.),
     choice("soft", "Soft clip", &["Off", "On"], 0),
@@ -74,9 +93,13 @@ pub fn spot(i: usize) -> Option<(usize, usize)> {
     let i = i.checked_sub(KIT.len())?;
     Some((i / PAD.len(), i % PAD.len()))
 }
-/// Which of the four knobs a parameter of a pad is.
+/// Which of the knobs a parameter of a pad is. The last two came later.
 pub fn knob_at(k: usize) -> Option<usize> {
-    k.checked_sub(3).filter(|k| *k < 4)
+    match k {
+        3..=6 => Some(k - 3),
+        14 | 15 => Some(k - 10),
+        _ => None,
+    }
 }
 pub fn layout() -> Layout {
     let mut groups = vec![Group {
@@ -103,6 +126,22 @@ struct Settings {
     velocity: f32,
     start: f32,
     key: u8,
+    /// Plays instead of the engine, if there is one.
+    strike: Strike,
+    accent: f32,
+    /// Neither muted nor left out by the solo of another.
+    open: bool,
+    solo: bool,
+}
+impl Settings {
+    /// A pad's own way out: every pad goes through here on its way into the
+    /// kit, one voice at a time. Chains of effects for single pads belong
+    /// behind it: a voice knows its pad, so a host can add up the voices of
+    /// each pad by themselves before they meet.
+    #[inline(always)]
+    fn outlet(&self, y: [f32; 2], level: f32) -> [f32; 2] {
+        [y[0] * level * self.gain[0], y[1] * level * self.gain[1]]
+    }
 }
 #[derive(Clone)]
 pub struct Set {
@@ -136,6 +175,16 @@ impl Set {
             pad.velocity = r.share();
             pad.start = r.share();
             pad.key = r.raw() as u8;
+            pad.strike.model = r.index();
+            pad.strike.decay = pad.decay;
+            let [a, b, c, d] = pad.knobs;
+            pad.strike.knobs = [a, b, c, d, r.share(), r.share()];
+            pad.accent = r.share();
+            pad.open = r.index() == 0;
+            pad.solo = r.index() == 1;
+        }
+        if self.pads.iter().any(|p| p.solo) {
+            self.pads.iter_mut().for_each(|p| p.open &= p.solo);
         }
     }
     pub fn lower(&mut self, semitones: f32) {
@@ -147,6 +196,9 @@ impl Set {
     /// Frames until a pad is silent.
     fn length(&self, waves: &[Wave], pad: usize, lowest: f32) -> u64 {
         let s = &self.pads[pad];
+        if s.strike.model > 0 {
+            return s.strike.length();
+        }
         let decay = s.decay.max(5.) * FS / 1000.;
         let frames = match s.engine {
             0 => 0.,
@@ -170,7 +222,7 @@ impl Set {
         let Some(pad) = key.checked_sub(self.base).map(usize::from) else {
             return 0;
         };
-        let most = if pad < PADS {
+        let most = if pad < PADS && self.pads[pad].open {
             self.length(waves, pad, lowest)
         } else {
             0
@@ -181,9 +233,10 @@ impl Set {
         out[0] = Layer {
             index: pad as u16,
             choke: self.pads[pad].choke,
+            choked_by: self.pads[pad].choke,
             once: true,
             most,
-            ring: 0,
+            ..Layer::default()
         };
         1
     }
@@ -215,6 +268,12 @@ pub struct Sound {
     tape: Tape,
     level: f32,
     pressure: f32,
+    /// A drum voice, if the pad has one.
+    hit: Option<Hit>,
+    punch: f32,
+    /// How far the pad is open at both ends of this tick.
+    open: [f32; 2],
+    frame: usize,
 }
 impl Sound {
     fn frames(ms: f32) -> f32 {
@@ -231,6 +290,7 @@ impl Voice for Sound {
     fn new(set: &Set, p: &Program, s: &Start) -> Self {
         let pad = s.layer as usize % PADS;
         let x = &set.pads[pad];
+        let accent = punch(s.velocity, x.accent);
         let c = x.knobs[2];
         let long = Self::frames(x.decay.max(5.));
         // How fast each part of the sound falls.
@@ -267,8 +327,12 @@ impl Voice for Sound {
             sweep: 1.,
             filter: Filter::default(),
             tape,
-            level: lerp(1., s.velocity, x.velocity),
+            level: lerp(1., s.velocity, x.velocity) * stress(accent).0,
             pressure: 1.,
+            hit: (x.strike.model > 0).then(|| Hit::new(&x.strike, s.seed)),
+            punch: accent,
+            open: [1.; 2],
+            frame: 0,
         }
     }
     fn look(&mut self, set: &Set, _: &Program, m: &Mods) {
@@ -276,7 +340,13 @@ impl Voice for Sound {
         let [a, b, ..] = x.knobs;
         self.pitch = m.pitch - m.key as f32 + x.tune;
         self.pressure = 1. + m.pressure;
-        let bright = m.timbre * 2.;
+        let bright = m.timbre * 2. + stress(self.punch).1;
+        self.open = [self.open[1], f32::from(x.open)];
+        self.frame = 0;
+        if let Some(hit) = &mut self.hit {
+            hit.look(&x.strike, self.pitch, bright);
+            return;
+        }
         let up = |low: f32, high: f32, t: f32| low * (high / low).powf(t) * bright.exp2();
         let (mode, cutoff, resonance) = match x.engine {
             SAMPLE => (
@@ -307,6 +377,10 @@ impl Voice for Sound {
     }
     fn render(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]]) {
         let x = &set.pads[self.pad];
+        if let Some(hit) = &mut self.hit {
+            hit.render(&x.strike, out);
+            return self.strip(x, out);
+        }
         let [a, b, c, d] = x.knobs;
         let t = tables();
         let hertz = |f: f32| f / FS * (self.pitch / 12.).exp2();
@@ -472,10 +546,29 @@ impl Voice for Sound {
             }
             _ => {}
         }
+        self.strip(x, out);
+    }
+}
+impl Sound {
+    /// Level, place and mute of the pad.
+    fn strip(&mut self, x: &Settings, out: &mut [[f32; 2]]) {
         let level = self.level * self.pressure;
         for y in out.iter_mut() {
-            *y = [y[0] * level * x.gain[0], y[1] * level * x.gain[1]];
+            *y = x.outlet(*y, level);
         }
+        if self.open != [1.; 2] {
+            // A pad that is muted while it rings fades over a tick.
+            for (i, y) in out.iter_mut().enumerate() {
+                let t = (self.frame + i) as f32 / TICK as f32;
+                let open = lerp(self.open[0], self.open[1], t);
+                *y = y.map(|y| y * open);
+            }
+        }
+        self.frame += out.len();
         self.at += out.len() as u64;
     }
 }
+
+#[cfg(test)]
+#[path = "before_drums.rs"]
+mod before;
