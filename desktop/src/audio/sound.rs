@@ -23,6 +23,7 @@ pub mod echoes;
 pub mod eq;
 mod fft;
 mod fx;
+mod hosted;
 pub mod impulse;
 mod kit;
 mod link;
@@ -270,6 +271,8 @@ pub enum Kind {
     Scope,
     Spectrum,
     Vector,
+    /// A hosted plug-in. Not on any menu of kinds, as it takes one to have one.
+    Plugin,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -388,6 +391,7 @@ impl Kind {
             Kind::Scope => "Scope",
             Kind::Spectrum => "Spectrum",
             Kind::Vector => "Vector",
+            Kind::Plugin => "Plug-in",
         }
     }
     /// Positions are part of the file format.
@@ -463,6 +467,7 @@ impl Kind {
                 }
             }
             Kind::Split => const { &[MIX, log("Crossover", 40., 16000., 800., Hz)] },
+            Kind::Plugin => const { &[MIX] },
             _ => match fx::specs(self) {
                 [] => catalog::specs(self),
                 specs => specs,
@@ -526,6 +531,8 @@ pub struct Module {
     /// A recording of a space, for the convolver. Stored with the sound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub impulse: Option<impulse::Impulse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosted: Option<Box<super::plugins::Plugin>>,
 }
 impl Module {
     pub fn new(kind: Kind) -> Self {
@@ -540,6 +547,7 @@ impl Module {
                 _ => vec![vec![]; kind.parts().len()],
             },
             impulse: None,
+            hosted: None,
         }
     }
     fn count(&self) -> usize {
@@ -750,6 +758,7 @@ impl Patch {
                     fresh
                         && chains
                         && (m.impulse.is_none() || m.kind == Kind::Convolver)
+                        && hosted::valid(m)
                         && m.params.len() == specs.len()
                         && m.params
                             .iter()
@@ -1221,6 +1230,8 @@ enum Dsp {
     Split(Box<Divider>, Routing, Vec<Vec<Proc>>),
     Fx(Fx),
     Device(Box<dyn Device>),
+    /// Runs elsewhere, and only in whole blocks; see `hosted.rs`.
+    Plugin,
 }
 
 /// How a split makes its parts, and what keeps its chains in step.
@@ -1306,6 +1317,7 @@ impl Proc {
                     chains.map(|c| Self::chain(c, routes, lag + own)).collect(),
                 )
             }
+            Kind::Plugin => Dsp::Plugin,
             kind => match Fx::new(kind) {
                 Some(fx) => Dsp::Fx(fx),
                 None => Dsp::Device(catalog::build(m)),
@@ -1547,6 +1559,7 @@ impl Proc {
                     }
                 }
             }
+            Dsp::Plugin => {}
             Dsp::Fx(fx) => fx.run(from, to, at, buf),
             Dsp::Device(device) => {
                 device.run(&Ramp { from, to, at }, buf, &cue.behind(self.lag));
@@ -1679,6 +1692,22 @@ impl Past {
         };
         self.count += 1;
     }
+    /// The timeline so many frames before position `pos`, and for how many
+    /// frames it goes on from there without a jump.
+    fn span(&self, pos: u64, lag: usize) -> (u64, u64) {
+        let then = pos as i64 - lag as i64;
+        let known = (1..=self.count.min(8)).map(|k| &self.pieces[(self.count - k) % 8]);
+        let (mut piece, mut room) = (&self.pieces[0], u64::MAX);
+        for p in known {
+            piece = p;
+            if p.pos as i64 <= then {
+                break;
+            }
+            room = (p.pos as i64 - then) as u64;
+        }
+        let frame = piece.frame as i64 + then - piece.pos as i64;
+        (frame.max(0) as u64, room)
+    }
     /// The timeline so many frames ago.
     fn back(&self, lag: usize) -> (u64, &Piece) {
         let then = self.pos as i64 - lag as i64;
@@ -1721,10 +1750,15 @@ pub struct Rack {
     ticks: usize,
     key: Option<Box<KeyRing>>,
     notes: NoteLog,
+    /// What hosted plug-ins need on top, if there are any.
+    hosted: Option<Box<hosted::Desk>>,
+    failed: Option<Box<anyhow::Error>>,
 }
 impl Rack {
     pub fn new(patch: &Patch, bpm: u32) -> Result<Self> {
         ensure!(patch.valid() && bpm > 0, "Invalid sound patch");
+        let (hosted, known) = hosted::Desk::open(patch)?;
+        let patch = known.as_ref().unwrap_or(patch);
         let active = patch.enabled && !patch.is_empty();
         let latency = patch.latency();
         Ok(Self {
@@ -1732,8 +1766,16 @@ impl Rack {
             held: Wait::default(),
             tied: false,
             late: 0,
-            trail: vec![(0., patch.macros); (latency / TICK + 2).next_power_of_two()].into(),
+            // With plug-ins, all ticks of a block are worked out at once.
+            trail: vec![
+                (0., patch.macros);
+                (latency / TICK + 2 + usize::from(hosted.is_some()) * 32)
+                    .next_power_of_two()
+            ]
+            .into(),
+            failed: None,
             ticks: 0,
+            hosted,
             key: (active && patch.listens()).then(|| Box::new(KeyRing::new(latency))),
             notes: NoteLog::new(),
             active,
@@ -1763,6 +1805,7 @@ impl Rack {
     pub(super) fn bind(&mut self, lines: impl IntoIterator<Item = Curve>) {
         for line in lines {
             match line.param {
+                Param::Hosted { .. } => self.bind_hosted(line),
                 Param::Macro(n) => self.macro_lines.push((n as usize, line)),
                 Param::Module { module, param, .. } => {
                     let found = self.modules.iter_mut().find_map(|p| p.find(module));
@@ -1780,6 +1823,9 @@ impl Rack {
         self.macro_lines.iter_mut().for_each(|(_, l)| f(l));
         for p in &mut self.modules {
             p.visit(f);
+        }
+        if let Some(desk) = &mut self.hosted {
+            desk.visit(f);
         }
     }
     /// Carry on in the state of an earlier rack for the same patch, but with
@@ -1819,6 +1865,9 @@ impl Rack {
             return;
         }
         self.past.section(s);
+        if let Some(desk) = &mut self.hosted {
+            desk.section(s);
+        }
     }
     /// Everything a module `lag` frames behind the input needs to know.
     fn tick(&self, lag: usize, snap: bool, jumped: bool) -> Tick {
@@ -1867,6 +1916,9 @@ impl Rack {
     pub fn process(&mut self, buf: &mut [f32], start: u64) {
         if !self.active {
             return;
+        }
+        if self.hosted.is_some() {
+            return self.process_hosted(buf, start);
         }
         let mut at = start;
         let mut jumped = self.next != Some(start);

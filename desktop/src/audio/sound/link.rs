@@ -2,13 +2,17 @@
 //! What connects a rack to the engine around it: latency, the sidechain key,
 //! the notes its track is playing, edits while it runs and the taps that show
 //! it on screen.
-use super::*;
+use super::{kit::whole, *};
 
 impl Module {
     /// Frames between a signal entering and leaving this module.
     pub fn latency(&self) -> usize {
         let slowest = self.chains.iter().map(|c| latency(c)).max();
-        catalog::latency(self.kind, &self.params) + slowest.unwrap_or(0)
+        let hosted = self
+            .hosted
+            .as_ref()
+            .map_or(0, |p| whole(p.latency() as usize));
+        catalog::latency(self.kind, &self.params) + hosted + slowest.unwrap_or(0)
     }
     /// Whether a parameter only takes effect when the sound is prepared.
     pub fn settled(&self, param: usize) -> bool {
@@ -41,7 +45,10 @@ impl Patch {
     pub fn follows(&self) -> bool {
         fn any(list: &[Module]) -> bool {
             list.iter().any(|m| {
-                m.on && (catalog::follows(m.kind, &m.params) || m.chains.iter().any(|c| any(c)))
+                let hosted = m.hosted.as_ref().is_some_and(|p| p.has().hears);
+                m.on && (hosted
+                    || catalog::follows(m.kind, &m.params)
+                    || m.chains.iter().any(|c| any(c)))
             })
         }
         self.enabled && any(&self.modules)
@@ -59,6 +66,15 @@ impl Patch {
             let (new, was) = (plain.module_mut(i)?, old.module(i)?);
             if new.kind != was.kind || new.id != was.id || new.params.len() != was.params.len() {
                 return None;
+            }
+            // Its own settings go to the plug-in without a detour.
+            if new
+                .hosted
+                .as_deref()
+                .zip(was.hosted.as_deref())
+                .is_some_and(|(a, b)| a.alike(b))
+            {
+                new.hosted.clone_from(&was.hosted);
             }
             for n in 0..new.params.len() {
                 if new.params[n] != was.params[n] {
@@ -100,6 +116,9 @@ impl Rack {
                 p.lines.iter_mut().for_each(|l| l.1.behind(lag));
             });
         }
+        if let Some(desk) = &mut self.hosted {
+            desk.retime(late);
+        }
     }
     /// Whatever feeds this sound listens to another track as well, and cannot
     /// run ahead of it.
@@ -134,11 +153,15 @@ impl Rack {
         if let Some(ring) = &mut self.key {
             ring.at = ring.at.wrapping_sub(frames);
         }
+        self.rewind_ears(frames);
     }
     /// Notes starting and ending in the frames processed next, by offset.
     pub(in crate::audio) fn play(&mut self, events: &[(u16, u8, u8)]) {
         if self.active {
             self.notes.play(events);
+            if let Some(desk) = &mut self.hosted {
+                desk.play(self.past.pos, events);
+            }
         }
     }
     /// Move a parameter while running. It glides there without clicks.
@@ -189,7 +212,7 @@ impl KeyRing {
             at: 0,
         }
     }
-    fn write(&mut self, key: &[f32]) {
+    pub fn write(&mut self, key: &[f32]) {
         self.at = self.head;
         let mask = self.data.len() - 1;
         for f in key.chunks_exact(2) {
@@ -200,6 +223,24 @@ impl KeyRing {
     }
     pub fn advance(&mut self, frames: usize) {
         self.at = self.at.wrapping_add(frames);
+    }
+    pub fn back(&mut self, frames: usize) {
+        self.at = self.at.wrapping_sub(frames);
+    }
+    pub fn at(&self) -> usize {
+        self.at
+    }
+    pub fn stand(&mut self, at: usize) {
+        self.at = at;
+    }
+    /// The frames from the `from`th that comes next on, for a device with this
+    /// lag.
+    pub fn read(&self, from: usize, lag: usize, out: &mut [f32]) {
+        let mask = self.data.len() - 1;
+        let first = self.at.wrapping_add(from).wrapping_sub(lag);
+        for (i, f) in out.chunks_exact_mut(2).enumerate() {
+            f.copy_from_slice(&self.data[first.wrapping_add(i) & mask]);
+        }
     }
 }
 
@@ -246,6 +287,12 @@ impl NoteLog {
     }
     pub fn advance(&mut self, frames: usize) {
         self.now += frames as u64;
+    }
+    pub fn now(&self) -> u64 {
+        self.now
+    }
+    pub fn stand(&mut self, now: u64) {
+        self.now = now;
     }
     fn at(&self, lag: usize) -> Keys {
         let then = self.now.saturating_sub((lag + self.late) as u64);

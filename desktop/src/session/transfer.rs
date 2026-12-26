@@ -307,12 +307,22 @@ impl Session {
                         .iter()
                         .any(|b| b.dynamics.key == Key::Track(id))
                         || ids.iter().any(|x| x.1 == id)
+                        || self.is_heard(id)
                 };
                 let new = (1..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
                 ids.push((old, new));
             }
         }
         let track = |id: u16| ids.iter().find(|x| x.0 == id).map(|x| x.1);
+        for new in &buses {
+            let at = self.routing.index(new.1).unwrap();
+            super::hosted::Renamed {
+                track: &track,
+                bus: &bus,
+                home,
+            }
+            .sound(&mut self.routing.buses[at].effects);
+        }
         let mut fresh = vec![];
         for t in &what.tracks {
             let mut t = t.clone();
@@ -353,6 +363,13 @@ impl Session {
                 },
                 Key::None => Key::None,
             };
+            // So do plug-ins, and some tracks carry the output of others.
+            super::hosted::Renamed {
+                track: &track,
+                bus: &bus,
+                home,
+            }
+            .lane(l);
             // Patches listen to tracks, too.
             l.modular
                 .relisten(|x| track(x).unwrap_or(if home { x } else { 0 }));

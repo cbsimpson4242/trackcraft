@@ -127,7 +127,12 @@ impl Plan {
             opts.tail <= 30 && (opts.tail == 0 || to == s.end()),
             "Use tails at the end of the arrangement only"
         );
-        let to = to + RATE as u64 * opts.tail as u64;
+        // Plug-ins ring on for as long as they ask and may.
+        let rings = match to == s.end() {
+            true => super::hosted::longest(s, false),
+            false => 0,
+        };
+        let to = to + (RATE as u64 * opts.tail as u64).max(rings);
         ensure!(to <= MAX_FRAMES, "Render exceeds the session length limit");
         let rate = opts.spec.rate;
         Ok(Self {
@@ -334,6 +339,10 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
     );
     let src = s.tracks.get(i).context("Select a track")?;
     let l = &src.lane;
+    ensure!(
+        l.feed.is_none(),
+        "This track carries another track's output. Export stems, or bounce the other track"
+    );
     let mut track = src.clone();
     let mono = &mut track.lane;
     mono.mute = false;

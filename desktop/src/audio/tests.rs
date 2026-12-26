@@ -45,7 +45,12 @@ impl Playback {
     /// Playback for tests. Drop the listener before stopping it.
     #[allow(dead_code)] // Classic has no test that plays.
     pub fn silent(s: &Session, start: u64, cycle: bool) -> Result<(Self, Listener)> {
-        let (p, speaker) = Self::prepare(s, start, cycle, RATE, 0)?;
+        Self::silent_at(s, start, cycle, RATE)
+    }
+    /// The same on a device that runs at this rate.
+    #[allow(dead_code)]
+    pub fn silent_at(s: &Session, start: u64, cycle: bool, rate: u32) -> Result<(Self, Listener)> {
+        let (p, speaker) = Self::prepare(s, start, cycle, rate, 0)?;
         Ok((p, Listener(speaker)))
     }
 }

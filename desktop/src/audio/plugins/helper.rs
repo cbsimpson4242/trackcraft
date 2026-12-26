@@ -12,6 +12,7 @@ use std::{
         unix::ffi::OsStrExt,
     },
 };
+pub use wire::{Midi, Opened, Output, Wanted};
 
 pub const SCAN: u8 = 1;
 pub const OPEN: u8 = 2;
@@ -31,6 +32,28 @@ pub const AUTOMATE: u8 = 10;
 pub const EXPRESS: u8 = 11;
 /// Frame, key, lane and value.
 pub const TOUCH: usize = 8;
+/// Everything else a block may come with, ahead of one of those three. The
+/// reply then ends with what the plugin gave besides its sound; see `wire.rs`.
+pub const ALSO: u8 = 12;
+/// Which further buses are in use, as `Wanted`.
+pub const ARRANGE: u8 = 13;
+/// Goes on with a thread for audio, and serves the rest on another connection.
+pub const LIVE: u8 = 14;
+/// The parameters alone, and one value of one of them in the plugin's words.
+pub const PARAMS: u8 = 15;
+pub const SHOW: u8 = 16;
+/// The value behind such words.
+pub const READ: u8 = 17;
+/// Takes over another state.
+pub const LOAD: u8 = 18;
+pub const PRESETS: u8 = 19;
+pub const PRESET: u8 = 20;
+/// What the plugin is and has, as `Opened`.
+pub const DESCRIBE: u8 = 21;
+/// The number of the other connection, for `LIVE`.
+pub const SECOND: &str = "TRACKCRAFT_PLUGIN_SOCKET";
+/// The engine's rate, whatever the audio device runs at.
+pub const RATE: f64 = 48000.;
 
 extern "C" {
     fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
@@ -38,13 +61,65 @@ extern "C" {
     fn dlerror() -> *const c_char;
     fn dup2(from: c_int, to: c_int) -> c_int;
     fn _exit(status: c_int) -> !;
+    fn write(fd: c_int, data: *const c_void, size: usize) -> isize;
 }
 
 /// Editor services are offered only to a plugin that is opened for editing.
 pub static EDITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// What a plugin tells on its own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum News {
+    /// A hand on a parameter, its new value, and the hand off again.
+    Begin(u32),
+    Set(u32, f64),
+    End(u32),
+    /// Frames of delay, now that they are others.
+    Latency(u32),
+    /// All values may have changed, or the list of parameters itself.
+    Values,
+    Rescan,
+    /// The state changed in some other way.
+    Dirty,
+    /// It cannot go on, and why.
+    Failed(String),
+    /// The editor is gone, and where its window was.
+    Closed(Option<(i32, i32)>),
+}
+static NEWS: Mutex<Vec<News>> = Mutex::new(vec![]);
+/// Written to when the main thread has something to do.
+static WAKE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+pub fn listen(fd: RawFd) {
+    WAKE.store(fd, std::sync::atomic::Ordering::SeqCst);
+}
+pub fn wake() {
+    let fd = WAKE.load(std::sync::atomic::Ordering::SeqCst);
+    if fd >= 0 {
+        // A full pipe wakes just as well.
+        unsafe { write(fd, [1u8].as_ptr().cast(), 1) };
+    }
+}
+pub fn tell(news: News) {
+    let mut all = NEWS.lock().unwrap_or_else(|e| e.into_inner());
+    // Nobody asks for them in a process that is not live.
+    if all.len() < 1 << 16 {
+        all.push(news);
+    }
+    drop(all);
+    wake();
+}
+pub fn news() -> Vec<News> {
+    std::mem::take(&mut *NEWS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Beats and seconds.
+pub type Moment = (f64, f64);
 /// Musical position of the current block.
 pub struct Clock {
+    pub playing: bool,
+    pub recording: bool,
+    /// What repeats.
+    pub cycle: Option<(Moment, Moment)>,
     pub meter: u8,
     pub start: u64,
     pub offset: f64,
@@ -54,13 +129,29 @@ pub struct Clock {
     /// Never jumps, unlike `frame`.
     pub steady: i64,
 }
+impl Default for Clock {
+    fn default() -> Self {
+        Self {
+            playing: true,
+            recording: false,
+            cycle: None,
+            meter: 4,
+            start: 0,
+            offset: 0.,
+            first_bar: 0,
+            frame: 0,
+            bpm: 120.,
+            steady: 0,
+        }
+    }
+}
 impl Clock {
     pub fn advance(&mut self, frames: u64) {
         self.frame = self.frame.saturating_add(frames);
         self.steady += frames as i64;
     }
     pub fn beats(&self) -> f64 {
-        self.offset + (self.frame - self.start) as f64 * self.bpm / (60. * 48000.)
+        self.offset + (self.frame - self.start) as f64 * self.bpm / (60. * RATE)
     }
     pub fn bar(&self) -> f64 {
         ((self.beats() - self.offset) / self.meter as f64).floor()
@@ -78,21 +169,68 @@ pub struct Note {
     pub velocity: u8,
 }
 
-pub trait Effect: View {
+/// One block of audio with everything around it.
+pub struct Block<'a> {
+    /// The main input, and the main output afterwards.
+    pub pcm: &'a mut [f32],
+    /// In time order, and only for instruments.
+    pub notes: &'a [Note],
+    /// Controllers and the like, in time order.
+    pub midi: &'a [Midi],
+    /// What the side-chain hears.
+    pub side: Option<&'a [f32]>,
+    /// The first of the further outputs, stereo and one after another.
+    pub outs: &'a mut Vec<f32>,
+    pub wanted: usize,
+    /// Notes and controllers from the plugin.
+    pub heard: &'a mut Vec<Midi>,
+}
+impl Block<'_> {
+    pub fn collect(&mut self, buses: &[Bus]) {
+        match buses.first() {
+            Some(main) => main.store(self.pcm),
+            None => self.pcm.fill(0.),
+        }
+        self.outs.clear();
+        let size = self.pcm.len();
+        for i in 0..self.wanted {
+            let at = self.outs.len();
+            self.outs.resize(at + size, 0.);
+            if let Some(bus) = buses.get(i + 1).filter(|b| !b.data.is_empty()) {
+                bus.store(&mut self.outs[at..]);
+            }
+        }
+    }
+}
+
+/// The plugin, for two threads: one processes, and one does all the rest.
+pub trait Effect: View + Send + Sync {
+    fn describe(&self) -> Opened;
     /// What held notes do within the next block, in time order. What a note
     /// starts with comes on the frame of its attack.
-    fn express(&mut self, touches: &[Touch]);
-    /// Notes are in time order and only sent to instruments.
-    fn process(&mut self, pcm: &mut [f32], notes: &[Note], clock: &Clock) -> Result<()>;
+    fn express(&self, touches: &[Touch]);
+    fn process(&self, block: &mut Block<'_>, clock: &Clock) -> Result<()>;
     fn instrument(&self) -> bool;
-    fn set(&mut self, id: u32, value: f64);
+    fn set(&self, id: u32, value: f64);
     /// Changes a parameter at a frame of the next block. Called in time order,
     /// after any `set`.
-    fn change(&mut self, at: u16, id: u32, value: f64);
-    fn reset(&mut self) -> Result<()>;
-    fn latency(&mut self) -> u32;
-    fn params(&mut self) -> Result<Vec<Param>>;
-    fn save(&mut self) -> Result<Vec<u8>>;
+    fn change(&self, at: u16, id: u32, value: f64);
+    fn reset(&self) -> Result<()>;
+    /// The main thread's share: calls the plugin asked for, and a restart.
+    fn tend(&self) -> Result<()>;
+    /// Has something that only the next block takes in.
+    fn restless(&self) -> bool;
+    /// The buses in use, and whether time matters.
+    fn arrange(&self, wanted: Wanted) -> Result<()>;
+    fn latency(&self) -> u32;
+    fn tail(&self) -> u32;
+    fn params(&self) -> Result<Vec<Param>>;
+    fn show(&self, id: u32, value: f64) -> Option<String>;
+    fn read(&self, id: u32, words: &str) -> Option<f64>;
+    fn save(&self) -> Result<Vec<u8>>;
+    fn load(&self, state: &[u8]) -> Result<()>;
+    fn presets(&self) -> Result<Vec<presets::Preset>>;
+    fn preset(&self, preset: &presets::Preset) -> Result<()>;
 }
 
 /// Never unloaded: the process exits right after its only plugin.
@@ -128,16 +266,44 @@ pub unsafe fn text(p: *const c_char) -> String {
 
 /// Large samplers declare dozens of outputs.
 pub const MAX_BUSES: usize = 64;
-pub const LAYOUT: &str = "Choose an instrument, or an effect with stereo input and output";
+pub const LAYOUT: &str = "Choose an instrument, or an effect with an audio input and output";
+/// Most channels of one bus.
+const WIDEST: usize = 64;
 /// Whether the main bus suits the kind of plugin.
 pub fn fits(instrument: bool, input: bool, channels: usize) -> bool {
-    match (instrument, input) {
-        (true, true) => true,
-        (true, false) => matches!(channels, 1 | 2),
-        (false, _) => channels == 2,
+    instrument && input || (1..=WIDEST).contains(&channels)
+}
+/// How loud a channel of a bus is on the left and on the right. One channel is
+/// heard on both sides, and two are what they are. Of wider ones the first two
+/// are the front, at full level. The centre goes to both sides 3 dB lower, the
+/// low-frequency channel of a bus with six or more is left out, and the others
+/// go to their own side 3 dB lower: the usual fold of surround sound.
+pub fn fold(channel: usize, channels: usize) -> [f32; 2] {
+    const LESS: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let centre = channels != 4;
+    match channel {
+        _ if channels == 1 => [1.; 2],
+        0 => [1., 0.],
+        1 => [0., 1.],
+        2 if centre => [LESS; 2],
+        3 if channels >= 6 => [0.; 2],
+        // Pairs begin behind the front, the centre and the low channel.
+        n => {
+            let first = 2 + usize::from(centre) + usize::from(channels >= 6);
+            let last = n + 1 == channels && (n - first).is_multiple_of(2);
+            match (n - first) % 2 {
+                // One without a partner stands in the middle.
+                0 if last => [0.5; 2],
+                0 => [LESS, 0.],
+                _ => [0., LESS],
+            }
+        }
     }
 }
 
+fn pcm_frames(channels: usize) -> impl Iterator<Item = [f32; 2]> {
+    (0..channels).map(move |c| fold(c, channels))
+}
 /// Planar buffers for one plugin bus.
 pub struct Bus {
     pub data: Vec<Vec<f32>>,
@@ -145,7 +311,7 @@ pub struct Bus {
 }
 impl Bus {
     pub fn new(channels: usize) -> Result<Self> {
-        ensure!(channels <= 64, "Unsupported plugin bus");
+        ensure!(channels <= WIDEST, "Unsupported plugin bus");
         Ok(Self {
             data: vec![vec![0.; MAX_FRAMES]; channels],
             pointers: vec![std::ptr::null_mut(); channels],
@@ -154,22 +320,40 @@ impl Bus {
     pub fn clear(&mut self) {
         self.data.iter_mut().for_each(|c| c.fill(0.));
     }
-    /// Only a stereo bus takes the track's audio; others stay silent.
+    /// Stereo goes to the first two channels, and to a single one as the
+    /// middle of both sides.
     pub fn load(&mut self, pcm: &[f32]) {
-        if self.data.len() != 2 {
-            return;
-        }
         for (i, frame) in pcm.chunks_exact(2).enumerate() {
-            self.data[0][i] = frame[0];
-            self.data[1][i] = frame[1];
+            match &mut self.data[..] {
+                [] => {}
+                [one] => one[i] = (frame[0] + frame[1]) * 0.5,
+                [left, right, ..] => (left[i], right[i]) = (frame[0], frame[1]),
+            }
         }
     }
-    /// A mono bus is heard on both sides.
+    /// As stereo, with the gains of `fold`.
     pub fn store(&self, pcm: &mut [f32]) {
-        let (left, right) = (&self.data[0], &self.data[self.data.len() - 1]);
-        for (i, frame) in pcm.chunks_exact_mut(2).enumerate() {
-            frame[0] = left[i];
-            frame[1] = right[i];
+        let frames = || pcm_frames(self.data.len());
+        match &self.data[..] {
+            [one] => {
+                for (frame, x) in pcm.chunks_exact_mut(2).zip(one) {
+                    frame.fill(*x);
+                }
+            }
+            [left, right] => {
+                for (i, frame) in pcm.chunks_exact_mut(2).enumerate() {
+                    (frame[0], frame[1]) = (left[i], right[i]);
+                }
+            }
+            wide => {
+                pcm.fill(0.);
+                for (channel, [l, r]) in wide.iter().zip(frames()) {
+                    for (frame, x) in pcm.chunks_exact_mut(2).zip(channel) {
+                        frame[0] += x * l;
+                        frame[1] += x * r;
+                    }
+                }
+            }
         }
     }
     pub fn pointers(&mut self) -> *mut *mut f32 {
@@ -201,34 +385,25 @@ pub fn run() {
             unsafe { _exit(3) };
         }
     });
-    let mut state = State {
+    let mut state = Served {
         effect: None,
         editor: None,
         parent: socket.as_raw_fd(),
         scanned: None,
-        keys: Keys::default(),
-        clock: Clock {
-            meter: 4,
-            start: 0,
-            offset: 0.,
-            first_bar: 0,
-            frame: 0,
-            bpm: 120.,
-            steady: 0,
-        },
+        player: Player::default(),
     };
     let mut data = vec![];
     while let Some(op) = receive(&mut socket, &mut data) {
-        let (status, reply) = match state.serve(op, &data) {
-            Ok(reply) if reply.len() <= MAX_MESSAGE => (0u8, reply),
-            Ok(_) => (1, b"The plugin's settings are too large".to_vec()),
-            Err(e) => (1, format!("{e:#}").into_bytes()),
-        };
-        let mut message = Vec::with_capacity(reply.len() + 5);
-        message.push(status);
-        message.extend((reply.len() as u32).to_ne_bytes());
-        message.extend(reply);
-        if socket.write_all(&message).is_err() {
+        let effect = state.effect.as_ref().filter(|_| op == LIVE);
+        if let Some(effect) = effect.cloned() {
+            if answer(&mut socket, Ok(vec![])).is_err() {
+                break;
+            }
+            let player = std::mem::take(&mut state.player);
+            stage::run(&effect, player, socket);
+            break;
+        }
+        if answer(&mut socket, state.serve(op, &data)).is_err() {
             break;
         }
     }
@@ -237,7 +412,23 @@ pub fn run() {
     unsafe { _exit(0) }
 }
 
-fn receive(socket: &mut UnixStream, data: &mut Vec<u8>) -> Option<u8> {
+/// Sends a reply, or the error in its place.
+pub fn answer(socket: &mut UnixStream, reply: Result<Vec<u8>>) -> std::io::Result<()> {
+    let (status, reply) = match reply {
+        Ok(reply) if reply.len() <= MAX_MESSAGE => (0u8, reply),
+        Ok(_) => (1, b"The plugin's settings are too large".to_vec()),
+        Err(e) => (1, format!("{e:#}").into_bytes()),
+    };
+    send(socket, status, &reply)
+}
+pub fn send(socket: &mut UnixStream, status: u8, reply: &[u8]) -> std::io::Result<()> {
+    let mut message = Vec::with_capacity(reply.len() + 5);
+    message.push(status);
+    message.extend((reply.len() as u32).to_ne_bytes());
+    message.extend(reply);
+    socket.write_all(&message)
+}
+pub fn receive(socket: &mut UnixStream, data: &mut Vec<u8>) -> Option<u8> {
     let mut head = [0; 5];
     socket.read_exact(&mut head).ok()?;
     let size = u32::from_ne_bytes(head[1..].try_into().unwrap()) as usize;
@@ -249,27 +440,34 @@ fn receive(socket: &mut UnixStream, data: &mut Vec<u8>) -> Option<u8> {
     Some(head[0])
 }
 
-struct State {
+struct Served {
     /// Dropped before the window that its editor may still be in.
-    effect: Option<Box<dyn Effect>>,
+    effect: Option<Arc<dyn Effect>>,
     /// Present in a process that was started for editing.
     editor: Option<Editor>,
     parent: RawFd,
     /// Unloaded after the reply, because some plugins crash while unloading.
     scanned: Option<Box<dyn std::any::Any>>,
-    keys: Keys,
-    clock: Clock,
+    player: Player,
+}
+/// What one instance needs from block to block.
+#[derive(Default)]
+pub struct Player {
+    pub keys: Keys,
+    pub clock: Clock,
+    outs: Vec<f32>,
+    heard: Vec<Midi>,
 }
 
 /// Keys the plugin still holds. Not every plugin silences its voices when it is
 /// reset, so a seek also releases them at the start of the next block.
 #[derive(Default)]
-struct Keys {
+pub struct Keys {
     held: u128,
     notes: Vec<Note>,
 }
 impl Keys {
-    fn release(&mut self) {
+    pub fn release(&mut self) {
         let held = std::mem::take(&mut self.held);
         self.notes
             .extend((0..128).filter(|k| held >> k & 1 != 0).map(|key| Note {
@@ -305,53 +503,44 @@ impl Keys {
         Ok(())
     }
 }
-impl State {
-    fn serve(&mut self, op: u8, data: &[u8]) -> Result<Vec<u8>> {
-        if op == SCAN {
-            let mark: Mark = serde_json::from_slice(data)?;
-            verify(&mark)?;
-            let mut classes = if kind(&mark.path) == Some("clap") {
-                let (list, module) = clap::scan(&mark)?;
-                self.scanned = Some(Box::new(module));
-                list
-            } else {
-                let (list, module) = vst3::scan(&mark)?;
-                self.scanned = Some(Box::new(module));
-                list
-            };
-            classes.truncate(MAX_CLASSES);
-            return Ok(serde_json::to_vec(&classes)?);
+impl Player {
+    /// One block, with whatever comes ahead of it.
+    pub fn play(&mut self, effect: &dyn Effect, op: u8, data: &[u8]) -> Result<Vec<u8>> {
+        if op != ALSO {
+            return self.block(effect, op, data, &wire::Also::default());
         }
-        if op == OPEN {
-            ensure!(self.effect.is_none(), "A plugin is already open");
-            let request: OpenRequest = serde_json::from_slice(data)?;
-            verify(&request.mark)?;
-            let saved = decode(&request.state)?;
-            if request.editor {
-                self.editor = Some(Editor::connect()?);
-                EDITING.store(true, std::sync::atomic::Ordering::SeqCst);
-            }
-            let mut effect: Box<dyn Effect> = if kind(&request.mark.path) == Some("clap") {
-                Box::new(clap::Clap::open(
-                    &request.mark,
-                    &request.id,
-                    &saved,
-                    &request.changes,
-                )?)
-            } else {
-                Box::new(vst3::Vst3::open(
-                    &request.mark,
-                    &request.id,
-                    &saved,
-                    &request.changes,
-                )?)
-            };
-            let mut reply = effect.latency().to_ne_bytes().to_vec();
-            reply.push(effect.instrument().into());
-            self.effect = Some(effect);
-            return Ok(reply);
+        let (also, op, data) = wire::Also::read(data)?;
+        if let Some(place) = also.locate {
+            self.locate(effect, place)?;
         }
-        let effect = self.effect.as_mut().context("No plugin is open")?;
+        if let Some((playing, recording, cycle)) = also.transport {
+            let clock = &mut self.clock;
+            (clock.playing, clock.recording, clock.cycle) = (playing, recording, cycle);
+        }
+        for &(id, value) in &also.sets {
+            effect.set(id, value);
+        }
+        let began = Instant::now();
+        let mut reply = self.block(effect, op, data, &also)?;
+        let frames = reply.len() / 8;
+        let took = began.elapsed().as_secs_f64();
+        let back = wire::Back {
+            outs: &self.outs,
+            heard: &self.heard,
+            latency: effect.latency(),
+            tail: effect.tail(),
+            load: (took * RATE / frames.max(1) as f64) as f32,
+        };
+        back.write(&mut reply);
+        Ok(reply)
+    }
+    fn block(
+        &mut self,
+        effect: &dyn Effect,
+        op: u8,
+        data: &[u8],
+        also: &wire::Also<'_>,
+    ) -> Result<Vec<u8>> {
         if op == EXPRESS {
             let (count, rest) = data.split_at_checked(4).context("Invalid plugin block")?;
             let count = u32::from_ne_bytes(count.try_into()?) as usize;
@@ -380,110 +569,237 @@ impl State {
             effect.express(&touches);
             let (&op, rest) = rest.split_first().context("Invalid plugin block")?;
             ensure!(matches!(op, PROCESS | AUTOMATE), "Invalid plugin block");
-            return self.serve(op, rest);
+            return self.block(effect, op, rest, also);
         }
+        ensure!(matches!(op, PROCESS | AUTOMATE), "Invalid plugin block");
+        let (changes, data) = if op == AUTOMATE {
+            let (count, rest) = data.split_at_checked(4).context("Invalid plugin block")?;
+            let count = u32::from_ne_bytes(count.try_into()?) as usize;
+            ensure!(count <= MAX_CHANGES, "Invalid plugin changes");
+            rest.split_at_checked(count * 14)
+                .context("Invalid plugin changes")?
+        } else {
+            (&[][..], data)
+        };
+        let (count, rest) = data.split_at_checked(4).context("Invalid plugin block")?;
+        let count = u32::from_ne_bytes(count.try_into()?) as usize;
+        ensure!(
+            count == 0 || count <= MAX_NOTES && effect.instrument(),
+            "Invalid plugin notes"
+        );
+        let (notes, data) = rest
+            .split_at_checked(count * 4)
+            .context("Invalid plugin block")?;
+        let mut pcm: Vec<f32> = data
+            .chunks_exact(4)
+            .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
+            .collect();
+        ensure!(
+            data.len().is_multiple_of(8) && (1..=MAX_FRAMES).contains(&(pcm.len() / 2)),
+            "Invalid plugin block"
+        );
+        let mut last = 0;
+        for c in changes.chunks_exact(14) {
+            let at = u16::from_ne_bytes(c[..2].try_into()?);
+            let value = f64::from_ne_bytes(c[6..].try_into()?);
+            ensure!(
+                at >= last && usize::from(at) < pcm.len() / 2 && value.is_finite(),
+                "Invalid plugin changes"
+            );
+            last = at;
+            effect.change(at, u32::from_ne_bytes(c[2..6].try_into()?), value);
+        }
+        let frames = pcm.len() / 2;
+        ensure!(
+            also.midi.iter().all(|m| usize::from(m.at) < frames)
+                && also.side.as_ref().is_none_or(|s| s.len() == pcm.len()),
+            "Invalid plugin block"
+        );
+        self.keys.read(notes, frames)?;
+        for m in &also.midi {
+            // Keys played by hand have to come up after a jump as well.
+            let bit = 1 << (m.data[1] & 127);
+            match (m.data[0] >> 4, m.data[2]) {
+                (9, 1..) => self.keys.held |= bit,
+                (8 | 9, _) => self.keys.held &= !bit,
+                _ => {}
+            }
+        }
+        self.heard.clear();
+        effect.process(
+            &mut Block {
+                pcm: &mut pcm,
+                notes: &self.keys.notes,
+                midi: &also.midi,
+                side: also.side.as_deref(),
+                outs: &mut self.outs,
+                wanted: also.outs,
+                heard: &mut self.heard,
+            },
+            &self.clock,
+        )?;
+        self.keys.notes.clear();
+        ensure!(
+            pcm.iter().chain(&self.outs).all(|x| x.is_finite()),
+            "The plugin produced invalid audio"
+        );
+        self.clock.advance(frames as u64);
+        let mut reply = Vec::with_capacity(pcm.len() * 4 * (1 + also.outs) + 64);
+        reply.extend(pcm.iter().flat_map(|x| x.to_ne_bytes()));
+        Ok(reply)
+    }
+    /// A silent block while nothing plays, which takes in edits.
+    pub fn idle(&mut self, effect: &dyn Effect) -> Result<()> {
+        let mut pcm = [0.; 2 * MAX_FRAMES];
+        let playing = std::mem::take(&mut self.clock.playing);
+        let notes = std::mem::take(&mut self.keys.notes);
+        self.heard.clear();
+        let done = effect.process(
+            &mut Block {
+                pcm: &mut pcm,
+                notes: &notes,
+                midi: &[],
+                side: None,
+                outs: &mut self.outs,
+                wanted: 0,
+                heard: &mut self.heard,
+            },
+            &self.clock,
+        );
+        self.clock.playing = playing;
+        self.clock.steady += MAX_FRAMES as i64;
+        done
+    }
+    pub fn set(&self, effect: &dyn Effect, data: &[u8]) -> Result<Vec<u8>> {
+        ensure!(data.len() == 12, "Invalid plugin parameter");
+        effect.set(
+            u32::from_ne_bytes(data[..4].try_into()?),
+            f64::from_ne_bytes(data[4..].try_into()?),
+        );
+        Ok(vec![])
+    }
+    pub fn locate(&mut self, effect: &dyn Effect, data: &[u8]) -> Result<()> {
+        ensure!(matches!(data.len(), 16 | 42), "Invalid plugin position");
+        let frame = u64::from_ne_bytes(data[..8].try_into()?);
+        let (start, offset, bar, meter, reset) = if data.len() == 42 {
+            (
+                u64::from_ne_bytes(data[16..24].try_into()?),
+                f64::from_ne_bytes(data[24..32].try_into()?),
+                u64::from_ne_bytes(data[32..40].try_into()?),
+                data[40],
+                data[41] != 0,
+            )
+        } else {
+            (0, 0., 0, 4, true)
+        };
+        ensure!(meter > 0 && frame >= start, "Invalid clock");
+        self.clock.frame = frame;
+        self.clock.bpm = f64::from_ne_bytes(data[8..16].try_into()?);
+        self.clock.meter = meter;
+        self.clock.offset = offset;
+        self.clock.start = start;
+        self.clock.first_bar = bar;
+        if reset {
+            effect.reset()?;
+            self.keys.release();
+        }
+        Ok(())
+    }
+}
+/// Everything that is the same whether or not the plugin plays meanwhile.
+pub fn ask(effect: &dyn Effect, op: u8, data: &[u8]) -> Result<Vec<u8>> {
+    let id = || -> Result<u32> {
+        let id = data.get(..4).context("Invalid plugin parameter")?;
+        Ok(u32::from_ne_bytes(id.try_into()?))
+    };
+    match op {
+        SNAPSHOT => {
+            let state = effect.save()?;
+            ensure!(state.len() <= MAX_STATE, "The plugin's state is too large");
+            wire::with_state(&effect.params()?, &state)
+        }
+        PARAMS => Ok(serde_json::to_vec(&effect.params()?)?),
+        DESCRIBE => Ok(serde_json::to_vec(&effect.describe())?),
+        ARRANGE => effect
+            .arrange(serde_json::from_slice(data)?)
+            .map(|_| vec![]),
+        SHOW => {
+            ensure!(data.len() == 12, "Invalid plugin parameter");
+            let value = f64::from_ne_bytes(data[4..].try_into()?);
+            Ok(effect.show(id()?, value).unwrap_or_default().into_bytes())
+        }
+        READ => {
+            let words = String::from_utf8_lossy(&data[4..]);
+            let value = effect.read(id()?, &words);
+            let value = value.context("The plugin does not understand this value")?;
+            Ok(value.to_ne_bytes().to_vec())
+        }
+        LOAD => effect.load(data).map(|_| vec![]),
+        PRESETS => Ok(serde_json::to_vec(&effect.presets()?)?),
+        PRESET => effect
+            .preset(&serde_json::from_slice(data)?)
+            .map(|_| vec![]),
+        _ => bail!("Unknown plugin request"),
+    }
+}
+impl Served {
+    fn serve(&mut self, op: u8, data: &[u8]) -> Result<Vec<u8>> {
+        if op == SCAN {
+            let mark: Mark = serde_json::from_slice(data)?;
+            verify(&mark)?;
+            let mut classes = if kind(&mark.path) == Some("clap") {
+                let (list, module) = clap::scan(&mark)?;
+                self.scanned = Some(Box::new(module));
+                list
+            } else {
+                let (list, module) = vst3::scan(&mark)?;
+                self.scanned = Some(Box::new(module));
+                list
+            };
+            classes.truncate(MAX_CLASSES);
+            return Ok(serde_json::to_vec(&classes)?);
+        }
+        if op == OPEN {
+            ensure!(self.effect.is_none(), "A plugin is already open");
+            let (request, saved): (OpenRequest, _) = wire::read_state(data)?;
+            verify(&request.mark)?;
+            if request.editor {
+                self.editor = Some(Editor::connect()?);
+            }
+            if request.editor || request.live {
+                editor::prepare_threads();
+                EDITING.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            let (mark, id, changes) = (&request.mark, &request.id, &request.changes);
+            let effect: Arc<dyn Effect> = if kind(&mark.path) == Some("clap") {
+                Arc::new(clap::Clap::open(mark, id, saved, changes)?)
+            } else {
+                Arc::new(vst3::Vst3::open(mark, id, saved, changes)?)
+            };
+            if request.wanted != Wanted::default() {
+                effect.arrange(request.wanted)?;
+            }
+            let reply = serde_json::to_vec(&effect.describe())?;
+            self.effect = Some(effect);
+            return Ok(reply);
+        }
+        let effect = self.effect.as_ref().context("No plugin is open")?;
+        let effect = effect.as_ref();
         match op {
-            PROCESS | AUTOMATE => {
-                let (changes, data) = if op == AUTOMATE {
-                    let (count, rest) = data.split_at_checked(4).context("Invalid plugin block")?;
-                    let count = u32::from_ne_bytes(count.try_into()?) as usize;
-                    ensure!(count <= MAX_CHANGES, "Invalid plugin changes");
-                    rest.split_at_checked(count * 14)
-                        .context("Invalid plugin changes")?
-                } else {
-                    (&[][..], data)
-                };
-                let (count, rest) = data.split_at_checked(4).context("Invalid plugin block")?;
-                let count = u32::from_ne_bytes(count.try_into()?) as usize;
-                ensure!(
-                    count == 0 || count <= MAX_NOTES && effect.instrument(),
-                    "Invalid plugin notes"
-                );
-                let (notes, data) = rest
-                    .split_at_checked(count * 4)
-                    .context("Invalid plugin block")?;
-                let mut pcm: Vec<f32> = data
-                    .chunks_exact(4)
-                    .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
-                    .collect();
-                ensure!(
-                    data.len().is_multiple_of(8) && (1..=MAX_FRAMES).contains(&(pcm.len() / 2)),
-                    "Invalid plugin block"
-                );
-                let mut last = 0;
-                for c in changes.chunks_exact(14) {
-                    let at = u16::from_ne_bytes(c[..2].try_into()?);
-                    let value = f64::from_ne_bytes(c[6..].try_into()?);
-                    ensure!(
-                        at >= last && usize::from(at) < pcm.len() / 2 && value.is_finite(),
-                        "Invalid plugin changes"
-                    );
-                    last = at;
-                    effect.change(at, u32::from_ne_bytes(c[2..6].try_into()?), value);
-                }
-                self.keys.read(notes, pcm.len() / 2)?;
-                effect.process(&mut pcm, &self.keys.notes, &self.clock)?;
-                self.keys.notes.clear();
-                ensure!(
-                    pcm.iter().all(|x| x.is_finite()),
-                    "The plugin produced invalid audio"
-                );
-                self.clock.advance(pcm.len() as u64 / 2);
-                Ok(pcm.iter().flat_map(|x| x.to_ne_bytes()).collect())
+            PROCESS | AUTOMATE | EXPRESS | ALSO => {
+                effect.tend()?;
+                self.player.play(effect, op, data)
             }
-            SET => {
-                ensure!(data.len() == 12, "Invalid plugin parameter");
-                effect.set(
-                    u32::from_ne_bytes(data[..4].try_into()?),
-                    f64::from_ne_bytes(data[4..].try_into()?),
-                );
-                Ok(vec![])
-            }
-            LOCATE => {
-                ensure!(matches!(data.len(), 16 | 42), "Invalid plugin position");
-                self.clock.frame = u64::from_ne_bytes(data[..8].try_into()?);
-                self.clock.bpm = f64::from_ne_bytes(data[8..16].try_into()?);
-                let (start, offset, bar, meter, reset) = if data.len() == 42 {
-                    (
-                        u64::from_ne_bytes(data[16..24].try_into()?),
-                        f64::from_ne_bytes(data[24..32].try_into()?),
-                        u64::from_ne_bytes(data[32..40].try_into()?),
-                        data[40],
-                        data[41] != 0,
-                    )
-                } else {
-                    (0, 0., 0, 4, true)
-                };
-                ensure!(meter > 0 && self.clock.frame >= start, "Invalid clock");
-                self.clock.meter = meter;
-                self.clock.offset = offset;
-                self.clock.start = start;
-                self.clock.first_bar = bar;
-                if reset {
-                    effect.reset()?;
-                    self.keys.release();
-                }
-                Ok(vec![])
-            }
-            SNAPSHOT => {
-                let state = effect.save()?;
-                ensure!(
-                    state.len() <= MAX_STATE,
-                    "The plugin's state exceeds one mebibyte"
-                );
-                Ok(serde_json::to_vec(&Snapshot {
-                    params: effect.params()?,
-                    state: encode(&state),
-                })?)
-            }
+            SET => self.player.set(effect, data),
+            LOCATE => self.player.locate(effect, data).map(|_| vec![]),
             EDIT => {
                 let editor = self.editor.as_mut().context("Not started for editing")?;
-                editor.show(&String::from_utf8_lossy(data), effect.as_mut())?;
+                editor.show(&String::from_utf8_lossy(data), Default::default(), effect)?;
                 Ok(vec![])
             }
             RUN => {
                 let editor = self.editor.as_mut().context("Not started for editing")?;
-                editor.run(effect.as_mut(), &mut self.clock, self.parent)?;
+                editor.run(effect, &mut self.player, self.parent)?;
                 Ok(vec![])
             }
             DETACH => {
@@ -491,7 +807,7 @@ impl State {
                 self.editor = None;
                 Ok(vec![])
             }
-            _ => bail!("Unknown plugin request"),
+            _ => ask(effect, op, data),
         }
     }
 }

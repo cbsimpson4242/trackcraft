@@ -598,6 +598,7 @@ impl Session {
                     self.tracks.iter().any(|t| {
                         t.lane.routing.id == id || t.lane.routing.dynamics.key == Key::Track(id)
                     }) || ids.iter().any(|x| x.1 == id)
+                        || self.is_heard(id)
                 };
                 let new = (1..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
                 c.lane.routing.id = new;
@@ -610,6 +611,12 @@ impl Session {
                     *id = x.1;
                 }
             }
+            super::hosted::Renamed {
+                track: &|id| ids.iter().find(|x| x.0 == id).map(|x| x.1),
+                bus: &Some,
+                home: true,
+            }
+            .lane(&mut c.lane);
             c.lane.modular.relisten(|id| {
                 let copy = ids.iter().find(|x| x.0 == id);
                 copy.map_or(id, |x| x.1)

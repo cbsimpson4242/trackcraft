@@ -57,6 +57,8 @@ pub mod automation;
 mod click;
 #[allow(dead_code)] // Classic launches clips but does not edit them live.
 mod deck;
+#[allow(dead_code)] // Classic records nothing from plug-ins.
+pub mod hosted;
 #[allow(dead_code, unused_imports)]
 pub mod instruments;
 pub mod levels;
@@ -76,6 +78,8 @@ pub mod routing;
 pub mod sound;
 mod stems;
 pub use deck::Launch;
+#[allow(unused_imports)]
+pub use hosted::Sent;
 pub use performance::automation as curve_value;
 use resample::{elapsed, Resampler, RATES};
 #[cfg(test)]
@@ -91,6 +95,12 @@ struct Source {
     notes: Option<notes::Notes>,
     rack: sound::Rack,
     host: Option<plugins::Host>,
+    /// Plug-ins between the notes and the instrument, and further outputs of it.
+    players: Vec<hosted::Player>,
+    outs: Option<hosted::Outs>,
+    /// Its sound comes from another track's instrument.
+    feed: Option<hosted::Feed>,
+    heard: hosted::Heard,
     /// Where the last frames ended, on the timeline and in the performance.
     next: Option<i64>,
     played: Option<u64>,
@@ -117,7 +127,13 @@ impl Source {
     /// Everything that follows the song does so with the sound that is there:
     /// behind an instrument or a device with a latency it comes later.
     fn settle(&mut self) {
-        let held = self.rack.delay() - self.rack.ahead();
+        // What comes from another track is late to begin with.
+        let fed = if self.feed.is_some() { BLOCK } else { 0 };
+        if fed > 0 {
+            self.envelope.behind(fed);
+            self.rack.behind(fed);
+        }
+        let held = self.rack.delay() - self.rack.ahead() + fed;
         if let Some(inserts) = &mut self.inserts {
             inserts.visit(&mut |l| l.behind(held));
         }
@@ -128,14 +144,16 @@ impl Source {
             self.synth.visit(&mut |l| l.behind(late));
             self.rack.behind(late);
         } else {
-            let late = self.rack.delay();
+            let late = self.rack.delay() + fed;
             host.visit(&mut |l| l.behind(late));
         }
     }
     /// A track's signal as the mixer takes it.
     fn pull(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let start = span.start as u64;
+        self.outs.iter_mut().for_each(hosted::Outs::begin);
         self.read(span, dst)?;
+        self.outs.iter_mut().for_each(|o| o.finish(dst.len()));
         if let Some(inserts) = &mut self.inserts {
             inserts.process(dst, start);
         }
@@ -148,6 +166,8 @@ impl Source {
         if let Some(host) = &mut self.host {
             host.visit(f);
         }
+        self.players.iter_mut().for_each(|p| p.visit(f));
+        self.heard.visit(f);
         if let Some(inserts) = &mut self.inserts {
             inserts.visit(f);
         }
@@ -178,6 +198,8 @@ pub struct Graph {
     master: f32,
     /// Blocks run ahead to make up for latency on buses.
     ahead: routing::align::Ahead,
+    /// Frames that plug-ins may ring on for past the end.
+    tail: u64,
 }
 
 /// A numbered group's sum over one block, and what it does to ducked tracks.
@@ -405,12 +427,15 @@ impl Graph {
                 .media
                 .reader()
                 .with_context(|| format!("Source changed: {}", lane.name))?;
+            let further = s.outs_of(i);
             let mut host = lane
                 .plugin
                 .as_ref()
                 .filter(|_| !lane.bypass)
-                .map(plugins::Host::open)
+                .map(|p| plugins::Host::for_mix(p, further))
                 .transpose()?;
+            let players = hosted::Player::all(lane, &mut lines)?;
+            let heard = hosted::Heard::new(i, lane, &mut lines);
             if let (Some(host), Some(plugin)) = (&mut host, &lane.plugin) {
                 use automation::Param::Plugin;
                 host.bind(
@@ -435,7 +460,12 @@ impl Graph {
                 );
             }
             let out = lane.midi.output.as_ref().filter(|_| t.sequence().is_ok());
+            // Note effects hand their notes to a plug-in or a patch.
             let hosted = instrument || out.is_some();
+            ensure!(
+                players.is_empty() || hosted || lane.modular.active(),
+                hosted::NOBODY
+            );
             let mut notes = notes::Notes::prepare(s, t, hosted, map.clone())?;
             let live = performance::moving(s, i, hosted, &mut notes, &mut lines)?;
             let external = out.map(|o| {
@@ -452,6 +482,10 @@ impl Graph {
             let mut rack = sound::Rack::new(&lane.sound, s.bpm)?;
             rack.bind(lines);
             sources.push(Source {
+                players,
+                outs: host.as_ref().and_then(|h| hosted::Outs::new(h, further)),
+                feed: s.feeder(i).map(hosted::Feed::new),
+                heard,
                 instrument,
                 external,
                 synth,
@@ -492,7 +526,8 @@ impl Graph {
         let mut mixer = BlockMixer::prepare(&p, RATE, BLOCK, &vec![2; s.tracks.len()], 2, 1.)?;
         // Others may have to wait for a track that cannot be read ahead.
         let tied = |s: &Source| s.key.is_some() && s.rack.latency() > 0;
-        let wanted = lead > 0 || sources.iter().any(tied);
+        let fed = |s: &Source| s.feed.is_some();
+        let wanted = lead > 0 || sources.iter().any(tied) || sources.iter().any(fed);
         let mut router = routing::Router::wanted(s, s.bpm, wanted)?;
         let mut ahead = Default::default();
         if let Some(router) = &mut router {
@@ -500,7 +535,17 @@ impl Graph {
             ahead = router.line_up(&mut sources, lead);
         }
         sources.iter_mut().for_each(Source::settle);
-        Ok(Self {
+        for s in &mut sources {
+            // The outputs leave in time with the rack that the main one goes to.
+            let ahead = s.rack.ahead();
+            s.outs.iter_mut().for_each(|o| o.hold(ahead));
+        }
+        let tail = hosted::longest(s, cycle);
+        if tail > 0 {
+            cursor = Transport::new(0..(end + tail) as i64).unwrap();
+            cursor.seek(start as i64).unwrap();
+        }
+        let mut graph = Self {
             router,
             spans: Vec::with_capacity(BLOCK),
             end,
@@ -514,7 +559,11 @@ impl Graph {
             sources,
             master: s.master,
             ahead,
-        })
+            tail,
+        };
+        graph.limit += tail;
+        graph.tell_transport(s, cycle);
+        Ok(graph)
     }
 
     /// Render one block at the cursor. `block` lines it up with the song.
@@ -522,6 +571,7 @@ impl Graph {
         self.open_end();
         // The mixer still has what every track played in the last block.
         patching::feed(&mut self.sources, &self.mixer, self.router.as_ref());
+        hosted::pass_outs(&mut self.sources);
         let mut laps = performance::Laps::new(self.now);
         let mut now = self.now;
         let sources = &mut self.sources;
@@ -563,6 +613,8 @@ impl Graph {
             }
             router.run(&self.spans, frames);
             router.pass_keys(sources, frames);
+            router.pass_ears(sources, frames);
+            router.trouble()?;
             for (i, dst) in out.iter_mut().take(frames).enumerate() {
                 *dst = [0.; 2];
                 for j in (0..router.len()).filter(|&j| router.direct(j)) {
@@ -873,6 +925,8 @@ enum Update {
     Sound(routing::Place, Vec<(u16, usize, f32)>),
     Watch(routing::Watched),
     Click(bool),
+    /// Played by hand on the plug-in instrument of a track.
+    Midi(usize, [u8; 3]),
 }
 pub struct Playback {
     /// Device rate. `stats` counts frames of it.
@@ -899,6 +953,8 @@ pub struct Playback {
     /// Frames the mix is behind the cursor. It never gets shorter, since what
     /// has been played cannot be taken back.
     lead: std::cell::Cell<usize>,
+    /// Tells its plug-in instances from those of other playbacks.
+    tenant: u64,
 }
 impl Playback {
     pub fn start(s: &Session, start: u64, cycle: bool) -> Result<Self> {
@@ -932,7 +988,12 @@ impl Playback {
         buffer: usize,
         opening: performance::Opening,
     ) -> Result<(Self, Speaker)> {
+        let tenant = plugins::live::fresh();
+        let on_stage = plugins::live::Stage::enter(tenant);
+        // Whatever takes longer joins in when it is ready.
+        let _loaded = hosted::load(s);
         let mut graph = Graph::new(s, start, cycle)?;
+        drop(on_stage);
         let lead = graph.lead();
         let clock = std::time::SystemTime::UNIX_EPOCH.elapsed();
         graph.seed(clock.map_or(0, |t| t.as_nanos() as u64));
@@ -993,6 +1054,7 @@ impl Playback {
                             watched = all;
                         }
                         Update::Click(on) => click.on = on,
+                        Update::Midi(track, message) => graph.midi(track, message),
                         Update::Replace(mut replacement, media) => {
                             let frame = graph.cursor.position();
                             // The last moments of a song are left as they are.
@@ -1022,6 +1084,7 @@ impl Playback {
                 let n = graph.block(&mut buf)?;
                 shared.publish(&graph, &news, &tell);
                 shared.collect(&mut graph);
+                shared.collect_heard(&mut graph);
                 click.add(began, &mut buf[..n]);
                 if n > 0 {
                     for (i, peak) in meters.iter().enumerate() {
@@ -1096,6 +1159,7 @@ impl Playback {
             cycle,
             range: s.cycle_range(),
             lead: lead.into(),
+            tenant,
         };
         if primed.recv_timeout(Duration::from_secs(3)).is_err() {
             drop(rx);
@@ -1118,7 +1182,9 @@ impl Playback {
         {
             return Ok(false);
         }
+        let on_stage = plugins::live::Stage::enter(self.tenant);
         let next = Graph::leading(s, 0, cycle, self.lead.get())?;
+        drop(on_stage);
         self.lead.set(next.lead());
         let filled = s.tracks.iter().map(|t| performance::filled_slots(&t.lane));
         *self.slots.borrow_mut() = filled.collect();

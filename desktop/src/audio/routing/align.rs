@@ -24,6 +24,8 @@ pub(super) struct Waits {
     /// For the sidechain key of the dynamics, and that of the devices.
     pub key: Wait,
     pub hear: Wait,
+    /// The same for each plug-in that listens on its own.
+    pub ears: Vec<Wait>,
     /// What stems and the master read, in step with everything else.
     pub stem: Wait,
     pub printed: Vec<f32>,
@@ -44,6 +46,7 @@ impl Waits {
         for (new, old) in pairs
             .into_iter()
             .chain(self.sends.iter_mut().zip(&mut old.sends))
+            .chain(self.ears.iter_mut().zip(&mut old.ears))
         {
             if new.frames() == old.frames() {
                 std::mem::swap(new, old);
@@ -62,6 +65,8 @@ struct Needs {
     /// Latency of the sound devices, and of a hosted effect behind them.
     rack: usize,
     effect: usize,
+    /// Its sound comes from another track, which has it a block earlier.
+    fed: bool,
 }
 
 impl Router {
@@ -72,6 +77,7 @@ impl Router {
         let needs = |s: &Source| Needs {
             listens: s.rack.listens(),
             tied: s.key.is_some() && s.rack.latency() > 0,
+            fed: s.feed.is_some(),
             rack: s.rack.latency(),
             effect: s
                 .host
@@ -81,7 +87,9 @@ impl Router {
         };
         let holds = self.align(&sources.iter().map(needs).collect::<Vec<_>>(), lead);
         for (source, hold) in sources.iter_mut().zip(holds) {
-            source.rack.hold(hold.unwrap_or(0));
+            // One that is fed is late by itself, and only waits for more.
+            let fed = if source.feed.is_some() { BLOCK } else { 0 };
+            source.rack.hold(hold.unwrap_or(0).saturating_sub(fed));
             source.rack.tie(hold.is_some());
         }
         Ahead {
@@ -91,13 +99,54 @@ impl Router {
         }
     }
     /// Give tracks whose devices listen the key for their next block.
-    pub fn pass_keys(&self, sources: &mut [Source], frames: usize) {
-        for (n, source) in self.nodes.iter().zip(sources) {
+    pub fn pass_keys(&mut self, sources: &mut [Source], frames: usize) {
+        for (i, source) in sources.iter_mut().enumerate() {
+            let n = &self.nodes[i];
             if let Some(k) = n.links.key.filter(|_| source.rack.listens()) {
                 let key = &self.nodes[k];
                 let key = if n.dynamics.pre { &key.pre } else { &key.post };
-                source.rack.hear(&key[..frames * 2]);
+                self.scratch[..frames * 2].copy_from_slice(&key[..frames * 2]);
+                // Only for a plug-in beside them with a key that is later.
+                let wait = &mut self.nodes[i].waits.hear;
+                wait.run(&mut self.scratch[..frames * 2]);
+                source.rack.hear(&self.scratch[..frames * 2]);
             }
+        }
+    }
+    /// The same for the plug-ins of tracks, each with a key of its own.
+    pub fn pass_ears(&mut self, sources: &mut [Source], frames: usize) {
+        for (i, source) in sources.iter_mut().enumerate() {
+            for e in 0..self.nodes[i].links.ears.len() {
+                self.overhear(i, e, frames);
+                let ear = self.nodes[i].links.ears[e].0;
+                let found = source.rack.ears().position(|x| x == ear);
+                if let Some(n) = found {
+                    source.rack.listen(n, &self.scratch[..frames * 2]);
+                }
+            }
+        }
+    }
+    /// The plug-ins of a bus hear their keys as late as its input is.
+    pub(super) fn tell_ears(&mut self, i: usize, frames: usize) {
+        for e in 0..self.nodes[i].links.ears.len() {
+            self.overhear(i, e, frames);
+            let n = &mut self.nodes[i];
+            let ear = n.links.ears[e].0;
+            if let Some((_, rack)) = &mut n.rack {
+                let found = rack.ears().position(|x| x == ear);
+                if let Some(n) = found {
+                    rack.listen(n, &self.scratch[..frames * 2]);
+                }
+            }
+        }
+    }
+    fn overhear(&mut self, i: usize, e: usize, frames: usize) {
+        let (ear, k) = self.nodes[i].links.ears[e];
+        let key = &self.nodes[k];
+        let key = if ear.pre { &key.pre } else { &key.post };
+        self.scratch[..frames * 2].copy_from_slice(&key[..frames * 2]);
+        if let Some(wait) = self.nodes[i].waits.ears.get_mut(e) {
+            wait.run(&mut self.scratch[..frames * 2]);
         }
     }
     /// Work out every wait. Returns how many frames each track's devices have
@@ -110,8 +159,20 @@ impl Router {
         for &i in &self.order {
             let key = self.nodes[i].links.key;
             let late = key.map_or(0, |k| output[k]);
+            // Whoever listens for itself waits for the latest of its keys.
+            let ears = self.nodes[i].links.ears.iter();
+            let heard = ears.map(|e| output[e.1]).max();
+            let late = late.max(heard.unwrap_or(0));
             if let Some(needs) = tracks.get(i) {
-                if needs.listens && key.is_some() {
+                if needs.fed {
+                    // What it is fed with comes a block late in any case.
+                    let hold = match heard.is_some() || needs.listens && key.is_some() {
+                        true => BLOCK + late,
+                        false => BLOCK.max(late.saturating_sub(needs.rack)),
+                    };
+                    holds[i] = Some(hold);
+                    output[i] = hold + needs.rack + needs.effect;
+                } else if needs.listens && key.is_some() || heard.is_some() {
                     // The key of this block is there for the next one.
                     let hold = BLOCK + late + needs.effect;
                     holds[i] = Some(hold);
@@ -128,6 +189,7 @@ impl Router {
             }
             let rack = self.nodes[i].rack.as_mut();
             let (listens, latency) = rack.map_or((false, 0), |r| (r.1.listens(), r.1.latency()));
+            let listens = listens || heard.is_some();
             for (j, n) in self.nodes.iter().enumerate() {
                 let feeds = n.links.out == Out::Node(i) || n.links.sends.iter().any(|s| s.0 == i);
                 if feeds {
@@ -153,6 +215,15 @@ impl Router {
             let sends = self.nodes[i].links.sends.iter();
             let sends = sends.map(|s| Wait::new(input[s.0] - own)).collect();
             let late = self.nodes[i].links.key.map_or(own, |k| output[k]);
+            // A track's keys arrive for its next block, and are held for the
+            // latest of them. A bus has them in step with its input.
+            let ears = self.nodes[i].links.ears.iter().map(|e| output[e.1]);
+            let own_key = self.nodes[i].links.key.map(|k| output[k]);
+            let latest = ears.clone().chain(own_key).max().unwrap_or(0);
+            let all = if i < tracks.len() { latest } else { input[i] };
+            let ears = ears
+                .map(|late| Wait::new(all.saturating_sub(late)))
+                .collect();
             let held = i < tracks.len() && holds[i].is_none();
             let early = if held { own } else { 0 };
             let n = &mut self.nodes[i];
@@ -161,7 +232,8 @@ impl Router {
                 out: Wait::new(to),
                 sends,
                 key: Wait::new(own - late),
-                hear: Wait::new(input[i].saturating_sub(late)),
+                hear: Wait::new(all.saturating_sub(late)),
+                ears,
                 stem: Wait::new(self.lead.saturating_sub(own)),
                 printed: vec![0.; BLOCK * 2],
             };
