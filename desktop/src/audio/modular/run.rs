@@ -699,14 +699,14 @@ impl Proc {
             c.mark[0] = f32::NAN;
             let g = cutoffs(io, p[0], &io.x[1][0]);
             for i in r.clone() {
-                let k = 4.2 * (p[1] + io.x[2][0][i]).clamp(0., 1.);
+                let k = dsp::LADDER_LOOP * (p[1] + io.x[2][0][i]).clamp(0., 1.);
                 a[i] = g[i] / (1. + g[i]);
                 turn[i] = 1. / (1. + k * a[i] * a[i] * a[i] * a[i]);
                 boost[i] = k;
             }
         } else {
             if c.moved([p[0], p[1], 0.]) {
-                let (g, k) = (warp(p[0] / io.rate), 4.2 * p[1]);
+                let (g, k) = (warp(p[0] / io.rate), dsp::LADDER_LOOP * p[1]);
                 c.k[0] = g / (1. + g);
                 c.k[1] = 1. / (1. + k * c.k[0].powi(4));
                 c.k[2] = k;
@@ -717,33 +717,14 @@ impl Proc {
         }
         let mode = p[3] as u8;
         for ch in 0..io.chans {
-            let [mut s0, mut s1, mut s2, mut s3] = [0, 1, 2, 3].map(|n| c.s[ch][n]);
+            let mut s = [0, 1, 2, 3].map(|n| c.s[ch][n]);
             for i in r.clone() {
                 let (a, k) = (a[i], boost[i]);
                 // Part of the bass that resonance takes away is given back.
                 let x = io.x[0][ch][i] * p[2] * (1. + 0.4 * k);
-                let rest = (((a * s0 + s1) * a + s2) * a + s3) * (1. - a);
-                let y0 = dsp::soft((x - k * rest) * turn[i]);
-                let v = (y0 - s0) * a;
-                let y1 = v + s0;
-                s0 = y1 + v;
-                let v = (y1 - s1) * a;
-                let y2 = v + s1;
-                s1 = y2 + v;
-                let v = (y2 - s2) * a;
-                let y3 = v + s2;
-                s2 = y3 + v;
-                let v = (y3 - s3) * a;
-                let y4 = v + s3;
-                s3 = flush(y4 + v);
-                out[ch][i] = match mode {
-                    0 => y4,
-                    1 => y2,
-                    2 => 4. * (y2 - 2. * y3 + y4),
-                    _ => y0 - 4. * y1 + 6. * y2 - 4. * y3 + y4,
-                };
+                out[ch][i] = dsp::ladder_out(mode, dsp::ladder(&mut s, x, a, k, turn[i]));
             }
-            c.s[ch][..4].copy_from_slice(&[s0, s1, s2, s3].map(flush));
+            c.s[ch][..4].copy_from_slice(&s.map(flush));
         }
     }
     fn comb(&mut self, io: &Io, out: &mut [Buf]) {
@@ -761,11 +742,7 @@ impl Proc {
             let pitch = io.x[1][0][i] + tune;
             if c.moved([pitch, damp, 0.]) {
                 let f = (MIDDLE_C * exp2(pitch) / io.rate).clamp(1e-4, 0.45);
-                // The damping filter holds the loop up a little, too.
-                let w = TAU * f;
-                let q = 1. - damp;
-                let late = (q * w.sin()).atan2(1. - q * w.cos()) / w;
-                c.k[0] = (1. / f - late).clamp(2., most);
+                c.k[0] = dsp::comb_delay(f, damp).clamp(2., most);
             }
             let back = (p[2] + io.x[2][0][i]).clamp(-0.9995, 0.9995);
             for ch in 0..io.chans {

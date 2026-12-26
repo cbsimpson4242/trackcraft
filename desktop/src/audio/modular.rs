@@ -26,7 +26,7 @@ use std::{
     collections::{BinaryHeap, HashMap, HashSet},
 };
 
-mod dsp;
+pub(super) mod dsp;
 mod engine;
 mod factory;
 mod kinds;
