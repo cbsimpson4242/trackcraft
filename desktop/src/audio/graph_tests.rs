@@ -56,7 +56,7 @@ const SLOW: bool = cfg!(debug_assertions);
 /// Songs last about this long.
 const LEN: u64 = if SLOW { 20_000 } else { 70_000 };
 
-fn noise(frames: u64, seed: u64) -> Result<session::Track> {
+pub(super) fn noise(frames: u64, seed: u64) -> Result<session::Track> {
     session::create("Noise".into(), |w| {
         let mut dice = Dice::new(seed);
         for n in 0..frames {
@@ -218,7 +218,7 @@ fn movers(d: &mut Dice, s: &mut Session, owner: Owner, heard: &[Key]) -> Result<
 }
 
 /// Any project at all.
-fn song(seed: u64) -> Result<Session> {
+pub(super) fn song(seed: u64) -> Result<Session> {
     let d = &mut Dice::new(seed);
     let mut s = Session {
         master: 0.5 + d.real() * 0.5,
@@ -533,6 +533,7 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
     let keep = super::takes::Keep {
         dir: dir.path().into(),
         depth: Default::default(),
+        scratch: None,
     };
     let some = &s.tracks[seed as usize % s.tracks.len()].lane.routing;
     let mut inputs = vec![Source_::Master];

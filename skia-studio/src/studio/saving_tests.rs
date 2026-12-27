@@ -413,6 +413,7 @@ fn one_question_brings_projects_and_recordings_back() -> Result<()> {
         let keep = audio::takes::Keep {
             dir: takes.clone(),
             depth: Default::default(),
+            scratch: None,
         };
         let lane = audio::takes::Lane {
             name: name.into(),

@@ -641,7 +641,7 @@ impl Session {
         let t = self.tracks.get_mut(track).context("Choose a track")?;
         let same = Arc::ptr_eq(&t.media, &from.media);
         if let Some(why) = live.filter(|_| !t.takes_notes() && !same) {
-            bail!("Bounce {} first. {why}", from.lane.name);
+            bail!(notefx::Unplayed(from.lane.name.clone(), why));
         }
         t.graft(from, c)
     }

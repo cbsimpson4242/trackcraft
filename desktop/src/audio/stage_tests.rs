@@ -14,7 +14,7 @@ const FRAMES: u32 = 38_400;
 /// that it plays. `REST` is silence. The first number stands for the track.
 type Comp = (u32, u32, &'static [(u32, u32)]);
 const REST: u32 = u32::MAX;
-const COMPS: [Comp; 2] = [
+const COMPS: [Comp; 3] = [
     (
         100,
         0,
@@ -26,6 +26,18 @@ const COMPS: [Comp; 2] = [
         ],
     ),
     (101, 1, &[(0, 20_000), (6_000, 12_000), (32_000, 6_400)]),
+    // What bounces have put there: a clip, two joined ones and a slot.
+    (
+        104,
+        0,
+        &[
+            (5_000, 8_000),
+            (20_000, 3_000),
+            (REST, 2_000),
+            (30_000, 5_000),
+            (2_000, 6_000),
+        ],
+    ),
 ];
 /// Tracks that are silent for so many frames, as notes may be printed.
 const SILENT: [(u32, u32); 2] = [(102, 192_000), (103, 96_000)];
@@ -62,7 +74,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 10] = [
+    let all: [(_, _, &[u32]); 11] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -73,6 +85,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("daily", header!("daily"), &[0, 1, 2, 3]),
         ("takes", header!("takes"), &[100, 101, 102]),
         ("plugins", header!("plugins"), &[0, 103, 2, 3]),
+        ("bounces", header!("bounces"), &[104, 1, 1, 2]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -270,6 +283,23 @@ fn a_project_with_plugins_anywhere_is_unchanged() -> Result<()> {
     let long = seats.iter().map(|x| x.2.state().bytes().unwrap().len());
     assert_eq!(long.max(), Some(300_000));
     assert_eq!((s.feeder(2), s.routing.main), (Some((1, 0)), 1));
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that brought bounces: a clip and a slot that were
+/// bounced where they are, two clips joined, and a track bounced to a new one.
+#[test]
+fn a_project_with_bounces_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/bounces-header.json"),
+        include_bytes!("fixtures/bounces-mix.json"),
+        &[104, 1, 1, 2],
+        1e-6,
+    )?;
+    let l = &s.tracks[0].lane;
+    assert_eq!((l.clips.len(), l.clips[1].len), (2, 10_000));
+    assert!(l.slot(0).is_some_and(|c| c.cue().looped && c.len == 6_000));
+    assert!(s.tracks[1].lane.mute && s.tracks[2].lane.name.ends_with("(audio)"));
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

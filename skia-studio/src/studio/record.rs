@@ -282,6 +282,7 @@ impl Studio {
         Ok(Keep {
             dir: self.place("Takes")?,
             depth: self.recorder().depth,
+            scratch: None,
         })
     }
     // ------------------------------------------------------------ recording
@@ -492,7 +493,12 @@ impl Studio {
                 p.sent();
                 p.note_down(notes);
             } else {
-                let roll = Roll { intro, taps, notes };
+                let roll = Roll {
+                    intro,
+                    taps,
+                    notes,
+                    mix: None,
+                };
                 self.cursor = start;
                 self.play = Some(self.tape_output(&view, start, lap.is_some(), roll)?);
                 self.midi.idle_cue = None;

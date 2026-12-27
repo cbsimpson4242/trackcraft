@@ -589,8 +589,16 @@ struct Node {
     shift: u64,
     /// Modulators of a bus. Those of a track work with its source.
     modulation: Option<Box<Engine>>,
+    /// Closed for the mix of a bounce only. Whoever listens hears it as ever.
+    apart: bool,
+    /// What its dynamics did to the last block, for a bounce.
+    gains: Option<Box<[f32; BLOCK]>>,
 }
 impl Node {
+    /// Whether those who follow this track hear it.
+    fn speaks(&self) -> bool {
+        self.open || self.apart
+    }
     fn matrix(&self) -> [f32; 4] {
         pan_matrix(self.controls.pan, 2).map(|x| (x * self.controls.volume) as f32)
     }
@@ -662,6 +670,9 @@ impl Node {
         if let Some(key) = key {
             n.detect(key, spans, frames, desk);
             let gains = &desk.gains[..frames];
+            if let Some(kept) = &mut n.gains {
+                kept[..frames].copy_from_slice(gains);
+            }
             for (f, g) in n.pre.chunks_exact_mut(2).zip(gains) {
                 f[0] *= g;
                 f[1] *= g;
@@ -953,6 +964,8 @@ impl Router {
                 waits: Waits::default(),
                 shift: 0,
                 modulation,
+                apart: false,
+                gains: None,
             });
         }
         let mut router = Self {
@@ -1151,7 +1164,7 @@ impl Router {
         for m in buses.iter_mut().filter_map(|n| n.modulation.as_mut()) {
             m.feed(|k| {
                 let n = &tracks[k];
-                if n.open {
+                if n.speaks() {
                     &n.post[..]
                 } else {
                     &self.silence[..]
@@ -1173,7 +1186,7 @@ impl Router {
     /// A track's post-fader signal as the older groups should see it.
     pub fn track(&self, i: usize) -> &[f32] {
         let n = &self.nodes[i];
-        if n.open {
+        if n.speaks() {
             &n.post
         } else {
             &self.silence
@@ -1281,10 +1294,46 @@ impl Router {
     /// What the node passes to its output: silence when soloed away.
     pub fn stem(&self, i: usize) -> &[f32] {
         let n = &self.nodes[i];
-        if n.waits.printed.is_empty() {
-            self.track(i)
-        } else {
-            &n.waits.printed
+        match (n.waits.printed.is_empty(), n.open) {
+            (false, _) => &n.waits.printed,
+            (true, true) => &n.post,
+            (true, false) => &self.silence,
+        }
+    }
+    /// Let only some channels reach the mix, with what they send to, while
+    /// every key and follower hears all of them.
+    pub fn only(&mut self, keep: &[usize]) {
+        for (i, n) in self.nodes.iter_mut().enumerate() {
+            n.controls.solo = keep.contains(&i);
+            (n.safe, n.apart) = (false, true);
+        }
+        self.solo();
+    }
+    /// Keep what the dynamics of a node do, if they have a key.
+    pub fn listen(&mut self, i: usize) {
+        let n = &mut self.nodes[i];
+        n.gains = n.links.key.map(|_| Box::new([1.; BLOCK]));
+    }
+    pub fn gains(&self, i: usize) -> Option<&[f32; BLOCK]> {
+        self.nodes[i].gains.as_deref()
+    }
+    /// A node behind its devices and ahead of its fader, in this block.
+    pub fn pre(&self, i: usize) -> &[f32] {
+        &self.nodes[i].pre
+    }
+    /// Frames that a node is behind the cursor, and how many of them it waits
+    /// on its way from the mixer.
+    pub fn late(&self, i: usize) -> (usize, usize) {
+        let w = &self.nodes[i].waits;
+        (w.late, w.early[0].frames())
+    }
+    /// Whether a node is one of the parts that meet in the main mix.
+    pub fn meets(&self, i: usize, main: u16) -> bool {
+        let is_main = |k: usize| main != 0 && self.nodes[k].id == main;
+        match self.nodes[i].links.out {
+            Out::Master => !is_main(i),
+            Out::Node(to) => is_main(to),
+            Out::Off => false,
         }
     }
     pub fn level(&self, i: usize) -> [f32; 2] {

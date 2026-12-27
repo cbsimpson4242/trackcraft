@@ -14,6 +14,8 @@ use tempfile::{NamedTempFile, TempPath};
 
 #[allow(dead_code)]
 pub mod bank;
+#[allow(dead_code)] // Classic bounces whole tracks only.
+pub mod bounce;
 #[allow(dead_code)] // Classic keeps these but has no controllers.
 pub mod control;
 pub mod decode;
@@ -26,6 +28,8 @@ pub mod folders;
 #[allow(dead_code)] // Classic plays plug-ins but has no pages for them.
 pub mod hosted;
 pub mod interchange;
+#[allow(dead_code)] // Classic joins no clips.
+pub mod join;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
 pub mod level;

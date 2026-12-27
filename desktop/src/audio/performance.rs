@@ -919,6 +919,9 @@ impl Source {
             }
         }
         self.hear(Tap::Played, dst);
+        if let Some(ear) = &mut self.ear {
+            ear.hear(false, start + shift, dst);
+        }
         self.synth.section(section);
         if let Some(notes) = &self.notes {
             for &(key, touch) in &notes.tells {
@@ -932,6 +935,9 @@ impl Source {
             span.start as u64,
         );
         self.hear(Tap::Patched, dst);
+        if let Some(ear) = &mut self.ear {
+            ear.hear(true, start + shift, dst);
+        }
         if self.instrument && self.envelope.late() > 0 {
             // The plug-in's sound comes late, and may be in an earlier tempo.
             let late = self.envelope.late();

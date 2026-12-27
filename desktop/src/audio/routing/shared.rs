@@ -130,7 +130,7 @@ impl Stage<'_> {
     /// No other unit may write this node while the result is in use.
     pub unsafe fn track(&self, i: usize) -> &[f32] {
         let n = self.nodes.at(i);
-        if (*n).open {
+        if (*n).speaks() {
             &(&(*n).post)[..]
         } else {
             self.silence

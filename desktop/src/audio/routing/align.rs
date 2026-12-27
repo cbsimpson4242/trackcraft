@@ -29,6 +29,8 @@ pub(super) struct Waits {
     /// What stems and the master read, in step with everything else.
     pub stem: Wait,
     pub printed: Vec<f32>,
+    /// How far the node is behind the cursor.
+    pub late: usize,
 }
 
 impl Waits {
@@ -219,6 +221,7 @@ impl Router {
                 ears,
                 stem: Wait::new(self.lead.saturating_sub(own)),
                 printed: vec![0.; BLOCK * 2],
+                late: own,
             };
             if let Some((_, rack)) = &mut n.rack {
                 rack.behind(input[i]);

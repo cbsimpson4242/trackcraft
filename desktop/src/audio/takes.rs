@@ -17,6 +17,7 @@ use std::time::Instant;
 
 mod file;
 pub mod journal;
+pub mod mix;
 pub mod thru;
 pub use file::Depth;
 use file::Original;
@@ -41,6 +42,12 @@ struct Health {
     full: AtomicBool,
     done: AtomicBool,
     failed: AtomicBool,
+    /// Where silence stands in for missing frames, once the writer was there.
+    /// Only the writer and the window use it.
+    holes: std::sync::Mutex<Vec<(u64, u64)>>,
+    /// Stands in for a disk that does not answer.
+    #[cfg(test)]
+    stuck: AtomicBool,
 }
 impl Default for Health {
     fn default() -> Self {
@@ -53,6 +60,18 @@ impl Default for Health {
             full: Default::default(),
             done: Default::default(),
             failed: Default::default(),
+            holes: Default::default(),
+            #[cfg(test)]
+            stuck: Default::default(),
+        }
+    }
+}
+impl Health {
+    fn hole(&self, from: u64, len: u64) {
+        if let Ok(mut all) = self.holes.lock() {
+            if all.len() < GAPS {
+                all.push((from, len));
+            }
         }
     }
 }
@@ -157,6 +176,7 @@ impl Drain {
             out.resize(n as usize * self.width, 0.);
             if n == left {
                 let _ = self.holes.pop();
+                self.health.hole(from, len);
             }
             self.at += n;
             return true;
@@ -200,6 +220,8 @@ pub struct Files {
 pub struct Keep {
     pub dir: PathBuf,
     pub depth: Depth,
+    /// Where scratch files go that end with the program, if not there.
+    pub scratch: Option<PathBuf>,
 }
 /// A recording under way, or a finished one.
 pub struct Reel {
@@ -226,7 +248,7 @@ impl Reel {
                 .filter_map(|c| picks.iter().position(|p| p == c))
                 .collect();
             let (original, path) = Original::create(keep, &lane.name, columns.len(), rate)?;
-            let tape = session::takes::Tape::new(&keep.dir)?;
+            let tape = session::takes::Tape::new(keep.scratch.as_ref().unwrap_or(&keep.dir))?;
             writers.push(Writer {
                 original,
                 out: BufWriter::with_capacity(1 << 16, tape.file()?),
@@ -276,6 +298,11 @@ impl Reel {
     pub fn lost(&self) -> (u64, u64) {
         let h = &self.health;
         (h.lost.load(Relaxed), h.gaps.load(Relaxed))
+    }
+    /// Where frames were lost, as first frame and length at the device's rate.
+    pub fn holes(&self) -> Vec<(u64, u64)> {
+        let all = self.health.holes.lock();
+        all.map(|h| h.clone()).unwrap_or_default()
     }
     pub fn full(&self) -> bool {
         self.health.full.load(Relaxed)
@@ -391,6 +418,10 @@ fn write(drain: &mut Drain, all: &mut [Writer]) -> Result<()> {
     loop {
         // Read before looking, so that the last frames are not missed.
         let over = health.done.load(Acquire) || drain.rx.is_abandoned();
+        #[cfg(test)]
+        while health.stuck.load(Relaxed) {
+            thread::sleep(Duration::from_millis(1));
+        }
         if drain.take(MOST, &mut block) {
             for w in all.iter_mut() {
                 w.block(&block, drain.width, &health)?;
@@ -417,6 +448,9 @@ fn write(drain: &mut Drain, all: &mut [Writer]) -> Result<()> {
     }
     // Missing frames at the very end were never told.
     let offered = health.offered.load(Acquire);
+    if drain.at < offered {
+        health.hole(drain.at, offered - drain.at);
+    }
     while drain.at < offered {
         let n = (offered - drain.at).min(MOST as u64) as usize;
         block.clear();
@@ -727,6 +761,8 @@ pub struct Roll {
     /// Timeline frames of clicks before the first frame is played.
     pub intro: u64,
     pub taps: Vec<Tap>,
+    /// The mix, for a file of its own that no recording of takes touches.
+    pub mix: Option<Tap>,
     /// Keep the notes that plug-ins send, from the first one on.
     pub notes: bool,
 }

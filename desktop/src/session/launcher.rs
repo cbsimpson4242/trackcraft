@@ -877,7 +877,7 @@ impl Session {
         let live = self.played(from);
         let t = self.tracks.get_mut(track).context("Choose a track")?;
         if let Some(why) = live.filter(|_| !t.takes_notes()) {
-            bail!("Bounce {} first. {why}", from.lane.name);
+            bail!(notefx::Unplayed(from.lane.name.clone(), why));
         }
         let clip = t.graft(from, c)?;
         self.put_slot(track, slot, Some(clip))

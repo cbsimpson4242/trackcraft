@@ -56,6 +56,8 @@ mod warp_tests;
 
 pub mod audition;
 pub mod automation;
+#[allow(dead_code)] // Classic bounces whole tracks only.
+pub mod bounce;
 mod click;
 mod crew;
 #[allow(dead_code)] // Classic launches clips but does not edit them live.
@@ -135,6 +137,8 @@ struct Source {
     clips: Vec<session::Clip>,
     /// Sound from outside that is heard in place of clips, for the monitor.
     outside: Option<Box<[Frame; BLOCK]>>,
+    /// A bounce that wants what the instrument plays, ahead of the devices.
+    ear: Option<Box<bounce::Ear>>,
 }
 
 impl Source {
@@ -569,6 +573,7 @@ impl Graph {
                 reel: deck::Reel::new(media, live),
                 clips: lane.clips.clone(),
                 outside: None,
+                ear: None,
             });
         }
         let p = Project {
@@ -1022,6 +1027,8 @@ enum Update {
     Tweak(automation::Owner, automation::Param, f32),
     /// Record these parts of the mix from the next block on, or none.
     Taps(Vec<takes::Tap>),
+    /// The same for what leaves the master, beside those.
+    Mix(Option<takes::Tap>),
     /// Played by hand on the plug-in instrument of a track.
     Midi(usize, [u8; 3]),
 }
@@ -1110,6 +1117,7 @@ impl Playback {
         let takes::Roll {
             intro,
             mut taps,
+            mut mix,
             notes,
         } = roll;
         let tenant = plugins::live::fresh();
@@ -1189,6 +1197,7 @@ impl Playback {
                         Update::Click(on) => click.on = on,
                         Update::Tweak(owner, param, v) => graph.tweak(owner, &param, v),
                         Update::Taps(new) => taps = new,
+                        Update::Mix(new) => mix = new,
                         Update::Midi(track, message) => graph.midi(track, message),
                         Update::Replace(mut replacement, media) => {
                             let frame = graph.cursor.position();
@@ -1229,7 +1238,7 @@ impl Playback {
                 if count {
                     counting -= n as u64;
                 } else {
-                    for tap in &mut taps {
+                    for tap in taps.iter_mut().chain(&mut mix) {
                         tap.hear(&graph, made, &buf[..n]);
                     }
                     click.add(made, &mut buf[..n]);
@@ -1416,6 +1425,11 @@ impl Playback {
     #[allow(dead_code)]
     pub fn record_from(&self, taps: Vec<takes::Tap>) {
         let _ = self.changes.send(Update::Taps(taps));
+    }
+    /// The same for what leaves the master, whatever else is recorded.
+    #[allow(dead_code)]
+    pub fn record_mix(&self, tap: Option<takes::Tap>) {
+        let _ = self.changes.send(Update::Mix(tap));
     }
     pub fn done(&self) -> bool {
         self.stats.finished.load(Relaxed) || self.stats.failed.load(Relaxed)

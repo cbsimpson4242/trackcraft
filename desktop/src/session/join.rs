@@ -1,0 +1,408 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Several clips of a track as one: audio is printed as it sounds ahead of the
+//! devices, and notes stay notes.
+use super::{stretch::Progress, *};
+use crate::audio::automation;
+
+/// A track with the new clip on it, and what it was made of.
+pub struct Joined {
+    track: usize,
+    base: Track,
+    new: Track,
+    pub clip: usize,
+}
+impl Joined {
+    pub fn track(&self) -> usize {
+        self.track
+    }
+}
+/// What is joined.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pieces {
+    /// Clips by position. Others that lie between them stay.
+    Clips(Vec<usize>),
+    /// All that plays between two frames.
+    Range(u64, u64),
+}
+/// Steps of a bent fade as straight lines.
+const STEPS: u64 = 32;
+
+impl Session {
+    pub fn join(&self, track: usize, what: &Pieces, progress: &Progress) -> Result<Joined> {
+        let base = self.tracks.get(track).context("Select a track")?.clone();
+        let mut own = vec![];
+        let mut rest = vec![];
+        let (from, to) = match what {
+            Pieces::Clips(all) => {
+                for (j, c) in base.lane.clips.iter().enumerate() {
+                    match all.contains(&j) && !c.silent {
+                        true => own.push(c.clone()),
+                        false => rest.push(c.clone()),
+                    }
+                }
+                let from = own.iter().map(|c| c.start).min();
+                let to = own.iter().map(Clip::end).max();
+                let span = from.zip(to);
+                span.context("Select clips that are not silenced")?
+            }
+            Pieces::Range(from, to) => {
+                ensure!(from < to && *to <= MAX_FRAMES, "Select a range");
+                for c in &base.lane.clips {
+                    if c.silent {
+                        rest.push(c.clone());
+                        continue;
+                    }
+                    rest.extend(c.slice(0, *from));
+                    own.extend(c.slice(*from, *to));
+                    rest.extend(c.slice(*to, MAX_FRAMES));
+                }
+                ensure!(!own.is_empty(), "No clips in this range");
+                (*from, *to)
+            }
+        };
+        own.sort_by_key(|c| c.start);
+        let mut s = self.clone();
+        s.tracks[track].lane.clips = own.clone();
+        let notes = base.takes_notes();
+        let mut made = if notes {
+            s.join_notes(track, &own, (from, to))?
+        } else {
+            let printed = s.consolidate(track, (from, to), progress)?;
+            let i = printed.clip;
+            s.place(printed)?;
+            s.tracks[track].lane.clips.swap_remove(i)
+        };
+        // One name and colour, as long as there is one.
+        let cue = own.iter().map(Clip::cue);
+        let mut named = cue.filter(|c| !c.name.is_empty() || c.color != 0);
+        if let Some(first) = named.next() {
+            made.set_cue(|c| (c.name, c.color) = (first.name.clone(), first.color));
+        }
+        made.straight = own.iter().all(|c| c.straight);
+        let mut new = s.tracks.swap_remove(track);
+        rest.retain(|c| !c.is_blank());
+        rest.push(made.clone());
+        rest.sort_by_key(|c| c.start);
+        let clip = rest.iter().position(|c| *c == made).unwrap_or(0);
+        new.lane.clips = rest;
+        Ok(Joined {
+            track,
+            base,
+            new,
+            clip,
+        })
+    }
+    /// Put the joined clip in. The track has to be as it was.
+    pub fn place_joined(&mut self, j: Joined) -> Result<()> {
+        let t = self.tracks.get_mut(j.track);
+        let t = t
+            .filter(|t| {
+                t.lane.clips == j.base.lane.clips
+                    && t.lane.sequence == j.base.lane.sequence
+                    && Arc::ptr_eq(&t.media, &j.base.media)
+            })
+            .context("The track changed meanwhile. Repeat the edit")?;
+        t.media = j.new.media;
+        t.lane.clips = j.new.lane.clips;
+        t.lane.sequence = j.new.lane.sequence;
+        t.lane.notes = j.new.lane.notes;
+        t.lane.has_appended_audio = j.new.lane.has_appended_audio;
+        Ok(())
+    }
+    /// Write the notes of these clips behind all others of the track, each
+    /// where it is played, and return the clip that plays them.
+    fn join_notes(&mut self, track: usize, own: &[Clip], (from, to): (u64, u64)) -> Result<Clip> {
+        let level = together(own, (from, to))?;
+        let t = &mut self.tracks[track];
+        let (seq, swing) = (t.sequence()?, t.lane.swing);
+        let mut notes = vec![];
+        for c in own {
+            let a = seq.tick_at(c.offset, swing).round() as u32;
+            let b = seq.tick_at(c.offset + c.len, swing).round() as u32;
+            // The first frame of the clip on the source's timeline.
+            let zero = seq.frame(a, swing);
+            let place = |tick: u32| {
+                let at = (seq.frame(a + tick, swing) - zero) + c.start - from;
+                seq.tick_at(at, swing).round() as u32
+            };
+            for mut n in seq.part(a, b.max(a + 1)) {
+                let end = place(n.tick + n.len);
+                n.tick = place(n.tick);
+                n.len = end.saturating_sub(n.tick).max(1);
+                notes.push(n);
+            }
+        }
+        notes.sort_unstable();
+        // Two clips over each other may strike the same key at once.
+        notes.dedup_by(|b, a| {
+            let same = (a.tick, a.key) == (b.tick, b.key);
+            if same {
+                a.len = a.len.max(b.len);
+            }
+            same
+        });
+        let bar = Sequence::new(seq.bpm, 1).frames();
+        let bars = (to - from).div_ceil(bar).max(1);
+        // A bar may be rounded down by a frame.
+        let last = notes.iter().map(|n| n.tick + n.len).max().unwrap_or(0);
+        let bars = u32::try_from(bars)?.max(last.div_ceil(BAR));
+        let offset = t.extend(bars, notes)?;
+        let short = t.source_frames() - offset < to - from;
+        let offset = match short {
+            true => {
+                let more = t.sequence()?;
+                ensure!(more.bars < MAX_BARS, "This track holds {MAX_BARS} bars");
+                t.extend(1, vec![])?;
+                offset
+            }
+            false => offset,
+        };
+        let mut clip = Clip {
+            start: from,
+            offset,
+            len: to - from,
+            level,
+            ..Clip::default()
+        };
+        for p in &mut clip.level.envelope {
+            p.0 = p.0 - from + offset;
+        }
+        clip.curves = automation::gathered(self, track, (from, to), offset);
+        Ok(clip)
+    }
+}
+
+/// What clips do to their level, as one that lasts over all of them. Times of
+/// the envelope are frames of the song.
+fn together(own: &[Clip], (from, to): (u64, u64)) -> Result<level::Level> {
+    let plain = |c: &Clip| {
+        c.level.is_default() && c.fade_in.is_none() && c.fade_out.is_none() && c.blend.is_empty()
+    };
+    let pan = own[0].level.pan;
+    ensure!(
+        own.iter().all(|c| c.level.pan == pan),
+        "These clips are panned differently. Give them one pan, or bounce them"
+    );
+    let gain = own[0].level.gain;
+    let flat = |c: &Clip| {
+        let level = level::Level {
+            gain: 1.,
+            pan: 0.,
+            ..c.level.clone()
+        };
+        plain(&Clip {
+            level,
+            ..c.clone()
+        }) && c.level.gain == gain
+    };
+    if own.iter().all(flat) {
+        return Ok(level::Level {
+            gain,
+            pan,
+            ..Default::default()
+        });
+    }
+    ensure!(
+        own.windows(2).all(|w| w[0].end() <= w[1].start),
+        "Clips that lie over each other have levels of their own. Bounce them instead"
+    );
+    let mut all: Vec<(u64, f32)> = vec![];
+    for c in own {
+        let (a, b) = (c.offset, c.offset + c.len - 1);
+        let mut at = vec![a, b];
+        for (x, y) in [c.fade_in, c.fade_out].into_iter().flatten() {
+            at.extend((0..=STEPS).map(|k| x + (y - x).saturating_sub(1) * k / STEPS));
+            at.push(y);
+        }
+        for e in &c.blend {
+            let steps = 0..=8;
+            let near = steps.map(|k| e.at + (launcher::BLEND * k / 8) as i64);
+            at.extend(near.filter_map(|x| u64::try_from(x).ok()));
+        }
+        at.extend(c.level.envelope.iter().map(|p| p.0));
+        at.retain(|x| (a..=b).contains(x));
+        at.sort_unstable();
+        at.dedup();
+        all.extend(at.iter().map(|&x| (c.start + x - a, c.shade(x))));
+    }
+    all.dedup_by_key(|p| p.0);
+    // Points on a straight line say nothing.
+    let mut points: Vec<(u64, f32)> = vec![];
+    for p in all {
+        while let [.., a, b] = points[..] {
+            let t = (b.0 - a.0) as f32 / (p.0 - a.0) as f32;
+            if (a.1 + (p.1 - a.1) * t - b.1).abs() > 1e-5 {
+                break;
+            }
+            points.pop();
+        }
+        points.push(p);
+    }
+    ensure!(
+        points.len() <= level::MAX_POINTS && points.iter().all(|p| (from..to).contains(&p.0)),
+        "These clips have too many level changes to join"
+    );
+    let most = points.iter().fold(0f32, |m, p| m.max(p.1));
+    let most = if most > 0. { most } else { 1. };
+    points.iter_mut().for_each(|p| p.1 /= most);
+    Ok(level::Level {
+        gain: most.min(level::MAX_GAIN),
+        pan,
+        envelope: points,
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::tests::render;
+
+    fn go(s: &Session, track: usize, what: Pieces) -> Result<Session> {
+        let mut new = s.clone();
+        let j = s.join(track, &what, &Progress::default())?;
+        assert!(!new.tracks[track].lane.clips.is_empty());
+        let clip = j.clip;
+        new.place_joined(j)?;
+        assert!(!new.tracks[track].lane.clips[clip].silent);
+        Ok(new)
+    }
+    fn tone() -> Result<Track> {
+        create("Tone".into(), |w| {
+            for k in 0..96_000 {
+                let x = (k as f32 * 0.03).sin() * 0.4;
+                w.write_sample(x)?;
+                w.write_sample(-x)?;
+            }
+            Ok(())
+        })
+    }
+    fn cut(start: u64, offset: u64, len: u64) -> Clip {
+        Clip {
+            start,
+            offset,
+            len,
+            ..Clip::default()
+        }
+    }
+    fn near(a: &[f32], b: &[f32], most: f32) {
+        assert_eq!(a.len(), b.len());
+        for (i, (x, y)) in a.iter().zip(b).enumerate() {
+            assert!((x - y).abs() <= most, "frame {}: {x} for {y}", i / 2);
+        }
+    }
+
+    #[test]
+    fn audio_keeps_its_gaps_fades_and_gains() -> Result<()> {
+        let mut t = tone()?;
+        let mut clips = vec![
+            cut(1_000, 500, 10_000),
+            cut(20_000, 0, 8_000),
+            cut(28_000, 40_000, 8_000),
+            cut(50_000, 7, 5_000),
+        ];
+        clips[0].fade_in = Some((500, 2_500));
+        clips[0].fade_out = Some((9_000, 10_500));
+        clips[0].level.shape.1 = level::Fade::Smooth;
+        clips[1].level.gain = 0.3;
+        clips[1].level.pan = -0.5;
+        clips[2].level.envelope = vec![(40_000, 0.2), (44_000, 1.5)];
+        t.lane.clips = clips;
+        let s = Session {
+            tracks: vec![t],
+            ..Session::default()
+        };
+        let before = render(&s)?;
+        let new = go(&s, 0, Pieces::Clips(vec![0, 1, 2]))?;
+        let l = &new.tracks[0].lane;
+        assert_eq!(l.clips.len(), 2);
+        assert_eq!((l.clips[0].start, l.clips[0].len), (1_000, 35_000));
+        assert_eq!(l.clips[1], s.tracks[0].lane.clips[3]);
+        let after = render(&new)?;
+        near(&after, &before, 1e-6);
+        assert!(after[22_000..40_000].iter().all(|x| *x == 0.));
+        // One that lies between and was not chosen stays as it is.
+        let new = go(&s, 0, Pieces::Clips(vec![0, 2]))?;
+        assert_eq!(new.tracks[0].lane.clips.len(), 3);
+        near(&render(&new)?, &before, 1e-6);
+        // A range cuts what reaches out of it.
+        let new = go(&s, 0, Pieces::Range(5_000, 30_000))?;
+        let starts: Vec<_> = new.tracks[0].lane.clips.iter().map(|c| c.start).collect();
+        assert_eq!(starts, [1_000, 5_000, 30_000, 50_000]);
+        near(&render(&new)?, &before, 1e-6);
+        assert!(s.join(0, &Pieces::Range(12_000, 19_000), &Progress::default()).is_err());
+        Ok(())
+    }
+
+    fn keys(swing: u8) -> Result<Session> {
+        let mut seq = Sequence::new(120, 2);
+        seq.release = 5;
+        seq.notes = (0..16)
+            .map(|k| Note {
+                tick: k * STEP * 2 + if k % 3 == 1 { STEP } else { 0 },
+                key: 50 + k as u8,
+                // The one before bar two is over when that begins.
+                len: if k == 7 { STEP / 2 } else { STEP },
+                velocity: 60 + k as u8,
+                expression: Default::default(),
+                ops: Default::default(),
+            })
+            .collect();
+        let mut t = sequence_track("Keys".into(), seq, Voice::Sine, swing, &[])?;
+        // Bar two, half a bar of nothing, and the first half of bar one.
+        t.lane.clips = vec![cut(0, 96_000, 96_000), cut(144_000, 0, 48_000)];
+        Ok(Session {
+            tracks: vec![t],
+            ..Session::default()
+        })
+    }
+    #[test]
+    fn notes_stay_notes_where_they_were_played() -> Result<()> {
+        for swing in [0, 40] {
+            let s = keys(swing)?;
+            let before = render(&s)?;
+            let new = go(&s, 0, Pieces::Clips(vec![0, 1]))?;
+            let t = &new.tracks[0];
+            assert!(t.takes_notes());
+            assert_eq!(t.lane.clips.len(), 1);
+            let c = &t.lane.clips[0];
+            assert_eq!((c.start, c.len, c.offset), (0, 192_000, 192_000));
+            assert!(c.level.is_default());
+            let seq = t.sequence()?;
+            let own: Vec<_> = seq.notes.iter().filter(|n| n.tick >= 2 * BAR).collect();
+            assert_eq!(own.len(), 12);
+            assert!(own.iter().all(|n| !(3 * BAR..3 * BAR + BAR / 2).contains(&n.tick)));
+            near(&render(&new)?, &before, 1e-6);
+        }
+        Ok(())
+    }
+    #[test]
+    fn levels_of_note_clips_become_one_envelope() -> Result<()> {
+        let mut s = keys(0)?;
+        let clips = &mut s.tracks[0].lane.clips;
+        clips[0].level.gain = 6.;
+        clips[0].fade_out = Some((180_000, 192_000));
+        clips[1].level.gain = 0.5;
+        clips[1].fade_in = Some((0, 9_000));
+        clips[1].level.shape.0 = level::Fade::Power;
+        let before = render(&s)?;
+        let new = go(&s, 0, Pieces::Clips(vec![0, 1]))?;
+        near(&render(&new)?, &before, 2e-3);
+        // Pans cannot be told apart in one clip.
+        s.tracks[0].lane.clips[1].level.pan = 0.5;
+        let what = Pieces::Clips(vec![0, 1]);
+        assert!(s.join(0, &what, &Progress::default()).is_err());
+        Ok(())
+    }
+    #[test]
+    fn a_track_that_changed_meanwhile_is_left_alone() -> Result<()> {
+        let s = keys(0)?;
+        let j = s.join(0, &Pieces::Clips(vec![0, 1]), &Progress::default())?;
+        let mut other = s.clone();
+        other.tracks[0].lane.clips[0].len -= 1;
+        let before = other.tracks[0].lane.clone();
+        assert!(other.place_joined(j).is_err());
+        assert!(other.tracks[0].lane == before);
+        Ok(())
+    }
+}

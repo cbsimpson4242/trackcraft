@@ -1,0 +1,954 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What a bounce does to a project: which parts of which tracks are rendered,
+//! and where the new audio goes.
+//!
+//! `print` renders and changes nothing. `onto_tracks` and `in_place` put what it
+//! gives into a project, whose older state is the way back.
+use super::{
+    folders::Folder,
+    launcher::{self, Quantum},
+    media::Build,
+    *,
+};
+pub use crate::audio::bounce::{Point, Printed, Spot};
+use crate::audio::{
+    automation::{self, Param},
+    bounce::{self, Cut, Print, Share, Tap},
+    mastering::Progress,
+    routing::{Key, Output},
+};
+
+/// What follows the end of the chosen material.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Tail {
+    None,
+    Bars(u32),
+    /// Until it is silent, with a limit.
+    #[default]
+    Silent,
+}
+pub const MAX_BARS: u32 = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum What {
+    /// Clips of the arrangement, by track and position.
+    Clips(Vec<(usize, usize)>),
+    /// Slots of the launcher, by track and scene.
+    Slots(Vec<(usize, usize)>),
+    /// Whole channels, or what they play in a range of the song.
+    Spots(Vec<Spot>, Option<(u64, u64)>),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    pub what: What,
+    pub point: Point,
+    pub tail: Tail,
+    /// Sends of a folder or bus with their returns.
+    pub returns: bool,
+}
+/// What becomes of the source when its sound goes to a new track.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Source {
+    /// So that the song sounds as it did.
+    #[default]
+    Mute,
+    Keep,
+}
+
+/// One part of the order that was rendered.
+pub struct Take {
+    pub spot: Spot,
+    pub point: Point,
+    pub returns: bool,
+    /// The chosen clips, or the slot.
+    clips: Vec<usize>,
+    slot: Option<usize>,
+    range: Option<(u64, u64)>,
+    pub printed: Printed,
+}
+/// The same before it is.
+enum Job {
+    /// Channels that need the same state of the song.
+    Song(Box<Session>, Vec<(Tap, Vec<usize>)>),
+    Slot(usize, usize, Point, Tail),
+}
+
+fn name(s: &Session, spot: Spot) -> String {
+    match spot {
+        Spot::Track(i) => s.tracks.get(i).map(|t| t.lane.name.clone()),
+        Spot::Bus(id) => s.routing.bus(id).map(|b| b.name.clone()),
+        Spot::Folder(id) => s.folder(id).map(|f| f.name.clone()),
+    }
+    .unwrap_or_default()
+}
+/// What a printed signal has still ahead of it at a point: the parameters whose
+/// curves go on to act on it.
+fn ahead(point: Point, p: &Param) -> bool {
+    match point {
+        Point::Raw => p.strip() || p.envelope(),
+        // The dynamics of the strip come ahead of its fader.
+        Point::Devices => p.strip() && !matches!(p, Param::Sidechain(_)),
+        Point::Strip => matches!(p, Param::Send(_)),
+    }
+}
+/// Clips that are heard, as stretches of the song. Those that lie over each
+/// other become one.
+fn stretches<'a>(clips: impl Iterator<Item = &'a Clip>) -> Vec<(u64, u64)> {
+    let mut all: Vec<_> = clips.map(|c| (c.start, c.end())).collect();
+    all.sort_unstable();
+    let mut out: Vec<(u64, u64)> = vec![];
+    for (a, b) in all {
+        match out.last_mut() {
+            Some(last) if a < last.1 => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+impl Session {
+    pub fn spot_name(&self, spot: Spot) -> String {
+        name(self, spot)
+    }
+    /// Where a tail that begins at `at` has to end.
+    fn rest(&self, at: u64, tail: Tail) -> u64 {
+        let end = match tail {
+            Tail::None => at,
+            Tail::Bars(n) => {
+                // Whole bars from the next line on, as long as they are there.
+                let map = self.sections();
+                let line = |at| launcher::boundary(&map, at, Quantum::Bar);
+                let first = line(at);
+                let last = (0..n.min(MAX_BARS)).fold(first, |at, _| line(at));
+                at + last - first
+            }
+            Tail::Silent => at + bounce::CEILING.max(bounce::rings(self)),
+        };
+        end.min(MAX_FRAMES)
+    }
+    fn cuts_of(&self, parts: &[(u64, u64)], tail: Tail) -> Vec<Cut> {
+        let next = |i: usize| parts.get(i + 1).map_or(MAX_FRAMES, |p| p.0);
+        let cut = |(i, &(from, to)): (usize, &(u64, u64))| Cut {
+            from,
+            to,
+            limit: self.rest(to, tail).min(next(i)),
+            quiet: tail == Tail::Silent,
+        };
+        parts.iter().enumerate().map(cut).collect()
+    }
+    /// Why a channel cannot be bounced, if so.
+    fn bounceable(&self, spot: Spot) -> Result<()> {
+        if let Spot::Track(i) = spot {
+            let t = self.tracks.get(i).context("Choose a track")?;
+            ensure!(
+                t.lane.midi.output.is_none() || t.sequence().is_err(),
+                "An instrument outside of the computer plays {}. Record its sound instead",
+                t.lane.name
+            );
+        } else {
+            let there = match spot {
+                Spot::Bus(id) => self.routing.bus(id).is_some(),
+                Spot::Folder(id) => self.folder(id).is_some() && !self.folder_tracks(id).is_empty(),
+                Spot::Track(_) => true,
+            };
+            ensure!(there, "Choose a folder with tracks in it");
+        }
+        Ok(())
+    }
+    /// Whether anything between the clips of a track and this point is at work,
+    /// so that printing one clip changes what the others go through.
+    fn works(&self, track: usize, point: Point) -> bool {
+        let t = &self.tracks[track];
+        let l = &t.lane;
+        let drawn = |p: &Param| p.envelope() || matches!(p, Param::Tremolo | Param::AutoPan);
+        let devices = || {
+            l.fx != Fx::Dry
+                || l.chain.iter().any(|d| d.enabled && d.fx != Fx::Dry)
+                || l.sound.enabled && !l.sound.modules.is_empty()
+                || l.modular.active()
+                || l.plugin.is_some() && !l.bypass
+                || !l.automation.is_empty()
+                || !l.pan_curve.is_empty()
+                || l.depth != 0.
+                || l.pan_depth != 0.
+                || l.curves.iter().any(|c| drawn(&c.param))
+                || !l.modulation.list.is_empty()
+                || l.routing.dynamics.key != Key::None
+        };
+        t.sequence().is_ok() || point == Point::Strip || point == Point::Devices && devices()
+    }
+    fn jobs(&self, order: &Order, inside: bool) -> Result<Vec<Job>> {
+        let Order { point, tail, .. } = *order;
+        let mut out: Vec<Job> = vec![];
+        match &order.what {
+            What::Clips(clips) => {
+                let mut clips = clips.clone();
+                clips.sort_unstable();
+                clips.dedup();
+                ensure!(!clips.is_empty(), "Select a clip");
+                let heard = |&(i, j): &(usize, usize)| {
+                    let c = self.tracks.get(i).and_then(|t| t.lane.clips.get(j));
+                    c.is_some_and(|c| !c.silent)
+                };
+                ensure!(
+                    clips.iter().all(heard),
+                    "Select clips that are not silenced"
+                );
+                for own in clips.chunk_by(|a, b| a.0 == b.0) {
+                    let i = own[0].0;
+                    self.bounceable(Spot::Track(i))?;
+                    let own: Vec<usize> = own.iter().map(|c| c.1).collect();
+                    let mut s = self.clone();
+                    let lane = &mut s.tracks[i].lane;
+                    // Slots that go along with the arrangement stay as they are.
+                    for (j, c) in lane.clips.iter_mut().enumerate() {
+                        c.silent |= !own.contains(&j);
+                    }
+                    let parts = stretches(own.iter().map(|&j| &lane.clips[j]));
+                    let tap = Tap {
+                        spot: Spot::Track(i),
+                        point,
+                        returns: false,
+                        cuts: self.cuts_of(&parts, tail),
+                    };
+                    out.push(Job::Song(s.into(), vec![(tap, own)]));
+                }
+            }
+            What::Slots(slots) => {
+                let mut slots = slots.clone();
+                slots.sort_unstable();
+                slots.dedup();
+                ensure!(!slots.is_empty(), "Select a filled slot");
+                for (i, j) in slots {
+                    self.bounceable(Spot::Track(i))?;
+                    let c = self.tracks[i].lane.slot(j);
+                    let c = c.context("Select a filled slot")?;
+                    ensure!(!c.silent, "Select clips that are not silenced");
+                    out.push(Job::Slot(i, j, point, tail));
+                }
+            }
+            What::Spots(spots, range) => {
+                ensure!(!spots.is_empty(), "Select a track");
+                let end = self.end();
+                let (from, to) = range.unwrap_or((0, end));
+                let to = to.min(MAX_FRAMES);
+                ensure!(from < to, "Select a range with clips in it");
+                let mut plain = vec![];
+                for &spot in spots {
+                    self.bounceable(spot)?;
+                    let sound = matches!(spot, Spot::Track(_));
+                    ensure!(
+                        point != Point::Raw || sound,
+                        "Take a folder or bus before or after its fader"
+                    );
+                    let tracks: Vec<usize> = match spot {
+                        Spot::Track(i) => vec![i],
+                        Spot::Folder(id) => {
+                            let all = self.folder_tracks(id);
+                            all.filter(|i| self.in_folder(*i, id)).collect()
+                        }
+                        // Anything may be sent there.
+                        Spot::Bus(_) => (0..self.tracks.len()).collect(),
+                    };
+                    let within = |i: &usize| {
+                        let l = &self.tracks[*i].lane;
+                        let heard = |c: &Clip| !c.silent && c.start < to && c.end() > from;
+                        l.feed.is_some() || l.clips.iter().any(heard)
+                    };
+                    if !tracks.iter().any(within) {
+                        ensure!(spots.len() > 1, "Nothing plays here to bounce");
+                        continue;
+                    }
+                    let tap = Tap {
+                        spot,
+                        point,
+                        returns: order.returns && !sound && point == Point::Strip,
+                        cuts: self.cuts_of(&[(from, to)], tail),
+                    };
+                    // With a tail, nothing new may begin behind the range.
+                    let ends = to < end && tail != Tail::None;
+                    let as_is = !tap.returns
+                        && !ends
+                        && match spot {
+                            Spot::Track(i) => bounce::sounds(self, i),
+                            Spot::Bus(id) => self.routing.bus(id).is_some_and(|b| !b.mute),
+                            Spot::Folder(_) => true,
+                        };
+                    if as_is {
+                        plain.push((tap, vec![]));
+                        continue;
+                    }
+                    let mut s = self.clone();
+                    if ends {
+                        for i in tracks {
+                            let clips = &mut s.tracks[i].lane.clips;
+                            let cut = clips.iter().filter_map(|c| c.slice(0, to));
+                            *clips = cut.collect();
+                            s.tracks[i].lane.settle_clips();
+                        }
+                    }
+                    out.push(Job::Song(s.into(), vec![(tap, vec![])]));
+                }
+                if !plain.is_empty() {
+                    out.push(Job::Song(self.clone().into(), plain));
+                }
+                ensure!(!out.is_empty(), "Nothing plays here to bounce");
+            }
+        }
+        if inside {
+            out = self.widen(order, out)?;
+        }
+        Ok(out)
+    }
+    /// For a bounce that stays on its track: once the devices are off, or the
+    /// notes are gone, everything else on the track has to be printed too.
+    fn widen(&self, order: &Order, jobs: Vec<Job>) -> Result<Vec<Job>> {
+        let Order { point, tail, .. } = *order;
+        let mut out = vec![];
+        let mut done = vec![];
+        for job in jobs {
+            let parts = match job {
+                Job::Slot(i, ..) => vec![i],
+                Job::Song(_, ref taps) => {
+                    let track = |t: &(Tap, Vec<usize>)| match t.0.spot {
+                        Spot::Track(i) => Ok(i),
+                        _ => bail!("Bounce a folder or bus to a new track"),
+                    };
+                    taps.iter().map(track).collect::<Result<_>>()?
+                }
+            };
+            let mut kept = vec![];
+            for &i in &parts {
+                self.replaceable(i, point)?;
+                if !self.works(i, point) {
+                    kept.push(i);
+                } else if !done.contains(&i) {
+                    done.push(i);
+                    let lane = &self.tracks[i].lane;
+                    let mut all = stretches(lane.clips.iter().filter(|c| !c.silent));
+                    if let What::Spots(_, Some((from, to))) = order.what {
+                        // The range becomes one clip, and the rest stays apart.
+                        let cut = |&(a, b): &(u64, u64)| {
+                            [(a, b.min(from)), (a.max(to), b)]
+                        };
+                        all = all.iter().flat_map(cut).filter(|p| p.0 < p.1).collect();
+                        all.push((from, to));
+                        all.sort_unstable();
+                    }
+                    if !all.is_empty() {
+                        let tap = Tap {
+                            spot: Spot::Track(i),
+                            point,
+                            returns: false,
+                            cuts: self.cuts_of(&all, tail),
+                        };
+                        out.push(Job::Song(self.clone().into(), vec![(tap, vec![])]));
+                    }
+                    for (j, c) in lane.slots.iter().flatten().enumerate() {
+                        if c.as_ref().is_some_and(|c| !c.silent) {
+                            out.push(Job::Slot(i, j, point, tail));
+                        }
+                    }
+                }
+            }
+            match job {
+                Job::Song(s, mut taps) => {
+                    taps.retain(|t| matches!(t.0.spot, Spot::Track(i) if kept.contains(&i)));
+                    if let What::Spots(_, None) = order.what {
+                        // Clip by clip, not one long one.
+                        for (tap, _) in &mut taps {
+                            let Spot::Track(i) = tap.spot else { continue };
+                            let clips = self.tracks[i].lane.clips.iter();
+                            let parts = stretches(clips.filter(|c| !c.silent));
+                            tap.cuts = self.cuts_of(&parts, tail);
+                        }
+                    }
+                    if !taps.is_empty() {
+                        out.push(Job::Song(s, taps));
+                    }
+                }
+                Job::Slot(i, ..) if kept.contains(&i) => out.push(job),
+                Job::Slot(..) => {}
+            }
+        }
+        Ok(out)
+    }
+    /// Refuse to print a track where it is if it would sound different after.
+    fn replaceable(&self, track: usize, point: Point) -> Result<()> {
+        let t = &self.tracks[track];
+        let l = &t.lane;
+        ensure!(
+            l.feed.is_none(),
+            "{} carries another track's output. Bounce it to a new track",
+            l.name
+        );
+        ensure!(
+            self.outs_of(track) == 0,
+            "The instrument of {} plays on other tracks too. Bounce it to a new track",
+            l.name
+        );
+        if point == Point::Raw && t.sequence().is_ok() {
+            let mods = l.modulation.list.iter();
+            ensure!(
+                !l.sound.follows() && !mods.clone().any(|m| m.on && m.hears_notes()),
+                "Devices of {} follow its notes. Bounce it before the fader instead",
+                l.name
+            );
+        }
+        ensure!(
+            point != Point::Strip || !l.bus && !l.duck,
+            "{} belongs to a ducking group. Bounce it before the fader instead",
+            l.name
+        );
+        Ok(())
+    }
+    /// Frames that an order renders, for a rough idea before it starts.
+    pub fn bounce_length(&self, order: &Order, inside: bool) -> Result<u64> {
+        let jobs = self.jobs(order, inside)?;
+        Ok(jobs.iter().map(|j| self.weight(j)).sum())
+    }
+    fn weight(&self, job: &Job) -> u64 {
+        match job {
+            Job::Song(_, taps) => {
+                let ends = taps.iter().filter_map(|t| t.0.cuts.last());
+                let last = ends.map(|c| if c.quiet { c.to } else { c.limit });
+                last.max().unwrap_or(0)
+            }
+            Job::Slot(i, j, ..) => self.tracks[*i].lane.slot(*j).map_or(0, |c| c.len * 3),
+        }
+    }
+    /// Render everything an order asks for, off the audio thread and without a
+    /// change to the project. `inside` prepares it for `in_place`. Its audio is
+    /// in scratch files in `dir` that go away with it.
+    pub fn print(
+        &self,
+        order: &Order,
+        inside: bool,
+        dir: &Path,
+        progress: &Progress,
+    ) -> Result<Vec<Take>> {
+        let jobs = self.jobs(order, inside)?;
+        let total = jobs.iter().map(|j| self.weight(j)).sum();
+        let mut done = 0;
+        let range = match order.what {
+            What::Spots(_, range) => range,
+            _ => None,
+        };
+        let mut out = vec![];
+        for job in jobs {
+            let share = Share { done, total };
+            done += self.weight(&job);
+            match job {
+                Job::Song(s, parts) => {
+                    let (taps, clips): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+                    let all = bounce::take(&s, &taps, dir, share, progress)?;
+                    for ((tap, clips), printed) in taps.into_iter().zip(clips).zip(all) {
+                        out.push(Take {
+                            spot: tap.spot,
+                            point: tap.point,
+                            returns: tap.returns,
+                            clips,
+                            slot: None,
+                            range,
+                            printed,
+                        });
+                    }
+                }
+                Job::Slot(track, slot, point, tail) => {
+                    let at = self.section(0).frame;
+                    let tail = match tail {
+                        Tail::None => None,
+                        tail => Some(self.rest(at, tail) - at),
+                    };
+                    let seat = (track, slot);
+                    let printed =
+                        bounce::take_slot(self, seat, point, tail, dir, share, progress)?;
+                    out.push(Take {
+                        spot: Spot::Track(track),
+                        point,
+                        returns: false,
+                        clips: vec![],
+                        slot: Some(slot),
+                        range: None,
+                        printed,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Put rendered audio on new tracks below their sources. Returns where
+    /// those are now.
+    pub fn onto_tracks(&mut self, takes: &[Take], source: Source) -> Result<Vec<usize>> {
+        let mut spots: Vec<Spot> = vec![];
+        for t in takes {
+            if !spots.contains(&t.spot) {
+                spots.push(t.spot);
+            }
+        }
+        ensure!(
+            self.tracks.len() + spots.len() <= MAX_TRACKS,
+            "Track limit reached"
+        );
+        // From the last one on, so that the places of others stay the same.
+        let place = |s: &Self, spot| match spot {
+            Spot::Track(i) => i + 1,
+            Spot::Folder(id) => s.folder_tracks(id).end,
+            Spot::Bus(_) => s.tracks.len(),
+        };
+        let mut places: Vec<_> = spots.iter().map(|&s| (place(self, s), s)).collect();
+        places.sort_by_key(|p| p.0);
+        let mut made = vec![];
+        for &(at, spot) in places.iter().rev() {
+            let own: Vec<&Take> = takes.iter().filter(|t| t.spot == spot).collect();
+            let track = self.printed_track(spot, &own, source)?;
+            if source == Source::Mute {
+                self.hush(spot, &own)?;
+            }
+            self.tracks.insert(at, track);
+            made.iter_mut().for_each(|i| *i += 1);
+            made.push(at);
+        }
+        made.reverse();
+        self.settle_folders();
+        self.check_whole()?;
+        Ok(made)
+    }
+    fn printed_track(&self, spot: Spot, own: &[&Take], source: Source) -> Result<Track> {
+        let first = own.first().context("Nothing was bounced")?;
+        let mut t = import_rest()?;
+        t.lane.name = format!("{} (audio)", name(self, spot));
+        let mut build = Build::new(&t.media, 0);
+        let mut clips = vec![];
+        let mut slots = vec![];
+        for take in own {
+            for print in &take.printed.prints {
+                let offset = build.frames();
+                attach(&mut build, &take.printed, print)?;
+                let mut c = Clip {
+                    start: print.from,
+                    offset,
+                    len: print.len(),
+                    ..Clip::default()
+                };
+                if let Spot::Track(i) = spot {
+                    c.curves = match take.slot {
+                        None => automation::gathered(self, i, (c.start, c.end()), offset),
+                        Some(slot) => {
+                            let old = self.tracks[i].lane.slot(slot);
+                            let old = old.context("This slot is empty")?;
+                            c.start = old.start;
+                            launch_like(&mut c, old);
+                            let place = |at: u64| offset + (at - old.offset).min(c.len - 1);
+                            automation::remap(old, place)
+                        }
+                    };
+                    c.curves.retain(|x| ahead(take.point, &x.param));
+                }
+                match take.slot {
+                    None => clips.push(c),
+                    Some(slot) => slots.push((slot, c)),
+                }
+            }
+        }
+        t.media = Arc::new(build.finish()?);
+        if !clips.is_empty() {
+            t.lane.clips = clips;
+        }
+        if !slots.is_empty() {
+            let mut bank = vec![None; self.scene_count()];
+            for (slot, c) in slots {
+                *bank.get_mut(slot).context("Choose a slot")? = Some(c);
+            }
+            t.lane.slots = Some(bank);
+        }
+        self.dress(&mut t.lane, first, source);
+        Ok(t)
+    }
+    /// The sound of a clip that notes play live, for tracks that take audio: an
+    /// audio track with the clip in its first slot, and that clip.
+    pub fn lend(
+        &self,
+        from: &Track,
+        c: &Clip,
+        dir: &Path,
+        progress: &Progress,
+    ) -> Result<(Track, Clip)> {
+        let mut s = self.clone();
+        let mut t = from.clone();
+        let mut bank = vec![None; s.scene_count().max(1)];
+        bank[0] = Some(Clip {
+            silent: false,
+            ..c.clone()
+        });
+        t.lane.slots = Some(bank);
+        t.lane.clips = vec![Clip::blank()];
+        (t.lane.folder, t.lane.mute, t.lane.solo) = (0, false, false);
+        t.lane.routing = Default::default();
+        s.tracks = vec![t];
+        s.folders.clear();
+        s.routing.buses.clear();
+        let order = Order {
+            what: What::Slots(vec![(0, 0)]),
+            point: Point::Raw,
+            tail: Tail::None,
+            returns: false,
+        };
+        let takes = s.print(&order, false, dir, progress)?;
+        let takes: Vec<&Take> = takes.iter().collect();
+        let mut t = s.printed_track(Spot::Track(0), &takes, Source::Keep)?;
+        t.lane.name = from.lane.name.clone();
+        let mut new = t.lane.slot(0).context("Nothing was bounced")?.clone();
+        new.silent = c.silent;
+        Ok((t, new))
+    }
+    /// Put a recording of the master on a new track at the end, silent so that
+    /// it is not heard on top of what it is of. Markers show where frames are
+    /// missing.
+    pub fn add_recording(
+        &mut self,
+        name: &str,
+        tape: &takes::Tape,
+        (start, frames): (u64, u64),
+        holes: &[(u64, u64)],
+    ) -> Result<usize> {
+        ensure!(self.tracks.len() < MAX_TRACKS, "Track limit reached");
+        ensure!(
+            frames <= MAX_MEDIA,
+            "A track holds up to three hours of audio. The file has all of it"
+        );
+        let mut t = import_rest()?;
+        let mut build = Build::new(&t.media, 0);
+        let offset = build.frames();
+        build.attach(tape, 0, frames)?;
+        t.media = Arc::new(build.finish()?);
+        t.lane.name = name.into();
+        t.lane.mute = true;
+        // A long one may only fit from the start on.
+        let start = if start + frames <= MAX_FRAMES { start } else { 0 };
+        t.lane.clips = vec![Clip {
+            start,
+            offset,
+            len: frames,
+            ..Clip::default()
+        }];
+        self.tracks.push(t);
+        for (at, _) in holes {
+            if self.add_flag(start + at, "Gap in the recording").is_err() {
+                break;
+            }
+        }
+        self.check_whole()?;
+        Ok(self.tracks.len() - 1)
+    }
+    /// Give a new track what the signal still has to go through.
+    fn dress(&self, new: &mut Lane, take: &Take, source: Source) {
+        let behind = |p: &Param| ahead(take.point, p);
+        let after = take.point == Point::Strip;
+        match take.spot {
+            Spot::Track(i) => {
+                let l = &self.tracks[i].lane;
+                (new.folder, new.look) = (l.folder, l.look);
+                new.routing = l.routing.clone();
+                new.curves = l.curves.iter().filter(|c| behind(&c.param)).cloned().collect();
+                if after {
+                    (new.volume, new.pan) = (1., 0.);
+                } else {
+                    (new.volume, new.pan, new.send) = (l.volume, l.pan, l.send);
+                    (new.group, new.bus, new.duck) = (l.group, l.bus, l.duck);
+                    let own = bounce::carried(&l.modulation, &l.curves);
+                    new.modulation = own.0;
+                    new.curves.extend(own.1);
+                }
+                if take.point == Point::Raw {
+                    new.automation = l.automation.clone();
+                    new.pan_curve = l.pan_curve.clone();
+                    new.stepped = l.stepped;
+                } else {
+                    new.routing.dynamics = Default::default();
+                }
+                // Whoever listens to the source goes on with the new track, if
+                // all of it is there. Its further outputs need the instrument.
+                let whole = take.clips.is_empty() && take.slot.is_none() && take.range.is_none();
+                if source == Source::Keep || !whole || self.outs_of(i) > 0 {
+                    new.routing.id = 0;
+                }
+            }
+            Spot::Bus(_) | Spot::Folder(_) => {
+                let folder = match take.spot {
+                    Spot::Folder(id) => self.folder(id),
+                    _ => None,
+                };
+                let plain = Folder::default();
+                let folder = folder.unwrap_or(&plain);
+                new.folder = folder.parent;
+                new.look = folder.look;
+                (new.volume, new.pan) = (1., 0.);
+                new.routing.output = self.folder_output(folder.parent);
+                let id = match take.spot {
+                    Spot::Bus(id) => id,
+                    _ => folder.bus,
+                };
+                let Some(b) = self.routing.bus(id).filter(|_| !take.returns) else {
+                    return;
+                };
+                new.routing.output = b.output;
+                new.routing.sends = b.sends.clone();
+                new.curves = b.curves.iter().filter(|c| behind(&c.param)).cloned().collect();
+                if !after {
+                    (new.volume, new.pan) = (b.gain as f64, b.pan as f64);
+                    let own = bounce::carried(&b.modulation, &b.curves);
+                    new.modulation = own.0;
+                    new.curves.extend(own.1);
+                }
+            }
+        }
+    }
+    /// Silence what a new track plays now.
+    fn hush(&mut self, spot: Spot, own: &[&Take]) -> Result<()> {
+        let mute = |l: &mut Lane| (l.mute, l.solo) = (true, false);
+        match spot {
+            Spot::Track(i) => {
+                let feeds = self.outs_of(i) > 0;
+                let l = &mut self.tracks[i].lane;
+                for take in own.iter().filter(|t| t.slot.is_none()) {
+                    if let Some((from, to)) = take.range {
+                        let mut clips = vec![];
+                        for c in &l.clips {
+                            clips.extend(c.slice(0, from));
+                            clips.extend(c.slice(from, to).map(|mut c| {
+                                c.silent = true;
+                                c
+                            }));
+                            clips.extend(c.slice(to, MAX_FRAMES));
+                        }
+                        l.clips = clips;
+                    } else if take.clips.is_empty() {
+                        mute(l);
+                        if !feeds {
+                            l.routing.id = 0;
+                        }
+                    } else {
+                        for &j in &take.clips {
+                            l.clips.get_mut(j).context("This clip is gone")?.silent = true;
+                        }
+                    }
+                }
+            }
+            Spot::Bus(id) => {
+                let bus = self.routing.buses.iter_mut().find(|b| b.id == id);
+                bus.into_iter().for_each(|b| (b.mute, b.solo) = (true, false));
+            }
+            Spot::Folder(id) => {
+                let range = own.iter().find_map(|t| t.range);
+                let inside: Vec<usize> = {
+                    let all = self.folder_tracks(id);
+                    all.filter(|i| self.in_folder(*i, id)).collect()
+                };
+                if let Some((from, to)) = range {
+                    for i in inside {
+                        let clips = &mut self.tracks[i].lane.clips;
+                        let parts = clips.iter().flat_map(|c| {
+                            let quiet = c.slice(from, to).map(|mut c| {
+                                c.silent = true;
+                                c
+                            });
+                            [c.slice(0, from), quiet, c.slice(to, MAX_FRAMES)]
+                        });
+                        *clips = parts.flatten().collect();
+                    }
+                    return Ok(());
+                }
+                let bus = self.folder(id).map_or(0, |f| f.bus);
+                let returns = own.iter().any(|t| t.returns);
+                let bus = self.routing.buses.iter_mut().find(|b| b.id == bus);
+                match bus.filter(|_| !returns) {
+                    Some(b) => (b.mute, b.solo) = (true, false),
+                    // Without a bus, or with what goes past it.
+                    None => inside.iter().for_each(|&i| mute(&mut self.tracks[i].lane)),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Put rendered audio in the place of what it was made of, and switch off
+    /// what it has been through. The older state of the project has all of it.
+    pub fn in_place(&mut self, takes: &[Take]) -> Result<()> {
+        let mut tracks = vec![];
+        for take in takes {
+            let Spot::Track(i) = take.spot else {
+                bail!("Bounce a folder or bus to a new track")
+            };
+            if !tracks.contains(&i) {
+                tracks.push(i);
+            }
+        }
+        ensure!(!tracks.is_empty(), "Nothing was bounced");
+        for i in tracks {
+            let own: Vec<&Take> = takes.iter().filter(|t| t.spot == Spot::Track(i)).collect();
+            self.replace(i, &own)?;
+        }
+        Ok(())
+    }
+    fn replace(&mut self, i: usize, own: &[&Take]) -> Result<()> {
+        let point = own[0].point;
+        let all = self.works(i, point);
+        let t = self.tracks.get(i).context("Choose a track")?;
+        let l = &t.lane;
+        let count: u64 = own
+            .iter()
+            .flat_map(|t| &t.printed.prints)
+            .map(Print::len)
+            .sum();
+        // Audio that clips still play stays where it is.
+        let mut keep = t.media.frames;
+        if keep + count > MAX_MEDIA {
+            let kept = |c: &&Clip| c.silent || !all;
+            let slots = l.slots.iter().flatten().flatten();
+            let used = l.clips.iter().chain(slots).filter(kept).map(elastic::used);
+            keep = used.max().unwrap_or(0);
+        }
+        ensure!(
+            keep + count <= MAX_MEDIA,
+            "A track holds up to three hours of audio"
+        );
+        let mut build = Build::new(&t.media, keep);
+        let mut clips = vec![];
+        let mut slots = vec![];
+        // Curves of clips act behind the instrument, on devices that stay on.
+        let left = |p: &Param| match point {
+            Point::Raw => !p.played(),
+            _ => ahead(point, p),
+        };
+        for take in own {
+            for print in &take.printed.prints {
+                let offset = build.frames();
+                attach(&mut build, &take.printed, print)?;
+                let mut c = Clip {
+                    start: print.from,
+                    offset,
+                    len: print.len(),
+                    ..Clip::default()
+                };
+                if let Some(slot) = take.slot {
+                    let old = l.slot(slot).context("This slot is empty")?;
+                    c.start = old.start;
+                    let place = |at: u64| offset + (at - old.offset).min(c.len - 1);
+                    c.curves = automation::remap(old, place);
+                    launch_like(&mut c, old);
+                    c.curves.retain(|x| left(&x.param));
+                    slots.push((slot, c));
+                    continue;
+                }
+                let inside = |x: &&Clip| {
+                    !x.silent && x.start >= c.start && x.start < c.end()
+                };
+                let mut old = l.clips.iter().filter(inside);
+                if let (Some(x), None) = (old.next(), old.next()) {
+                    if x.start == c.start {
+                        launch_like(&mut c, x);
+                    }
+                }
+                c.curves = automation::gathered(self, i, (c.start, c.end()), offset);
+                c.curves.retain(|x| left(&x.param));
+                clips.push(c);
+            }
+        }
+        // What was not printed goes on beside it.
+        let gone = |j: usize, c: &Clip| {
+            let chosen = own.iter().any(|t| t.clips.contains(&j));
+            let whole = own
+                .iter()
+                .any(|t| t.slot.is_none() && t.clips.is_empty() && t.range.is_none());
+            !c.silent && (all || chosen || whole)
+        };
+        let range = own.iter().find_map(|t| t.range).filter(|_| !all);
+        for (j, c) in l.clips.iter().enumerate() {
+            if gone(j, c) || c.is_blank() {
+                continue;
+            }
+            match range.filter(|_| !c.silent) {
+                Some((from, to)) => {
+                    clips.extend(c.slice(0, from));
+                    clips.extend(c.slice(to, MAX_FRAMES));
+                }
+                None => clips.push(c.clone()),
+            }
+        }
+        clips.sort_by_key(|c| c.start);
+        let media = Arc::new(build.finish()?);
+        let t = &mut self.tracks[i];
+        t.media = media;
+        t.lane.has_appended_audio = true;
+        t.lane.clips = clips;
+        t.lane.settle_clips();
+        for (slot, c) in slots {
+            self.put_slot(i, slot, Some(c))?;
+        }
+        if all {
+            self.tracks[i].lane.bypass_up_to(point);
+        }
+        Ok(())
+    }
+}
+
+fn attach(build: &mut Build, printed: &Printed, print: &Print) -> Result<()> {
+    for &(from, len) in &print.parts {
+        build.attach(&printed.tape, from, len)?;
+    }
+    Ok(())
+}
+/// Launch a printed clip as the one it was made of.
+fn launch_like(new: &mut Clip, old: &Clip) {
+    let (a, b) = old.loop_range();
+    new.launch = old.launch.clone();
+    new.straight = old.straight;
+    if old.cue().looped && (new.len != old.len || old.cue().loop_len != 0) {
+        // The same loop, whatever rings on behind it.
+        new.set_cue(|c| c.loop_len = b - a);
+    }
+}
+
+impl Lane {
+    /// Switch off all that a printed signal has been through. Settings of
+    /// devices stay, for whoever switches them on again.
+    fn bypass_up_to(&mut self, point: Point) {
+        if self.plugin.as_ref().is_some_and(|p| p.instrument()) {
+            self.bypass = true;
+        }
+        self.players.iter_mut().for_each(|p| p.on = false);
+        if self.sequence.is_some() || !self.notes.is_empty() {
+            self.modular.enabled = false;
+        }
+        if point == Point::Raw {
+            return;
+        }
+        self.bypass |= self.plugin.is_some();
+        self.modular.enabled = false;
+        self.sound.enabled = false;
+        self.chain.iter_mut().for_each(|d| d.enabled = false);
+        self.fx = Fx::Dry;
+        (self.depth, self.pan_depth) = (0., 0.);
+        self.automation.clear();
+        self.pan_curve.clear();
+        self.routing.dynamics.key = Key::None;
+        let through = |p: &Param| match p {
+            Param::Send(_) => false,
+            Param::Tremolo | Param::AutoPan | Param::Sidechain(_) => true,
+            p => p.envelope() || point == Point::Strip && p.strip(),
+        };
+        self.curves.retain(|c| !through(&c.param));
+        for m in &mut self.modulation.list {
+            m.routes.retain(|r| !through(&r.to));
+        }
+        if point == Point::Strip {
+            (self.volume, self.pan, self.send) = (1., 0., 0.);
+            self.group = 0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

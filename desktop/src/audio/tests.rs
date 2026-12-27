@@ -55,7 +55,7 @@ impl Playback {
     }
 }
 
-pub(super) fn render(s: &Session) -> Result<Vec<f32>> {
+pub(crate) fn render(s: &Session) -> Result<Vec<f32>> {
     excerpt(s, 0, usize::MAX)
 }
 /// So many frames from a place on, or what there is.
