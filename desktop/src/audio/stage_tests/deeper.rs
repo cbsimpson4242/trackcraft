@@ -134,11 +134,14 @@ fn sliced(part: usize) -> Patch {
     p
 }
 /// Writes the project of this stage: `FIXTURES=folder cargo test
-/// write_the_deeper_project -- --ignored`
+/// write_the_deeper_project -- --ignored`. Without a folder it only shows that
+/// the project can still be written and played.
 #[test]
 #[ignore = "only for writing the files of a new stage"]
 fn write_the_deeper_project() -> Result<()> {
-    let dir = PathBuf::from(std::env::var("FIXTURES")?);
+    let spare = tempdir()?;
+    let given = std::env::var_os("FIXTURES").map(PathBuf::from);
+    let dir = given.unwrap_or_else(|| spare.path().into());
     let bank: Vec<_> = SOUNDS.into_iter().map(stand_in).collect::<Result<_>>()?;
     let mut s = Session {
         bpm: 300,
