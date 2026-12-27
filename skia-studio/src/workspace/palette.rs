@@ -28,13 +28,21 @@ fn palette_height(h: f32) -> f32 {
 fn editor_height(h: f32) -> f32 {
     (h - 48.).min(800.)
 }
+/// Before the first drawing nobody knows how high the window is.
+fn known(h: f32) -> f32 {
+    if h < 300. {
+        LEAST
+    } else {
+        h
+    }
+}
 /// Rows of the palette in view in a window this high.
 pub fn palette_rows(h: f32) -> usize {
-    let h = palette_height(h.max(LEAST));
+    let h = palette_height(known(h));
     ((h - HEADER - FOOTER - 8.) / LINE).max(1.) as usize
 }
 pub fn editor_rows(h: f32) -> usize {
-    let h = editor_height(h.max(LEAST));
+    let h = editor_height(known(h));
     ((h - ABOVE - BELOW) / LIST).max(1.) as usize
 }
 
