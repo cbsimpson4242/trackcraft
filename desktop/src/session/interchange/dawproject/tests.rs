@@ -842,11 +842,20 @@ fn songs_with_everything_in_them_return_exactly() -> Result<()> {
     use crate::audio::graph_tests::union::{whole, SONGS};
     let dir = crate::audio::plugins::tests::setup();
     let (mut comps, mut knobs) = (0, 0);
-    for n in 0..if cfg!(debug_assertions) { 1 } else { SONGS } {
-        let s = whole(n)?;
+    let counts = |s: &Session| {
         let clips = s.tracks.iter().flat_map(|t| &t.lane.clips);
-        comps += clips.filter(|c| c.takes.is_some()).count();
-        knobs += s.globals.curves.len();
+        let comps = clips.filter(|c| c.takes.is_some()).count();
+        (comps, s.globals.curves.len())
+    };
+    for n in 0..SONGS {
+        let s = whole(n)?;
+        let (some, moved) = counts(&s);
+        // Without optimization there is time for one, which has to have both.
+        if cfg!(debug_assertions) && (comps > 0 || some == 0 || moved == 0) {
+            continue;
+        }
+        comps += some;
+        knobs += moved;
         assert!(!s.tonal.is_default());
         let back = round(&s, dir.path(), |_| {}).with_context(|| format!("song {n}"))?;
         // A file from elsewhere starts no plug-in before someone says yes.
