@@ -848,10 +848,12 @@ fn songs_with_everything_in_them_return_exactly() -> Result<()> {
         let comps = clips.filter(|c| c.takes.is_some()).count();
         (comps, s.globals.curves.len())
     };
-    for n in 0..SONGS {
+    // Without optimization there is time for one, which has to have both. Which
+    // songs do is chance, so look on until there is one.
+    let count = if cfg!(debug_assertions) { 60 } else { SONGS };
+    for n in 0..count {
         let s = whole(n)?;
         let (some, moved) = counts(&s);
-        // Without optimization there is time for one, which has to have both.
         if cfg!(debug_assertions) && (comps > 0 || some == 0 || moved == 0) {
             continue;
         }
