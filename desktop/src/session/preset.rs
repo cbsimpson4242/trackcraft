@@ -122,7 +122,7 @@ impl Kind {
         ];
         const EFFECTS: &[&str] = &[
             "Dynamics",
-            "Equaliser",
+            "Equalizer",
             "Filter",
             "Distortion",
             "Modulation",

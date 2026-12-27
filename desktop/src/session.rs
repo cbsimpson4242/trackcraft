@@ -36,6 +36,7 @@ mod key_tests;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
 pub mod level;
+pub mod library;
 mod media;
 #[allow(dead_code)]
 mod midi;
