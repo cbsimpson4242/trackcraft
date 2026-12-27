@@ -1713,7 +1713,9 @@ fn sampler(r: &mut Rows) {
     r.add("zones.copy", &["Insert"], "Double zone", "Add another zone that plays the same sample", Call(|a| a.more_key(K::Copy)));
     r.add("zones.remove", &["Delete"], "Remove zone", "Take the chosen zone away", Call(|a| a.more_key(K::Remove)));
     r.add("zones.fill", &["F"], "Fill gaps between zones", "Let zones reach half way to their neighbours", Call(|a| a.more_key(K::Fill)));
-    r.add("zones.pitch", &["P"], "Map zones by pitch", "Listen for the pitch of every sample, set its root key and lay the zones out", Call(|a| a.more_key(K::Tuned)));
+    r.add("zones.pitch", &["P"], "Map zones by pitch", "Listen for the pitch of every sample. Once more sets the root keys and lays the zones out", Call(|a| a.more_key(K::Tuned)));
+    r.add("zones.choose", &["C"], "Choose zone with others", "Work on several zones together, or take this one out again", Call(|a| a.more_key(K::Choose)));
+    r.add("zones.all", &["A"], "Choose all zones", "Work on all zones together, or only on the one on show", Call(|a| a.more_key(K::All)));
     r.add("zones.hear", &["H"], "Hear zone", "Play the chosen zone", Call(|a| a.more_key(K::Hear)));
 
     r.section("Waveform of a sample", Context::Sample, 0);

@@ -45,7 +45,7 @@ fn pictures_of(p: &Patch, groups: &'static [&'static str]) -> Vec<Picture> {
             "grains" => Picture::Cloud,
             "spray" => Picture::Window,
             "hit" => Picture::Hit,
-            g if g.ends_with("_env") => Picture::Envelope(g),
+            g if g.ends_with("_env") && !g.starts_with("group") => Picture::Envelope(g),
             _ => continue,
         };
         if !out.contains(&next) {
@@ -62,7 +62,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
     let share = match s.page {
         Page::Pads => 0.27,
         Page::Zones => 0.32,
-        Page::Map | Page::Mixer => 0.76,
+        Page::Mixer => 0.76,
+        Page::Map => 0.62,
         Page::Wave => 0.62,
         Page::Slices => 0.42,
         Page::Setup => 0.,

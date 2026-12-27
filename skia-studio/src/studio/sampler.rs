@@ -23,6 +23,10 @@ use crate::{
     },
 };
 
+#[path = "hearing.rs"]
+mod hearing;
+use hearing::{Ask, Chosen, Offer, HOWS};
+
 // ----------------------------------------------------------------- samples
 
 /// A sample as it was read, with what was found in it.
@@ -39,6 +43,9 @@ pub(super) enum Done {
     Samples(Vec<Heard>, usize),
     Sound(Box<Sound>, Vec<Program>),
     Saved(PathBuf),
+    Pitches(Offer),
+    /// A zone as it was and as it should be, and what to say then.
+    Zone(Box<(Zone, Zone)>, String),
 }
 /// Seconds of a sample that are listened to for its pitch.
 const LISTEN: u64 = 8;
@@ -325,6 +332,9 @@ pub enum Key {
     Remove,
     Fill,
     Tuned,
+    /// Choose the zone together with others, or all of them.
+    Choose,
+    All,
     Hear,
     /// Move the cursor by a hundredth of the view, or by a frame.
     Go(i32),
@@ -351,8 +361,6 @@ struct Detail {
     of: (PathBuf, u64, u64, usize),
     columns: Vec<(f32, f32)>,
 }
-/// What cuts a sample.
-const HOWS: [&str; 3] = ["Onsets", "Beats", "Equal parts"];
 const STEPS: [(&str, f64); 6] = [
     ("1 bar", 4.),
     ("1/2", 2.),
@@ -398,6 +406,9 @@ pub(super) struct State {
     pub heard: Option<(Instant, u8)>,
     /// The SoundFont that was read last: its file, presets, and the one here.
     font: Option<(PathBuf, Vec<Program>, usize)>,
+    /// Zones that are worked on together, and pitches that were found.
+    chosen: Chosen,
+    offer: Option<Offer>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -419,6 +430,8 @@ impl Default for State {
             hit: Default::default(),
             heard: None,
             font: None,
+            chosen: Chosen::default(),
+            offer: None,
         }
     }
 }
@@ -490,6 +503,8 @@ pub struct Sight<'a> {
     pub hit: &'a [f32],
     /// Seconds since the chosen zone was last heard, and the key.
     pub heard: Option<(f32, u8)>,
+    /// Zones that are chosen together.
+    pub chosen: &'a [usize],
 }
 impl Editor {
     pub(super) fn sight(&self, z: Option<&Zone>, all: u64) -> Sight<'_> {
@@ -507,6 +522,7 @@ impl Editor {
             columns: &s.detail.columns,
             hit: &s.hit.1,
             heard: s.heard.map(|(t, k)| (t.elapsed().as_secs_f32(), k)),
+            chosen: &[],
         }
     }
 }
@@ -538,12 +554,31 @@ impl Studio {
         let z = s.patch.zones.get(s.zone);
         let of = |f: &dyn Fn(&Zone) -> String| z.map_or("-".into(), f);
         let is = |f: fn(&Zone) -> bool| z.is_some_and(f);
+        let group = |z: &Zone| match z.group {
+            0 => "None".into(),
+            n => n.to_string(),
+        };
         let mut out = Self::zone_head(&s);
         match s.page {
             Page::Map => {
                 let all = plural(s.patch.zones.len(), "zone");
                 out.push(tool("Instrument", "Fill gaps", all, false));
-                out.push(tool("Instrument", "Map by pitch", "", false));
+                let lay = self.show_offer(Ask::Lay);
+                let ready = lay.is_some();
+                let lay = lay.unwrap_or_default();
+                out.push(tool("Instrument", "Map by pitch", lay, ready));
+                let chosen = self.show_chosen(s.patch.zones.len());
+                out.push(tool("Together", "Zones", chosen, false));
+                let offer = self.show_offer(Ask::Together);
+                let ready = offer.is_some();
+                let offer = offer.unwrap_or_default();
+                out.push(tool("Together", "Find pitch", offer, ready));
+                out.push(tool(
+                    "Together",
+                    "Shared group",
+                    of(&group),
+                    is(|z| z.group > 0),
+                ));
             }
             Page::Wave => {
                 let snap = if e.snap { "To zero" } else { "Off" };
@@ -561,12 +596,10 @@ impl Studio {
                 out.push(tool("Marker", "Remove marker", "", false));
             }
             Page::Setup => {
-                out.push(tool(
-                    "Instrument",
-                    "Find pitch",
-                    of(&|z| key_name(z.root)),
-                    false,
-                ));
+                let offer = self.show_offer(Ask::Zone);
+                let ready = offer.is_some();
+                let offer = offer.unwrap_or_else(|| of(&|z| key_name(z.root)));
+                out.push(tool("Instrument", "Find pitch", offer, ready));
                 out.push(tool(
                     "Instrument",
                     "Normalize",
@@ -603,6 +636,12 @@ impl Studio {
                     "Find loop",
                     of(&|z| on_off(z.repeat.is_some()).into()),
                     false,
+                ));
+                out.push(tool(
+                    "Playing",
+                    "Shared group",
+                    of(&group),
+                    is(|z| z.group > 0),
                 ));
                 for (i, (name, unit)) in [
                     ("Low keys", "key"),
@@ -689,7 +728,7 @@ impl Studio {
                     0. => "Unknown".into(),
                     b => format!("{}", (b * 100.).round() / 100.),
                 });
-                out.push(tool("Tempo", "Beats", beats, is(|z| z.beats > 0.)));
+                out.push(tool("Playing", "Beats", beats, is(|z| z.beats > 0.)));
                 let bpm = of(&|z| match z.beats {
                     0. => "-".into(),
                     b => {
@@ -697,7 +736,25 @@ impl Studio {
                         format!("{:.1} BPM", b as f64 * 60. / seconds)
                     }
                 });
-                out.push(tool("Tempo", "Find tempo", bpm, false));
+                out.push(tool("Playing", "Find tempo", bpm, false));
+                out.push(tool(
+                    "Playing",
+                    "Plays",
+                    of(&|z| z.pick.name().into()),
+                    is(|z| z.pick != Default::default()),
+                ));
+                out.push(tool(
+                    "Playing",
+                    "In tune",
+                    of(&|z| on_off(z.tuned).into()),
+                    is(|z| z.tuned),
+                ));
+                let known = of(&|z| {
+                    let all = z.slices();
+                    let known = all.iter().filter(|s| z.tone(s.0, s.1).is_some()).count();
+                    format!("{known} of {}", all.len())
+                });
+                out.push(tool("Playing", "Find pitches", known, false));
             }
             Page::Mixer => {
                 out.clear();
@@ -747,7 +804,9 @@ impl Studio {
             _ => {}
         }
         match (page, i) {
-            (Page::Slices, 2) => self.midi.inst.more.how = cycle(self.midi.inst.more.how, 3, d),
+            (Page::Slices, 2) => {
+                self.midi.inst.more.how = cycle(self.midi.inst.more.how, HOWS.len(), d)
+            }
             (Page::Slices, 3) => {
                 let by = if fine { 1 } else { 5 };
                 let s = &mut self.midi.inst.more.sense;
@@ -774,10 +833,17 @@ impl Studio {
         }
         Ok(())
     }
-    fn zone_tool(&mut self, page: Page, i: usize, d: i32, fine: bool, zone: usize) -> Result<()> {
+    fn zone_tool(&mut self, page: Page, at: usize, d: i32, fine: bool, zone: usize) -> Result<()> {
+        let i = match page {
+            Page::Setup => *SETUP.get(at).context("Control changed")?,
+            _ => at,
+        };
         match (page, i) {
             (Page::Map, 2) => self.more_key(Key::Fill),
-            (Page::Map, 3) => self.more_key(Key::Tuned),
+            (Page::Map, 3) => self.pitch_ask(Ask::Lay, d),
+            (Page::Map, 4) => self.more_key(Key::All),
+            (Page::Map, 5) => self.pitch_ask(Ask::Together, d),
+            (Page::Map, 6) => self.zones_group(Ask::Together, i + 2, d),
             (Page::Wave, 3) => self.more_key(Key::Pick(d)),
             (Page::Wave, 4) => self.more_key(match fine {
                 true => Key::CarryStep(d),
@@ -785,16 +851,18 @@ impl Studio {
             }),
             (Page::Wave, 6) => self.more_key(Key::Slice),
             (Page::Wave, 7) => self.more_key(Key::Unslice),
-            (Page::Setup, 2) => self.zone_pitch(zone),
+            (Page::Setup, 2) => self.pitch_ask(Ask::Zone, d),
+            (Page::Setup, 22) => self.zones_group(Ask::Zone, at + 2, d),
             (Page::Setup, 3) => self.zone_normal(zone),
             (Page::Setup, 8) => self.more_key(Key::FindLoop),
-            (Page::Setup, _) => self.inst_turn(i + 2, "Zone updated", |p| {
+            (Page::Setup, _) => self.inst_turn(at + 2, "Zone updated", |p| {
                 let z = p.zones.get_mut(zone).context("Select a zone")?;
                 setup(z, i, d, fine)
             }),
             (Page::Slices, 6) => self.slice_find(zone),
             (Page::Slices, 7) => self.zone_change(zone, "Slices cleared", |z| {
                 z.marks.clear();
+                z.tones.clear();
                 Ok(())
             }),
             (Page::Slices, 9) => {
@@ -811,6 +879,12 @@ impl Studio {
                 Ok(())
             }),
             (Page::Slices, 13) => self.zone_tempo(zone),
+            (Page::Slices, 14) => self.slice_pick(zone, i + 2, d),
+            (Page::Slices, 15) => self.zone_change(zone, "", |z| {
+                z.tuned = !z.tuned;
+                Ok(())
+            }),
+            (Page::Slices, 16) => self.slice_names(),
             _ => Ok(()),
         }
     }
@@ -858,25 +932,6 @@ impl Studio {
         let z = s.patch.zones.get(s.zone).context("Add a sample first")?;
         let media = s.bank.get(z.sample as usize).context("Missing sample")?;
         Ok((z.clone(), media.clone()))
-    }
-    fn zone_pitch(&mut self, zone: usize) -> Result<()> {
-        let (z, media) = self.zone_now()?;
-        let len = (z.end - z.start).min(RATE as u64 * LISTEN);
-        let p = analysis::pitch(&media.samples(z.start, len)?);
-        let p = p.filter(|p| p.certainty >= 0.3);
-        let p = p.context("No clear pitch in this sample. Set the root key by hand")?;
-        let (root, cents) = p.root();
-        self.zone_change(zone, "", |z| {
-            (z.root, z.cents) = (root, cents);
-            Ok(())
-        })?;
-        self.status = format!(
-            "Root {} {:+} ct   •   {:.0}% sure   •   Ctrl+Z to undo",
-            key_name(root),
-            -cents,
-            p.certainty * 100.
-        );
-        Ok(())
     }
     fn zone_normal(&mut self, zone: usize) -> Result<()> {
         let (z, media) = self.zone_now()?;
@@ -940,6 +995,9 @@ impl Studio {
     // -------------------------------------------------------------- slices
 
     fn slice_find(&mut self, zone: usize) -> Result<()> {
+        if self.midi.inst.more.how == HOWS.len() - 1 {
+            return self.slice_line();
+        }
         let (z, media) = self.zone_now()?;
         let e = &self.midi.inst.more;
         let how = match e.how {
@@ -1083,6 +1141,14 @@ impl Studio {
                 self.inst_hear();
                 return Ok(());
             }
+            Key::Choose => {
+                self.zone_toggle(zone);
+                return Ok(());
+            }
+            Key::All => {
+                self.zones_all();
+                return Ok(());
+            }
             Key::FindLoop => return self.zone_loop(zone),
             Key::Fill => {
                 self.midi.inst.last = None;
@@ -1091,7 +1157,7 @@ impl Studio {
                     Ok(())
                 });
             }
-            Key::Tuned => return self.map_by_pitch(),
+            Key::Tuned => return self.pitch_ask(Ask::Lay, 1),
             Key::Copy => {
                 self.midi.inst.last = None;
                 self.patch_edit("Zone doubled", |p, _| {
@@ -1152,37 +1218,6 @@ impl Studio {
                 z.loud
             );
         }
-    }
-    fn map_by_pitch(&mut self) -> Result<()> {
-        let s = self.inst().context("Control changed")?;
-        let (zones, bank) = (s.patch.zones.clone(), s.bank.clone());
-        // Zones of one sample were heard at once.
-        let mut known = std::collections::HashMap::new();
-        let mut found = vec![];
-        for z in &zones {
-            let key = (z.sample, z.start);
-            if let std::collections::hash_map::Entry::Vacant(e) = known.entry(key) {
-                let media = bank.get(z.sample as usize).context("Missing sample")?;
-                let len = (z.end - z.start).min(RATE as u64 * 3);
-                let p = analysis::pitch(&media.samples(z.start, len)?);
-                e.insert(p.filter(|p| p.certainty >= Pitch::LEAST));
-            }
-            found.push(known[&key]);
-        }
-        let count = found.iter().flatten().count();
-        ensure!(count > 0, "No clear pitch in any of these samples");
-        self.midi.inst.last = None;
-        self.patch_edit("", |p, _| {
-            for (z, f) in p.zones.iter_mut().zip(&found) {
-                if let Some(f) = f {
-                    (z.root, z.cents) = f.root();
-                }
-            }
-            by_root(&mut p.zones);
-            Ok(())
-        })?;
-        self.status = format!("Laid out by pitch   •   {count} of {} clear", found.len());
-        Ok(())
     }
     /// What the view shows, never empty.
     fn wave_view(&self, all: u64) -> (u64, u64) {
@@ -1357,6 +1392,13 @@ impl Studio {
             Part::Zone(i) | Part::Edge(i, _) | Part::Root(i) => {
                 ensure!((i as usize) < count, "Control changed");
                 self.midi.inst.zone = i as usize;
+                if self.midi.roll.mods.ctrl {
+                    self.zone_toggle(i as usize);
+                    return Ok(());
+                }
+                if !self.zones_chosen().contains(&(i as usize)) {
+                    self.midi.inst.more.chosen = Chosen::default();
+                }
                 self.say_zone();
             }
             Part::Keys => {
@@ -1601,6 +1643,10 @@ impl Studio {
     /// Make what the pictures show, if anything in it has changed.
     pub(super) fn more_tick(&mut self) {
         const COLUMNS: usize = 1_024;
+        if self.zones_chosen().is_empty() {
+            // Zones came or went, and the numbers mean other ones now.
+            self.midi.inst.more.chosen = Chosen::default();
+        }
         let Some(s) = self.inst() else { return };
         if s.patch.kind == Kind::Drum {
             let l = s.patch.kind.layout();
@@ -1836,6 +1882,11 @@ pub(super) fn turn_loop(z: &mut Zone, d: i32) {
     z.repeat = z.repeat.or(Some((z.start + len / 2, z.end)));
     z.bounce = next == 2;
 }
+/// What each control of the page about one zone does, by the numbers that
+/// `zone_tool` and `setup` know. Number 22 came later.
+const SETUP: [usize; 23] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 22, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+];
 /// Controls of the page about one zone.
 fn setup(z: &mut Zone, i: usize, d: i32, fine: bool) -> Result<()> {
     let own = |z: &mut Zone| -> Result<()> {

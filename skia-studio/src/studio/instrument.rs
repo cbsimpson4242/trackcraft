@@ -66,6 +66,26 @@ const SAMPLER: &[Section] = &[
     ("LFO, pitch", &["lfo1", "lfo1_to", "pitch_env"]),
     ("Motion", &["motion", "cycle", "fragments"]),
     ("Grains, bins", &["grains", "spray", "spectral"]),
+    (
+        "Slices, tone",
+        &["slices", "character", "partials", "groups"],
+    ),
+    (
+        "Groups 1 and 2",
+        &["group1", "group1_env", "group2", "group2_env"],
+    ),
+    (
+        "Groups 3 and 4",
+        &["group3", "group3_env", "group4", "group4_env"],
+    ),
+    (
+        "Groups 5 and 6",
+        &["group5", "group5_env", "group6", "group6_env"],
+    ),
+    (
+        "Groups 7 and 8",
+        &["group7", "group7_env", "group8", "group8_env"],
+    ),
 ];
 const DRUM: &[Section] = &[
     ("Drum", &["hit", "knob", "out"]),
@@ -343,7 +363,10 @@ impl Studio {
                 Page::Settings(i) => sections(patch.kind).get(i).map_or(&[], |s| s.1),
                 _ => &[],
             },
-            sight: e.sight(z, all.map_or(0, |m| m.frames)),
+            sight: sampler::Sight {
+                chosen: self.zones_chosen(),
+                ..e.sight(z, all.map_or(0, |m| m.frames))
+            },
         })
     }
     pub(super) fn inst_tools(&self, s: Shown<'_>) -> Vec<Tool> {
@@ -1217,6 +1240,10 @@ impl Studio {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 self.status = format!("Saved   •   ~/Music/TrackCraft/Skia/Instruments/{name}");
                 return Ok(());
+            }
+            Ok(sampler::Done::Pitches(offer)) => return self.pitches_heard(offer),
+            Ok(sampler::Done::Zone(both, said)) => {
+                return self.zone_heard(job.track, both.0, both.1, said)
             }
             Ok(sampler::Done::Sound(sound, programs)) => {
                 let file = self.midi.inst.file.take();

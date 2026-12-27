@@ -86,8 +86,11 @@ Your own sounds go into numbered slots, together with their samples. They are ke
 title: Sampler pages
 see: page.instruments, page.pads, page.audio-clip, page.library, instrument.Sampler
 Zones say which sample plays on which keys and at which velocities. The pages show the zones as a list and as a map, the waveform of one zone, how it plays, and how to cut it into slices.
-Drop audio files on the page, or use “Add sample”. Files whose names contain a note can be laid out with “Map by names”; for the others “Map by pitch” listens to them. In the map, drag a zone or its edges, and drag its root key, which plays the sample at its own pitch.
+Drop audio files on the page, or use “Add sample”. Files whose names contain a note can be laid out with “Map by names”; for the others “Map by pitch” listens to them, says what it found, and lays them out when you press it again. In the map, drag a zone or its edges, and drag its root key, which plays the sample at its own pitch.
 In the waveform, drag the start, the end, the loop and the cuts. A click places the cursor, and many actions work there. “Snap” keeps markers on places where the wave crosses zero, which avoids clicks.
+“Find pitch” listens to a zone and shows its key and how many cents it is off. Nothing changes until you press it again. The card “Together” of the map does the same for all zones, or for those you choose there with Ctrl and a click.
+Slices can begin at attacks, on beats, in equal parts, or where a sung or played line goes to another note. “Plays” on that page then says which slice a note plays: by key, by velocity, by the knob “Slice”, in turn or at random. With “In tune” a slice with a known pitch follows the keys.
+Zones with the same “Shared group” have a level, a tuning and an envelope in common. The knob “Select” of the zone groups chooses which groups play.
 Files in the SFZ and SF2 formats bring all their zones along. A sampler can have up to 1024 zones.
 ## Zone map
 ! zones.*

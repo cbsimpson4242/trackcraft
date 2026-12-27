@@ -184,6 +184,10 @@ fn the_zone_map_moves_and_stretches_by_keys_and_by_pointer() -> Result<()> {
     assert_eq!((patch(&a).zones.len(), a.midi.inst.zone), (3, 2));
     a.more_key(Key::Remove)?;
     assert_eq!(patch(&a).zones.len(), 2);
+    let before = (z(&a, 0), z(&a, 1));
+    a.more_key(Key::Tuned)?;
+    finish(&mut a)?;
+    assert_eq!((z(&a, 0), z(&a, 1)), before, "nothing moves unasked");
     a.more_key(Key::Tuned)?;
     assert_eq!((z(&a, 0).root, z(&a, 1).root, z(&a, 0).high), (48, 60, 54));
     // Its keys work while the map is on show, and nowhere else.
@@ -409,9 +413,23 @@ fn one_zone_is_set_up_with_undo() -> Result<()> {
         (z.root, z.cents) = (20, 0);
         Ok(())
     })?;
+    let (before, undo) = (z(&a), a.undo.len());
+    control(&mut a, "Find pitch", 1)?;
+    finish(&mut a)?;
+    assert!(a.status.contains("% sure"), "{}", a.status);
+    let offer = value(&a, "Find pitch");
+    assert!(offer.starts_with("Set A3 -"), "{offer}");
+    control(&mut a, "Find pitch", -1)?;
+    assert_eq!(value(&a, "Find pitch"), "G#0", "forgotten");
+    control(&mut a, "Find pitch", 1)?;
+    finish(&mut a)?;
+    assert_eq!((z(&a), a.undo.len()), (before, undo), "it only offers");
     control(&mut a, "Find pitch", 1)?;
     assert_eq!((z(&a).root, (z(&a).cents + 30).abs() <= 2), (57, true));
-    assert!(a.status.contains("% sure"), "{}", a.status);
+    assert_eq!(
+        (value(&a, "Find pitch"), a.undo.len()),
+        ("A3".into(), undo + 1)
+    );
     a.action(Undo)?;
     assert_eq!(z(&a).root, 20);
     a.action(Redo)?;
@@ -661,5 +679,123 @@ fn an_audio_clip_becomes_a_sampler_with_a_key_for_each_slice() -> Result<()> {
     assert_eq!((p.kind, p.zones.len()), (Kind::Sampler, 4));
     assert_eq!(a.now.session.tracks[a.now.track].sequence()?.notes.len(), 4);
     assert!(a.now.session.tracks[a.now.track - 1].lane.mute);
+    Ok(())
+}
+
+#[test]
+fn several_zones_are_tuned_and_grouped_together() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = studio(Kind::Sampler)?;
+    for (i, key) in [50.2, 61.9, 70.].into_iter().enumerate() {
+        a.offer(&file(dir.path(), &format!("{i}.wav"), &tone(key, 24_000))?)?;
+        finish(&mut a)?;
+    }
+    let roots = |a: &Studio| -> Vec<(u8, i16)> {
+        let zones = patch(a).zones.iter();
+        zones.map(|z| (z.root, z.cents)).collect()
+    };
+    a.patch_edit("", |p, _| {
+        p.zones.iter_mut().for_each(|z| (z.root, z.cents) = (10, 0));
+        Ok(())
+    })?;
+    // Two of them by keys: this one, and the one before.
+    open(&mut a, Page::Map);
+    a.midi.inst.zone = 2;
+    a.more_key(Key::Choose)?;
+    a.more_key(Key::Next(-1))?;
+    a.more_key(Key::Choose)?;
+    assert_eq!(a.zones_chosen(), [1, 2]);
+    assert_eq!(value(&a, "Zones"), "2 chosen");
+    control(&mut a, "Find pitch", 1)?;
+    finish(&mut a)?;
+    assert_eq!(value(&a, "Find pitch"), "Set 2 of 2");
+    assert_eq!(roots(&a), [(10, 0); 3]);
+    control(&mut a, "Find pitch", 1)?;
+    let now = roots(&a);
+    assert_eq!((now[0], now[1].0, now[2]), ((10, 0), 62, (70, 0)));
+    assert!((now[1].1 - 10).abs() <= 1, "{now:?}");
+    a.action(Undo)?;
+    assert_eq!(roots(&a), [(10, 0); 3]);
+    // An offer is for the zones as they were heard.
+    control(&mut a, "Find pitch", 1)?;
+    finish(&mut a)?;
+    a.zone_change(1, "", |z| {
+        z.start = 2_000;
+        Ok(())
+    })?;
+    assert_eq!(value(&a, "Find pitch"), "");
+    control(&mut a, "Shared group", -1)?;
+    let groups = |a: &Studio| -> Vec<u8> { patch(a).zones.iter().map(|z| z.group).collect() };
+    assert_eq!(groups(&a), [0, 8, 8]);
+    control(&mut a, "Zones", 1)?;
+    assert_eq!(value(&a, "Zones"), "All 3");
+    control(&mut a, "Shared group", 1)?;
+    control(&mut a, "Shared group", 1)?;
+    assert_eq!(groups(&a), [1, 1, 1]);
+    control(&mut a, "Zones", 1)?;
+    assert_eq!(value(&a, "Zones"), "This one");
+    // Without a zone it had, a choice means nothing any more.
+    a.more_key(Key::All)?;
+    a.more_key(Key::Remove)?;
+    assert!(a.zones_chosen().is_empty());
+    // Noise has no pitch to offer.
+    let mut noise = crate::audio::instruments::dsp::Noise::new(4);
+    let hiss: Vec<f32> = (0..48_000).map(|_| noise.white() * 0.3).collect();
+    a.offer(&file(dir.path(), "hiss.wav", &hiss)?)?;
+    finish(&mut a)?;
+    let before = patch(&a).clone();
+    control(&mut a, "Find pitch", 1)?;
+    assert!(finish(&mut a).is_err());
+    assert_eq!((patch(&a), value(&a, "Find pitch").as_str()), (&before, ""));
+    Ok(())
+}
+
+#[test]
+fn a_line_is_cut_at_its_notes_and_plays_them_as_it_is_told() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = studio(Kind::Sampler)?;
+    let line: Vec<f32> = [57.2, 64., 60.]
+        .iter()
+        .flat_map(|k| tone(*k, 18_000))
+        .collect();
+    a.offer(&file(dir.path(), "line.wav", &line)?)?;
+    finish(&mut a)?;
+    open(&mut a, Page::Slices);
+    let z = |a: &Studio| patch(a).zones[0].clone();
+    control(&mut a, "Cut at", -1)?;
+    assert_eq!(value(&a, "Cut at"), "Pitch changes");
+    let undo = a.undo.len();
+    control(&mut a, "Find slices", 1)?;
+    finish(&mut a)?;
+    let marks = z(&a).marks;
+    assert_eq!((marks.len(), a.undo.len()), (2, undo + 1));
+    assert!(marks[0].abs_diff(18_000) < 720 && marks[1].abs_diff(36_000) < 720);
+    assert_eq!(value(&a, "Find pitches"), "3 of 3");
+    for want in ["By key", "By velocity", "By knob", "In turn", "At random"] {
+        control(&mut a, "Plays", 1)?;
+        assert_eq!(value(&a, "Plays"), want);
+    }
+    control(&mut a, "In tune", 1)?;
+    assert!(z(&a).tuned && z(&a).valid());
+    // Other cuts of the same line can be told their pitches as well.
+    control(&mut a, "Clear slices", 1)?;
+    assert_eq!(value(&a, "Find pitches"), "0 of 1");
+    control(&mut a, "Cut at", -1)?;
+    a.midi.inst.more.parts = 1;
+    control(&mut a, "Find slices", 1)?;
+    control(&mut a, "Find pitches", 1)?;
+    finish(&mut a)?;
+    let tones: Vec<_> = z(&a).tones.iter().map(|t| t.1).collect();
+    assert!((tones[0] as i32 - 5_720).abs() <= 3, "{tones:?}");
+    assert_eq!(tones[1..], [6_400, 6_000]);
+    // What was heard of a zone that has changed since is not used.
+    control(&mut a, "Find pitches", 1)?;
+    a.zone_change(0, "", |z| {
+        z.end -= 100;
+        Ok(())
+    })?;
+    let before = z(&a);
+    assert!(finish(&mut a).is_err());
+    assert_eq!(z(&a), before);
     Ok(())
 }
