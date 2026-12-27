@@ -14,7 +14,7 @@ const FRAMES: u32 = 38_400;
 /// that it plays. `REST` is silence. The first number stands for the track.
 type Comp = (u32, u32, &'static [(u32, u32)]);
 const REST: u32 = u32::MAX;
-const COMPS: [Comp; 3] = [
+const COMPS: [Comp; 5] = [
     (
         100,
         0,
@@ -38,25 +38,42 @@ const COMPS: [Comp; 3] = [
             (2_000, 6_000),
         ],
     ),
+    // Two that were joined and a slot, and marked time.
+    (
+        105,
+        1,
+        &[
+            (4_000, 7_000),
+            (REST, 2_000),
+            (30_000, 5_000),
+            (12_000, 8_000),
+        ],
+    ),
+    (106, 2, &[(6_000, 8_000)]),
 ];
+/// A track that has nothing but what was bounced to it: its number, the track
+/// that comes from, and the parts.
+const ALONE: Comp = (107, 0, &[(2_000, 9_000), (500, 12_000)]);
 /// Tracks that are silent for so many frames, as notes may be printed.
-const SILENT: [(u32, u32); 2] = [(102, 192_000), (103, 96_000)];
+const SILENT: [(u32, u32); 3] = [(102, 192_000), (103, 96_000), (108, 10_240)];
 /// The tracks of what the last build of each line wrote.
 const MAIN: [u32; 11] = [0, 103, 2, 3, 100, 101, 102, 0, 1, 2, 3];
 const VOICES: [u32; 10] = [0, 1, 0, 1, 2, 0, 1, 2, 5, 6];
 const CANVAS: [u32; 13] = [0, 1, 2, 0, 1, 2, 3, 4, 5, 6, 0, 1, 2];
 const TOGETHER: [u32; 6] = [0, 1, 103, 103, 103, 5];
+const BOUNCED: [u32; 5] = [0, 107, 105, 106, 108];
 /// The audio of a track, by a number of its own.
 fn media(i: u32) -> Result<Vec<u8>> {
     let mut wav = std::io::Cursor::new(vec![]);
     let mut w = WavWriter::new(&mut wav, session::spec())?;
     let comp = COMPS.iter().find(|c| c.0 == i);
     let silent = SILENT.iter().find(|s| s.0 == i);
-    let i = comp.map_or(i, |c| c.1);
+    let comp = comp.or((i == ALONE.0).then_some(&ALONE));
     let own = match silent {
         Some(s) => (REST, s.1),
-        None => (0, FRAMES),
+        None => (0, if i == ALONE.0 { 0 } else { FRAMES }),
     };
+    let i = comp.map_or(i, |c| c.1);
     let more = comp.map_or(&[][..], |c| c.2);
     for &(from, len) in [own].iter().chain(more) {
         for n in 0..len {
@@ -79,7 +96,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 22] = [
+    let all: [(_, _, &[u32]); 23] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -106,6 +123,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("tempo", header!("tempo"), &[0, 1, 102]),
         ("cues", header!("cues"), &[0, 1, 2, 3, 4]),
         ("bounces", header!("bounces"), &[104, 1, 1, 2]),
+        ("bounced", header!("bounced"), &BOUNCED),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -519,6 +537,28 @@ fn a_project_with_cues_a_crossfader_and_deactivated_parts_is_unchanged() -> Resu
         ("First take", 9)
     );
     assert!(s.scene(0).follow.is_some() && l(0).slot(0).unwrap().cue().grid);
+    Ok(())
+}
+/// Written by the build that brought the page for bounces, and with what is on
+/// it: clips on a new track, clips joined, a slot and marked time in their
+/// place, and a recording of the master.
+#[test]
+fn a_project_bounced_from_the_page_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/bounced-header.json"),
+        include_bytes!("fixtures/bounced-mix.json"),
+        &BOUNCED,
+        1e-6,
+    )?;
+    let l = |i: usize| &s.tracks[i].lane;
+    let silent: Vec<_> = l(0).clips.iter().map(|c| c.silent).collect();
+    assert_eq!(silent, [true, false, true]);
+    assert!(l(1).name.ends_with("(audio)") && l(1).clips.len() == 2);
+    assert_eq!((l(2).clips.len(), l(3).clips.len()), (2, 3));
+    let slot = l(2).slot(1).context("slot")?;
+    assert!(slot.cue().looped && slot.cue().name == "Riff");
+    assert!(l(4).mute && l(4).clips[0].start == 4_000);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }
 /// Written by the build that brought bounces: a clip and a slot that were
