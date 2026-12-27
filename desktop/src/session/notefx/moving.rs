@@ -116,7 +116,11 @@ impl Device {
     /// The effect is built from this setting: it says which track is listened
     /// to, and what that track holds is worked out before anything plays.
     pub fn settled(&self, param: u16) -> bool {
-        self.kind == Kind::ChordFit && (param == 0 || param as usize == chords::TRACK)
+        match self.kind {
+            Kind::ChordFit => param == 0 || param as usize == chords::TRACK,
+            Kind::Receiver => param as usize <= receive::FROM,
+            _ => false,
+        }
     }
     /// The device as it is at the ends of what moves in it: what holds for all
     /// of these holds on the way, too. Beside the device as it stands.
@@ -192,17 +196,30 @@ impl Moving {
 impl Chain {
     /// How long notes are held back at most while settings move.
     pub(crate) fn wait_with(&self, moving: &Moving) -> Time {
-        let on = self.0.iter().enumerate().filter(|(_, d)| d.on);
-        on.map(|(i, d)| d.most(&moving.of(i), more::wait)).sum()
+        self.wait_at(0, moving)
+    }
+    /// The same for a chain in another device, whose first one has this place.
+    pub(super) fn wait_at(&self, first: usize, moving: &Moving) -> Time {
+        let on = self.placed(first).filter(|(_, d)| d.on);
+        on.map(|(i, d)| nest::wait(d, i, moving)).sum()
     }
     /// Whether a device takes the key of the project, or may come to do so.
     pub(super) fn follows_with(&self, moving: &Moving) -> bool {
-        let mut on = self.0.iter().enumerate().filter(|(_, d)| d.on);
+        let all = self.all();
+        let mut on = all.iter().enumerate().filter(|(_, d)| d.on);
         on.any(|(i, d)| d.most(&moving.of(i), |d| d.follows() as u8) > 0)
     }
     pub(super) fn tail_with(&self, moving: &Moving, longest: Time, unit: f64) -> Time {
+        self.tail_at(0, moving, longest, unit)
+    }
+    fn tail_at(&self, first: usize, moving: &Moving, longest: Time, unit: f64) -> Time {
         let mut tail = 0;
-        for (i, d) in self.0.iter().enumerate().filter(|(_, d)| d.on) {
+        for (i, d) in self.placed(first).filter(|(_, d)| d.on) {
+            if d.kind.holds() {
+                let had = longest + tail;
+                tail += nest::longest(d, i, &|c, i| c.tail_at(i, moving, had, unit));
+                continue;
+            }
             let own = moving.of(i);
             tail += d.most(&own, |d| match d.kind {
                 Kind::Reflect if !own.is_empty() => hits::bound(d, unit),

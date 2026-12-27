@@ -37,6 +37,12 @@ pub(super) const SPLIT: &[Spec] = &[
     pick("Slope", SLOPES, 1),
     pick("Phase", PHASES, 0).fixed(),
 ];
+/// The same with one crossover.
+pub(super) const HALVES: &[Spec] = &[
+    log("Crossover", 40., 16000., 800., Hz),
+    pick("Slope", SLOPES, 1),
+    pick("Phase", PHASES, 0).fixed(),
+];
 /// Where the crossover's settings begin.
 fn head(kind: Kind) -> usize {
     if kind == Kind::Isolator {
@@ -47,11 +53,25 @@ fn head(kind: Kind) -> usize {
 }
 /// Both crossovers in order, a third of an octave apart at least.
 pub fn crossings(kind: Kind, p: &[f32]) -> [f32; 2] {
+    if kind == Kind::TwoWay {
+        return [p[0]; 2];
+    }
     let at = head(kind);
     [p[at], p[at + 1].max(p[at] * 1.26)]
 }
+/// Where its slope and its phase are.
+fn slope(kind: Kind) -> usize {
+    if kind == Kind::TwoWay {
+        1
+    } else {
+        head(kind) + 2
+    }
+}
+fn last(kind: Kind) -> usize {
+    slope(kind) + 1
+}
 pub(super) fn linear(kind: Kind, p: &[f32]) -> bool {
-    choice(p[head(kind) + 3]) == 1
+    choice(p[last(kind)]) == 1
 }
 pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
     if linear(kind, p) {
@@ -74,21 +94,25 @@ fn level(db: f32) -> f32 {
 /// Level of band `b` at a frequency, for the screen.
 pub(super) fn shape(kind: Kind, p: &[f32], b: usize, hz: f64) -> f64 {
     let f = crossings(kind, p).map(f64::from);
+    // Of two bands, the upper one is all that is not in the lower.
+    let two = kind == Kind::TwoWay;
     if linear(kind, p) {
         // Long filters turn within some fifty hertz.
         let under = |f: f64| 0.5 - 0.5 * ((hz - f) / 18.).tanh();
         return match b {
             0 => under(f[0]),
+            1 if two => 1. - under(f[0]),
             1 => (1. - under(f[0])) * under(f[1]),
             _ => 1. - under(f[1]),
         };
     }
-    let order = [2, 4, 8][choice(p[head(kind) + 2]).min(2)];
+    let order = [2, 4, 8][choice(p[slope(kind)]).min(2)];
     let warp = |hz: f64| (std::f64::consts::PI * hz.min(23_990.) / RATE as f64).tan();
     let under = |f: f64| 1. / (1. + (warp(hz) / warp(f)).powi(order));
     let over = |f: f64| 1. / (1. + (warp(f) / warp(hz)).powi(order));
     match b {
         0 => under(f[0]),
+        1 if two => over(f[0]),
         1 => over(f[0]) * under(f[1]),
         _ => over(f[0]) * over(f[1]),
     }
@@ -113,6 +137,8 @@ struct Set {
     turn: [Cell; 2],
     slope: usize,
     tuned: [f32; 2],
+    /// Only the first crossover is in use.
+    two: bool,
 }
 impl Set {
     fn tune(&mut self, f: [f32; 2]) {
@@ -149,6 +175,10 @@ impl Set {
         let turns = if self.slope == 2 { 2 } else { 1 };
         for ch in 0..2 {
             let (low, rest) = self.cross(0, ch, x[ch] as f64);
+            if self.two {
+                (out[0][ch], out[1][ch]) = (low as f32, rest as f32);
+                continue;
+            }
             let (mid, high) = self.cross(1, ch, rest);
             let low = self.turn[..turns].iter_mut().fold(low, |x, c| c.run(ch, x));
             (out[0][ch], out[1][ch], out[2][ch]) = (low as f32, mid as f32, high as f32);
@@ -171,6 +201,7 @@ enum How {
 /// Splits a stereo signal into three bands.
 pub(super) struct Bands {
     how: How,
+    two: bool,
     begun: bool,
 }
 impl Bands {
@@ -183,15 +214,18 @@ impl Bands {
             let bank = Bank::new(&crossings(kind, p).map(filter));
             return Self {
                 how: How::Linear(Box::new(bank), Wait::new(LINEAR)),
+                two: kind == Kind::TwoWay,
                 begun: false,
             };
         }
         let set = Set {
-            slope: choice(p[head(kind) + 2]).min(2),
+            slope: choice(p[slope(kind)]).min(2),
+            two: kind == Kind::TwoWay,
             ..Set::default()
         };
         Self {
             how: How::Minimum(Box::new([set; 2]), 1.),
+            two: kind == Kind::TwoWay,
             begun: false,
         }
     }
@@ -199,12 +233,14 @@ impl Bands {
         let How::Minimum(sets, fade) = &mut self.how else {
             return;
         };
-        let slope = choice(p[head(kind) + 2]).min(2);
+        let two = kind == Kind::TwoWay;
+        let slope = choice(p[slope(kind)]).min(2);
         if !self.begun {
             // Nothing has been heard, so there is nothing to glide from. A
             // curve may have it elsewhere than the setting from the start.
             let set = Set {
                 slope,
+                two,
                 ..Set::default()
             };
             **sets = [set; 2];
@@ -213,6 +249,7 @@ impl Bands {
             sets.swap(0, 1);
             sets[0] = Set {
                 slope,
+                two,
                 ..Set::default()
             };
             *fade = 0.;
@@ -243,6 +280,8 @@ impl Bands {
                 [0, 1, 2].map(|b| {
                     [0, 1].map(|ch| match b {
                         0 => low[0][ch],
+                        1 if self.two => all[ch] - low[0][ch],
+                        _ if self.two => 0.,
                         1 => low[1][ch] - low[0][ch],
                         _ => all[ch] - low[1][ch],
                     })

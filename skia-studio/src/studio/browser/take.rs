@@ -227,7 +227,7 @@ impl Studio {
         };
         let place = |all: Vec<u16>, id: &u16| all.iter().position(|x| x == id);
         Some(match home {
-            Home::Track => return None,
+            Home::Track | Home::Rig => return None,
             Home::Instrument => Which::Voice,
             Home::Notes(id) => Which::Notes(place(auto::note_ids(lane?), id)?),
             Home::Patch => Which::Patch,

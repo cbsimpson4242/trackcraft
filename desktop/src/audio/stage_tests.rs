@@ -32,6 +32,8 @@ const SILENT: [(u32, u32); 2] = [(102, 192_000), (103, 96_000)];
 /// The tracks of what the last build of each line wrote.
 const MAIN: [u32; 11] = [0, 103, 2, 3, 100, 101, 102, 0, 1, 2, 3];
 const VOICES: [u32; 10] = [0, 1, 0, 1, 2, 0, 1, 2, 5, 6];
+/// Three tracks, and behind them the sample that the first one strikes.
+const NESTED: [u32; 4] = [0, 103, 103, 4];
 const CANVAS: [u32; 13] = [0, 1, 2, 0, 1, 2, 3, 4, 5, 6, 0, 1, 2];
 /// The audio of a track, by a number of its own.
 fn media(i: u32) -> Result<Vec<u8>> {
@@ -66,7 +68,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 19] = [
+    let all: [(_, _, &[u32]); 20] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -90,6 +92,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("line-voices", header!("line-voices"), &VOICES),
         ("line-canvas", header!("line-canvas"), &CANVAS),
         ("outside", header!("outside"), &[0, 1, 2]),
+        ("containers", header!("containers"), &NESTED),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -465,5 +468,61 @@ fn a_project_with_ports_and_hardware_is_unchanged() -> Result<()> {
     assert_eq!(notes.port.as_deref(), Some("Some port"));
     assert_eq!(io::bay::needs(&s).len(), 3);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+
+/// Containers of instruments, sound devices and note effects in each other, with
+/// chains of pads, a replacer, receivers of both kinds and places in devices.
+/// Curves and modulators reach into them.
+#[test]
+fn a_project_with_devices_inside_devices_is_unchanged() -> Result<()> {
+    use crate::audio::{automation::Param, sound::Kind as Fx};
+    use session::{notefx::Kind as Note, rig::Kind};
+    let s = check(
+        include_bytes!("fixtures/containers-header.json"),
+        include_bytes!("fixtures/containers-mix.json"),
+        &NESTED,
+        1e-6,
+    )?;
+    let lanes: Vec<_> = s.tracks.iter().flat_map(|t| t.lane.lanes()).collect();
+    let rigs: Vec<_> = lanes.iter().filter_map(|l| l.rig.as_ref()).collect();
+    for kind in Kind::ALL {
+        assert!(rigs.iter().any(|r| r.kind == kind), "{kind:?}");
+    }
+    assert!(rigs.iter().any(|r| r.depth() == 2));
+    let mut sounds = vec![];
+    for p in lanes.iter().map(|l| &l.sound) {
+        sounds.extend((0..p.len()).filter_map(|i| p.module(i)));
+    }
+    let more = [Fx::Receiver, Fx::DelayPlus, Fx::Reverb];
+    for kind in Fx::ALL.into_iter().filter(|k| k.splits()).chain(more) {
+        let one = sounds.iter().find(|m| m.kind == kind);
+        // The oldest one that holds devices has fixtures of its own.
+        assert!(one.is_some() || kind == Fx::Split, "{kind:?}");
+        assert!(one.is_none_or(|m| kind == Fx::Receiver || !m.chains[0].is_empty()));
+    }
+    let mut notes = vec![];
+    for q in lanes.iter().filter_map(|l| l.sequence.as_ref()) {
+        notes.extend(q.fx.all().into_iter().map(|d| d.kind));
+    }
+    for kind in [
+        Note::Group,
+        Note::Layers,
+        Note::Selector,
+        Note::Layer,
+        Note::Receiver,
+    ] {
+        assert!(notes.contains(&kind), "{kind:?}");
+    }
+    for t in &s.tracks {
+        let inside =
+            |p: &Param| matches!(p, Param::Within { .. } | Param::Rig(_) | Param::Edge { .. });
+        assert!(t.lane.curves.iter().filter(|c| inside(&c.param)).count() > 2);
+        let routes = t.lane.modulation.list.iter().flat_map(|m| &m.routes);
+        assert!(routes.filter(|r| inside(&r.to)).count() > 1);
+    }
+    let deep = s.tracks[1].lane.within(&[1, 2]).context("no such chain")?;
+    assert_eq!(deep.modulation.list.len(), 1);
+    assert!(s.routing.buses.iter().any(|b| b.effects.len() > 3));
     Ok(())
 }

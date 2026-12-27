@@ -20,8 +20,10 @@ mod hits;
 mod more;
 mod moves;
 mod moving;
+pub mod nest;
 mod pass;
 mod patch;
+mod receive;
 mod shade;
 mod tuning;
 pub use chords::{source, Chords};
@@ -34,11 +36,15 @@ pub use pass::Pass;
 use pass::Setup;
 pub use patch::Program;
 use patch::Speaker;
+#[cfg(test)]
+pub use receive::LOOP;
+pub use receive::{Post, Told};
 pub use shade::Shade;
 pub use tuning::{pitch_of, ScaleFile, FILE, NOTES, OWN, TUNINGS};
 // Classic has no pages for these.
 #[allow(unused_imports)]
 pub use {
+    chords::place as listens_at,
     hits::{hits, Hit},
     moves::bend_of,
     tuning::{pitch_from, preset, root_of, twelve},
@@ -419,8 +425,20 @@ pub enum Kind {
     Delay,
     ChannelFilter,
     ChannelMap,
+    /// Lets the notes of another track in.
+    Receiver,
     /// A modular patch that takes notes and gives other ones.
     Patch,
+    /// Devices that hold other ones.
+    Layers,
+    Selector,
+    Group,
+    /// One of them, which only stands in one of these.
+    Layer,
+    /// Lets through what one instrument in a container is meant to play. Never
+    /// part of a project.
+    #[serde(skip)]
+    Gate,
 }
 
 /// How a value reads.
@@ -515,7 +533,8 @@ pub mod arp {
 }
 
 impl Kind {
-    pub const ALL: [Self; 25] = [
+    /// All that a chain may begin with.
+    pub const ALL: [Self; 29] = [
         Self::Arpeggiator,
         Self::Chord,
         Self::Echo,
@@ -540,7 +559,11 @@ impl Kind {
         Self::Delay,
         Self::ChannelFilter,
         Self::ChannelMap,
+        Self::Receiver,
         Self::Patch,
+        Self::Layers,
+        Self::Selector,
+        Self::Group,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -568,7 +591,13 @@ impl Kind {
             Self::Delay => "Note delay",
             Self::ChannelFilter => "Channels",
             Self::ChannelMap => "To channel",
+            Self::Receiver => "Receiver",
             Self::Patch => "Note patch",
+            Self::Layers => "Note layers",
+            Self::Selector => "Note select",
+            Self::Group => "Note chain",
+            Self::Layer => "Layer",
+            Self::Gate => "Gate",
         }
     }
     pub fn specs(self) -> &'static [Spec] {
@@ -781,6 +810,12 @@ pub struct Device {
     /// Pages of remote controls, unless they are the ones made for it.
     #[serde(default, skip_serializing_if = "Book::is_empty")]
     pub remotes: Book,
+    /// A name of its own, for a layer.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// What it holds: the effects of a group or a layer, or the layers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chains: Vec<Chain>,
 }
 fn unused(id: &u16) -> bool {
     *id == 0
@@ -796,6 +831,8 @@ impl Device {
             scale: None,
             patch: (kind == Kind::Patch).then(Program::default),
             remotes: Book::default(),
+            name: String::new(),
+            chains: vec![Chain::default(); usize::from(kind.holds())],
         }
     }
     pub fn with(mut self, i: usize, value: i16) -> Self {
@@ -826,6 +863,7 @@ impl Device {
             && self.scale.iter().all(ScaleFile::valid)
             && self.patch.is_some() == (self.kind == Kind::Patch)
             && self.remotes.valid()
+            && self.holds_well()
             && self.steps.iter().all(|s| {
                 s.velocity <= 200
                     && (5..=200).contains(&s.gate)
@@ -897,7 +935,7 @@ impl Chain {
         self.follows_with(&Moving::default())
     }
     pub fn valid(&self) -> bool {
-        self.0.len() <= MAX_DEVICES && self.0.iter().all(Device::valid)
+        self.holds_well() && self.0.iter().all(Device::valid)
     }
     pub fn factory(i: usize) -> Self {
         let new = Device::new;
@@ -1106,6 +1144,9 @@ struct Stage {
     /// The effects with files of their own.
     extra: Option<Box<dyn more::Extra>>,
     patch: Option<Box<Speaker>>,
+    nest: Option<Box<nest::Nest>>,
+    /// The track whose chords it asks for.
+    source: Option<u16>,
 }
 /// Name for note `k` made from another one. `place` keeps devices apart, so
 /// that a chord note and an echo of the same note never share a name.
@@ -1126,8 +1167,9 @@ impl Stage {
     fn new(d: &Device, at: usize, seed: u64, bpm: u32, late: Time, moving: &Moving) -> Self {
         use Kind::*;
         let place = at as u64 + 1;
-        let wait = d.most(&moving.of(at), more::wait);
-        let dials = Dials::new(d, at, moving);
+        let wait = nest::wait(d, at, moving);
+        let holds = d.kind.holds();
+        let dials = Dials::new(d, at, moving).filter(|_| !holds);
         let mut v = [0; VALUES];
         for (i, v) in v.iter_mut().enumerate().take(d.kind.specs().len()) {
             *v = d.get(i);
@@ -1174,7 +1216,33 @@ impl Stage {
                 .as_ref()
                 .and_then(|p| Speaker::new(p, place, seed, bpm, late))
                 .map(|p| Box::new(p.moving(at, moving))),
+            nest: holds.then(|| Box::new(nest::Nest::new(d, at, seed, bpm, late, moving))),
+            source: source(d),
         }
+    }
+    /// Those of its patches and of all inside of it.
+    fn patches(&mut self, f: &mut dyn FnMut(&mut Speaker)) {
+        self.patch.iter_mut().for_each(|p| f(p));
+        let inside = self.nest.iter_mut().flat_map(|n| n.stages());
+        inside.for_each(|s| s.patches(f));
+    }
+    fn control(&mut self, e: Event) {
+        if let Some(n) = &mut self.nest {
+            n.control(&e);
+            n.stages().for_each(|s| s.control(e));
+        }
+    }
+    fn chords(&mut self, track: u16, list: &[(Time, u16)]) {
+        if self.source == Some(track) {
+            self.extra.iter_mut().for_each(|x| x.chords(list));
+        }
+        let inside = self.nest.iter_mut().flat_map(|n| n.stages());
+        inside.for_each(|s| s.chords(track, list));
+    }
+    fn hears(&self) -> bool {
+        self.patch.is_some()
+            || self.kind == Kind::Selector
+            || self.nest.iter().any(|n| n.stages_ref().any(Self::hears))
     }
     /// Take over moving settings as they are at a time of this device.
     fn turn(&mut self, t: Time, now: &more::Now) {
@@ -1252,6 +1320,9 @@ impl Stage {
         if let Some(p) = &mut self.patch {
             p.reset();
         }
+        if let Some(n) = &mut self.nest {
+            n.reset();
+        }
         self.queue.clear();
         self.held.clear();
         self.order.clear();
@@ -1268,6 +1339,7 @@ impl Stage {
             && self.held.is_empty()
             && self.extra.as_ref().is_none_or(|x| x.idle())
             && self.patch.as_ref().is_none_or(|p| p.idle())
+            && self.nest.as_ref().is_none_or(|n| n.idle())
     }
     fn rate(&self, i: usize) -> Time {
         RATES[self.v[i] as usize].0 as Time * SUB
@@ -1307,6 +1379,9 @@ impl Stage {
 
     /// Handle all input before `until`, and add the result to `out` in order.
     fn run(&mut self, input: &[Event], until: Time, out: &mut Vec<Event>, now: &more::Now) {
+        if let Some(n) = &mut self.nest {
+            return n.run(input, until, out, now);
+        }
         let now = more::Now {
             grid: now.grid - self.late,
             ..*now
@@ -1870,8 +1945,6 @@ pub struct Engine {
     board: Option<Arc<Board>>,
     /// Settings of its devices move.
     moves: bool,
-    /// For each stage, the track whose chords it asks for.
-    sources: Vec<Option<u16>>,
     /// The keys of the project, for the devices that follow them.
     keys: Keys,
 }
@@ -1881,29 +1954,19 @@ impl Engine {
     }
     /// The same with settings that move.
     pub(super) fn moving(chain: &Chain, seed: u64, bpm: u32, moving: &Moving) -> Self {
-        // Seeds follow places in the chain, so a bypass changes nothing else.
-        let mut late = 0;
-        let stage = |(i, d): (usize, &Device)| {
-            let stage = Stage::new(d, i, hash(seed, i as u64), bpm, late, moving);
-            late += stage.wait;
-            stage
-        };
-        let all = chain.0.iter().enumerate();
-        let on = chain.0.iter().filter(|d| d.on);
         Self {
             wait: chain.wait_with(moving),
             moves: !moving.0.is_empty(),
             board: None,
-            sources: on.map(source).collect(),
             keys: Arc::from([]),
-            stages: all.filter(|(_, d)| d.on).map(stage).collect(),
+            stages: nest::stages(chain, 0, seed, bpm, 0, moving),
             from: Vec::with_capacity(QUEUE),
             to: Vec::with_capacity(QUEUE),
         }
     }
     /// Give the keys of the project to the devices that follow them.
     fn keyed(mut self, keys: Keys) -> Self {
-        self.patches().for_each(|p| p.keyed(&keys));
+        self.patches(|p| p.keyed(&keys));
         self.keys = keys;
         self
     }
@@ -1917,24 +1980,23 @@ impl Engine {
     }
     /// The chords of a track for everything that asks for them.
     fn chords(&mut self, track: u16, list: &[(Time, u16)]) {
-        for (stage, source) in self.stages.iter_mut().zip(&self.sources) {
-            if let Some(x) = stage.extra.as_mut().filter(|_| *source == Some(track)) {
-                x.chords(list);
-            }
-        }
+        self.stages.iter_mut().for_each(|s| s.chords(track, list));
     }
     fn idle(&self) -> bool {
         self.stages.iter().all(Stage::idle)
     }
     /// The patches among the effects, which make notes by themselves.
-    fn patches(&mut self) -> impl Iterator<Item = &mut Speaker> {
-        self.stages
-            .iter_mut()
-            .filter_map(|s| s.patch.as_deref_mut())
+    fn patches(&mut self, mut f: impl FnMut(&mut Speaker)) {
+        self.stages.iter_mut().for_each(|s| s.patches(&mut f));
+    }
+    /// A controller that arrives while it plays.
+    fn control(&mut self, e: Event) {
+        self.patches(|p| p.dial(e));
+        self.stages.iter_mut().for_each(|s| s.control(e));
     }
     /// Whether an effect listens to controllers.
     pub fn hears(&self) -> bool {
-        self.stages.iter().any(|s| s.patch.is_some())
+        self.stages.iter().any(Stage::hears)
     }
     /// Give all input before `until`, in order, and get everything that sounds
     /// before then. The result does not depend on how time is divided.
@@ -2198,6 +2260,8 @@ impl Session {
             Some("A plug-in plays its notes")
         } else if l.modular.active() && notes {
             Some("Its modular patch plays its notes")
+        } else if l.rig.is_some() && notes {
+            Some("The chains of its container play live")
         } else if t.sequence().is_ok_and(|q| Plan::used(self, t, &q)) {
             Some("Its note effects, operators or groove play live")
         } else if crate::audio::automation::moves(l) {
@@ -2241,22 +2305,27 @@ impl Plan {
             || seq.notes.iter().any(|n| !n.ops.is_default())
             // Rendered audio cannot follow modulators.
             || crate::audio::modulation::plays_live(&t.lane)
+            // Nor does it know of chains in the place of pads.
+            || crate::session::rig::chained(&t.lane) != 0
             || groove && t.lane.clips.iter().any(|c| !c.straight)
             || groove && t.lane.slots.iter().flatten().flatten().any(|c| !c.straight)
     }
     pub(crate) fn new(seq: &Sequence, swing: u8, play: Play, sections: Arc<[Section]>) -> Self {
         let groove = Some(play.groove).filter(|g| g.audible() && !seq.straight);
         // Which knobs move them outside is nothing that can be heard.
-        let bare = |d: &Device| Device {
-            remotes: Book::default(),
-            ..d.clone()
-        };
         if seq.fx.active() {
             crate::session::expression::stock();
         }
         let mut plan = Self {
             notes: seq.notes.clone(),
-            fx: Chain(seq.fx.0.iter().map(bare).collect()),
+            fx: {
+                let mut fx = seq.fx.clone();
+                fx.each_mut(&mut |d| {
+                    d.remotes = Book::default();
+                    d.name.clear();
+                });
+                fx
+            },
             play,
             sections,
             seed: hash(play.seed as u64, seq.seed as u64),
@@ -2528,6 +2597,8 @@ mod joint_tests;
 mod more_tests;
 #[cfg(test)]
 mod moving_tests;
+#[cfg(test)]
+mod nest_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

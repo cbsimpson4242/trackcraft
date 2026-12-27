@@ -7,12 +7,11 @@ use super::{kit::whole, *};
 impl Module {
     /// Frames between a signal entering and leaving this module.
     pub fn latency(&self) -> usize {
-        let slowest = self.chains.iter().map(|c| latency(c)).max();
         let hosted = self
             .hosted
             .as_ref()
             .map_or(0, |p| whole(p.latency() as usize));
-        catalog::latency(self.kind, &self.params) + hosted + slowest.unwrap_or(0)
+        catalog::latency(self.kind, &self.params) + hosted + nest::slowest(self)
     }
     /// Whether a parameter only takes effect when the sound is prepared.
     pub fn settled(&self, param: usize) -> bool {
@@ -133,6 +132,10 @@ impl Rack {
         } else {
             self.latency
         }
+    }
+    /// Whether it may be read ahead for.
+    pub(in crate::audio) fn free(&self) -> bool {
+        self.held.frames() == 0 && !self.tied
     }
     /// Frames between the signal coming in and going out, with every wait.
     pub(in crate::audio) fn delay(&self) -> usize {

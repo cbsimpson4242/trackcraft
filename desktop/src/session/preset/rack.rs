@@ -920,6 +920,7 @@ impl Moved {
             Home::Instrument => return self.voice.then_some(h),
             Home::Patch => return self.patch.then_some(h),
             Home::Track => h,
+            Home::Rig => return None,
         })
     }
     fn param(&self, p: &Param) -> Option<Param> {

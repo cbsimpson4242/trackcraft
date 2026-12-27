@@ -103,6 +103,16 @@ impl Tape {
         self.data[self.at & self.mask] = x.map(|x| flush(x.clamp(-RAIL, RAIL)));
         self.at = self.at.wrapping_add(1);
     }
+    /// Add to the frames that were written last.
+    pub fn add(&mut self, x: &[f32]) {
+        let n = x.len() / 2;
+        for (i, x) in x.chunks_exact(2).enumerate() {
+            let y = &mut self.data[self.at.wrapping_sub(n - i) & self.mask];
+            for ch in 0..2 {
+                y[ch] = flush((y[ch] + x[ch]).clamp(-RAIL, RAIL));
+            }
+        }
+    }
     /// The frame written `n` writes ago; 1 is the latest.
     #[inline]
     pub fn past(&self, n: usize) -> [f32; 2] {

@@ -43,6 +43,7 @@ pub fn of_sheet(sheet: Sheet) -> &'static str {
         Sheet::Modulators => "page.modulation",
         Sheet::Automation => "page.automation",
         Sheet::Audio => "page.audio-clip",
+        Sheet::Container => "page.container",
     }
 }
 /// The topic of a part of the audio page.
@@ -96,6 +97,7 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Browser => "page.browser",
         Context::Modules => "panel.modules",
         Context::List => "panel.palette",
+        Context::Tree => "page.device-list",
         Context::Help | Context::Manual => "guide.help",
     }
 }
@@ -195,6 +197,8 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.devices", "go.devices"),
     ("page.sound", "go.sound"),
     ("page.device", "go.device"),
+    ("page.device-list", "nest.focus"),
+    ("page.container", "nest.container"),
     ("page.plugins", "plugin.page"),
     ("panel.plugin-approval", "plugin.add"),
     ("page.time", "go.time"),

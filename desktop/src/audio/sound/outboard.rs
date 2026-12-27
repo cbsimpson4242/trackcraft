@@ -8,7 +8,10 @@ use super::{
     kit::Ramp,
     *,
 };
-use crate::audio::{automation, io::Jack};
+use crate::{
+    audio::{automation, io::Jack},
+    session::rig::Way,
+};
 
 /// Longest name of a MIDI port.
 pub const PORT: usize = 256;
@@ -116,11 +119,11 @@ impl Rack {
         self.outboard
     }
     /// Connect those devices.
-    pub(in crate::audio) fn plug(&mut self, owner: automation::Owner, bay: &Bay) {
+    pub(in crate::audio) fn plug(&mut self, owner: automation::Owner, way: Way, bay: &Bay) {
         let late = self.late + self.held.frames();
         for p in self.modules.iter_mut().filter(|_| self.outboard) {
             p.each(&mut |p| {
-                if let (Dsp::Device(d), Some(way)) = (&mut p.dsp, bay.find(owner, p.id)) {
+                if let (Dsp::Device(d), Some(way)) = (&mut p.dsp, bay.find(owner, way, p.id)) {
                     way.hold(late);
                     d.plug(&way);
                 }

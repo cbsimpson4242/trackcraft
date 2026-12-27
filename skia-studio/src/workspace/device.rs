@@ -138,6 +138,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let late = fit(d, late, 11., (end - left - used).max(0.));
         d.right(end, top + 13., 11., &late, DIM);
     }
+    if !v.studio.strips().is_empty() {
+        let area = (left + 8., top + 24., gw - 16., high - 31.);
+        return nest::mixer(d, v, area, hue(v, v.selected));
+    }
     graph(
         d,
         v,
@@ -303,6 +307,7 @@ pub(super) fn graph(
             wanted,
             room,
         } => tuning::offset(d, &p, (*moved, *wanted, *room), accent, labels),
+        Picture::Pad { x, y } => pad(d, &p, (*x, *y), &s.module, accent, small),
         Picture::Parts(parts) => part_list(d, &p, parts, accent, small),
         Picture::Live => match s.module.kind {
             Kind::Scope => scope(d, s, &p, accent, labels),
@@ -778,8 +783,40 @@ fn diamond(d: &mut Draw<'_>, cx: f32, cy: f32, r: f32) {
     d.line(cx - r / 2., cy - r / 2., cx + r / 2., cy + r / 2., 1., GRID);
     d.line(cx + r / 2., cy - r / 2., cx - r / 2., cy + r / 2., 1., GRID);
 }
+/// A pad with a chain in each corner.
+fn pad(d: &mut Draw<'_>, p: &Plot, at: (f32, f32), m: &Module, accent: u32, small: bool) {
+    for i in 1..4 {
+        let t = i as f32 / 4.;
+        d.rect(p.x(t), p.t, 1., p.b - p.t, 0., FAINT);
+        d.rect(p.l, p.y(t), p.r - p.l, 1., 0., FAINT);
+    }
+    let (x, y) = (p.x(at.0), p.y(at.1));
+    d.rect(d.px(x), p.t, 1., p.b - p.t, 0., accent);
+    d.rect(p.l, d.py(y), p.r - p.l, 1., 0., accent);
+    if small {
+        return d.circle(x, y, 4., accent);
+    }
+    for (i, name) in m.kind.parts().iter().enumerate() {
+        let n = m.chains.get(i).map_or(0, Vec::len);
+        let text = match n {
+            0 => (*name).to_string(),
+            n => format!("{name}, {n}"),
+        };
+        let y = if i < 2 { p.b - 10. } else { p.t + 10. };
+        let c = if n > 0 { TEXT } else { DIM };
+        if i % 2 == 0 {
+            d.text(p.l + 6., y, 11., &text, c);
+        } else {
+            d.right(p.r - 6., y, 11., &text, c);
+        }
+    }
+}
 fn part_list(d: &mut Draw<'_>, p: &Plot, parts: &[(String, usize)], accent: u32, small: bool) {
     let row = ((p.b - p.t) / parts.len().max(1) as f32).min(34.);
+    if parts.is_empty() {
+        let text = "No layers yet";
+        return d.center((p.l + p.r) / 2., (p.t + p.b) / 2., 11., text, DIM);
+    }
     let trunk = d.px(p.l + 8.);
     let top = (p.t + p.b - row * parts.len() as f32) / 2.;
     let at = |i: usize| top + (i as f32 + 0.5) * row;
@@ -1014,6 +1051,7 @@ fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Han
             let q = Plot { r: right, ..*p };
             (q.x(1. - h.x / low), q.y(1. - h.y.min(0.) / low))
         }
+        Picture::Pad { .. } => (p.x(h.x), p.y(h.y)),
         _ => return,
     };
     let (x, y) = (d.px(x), d.py(y));
@@ -1058,7 +1096,7 @@ pub(super) fn module_card(
     w: f32,
     h: f32,
 ) {
-    let track = &v.session.tracks[v.selected].lane;
+    let track = shown_lane(v);
     let Some(m) = track.sound.module(index) else {
         return;
     };
@@ -1141,8 +1179,8 @@ struct Row {
 }
 const GAP: f32 = 12.;
 impl Row {
-    fn new(v: &View<'_>, w: f32) -> Self {
-        let lane = &v.session.tracks[v.selected].lane;
+    fn new(v: &View<'_>, left: f32, w: f32) -> Self {
+        let lane = shown_lane(v);
         let inserts = lane.chain.iter().map(|x| match x.fx {
             Fx::Filter => 3.3f32,
             Fx::Drive => 2.3,
@@ -1150,15 +1188,15 @@ impl Row {
         });
         let weights: Vec<f32> = inserts.chain((0..lane.sound.len()).map(|_| 2.5)).collect();
         let count = weights.len();
-        let gaps = 24. + GAP * count.saturating_sub(1) as f32;
+        let gaps = left + 24. + GAP * count.saturating_sub(1) as f32;
         let unit = ((w - gaps) / weights.iter().sum::<f32>()).min(190.);
         let scrolls = unit < 104.;
         let unit = if scrolls { 108. } else { unit };
         let widths: Vec<f32> = weights.iter().map(|x| x * unit).collect();
         let (from, to) = if scrolls {
-            (40., w - 40.)
+            (left + 40., w - 40.)
         } else {
-            (12., w - 12.)
+            (left + 12., w - 12.)
         };
         let fits = |first: usize| {
             let mut x = from;
@@ -1177,6 +1215,7 @@ impl Row {
         v.device.limit.set(limit);
         let first = v.device.scroll.min(limit);
         let last = first + fits(first).max(1);
+        v.device.room.set(last - first);
         Self {
             widths,
             from,
@@ -1189,7 +1228,7 @@ impl Row {
 }
 /// "Devices 2 to 4 of 9" once there are more than fit.
 pub(super) fn range(v: &View<'_>, w: f32) -> Option<String> {
-    let r = Row::new(v, w);
+    let r = Row::new(v, nest::width(w), w);
     let count = r.widths.len();
     r.scrolls.then(|| {
         format!(
@@ -1199,25 +1238,41 @@ pub(super) fn range(v: &View<'_>, w: f32) -> Option<String> {
         )
     })
 }
-pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
-    let lane = &v.session.tracks[v.selected].lane;
+/// The chain whose devices are in the row: that of the track, or of a layer.
+fn shown_lane<'a>(v: &View<'a>) -> &'a crate::session::Lane {
+    let top = &v.session.tracks[v.selected].lane;
+    v.studio.lane().unwrap_or(top)
+}
+/// The devices of the chain on show, between two edges.
+pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, left: f32, w: f32, y: f32, h: f32) {
+    let lane = shown_lane(v);
     // Dials follow their curves.
-    let chain = v.auto.chain.as_ref().unwrap_or(&lane.chain);
-    let r = Row::new(v, w);
+    let own = v
+        .auto
+        .chain
+        .as_ref()
+        .filter(|_| v.studio.way().path().is_empty());
+    let chain = own.unwrap_or(&lane.chain);
+    let r = Row::new(v, left, w);
     let count = r.widths.len();
     if count == 0 {
-        let title = "No devices on this track";
-        empty(
-            d,
-            w,
-            y,
-            h,
-            title,
-            "Press F7 to design its sound, or F6 for inserts.",
-        );
+        let (title, body) = match v.studio.way().path().is_empty() {
+            true => (
+                "No devices on this track",
+                "Press F7 to design its sound, or F6 for inserts.",
+            ),
+            false => (
+                "No sound devices in this layer",
+                "Add puts one behind its instrument.",
+            ),
+        };
+        let x = (left + w) / 2.;
+        d.center(x, y + h / 2. - 9., 14., title, TEXT);
+        d.center(x, y + h / 2. + 12., 11., body, MID);
         return;
     }
-    put(d, Part::Row, 0., y, w, h);
+    let chosen = v.studio.chosen_card();
+    put(d, Part::Row, left, y, w - left, h);
     if r.scrolls {
         d.clip(r.from - 2., y, r.to - r.from + 4., h);
     }
@@ -1236,10 +1291,18 @@ pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             Some(dev) => device(d, v, i, dev, x, y + 9., cw, h - 18.),
             None => module_card(d, v, i - lane.chain.len(), x, y + 9., cw, h - 18.),
         }
+        if chosen == Some(i) {
+            d.rect(x + 2., y + 4., cw - 4., 2., 1., hue(v, v.selected));
+        }
         // Nothing beyond the edge can be touched.
         for hit in &mut d.hits[hits..] {
             hit.w = hit.w.min(r.to - hit.x).max(0.);
         }
+        let mut at = 0;
+        d.hits.retain(|hit| {
+            at += 1;
+            at <= hits || hit.w > 0.
+        });
         x += cw + GAP;
     }
     if !r.scrolls {
@@ -1247,7 +1310,7 @@ pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     d.restore();
     for (step, x, more) in [
-        (-1, 10., r.first > 0),
+        (-1, left + 10., r.first > 0),
         (1, w - 34., r.first < v.device.limit.get()),
     ] {
         let a = Action::Device(Part::Scroll(step));

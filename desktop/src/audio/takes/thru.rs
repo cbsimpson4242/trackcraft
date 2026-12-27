@@ -72,7 +72,7 @@ fn alone(s: &Session, track: usize) -> Result<Session> {
     };
     t.lane.modular.relisten(|_| 0);
     // Hardware is for one at a time, and takes too long to play along.
-    io::bay::silence(&mut t.lane.sound);
+    io::bay::silence(&mut t.lane);
     Ok(Session {
         tracks: vec![t],
         bpm: s.bpm,

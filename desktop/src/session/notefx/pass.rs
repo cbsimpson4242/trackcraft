@@ -39,9 +39,9 @@ impl Setup {
         for (track, list) in &self.chords {
             engine.chords(*track, list);
         }
-        engine.patches().for_each(|p| p.start(self.first));
+        engine.patches(|p| p.start(self.first));
         if let Some(to) = self.skip {
-            engine.patches().for_each(|p| p.skip(to));
+            engine.patches(|p| p.skip(to));
         }
         engine
     }
@@ -85,7 +85,7 @@ impl Trail {
                     break;
                 }
                 self.dials.pop_front();
-                self.engine.patches().for_each(|p| p.dial(d));
+                self.engine.control(d);
             }
             let given = &input[self.next..];
             let given = &given[..given.partition_point(|e| e.at < to)];
@@ -129,18 +129,18 @@ impl Drawn {
 
 /// The notes of one span, made as they are needed.
 pub struct Pass {
-    input: Vec<Event>,
-    next: usize,
-    engine: Engine,
+    pub(super) input: Vec<Event>,
+    pub(super) next: usize,
+    pub(super) engine: Engine,
     setup: Setup,
     /// Only a pass that looks ahead has one.
     trail: Option<Trail>,
-    timing: Timing,
+    pub(super) timing: Timing,
     accent: Option<Groove>,
-    span: Span,
+    pub(super) span: Span,
     /// When the clip ends and only effects still sound.
     end: Time,
-    now: Time,
+    pub(super) now: Time,
     sounding: Vec<Sounding>,
     drawn: Drawn,
     /// Notes that would not have come or would be over if the end had been
@@ -150,6 +150,8 @@ pub struct Pass {
     /// What moving settings were found to be, by dial and time, for a pass that
     /// looks ahead. Modulators do not remember that for long.
     known: RefCell<Vec<(usize, Time, f32)>>,
+    /// It takes notes from elsewhere, and knows on which frames they came.
+    pub(super) exact: Option<receive::Exact>,
 }
 /// Reads dials by the time of the engine.
 fn turned<'a>(look: Look<'a>, span: Span, timing: Timing) -> impl Fn(usize, Time) -> f32 + 'a {
@@ -195,6 +197,30 @@ impl Pass {
             drawn: Drawn(Vec::with_capacity(if fx { Drawn::MOST } else { 0 })),
             stray: vec![],
             cut: 0,
+            exact: None,
+        }
+    }
+    /// One that is given its notes, from time `now` on.
+    pub(super) fn opened(setup: Setup, timing: Timing, span: Span, now: Time) -> Self {
+        let engine = setup.engine();
+        let fx = setup.fx.0.iter().any(|d| d.on);
+        Self {
+            known: RefCell::new(vec![]),
+            input: Vec::with_capacity(QUEUE),
+            next: 0,
+            trail: None,
+            engine,
+            setup,
+            timing,
+            accent: None,
+            span,
+            end: Time::MAX / 4,
+            now,
+            sounding: Vec::with_capacity(HELD),
+            drawn: Drawn(Vec::with_capacity(if fx { Drawn::MOST } else { 0 })),
+            stray: vec![],
+            cut: 0,
+            exact: Some(receive::Exact::new()),
         }
     }
     fn local(&self, frame: u64) -> u64 {
@@ -209,15 +235,15 @@ impl Pass {
     pub fn catch_up(&mut self, to: u64) {
         let to = self.timing.time(self.local(to));
         self.setup.skip = Some(to);
-        self.engine.patches().for_each(|p| p.skip(to));
+        self.engine.patches(|p| p.skip(to));
         if let Some(t) = &mut self.trail {
-            t.engine.patches().for_each(|p| p.skip(to));
+            t.engine.patches(|p| p.skip(to));
         }
     }
     /// A controller that arrives while the pass plays.
     pub fn control(&mut self, channel: u8, cc: u8, value: u8) {
         let e = Event::control(self.now, channel, cc, value);
-        self.engine.patches().for_each(|p| p.dial(e));
+        self.engine.control(e);
         if let Some(t) = self.trail.as_mut().filter(|t| t.dials.len() < DIALS) {
             t.dials.push_back(e);
         }
@@ -249,8 +275,12 @@ impl Pass {
         });
         let turn = noted.as_ref().map(|f| f as Reading);
         let behind = read.as_ref().map(|f| f as Reading);
-        // Effects that wait are run that much ahead, and come out in time.
-        let wait = self.engine.wait;
+        // Effects that wait are run that much ahead, and come out in time. What
+        // nobody can know ahead comes as late as they need.
+        let wait = match self.exact {
+            Some(_) => 0,
+            None => self.engine.wait,
+        };
         let until = self.timing.time(self.local(before)) + wait;
         let (span, timing, end) = (self.span, self.timing, self.end);
         let place = |t: Time| {
@@ -288,7 +318,8 @@ impl Pass {
                     ..*e
                 };
                 let mine = self.sounding.iter().position(|s| s.id == e.id);
-                let frame = place(e.at);
+                let exact = self.exact.as_ref().and_then(|x| x.frame(&e));
+                let frame = exact.unwrap_or_else(|| place(e.at));
                 match e.act {
                     Act::Close => continue,
                     Act::Control => {

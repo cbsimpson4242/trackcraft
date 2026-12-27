@@ -73,6 +73,8 @@ pub fn of_param(p: &Param) -> Option<Place> {
         Param::Control(_) => page("page.track-midi"),
         Param::Route { .. } | Param::Global(_) => page("page.modulation"),
         Param::Gain | Param::Pan => page("page.automation"),
+        Param::Within { param, .. } => of_param(param),
+        Param::Rig(_) | Param::Edge { .. } => page("page.container"),
     }
 }
 /// An action on its own: the topic it belongs to, at its row.

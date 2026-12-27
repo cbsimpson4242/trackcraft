@@ -618,15 +618,14 @@ impl Session {
                 home: true,
             }
             .lane(&mut c.lane);
-            c.lane.modular.relisten(|id| {
-                let copy = ids.iter().find(|x| x.0 == id);
-                copy.map_or(id, |x| x.1)
-            });
             let copy = |id: u16| ids.iter().find(|x| x.0 == id).map_or(id, |x| x.1);
-            if let Some(q) = &mut c.lane.sequence {
-                q.fx.relisten(copy);
-            }
-            c.lane.modulation.repoint(Some, |id| Some(copy(id)));
+            c.lane.lanes_mut(&mut |l| {
+                l.modular.relisten(copy);
+                if let Some(q) = &mut l.sequence {
+                    q.fx.relisten(copy);
+                }
+                l.modulation.repoint(Some, |id| Some(copy(id)));
+            });
         }
         for f in &mut self.folders {
             if f.at >= at {

@@ -208,6 +208,7 @@ struct Sounding {
 /// by the interface and run by the audio callback, where it frees and
 /// allocates nothing.
 struct Effects {
+    chain: Chain,
     engine: Engine,
     /// Engine time in one device frame.
     pace: f64,
@@ -224,6 +225,7 @@ impl Effects {
         let mut engine = Engine::new(chain, seed, bpm);
         engine.listen(board);
         Self {
+            chain: chain.clone(),
             engine,
             pace: bpm as f64 / 60. * PPQ_TIME as f64 / rate as f64,
             frames: 0,
@@ -234,6 +236,13 @@ impl Effects {
             input: Vec::with_capacity(KEYS * 8),
             sounding: Vec::with_capacity(SOUNDING),
         }
+    }
+    fn reset(&mut self) {
+        self.keys.clear();
+        self.input.clear();
+        self.sounding.clear();
+        self.pedal = [false; CHANNELS];
+        self.engine.reset();
     }
     fn push(&mut self, e: Event) {
         if self.input.len() < self.input.capacity() {
@@ -569,11 +578,7 @@ impl Reader {
             self.bank = Bank::new(self.bank.rate as u32);
             self.bank.player = player;
             if let Some(fx) = &mut self.effects {
-                fx.keys.clear();
-                fx.input.clear();
-                fx.sounding.clear();
-                fx.pedal = [false; CHANNELS];
-                fx.engine.reset();
+                fx.reset();
             }
             return;
         }
@@ -689,7 +694,7 @@ impl Cue {
             let player = match (&next, t) {
                 (Some(v), Some(t)) => {
                     let knobs = self.knobs.clone();
-                    Some(Box::new(v.player(t, self.rate, knobs)?))
+                    Some(Box::new(v.player(t, self.rate, knobs, &self.board)?))
                 }
                 _ => None,
             };

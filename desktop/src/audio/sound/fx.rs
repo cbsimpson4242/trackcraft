@@ -220,6 +220,15 @@ impl Delay {
             at: 0,
         }
     }
+    /// Add to the frames that were written last.
+    fn add(&mut self, x: &[f32]) {
+        let (n, len) = (x.len() / 2, self.data.len());
+        for (i, x) in x.chunks_exact(2).enumerate() {
+            for (y, x) in self.data[(self.at + len - n + i) % len].iter_mut().zip(x) {
+                *y = flush((*y + x).clamp(-RAIL, RAIL));
+            }
+        }
+    }
     /// The frame written `n` writes ago; 1 is the latest.
     fn past(&self, n: usize, ch: usize) -> f32 {
         let len = self.data.len();
@@ -444,7 +453,15 @@ impl Fx {
 
     /// Process frames of the current tick from frame `at` within it. The rack
     /// blends in the dry signal afterwards.
-    pub fn run(&mut self, from: &[f32], to: &[f32], at: usize, buf: &mut [f32]) {
+    pub fn run(
+        &mut self,
+        from: &[f32],
+        to: &[f32],
+        at: usize,
+        buf: &mut [f32],
+        around: Option<super::nest::Around>,
+    ) {
+        let mut back = [0f32; TICK * 2];
         let Self {
             state,
             phase,
@@ -528,13 +545,26 @@ impl Fx {
                 State::Echo(line, low, high) => {
                     // Slow enough for time changes to sound like tape.
                     let rate = if *fresh { 1. } else { pole(80.) };
-                    let d = glide(&mut lag[0], step[0] as f32, rate);
+                    let mut d = glide(&mut lag[0], step[0] as f32, rate);
+                    if around.is_some() {
+                        // What goes round is put back a tick late at most.
+                        d = d.max(TICK as f32 + 4.);
+                    }
                     let cross = p(7);
                     let wet = [0, 1].map(|ch| low.run(ch, high.run(ch, line.read(d, ch))));
                     let feed = [
                         x[0] + ((x[0] + x[1]) * 0.5 - x[0]) * cross,
                         x[1] * (1. - cross),
                     ];
+                    if around.is_some() {
+                        for ch in 0..2 {
+                            back[i * 2 + ch] = (wet[ch] + (wet[1 - ch] - wet[ch]) * cross) * p(4);
+                        }
+                        line.write(feed);
+                        f.copy_from_slice(&wet);
+                        *fresh = false;
+                        continue;
+                    }
                     line.write(
                         [0, 1].map(|ch| {
                             feed[ch] + (wet[ch] + (wet[1 - ch] - wet[ch]) * cross) * p(4)
@@ -649,6 +679,11 @@ impl Fx {
                 }
             }
             *fresh = false;
+        }
+        if let (Some(around), State::Echo(line, ..)) = (around, &mut self.state) {
+            let back = &mut back[..buf.len()];
+            around(back);
+            line.add(back);
         }
     }
 }

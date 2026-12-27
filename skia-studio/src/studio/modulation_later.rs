@@ -148,11 +148,13 @@ pub(super) fn feed(kind: Kind, label: &str) -> Option<usize> {
 }
 
 /// What voice control is made for, as far as the instrument of the track has it.
-fn helm(s: &Session, owner: Owner) -> Vec<(u8, Param)> {
+fn helm(s: &Session, owner: Owner, way: Path) -> Vec<(u8, Param)> {
     let known = auto::list(s, owner);
+    let known: Vec<&Param> = known.iter().filter_map(|p| p.past(way)).collect();
     let of = |(output, ends): (u8, &[&str])| {
-        let mine = |p: &&Param| matches!(p, Param::Patch { id, .. } if ends.contains(&id.as_str()));
-        Some((output, known.iter().find(mine)?.clone()))
+        let mine =
+            |p: &&&Param| matches!(p, Param::Patch { id, .. } if ends.contains(&id.as_str()));
+        Some((output, (*known.iter().find(mine)?).clone()))
     };
     let all: [(u8, &[&str]); 3] = [
         (0, &["voice.mode"]),
@@ -162,21 +164,21 @@ fn helm(s: &Session, owner: Owner) -> Vec<(u8, Param)> {
     all.into_iter().filter_map(of).collect()
 }
 /// Let voice control move that. What it moves already stays as it is.
-pub(super) fn steer(s: &mut Session, owner: Owner, id: u16) -> Result<()> {
-    for (output, to) in helm(s, owner) {
-        let all = model::all(s, owner).context(NONE)?;
+pub(super) fn steer(s: &mut Session, owner: Owner, way: Path, id: u16) -> Result<()> {
+    for (output, to) in helm(s, owner, way) {
+        let all = model::all_in(s, owner, way).context(NONE)?;
         let m = all.get(id).context(NONE)?;
         if !m.routes.iter().any(|r| (r.output, &r.to) == (output, &to)) {
-            model::assign(s, owner, id, output, &to, 1.)?;
+            model::assign_in(s, owner, way, id, output, &to, 1.)?;
         }
     }
     Ok(())
 }
 /// Take away what `steer` has added, for another kind that comes in its place.
 /// Routes that somebody has changed since stay.
-fn unsteer(s: &mut Session, owner: Owner, id: u16) -> Result<()> {
-    let helm = helm(s, owner);
-    let all = model::all_mut(s, owner).context(NONE)?;
+fn unsteer(s: &mut Session, owner: Owner, way: Path, id: u16) -> Result<()> {
+    let helm = helm(s, owner, way);
+    let all = model::all_mut_in(s, owner, way).context(NONE)?;
     let added = |r: &&model::Route| {
         r.on && r.amount == 1. && helm.iter().any(|h| (h.0, &h.1) == (r.output, &r.to))
     };
@@ -188,15 +190,16 @@ fn unsteer(s: &mut Session, owner: Owner, id: u16) -> Result<()> {
     Ok(())
 }
 /// Make a modulator another kind, with the routes that belong to it.
-pub(super) fn retype(s: &mut Session, owner: Owner, id: u16, kind: Kind) -> Result<()> {
-    let all = model::all(s, owner).context(NONE)?;
+pub(super) fn retype(s: &mut Session, owner: Owner, way: Path, id: u16, kind: Kind) -> Result<()> {
+    let all = model::all_in(s, owner, way).context(NONE)?;
     let old = all.get(id).context(NONE)?.kind;
     if old == Kind::Voicing && kind != old {
-        unsteer(s, owner, id)?;
+        unsteer(s, owner, way, id)?;
     }
-    model::all_mut(s, owner).context(NONE)?.retype(id, kind);
+    let all = model::all_mut_in(s, owner, way);
+    all.context(NONE)?.retype(id, kind);
     if kind == Kind::Voicing && kind != old {
-        steer(s, owner, id)?;
+        steer(s, owner, way, id)?;
     }
     Ok(())
 }
@@ -233,7 +236,10 @@ impl Studio {
             return None;
         }
         let lane = match self.sway_owner()?.host() {
-            Owner::Track(i) => Some(&self.now.session.tracks.get(i)?.lane),
+            Owner::Track(i) => {
+                let t = self.now.session.tracks.get(i)?;
+                t.lane.within(self.sway_way().path())
+            }
             _ => None,
         };
         Some(model::rush::reach(lane, to).is_some())
@@ -262,7 +268,8 @@ impl Studio {
         let mut out: Vec<(&Param, Cells)> = vec![];
         for r in &m.routes {
             let at = out.iter().position(|x| *x.0 == r.to).unwrap_or_else(|| {
-                let info = auto::info(&self.now.session, owner, &r.to);
+                let to = r.to.clone().under(self.sway_way());
+                let info = auto::info(&self.now.session, owner, &to);
                 let cells = Cells {
                     route: r.id,
                     name: info.map_or_else(|| r.label.clone(), |i| i.label()),
@@ -392,8 +399,8 @@ impl Studio {
             return Ok(());
         }
         let id = m.id;
-        let owner = self.sway_owner().context(NO_TRACKS)?;
-        let all = model::all_mut(&mut self.now.session, owner).context(NONE)?;
+        let (owner, way) = (self.sway_owner().context(NO_TRACKS)?, self.sway_way());
+        let all = model::all_mut_in(&mut self.now.session, owner, way).context(NONE)?;
         let new = all.get_mut(id).and_then(|m| m.point_add(across, Some(up)));
         self.sway.step = new.context("There is no room")?;
         if let Some(Grab::Picture { changed, .. }) = &mut self.sway.grab {
@@ -445,12 +452,9 @@ impl Studio {
         let Some(Owner::Track(i)) = self.sway_owner() else {
             return vec![];
         };
-        let nodes = self
-            .now
-            .session
-            .tracks
-            .get(i)
-            .map(|t| &t.lane.modular.nodes);
+        let t = self.now.session.tracks.get(i);
+        let l = t.and_then(|t| t.lane.within(self.sway_way().path()));
+        let nodes = l.map(|l| &l.modular.nodes);
         let all = nodes.into_iter().flatten().enumerate();
         let mine = all.filter(|(_, n)| n.kind == audio::modular::Kind::ValueOut);
         mine.map(|(at, n)| match n.name.as_str() {
@@ -544,14 +548,13 @@ impl Studio {
 
     /// A setting on the card of a sound device on the Devices tab.
     pub(super) fn sway_card(&self, at: u8, param: u8) -> Option<(Owner, Param)> {
-        let t = self.now.session.tracks.get(self.now.track)?;
-        let m = t.lane.sound.module(at as usize)?;
+        let m = self.lane()?.sound.module(at as usize)?;
         let to = Param::Module {
             module: m.id,
             kind: m.kind,
             param,
         };
-        Some((Owner::Track(self.now.track), to))
+        Some((Owner::Track(self.now.track), self.on_track(to)))
     }
 }
 

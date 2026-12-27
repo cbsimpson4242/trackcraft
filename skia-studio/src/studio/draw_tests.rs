@@ -414,19 +414,23 @@ fn newer_devices_and_patches_are_listed_switched_and_opened() -> Result<()> {
             let mine = |l: &mixer::Lane, id: u16| *l == mixer::Lane::Track(id as usize);
             let its = |l: &mixer::Lane, id: u16| matches!(l, mixer::Lane::Folder(_, b) if *b == id);
             let at = n(&a, mine, t as u16);
-            let names: Vec<&str> = a.mixer.strips[at]
-                .inserts
-                .iter()
-                .map(|i| i.name.as_str())
-                .collect();
+            let inserts = &a.mixer.strips[at].inserts;
+            let named = |outer: bool| -> Vec<&str> {
+                let some = inserts.iter().filter(|i| (i.depth == 0) == outer);
+                some.map(|i| i.name.as_str()).collect()
+            };
             let want = ["Patch", kinds[0].name(), kinds[1].name(), kinds[2].name()];
-            assert_eq!(names[..4], want);
+            assert_eq!(named(true)[..4], want);
+            // What is inside of the split stands between, a step to the right.
+            assert_eq!(named(false), ["Chain 1", Sound::Saturator.name()]);
+            let delay = inserts.iter().position(|i| i.name == want[3]).unwrap();
+            assert_eq!(delay, 5);
             a.mixer_select(at)?;
             a.mixer.spot = mixer::Spot::Insert(0);
             a.mixer_do(mixer::Key::Bypass)?;
             assert!(!a.now.session.tracks[t].lane.modular.enabled);
             a.action(Undo)?;
-            a.mixer.spot = mixer::Spot::Insert(3);
+            a.mixer.spot = mixer::Spot::Insert(delay);
             a.mixer_do(mixer::Key::Open)?;
             look(&mut a, size);
             assert!(a.device_open());

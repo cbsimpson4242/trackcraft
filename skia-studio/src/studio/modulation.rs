@@ -25,7 +25,8 @@ use crate::{
     theme::*,
 };
 use envelope::Hold;
-use session::LiveMidi;
+use nest::tree::Item;
+use session::{rig::Way as Path, LiveMidi};
 use std::collections::VecDeque;
 
 #[path = "modulation_later.rs"]
@@ -205,7 +206,7 @@ enum Grab {
 #[derive(Default)]
 pub struct Rig {
     /// Where the row was looked at, with the home its page suggests.
-    place: Option<(Tab, Option<Owner>, usize)>,
+    place: Option<(Tab, Option<Owner>, Path, usize)>,
     /// Another home, chosen by hand, by its place in the list.
     home: Option<usize>,
     /// The bus that the page of modulators is for.
@@ -220,6 +221,9 @@ pub struct Rig {
     first: std::cell::Cell<usize>,
     moved: bool,
     pub assign: bool,
+    /// The chain whose modulator that is, while its page may be left for those
+    /// of chains further in.
+    at: Path,
     /// The knob that the keys work on where a page has no list of controls.
     spot: Option<Param>,
     grab: Option<Grab>,
@@ -413,12 +417,33 @@ impl Studio {
             _ => track,
         })
     }
+    /// The chain of that track whose modulators are shown. Their routes name
+    /// what is in this chain, as do the settings that the keys go through.
+    pub(super) fn sway_way(&self) -> Path {
+        match self.sway_owner() {
+            Some(Owner::Track(_)) if !self.mixer_shown() => match self.sway.assign {
+                true => self.sway.at,
+                // An instrument container belongs to the chain that it is in.
+                false => match self.container().filter(|_| self.container_open()) {
+                    Some((way, ..)) => way,
+                    None => self.way(),
+                },
+            },
+            _ => Path::default(),
+        }
+    }
+    /// What the chain on show calls a setting, if it is in there.
+    fn sway_inner(&self, owner: Owner, param: &Param) -> Option<Param> {
+        let mine = self.sway_owner() == Some(owner);
+        param.past(self.sway_way()).filter(|_| mine).cloned()
+    }
     fn sway_all(&self) -> Option<&Modulators> {
-        model::all(&self.now.session, self.sway_owner()?)
+        model::all_in(&self.now.session, self.sway_owner()?, self.sway_way())
     }
     fn sway_homes(&self) -> Vec<(Home, String)> {
         let owner = self.sway_owner();
-        owner.map_or(vec![], |o| model::homes(&self.now.session, o))
+        let way = self.sway_way();
+        owner.map_or(vec![], |o| model::homes_in(&self.now.session, o, way))
     }
     /// The home that the page is about.
     fn sway_suggested(&self, homes: &[(Home, String)]) -> usize {
@@ -437,6 +462,21 @@ impl Studio {
                 let m = self.sound_at().1.map(|m| m.id);
                 m.and_then(|id| find(&|h| *h == Home::Module(id)))
             }
+            Tab::Tools(3) if self.container_open() => find(&|h| *h == Home::Rig),
+            // The one that was chosen in the list of devices.
+            Tab::Devices => match self.tree_cursor() {
+                Some(Item::Module(id) | Item::Chain(id, _)) => find(&|h| *h == Home::Module(id)),
+                Some(Item::Notes(id)) => {
+                    let l = self.lane();
+                    let at = l.and_then(|l| nest::tree::note_at(l, id));
+                    at.and_then(notes)
+                }
+                Some(Item::Rig) => find(&|h| *h == Home::Rig),
+                Some(Item::Instrument) => find(&|h| *h == Home::Instrument),
+                Some(Item::Plugin) => find(&|h| *h == Home::Plugin),
+                Some(Item::Patch) => find(&|h| *h == Home::Patch),
+                _ => None,
+            },
             Tab::Tools(3) => match self.fx_at() {
                 Some(k) => notes(k),
                 None => find(&|h| *h == Home::Instrument),
@@ -561,7 +601,8 @@ impl Studio {
         let chosen = self.sway_route();
         let outputs = m.kind.outputs();
         let line = |r: &model::Route| {
-            let info = auto::info(&self.now.session, owner, &r.to);
+            let to = r.to.clone().under(self.sway_way());
+            let info = auto::info(&self.now.session, owner, &to);
             Line {
                 id: r.id,
                 stale: info.is_none(),
@@ -600,10 +641,10 @@ impl Studio {
         if !self.sway_strip() {
             return None;
         }
-        let (owner, param) = self.sway_control(a)?;
+        let (owner, param) = self.sway_address(a)?;
         let focus = match a {
             Tool(i) if !self.panel.tools.is_empty() => self.panel.focus == Some(i),
-            _ => self.sway.spot.as_ref() == Some(&param),
+            _ => self.sway.spot.is_some() && self.sway.spot == self.sway_inner(owner, &param),
         };
         self.sway_mark_of(owner, &param, focus)
     }
@@ -613,33 +654,47 @@ impl Studio {
             return None;
         }
         let (owner, param) = self.patch_address(node, param as u8)?;
-        let focus = self.sway.spot.as_ref() == Some(&param);
+        let focus = self.sway.spot.is_some() && self.sway.spot == self.sway_inner(owner, &param);
         self.sway_mark_of(owner, &param, focus)
     }
     fn sway_mark_of(&self, owner: Owner, param: &Param, focus: bool) -> Option<Mark> {
         let s = &self.now.session;
-        let all = model::all(s, owner)?;
+        model::all(s, owner)?;
         let chosen = self.sway_id();
-        let mine = self.sway_owner() == Some(owner);
-        let way = |(m, r): (&Modulator, &model::Route)| {
-            let on = m.on && r.on;
-            let live = if mine {
-                self.sway_live(m.id, r.output)
-            } else {
-                0.
+        let own = self.sway_owner() == Some(owner);
+        let inner = self.sway_inner(owner, param);
+        // Those of the track, and of every chain on the way to it.
+        let mut ways: Vec<Way> = vec![];
+        let mut level = Some((Path::default(), param));
+        while let Some((at, p)) = level {
+            let mine = own && at == self.sway_way();
+            let way = |(m, r): (&Modulator, &model::Route)| {
+                let on = m.on && r.on;
+                let live = if mine {
+                    self.sway_live(m.id, r.output)
+                } else {
+                    0.
+                };
+                let this = mine && chosen == Some(m.id) && r.output == self.sway_output();
+                Way {
+                    hue: hue(m.id),
+                    amount: r.amount,
+                    both: m.both(),
+                    on,
+                    live: if on { live * r.amount } else { 0. },
+                    chosen: self.sway.assign && this,
+                }
             };
-            Way {
-                hue: hue(m.id),
-                amount: r.amount,
-                both: m.both(),
-                on,
-                live: if on { live * r.amount } else { 0. },
-                chosen: self.sway.assign && chosen == Some(m.id) && r.output == self.sway_output(),
-            }
-        };
-        let ways: Vec<_> = all.reaching(param).map(way).collect();
-        let open = self.sway.assign && mine && self.sway_refused(owner, param).is_none();
-        let open = open.then(|| chosen.map(hue)).flatten();
+            let all = model::all_in(s, owner, at).into_iter();
+            ways.extend(all.flat_map(|all| all.reaching(p)).map(way));
+            level = match p {
+                Param::Within { cell, param } => Some((at.then(*cell), &**param)),
+                _ => None,
+            };
+        }
+        let mine = inner.is_some();
+        let open = inner.filter(|p| self.sway.assign && self.sway_refused(owner, p).is_none());
+        let open = open.and_then(|_| chosen.map(hue));
         if ways.is_empty() && open.is_none() {
             return None;
         }
@@ -657,6 +712,10 @@ impl Studio {
     /// The parameter behind a control that a modulator can move. A button that
     /// puts one back is not such a control.
     fn sway_control(&self, a: Action) -> Option<(Owner, Param)> {
+        let (owner, param) = self.sway_address(a)?;
+        Some((owner, self.sway_inner(owner, &param)?))
+    }
+    fn sway_address(&self, a: Action) -> Option<(Owner, Param)> {
         if let Tool(i) = a {
             let label = self.panel.tools.get(i).map(|t| t.label.as_str());
             if label == Some("Reset") {
@@ -674,7 +733,11 @@ impl Studio {
         if matches!(param, Param::Modulator { modulator, .. } if Some(*modulator) == own) {
             return Some("A modulator cannot move itself");
         }
-        model::refusal(&self.now.session, owner, param)
+        model::refusal(
+            &self.now.session,
+            owner,
+            &param.clone().under(self.sway_way()),
+        )
     }
 
     // ---------------------------------------------------------- keeping pace
@@ -683,18 +746,24 @@ impl Studio {
     pub(super) fn sway_tick(&mut self) {
         let owner = self.sway_owner().filter(|_| self.sway_strip());
         let homes = self.sway_homes();
-        let place = (self.tab, owner, self.sway_suggested(&homes));
+        let place = (
+            self.tab,
+            owner,
+            self.sway_way(),
+            self.sway_suggested(&homes),
+        );
         if self.sway.place != Some(place) {
             // The page of modulators stays with what it was opened for.
             let old = self.sway.place.replace(place);
             let page = Tab::Tools(PAGE);
             let entered = self.tab == page && old.is_some_and(|o| o.0 != page);
             if !entered {
-                let same = old.is_some_and(|o| o.1 == owner && self.tab == page);
+                let same = old.is_some_and(|o| (o.1, o.2) == (owner, place.2) && self.tab == page);
                 if !same {
                     self.sway.home = None;
                 }
             }
+            // The knobs of another page.
             self.sway.spot = None;
             self.sway.moved = false;
         }
@@ -710,7 +779,7 @@ impl Studio {
             return;
         };
         let scope = play.scope();
-        scope.watch(owner);
+        scope.watch(owner, self.sway_way());
         self.sway.live = (0..count).map(|i| scope.all(i)).collect();
         let now = self.sway_now()[0];
         let trail = &mut self.sway.trail;
@@ -737,23 +806,23 @@ impl Studio {
         let tracks = (0..new.tracks.len()).map(Owner::Track);
         let buses = new.routing.buses.iter().map(|b| Owner::Bus(b.id));
         for owner in tracks.chain(buses) {
-            let (Some(a), Some(b)) = (model::all(base, owner), model::all(new, owner)) else {
-                return false;
-            };
-            if a == b {
+            if alike(base, new, owner) {
                 continue;
             }
             let Some(changes) = Playback::changes(base, new, owner) else {
                 return false;
             };
-            if let Some(x) = model::all_mut(&mut plain, owner) {
-                *x = a.clone();
+            // Every chain is still there.
+            for way in ways(base, owner) {
+                let old = model::all_in(base, owner, way).cloned();
+                let to = model::all_mut_in(&mut plain, owner, way);
+                if let Some((to, old)) = to.zip(old) {
+                    *to = old;
+                }
             }
             work.extend(changes.into_iter().map(|c| (owner, c)));
         }
-        let moved = plain.tracks.iter().zip(&new.tracks);
-        let moved = moved.map(|(a, b)| a.lane.modulation != b.lane.modulation);
-        let moved = moved.clone().any(|x| x) || plain.routing != new.routing;
+        let moved = !same(&plain, new);
         // Knobs of the project are handed over as well, unless curves came or
         // went.
         let turned = base.globals != new.globals && base.globals.curves == new.globals.curves;
@@ -777,22 +846,24 @@ impl Studio {
     /// A graph that has just been prepared does not know where the wheels are.
     pub(super) fn sway_hold(&self) {
         let Some(play) = &self.play else { return };
-        for (owner, m) in self.sway_wheels() {
+        for (owner, way, m) in self.sway_wheels() {
             let at = self.sway.wheels.iter().rev();
             if let Some((_, v)) = at.clone().find(|w| hears(m, &w.0)) {
-                play.tweak_modulator(owner, &m.address(3), *v);
+                play.tweak_modulator(owner, &m.address(3).under(way), *v);
             }
         }
     }
     /// Every modulator that listens to a keyboard.
-    fn sway_wheels(&self) -> impl Iterator<Item = (Owner, &Modulator)> {
+    fn sway_wheels(&self) -> impl Iterator<Item = (Owner, Path, &Modulator)> {
         let s = &self.now.session;
         let tracks = (0..s.tracks.len()).map(Owner::Track);
         let buses = s.routing.buses.iter().map(|b| Owner::Bus(b.id));
         let all = tracks.chain(buses);
-        all.flat_map(move |o| {
-            let list = model::all(s, o).into_iter().flat_map(|all| &all.list);
-            list.filter(|m| m.kind == Kind::Midi).map(move |m| (o, m))
+        let all = all.flat_map(move |o| ways(s, o).into_iter().map(move |way| (o, way)));
+        all.flat_map(move |(o, way)| {
+            let list = model::all_in(s, o, way).into_iter().flat_map(|a| &a.list);
+            list.filter(|m| m.kind == Kind::Midi)
+                .map(move |m| (o, way, m))
         })
     }
     /// A controller, pitch bend or pressure has moved. What plays follows at
@@ -823,8 +894,8 @@ impl Studio {
         };
         let moved: Vec<_> = self
             .sway_wheels()
-            .filter(|(_, m)| hears(m, &from))
-            .map(|(o, m)| (o, m.address(3)))
+            .filter(|(.., m)| hears(m, &from))
+            .map(|(o, way, m)| (o, m.address(3).under(way)))
             .collect();
         if moved.is_empty() {
             return;
@@ -870,20 +941,25 @@ impl Studio {
         self.rebuild()
     }
     fn sway_edit(&mut self, edit: impl FnOnce(&mut Modulators) -> Result<()>) -> Result<()> {
-        self.sway_change(|s, owner| edit(model::all_mut(s, owner).context("Choose a track")?))
+        let way = self.sway_way();
+        self.sway_change(|s, owner| {
+            edit(model::all_mut_in(s, owner, way).context("Choose a track")?)
+        })
     }
     pub(super) fn sway_add(&mut self, kind: Kind) -> Result<()> {
         let homes = self.sway_homes();
         let at = self.sway_home(&homes);
         let before = self.sway_id().unwrap_or(0);
         let mine = self.fresh_modulator(kind);
+        let way = self.sway_way();
         let mut id = 0;
         self.sway_change(|s, owner| {
             let home = homes.get(at).context("Choose a device")?.0;
-            model::settle(s, owner, home);
+            model::settle_in(s, owner, way, home);
             // Its identity may have been given just now.
-            let home = model::homes(s, owner).get(at).context("Choose a device")?.0;
-            let all = model::all_mut(s, owner).context("Choose a track")?;
+            let homes = model::homes_in(s, owner, way);
+            let home = homes.get(at).context("Choose a device")?.0;
+            let all = model::all_mut_in(s, owner, way).context("Choose a track")?;
             let mut new = Modulator::new(kind, home);
             if let Some(m) = mine {
                 (new.params, new.port) = (m.params, m.port);
@@ -898,7 +974,7 @@ impl Studio {
                 all.wire(id, 0, from)?;
             }
             if kind == Kind::Voicing {
-                later::steer(s, owner, id)?;
+                later::steer(s, owner, way, id)?;
             }
             Ok(())
         })?;
@@ -925,7 +1001,7 @@ impl Studio {
     /// How far the chosen modulator moves a parameter.
     fn sway_amount(&self, owner: Owner, param: &Param) -> Option<f32> {
         let (id, output) = (self.sway_id()?, self.sway_output());
-        let all = model::all(&self.now.session, owner)?;
+        let all = model::all_in(&self.now.session, owner, self.sway_way())?;
         let mut found = all.reaching(param);
         found
             .find(|(m, r)| m.id == id && r.output == output)
@@ -934,17 +1010,18 @@ impl Studio {
     /// Put a route in the session, and in what is playing if it knows it.
     fn sway_put(&mut self, id: u16, output: u8, param: &Param, amount: f32) -> Result<()> {
         let owner = self.sway_owner().context(NO_TRACKS)?;
+        let way = self.sway_way();
         let amount = (amount * 1000.).round() / 1000.;
         let s = &mut self.now.session;
         let known = |s: &Session| {
-            let all = model::all(s, owner);
+            let all = model::all_in(s, owner, way);
             all.is_some_and(|all| {
                 let mut found = all.reaching(param);
                 found.any(|(m, r)| m.id == id && r.output == output)
             })
         };
         let new = !known(s);
-        let route = model::assign(s, owner, id, output, param, amount)?;
+        let route = model::assign_in(s, owner, way, id, output, param, amount)?;
         self.sway.route = route;
         if new {
             return self.rebuild();
@@ -953,6 +1030,7 @@ impl Studio {
             modulator: id,
             route,
         };
+        let to = to.under(way);
         if let Some(play) = &self.play {
             play.tweak_modulator(owner, &to, (amount.clamp(-1., 1.) + 1.) / 2.);
         }
@@ -962,7 +1040,8 @@ impl Studio {
         let Some(owner) = self.sway_owner() else {
             return;
         };
-        let name = auto::info(&self.now.session, owner, param).map(|i| i.label());
+        let whole = param.clone().under(self.sway_way());
+        let name = auto::info(&self.now.session, owner, &whole).map(|i| i.label());
         let amount = self.sway_amount(owner, param);
         let own = if model::per_voice(param) && self.sway_chosen().is_some_and(Modulator::noted) {
             "   •   Each note by itself"
@@ -985,9 +1064,10 @@ impl Studio {
         let id = self.sway_id().context(NONE)?;
         let now = self.sway_amount(owner, param).unwrap_or(0.);
         let next = (now + by).clamp(-1., 1.);
-        let output = self.sway_output();
+        let next = (next * 1000.).round() / 1000.;
+        let (output, way) = (self.sway_output(), self.sway_way());
         self.sway_change(|s, owner| {
-            model::assign(s, owner, id, output, param, (next * 1000.).round() / 1000.).map(drop)
+            model::assign_in(s, owner, way, id, output, param, next).map(drop)
         })?;
         self.sway_says(param);
         Ok(())
@@ -995,7 +1075,7 @@ impl Studio {
     fn sway_unassign(&mut self, owner: Owner, param: &Param) -> Result<()> {
         let id = self.sway_id().context(NONE)?;
         let output = self.sway_output();
-        let all = model::all(&self.now.session, owner).context(NONE)?;
+        let all = model::all_in(&self.now.session, owner, self.sway_way()).context(NONE)?;
         let route = all
             .reaching(param)
             .find(|(m, r)| m.id == id && r.output == output)
@@ -1015,12 +1095,13 @@ impl Studio {
         };
         let spec = &m.kind.specs()[param];
         let v = spec.land(spec.norm(v));
-        let (address, norm, id) = (m.address(param), spec.norm(v), m.id);
+        let way = self.sway_way();
+        let (address, norm, id) = (m.address(param).under(way), spec.norm(v), m.id);
         if self.armed() {
             self.take_hold(owner, address, norm, how);
             return;
         }
-        let all = model::all_mut(&mut self.now.session, owner);
+        let all = model::all_mut_in(&mut self.now.session, owner, way);
         if let Some(m) = all.and_then(|all| all.get_mut(id)) {
             m.params[param] = v;
         }
@@ -1045,16 +1126,17 @@ impl Studio {
         self.action(Action::Tab(Tab::Tools(PAGE)))?;
         self.sway.home = Some(at);
         self.sway.id = id.unwrap_or(self.sway.id);
-        self.sway.place = Some((self.tab, owner, 0));
+        self.sway.place = Some((self.tab, owner, self.sway_way(), 0));
         self.status = "Left click raises, right click lowers, Ctrl makes fine steps".into();
         Ok(())
     }
     /// The page of one modulator, wherever it is.
-    pub(super) fn show_modulator(&mut self, owner: Owner, id: u16) -> Result<()> {
-        let all = model::all(&self.now.session, owner);
+    pub(super) fn show_modulator(&mut self, owner: Owner, way: Path, id: u16) -> Result<()> {
+        let all = model::all_in(&self.now.session, owner, way);
         let home = all.and_then(|all| all.get(id)).map(|m| m.home);
         let home = home.context("This modulator is gone")?;
-        let homes = model::homes(&self.now.session, owner);
+        let homes = model::homes_in(&self.now.session, owner, way);
+        self.walk_to(way);
         self.sway.bus = match owner.host() {
             Owner::Bus(id) => Some(id),
             _ => None,
@@ -1062,7 +1144,7 @@ impl Studio {
         self.action(Action::Tab(Tab::Tools(PAGE)))?;
         self.sway.home = Some(homes.iter().position(|h| h.0 == home).unwrap_or(0));
         self.sway.id = id;
-        self.sway.place = Some((self.tab, Some(owner), 0));
+        self.sway.place = Some((self.tab, Some(owner), way, 0));
         Ok(())
     }
     /// What the setting in a row of the page is, by its place in the kind.
@@ -1092,9 +1174,10 @@ impl Studio {
                 modulator: m.id,
                 route: self.sway_route()?,
             };
-            return Some((owner, to));
+            return Some((owner, to.under(self.sway_way())));
         }
-        Some((owner, m.address(self.sway_setting(i)?)))
+        let to = m.address(self.sway_setting(i)?);
+        Some((owner, to.under(self.sway_way())))
     }
     /// The parameter behind a part of the page or of the row.
     pub(super) fn sway_part(&self, part: Part) -> Option<(Owner, Param)> {
@@ -1113,7 +1196,7 @@ impl Studio {
             Part::Picture => m.address(m.kind.played()?),
             _ => return None,
         };
-        Some((owner, to))
+        Some((owner, to.under(self.sway_way())))
     }
     /// Everything a modulator can be assigned to, in signal order.
     fn sway_targets(&self) -> Vec<Param> {
@@ -1123,11 +1206,10 @@ impl Studio {
         let s = &self.now.session;
         let mut out = auto::list(s, owner);
         let voice = auto::Place::ALL.map(Param::Voice);
-        out.extend(
-            voice
-                .into_iter()
-                .filter(|p| auto::info(s, owner, p).is_some()),
-        );
+        let way = self.sway_way();
+        out.extend(voice.into_iter().map(|p| p.under(way)));
+        out.retain(|p| auto::info(s, owner, p).is_some());
+        let mut out: Vec<Param> = out.iter().filter_map(|p| p.past(way).cloned()).collect();
         out.retain(|p| self.sway_refused(owner, p).is_none());
         // Those of the modulator's own device come first.
         if let Some(home) = self.sway_chosen().map(|m| m.home) {
@@ -1228,7 +1310,8 @@ impl Studio {
                     found.map_or_else(none, |t| t.lane.name.clone())
                 }
             };
-            let moved = param.is_some_and(|i| model::moves(s, owner, &m.address(i)));
+            let moved =
+                param.is_some_and(|i| model::moves_in(s, owner, self.sway_way(), &m.address(i)));
             out.push(tool(card(i, n), label, value, moved));
         }
         let lines = self.sway_lines();
@@ -1340,8 +1423,8 @@ impl Studio {
             let hand = self.armed();
             self.sway_ready(hand)?;
             let base = self.now.clone();
-            let owner = self.sway_owner().context(NO_TRACKS)?;
-            let all = model::all_mut(&mut self.now.session, owner).context(NONE)?;
+            let (owner, way) = (self.sway_owner().context(NO_TRACKS)?, self.sway_way());
+            let all = model::all_mut_in(&mut self.now.session, owner, way).context(NONE)?;
             all.get_mut(id).context(NONE)?.params[param] = v;
             self.commit(base);
             return self.rebuild();
@@ -1395,6 +1478,7 @@ impl Studio {
                     .iter()
                     .position(|t| m.key != 0 && t.lane.routing.id == m.key);
                 let next = cycle(now.map_or(0, |i| i + 1), d, tracks.len() + 1);
+                let way = self.sway_way();
                 self.sway_change(|s, owner| {
                     let key = match next.checked_sub(1) {
                         Some(i) => match routing::track_key(s, i)? {
@@ -1403,7 +1487,7 @@ impl Studio {
                         },
                         None => 0,
                     };
-                    let all = model::all_mut(s, owner).context(NONE)?;
+                    let all = model::all_mut_in(s, owner, way).context(NONE)?;
                     all.get_mut(id).context(NONE)?.key = key;
                     Ok(())
                 })
@@ -1442,6 +1526,7 @@ impl Studio {
         let route = self.sway_route();
         let at = m.routes.iter().position(|r| Some(r.id) == route);
         let owner = self.sway_owner().context(NO_TRACKS)?;
+        let way = self.sway_way();
         if label == "Add route or remove" && d > 0 {
             // The first parameter it does not move yet. Another is chosen next.
             let used: Vec<_> = m.routes.iter().map(|r| r.to.clone()).collect();
@@ -1455,7 +1540,7 @@ impl Studio {
             let output = self.sway_output();
             let mut new = 0;
             self.sway_change(|s, owner| {
-                new = model::assign(s, owner, id, output, &to, 0.25)?;
+                new = model::assign_in(s, owner, way, id, output, &to, 0.25)?;
                 Ok(())
             })?;
             self.sway.route = new;
@@ -1488,14 +1573,15 @@ impl Studio {
                     // On past those that would make a loop.
                     for k in 0..all.len() as i32 {
                         let to = &all[cycle(first, k * d, all.len())];
-                        let label = auto::info(s, owner, to).map(|i| i.label());
-                        let list = model::all_mut(s, owner).context(NONE)?;
+                        let whole = to.clone().under(way);
+                        let label = auto::info(s, owner, &whole).map(|i| i.label());
+                        let list = model::all_mut_in(s, owner, way).context(NONE)?;
                         let old = list.clone();
                         let r = &mut list.get_mut(id).context(NONE)?.routes[at];
                         r.to = to.clone();
                         r.label = label.unwrap_or_default().chars().take(200).collect();
                         if list.valid() {
-                            auto::settle(s, owner, to);
+                            auto::settle(s, owner, &whole);
                             return Ok(());
                         }
                         *list = old;
@@ -1513,7 +1599,7 @@ impl Studio {
                 let hand = self.armed();
                 self.sway_ready(hand)?;
                 let base = self.now.clone();
-                let all = model::all_mut(&mut self.now.session, owner).context(NONE)?;
+                let all = model::all_mut_in(&mut self.now.session, owner, way).context(NONE)?;
                 all.get_mut(id).context(NONE)?.routes[at].amount = (amount * 1000.).round() / 1000.;
                 self.commit(base);
                 self.rebuild()
@@ -1577,7 +1663,10 @@ impl Studio {
         } else if let Some(p) = self.patch_shown() {
             let nodes = p.nodes.iter();
             let all = nodes.flat_map(|n| (0..n.params.len()).map(|k| (n.id, k)));
-            out.extend(all.filter_map(|(n, k)| Some((None, self.patch_address(n, k as u8)?.1))));
+            out.extend(all.filter_map(|(n, k)| {
+                let (o, p) = self.patch_address(n, k as u8)?;
+                Some((None, self.sway_inner(o, &p)?))
+            }));
         } else {
             // What the panel shows lies between its tabs and the row.
             let row = |h: &Hit| matches!(h.action, Sway(p) if !matches!(p, Part::Card(..)));
@@ -1598,7 +1687,7 @@ impl Studio {
             return self.sway.spot.clone();
         }
         let (owner, param) = self.parameter(Tool(self.panel.focus?))?;
-        (Some(owner) == self.sway_owner()).then_some(param)
+        self.sway_inner(owner, &param)
     }
     pub(super) fn sway_key(&mut self, k: Key) -> Result<()> {
         if let Some(why) = self.sway_refusal(k) {
@@ -1615,6 +1704,7 @@ impl Studio {
         match k {
             Key::Assign => {
                 (self.arrange.focus, self.inspector.focus) = (false, false);
+                self.sway.at = self.sway_way();
                 self.sway.assign = !self.sway.assign;
                 self.sway.id = id.unwrap_or(0);
                 if self.sway.assign {
@@ -1688,7 +1778,8 @@ impl Studio {
                 let (id, old) = (m.id, m.kind);
                 let at = Kind::ALL.iter().position(|k| *k == old).unwrap_or(0);
                 let next = Kind::ALL[cycle(at, d, Kind::ALL.len())];
-                self.sway_change(|s, owner| later::retype(s, owner, id, next))?;
+                let way = self.sway_way();
+                self.sway_change(|s, owner| later::retype(s, owner, way, id, next))?;
                 self.sway.id = id;
                 self.status = format!("{}: {}", next.name(), next.about());
             }
@@ -2117,6 +2208,7 @@ fn beside(home: Home, p: &Param) -> bool {
             *effect == id
         }
         (Home::Instrument | Home::Notes(_), p) => p.played(),
+        (Home::Rig, Param::Rig(_) | Param::Edge { .. }) => true,
         (Home::Patch, Param::Node { .. }) => true,
         (Home::Plugin, Param::Plugin { .. }) => true,
         (Home::Player(i), Param::Player { at, .. }) => *at == i,
@@ -2127,15 +2219,29 @@ fn beside(home: Home, p: &Param) -> bool {
         _ => false,
     }
 }
-/// Whether two sessions have the same modulators everywhere.
+/// Whether two sessions with the same tracks and buses have the same modulators
+/// everywhere.
 fn same(a: &Session, b: &Session) -> bool {
-    let tracks = a.tracks.iter().zip(&b.tracks);
+    let mut tracks = (0..a.tracks.len()).map(Owner::Track);
     let buses = a.routing.buses.iter().zip(&b.routing.buses);
     a.globals == b.globals
-        && tracks
-            .map(|(a, b)| (&a.lane.modulation, &b.lane.modulation))
-            .chain(buses.map(|(a, b)| (&a.modulation, &b.modulation)))
-            .all(|(a, b)| a == b)
+        && tracks.all(|o| alike(a, b, o))
+        && buses.into_iter().all(|(a, b)| a.modulation == b.modulation)
+}
+/// Every chain of a track, or only the place of a bus.
+fn ways(s: &Session, owner: Owner) -> Vec<Path> {
+    match owner {
+        Owner::Track(i) => {
+            let t = s.tracks.get(i);
+            t.map_or(vec![], |t| t.lane.walk().iter().map(|x| x.0).collect())
+        }
+        _ => vec![Path::default()],
+    }
+}
+/// Whether an owner has the same modulators in both, in all of its chains.
+fn alike(a: &Session, b: &Session, owner: Owner) -> bool {
+    let of = |s| ways(s, owner).into_iter();
+    of(a).eq(of(b)) && of(a).all(|way| model::all_in(a, owner, way) == model::all_in(b, owner, way))
 }
 /// Whether a modulator listens to this controller, bend or pressure.
 fn hears(m: &Modulator, w: &Wheel) -> bool {

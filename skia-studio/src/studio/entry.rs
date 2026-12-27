@@ -39,6 +39,8 @@ pub enum What {
     MoreFolder,
     /// Who is named in new presets.
     Creator,
+    /// Name of a device, by the way to its chain.
+    Device(session::rig::Way, nest::tree::Item),
 }
 pub struct Entry {
     pub what: What,
@@ -180,6 +182,7 @@ impl Studio {
             What::LibraryFolder => self.library_choose(text),
             What::MoreFolder => self.folder_add(text),
             What::Creator => self.creator_set(text),
+            What::Device(way, item) => self.nest_name(*way, *item, text),
         }
     }
 

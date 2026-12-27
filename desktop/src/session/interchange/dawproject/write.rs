@@ -516,6 +516,7 @@ impl<'a> Export<'a> {
         lane.modulation = Default::default();
         lane.sound = Default::default();
         lane.plugin = None;
+        lane.rig = None;
         lane.players.clear();
         let (mut ops, mut hidden, mut feel) = (vec![], vec![], vec![]);
         if let Ok(seq) = t.sequence() {

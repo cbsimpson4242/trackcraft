@@ -21,6 +21,8 @@ pub enum Scope {
     KeyHere,
     /// Tracks whose notes lie behind those of the piano roll.
     Ghosts,
+    /// Devices and containers that can be put into a chain.
+    Devices,
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -35,6 +37,7 @@ impl Scope {
             Self::Flags => "Markers   •   Enter moves the playhead there",
             Self::Keys => "Key at the playhead   •   Type a root and a scale, like D Dorian",
             Self::KeyHere => "Key from the playhead on   •   Type a root and a scale",
+            Self::Devices => "Devices and containers   •   Enter adds one",
             Self::Ghosts => "Tracks behind the notes   •   Enter shows or hides one",
         }
     }
@@ -156,6 +159,7 @@ impl Studio {
                 s.cues.iter().enumerate().map(line).collect()
             }
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entries(scope, why),
+            Scope::Devices => self.nest_entries(why),
         }
     }
     /// The row to begin on.
@@ -172,6 +176,7 @@ impl Studio {
                 here.unwrap_or(0)
             }
             Scope::Keys | Scope::KeyHere => self.note_entry_start(),
+            Scope::Devices => self.nest_start(),
             _ => 0,
         }
     }
@@ -224,6 +229,7 @@ impl Studio {
                 self.flag_go(&f)
             }
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entry_run(scope, n),
+            Scope::Devices => self.nest_run(n),
         }
     }
 }

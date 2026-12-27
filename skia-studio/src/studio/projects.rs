@@ -293,6 +293,7 @@ impl Studio {
         self.wave.rest();
         self.viewer.rest();
         self.patch.rest();
+        self.nest.rest();
         self.desk = Default::default();
         for t in &self.now.session.tracks {
             t.rest();

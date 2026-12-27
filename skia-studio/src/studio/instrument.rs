@@ -153,10 +153,13 @@ struct Job {
     worker: JoinHandle<Result<sampler::Done>>,
     target: Target,
     track: usize,
+    way: session::rig::Way,
 }
 #[derive(Default)]
 pub(in crate::studio) struct Editor {
     open: bool,
+    /// The page of an instrument container is in front instead.
+    rack: bool,
     page: usize,
     pub pad: usize,
     pub zone: usize,
@@ -175,7 +178,13 @@ pub(in crate::studio) struct Editor {
 }
 impl Editor {
     pub fn close(&mut self) {
-        self.open = false;
+        (self.open, self.rack) = (false, false);
+    }
+    pub fn rack(&self) -> bool {
+        self.rack
+    }
+    pub fn show_rack(&mut self) {
+        (self.open, self.rack) = (false, true);
     }
     pub fn loading(&self) -> bool {
         self.job.is_some() || !self.waiting.is_empty()
@@ -310,15 +319,14 @@ fn shifted(value: u8, d: i32, low: u8, high: u8) -> u8 {
 impl Studio {
     pub fn open_instrument(&mut self) -> Result<()> {
         ensure!(!self.midi_recording(), "Stop MIDI recording first");
-        let t = self.now.session.tracks.get(self.now.track);
-        let seq = t.context("Select a track first")?.sequence();
+        let seq = self.own_sequence().map(|s| s.0);
         ensure!(
             seq.is_ok_and(|s| s.patch.is_some()),
             "Choose an instrument from the collection on F4 first"
         );
         self.action(Action::Tab(Tab::Tools(3)))?;
         self.midi.expression = false;
-        self.midi.inst.open = true;
+        (self.midi.inst.open, self.midi.inst.rack) = (true, false);
         self.status =
             "Instrument   •   Page changes section   •   Ctrl makes small steps   •   F4 closes"
                 .into();
@@ -331,7 +339,7 @@ impl Studio {
             return None;
         }
         let t = self.now.session.tracks.get(self.now.track)?;
-        let patch = t.lane.sequence.as_ref()?.patch.as_deref()?;
+        let patch = self.lane()?.sequence.as_ref()?.patch.as_deref()?;
         // While something is dragged, its picture is ahead of the project.
         let ahead = e.more.preview.as_deref();
         let patch = ahead.filter(|p| p.kind == patch.kind).unwrap_or(patch);
@@ -638,16 +646,9 @@ impl Studio {
         status: &str,
         change: impl FnOnce(&mut Sequence, &mut Bank) -> Result<()>,
     ) -> Result<()> {
-        let t = &self.now.session.tracks[self.now.track];
-        let before = t.sequence()?;
-        let (mut seq, mut bank) = (before.clone(), t.bank.clone());
-        change(&mut seq, &mut bank)?;
-        if seq == before && bank.len() == t.bank.len() {
-            self.status = "Nothing to change".into();
-            return Ok(());
+        if self.own_edit(status, change)? {
+            self.midi_arm();
         }
-        self.midi_apply(status, |s, i| s.reinstrument(i, seq, bank))?;
-        self.midi_arm();
         Ok(())
     }
     fn patch_edit(
@@ -704,7 +705,7 @@ impl Studio {
     /// The next instrument of the track. Notes stay as they are.
     pub(super) fn inst_next(&mut self, d: i32) -> Result<()> {
         let t = &self.now.session.tracks[self.now.track];
-        let seq = t.sequence()?;
+        let seq = self.own_sequence()?.0;
         let all = Self::inst_kinds(&seq);
         let own = (seq.instrument, seq.patch.as_ref().map(|p| p.kind));
         let now = all.iter().position(|k| *k == own).unwrap_or(0);
@@ -751,14 +752,13 @@ impl Studio {
         Ok(())
     }
     fn sampler_empty(&self) -> bool {
-        let t = &self.now.session.tracks[self.now.track];
-        let patch = t.lane.sequence.as_ref().and_then(|s| s.patch.as_ref());
+        let seq = self.lane().and_then(|l| l.sequence.as_ref());
+        let patch = seq.and_then(|s| s.patch.as_ref());
         patch.is_some_and(|p| p.zones.is_empty())
     }
     /// Another factory sound of the same instrument. Samples stay.
     pub(in crate::studio) fn inst_preset(&mut self, d: i32) -> Result<()> {
-        let t = &self.now.session.tracks[self.now.track];
-        let seq = t.lane.sequence.as_ref();
+        let seq = self.lane().and_then(|l| l.sequence.as_ref());
         let patch = seq.and_then(|s| s.patch.as_deref());
         let patch = patch.context("Choose an instrument from the collection first")?;
         let all = factory(patch.kind);
@@ -877,15 +877,13 @@ impl Studio {
                     15 => Place::Pan,
                     _ => return None,
                 };
-                let lane = &self.now.session.tracks.get(self.now.track)?.lane;
-                return auto::zone_param(lane, s.zone, place);
+                let zone = auto::zone_param(self.lane()?, s.zone, place);
+                return zone.map(|p| self.on_track(p));
             }
             _ => return None,
         };
-        Some(Param::Patch {
-            kind,
-            id: kind.layout().id(place),
-        })
+        let id = kind.layout().id(place);
+        Some(self.on_track(Param::Patch { kind, id }))
     }
     fn inst_param(&mut self, i: usize, k: usize, d: i32, fine: bool) -> Result<()> {
         let mut said = String::new();
@@ -1085,7 +1083,7 @@ impl Studio {
     }
     fn inst_presets(&mut self, i: usize, d: i32, dir: &Path) -> Result<()> {
         let s = self.inst().context("Control changed")?;
-        let (patch, bank) = (s.patch.clone(), s.bank.clone());
+        let patch = s.patch.clone();
         let all = factory(patch.kind);
         let slot = self.midi.inst.slot % SLOTS;
         if i == 2 {
@@ -1105,11 +1103,13 @@ impl Studio {
                     "" => patch.kind.name().to_string(),
                     name => name.into(),
                 };
-                let content = slots::of_voice(patch, bank);
+                let content = slots::of_voice(patch, self.own_sequence()?.1);
                 self.slot_save(Shelf::Instrument, slot, &name, &content)?;
             }
             1 => {
-                store(dir, slot, &patch, &bank)?;
+                let (seq, bank) = self.own_sequence()?;
+                let own = seq.patch.context("Choose an instrument")?;
+                store(dir, slot, &own, &bank)?;
                 self.status = "Saved in ~/Music/TrackCraft/Skia/Instruments".into();
             }
             2 => {
@@ -1211,12 +1211,13 @@ impl Studio {
         Ok(true)
     }
     pub(in crate::studio) fn inst_kind(&self) -> Option<Kind> {
-        let t = self.now.session.tracks.get(self.now.track)?;
-        t.lane.sequence.as_ref()?.patch.as_ref().map(|p| p.kind)
+        let patch = &self.lane()?.sequence.as_ref()?.patch;
+        patch.as_ref().map(|p| p.kind)
     }
     /// Begin to read what waits: all samples for zones at once, and those for
     /// pads one by one.
     fn inst_start(&mut self) {
+        let way = self.way();
         let e = &mut self.midi.inst;
         if e.job.is_some() || e.waiting.is_empty() {
             return;
@@ -1232,6 +1233,7 @@ impl Studio {
             worker: std::thread::spawn(move || sampler::load(&files, target, 0)),
             target,
             track: self.now.track,
+            way,
         });
     }
     pub(super) fn inst_tick(&mut self) -> Result<()> {
@@ -1258,6 +1260,7 @@ impl Studio {
                 if job.target == Target::Sound {
                     self.now.track = job.track.min(self.now.session.tracks.len() - 1);
                     self.now.clip = 0;
+                    self.walk_to(job.way);
                     ensure!(
                         self.inst_kind() == Some(Kind::Sampler),
                         "The instrument changed while samples were loading"
@@ -1272,7 +1275,8 @@ impl Studio {
         };
         let kind = |a: &Self| {
             let t = a.now.session.tracks.get(job.track)?;
-            t.lane.sequence.as_ref()?.patch.as_ref().map(|p| p.kind)
+            let l = t.lane.within(job.way.path())?;
+            l.sequence.as_ref()?.patch.as_ref().map(|p| p.kind)
         };
         let wanted = match job.target {
             Target::Pad(_) => Kind::Drums,
@@ -1284,6 +1288,7 @@ impl Studio {
         );
         self.now.track = job.track;
         self.now.clip = 0;
+        self.walk_to(job.way);
         let count = loaded.len();
         self.midi.inst.last = None;
         match job.target {

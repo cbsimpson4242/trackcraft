@@ -5,7 +5,7 @@ use crate::{
         arrange, browser, clip,
         commands::Desk,
         controls::Sheet,
-        device, envelope, help, inspector, launch, layout, mixer, modulation, patch, piano,
+        device, envelope, help, inspector, launch, layout, mixer, modulation, nest, patch, piano,
         projects,
         roll::{self, Part},
         sampler,
@@ -43,6 +43,7 @@ pub enum Action {
     Device(device::Part),   // sound devices
     Patch(patch::Part),     // patch canvas
     Sway(modulation::Part), // modulators
+    Nest(nest::Part),       // the list of all devices, and layers of containers
     Curve,
     /// The automation page around the graph.
     Auto(envelope::Part),

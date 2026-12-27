@@ -11,7 +11,7 @@ use crate::{
         automation::{Line, Owner, Param, Scene, Visit},
         routing, Graph, Playback, Source, Update,
     },
-    session::{Section, Session},
+    session::{rig::Way, Section, Session},
 };
 use std::sync::Arc;
 use trackcraft_native::mixer::BlockMixer;
@@ -20,6 +20,7 @@ impl Source {
     /// Tie everything that reads a parameter of this track to its modulators.
     /// `strip` reaches the lines of its mixer strip.
     fn tie(&mut self, strip: &mut dyn FnMut(Visit)) {
+        self.tie_inner();
         let Some(mut m) = self.modulation.take() else {
             return;
         };
@@ -40,10 +41,23 @@ impl Source {
             self.synth.overhear(*node, ear);
         }
         self.modulation = Some(m);
-        self.tie_again();
+        self.tie_own();
     }
     /// The same after a part of the track was replaced by another one.
     pub(in crate::audio) fn tie_again(&mut self) {
+        self.tie_own();
+        self.inner().for_each(|c| c.source.tie_again());
+    }
+    fn tie_inner(&mut self) {
+        for c in self.inner() {
+            let (source, strip) = c.parts();
+            source.tie(&mut |f| strip.visit(f));
+        }
+        self.guests
+            .iter_mut()
+            .for_each(|g| g.source.tie(&mut |_| {}));
+    }
+    fn tie_own(&mut self) {
         let Some(m) = self.modulation.take() else {
             return;
         };
@@ -106,9 +120,12 @@ impl Graph {
         }
         // Tracks tell about their notes where somebody listens to those.
         let mut heard = vec![false; self.sources.len()];
-        let own = self.sources.iter().filter_map(|s| s.modulation.as_ref());
-        own.flat_map(|m| m.eavesdrops())
-            .for_each(|k| heard[k] = true);
+        for s in &mut self.sources {
+            s.all(&mut |s| {
+                let own = s.modulation.iter().flat_map(|m| m.eavesdrops());
+                own.for_each(|k| heard[k] = true);
+            });
+        }
         let router = self.router.iter_mut();
         for m in router.flat_map(|r| r.engines()) {
             m.eavesdrops().for_each(|k| heard[k] = true);
@@ -128,13 +145,17 @@ impl Graph {
             router,
             ..
         } = self;
-        let all = sources.iter_mut().filter_map(|s| s.modulation.as_mut());
+        let mut all = |f: &mut dyn FnMut(&mut Engine)| {
+            for s in sources.iter_mut() {
+                s.all(&mut |s| s.modulation.iter_mut().for_each(|m| f(m)));
+            }
+        };
         match router {
             Some(r) => {
-                all.for_each(|m| m.feed(|k| r.track(k)));
+                all(&mut |m| m.feed(|k| r.track(k)));
                 r.overhear();
             }
-            None => all.for_each(|m| m.feed(|k| stem(mixer, k))),
+            None => all(&mut |m| m.feed(|k| stem(mixer, k))),
         }
         if sources.iter().all(|s| s.mouth.is_none()) {
             return;
@@ -145,6 +166,15 @@ impl Graph {
                 m.learn(|k| sources[k].mouth.as_deref());
                 sources[i].modulation = Some(m);
             }
+            if let Some(mut rig) = sources[i].rig.take() {
+                for c in &mut rig.cells {
+                    c.source.all(&mut |s| {
+                        let own = s.modulation.iter_mut();
+                        own.for_each(|m| m.learn(|k| sources[k].mouth.as_deref()));
+                    });
+                }
+                sources[i].rig = Some(rig);
+            }
         }
         for m in router.iter_mut().flat_map(|r| r.engines()) {
             m.learn(|k| sources[k].mouth.as_deref());
@@ -154,11 +184,14 @@ impl Graph {
         }
     }
     pub(in crate::audio) fn show(&mut self, scope: &Arc<Scope>) {
-        let sources = self
-            .sources
-            .iter_mut()
-            .filter_map(|s| s.modulation.as_mut());
-        sources.for_each(|m| m.show(scope.clone()));
+        for (i, s) in self.sources.iter_mut().enumerate() {
+            s.each(Way::default(), &mut |way, s| {
+                if let Some(m) = &mut s.modulation {
+                    m.seated(way.seat(i));
+                    m.show(scope.clone());
+                }
+            });
+        }
         if let Some(r) = &mut self.router {
             r.engines().for_each(|m| m.show(scope.clone()));
         }
@@ -174,8 +207,9 @@ impl Graph {
         }
         let engine = match owner.host() {
             Owner::Track(i) => {
+                self.copies(i, &mut |s| s.tweak(param, norm));
                 let s = self.sources.get_mut(i);
-                s.and_then(|s| s.modulation.as_mut())
+                return s.into_iter().for_each(|s| s.tweak(param, norm));
             }
             owner => {
                 let r = self.router.as_mut();
@@ -190,9 +224,8 @@ impl Graph {
 impl Graph {
     /// Every reader of a knob of the project.
     pub(in crate::audio) fn knobs(&mut self, f: Visit) {
-        let sources = self.sources.iter_mut();
-        for m in sources.filter_map(|s| s.modulation.as_mut()) {
-            m.knobs(f);
+        for s in &mut self.sources {
+            s.all(&mut |s| s.modulation.iter_mut().for_each(|m| m.knobs(f)));
         }
         if let Some(r) = &mut self.router {
             r.engines().for_each(|m| m.knobs(f));
@@ -216,8 +249,21 @@ impl Playback {
     /// The settings and amounts that lead from the modulators of one session
     /// to those of another, if nothing else about them differs.
     pub fn changes(old: &Session, new: &Session, owner: Owner) -> Option<Vec<(Param, f32)>> {
-        let (a, b) = (super::all(old, owner)?, super::all(new, owner)?);
-        changes(a, b)
+        let Owner::Track(i) = owner else {
+            return changes(super::all(old, owner)?, super::all(new, owner)?);
+        };
+        // Those of its chains as well, from the track in.
+        let (a, b) = (old.tracks.get(i)?, new.tracks.get(i)?);
+        let (a, b) = (a.lane.walk(), b.lane.walk());
+        if !a.iter().map(|x| x.0).eq(b.iter().map(|x| x.0)) {
+            return None;
+        }
+        let mut out = vec![];
+        for ((way, _, a), (.., b)) in a.into_iter().zip(b) {
+            let all = changes(&a.modulation, &b.modulation)?;
+            out.extend(all.into_iter().map(|(p, v)| (p.under(way), v)));
+        }
+        Some(out)
     }
 }
 /// See `Playback::changes`. Settings that decide how a modulator is built are

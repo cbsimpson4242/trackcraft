@@ -852,6 +852,31 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ("Half of the track", &[("Layer", 0.5)]),
             ("Behind the track", &[("Layer", 1.), ("Level", -12.)]),
         ],
+        Kind::TwoWay => &[
+            ("Bass apart", &[("Crossover", 120.)]),
+            ("Steep", &[("Slope", 2.)]),
+            ("Exact sum", &[("Phase", 1.)]),
+        ],
+        Kind::Layers | Kind::Chain | Kind::MidSide | Kind::LeftRight => &[
+            ("Half", &[("Mix", 0.5)]),
+            ("A touch", &[("Mix", 0.2)]),
+            ("Louder", &[("Gain", 6.)]),
+        ],
+        Kind::Selector => &[
+            ("At once", &[("Crossfade", 1.)]),
+            ("Slow change", &[("Crossfade", 500.)]),
+            ("No tails", &[("Tails", 0.)]),
+        ],
+        Kind::Corners => &[
+            ("First corner", &[("X", 0.), ("Y", 0.)]),
+            ("Upper edge", &[("Y", 1.)]),
+            ("Equal power", &[("Blend", 1.)]),
+        ],
+        Kind::Receiver => &[
+            ("Only the other", &[("Mix", 1.)]),
+            ("A little of it", &[("Level", -12.)]),
+            ("Off", &[("Mix", 0.)]),
+        ],
         _ => &[],
     }
 }

@@ -21,7 +21,10 @@ pub(super) fn draws(n: &NoteDevice<'_>) -> bool {
         | Kind::Quantize
         | Kind::NoteMap
         | Kind::Retune
-        | Kind::Delay => true,
+        | Kind::Delay
+        | Kind::Layers
+        | Kind::Selector
+        | Kind::Layer => true,
         _ => false,
     }
 }
@@ -33,6 +36,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, n: &NoteDevice<'_>, w: f32, y
     let left = w - side - 10.;
     cards(d, v, left, y, h);
     let (x, y, h) = (left - 2., y + 8., row_height(v, h).1);
+    if matches!(n.device.kind, Kind::Layers | Kind::Selector | Kind::Layer) {
+        return nest::mixer(d, v, (x, y, side, h), hue(v, v.selected));
+    }
     screen(d, x, y, side, h);
     d.bold(x + 10., y + 13., 11., title(n), TEXT);
     if n.part.is_some() {

@@ -503,7 +503,11 @@ pub(super) fn hit(d: &mut Draw<'_>, s: &Shown<'_>, area: Area, c: u32) {
 
 /// A strip for every pad of the bank on show.
 pub(super) fn mixer(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, area: Area, c: u32) {
-    let (x, y, w, h) = area;
+    let (x, y, mut w, h) = area;
+    // Beside the strips is what plays the chosen pad.
+    let list = (w * 0.24).clamp(150., 250.);
+    w -= list + 6.;
+    super::nest::pad(d, v, s.pad, (x + w + 6., y, list, h), c);
     screen(d, x, y, w, h);
     let first = s.pad / BANK * BANK;
     let (sx, sy) = (x + 6., y + 6.);
@@ -518,7 +522,9 @@ pub(super) fn mixer(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, area: Area, c
         let px = sx + i as f32 * sw;
         let at = |k: usize| s.patch.at(pad_place(pad, k));
         let part = |f: Fader| act(Part::Strip(pad as u8, f));
-        let name = s.patch.pad_name(pad);
+        let chain = v.studio.pad_chain_name(pad);
+        let chained = chain.is_some();
+        let name = chain.or(s.patch.pad_name(pad));
         let on = pad == s.pad;
         let (cx, cw) = (px + 2., sw - 4.);
         let rim = if on { TEXT } else { EDGE };
@@ -528,6 +534,10 @@ pub(super) fn mixer(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, area: Area, c
         let label = fit(d, name.as_deref().unwrap_or("-"), 9., cw - 6.);
         d.center(cx + cw / 2., sy + 9., 9., &label, mix(ink, HOT, heat(v, a)));
         d.hit(a, cx, sy, cw, 17.);
+        if chained {
+            // A chain plays it.
+            d.rect(cx + 3., sy + 16., cw - 6., 1.5, 0., c);
+        }
         // Pan above, level below, then both buttons.
         let pan = at(8) / 100.;
         let (bar, by) = (cw - 10., sy + 23.);

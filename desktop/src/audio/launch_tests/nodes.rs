@@ -78,7 +78,8 @@ fn any_performance_on_patches_prints_what_was_heard() -> Result<()> {
             });
             if k % 4 == 3 {
                 // The patch is edited meanwhile, which nobody should hear.
-                rig.graph.patch(0, patching::Change::of(&s, 0)?);
+                rig.graph
+                    .patch(0, Way::default(), patching::Change::of(&s, 0)?);
             }
         }
         rig.run(at + 100_000)?;

@@ -45,6 +45,8 @@ mod launcher;
 mod mixer;
 #[path = "workspace/modulation.rs"]
 mod modulation;
+#[path = "workspace/nest.rs"]
+mod nest;
 #[path = "workspace/notefx.rs"]
 mod notefx;
 #[path = "workspace/notetools.rs"]
@@ -1767,6 +1769,9 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
             if let Some(n) = v.note.as_ref().filter(|n| notefx::draws(n)) {
                 return notefx::draw(d, v, n, w, y, h);
             }
+            if v.studio.container_open() {
+                return nest::container(d, v, w, y, h);
+            }
             if let Some(s) = &v.instrument {
                 return instrument::draw(d, v, s, w, y, h);
             }
@@ -1945,7 +1950,9 @@ fn devices(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         empty(d, w, y, h, "No track to shape yet", START);
         return;
     }
-    device::row(d, v, w, y, h);
+    let list = nest::width(w);
+    nest::panel(d, v, list, y, h);
+    device::row(d, v, list, w, y, h);
 }
 #[allow(clippy::too_many_arguments)]
 fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32, w: f32, h: f32) {
@@ -2308,6 +2315,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Cell(i) => instrument::describe(v, i),
         Action::Sampler(part) => sampler::describe(v, part),
         Action::Device(part) => device::describe(v, part),
+        Action::Nest(part) => v.studio.nest_about(part),
         Action::Patch(part) => patch::describe(v, part),
         Action::Sway(part) => modulation::describe(v, part),
         Action::Wave(part) => audio::describe(v, part),

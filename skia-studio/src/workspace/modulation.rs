@@ -6,6 +6,7 @@ use crate::{
     studio::{
         mixer::Part as Lane,
         modulation::{forecast, hue, Chip, Mark, Part, Way, STRIP},
+        nest::{page::Knob, Part as Nested},
         sampler::{Fader, Part as Picture},
     },
 };
@@ -488,20 +489,20 @@ pub(super) fn page_marks(d: &mut Draw<'_>, v: &View<'_>, first: usize) {
                 bar_marks(d, &m, v.playing, h.x + 4., h.y + h.h - 1., h.w - 8.);
             }
             Action::Mute(_) | Action::Strip(Lane::Mute(_)) => {}
-            // The same on the strip of a pad, as it is laid out in `mixer`.
-            Action::Sampler(Picture::Strip(_, part)) => match part {
-                Fader::Level => {
-                    let x = h.x + h.w - 8.;
-                    fader_marks(d, &m, v.playing, x, h.y + 4., h.h - 8.)
+            // The same on the strip of a pad or a layer, as `mixer` lays it out.
+            Action::Sampler(Picture::Strip(_, Fader::Level))
+            | Action::Nest(Nested::Strip(_, Knob::Level)) => {
+                let x = h.x + h.w - 8.;
+                fader_marks(d, &m, v.playing, x, h.y + 4., h.h - 8.)
+            }
+            Action::Sampler(Picture::Strip(_, Fader::Pan))
+            | Action::Nest(Nested::Strip(_, Knob::Pan)) => {
+                if let Some(c) = m.open {
+                    d.rect(h.x + 4., h.y + h.h, h.w - 8., 1., 0., mix(WELL, c, 0.65));
                 }
-                Fader::Pan => {
-                    if let Some(c) = m.open {
-                        d.rect(h.x + 4., h.y + h.h, h.w - 8., 1., 0., mix(WELL, c, 0.65));
-                    }
-                    bar_marks(d, &m, v.playing, h.x + 4., h.y + h.h - 1., h.w - 8.);
-                }
-                _ => {}
-            },
+                bar_marks(d, &m, v.playing, h.x + 4., h.y + h.h - 1., h.w - 8.);
+            }
+            Action::Sampler(Picture::Strip(..)) | Action::Nest(Nested::Strip(..)) => {}
             _ => {
                 if let Some(c) = m.open {
                     let c = mix(WELL, c, 0.8);

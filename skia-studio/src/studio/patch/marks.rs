@@ -701,18 +701,17 @@ impl Canvas {
 // ---------------------------------------------------------------- project
 
 /// The patch of a track that a canvas shows.
-pub fn shown_of(t: &session::Track, home: Home) -> &Patch {
-    of(t, home).map_or(&t.lane.modular, Program::patch)
+pub fn shown_of(l: &session::Lane, home: Home) -> &Patch {
+    of(l, home).map_or(&l.modular, Program::patch)
 }
-fn of(t: &session::Track, home: Home) -> Option<&Program> {
+fn of(l: &session::Lane, home: Home) -> Option<&Program> {
     let Home::Notes(k) = home else { return None };
-    t.lane.sequence.as_ref()?.fx.0.get(k)?.patch.as_ref()
+    l.sequence.as_ref()?.fx.get(k)?.patch.as_ref()
 }
 impl Studio {
     /// Whose patch the canvas shows, as far as it is still there.
     pub(in crate::studio) fn patch_home(&self) -> Home {
-        let t = self.now.session.tracks.get(self.now.track);
-        match t.and_then(|t| of(t, self.patch.home)) {
+        match self.lane().and_then(|l| of(l, self.patch.home)) {
             Some(_) => self.patch.home,
             None => Home::Track,
         }
@@ -720,14 +719,17 @@ impl Studio {
     /// From the track's patch to its note patches and back. The first time one
     /// is added.
     pub(super) fn patch_go(&mut self) -> Result<()> {
-        let t = self.now.session.tracks.get(self.now.track);
-        let seq = t.context("Select a track first")?.lane.sequence.as_ref();
-        let chain = seq.map(|s| s.fx.0.clone());
+        let seq = self
+            .lane()
+            .context("Select a track first")?
+            .sequence
+            .as_ref();
+        let chain = seq.map(|s| s.fx.clone()).unwrap_or_default();
         let from = match self.patch_home() {
             Home::Track => 0,
             Home::Notes(k) => k + 1,
         };
-        let all = chain.unwrap_or_default();
+        let all = chain.all();
         let next = (from..all.len()).find(|k| all[*k].patch.is_some());
         match next {
             Some(k) => self.patch_show(Home::Notes(k)),
@@ -764,7 +766,7 @@ impl Studio {
     pub(super) fn patch_notes(&mut self, k: usize, label: &str, next: Patch) -> Result<()> {
         let program = Program::new(next)?;
         self.midi_fx(label, |c| {
-            if let Some(d) = c.0.get_mut(k) {
+            if let Some(d) = c.get_mut(k) {
                 d.patch = Some(program);
             }
         })

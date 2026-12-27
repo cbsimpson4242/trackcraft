@@ -465,7 +465,7 @@ fn an_audio_file_becomes_an_impulse_and_stays_with_the_project() -> Result<()> {
     draw(&mut a, 1440., 900.)?;
     a.adjust(labelled(&a, "Impulse file"), -1)?;
     assert!(module(&a).impulse.is_none());
-    a.viewer.wanted = Some((Place::Track(0), module(&a).id));
+    a.viewer.wanted = Some((Place::Track(0), Default::default(), module(&a).id));
     a.browse(dir.path().to_owned())?;
     a.refresh_tools(900.);
     let row = a
@@ -573,6 +573,10 @@ fn buses_have_the_same_pages_as_tracks() -> Result<()> {
     a.action(Action::Tab(Tab::Devices))?;
     draw(&mut a, 1440., 900.)?;
     assert_eq!(a.viewer.shown[0].module.kind, Kind::Gain);
+    // The list of devices takes some of the room for the cards.
+    let (x, y) = middle(find(&a, Device(Part::Scroll(1))));
+    a.press(x, y)?;
+    draw(&mut a, 1440., 900.)?;
     let open = find(&a, Device(Part::Open(0)));
     a.press(open.x + open.w / 2., open.y + 60.)?;
     assert_eq!(a.sound_place(), Place::Track(0));

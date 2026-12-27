@@ -15,7 +15,7 @@ use super::{
     automation::{self, Owner, Param, Scale},
     sound::{lin, log, pick, Spec, Unit},
 };
-use crate::session::{control::Book, notefx, Lane, Session};
+use crate::session::{control::Book, notefx, rig::Way, Lane, Session};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -487,6 +487,8 @@ pub enum Home {
     Module(u16),
     /// A filter, drive or delay of the older device chain.
     Insert(u16),
+    /// The container that plays the track's notes.
+    Rig,
 }
 
 /// One way from a modulator to a parameter.
@@ -1232,6 +1234,28 @@ pub fn all(s: &Session, owner: Owner) -> Option<&Modulators> {
         Owner::Track(i) | Owner::Clip(i, _) => s.tracks.get(i).map(|t| &t.lane.modulation),
     }
 }
+/// The same in a chain of the track's instrument container.
+pub fn all_in(s: &Session, owner: Owner, way: Way) -> Option<&Modulators> {
+    if way == Way::default() {
+        return all(s, owner);
+    }
+    lane_in(s, owner, way).map(|l| &l.modulation)
+}
+fn lane_in(s: &Session, owner: Owner, way: Way) -> Option<&Lane> {
+    let Owner::Track(i) = owner.host() else {
+        return None;
+    };
+    s.tracks.get(i)?.lane.within(way.path())
+}
+pub fn all_mut_in(s: &mut Session, owner: Owner, way: Way) -> Option<&mut Modulators> {
+    match owner.host() {
+        Owner::Track(i) if way != Way::default() => {
+            let l = s.tracks.get_mut(i)?.lane.within_mut(way.path());
+            l.map(|l| &mut l.modulation)
+        }
+        _ => all_mut(s, owner),
+    }
+}
 pub fn all_mut(s: &mut Session, owner: Owner) -> Option<&mut Modulators> {
     match owner.host() {
         Owner::Bus(id) => {
@@ -1246,31 +1270,37 @@ pub fn all_mut(s: &mut Session, owner: Owner) -> Option<&mut Modulators> {
 pub(crate) fn listened(s: &Session, id: u16) -> bool {
     use super::modular::Kind::Sidechain;
     let notes = |l: &Lane| {
-        let mut all = l.sequence.iter().flat_map(|q| &q.fx.0);
+        let mut all = l.sequence.iter().flat_map(|q| q.fx.all());
         all.any(|d| notefx::source(d) == Some(id))
     };
     let patch = |l: &Lane| {
         let mut all = l.modular.nodes.iter().filter(|n| n.kind == Sidechain);
         all.any(|n| n.params.first() == Some(&f32::from(id)))
     };
-    if s.tracks.iter().any(|t| notes(&t.lane) || patch(&t.lane)) {
+    let mut lanes = s.tracks.iter().flat_map(|t| t.lane.lanes());
+    if lanes.any(|l| notes(l) || patch(l)) {
         return true;
     }
-    let tracks = s.tracks.iter().map(|t| &t.lane.modulation);
+    modulators(s).any(|m| m.key == id)
+}
+/// Those of every track, chain and bus.
+fn modulators(s: &Session) -> impl Iterator<Item = &Modulator> {
+    let lanes = s.tracks.iter().flat_map(|t| t.lane.lanes());
     let buses = s.routing.buses.iter().map(|b| &b.modulation);
-    let mut all = tracks.chain(buses).flat_map(|m| &m.list);
-    all.any(|m| m.key == id)
+    let all = lanes.map(|l| &l.modulation).chain(buses);
+    all.flat_map(|m| &m.list)
 }
 /// Whether a modulator anywhere follows the notes of this track.
 pub(super) fn overheard(s: &Session, id: u16) -> bool {
-    let tracks = s.tracks.iter().map(|t| &t.lane.modulation);
-    let buses = s.routing.buses.iter().map(|b| &b.modulation);
-    let mut all = tracks.chain(buses).flat_map(|m| &m.list);
-    id != 0 && all.any(|m| m.on && m.kind == Kind::Cue && m.key == id)
+    id != 0 && modulators(s).any(|m| m.on && m.kind == Kind::Cue && m.key == id)
 }
 
 /// Every device that can hold modulators, in signal order, with its name.
 pub fn homes(s: &Session, owner: Owner) -> Vec<(Home, String)> {
+    homes_in(s, owner, Way::default())
+}
+/// The same in a chain of the track's instrument container.
+pub fn homes_in(s: &Session, owner: Owner, way: Way) -> Vec<(Home, String)> {
     let named = |word: &str, at: usize, name: &str| format!("{word} {} {name}", at + 1);
     let modules = |word: &str, p: &super::sound::Patch| {
         (0..p.len())
@@ -1291,16 +1321,20 @@ pub fn homes(s: &Session, owner: Owner) -> Vec<(Home, String)> {
             out.push((Home::Track, name.into()));
             out.extend(modules("Effect", &b.effects));
         }
-        Owner::Track(i) | Owner::Clip(i, _) => {
-            let Some(l) = s.tracks.get(i).map(|t| &t.lane) else {
+        Owner::Track(_) | Owner::Clip(..) => {
+            let Some(l) = lane_in(s, owner, way) else {
                 return out;
             };
-            out.push((Home::Track, "Track".into()));
+            let top = way == Way::default();
+            out.push((Home::Track, if top { "Track" } else { "Layer" }.into()));
             if let Some(seq) = &l.sequence {
                 let ids = automation::note_ids(l);
-                for (i, (d, id)) in seq.fx.0.iter().zip(ids).enumerate() {
-                    out.push((Home::Notes(id), named("Notes", i, d.kind.name())));
+                for (i, (d, id)) in seq.fx.all().iter().zip(ids).enumerate() {
+                    out.push((Home::Notes(id), named("Notes", i, d.title())));
                 }
+            }
+            if let Some(r) = &l.rig {
+                out.push((Home::Rig, r.title().into()));
             }
             for (i, p) in l.players.iter().enumerate() {
                 let name = named("Notes plug-in", i, &p.plugin.name());
@@ -1332,22 +1366,26 @@ pub fn homes(s: &Session, owner: Owner) -> Vec<(Home, String)> {
 fn plays(l: &Lane) -> bool {
     let printed = l.has_appended_audio || l.effect_print.is_some();
     let hosted = l.plugin.as_ref().is_some_and(|p| p.instrument()) && !l.bypass;
-    (l.sequence.is_some() || !l.notes.is_empty()) && !printed && !hosted
+    (l.sequence.is_some() || !l.notes.is_empty()) && !printed && !hosted && l.rigged().is_none()
 }
 /// Store the identity of a device, so that a modulator can call it home.
 pub fn settle(s: &mut Session, owner: Owner, home: Home) {
+    settle_in(s, owner, Way::default(), home);
+}
+pub fn settle_in(s: &mut Session, owner: Owner, way: Way, home: Home) {
     let Owner::Track(i) = owner.host() else {
         return;
     };
-    let Some(t) = s.tracks.get_mut(i) else {
+    let t = s.tracks.get_mut(i);
+    let Some(l) = t.and_then(|t| t.lane.within_mut(way.path())) else {
         return;
     };
     match home {
-        Home::Notes(_) => automation::settle_notes(&mut t.lane),
+        Home::Notes(_) => automation::settle_notes(l),
         Home::Insert(device) => {
-            let ids: Vec<u16> = automation::devices(&t.lane).map(|d| d.0).collect();
+            let ids: Vec<u16> = automation::devices(l).map(|d| d.0).collect();
             if ids.contains(&device) {
-                for (d, id) in t.lane.chain.iter_mut().zip(ids) {
+                for (d, id) in l.chain.iter_mut().zip(ids) {
                     d.id = id;
                 }
             }
@@ -1363,6 +1401,7 @@ pub(crate) fn stands(l: &Lane, home: Home) -> bool {
         Home::Patch => !l.modular.nodes.is_empty(),
         Home::Plugin => l.plugin.is_some(),
         Home::Player(at) => l.players.len() > at.into(),
+        Home::Rig => l.rig.is_some(),
         Home::Module(id) => l.sound.index_of(id).is_some(),
         Home::Insert(id) => automation::devices(l).any(|d| d.0 == id),
         Home::Notes(id) => id != 0 && automation::note_ids(l).contains(&id),
@@ -1392,7 +1431,22 @@ pub(super) fn reached(l: &Lane) -> impl Iterator<Item = &Param> {
 }
 /// Whether modulation moves a parameter now.
 pub fn moves(s: &Session, owner: Owner, param: &Param) -> bool {
-    all(s, owner).is_some_and(|all| {
+    // Those of the track, and of every chain on the way to it.
+    let mut level = Some((Way::default(), param));
+    while let Some((way, p)) = level {
+        if moves_in(s, owner, way, p) {
+            return true;
+        }
+        level = match p {
+            Param::Within { cell, param } => Some((way.then(*cell), &**param)),
+            _ => None,
+        };
+    }
+    false
+}
+/// Whether the modulators of one chain do.
+pub fn moves_in(s: &Session, owner: Owner, way: Way, param: &Param) -> bool {
+    all_in(s, owner, way).is_some_and(|all| {
         let mut routes = all.reaching(param);
         routes.any(|(m, r)| m.on && r.on)
     })
@@ -1473,17 +1527,30 @@ pub fn assign(
     to: &Param,
     amount: f32,
 ) -> Result<u16> {
-    let info = automation::info(s, owner, to).context("This control cannot be modulated")?;
-    if let Some(why) = refusal(s, owner, to) {
+    assign_in(s, owner, Way::default(), id, output, to, amount)
+}
+/// The same for one in a chain, whose routes name what is in that chain.
+pub fn assign_in(
+    s: &mut Session,
+    owner: Owner,
+    way: Way,
+    id: u16,
+    output: u8,
+    to: &Param,
+    amount: f32,
+) -> Result<u16> {
+    let whole = to.clone().under(way);
+    let info = automation::info(s, owner, &whole).context("This control cannot be modulated")?;
+    if let Some(why) = refusal(s, owner, &whole) {
         anyhow::bail!(why);
     }
-    automation::settle(s, owner, to);
-    let all = all_mut(s, owner).context("Choose a track or bus")?;
+    automation::settle(s, owner, &whole);
+    let all = all_mut_in(s, owner, way).context("Choose a track or bus")?;
     all.connect(id, output, to.clone(), amount, info.label())
 }
 /// Why modulators cannot move a parameter.
 pub fn refusal(s: &Session, owner: Owner, to: &Param) -> Option<&'static str> {
-    if matches!(to, Param::Voice(_)) {
+    if matches!(to.inmost(), Param::Voice(_)) {
         return None;
     }
     automation::fixed(s, owner, to)
@@ -1491,5 +1558,5 @@ pub fn refusal(s: &Session, owner: Owner, to: &Param) -> Option<&'static str> {
 /// Whether every note of the track's own instrument gets its own movement of
 /// this parameter, when a modulator that follows notes is on it.
 pub fn per_voice(to: &Param) -> bool {
-    voices::Seat::of(to).is_some()
+    voices::Seat::of(to.inmost()).is_some()
 }

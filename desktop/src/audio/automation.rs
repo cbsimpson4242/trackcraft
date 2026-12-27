@@ -24,7 +24,7 @@
 use super::{
     instruments, modular,
     modulation::{self, run::Sway},
-    plugins, routing, sound, BLOCK,
+    plugins, rig, routing, sound, BLOCK,
 };
 use crate::session::{
     launcher::{Lap, Motion},
@@ -349,6 +349,20 @@ pub enum Param {
     Voice(Place),
     /// A knob of the project, by number.
     Global(u8),
+    /// Something in a chain of the track's instrument container, by the lasting
+    /// address of the chain.
+    Within {
+        cell: u16,
+        param: Box<Param>,
+    },
+    /// A setting of the container itself.
+    Rig(u8),
+    /// Which keys and velocities one of its chains answers to. See
+    /// `session::rig::EDGES`.
+    Edge {
+        cell: u16,
+        edge: u8,
+    },
 }
 impl Param {
     /// Belongs to the mixer strip, after a bounce's tap.
@@ -370,6 +384,28 @@ impl Param {
             self,
             Param::Instrument(_) | Param::Patch { .. } | Param::Zone { .. } | Param::Voice(_)
         )
+    }
+    /// The same setting in the chain at the end of a way.
+    pub fn under(self, way: crate::session::rig::Way) -> Self {
+        let cells = way.path().iter().rev();
+        cells.fold(self, |param, &cell| Param::Within {
+            cell,
+            param: Box::new(param),
+        })
+    }
+    /// What it is called in the chain at the end of a way, if it is in there.
+    pub fn past(&self, way: crate::session::rig::Way) -> Option<&Self> {
+        way.path().iter().try_fold(self, |p, id| match p {
+            Param::Within { cell, param } if cell == id => Some(&**param),
+            _ => None,
+        })
+    }
+    /// What is meant at the end of a way through chains.
+    pub fn inmost(&self) -> &Self {
+        match self {
+            Param::Within { param, .. } => param.inmost(),
+            param => param,
+        }
     }
     /// One of the two curves every track has.
     pub fn envelope(&self) -> bool {
@@ -707,9 +743,10 @@ pub fn device_ids(l: &Lane) -> Vec<u16> {
     let used = used.chain(homes);
     identities(l.chain.iter().map(|d| d.id), used)
 }
-/// The note effects of a lane.
-fn effects(l: &Lane) -> &[notefx::Device] {
-    l.sequence.as_ref().map_or(&[], |s| &s.fx.0)
+/// The note effects of a lane, with those in others behind the one that holds
+/// them.
+fn effects(l: &Lane) -> Vec<&notefx::Device> {
+    l.sequence.as_ref().map_or(vec![], |s| s.fx.all())
 }
 /// The identity of every note effect, as `device_ids`. No two are the same.
 pub fn note_ids(l: &Lane) -> Vec<u16> {
@@ -729,8 +766,10 @@ pub fn note_ids(l: &Lane) -> Vec<u16> {
 /// Store them, so that they last.
 pub fn settle_notes(l: &mut Lane) {
     let ids = note_ids(l);
-    let all = l.sequence.iter_mut().flat_map(|s| &mut s.fx.0);
-    all.zip(ids).for_each(|(d, id)| d.id = id);
+    let mut ids = ids.into_iter();
+    if let Some(s) = &mut l.sequence {
+        s.fx.each_mut(&mut |d| d.id = ids.next().unwrap_or(d.id));
+    }
 }
 /// Get a chain from elsewhere ready for a lane: nothing there takes one of its
 /// effects for another one, and pages of remote controls go along.
@@ -744,7 +783,10 @@ pub fn rename_notes(l: &Lane, chain: &mut notefx::Chain) {
         modulation::Home::Notes(id) => Some(id),
         _ => None,
     }));
-    for d in chain.0.iter_mut().filter(|d| d.id != 0) {
+    chain.each_mut(&mut |d| {
+        if d.id == 0 {
+            return;
+        }
         let id = (1..=u16::MAX).find(|id| !used.contains(id)).unwrap_or(0);
         used.push(id);
         d.id = id;
@@ -754,7 +796,7 @@ pub fn rename_notes(l: &Lane, chain: &mut notefx::Chain) {
                 *effect = id;
             }
         }
-    }
+    });
 }
 /// The place of the note effect that an address names.
 fn effect_at(l: &Lane, id: u16) -> Option<usize> {
@@ -762,7 +804,7 @@ fn effect_at(l: &Lane, id: u16) -> Option<usize> {
 }
 /// The address of a setting of a note effect, by position.
 pub fn note_param(l: &Lane, at: usize, param: u16) -> Option<Param> {
-    let d = effects(l).get(at)?;
+    let d = *effects(l).get(at)?;
     d.setting(param)?;
     Some(Param::Notes {
         effect: note_ids(l)[at],
@@ -840,7 +882,10 @@ pub(crate) fn note_dials(l: &Lane) -> Moving {
 pub fn note_ahead(l: &Lane) -> i64 {
     let ids = note_ids(l);
     match modulation::reached(l).any(|p| note_dial(l, &ids, p).is_some()) {
-        true => notefx::Chain(effects(l).to_vec()).wait_with(&note_dials(l)),
+        true => l
+            .sequence
+            .as_ref()
+            .map_or(0, |s| s.fx.wait_with(&note_dials(l))),
         false => 0,
     }
 }
@@ -911,7 +956,7 @@ fn stored(l: &Lane) -> impl Iterator<Item = &Curve> {
 }
 /// Every address that a curve or a modulator of a lane names, so that nothing
 /// new takes the place of what one of them was meant for.
-fn named(l: &Lane) -> impl Iterator<Item = &Param> {
+pub(crate) fn named(l: &Lane) -> impl Iterator<Item = &Param> {
     let routes = l.modulation.list.iter().flat_map(|m| &m.routes);
     stored(l).map(|c| &c.param).chain(routes.map(|r| &r.to))
 }
@@ -921,37 +966,42 @@ pub(crate) fn devices(l: &Lane) -> impl Iterator<Item = (u16, &crate::session::D
 }
 /// Store the identity of the device an address names, so that it lasts.
 pub fn settle(s: &mut Session, owner: Owner, param: &Param) {
-    if let (Owner::Track(i), Param::Zone { zone, .. }) = (owner.host(), param) {
-        let Some(t) = s.tracks.get_mut(i) else {
-            return;
-        };
-        let ids = patch(&t.lane).map(|p| zone_ids(&t.lane, p));
-        let ids = ids.filter(|ids| ids.contains(zone)).unwrap_or_default();
-        let patch = t.lane.sequence.as_mut().and_then(|s| s.patch.as_mut());
-        for (z, id) in patch.into_iter().flat_map(|p| &mut p.zones).zip(ids) {
-            z.id = id;
+    if let Owner::Track(i) = owner.host() {
+        if let Some(t) = s.tracks.get_mut(i) {
+            settle_lane(&mut t.lane, param);
         }
     }
-    let effect = match param {
-        Param::Notes { effect, .. } | Param::NoteNode { effect, .. } => Some(effect),
-        _ => None,
-    };
-    if let (Owner::Track(i), Some(effect)) = (owner.host(), effect) {
-        let lane = s.tracks.get_mut(i).map(|t| &mut t.lane);
-        if let Some(l) = lane.filter(|l| effect_at(l, *effect).is_some()) {
-            settle_notes(l);
-        }
-    }
-    if let (Owner::Track(i), Param::Insert { device, .. }) = (owner.host(), param) {
-        let Some(t) = s.tracks.get_mut(i) else {
-            return;
-        };
-        let ids = device_ids(&t.lane);
-        if ids.contains(device) {
-            for (d, id) in t.lane.chain.iter_mut().zip(ids) {
-                d.id = id;
+}
+fn settle_lane(l: &mut Lane, param: &Param) {
+    match param {
+        Param::Within { cell, param } => {
+            let cell = l.rig.as_mut().and_then(|r| r.cell_mut(*cell));
+            if let Some(c) = cell {
+                settle_lane(&mut c.lane, param);
             }
         }
+        Param::Zone { zone, .. } => {
+            let ids = patch(l).map(|p| zone_ids(l, p));
+            let ids = ids.filter(|ids| ids.contains(zone)).unwrap_or_default();
+            let patch = l.sequence.as_mut().and_then(|s| s.patch.as_mut());
+            for (z, id) in patch.into_iter().flat_map(|p| &mut p.zones).zip(ids) {
+                z.id = id;
+            }
+        }
+        Param::Notes { effect, .. } | Param::NoteNode { effect, .. } => {
+            if effect_at(l, *effect).is_some() {
+                settle_notes(l);
+            }
+        }
+        Param::Insert { device, .. } => {
+            let ids = device_ids(l);
+            if ids.contains(device) {
+                for (d, id) in l.chain.iter_mut().zip(ids) {
+                    d.id = id;
+                }
+            }
+        }
+        _ => {}
     }
 }
 /// The device an address names. Zero is the single quick insert of old.
@@ -1042,6 +1092,17 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
             };
         }
     };
+    lane_info(s, l, param)
+}
+/// The same for what a track holds, or a chain on one.
+fn lane_info(s: &Session, l: &Lane, param: &Param) -> Option<Info> {
+    let of = |group: &str, name: &str, scale| {
+        Some(Info {
+            group: group.into(),
+            name: name.into(),
+            scale,
+        })
+    };
     match param {
         Param::Gain => of("Envelope", "Gain", FADER),
         Param::Pan => of("Envelope", "Pan", SIDES),
@@ -1096,7 +1157,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
             param,
         } => {
             let at = effect_at(l, *effect)?;
-            let d = Some(&effects(l)[at]).filter(|d| d.kind == *kind)?;
+            let d = Some(effects(l)[at]).filter(|d| d.kind == *kind)?;
             let (spec, _) = d.setting(*param)?;
             of(
                 &format!("Notes {} {}", at + 1, kind.name()),
@@ -1171,7 +1232,29 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
             let (name, scale) = whole_scale(*place);
             of("Voices", name, scale)
         }
-        Param::Modulator { .. } | Param::Route { .. } | Param::Global(_) => None,
+        Param::Modulator { .. } | Param::Route { .. } => modulation::info(&l.modulation, param),
+        Param::Global(_) => None,
+        Param::Within { cell, param } => {
+            let r = l.rig.as_ref().filter(|_| rig::reaches(param))?;
+            let at = r.index(*cell)?;
+            let i = lane_info(s, &r.cells[at].lane, param)?;
+            Some(Info {
+                group: format!("{} {} {}", r.cells[at].title(), at + 1, i.group),
+                ..i
+            })
+        }
+        Param::Rig(k) => {
+            let r = l.rig.as_ref()?;
+            let spec = r.specs().get(*k as usize)?;
+            of(r.title(), spec.name, Scale::Sound(spec))
+        }
+        Param::Edge { cell, edge } => {
+            let r = l.rig.as_ref()?;
+            let at = r.index(*cell)?;
+            let spec = rig::EDGES.get(*edge as usize)?;
+            let group = format!("{} {}", r.cells[at].title(), at + 1);
+            of(&group, spec.name, Scale::Sound(spec))
+        }
     }
 }
 
@@ -1179,6 +1262,16 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
 /// their latency, tables and files out before they play, and patches how their
 /// nodes run.
 pub fn fixed(s: &Session, owner: Owner, param: &Param) -> Option<&'static str> {
+    let lane = match owner.host() {
+        Owner::Track(i) | Owner::Clip(i, _) => &s.tracks.get(i)?.lane,
+        Owner::Bus(id) => {
+            let effects = || s.routing.bus(id).map(|b| &b.effects);
+            return always(param).or_else(|| built(effects()?, param));
+        }
+    };
+    lane_fixed(s, lane, param)
+}
+fn always(param: &Param) -> Option<&'static str> {
     if let Param::Modulator { kind, param, .. } = param {
         let spec = kind.specs().get(*param as usize)?;
         let why = "The modulator is built from this setting, so it cannot move while playing";
@@ -1187,19 +1280,28 @@ pub fn fixed(s: &Session, owner: Owner, param: &Param) -> Option<&'static str> {
     if let Param::Voice(_) = param {
         return Some("Only modulators move this, for each note by itself");
     }
-    if let (Param::Node { node, kind, param }, Owner::Track(i)) = (param, owner.host()) {
-        let n = s.tracks.get(i)?.lane.modular.node(*node)?;
-        let still = n.kind == *kind && kind.settled(*param as usize);
-        return still
-            .then_some("The patch is wired by this setting, so it cannot move while playing");
+    None
+}
+fn lane_fixed(s: &Session, l: &Lane, param: &Param) -> Option<&'static str> {
+    match param {
+        Param::Within { cell, param } => {
+            let cell = l.rig.as_ref()?.cell(*cell)?;
+            lane_fixed(s, &cell.lane, param)
+        }
+        Param::Node { node, kind, param } => {
+            let n = l.modular.node(*node)?;
+            let still = n.kind == *kind && kind.settled(*param as usize);
+            still.then_some("The patch is wired by this setting, so it cannot move while playing")
+        }
+        Param::Notes { .. } | Param::NoteNode { .. } => {
+            lane_info(s, l, param)?;
+            let why = "The effect is built from this setting, so it cannot move while playing";
+            note_dial(l, &note_ids(l), param).is_none().then_some(why)
+        }
+        _ => always(param).or_else(|| built(&l.sound, param)),
     }
-    if let (Param::Notes { .. } | Param::NoteNode { .. }, Owner::Track(i)) = (param, owner.host()) {
-        let l = &s.tracks.get(i)?.lane;
-        info(s, owner, param)?;
-        return note_dial(l, &note_ids(l), param)
-            .is_none()
-            .then_some("The effect is built from this setting, so it cannot move while playing");
-    }
+}
+fn built(patch: &sound::Patch, param: &Param) -> Option<&'static str> {
     let Param::Module {
         module,
         kind,
@@ -1207,10 +1309,6 @@ pub fn fixed(s: &Session, owner: Owner, param: &Param) -> Option<&'static str> {
     } = param
     else {
         return None;
-    };
-    let patch = match owner.host() {
-        Owner::Track(i) | Owner::Clip(i, _) => &s.tracks.get(i)?.lane.sound,
-        Owner::Bus(id) => &s.routing.bus(id)?.effects,
     };
     let m = patch.module(patch.index_of(*module)?)?;
     let still = m.kind == *kind && m.settled(*param as usize);
@@ -1260,6 +1358,11 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
             let Some(l) = s.tracks.get(i).map(|t| &t.lane) else {
                 return out;
             };
+            listed(l, &mut out);
+        }
+    }
+    fn listed(l: &Lane, out: &mut Vec<Param>) {
+        {
             out.extend([
                 Param::Gain,
                 Param::Pan,
@@ -1268,10 +1371,14 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
                 Param::Mute,
                 Param::Room,
             ]);
-            sends(&mut out, &l.routing.sends);
+            sends(out, &l.routing.sends);
             out.extend([Param::Tremolo, Param::AutoPan]);
-            out.extend(tones(l).iter().copied().map(Param::Instrument));
-            if let Some(p) = patch(l) {
+            // With a container in its place, the track's own one is silent.
+            let plays = l.rigged().is_none();
+            if plays {
+                out.extend(tones(l).iter().copied().map(Param::Instrument));
+            }
+            if let Some(p) = patch(l).filter(|_| plays) {
                 // Pads without a sound come once they have one.
                 let used = |i: &usize| {
                     let pad = instruments::pad_at(p.kind, *i);
@@ -1287,6 +1394,21 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
                 out.extend(
                     zones.flat_map(|zone| Place::ALL.map(|place| Param::Zone { zone, place })),
                 );
+            }
+            if let Some(r) = &l.rig {
+                out.extend((0..r.specs().len() as u8).map(Param::Rig));
+                for c in &r.cells {
+                    let edges = 0..rig::EDGES.len() as u8;
+                    out.extend(edges.map(|edge| Param::Edge { cell: c.id, edge }));
+                    let mut own = vec![];
+                    listed(&c.lane, &mut own);
+                    own.extend(modulation::list(&c.lane.modulation));
+                    own.retain(rig::reaches);
+                    out.extend(own.into_iter().map(|p| Param::Within {
+                        cell: c.id,
+                        param: Box::new(p),
+                    }));
+                }
             }
             let ids = note_ids(l).into_iter().zip(effects(l));
             for (effect, d) in ids {
@@ -1325,7 +1447,7 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
                     param: k as u8,
                 }));
             }
-            modules(&mut out, &l.sound);
+            modules(out, &l.sound);
             let quick = (l.fx == Fx::Filter).then_some((0, Fx::Filter));
             let chain = device_ids(l).into_iter().zip(l.chain.iter().map(|d| d.fx));
             for (device, fx) in quick.into_iter().chain(chain) {
@@ -1406,7 +1528,12 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
             }
         }
         Owner::Track(i) | Owner::Clip(i, _) => {
-            let l = &s.tracks.get(i)?.lane;
+            let mut l = &s.tracks.get(i)?.lane;
+            let mut param = param;
+            while let Param::Within { cell, param: inner } = param {
+                l = &l.rig.as_ref()?.cell(*cell)?.lane;
+                param = inner;
+            }
             match param {
                 Param::Gain => 1.,
                 Param::Pan => 0.,
@@ -1472,7 +1599,15 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                 Param::Control(cc) => external(l, *cc)?.1.into(),
                 Param::Voice(Place::Gain) => 1.,
                 Param::Voice(_) => 0.,
-                Param::Modulator { .. } | Param::Route { .. } | Param::Global(_) => return None,
+                Param::Modulator { .. } | Param::Route { .. } => {
+                    *modulation::value(&l.modulation, param)? as f64
+                }
+                Param::Rig(k) => *l.rig.as_ref()?.params.get(*k as usize)? as f64,
+                Param::Edge { cell, edge } => {
+                    let cell = l.rig.as_ref()?.cell(*cell)?;
+                    (*cell.bounds.get(*edge as usize)?).into()
+                }
+                Param::Within { .. } | Param::Global(_) => return None,
             }
         }
     };
@@ -1613,7 +1748,7 @@ fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
         }
         Param::Notes { effect, param, .. } => {
             let at = effect_at(l, *effect)?;
-            let d = l.sequence.as_mut()?.fx.0.get_mut(at)?;
+            let d = l.sequence.as_mut()?.fx.get_mut(at)?;
             d.setting(*param)?;
             Slot::Notes(d, *param)
         }
@@ -1624,7 +1759,7 @@ fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
             ..
         } => {
             let at = effect_at(l, *effect)?;
-            let p = l.sequence.as_mut()?.fx.0.get_mut(at)?.patch.as_mut()?;
+            let p = l.sequence.as_mut()?.fx.get_mut(at)?.patch.as_mut()?;
             let i = p.patch().index_of(*node)?;
             p.patch().nodes[i].params.get(*param as usize)?;
             Slot::Program(p, i, *param as usize)
@@ -1662,6 +1797,14 @@ fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
             };
             let found = all.iter_mut().find(|c| c.0 == *cc);
             Slot::Data(&mut found?.1)
+        }
+        Param::Within { cell, param } => {
+            return lane_slot(&mut l.rig.as_mut()?.cell_mut(*cell)?.lane, param);
+        }
+        Param::Rig(k) => Slot::Single(l.rig.as_mut()?.params.get_mut(*k as usize)?),
+        Param::Edge { cell, edge } => {
+            let cell = l.rig.as_mut()?.cell_mut(*cell)?;
+            Slot::Data(cell.bounds.get_mut(*edge as usize)?)
         }
     })
 }

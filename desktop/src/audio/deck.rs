@@ -468,6 +468,21 @@ impl Deck {
     }
 
     /// Give up the slots of a deck that never played.
+    /// Another one that plays the same from now on, for a chain that joins.
+    pub fn beside(&self) -> Self {
+        Self {
+            sections: self.sections.clone(),
+            bank: self.bank.clone(),
+            state: self.state.clone(),
+            tails: Vec::with_capacity(8),
+            past: self.past.clone(),
+            pending: self.pending.clone(),
+            take: None,
+            spare: None,
+            report: None,
+            ..*self
+        }
+    }
     pub fn surrender(&mut self) -> (Vec<Option<Arc<Clip>>>, u8) {
         (std::mem::take(&mut self.bank), self.follow)
     }

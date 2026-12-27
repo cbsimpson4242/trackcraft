@@ -143,7 +143,7 @@ fn put(d: &mut Draw<'_>, part: Part, x: f32, y: f32, w: f32, h: f32) {
 }
 
 pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
-    let Some((_, t)) = current(v) else { return };
+    let Some(t) = v.studio.lane() else { return };
     let c = v.patch;
     if c.help {
         let close = Action::Patch(Part::Do(Key::Help));
@@ -1108,7 +1108,7 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
 
 /// Status line text for whatever is under the pointer.
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
-    let Some((_, t)) = current(v) else {
+    let Some(t) = v.studio.lane() else {
         return String::new();
     };
     let c = v.patch;

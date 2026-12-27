@@ -466,13 +466,14 @@ impl Older {
             seats,
         })
     }
+    /// Whether these are its modulators. They may be left from before an edit.
+    pub fn serves(&self, s: &Solo) -> bool {
+        s.own.shifts.len() == self.plan.targets.len() && s.plan == Arc::as_ptr(&self.plan) as usize
+    }
     /// Modulators for a note, in the place of those of another one if there is
     /// one to spare.
     pub fn solo(&self, note: Struck, spare: Option<Box<Solo>>) -> Box<Solo> {
-        // They may be left from before an edit.
-        let fits = |s: &Solo| s.own.shifts.len() == self.plan.targets.len();
-        if let Some(mut s) = spare.filter(|s| fits(s) && s.plan == Arc::as_ptr(&self.plan) as usize)
-        {
+        if let Some(mut s) = spare.filter(|s| self.serves(s)) {
             s.own.reset();
             (s.note, s.fresh, s.let_go, s.at) = (note, true, false, [0.; 5]);
             return s;

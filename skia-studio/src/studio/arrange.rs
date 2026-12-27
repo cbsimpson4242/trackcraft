@@ -132,6 +132,8 @@ pub enum Copied {
     Time(Box<Piece>),
     Tracks(Tracks),
     Devices(Box<Carried>),
+    /// Devices from anywhere in a chain, with everything in them.
+    Nested(Box<session::rig::Parcel>),
 }
 /// Everything a track does to its sound: the device chain, the sound devices
 /// and the patch, with the modulators that belong to them or move them.
@@ -1225,6 +1227,10 @@ impl Studio {
             Copied::Devices(list) => {
                 ensure!(!insert, "Copy a stretch of time first");
                 self.paste_devices(&list, home)
+            }
+            Copied::Nested(_) => {
+                ensure!(!insert, "Copy a stretch of time first");
+                self.nest_paste()
             }
             Copied::Clips(c) => {
                 ensure!(!insert, "Copy a stretch of time first");

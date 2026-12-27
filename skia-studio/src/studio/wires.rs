@@ -16,7 +16,7 @@ use crate::{
         AudioConfig,
     },
     bridge::Tool,
-    session::{preset::content::Content, takes::Input},
+    session::{preset::content::Content, rig::Way, takes::Input},
 };
 use std::sync::Arc;
 
@@ -95,7 +95,7 @@ enum Route {
     Bus(u16),
     Input(usize),
     /// The send or the return of a hardware device.
-    Module(auto::Owner, u16, bool),
+    Module((auto::Owner, Way), u16, bool),
 }
 use audio::automation as auto;
 
@@ -453,7 +453,7 @@ impl Studio {
         }
         for spot in bay::spots(s) {
             let name = bay::name(s, spot.owner).unwrap_or_default();
-            let at = |back| Route::Module(spot.owner, spot.module, back);
+            let at = |back| Route::Module((spot.owner, spot.way), spot.module, back);
             look(false, spot.to, &format!("{name}, sent"), at(false));
             look(true, spot.from, &format!("{name}, back"), at(true));
         }
@@ -898,7 +898,8 @@ impl Studio {
             "No device can make up for so much"
         );
         self.arrange_mark("Delay of the hardware", |s| {
-            let m = module_mut(s, spot.owner, spot.module).context("This device is gone")?;
+            let m = module_mut(s, (spot.owner, spot.way), spot.module)
+                .context("This device is gone")?;
             let at = outboard::delay(m.kind).context("This device has no delay")?;
             m.params[at] = late as f32;
             Ok(())
@@ -1307,16 +1308,17 @@ impl Studio {
         match g.from {
             Route::Track(i) | Route::Input(i) => self.show_track(i)?,
             Route::Bus(_) => self.open_routing()?,
-            Route::Module(owner, id, _) => match owner.host() {
+            Route::Module((owner, way), id, _) => match owner.host() {
                 auto::Owner::Bus(bus) => {
                     let b = self.now.session.routing.bus(bus);
                     let at = b.and_then(|b| b.effects.index_of(id)).unwrap_or(0);
                     self.open_bus_device(bus, at)?;
                 }
                 auto::Owner::Track(i) => {
-                    let t = self.now.session.tracks.get(i);
-                    let at = t.and_then(|t| t.lane.sound.index_of(id)).unwrap_or(0);
                     self.show_track(i)?;
+                    self.walk_to(way);
+                    let at = self.lane().and_then(|l| l.sound.index_of(id));
+                    let at = at.unwrap_or(0);
                     self.open_device(at)?;
                 }
                 _ => {}
@@ -1562,7 +1564,7 @@ impl Studio {
                 let spot = spot.context("No track or bus has a hardware device")?;
                 let late = (spot.late as i64 + d as i64).clamp(0, bay::LATEST as i64);
                 self.arrange_mark("Delay of the hardware", |s| {
-                    let m = module_mut(s, spot.owner, spot.module);
+                    let m = module_mut(s, (spot.owner, spot.way), spot.module);
                     let m = m.context("This device is gone")?;
                     let at = outboard::delay(m.kind).context("This device has no delay")?;
                     m.params[at] = late as f32;
@@ -1586,9 +1588,16 @@ impl Studio {
     }
 }
 /// A device of a track or a bus, wherever it is nested.
-fn module_mut(s: &mut Session, owner: auto::Owner, id: u16) -> Option<&mut audio::sound::Module> {
+fn module_mut(
+    s: &mut Session,
+    (owner, way): (auto::Owner, Way),
+    id: u16,
+) -> Option<&mut audio::sound::Module> {
     let patch = match owner.host() {
-        auto::Owner::Track(i) => &mut s.tracks.get_mut(i)?.lane.sound,
+        auto::Owner::Track(i) => {
+            let lane = &mut s.tracks.get_mut(i)?.lane;
+            &mut lane.within_mut(way.path())?.sound
+        }
         auto::Owner::Bus(bus) => {
             let mut all = s.routing.buses.iter_mut();
             &mut all.find(|b| b.id == bus)?.effects

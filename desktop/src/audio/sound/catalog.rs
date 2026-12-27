@@ -48,6 +48,12 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::BandSplit => bands::SPLIT,
         Kind::HardwareFx => outboard::EFFECT,
         Kind::HardwareSynth => outboard::INSTRUMENT,
+        Kind::TwoWay => bands::HALVES,
+        Kind::Layer => nest::LAYER,
+        Kind::Layers | Kind::Chain | Kind::MidSide | Kind::LeftRight => nest::GROUP,
+        Kind::Selector => nest::SELECT,
+        Kind::Corners => nest::CORNERS,
+        Kind::Receiver => hosted::RECEIVER,
         _ => &[],
     }
 }
@@ -69,6 +75,9 @@ pub(super) fn blends(kind: Kind) -> bool {
             | Kind::Places
             | Kind::BandSplit
             | Kind::HardwareSynth
+            | Kind::TwoWay
+            | Kind::Layer
+            | Kind::Receiver
     )
 }
 /// Whether a parameter only takes effect when the sound is prepared.
@@ -79,6 +88,7 @@ pub(super) fn settled(kind: Kind, p: &[f32], n: usize) -> bool {
         || match kind {
             Kind::Isolator => (6..=8).contains(&n) && bands::linear(kind, p),
             Kind::BandSplit => n < 3 && bands::linear(kind, p),
+            Kind::TwoWay => n < 2 && bands::linear(kind, p),
             _ => false,
         }
 }
@@ -89,6 +99,12 @@ pub(super) fn parts(kind: Kind) -> &'static [&'static str] {
         Kind::TransientSplit => &["Transients", "Tones"],
         Kind::LoudSplit => &["Loud", "Quiet"],
         Kind::BandSplit => &["Low", "Mid", "High"],
+        Kind::TwoWay => &["Low", "High"],
+        Kind::MidSide => &["Mid", "Side"],
+        Kind::LeftRight => &["Left", "Right"],
+        Kind::Corners => &["Bottom left", "Bottom right", "Top left", "Top right"],
+        Kind::Layers | Kind::Selector => &["Layers"],
+        Kind::Layer | Kind::Chain => &["Chain"],
         _ => &[],
     }
 }
@@ -109,7 +125,7 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         | Kind::LoudSplit
         | Kind::Freeze
         | Kind::PitchPlus => spectral::latency(kind, p),
-        Kind::Isolator | Kind::BandSplit => bands::latency(kind, p),
+        Kind::Isolator | Kind::BandSplit | Kind::TwoWay => bands::latency(kind, p),
         Kind::Nudge => place::latency(p),
         Kind::Contour => contour::latency(p),
         Kind::HardwareFx | Kind::HardwareSynth => outboard::latency(p),
@@ -187,7 +203,7 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
 }
 
 /// The whole collection, sorted by what a device is for.
-pub const FAMILIES: [(&str, &[Kind]); 9] = [
+pub const FAMILIES: [(&str, &[Kind]); 10] = [
     (
         "EQ, filter",
         &[
@@ -276,6 +292,18 @@ pub const FAMILIES: [(&str, &[Kind]); 9] = [
         ],
     ),
     (
+        "Container",
+        &[
+            Kind::Chain,
+            Kind::Layers,
+            Kind::Selector,
+            Kind::Corners,
+            Kind::TwoWay,
+            Kind::MidSide,
+            Kind::LeftRight,
+        ],
+    ),
+    (
         "Tools",
         &[
             Kind::Tool,
@@ -290,11 +318,17 @@ pub const FAMILIES: [(&str, &[Kind]); 9] = [
             Kind::Places,
             Kind::HardwareFx,
             Kind::HardwareSynth,
+            Kind::Receiver,
         ],
     ),
 ];
 /// Position of a kind's family.
 pub fn family(kind: Kind) -> usize {
+    let kind = if kind == Kind::Layer {
+        Kind::Layers
+    } else {
+        kind
+    };
     let found = FAMILIES.iter().position(|f| f.1.contains(&kind));
     found.unwrap_or(FAMILIES.len() - 1)
 }
@@ -339,6 +373,13 @@ pub fn title(kind: Kind) -> &'static str {
         Kind::BandSplit => "Three-band split",
         Kind::HardwareFx => "Hardware effect",
         Kind::HardwareSynth => "Hardware instrument",
+        Kind::Layers => "Effect layers",
+        Kind::Selector => "Effect selector",
+        Kind::TwoWay => "Two-band split",
+        Kind::MidSide => "Mid and side split",
+        Kind::LeftRight => "Left and right split",
+        Kind::Corners => "XY effect",
+        Kind::Receiver => "Audio receiver",
         kind => kind.name(),
     }
 }

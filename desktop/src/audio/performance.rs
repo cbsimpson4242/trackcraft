@@ -126,8 +126,15 @@ pub struct Bank {
     same: bool,
     /// The patch again, if the new notes ask for more of it than the old ones.
     patch: Option<patching::Change>,
+    /// The same for every chain in a container, in the order of its engine.
+    inner: Vec<Bank>,
 }
 impl Bank {
+    /// Its notes come from elsewhere, on every level.
+    pub(super) fn open(&mut self) {
+        self.notes.iter_mut().for_each(|n| n.open());
+        self.inner.iter_mut().for_each(Self::open);
+    }
     /// Opens the track's file again only where it is another one. `s` has the
     /// settings that all tracks share.
     pub(super) fn new(
@@ -140,7 +147,8 @@ impl Bank {
         let plugin = new.lane.plugin.as_ref().filter(|_| !new.lane.bypass);
         let external =
             new.lane.midi.output.is_some() || !midiout::Tap::outboard(track, new).is_empty();
-        let hosted = plugin.is_some_and(plugins::Plugin::instrument) || external;
+        let rigged = new.lane.rigged().is_some() && new.lane.midi.output.is_none();
+        let hosted = plugin.is_some_and(plugins::Plugin::instrument) || external || rigged;
         let mut notes = notes::Notes::prepare(s, new, hosted, s.sections().into())?;
         if let Some(notes) = notes.as_mut().filter(|_| external) {
             notes.whole = true;
@@ -158,6 +166,7 @@ impl Bank {
         };
         let mut lines = automation::lines(s, automation::Owner::Track(track));
         let live = moving(s, track, hosted, &mut notes, &mut lines)?;
+        let inner = rig::banks(s, track, old, new)?;
         let was = old.is_some_and(|t| automation::moves(&t.lane));
         let fresh = !kept || live.is_some() || was;
         let reel = fresh.then(|| new.media.reader()).transpose()?;
@@ -175,6 +184,7 @@ impl Bank {
             take: None,
             same: old.is_some_and(|t| new.continues(t)),
             patch,
+            inner,
         })
     }
 }
@@ -510,29 +520,36 @@ impl Laps {
 pub(super) fn finish_block(now: &mut u64, frames: usize, sources: &mut [Source]) {
     *now += frames as u64;
     for s in sources {
-        s.deck.catch_up(*now + s.ahead());
+        s.catch_up(*now);
     }
 }
 
 impl Graph {
     fn delay(&self) -> u64 {
-        self.sources.iter().map(Source::ahead).max().unwrap_or(0)
+        self.sources.iter().map(Source::foremost).max().unwrap_or(0)
     }
     /// Launch on the very first frame, before anything is rendered.
     pub(super) fn open_with(&mut self, opening: Opening, tx: &mpsc::Sender<Launch>) {
         let Some((track, slot)) = opening else { return };
-        for (i, s) in self.sources.iter_mut().enumerate() {
+        for i in 0..self.sources.len() {
+            let s = &mut self.sources[i];
             let deck = &mut s.deck;
             if track.is_none_or(|t| t == i) && deck.mode(slot).is_some() {
                 deck.report = Some(tx.clone());
                 deck.queue(Some(slot), false, deck.begin);
+                s.follow_decks(&mut |d| d.queue(Some(slot), false, d.begin));
+                self.copies(i, &mut |s| s.deck.queue(Some(slot), false, s.deck.begin));
             }
         }
     }
     /// Seed the random next actions.
     pub(super) fn seed(&mut self, seed: u64) {
-        for (i, s) in self.sources.iter_mut().enumerate() {
+        for i in 0..self.sources.len() {
+            let s = &mut self.sources[i];
             s.deck.seed = seed.wrapping_add((i as u64).wrapping_mul(0xA076_1D64_78BD_642F));
+            let seed = s.deck.seed;
+            s.follow_decks(&mut |d| d.seed = seed);
+            self.copies(i, &mut |s| s.deck.seed = seed);
         }
     }
     /// Run on past the arrangement while clips are launched, and end with it
@@ -582,7 +599,8 @@ impl Graph {
         tx: &mpsc::Sender<Launch>,
     ) {
         let after = self.now + self.delay();
-        for (i, source) in self.sources.iter_mut().enumerate() {
+        for i in 0..self.sources.len() {
+            let source = &mut self.sources[i];
             let deck = &mut source.deck;
             if track.is_some_and(|t| t != i) || slot.is_some_and(|j| deck.mode(j).is_none()) {
                 continue;
@@ -593,7 +611,13 @@ impl Graph {
             }
             deck.report = Some(tx.clone());
             deck.queue(slot, stop, frame);
+            source.follow_decks(&mut |d| d.queue(slot, stop, frame));
+            self.copies(i, &mut |s| s.deck.queue(slot, stop, frame));
         }
+    }
+    /// A track again, wherever others take its notes.
+    pub(super) fn copies(&mut self, track: usize, f: &mut dyn FnMut(&mut Source)) {
+        self.sources.iter_mut().for_each(|s| s.copies(track, f));
     }
     pub(super) fn command(&mut self, c: Command, tx: &mpsc::Sender<Launch>) {
         match c {
@@ -620,8 +644,9 @@ impl Graph {
                     Command::Press(..) => self.launch(Some(i), Some(j), false, tx),
                     _ if on && mode == Some(Mode::Gate) => {
                         // Let go before it began: it never plays.
-                        deck.cancel(None);
-                        if deck.destined() == Some(j) {
+                        self.sources[i].all(&mut |s| s.deck.cancel(None));
+                        self.copies(i, &mut |s| s.deck.cancel(None));
+                        if self.sources[i].deck.destined() == Some(j) {
                             self.launch(Some(i), None, true, tx);
                         }
                     }
@@ -636,35 +661,30 @@ impl Graph {
             } => {
                 if let Some(s) = self.sources.get_mut(track) {
                     s.deck.report = Some(tx.clone());
-                    s.deck.plan(slot, stop, frame);
+                    s.all(&mut |s| s.deck.plan(slot, stop, frame));
                 }
+                self.copies(track, &mut |s| s.deck.plan(slot, stop, frame));
             }
             Command::Cancel(i) => {
                 if let Some(s) = self.sources.get_mut(i) {
-                    s.deck.cancel(None);
+                    s.all(&mut |s| s.deck.cancel(None));
                 }
+                self.copies(i, &mut |s| s.deck.cancel(None));
             }
-            Command::Quantum(q) => self.sources.iter_mut().for_each(|s| s.deck.quantum = q),
+            Command::Quantum(q) => {
+                (0..self.sources.len()).for_each(|i| self.copies(i, &mut |s| s.deck.quantum = q));
+                let sources = self.sources.iter_mut();
+                sources.for_each(|s| s.all(&mut |s| s.deck.quantum = q));
+            }
             Command::Bank(b) => {
                 let b = *b;
                 let Some(s) = self.sources.get_mut(b.track) else {
                     return;
                 };
-                let old = b.reel.map(|mut new| {
-                    new.follow(&mut s.reel);
-                    std::mem::replace(&mut s.reel, new)
-                });
-                s.clips = b.clips;
-                match (&mut s.notes, b.notes) {
-                    (Some(now), Some(new)) => now.follow(new),
-                    (now, new) => *now = new,
-                }
+                let track = b.track;
                 s.deck.report = Some(tx.clone());
-                s.deck.install(b.slots, b.follow, b.take, old, b.same);
-                s.told = None;
-                s.tie_again();
-                if let Some(change) = b.patch {
-                    self.patch(b.track, change);
+                if let Some(change) = s.renew(b) {
+                    self.patch(track, Way::default(), change);
                 }
             }
         }
@@ -677,25 +697,7 @@ impl Graph {
         old.overhear();
         self.heard = true;
         for (new, old) in self.sources.iter_mut().zip(&mut old.sources) {
-            std::mem::swap(&mut new.deck, &mut old.deck);
-            let taps = new.external.iter_mut().chain(&mut new.outboard);
-            taps.for_each(|tap| tap.adopted = true);
-            let (fresh, deck) = (&mut old.deck, &mut new.deck);
-            deck.quantum = fresh.quantum;
-            let (slots, follow) = fresh.surrender();
-            deck.install(slots, follow, None, None, false);
-            if let (Some(new), Some(old)) = (&mut new.modulation, &mut old.modulation) {
-                new.adopt(old);
-            }
-            if new.mouth.is_some() && old.mouth.is_some() {
-                std::mem::swap(&mut new.mouth, &mut old.mouth);
-                new.mouth.iter_mut().for_each(|m| m.resume());
-            }
-            // Curves go on from where they are, on the same parameters.
-            new.synth.adopt(&mut old.synth);
-            let mut lines = vec![];
-            old.visit(&mut |l| lines.push(std::mem::replace(l, l.blank())));
-            new.visit(&mut |l| automation::follow(l, &mut lines));
+            new.adopt(old);
         }
         self.open_end();
         self.limit > self.end + self.tail
@@ -718,6 +720,33 @@ pub fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
 }
 
 impl Source {
+    /// The same for the decks of every chain inside.
+    fn follow_decks(&mut self, f: &mut dyn FnMut(&mut deck::Deck)) {
+        for c in self.inner() {
+            c.source.all(&mut |s| f(&mut s.deck));
+        }
+    }
+    /// Play other slots, clips and notes. Returns a patch that they need.
+    fn renew(&mut self, b: Bank) -> Option<patching::Change> {
+        let old = b.reel.map(|mut new| {
+            new.follow(&mut self.reel);
+            std::mem::replace(&mut self.reel, new)
+        });
+        self.clips = b.clips;
+        match (&mut self.notes, b.notes) {
+            (Some(now), Some(new)) => now.follow(new),
+            (now, new) => *now = new,
+        }
+        self.deck.install(b.slots, b.follow, b.take, old, b.same);
+        self.told = None;
+        self.tie_again();
+        for (c, b) in self.inner().zip(b.inner) {
+            if let Some(change) = c.source.renew(b) {
+                c.source.change(change);
+            }
+        }
+        b.patch
+    }
     /// Tell what automation follows from performance frame `at` on.
     fn tell(&mut self, at: u64) {
         if self.deck.again {
@@ -736,11 +765,12 @@ impl Source {
     /// Frames of media read before they are heard: the latency of a hosted
     /// plug-in and of the sound devices.
     pub(super) fn ahead(&self) -> u64 {
-        if self.feed.is_some() {
+        if self.feed.is_some() || self.prompt {
             return 0;
         }
         let host = self.host.as_ref().map_or(0, plugins::Host::latency);
-        host as u64 + self.rack.ahead() as u64
+        let lag = if self.rack.free() { self.lag() } else { 0 };
+        host as u64 + (self.rack.ahead() + lag) as u64
     }
     pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let delay = self.ahead() as i64;
@@ -912,6 +942,7 @@ impl Source {
         // Hosted instruments and notes played live leave the stored audio out.
         let live = self.notes.as_ref().is_some_and(notes::Notes::live);
         let audio = !self.instrument && !live && self.external.is_none();
+        let audio = audio && self.rig.as_ref().is_none_or(|r| r.beside);
         let mut at = start;
         while at < end {
             let range = (at + shift, end + shift);
@@ -937,11 +968,15 @@ impl Source {
         if let Some(feed) = &mut self.feed {
             feed.run(dst);
         }
+        self.welcome(span.clone())?;
         if let Some(notes) = &mut self.notes {
             notes.finish(end + shift);
         }
         // Ahead of the note effects, whose settings it moves as well.
         self.sway((start + shift, end + shift), shift, &section, jump);
+        if self.tells() {
+            return Ok(());
+        }
         if let Some(notes) = &mut self.notes {
             for p in &mut self.players {
                 p.run(notes, (end - start) as usize)?;
@@ -964,6 +999,12 @@ impl Source {
             } else if self.external.is_none() {
                 notes.render(dst);
             }
+        }
+        if let Some(rig) = &mut self.rig {
+            rig.play(span.clone(), shift, dst, self.notes.as_ref())?;
+        }
+        if let Some(notes) = &self.notes {
+            self.cut.run(&notes.cuts, dst);
         }
         self.hear(Tap::Played, dst);
         self.synth.section(section);
@@ -996,6 +1037,9 @@ impl Source {
             }
         } else {
             self.envelope.process(dst, start, section);
+        }
+        if let Some(raw) = &mut self.raw {
+            raw.write(dst);
         }
         self.rack.section(section);
         if let Some(notes) = &self.notes {

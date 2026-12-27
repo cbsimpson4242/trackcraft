@@ -30,6 +30,8 @@ pub struct Route {
     pub track: usize,
     /// Which of its instruments, as in `Pulse::device`.
     pub device: u32,
+    /// The way to the chain with that instrument.
+    pub way: session::rig::Way,
     /// What the thread compares, to leave alone what has not changed.
     pub output: Output,
     /// Changes when the port was opened again.
@@ -37,6 +39,12 @@ pub struct Route {
     pub out: Out,
     /// Milliseconds, as in `ports::Setup::latency`.
     pub latency: f32,
+}
+impl Route {
+    /// Which instrument it is, as the pulses for it have that.
+    fn seat(&self) -> (usize, session::rig::Way, u32) {
+        (self.track, self.way, self.device)
+    }
 }
 enum Order {
     Play(Clock),
@@ -301,7 +309,7 @@ fn run(orders: &mpsc::Receiver<Order>) {
                 for p in clock.board.pulses() {
                     if let Some(l) = lines
                         .iter_mut()
-                        .find(|l| (l.route.track, l.route.device) == (p.track, p.device))
+                        .find(|l| l.route.seat() == (p.track, p.way, p.device))
                     {
                         l.waiting.push_back(p);
                     }
@@ -351,7 +359,7 @@ fn run(orders: &mpsc::Receiver<Order>) {
                         remotes: Default::default(),
                         ..o.clone()
                     };
-                    (a.track, a.device, a.serial) == (b.track, b.device, b.serial)
+                    (a.seat(), a.serial) == (b.seat(), b.serial)
                         && plain(&a.output) == plain(&b.output)
                 };
                 let mut old = std::mem::take(&mut lines);
