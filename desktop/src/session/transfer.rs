@@ -66,7 +66,8 @@ impl Tracks {
     /// Names of followers that listen to a track which did not come along.
     pub fn deaf(&self) -> Vec<String> {
         let known = |id: u16| self.tracks.iter().any(|t| t.lane.routing.id == id);
-        let tracks = self.tracks.iter().map(|t| &t.lane.modulation);
+        let lanes = self.tracks.iter().flat_map(|t| t.lane.lanes());
+        let tracks = lanes.map(|l| &l.modulation);
         let all = tracks.chain(self.own.iter().map(|b| &b.modulation));
         all.flat_map(|all| {
             let deaf = all.list.iter().filter(|m| m.key != 0 && !known(m.key));
@@ -148,11 +149,13 @@ impl Session {
                 };
                 (t.lane.sound, t.lane.chain, t.lane.plugin) = (keep, chain, plugin);
                 // Its routing starts over, and so does what its patch hears.
-                t.lane.modular.relisten(|_| 0);
-                if let Some(q) = &mut t.lane.sequence {
-                    q.fx.relisten(|_| 0);
-                }
-                t.lane.modulation.repoint(|_| None, |_| None);
+                t.lane.lanes_mut(&mut |l| {
+                    l.modular.relisten(|_| 0);
+                    if let Some(q) = &mut l.sequence {
+                        q.fx.relisten(|_| 0);
+                    }
+                    l.modulation.repoint(|_| None, |_| None);
+                });
                 self.tracks.push(t);
                 to = self.tracks.len() - 1;
             }
@@ -411,15 +414,17 @@ impl Session {
             .lane(l);
             // Patches and note effects listen to tracks, too.
             let there = |x| track(x).unwrap_or(if home { x } else { 0 });
-            l.modular.relisten(there);
-            if let Some(q) = &mut l.sequence {
-                q.fx.relisten(there);
-            }
             l.curves.retain_mut(|c| follow_bus(&mut c.param, bus));
-            for x in l.modulation.sends().filter(|x| bus(*x).is_none()) {
-                lose(x);
-            }
-            l.modulation.repoint(bus, heard);
+            l.lanes_mut(&mut |l| {
+                l.modular.relisten(there);
+                if let Some(q) = &mut l.sequence {
+                    q.fx.relisten(there);
+                }
+                for x in l.modulation.sends().filter(|x| bus(*x).is_none()) {
+                    lose(x);
+                }
+                l.modulation.repoint(bus, heard);
+            });
             fresh.push(t);
         }
         // Several old buses may have led to one of the same name.

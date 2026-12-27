@@ -16,6 +16,9 @@ use crate::{
 };
 use std::io::Cursor;
 
+#[path = "tests/nest.rs"]
+mod nest;
+
 fn note(tick: u32, key: u8, len: u32, velocity: u8) -> Note {
     Note {
         tick,
@@ -746,7 +749,13 @@ fn with_plugins() -> Result<Session> {
         unreachable!()
     };
     s.tracks[0].lane.feed = Some(Feed { from, out: 0 });
-    let listens = |p: &mut plugins::Plugin, key| p.key = Some(plugins::Tap { key, pre: true });
+    let listens = |p: &mut plugins::Plugin, key| {
+        p.key = Some(plugins::Tap {
+            key,
+            pre: true,
+            first: false,
+        })
+    };
     let sound = &mut s.tracks[1].lane.sound;
     sound.enabled = true;
     let mut far = hosted("Squeeze", false, &long)?;

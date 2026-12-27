@@ -192,6 +192,22 @@ impl Device for Echoes {
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
+        self.echo(p, buf, None);
+    }
+    fn run_around(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue, around: super::nest::Around) {
+        self.echo(p, buf, Some(around));
+    }
+}
+impl Echoes {
+    fn echo(&mut self, p: &Ramp, buf: &mut [f32], around: Option<super::nest::Around>) {
+        // What goes round through other devices is put back a tick late at
+        // most, so nothing may be read sooner than that.
+        let nearest = if around.is_some() {
+            TICK as f64 + 4.
+        } else {
+            3.
+        };
+        let mut round = [0f32; TICK * 2];
         let n = p.to.len() - COMMON;
         let glide = pole64(90.);
         let (low, high) = (p.to[n] > 20.5, p.to[n + 1] < 19_990.);
@@ -214,7 +230,7 @@ impl Device for Echoes {
             self.phase = (self.phase + self.step).fract();
             let tape = &self.tape;
             let sway = self.sway;
-            let read = |d: f64, ch: usize| tape.far((d + sway[ch] as f64).max(3.), ch);
+            let read = |d: f64, ch: usize| tape.far((d + sway[ch] as f64).max(nearest), ch);
 
             // What each kind reads, and what each side sends round again.
             let mut wet = [0f32; 2];
@@ -266,7 +282,11 @@ impl Device for Echoes {
                 v
             };
             let y = shape(back);
-            let feed = match self.kind {
+            // Without anything in the way it is added up in one go, which
+            // rounds as it always has.
+            let x_in = x;
+            let x = if around.is_some() { [0.; 2] } else { x };
+            let mut feed = match self.kind {
                 Kind::DualDelay => {
                     let cross = p.get(8, i);
                     let own = [y[0] * p.get(4, i), y[1] * p.get(7, i)];
@@ -292,6 +312,15 @@ impl Device for Echoes {
                     [x[0] + y[0] * g, x[1] + y[1] * g]
                 }
             };
+            let x = x_in;
+            if around.is_some() {
+                round[i * 2..i * 2 + 2].copy_from_slice(&feed);
+                feed = x;
+                if self.kind == Kind::PingPong {
+                    feed = [0.; 2];
+                    feed[choice(p.to[5])] = (x[0] + x[1]) * 0.5;
+                }
+            }
             self.tape.write(feed);
             if self.kind != Kind::FourTap {
                 wet = y;
@@ -305,6 +334,11 @@ impl Device for Echoes {
             let middle = (wet[0] + wet[1]) * 0.5;
             f[0] = (middle + side) * gain;
             f[1] = (middle - side) * gain;
+        }
+        if let Some(around) = around {
+            let round = &mut round[..buf.len()];
+            around(round);
+            self.tape.add(round);
         }
         self.cuts.iter_mut().for_each(Cell::rest);
     }

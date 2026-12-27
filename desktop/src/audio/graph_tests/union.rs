@@ -121,6 +121,17 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         for kind in turns(&sound::Kind::ALL, 3, n, k) {
             p.insert(p.len().checked_sub(1), sound::Module::new(kind))?;
         }
+        for m in p
+            .modules
+            .iter_mut()
+            .filter(|m| m.kind == sound::Kind::Receiver)
+        {
+            m.tap = Some(plugins::Tap {
+                key: guide,
+                pre: false,
+                first: true,
+            });
+        }
         l.sound = p;
         l.modular = modules(d, &turns(modular::Kind::ALL, 11, n, k))?;
         let seq = l.sequence.as_mut().context("no notes")?;
@@ -132,6 +143,9 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
                     if let (Note::ChordFit, Key::Track(id)) = (kind, guide) {
                         fx.values[1] = id as i16;
                     }
+                    if let (Note::Receiver, Key::Track(id)) = (kind, guide) {
+                        fx.values[0] = id as i16;
+                    }
                     if kind == Note::Patch {
                         fx.patch = Program::new(modular::Patch::notes()).ok();
                     }
@@ -141,6 +155,12 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         );
         s.tracks.push(t);
     }
+    // And one with containers in containers, of every kind over all songs.
+    let kinds = session::rig::Kind::ALL;
+    let kind = Some(kinds[n % kinds.len()]);
+    let mut nested = crate::audio::rig::tests::nest(&mut |k| d.of(k), n == 1, kind)?;
+    nested.lane.volume = 0.5;
+    s.tracks.push(nested);
     for track in [first, first + 2] {
         hosted::insert(&mut s, Owner::Track(track), studio("octave"), None)?;
     }
@@ -150,6 +170,7 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
     s.plugin_mut(seat).context("no plug-in")?.key = Some(plugins::Tap {
         key: guide,
         pre: true,
+        first: false,
     });
     // A group that nobody has touched is written as the 1 that it stands for.
     let groups = s.tracks.iter().map(|t| usize::from(t.lane.group)).max();
@@ -157,7 +178,7 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
     s.extra_groups.resize(groups, 1.);
     // Curves and modulators on all of it, with values of patches among them.
     let keys = [guide];
-    for k in 0..MORE {
+    for k in 0..=MORE {
         let owner = Owner::Track(first + k);
         let mut some = curves(d, &s, owner, 9);
         some.retain(|c| modulation::refusal(&s, owner, &c.param).is_none());
@@ -424,6 +445,15 @@ fn everything_together_plays_as_it_is_exported() -> Result<()> {
     Ok(())
 }
 
+/// Passes over the notes of a track, those in its containers and those that it
+/// receives.
+fn passes_of(s: &Source, all: &mut Vec<Option<(u32, usize)>>) {
+    all.extend(s.notes.as_ref().map(|n| n.passes()));
+    s.guests.iter().for_each(|g| passes_of(&g.source, all));
+    let cells = s.rig.iter().flat_map(|r| &r.cells);
+    cells.for_each(|c| passes_of(&c.source, all));
+}
+
 /// The thread that makes the sound takes nothing from the heap, whatever is in
 /// a song.
 #[test]
@@ -435,8 +465,9 @@ fn everything_together_takes_nothing_from_the_heap() -> Result<()> {
         g.pool = pool::Pool::offline(1);
         let mut buf = [[0.; 2]; BLOCK];
         let passes = |g: &Graph| -> Vec<_> {
-            let all = g.sources.iter().filter_map(|s| s.notes.as_ref());
-            all.map(|n| n.passes()).collect()
+            let mut all = vec![];
+            g.sources.iter().for_each(|s| passes_of(s, &mut all));
+            all
         };
         let mut quiet = 0;
         for block in 0..if SLOW { 60 } else { 300 } {

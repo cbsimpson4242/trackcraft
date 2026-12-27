@@ -303,6 +303,7 @@ pub(super) fn graph(
             wanted,
             room,
         } => tuning::offset(d, &p, (*moved, *wanted, *room), accent, labels),
+        Picture::Pad { x, y } => pad(d, &p, (*x, *y), &s.module, accent, small),
         Picture::Parts(parts) => part_list(d, &p, parts, accent, small),
         Picture::Live => match s.module.kind {
             Kind::Scope => scope(d, s, &p, accent, labels),
@@ -778,8 +779,40 @@ fn diamond(d: &mut Draw<'_>, cx: f32, cy: f32, r: f32) {
     d.line(cx - r / 2., cy - r / 2., cx + r / 2., cy + r / 2., 1., GRID);
     d.line(cx + r / 2., cy - r / 2., cx - r / 2., cy + r / 2., 1., GRID);
 }
+/// A pad with a chain in each corner.
+fn pad(d: &mut Draw<'_>, p: &Plot, at: (f32, f32), m: &Module, accent: u32, small: bool) {
+    for i in 1..4 {
+        let t = i as f32 / 4.;
+        d.rect(p.x(t), p.t, 1., p.b - p.t, 0., FAINT);
+        d.rect(p.l, p.y(t), p.r - p.l, 1., 0., FAINT);
+    }
+    let (x, y) = (p.x(at.0), p.y(at.1));
+    d.rect(d.px(x), p.t, 1., p.b - p.t, 0., accent);
+    d.rect(p.l, d.py(y), p.r - p.l, 1., 0., accent);
+    if small {
+        return d.circle(x, y, 4., accent);
+    }
+    for (i, name) in m.kind.parts().iter().enumerate() {
+        let n = m.chains.get(i).map_or(0, Vec::len);
+        let text = match n {
+            0 => (*name).to_string(),
+            n => format!("{name}, {n}"),
+        };
+        let y = if i < 2 { p.b - 10. } else { p.t + 10. };
+        let c = if n > 0 { TEXT } else { DIM };
+        if i % 2 == 0 {
+            d.text(p.l + 6., y, 11., &text, c);
+        } else {
+            d.right(p.r - 6., y, 11., &text, c);
+        }
+    }
+}
 fn part_list(d: &mut Draw<'_>, p: &Plot, parts: &[(String, usize)], accent: u32, small: bool) {
     let row = ((p.b - p.t) / parts.len().max(1) as f32).min(34.);
+    if parts.is_empty() {
+        let text = "No layers yet";
+        return d.center((p.l + p.r) / 2., (p.t + p.b) / 2., 11., text, DIM);
+    }
     let trunk = d.px(p.l + 8.);
     let top = (p.t + p.b - row * parts.len() as f32) / 2.;
     let at = |i: usize| top + (i as f32 + 0.5) * row;
@@ -1014,6 +1047,7 @@ fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Han
             let q = Plot { r: right, ..*p };
             (q.x(1. - h.x / low), q.y(1. - h.y.min(0.) / low))
         }
+        Picture::Pad { .. } => (p.x(h.x), p.y(h.y)),
         _ => return,
     };
     let (x, y) = (d.px(x), d.py(y));

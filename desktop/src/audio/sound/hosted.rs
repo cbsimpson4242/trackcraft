@@ -17,6 +17,23 @@ use crate::audio::plugins::{Feed, Host, Midi, Plugin, Tap as Ear};
 use crate::session::Section;
 use anyhow::Context;
 
+const LEVEL: usize = 0;
+const SHARE: usize = 1;
+pub(super) const RECEIVER: &[Spec] = &[
+    lin("Level", -60., 24., 0., Unit::Db),
+    lin("Mix", 0., 1., 0.5, Unit::Percent),
+];
+/// How much of what comes in is heard, and of the other sound. In the middle of
+/// the mix it is all of both.
+fn shares(level: f32, mix: f32) -> [f32; 2] {
+    let gain = if level > -60. {
+        10f32.powf(level / 20.)
+    } else {
+        0.
+    };
+    [(2. - 2. * mix).min(1.), (2. * mix).min(1.) * gain]
+}
+
 /// Longest stretch processed at once.
 const MOST: usize = crate::audio::BLOCK;
 /// Notes on their way to plug-ins that are behind a latency.
@@ -32,18 +49,26 @@ impl Module {
     }
     /// What to call it on screen.
     pub fn title(&self) -> String {
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
         match &self.hosted {
             Some(p) => p.name(),
             None => self.kind.name().into(),
         }
     }
-    /// Whether it or a device inside of it is a plug-in.
-    fn hosts(&self) -> bool {
-        self.hosted.is_some() || self.chains.iter().flatten().any(Self::hosts)
+    /// Whether it or a device inside of it is a plug-in or a receiver, which
+    /// only work on whole blocks.
+    pub(super) fn hosts(&self) -> bool {
+        self.hosted.is_some()
+            || self.kind == Kind::Receiver
+            || self.chains.iter().flatten().any(Self::hosts)
     }
 }
 pub(super) fn valid(m: &Module) -> bool {
-    m.hosted.is_some() == (m.kind == Kind::Plugin) && m.hosted.as_ref().is_none_or(|p| p.valid())
+    m.hosted.is_some() == (m.kind == Kind::Plugin)
+        && (m.tap.is_none() || m.kind == Kind::Receiver)
+        && m.hosted.as_ref().is_none_or(|p| p.valid())
 }
 
 /// One plug-in of the rack.
@@ -64,11 +89,11 @@ struct Slot {
 }
 /// One tick, or the part of it that lies in this block.
 #[derive(Clone, Copy)]
-struct Moment {
+pub(super) struct Moment {
     /// Timeline frame, and position in the block.
     at: u64,
-    from: usize,
-    frames: usize,
+    pub from: usize,
+    pub frames: usize,
     /// A new tick begins here.
     fresh: bool,
     snap: bool,
@@ -82,6 +107,8 @@ struct Moment {
 pub(super) struct Desk {
     slots: Vec<Slot>,
     ears: Vec<(Ear, KeyRing)>,
+    /// The receivers, which ear each has, and the latency ahead of it.
+    takers: Vec<(u16, usize, usize)>,
     moments: Vec<Moment>,
     /// Tempo sections that came by lately.
     sections: Vec<Section>,
@@ -102,7 +129,21 @@ impl Desk {
         let mut patch = patch.clone();
         let mut slots = vec![];
         let mut ears: Vec<(Ear, KeyRing)> = vec![];
-        open(&mut patch.modules, &mut |id, plugin| {
+        let mut takers = vec![];
+        open(&mut patch.modules, &mut |id, tap, plugin| {
+            let mut ear = |key: Ear| {
+                let known = ears.iter().position(|e| e.0 == key);
+                known.unwrap_or_else(|| {
+                    ears.push((key, KeyRing::new(0)));
+                    ears.len() - 1
+                })
+            };
+            if let Some(tap) = tap {
+                takers.push((id, ear(tap), 0));
+            }
+            let Some(plugin) = plugin else {
+                return Ok(());
+            };
             let host = Host::for_mix(plugin, 0)?;
             anyhow::ensure!(
                 host.latency() <= RATE as u32 * 2,
@@ -111,13 +152,7 @@ impl Desk {
             let has = host.has().clone();
             let late = has.latency as usize;
             plugin.note(has);
-            let ear = plugin.key.filter(|_| plugin.has().side).map(|key| {
-                let known = ears.iter().position(|e| e.0 == key);
-                known.unwrap_or_else(|| {
-                    ears.push((key, KeyRing::new(0)));
-                    ears.len() - 1
-                })
-            });
+            let ear = plugin.key.filter(|_| plugin.has().side).map(ear);
             slots.push(Slot {
                 id,
                 hears: plugin.has().hears,
@@ -138,10 +173,14 @@ impl Desk {
             for s in slots.iter_mut().filter(|s| s.id == id) {
                 (s.lag, s.behind) = (lag, lag);
             }
+            for t in takers.iter_mut().filter(|t| t.0 == id) {
+                t.2 = lag;
+            }
         });
         let desk = Self {
             slots,
             ears,
+            takers,
             moments: Vec::with_capacity(MOST / TICK + 2),
             sections: Vec::with_capacity(16),
             notes: Vec::with_capacity(NOTES),
@@ -186,11 +225,10 @@ impl Desk {
         }
     }
 }
-fn open(list: &mut [Module], f: &mut dyn FnMut(u16, &mut Plugin) -> Result<()>) -> Result<()> {
+type Opener<'a> = &'a mut dyn FnMut(u16, Option<Ear>, Option<&mut Plugin>) -> Result<()>;
+fn open(list: &mut [Module], f: Opener) -> Result<()> {
     for m in list.iter_mut().filter(|m| m.on) {
-        if let Some(p) = &mut m.hosted {
-            f(m.id, p)?;
-        }
+        f(m.id, m.tap, m.hosted.as_deref_mut())?;
         for c in &mut m.chains {
             open(c, f)?;
         }
@@ -202,8 +240,12 @@ fn lags(list: &[Module], mut lag: usize, f: &mut dyn FnMut(u16, usize)) {
     for m in list.iter().filter(|m| m.on) {
         f(m.id, lag);
         let own = catalog::latency(m.kind, &m.params);
-        for c in &m.chains {
-            lags(c, lag + own, f);
+        if m.kind.layered() {
+            for l in m.chains.iter().flatten() {
+                lags(std::slice::from_ref(l), lag, f);
+            }
+        } else {
+            m.chains.iter().for_each(|c| lags(c, lag + own, f));
         }
         lag += m.latency();
     }
@@ -211,14 +253,10 @@ fn lags(list: &[Module], mut lag: usize, f: &mut dyn FnMut(u16, usize)) {
 
 impl Proc {
     fn hosts(&self) -> bool {
-        match &self.dsp {
-            Dsp::Plugin => true,
-            Dsp::Split(_, _, chains) => chains.iter().flatten().any(Self::hosts),
-            _ => false,
-        }
+        matches!(self.dsp, Dsp::Plugin) || self.inner.iter().flatten().any(Self::hosts)
     }
     /// What `run` does behind the device itself, for the frames of one tick.
-    fn blend(&mut self, buf: &mut [f32], dry: &mut [f32], at: usize) {
+    pub(super) fn blend(&mut self, buf: &mut [f32], dry: &mut [f32], at: usize) {
         self.wait.run(dry);
         let (from, to) = (self.from[0], self.to[0]);
         if self.kind.mixes() && (from < 1. || to < 1.) {
@@ -240,7 +278,7 @@ impl Proc {
 }
 
 /// The state of a rack that its devices look at, moved to one of the moments.
-struct Scene<'a> {
+pub(super) struct Scene<'a> {
     rack: &'a mut Rack,
     desk: &'a mut Desk,
     /// Where the rings of the rack stood as the block began.
@@ -248,7 +286,25 @@ struct Scene<'a> {
     notes: u64,
 }
 impl Scene<'_> {
-    fn tick(&mut self, p: &mut Proc, m: &Moment) {
+    pub fn moments(&self) -> usize {
+        self.desk.moments.len()
+    }
+    pub fn moment(&self, i: usize) -> Moment {
+        self.desk.moments[i]
+    }
+    /// Where its samples are in the block.
+    pub fn part(&self, i: usize) -> std::ops::Range<usize> {
+        let m = &self.desk.moments[i];
+        m.from * 2..(m.from + m.frames) * 2
+    }
+    /// Room for one chain of a container at this depth.
+    pub fn borrow(&mut self, depth: usize) -> Box<[f32]> {
+        std::mem::take(&mut self.desk.room[depth * (MAX_CHAINS + 1) + MAX_CHAINS])
+    }
+    pub fn give_back(&mut self, depth: usize, room: Box<[f32]>) {
+        self.desk.room[depth * (MAX_CHAINS + 1) + MAX_CHAINS] = room;
+    }
+    pub fn tick(&mut self, p: &mut Proc, m: &Moment) {
         if !m.fresh {
             return;
         }
@@ -259,10 +315,10 @@ impl Scene<'_> {
         let r = &*r;
         p.tick(m.at, &tick, &|lag| r.tick(lag, m.snap, m.jumped));
     }
-    fn phase(m: &Moment) -> usize {
+    pub fn phase(m: &Moment) -> usize {
         (m.at % TICK as u64) as usize
     }
-    fn cue(&mut self, m: &Moment) -> Cue<'_> {
+    pub fn cue(&mut self, m: &Moment) -> Cue<'_> {
         if let Some(key) = &mut self.rack.key {
             key.stand(self.key.wrapping_add(m.from));
         }
@@ -270,7 +326,7 @@ impl Scene<'_> {
         Cue::new(self.rack.key.as_deref(), &self.rack.notes)
     }
     /// One device after another over the whole block.
-    fn chain(&mut self, list: &mut [Proc], buf: &mut [f32], depth: usize) -> Result<()> {
+    pub fn chain(&mut self, list: &mut [Proc], buf: &mut [f32], depth: usize) -> Result<()> {
         for p in list {
             if !p.hosts() {
                 for i in 0..self.desk.moments.len() {
@@ -284,6 +340,10 @@ impl Scene<'_> {
             let mut dry = [0f32; MOST * 2];
             let dry = &mut dry[..buf.len()];
             dry.copy_from_slice(buf);
+            if p.kind == Kind::Receiver {
+                self.receive(p, buf, dry);
+                continue;
+            }
             if matches!(p.dsp, Dsp::Plugin) {
                 self.host(p.id, buf)?;
                 for i in 0..self.desk.moments.len() {
@@ -294,7 +354,11 @@ impl Scene<'_> {
                 }
                 continue;
             }
-            self.split(p, buf, dry, depth)?;
+            match &p.dsp {
+                Dsp::Nest(_) => self.nest(p, buf, dry, depth)?,
+                Dsp::Split(..) => self.split(p, buf, dry, depth)?,
+                _ => self.slots(p, buf, dry, depth)?,
+            }
         }
         Ok(())
     }
@@ -307,28 +371,19 @@ impl Scene<'_> {
         depth: usize,
     ) -> Result<()> {
         let first = depth * (MAX_CHAINS + 1);
-        let count = match &p.dsp {
-            Dsp::Split(_, _, chains) => chains.len(),
-            _ => return Ok(()),
-        };
+        // The devices inside get their ticks when it is their turn.
+        let mut chains = std::mem::take(&mut p.inner);
+        let count = chains.len();
         let mut feeds: [Box<[f32]>; MAX_CHAINS] =
             std::array::from_fn(|n| std::mem::take(&mut self.desk.room[first + n]));
         let mut ramps = [([0f32; 2], 0usize); MOST / TICK + 2];
         for i in 0..self.desk.moments.len() {
             let m = self.desk.moments[i];
-            // The devices inside get their ticks when it is their turn.
-            let mut inner = vec![];
-            if let Dsp::Split(_, _, chains) = &mut p.dsp {
-                std::mem::swap(&mut inner, chains);
-            }
             self.tick(p, &m);
-            if let Dsp::Split(_, _, chains) = &mut p.dsp {
-                std::mem::swap(&mut inner, chains);
-            }
             ramps[i] = ([p.from[0], p.to[0]], Self::phase(&m));
             let part = m.from * 2..(m.from + m.frames) * 2;
             let x = &dry[part.clone()];
-            let Dsp::Split(divider, routing, _) = &mut p.dsp else {
+            let Dsp::Split(divider, routing) = &mut p.dsp else {
                 continue;
             };
             let mut parts = [[0.; TICK * 2]; spectral::PARTS];
@@ -337,6 +392,16 @@ impl Scene<'_> {
                 for (feed, y) in feeds.iter_mut().zip(&parts).take(count) {
                     feed[part.clone()].copy_from_slice(&y[..x.len()]);
                 }
+                continue;
+            }
+            if let Some(bands) = &mut divider.bands {
+                for (i, f) in x.chunks_exact(2).enumerate() {
+                    let at = m.from * 2 + i * 2;
+                    for (feed, y) in feeds.iter_mut().zip(bands.run([f[0], f[1]])).take(count) {
+                        feed[at..at + 2].copy_from_slice(&y);
+                    }
+                }
+                bands.rest();
                 continue;
             }
             let mut low: Buf = [0.; TICK * 2];
@@ -362,7 +427,7 @@ impl Scene<'_> {
         }
         buf.fill(0.);
         let mut done = Ok(());
-        if let Dsp::Split(divider, _, chains) = &mut p.dsp {
+        if let Dsp::Split(divider, _) = &mut p.dsp {
             for (n, chain) in chains.iter_mut().enumerate() {
                 let feed = &mut feeds[n][..buf.len()];
                 done = done.and_then(|_| self.chain(chain, feed, depth + 1));
@@ -372,6 +437,7 @@ impl Scene<'_> {
                 }
             }
         }
+        p.inner = chains;
         for (n, feed) in feeds.into_iter().enumerate() {
             self.desk.room[first + n] = feed;
         }
@@ -386,6 +452,30 @@ impl Scene<'_> {
         }
         (p.from[0], p.to[0]) = last;
         Ok(())
+    }
+    /// Another track beside what comes in.
+    fn receive(&mut self, p: &mut Proc, buf: &mut [f32], dry: &mut [f32]) {
+        let mut takers = self.desk.takers.iter();
+        let taker = takers.find(|t| t.0 == p.id).copied();
+        for i in 0..self.desk.moments.len() {
+            let m = self.desk.moments[i];
+            self.tick(p, &m);
+            let mut other: Buf = [0.; TICK * 2];
+            let part = m.from * 2..(m.from + m.frames) * 2;
+            if let Some((_, ear, lag)) = taker {
+                let ring = &self.desk.ears[ear].1;
+                ring.read(m.from, lag, &mut other[..part.len()]);
+            }
+            let [from, to] = [&p.from, &p.to].map(|v| shares(v[LEVEL], v[SHARE]));
+            let frames = buf[part.clone()].chunks_exact_mut(2);
+            for (k, (y, x)) in frames.zip(other.chunks_exact(2)).enumerate() {
+                let t = (Self::phase(&m) + k + 1) as f32 / TICK as f32;
+                let [own, share] = [0, 1].map(|n| from[n] + (to[n] - from[n]) * t);
+                y[0] = y[0] * own + x[0] * share;
+                y[1] = y[1] * own + x[1] * share;
+            }
+            p.blend(&mut buf[part.clone()], &mut dry[part], Self::phase(&m));
+        }
     }
     /// The block of one plug-in, in as many parts as its place in the song has.
     fn host(&mut self, id: u16, buf: &mut [f32]) -> Result<()> {

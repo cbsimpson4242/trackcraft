@@ -61,21 +61,33 @@ fn single(kind: Kind) -> Result<Session> {
             *p = p.min(0.7);
         }
     }
-    t.lane.sound = patch(vec![m]);
-    t.lane.sound.modules.iter_mut().for_each(|m| {
-        for c in &mut m.chains {
-            // Parts add up to the whole again unless something treats them.
-            let mut inner = with(Kind::Gain, &[("Gain", -9.)]);
-            inner.id = 40 + c.len() as u16;
-            c.push(inner);
-        }
-    });
-    let mut id = 1;
-    for m in t.lane.sound.modules.iter_mut() {
-        for m in m.chains.iter_mut().flatten() {
-            (m.id, id) = (id, id + 1);
+    // Parts add up to the whole again unless something treats them.
+    let inner = |db: f32| with(Kind::Gain, &[("Gain", db)]);
+    for (i, c) in m.chains.iter_mut().enumerate() {
+        c.push(inner(-9.));
+        if kind.layered() {
+            c[0] = Module::layer(vec![inner(-9.)]);
+            c.push(Module::layer(vec![inner(-3. - i as f32)]));
         }
     }
+    if kind == Kind::Layer {
+        let mut around = Module::new(Kind::Layers);
+        around.chains[0].push(std::mem::replace(&mut m, inner(0.)));
+        m = around;
+    }
+    t.lane.sound = patch(vec![m]);
+    fn count(m: &mut Module, id: &mut u16) {
+        for m in m.chains.iter_mut().flatten() {
+            (m.id, *id) = (*id, *id + 1);
+            count(m, id);
+        }
+    }
+    let mut id = 1;
+    t.lane
+        .sound
+        .modules
+        .iter_mut()
+        .for_each(|m| count(m, &mut id));
     assert!(t.lane.sound.valid(), "{kind:?}");
     s.tracks.push(t);
     Ok(s)

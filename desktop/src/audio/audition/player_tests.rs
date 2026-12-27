@@ -711,3 +711,97 @@ fn channels_counts_and_the_projects_knobs_reach_notes_that_are_played() -> Resul
     assert!(loud(&up, 1) < 1e-3 && loud(&down, 1) > 0.1);
     Ok(())
 }
+
+/// Keys on a track with an instrument container play its layers, each with its
+/// own note effects, keys and level, and take nothing from the heap.
+#[test]
+fn keys_play_the_layers_of_a_container() -> Result<()> {
+    use session::{
+        notefx,
+        rig::{Kind as Rigs, Rig},
+        Lane, Voice,
+    };
+    let own = |voice: Voice| -> Result<session::Track> {
+        let mut t = sequence_track("Keys".into(), sequence(false), voice, 0, &[])?;
+        t.lane.volume = 1.;
+        Ok(t)
+    };
+    let solo = |voice: Voice| -> Result<Vec<Frame>> { played(&own(voice)?, false, RATE) };
+    let with = |kind: Rigs| -> Result<session::Track> {
+        let mut t = own(Voice::Square)?;
+        let mut rig = Rig::new(kind);
+        rig.cells.clear();
+        for voice in [Voice::Saw, Voice::Sine] {
+            let mut l = Lane::cell(String::new());
+            (l.voice, l.volume) = (voice, 1.);
+            let q = l.sequence.as_mut().unwrap();
+            (q.release, q.attack) = (300, own(voice)?.lane.sequence.unwrap().attack);
+            rig.add(l);
+        }
+        t.lane.rig = Some(Box::new(rig));
+        Ok(t)
+    };
+    let (saw, sine) = (solo(Voice::Saw)?, solo(Voice::Sine)?);
+    let mix = |a: f32, b: f32| -> Vec<Frame> {
+        let both = saw.iter().zip(&sine);
+        both.map(|(x, y)| [x[0] * a + y[0] * b, x[1] * a + y[1] * b])
+            .collect()
+    };
+    let t = with(Rigs::Layers)?;
+    let layers = played(&t, false, RATE)?;
+    assert!(power(&layers) > 10.);
+    let near = |a: &[Frame], b: &[Frame]| apart(a, b);
+    assert!(
+        near(&layers, &mix(1., 1.)) < 1e-3,
+        "{}",
+        near(&layers, &mix(1., 1.))
+    );
+    // Level and mute of the layers.
+    let mut t2 = t.clone();
+    let cells = |t: &mut session::Track, f: &dyn Fn(usize, &mut session::rig::Cell)| {
+        let all = &mut t.lane.rig.as_mut().unwrap().cells;
+        all.iter_mut().enumerate().for_each(|(i, c)| f(i, c));
+    };
+    cells(&mut t2, &|i, c| {
+        (c.lane.volume, c.lane.mute) = (0.5, i == 1)
+    });
+    assert!(near(&played(&t2, false, RATE)?, &mix(0.5, 0.)) < 1e-3);
+    // The selector plays the layer that is chosen.
+    let mut t = with(Rigs::Selector)?;
+    t.lane.rig.as_mut().unwrap().params[2] = 2.;
+    assert!(near(&played(&t, false, RATE)?, &mix(0., 1.)) < 1e-3);
+    // Keys in turn: a split of the keyboard at 55, and effects in one layer.
+    let mut t = with(Rigs::Layers)?;
+    cells(&mut t, &|i, c| {
+        c.bounds = [[0, 54, 1, 127], [55, 127, 1, 127]][i];
+        let mut up = notefx::Device::new(notefx::Kind::Transpose);
+        up.put(0, 12);
+        c.lane.sequence.as_mut().unwrap().fx.0.push(up);
+    });
+    let (mut cue, mut keys) = Cue::pair(RATE);
+    assert!(cue.voice(Some(&t), 1.)?);
+    for (key, want) in [(40, [1, 0]), (60, [1, 1])] {
+        cue.play(on(key, 100))?;
+        keys_of(&mut keys, 256);
+        assert_eq!(keys.bank.player.as_ref().unwrap().inside(), want);
+    }
+    // Another level keeps them, and nothing here asks for memory.
+    cells(&mut t, &|_, c| c.lane.volume = 0.7);
+    assert!(cue.voice(Some(&t), 1.)?);
+    let taken = allocations(|| {
+        assert_eq!(keys_of(&mut keys, 512), 2);
+    });
+    assert_eq!(taken, 0);
+    cue.play(off(40))?;
+    cue.play(off(60))?;
+    keys_of(&mut keys, 48_000);
+    assert_eq!(keys_of(&mut keys, 1), 0);
+    Ok(())
+}
+fn keys_of(keys: &mut Reader, frames: usize) -> usize {
+    keys.drain();
+    for _ in 0..frames {
+        keys.frame();
+    }
+    keys.bank.player.as_ref().unwrap().sounding()
+}

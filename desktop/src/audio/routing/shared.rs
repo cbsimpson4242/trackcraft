@@ -124,6 +124,13 @@ impl Stage<'_> {
     pub unsafe fn load(&self, i: usize, stem: &[f32]) {
         (*self.nodes.at(i)).load(stem, self.spans, self.frames);
     }
+    /// And what its source had ahead of its devices.
+    ///
+    /// # Safety
+    /// No other unit may reach this node at the same time.
+    pub unsafe fn load_raw(&self, i: usize, raw: &[f32]) {
+        (*self.nodes.at(i)).load_raw(raw);
+    }
     /// As `Router::track`, for tracks that are loaded and not run yet.
     ///
     /// # Safety
@@ -174,7 +181,9 @@ impl Stage<'_> {
             for e in 0..n.links.ears.len() {
                 let (ear, k) = n.links.ears[e];
                 let k = self.nodes.at(k);
-                let key: &[f32] = if ear.pre {
+                let key: &[f32] = if ear.first {
+                    &(&(*k).raw)[..]
+                } else if ear.pre {
                     &(&(*k).pre)[..]
                 } else {
                     &(&(*k).post)[..]

@@ -42,7 +42,8 @@ mod single;
 mod voices;
 pub mod zones;
 pub use drums::{
-    knob_at, place as pad_place, ACCENT, ENGINES, KNOBS, MODEL, MUTE, PADS, PAD_SIZE, SAMPLE, SOLO,
+    knob_at, place as pad_place, ACCENT, CHOKING, ENGINES, KNOBS, MODEL, MUTE, PADS, PAD_SIZE,
+    SAMPLE, SOLO,
 };
 pub use motion::Way;
 pub use params::{Group, Layout, Param, Unit};
@@ -336,7 +337,7 @@ impl Patch {
         (engine > 0).then(|| own.unwrap_or_else(|| ENGINES[engine % ENGINES.len()].into()))
     }
     /// Samples that are used, for a check against the bank.
-    fn samples(&self) -> impl Iterator<Item = u16> + '_ {
+    pub(crate) fn samples(&self) -> impl Iterator<Item = u16> + '_ {
         let pads = self.pads.iter().filter_map(|p| p.sample);
         self.zones.iter().map(|z| z.sample).chain(pads)
     }
@@ -345,13 +346,16 @@ impl Patch {
         let mut used: Vec<u16> = self.samples().collect();
         used.sort_unstable();
         used.dedup();
-        let place = |i: u16| used.binary_search(&i).unwrap_or(0) as u16;
+        self.renumber(|i| used.binary_search(&i).unwrap_or(0) as u16);
+        used
+    }
+    /// Let it play other samples of its bank.
+    pub(crate) fn renumber(&mut self, place: impl Fn(u16) -> u16) {
         self.zones
             .iter_mut()
             .for_each(|z| z.sample = place(z.sample));
         let pads = self.pads.iter_mut().filter_map(|p| p.sample.as_mut());
         pads.for_each(|i| *i = place(*i));
-        used
     }
     /// Whether this patch can play from sources of these lengths in frames.
     pub fn fits(&self, sources: &[u64]) -> bool {
@@ -445,6 +449,20 @@ impl Program {
     }
     pub fn kind(&self) -> Option<Kind> {
         self.kind
+    }
+    /// Pads of the drum machine that have chains of their own. They are silent
+    /// here, but still choke the others.
+    pub(in crate::audio) fn chain(&mut self, pads: u64) {
+        if let Set::Drums(s) = &mut self.set {
+            s.chained = pads;
+        }
+    }
+    /// The strip of a pad, closed if that is.
+    pub(in crate::audio) fn outlet(&self, pad: usize) -> [f32; 2] {
+        match &self.set {
+            Set::Drums(s) => s.outlet(pad),
+            _ => [1.; 2],
+        }
     }
     /// Turn one parameter while voices play. Allocates nothing, except for a
     /// wavetable that nothing has used yet.

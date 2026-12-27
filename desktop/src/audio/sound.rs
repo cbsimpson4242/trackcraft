@@ -33,6 +33,7 @@ mod hosted;
 pub mod impulse;
 mod kit;
 mod link;
+pub mod nest;
 mod over;
 pub mod picture;
 pub mod pitch;
@@ -62,9 +63,11 @@ type Buf = [f32; TICK * 2];
 /// About +48 dBFS. Keeps extreme gain stages finite.
 const RAIL: f32 = 256.;
 
-pub const MAX_MODULES: usize = 64;
+pub const MAX_MODULES: usize = 128;
 pub const MAX_CHAINS: usize = 4;
-pub const MAX_DEPTH: usize = 4;
+/// Chains inside of chains. A container with layers takes two of them, so
+/// eight of those fit into each other, and sixteen plain ones.
+pub const MAX_DEPTH: usize = 17;
 pub const MAX_ROUTES: usize = 32;
 /// Largest preset file, with room for a few impulses.
 pub const MAX_PRESET: usize = 8 << 20;
@@ -100,6 +103,13 @@ pub struct Grid {
     pub digits: usize,
     pub suffix: &'static str,
 }
+/// Whole MIDI keys, written as notes.
+pub const KEYS: Grid = Grid {
+    coarse: 1.,
+    fine: 1.,
+    digits: 0,
+    suffix: "key",
+};
 
 #[derive(Debug, PartialEq)]
 pub struct Spec {
@@ -240,6 +250,7 @@ impl Spec {
             Unit::Seconds => format!("{v:.2} s"),
             Unit::Bars => catalog::length(v),
             Unit::Key => catalog::key(v),
+            Unit::Steps(g) if *g == KEYS => catalog::key(v.round()),
             Unit::Steps(g) if self.min < 0. && v != 0. => {
                 format!("{v:+.*} {}", g.digits, g.suffix)
             }
@@ -317,6 +328,18 @@ pub enum Kind {
     Comb,
     Contour,
     BandSplit,
+    /// One branch of a container with layers. Not on any menu, as it is
+    /// nothing outside of one.
+    Layer,
+    Layers,
+    Selector,
+    Chain,
+    TwoWay,
+    MidSide,
+    LeftRight,
+    Corners,
+    /// Another track or a bus, brought in here.
+    Receiver,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -327,7 +350,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 64] = [
+    pub const ALL: [Kind; 72] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -387,6 +410,14 @@ impl Kind {
         Kind::Comb,
         Kind::Contour,
         Kind::BandSplit,
+        Kind::Layers,
+        Kind::Selector,
+        Kind::Chain,
+        Kind::TwoWay,
+        Kind::MidSide,
+        Kind::LeftRight,
+        Kind::Corners,
+        Kind::Receiver,
         Kind::FreqSplit,
         Kind::HarmonicSplit,
         Kind::TransientSplit,
@@ -460,6 +491,15 @@ impl Kind {
             Kind::Comb => "Comb",
             Kind::Contour => "Contour",
             Kind::BandSplit => "Three-way",
+            Kind::Layer => "Layer",
+            Kind::Layers => "FX layers",
+            Kind::Selector => "FX select",
+            Kind::Chain => "Chain",
+            Kind::TwoWay => "Two-way",
+            Kind::MidSide => "M/S split",
+            Kind::LeftRight => "L/R split",
+            Kind::Corners => "XY effect",
+            Kind::Receiver => "Receiver",
         }
     }
     /// Positions are part of the file format.
@@ -554,6 +594,15 @@ impl Kind {
     pub fn splits(self) -> bool {
         self == Kind::Split || !self.parts().is_empty()
     }
+    /// Places inside of a device that works without them: what is found there
+    /// belongs to its echo or to its wet signal alone.
+    pub fn slots(self) -> &'static [&'static str] {
+        nest::slots(self)
+    }
+    /// The one chain of this kind holds layers that sound side by side.
+    pub fn layered(self) -> bool {
+        matches!(self, Kind::Layers | Kind::Selector)
+    }
 }
 
 /// How a split feeds its chains. Chain outputs are always summed.
@@ -601,6 +650,12 @@ pub struct Module {
     pub impulse: Option<impulse::Impulse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hosted: Option<Box<super::plugins::Plugin>>,
+    /// Where a receiver takes its sound from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tap: Option<super::plugins::Tap>,
+    /// What the user calls it, above all a layer. Empty if nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
 }
 impl Module {
     pub fn new(kind: Kind) -> Self {
@@ -616,6 +671,8 @@ impl Module {
             },
             impulse: None,
             hosted: None,
+            tap: None,
+            name: String::new(),
         }
     }
     fn count(&self) -> usize {
@@ -810,7 +867,7 @@ pub const PRESETS: [&str; 4] = ["Glue", "Wide motion", "Deep space", "Split band
 
 impl Patch {
     pub fn valid(&self) -> bool {
-        fn check(list: &[Module], depth: usize, ids: &mut Vec<u16>) -> bool {
+        fn check(list: &[Module], depth: usize, layers: bool, ids: &mut Vec<u16>) -> bool {
             (list.is_empty() || depth <= MAX_DEPTH)
                 && list.iter().all(|m| {
                     let specs = m.kind.specs();
@@ -818,13 +875,18 @@ impl Patch {
                         (1..=MAX_CHAINS).contains(&m.chains.len())
                             && (m.routing == Routing::Parallel || m.chains.len() == 2)
                     } else {
-                        m.chains.len() == m.kind.parts().len() && m.routing == Routing::Parallel
+                        let slots = m.kind.slots().len();
+                        let known = m.chains.len() == m.kind.parts().len()
+                            || slots > 0 && m.chains.len() == slots;
+                        known && m.routing == Routing::Parallel
                     };
                     let fresh = ids.len() < MAX_MODULES && !ids.contains(&m.id);
                     ids.push(m.id);
                     // Range checks also reject NaN.
                     fresh
                         && chains
+                        && (m.kind == Kind::Layer) == layers
+                        && nest::valid(m)
                         && (m.impulse.is_none() || m.kind == Kind::Convolver)
                         && hosted::valid(m)
                         && m.params.len() == specs.len()
@@ -832,12 +894,14 @@ impl Patch {
                             .iter()
                             .zip(specs)
                             .all(|(v, s)| (s.min..=s.max).contains(v))
-                        && m.chains.iter().all(|c| check(c, depth + 1, ids))
+                        && m.chains
+                            .iter()
+                            .all(|c| check(c, depth + 1, m.kind.layered(), ids))
                 })
         }
         let f = &self.follower;
         self.remotes.valid()
-            && check(&self.modules, 1, &mut vec![])
+            && check(&self.modules, 1, false, &mut vec![])
             && self.routes.len() <= MAX_ROUTES
             && self.routes.iter().all(|r| {
                 (-1. ..=1.).contains(&r.depth)
@@ -891,6 +955,9 @@ impl Patch {
         (0..self.len()).find(|&i| self.module(i).is_some_and(|m| m.id == id))
     }
     fn adopt(&self, mut m: Module) -> Result<Module> {
+        if m.count() > 1 {
+            return self.adopt_all(m);
+        }
         ensure!(self.len() < MAX_MODULES, "Patch is full");
         let free = |id: &u16| self.index_of(*id).is_none();
         let first = if self.retired > 0 {
@@ -977,11 +1044,11 @@ impl Patch {
     }
     /// Append a single module to one of a split's chains.
     pub fn nest(&mut self, split: usize, chain: usize, m: Module) -> Result<usize> {
-        let m = self.adopt(m)?;
+        let m = self.adopt(self.fit(split, m)?)?;
         let id = m.id;
         let list = self
             .module_mut(split)
-            .and_then(|m| m.chains.get_mut(chain))
+            .and_then(|m| m.room(chain))
             .ok_or_else(|| anyhow::anyhow!("Select a split module"))?;
         list.push(m);
         Ok(self.index_of(id).unwrap())
@@ -1296,7 +1363,9 @@ enum Dsp {
     Reverb(Box<Reverb>),
     /// Current linear gain.
     Limiter(f32),
-    Split(Box<Divider>, Routing, Vec<Vec<Proc>>),
+    Split(Box<Divider>, Routing),
+    /// A container, whose chains are in `Proc::inner` like those of a split.
+    Nest(Box<nest::Nest>),
     Fx(Fx),
     Device(Box<dyn Device>),
     /// Runs elsewhere, and only in whole blocks; see `hosted.rs`.
@@ -1321,6 +1390,11 @@ trait Device: Send {
     /// Process frames of the current tick in place. The rack takes care of
     /// the mix unless `catalog::blends` says otherwise.
     fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue);
+    /// As `run`, with devices in the way of what goes round again. They are
+    /// given all of it at once, one call long.
+    fn run_around(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue, _: nest::Around) {
+        self.run(p, buf, cue);
+    }
     /// Show levels that only the device knows.
     fn show(&mut self, _tap: &Tap) {}
 }
@@ -1356,6 +1430,8 @@ struct Proc {
     to: Vec<f32>,
     mods: Vec<Mod>,
     dsp: Dsp,
+    /// What sounds inside of it, chain by chain.
+    inner: Vec<Vec<Proc>>,
     id: u16,
     /// The values as set, while `to` is on its way to them.
     rest: Vec<f32>,
@@ -1391,25 +1467,24 @@ impl Proc {
             Kind::Compressor => Dsp::Compressor(0.),
             Kind::Reverb => Dsp::Reverb(Box::new(Reverb::new())),
             Kind::Limiter => Dsp::Limiter(1.),
+            kind if nest::Nest::knows(kind) => Dsp::Nest(Box::new(nest::Nest::new(m))),
             kind if kind.splits() => {
                 let own = catalog::latency(kind, &m.params);
                 let slowest = m.latency() - own;
-                let chains = m.chains.iter();
-                let waits = chains.clone().map(|c| Wait::new(slowest - latency(c)));
+                let waits = m.chains.iter().map(|c| Wait::new(slowest - latency(c)));
                 Dsp::Split(
                     Box::new(Divider {
                         low: svf,
-                        bands: (kind == Kind::BandSplit)
+                        bands: matches!(kind, Kind::BandSplit | Kind::TwoWay)
                             .then(|| Box::new(bands::Bands::new(kind, &m.params))),
-                        spectral: (!matches!(kind, Kind::Split | Kind::BandSplit))
+                        spectral: (!matches!(kind, Kind::Split | Kind::BandSplit | Kind::TwoWay))
                             .then(|| Box::new(spectral::Splitter::new(kind, &m.params))),
                         waits: waits.collect(),
                     }),
                     m.routing,
-                    chains.map(|c| Self::chain(c, routes, lag + own)).collect(),
                 )
             }
-            Kind::Plugin => Dsp::Plugin,
+            Kind::Plugin | Kind::Receiver => Dsp::Plugin,
             kind => match Fx::new(kind) {
                 Some(fx) => Dsp::Fx(fx),
                 None => Dsp::Device(catalog::build(m)),
@@ -1456,6 +1531,7 @@ impl Proc {
                 })
                 .collect(),
             dsp,
+            inner: nest::inner(m, routes, lag),
         };
         p.tune(true);
         p
@@ -1577,17 +1653,18 @@ impl Proc {
                 return;
             }
         }
+        for p in self.inner.iter_mut().flatten() {
+            p.tick(at, now, late);
+        }
         match &mut self.dsp {
-            Dsp::Split(f, _, chains) => {
+            Dsp::Split(f, _) => {
                 // Knows by itself what it is tuned to, and ends a change of
                 // slope before it begins another.
                 if let Some(bands) = &mut f.bands {
                     bands.tick(self.kind, &self.to);
                 }
-                for p in chains.iter_mut().flatten() {
-                    p.tick(at, now, late);
-                }
             }
+            Dsp::Nest(_) => self.arrange(),
             Dsp::Fx(fx) => fx.tick(&self.to, t),
             Dsp::Device(device) => device.tick(&self.to, t),
             _ => {}
@@ -1596,9 +1673,7 @@ impl Proc {
     /// Reach this module and everything inside it.
     fn each(&mut self, f: &mut dyn FnMut(&mut Self)) {
         f(self);
-        if let Dsp::Split(_, _, chains) = &mut self.dsp {
-            chains.iter_mut().flatten().for_each(|p| p.each(f));
-        }
+        self.inner.iter_mut().flatten().for_each(|p| p.each(f));
     }
     fn visit(&mut self, f: Visit) {
         self.each(&mut |p| p.lines.iter_mut().for_each(|(_, l)| f(l)));
@@ -1607,10 +1682,7 @@ impl Proc {
         if self.id == id {
             return Some(self);
         }
-        match &mut self.dsp {
-            Dsp::Split(_, _, chains) => chains.iter_mut().flatten().find_map(|p| p.find(id)),
-            _ => None,
-        }
+        self.inner.iter_mut().flatten().find_map(|p| p.find(id))
     }
     /// Process frames of the current tick, beginning at frame `at` within it.
     fn run(&mut self, buf: &mut [f32], at: usize, cue: &Cue) {
@@ -1659,12 +1731,38 @@ impl Proc {
         if let Some(ear) = &self.ear {
             ear.write(buf);
         }
+        let mut dry: Buf = [0.; TICK * 2];
+        dry[..buf.len()].copy_from_slice(buf);
+        self.core(&dry, buf, at, cue);
+        self.blend(buf, &mut dry[..buf.len()], at);
+        if let (Some(tap), Dsp::Device(device)) = (&self.tap, &mut self.dsp) {
+            device.show(tap);
+        }
+    }
+    /// What the device itself does, and all that is inside of it. `dry` is a
+    /// copy of the frames that come in.
+    fn core(&mut self, dry: &Buf, buf: &mut [f32], at: usize, cue: &Cue) {
+        if matches!(self.dsp, Dsp::Nest(_)) {
+            return self.nested(dry, buf, at, cue);
+        }
+        let slots = !self.inner.is_empty() && !matches!(self.dsp, Dsp::Split(..));
+        if slots {
+            return self.slotted(dry, buf, at, cue);
+        }
+        self.plain(dry, buf, at, cue, None);
+    }
+    fn plain(
+        &mut self,
+        dry: &Buf,
+        buf: &mut [f32],
+        at: usize,
+        cue: &Cue,
+        around: Option<nest::Around>,
+    ) {
         let (from, to) = (&self.from, &self.to);
         let time = |i: usize| (at + i + 1) as f32 / TICK as f32;
         let ramp = |a: f32, b: f32, i: usize| a + (b - a) * time(i);
         let level = |p: usize| (amp(from[p]), amp(to[p]));
-        let mut dry: Buf = [0.; TICK * 2];
-        dry[..buf.len()].copy_from_slice(buf);
         let frames = buf.chunks_exact_mut(2).enumerate();
         match &mut self.dsp {
             Dsp::Gain => {
@@ -1756,13 +1854,19 @@ impl Proc {
                 }
             }
             Dsp::Plugin => {}
-            Dsp::Fx(fx) => fx.run(from, to, at, buf),
+            Dsp::Fx(fx) => fx.run(from, to, at, buf, around),
             Dsp::Device(device) => {
-                device.run(&Ramp { from, to, at }, buf, &cue.behind(self.lag));
+                let (ramp, cue) = (Ramp { from, to, at }, cue.behind(self.lag));
+                match around {
+                    Some(around) => device.run_around(&ramp, buf, &cue, around),
+                    None => device.run(&ramp, buf, &cue),
+                }
                 // The last of a tail must not slow down whatever follows.
                 buf.iter_mut().for_each(|x| *x = flush(*x));
             }
-            Dsp::Split(divider, routing, chains) => {
+            Dsp::Nest(_) => {}
+            Dsp::Split(divider, routing) => {
+                let chains = &mut self.inner;
                 let Divider {
                     low: svf,
                     spectral,
@@ -1818,24 +1922,6 @@ impl Proc {
                         *y += *x;
                     }
                 }
-            }
-        }
-        self.wait.run(&mut dry[..buf.len()]);
-        if self.kind.mixes() && (from[0] < 1. || to[0] < 1.) {
-            for (i, (f, d)) in buf.chunks_exact_mut(2).zip(dry.chunks_exact(2)).enumerate() {
-                let mix = ramp(from[0], to[0], i);
-                for (y, x) in f.iter_mut().zip(d) {
-                    *y = x + (*y - x) * mix;
-                }
-            }
-        }
-        for x in buf.iter_mut() {
-            *x = x.clamp(-RAIL, RAIL);
-        }
-        if let Some(tap) = &self.tap {
-            tap.write(&dry[..buf.len()], buf);
-            if let Dsp::Device(device) = &mut self.dsp {
-                device.show(tap);
             }
         }
     }

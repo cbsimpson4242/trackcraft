@@ -867,10 +867,14 @@ impl Builder<'_> {
         if exact.is_none() {
             // Nobody knows any more which track or bus had which number.
             let mut lost = 0;
-            s.hosted_mut(&mut |p| lost += usize::from(p.key.take().is_some()));
+            s.taps_mut(&mut |t| lost += usize::from(t.take().is_some()));
             if lost > 0 {
                 self.report
                     .lost("What plug-ins listened to, as its other end is not known");
+            }
+            for t in &mut s.tracks {
+                let rigs = t.lane.rig.iter_mut().flat_map(|r| &mut r.cells);
+                rigs.for_each(|c| c.lane.forget_others());
             }
         }
         self.route(s, &song, &places);
@@ -888,7 +892,12 @@ impl Builder<'_> {
             for t in &mut s.tracks {
                 t.lane.routing.dynamics.key = routing::Key::None;
                 t.lane.modular.relisten(|_| 0);
+                let posts = t.lane.sequence.iter_mut().map(|q| &mut q.fx);
+                posts.for_each(|c| c.relisten(|_| 0));
+                let rigs = t.lane.rig.iter_mut().flat_map(|r| &mut r.cells);
+                rigs.for_each(|c| c.lane.forget_others());
             }
+            s.taps_mut(&mut |t| *t = None);
             for b in &mut s.routing.buses {
                 b.dynamics.key = routing::Key::None;
             }
@@ -1253,7 +1262,10 @@ impl Builder<'_> {
         let mut t = if classic {
             session_synth(player, seq.bpm)?
         } else if seq.patch.is_some() {
-            sequence::instrument_track(name.into(), seq, player.swing, bank.clone())?
+            let mut t = sequence::instrument_track(name.into(), seq, player.swing, bank.clone())?;
+            // The synthesizer that it goes back to without the patch.
+            t.lane.voice = player.voice;
+            t
         } else {
             sequence_track(name.into(), seq, player.voice, player.swing, source)?
         };
@@ -1589,6 +1601,7 @@ impl Builder<'_> {
                 modular: _,
                 modulation: _,
                 sound: _,
+                rig: _,
                 plugin: _,
                 players: _,
                 bypass: _,
@@ -1644,10 +1657,12 @@ impl Builder<'_> {
             (l.group, l.follow, l.comp_group) = (*group, *follow, *comp_group);
             (l.bus, l.duck) = (*bus, *duck);
             (l.period, l.stepped) = (*period, *stepped);
+            // Chains beside audio play samples, too.
+            let beside = l.sequence.is_none() && t.bank.is_empty() && !x.samples.is_empty();
             if l.sequence.is_none() && l.notes.is_empty() {
                 l.has_appended_audio |= has_appended_audio;
                 l.effect_print.clone_from(effect_print);
-                if l.has_appended_audio || l.effect_print.is_some() {
+                if l.has_appended_audio || l.effect_print.is_some() || beside {
                     // The notes it was printed from.
                     l.sequence.clone_from(sequence);
                     l.notes.clone_from(notes);
@@ -1670,17 +1685,18 @@ impl Builder<'_> {
                     && l.sequence.as_ref().is_none_or(Sequence::valid),
                 "Invalid track settings"
             );
-            if l.has_appended_audio || l.effect_print.is_some() {
+            if l.has_appended_audio || l.effect_print.is_some() || beside {
                 let files = x.samples.iter().take(bank::MAX_SAMPLES);
                 let samples: Result<Vec<_>> = files.map(|f| (self.fetch)(f)).collect();
                 let samples = samples.unwrap_or_default();
                 let frames: Vec<_> = samples.iter().map(|m| m.frames).collect();
-                let patch = l.sequence.as_ref().and_then(|s| s.patch.as_ref());
-                if patch.is_none_or(|p| p.fits(&frames)) {
+                let lanes = l.lanes().into_iter();
+                let mut played = lanes.filter_map(|l| l.sequence.as_ref()?.patch.as_ref());
+                if played.all(|p| p.fits(&frames)) {
                     t.bank = samples;
                 } else {
                     // The audio plays without what it was printed from.
-                    (l.sequence, l.notes) = (None, vec![]);
+                    (l.sequence, l.notes, l.rig) = (None, vec![], None);
                 }
             }
         }
@@ -1705,7 +1721,18 @@ impl Builder<'_> {
                     place = l.chain.len();
                     rack::restore(l, *unit, g.on, state)
                 }
-                What::Own(unit, state) => rack::restore(l, *unit, g.on, state),
+                What::Own(unit, state) => {
+                    let done = rack::restore(l, *unit, g.on, state);
+                    let frames: Vec<_> = s.tracks[track].bank.iter().map(|m| m.frames).collect();
+                    let l = &mut s.tracks[track].lane;
+                    let lanes = l.lanes().into_iter().skip(1);
+                    let mut played = lanes.filter_map(|l| l.sequence.as_ref()?.patch.as_ref());
+                    if !played.all(|p| p.fits(&frames)) {
+                        l.rig = None;
+                        self.report.lost("A container whose samples are missing");
+                    }
+                    done
+                }
                 What::Plugin(p) if !p.instrument() && (several || l.plugin.is_some()) => {
                     let mut m = sound::Module::host((**p).clone());
                     m.on = g.on;
@@ -2086,6 +2113,7 @@ impl Builder<'_> {
     /// TrackCraft did, which only its own notes on the project can tell apart.
     fn modulators(&mut self, s: &mut Session, exact: bool) {
         let tracks = s.tracks.iter_mut().map(|t| &mut t.lane);
+        // Those in chains go with what stores the chains.
         let tracks = tracks.map(|l| (&l.name, &mut l.modulation));
         let buses = s.routing.buses.iter_mut();
         let buses = buses.map(|b| (&b.name, &mut b.modulation));

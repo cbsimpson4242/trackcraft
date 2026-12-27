@@ -245,8 +245,16 @@ fn every_device_has_a_picture_and_sound_handles() {
                 }
                 Picture::Shift { from, to } => from.into_iter().chain(to).collect(),
                 Picture::Field(f) => f.to_vec(),
+                Picture::Pad { x, y } => vec![x, y],
                 Picture::Parts(parts) => {
-                    assert_eq!(parts.len(), m.chains.len());
+                    // Layers are listed, and a new container has none yet.
+                    let layers = m.chains.iter().map(Vec::len).sum();
+                    let count = if kind.layered() {
+                        layers
+                    } else {
+                        m.chains.len()
+                    };
+                    assert_eq!(parts.len(), count);
                     vec![]
                 }
                 Picture::Offset {

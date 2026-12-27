@@ -2918,7 +2918,13 @@ impl Studio {
                     // A note patch changes once the knob is let go.
                 } else if let Some(p) = self.play.as_ref().filter(|p| !p.done()) {
                     // Heard at once. The edit follows when the knob is let go.
-                    p.tweak(self.now.track, node, param as usize, value)?;
+                    p.tweak(
+                        self.now.track,
+                        Default::default(),
+                        node,
+                        param as usize,
+                        value,
+                    )?;
                 }
             }
             Outcome::Edit(label, next) => {

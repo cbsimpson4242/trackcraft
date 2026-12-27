@@ -134,6 +134,9 @@ fn plain<T: Default + PartialEq>(x: &T) -> bool {
 pub struct Tap {
     pub key: super::routing::Key,
     pub pre: bool,
+    /// Ahead of the devices over there, instead of either.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub first: bool,
 }
 
 /// The number of an instance. One that was only lent, to a plug-in whose file

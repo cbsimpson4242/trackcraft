@@ -145,6 +145,20 @@ pub struct Player {
     pub(super) pedal: [bool; CHANNELS],
     /// Follows the volume of the track. None before the first frame.
     level: Option<Frame>,
+    /// The chains of an instrument container, with the instrument of the track
+    /// itself or, if that is `mute`, in its place.
+    parts: Vec<Part>,
+    mute: bool,
+}
+/// One chain of a container: what picks its notes and changes them, what plays
+/// them, and its level on either side.
+struct Part {
+    /// What `player` was made of.
+    own: Voicing,
+    effects: Effects,
+    player: Player,
+    level: Frame,
+    wait: u32,
 }
 impl Player {
     fn new(program: Program, rate: u32) -> Self {
@@ -159,14 +173,40 @@ impl Player {
             keys: Vec::with_capacity(KEYS),
             pedal: [false; CHANNELS],
             level: None,
+            parts: vec![],
+            mute: false,
         }
     }
     #[cfg(test)]
     pub fn sounding(&self) -> usize {
-        self.host.sounding()
+        let inside: usize = self.parts.iter().map(|p| p.player.sounding()).sum();
+        self.host.sounding() + inside
+    }
+    #[cfg(test)]
+    pub fn inside(&self) -> Vec<usize> {
+        self.parts.iter().map(|p| p.player.sounding()).collect()
     }
     /// Take over from `next`, which leaves with what is no longer needed.
     pub(super) fn change(&mut self, next: &mut Self) {
+        let same = |a: &Part, b: &Part| a.effects.chain == b.effects.chain;
+        let mut pairs = self.parts.iter().zip(&next.parts);
+        if self.parts.len() != next.parts.len()
+            || self.mute != next.mute
+            || !pairs.all(|(a, b)| same(a, b))
+        {
+            // Other chains pick other notes. Those that sound end here.
+            std::mem::swap(self, next);
+            (self.pedal, self.level) = (next.pedal, next.level);
+            return;
+        }
+        for (a, b) in self.parts.iter_mut().zip(&mut next.parts) {
+            a.level = b.level;
+            // Another level alone leaves everything that sounds as it is.
+            if a.own != b.own {
+                a.player.change(&mut b.player);
+                std::mem::swap(&mut a.own, &mut b.own);
+            }
+        }
         let moved = match (&self.movers, &next.movers) {
             (None, None) => false,
             (Some(a), Some(b)) => a.source != b.source,
@@ -188,6 +228,10 @@ impl Player {
         self.keys.clear();
         self.pedal = [false; CHANNELS];
         self.chunk = [[0.; 2]; CHUNK];
+        for p in &mut self.parts {
+            p.effects.reset();
+            p.player.reset();
+        }
     }
     fn tell(&mut self, channel: u8, id: u64, act: Do) {
         self.host.place(self.now);
@@ -260,6 +304,14 @@ impl Player {
         }
     }
     pub(super) fn event(&mut self, msg: LiveMidi) {
+        for p in &mut self.parts {
+            if let Some(msg) = p.effects.take(msg) {
+                p.player.event(msg);
+            }
+        }
+        if self.mute {
+            return;
+        }
         self.moved(msg);
         match msg {
             On {
@@ -414,7 +466,8 @@ impl Player {
     }
     /// The next device frame. `level` is where the volume should go.
     pub(super) fn frame(&mut self, level: Frame) -> Frame {
-        let x = match &mut self.convert {
+        let mut x = match &mut self.convert {
+            _ if self.mute => [0.; 2],
             None => self.timeline(),
             Some(_) => loop {
                 if let Some(x) = self.convert.as_mut().and_then(|c| c.pull()) {
@@ -426,6 +479,16 @@ impl Player {
                 }
             },
         };
+        for p in &mut self.parts {
+            if p.wait == 0 {
+                let player = &mut p.player;
+                p.effects.run(STRIDE, |msg| player.event(msg));
+                p.wait = STRIDE;
+            }
+            p.wait -= 1;
+            let own = p.player.frame(p.level);
+            x = [x[0] + own[0], x[1] + own[1]];
+        }
         let now = self.level.get_or_insert(level);
         for (now, to) in now.iter_mut().zip(level) {
             *now += (to - *now) * 0.002;
@@ -443,12 +506,40 @@ pub(super) struct Voicing {
     /// Where the samples are. Each file is only written once.
     files: Vec<PathBuf>,
     modulation: Modulators,
+    /// The container on the track, without what is heard of it only in a mix.
+    rig: Option<Box<session::rig::Rig>>,
+}
+/// What a preview is made of in a container.
+fn heard(t: &Track) -> Option<Box<session::rig::Rig>> {
+    let mut rig = t.lane.rig.clone()?;
+    for c in &mut rig.cells {
+        c.lane.lanes_mut(&mut |l| {
+            l.sound = Default::default();
+            l.players.clear();
+            if let Some(r) = &mut l.rig {
+                r.remotes = Default::default();
+            }
+        });
+    }
+    rig.remotes = Default::default();
+    Some(rig)
 }
 impl Voicing {
     /// None if only the mixing engine can play this track: audio tracks have
     /// no instrument, and plug-ins and modular patches keep state there.
     pub fn of(t: &Track) -> Option<Self> {
         let lane = &t.lane;
+        if let Some(rig) = lane.rigged() {
+            // It is enough if one of them can be heard.
+            let mut cells = rig.cells.iter().filter(|c| c.on);
+            let one = |l: &session::Lane| {
+                let hosted = l.instrument().is_some() && !l.bypass;
+                !hosted && !l.modular.active()
+            };
+            if rig.on && !cells.any(|c| c.lane.rigged().is_some() || one(&c.lane)) {
+                return None;
+            }
+        }
         let hosted = lane
             .plugin
             .as_ref()
@@ -485,9 +576,44 @@ impl Voicing {
             voice: lane.voice,
             files,
             modulation: lane.modulation.clone(),
+            rig: heard(t),
         })
     }
-    pub fn player(&self, t: &Track, rate: u32, knobs: Knobs) -> Result<Player> {
+    pub fn player(&self, t: &Track, rate: u32, knobs: Knobs, board: &Arc<Board>) -> Result<Player> {
+        // Only what plays, as each chain gets a copy.
+        let t = &Track {
+            lane: session::Lane {
+                sequence: Some(self.seq.clone()),
+                voice: self.voice,
+                modulation: self.modulation.clone(),
+                rig: self.rig.clone(),
+                ..session::Lane::cell(String::new())
+            },
+            ..t.clone()
+        };
+        let mut player = self.own(t, rate, knobs.clone())?;
+        player.mute = t.lane.rigged().is_some();
+        let outlet = |pad: usize| player.host.program.outlet(pad);
+        let mut parts = vec![];
+        for (track, level, pad) in crate::audio::rig::heard(t)? {
+            let Some(own) = Self::of(&track) else {
+                continue;
+            };
+            let sides = pad.map_or([1.; 2], outlet);
+            let chain = track.lane.sequence.as_ref().map(|q| q.fx.clone());
+            let (seed, bpm) = (self.seq.seed.into(), self.seq.bpm);
+            parts.push(Part {
+                effects: Effects::new(&chain.unwrap_or_default(), seed, bpm, rate, board.clone()),
+                player: own.player(&track, rate, knobs.clone(), board)?,
+                level: [level[0] * sides[0], level[1] * sides[1]],
+                wait: 0,
+                own,
+            });
+        }
+        player.parts = parts;
+        Ok(player)
+    }
+    fn own(&self, t: &Track, rate: u32, knobs: Knobs) -> Result<Player> {
         let seq = &self.seq;
         let program = match seq.patch.as_deref() {
             Some(patch) => {
@@ -504,6 +630,8 @@ impl Voicing {
                 Program::classic(seq, self.voice, Wave::Memory(source.into()))
             }
         };
+        let mut program = program;
+        program.chain(session::rig::chained(&t.lane));
         let movers = match self.modulation.list.is_empty() {
             true => None,
             false => Movers::new(t, seq.bpm, &program, knobs),

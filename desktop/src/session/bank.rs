@@ -245,10 +245,11 @@ impl Listing {
             }
         }
         for t in tracks {
-            let patch = t.lane.sequence.as_ref().and_then(|s| s.patch.as_ref());
+            let lanes = t.lane.lanes().into_iter();
+            let mut patches = lanes.filter_map(|l| l.sequence.as_ref()?.patch.as_ref());
             let frames: Vec<_> = t.bank.iter().map(|m| m.frames).collect();
             ensure!(
-                patch.is_none_or(|p| p.fits(&frames)),
+                patches.all(|p| p.fits(&frames)),
                 "Missing sample for an instrument"
             );
         }

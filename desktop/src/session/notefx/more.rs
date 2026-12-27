@@ -24,6 +24,8 @@ pub(super) trait Extra: Send {
     fn turn(&mut self, m: &Make);
     /// Chords of another track, by the time they begin.
     fn chords(&mut self, _: &[(Time, u16)]) {}
+    /// A note from elsewhere, for the one that takes them.
+    fn give(&mut self, _: Event) {}
 }
 /// What an effect may know about the moment.
 pub(super) struct Now<'a> {
@@ -190,6 +192,7 @@ pub(super) fn build(m: &Make) -> Option<Box<dyn Extra>> {
         Kind::NoteMap | Kind::Retune => Box::new(tuning::Tuning::new(m)),
         Kind::Delay => Box::new(moves::Delay::new(m)),
         Kind::ChannelFilter | Kind::ChannelMap => Box::new(moves::Channels::new(m)),
+        Kind::Receiver => Box::new(receive::Receiver::new(m)),
         _ => return None,
     })
 }
@@ -206,7 +209,8 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::Delay => moves::DELAY,
         Kind::ChannelFilter => moves::PASS,
         Kind::ChannelMap => moves::SEND,
-        _ => &[],
+        Kind::Receiver => receive::SPECS,
+        kind => nest::specs(kind),
     }
 }
 /// Whether a device takes the key of the project.

@@ -27,7 +27,7 @@ use crate::{
         sound::Spec,
         BLOCK,
     },
-    session::{notefx::hash, Section, Session, RATE},
+    session::{notefx::hash, rig::Way, Section, Session, RATE},
 };
 use std::sync::{
     atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed},
@@ -758,9 +758,14 @@ impl Default for Scope {
     }
 }
 impl Scope {
-    /// Show the modulators of this track or bus from now on.
-    pub fn watch(&self, owner: Owner) {
-        if self.watched.swap(mark(owner), Relaxed) != mark(owner) {
+    /// Show the modulators of this track or bus from now on, or those of a
+    /// chain of its instrument container.
+    pub fn watch(&self, owner: Owner, way: Way) {
+        let mark = match owner.host() {
+            Owner::Track(i) => way.seat(i) as i64,
+            owner => mark(owner),
+        };
+        if self.watched.swap(mark, Relaxed) != mark {
             self.values
                 .iter()
                 .flatten()
@@ -921,7 +926,7 @@ impl Engine {
                 continue;
             }
             let tap = match m.home {
-                Home::Instrument | Home::Notes(_) | Home::Player(_) => Tap::Played,
+                Home::Instrument | Home::Rig | Home::Notes(_) | Home::Player(_) => Tap::Played,
                 Home::Patch => Tap::Patched,
                 Home::Plugin => Tap::Hosted,
                 Home::Track | Home::Insert(_) => Tap::Whole,
@@ -1057,6 +1062,10 @@ impl Engine {
     }
     pub fn show(&mut self, scope: Arc<Scope>) {
         self.scope = Some(scope);
+    }
+    /// It is in a chain of an instrument container.
+    pub fn seated(&mut self, seat: usize) {
+        self.mark = seat as i64;
     }
     /// Move a setting or an amount without preparing anything.
     pub(in crate::audio) fn tweak(&mut self, param: &Param, norm: f32) {

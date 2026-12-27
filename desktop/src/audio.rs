@@ -6,7 +6,7 @@
 //! rate before it is queued, and takes are converted by their writers, so the
 //! callbacks carry device frames. Only software monitoring converts inside a
 //! callback, from the input's rate straight to the output's.
-use crate::session::{self, Fx, Session, MAX_FRAMES, MAX_MEDIA, RATE};
+use crate::session::{self, rig::Way, Fx, Session, MAX_FRAMES, MAX_MEDIA, RATE};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -61,6 +61,7 @@ mod crew;
 #[allow(dead_code)] // Classic launches clips but does not edit them live.
 mod deck;
 mod graph;
+mod guests;
 #[allow(dead_code)] // Classic records nothing from plug-ins.
 pub mod hosted;
 #[allow(dead_code, unused_imports)]
@@ -83,6 +84,8 @@ pub mod pool;
 mod pulse;
 pub mod rate;
 pub mod resample;
+#[allow(dead_code)] // Classic plays containers but does not edit them.
+pub mod rig;
 pub mod routing;
 pub mod sound;
 mod stems;
@@ -96,6 +99,43 @@ use resample::{elapsed, Resampler, RATES};
 #[cfg(test)]
 #[allow(unused_imports)]
 pub use tests::Listener;
+/// The sound of a track ahead of its devices, as late as what they give.
+struct Raw {
+    wait: sound::Wait,
+    pcm: Box<[f32; BLOCK * 2]>,
+    /// How much of a block there is, and how much of that comes now.
+    at: usize,
+    part: usize,
+}
+impl Raw {
+    fn new(late: usize) -> Self {
+        Self {
+            wait: sound::Wait::new(late),
+            pcm: Box::new([0.; BLOCK * 2]),
+            at: 0,
+            part: 0,
+        }
+    }
+    fn begin(&mut self, part: usize) {
+        (self.at, self.part) = (self.at + self.part, part);
+    }
+    /// The last frames before the part is full are its own. Those ahead of them
+    /// only fill the devices, and the wait.
+    fn write(&mut self, new: &[f32]) {
+        let all = &mut self.pcm[self.at..self.at + self.part];
+        let new = &new[new.len().saturating_sub(all.len())..];
+        all.copy_within(new.len().., 0);
+        let from = all.len() - new.len();
+        all[from..].copy_from_slice(new);
+        self.wait.run(&mut all[from..]);
+    }
+    /// The whole block. A track that is off has not written it.
+    fn take(&mut self, frames: usize) -> &[f32] {
+        self.pcm[self.at + self.part..frames * 2].fill(0.);
+        (self.at, self.part) = (0, 0);
+        &self.pcm[..frames * 2]
+    }
+}
 struct Source {
     synth: modular::Engine,
     /// The track that the patch's sidechain hears.
@@ -137,30 +177,187 @@ struct Source {
     clips: Vec<session::Clip>,
     /// Sound from outside that is heard in place of clips, for the monitor.
     outside: Option<Box<[Frame; BLOCK]>>,
+    /// Chains with instruments of their own that play instead of one.
+    rig: Option<rig::Engine>,
+    /// Tracks whose notes it takes.
+    guests: Vec<guests::Guest>,
+    /// What it has ahead of its devices, if someone listens to that.
+    raw: Option<Raw>,
+    /// Notes that a replacer found, for it to play right away, and how late
+    /// they are.
+    given: Vec<session::notefx::Told>,
+    base: usize,
+    prompt: bool,
+    /// Another pad has choked it.
+    cut: rig::Cut,
 }
 
 impl Source {
+    /// Prepare what track `i` plays, or, as `inner`, a chain in its place.
+    fn made(
+        s: &Session,
+        i: usize,
+        when: (u64, bool),
+        map: &Arc<[session::Section]>,
+        mut own: (Vec<automation::Line>, Option<Box<modulation::run::Engine>>),
+        inner: bool,
+    ) -> Result<Box<Self>> {
+        let lane = &s.tracks[i].lane;
+        // The chains come first, while little is on the stack: there may be
+        // many inside of each other.
+        let rig = match lane.rig.is_some() && lane.midi.output.is_none() {
+            true => rig::Engine::new(s, i, when, map, &mut own.0)?,
+            false => None,
+        };
+        Self::around(s, i, when, map, own, inner, rig)
+    }
+    /// Everything but the chains that it has.
+    #[inline(never)]
+    fn around(
+        s: &Session,
+        i: usize,
+        when: (u64, bool),
+        map: &Arc<[session::Section]>,
+        (mut lines, modulation): (Vec<automation::Line>, Option<Box<modulation::run::Engine>>),
+        inner: bool,
+        rig: Option<rig::Engine>,
+    ) -> Result<Box<Self>> {
+        let t = &s.tracks[i];
+        let lane = &t.lane;
+        let media = t
+            .media
+            .reader()
+            .with_context(|| format!("Source changed: {}", lane.name))?;
+        // Only the track's own instrument has outputs for other tracks.
+        let further = if inner { 0 } else { s.outs_of(i) };
+        let own = lane.rig.as_ref().filter(|_| lane.midi.output.is_none());
+        let rigged = own.is_some_and(|r| !r.kind.beside());
+        let mut host = lane
+            .plugin
+            .as_ref()
+            .filter(|_| !lane.bypass)
+            .map(|p| plugins::Host::for_mix(p, further))
+            .transpose()?;
+        let players = hosted::Player::all(lane, &mut lines)?;
+        let heard = hosted::Heard::new(i, lane, &mut lines);
+        if let (Some(host), Some(plugin)) = (&mut host, &lane.plugin) {
+            use automation::Param::Plugin;
+            host.bind(
+                automation::take(&mut lines, |p| matches!(p, Plugin { .. })),
+                plugin,
+            );
+        }
+        ensure!(
+            host.as_ref().is_none_or(|p| p.latency() <= RATE * 2),
+            "Plugin latency exceeds two seconds"
+        );
+        let instrument = !lane.bypass
+            && !rigged
+            && lane
+                .plugin
+                .as_ref()
+                .is_some_and(plugins::Plugin::instrument);
+        if instrument {
+            ensure!(
+                t.sequence().is_ok(),
+                "Choose a MIDI track for {}",
+                lane.name
+            );
+        }
+        let out = lane.midi.output.as_ref().filter(|_| t.sequence().is_ok());
+        // Note effects hand their notes to a plug-in or a patch.
+        let hosted = instrument || rigged || out.is_some();
+        ensure!(
+            players.is_empty() || !rigged,
+            "Note plug-ins cannot play into a container. Put them into its chains instead"
+        );
+        ensure!(
+            players.is_empty() || hosted || lane.modular.active(),
+            hosted::NOBODY
+        );
+        let mut notes = notes::Notes::prepare(s, t, hosted, map.clone())?;
+        let live = performance::moving(s, i, hosted, &mut notes, &mut lines)?;
+        let external = out.map(|o| {
+            let control = |p: &automation::Param| matches!(p, automation::Param::Control(_));
+            midiout::Tap::new(i, o, automation::take(&mut lines, control))
+        });
+        if let Some(notes) = notes.as_mut().filter(|_| external.is_some()) {
+            notes.whole = true;
+        }
+        let envelope = automation::Envelope::new(s, i, &mut lines);
+        let mut synth = modular::Engine::wide(&lane.modular, s.bpm, patching::pans(t))?;
+        let node = |p: &automation::Param| matches!(p, automation::Param::Node { .. });
+        synth.bind(automation::take(&mut lines, node));
+        synth.keyed(s.tonal.line());
+        let mut rack = sound::Rack::new(&lane.sound, s.bpm)?;
+        rack.bind(lines);
+        Ok(Box::new(Source {
+            players,
+            outs: host.as_ref().and_then(|h| hosted::Outs::new(h, further)),
+            feed: s.feeder(i).filter(|_| !inner).map(hosted::Feed::new),
+            heard,
+            instrument,
+            external,
+            synth,
+            key: patching::key(s, &lane.modular),
+            envelope,
+            inserts: None,
+            modulation,
+            mouth: None,
+            notes,
+            rack,
+            host,
+            next: None,
+            played: None,
+            lapped: false,
+            deck: deck::Deck::new(i, s, when.0, when.1, map.clone()),
+            sections: map.clone(),
+            group: 0,
+            gain: 1.,
+            post: [1.; BLOCK],
+            bus: false,
+            duck: false,
+            told: None,
+            reel: deck::Reel::new(media, live),
+            clips: lane.clips.clone(),
+            outside: None,
+            rig,
+            guests: guests::Guest::all(s, i, when, map)?,
+            raw: None,
+            given: Vec::with_capacity(BLOCK),
+            base: 0,
+            prompt: false,
+            cut: rig::Cut::default(),
+        }))
+    }
     /// Everything that follows the song does so with the sound that is there:
     /// behind an instrument or a device with a latency it comes later.
     fn settle(&mut self) {
+        self.inner().for_each(|c| c.source.settle());
+        let rig = self.rig.as_ref().map_or(0, |r| r.late) + self.base;
+        if rig > 0 {
+            self.envelope.behind(rig);
+            self.synth.visit(&mut |l| l.behind(rig));
+            self.rack.behind(rig);
+        }
         // What comes from another track is late to begin with.
         let fed = if self.feed.is_some() { BLOCK } else { 0 };
         if fed > 0 {
             self.envelope.behind(fed);
             self.rack.behind(fed);
         }
-        let held = self.rack.delay() - self.rack.ahead() + fed;
+        let held = self.rack.delay() - self.rack.ahead() + fed + rig;
         if let Some(inserts) = &mut self.inserts {
             inserts.visit(&mut |l| l.behind(held));
         }
         let Some(host) = &mut self.host else { return };
         if self.instrument {
-            let late = host.latency() as usize;
+            let late = host.latency() as usize + self.base;
             self.envelope.behind(late);
             self.synth.visit(&mut |l| l.behind(late));
             self.rack.behind(late);
         } else {
-            let late = self.rack.delay() + fed;
+            let late = self.rack.delay() + fed + rig;
             host.visit(&mut |l| l.behind(late));
         }
     }
@@ -168,6 +365,7 @@ impl Source {
     fn pull(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let start = span.start as u64;
         self.outs.iter_mut().for_each(hosted::Outs::begin);
+        self.raw.iter_mut().for_each(|r| r.begin(dst.len()));
         self.read(span, dst)?;
         self.outs.iter_mut().for_each(|o| o.finish(dst.len()));
         if let Some(inserts) = &mut self.inserts {
@@ -200,6 +398,9 @@ impl Source {
         }
         if let Some(m) = &mut self.modulation {
             m.visit(f);
+        }
+        if let Some(rig) = &mut self.rig {
+            rig.visit(f);
         }
     }
 }
@@ -370,6 +571,12 @@ impl Graph {
         param: &automation::Param,
         mut act: impl FnMut(&mut automation::Line),
     ) {
+        if let automation::Owner::Track(i) = owner {
+            if let Some(s) = self.sources.get_mut(i) {
+                s.reach(param, &mut act);
+            }
+            self.copies(i, &mut |s| s.reach(param, &mut act));
+        }
         let mut f = |l: &mut automation::Line| {
             if l.param == *param {
                 act(l);
@@ -377,13 +584,6 @@ impl Graph {
         };
         if owner == automation::Owner::PROJECT {
             return self.knobs(&mut f);
-        }
-        if let automation::Owner::Track(i) = owner {
-            if let Some(s) = self.sources.get_mut(i) {
-                s.visit(&mut f);
-                // Another curve may have to follow what is launched.
-                s.told = None;
-            }
         }
         if let Some(router) = &mut self.router {
             router.visit(owner, &mut f);
@@ -405,6 +605,7 @@ impl Graph {
     fn leading(s: &Session, start: u64, cycle: bool, lead: usize) -> Result<Self> {
         let end = s.end();
         ensure!(start < end, "Move the cursor inside the arrangement");
+        s.check_posts()?;
         allow_open_files();
         // Tracks outside the groups share the first entry without reading it.
         let mut numbers: Vec<_> = s
@@ -498,95 +699,13 @@ impl Graph {
                 // A room send that moves is the router's to do.
                 send: if room { 0. } else { lane.send },
             });
-            let media = t
-                .media
-                .reader()
-                .with_context(|| format!("Source changed: {}", lane.name))?;
-            let further = s.outs_of(i);
-            let mut host = lane
-                .plugin
-                .as_ref()
-                .filter(|_| !lane.bypass)
-                .map(|p| plugins::Host::for_mix(p, further))
-                .transpose()?;
-            let players = hosted::Player::all(lane, &mut lines)?;
-            let heard = hosted::Heard::new(i, lane, &mut lines);
-            if let (Some(host), Some(plugin)) = (&mut host, &lane.plugin) {
-                use automation::Param::Plugin;
-                host.bind(
-                    automation::take(&mut lines, |p| matches!(p, Plugin { .. })),
-                    plugin,
-                );
-            }
-            ensure!(
-                host.as_ref().is_none_or(|p| p.latency() <= RATE * 2),
-                "Plugin latency exceeds two seconds"
-            );
-            let instrument = !lane.bypass
-                && lane
-                    .plugin
-                    .as_ref()
-                    .is_some_and(plugins::Plugin::instrument);
-            if instrument {
-                ensure!(
-                    t.sequence().is_ok(),
-                    "Choose a MIDI track for {}",
-                    lane.name
-                );
-            }
-            let out = lane.midi.output.as_ref().filter(|_| t.sequence().is_ok());
-            // Note effects hand their notes to a plug-in or a patch.
-            let hosted = instrument || out.is_some();
-            ensure!(
-                players.is_empty() || hosted || lane.modular.active(),
-                hosted::NOBODY
-            );
-            let mut notes = notes::Notes::prepare(s, t, hosted, map.clone())?;
-            let live = performance::moving(s, i, hosted, &mut notes, &mut lines)?;
-            let external = out.map(|o| {
-                let control = |p: &automation::Param| matches!(p, automation::Param::Control(_));
-                midiout::Tap::new(i, o, automation::take(&mut lines, control))
-            });
-            if let Some(notes) = notes.as_mut().filter(|_| external.is_some()) {
-                notes.whole = true;
-            }
-            let envelope = automation::Envelope::new(s, i, &mut lines);
-            let mut synth = modular::Engine::wide(&lane.modular, s.bpm, patching::pans(t))?;
-            let node = |p: &automation::Param| matches!(p, automation::Param::Node { .. });
-            synth.bind(automation::take(&mut lines, node));
-            synth.keyed(s.tonal.line());
-            let mut rack = sound::Rack::new(&lane.sound, s.bpm)?;
-            rack.bind(lines);
             sources.push(Source {
-                players,
-                outs: host.as_ref().and_then(|h| hosted::Outs::new(h, further)),
-                feed: s.feeder(i).map(hosted::Feed::new),
-                heard,
-                instrument,
-                external,
-                synth,
-                key: patching::key(s, &lane.modular),
-                envelope,
                 inserts,
-                modulation,
-                mouth: None,
-                notes,
-                rack,
-                host,
-                next: None,
-                played: None,
-                lapped: false,
-                deck: deck::Deck::new(i, s, start, cycle, map.clone()),
-                sections: map.clone(),
                 group: numbers.binary_search(&lane.group).unwrap_or(0),
                 gain: s.group_gain(lane.group),
-                post: [1.; BLOCK],
                 bus: lane.bus,
                 duck: lane.duck,
-                told: None,
-                reel: deck::Reel::new(media, live),
-                clips: lane.clips.clone(),
-                outside: None,
+                ..*Source::made(s, i, (start, cycle), &map, (lines, modulation), false)?
             });
         }
         let p = Project {
@@ -604,7 +723,7 @@ impl Graph {
         };
         let mut mixer = BlockMixer::prepare(&p, RATE, BLOCK, &vec![2; s.tracks.len()], 2, 1.)?;
         // Others may have to wait for a track that cannot be read ahead.
-        let tied = |s: &Source| s.tied() && s.rack.latency() > 0;
+        let tied = |s: &Source| s.tied() && s.rack.latency() > 0 || s.tardy().1 > 0;
         let fed = |s: &Source| s.feed.is_some();
         let wanted = lead > 0 || sources.iter().any(|s| tied(s) || fed(s));
         let mut router = routing::Router::wanted(s, s.bpm, wanted)?;
@@ -685,6 +804,11 @@ impl Graph {
             // Bus effects follow the same loops and tempo sections as tracks.
             stretches(&mut self.spans, &self.sections, clock, now, frames);
             router.load(&self.mixer, &self.spans, frames);
+            for (i, source) in sources.iter_mut().enumerate() {
+                if let Some(raw) = &mut source.raw {
+                    router.load_raw(i, raw.take(frames));
+                }
+            }
             if self.routed {
                 group_gains(sources, &mut self.groups, frames, |i| router.track(i));
                 for (i, source) in sources.iter().enumerate() {
@@ -1029,10 +1153,10 @@ enum Update {
     Touch(automation::Owner, automation::Param, Option<f32>),
     Replace(Box<Graph>, Session),
     Live(performance::Command),
-    Patch(usize, patching::Change),
+    Patch(usize, Way, patching::Change),
     Strip(usize, Controls),
     Master(f32),
-    Sound(routing::Place, Vec<(u16, usize, f32)>),
+    Sound(routing::Place, Way, Vec<(u16, usize, f32)>),
     Watch(routing::Watched),
     Click(bool),
     /// Other threads to share the mix with, or none.
@@ -1197,9 +1321,9 @@ impl Playback {
                             graph.set_controls(i, v);
                         }
                         Update::Live(command) => graph.command(command, &events),
-                        Update::Patch(track, change) => graph.patch(track, change),
+                        Update::Patch(track, way, change) => graph.patch(track, way, change),
                         Update::Master(v) => graph.master = v,
-                        Update::Sound(place, changes) => graph.set_sound(place, &changes),
+                        Update::Sound(place, way, changes) => graph.set_sound(place, way, &changes),
                         Update::Crew(pool) => meter.swap(&mut graph, pool),
                         Update::Watch(all) => {
                             graph.watch(&all);

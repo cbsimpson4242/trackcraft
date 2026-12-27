@@ -679,7 +679,10 @@ impl Studio {
         let sent = (std::ptr::from_ref(play.routing()) as usize, list);
         if v.sent.as_ref() != Some(&sent) {
             let all = v.shown.iter();
-            play.watch(all.map(|s| (place, s.module.id, s.tap.clone())).collect());
+            play.watch(
+                all.map(|s| (place, Default::default(), s.module.id, s.tap.clone()))
+                    .collect(),
+            );
             v.sent = Some(sent);
         }
         v.shown.iter_mut().for_each(|s| s.listen(seconds));
@@ -735,7 +738,7 @@ impl Studio {
             return false;
         }
         for (place, changes) in work {
-            play.set_sound(place, changes);
+            play.set_sound(place, Default::default(), changes);
         }
         self.live.base = Some(self.now.session.clone());
         true
@@ -1000,7 +1003,7 @@ impl Studio {
             }
         }
         if let Some(play) = self.play.as_ref().filter(|_| !moved.is_empty()) {
-            play.set_sound(place, moved);
+            play.set_sound(place, Default::default(), moved);
         }
         Ok(())
     }

@@ -289,14 +289,20 @@ impl Routing {
 
 /// Reject loops that only appear once tracks and buses are put together.
 pub fn check(s: &Session) -> Result<()> {
+    s.check_posts()?;
     let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
     plan(&s.routing, &channels, &ears(s)).map(|_| ())
 }
 /// What the plug-ins of each track listen to.
 fn ears(s: &Session) -> Vec<Vec<Ear>> {
     let all = s.tracks.iter();
-    all.map(|t| crate::session::hosted::keys(&t.lane.sound))
-        .collect()
+    let of = |t: &crate::session::Track| {
+        let lanes = t.lane.lanes().into_iter();
+        lanes
+            .flat_map(|l| crate::session::hosted::keys(&l.sound))
+            .collect()
+    };
+    all.map(of).collect()
 }
 
 /// Remove a bus. Whatever fed it now feeds its former output.
@@ -307,9 +313,9 @@ pub fn remove_bus(s: &mut Session, id: u16) -> Result<()> {
     if s.routing.main == id {
         s.routing.main = 0;
     }
-    s.hosted_mut(&mut |p| {
-        if p.key.is_some_and(|t| t.key == Key::Bus(id)) {
-            p.key = None;
+    s.taps_mut(&mut |t| {
+        if t.is_some_and(|t| t.key == Key::Bus(id)) {
+            *t = None;
         }
     });
     let repair = |out: &mut Output, sends: &mut Vec<Send>, dynamics: &mut Dynamics| {
@@ -581,6 +587,8 @@ struct Node {
     safe: bool,
     pre: Vec<f32>,
     post: Vec<f32>,
+    /// What comes ahead of its devices, if someone listens to that.
+    raw: Vec<f32>,
     level: [f32; 2],
     /// Deepest reduction in the last block, in dB.
     worst: f32,
@@ -610,6 +618,22 @@ impl Node {
         }
         self.waits.early[0].run(&mut self.pre[..frames * 2]);
         self.waits.early[1].run(&mut self.post[..frames * 2]);
+    }
+    /// The signal ahead of a track's devices, as late as what comes out of them.
+    fn load_raw(&mut self, raw: &[f32]) {
+        if !self.raw.is_empty() {
+            let own = &mut self.raw[..raw.len()];
+            own.copy_from_slice(raw);
+            self.waits.raw.run(own);
+        }
+    }
+    /// The signal that someone listens to.
+    fn heard(&self, ear: Ear) -> &[f32] {
+        match (ear.first, ear.pre) {
+            (true, _) => &self.raw,
+            (_, true) => &self.pre,
+            _ => &self.post,
+        }
     }
     /// What a plug-in here listens to on its own, by its place in the list, as
     /// late as the input of this bus is.
@@ -645,6 +669,11 @@ impl Node {
         if let Some(m) = &mut n.modulation {
             m.run_bus(spans);
             m.hear(Tap::Whole, &n.pre[..frames * 2]);
+        }
+        if bus && !n.raw.is_empty() {
+            let raw = &mut n.raw[..frames * 2];
+            raw.copy_from_slice(&n.pre[..frames * 2]);
+            n.waits.raw.run(raw);
         }
         if let Some((_, rack)) = &mut n.rack {
             let mut rest = &mut n.pre[..frames * 2];
@@ -897,6 +926,10 @@ impl Router {
                 early[*k] = true;
             }
         }
+        let mut raw = vec![false; links.len()];
+        for (_, k) in links.iter().flat_map(|l| &l.ears).filter(|e| e.0.first) {
+            raw[*k] = true;
+        }
         let mut nodes = Vec::with_capacity(links.len());
         for (i, links) in links.into_iter().enumerate() {
             let mut modulation = None;
@@ -948,6 +981,7 @@ impl Router {
                 reduction: 0.,
                 pre: vec![0.; BLOCK * 2],
                 post: vec![0.; BLOCK * 2],
+                raw: vec![0.; if raw[i] { BLOCK * 2 } else { 0 }],
                 level: [0.; 2],
                 worst: 0.,
                 waits: Waits::default(),
@@ -1170,6 +1204,10 @@ impl Router {
             n.pre[..frames * 2].fill(0.);
         }
     }
+    /// What came to a track's devices.
+    pub fn load_raw(&mut self, i: usize, raw: &[f32]) {
+        self.nodes[i].load_raw(raw);
+    }
     /// A track's post-fader signal as the older groups should see it.
     pub fn track(&self, i: usize) -> &[f32] {
         let n = &self.nodes[i];
@@ -1195,8 +1233,7 @@ impl Router {
                     let (ear, k) = self.nodes[i].links.ears[e];
                     let pair = self.nodes.get_disjoint_mut([i, k]);
                     let [n, key] = pair.expect("no node listens to itself");
-                    let key = if ear.pre { &key.pre } else { &key.post };
-                    n.listen(e, key, frames, &mut self.desk);
+                    n.listen(e, key.heard(ear), frames, &mut self.desk);
                 }
             }
             match self.nodes[i].links.key {

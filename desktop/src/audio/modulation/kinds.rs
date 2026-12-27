@@ -631,7 +631,7 @@ impl Modulator {
     pub fn fed(&self) -> impl Iterator<Item = Input> + '_ {
         self.inputs.iter().chain(&self.more).copied().flatten()
     }
-    pub(super) fn fed_mut(&mut self) -> impl Iterator<Item = &mut Option<Input>> + '_ {
+    pub(crate) fn fed_mut(&mut self) -> impl Iterator<Item = &mut Option<Input>> + '_ {
         self.inputs.iter_mut().chain(&mut self.more)
     }
     /// How many of the settings that repeat are in use.

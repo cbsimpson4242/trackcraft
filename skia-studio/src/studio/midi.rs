@@ -2019,7 +2019,7 @@ impl Studio {
             (Owner::Track(i), &Param::Node { node, param, .. }) => {
                 let n = s.tracks.get(i).and_then(|t| t.lane.modular.node(node));
                 if let Some(&v) = n.and_then(|n| n.params.get(param as usize)) {
-                    play.tweak(i, node, param as usize, v)?;
+                    play.tweak(i, Default::default(), node, param as usize, v)?;
                 }
             }
             (_, &Param::Module { module, param, .. }) => {
@@ -2037,7 +2037,7 @@ impl Studio {
                 let m = patch.and_then(|p| p.module(p.index_of(module)?));
                 let v = m.and_then(|m| m.params.get(param as usize));
                 if let (Some(place), Some(&v)) = (place, v) {
-                    play.set_sound(place, vec![(module, param as usize, v)]);
+                    play.set_sound(place, Default::default(), vec![(module, param as usize, v)]);
                 }
             }
             _ => {}

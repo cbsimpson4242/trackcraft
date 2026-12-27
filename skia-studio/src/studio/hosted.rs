@@ -278,6 +278,7 @@ impl Studio {
             return vec![];
         };
         let seat = Seat {
+            way: Default::default(),
             owner: Owner::Track(track),
             spot: *spot,
         };
@@ -1022,7 +1023,11 @@ impl Studio {
                 From::Bus(id) => Key::Bus(id),
                 From::Track(i) => audio::routing::track_key(&mut draft, i)?,
             };
-            let tap = (key != Key::None).then_some(Tap { key, pre });
+            let tap = (key != Key::None).then_some(Tap {
+                key,
+                pre,
+                first: false,
+            });
             draft.plugin_mut(seat).context(NONE)?.key = tap;
             if audio::routing::check(&draft).is_err() {
                 refused.push(self.key_name(key));

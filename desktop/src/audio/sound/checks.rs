@@ -11,6 +11,7 @@ mod dynamics;
 mod echoes;
 mod eq;
 mod filters;
+mod nest;
 mod picture;
 mod pitch;
 mod place;
@@ -25,7 +26,8 @@ pub(super) fn added() -> impl Iterator<Item = Kind> {
     Kind::ALL[first..]
         .iter()
         .copied()
-        .filter(|k| *k != Kind::Split)
+        // A layer only stands in a container.
+        .filter(|k| !matches!(k, Kind::Split | Kind::Layer))
 }
 /// Print a figure for the report: `cargo test -- --nocapture`.
 macro_rules! measure {
@@ -323,6 +325,7 @@ fn measured_latency_equals_the_stated_one() {
             // from most of the noise.
             Kind::Isolator => (plain.params[6], plain.params[7]) = (40., 12_000.),
             Kind::BandSplit => (plain.params[0], plain.params[1]) = (40., 16_000.),
+            Kind::TwoWay => plain.params[0] = 40.,
             _ => {}
         }
         // Every setting that decides the latency, in every position.
@@ -340,8 +343,8 @@ fn measured_latency_equals_the_stated_one() {
                 let phase = kind.specs().iter().position(|s| s.name == "Phase");
                 let near = match (kind, phase.map(|i| m.params[i])) {
                     (Kind::Multiband, Some(0.)) => 24,
-                    (Kind::Isolator | Kind::BandSplit, Some(0.)) => 3,
-                    (Kind::Multiband | Kind::Isolator | Kind::BandSplit, _)
+                    (Kind::Isolator | Kind::BandSplit | Kind::TwoWay, Some(0.)) => 3,
+                    (Kind::Multiband | Kind::Isolator | Kind::BandSplit | Kind::TwoWay, _)
                     | (_, None | Some(0.)) => 1,
                     _ => 8,
                 };

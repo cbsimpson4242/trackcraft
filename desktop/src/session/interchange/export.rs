@@ -52,6 +52,8 @@ fn alone(s: &Session, track: usize, clip: usize) -> Result<Session> {
     l.curves.retain(|c| c.param.played());
     let keep = |p: &Param| p.played() || matches!(p, Param::Gain | Param::Pan);
     l.clips[0].curves.retain(|c| keep(&c.param));
+    // What a sound strikes is an effect of the track.
+    l.rig = l.rig.take().filter(|r| r.kind != rig::Kind::Replacer);
     if l.plugin.as_ref().is_some_and(|p| !p.instrument()) {
         l.plugin = None;
     }

@@ -704,7 +704,7 @@ impl Studio {
             return;
         };
         let scope = play.scope();
-        scope.watch(owner);
+        scope.watch(owner, Default::default());
         self.sway.live = (0..count).map(|i| scope.all(i)).collect();
         let now = self.sway_now()[0];
         let trail = &mut self.sway.trail;

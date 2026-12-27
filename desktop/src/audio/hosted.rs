@@ -342,19 +342,23 @@ impl Graph {
             };
             (moment(from), moment(to))
         });
-        let tracks = self.sources.iter_mut().flat_map(Source::hosts);
-        let buses = self.router.iter_mut().flat_map(|r| r.hosts());
-        for host in tracks.chain(buses) {
+        for s in &mut self.sources {
+            s.all(&mut |s| s.hosts().for_each(|h| h.transport(true, range)));
+        }
+        for host in self.router.iter_mut().flat_map(|r| r.hosts()) {
             host.transport(true, range);
         }
     }
     /// Something played by hand, for the next block of a plug-in instrument.
     pub(super) fn midi(&mut self, track: usize, message: [u8; 3]) {
-        if let Some(s) = self.sources.get_mut(track).filter(|s| s.instrument) {
-            if s.heard.live.len() < s.heard.live.capacity() {
+        let Some(s) = self.sources.get_mut(track) else {
+            return;
+        };
+        s.all(&mut |s| {
+            if s.instrument && s.heard.live.len() < s.heard.live.capacity() {
                 s.heard.live.push(message);
             }
-        }
+        });
     }
 }
 impl performance::Board {
@@ -362,15 +366,17 @@ impl performance::Board {
     pub(super) fn collect_heard(&self, graph: &mut Graph) {
         let wanted = self.recording.load(Acquire);
         for s in &mut graph.sources {
-            let sent = &mut s.heard.sent;
-            if wanted && !sent.is_empty() {
-                if let Ok(mut all) = self.heard.lock() {
-                    if all.len() < MOST * 256 {
-                        all.extend(sent.iter().copied());
+            s.all(&mut |s| {
+                let sent = &mut s.heard.sent;
+                if wanted && !sent.is_empty() {
+                    if let Ok(mut all) = self.heard.lock() {
+                        if all.len() < MOST * 256 {
+                            all.extend(sent.iter().copied());
+                        }
                     }
                 }
-            }
-            sent.clear();
+                sent.clear();
+            });
         }
     }
     /// Messages of plug-ins for the one who records them.
@@ -413,7 +419,7 @@ pub(super) fn load(s: &Session) -> Vec<Arc<live::Instance>> {
     let seats = s.seats().into_iter().filter(|x| x.1);
     live::prepare(seats.map(|(seat, _, p)| {
         let track = match (seat.owner, seat.spot) {
-            (automation::Owner::Track(i), Spot::Own) => Some(i),
+            (automation::Owner::Track(i), Spot::Own) if seat.way.path().is_empty() => Some(i),
             _ => None,
         };
         let outs = track.map_or(0, |i| s.outs_of(i)).min(p.has().outs.len());

@@ -51,6 +51,8 @@ pub enum Picture {
     /// How far a signal is moved in milliseconds, how far it should be, and
     /// how much earlier it could be.
     Offset { moved: f32, wanted: f32, room: f32 },
+    /// A pad with four corners, and where its point is.
+    Pad { x: f32, y: f32 },
     /// The parts of a split and how many modules each holds.
     Parts(Vec<(String, usize)>),
     /// Drawn from the live signal alone.
@@ -416,7 +418,8 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             }
         }
         Kind::Gain | Kind::Tool | Kind::Stereo => Picture::Field(field(m)),
-        Kind::Isolator | Kind::BandSplit => {
+        Kind::Isolator | Kind::BandSplit | Kind::TwoWay => {
+            let count = if m.kind == Kind::TwoWay { 2 } else { 3 };
             let levels = if m.kind == Kind::Isolator {
                 bands::gains(p).map(f64::from)
             } else {
@@ -428,9 +431,9 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
                     .log10()
             };
             Picture::Response {
-                curves: (0..3).map(|b| sweep(n, |hz| db(b, hz))).collect(),
+                curves: (0..count).map(|b| sweep(n, |hz| db(b, hz))).collect(),
                 range: (-48., 15.),
-                lines: bands::crossings(m.kind, p).to_vec(),
+                lines: bands::crossings(m.kind, p)[..count - 1].to_vec(),
             }
         }
         Kind::Tilt | Kind::Emphasis => {
@@ -485,8 +488,25 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             })],
             seconds: 2. / 220.,
         },
-        Kind::Tuner | Kind::Freeze | Kind::Scope | Kind::Spectrum | Kind::Vector | Kind::Plugin => {
-            Picture::Live
+        Kind::Tuner
+        | Kind::Freeze
+        | Kind::Scope
+        | Kind::Spectrum
+        | Kind::Vector
+        | Kind::Receiver
+        | Kind::Plugin => Picture::Live,
+        Kind::Corners => Picture::Pad { x: p[1], y: p[2] },
+        Kind::Layers | Kind::Selector => {
+            let layers = m.chains.iter().flatten().enumerate();
+            Picture::Parts(
+                layers
+                    .map(|(i, l)| (l.numbered(i), l.chains.iter().map(Vec::len).sum()))
+                    .collect(),
+            )
+        }
+        Kind::Layer | Kind::Chain | Kind::MidSide | Kind::LeftRight => {
+            let sizes = m.chains.iter().map(Vec::len);
+            Picture::Parts(m.chain_names().into_iter().zip(sizes).collect())
         }
         Kind::Split | Kind::HarmonicSplit | Kind::TransientSplit | Kind::LoudSplit => {
             let name = |i: usize| match (m.kind.parts().get(i), m.routing) {
@@ -731,6 +751,8 @@ pub fn handles(m: &Module) -> Vec<Handle> {
             }));
             all
         }
+        Kind::TwoWay => vec![handle(p[0], 0., Some(0), None, None)],
+        Kind::Corners => vec![handle(p[1], p[2], Some(1), Some(2), None)],
         Kind::BandSplit => (0..2)
             .map(|i| handle(bands::crossings(m.kind, p)[i], 0., Some(i), None, None))
             .collect(),
@@ -793,6 +815,7 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::Split => n == 1 && m.routing != Routing::Bands,
         Kind::Isolator => n == 8 && choice(p[9]) == 1 || n < 3 && on(p[3 + n]),
         Kind::BandSplit => n == 2 && choice(p[3]) == 1,
+        Kind::TwoWay => n == 1 && choice(p[2]) == 1,
         Kind::Nudge => (1..4).contains(&n) && n != choice(p[0]) + 1,
         Kind::Comb => n == 2 && choice(p[1]) != 0 || n == 3 && choice(p[1]) == 0,
         Kind::Ladder => {

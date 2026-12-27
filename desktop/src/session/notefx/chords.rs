@@ -27,19 +27,32 @@ pub(super) const KEY: i16 = 2;
 pub(super) const STAY: i16 = 3;
 /// The identity of the track a device listens to, if it does.
 pub fn source(d: &Device) -> Option<u16> {
-    let track = d.kind == Kind::ChordFit && d.get(0) == 0 && d.get(TRACK) > 0;
-    track.then(|| d.get(TRACK) as u16)
+    let at = place(d)?;
+    (d.get(at) > 0).then(|| d.get(at) as u16)
+}
+/// The setting that says which track a device listens to.
+pub fn place(d: &Device) -> Option<usize> {
+    match d.kind {
+        Kind::ChordFit if d.get(0) == 0 => Some(TRACK),
+        Kind::Receiver => Some(receive::TRACK),
+        _ => None,
+    }
 }
 
 impl Chain {
+    /// Whether a device in here listens to this track.
+    pub fn hears(&self, id: u16) -> bool {
+        self.all().iter().any(|d| source(d) == Some(id))
+    }
     /// Let its devices hear other tracks, by their routing identities. Zero is
     /// none.
     pub fn relisten(&mut self, to: impl Fn(u16) -> u16) {
-        for d in &mut self.0 {
-            if let (Some(id), Some(v)) = (source(d), d.values.get_mut(TRACK)) {
+        self.each_mut(&mut |d| {
+            let at = place(d).unwrap_or(0);
+            if let (Some(id), Some(v)) = (source(d), d.values.get_mut(at)) {
                 *v = i16::try_from(to(id)).unwrap_or(0);
             }
-        }
+        });
     }
 }
 
@@ -183,7 +196,8 @@ impl Plan {
         sections: &Arc<[Section]>,
     ) -> Vec<(u16, Chords)> {
         let mut out: Vec<(u16, Chords)> = vec![];
-        for id in fx.0.iter().filter(|d| d.on).filter_map(source) {
+        let asks = |d: &&Device| d.on && d.kind == Kind::ChordFit;
+        for id in fx.all().into_iter().filter(asks).filter_map(source) {
             let known = out.iter().any(|x| x.0 == id);
             let other = s.tracks.iter().find(|o| o.lane.routing.id == id);
             // A track that is gone, or listens to itself, says nothing.
@@ -202,13 +216,11 @@ impl Plan {
             return Arc::new([]);
         };
         // What it hears itself is left out, so no two tracks wait in a ring.
-        for d in seq.fx.0.iter_mut().filter(|d| source(d).is_some()) {
-            d.on = false;
-        }
+        seq.fx.each_mut(&mut |d| d.on &= source(d).is_none());
         let plan = Self::within(s, t, &seq, sections.clone());
         // Patches work for every frame of the song, which is only worth it
         // once for the same notes.
-        let costly = plan.fx.0.iter().any(|d| d.on && d.patch.is_some());
+        let costly = plan.fx.all().iter().any(|d| d.on && d.patch.is_some());
         let clips = &t.lane.clips;
         let foreseen = Foreseen::new(s, t);
         let look = |k: usize, frame: u64| {

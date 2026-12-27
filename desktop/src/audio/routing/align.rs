@@ -9,7 +9,7 @@
 //! few blocks behind the cursor. `Graph::block` runs those ahead at the start
 //! and to their end after the song, so nothing outside sees the delay.
 use super::{Node, Out, Router, Spans, BLOCK, MAX_GAIN};
-use crate::audio::{plugins::Host, sound::Wait, Frame, Graph, Source};
+use crate::audio::{sound::Wait, Frame, Graph, Raw, Source};
 use anyhow::Result;
 use trackcraft_native::transport::Transport;
 
@@ -18,6 +18,8 @@ use trackcraft_native::transport::Transport;
 pub(super) struct Waits {
     /// Before anything else, for a key that is later than the node itself.
     pub early: [Wait; 2],
+    /// For what is taken ahead of the devices, which is that much earlier.
+    pub raw: Wait,
     /// Towards the output and each send.
     pub out: Wait,
     pub sends: Vec<Wait>,
@@ -38,6 +40,7 @@ impl Waits {
         let pairs = [
             (c, a),
             (d, b),
+            (&mut self.raw, &mut old.raw),
             (&mut self.out, &mut old.out),
             (&mut self.key, &mut old.key),
             (&mut self.hear, &mut old.hear),
@@ -67,8 +70,23 @@ struct Needs {
     effect: usize,
     /// Its sound comes from another track, which has it a block earlier.
     fed: bool,
+    /// Plug-ins among them listen by themselves.
+    ears: bool,
+    /// How late the chains of its container are. See `Source::tardy`.
+    inner: Option<(Option<usize>, usize)>,
 }
 
+impl Needs {
+    /// Whether any key that is there is listened to.
+    fn hears(&self, key: bool, ear: bool) -> bool {
+        self.listens && key || ear || key && matches!(self.inner, Some((Some(_), _)))
+    }
+    /// How late the container gives its sound while keys are `base` late.
+    fn late(&self, base: usize) -> usize {
+        let (waits, tied) = self.inner.unwrap_or_default();
+        waits.map_or(0, |a| base + a).max(tied)
+    }
+}
 impl Router {
     /// Set up every wait for these tracks and hold those back that need it.
     /// The mix gets at least `lead` frames behind the cursor, so that it can
@@ -76,21 +94,27 @@ impl Router {
     pub fn line_up(&mut self, sources: &mut [Source], lead: usize) -> Ahead {
         let needs = |s: &Source| Needs {
             listens: s.rack.listens(),
-            tied: s.tied() && s.rack.latency() > 0,
+            tied: s.tied() && s.rack.latency() > 0 || s.tardy().1 > 0,
             fed: s.feed.is_some(),
-            rack: s.rack.latency(),
-            effect: s
-                .host
-                .as_ref()
-                .filter(|_| !s.instrument)
-                .map_or(0, Host::latency) as usize,
+            rack: s.rack.latency() + s.lag(),
+            effect: s.behind(),
+            ears: s.rack.ears().next().is_some(),
+            inner: s.rig.is_some().then(|| s.tardy()),
         };
         let holds = self.align(&sources.iter().map(needs).collect::<Vec<_>>(), lead);
         for (source, hold) in sources.iter_mut().zip(holds) {
+            source.line_inner(hold.map_or(0, |h| h.1));
+            let hold = hold.map(|h| h.0);
             // One that is fed is late by itself, and only waits for more.
             let fed = if source.feed.is_some() { BLOCK } else { 0 };
             source.rack.hold(hold.unwrap_or(0).saturating_sub(fed));
             source.rack.tie(hold.is_some());
+        }
+        for (n, s) in self.nodes.iter_mut().zip(&mut *sources) {
+            if !n.raw.is_empty() {
+                s.raw = Some(Raw::new(s.rack.delay() + s.behind()));
+                n.waits.raw = Wait::new(n.waits.early[0].frames());
+            }
         }
         Ahead {
             blocks: vec![None; self.lead / BLOCK],
@@ -102,14 +126,14 @@ impl Router {
     pub fn pass_keys(&mut self, sources: &mut [Source], frames: usize) {
         for (i, source) in sources.iter_mut().enumerate() {
             let n = &self.nodes[i];
-            if let Some(k) = n.links.key.filter(|_| source.rack.listens()) {
+            if let Some(k) = n.links.key.filter(|_| source.listens()) {
                 let key = &self.nodes[k];
                 let key = if n.dynamics.pre { &key.pre } else { &key.post };
                 self.desk.scratch[..frames * 2].copy_from_slice(&key[..frames * 2]);
                 // Only for a plug-in beside them with a key that is later.
                 let wait = &mut self.nodes[i].waits.hear;
                 wait.run(&mut self.desk.scratch[..frames * 2]);
-                source.rack.hear(&self.desk.scratch[..frames * 2]);
+                source.hear_key(None, &self.desk.scratch[..frames * 2]);
             }
         }
     }
@@ -118,23 +142,19 @@ impl Router {
         for (i, source) in sources.iter_mut().enumerate() {
             for e in 0..self.nodes[i].links.ears.len() {
                 let (ear, k) = self.nodes[i].links.ears[e];
-                let key = &self.nodes[k];
-                let key = if ear.pre { &key.pre } else { &key.post };
+                let key = self.nodes[k].heard(ear);
                 let heard = &mut self.desk.scratch[..frames * 2];
                 heard.copy_from_slice(&key[..frames * 2]);
                 if let Some(wait) = self.nodes[i].waits.ears.get_mut(e) {
                     wait.run(heard);
                 }
-                let found = source.rack.ears().position(|x| x == ear);
-                if let Some(n) = found {
-                    source.rack.listen(n, heard);
-                }
+                source.hear_key(Some(ear), heard);
             }
         }
     }
     /// Work out every wait. Returns how many frames each track's devices have
-    /// to be held back for their key.
-    fn align(&mut self, tracks: &[Needs], ahead: usize) -> Vec<Option<usize>> {
+    /// to be held back for their key, and by how much a key is late in all.
+    fn align(&mut self, tracks: &[Needs], ahead: usize) -> Vec<Option<(usize, usize)>> {
         let mut holds = vec![None; tracks.len()];
         // How late each node takes its input and gives its output.
         let mut input = vec![0usize; self.nodes.len()];
@@ -153,18 +173,25 @@ impl Router {
                         true => BLOCK + late,
                         false => BLOCK.max(late.saturating_sub(needs.rack)),
                     };
-                    holds[i] = Some(hold);
+                    holds[i] = Some((hold, hold));
                     output[i] = hold + needs.rack + needs.effect;
-                } else if needs.listens && key.is_some() || heard.is_some() {
+                } else if needs.hears(key.is_some(), heard.is_some()) {
                     // The key of this block is there for the next one.
                     let hold = BLOCK + late + needs.effect;
-                    holds[i] = Some(hold);
-                    output[i] = hold + needs.rack;
+                    // Chains that listen are late by themselves.
+                    let (inner, base) = (needs.late(hold), hold);
+                    let own = needs.inner.is_none()
+                        || needs.listens && key.is_some()
+                        || needs.ears && heard.is_some();
+                    let hold = if own { base.saturating_sub(inner) } else { 0 };
+                    holds[i] = Some((hold, base));
+                    output[i] = inner + hold + needs.rack;
                 } else if needs.tied {
                     // Late by its own devices, and by its key if that is later.
-                    let hold = late.saturating_sub(needs.rack);
-                    holds[i] = Some(hold);
-                    output[i] = hold + needs.rack;
+                    let inner = needs.late(0);
+                    let hold = late.saturating_sub(needs.rack + inner);
+                    holds[i] = Some((hold, 0));
+                    output[i] = inner + hold + needs.rack;
                 } else {
                     output[i] = late;
                 }
@@ -212,6 +239,7 @@ impl Router {
             let n = &mut self.nodes[i];
             n.waits = Waits {
                 early: [Wait::new(early), Wait::new(early)],
+                raw: Wait::default(),
                 out: Wait::new(to),
                 sends,
                 key: Wait::new(own - late),
@@ -221,6 +249,7 @@ impl Router {
                 printed: vec![0.; BLOCK * 2],
             };
             if let Some((_, rack)) = &mut n.rack {
+                n.waits.raw = Wait::new(rack.latency());
                 rack.behind(input[i]);
             }
             if let Some(strip) = &mut n.strip {
