@@ -405,7 +405,7 @@ impl Surface {
     }
 }
 /// What the display can write.
-fn plain(c: char) -> u8 {
+pub(super) fn plain(c: char) -> u8 {
     match c {
         ' '..='~' => c as u8,
         '•' | '·' => b'-',

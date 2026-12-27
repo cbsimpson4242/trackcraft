@@ -22,14 +22,20 @@ pub mod external;
 pub mod mapping;
 #[path = "control/mcu.rs"]
 pub mod mcu;
+#[path = "control/net.rs"]
+pub mod net;
 #[path = "control/pages.rs"]
 pub mod pages;
+#[path = "control/places.rs"]
+pub mod places;
 #[path = "control/ports.rs"]
 pub mod ports;
 #[path = "control/profile.rs"]
 pub mod profile;
 #[path = "control/remote.rs"]
 pub mod remote;
+#[path = "control/script.rs"]
+pub mod script;
 #[path = "control/surface.rs"]
 pub mod surface;
 #[cfg(test)]
