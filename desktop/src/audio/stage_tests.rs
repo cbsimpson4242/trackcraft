@@ -68,7 +68,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 20] = [
+    let all: [(_, _, &[u32]); 21] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -93,6 +93,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("line-canvas", header!("line-canvas"), &CANVAS),
         ("outside", header!("outside"), &[0, 1, 2]),
         ("containers", header!("containers"), &NESTED),
+        ("line-nested", header!("line-nested"), &NESTED),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -524,5 +525,53 @@ fn a_project_with_devices_inside_devices_is_unchanged() -> Result<()> {
     let deep = s.tracks[1].lane.within(&[1, 2]).context("no such chain")?;
     assert_eq!(deep.modulation.list.len(), 1);
     assert!(s.routing.buses.iter().any(|b| b.effects.len() > 3));
+    Ok(())
+}
+/// The same after the browser, the audio page and those containers met:
+/// hardware in chains and bands, a container that came from a preset, and a
+/// receiver of a track with an output of its own.
+#[test]
+fn a_project_with_presets_and_hardware_in_containers_is_unchanged() -> Result<()> {
+    use crate::audio::sound::Kind as Fx;
+    use io::Jack;
+    use session::rig::Kind;
+    let s = check(
+        include_bytes!("fixtures/line-nested-header.json"),
+        include_bytes!("fixtures/line-nested-mix.json"),
+        &NESTED,
+        1e-6,
+    )?;
+    let far = routing::Output::Port(Jack::Pair(2));
+    assert_eq!(s.tracks[0].lane.routing.output, far);
+    let key = routing::Key::Track(s.tracks[0].lane.routing.id);
+    let spots = io::bay::spots(&s);
+    assert_eq!(spots.len(), 3);
+    assert_eq!(spots.iter().filter(|x| !x.way.path().is_empty()).count(), 2);
+    assert!(spots.iter().any(|x| x.notes.is_some()));
+    let own = &s.tracks[0].lane.sound;
+    let split = own.modules.iter().rfind(|m| m.kind == Fx::TwoWay);
+    let low = &split.context("no split")?.chains[0][0];
+    assert_eq!(low.kind, Fx::HardwareFx);
+    let heard = |l: &session::Lane| {
+        let all = (0..l.sound.len()).filter_map(|i| l.sound.module(i));
+        all.into_iter()
+            .any(|m| m.tap.as_ref().is_some_and(|t| t.key == key))
+    };
+    assert!(s.tracks[2].lane.lanes().into_iter().any(heard));
+    // What a preset brought is the same as where it was saved.
+    let kinds = |i: usize| -> Vec<Kind> {
+        let lanes = s.tracks[i].lane.lanes();
+        lanes
+            .iter()
+            .filter_map(|l| Some(l.rig.as_ref()?.kind))
+            .collect()
+    };
+    assert!(
+        kinds(2).ends_with(&kinds(1)),
+        "{:?} {:?}",
+        kinds(1),
+        kinds(2)
+    );
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }
