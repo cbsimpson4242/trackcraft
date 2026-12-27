@@ -54,6 +54,15 @@ impl Button {
             Self::Remove => "Remove",
         }
     }
+    /// The action that it stands for.
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::Add => "tree.add",
+            Self::Wrap => "tree.wrap",
+            Self::Unwrap => "tree.unwrap",
+            Self::Remove => "tree.remove",
+        }
+    }
     pub fn about(self) -> &'static str {
         match self {
             Self::Add => "Add a device or container behind the chosen one",
@@ -189,6 +198,10 @@ impl Studio {
         self.action(Action::Tab(Tab::Devices))?;
         self.focus_panel();
         self.nest.focus = true;
+        // Panels at the side stay, and give the keys away.
+        self.browser_make_way()?;
+        self.browser.keys = false;
+        self.browser_takes_keys();
         self.tree_say();
         if self.status.is_empty() {
             self.status = NOTHING.into();
@@ -471,7 +484,7 @@ impl Studio {
         self.show_list(Scope::Devices)
     }
     /// The device whose page is in front.
-    fn page_device(&self) -> Option<(Way, Item)> {
+    pub(in crate::studio) fn page_device(&self) -> Option<(Way, Item)> {
         let item = match self.tab {
             Tab::Tools(6) if self.sound_bus().is_none() => Item::Module(self.sound_at().1?.id),
             Tab::Tools(3) => {
@@ -588,10 +601,17 @@ impl Studio {
         match part {
             Part::List => "Devices in the order the sound takes. The wheel scrolls".into(),
             Part::Row(i) if self.tab != Tab::Devices => format!("{}: open its page", row(i)),
-            Part::Row(i) => format!(
-                "{}: drag to move, twice opens it. Ctrl+Shift+F7 gives the list the keys",
-                row(i)
-            ),
+            Part::Row(i) => {
+                // The key as it is now, if there is one.
+                let key = commands::registry().find("nest.focus");
+                let key = key.and_then(|k| self.desk.map.keys(k).first());
+                let key = key.map(|k| format!(". {k} gives the list the keys"));
+                format!(
+                    "{}: drag to move, twice opens it{}",
+                    row(i),
+                    key.unwrap_or_default()
+                )
+            }
             Part::Fold(i) => format!("Show or hide what is in {}", row(i)),
             Part::Power(i) => format!("Turn {} on or off", row(i)),
             Part::Do(b) => b.about().into(),

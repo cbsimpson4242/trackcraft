@@ -266,7 +266,7 @@ fn an_instrument_container_has_layers_a_mixer_and_a_page() -> Result<()> {
     press(&mut a, "Ctrl+Alt+Shift+]")?;
     assert_eq!(a.way(), last.chain());
 
-    press(&mut a, "Ctrl+Alt+Shift+P")?;
+    press(&mut a, "Ctrl+Alt+Shift+I")?;
     draw(&mut a, 1440., 900.)?;
     assert!(a.container_open());
     assert_eq!(a.sheet(), Some(controls::Sheet::Container));

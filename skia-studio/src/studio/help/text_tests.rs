@@ -256,6 +256,7 @@ fn every_control_is_told_where_the_panel_looks_for_it() {
         let own = matches!(t, Thing::Instrument(_) | Thing::Pad(_) | Thing::Voice(_));
         own
     });
+    let holders = facts(|t| matches!(t, Thing::Container(_)));
     let mut bad = vec![];
     for c in controls::all() {
         if let Some(topic) = pages::of_control(&c) {
@@ -276,6 +277,7 @@ fn every_control_is_told_where_the_panel_looks_for_it() {
         let of = match c.sheet {
             Sheet::Sound => &devices,
             Sheet::Modulators => &movers,
+            Sheet::Container => &holders,
             _ => &players,
         };
         let has = |(group, name): &(Option<String>, String)| {

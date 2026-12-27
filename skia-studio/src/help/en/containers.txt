@@ -1,0 +1,115 @@
+area: Devices in devices
+order: 45
+
+# guide.devices-inside
+title: Devices inside devices
+see: page.device-list, page.container, device.Layers, device.TwoWay, device.Receiver, notefx.Layers, page.sound, guide.sound-path
+Some devices hold other devices. They are called containers, and each place in them is a chain. A chain takes the same devices as a track, containers too, so you can build a sound in several levels. Everything that works on a track works in a chain: modulators, curves, remote controls and presets.
+Take the examples that you need. Each works by itself, and undo takes every step back.
+## Layer two instruments
+- Select a track with an instrument and press <nest.focus>. The list of its devices has the keys now.
+- Go to the instrument, press <tree.wrap> and choose [container.Layers|Instrument layers]. The instrument is in the first layer.
+- Press <tree.add> and choose another instrument. It becomes the second layer, and both play every note.
+- Open the [page.container|container page] with <nest.container> to set their levels, or give each layer a range of keys under “Notes it plays”.
+## Split an effect by bands
+- Go to the last sound device in the list, press <tree.add> and choose the [device.TwoWay|Two-band split]. Its chains are called Low and High.
+- Go to High, press <tree.add-inside> and choose a distortion. It works on the upper band only, and the bass stays clean.
+- Set the crossover on the page of the split. With nothing in the chains the split changes nothing that you would hear as tone or level.
+## Make a parallel chain
+- Go to a compressor in the list, press <tree.wrap> and choose [device.Layers|Effect layers].
+- Go to that layer, press <tree.add> and choose “Layer” for a second one. Leave it empty: an empty layer passes the sound as it is.
+- Set “Level” of both layers. You hear the compressed and the plain sound together, always in step.
+## Take the sound of another track
+- Add an [device.Receiver|Audio receiver] to the track that is to get the sound, or to one of its chains.
+- Open its page and choose the other track under “Takes from”.
+- “Taken” says whether it comes after the fader over there, before it, or before all devices. Put an effect behind the receiver to work on it here.
+A [notefx.Receiver|note receiver] does the same with the notes of another track.
+## In an echo and behind it
+Delays have two places of their own, Feedback and Wet, and reverbs have Wet. What stands in Feedback works on every repeat once more, so a filter there makes each echo darker than the last. What stands in Wet works on the echoes or the reverb alone, never on the dry sound. Plug-ins, receivers and hardware do not go into Feedback, because they work in blocks that are longer than a short echo.
+## Keep it
+A container is saved like any device, with all that is in it: press <preset.save> on it. Only what a receiver takes is left out, because that belongs to the project.
+
+# page.device-list
+title: List of devices
+see: guide.devices-inside, page.container, page.devices, page.sound, page.notefx, page.browser
+Everything on the selected track from top to bottom, in the order in which notes and sound pass through: note effects, the instrument, then the devices for the sound. What a container holds is indented below it. The list is the first part of the Devices tab.
+<nest.focus> opens the tab and gives the list the keys. The marked row is where new devices go, those from the [page.browser|browser] too. On a container or one of its chains they go inside it. On any other row they go behind it.
+## With the keys
+- <tree.down> and <tree.up> choose a row. <tree.in> unfolds a container or goes into it, and <tree.out> folds it or goes to the container around.
+- <tree.open> opens the page of the device. <tree.leave> gives the keys back to the arrangement.
+- <tree.down-too> and <tree.up-too> take neighbors along, so that several devices move together or go into one container.
+- <nest.in>, <nest.out>, <nest.beside-next> and <nest.beside-previous> go from device to device while its page is open, without the list.
+## With the pointer
+- Click a row to choose it. A double click or a right click opens its page. The small triangle folds a container, and the switch turns a device off.
+- Drag a row to another place. A line shows where it would go; a frame means that it goes inside.
+- Presets and plug-ins dragged from the browser drop on a row in the same way.
+## What goes where
+Note effects stand ahead of the instrument, sound devices behind it, and a device never goes where it cannot work. Containers of instruments fit into each other eight levels deep. A chain in one of them holds an instrument with effects of its own.
+A device keeps its curves, modulators and controllers when it moves. Copied devices can be pasted on another track or in another project.
+## Anywhere
+! nest.*
+## While the list has the keys
+! tree.*
+
+# page.container
+title: Container page
+see: guide.devices-inside, page.device-list, container.Layers, container.Selector, container.Corners, container.Replacer, container.Pads, container.Chain
+The page of a container of instruments. On top are the container and how it mixes or chooses, then the chosen layer with its level, the notes that it plays, and its chain. Below is a small mixer with a strip for every layer.
+<nest.container> opens it for the selected track. A click on the name of a strip chooses that layer. The faders, pans, mutes and solos of the strips work like those in the mixer, and only within this container.
+The four limits under “Notes it plays” let layers share the keyboard. A note outside of them is not played by this layer. In a [container.Selector|selector] that chooses by key or by velocity they decide which layer a note goes to.
+- “Unwrap” puts the instrument of a container back on the track. It works while only one of its layers is switched on.
+- “Show devices” goes to the chain of the layer in the list, where you can add effects for this layer alone.
+- An [container.Corners|XY instrument] shows its pad here, and so does the page of an XY effect.
+Containers of effects and of note effects have the same small mixer on their own pages.
+
+# container.Chain
+see: container.Layers, notefx.Group, device.Chain, page.container
+An instrument with its note effects and sound devices as one piece. It sounds like the same devices without a container.
+Use it to keep a finished sound together: it has one name and one level, folds into a single row, and is saved as one preset. It holds exactly one instrument. To add a second one, change its type to layers on the [page.container|container page].
+= Gain: Level of the whole chain, behind its last device.
+
+# container.Layers
+see: container.Selector, container.Corners, device.Layers, notefx.Layers, page.container
+Several instruments on one track that play the same notes together. Each layer has an instrument, note effects and devices of its own.
+Give layers different octaves with a [notefx.Transpose|Transpose] in one of them, or limit each to a part of the keyboard. There is room for 32 layers. Layers whose devices need time to look ahead do not come late: the others wait for them.
+= Gain: Level of all layers together. The level of a single one is on its strip.
+
+# container.Selector
+see: container.Layers, device.Selector, notefx.Selector, page.container
+Holds several instruments and gives each note to one of them. A note stays with its instrument to its end, even if the next one goes elsewhere.
+Use it for sounds that change from note to note, for soft and hard strokes with sounds of their own, or to switch between instruments while you play. All instruments stay ready, so a change is never late.
+= Gain: Level of whatever is chosen.
+= Choose by: What decides. By hand takes the setting Layer. In turn goes to the next layer with every note, Random to any. Key range and Velocity take the first layer whose limits fit the note. Key switch and Controller are chosen while you play.
+= Layer: The layer that plays while Choose by is set to By hand. It can have a curve or a modulator.
+= Held notes: What happens to notes that still sound when another layer is chosen. Finish lets them play to their end, Stop ends them at once.
+= Seed: Another number gives another order of random layers. The same number always gives the same, so an export is what you heard.
+= First switch: The key that chooses the first layer. The keys above it choose the others, and none of them makes a sound.
+= Controller: The number of the controller that chooses. Its way is divided evenly among the layers. 128 stands for pressure, 129 for pitch bend, and 130 for program changes, which name the layer directly.
+
+# container.Corners
+see: container.Layers, device.Corners, page.container
+Four instruments at the corners of a square, and a point between them that sets how loud each one is. All four play every note.
+Drag the point on the [page.container|container page], or let two modulators move it. In the middle all of them are equally loud.
+= Gain: Level behind the mix of the four corners.
+= X: From the left corners at zero to the right ones at 100%.
+= Y: From the bottom corners at zero to the top ones at 100%.
+= Blend: How the corners are added. Linear suits sounds that are alike, Equal power keeps the loudness of sounds that are not.
+
+# container.Pads
+see: page.pads, instrument.Drums, container.Layers, page.container
+Chains for single pads of the drum machine. A pad with a chain plays the instrument of the chain instead of its own sound; all other pads stay as they are.
+Choose a pad on the [page.pads|pads page], then add a chain for it from the list of new devices. The chain gets the note C4, so an instrument plays at its normal pitch. Level, pan, mute, solo and choke group of the pad still count. Under “Pad” on the container page a chain moves to another pad.
+= Gain: Level of the chains of all pads, but not of the sounds that the drum machine plays itself.
+
+# container.Replacer
+see: container.Layers, page.audio-clip, page.container, instrument.Drums
+Plays instruments whenever the track gets loud. It listens to the clips of the track, or to the instrument that is there already, and turns every stroke into a note.
+Use it to put a new sound under a recorded drum, or in its place. Set the threshold so that only the strokes come over it. The cuts keep out what does not belong to the drum. The notes sound on the very moment of the stroke, because the track reads that far ahead.
+= Gain: Level of the instruments that are struck.
+= Mix: From the sound of the track alone to the instruments alone. In the middle you hear both.
+= Threshold: How loud a stroke has to be. Lower it until no stroke is missed.
+= Low cut: Takes bass away from what is listened to. The sound that you hear stays whole.
+= High cut: Takes treble away from what is listened to, for example the cymbals beside a bass drum.
+= Hold: The shortest time that a note lasts and that lies between two strokes. After it, the note ends as soon as the stroke has faded. Raise it if one stroke plays twice.
+= Key: The note that every stroke plays.
+= Level to velocity: How much a loud stroke plays harder than a soft one. At zero all notes are equally hard.

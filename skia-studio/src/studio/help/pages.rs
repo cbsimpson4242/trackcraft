@@ -5,7 +5,7 @@ use super::things;
 use crate::studio::{
     commands::Context,
     controls::{Control, Sheet},
-    device, modulation,
+    device, modulation, nest,
     wires::Face,
 };
 
@@ -117,6 +117,8 @@ pub fn of_control(c: &Control) -> Option<&'static str> {
             }
             of_sheet(c.sheet)
         }
+        // They belong to the sort of container that has them.
+        (Sheet::Container, nest::page::SETTINGS, _) => return None,
         (Sheet::Instrument, "Pad" | "Pad strip" | "Level" | "Character", _)
         | (Sheet::Instrument, "Sound", "Tune" | "Decay") => "page.pads",
         (Sheet::Instrument, "Instrument", "First key" | "Soft clip" | "Output") => "page.pads",

@@ -2758,6 +2758,9 @@ fn action_of(a: Action) -> Option<usize> {
     if let Action::Library(part) = a {
         return part.command().and_then(|id| registry().find(id));
     }
+    if let Action::Nest(nest::Part::Do(b)) = a {
+        return registry().find(b.command());
+    }
     use mixer::Part as M;
     let strip = match a {
         Strip(M::Mute(_)) => Some(Desk_::Mute),
