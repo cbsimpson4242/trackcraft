@@ -59,10 +59,52 @@ pub struct Strip {
     input: Vec<f32>,
     // Stereo during processing, then compacted in place for mono stems.
     stem: Vec<f32>,
+    /// The signal ahead of the fader, while somebody listens to it alone, and
+    /// how far open that tap is.
+    cue: Vec<f32>,
+    listened: bool,
+    open: f32,
+    /// It closed in the last block.
+    closing: bool,
+    /// Gains at the start and the end of the next block.
+    veil: Option<[f32; 2]>,
     spent: std::time::Duration,
 }
 
 impl Strip {
+    /// Read and rendered although the mix may not have it.
+    fn tapped(&self) -> bool {
+        self.listened || self.open > 0.0
+    }
+    fn wanted(&self, any_solo: bool) -> bool {
+        self.audible(any_solo) || self.tapped()
+    }
+    /// The tap opens and closes over one block.
+    fn tap(&mut self, frames: usize) {
+        let to = if self.listened { 1.0 } else { 0.0 };
+        let from = std::mem::replace(&mut self.open, to);
+        self.closing = to == 0.0;
+        let input = self.input[..frames * self.channels].chunks_exact(self.channels);
+        let pairs = self.cue[..frames * 2].chunks_exact_mut(2).zip(input);
+        for (i, (y, x)) in pairs.enumerate() {
+            let gain = from + (to - from) * (i + 1) as f32 / frames as f32;
+            y[0] = x[0] * gain;
+            y[1] = x[self.channels - 1] * gain;
+        }
+    }
+    /// Take the block through a change of the whole strip.
+    fn cover(&mut self, frames: usize) {
+        let Some([from, to]) = self.veil.take() else {
+            return;
+        };
+        for signal in [&mut self.stem, &mut self.cue] {
+            for (i, f) in signal[..frames * 2].chunks_exact_mut(2).enumerate() {
+                let gain = from + (to - from) * (i + 1) as f32 / frames as f32;
+                f[0] *= gain;
+                f[1] *= gain;
+            }
+        }
+    }
     pub fn audible(&self, any_solo: bool) -> bool {
         self.controls.audible(any_solo)
     }
@@ -72,11 +114,14 @@ impl Strip {
     fn render(&mut self, frames: usize, outputs: usize, solo: bool) -> Option<bool> {
         let strip = self;
         let audible = strip.controls.audible(solo);
+        let tapped = strip.tapped();
+        strip.closing = false;
         // Let stateful processors decay through silence instead of freezing
         // an old delay line and replaying it when a channel is unmuted.
-        if !audible {
+        if !audible && !tapped {
             strip.input.fill(0.0);
             if !strip.has_history {
+                strip.veil = None;
                 return None;
             }
         } else {
@@ -86,10 +131,14 @@ impl Strip {
             }
         }
         let input = &mut strip.input[..frames * strip.channels];
-        let stem = &mut strip.stem[..frames * 2];
         for effect in &mut strip.effects {
             effect.process(input, strip.channels);
         }
+        if tapped {
+            strip.tap(frames);
+        }
+        let input = &mut strip.input[..frames * strip.channels];
+        let stem = &mut strip.stem[..frames * 2];
         let matrix = pan_matrix(strip.controls.pan, strip.channels);
         let volume = strip.controls.volume;
         for (input, frame) in input
@@ -116,9 +165,14 @@ impl Strip {
             }
         }
         strip.input.fill(0.0);
+        if tapped && !audible {
+            // Only the tap has it. The room decays as it would without.
+            stem.fill(0.0);
+        }
         if let Some(room) = &mut strip.room {
             room.mix(stem, strip.send);
         }
+        strip.cover(frames);
         Some(audible)
     }
 
@@ -134,7 +188,7 @@ impl Strip {
         let mut filled = 0;
         for (i, span) in spans.enumerate() {
             let end = filled + (span.end - span.start) as usize;
-            if self.audible(solo) {
+            if self.wanted(solo) {
                 let ch = self.channels;
                 if let Err(err) = read(i, span, &mut self.input[filled * ch..end * ch]) {
                     self.input.fill(0.0);
@@ -224,6 +278,11 @@ impl BlockMixer {
                 send: track.send as f32,
                 input: vec![0.0; channels * frames],
                 stem: vec![0.0; 2 * frames],
+                cue: vec![0.0; 2 * frames],
+                listened: false,
+                open: 0.0,
+                closing: false,
+                veil: None,
                 spent: Default::default(),
             });
         }
@@ -270,6 +329,32 @@ impl BlockMixer {
         true
     }
 
+    /// Tap a track ahead of its fader, or no longer. It is read and rendered
+    /// for that even where the mix does without it, and the mix stays as it is.
+    pub fn listen(&mut self, track: usize, on: bool) {
+        if let Some(strip) = self.strips.get_mut(track) {
+            strip.listened = on;
+        }
+    }
+    /// What the tap of a track had in the last block, if it is open.
+    pub fn cue(&self, track: usize) -> Option<&[f32]> {
+        let strip = self.strips.get(track)?;
+        // The last block of a tap that has closed is still to be heard.
+        (strip.open > 0.0 || strip.closing).then(|| &strip.cue[..self.valid_frames * 2])
+    }
+    /// Go on with the taps of another mixer for the same tracks.
+    pub fn follow(&mut self, old: &Self) {
+        for (new, old) in self.strips.iter_mut().zip(&old.strips) {
+            new.open = old.open;
+        }
+    }
+    /// Take the next block of a track from one gain to another.
+    pub fn veil(&mut self, track: usize, from: f32, to: f32) {
+        if let Some(strip) = self.strips.get_mut(track) {
+            strip.veil = Some([from, to]);
+        }
+    }
+
     /// Inputs start at zero and are cleared after processing. Fill only the
     /// valid prefix of a partial final block and discard its output padding.
     pub fn input_mut(&mut self, track: usize) -> Option<&mut [f32]> {
@@ -301,7 +386,7 @@ impl BlockMixer {
             let end = filled + (span.end - span.start) as usize;
             for (index, strip) in self.strips.iter_mut().enumerate() {
                 // Unavailable media on a muted track must not stall playback.
-                if !strip.controls.audible(solo) {
+                if !strip.wanted(solo) {
                     continue;
                 }
                 let ch = strip.channels;
@@ -333,6 +418,11 @@ impl BlockMixer {
         self.strips
             .get(track)
             .map_or_else(Default::default, |s| s.spent)
+    }
+
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.strips.len()
     }
 
     pub fn soloed(&self) -> bool {
