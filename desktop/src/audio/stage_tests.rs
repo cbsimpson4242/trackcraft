@@ -62,7 +62,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 10] = [
+    let all: [(_, _, &[u32]); 11] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -73,6 +73,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("daily", header!("daily"), &[0, 1, 2, 3]),
         ("takes", header!("takes"), &[100, 101, 102]),
         ("plugins", header!("plugins"), &[0, 103, 2, 3]),
+        ("cues", header!("cues"), &[0, 1, 2, 3, 4]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -270,6 +271,34 @@ fn a_project_with_plugins_anywhere_is_unchanged() -> Result<()> {
     let long = seats.iter().map(|x| x.2.state().bytes().unwrap().len());
     assert_eq!(long.max(), Some(300_000));
     assert_eq!((s.feeder(2), s.routing.main), (Some((1, 0)), 1));
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that brought the cue, the crossfader, follow actions
+/// of scenes, comments, and tracks, devices and clips that are deactivated.
+#[test]
+fn a_project_with_cues_a_crossfader_and_deactivated_parts_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/cues-header.json"),
+        include_bytes!("fixtures/cues-mix.json"),
+        &[0, 1, 2, 3, 4],
+        1e-6,
+    )?;
+    let m = &s.routing.master;
+    assert_eq!(
+        (m.law, m.blend, m.curves.len()),
+        (master::Law::Linear, 0.25, 1)
+    );
+    let l = |i: usize| &s.tracks[i].lane;
+    assert!(l(1).routing.cue && l(1).chain[1].off && l(1).sound.modules[1].off);
+    assert!(l(2).rest.track && l(3).rest.patch && l(3).clips[1].off);
+    assert!(s.routing.buses[0].cue && s.routing.buses[1].off);
+    assert_eq!(l(0).comment, "Louder\nin the chorus");
+    assert_eq!(
+        (l(0).clips[0].comment.as_str(), s.launcher.seed),
+        ("First take", 9)
+    );
+    assert!(s.scene(0).follow.is_some() && l(0).slot(0).unwrap().cue().grid);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

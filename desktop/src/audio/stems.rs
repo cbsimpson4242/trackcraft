@@ -46,7 +46,7 @@ pub fn render(
     ensure!(!path.try_exists()?, "Choose a new stems folder");
     let plan = Plan::new(session, &opts)?;
     // Only how the channels hang together. The mix itself has the devices.
-    let mut outline = session.clone();
+    let mut outline = session.awake().into_owned();
     outline.routing.buses.iter_mut().for_each(|b| {
         if b.id != 0 {
             b.effects = Default::default();
@@ -60,9 +60,14 @@ pub fn render(
         .as_ref()
         .map_or(session.tracks.len(), routing::Router::len);
     let mut files = Vec::with_capacity(count);
+    // Those that are deactivated have nothing to print.
+    let asleep = |i: usize| match i.checked_sub(session.tracks.len()) {
+        None => session.tracks[i].lane.rest.track,
+        Some(n) => session.routing.buses[n].off,
+    };
     // Names sort in track order, however many there are.
     let digits = if session.tracks.len() > 99 { 3 } else { 2 };
-    for i in 0..count {
+    for i in (0..count).filter(|i| !asleep(*i)) {
         let (prefix, name, n) = match session.tracks.get(i) {
             Some(t) => ("", &t.lane.name, i + 1),
             None => {
@@ -89,11 +94,12 @@ pub fn render(
         let name = format!("{prefix}{n:0digits$} {}", name.trim());
         let file = format!("{name}.{}", opts.spec.format.extension());
         let printer = Printer::new(Some(&dir.join(file)), opts.spec, i as u64 + 1)?;
-        files.push((name, plan.feed(), printer));
+        files.push((i, name, plan.feed(), printer));
     }
     let mut pcm = [0f32; BLOCK * 2];
     plan.play(session, progress, |graph, _, part| {
-        for (i, (_, feed, printer)) in files.iter_mut().enumerate() {
+        for (i, _, feed, printer) in &mut files {
+            let i = *i;
             let out = &mut pcm[..part.len() * 2];
             if let Some(router) = &graph.router {
                 let stem = &router.stem(i)[part.start * 2..part.end * 2];
@@ -113,14 +119,15 @@ pub fn render(
         Ok(())
     })?;
     let mut all = Summary {
-        files: count,
+        files: files.len(),
         frames: 0,
         rate: opts.spec.rate,
         peak: f64::NEG_INFINITY,
         loudest: String::new(),
         clipped: 0,
     };
-    for (i, (name, mut feed, mut printer)) in files.into_iter().enumerate() {
+    let count = files.len();
+    for (i, (_, name, mut feed, mut printer)) in files.into_iter().enumerate() {
         progress.step(Stage::Write, i as u64, count as u64)?;
         printer.write(feed.finish())?;
         let level = printer.finish(progress)?;

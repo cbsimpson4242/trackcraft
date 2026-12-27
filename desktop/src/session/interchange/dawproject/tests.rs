@@ -729,7 +729,11 @@ fn with_plugins() -> Result<Session> {
     let l = &mut s.tracks[keys].lane;
     for (n, on) in [(1, true), (2, false)] {
         let plugin = hosted(&format!("Player {n}"), true, &[n])?;
-        l.players.push(Player { plugin, on });
+        l.players.push(Player {
+            plugin,
+            on,
+            off: false,
+        });
     }
     let mut synth = hosted("Synth", true, &[9; 40])?;
     synth.controls = vec![(1, 12), (129, 64)];
@@ -1664,4 +1668,97 @@ fn write_a_sample() -> Result<()> {
         &Progress::default(),
         &mut Report::default(),
     )
+}
+/// Cues, sides of the crossfader, comments, follow actions and all that is
+/// deactivated.
+fn remarked() -> Result<Session> {
+    use follow::{Follow, Then};
+    use routing::{Law, Side};
+    let mut s = rich()?;
+    const SAID: &str = "Größer & <lauter>\n\t\"again\"";
+    for (i, t) in s.tracks.iter_mut().enumerate() {
+        let l = &mut t.lane;
+        l.comment = format!("{SAID} {i}");
+        l.routing.cue = i % 2 == 0;
+        l.routing.side = [None, Some(Side::A), Some(Side::B)][i % 3];
+        l.rest.track = i == 1;
+        l.rest.instrument = i == 6;
+        l.rest.plugin = l.plugin.is_some();
+        l.rest.patch = l.modular.enabled;
+        l.chain.iter_mut().for_each(|d| d.off = i == 2);
+        l.sound.modules.iter_mut().for_each(|m| m.off = true);
+        l.clips[0].comment = SAID.into();
+        l.clips[0].off = i == 0;
+        for c in l.slots.iter_mut().flatten().flatten() {
+            c.comment = "In a slot".into();
+            c.set_cue(|c| {
+                (c.bars, c.beats, c.chance) = (3, 2, 40);
+                c.second = Some(After::Again);
+                c.then(Some(After::RoundRobin));
+            });
+        }
+    }
+    let b = &mut s.routing.buses[0];
+    (b.cue, b.side, b.off) = (true, Some(Side::B), true);
+    b.comment = SAID.into();
+    let m = &mut s.routing.master;
+    (m.fade, m.law, m.cue, m.blend) = (0.2, Law::Cut, 1.5, 0.75);
+    m.curves = vec![Curve {
+        param: Param::Crossfade,
+        label: String::new(),
+        points: vec![
+            Point::new(0, 0.5, Shape::Linear),
+            Point::new(9_000, 1., Shape::Hold),
+        ],
+    }];
+    s.launcher.seed = 77;
+    let scene = &mut s.scenes_mut()[0];
+    scene.comment = SAID.into();
+    scene.follow = Some(Follow {
+        then: Then::Random,
+        bars: 8,
+    });
+    s.cues.push(range::Flag {
+        frame: 700_000,
+        name: "Late".into(),
+        comment: SAID.into(),
+    });
+    s.info.comments = SAID.into();
+    super::super::song::check(&s)?;
+    Ok(s)
+}
+#[test]
+fn comments_sides_and_what_is_deactivated_return_exactly() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let s = remarked()?;
+    let back = round(&s, dir.path(), |_| {})?.session;
+    same(&s, &back);
+    assert!(part(&back)? == part(&s)?);
+    let folder = dir.path().join("folder");
+    super::super::write_folder(&s, "x", &folder, &Progress::default())?;
+    same(
+        &s,
+        &super::super::open(&folder, &Progress::default())?.session,
+    );
+    // As another program leaves the file: what the format has a place for.
+    let back = round(&s, dir.path(), |files| files.retain(|f| f.0 != EXTRA))?;
+    let b = &back.session;
+    for t in &s.tracks {
+        let there = b.tracks.iter().find(|x| x.lane.name == t.lane.name);
+        let (x, y) = (&t.lane, &there.context("a track is missing")?.lane);
+        assert_eq!(x.comment, y.comment);
+        assert_eq!(x.clips[0].comment, y.clips[0].comment);
+        assert_eq!(x.clips[0].off, y.clips[0].silent);
+        assert_eq!(x.rest, y.rest, "{}", x.name);
+        let off = |l: &Lane| l.sound.modules.iter().map(|m| m.off).collect::<Vec<_>>();
+        assert_eq!(off(x), off(y), "{}", x.name);
+    }
+    // Buses may come in another order.
+    let own = &s.routing.buses[0];
+    let bus = b.routing.buses.iter().find(|x| x.name == own.name);
+    let bus = bus.context("a bus is missing")?;
+    assert_eq!((bus.off, &bus.comment), (own.off, &own.comment));
+    assert_eq!((&b.cues, &b.info.comments), (&s.cues, &s.info.comments));
+    assert_eq!(b.scene(0).comment, s.scene(0).comment);
+    Ok(())
 }

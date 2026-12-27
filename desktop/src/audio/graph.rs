@@ -65,6 +65,8 @@ pub(super) struct Plan {
 }
 /// Blocks between two looks at which units take longest.
 const SORT: u32 = 64;
+/// No unit.
+const NONE: usize = usize::MAX;
 
 impl Plan {
     pub fn new(sources: &[Source], router: Option<&routing::Router>) -> Result<Self> {
@@ -73,33 +75,43 @@ impl Plan {
         let waits = router.zip(ways.as_ref()).map(|(r, w)| r.needs(w));
         let grouped = |i: &usize| sources[*i].bus || sources[*i].duck;
         let members: Vec<_> = (0..count).filter(grouped).collect();
-        let mut units: Vec<_> = (0..count).map(Unit::Track).collect();
-        let mut needs = vec![vec![]; count];
-        // The unit that finishes each node of the router.
-        let mut last: Vec<_> = (0..count).collect();
+        let mut units = vec![];
+        // The unit that finishes each node of the router. What is deactivated
+        // has none, and nobody waits for it.
+        let mut last = vec![NONE; count];
+        for i in (0..count).filter(|i| !sources[*i].asleep) {
+            last[i] = units.len();
+            units.push(Unit::Track(i));
+        }
+        let mut needs = vec![vec![]; units.len()];
         let mut whole = vec![true; count];
-        let groups = sources.iter().any(|s| s.bus).then_some(count);
+        let groups = sources.iter().any(|s| s.bus).then_some(units.len());
         if groups.is_some() {
             units.push(Unit::Groups);
-            needs.push(members.clone());
+            needs.push(members.iter().map(|&i| last[i]).collect());
         }
         if let Some(waits) = &waits {
-            for i in 0..count {
+            for i in (0..count).filter(|i| !sources[*i].asleep) {
                 let held = groups.filter(|_| grouped(&i));
                 if held.is_some() || !waits[i].is_empty() {
                     whole[i] = false;
-                    last[i] = units.len();
+                    let before = std::mem::replace(&mut last[i], units.len());
                     units.push(Unit::Rest(i));
-                    needs.push(vec![held.unwrap_or(i)]);
+                    needs.push(vec![held.unwrap_or(before)]);
                 }
             }
             for i in count..waits.len() {
+                if router.is_some_and(|r| r.asleep(i)) {
+                    last.push(NONE);
+                    continue;
+                }
                 last.push(units.len());
                 units.push(Unit::Bus(i));
                 needs.push(vec![]);
             }
-            for (i, waits) in waits.iter().enumerate() {
-                needs[last[i]].extend(waits.iter().map(|&k| last[k]));
+            for (i, waits) in waits.iter().enumerate().filter(|w| last[w.0] != NONE) {
+                let there = waits.iter().map(|&k| last[k]).filter(|&k| k != NONE);
+                needs[last[i]].extend(there);
             }
         }
         let tasks = Tasks::new(&needs).context("This routing would feed back into itself")?;
@@ -123,6 +135,12 @@ impl Plan {
     #[cfg(test)]
     pub fn work(&self) -> u64 {
         self.work
+    }
+    /// Whether anything is worked out for a track.
+    #[cfg(test)]
+    pub fn holds(&self, track: usize) -> bool {
+        let mut units = self.units.iter();
+        units.any(|u| matches!(u, Unit::Track(i) | Unit::Rest(i) if *i == track))
     }
     #[cfg(test)]
     pub fn needs(&self) -> Vec<Vec<usize>> {
@@ -153,6 +171,7 @@ impl Graph {
     /// As `step`, shared with the pool.
     pub(super) fn spread(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
         self.open_end();
+        self.turn_scenes();
         patching::feed(&mut self.sources, &self.mixer, self.router.as_ref());
         self.overhear();
         hosted::pass_outs(&mut self.sources);
@@ -165,6 +184,7 @@ impl Graph {
             mixer,
             groups,
             ahead,
+            desk,
             ..
         } = self
         else {
@@ -193,13 +213,15 @@ impl Graph {
             self.now,
             frames,
         );
+        desk.run(&self.spans, frames);
+        let desk = &*desk;
         let solo = mixer.soloed();
         let strips = mixer.strips().context("This mix cannot be shared")?;
         {
             let stage = router
                 .as_mut()
                 .zip(plan.ways.as_mut())
-                .map(|(r, w)| r.stage(w, &self.spans, frames, costs));
+                .map(|(r, w)| r.stage(w, desk, &self.spans, frames, costs));
             let stage = stage.as_ref();
             let tracks = Lent::new(sources);
             let strips = Lent::new(strips);
@@ -279,6 +301,7 @@ impl Graph {
         mixer.played(frames);
         *cursor = next;
         performance::finish_block(&mut self.now, frames, sources);
+        listen(&mut self.cue, frames, mixer, router.as_mut());
         let out = &mut out[..frames];
         if let Some(router) = router {
             router.pass_keys(sources, frames);
@@ -305,11 +328,28 @@ impl Graph {
         for x in out.as_flattened_mut() {
             *x *= self.master;
         }
+        self.desk.hear(out);
         Ok(beyond.map_or(frames, |b| b.1))
     }
 }
 
-fn add(out: &mut [Frame], stem: &[f32]) {
+/// Add up what is cued, in step with the finished mix.
+pub(super) fn listen(
+    out: &mut [Frame; BLOCK],
+    frames: usize,
+    mixer: &BlockMixer,
+    router: Option<&mut routing::Router>,
+) {
+    out[..frames].fill([0.; 2]);
+    match router {
+        Some(router) => router.cued(mixer, out, frames),
+        None => {
+            let taps = (0..mixer.len()).filter_map(|i| mixer.cue(i));
+            taps.for_each(|tap| add(out, tap));
+        }
+    }
+}
+pub(super) fn add(out: &mut [Frame], stem: &[f32]) {
     for (dst, src) in out.iter_mut().zip(stem.chunks_exact(2)) {
         dst[0] += src[0];
         dst[1] += src[1];

@@ -29,6 +29,10 @@ pub(super) struct Waits {
     /// What stems and the master read, in step with everything else.
     pub stem: Wait,
     pub printed: Vec<f32>,
+    /// For the cue, which joins the finished mix.
+    pub cue: Wait,
+    /// How late the signal behind the fader is.
+    pub own: usize,
 }
 
 impl Waits {
@@ -42,6 +46,7 @@ impl Waits {
             (&mut self.key, &mut old.key),
             (&mut self.hear, &mut old.hear),
             (&mut self.stem, &mut old.stem),
+            (&mut self.cue, &mut old.cue),
         ];
         for (new, old) in pairs
             .into_iter()
@@ -219,6 +224,9 @@ impl Router {
                 ears,
                 stem: Wait::new(self.lead.saturating_sub(own)),
                 printed: vec![0.; BLOCK * 2],
+                // A track is tapped ahead of the wait for its key.
+                cue: Wait::new(self.lead.saturating_sub(if held { 0 } else { own })),
+                own,
             };
             if let Some((_, rack)) = &mut n.rack {
                 rack.behind(input[i]);
@@ -269,7 +277,12 @@ impl Node {
             }
         };
         if open {
-            buf.copy_from_slice(&if early { &n.pre } else { &n.post }[..buf.len()]);
+            let tap = match (s, early) {
+                (0, _) => n.given(),
+                (_, true) => &n.pre,
+                _ => &n.post,
+            };
+            buf.copy_from_slice(&tap[..buf.len()]);
         } else {
             buf.fill(0.);
         }

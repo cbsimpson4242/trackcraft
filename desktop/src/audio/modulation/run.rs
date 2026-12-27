@@ -105,6 +105,7 @@ impl Plan {
         };
         let stands = |home: Home| match (lane, owner.host()) {
             (Some(l), _) => super::stands(l, home),
+            (None, Owner::MASTER) => home == Home::Track,
             (None, Owner::Bus(id)) => match home {
                 Home::Track => true,
                 Home::Module(m) => {

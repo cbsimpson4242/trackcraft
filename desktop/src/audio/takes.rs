@@ -729,6 +729,8 @@ pub struct Roll {
     pub taps: Vec<Tap>,
     /// Keep the notes that plug-ins send, from the first one on.
     pub notes: bool,
+    /// Where the cue is heard.
+    pub phones: phones::Setup,
 }
 
 #[cfg(test)]

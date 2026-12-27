@@ -691,6 +691,9 @@ pub struct Device {
     pub values: Vec<i16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    /// Deactivated.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 fn unused(id: &u16) -> bool {
     *id == 0
@@ -703,7 +706,12 @@ impl Device {
             on: true,
             values: kind.specs().iter().map(|s| s.default).collect(),
             steps: vec![],
+            off: false,
         }
+    }
+    /// Neither bypassed nor deactivated.
+    pub fn plays(&self) -> bool {
+        self.on && !self.off
     }
     pub fn with(mut self, i: usize, value: i16) -> Self {
         self.values[i] = value;
@@ -771,7 +779,7 @@ impl Chain {
         self.0.is_empty()
     }
     pub fn active(&self) -> bool {
-        self.0.iter().any(|d| d.on)
+        self.0.iter().any(Device::plays)
     }
     pub fn valid(&self) -> bool {
         self.0.len() <= MAX_DEVICES && self.0.iter().all(Device::valid)
@@ -1533,7 +1541,7 @@ impl Engine {
             |(i, d): (usize, &Device)| Stage::new(d, i as u64 + 1, hash(seed, i as u64), bpm);
         let all = chain.0.iter().enumerate();
         Self {
-            stages: all.filter(|(_, d)| d.on).map(stage).collect(),
+            stages: all.filter(|(_, d)| d.plays()).map(stage).collect(),
             from: Vec::with_capacity(QUEUE),
             to: Vec::with_capacity(QUEUE),
         }
@@ -1838,7 +1846,7 @@ impl Plan {
     pub fn tail(&self) -> u64 {
         let longest = self.notes.iter().map(|n| n.len).max().unwrap_or(0) as Time * SUB;
         let mut tail = 0;
-        for d in self.fx.0.iter().filter(|d| d.on) {
+        for d in self.fx.0.iter().filter(|d| d.plays()) {
             tail += d.tail(longest + tail, unit(self.bpm));
         }
         // Swing and groove move notes by less than two steps.

@@ -101,6 +101,7 @@ impl Graph {
             sources,
             mixer,
             router,
+            desk,
             ..
         } = self;
         let all = sources.iter_mut().filter_map(|s| s.modulation.as_mut());
@@ -108,8 +109,13 @@ impl Graph {
             Some(r) => {
                 all.for_each(|m| m.feed(|k| r.track(k)));
                 r.overhear();
+                let master = desk.engine.iter_mut();
+                master.for_each(|m| m.feed(|k| r.track(k)));
             }
-            None => all.for_each(|m| m.feed(|k| stem(mixer, k))),
+            None => {
+                let all = all.chain(desk.engine.as_mut());
+                all.for_each(|m| m.feed(|k| stem(mixer, k)));
+            }
         }
     }
     pub(in crate::audio) fn show(&mut self, scope: &Arc<Scope>) {
@@ -121,6 +127,9 @@ impl Graph {
         if let Some(r) = &mut self.router {
             r.engines().for_each(|m| m.show(scope.clone()));
         }
+        if let Some(m) = &mut self.desk.engine {
+            m.show(scope.clone());
+        }
     }
     /// Move a setting of a modulator, or the amount of a route.
     pub(in crate::audio) fn tweak(&mut self, owner: Owner, param: &Param, norm: f32) {
@@ -129,6 +138,7 @@ impl Graph {
                 let s = self.sources.get_mut(i);
                 s.and_then(|s| s.modulation.as_mut())
             }
+            Owner::MASTER => self.desk.engine.as_mut(),
             owner => {
                 let r = self.router.as_mut();
                 r.and_then(|r| r.engine(owner))

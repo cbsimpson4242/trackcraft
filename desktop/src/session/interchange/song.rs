@@ -44,6 +44,8 @@ pub struct Song {
     pub meter: Vec<(f64, u32, u32)>,
     /// Named places.
     pub cues: Vec<(f64, String)>,
+    /// What is written about some of them, by beat.
+    pub remarks: Vec<(f64, String)>,
     /// Places where bars are counted from anew though nothing else changes.
     pub breaks: Vec<f64>,
     pub strips: Vec<Strip>,
@@ -98,6 +100,9 @@ pub struct Strip {
     pub pan: f64,
     pub mute: bool,
     pub solo: bool,
+    /// Deactivated, and what is written about it.
+    pub off: bool,
+    pub comment: String,
     /// Strip, level and whether it is taken before the fader.
     pub sends: Vec<(usize, f64, bool)>,
     pub clips: Vec<Piece>,
@@ -140,6 +145,8 @@ pub enum Goal {
 pub struct Gear {
     pub name: String,
     pub on: bool,
+    /// Deactivated.
+    pub off: bool,
     pub what: What,
 }
 pub enum What {
@@ -160,6 +167,7 @@ pub struct Piece {
     /// One of the launcher's colours, or zero.
     pub color: u8,
     pub silent: bool,
+    pub comment: String,
     /// Lengths in beats.
     pub fades: (f64, f64),
     pub body: Body,
@@ -183,6 +191,7 @@ impl Piece {
             name: String::new(),
             color: 0,
             silent: false,
+            comment: String::new(),
             fades: (0., 0.),
             body,
             from: 0.,
@@ -328,6 +337,9 @@ pub struct Exact {
     /// The bus that everything passes on its way to the master.
     #[serde(default, skip_serializing_if = "is_none")]
     pub main: u16,
+    /// The crossfader and the levels of the cue.
+    #[serde(default, skip_serializing_if = "routing::Master::is_default")]
+    pub desk: routing::Master,
     /// The folders and their names in the file, in their order here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<(String, Folder)>,
@@ -370,6 +382,7 @@ impl Exact {
                     buses: _,
                     retired,
                     main,
+                    master: desk,
                 },
             markers,
             bus_gain,
@@ -384,6 +397,7 @@ impl Exact {
             quantum: *quantum,
             retired: *retired,
             main: *main,
+            desk: desk.clone(),
             levels: [&[*bus_gain], &extra_groups[..]].concat(),
             sections: markers.clone(),
             cues: cues.clone(),
@@ -597,6 +611,21 @@ pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock
     flags(s, song, &clock, report);
     Ok(clock)
 }
+/// A comment as the file has it, or as it was here if the file only lost what
+/// it cannot say.
+pub fn note(read: &str, own: Option<&String>) -> String {
+    if let Some(own) = own.filter(|own| remark(own) == remark(read)) {
+        return own.clone();
+    }
+    remark(read)
+}
+/// A comment without what a file cannot hold.
+pub fn remark(text: &str) -> String {
+    let kept = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let short: String = text.chars().filter(kept).collect();
+    short.chars().take(range::Info::LONGEST).collect()
+}
 /// The named places of a song as markers.
 pub fn flags(s: &mut Session, song: &Song, clock: &Clock, report: &mut Report) {
     let label = |name: &str| -> String {
@@ -620,7 +649,17 @@ pub fn flags(s: &mut Session, song: &Song, clock: &Clock, report: &mut Report) {
         match s.cues.binary_search_by_key(&frame, |f| f.frame) {
             Ok(k) if s.cues[k].name == name => {}
             Ok(_) => report.lost(format!("Marker {name:?}, where another one is already")),
-            Err(k) => s.cues.insert(k, range::Flag { frame, name }),
+            Err(k) => {
+                let said = song.remarks.iter().find(|r| r.0 == *beat);
+                let said = said.map_or("", |r| &r.1);
+                let comment = note(said, kept.map(|f| &f.comment));
+                let flag = range::Flag {
+                    frame,
+                    name,
+                    comment,
+                };
+                s.cues.insert(k, flag);
+            }
         }
     }
 }
@@ -784,6 +823,9 @@ impl Builder<'_> {
             if x.info.valid() {
                 s.info = x.info.clone();
             }
+            if x.desk.valid() {
+                s.routing.master = x.desk.clone();
+            }
             if control::valid(&x.mappings) {
                 s.mappings.clone_from(&x.mappings);
             }
@@ -798,12 +840,22 @@ impl Builder<'_> {
         // Scenes without names or colours at the end are not in every file.
         let plain = |x: &Scene| *x == Scene::default();
         let own = &s.launcher.scenes;
+        // What comes after a scene is not in the file.
+        let like = |own: &Scene, read: &Scene| {
+            (&own.name, own.color, remark(&own.comment))
+                == (&read.name, read.color, read.comment.clone())
+        };
         let known = own.len() >= song.scenes.len()
-            && own[..song.scenes.len()] == song.scenes
+            && own.iter().zip(&song.scenes).all(|(a, b)| like(a, b))
             && own[song.scenes.len()..].iter().all(plain);
         if !known && !song.scenes.iter().all(plain) {
             let mut scenes = song.scenes.clone();
             scenes.truncate(launcher::MAX_SCENES);
+            for (x, own) in scenes.iter_mut().zip(own) {
+                if like(own, x) {
+                    x.clone_from(own);
+                }
+            }
             s.launcher.scenes = scenes;
         }
         // Buses first, so that everything can refer to them.
@@ -921,7 +973,11 @@ impl Builder<'_> {
                 b.name.clone_from(&own.name);
             }
         }
-        b.safe = own.is_some_and(|b| b.safe);
+        if let Some(own) = own {
+            (b.safe, b.cue, b.side, b.off) = (own.safe, own.cue, own.side, own.off);
+        }
+        b.off |= strip.off;
+        b.comment = note(&strip.comment, own.map(|b| &b.comment));
         b.gain = strip.volume.clamp(0., 2.) as f32;
         b.pan = strip.pan.clamp(-1., 1.) as f32;
         (b.mute, b.solo) = (strip.mute, strip.solo);
@@ -949,7 +1005,7 @@ impl Builder<'_> {
                 What::Plugin(p) => {
                     b.effects.enabled = true;
                     let mut m = sound::Module::host((**p).clone());
-                    m.on = g.on;
+                    (m.on, m.off) = (g.on, g.off);
                     let last = b.effects.len().checked_sub(1);
                     b.effects.insert(last, m).map(drop)
                 }
@@ -1249,6 +1305,7 @@ impl Builder<'_> {
                 offset,
                 len: len.min(whole - offset),
                 silent: p.silent,
+                comment: p.comment.clone(),
                 ..Clip::default()
             };
             if job.slot.is_some() {
@@ -1426,6 +1483,7 @@ impl Builder<'_> {
             }
             c.start = start;
             c.silent = p.silent;
+            c.comment.clone_from(&p.comment);
             let (offset, end) = (c.offset as f64, (c.offset + c.len) as f64);
             let zero = place.zero;
             let media = |x: f64| (offset + place.time.at(x, clock) - zero).clamp(0., end.max(0.));
@@ -1549,6 +1607,11 @@ impl Builder<'_> {
         l.volume = strip.volume.clamp(0., 2.);
         l.pan = strip.pan.clamp(-1., 1.);
         (l.mute, l.solo) = (strip.mute, strip.solo);
+        l.rest.track = strip.off;
+        l.comment = note(
+            &strip.comment,
+            strip.extra.as_ref().map(|x| &x.lane.comment),
+        );
         if let Some(x) = &strip.extra {
             // Every field of a track is named here: a new one has to be read
             // back in one of these places.
@@ -1564,6 +1627,9 @@ impl Builder<'_> {
                 players: _,
                 bypass: _,
                 chain: _,
+                // Whether a track and its devices are deactivated is in the file.
+                rest: _,
+                comment: _,
                 fx: _,
                 cutoff: _,
                 depth: _,
@@ -1627,6 +1693,7 @@ impl Builder<'_> {
             }
             l.routing.id = routing.id;
             l.routing.safe = routing.safe;
+            (l.routing.cue, l.routing.side) = (routing.cue, routing.side);
             l.routing.dynamics = routing.dynamics;
             if (l.pan - pan).abs() < 1e-9 {
                 l.pan = *pan;
@@ -1674,9 +1741,20 @@ impl Builder<'_> {
             let done = match &g.what {
                 What::Own(unit @ Unit::Insert(_), state) => {
                     place = l.chain.len();
+                    let done = rack::restore(l, *unit, g.on, state);
+                    if let Some(d) = l.chain.get_mut(place) {
+                        d.off = g.off;
+                    }
+                    done
+                }
+                What::Own(unit, state) => {
+                    match unit {
+                        Unit::Instrument => l.rest.instrument = g.off,
+                        Unit::Modular => l.rest.patch = g.off,
+                        _ => {}
+                    }
                     rack::restore(l, *unit, g.on, state)
                 }
-                What::Own(unit, state) => rack::restore(l, *unit, g.on, state),
                 What::Plugin(p) if !p.instrument() && (several || l.plugin.is_some()) => {
                     let mut m = sound::Module::host((**p).clone());
                     m.on = g.on;
@@ -1704,6 +1782,7 @@ impl Builder<'_> {
                         // No number of a module.
                         place = usize::MAX;
                         l.plugin = Some(own);
+                        l.rest.plugin = g.off;
                         l.bypass = !g.on || !p.approved();
                         if !p.approved() {
                             self.report.rough(waits(&p.name()));
@@ -1713,7 +1792,7 @@ impl Builder<'_> {
                 }
                 What::Module(m, _) => {
                     let mut m = m.clone();
-                    m.on = g.on;
+                    (m.on, m.off) = (g.on, g.off);
                     l.sound.enabled = true;
                     let last = l.sound.len().checked_sub(1);
                     l.sound.insert(last, m).map(|i| {
@@ -2341,11 +2420,13 @@ fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) {
     if place != x.start
         || place > MAX_FRAMES - c.len
         || c.len.abs_diff(x.len) > 1
-        || c.silent != x.silent
+        || c.silent != (x.silent || x.off)
     {
         return;
     }
     c.start = place;
+    (c.silent, c.off) = (x.silent, x.off);
+    c.comment = note(&c.comment, Some(&x.comment));
     let moved = c.offset != x.offset;
     let shift = |v: u64| (v + c.offset).saturating_sub(x.offset).min(whole);
     let pair = |f: Option<(u64, u64)>| f.map(|(a, b)| (shift(a), shift(b))).filter(|(a, b)| a < b);

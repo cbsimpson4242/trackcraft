@@ -215,6 +215,10 @@ fn unit_of(e: Element, inherited: bool) -> bool {
 fn hue(e: Element) -> u8 {
     rgb(e).map_or(0, nearest)
 }
+/// What is written about an element.
+fn remark(e: Element) -> String {
+    super::super::song::remark(&e.attr("comment").unwrap_or_default())
+}
 fn rgb(e: Element) -> Option<u32> {
     let hex = e.attr("color").unwrap_or_default();
     let hex = hex.trim().trim_start_matches('#');
@@ -368,6 +372,10 @@ impl<'a> Read<'a> {
                 };
                 let name = m.attr("name").unwrap_or_default().into_owned();
                 self.song.cues.push((at, name));
+                let comment = remark(m);
+                if !comment.is_empty() {
+                    self.song.remarks.push((at, comment));
+                }
             }
         }
     }
@@ -470,6 +478,8 @@ impl<'a> Read<'a> {
             role,
             inside: parent,
             color: rgb(t),
+            off: t.flag("loaded") == Some(false),
+            comment: remark(t),
             notes,
             ..Strip::new(name)
         };
@@ -597,6 +607,7 @@ impl<'a> Read<'a> {
             .child("Enabled")
             .and_then(|e| e.flag("value"))
             .unwrap_or(true);
+        let off = d.flag("loaded") == Some(false);
         let file = d
             .child("State")
             .filter(|s| s.flag("external") != Some(true));
@@ -707,7 +718,12 @@ impl<'a> Read<'a> {
             }
             _ => What::Unknown,
         };
-        strip.gear.push(Gear { name, on, what });
+        strip.gear.push(Gear {
+            name,
+            on,
+            off,
+            what,
+        });
         Ok(())
     }
     /// The devices that the format itself describes.
@@ -824,6 +840,7 @@ impl<'a> Read<'a> {
             strip.gear.push(Gear {
                 name: name.into(),
                 on: on && part_on,
+                off: d.flag("loaded") == Some(false),
                 what: What::Module(module, places),
             });
         }
@@ -1033,6 +1050,7 @@ impl<'a> Read<'a> {
         shell.name.clone_from(&name);
         shell.color = hue(e);
         shell.silent = e.flag("enable") == Some(false);
+        shell.comment = remark(e);
         shell.fades = (after(at, fade_in, fades), after(at, fade_out, fades));
         (shell.from, shell.cycle, shell.stop) = (from, cycle, stop);
         let lone = |tag: &str| {
@@ -1114,6 +1132,9 @@ impl<'a> Read<'a> {
             }
             out.color = shell.color;
             out.silent |= shell.silent;
+            if out.comment.is_empty() {
+                out.comment.clone_from(&shell.comment);
+            }
             return Ok(vec![out]);
         }
         let flat: Vec<Piece> = inner.iter().flat_map(|p| p.unrolled().0).collect();
@@ -1470,6 +1491,8 @@ impl<'a> Read<'a> {
                 _ => String::new(),
             },
             color: hue(e),
+            comment: remark(e),
+            follow: None,
         });
         // Usually one list of slots, but a scene may have a single one.
         let mut open: Vec<(Element<'a>, bool)> =

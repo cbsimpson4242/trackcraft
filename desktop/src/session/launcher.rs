@@ -126,9 +126,11 @@ pub enum After {
     RoundRobin,
     Stop,
     Return,
+    /// The same clip once more, from where a launch begins.
+    Again,
 }
 impl After {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Next,
         Self::Previous,
         Self::First,
@@ -138,6 +140,7 @@ impl After {
         Self::RoundRobin,
         Self::Stop,
         Self::Return,
+        Self::Again,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -150,6 +153,7 @@ impl After {
             Self::RoundRobin => "Round robin",
             Self::Stop => "Stop",
             Self::Return => "Arrange",
+            Self::Again => "Again",
         }
     }
 }
@@ -174,6 +178,23 @@ pub struct Cue {
     /// None follows the track's older follow setting.
     pub next: Option<After>,
     pub plays: u16,
+    /// Waits for this many bars and beats, and not for the plays, unless both
+    /// are zero.
+    #[serde(skip_serializing_if = "follow::zero")]
+    pub bars: u16,
+    #[serde(skip_serializing_if = "follow::none")]
+    pub beats: u8,
+    /// Happens in place of `next` as often as `chance` leaves over. None just
+    /// goes on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second: Option<After>,
+    /// How many times out of a hundred `next` happens.
+    #[serde(skip_serializing_if = "follow::always")]
+    pub chance: u8,
+    /// Comes on the clip's launch grid. Without it, exactly when it is due, as
+    /// it did in earlier projects.
+    #[serde(skip_serializing_if = "sequence::is_false")]
+    pub grid: bool,
 }
 impl Cue {
     const PLAIN: Self = Self {
@@ -188,11 +209,19 @@ impl Cue {
         legato: false,
         next: None,
         plays: 1,
+        bars: 0,
+        beats: 0,
+        second: None,
+        chance: 100,
+        grid: false,
     };
     fn valid(&self) -> bool {
         self.name.chars().count() <= MAX_NAME
             && self.color <= MAX_COLOR
             && (1..=999).contains(&self.plays)
+            && self.bars <= follow::MAX_BARS
+            && self.beats <= follow::MAX_BEATS
+            && self.chance <= 100
             && [self.loop_start, self.loop_len, self.entry]
                 .iter()
                 .all(|x| *x <= MAX_FRAMES)
@@ -235,6 +264,11 @@ impl Edge {
 pub struct Scene {
     pub name: String,
     pub color: u8,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub comment: String,
+    /// What follows the scene.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow: Option<follow::Follow>,
 }
 /// Launcher settings of the whole project.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -246,6 +280,10 @@ pub struct Launcher {
     pub quantum: Option<Quantum>,
     /// Bars a slot records. Zero records until the next launch.
     pub take_bars: u8,
+    /// What every random choice follows from, so that it comes out the same
+    /// each time.
+    #[serde(skip_serializing_if = "follow::unseeded")]
+    pub seed: u64,
 }
 impl Launcher {
     pub(super) fn is_default(&self) -> bool {
@@ -254,10 +292,12 @@ impl Launcher {
     pub(super) fn valid(&self) -> bool {
         self.scenes.len() <= MAX_SCENES
             && self.take_bars <= 64
-            && self
-                .scenes
-                .iter()
-                .all(|s| s.name.chars().count() <= MAX_NAME && s.color <= MAX_COLOR)
+            && self.scenes.iter().all(|s| {
+                s.name.chars().count() <= MAX_NAME
+                    && s.color <= MAX_COLOR
+                    && rest::fits(&s.comment)
+                    && s.follow.is_none_or(|f| f.valid())
+            })
     }
 }
 

@@ -214,7 +214,11 @@ impl<'a> Read<'a> {
             };
             let color = color(s);
             if self.song.scenes.len() < launcher::MAX_SCENES {
-                self.song.scenes.push(Scene { name, color });
+                self.song.scenes.push(Scene {
+                    name,
+                    color,
+                    ..Default::default()
+                });
             }
         }
         let locators = set.at("Locators/Locators");

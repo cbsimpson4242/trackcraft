@@ -441,7 +441,52 @@ fn song(seed: u64) -> Result<Session> {
             comped(d, &mut s, i)?;
         }
     }
+    if d.one(2) {
+        desk(d, &mut s, plain);
+    }
     Ok(s)
+}
+/// Sides of the crossfader, what is cued, what is deactivated, and actions
+/// that follow.
+fn desk(d: &mut Dice, s: &mut Session, plain: bool) {
+    use master::{Law, Side};
+    // Without sides, a plain project does without a router.
+    let sides = [None, Some(Side::A), Some(Side::B)];
+    let side = |d: &mut Dice| d.pick(&sides[..if plain { 1 } else { 3 }]);
+    for i in 0..s.tracks.len() {
+        let l = &mut s.tracks[i].lane;
+        (l.routing.cue, l.routing.side) = (d.one(3), side(d));
+        l.rest.track = d.one(8);
+        l.rest.instrument = d.one(8);
+        l.rest.patch = d.one(8);
+        l.sound.modules.iter_mut().for_each(|m| m.off = d.one(6));
+        l.chain.iter_mut().for_each(|c| c.off = d.one(4));
+        l.clips.iter_mut().for_each(|c| c.off = d.one(6));
+        for c in l.slots.iter_mut().flatten().flatten() {
+            c.set_cue(|q| {
+                q.beats = d.of(3) as u8;
+                q.chance = d.pick(&[100, 50]);
+                q.second = d.pick(&[None, Some(After::Again), Some(After::Other)]);
+                q.then(Some(d.pick(&After::ALL)));
+            });
+        }
+    }
+    for b in &mut s.routing.buses {
+        (b.cue, b.side, b.off) = (d.one(3), side(d), d.one(8));
+    }
+    let m = &mut s.routing.master;
+    (m.fade, m.cue, m.blend) = (d.real(), d.real(), d.real());
+    m.law = d.pick(&Law::ALL);
+    if d.one(2) {
+        s.routing.master.curves = curves(d, s, Owner::MASTER, 3);
+    }
+    s.launcher.scenes = vec![Default::default(); 3];
+    for scene in &mut s.launcher.scenes {
+        scene.follow = Some(session::follow::Follow {
+            then: d.pick(&session::follow::Then::ALL),
+            bars: 1,
+        });
+    }
 }
 /// Record a few takes over a track, and make a comp of them.
 fn comped(d: &mut Dice, s: &mut Session, i: usize) -> Result<()> {
@@ -594,6 +639,7 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
         take.rest
             .extend(bits(&[loud.short, loud.integrated, loud.peak]));
         take.mix.extend(bits(out[..n].as_flattened()));
+        take.rest.extend(bits(g.cue[..n].as_flattened()));
         for i in 0..s.tracks.len() {
             take.rest.push(g.track_peak(i).to_bits());
             take.rest.extend(bits(g.mixer.stem(i).unwrap()).step_by(17));
@@ -648,7 +694,7 @@ pub(super) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) 
 fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
     // Without a router, with one, and with one that holds signals back.
     let mut ways = [0; 3];
-    let mut keys = [0; 10];
+    let mut keys = [0; 14];
     let mut kinds = std::collections::HashSet::new();
     for seed in 1..=if SLOW { 4 } else { 16 } {
         let s = song(seed)?;
@@ -672,6 +718,10 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
             .tracks
             .iter()
             .any(|t| t.lane.clips.iter().any(|c| c.takes.is_some())) as usize;
+        keys[10] += !s.routing.master.curves.is_empty() as usize;
+        keys[11] += s.tracks.iter().any(|t| t.lane.routing.side.is_some()) as usize;
+        keys[12] += s.tracks.iter().any(|t| t.lane.rest.track) as usize;
+        keys[13] += s.routing.buses.iter().any(|b| b.cue && b.side.is_some()) as usize;
         keys[8] += (solo && s.tracks.iter().any(|t| t.lane.routing.safe)) as usize;
     }
     assert!(

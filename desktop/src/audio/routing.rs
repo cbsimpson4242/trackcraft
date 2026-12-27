@@ -16,6 +16,7 @@
 use super::{
     automation::{self, follow, Curve, Line, Owner, Param, Visit, SOFT, TICK},
     load::Costs,
+    master,
     modulation::{
         self,
         run::{Engine, Tap},
@@ -25,6 +26,8 @@ use super::{
 };
 use crate::session::{Section, Session, RATE};
 use anyhow::{ensure, Context, Result};
+#[allow(unused_imports)] // Classic has no crossfader.
+pub use master::{Law, Master, Side};
 use serde::{Deserialize, Serialize};
 use std::{
     sync::atomic::{AtomicU32, Ordering::Relaxed},
@@ -155,6 +158,12 @@ pub struct Channel {
     /// Heard whatever else is soloed. Left out while off, as before it existed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub safe: bool,
+    /// Heard on the cue output.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cue: bool,
+    /// Side of the crossfader.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side: Option<Side>,
 }
 impl Channel {
     pub fn valid(&self) -> bool {
@@ -187,6 +196,15 @@ pub struct Bus {
     /// Heard whatever else is soloed, as returns often need.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub safe: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cue: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side: Option<Side>,
+    /// Deactivated.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub comment: String,
 }
 impl Default for Bus {
     fn default() -> Self {
@@ -204,6 +222,10 @@ impl Default for Bus {
             curves: vec![],
             modulation: Modulators::default(),
             safe: false,
+            cue: false,
+            side: None,
+            off: false,
+            comment: String::new(),
         }
     }
 }
@@ -223,6 +245,9 @@ pub struct Routing {
     /// Its effects are those of the whole mix.
     #[serde(skip_serializing_if = "unused")]
     pub main: u16,
+    /// The crossfader, and how the cue is heard.
+    #[serde(skip_serializing_if = "Master::is_default")]
+    pub master: Master,
 }
 impl Routing {
     /// Bus references must resolve and must not loop. A sidechain key naming a
@@ -234,6 +259,7 @@ impl Routing {
                 b.id != 0
                     && self.index(b.id) == Some(i)
                     && b.name.chars().count() <= 80
+                    && crate::session::rest::fits(&b.comment)
                     && match b.output {
                         Output::Bus(id) => known(id),
                         _ => true,
@@ -252,10 +278,11 @@ impl Routing {
                     && (-1. ..=1.).contains(&b.pan)
             })
             && (self.main == 0 || known(self.main))
+            && self.master.valid()
             && plan(self, &[], &[]).is_ok()
     }
     pub fn is_default(&self) -> bool {
-        self.buses.is_empty() && self.retired == 0 && self.main == 0
+        *self == Self::default()
     }
     /// The bus for effects on the whole mix, made if there is none.
     pub fn whole_mix(&mut self) -> Result<u16> {
@@ -589,8 +616,45 @@ struct Node {
     shift: u64,
     /// Modulators of a bus. Those of a track work with its source.
     modulation: Option<Box<Engine>>,
+    /// Deactivated: nothing is worked out, and every signal stays silent.
+    asleep: bool,
+    /// Side of the crossfader, and the output behind it.
+    side: Option<Side>,
+    faded: Vec<f32>,
+    /// Whether the bus is cued, how far open its tap is, and what it had.
+    /// Tracks are tapped in the mixer.
+    cued: bool,
+    tap: f32,
+    cue: Vec<f32>,
+    /// Gains at the start and the end of the next block of a bus.
+    veil: Option<[f32; 2]>,
+}
+/// The gain of every frame on a straight way over one block.
+fn ramp([from, to]: [f32; 2], frames: usize) -> impl Iterator<Item = f32> {
+    (1..=frames).map(move |i| from + (to - from) * i as f32 / frames as f32)
 }
 impl Node {
+    /// What is given to the output, where the crossfader has been over it.
+    fn given(&self) -> &[f32] {
+        match self.side {
+            Some(_) => &self.faded,
+            None => &self.post,
+        }
+    }
+    /// What the cue hears of a bus: everything ahead of its fader and mute.
+    fn listen_in(&mut self, frames: usize) {
+        let to = if self.cued { 1. } else { 0. };
+        let from = std::mem::replace(&mut self.tap, to);
+        if from == 0. && to == 0. {
+            self.cue[..frames * 2].fill(0.);
+            return;
+        }
+        let pairs = self.cue.chunks_exact_mut(2).zip(self.pre.chunks_exact(2));
+        for ((y, x), gain) in pairs.zip(ramp([from, to], frames)) {
+            y[0] = x[0] * gain;
+            y[1] = x[1] * gain;
+        }
+    }
     fn matrix(&self) -> [f32; 4] {
         pan_matrix(self.controls.pan, 2).map(|x| (x * self.controls.volume) as f32)
     }
@@ -629,7 +693,14 @@ impl Node {
     }
     /// Devices, dynamics and fader, once every input is there and the signal
     /// of the key is finished. What it feeds comes later.
-    fn play(&mut self, key: Option<&[f32]>, spans: Spans<'_>, frames: usize, desk: &mut Desk) {
+    fn play(
+        &mut self,
+        key: Option<&[f32]>,
+        spans: Spans<'_>,
+        frames: usize,
+        desk: &mut Desk,
+        master: &master::Desk,
+    ) {
         let n = self;
         // Only buses have an identifier.
         let bus = n.id != 0;
@@ -674,6 +745,13 @@ impl Node {
             }
         }
         if bus {
+            if let Some(veil) = n.veil.take() {
+                for (f, gain) in n.pre.chunks_exact_mut(2).zip(ramp(veil, frames)) {
+                    f[0] *= gain;
+                    f[1] *= gain;
+                }
+            }
+            n.listen_in(frames);
             n.ahead(spans, frames);
             n.fade(spans, frames);
             if n.controls.mute {
@@ -688,6 +766,10 @@ impl Node {
                 n.level[1] = n.level[1].max(f[1].abs());
             }
         }
+        if let Some(side) = n.side {
+            let len = frames * 2;
+            master.fade(side, n.waits.own, &n.post[..len], &mut n.faded[..len]);
+        }
     }
     fn scale(&mut self, gains: &[f32; BLOCK]) {
         for (f, g) in self.post.chunks_exact_mut(2).zip(gains) {
@@ -698,7 +780,11 @@ impl Node {
     /// Keep what stems and the master read, where that has to wait.
     fn print(&mut self, silence: &[f32], frames: usize) {
         if !self.waits.printed.is_empty() {
-            let heard = if self.open { &self.post } else { silence };
+            let heard = match (self.open, self.side) {
+                (false, _) => silence,
+                (_, None) => &self.post,
+                (_, Some(_)) => &self.faded,
+            };
             self.waits.printed.copy_from_slice(heard);
             self.waits.stem.run(&mut self.waits.printed[..frames * 2]);
         }
@@ -867,7 +953,7 @@ impl Router {
         let strips = |l: &Vec<Line>| l.iter().any(|l| l.param.strip());
         if !always
             && s.routing.buses.is_empty()
-            && !channels.iter().any(|c| c.safe)
+            && !channels.iter().any(|c| c.safe || c.side.is_some())
             && !lines.iter().any(strips)
             && links.iter().all(|l| {
                 l.out == Out::Master && l.sends.is_empty() && l.key.is_none() && l.ears.is_empty()
@@ -899,6 +985,8 @@ impl Router {
         }
         let mut nodes = Vec::with_capacity(links.len());
         for (i, links) in links.into_iter().enumerate() {
+            let bus = i.checked_sub(tracks).map(|b| &s.routing.buses[b]);
+            let side = bus.map_or_else(|| channels[i].side, |b| b.side);
             let mut modulation = None;
             let (controls, rack) = if i < tracks {
                 let l = &s.tracks[i].lane;
@@ -953,6 +1041,13 @@ impl Router {
                 waits: Waits::default(),
                 shift: 0,
                 modulation,
+                asleep: bus.map_or_else(|| s.tracks[i].lane.rest.track, |b| b.off),
+                side,
+                faded: vec![0.; side.map_or(0, |_| BLOCK * 2)],
+                cued: bus.is_some_and(|b| b.cue),
+                tap: 0.,
+                cue: vec![0.; bus.map_or(0, |_| BLOCK * 2)],
+                veil: None,
             });
         }
         let mut router = Self {
@@ -1015,6 +1110,7 @@ impl Router {
                 new.reduction = old.reduction;
             }
             new.gain = old.gain;
+            new.tap = old.tap;
             if let (Some(a), Some(b)) = (&mut new.modulation, &mut old.modulation) {
                 a.adopt(b);
                 let mut lines = vec![];
@@ -1163,7 +1259,7 @@ impl Router {
     /// Take this block's track signals from the mixer.
     pub fn load(&mut self, mixer: &BlockMixer, spans: Spans<'_>, frames: usize) {
         let (tracks, buses) = self.nodes.split_at_mut(self.tracks);
-        for (i, n) in tracks.iter_mut().enumerate() {
+        for (i, n) in tracks.iter_mut().enumerate().filter(|n| !n.1.asleep) {
             n.load(mixer.stem(i).unwrap(), spans, frames);
         }
         for n in buses {
@@ -1186,9 +1282,18 @@ impl Router {
 
     /// Run dynamics, buses and sends. `spans` are the timeline pieces of this
     /// block, each inside one tempo section.
-    pub fn run(&mut self, spans: Spans<'_>, frames: usize, costs: Option<&Costs>) {
+    pub fn run(
+        &mut self,
+        master: &master::Desk,
+        spans: Spans<'_>,
+        frames: usize,
+        costs: Option<&Costs>,
+    ) {
         for at in 0..self.order.len() {
             let i = self.order[at];
+            if self.nodes[i].asleep {
+                continue;
+            }
             let began = costs.map(|_| Instant::now());
             if i >= self.tracks {
                 for e in 0..self.nodes[i].links.ears.len() {
@@ -1200,12 +1305,12 @@ impl Router {
                 }
             }
             match self.nodes[i].links.key {
-                None => self.nodes[i].play(None, spans, frames, &mut self.desk),
+                None => self.nodes[i].play(None, spans, frames, &mut self.desk, master),
                 Some(k) => {
                     let pair = self.nodes.get_disjoint_mut([i, k]);
                     let [n, key] = pair.expect("no node listens to itself");
                     let key = if n.dynamics.pre { &key.pre } else { &key.post };
-                    n.play(Some(key), spans, frames, &mut self.desk);
+                    n.play(Some(key), spans, frames, &mut self.desk, master);
                 }
             }
             self.feed(i, spans, frames);
@@ -1236,7 +1341,10 @@ impl Router {
         let pre = std::mem::take(&mut self.nodes[i].pre);
         let post = std::mem::take(&mut self.nodes[i].post);
         if let (Out::Node(to), true) = (self.nodes[i].links.out, self.nodes[i].open) {
-            for (y, x) in self.nodes[to].pre.iter_mut().zip(&post[..frames * 2]) {
+            let pair = self.nodes.get_disjoint_mut([i, to]);
+            let [n, to] = pair.expect("no node feeds itself");
+            let given = if n.side.is_some() { &n.faded } else { &post };
+            for (y, x) in to.pre.iter_mut().zip(&given[..frames * 2]) {
                 *y += x;
             }
         }
@@ -1282,9 +1390,49 @@ impl Router {
     pub fn stem(&self, i: usize) -> &[f32] {
         let n = &self.nodes[i];
         if n.waits.printed.is_empty() {
-            self.track(i)
+            match n.open {
+                true => n.given(),
+                false => &self.silence,
+            }
         } else {
             &n.waits.printed
+        }
+    }
+    pub fn asleep(&self, i: usize) -> bool {
+        self.nodes[i].asleep
+    }
+    /// Add up everything that is cued, in step with the finished mix.
+    pub fn cued(&mut self, mixer: &BlockMixer, out: &mut [super::Frame], frames: usize) {
+        for (i, n) in self.nodes.iter_mut().enumerate() {
+            let late = n.waits.cue.frames() > 0;
+            let own = match i < self.tracks {
+                true => mixer.cue(i),
+                false => Some(&n.cue[..frames * 2]),
+            };
+            if !late {
+                super::graph::add(out, own.unwrap_or(&[]));
+                continue;
+            }
+            // Runs on, so that nothing old waits in it.
+            let heard = &mut self.desk.scratch[..frames * 2];
+            match own {
+                Some(own) => heard.copy_from_slice(own),
+                None => heard.fill(0.),
+            }
+            n.waits.cue.run(heard);
+            super::graph::add(out, heard);
+        }
+    }
+    /// Cue a bus or not, by its identifier.
+    pub fn cue(&mut self, id: u16, on: bool) {
+        for n in self.nodes[self.tracks..].iter_mut().filter(|n| n.id == id) {
+            n.cued = on;
+        }
+    }
+    /// Take the next block of a bus from one gain to another.
+    pub fn veil(&mut self, id: u16, from: f32, to: f32) {
+        for n in self.nodes[self.tracks..].iter_mut().filter(|n| n.id == id) {
+            n.veil = Some([from, to]);
         }
     }
     pub fn level(&self, i: usize) -> [f32; 2] {

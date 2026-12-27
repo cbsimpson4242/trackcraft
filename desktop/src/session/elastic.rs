@@ -1161,6 +1161,8 @@ impl Session {
             blend: vec![],
             turn: None,
             takes: c.takes.clone(),
+            off: c.off,
+            comment: c.comment.clone(),
         };
         let cache = new.cache;
         let mut next = next;

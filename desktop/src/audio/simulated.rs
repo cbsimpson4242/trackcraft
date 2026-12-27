@@ -75,6 +75,15 @@ impl Output {
         self.0.fill(&mut data);
         data.as_chunks::<2>().0.to_vec()
     }
+    /// One callback of a device with so many outputs, once it can be filled.
+    pub fn wide(&mut self, frames: usize, outputs: usize) -> Vec<f32> {
+        self.waits(frames);
+        self.0.channels = outputs;
+        let mut data = vec![0f32; frames * outputs];
+        self.0.fill(&mut data);
+        self.settle();
+        data
+    }
     /// Wait until the renderer has nothing left to do.
     pub fn settle(&self) {
         let deadline = Instant::now() + Duration::from_secs(20);
