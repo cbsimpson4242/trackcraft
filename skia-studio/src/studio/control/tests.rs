@@ -1539,6 +1539,59 @@ fn a_late_instrument_gets_its_notes_early() -> Result<()> {
     Ok(())
 }
 
+/// The same notes go to a hardware instrument among the devices of the track,
+/// on the port and the channel it is set to.
+#[test]
+fn a_hardware_instrument_is_sent_the_notes_of_its_track() -> Result<()> {
+    use audio::{
+        io::{double::Double, Jack},
+        sound::{Kind as Fx, Module, Patch},
+    };
+    let mut r = outside(vec![note(0, 60, 100), note(480, 64, 90)], Output::default())?;
+    let mut m = Module::new(Fx::HardwareSynth);
+    m.id = 5;
+    m.port = Some("synth".into());
+    let set = |m: &mut Module, name: &str, v: f32| {
+        let at = m.kind.specs().iter().position(|s| s.name == name);
+        m.params[at.unwrap()] = v;
+    };
+    set(&mut m, "Channel", 4.);
+    set(&mut m, "Return", Jack::code(Some(Jack::Pair(0))));
+    let l = &mut r.now.session.tracks[0].lane;
+    l.midi.output = None;
+    l.sound = Patch {
+        enabled: true,
+        modules: vec![m],
+        ..Default::default()
+    };
+    let d = Double::new(2, 2);
+    r.a.wires.plug(d.rig());
+    r.tick()?;
+    r.back_from("synth");
+    r.action(Play)?;
+    let began = Instant::now();
+    for k in 1..=375u64 {
+        d.run(128);
+        r.tick()?;
+        let due = began + Duration::from_nanos(k * 128 * 1_000_000_000 / RATE as u64);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    }
+    let packets = r.desk.packets("synth");
+    let on = |key: u8| {
+        let hit = |b: &Vec<u8>| b.windows(2).any(|w| w == [0x93, key]);
+        packets.iter().find(|p| hit(&p.1)).map(|p| p.0)
+    };
+    let (one, two) = (on(60).context("no first")?, on(64).context("no second")?);
+    let apart = two.duration_since(one).as_secs_f64() * 1000.;
+    assert!((apart - 500.).abs() < 20., "{apart} ms");
+    // The first one had to leave before the song begins to be heard.
+    let first = one.duration_since(began).as_secs_f64() * RATE as f64;
+    assert!(first < 8_192., "{first} frames");
+    let other = |b: &u8| (0x90..0xa0).contains(b) && *b != 0x93;
+    assert!(!packets.iter().any(|p| p.1.iter().any(other)));
+    Ok(())
+}
+
 #[test]
 fn what_a_track_is_connected_to_is_saved_with_it() -> Result<()> {
     let output = Output {

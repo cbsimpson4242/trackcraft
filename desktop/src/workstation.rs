@@ -148,6 +148,7 @@ fn run() -> Result<()> {
         path.is_none(),
     );
     app.load_engine(keys.as_ref().map(|p| p.with_file_name("engine.json")));
+    app.load_audio(keys.as_ref().map(|p| p.with_file_name("audio.json")));
     app.open_journal(keys.as_ref().map(|p| p.with_file_name("running")));
     app.load_keys(keys);
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;

@@ -329,6 +329,7 @@ impl Rows {
 fn build(r: &mut Rows) {
     transport(r);
     engine(r);
+    device(r);
     files(r);
     projects(r);
     editing(r);
@@ -384,6 +385,27 @@ fn engine(r: &mut Rows) {
     r.add("engine.fewer-cores", &[], "Mix on fewer cores", "Leave more of the processor to other programs. Playback goes on", Call(|a| a.step_cores(-1)));
     r.add("engine.auto-cores", &[], "Choose cores automatically", "Mix on every processor core but one", Call(Studio::auto_cores));
     r.add("engine.reset", &[], "Reset peak load", "Forget the highest load and the count of late blocks", Call(Studio::forget_load));
+}
+#[rustfmt::skip]
+fn device(r: &mut Rows) {
+    use audio::io::Place;
+    use Run::Call;
+    r.section("Audio device", Context::Global, 0);
+    r.add("go.audio", &["Ctrl+F10"], "Go to audio device", "Sound system, device, latency, connectors, monitors and hardware", Call(Studio::open_audio))
+        .when(|a| a.capturing().then_some(TAKING));
+    r.add("audio.dim", &["Ctrl+Shift+F5"], "Dim speakers", "Turn both pairs of speakers down, and up again. Exports stay as they are", Call(Studio::dim_toggle));
+    r.add("audio.mono", &["Ctrl+Shift+F6"], "Mono speakers", "Hear both pairs of speakers in mono. Exports stay as they are", Call(Studio::mono_toggle));
+    r.add("audio.main", &[], "Main speakers on or off", "Mute or hear the first pair of speakers", Call(|a| a.place_toggle(Place::Main)));
+    r.add("audio.second", &["Ctrl+Shift+F7"], "Second speakers on or off", "Hear the mix on another pair of outputs", Call(|a| a.place_toggle(Place::Second)));
+    r.add("audio.phones", &["Ctrl+Shift+F8"], "Headphones on or off", "Hear the mix on the outputs for headphones", Call(|a| a.place_toggle(Place::Phones)));
+    r.add("audio.measure", &[], "Measure round trip", "Play a test signal and find it in an input, to the sample", Call(Studio::measure))
+        .when(|a| a.capturing().then_some(TAKING).or_else(|| a.play.is_some().then_some("Stop playback first")));
+    r.add("file.export-live", &["Ctrl+Shift+F12"], "Export in real time", "Play the song once with its hardware devices, then export the master", Call(Studio::export_live))
+        .when(|a| recording_or_live(a).or_else(|| a.unwired()));
+    r.add("file.stems-live", &[], "Export stems in real time", "Play the song once with its hardware devices, then export a file for every track", Call(Studio::stems_live))
+        .when(|a| recording_or_live(a).or_else(|| a.unwired()));
+    r.add("track.bounce-live", &[], "Bounce track in real time", "Play the song once with its hardware devices, then turn the track into audio", Call(Studio::bounce_live))
+        .when(|a| recording_or_live(a).or_else(|| a.unwired()));
 }
 #[rustfmt::skip]
 fn files(r: &mut Rows) {
@@ -1639,7 +1661,7 @@ fn page_controls(r: &mut Rows) {
     // The library's own category continues here.
     let mut all: Vec<_> = controls::all().collect();
     let place = |c: &controls::Control| {
-        let own = matches!(c.sheet, Sheet::Instrument | Sheet::Engine);
+        let own = matches!(c.sheet, Sheet::Instrument | Sheet::Engine) || c.sheet == Sheet::Wires;
         (c.sheet != Sheet::Library, c.sheet.page(), own)
     };
     all.sort_by_key(place);
@@ -1658,6 +1680,7 @@ fn page_controls(r: &mut Rows) {
             Sheet::Library => "Library",
             Sheet::Instrument => INSTRUMENT,
             Sheet::Engine => "Engine page",
+            Sheet::Wires => "Audio device page",
             s => match s.page() {
                 0 => "Session page",
                 1 => "Takes page",
@@ -1841,6 +1864,7 @@ impl Studio {
             0 if self.mastering.active => Sheet::Master,
             0 if self.shelf.page => Sheet::Project,
             0 if self.engine.open => Sheet::Engine,
+            0 if self.wires.open => Sheet::Wires,
             0 if self.prefs.page => Sheet::Settings,
             0 => Sheet::Session,
             1 if self.tape.page => Sheet::Recording,
@@ -2334,6 +2358,7 @@ impl Studio {
             Sheet::Master => self.open_mastering()?,
             Sheet::Exchange => self.open_exchange()?,
             Sheet::Engine => self.open_engine()?,
+            Sheet::Wires => self.open_audio()?,
             Sheet::NoteFx => self.open_note_effects()?,
             Sheet::Instrument => self.open_instrument()?,
             Sheet::Ports => self.open_control(control::pages::Kind::Ports)?,

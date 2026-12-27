@@ -21,7 +21,7 @@ use audio::{
 use session::{
     launcher::{Motion, Quantum},
     notefx::{Play, Timing},
-    takes::Pass as Shot,
+    takes::{Input, Pass as Shot},
     Clip as Region, Track,
 };
 use std::time::Duration;
@@ -185,6 +185,16 @@ impl Studio {
             let full = || format!("{} has no free slot after scene {j}", lane.name);
             all.push((i, slot.with_context(full)?));
         }
+        // Without an input there is nothing to put in a slot.
+        let none = |x: &(usize, usize)| {
+            let t = &s.tracks[x.0];
+            !t.takes_notes() && t.lane.record.input == Input::None
+        };
+        all.retain(|x| !none(x));
+        ensure!(
+            !all.is_empty(),
+            "Choose an input for the armed tracks first"
+        );
         self.take_start(all)
     }
     fn take_start(&mut self, slots: Vec<(usize, usize)>) -> Result<()> {
@@ -198,6 +208,10 @@ impl Studio {
             (!t.takes_notes()).then_some(t.lane.record.input)
         };
         let inputs: Vec<_> = slots.iter().map(|x| input(x.0)).collect();
+        ensure!(
+            !inputs.contains(&Some(Input::None)),
+            "Choose an input for this track first"
+        );
         let notes: Vec<usize> = slots
             .iter()
             .zip(&inputs)

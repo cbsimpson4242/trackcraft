@@ -378,6 +378,7 @@ pub fn richest() -> Result<Session> {
         t.lane.name = format!("  Devices {i} ");
         for kind in part {
             let mut m = sound::Module::new(*kind);
+            m.port = (*kind == sound::Kind::HardwareSynth).then(|| "Synth port".into());
             if *kind == sound::Kind::Convolver {
                 let pcm: Vec<f32> = (0..999).map(|i| 0.5 / (1 + i) as f32).collect();
                 // As a project file has it, which keeps 16 bits of each value.

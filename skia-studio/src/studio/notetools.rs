@@ -566,7 +566,7 @@ impl Studio {
             return;
         }
         if self.play.is_none() && self.midi.idle_cue.is_none() {
-            match audio::audition::Cue::open(&self.panel.io) {
+            match audio::audition::Cue::through(&self.rig()) {
                 Ok(cue) => self.midi.idle_cue = Some(cue),
                 Err(e) => {
                     self.midi.roll.audition = false;

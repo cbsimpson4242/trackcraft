@@ -542,6 +542,11 @@ impl Studio {
                 Some(m) if m.kind == Kind::Split => {
                     tool("Slots", "Split routing", m.routing.name(), false)
                 }
+                Some(m) if m.kind == Kind::HardwareSynth => {
+                    let port = m.port.as_ref().map(|p| self.port_name(p));
+                    let name = port.unwrap_or_else(none);
+                    tool("Slots", "Notes to port", name, m.port.is_some())
+                }
                 _ => tool(
                     "Slots",
                     "Impulse file",
@@ -568,11 +573,36 @@ impl Studio {
             out.push(tool(
                 GROUP,
                 split_name(specs[n].name),
-                specs[n].show(m.params[n]),
+                self.setting_text(m, n),
                 routed,
             ));
         }
         out
+    }
+
+    /// Controls that choose something outside of the computer: the connectors
+    /// of hardware devices and the port for the notes. False for all others.
+    pub(super) fn outside(&mut self, p: &mut Patch, i: usize, d: i32) -> bool {
+        let Some(at) = self.sound.focus(p).module else {
+            return false;
+        };
+        let Some(m) = p.module_mut(at) else {
+            return false;
+        };
+        if i == FIXED - 1 && m.kind == Kind::HardwareSynth {
+            m.port = self.note_port(m.port.as_deref(), d);
+            return true;
+        }
+        let n = i.checked_sub(FIXED);
+        let Some(n) = n.and_then(|n| param(m, self.sound.set, n)) else {
+            return false;
+        };
+        let Some(next) = self.setting_step(m, n, d) else {
+            return false;
+        };
+        m.params[n] = next;
+        self.sound.param = n;
+        true
     }
 
     /// Whether the page is what the keys and the pointer work on.

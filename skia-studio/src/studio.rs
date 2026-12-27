@@ -108,6 +108,8 @@ pub mod takes;
 mod timeline;
 #[path = "studio/tracks.rs"]
 mod tracks;
+#[path = "studio/wires.rs"]
+mod wires;
 pub use midi::{
     instrument::{sampler, Page as InstrumentPage, Shown},
     notefx::Change,
@@ -239,6 +241,7 @@ pub struct Studio {
     desk: commands::Desk,
     control: control::Control,
     engine: engine::Engine,
+    wires: wires::Wires,
     bounce: Option<Bounce>,
     envelope: envelope::Editor,
     panel: Panel,
@@ -358,6 +361,7 @@ impl Studio {
             desk: Default::default(),
             control: Default::default(),
             engine: Default::default(),
+            wires: Default::default(),
             envelope: Default::default(),
             panel: Panel::default(),
             tape: Default::default(),
@@ -489,6 +493,7 @@ impl Studio {
             || self.arrange_active()
             || self.mixer_active()
             || self.hosted.active()
+            || self.wires_active()
             || self.play.is_some()
             || self.master_peak > 0.001
             || self.peaks.iter().any(|v| *v > 0.001)
@@ -526,6 +531,7 @@ impl Studio {
         self.mix_tick()?;
         self.hosted_tick();
         self.engine_tick();
+        self.wires_tick()?;
         self.save_tick()?;
         self.library_tick()?;
         self.exchange_tick()?;
@@ -1098,10 +1104,13 @@ impl Studio {
         self.hosted_flush();
         let session = self.now.session.clone();
         ensure!(track < session.tracks.len(), "Select a track");
+        let print = self.printed_of(track)?;
         self.bounce = Some(Bounce {
             id: self.now.id,
             track,
-            worker: std::thread::spawn(move || audio::mastering::bounce(&session, track)),
+            worker: std::thread::spawn(move || {
+                audio::io::bay::printed(print, || audio::mastering::bounce(&session, track))
+            }),
         });
         self.status = "Bouncing track   •   Wait before editing".into();
         Ok(())
@@ -1266,6 +1275,7 @@ impl Studio {
                 self.mastering.active = false;
                 self.exchange.active = false;
                 self.engine.open = false;
+                self.wires.open = false;
                 self.routes = false;
                 self.hosted.close();
                 self.shelf.page = false;

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What tracks record from, and who is heard on the way in.
 use super::*;
+use crate::audio::io::Jack;
 
 impl Studio {
     pub(in crate::studio) fn input_name(&self, input: Input) -> String {
         let s = &self.now.session;
         match input {
-            Input::Mono(n) => format!("In {}", n + 1),
-            Input::Pair(n) => format!("In {}-{}", n + 1, n + 2),
+            Input::Mono(n) => self.jack_name(true, Jack::Mono(n)),
+            Input::Pair(n) => self.jack_name(true, Jack::Pair(n)),
             Input::Master => "Master".into(),
+            Input::None => "None".into(),
             Input::Track(id) => {
                 let t = s.tracks.iter().find(|t| t.lane.routing.id == id);
                 t.map_or("Missing track".into(), |t| t.lane.name.clone())
@@ -50,14 +52,11 @@ impl Studio {
         if let Some(room) = &self.tape.room {
             return room.1;
         }
-        if self.tape.inputs.is_none() {
-            self.tape.inputs = audio::takes::inputs(&self.panel.io).ok();
-        }
-        self.tape.inputs.unwrap_or(2).max(1)
+        self.ask_channels(true).unwrap_or(2).max(1)
     }
     /// Choose the next thing for a track to record from: inputs one by one, in
-    /// pairs, then the master, buses and other tracks. Tracks of notes go
-    /// through ports.
+    /// pairs, then the master, buses, other tracks and nothing. Tracks of notes
+    /// go through ports.
     pub(in crate::studio) fn source_step(&mut self, i: usize, d: i32) -> Result<()> {
         ensure!(!self.capturing(), commands::TAKING);
         let count = self.input_count() as u8;
@@ -73,13 +72,14 @@ impl Studio {
         }
         let s = &self.now.session;
         let mut all: Vec<Choice> = vec![];
-        let pairs = (0..count.saturating_sub(1)).step_by(2).map(Input::Pair);
-        all.extend(pairs.map(Choice::Input));
+        // Pairs first, as the user has put them together, then single channels.
+        all.extend(self.input_pairs(count).into_iter().map(Choice::Input));
         all.extend((0..count).map(|n| Choice::Input(Input::Mono(n))));
         all.push(Choice::Input(Input::Master));
         let buses = s.routing.buses.iter().map(|b| Input::Bus(b.id));
         all.extend(buses.map(Choice::Input));
         all.extend((0..s.tracks.len()).filter(|k| *k != i).map(Choice::Track));
+        all.push(Choice::Input(Input::None));
         let at = all.iter().position(|c| match (c, now) {
             (Choice::Input(x), _) => *x == now,
             (Choice::Track(k), Input::Track(id)) => s.tracks[*k].lane.routing.id == id,
@@ -217,6 +217,36 @@ impl Studio {
 
     // ---------------------------------------------------------------- input
 
+    /// Channels that the meter is for: those that are recorded, else those of
+    /// the armed tracks, else of the selected one. All if none of these takes
+    /// audio from a device.
+    pub(super) fn metered(&self, channels: usize) -> Vec<usize> {
+        let tracks = &self.now.session.tracks;
+        let of = |i: usize| {
+            let t = tracks.get(i).filter(|t| !t.takes_notes());
+            t.map(|t| t.lane.record.input)
+        };
+        let picks = |all: &mut dyn Iterator<Item = Input>| {
+            let mut all: Vec<_> = all.flat_map(|i| input_picks(i, channels)).collect();
+            all.sort_unstable();
+            all.dedup();
+            all
+        };
+        let pass = self.tape.pass.iter().flat_map(|p| &p.targets);
+        let mut found = picks(&mut pass.filter_map(|t| t.input));
+        if found.is_empty() {
+            let armed = (0..tracks.len()).filter(|i| self.live.armed(*i));
+            found = picks(&mut armed.filter_map(of));
+        }
+        if found.is_empty() {
+            found = picks(&mut of(self.now.track).into_iter());
+        }
+        match found.is_empty() {
+            true => (0..channels).collect(),
+            false => found,
+        }
+    }
+
     /// An open input with at least so many channels.
     pub(in crate::studio) fn line_ready(&mut self, channels: usize) -> Result<()> {
         let same = self.tape.wired.as_ref() == Some(&self.panel.io);
@@ -242,8 +272,9 @@ impl Studio {
         }
         // The very first pair may turn out to be one channel.
         let least = if channels == 2 { 1 } else { channels };
-        let line = Line::open(&self.panel.io, channels).or_else(|e| match least {
-            1 => Line::open(&self.panel.io, 1).map_err(|_| e),
+        let rig = self.rig();
+        let line = Line::through(&rig, channels).or_else(|e| match least {
+            1 => Line::through(&rig, 1).map_err(|_| e),
             _ => Err(e),
         });
         self.tape.line = Some(line.context("Check the audio input")?);
@@ -263,7 +294,7 @@ impl Studio {
                 Monitor::Auto => self.live.armed(*i),
                 Monitor::Off => false,
             };
-            on && !r.input.inside() && !t.takes_notes()
+            on && !r.input.inside() && !t.takes_notes() && self.input_there(r.input)
         })
         .map(|t| t.0)
         .collect()
@@ -285,7 +316,7 @@ impl Studio {
         if want.is_empty() {
             self.tape.thru = None;
             self.tape.refused = None;
-            if self.tape.pass.is_none() && self.live.take.is_none() {
+            if self.tape.pass.is_none() && self.live.take.is_none() && !self.wires_listen() {
                 self.tape.line = None;
             }
             return;
@@ -323,6 +354,7 @@ impl Studio {
         let s = &self.now.session;
         let most = want.iter().map(|i| s.tracks[*i].lane.record.input);
         self.line_ready(most.map(Input::channels).max().unwrap_or(1))?;
+        let rig = self.rig();
         let line = self.tape.line.as_mut().context("No input")?;
         let voice = |i: &usize| Heard {
             track: *i,
@@ -336,7 +368,7 @@ impl Studio {
             return Ok(());
         }
         self.tape.thru = None;
-        let thru = Thru::open(line, &self.now.session, voices, &self.panel.io)?;
+        let thru = Thru::through(&rig, line, &self.now.session, voices)?;
         self.tape.thru = Some(thru);
         self.tape.seen = None;
         Ok(())

@@ -166,7 +166,11 @@ impl Plan {
     ) -> Result<()> {
         let first = self.from - self.context().min(self.from);
         let end = (self.to + self.context()).min(MAX_FRAMES);
+        let crane = io::bay::offline(s)?;
+        let bay = io::bay::Stage::enter(crane.as_ref().map(|c| c.bay.clone()));
         let mut g = Graph::new(s, 0, false)?;
+        drop(bay);
+        g.crane = crane;
         g.pool = pool::Pool::offline(pool::threads());
         g.cursor = Transport::new(0..end as i64).map_err(|_| anyhow!("Invalid export length"))?;
         let mut buf = [[0.; 2]; BLOCK];
@@ -371,7 +375,11 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
         play: s.play,
         ..Default::default()
     };
+    let crane = io::bay::solo(i, || io::bay::offline(&song))??;
+    let bay = io::bay::Stage::enter(crane.as_ref().map(|c| c.bay.clone()));
     let mut graph = Graph::new(&song, 0, false)?;
+    drop(bay);
+    graph.crane = crane;
     // Let track effects ring all the way to the original song boundary.
     graph.cursor = Transport::new(0..s.end() as i64).map_err(|_| anyhow!("Empty arrangement"))?;
     let mut printed = session::create(format!("{} (audio)", l.name), |wav| {

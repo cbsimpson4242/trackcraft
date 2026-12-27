@@ -46,6 +46,8 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::Comb => filters::COMB,
         Kind::Contour => &contour::SPECS,
         Kind::BandSplit => bands::SPLIT,
+        Kind::HardwareFx => outboard::EFFECT,
+        Kind::HardwareSynth => outboard::INSTRUMENT,
         _ => &[],
     }
 }
@@ -66,6 +68,7 @@ pub(super) fn blends(kind: Kind) -> bool {
             | Kind::Nudge
             | Kind::Places
             | Kind::BandSplit
+            | Kind::HardwareSynth
     )
 }
 /// Whether a parameter only takes effect when the sound is prepared.
@@ -109,6 +112,7 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         Kind::Isolator | Kind::BandSplit => bands::latency(kind, p),
         Kind::Nudge => place::latency(p),
         Kind::Contour => contour::latency(p),
+        Kind::HardwareFx | Kind::HardwareSynth => outboard::latency(p),
         _ => 0,
     }
 }
@@ -177,6 +181,7 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::Ladder => Box::new(filters::Ladder::new()),
         Kind::Comb => Box::new(filters::Comb::new()),
         Kind::Contour => Box::new(contour::Contour::new(&m.params)),
+        Kind::HardwareFx | Kind::HardwareSynth => Box::new(outboard::Outboard::new(m)),
         kind => unreachable!("{kind:?} has no device"),
     }
 }
@@ -283,6 +288,8 @@ pub const FAMILIES: [(&str, &[Kind]); 9] = [
             Kind::Tuner,
             Kind::Nudge,
             Kind::Places,
+            Kind::HardwareFx,
+            Kind::HardwareSynth,
         ],
     ),
 ];
@@ -330,6 +337,8 @@ pub fn title(kind: Kind) -> &'static str {
         Kind::Comb => "Comb filter",
         Kind::Contour => "Drawn spectral curve",
         Kind::BandSplit => "Three-band split",
+        Kind::HardwareFx => "Hardware effect",
+        Kind::HardwareSynth => "Hardware instrument",
         kind => kind.name(),
     }
 }

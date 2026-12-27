@@ -83,13 +83,6 @@ fn decibels(v: f32) -> String {
         format!("{:.1} dB", 20. * v.log10())
     }
 }
-fn show_output(r: &Routing, o: Output) -> String {
-    match o {
-        Output::Master => "Master".into(),
-        Output::Off => "Off".into(),
-        Output::Bus(id) => r.bus(id).map_or("Master".into(), |b| b.name.clone()),
-    }
-}
 fn show_key(s: &Session, key: Key) -> String {
     match key {
         Key::None => "None".into(),
@@ -130,10 +123,11 @@ fn choose<T: Copy + PartialEq>(
     }
     anyhow::bail!("Nothing else can be chosen without feedback")
 }
-fn choose_output(s: &mut Session, owner: Owner, d: i32) -> Result<()> {
+fn choose_output(s: &mut Session, owner: Owner, ports: &[Output], d: i32) -> Result<()> {
     let mut all = vec![Output::Master];
     all.extend(s.routing.buses.iter().map(|b| Output::Bus(b.id)));
     all.push(Output::Off);
+    all.extend(ports);
     let now = *owner.parts(s)?.0;
     choose(s, &all, now, d, |s, v| {
         *owner.parts(s)?.0 = v;
@@ -260,6 +254,12 @@ impl Studio {
         })
     }
 
+    fn route_name(&self, o: Output) -> String {
+        match o {
+            Output::Off => "Off".into(),
+            o => self.output_name(o),
+        }
+    }
     /// The bus that the page is about, if it is about one.
     pub(super) fn routing_owner(&self) -> Option<auto::Owner> {
         let (r, e) = (&self.now.session.routing, &self.routing);
@@ -301,7 +301,7 @@ impl Studio {
                     tool(
                         "Track output",
                         "Output",
-                        show_output(r, c.output),
+                        self.route_name(c.output),
                         c.output != Output::Master,
                     ),
                     tool("Track output", "New group", "Route here", false),
@@ -329,7 +329,7 @@ impl Studio {
                     tool(
                         "Bus",
                         "Output",
-                        bus.map_or_else(none, |b| show_output(r, b.output)),
+                        bus.map_or_else(none, |b| self.route_name(b.output)),
                         bus.is_some_and(|b| b.output != Output::Master),
                     ),
                     tool(
@@ -540,6 +540,16 @@ impl Studio {
         ensure!(i < s.tracks.len(), "Choose a track");
         let buses = s.routing.buses.len();
         let at = self.routing.bus(&s.routing);
+        let mut ports = vec![];
+        if k == 4 && self.routing.page % PAGES.len() < 2 {
+            let now = match (self.routing.page % PAGES.len(), at) {
+                (1, Some(at)) => s.routing.buses[at].output,
+                _ => s.tracks[i].lane.routing.output,
+            };
+            self.ask_channels(false);
+            ports = self.output_ports(now);
+        }
+        let s = &self.now.session;
         let e = &mut self.routing;
         e.page %= PAGES.len();
         let page = e.page;
@@ -596,7 +606,7 @@ impl Studio {
             (0, _) => self.change(|s, i, _| {
                 let l = &mut s.tracks[i].lane;
                 match k {
-                    4 => choose_output(s, Owner::Track(i), d)?,
+                    4 => choose_output(s, Owner::Track(i), &ports, d)?,
                     7 => {
                         // Keep the identity: another channel may be keyed by it.
                         l.routing = routing::Channel {
@@ -622,7 +632,7 @@ impl Studio {
                 self.change(|s, _, _| {
                     let b = &mut s.routing.buses[at];
                     match k {
-                        4 => choose_output(s, Owner::Bus(at), d)?,
+                        4 => choose_output(s, Owner::Bus(at), &ports, d)?,
                         5 => b.gain = nudge(b.gain, d, 0., routing::MAX_GAIN),
                         6 => b.pan = nudge(b.pan, d, -1., 1.),
                         7 => {

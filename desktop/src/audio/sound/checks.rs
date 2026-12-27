@@ -3,6 +3,7 @@
 //! family in files of their own.
 pub(super) use super::tests::{gain, noise, patch, peak, render, sine, with};
 use super::{kit::Dice, *};
+use crate::audio::io::bay::hardware;
 
 mod bands;
 mod colour;
@@ -248,9 +249,10 @@ fn added_devices_fall_silent() {
 /// The dry signal leaves a device exactly as late as it says.
 #[test]
 fn stated_latency_holds_for_dry_signal_and_parallel_chains() {
-    let x = noise(20000);
     let mut dice = Dice::new(5);
     for kind in added() {
+        // Hardware may take a whole second to answer.
+        let x = noise(if hardware(kind) { 70_000 } else { 20_000 });
         for round in 0..4 {
             let mut m = if round == 0 {
                 with(kind, &[])
@@ -273,6 +275,10 @@ fn stated_latency_holds_for_dry_signal_and_parallel_chains() {
             let y = render(&p, &x);
             let right = |v: &[f32]| v.iter().skip(1).step_by(2).copied().collect::<Vec<_>>();
             let (y, x) = (right(&y), right(&x));
+            if hardware(kind) {
+                // Beside silent hardware the other chain is all there is.
+                assert_eq!(y[late..], x[..x.len() - late]);
+            }
             // Devices may mix the sides, so only silence the first chain.
             if kind == Kind::EqPlus {
                 assert_eq!(y[late..], x[..x.len() - late]);
@@ -307,6 +313,10 @@ fn measured_latency_equals_the_stated_one() {
         Kind::Rotary,
         Kind::Vocoder,
         Kind::Tone,
+        // Nothing comes back from these without a device to play on. The tests
+        // of `io` measure them on one.
+        Kind::HardwareFx,
+        Kind::HardwareSynth,
     ];
     for kind in added().filter(|k| !effects.contains(k)) {
         let mut plain = with(kind, &[]);

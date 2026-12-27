@@ -1,0 +1,1580 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The audio device of the program, and the page about it: which system and
+//! device, how its channels are put together, where the mix is heard, how long
+//! a round trip takes, and what a project asks for that is not there. The
+//! settings are kept with the program's own, never in a project.
+use super::*;
+use crate::{
+    audio::{
+        io::{
+            bay::{self, Print, Spot},
+            loopback::{Found, Probe},
+            Book, Jack, Kind, Lost, Machine, Monitor, News, Place, Port, Report, Rig, Section,
+        },
+        routing::Output,
+        sound::{outboard, Unit},
+        AudioConfig,
+    },
+    bridge::Tool,
+    session::takes::Input,
+};
+use std::sync::Arc;
+
+/// Rows with ports, in cards of six.
+const LIST: usize = 18;
+const BUFFERS: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
+const CHANNELS: [u16; 13] = [0, 1, 2, 4, 6, 8, 10, 12, 16, 24, 32, 48, 64];
+/// A server that was told to roll or stop does so within this time.
+const OBEYS: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What the page shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Face {
+    #[default]
+    Device,
+    Monitors,
+    Connectors,
+    Hardware,
+    Missing,
+}
+impl Face {
+    const ALL: [Face; 5] = [
+        Face::Device,
+        Face::Monitors,
+        Face::Connectors,
+        Face::Hardware,
+        Face::Missing,
+    ];
+    fn name(self) -> &'static str {
+        match self {
+            Face::Device => "Device",
+            Face::Monitors => "Monitors",
+            Face::Connectors => "Connectors",
+            Face::Hardware => "Hardware",
+            Face::Missing => "Missing routes",
+        }
+    }
+}
+/// What is kept in the file.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Kept {
+    io: Option<AudioConfig>,
+    #[serde(flatten)]
+    book: Book,
+}
+/// What follows a pass in real time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Then {
+    Export(mastering::Work),
+    Bounce,
+}
+/// The song plays once from start to end, and what hardware gives back is kept.
+struct Pass {
+    print: Arc<Print>,
+    of: (u64, u64),
+    tail: u32,
+    then: Then,
+}
+/// What such a pass has kept, for one state of one project.
+struct Printed {
+    print: Arc<Print>,
+    of: (u64, u64),
+    tail: u32,
+}
+/// Something that a project wants and the device does not have.
+#[derive(Clone, Debug, PartialEq)]
+struct Gone {
+    name: String,
+    wants: String,
+    from: Route,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Route {
+    Track(usize),
+    Bus(u16),
+    Input(usize),
+    /// The send or the return of a hardware device.
+    Module(auto::Owner, u16, bool),
+}
+use audio::automation as auto;
+
+pub(super) struct Wires {
+    rig: Rig,
+    book: Book,
+    path: Option<PathBuf>,
+    /// As in the file, to see changes.
+    saved: Kept,
+    /// The page is on show in place of the Session page.
+    pub open: bool,
+    face: Face,
+    /// Connectors: the inputs are on show, the chosen port and the list's page.
+    input: bool,
+    at: usize,
+    leaf: usize,
+    /// Channels of the input and the output, as last seen, and for which
+    /// device. Nothing in it if the device did not say.
+    counts: [Option<(AudioConfig, Option<usize>)>; 2],
+    /// The device was opened for the page.
+    tried: Option<AudioConfig>,
+    report: Report,
+    /// Levels of the inputs, falling slowly.
+    heard: Vec<f32>,
+    /// Ports of the measurement, and how it went.
+    test: (Jack, Jack),
+    probe: Option<Probe>,
+    found: Option<Result<Found, String>>,
+    /// Which of the hardware devices the page is about.
+    spot: usize,
+    pass: Option<Pass>,
+    print: Option<Printed>,
+    /// Playback at the last look, and the transport of the server.
+    played: bool,
+    rolled: Option<bool>,
+    told: Option<(bool, Instant)>,
+    /// The project that was looked through for missing routes.
+    seen: Option<u64>,
+    /// Why the device went away in the middle of a recording, to be told when
+    /// the takes are kept.
+    broke: Option<String>,
+    /// What was on show at the last look, as a number, and whether that is
+    /// something else by now. The window is only drawn again when it has to be.
+    shown: u64,
+    stirred: bool,
+}
+impl Default for Wires {
+    fn default() -> Self {
+        Self {
+            rig: Rig::new(Kind::Direct.make(), AudioConfig::default()),
+            book: Book::default(),
+            path: None,
+            saved: Kept::default(),
+            open: false,
+            face: Face::Device,
+            input: true,
+            at: 0,
+            leaf: 0,
+            counts: [None, None],
+            tried: None,
+            report: Report::default(),
+            heard: vec![],
+            test: (Jack::Pair(0), Jack::Mono(0)),
+            probe: None,
+            found: None,
+            spot: 0,
+            pass: None,
+            print: None,
+            played: false,
+            rolled: None,
+            told: None,
+            seen: None,
+            broke: None,
+            shown: 0,
+            stirred: false,
+        }
+    }
+}
+impl Wires {
+    /// All of it belongs to the program. Only the page stays with a project.
+    pub fn moved_on(&mut self) {
+        (self.open, self.played) = (false, false);
+        (self.pass, self.probe) = (None, None);
+    }
+    /// Use this device from now on.
+    #[cfg(test)]
+    pub fn plug(&mut self, rig: Rig) {
+        self.rig = rig;
+    }
+}
+
+fn on(x: bool) -> &'static str {
+    if x {
+        "On"
+    } else {
+        "Off"
+    }
+}
+fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
+    let n = all.len() as i32;
+    match all.iter().position(|x| *x == now) {
+        Some(at) => all[(at as i32 + d.signum()).rem_euclid(n) as usize],
+        None => all[0],
+    }
+}
+fn frames(n: i64, rate: u32) -> String {
+    let ms = n as f64 * 1000. / rate.max(1) as f64;
+    format!("{ms:.1} ms • {n}")
+}
+fn jack_of(input: Input) -> Option<Jack> {
+    match input {
+        Input::Mono(n) => Some(Jack::Mono(n)),
+        Input::Pair(n) => Some(Jack::Pair(n)),
+        _ => None,
+    }
+}
+
+impl Studio {
+    /// Read the settings of the device. Only the program itself calls this, so
+    /// tests never touch a real settings folder.
+    pub fn load_audio(&mut self, path: Option<PathBuf>) {
+        let Some(path) = path else { return };
+        let read = || -> Result<Kept> {
+            ensure!(path.metadata()?.len() < 1 << 20, "File too large");
+            Ok(serde_json::from_slice(&std::fs::read(&path)?)?)
+        };
+        match read() {
+            Ok(kept) => {
+                self.wires.book = kept.book.sane();
+                if let Some(io) = kept.io.filter(timeline::usable) {
+                    self.panel.io = io;
+                    self.panel.output_rate = None;
+                }
+            }
+            Err(_) if !path.exists() => {}
+            Err(e) => {
+                let _ = std::fs::copy(&path, path.with_extension("json.bak"));
+                self.status = format!("{} unreadable: {e:#}", path.display());
+            }
+        }
+        self.wires.path = Some(path);
+        self.wires.saved = self.wires_kept();
+    }
+    fn wires_kept(&self) -> Kept {
+        Kept {
+            io: Some(self.panel.io.clone()),
+            book: self.wires.book.clone(),
+        }
+    }
+    fn wires_store(&mut self) {
+        let Some(path) = &self.wires.path else { return };
+        let now = self.wires_kept();
+        if now == self.wires.saved {
+            return;
+        }
+        let write = || -> Result<()> {
+            std::fs::create_dir_all(path.parent().context("Missing settings folder")?)?;
+            session::swap_file(path, |f| Ok(serde_json::to_writer_pretty(f, &now)?))
+        };
+        if let Err(e) = write() {
+            self.status = format!("Audio settings not saved: {e:#}");
+        }
+        self.wires.saved = now;
+    }
+    /// The settings of the device. How many tracks a recording makes is none.
+    pub(super) fn device(&self) -> AudioConfig {
+        AudioConfig {
+            channels: 0,
+            ..self.panel.io.clone()
+        }
+    }
+    /// The device that everything plays on and listens to, as it is set now.
+    pub(super) fn rig(&self) -> Rig {
+        let (w, io) = (&self.wires, self.device());
+        w.rig.call(w.book.inputs(&io), w.book.outputs(&io));
+        w.rig.wire(w.book.section(&io));
+        // Whoever plays is told if it does not go on.
+        let _ = w.rig.configure(&io, || io.system.make());
+        w.rig.clone()
+    }
+    fn section(&self) -> Section {
+        self.wires.book.section(&self.device())
+    }
+    fn machine(&mut self, input: bool) -> &mut Machine {
+        let io = self.device();
+        self.wires.book.machine(&io, input)
+    }
+
+    // ------------------------------------------------------------- the ports
+
+    /// How many channels there are, as far as that is known.
+    fn channels(&self, input: bool) -> Option<usize> {
+        #[cfg(test)]
+        if let (true, Some(room)) = (input, &self.tape.room) {
+            return Some(room.1);
+        }
+        let known = self.wires.counts[usize::from(!input)].as_ref();
+        known.filter(|c| c.0 == self.device())?.1
+    }
+    /// The same after asking the device, once.
+    pub(super) fn ask_channels(&mut self, input: bool) -> Option<usize> {
+        let io = self.device();
+        let slot = &mut self.wires.counts[usize::from(!input)];
+        if slot.as_ref().is_none_or(|c| c.0 != io) {
+            let count = audio::io::count(input, &io).ok();
+            *slot = Some((io, count));
+        }
+        self.channels(input)
+    }
+    /// The name of a port, or its numbers, and whether it is there.
+    pub(super) fn jack_name(&self, input: bool, jack: Jack) -> String {
+        let (io, book) = (self.device(), &self.wires.book);
+        let side = match input {
+            true => book.inputs(&io),
+            false => book.outputs(&io),
+        };
+        let name = side.named(jack).unwrap_or_else(|| {
+            let word = if input { "In" } else { "Out" };
+            format!("{word} {}", jack.label())
+        });
+        match self.jack_there(input, jack) {
+            true => name,
+            false => format!("{name} (missing)"),
+        }
+    }
+    fn jack_there(&self, input: bool, jack: Jack) -> bool {
+        let one = |n| input && n == 1 && jack == Jack::Pair(0);
+        self.channels(input).is_none_or(|n| jack.there(n) || one(n))
+    }
+    /// Whether a track can record from it on this device.
+    pub(super) fn input_there(&self, input: Input) -> bool {
+        jack_of(input).is_none_or(|j| self.jack_there(true, j))
+    }
+    fn ports(&self, input: bool) -> Vec<Port> {
+        let (io, book) = (self.device(), &self.wires.book);
+        let count = self.channels(input).unwrap_or(2);
+        match input {
+            true => book.inputs(&io).all(count),
+            false => book.outputs(&io).all(count),
+        }
+    }
+    /// Pairs of inputs to choose from, as they were put together.
+    pub(super) fn input_pairs(&self, count: u8) -> Vec<Input> {
+        let all = self.wires.book.inputs(&self.device()).all(count as usize);
+        let pair = |p: &Port| match p.jack {
+            Jack::Pair(n) => Some(Input::Pair(n)),
+            Jack::Mono(_) => None,
+        };
+        all.iter().filter_map(pair).collect()
+    }
+    /// Outputs of the device to choose from, and the one that is chosen.
+    pub(super) fn output_ports(&self, now: Output) -> Vec<Output> {
+        let mut all: Vec<Output> = vec![];
+        if self.channels(false).is_some() {
+            all.extend(self.ports(false).iter().map(|p| Output::Port(p.jack)));
+        }
+        if matches!(now, Output::Port(_)) && !all.contains(&now) {
+            all.push(now);
+        }
+        all
+    }
+    /// The next port, among those of the device and none at all.
+    fn jack_step(&self, input: bool, now: Option<Jack>, d: i32) -> Option<Jack> {
+        let mut all = vec![None];
+        all.extend(self.ports(input).iter().map(|p| Some(p.jack)));
+        if now.is_some() && !all.contains(&now) {
+            all.push(now);
+        }
+        turn(&all, now, d)
+    }
+    fn jack_turn(&self, input: bool, now: Jack, d: i32) -> Jack {
+        let step = |j| self.jack_step(input, j, d);
+        step(Some(now)).or_else(|| step(None)).unwrap_or(now)
+    }
+
+    // --------------------------------------------- hardware devices of a sound
+
+    /// A setting of a device in words. Connectors have the names of the user.
+    pub(super) fn setting_text(&self, m: &audio::sound::Module, n: usize) -> String {
+        let spec = &m.kind.specs()[n];
+        match (spec.unit, Jack::of_code(m.params[n])) {
+            (Unit::Jack, Some(jack)) => self.jack_name(spec.name == "Return", jack),
+            _ => spec.show(m.params[n]),
+        }
+    }
+    /// The next value of a setting that is a connector.
+    pub(super) fn setting_step(
+        &mut self,
+        m: &audio::sound::Module,
+        n: usize,
+        d: i32,
+    ) -> Option<f32> {
+        let spec = m.kind.specs().get(n)?;
+        if spec.unit != Unit::Jack {
+            return None;
+        }
+        let input = spec.name == "Return";
+        self.ask_channels(input);
+        let now = Jack::of_code(m.params[n]);
+        Some(Jack::code(self.jack_step(input, now, d)))
+    }
+    /// The next MIDI port for the notes of a hardware instrument.
+    pub(super) fn note_port(&self, now: Option<&str>, d: i32) -> Option<String> {
+        let ports = self.control.ports.all().into_iter().map(|p| Some(p.0));
+        let mut all: Vec<Option<String>> = vec![None];
+        all.extend(ports);
+        let now = now.map(str::to_owned);
+        if !all.contains(&now) {
+            all.push(now.clone());
+        }
+        let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
+        all.swap_remove((at + d.signum()).rem_euclid(all.len() as i32) as usize)
+    }
+
+    // --------------------------------------------------------- what is missing
+
+    fn gone(&self) -> Vec<Gone> {
+        let s = &self.now.session;
+        let mut all = vec![];
+        let mut look = |input: bool, jack: Option<Jack>, name: &str, from: Route| {
+            if let Some(jack) = jack.filter(|j| !self.jack_there(input, *j)) {
+                let word = if input { "from" } else { "to" };
+                all.push(Gone {
+                    name: format!("{name} {word}"),
+                    wants: self.jack_name(input, jack).replace(" (missing)", ""),
+                    from,
+                });
+            }
+        };
+        let port = |o: Output| match o {
+            Output::Port(jack) => Some(jack),
+            _ => None,
+        };
+        for (i, t) in s.tracks.iter().enumerate() {
+            let l = &t.lane;
+            look(false, port(l.routing.output), &l.name, Route::Track(i));
+            let input = l.record.input;
+            if !t.takes_notes() && input != Input::default() {
+                look(true, jack_of(input), &l.name, Route::Input(i));
+            }
+        }
+        for b in &s.routing.buses {
+            look(false, port(b.output), &b.name, Route::Bus(b.id));
+        }
+        for spot in bay::spots(s) {
+            let name = bay::name(s, spot.owner).unwrap_or_default();
+            let at = |back| Route::Module(spot.owner, spot.module, back);
+            look(false, spot.to, &format!("{name}, sent"), at(false));
+            look(true, spot.from, &format!("{name}, back"), at(true));
+        }
+        all
+    }
+    /// Ask the device about its channels if the project has a use for them.
+    fn gone_learn(&mut self) {
+        let s = &self.now.session;
+        let spots = bay::spots(s);
+        let outs = !audio::io::desk::ports(s).is_empty() || spots.iter().any(|x| x.to.is_some());
+        let other = |t: &session::Track| {
+            !t.takes_notes()
+                && t.lane.record.input != Input::default()
+                && !t.lane.record.input.inside()
+        };
+        let ins = s.tracks.iter().any(other) || spots.iter().any(|x| x.from.is_some());
+        for (input, wanted) in [(false, outs), (true, ins)] {
+            if wanted {
+                self.ask_channels(input);
+            }
+        }
+    }
+    fn gone_note(&self) -> Option<String> {
+        let all = self.gone();
+        let one = all.first()?;
+        let rest = match all.len() {
+            1 => String::new(),
+            n => format!(" and {} more", n - 1),
+        };
+        let key = self.key_text("go.audio");
+        Some(format!(
+            "Not on this device: {} {}{rest}   •   {key} shows what is missing",
+            one.name, one.wants
+        ))
+    }
+    /// Give a route up for good, for something that is there.
+    fn gone_mend(&mut self, g: &Gone) -> Result<()> {
+        let from = g.from;
+        self.arrange_mark("Missing route", move |s| {
+            match from {
+                Route::Track(i) => s.tracks[i].lane.routing.output = Output::Master,
+                Route::Input(i) => s.tracks[i].lane.record.input = Input::default(),
+                Route::Bus(id) => {
+                    let mut all = s.routing.buses.iter_mut();
+                    let b = all.find(|b| b.id == id).context("This bus is gone")?;
+                    b.output = Output::Master;
+                }
+                Route::Module(owner, id, back) => {
+                    let m = module_mut(s, owner, id).context("This device is gone")?;
+                    let name = if back { "Return" } else { "Send to" };
+                    let at = m.kind.specs().iter().position(|x| x.name == name);
+                    m.params[at.context("No such setting")?] = Jack::code(None);
+                }
+            }
+            Ok(())
+        })?;
+        self.rebuild()?;
+        self.status = format!("{} {} no longer   •   Ctrl+Z to undo", g.name, g.wants);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------- real time
+
+    /// The hardware of this project was heard in real time, as it is now.
+    pub(super) fn printed(&self) -> Result<Option<Arc<Print>>> {
+        let names = bay::needs(&self.now.session);
+        if names.is_empty() {
+            return Ok(None);
+        }
+        let now = (self.key, self.now.id);
+        if let Some(p) = self.wires.print.as_ref().filter(|p| p.of == now) {
+            return Ok(Some(p.print.clone()));
+        }
+        anyhow::bail!(
+            "{} {} hardware, which only plays in real time   •   {} plays the song once and exports it",
+            names.join(", "),
+            if names.len() == 1 { "uses" } else { "use" },
+            self.key_text("file.export-live")
+        )
+    }
+    /// The same for one track.
+    pub(super) fn printed_of(&self, track: usize) -> Result<Option<Arc<Print>>> {
+        let s = &self.now.session;
+        let mine = |x: &Spot| x.owner == auto::Owner::Track(track);
+        match bay::spots(s).iter().any(mine) {
+            true => self.printed(),
+            false => Ok(None),
+        }
+    }
+    /// Why no pass in real time can begin.
+    pub(super) fn unwired(&self) -> Option<&'static str> {
+        if self.busy() {
+            return Some("Wait for the current file to finish");
+        }
+        bay::needs(&self.now.session)
+            .is_empty()
+            .then_some("No track uses hardware, so nothing has to play in real time")
+    }
+    pub(super) fn export_live(&mut self) -> Result<()> {
+        self.pass_start(Then::Export(mastering::Work::Master))
+    }
+    pub(super) fn stems_live(&mut self) -> Result<()> {
+        self.pass_start(Then::Export(mastering::Work::Stems))
+    }
+    pub(super) fn bounce_live(&mut self) -> Result<()> {
+        self.pass_start(Then::Bounce)
+    }
+    fn pass_start(&mut self, then: Then) -> Result<()> {
+        ensure!(!self.busy(), "Wait for the current file to finish");
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.capturing(), commands::TAKING);
+        let names = bay::needs(&self.now.session);
+        ensure!(
+            !names.is_empty(),
+            "No track uses hardware, so nothing has to play in real time   •   {} exports",
+            self.key_text("file.export")
+        );
+        let missing = self.gone();
+        let cut = |g: &&Gone| matches!(g.from, Route::Module(..));
+        if let Some(g) = missing.iter().find(cut) {
+            anyhow::bail!("{} {} is not on this device", g.name, g.wants);
+        }
+        if self.play.is_some() {
+            self.pause()?;
+        }
+        self.hosted_flush();
+        let end = self.now.session.end();
+        let tail = match then {
+            Then::Export(_) => self.mastering_tail()?,
+            Then::Bounce => 0,
+        };
+        let mut s = self.now.session.clone();
+        s.cycle = None;
+        let last = (end + tail as u64 * RATE as u64).min(session::MAX_FRAMES);
+        if last > end {
+            // Effects outside ring on as well.
+            s.tracks[0].lane.clips.push(session::Clip {
+                start: last - 1,
+                ..session::Clip::blank()
+            });
+        }
+        let print = Arc::new(Print::new(&s, &folder("Skia")?)?);
+        let roll = audio::takes::Roll {
+            print: Some(print.clone()),
+            ..Default::default()
+        };
+        self.midi.idle_cue = None;
+        let play = Playback::on(&self.rig(), &s, 0, false, None, roll);
+        self.play = Some(play.context("The real-time pass cannot start")?);
+        self.wires.print = None;
+        self.cursor = 0;
+        self.sync.play(self.play.as_ref().unwrap().clock());
+        self.control_play();
+        self.live.base = Some(self.now.session.clone());
+        self.wires.pass = Some(Pass {
+            print,
+            of: (self.key, self.now.id),
+            tail,
+            then,
+        });
+        self.wires.played = true;
+        self.status = format!(
+            "Real-time pass for {}   •   Leave the project alone. Space ends it",
+            names.join(", ")
+        );
+        Ok(())
+    }
+    fn pass_tick(&mut self) -> Result<()> {
+        let Some(pass) = &self.wires.pass else {
+            return Ok(());
+        };
+        let over = self.play.as_ref().is_some_and(Playback::done);
+        let ended = self.play.is_none();
+        let changed = pass.of != (self.key, self.now.id);
+        if !over && !ended && !changed {
+            return Ok(());
+        }
+        let pass = self.wires.pass.take().context("No pass")?;
+        let done = self.pause();
+        ensure!(
+            !changed,
+            "The project was changed during the real-time pass. Run it again"
+        );
+        if ended {
+            self.status = "Real-time pass ended early. Nothing was exported".into();
+            return Ok(());
+        }
+        done.context("The real-time pass broke off. Nothing was exported")?;
+        self.cursor = 0;
+        let late = pass.print.trouble();
+        ensure!(
+            late == 0,
+            "The hardware came back too late {late} times, so nothing was exported. Try a larger \
+             buffer, or measure the delay on the audio page"
+        );
+        self.wires.print = Some(Printed {
+            print: pass.print,
+            of: pass.of,
+            tail: pass.tail,
+        });
+        match pass.then {
+            Then::Export(work) => self.mastering_start(work),
+            Then::Bounce => self.bounce_track(),
+        }
+    }
+    /// Seconds behind the song that the last pass has kept.
+    pub(super) fn printed_tail(&self) -> u32 {
+        self.wires.print.as_ref().map_or(0, |p| p.tail)
+    }
+
+    // --------------------------------------------------------------- the clock
+
+    /// The page wants to show the levels of the inputs.
+    pub(super) fn wires_listen(&self) -> bool {
+        let w = &self.wires;
+        let page = w.open && self.tab == Tab::Tools(0);
+        page && w.face == Face::Connectors && w.input
+    }
+    /// Levels of single inputs, from the line that is open.
+    pub(super) fn wires_heard(&mut self, peaks: &[f32]) {
+        let heard = &mut self.wires.heard;
+        heard.resize(peaks.len(), 0.);
+        for (x, now) in heard.iter_mut().zip(peaks) {
+            *x = (*x * 0.8).max(*now);
+        }
+    }
+    pub(super) fn wires_tick(&mut self) -> Result<()> {
+        self.wires_store();
+        match self.rig().tick() {
+            None => {}
+            Some(News::Lost(why)) => self.wires_lost(&why),
+            Some(News::Back(name)) => {
+                self.wires.tried = None;
+                self.wires.counts = [None, None];
+                self.status = format!("Audio is back: {name}   •   Space to play");
+            }
+            Some(News::Told(text)) => {
+                if !self.capturing() && self.wires.pass.is_none() {
+                    self.status = text;
+                }
+            }
+        }
+        if !self.recording() {
+            if let Some(why) = self.wires.broke.take() {
+                self.status += &format!("   •   The audio device is gone: {why}");
+            }
+        }
+        self.pass_tick()?;
+        if self.wires.open && self.tab == Tab::Tools(0) {
+            self.wires_look();
+        }
+        let report = self.wires.rig.report();
+        let io = self.device();
+        for (slot, shape) in self
+            .wires
+            .counts
+            .iter_mut()
+            .zip([report.input, report.output])
+        {
+            if let Some(shape) = shape {
+                *slot = Some((io.clone(), Some(shape.channels)));
+            }
+        }
+        if let Some(out) = report.output {
+            self.panel.output_rate = Some(out.rate);
+        }
+        self.wires.report = report;
+        self.probe_tick();
+        if self.wires.seen != Some(self.key) {
+            self.wires.seen = Some(self.key);
+            self.gone_learn();
+            if let Some(note) = self.gone_note() {
+                self.status = note;
+            }
+        }
+        let playing = self.play.is_some();
+        if playing && !self.wires.played && self.status.starts_with("Playing") {
+            if let Some(note) = self.gone_note() {
+                self.status = note;
+            }
+        }
+        self.server_tick()?;
+        self.wires.played = self.play.is_some();
+        self.wires_stir();
+        Ok(())
+    }
+    /// Whether the window has to be drawn again for the device.
+    pub(super) fn wires_active(&self) -> bool {
+        self.wires.stirred || self.wires.probe.is_some()
+    }
+    fn wires_stir(&mut self) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut all = DefaultHasher::new();
+        self.status.hash(&mut all);
+        if self.wires.open && self.tab == Tab::Tools(0) {
+            for t in self.wires_tools() {
+                (t.label, t.value, t.active).hash(&mut all);
+            }
+        }
+        let now = all.finish();
+        self.wires.stirred = std::mem::replace(&mut self.wires.shown, now) != now;
+    }
+    /// The device went away. Playback ends where it was. A recording ends by
+    /// itself and keeps what it has.
+    fn wires_lost(&mut self, why: &str) {
+        self.wires.counts = [None, None];
+        self.wires.tried = Some(self.device());
+        self.midi.idle_cue = None;
+        self.control.listen = None;
+        if self.play.is_some() && !self.recording() && self.wires.pass.is_none() {
+            let _ = self.pause();
+        }
+        let key = self.key_text("go.audio");
+        self.wires.broke = self.recording().then(|| why.into());
+        self.status = format!(
+            "The audio device is gone: {why}   •   It goes on when it is back, or choose another with {key}"
+        );
+    }
+    /// Open what the page shows, once for every device.
+    fn wires_look(&mut self) {
+        let io = self.device();
+        let fresh = self.wires.tried.as_ref() != Some(&io);
+        self.wires.tried = Some(io);
+        let there = self.wires.report.output.is_some();
+        if fresh || there {
+            // Asking also keeps it open.
+            let done = self.wires.rig.output().map(drop);
+            if let (true, Err(e)) = (fresh, done) {
+                self.status = format!("The audio device does not open: {e:#}");
+            }
+        }
+        if fresh {
+            self.ask_channels(true);
+        }
+        if self.wires_listen() && fresh | !self.tape.is_open() && self.wires.report.lost.is_none() {
+            // Without an input there are no levels, and that is all.
+            let known = self.channels(true).is_some_and(|n| n > 0);
+            if known && self.tape.pass.is_none() {
+                let _ = self.line_ready(1);
+            }
+        }
+    }
+    fn server_tick(&mut self) -> Result<()> {
+        let (follow, lead) = (self.wires.book.follow, self.wires.book.lead);
+        let transport = match follow || lead {
+            true => self.wires.rig.transport(),
+            false => None,
+        };
+        let Some((rolls, at)) = transport else {
+            self.wires.rolled = None;
+            return Ok(());
+        };
+        let playing = self.play.is_some();
+        if lead && playing != self.wires.played && playing != rolls {
+            self.wires.rig.roll(playing, playing.then_some(self.cursor));
+            self.wires.told = Some((playing, Instant::now()));
+        }
+        let before = self.wires.rolled.replace(rolls);
+        if before.is_none_or(|b| b == rolls) {
+            return Ok(());
+        }
+        if let Some((want, when)) = self.wires.told.take() {
+            if want == rolls && when.elapsed() < OBEYS {
+                return Ok(());
+            }
+        }
+        if !follow || playing == rolls || self.wires.pass.is_some() {
+            return Ok(());
+        }
+        if rolls {
+            self.cursor = at.min(session::MAX_FRAMES - 1);
+            self.start_playing()?;
+            self.status = "Playing with the server   •   Space to pause".into();
+        } else if self.recording() {
+            self.tape_end()?;
+        } else {
+            self.pause()?;
+            self.status = "Stopped with the server".into();
+        }
+        Ok(())
+    }
+
+    // ---------------------------------------------------------- the measurement
+
+    pub(super) fn measure(&mut self) -> Result<()> {
+        if self.wires.probe.take().is_some() {
+            self.status = "Measurement stopped".into();
+            return Ok(());
+        }
+        ensure!(!self.capturing(), commands::TAKING);
+        ensure!(self.play.is_none(), "Stop playback before measuring");
+        let (out, input) = self.wires.test;
+        self.wires.found = None;
+        self.wires.probe = Some(Probe::start(&self.rig(), out, input)?);
+        self.status = format!(
+            "Measuring from {} to {}   •   A short burst of noise is heard",
+            self.jack_name(false, out),
+            self.jack_name(true, input)
+        );
+        Ok(())
+    }
+    fn probe_tick(&mut self) {
+        let Some(found) = self.wires.probe.as_mut().and_then(Probe::poll) else {
+            return;
+        };
+        self.wires.probe = None;
+        self.status = match &found {
+            Ok(f) => format!(
+                "Round trip of {} samples at {}   •   Use it as recording offset or for a device",
+                f.frames,
+                audio::khz(f.rate)
+            ),
+            Err(e) => format!("No result: {e:#}"),
+        };
+        self.wires.found = Some(found.map_err(|e| format!("{e:#}")));
+    }
+    fn found(&self) -> Result<Found> {
+        let found = self.wires.found.as_ref();
+        found
+            .and_then(|f| f.as_ref().ok())
+            .copied()
+            .context("Measure a round trip first")
+    }
+    /// Hardware devices of the project, and the one the page is about.
+    fn chosen_spot(&self) -> (usize, Option<Spot>) {
+        let mut all = bay::spots(&self.now.session);
+        let at = self.wires.spot.min(all.len().saturating_sub(1));
+        let spot = (at < all.len()).then(|| all.swap_remove(at));
+        (at, spot)
+    }
+    fn found_to_device(&mut self) -> Result<()> {
+        let late = self.found()?.round_trip();
+        let (_, spot) = self.chosen_spot();
+        let spot = spot.context("Add a hardware effect or instrument to a track first")?;
+        ensure!(
+            late <= bay::LATEST as i64,
+            "No device can make up for so much"
+        );
+        self.arrange_mark("Delay of the hardware", |s| {
+            let m = module_mut(s, spot.owner, spot.module).context("This device is gone")?;
+            let at = outboard::delay(m.kind).context("This device has no delay")?;
+            m.params[at] = late as f32;
+            Ok(())
+        })?;
+        self.rebuild()?;
+        self.status = format!("{late} samples are made up for   •   Ctrl+Z to undo");
+        Ok(())
+    }
+    fn found_to_recorder(&mut self) -> Result<()> {
+        let offset = self.found()?.offset();
+        ensure!(
+            offset.abs() <= record::Settings::FAR,
+            "This is more than recordings can be moved by"
+        );
+        self.recorder_set(|r| r.offset = offset);
+        self.status = format!("Recordings are put {offset} samples earlier from now on");
+        Ok(())
+    }
+
+    // --------------------------------------------------------- the monitors
+
+    fn section_set(&mut self, change: impl FnOnce(&mut Section)) {
+        let mut section = self.section();
+        change(&mut section);
+        self.machine(false).section = section.sane();
+        self.rig();
+    }
+    /// Both pairs of speakers together.
+    pub(super) fn dim_toggle(&mut self) -> Result<()> {
+        let next = !self.section().main.dim;
+        self.section_set(|s| (s.main.dim, s.second.dim) = (next, next));
+        self.status = format!(
+            "Dim {}   •   Exports are not touched",
+            on(next).to_lowercase()
+        );
+        Ok(())
+    }
+    pub(super) fn mono_toggle(&mut self) -> Result<()> {
+        let next = !self.section().main.mono;
+        self.section_set(|s| (s.main.mono, s.second.mono) = (next, next));
+        self.status = format!(
+            "Mono {}   •   Exports are not touched",
+            on(next).to_lowercase()
+        );
+        Ok(())
+    }
+    pub(super) fn place_toggle(&mut self, place: Place) -> Result<()> {
+        self.ask_channels(false);
+        let next = !self.section().at(place).on;
+        self.section_set(|s| s.at_mut(place).on = next);
+        let jack = self.section().at(place).jack;
+        self.status = format!(
+            "{} {}   •   {}",
+            place.name(),
+            on(next).to_lowercase(),
+            self.jack_name(false, jack)
+        );
+        Ok(())
+    }
+
+    // -------------------------------------------------------------- the page
+
+    pub fn open_audio(&mut self) -> Result<()> {
+        if self.library_active() {
+            self.library_close()?;
+        }
+        self.action(Action::Tab(Tab::Tools(0)))?;
+        self.wires.open = true;
+        self.gone_learn();
+        if !self.gone().is_empty() {
+            self.wires.face = Face::Missing;
+        }
+        self.status = "Audio device   •   Page shows more   •   F1 returns to Session".into();
+        Ok(())
+    }
+    pub(super) fn open_monitors(&mut self) -> Result<()> {
+        self.open_audio()?;
+        self.wires.face = Face::Monitors;
+        Ok(())
+    }
+    /// The list of ports, by its page, and how many pages there are.
+    fn leaf(&self, count: usize) -> (usize, usize) {
+        let pages = count.div_ceil(LIST).max(1);
+        (self.wires.leaf.min(pages - 1), pages)
+    }
+    pub(super) fn wires_tools(&self) -> Vec<Tool> {
+        let w = &self.wires;
+        let mut all = vec![
+            tool("Audio", "Page", w.face.name(), false),
+            tool(
+                "Audio",
+                "Back to settings",
+                self.key_text("go.settings"),
+                false,
+            ),
+        ];
+        match w.face {
+            Face::Device => self.device_rows(&mut all),
+            Face::Monitors => self.monitor_rows(&mut all),
+            Face::Connectors => self.port_rows(&mut all),
+            Face::Hardware => self.hardware_rows(&mut all),
+            Face::Missing => {
+                let gone = self.gone();
+                let (leaf, pages) = self.leaf(gone.len());
+                let turn = format!("{} of {pages}", leaf + 1);
+                all.push(tool("Audio", "Missing", gone.len(), !gone.is_empty()));
+                all.push(tool("Audio", "More of the list", turn, false));
+                let lost = match self.section().lost {
+                    Lost::Master => "Master",
+                    Lost::Silence => "Silent",
+                };
+                all.push(tool("Audio", "Missing outputs", lost, false));
+                for (k, g) in gone.iter().skip(leaf * LIST).take(LIST).enumerate() {
+                    let group = ["Not on this device", "More of them", "Even more"][k / 6];
+                    all.push(tool(group, &g.name, &g.wants, false));
+                }
+            }
+        }
+        all
+    }
+    fn device_rows(&self, all: &mut Vec<Tool>) {
+        let (w, io) = (&self.wires, &self.panel.io);
+        let r = &w.report;
+        let direct = io.system == Kind::Direct;
+        let state = match (&r.lost, r.output) {
+            (Some(_), _) => "Gone, try again".into(),
+            (None, Some(s)) => format!("Open, {}", audio::khz(s.rate)),
+            _ => "Opens to play".into(),
+        };
+        all.push(tool("Audio", "State", state, r.lost.is_some()));
+        let g = "Device";
+        let name = |n: &Option<String>| match direct {
+            true => n.clone().unwrap_or("Default".into()),
+            false => "The server's".into(),
+        };
+        all.push(tool(g, "Sound system", io.system.name(), !direct));
+        all.push(tool(g, "Output device", name(&io.output), false));
+        all.push(tool(g, "Input device", name(&io.input), false));
+        let rate = match (io.rate, r.output) {
+            _ if !direct => r
+                .output
+                .map_or("The server's".into(), |s| audio::khz(s.rate)),
+            (0, Some(s)) => format!("Auto • {}", audio::khz(s.rate)),
+            (0, None) => "Auto".into(),
+            (n, _) => audio::khz(n),
+        };
+        all.push(tool(g, "Sample rate", rate, direct && io.rate != 0));
+        let buffer = match (direct, r.output) {
+            (false, None) => "The server's".into(),
+            (false, Some(s)) => format!("{} samples", s.block),
+            (true, _) if io.buffer == 0 => "512 samples".into(),
+            _ => format!("{} samples", io.buffer),
+        };
+        all.push(tool(g, "Buffer size", buffer, false));
+        let g = "Channels";
+        let count = |set: u16, open: Option<usize>| match (set, open) {
+            (0, Some(n)) => format!("All • {n}"),
+            (0, None) => "All".into(),
+            (n, Some(have)) if (n as usize) > have => format!("{n}, has {have}"),
+            (n, _) => n.to_string(),
+        };
+        let outs = r.output.map(|s| s.channels).or(self.channels(false));
+        let ins = r.input.map(|s| s.channels).or(self.channels(true));
+        all.push(tool(g, "Outputs open", count(io.outs, outs), io.outs > 0));
+        all.push(tool(g, "Inputs open", count(io.ins, ins), io.ins > 0));
+        let g = "Now";
+        let out = r.output.map(|s| s.rate);
+        let none = || "–".to_string();
+        let late = out.map(|rate| frames(r.late_out as i64, rate));
+        all.push(tool(g, "Output latency", late.unwrap_or_else(none), false));
+        let rate = r.input.map(|s| s.rate);
+        let late = rate.map(|rate| frames(r.late_in as i64, rate));
+        all.push(tool(g, "Input latency", late.unwrap_or_else(none), false));
+        let both = r
+            .output
+            .and(r.input)
+            .map(|_| format!("{:.1} ms", r.round_trip()));
+        all.push(tool(g, "Both ways", both.unwrap_or_else(none), false));
+        all.push(tool(g, "Dropouts", r.dropouts, r.dropouts > 0));
+        let load = format!(
+            "{} • peak {}",
+            engine::percent(r.load),
+            engine::percent(r.worst)
+        );
+        all.push(Tool {
+            level: r.load.min(1.),
+            ..tool(g, "Callback load", load, r.worst >= 1.)
+        });
+        let g = "Server transport";
+        all.push(tool(g, "Follow it", on(w.book.follow), w.book.follow));
+        all.push(tool(g, "Control it", on(w.book.lead), w.book.lead));
+        let rolls = match w.rig.transport() {
+            None => "None".into(),
+            Some((rolls, at)) => {
+                let word = if rolls { "Rolls" } else { "Stands" };
+                format!("{word} at {:.1} s", at as f64 / RATE as f64)
+            }
+        };
+        all.push(tool(g, "Its state", rolls, false));
+    }
+    fn monitor_rows(&self, all: &mut Vec<Tool>) {
+        let s = self.section();
+        for place in Place::ALL {
+            let (g, m) = (place.name(), s.at(place));
+            all.push(tool(g, "Heard", on(m.on), m.on));
+            all.push(tool(g, "Plays on", self.jack_name(false, m.jack), false));
+            let level = match m.level {
+                x if x <= Monitor::LOW => "Silent".into(),
+                0. => "0 dB".into(),
+                x => format!("{x:+.0} dB"),
+            };
+            all.push(tool(g, "Level", level, m.level != 0.));
+            all.push(tool(g, "Dim", on(m.dim), m.dim));
+            all.push(tool(g, "Mono", on(m.mono), m.mono));
+        }
+        let g = "For all";
+        all.push(tool(g, "Dim by", format!("{:.0} dB", s.dim), false));
+        let cue = s.cue.map(|j| self.jack_name(false, j));
+        let cue = cue.unwrap_or("Master".into());
+        all.push(tool(g, "Preview on", cue, s.cue.is_some()));
+        let lost = match s.lost {
+            Lost::Master => "Master",
+            Lost::Silence => "Silent",
+        };
+        all.push(tool(g, "Missing outputs", lost, false));
+    }
+    fn port_rows(&self, all: &mut Vec<Tool>) {
+        let w = &self.wires;
+        let ports = self.ports(w.input);
+        let at = w.at.min(ports.len().saturating_sub(1));
+        let (leaf, pages) = self.leaf(ports.len());
+        let g = "Connector";
+        let side = if w.input { "Inputs" } else { "Outputs" };
+        all.push(tool(g, "Side", side, false));
+        let port = ports.get(at);
+        let name = port.map_or("None".into(), |p| match p.name.is_empty() {
+            true => "Give a name".into(),
+            false => p.name.clone(),
+        });
+        all.push(tool(g, "Name", name, false));
+        let kind = match port.map(|p| p.jack) {
+            Some(Jack::Pair(_)) => "Stereo",
+            Some(Jack::Mono(_)) => "Mono",
+            None => "None",
+        };
+        all.push(tool(g, "Width", kind, false));
+        let turn = format!("{} of {pages}", leaf + 1);
+        all.push(tool(g, "More of the list", turn, false));
+        for (k, (i, p)) in ports
+            .iter()
+            .enumerate()
+            .skip(leaf * LIST)
+            .take(LIST)
+            .enumerate()
+        {
+            let group = match (w.input, k / 6) {
+                (true, 0) => "Inputs",
+                (true, 1) => "More inputs",
+                (true, _) => "Even more inputs",
+                (_, 0) => "Outputs",
+                (_, 1) => "More outputs",
+                _ => "Even more outputs",
+            };
+            let name = if p.name.is_empty() { "–" } else { &p.name };
+            let heard = (p.jack.first()..=p.jack.last()).filter_map(|c| w.heard.get(c));
+            let level = heard.fold(0f32, |a, b| a.max(*b));
+            all.push(Tool {
+                level: if w.input { level.min(1.) } else { 0. },
+                ..tool(group, &p.jack.label(), name, i == at)
+            });
+        }
+    }
+    fn hardware_rows(&self, all: &mut Vec<Tool>) {
+        let w = &self.wires;
+        let g = "Test signal";
+        all.push(tool(g, "Plays on", self.jack_name(false, w.test.0), false));
+        all.push(tool(
+            g,
+            "Comes back on",
+            self.jack_name(true, w.test.1),
+            false,
+        ));
+        let state = if w.probe.is_some() {
+            "Listening"
+        } else {
+            "Start"
+        };
+        all.push(tool(g, "Measure", state, w.probe.is_some()));
+        let g = "Round trip";
+        let found = match &w.found {
+            None => "Not measured".into(),
+            Some(Err(_)) => "Not found".into(),
+            Some(Ok(f)) => frames(f.frames as i64, f.rate),
+        };
+        all.push(tool(g, "Result", found, matches!(w.found, Some(Ok(_)))));
+        let offset = self.found().map(|f| f.offset().to_string());
+        let offset = offset.unwrap_or("–".into());
+        all.push(tool(g, "Use as offset", offset, false));
+        all.push(tool(g, "Recording offset", self.recorder().offset, false));
+        let g = "Hardware devices";
+        let (at, spot) = self.chosen_spot();
+        let count = bay::spots(&self.now.session).len();
+        let name = spot.as_ref().map(|x| {
+            let name = bay::name(&self.now.session, x.owner).unwrap_or_default();
+            format!("{} of {count} • {name}", at + 1)
+        });
+        all.push(tool(g, "Device", name.unwrap_or("None".into()), false));
+        let late = spot.map_or("–".into(), |x| format!("{} samples", x.late));
+        all.push(tool(g, "Its delay", late, false));
+        let whole = self.found().map(|f| f.round_trip().to_string());
+        let whole = whole.unwrap_or("–".into());
+        all.push(tool(g, "Use as delay", whole, false));
+        let g = "Real time";
+        let needs = bay::needs(&self.now.session);
+        let names = match needs.is_empty() {
+            true => "Nothing".into(),
+            false => needs.join(", "),
+        };
+        all.push(tool(g, "Needed by", names, !needs.is_empty()));
+        let state = match &w.pass {
+            Some(_) => "Plays",
+            None if !needs.is_empty() && self.printed().is_ok() => "Kept",
+            None => "Start",
+        };
+        all.push(tool(g, "Play and export", state, w.pass.is_some()));
+        all.push(tool(g, "Play for stems", state, false));
+        all.push(tool(g, "Play and bounce", state, false));
+    }
+    pub(super) fn wires_tool(&mut self, k: usize, d: i32) -> Result<()> {
+        let what = self.panel.tools.get(k).map(|t| (t.group, t.label.clone()));
+        let (group, label) = what.context("Control changed")?;
+        match (group, label.as_str()) {
+            ("Audio", "Page") => {
+                self.wires.face = turn(&Face::ALL, self.wires.face, d);
+                self.wires.leaf = 0;
+                return Ok(());
+            }
+            ("Audio", "Back to settings") => return self.open_settings(),
+            ("Audio", "State") => {
+                self.wires.tried = None;
+                self.wires.counts = [None, None];
+                let shape = self.rig().output()?;
+                self.status = format!(
+                    "Open   •   {} outputs at {}",
+                    shape.channels,
+                    audio::khz(shape.rate)
+                );
+                return Ok(());
+            }
+            ("Audio", "Missing") => {
+                self.status = match self.gone_note() {
+                    Some(note) => note,
+                    None => "This device has everything that the project asks for".into(),
+                };
+                return Ok(());
+            }
+            (_, "More of the list") => {
+                let count = match self.wires.face {
+                    Face::Missing => self.gone().len(),
+                    _ => self.ports(self.wires.input).len(),
+                };
+                let (leaf, pages) = self.leaf(count);
+                self.wires.leaf = (leaf as i32 + d).rem_euclid(pages as i32) as usize;
+                return Ok(());
+            }
+            (_, "Missing outputs") => self.section_set(|s| {
+                s.lost = match s.lost {
+                    Lost::Master => Lost::Silence,
+                    Lost::Silence => Lost::Master,
+                }
+            }),
+            _ => match self.wires.face {
+                Face::Device => return self.device_tool(&label, d),
+                Face::Monitors => self.monitor_tool(group, &label, d)?,
+                Face::Connectors => return self.port_tool_at(group, &label, k, d),
+                Face::Hardware => return self.hardware_tool(&label, d),
+                Face::Missing => {
+                    let gone = self.gone();
+                    let at = self.leaf(gone.len()).0 * LIST + k - 5;
+                    let g = gone.get(at).context("Control changed")?.clone();
+                    if d < 0 {
+                        return self.gone_mend(&g);
+                    }
+                    return self.gone_show(&g);
+                }
+            },
+        }
+        self.wires_say(k);
+        Ok(())
+    }
+    /// The control and its new value in the status line.
+    fn wires_say(&mut self, k: usize) {
+        if let Some(t) = self.wires_tools().into_iter().nth(k) {
+            self.status = format!("{}   •   {}", t.label, t.value);
+        }
+    }
+    fn gone_show(&mut self, g: &Gone) -> Result<()> {
+        match g.from {
+            Route::Track(i) | Route::Input(i) => self.show_track(i)?,
+            Route::Bus(_) => self.open_routing()?,
+            Route::Module(owner, id, _) => match owner.host() {
+                auto::Owner::Bus(bus) => {
+                    let b = self.now.session.routing.bus(bus);
+                    let at = b.and_then(|b| b.effects.index_of(id)).unwrap_or(0);
+                    self.open_bus_device(bus, at)?;
+                }
+                auto::Owner::Track(i) => {
+                    let t = self.now.session.tracks.get(i);
+                    let at = t.and_then(|t| t.lane.sound.index_of(id)).unwrap_or(0);
+                    self.show_track(i)?;
+                    self.open_device(at)?;
+                }
+                _ => {}
+            },
+        }
+        self.status = format!("{} {}, which is not on this device", g.name, g.wants);
+        Ok(())
+    }
+    fn idle(&self) -> Result<()> {
+        ensure!(self.play.is_none(), "Stop before switching devices");
+        ensure!(!self.capturing(), commands::TAKING);
+        Ok(())
+    }
+    /// Let go of the device after a change of its settings.
+    fn device_changed(&mut self) {
+        (self.wires.probe, self.wires.found) = (None, None);
+        self.midi.idle_cue = None;
+        self.wires.tried = None;
+        self.wires.report = Report::default();
+        self.panel.output_rate = None;
+        self.rig();
+    }
+    fn device_tool(&mut self, label: &str, d: i32) -> Result<()> {
+        let direct = self.panel.io.system == Kind::Direct;
+        let server = "The sound server decides about that";
+        match label {
+            "Sound system" => {
+                self.idle()?;
+                self.panel.io.system = turn(&Kind::ALL, self.panel.io.system, d);
+                self.device_changed();
+                self.status = match self.panel.io.system {
+                    Kind::Direct => "Straight to the sound card".into(),
+                    Kind::Jack => "A sound server with the JACK interface   •   It decides about \
+                                   the rate and the buffer"
+                        .into(),
+                };
+            }
+            "Output device" | "Input device" => {
+                ensure!(direct, server);
+                self.idle()?;
+                self.device_step(label == "Input device", d)?;
+                let said = std::mem::take(&mut self.status);
+                self.device_changed();
+                self.status = said;
+            }
+            "Sample rate" => {
+                ensure!(direct, server);
+                self.idle()?;
+                self.rate_step(d);
+                let (said, rate) = (std::mem::take(&mut self.status), self.panel.output_rate);
+                self.device_changed();
+                (self.status, self.panel.output_rate) = (said, rate);
+            }
+            "Buffer size" => {
+                ensure!(direct, server);
+                self.idle()?;
+                let now = match self.panel.io.buffer {
+                    0 => 512,
+                    n => n,
+                };
+                self.panel.io.buffer = turn(&BUFFERS, now, d);
+                self.device_changed();
+                self.status = format!(
+                    "{} samples   •   Small reacts faster, large is safer",
+                    self.panel.io.buffer
+                );
+            }
+            "Outputs open" | "Inputs open" => {
+                self.idle()?;
+                let input = label == "Inputs open";
+                let io = &mut self.panel.io;
+                let slot = if input { &mut io.ins } else { &mut io.outs };
+                *slot = turn(&CHANNELS, *slot, d);
+                let n = *slot;
+                self.device_changed();
+                self.status = match n {
+                    0 => format!("{label}: all that the device has"),
+                    n => format!("{label}: {n}"),
+                };
+            }
+            "Dropouts" | "Callback load" => {
+                self.wires.rig.forget_worst();
+                self.status =
+                    "The highest load starts again. Dropouts count since the start".into();
+            }
+            "Follow it" | "Control it" => {
+                let book = &mut self.wires.book;
+                let slot = match label {
+                    "Follow it" => &mut book.follow,
+                    _ => &mut book.lead,
+                };
+                *slot ^= true;
+                let word = on(*slot);
+                self.wires.rolled = None;
+                self.status = format!("{label}   •   {word}");
+                if direct {
+                    self.status += "   •   Only a sound server has a transport";
+                }
+            }
+            _ => {
+                let t = self.panel.tools.iter().find(|t| t.label == label);
+                self.status = t.map_or(String::new(), |t| format!("{label}   •   {}", t.value));
+            }
+        }
+        Ok(())
+    }
+    fn monitor_tool(&mut self, group: &str, label: &str, d: i32) -> Result<()> {
+        self.ask_channels(false);
+        let now = self.section();
+        if let Some(place) = Place::ALL.into_iter().find(|p| p.name() == group) {
+            let jack = self.jack_turn(false, now.at(place).jack, d);
+            self.section_set(|s| {
+                let m = s.at_mut(place);
+                match label {
+                    "Heard" => m.on ^= true,
+                    "Plays on" => m.jack = jack,
+                    "Level" => m.level = (m.level.round() + d as f32).min(Monitor::HIGH),
+                    "Dim" => m.dim ^= true,
+                    _ => m.mono ^= true,
+                }
+            });
+            return Ok(());
+        }
+        let cue = self.jack_step(false, now.cue, d);
+        self.section_set(|s| match label {
+            "Dim by" => s.dim = (s.dim.round() + d as f32).clamp(-60., 0.),
+            _ => s.cue = cue,
+        });
+        Ok(())
+    }
+    fn port_tool_at(&mut self, group: &str, label: &str, k: usize, d: i32) -> Result<()> {
+        let input = self.wires.input;
+        let count = self.ask_channels(input).unwrap_or(2);
+        let ports = self.ports(input);
+        let at = self.wires.at.min(ports.len().saturating_sub(1));
+        if group != "Connector" {
+            // Behind the five rows of the card, and the page before.
+            self.wires.at = self.leaf(ports.len()).0 * LIST + k - 6;
+            let p = ports.get(self.wires.at).context("Control changed")?;
+            self.status = match d > 0 {
+                true => format!(
+                    "{} chosen   •   Name and Width change it",
+                    self.jack_name(input, p.jack)
+                ),
+                false => return self.port_name_ask(input, p.jack),
+            };
+            return Ok(());
+        }
+        match label {
+            "Side" => {
+                self.wires.input ^= true;
+                (self.wires.at, self.wires.leaf) = (0, 0);
+                self.ask_channels(!input);
+            }
+            "Name" => {
+                let p = ports.get(at).context("This device has no such ports")?;
+                return self.port_name_ask(input, p.jack);
+            }
+            _ => {
+                let p = ports.get(at).context("This device has no such ports")?;
+                let jack = p.jack;
+                let m = self.machine(input);
+                let side = if input { &mut m.inputs } else { &mut m.outputs };
+                match jack {
+                    Jack::Pair(_) => side.split(jack),
+                    Jack::Mono(_) => ensure!(
+                        side.join(jack, count),
+                        "There is no channel behind this one to put it together with"
+                    ),
+                }
+                self.rig();
+                self.status = match jack {
+                    Jack::Pair(_) => "Two mono ports".into(),
+                    Jack::Mono(_) => "One stereo port".into(),
+                };
+            }
+        }
+        Ok(())
+    }
+    fn port_name_ask(&mut self, input: bool, jack: Jack) -> Result<()> {
+        let (io, book) = (self.device(), &self.wires.book);
+        let side = match input {
+            true => book.inputs(&io),
+            false => book.outputs(&io),
+        };
+        let word = if input { "input" } else { "output" };
+        let title = format!("Name of {word} {}", jack.label());
+        let name = side.named(jack).unwrap_or_default();
+        let note = "Kept for this device. Nothing takes the name away";
+        self.enter(entry::What::Port(input, jack), &title, name, note);
+        Ok(())
+    }
+    pub(super) fn port_named(&mut self, input: bool, jack: Jack, text: &str) -> Result<()> {
+        let m = self.machine(input);
+        let side = if input { &mut m.inputs } else { &mut m.outputs };
+        side.rename(jack, text);
+        self.rig();
+        self.status = format!("This port is {}", self.jack_name(input, jack));
+        Ok(())
+    }
+    fn hardware_tool(&mut self, label: &str, d: i32) -> Result<()> {
+        match label {
+            "Plays on" => {
+                self.ask_channels(false);
+                self.wires.test.0 = self.jack_turn(false, self.wires.test.0, d);
+                self.status = format!(
+                    "Plays on   •   {}",
+                    self.jack_name(false, self.wires.test.0)
+                );
+            }
+            "Comes back on" => {
+                let count = self.ask_channels(true).unwrap_or(2).clamp(1, 64) as i32;
+                // One channel is enough to listen to.
+                let next = (self.wires.test.1.first() as i32 + d).rem_euclid(count);
+                self.wires.test.1 = Jack::Mono(next as u8);
+                let name = self.jack_name(true, self.wires.test.1);
+                self.status = format!("Comes back on   •   {name}");
+            }
+            "Measure" => return self.measure(),
+            "Result" => {
+                self.status = match &self.wires.found {
+                    None => "Connect the output to the input with a cable, then measure".into(),
+                    Some(Err(e)) => format!("No result: {e}"),
+                    Some(Ok(f)) => {
+                        format!("{} samples, of which the device tells {}", f.frames, f.told)
+                    }
+                }
+            }
+            "Use as offset" => return self.found_to_recorder(),
+            "Recording offset" => {
+                let far = record::Settings::FAR;
+                self.recorder_set(|r| r.offset = (r.offset + d as i64).clamp(-far, far));
+                self.status = format!("Recording offset   •   {}", self.recorder().offset);
+            }
+            "Device" => {
+                let count = bay::spots(&self.now.session).len() as i32;
+                ensure!(count > 0, "No track or bus has a hardware device");
+                let at = self.chosen_spot().0 as i32;
+                self.wires.spot = (at + d).rem_euclid(count) as usize;
+            }
+            "Its delay" => {
+                let (_, spot) = self.chosen_spot();
+                let spot = spot.context("No track or bus has a hardware device")?;
+                let late = (spot.late as i64 + d as i64).clamp(0, bay::LATEST as i64);
+                self.arrange_mark("Delay of the hardware", |s| {
+                    let m = module_mut(s, spot.owner, spot.module);
+                    let m = m.context("This device is gone")?;
+                    let at = outboard::delay(m.kind).context("This device has no delay")?;
+                    m.params[at] = late as f32;
+                    Ok(())
+                })?;
+                self.rebuild()?;
+            }
+            "Use as delay" => return self.found_to_device(),
+            "Needed by" => {
+                self.status = match self.printed() {
+                    Ok(None) => "No track uses hardware. Exports run as fast as they can".into(),
+                    Ok(Some(_)) => "The hardware was heard. Exports run as fast as they can".into(),
+                    Err(e) => e.to_string(),
+                }
+            }
+            "Play and export" => return self.export_live(),
+            "Play for stems" => return self.stems_live(),
+            _ => return self.bounce_live(),
+        }
+        Ok(())
+    }
+}
+/// A device of a track or a bus, wherever it is nested.
+fn module_mut(s: &mut Session, owner: auto::Owner, id: u16) -> Option<&mut audio::sound::Module> {
+    let patch = match owner.host() {
+        auto::Owner::Track(i) => &mut s.tracks.get_mut(i)?.lane.sound,
+        auto::Owner::Bus(bus) => {
+            let mut all = s.routing.buses.iter_mut();
+            &mut all.find(|b| b.id == bus)?.effects
+        }
+        _ => return None,
+    };
+    let at = patch.index_of(id)?;
+    patch.module_mut(at)
+}
+
+#[cfg(test)]
+#[path = "wires_tests.rs"]
+pub(super) mod tests;

@@ -163,8 +163,6 @@ pub(super) struct Tape {
     unsaved: Vec<(u64, journal::Open)>,
     /// The page with the settings is shown in place of the Takes page.
     pub page: bool,
-    /// Inputs of the device, once it was asked.
-    pub inputs: Option<usize>,
     /// Stands in for the input device in tests: every line opened so far.
     #[cfg(test)]
     pub room: Option<(u32, usize, Vec<audio::simulated::Mouth>)>,
@@ -318,11 +316,28 @@ impl Studio {
             file: 0,
         };
         let mut targets = vec![];
+        let (any, mut left) = (!armed.is_empty(), vec![]);
         for i in armed {
             let t = &self.now.session.tracks[i];
             let input = (!t.takes_notes()).then_some(t.lane.record.input);
+            if input == Some(Input::None) {
+                left.push(t.lane.name.clone());
+                continue;
+            }
             targets.push(target(Some(i), t.lane.name.clone(), input));
         }
+        // Those whose input this device does not have wait for another one.
+        let there = |t: &Target| t.input.is_none_or(|i| self.input_there(i));
+        if targets.iter().any(there) {
+            let gone = targets.iter().filter(|t| !there(t));
+            left.extend(gone.map(|t| t.name.clone()));
+            targets.retain(there);
+        }
+        ensure!(
+            !any || !targets.is_empty(),
+            "Choose an input for {} first",
+            left.join(", ")
+        );
         if targets.is_empty() {
             // Nobody is armed: new tracks, as many as the page says.
             match self.panel.io.channels {
@@ -333,7 +348,11 @@ impl Studio {
                 ),
             }
         }
-        self.tape_begin(targets)
+        self.tape_begin(targets)?;
+        if !left.is_empty() {
+            self.status += &format!("   •   Without an input: {}", left.join(", "));
+        }
+        Ok(())
     }
     /// Start or finish recording notes only: onto the armed tracks that have
     /// some, else onto the selected one, else onto a new track.
@@ -495,7 +514,12 @@ impl Studio {
                 p.sent();
                 p.note_down(notes);
             } else {
-                let roll = Roll { intro, taps, notes };
+                let roll = Roll {
+                    intro,
+                    taps,
+                    notes,
+                    print: None,
+                };
                 self.cursor = start;
                 self.play = Some(self.tape_output(&view, start, lap.is_some(), roll)?);
                 self.midi.idle_cue = None;
@@ -582,8 +606,7 @@ impl Studio {
             desk.push(out);
             return Ok(play);
         }
-        Playback::rolling(s, at, cycle, &self.panel.io, None, roll)
-            .context("Overdub output unavailable")
+        Playback::on(&self.rig(), s, at, cycle, None, roll).context("Overdub output unavailable")
     }
     /// The project as it plays during a recording: without what is replaced,
     /// and open at the end.
@@ -650,8 +673,11 @@ impl Studio {
     pub(super) fn tape_tick(&mut self) -> Result<()> {
         self.arrange.lanes_of.taping = self.tape_shown();
         if let Some(line) = &self.tape.line {
-            let top = (0..line.channels).map(|c| line.peak(c));
-            self.panel.peak = top.fold(self.panel.peak * 0.8, f32::max);
+            let peaks: Vec<f32> = (0..line.channels).map(|c| line.peak(c)).collect();
+            let shown = self.metered(line.channels);
+            let top = shown.iter().filter_map(|c| peaks.get(*c));
+            self.panel.peak = top.fold(self.panel.peak * 0.8, |a, b| a.max(*b));
+            self.wires_heard(&peaks);
         }
         self.monitor_tick();
         if self.tape.line.is_none() {
@@ -700,11 +726,13 @@ impl Studio {
             .as_ref()
             .is_none_or(|p| p.done() || p.performed() >= MAX_FRAMES - RATE as u64);
         if broken || stuck || over {
-            self.tape_end()?;
+            let done = self.tape_end();
             if broken {
+                // So the output may be gone as well, which is no other trouble.
                 self.status = "The input was lost. What came until then is kept".into();
+                return Ok(());
             }
-            return Ok(());
+            return done;
         }
         self.tape_rounds()
     }

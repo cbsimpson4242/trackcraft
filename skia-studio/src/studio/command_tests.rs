@@ -616,7 +616,17 @@ fn later(id: &str) -> bool {
         "patch.previous-mark",
         "patch.home",
     ];
+    // The audio device and its monitors.
+    let device = [
+        "go.audio",
+        "audio.dim",
+        "audio.mono",
+        "audio.second",
+        "audio.phones",
+        "file.export-live",
+    ];
     groups.iter().any(|g| id.starts_with(g))
+        || device.contains(&id)
         || ["edit.history", "file.new", "control.learn-last"].contains(&id)
         || canvas.contains(&id)
 }
@@ -1109,6 +1119,7 @@ fn heavy(id: &str) -> bool {
             | "file.export-parts"
             | "track.bounce"
             | "help.write-keys"
+            | "audio.measure"
             | "launcher.launch"
             | "launcher.record"
             | "launcher.record-take"
@@ -1340,7 +1351,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     for sheet in [
         Session, Engine, Master, Exchange, Project, Settings, Takes, Recording, Clip, Stretch,
         Midi, Detail, NoteFx, Launch, Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes,
-        TrackMidi,
+        TrackMidi, Wires,
     ] {
         let mut a = fresh()?;
         if sheet == Mappings {
@@ -1385,6 +1396,10 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             a.now.track = 1;
             a.refresh_tools(740.);
             look(&a);
+        }
+        if sheet == Wires {
+            // With a device that has something for every list.
+            wires::tests::every_face(&mut a, &mut look)?;
         }
         if sheet == Exchange {
             a.exchange.last = Some(Default::default());

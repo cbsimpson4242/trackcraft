@@ -438,6 +438,8 @@ impl Studio {
                 false,
             ),
             tool("Playing notes", "Octaves shown", s.octaves, false),
+            tool("Audio", "Audio device", key("go.audio"), false),
+            tool("Audio", "Monitors", "Open", false),
         ]
     }
     pub(super) fn settings_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -501,6 +503,8 @@ impl Studio {
             (_, "Piano panel") => return self.piano_panel(),
             (_, "Lowest key") => return self.piano_range(d, 0),
             (_, "Octaves shown") => return self.piano_range(0, d),
+            (_, "Audio device") => return self.open_audio(),
+            (_, "Monitors") => return self.open_monitors(),
             _ => anyhow::bail!("Control changed"),
         }
         let value = self.settings_tools().into_iter().nth(k);

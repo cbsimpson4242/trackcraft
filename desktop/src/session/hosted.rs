@@ -328,7 +328,7 @@ impl Session {
             t.lane.feed = Some(Feed { from, out });
             t.lane.folder = like.folder;
             t.lane.routing.output = match like.routing.output {
-                Output::Off => Output::Master,
+                Output::Off | Output::Port(_) => Output::Master,
                 output => output,
             };
             new.push(t);

@@ -2011,13 +2011,18 @@ impl Builder<'_> {
         }
         for (i, strip) in song.strips.iter().enumerate() {
             let (mut output, group) = resolve(strip.out);
+            let own = strip.extra.as_ref().map(|x| x.lane.routing.output);
+            let bus = song.exact.as_ref().and_then(|x| x.buses.get(&strip.key));
+            let own = own.or(bus.map(|b| b.output));
             if output == Output::Bus(s.routing.main) && s.routing.main != 0 {
                 // On the way to the master, which others have to be told.
-                let own = strip.extra.as_ref().map(|x| x.lane.routing.output);
-                let bus = song.exact.as_ref().and_then(|x| x.buses.get(&strip.key));
-                if own.or(bus.map(|b| b.output)) == Some(Output::Master) {
+                if own == Some(Output::Master) {
                     output = Output::Master;
                 }
+            }
+            if let (Output::Off, Some(port @ Output::Port(_))) = (output, own) {
+                // The format has no words for outputs of a device.
+                output = port;
             }
             let mut sends: Vec<routing::Send> = vec![];
             for &(to, level, pre) in &strip.sends {

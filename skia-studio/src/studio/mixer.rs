@@ -1075,6 +1075,7 @@ impl Studio {
                     self.inspect_step(Field::Output, d)
                 }
                 Lane::Folder(_, id) | Lane::Bus(id) => {
+                    self.ask_channels(false);
                     let s = &self.now.session;
                     let now = s.routing.bus(id).map_or(Output::Master, |b| b.output);
                     let next = self.next_output(s, now, d, Some(id))?;

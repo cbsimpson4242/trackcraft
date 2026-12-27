@@ -30,6 +30,8 @@ pub enum What {
     Bus(u16),
     /// Name of a knob of the project.
     Knob(usize),
+    /// Name of an input or an output of the audio device.
+    Port(bool, audio::io::Jack),
 }
 pub struct Entry {
     pub what: What,
@@ -162,6 +164,7 @@ impl Studio {
             What::SaveAs => self.save_named(text),
             What::Bus(id) => self.bus_name(*id, text),
             What::Knob(k) => self.sway_knob_name(*k, text),
+            What::Port(input, jack) => self.port_named(*input, *jack, text),
         }
     }
 

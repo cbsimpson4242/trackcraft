@@ -144,9 +144,13 @@ pub(super) struct Drain {
     at: u64,
 }
 impl Drain {
+    /// The number of the first frame, once there is one.
+    pub fn began(&self) -> Option<u64> {
+        Some(self.health.began.load(Relaxed)).filter(|b| *b < u64::MAX)
+    }
     /// Up to `most` frames that follow each other, or silence for missing ones.
     /// False if there are none yet.
-    fn take(&mut self, most: usize, out: &mut Vec<f32>) -> bool {
+    pub fn take(&mut self, most: usize, out: &mut Vec<f32>) -> bool {
         out.clear();
         // Looked at first: a hole is told before the frames after it.
         let have = self.rx.slots() / self.width;
@@ -497,6 +501,8 @@ impl Ear {
 /// neither, and changing that never interrupts it.
 pub struct Line {
     stream: Option<Stream>,
+    /// Its place on a shared device.
+    plug: Option<(io::rig::Plug, io::Rig)>,
     stats: Arc<Stats>,
     pub rate: u32,
     pub channels: usize,
@@ -518,6 +524,28 @@ impl Line {
         line.stream = Some(stream);
         Ok(line)
     }
+    /// Listen to all channels of a shared device, which has at least so many.
+    pub fn through(rig: &io::Rig, channels: usize) -> Result<Self> {
+        let shape = rig.input()?;
+        ensure!(
+            shape.channels >= channels.max(1),
+            "Input {channels} is not there. This device has {}",
+            shape.channels
+        );
+        let (mut line, ear) = Self::new(shape.rate, shape.channels);
+        line.plug = Some((rig.hear(ear)?, rig.clone()));
+        Ok(line)
+    }
+    /// The device frame at which the first one was heard here.
+    pub(super) fn zero(&self) -> Option<u64> {
+        self.stats.zero()
+    }
+    /// Take some channels out for something else than a recording.
+    pub(super) fn overhear(&mut self, picks: Vec<usize>, frames: usize) -> Result<Drain> {
+        let (pipe, drain) = Pipe::new(picks, frames);
+        self.swap(TAPE, Some(pipe))?;
+        Ok(drain)
+    }
     pub(super) fn new(rate: u32, channels: usize) -> (Self, Ear) {
         let (news, inbox) = RingBuffer::new(8);
         let (outbox, spent) = RingBuffer::new(8);
@@ -533,6 +561,7 @@ impl Line {
         };
         let line = Self {
             stream: None,
+            plug: None,
             stats,
             rate,
             channels,
@@ -587,6 +616,16 @@ impl Line {
         Some(frames as f64 + (ahead - behind) * self.rate as f64)
     }
 }
+impl Line {
+    /// Performance frame minus input frame, both at the rate of the timeline,
+    /// if a playback is on the same device.
+    fn beside(&self, clock: &performance::Clock) -> Option<f64> {
+        let (_, rig) = self.plug.as_ref()?;
+        let gap = rig.health().gap()?;
+        let heard = self.stats.zero()? as i64 + gap;
+        clock.beside(heard, self.rate)
+    }
+}
 impl Ear {
     fn build<T: SizedSample>(mut self, d: &Device, c: &StreamConfig) -> Result<Stream>
     where
@@ -609,29 +648,40 @@ impl Ear {
 /// Finds out which performance frame a frame of the input belongs to, from two
 /// clocks that know nothing of each other. The median of what they say drops
 /// the moments when a callback came late.
+///
+/// On one device there is nothing to find out: it numbers what it plays and
+/// what it hears, and takes of several inputs begin where they should to the
+/// frame.
 #[derive(Clone, Debug, Default)]
-pub struct Watch(Vec<f64>);
+pub struct Watch {
+    seen: Vec<f64>,
+    exact: Option<f64>,
+}
 impl Watch {
     /// Look at both clocks now, if both are running.
     pub fn look(&mut self, clock: &performance::Clock, line: &Line, now: Instant) {
+        if self.exact.is_none() {
+            self.exact = line.beside(clock);
+        }
         let fresh = |t: Instant| now.saturating_duration_since(t) < Duration::from_millis(250);
         let (Some((_, a)), Some((_, b))) = (clock.read(), line.stats.pulse.read()) else {
             return;
         };
-        if !fresh(a) || !fresh(b) || self.0.len() >= 4096 {
+        if !fresh(a) || !fresh(b) || self.seen.len() >= 4096 {
             return;
         }
         if let (Some(played), Some(heard)) = (clock.count_at(now), line.received_at(now)) {
-            self.0.push(played - heard * RATE as f64 / line.rate as f64);
+            self.seen
+                .push(played - heard * RATE as f64 / line.rate as f64);
         }
     }
     /// The performance frame that was heard when frame `began` of the input was
     /// played. Both devices tell their delay, and `offset` is what they do not
     /// know of.
     pub fn place(&self, line: &Line, output: f64, offset: i64, began: u64) -> Option<i64> {
-        let mut all = self.0.clone();
+        let mut all = self.seen.clone();
         all.sort_by(f64::total_cmp);
-        let gap = all.get(all.len() / 2)?;
+        let gap = self.exact.or_else(|| all.get(all.len() / 2).copied())?;
         let at = began as f64 * RATE as f64 / line.rate as f64 + gap;
         Some((at - line.latency() - output).round() as i64 - offset)
     }
@@ -729,6 +779,8 @@ pub struct Roll {
     pub taps: Vec<Tap>,
     /// Keep the notes that plug-ins send, from the first one on.
     pub notes: bool,
+    /// Keep what hardware devices give back, for exports.
+    pub print: Option<Arc<io::bay::Print>>,
 }
 
 #[cfg(test)]

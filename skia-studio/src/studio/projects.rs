@@ -315,6 +315,8 @@ impl Studio {
         next.tape.moved_on();
         next.desk = std::mem::take(&mut self.desk);
         self.engine.pass_on(&mut next.engine);
+        next.wires = std::mem::take(&mut self.wires);
+        next.wires.moved_on();
         next.desk.palette = None;
         next.desk.editor = None;
         next.panel.io = self.panel.io.clone();

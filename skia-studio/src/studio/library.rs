@@ -801,7 +801,7 @@ impl Studio {
                         .map(|c| c.start)
                         .min()
                         .unwrap_or(0);
-                    let p = Playback::configured(&s, start, false, &self.panel.io)
+                    let p = Playback::on(&self.rig(), &s, start, false, None, Default::default())
                         .context("Check the audio output")?;
                     self.library.preview = Some((p, start + RATE as u64 * PREVIEW));
                     self.status = format!("Previewing {name} • External plugins stay off");
