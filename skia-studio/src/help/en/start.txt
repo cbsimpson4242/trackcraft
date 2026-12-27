@@ -17,10 +17,10 @@ Three layouts share out the room. <view.arrange> shows the arrangement above a p
 
 # guide.sound-path
 title: The way of the sound
-see: page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export
+see: page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export, page.audio
 A track plays clips, and every clip holds audio or notes. Notes go through the [page.notefx|note effects] of the track first, then to its [page.instruments|instrument], which turns them into sound. Audio skips both.
 From there the sound runs through the devices of the track in the order in which they stand, from left to right. After the last one come the fader and the pan. Then it goes to its output: the master, or a [page.buses|bus] that collects several tracks. Sends branch off a copy for another bus, before or after the fader.
-The master is the last stop before the audio device and before an [page.export|export]. What you hear is what is exported, apart from the metronome and the signals that you only monitor.
+The master is the last stop before the audio device and before an [page.export|export]. What you hear is what is exported, apart from the metronome, the signals that you only monitor, and tracks that play to an [panel.track-ports|output of their own]. The levels of your [page.audio-monitors|speakers and headphones] come after all this.
 - Mute stops a track at its fader. Solo silences the others instead.
 - Delays that devices need for their work are made up for, so all tracks stay in step.
 - [page.modulation|Modulators] and [page.automation|automation] move settings along the way. They make no sound of their own.
@@ -59,6 +59,28 @@ This is one way from an empty project to a file. The order is up to you, and eve
 - Add an effect with <go.sound> and “Add or remove” under Chain.
 - Balance the tracks in the mixer with <view.mix>, then go back with <view.arrange>.
 - Save with <file.save>, and write an audio file with <file.export>.
+
+# guide.audio-hardware
+title: Connecting audio hardware
+see: page.audio, panel.track-ports, page.audio-hardware, device.HardwareFx, device.HardwareSynth, page.takes
+From a new audio device to a song that uses an effect outside of the computer. Take the steps that you need; each works by itself.
+## Choose the device
+Open the audio page with <go.audio>. Choose the “Output device” and the “Input device”, or a sound server under “Sound system”. Then choose the buffer: small if you play or sing along, larger if there are gaps in the sound. More in [page.audio-device|Audio device].
+## Name the ports
+Go on to the [page.audio-connectors|connectors] with “Page”. Play or speak into an input and watch which row moves. Right-click that row and type a name, such as Voice. Do the same on the other “Side” for the outputs. The names appear wherever a port can be chosen.
+## Record from an input
+Select a track that holds no notes and choose the port under “Records” in the [panel.inspector|inspector]. Arm the track with <record.arm> and press <transport.record>. Set “Heard” to hear yourself, and use headphones, so that the microphone does not pick up the speakers.
+## Send a track to an output
+Choose a port under “Output” in the inspector or on the strip in the mixer. The track then leaves the mix and plays there only, for example to a mixing desk or to somebody else’s headphones.
+## Measure the round trip
+Sound needs time to leave the computer and come back. Connect an output to an input with a cable, open the [page.audio-hardware|hardware part] of the audio page, choose both ports and press “Measure”. “Use as offset” then puts recordings where they belong.
+## Use an effect outside of the computer
+- Connect an output to the input of the effect, and its output to an input of the device.
+- Add a [device.HardwareFx|hardware effect] to a track or a bus with “Add or remove” on the [page.sound|Sound page].
+- Choose the two ports under “Send to” and “Return”.
+- Measure again, this time through the effect, with its sound set to pass unchanged. “Use as delay” gives the result to the device, and the track is in time again.
+- Export with <file.export-live>. The song plays once from start to end, as the effect cannot go faster.
+A synthesizer works the same way with a [device.HardwareSynth|hardware instrument], which sends it the notes of the track.
 
 # guide.help
 title: Using the help

@@ -180,10 +180,10 @@ The amount says how late every second step lands, and “Step” how large the s
 
 # page.takes
 title: Takes page
-see: page.recording, panel.take-lanes, page.stretch
+see: page.recording, panel.take-lanes, page.stretch, panel.track-ports, page.audio-connectors
 Recording from the inputs of the audio device: what each track records, punch points, and quick corrections of timing.
 Arm the tracks that should record, choose their input under “Records”, and press <transport.record>. If no track is armed, a new one is made. Punch points limit the recording to a part of the song: playback starts earlier, and only what lies between the points is kept.
-“Offset frames” moves new takes earlier if they still sound late although the delay of the devices is made up for.
+“Offset frames” moves new takes earlier if they still sound late although the delay of the devices is made up for. The [page.audio-hardware|audio page] measures how much is right.
 An anchor is a quick way to correct one late sound: set it on the sound, move the playhead, and use “Move anchor”.
 ! go.takes
 

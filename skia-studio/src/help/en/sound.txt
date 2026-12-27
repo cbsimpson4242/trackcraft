@@ -26,6 +26,7 @@ see: page.mixer, page.folders, page.devices, page.export
 A bus collects the sound of several tracks or other buses, treats it once, and passes it on. Use one to compress all drums together, or for a reverb that many tracks share.
 “New group” adds a bus and sends the output of the track there. “New return” adds a bus and gives the track a send to it, so that the track itself still goes to the master. A send before the fader keeps its level when the fader moves; one behind it follows the fader.
 “Key” under Sidechain lets another track drive the dynamics of this one, for example a bass drum that turns the bass down. There can be up to 32 buses, and every channel can have up to 16 sends. A bus cannot feed itself, not even by way of others, so such choices are left out.
+A track or a bus can also play straight to an [panel.track-ports|output of the audio device]. It is then no longer part of the master.
 ! go.routing
 
 # page.devices
@@ -197,6 +198,7 @@ see: page.ports, page.midi, page.recording, page.expression
 Where the notes of this track come from, and where they go. Usually a track hears every keyboard while it is selected. Here you can tie it to one port or channel.
 Under “Send notes to”, the track plays an instrument outside the computer: choose its port and channel, then the program and controllers for its sound. Choose the audio input on which the instrument comes back, and “Record return” prints it to a new track in real time.
 Such an instrument answers a little late. Enter by how much under “Late by”, and its notes are sent earlier by that time.
+To treat its sound with other devices of the track, use a [device.HardwareSynth|hardware instrument] instead.
 ! go.track-midi
 
 # panel.piano

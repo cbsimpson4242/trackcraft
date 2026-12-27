@@ -879,6 +879,29 @@ Separates loud parts of the spectrum from quiet ones, with a chain for each. Qui
 = Fall: How fast it returns to the quiet one.
 = Window
 
+# device.HardwareFx
+see: guide.audio-hardware, page.audio-hardware, device.HardwareSynth, page.audio-missing
+Sends the sound to an effect outside of the computer and takes back what it returns, as if the effect stood at this place in the chain.
+Choose the connectors with Send to and Return. Then measure the round trip on the [page.audio-hardware|audio page] and give it to the device as its delay. All other tracks wait for the detour, so everything stays in step. A fader that you move while the song plays is heard a little later for it.
+Without a return nothing comes back and only the untouched part of Mix is heard. The buffer of the audio device must not be large, as the sound has to be back in time. An export needs a pass in real time first, which <file.export-live> does.
+= Mix
+= Send: Level on the way out to the effect. Set it so that the input of the effect is neither quiet nor too loud.
+= Level: Level of what comes back. Lower it by as much as Send was raised.
+= Send to: Output of the audio device that the effect is connected to.
+= Return: Input of the audio device that the effect comes back on. None leaves the way back open.
+= Delay: How long the sound is on its way out and back, in samples. A measurement finds the right number.
+
+# device.HardwareSynth
+see: guide.audio-hardware, page.audio-hardware, device.HardwareFx, page.track-midi, page.ports
+Plays an instrument outside of the computer with the notes of the track and brings its sound back into the chain, where the devices behind it can treat it.
+Choose the MIDI port with “Notes to port” under Slots, then the channel and the input that the instrument is connected to. Without a port no notes are sent. The notes leave early, by the delay that is set, so that the sound arrives on time.
+Like any hardware it needs a pass in real time before an export.
+= Level: Loudness of the instrument as it comes back.
+= Layer: How much of the sound that arrives from the track or the devices before is laid under the instrument. At zero only the instrument is heard.
+= Return: Input of the audio device that the instrument is connected to.
+= Channel: MIDI channel that the notes are sent on. Set the instrument to the same one.
+= Delay: Time from a note being sent to its sound coming back, in samples. Raise it if the instrument sounds late against the other tracks.
+
 # device.Plugin
 title: Plug-in
 see: page.plugins, panel.plugin-approval, page.devices

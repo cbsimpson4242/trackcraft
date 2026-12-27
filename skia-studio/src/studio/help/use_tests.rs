@@ -162,6 +162,57 @@ fn the_panel_tells_about_whatever_has_the_focus() -> Result<()> {
             None,
         ),
         (
+            "the audio page",
+            |a| a.perform(index("go.audio-monitors")),
+            "page.audio-monitors",
+            None,
+        ),
+        (
+            "a control of the audio page",
+            |a| {
+                a.show_control(Sheet::Wires, "Round trip", "Use as offset")
+                    .map(|_| ())
+            },
+            "page.audio-hardware",
+            Some("audio-page.round-trip.use-as-offset"),
+        ),
+        (
+            "a control that every part of the audio page has",
+            |a| a.show_control(Sheet::Wires, "Audio", "Page").map(|_| ()),
+            "page.audio",
+            Some("audio-page.audio.page"),
+        ),
+        (
+            "a setting of a hardware effect",
+            |a| {
+                let p = &mut a.now.session.tracks[0].lane.sound;
+                p.enabled = true;
+                p.insert(None, Module::new(Sounds::HardwareFx))?;
+                let mine = |i: &usize| p.module(*i).is_some_and(|m| m.kind == Sounds::HardwareFx);
+                let at = (0..p.len()).find(mine).unwrap();
+                a.open_device(at)?;
+                a.show_control(Sheet::Sound, device::GROUP, "Return")
+                    .map(|_| ())
+            },
+            "device.HardwareFx",
+            Some("/Return"),
+        ),
+        (
+            "the output of a track in the inspector",
+            |a| {
+                a.perform(index("view.inspect"))?;
+                see(a);
+                let rows = &a.inspector.rows;
+                let at = rows
+                    .iter()
+                    .position(|r| r.field == inspector::Field::Output);
+                a.inspector.at = at.context("no output")?;
+                Ok(())
+            },
+            "panel.track-ports",
+            None,
+        ),
+        (
             "a note effect",
             |a| {
                 a.show_control(Sheet::NoteFx, "Chain", "Add or remove")
@@ -364,6 +415,7 @@ fn no_spot_on_any_page_is_without_a_topic() -> Result<()> {
         look_at(&mut a);
     }
     for id in [
+        "go.audio-device",
         "view.inspect",
         "view.mix",
         "help.shortcuts",
@@ -782,6 +834,28 @@ fn show_me_goes_to_the_thing_and_changes_nothing() -> Result<()> {
     let tool = a.panel.focus.context("no focus")?;
     assert_eq!(a.panel.tools[tool].label, "Add or remove");
     assert!(a.status.contains("Reverb"), "{}", a.status);
+    // The part of a page that has the control, and the page a topic is about.
+    for (id, group, label) in [
+        ("page.audio-device", "Device", "Buffer size"),
+        ("page.audio-monitors", "For all", "Dim by"),
+        ("page.audio-connectors", "Connector", "Width"),
+        ("page.audio-hardware", "Test signal", "Comes back on"),
+        ("page.audio-missing", "Audio", "Missing"),
+    ] {
+        let c = controls::find(Sheet::Wires, group, label).context(label)?;
+        a.help_open(Place::row(id, c.id()));
+        keys(&mut a, "Ctrl+Enter")?;
+        let tool = a.panel.focus.context("no focus")?;
+        assert_eq!(a.panel.tools[tool].label, label);
+        assert_eq!(a.desk.help.mark, Some(Tool(tool)), "{id}");
+        assert_eq!(pages::of_face(a.wires_face()), id);
+        a.help_open(Place::topic(id));
+        a.open_settings()?;
+        keys(&mut a, "Ctrl+Enter")?;
+        assert_eq!(a.sheet(), Some(Sheet::Wires), "{id}");
+        assert_eq!(pages::of_face(a.wires_face()), id);
+    }
+    assert!(!a.dirty() && steps(&a) == 0);
     // An action: the palette has it ready.
     keys(&mut a, "Ctrl+Shift+K")?;
     a.type_text("write key list")?;
@@ -1095,6 +1169,16 @@ fn notes_know_the_value_and_keep_quiet_when_they_should() -> Result<()> {
     assert!(note(&mut a, SIZES[0]).is_some(), "nothing was drawn");
     // The value has the unit of its scale.
     assert!(a.value_of(Volume(0)).unwrap().contains("dB"));
+    // So does a monitor control, and its key stands beside it.
+    a.perform(index("go.audio-monitors"))?;
+    see(&mut a);
+    let at = a.control(Sheet::Wires, "For all", "Dim by");
+    let dim = Tool(at.context("no dim")?);
+    point(&mut a, dim);
+    assert_eq!(shown(&mut a), Some(dim));
+    assert_eq!(a.value_of(dim).as_deref(), Some("-20 dB"));
+    a.show_control(Sheet::Session, "Timeline", "Tempo")?;
+    a.motion(1., 1.);
     // Any key ends it, and it does not hurry back.
     keys(&mut a, "Down")?;
     assert!(a.desk.help.hint.shown.is_none());

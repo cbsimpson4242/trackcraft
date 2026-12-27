@@ -200,7 +200,7 @@ impl Studio {
             return self.help_of(Tab(Page::Devices));
         }
         match self.layers_below().first() {
-            Some(Context::Global) | None => self.help_page(),
+            Some(Context::Global | Context::Sheet(_)) | None => self.help_page(),
             Some(c) => Place::topic(pages::of_context(*c)),
         }
     }
