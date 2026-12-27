@@ -869,6 +869,213 @@ fn keys_that_are_played_are_heard_on_the_cue() -> Result<()> {
     Ok(())
 }
 
+/// Something to hear before it is chosen, which stands still.
+fn sample(level: f32) -> impl FnOnce() -> Result<preview::Show> + Send {
+    move || {
+        Ok(preview::Show {
+            session: song(vec![track("Sample", 24_000, |_| level)]),
+            from: 0,
+            frames: 24_000,
+        })
+    }
+}
+fn sounds(b: &preview::Booth) {
+    let begun = Instant::now();
+    while b.phase() != preview::Phase::Sounding {
+        assert!(begun.elapsed() < Duration::from_secs(20), "{:?}", b.phase());
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+/// The user's choice, and the outputs and the sound that it means for a
+/// preview of 0.25 on the left and -0.125 on the right.
+fn choices() -> Vec<(&'static str, Section, u8, Frame)> {
+    let db = |x: f32| 10f32.powf(x / 20.);
+    let plain = [0.25, -0.125];
+    let mut s = Section::default();
+    s.second.jack = Pair(2);
+    s.phones.jack = Pair(4);
+    let mut all = vec![("with the master", s, 0, plain)];
+    let on = |jack| Section {
+        cue: Some(jack),
+        ..s
+    };
+    all.push(("main speakers", on(Pair(0)), 0, plain));
+    // These are off, so the mix is not heard there, but previews are.
+    all.push(("second speakers", on(Pair(2)), 2, plain));
+    all.push(("headphones", on(Pair(4)), 4, plain));
+    all.push(("other outputs", on(Pair(6)), 6, plain));
+    let mut s = on(Pair(2));
+    s.second.dim = true;
+    // What is set for another place says nothing here.
+    s.main.mono = true;
+    let dim = plain.map(|x| x * db(-20.));
+    all.push(("second speakers, dim", s, 2, dim));
+    let mut s = on(Pair(4));
+    (s.phones.mono, s.phones.level, s.main.dim) = (true, -6., true);
+    all.push(("headphones, mono", s, 4, [0.0625 * db(-6.); 2]));
+    let mut s = on(Pair(0));
+    (s.main.dim, s.main.mono) = (true, true);
+    all.push(("main speakers, both", s, 0, [0.0625 * db(-20.); 2]));
+    s.cue = None;
+    all.push(("with the master, both", s, 0, [0.0625 * db(-20.); 2]));
+    all
+}
+
+#[test]
+fn previews_are_heard_where_the_user_wants_them() -> Result<()> {
+    let near = |a: Frame, b: Frame| (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5;
+    // The song leaves the outputs silent, so that only the preview is left.
+    let still = song(vec![track("Still", 48_000, |_| 0.)]);
+    for playing in [false, true] {
+        for (what, section, first, want) in choices() {
+            let d = taped(8, 0, 256);
+            let rig = d.rig();
+            rig.wire(section);
+            let mut alone = None;
+            let mut p = None;
+            let booth = match playing {
+                true => &mut p.insert(play(&rig, &still)?).preview,
+                false => alone.insert(preview::Booth::through(&rig)?),
+            };
+            booth.hear(sample(0.25), None);
+            sounds(booth);
+            d.run(1_024);
+            for c in [0, 2, 4, 6] {
+                let heard = pair(&d, c);
+                match c == usize::from(first) {
+                    true => assert!(near(heard[1_000], want), "{what}: {:?}", heard[1_000]),
+                    false => assert!(quiet(&heard), "{what}, but also on {c}"),
+                }
+            }
+            assert_eq!(d.bench().allocated, 0, "{what}");
+        }
+    }
+    // The choice counts at once, also for what sounds already.
+    let d = taped(8, 0, 256);
+    let rig = d.rig();
+    let mut booth = preview::Booth::through(&rig)?;
+    booth.hear(sample(0.25), None);
+    sounds(&booth);
+    d.run(512);
+    rig.wire(Section {
+        cue: Some(Pair(6)),
+        ..Section::default()
+    });
+    d.run(1_024);
+    assert!(near(pair(&d, 6)[1_500], [0.25, -0.125]));
+    assert_eq!(pair(&d, 0)[1_500], [0.; 2]);
+    // It says so when the device goes away.
+    assert!(!booth.lost());
+    d.bench().gone = true;
+    d.fail();
+    rig.tick();
+    assert!(booth.lost());
+    assert!(matches!(booth.phase(), preview::Phase::Failed(_)));
+    Ok(())
+}
+
+#[test]
+fn a_preview_begins_on_a_beat_of_a_song_on_a_shared_device() -> Result<()> {
+    let s = song(vec![track("Still", 96_000, |_| 0.)]);
+    let d = taped(4, 0, 128);
+    let rig = d.rig();
+    rig.wire(Section {
+        cue: Some(Pair(2)),
+        ..Section::default()
+    });
+    // Whoever was there before does not matter for the count.
+    let before = preview::Booth::through(&rig)?;
+    d.run(1_280);
+    let mut p = play(&rig, &s)?;
+    d.run(1_024);
+    let clock = p.clock();
+    p.preview.hear(sample(0.25), Some(clock));
+    sounds(&p.preview);
+    d.run(48_000);
+    let heard = &pair(&d, 2)[zero(&p)..];
+    let beat = RATE as usize * 60 / s.bpm as usize;
+    assert!(quiet(&heard[..beat]), "too early");
+    assert!((heard[beat][0] - 0.25).abs() < 1e-3, "{:?}", heard[beat]);
+    assert_eq!(d.bench().allocated, 0);
+    drop(before);
+    Ok(())
+}
+
+#[test]
+fn previews_reach_no_recording_no_export_and_no_pass() -> Result<()> {
+    let s = song(vec![track("A", 48_000, |n| noise(n as usize) / 2.)]);
+    let clean = mix(&s)?;
+    let d = taped(8, 2, 128);
+    let rig = d.rig();
+    let dir = tempdir()?;
+    let keep = takes::Keep {
+        dir: dir.path().into(),
+        depth: takes::Depth::Float,
+    };
+    let (tap, mut reel) = takes::Tap::new(&s, Input::Master, &keep, "Master")?;
+    let roll = takes::Roll {
+        taps: vec![tap],
+        ..Default::default()
+    };
+    // Heard together with the master, which is the worst case.
+    let mut p = Playback::on(&rig, &s, 0, false, None, roll)?;
+    p.preview.hear(sample(0.25), None);
+    sounds(&p.preview);
+    d.run(10_000);
+    let from = zero(&p);
+    let added = pair(&d, 0)[from + 1_000][0] - clean[1_000][0];
+    assert!((added - 0.25).abs() < 1e-3, "it sounds: {added}");
+    // An export while it sounds, and the samples of the recording.
+    assert_eq!(mix(&s)?, clean);
+    d.run(30_000);
+    drop(p);
+    reel.stop()?;
+    let kept = tape(&reel.files[0])?;
+    assert!(kept.len() >= 38_000);
+    assert_eq!(kept[..38_000], clean[..38_000]);
+
+    // What a pass in real time keeps is what the hardware has got and nothing
+    // else. The preview has outputs of its own beside it.
+    let pass = |hear: bool| -> Result<Vec<Frame>> {
+        let mut s = s.clone();
+        s.tracks[0].lane.sound = effect(Pair(2), Pair(2), 500);
+        let d = taped(8, 4, 256);
+        d.bench().cable = Some(500);
+        let rig = d.rig();
+        rig.wire(Section {
+            cue: Some(Pair(6)),
+            ..Section::default()
+        });
+        let print = Arc::new(Print::new(&s, dir.path())?);
+        let roll = takes::Roll {
+            print: Some(print.clone()),
+            ..Default::default()
+        };
+        let mut p = Playback::on(&rig, &s, 0, false, None, roll)?;
+        if hear {
+            p.preview.hear(sample(0.25), None);
+            sounds(&p.preview);
+        }
+        while !p.done() {
+            d.run(256);
+        }
+        p.stop()?;
+        assert_eq!(quiet(&pair(&d, 6)), !hear);
+        let out = dir.path().join(format!("{hear}.wav"));
+        let options = mastering::Options::default();
+        bay::printed(Some(print), || {
+            mastering::render(&s, &out, options, &Default::default())
+        })?;
+        let mut file = hound::WavReader::open(&out)?;
+        let all: Vec<f32> = file.samples::<f32>().collect::<Result<_, _>>()?;
+        Ok(all.as_chunks::<2>().0.to_vec())
+    };
+    let (without, with) = (pass(false)?, pass(true)?);
+    assert!(!quiet(&without));
+    assert_eq!(without, with);
+    Ok(())
+}
+
 #[test]
 fn stems_of_direct_outputs_have_a_folder_of_their_own() -> Result<()> {
     let a = track("A", 5_000, |n| noise(n as usize));

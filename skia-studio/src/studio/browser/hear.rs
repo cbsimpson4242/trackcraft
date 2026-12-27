@@ -23,7 +23,7 @@ const MOST: u64 = RATE as u64 * 60;
 const BARS: u64 = 4;
 /// What rings on after the last note.
 const TAIL: u64 = RATE as u64 * 2;
-/// An output of its own is given back after so long.
+/// Its place on the device is given back after so long.
 const IDLE: Duration = Duration::from_secs(8);
 
 #[derive(Default)]
@@ -350,6 +350,8 @@ impl Studio {
         make: impl FnOnce() -> Result<Show> + Send + 'static,
     ) -> Result<()> {
         self.hear_stop();
+        // What hardware gives back is being kept, and it may hear all of this.
+        ensure!(!self.passing(), "Wait for the real-time pass to end");
         let level = f32::from(self.prefs.set.browser.level) / 100.;
         let h = &mut self.browser.hear;
         h.name = name;
@@ -370,10 +372,12 @@ impl Studio {
         }
         #[cfg(not(test))]
         {
-            if h.booth.is_none() {
-                let booth = Booth::open(&self.panel.io);
-                h.booth = Some(booth.context("Check the audio output")?);
+            let old = self.browser.hear.booth.as_ref();
+            if old.is_none_or(Booth::lost) {
+                let booth = Booth::through(&self.rig());
+                self.browser.hear.booth = Some(booth.context("Check the audio output")?);
             }
+            let h = &mut self.browser.hear;
             let booth = h.booth.as_mut().context("Check the audio output")?;
             booth.level(level);
             booth.hear(make, None);
@@ -392,6 +396,11 @@ impl Studio {
             b.stop();
         }
         self.browser.hear.phase = Phase::Idle;
+    }
+    /// Leave the device to something else.
+    pub(in crate::studio) fn hear_leave(&mut self) {
+        self.hear_stop();
+        self.browser.hear.booth = None;
     }
     pub(in crate::studio) fn hear_level(&mut self) {
         let level = f32::from(self.prefs.set.browser.level) / 100.;

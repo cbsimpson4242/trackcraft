@@ -543,6 +543,10 @@ impl Studio {
             false => Ok(None),
         }
     }
+    /// The song plays for what hardware gives back.
+    pub(super) fn passing(&self) -> bool {
+        self.wires.pass.is_some()
+    }
     /// Why no pass in real time can begin.
     pub(super) fn unwired(&self) -> Option<&'static str> {
         if self.busy() {
@@ -601,6 +605,7 @@ impl Studio {
             ..Default::default()
         };
         self.midi.idle_cue = None;
+        self.hear_leave();
         let play = Playback::on(&self.rig(), &s, 0, false, None, roll);
         self.play = Some(play.context("The real-time pass cannot start")?);
         self.wires.print = None;

@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 pub enum Feed {
     /// The mix. Always the first strand.
     Master,
-    /// Heard ahead of the mix: the keyboard preview now, and any cue bus. A
-    /// bus that wants to be there adds this strand and fills it in
+    /// Heard ahead of the mix: notes that are played by hand, what the browser
+    /// lets hear, and any cue bus. A bus that wants to be there adds this strand and fills it in
     /// `desk::Strands::gather`; `Section::cue` says where it is heard.
     Cue,
     /// Tracks and buses that play to a connector.
@@ -210,7 +210,15 @@ pub fn ways(section: &Section, feeds: &[Feed], channels: usize) -> Vec<Way> {
         match *feed {
             Feed::Master => at_master(&mut add, i, 0),
             Feed::Cue => match section.cue.filter(|j| j.there(channels)) {
-                Some(jack) => add(i, jack, 1., false, 10),
+                Some(jack) => {
+                    // On speakers or headphones it is as loud as they are set,
+                    // also while the mix is not heard there.
+                    let all = [main, section.second, section.phones];
+                    let place = all.into_iter().find(|m| m.jack == jack);
+                    let place = place.map(|m| Monitor { on: true, ..m });
+                    let gain = place.map_or(1., |m| m.gain(section.dim));
+                    add(i, jack, gain, place.is_some_and(|m| m.mono), 10);
+                }
                 None => add(i, master, main.gain(section.dim), main.mono, 10),
             },
             Feed::Port(jack) if jack.there(channels) => add(i, jack, 1., false, 20),

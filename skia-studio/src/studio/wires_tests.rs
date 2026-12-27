@@ -578,3 +578,116 @@ fn the_transport_of_the_server_is_followed_and_led() -> Result<()> {
     assert!(a.play.is_none());
     Ok(())
 }
+
+/// What is tried in the browser is heard where "Preview on" says.
+#[test]
+fn a_preview_plays_on_the_chosen_output_and_never_into_a_pass() -> Result<()> {
+    let d = Double::new(8, 4);
+    d.bench().tape = Some(vec![]);
+    let level = |n: usize| noise(n) / 4.;
+    let mut wet = track("Vox", 90_000, |n| noise(n + 9) / 4.);
+    wet.lane.sound = effect(Jack::Pair(2), Jack::Pair(2), 400.);
+    wet.lane.mute = true;
+    let mut a = desk(d, vec![track("A", 900_000, level), wet])?;
+    let loud = |a: &Desk, c: usize, last: usize| {
+        let t = a.tape(c);
+        t[t.len() - last..].iter().any(|x| *x != 0.)
+    };
+    a.app.open_monitors()?;
+    a.press("For all", "Preview on", -1)?;
+    let on = a.section().cue.context("still the main output")?;
+    assert_ne!(on, Jack::Pair(0));
+    a.app.start_playing()?;
+    a.run(4_000)?;
+    assert!(!loud(&a, on.first(), 2_000));
+    a.app.hear_track(audio::automation::Owner::Track(0))?;
+    let until = Instant::now() + Duration::from_secs(30);
+    while !loud(&a, on.first(), 1_000) {
+        assert!(Instant::now() < until, "never heard: {}", a.status);
+        // A thread makes it, and then it waits for a beat.
+        std::thread::sleep(Duration::from_millis(5));
+        a.run(1_024)?;
+    }
+    assert!(has(&a.tape(0), level, 4_000), "the song is as it was");
+    a.app.pause()?;
+
+    // What hardware gives back is kept, so nothing else is sent meanwhile.
+    a.app.now.session.tracks[1].lane.mute = false;
+    a.app.export_live()?;
+    assert!(a.app.passing());
+    let e = a.app.hear_track(audio::automation::Owner::Track(0));
+    assert!(e.unwrap_err().to_string().contains("real-time pass"));
+    a.app.pause()?;
+    a.app.tick()?;
+    assert!(!a.app.passing());
+    a.app.hear_track(audio::automation::Owner::Track(0))?;
+    Ok(())
+}
+/// By the browser and the forms, as a user does it.
+#[test]
+fn a_preset_of_hardware_takes_the_names_of_ports_along() -> Result<()> {
+    use browser::tests::{begin, search, settle};
+    let mut t = track("Vox", 48_000, noise);
+    t.lane.sound = effect(Jack::Pair(4), Jack::Pair(2), 321.);
+    let mut a = desk(Double::new(8, 8), vec![t, track("B", 48_000, noise)])?;
+    let dir = tempfile::tempdir()?;
+    begin(&mut a.app, dir.path());
+    // Every copy of it on the second track. A new one comes first or last.
+    let values = |a: &Desk| {
+        let all = a.now.session.tracks[1].lane.sound.modules.iter();
+        let mut all: Vec<[f32; 3]> = all
+            .map(|m| {
+                ["Send to", "Return", "Delay"].map(|name| {
+                    let at = m.kind.specs().iter().position(|s| s.name == name);
+                    m.params[at.unwrap()]
+                })
+            })
+            .collect();
+        all.sort_by(|x, y| x[0].total_cmp(&y[0]));
+        all
+    };
+    // Its return has no name, so nothing is said of it.
+    let to = |j| [Jack::code(j), Jack::code(None), 321.];
+    let (four, six) = (to(Some(Jack::Pair(4))), to(Some(Jack::Pair(6))));
+    a.app.port_named(false, Jack::Pair(4), "To the plate")?;
+    a.app.now.track = 0;
+    a.app.show_track(0)?;
+    a.app.open_device(0)?;
+    a.app.refresh_tools(900.);
+    a.app.device_save(false)?;
+    a.app.type_text("Old plate")?;
+    crate::studio::shell_tests::key(&mut a.app, "Enter")?;
+    settle(&mut a.app)?;
+    let file = dir
+        .path()
+        .join("data/trackcraft/library/Sound device/Old plate.tcpreset");
+    let text = String::from_utf8_lossy(&std::fs::read(file)?).into_owned();
+    assert!(text.contains("To the plate"));
+    let load = |a: &mut Desk| -> Result<(usize, String)> {
+        a.app.now.track = 1;
+        a.app.browser_panel()?;
+        search(&mut a.app, "Old plate")?;
+        crate::studio::shell_tests::key(&mut a.app, "Enter")?;
+        settle(&mut a.app)?;
+        let told = a.app.status.clone();
+        a.app.browser_close()?;
+        Ok((a.now.session.tracks[1].lane.sound.modules.len(), told))
+    };
+    let (n, told) = load(&mut a)?;
+    assert!(n == 1 && !told.contains("Left out"), "{told}");
+    assert_eq!(values(&a), [four]);
+    // On a device where another port is called that, it is the other one.
+    a.app.port_named(false, Jack::Pair(4), "")?;
+    a.app.port_named(false, Jack::Pair(6), "to the plate")?;
+    assert_eq!(load(&mut a)?.0, 2);
+    assert_eq!(values(&a), [four, six]);
+    // And without any, it is open.
+    a.app.port_named(false, Jack::Pair(6), "")?;
+    let (n, told) = load(&mut a)?;
+    assert!(
+        n == 3 && told.contains("Left out: the output To the plate"),
+        "{told}"
+    );
+    assert_eq!(values(&a), [to(None), four, six]);
+    Ok(())
+}

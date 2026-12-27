@@ -110,7 +110,7 @@ pub(in crate::audio) struct Player {
     speaker: Speaker,
     /// Strands side by side in its queue.
     width: usize,
-    /// The strand that the keyboard preview joins.
+    /// The strand that notes played by hand and previews join.
     cue: usize,
     routes: Vec<Route>,
     /// Tells hardware returns where silence took the place of the queue.
@@ -139,6 +139,12 @@ impl Player {
         if let Some(k) = &mut self.speaker.keys {
             k.drain();
         }
+        // A preview begins on a beat of the song, so it counts the frames that
+        // the queue has given.
+        let total = stats.frames.load(Relaxed);
+        if let Some(g) = &mut self.speaker.guest {
+            g.drain(total);
+        }
         let mut strands = [[0f32; 2]; STRANDS];
         let mut n = 0;
         let mut peak = 0f32;
@@ -149,6 +155,7 @@ impl Player {
         };
         for frame in out.chunks_exact_mut(channels) {
             strands[..=width].fill([0.; 2]);
+            let now = total + n as u64;
             if ready > 0 {
                 ready -= 1;
                 if self.speaker.convert.is_some() {
@@ -163,10 +170,11 @@ impl Player {
                     n += 1;
                 }
             }
-            let cue = self.speaker.keys.as_mut().map(|k| k.frame());
-            if let Some(cue) = cue {
+            let keys = self.speaker.keys.as_mut().map(|k| k.frame());
+            let guest = self.speaker.guest.as_mut().map(|g| g.frame(now));
+            for own in keys.into_iter().chain(guest) {
                 let s = &mut strands[self.cue];
-                *s = [s[0] + cue[0], s[1] + cue[1]];
+                *s = [s[0] + own[0], s[1] + own[1]];
             }
             let [l, r] = strands[0];
             peak = peak.max(l.abs()).max(r.abs());

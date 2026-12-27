@@ -4,11 +4,12 @@
 //! What is heard is a small session of its own, mixed on a thread of its own.
 //! It reaches the ears in one place only: [`Port::frame`], which the output
 //! callback adds to what it plays. No mix knows of it, so it is in no export,
-//! no stem and no take. An output that is only for cues takes over by giving
-//! the port to another callback.
+//! no stem and no take. On the shared device it joins the strand of
+//! `io::Feed::Cue`, so it is heard where the user wants previews, with the
+//! level, dim and mono of the speakers or headphones there.
 //!
 //! While the song plays the port is a part of its output, so that a preview can
-//! begin exactly on a beat. Otherwise it has an output of its own.
+//! begin exactly on a beat. Otherwise it has a place of its own on the device.
 #![cfg_attr(not(test), allow(dead_code))] // Classic has no previews.
 use super::{deck::after_lap, performance::Clock, *};
 use session::launcher::Quantum;
@@ -136,9 +137,8 @@ pub struct Booth {
     spent: Consumer<Box<Guest>>,
     level: Arc<AtomicU32>,
     now: Option<Act>,
-    failed: Arc<AtomicBool>,
-    /// None while it belongs to the output of a song.
-    stream: Option<Stream>,
+    /// Its place on the device. None while it belongs to the output of a song.
+    plug: Option<(io::rig::Plug, Arc<Stats>)>,
 }
 impl Booth {
     pub(super) fn pair(rate: u32) -> (Self, Port) {
@@ -151,8 +151,7 @@ impl Booth {
             spent: freed,
             level: level.clone(),
             now: None,
-            failed: Default::default(),
-            stream: None,
+            plug: None,
         };
         let port = Port {
             door,
@@ -163,40 +162,16 @@ impl Booth {
         };
         (booth, port)
     }
-    /// With an output of its own.
-    pub fn open(config: &AudioConfig) -> Result<Self> {
-        let (d, c, format) = device(false, config)?;
-        let (mut booth, port) = Self::pair(c.sample_rate.0);
-        fn build<T: SizedSample + FromSample<f32>>(
-            d: &Device,
-            c: &StreamConfig,
-            mut port: Port,
-            failed: Arc<AtomicBool>,
-        ) -> Result<Stream> {
-            let mut at = 0;
-            Ok(d.build_output_stream(
-                c,
-                move |data: &mut [T], _| {
-                    port.drain(at);
-                    for pair in data.chunks_exact_mut(2) {
-                        for (x, y) in pair.iter_mut().zip(port.frame(at)) {
-                            *x = T::from_sample(y.clamp(-1., 1.));
-                        }
-                        at += 1;
-                    }
-                },
-                move |_| failed.store(true, Relaxed),
-                None,
-            )?)
-        }
-        let failed = booth.failed.clone();
-        let stream = match format {
-            SampleFormat::F32 => build::<f32>(&d, &c, port, failed),
-            SampleFormat::I16 => build::<i16>(&d, &c, port, failed),
-            _ => build::<i32>(&d, &c, port, failed),
-        }?;
-        stream.play()?;
-        booth.stream = Some(stream);
+    /// On a shared device, while no song plays.
+    pub fn through(rig: &io::Rig) -> Result<Self> {
+        let (mut booth, port) = Self::pair(rig.output()?.rate);
+        // Nothing comes out of the queue, only the preview is heard.
+        let (_, rx) = RingBuffer::new(1);
+        let mut speaker = Speaker::new(rx, Default::default());
+        speaker.guest = Some(port);
+        let stats = speaker.stats.clone();
+        let plug = rig.play(speaker, vec![io::Feed::Cue], false, vec![])?;
+        booth.plug = Some((plug, stats));
         Ok(booth)
     }
     /// Up to 2, which is 6 dB more.
@@ -265,7 +240,7 @@ impl Booth {
         let Some(act) = &self.now else {
             return Phase::Idle;
         };
-        if self.failed.load(Relaxed) {
+        if self.lost() {
             return Phase::Failed("The audio output was interrupted".into());
         }
         let phase = act.phase.lock().map(|p| p.clone()).unwrap_or_default();
@@ -274,14 +249,15 @@ impl Booth {
             false => phase,
         }
     }
+    /// The device that it had a place on is gone.
+    pub fn lost(&self) -> bool {
+        let lost = |p: &(io::rig::Plug, Arc<Stats>)| p.1.failed.load(Relaxed);
+        self.plug.as_ref().is_some_and(lost)
+    }
     /// How much of it was heard, in seconds.
     pub fn heard(&self) -> f64 {
         let act = self.now.as_ref();
         act.map_or(0., |a| a.heard.load(Relaxed) as f64 / f64::from(self.rate))
-    }
-    /// It has an output of its own.
-    pub fn alone(&self) -> bool {
-        self.stream.is_some()
     }
 }
 impl Drop for Booth {
