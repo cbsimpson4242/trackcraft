@@ -294,3 +294,37 @@ fn takes_hear_the_letters_like_any_keyboard() -> Result<()> {
     assert!(!a.playing.holding());
     Ok(())
 }
+
+/// The rule for every page: while letters play notes, all of them do, with and
+/// without Shift, and so do the two keys beside L. Digits, all other signs and
+/// whatever has Ctrl or Alt keep their meaning.
+#[test]
+fn letters_belong_to_the_piano_and_all_other_keys_to_the_page() -> Result<()> {
+    use crate::studio::keymap::{ALT, CTRL};
+    use sdl2::keyboard::Keycode;
+    let mut a = Studio::new(None)?;
+    a.piano_toggle()?;
+    let (mut taken, mut left) = (0, 0);
+    for c in &commands::registry().list {
+        for k in &c.defaults {
+            // By name, as nothing knows a layout without a window.
+            let Some(code) = S::from_name(&k.key.name()) else {
+                continue;
+            };
+            let held = k.mods & (CTRL | ALT) != 0;
+            let name = k.key.into_i32();
+            let letter = (Keycode::A.into_i32()..=Keycode::Z.into_i32()).contains(&name)
+                || [Keycode::Semicolon, Keycode::Quote].contains(&k.key);
+            if k.key == Keycode::Escape {
+                continue;
+            }
+            let took = a.piano_key(Some(code), true, false, held);
+            a.piano_key(Some(code), false, false, held);
+            assert_eq!(took, letter && !held, "{k} of {}", c.id);
+            taken += usize::from(took);
+            left += usize::from(!took);
+        }
+    }
+    assert!(taken > 100 && left > 300, "{taken} {left}");
+    Ok(())
+}

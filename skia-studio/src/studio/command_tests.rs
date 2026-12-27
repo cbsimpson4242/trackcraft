@@ -987,6 +987,18 @@ fn no_page_takes_a_key_of_its_modulators() {
         Context::ZoneMap,
         Context::Sample,
         Context::Drawn,
+        Context::Sheet(Sheet::NoteFx),
+        Context::Sheet(Sheet::Instrument),
+        Context::Sheet(Sheet::Detail),
+        Context::Sheet(Sheet::Midi),
+        Context::Sheet(Sheet::Remotes),
+        Context::Sheet(Sheet::TrackMidi),
+        Context::Sheet(Sheet::Mix),
+        Context::Sheet(Sheet::Buses),
+        Context::Sheet(Sheet::Sound),
+        Context::Sheet(Sheet::Hosted),
+        Context::Sheet(Sheet::Patch),
+        Context::Sheet(Sheet::Modulators),
     ] {
         for (a, b) in of(page).flat_map(|a| of(Context::Modulators).map(move |b| (a, b))) {
             let mut keys = a.defaults.iter().filter(|k| b.defaults.contains(k));

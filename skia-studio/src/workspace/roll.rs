@@ -240,6 +240,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     rows(d, roll, &f, c, drums, root);
     notetools::ghosts(d, v, &f);
     notes(d, roll, &f, c, drums);
+    notetools::key_names(d, roll, &f);
     notetools::plans(d, roll, &f, c);
     velocities(d, roll, &f, lane, c, v.playing);
     if let Some(a) = release {

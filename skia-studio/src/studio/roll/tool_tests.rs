@@ -947,3 +947,28 @@ fn every_tool_has_a_row_and_says_what_it_does() {
     r.desk_walk(Act::Page, -1);
     assert_eq!(r.tools.page, desk::PAGES.len() - 1);
 }
+/// Pads lie below the keys that an empty track opens at. The view stays with
+/// them, and with the keys once the pads are gone.
+#[test]
+fn folded_rows_are_found_again_when_they_unfold() {
+    let mut r = roll(&[], 1);
+    r.tools.pads = (36..40).map(|k| (k, "Pad".into())).collect();
+    r.load((9, 7), vec![], BAR);
+    assert_eq!(r.rows.all(), [36, 37, 38, 39]);
+    r.tools.pads.clear();
+    r.refold();
+    assert_eq!(r.rows.count(), 128);
+    assert!((36. ..40.).contains(&r.middle), "{}", r.middle);
+    // What is shown of the chosen notes lies in the view, folded or not.
+    let mut r = roll(&[(0, 40, 240, 90), (240, 90, 240, 90)], 1);
+    tap(&mut r, Act::Fold, 1);
+    tap(&mut r, Act::Fold, 1);
+    assert_eq!(r.rows.all(), [40, 90]);
+    pick(&mut r, &[0, 1]);
+    r.show_picked(GRID);
+    let f = r.frame(GRID);
+    for key in [40, 90] {
+        let y = f.y(key) + f.row / 2.;
+        assert!((GRID.y..GRID.y + GRID.h).contains(&y), "{key} at {y}");
+    }
+}

@@ -1035,3 +1035,135 @@ fn takes_go_into_the_slots_of_every_armed_track() -> Result<()> {
     r.action(Play)?;
     Ok(())
 }
+
+/// Notes that are brought into the key as they are played are so for each track
+/// by itself: drums that are armed beside a melody keep the pads that were hit.
+/// Takes on the later instruments, played through each of the later note
+/// effects, with a hosted plug-in before one of the later devices and another
+/// one behind it. The takes have what was played, and a file has it all.
+#[test]
+fn takes_go_through_later_note_effects_into_later_instruments() -> Result<()> {
+    use crate::audio::{
+        instruments::{Kind as Player, Patch, Way, Zone},
+        plugins::{studio_tests::studio as plugin, tests::setup},
+        sound,
+    };
+    use session::notefx::{Chain, Device, Kind, Program};
+    let _config = setup();
+    let first = Kind::ALL.iter().position(|k| *k == Kind::Bend).unwrap();
+    let count = Kind::ALL.len() - first;
+    assert!(count >= 11);
+    for (n, kind) in Kind::ALL[first..].iter().enumerate() {
+        if cfg!(debug_assertions) && n % 5 != 0 {
+            continue;
+        }
+        let mut seq = Sequence::new(120, 1);
+        let mut bank = vec![];
+        let (mut patch, key) = match n % 3 {
+            0 => (Patch::new(Player::Sampler), 60),
+            1 => (Patch::new(Player::Drum), 60),
+            _ => (Patch::new(Player::Drums), 36),
+        };
+        match patch.kind {
+            Player::Sampler => {
+                let sound: Vec<f32> = (0..96_000).map(|i| (i as f32 * 0.03).sin() * 0.4).collect();
+                bank.push(session::bank::keep(&sound)?);
+                let mut z = Zone::new("Tone".into(), 0, 48_000, 60);
+                z.way = Way::ALL[n % Way::ALL.len()];
+                patch.zones = vec![z];
+            }
+            Player::Drum => patch.dress_alone(1 + n),
+            _ => patch.dress(0, 1 + n),
+        }
+        seq.play_with(patch);
+        let mut fx = Device::new(*kind);
+        if *kind == Kind::Patch {
+            fx.patch = Some(Program::new(crate::audio::modular::Patch::notes())?);
+        }
+        seq.fx = Chain(vec![fx]);
+        let mut t = session::sequence::instrument_track("New".into(), seq, 0, bank)?;
+        t.lane.volume = 1.;
+        t.lane.clips = vec![Clip::blank()];
+        let mut r = Rig::new(vec![t, track("Long", 480_000, |_| 0.)])?;
+        let to = Owner::Track(0);
+        let s = &mut r.now.session;
+        session::hosted::insert(s, to, plugin("late"), None)?;
+        let rack = &mut s.tracks[0].lane.sound;
+        let last = rack.modules.len() - 1;
+        rack.insert(Some(last), sound::Module::new(sound::Kind::Ladder))?;
+        session::hosted::insert(s, to, plugin("late"), Some(last + 1))?;
+        s.settle_plugins();
+        let order: Vec<_> = s.tracks[0]
+            .lane
+            .sound
+            .modules
+            .iter()
+            .map(|m| m.kind)
+            .collect();
+        let hosted = sound::Kind::Plugin;
+        assert_eq!(order, [hosted, sound::Kind::Ladder, hosted]);
+        r.arm(&[0])?;
+        r.recorder_set(|s| s.count_in = 1);
+        r.arrange.cycle = Some((0, 96_000));
+        r.looping = true;
+        r.toggle_record()?;
+        for round in 0..2 {
+            let at = round * 96_000 + BEAT;
+            r.until(at + 2_048)?;
+            r.key(at, key, 100);
+            r.key(at + 20_000, key, 0);
+        }
+        r.until(2 * 96_000 + 40_000)?;
+        r.finish()?;
+        let loud = r.heard.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!(loud > 0.01, "{kind:?} is silent: {loud}");
+        let t = r.now.session.takes(0, Place::Clip(0))?;
+        assert!(t.takes.len() >= 2, "{kind:?}: {}", t.takes.len());
+        for take in &t.takes[..2] {
+            let keys: Vec<_> = take.notes.iter().map(|n| (n.key, n.velocity)).collect();
+            assert_eq!(keys, [(key, 100)], "{kind:?}");
+        }
+        let path = r._dir.path().join("a.tcs");
+        r.now.session.save(&path, false)?;
+        let again = Session::open(&path)?;
+        assert!(
+            again.tracks[0].lane == r.now.session.tracks[0].lane,
+            "{kind:?}"
+        );
+        assert_eq!(again.tracks[0].bank.len(), usize::from(n % 3 == 0));
+    }
+    Ok(())
+}
+
+#[test]
+fn played_notes_come_into_the_key_on_each_armed_track_by_itself() -> Result<()> {
+    use crate::session::key::{Key, Pull};
+    let mut drums = keys();
+    let seq = drums.lane.sequence.as_mut().unwrap();
+    seq.instrument = session::Instrument::Drums;
+    let mut r = Rig::new(vec![drums, keys(), track("Long", 480_000, |_| 0.)])?;
+    r.now.session.tonal.set(0, Some(Key::new(0, 0)));
+    r.now.session.tonal.change(2 * BEAT, Some(Key::new(1, 0)))?;
+    r.midi.roll.tools.correct = Some(Pull::Down);
+    // Whichever of them is selected.
+    for (round, chosen) in [(0u8, 0), (1, 1)] {
+        r.arm(&[0, 1])?;
+        r.now.track = chosen;
+        r.cursor = 0;
+        r.recorder_set(|s| s.replace = true);
+        r.toggle_record()?;
+        for (at, key) in [(0, 61), (BEAT, 63 + round), (2 * BEAT, 62)] {
+            r.until(at + 2_048)?;
+            r.key(at, key, 90);
+            r.key(at + 6_000, key, 0);
+        }
+        r.until(94_000)?;
+        r.finish()?;
+        let mid = 63 + round;
+        assert_eq!(r.notes(0), [(0, 61), (BEAT, mid), (2 * BEAT, 62)]);
+        let near = if round == 0 { 62 } else { 64 };
+        assert_eq!(r.notes(1), [(0, 60), (BEAT, near), (2 * BEAT, 61)]);
+        r.arm(&[0, 1])?;
+    }
+    Ok(())
+}

@@ -561,7 +561,8 @@ impl Roll {
         let mut keys: Vec<u8> = self.notes.iter().map(|n| n.key).collect();
         keys.sort_unstable();
         let key = keys.get(keys.len() / 2).copied();
-        self.middle = self.rows.row(key.map_or(66, i32::from)) as f32;
+        let near = |k| i32::from(self.rows.near(k));
+        self.middle = self.rows.row(key.map_or_else(|| near(66), i32::from)) as f32;
         self.middle += if key.is_some() { 0.5 } else { 0. };
         self.cursor = (0, key.unwrap_or(self.rows.near(60)));
         self.start = 0.;
@@ -653,6 +654,7 @@ impl Roll {
         let len = (to - from) as f64;
         self.span = (len * 1.1).clamp(MIN_SPAN, self.longest());
         self.start = from as f64 - (self.span - len) / 2.;
+        let (low, high) = (self.rows.row(low.into()), self.rows.row(high.into()));
         self.row = (area.h / ((high - low) as f32 + 3.)).clamp(ROWS.0, ROWS.1);
         self.middle = (low as f32 + high as f32 + 1.) / 2.;
         self.follow = false;

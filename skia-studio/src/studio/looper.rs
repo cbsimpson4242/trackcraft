@@ -7,9 +7,11 @@
 //! moments have arrived, the finished take replaces it without a seam and
 //! joins the project as one undo step.
 use super::{
+    midi::notetools::Bent,
     record::{input_picks, struck, GRIDS},
     *,
 };
+use crate::session::key::Pull;
 use crate::session::{LiveMidi, Note, Recorder, PPQ};
 use audio::{
     performance::Clock,
@@ -51,7 +53,7 @@ pub(super) struct Take {
     output: f64,
     /// Where each take starts in its file, once that had to be decided.
     skips: Option<Vec<i64>>,
-    events: Vec<(Instant, LiveMidi, usize)>,
+    events: Vec<(Instant, LiveMidi, usize, Option<Pull>)>,
     /// What plug-ins have sent, if a track records that.
     notes: Vec<audio::Sent>,
     pub start: u64,
@@ -109,6 +111,8 @@ fn unswing(notes: &mut [Note], t: &Track, play: &Play) -> Result<()> {
 pub(super) struct Dub {
     track: usize,
     recorder: Recorder,
+    /// Held keys that were brought into the key of the project.
+    bent: Vec<Bent>,
     /// The moment tick zero of the recorder stands for.
     since: Instant,
     /// The last transitions of its track.
@@ -394,7 +398,10 @@ impl Studio {
                 None => {
                     let own = take.events.iter();
                     let own = own.filter(|e| self.hears(item.track, e.2, e.1));
-                    own.map(|e| (frame(e.0), e.1)).collect()
+                    let own = own.map(|e| (frame(e.0), e.1, e.3));
+                    self.corrected(item.track, own, |f| {
+                        clock.timeline(f.round().max(0.) as u64)
+                    })
                 }
             };
             let bend = seq.patch.as_ref().and_then(|p| p.bend_range());
@@ -721,6 +728,7 @@ impl Studio {
         self.live.dub = Some(Dub {
             track: i,
             recorder: Recorder::default(),
+            bent: vec![],
             since: self.moment(),
             played: vec![self.live.heard[i].clone()],
             merged: None,
@@ -821,14 +829,17 @@ impl Studio {
                 return;
             }
         }
-        if let Some(dub) = &mut self.live.dub {
+        let pull = self.midi.roll.tools.correct;
+        if let Some(mut dub) = self.live.dub.take() {
             let tick = dub.tick(at);
+            let message = self.corrects(dub.track, &mut dub.bent, self.cursor, message);
             // A full recorder keeps what it has.
             let _ = dub.recorder.event(tick, message);
+            self.live.dub = Some(dub);
         } else if let Some(take) = &mut self.live.take {
             let notes = take.items.iter().any(|i| i.file.is_none());
             if notes && take.events.len() < 200_000 {
-                take.events.push((at, message, slot));
+                take.events.push((at, message, slot, pull));
             }
         }
     }

@@ -50,10 +50,16 @@ pub(super) fn face(key: ProjectKey, row: i32) -> u32 {
 /// Lines where the key changes, with their names if there is room.
 pub(super) fn changes(d: &mut Draw<'_>, roll: &Roll, f: &Frame) {
     let a = f.area;
+    for (x, ..) in spans(roll, f, a.x + a.w).into_iter().skip(1) {
+        d.rect(x, a.y, 1., a.h, 0., mix(WELL, HOT, 0.6));
+    }
+}
+/// Their names, which go over the notes: a high one would hide them.
+pub(super) fn key_names(d: &mut Draw<'_>, roll: &Roll, f: &Frame) {
+    let a = f.area;
     let mut spans = spans(roll, f, a.x + a.w).into_iter().skip(1).peekable();
     while let Some((x, _, key)) = spans.next() {
         let next = spans.peek().map_or(a.x + a.w, |n| n.0);
-        d.rect(x, a.y, 1., a.h, 0., mix(WELL, HOT, 0.6));
         let label = key.map_or("No key".into(), |k| k.label());
         let label = fit(d, &label, 9., next - x - 10.);
         if !label.is_empty() {
@@ -269,14 +275,11 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
         let on = i == t.page;
         let hot = heat(v, action);
         if on || hot > 0. {
-            d.rect(
-                at,
-                y + 5.,
-                wide - 1.,
-                17.,
-                2.,
-                mix(PANEL, FAINT, if on { 0.6 } else { hot }),
-            );
+            let back = mix(PANEL, ROW_ON, if on { 1. } else { hot });
+            d.rect(at, y + 5., wide - 1., 17., 2., back);
+        }
+        if on {
+            d.rect(at, y + 20., wide - 1., 2., 0., HOT);
         }
         d.center(
             at + wide / 2.,
@@ -309,14 +312,7 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
             let back = if focus { mix(PANEL, HOT, 0.28) } else { RAISED };
             d.rect(x + 3., ry, w - 6., LINE - 1., 2., back);
         } else if hot > 0. {
-            d.rect(
-                x + 3.,
-                ry,
-                w - 6.,
-                LINE - 1.,
-                2.,
-                mix(PANEL, FAINT, hot * 0.7),
-            );
+            d.rect(x + 3., ry, w - 6., LINE - 1., 2., mix(PANEL, ROW_ON, hot));
         }
         let cy = ry + LINE / 2. - 0.5;
         let keys = key_of(v, action);

@@ -5,7 +5,7 @@
 //! `roll/tools.rs` works on the notes themselves.
 use super::*;
 use crate::{
-    session::key::{self, Spelling, SCALES},
+    session::key::{self, Pull, Spelling, SCALES},
     studio::{
         lists::Scope,
         palette::{Entry, Pick},
@@ -664,76 +664,51 @@ impl Studio {
     // ------------------------------------------------------- live keyboards
 
     /// Bring a note that is being played into the key, if that is wanted. What
-    /// follows about the same key goes to the note it became.
+    /// follows about the same key goes to the note it became. This is what the
+    /// selected track hears. Recordings keep what was played, and bring it into
+    /// the key for each track by itself.
     pub(super) fn live_correct(&mut self, frame: u64, m: LiveMidi) -> LiveMidi {
-        let find = |bent: &[(u8, u8, u8)], c: u8, k: u8| {
-            let mine = bent.iter().find(|b| (b.0, b.1) == (c, k));
-            mine.map_or(k, |b| b.2)
+        let pull = self.midi.roll.tools.correct;
+        let mut bent = std::mem::take(&mut self.midi.desk.bent);
+        let m = bring(&mut bent, m, |k| self.fits(self.now.track, frame, pull, k));
+        self.midi.desk.bent = bent;
+        m
+    }
+    /// The key that a played one becomes on a track.
+    fn fits(&self, track: usize, frame: u64, pull: Option<Pull>, key: u8) -> u8 {
+        let s = &self.now.session;
+        let seq = s.tracks.get(track).and_then(|t| t.lane.sequence.as_ref());
+        // Drums are no part of a key.
+        let pull = pull.filter(|_| !seq.is_some_and(|s| s.percussive()));
+        let of = s.tonal.at(frame);
+        pull.zip(of).map_or(key, |(pull, of)| of.snap(key, pull))
+    }
+    /// The same for what was played while a track was recorded, in order: when,
+    /// in frames of any clock, and which way notes went to the key then. `at`
+    /// says where in the song that is.
+    pub(in crate::studio) fn corrected(
+        &self,
+        track: usize,
+        played: impl Iterator<Item = (f64, LiveMidi, Option<Pull>)>,
+        at: impl Fn(f64) -> u64,
+    ) -> Vec<(f64, LiveMidi)> {
+        let mut bent = vec![];
+        let one = |(f, m, pull)| {
+            let to = |k| self.fits(track, at(f), pull, k);
+            (f, bring(&mut bent, m, to))
         };
-        let bent = &mut self.midi.desk.bent;
-        match m {
-            LiveMidi::On {
-                channel,
-                key,
-                velocity: velocity @ 1..,
-            } => {
-                bent.retain(|b| (b.0, b.1) != (channel, key));
-                let Some(pull) = self.midi.roll.tools.correct else {
-                    return m;
-                };
-                let s = &self.now.session;
-                let track = s.tracks.get(self.now.track);
-                let drums = track.and_then(|t| t.lane.sequence.as_ref());
-                if drums.is_some_and(|s| s.percussive()) {
-                    return m;
-                }
-                let to = s.tonal.at(frame);
-                let to = to.map_or(key, |k| k.snap(key, pull));
-                if to != key {
-                    self.midi.desk.bent.push((channel, key, to));
-                }
-                LiveMidi::On {
-                    channel,
-                    key: to,
-                    velocity,
-                }
-            }
-            LiveMidi::On { channel, key, .. } | LiveMidi::Off { channel, key } => {
-                let to = find(bent, channel, key);
-                bent.retain(|b| (b.0, b.1) != (channel, key));
-                LiveMidi::Off { channel, key: to }
-            }
-            LiveMidi::Lift {
-                channel,
-                key,
-                velocity,
-            } => LiveMidi::Lift {
-                channel,
-                key: find(bent, channel, key),
-                velocity,
-            },
-            LiveMidi::Pressure {
-                channel,
-                key: Some(key),
-                value,
-            } => LiveMidi::Pressure {
-                channel,
-                key: Some(find(bent, channel, key)),
-                value,
-            },
-            LiveMidi::Express {
-                channel,
-                key,
-                lane,
-                value,
-            } => LiveMidi::Express {
-                channel,
-                key: find(bent, channel, key),
-                lane,
-                value,
-            },
-            m => m,
-        }
+        played.map(one).collect()
+    }
+    /// One message for an overdub, which writes it down at once.
+    pub(in crate::studio) fn corrects(
+        &self,
+        track: usize,
+        bent: &mut Vec<Bent>,
+        frame: u64,
+        m: LiveMidi,
+    ) -> LiveMidi {
+        let pull = self.midi.roll.tools.correct;
+        bring(bent, m, |k| self.fits(track, frame, pull, k))
     }
     /// A note from any keyboard that the selected track listens to: a MIDI
     /// port or one on the screen. It names chords and writes steps.
@@ -754,8 +729,7 @@ impl Studio {
         if velocity > 0 {
             live.push(key);
         }
-        let busy = self.live.running || self.capturing() || self.drag.is_some();
-        if !self.midi.roll.tools.steps.on || busy || !self.roll_ready() {
+        if !self.stepping() {
             return Ok(());
         }
         self.roll_sync();
@@ -771,11 +745,79 @@ impl Studio {
         }
         Ok(())
     }
+    /// Played notes become steps now. A recording and its count-in take them
+    /// for themselves, and a track that is only armed leaves them to the steps.
+    pub(super) fn stepping(&self) -> bool {
+        let busy = self.live.running || self.capturing() || self.drag.is_some();
+        self.midi.roll.tools.steps.on && !busy && self.roll_ready()
+    }
     /// The keyboard has gone, and nothing is held any more.
     pub(super) fn live_drop(&mut self) {
         self.midi.desk.bent.clear();
         self.midi.roll.tools.live.clear();
         self.midi.roll.step_drop();
+    }
+}
+/// A held key that sounds as another one: its channel, itself and that one.
+pub(in crate::studio) type Bent = (u8, u8, u8);
+/// Give an attack another key, and all that follows it the same.
+fn bring(bent: &mut Vec<Bent>, m: LiveMidi, to: impl Fn(u8) -> u8) -> LiveMidi {
+    let find = |bent: &[Bent], c: u8, k: u8| {
+        let mine = bent.iter().find(|b| (b.0, b.1) == (c, k));
+        mine.map_or(k, |b| b.2)
+    };
+    match m {
+        LiveMidi::On {
+            channel,
+            key,
+            velocity: velocity @ 1..,
+        } => {
+            bent.retain(|b| (b.0, b.1) != (channel, key));
+            let to = to(key);
+            if to != key {
+                bent.push((channel, key, to));
+            }
+            LiveMidi::On {
+                channel,
+                key: to,
+                velocity,
+            }
+        }
+        LiveMidi::On { channel, key, .. } | LiveMidi::Off { channel, key } => {
+            let to = find(bent, channel, key);
+            bent.retain(|b| (b.0, b.1) != (channel, key));
+            LiveMidi::Off { channel, key: to }
+        }
+        LiveMidi::Lift {
+            channel,
+            key,
+            velocity,
+        } => LiveMidi::Lift {
+            channel,
+            key: find(bent, channel, key),
+            velocity,
+        },
+        LiveMidi::Pressure {
+            channel,
+            key: Some(key),
+            value,
+        } => LiveMidi::Pressure {
+            channel,
+            key: Some(find(bent, channel, key)),
+            value,
+        },
+        LiveMidi::Express {
+            channel,
+            key,
+            lane,
+            value,
+        } => LiveMidi::Express {
+            channel,
+            key: find(bent, channel, key),
+            lane,
+            value,
+        },
+        m => m,
     }
 }
 fn item_name(act: Act) -> &'static str {

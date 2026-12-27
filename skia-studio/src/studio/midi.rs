@@ -1902,8 +1902,8 @@ impl Studio {
             return self.control_param(i);
         }
         // The pages for note effects put other controls in the same places.
-        if self.midi.fx.page.is_some() {
-            return None;
+        if let Some(page) = self.midi.fx.page {
+            return self.fx_param(page, i);
         }
         if self.sheet() == Some(controls::Sheet::Instrument) {
             return self.inst_target(i);
@@ -2192,19 +2192,23 @@ impl Studio {
             }
             let mine = self.hears(self.now.track, slot, message);
             let take = self.midi.take.as_ref().map(|t| t.frame(at));
-            let message = self.live_correct(take.unwrap_or(self.cursor), message);
+            let raw = message;
+            let message = self.live_correct(take.unwrap_or(self.cursor), raw);
             if mine {
                 if let Err(e) = self.live_note(message) {
                     self.status = format!("{e:#}");
                 }
             }
             if self.live.running {
-                self.live_midi(at, message, slot);
+                self.live_midi(at, raw, slot);
             }
             // Whatever goes nowhere else may be wanted afterwards.
+            // A step that is written down is no part of a phrase.
             let idle = self.live.take.is_none() && self.live.dub.is_none();
+            let note = matches!(raw, LiveMidi::On { .. } | LiveMidi::Off { .. });
+            let idle = idle && !(mine && note && self.stepping());
             if self.midi.take.is_none() && idle {
-                self.tape_midi(at, message, slot);
+                self.tape_midi(at, raw, slot);
             }
             if (self.midi.monitor || slot == piano::SLOT) && mine {
                 self.control.external.thru(self.now.track, message);

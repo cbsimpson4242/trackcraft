@@ -9,6 +9,7 @@
 //! Playback runs on a copy of the project, in which the time that is recorded
 //! is empty on the recorded tracks and the song has no end.
 use super::*;
+use crate::session::key::Pull;
 use crate::session::{LiveMidi, Note, Recorder, PPQ};
 use audio::{
     automation::{Curve, Owner, Param, Point, Shape},
@@ -119,7 +120,7 @@ pub(super) struct Pass {
     end: Option<(u64, Instant)>,
     lap: Option<Lap>,
     punch: Option<(u64, u64)>,
-    events: Vec<(Instant, LiveMidi, usize)>,
+    events: Vec<(Instant, LiveMidi, usize, Option<Pull>)>,
     /// What plug-ins have sent, if a track records that.
     sent: Vec<audio::Sent>,
     moves: Vec<Move>,
@@ -138,6 +139,8 @@ struct Played {
     at: Instant,
     message: LiveMidi,
     slot: usize,
+    /// Which way notes were brought into the key, if they were.
+    pull: Option<Pull>,
     /// Where the song was, on the timeline, if it was playing.
     frame: Option<f64>,
 }
@@ -804,9 +807,10 @@ impl Studio {
     }
     /// One message while a recording may be running, or not.
     pub(super) fn tape_midi(&mut self, at: Instant, message: LiveMidi, slot: usize) {
+        let pull = self.midi.roll.tools.correct;
         if let Some(pass) = &mut self.tape.pass {
             if pass.events.len() < HEARD * 8 && pass.end.is_none() {
-                pass.events.push((at, message, slot));
+                pass.events.push((at, message, slot, pull));
             }
             return;
         }
@@ -828,6 +832,7 @@ impl Studio {
             at,
             message,
             slot,
+            pull,
             frame,
         });
     }
@@ -870,7 +875,8 @@ impl Studio {
             None => {
                 let own = pass.events.iter();
                 let own = own.filter(|e| self.hears(i, e.2, e.1));
-                own.map(|e| (frame(e.0), e.1)).collect()
+                let own = own.map(|e| (frame(e.0), e.1, e.3));
+                self.corrected(i, own, |f| pass.clock.timeline(f.round().max(0.) as u64))
             }
         };
         let lines = |from: u64, len: u64| -> Vec<Curve> {
@@ -1192,10 +1198,10 @@ impl Studio {
             first += 1;
         }
         let until = all[last].at + LONG;
-        let phrase: Vec<(Instant, LiveMidi)> = all[first..]
+        let phrase: Vec<&Played> = all[first..]
             .iter()
             .take_while(|p| p.at <= until)
-            .map(|p| (p.at, p.message))
+            .copied()
             .collect();
         let began = all[first].at;
         let place = all[first].frame;
@@ -1210,7 +1216,7 @@ impl Studio {
         let lead = place.map_or(0., |f| f - zero);
         let frame =
             |t: Instant| t.saturating_duration_since(began).as_secs_f64() * RATE as f64 + lead;
-        let over = phrase.last().map_or(0., |p| frame(p.0));
+        let over = phrase.last().map_or(0., |p| frame(p.at));
         let long = (((over / bar).ceil().max(1.)) * bar).round() as u64;
         let bpm = match track {
             Some(i) => s.tracks[i].sequence()?.bpm,
@@ -1221,8 +1227,12 @@ impl Studio {
             q.patch.as_ref()?.bend_range()
         });
         let bend = bend.unwrap_or(2.);
-        let phrase = phrase.into_iter().map(|p| (frame(p.0), p.1));
-        let notes = struck(phrase, (0, long), bpm, bend, true)?;
+        let phrase = phrase.iter().map(|p| (frame(p.at), p.message, p.pull));
+        let there = |f: f64| (zero + f).round().max(0.) as u64;
+        // Nobody is asked about a track that is yet to be.
+        let own = track.unwrap_or(usize::MAX);
+        let phrase = self.corrected(own, phrase, there);
+        let notes = struck(phrase.into_iter(), (0, long), bpm, bend, true)?;
         ensure!(
             !notes.is_empty(),
             "No notes were played since the last recording"

@@ -138,7 +138,9 @@ impl Roll {
         if rows == self.rows {
             return;
         }
-        let key = self.rows.key(self.middle.floor() as i32).clamp(0, 127);
+        // The view may end above the last row.
+        let row = (self.middle.floor() as i32).clamp(0, self.rows.count() - 1);
+        let key = self.rows.key(row).clamp(0, 127);
         self.rows = rows;
         self.middle = rows.row(key) as f32 + 0.5;
         self.cursor.1 = rows.near(self.cursor.1);

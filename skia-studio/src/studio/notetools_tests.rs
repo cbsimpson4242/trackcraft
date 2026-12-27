@@ -588,3 +588,51 @@ fn a_midi_file_brings_its_key_along_with_its_tempo() -> Result<()> {
     assert_eq!(a.now.session.tonal, own);
     Ok(())
 }
+
+/// Letters write steps like any keyboard, also on a track that is armed. The
+/// keys of step input that are no letters go on working, and what was written
+/// is no phrase to be kept a second time.
+#[test]
+fn letters_write_steps_on_an_armed_track() -> Result<()> {
+    use sdl2::keyboard::Scancode as S;
+    let mut a = stage()?;
+    a.midi.roll.cursor = (960, 60);
+    a.arm(SEQ)?;
+    a.perform(index("tools.steps"))?;
+    a.piano_toggle()?;
+    let play = |a: &mut Studio, codes: &[S]| -> Result<()> {
+        for down in [true, false] {
+            for code in codes {
+                assert_eq!(a.piano_key(Some(*code), down, false, false), down);
+            }
+            a.tick()?;
+        }
+        Ok(())
+    };
+    play(&mut a, &[S::A, S::D])?;
+    play(&mut a, &[S::G])?;
+    let first = [(960, 60, 120), (960, 64, 120), (1080, 67, 120)];
+    assert_eq!(notes(&a)[3..], first);
+    // A rest, a longer step and a tie are signs, which the page keeps.
+    assert!(!a.piano_key(Some(S::Period), true, false, false));
+    keys(&mut a, ". ]")?;
+    play(&mut a, &[S::K])?;
+    key(&mut a, "/")?;
+    let last = *notes(&a).last().unwrap();
+    assert_eq!((last.0, last.1), (1320, 72));
+    let count = notes(&a).len();
+    let e = a.capture_phrase().unwrap_err().to_string();
+    assert!(e.contains("No notes"), "{e}");
+    // The notes that are played are brought into the key first.
+    a.now.session.tonal.set(0, Some(ProjectKey::new(0, 0)));
+    a.perform(index("tools.correct"))?;
+    play(&mut a, &[S::W])?;
+    assert_eq!(notes(&a).len(), count + 1);
+    assert_ne!(notes(&a).last().unwrap().1, 61);
+    // Without step input they are what may be kept afterwards.
+    a.perform(index("tools.steps"))?;
+    play(&mut a, &[S::H])?;
+    assert_eq!(notes(&a).len(), count + 1);
+    a.capture_phrase()?;
+    Ok(())
+}
