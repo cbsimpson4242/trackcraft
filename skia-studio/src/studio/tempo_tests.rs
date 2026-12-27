@@ -215,10 +215,10 @@ fn points_and_ramps_have_keys_of_their_own() -> Result<()> {
     assert_eq!((a.cursor, a.now.session.end()), (at, end));
     keys(&mut a, "Ctrl+Alt+'")?;
     assert_eq!(a.cursor, tempo::frame(&map, 8.));
-    keys(&mut a, "Ctrl+Alt+Shift+E")?;
+    keys(&mut a, "Ctrl+Alt+Shift+U")?;
     assert_eq!(points(&a).len(), 2);
     a.cursor = 0;
-    assert!(key(&mut a, "Ctrl+Alt+Shift+E").is_err());
+    assert!(key(&mut a, "Ctrl+Alt+Shift+U").is_err());
     Ok(())
 }
 

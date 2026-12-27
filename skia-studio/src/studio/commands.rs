@@ -418,7 +418,7 @@ fn tempo(r: &mut Rows) {
         .when(free);
     r.add("tempo.point", &["Alt+Shift+I"], "Add tempo point", "Let the tempo change from the playhead on. Nothing moves yet", Call(Studio::tempo_point))
         .when(free);
-    r.add("tempo.remove", &["Ctrl+Alt+Shift+E"], "Remove tempo point", "Take away the tempo point that is in force at the playhead", Call(Studio::tempo_remove))
+    r.add("tempo.remove", &["Ctrl+Alt+Shift+U"], "Remove tempo point", "Take away the tempo point that is in force at the playhead", Call(Studio::tempo_remove))
         .when(point);
     r.add("tempo.ramp", &["Ctrl+Alt+Shift+G"], "Ramp to next tempo", "Move smoothly from this tempo point to the next one, or jump there", Call(Studio::tempo_ramp))
         .when(ramp);
@@ -432,7 +432,7 @@ fn tempo(r: &mut Rows) {
         .when(recording_or_live);
     r.add("meter.add", &["Alt+M"], "Change meter from this bar", "Enter another time signature for the bar at the playhead and those after it", Call(|a| a.meter_ask(a.cursor, true)))
         .when(recording_or_live);
-    r.add("meter.remove", &["Ctrl+Alt+Shift+D"], "Remove meter change", "Take away the time signature change that is in force at the playhead", Call(|a| a.meter_remove(a.cursor)))
+    r.add("meter.remove", &["Ctrl+Alt+Shift+V"], "Remove meter change", "Take away the time signature change that is in force at the playhead", Call(|a| a.meter_remove(a.cursor)))
         .when(meter);
     r.add("meter.more", &[], "More beats in a bar", "Add a beat to the bars at the playhead", Call(|a| a.meter_step(a.cursor, 1)))
         .when(recording_or_live).repeats();
