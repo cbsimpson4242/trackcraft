@@ -3,7 +3,7 @@
 use super::{
     analog, classic, drums,
     dsp::{hash, lerp, TICK},
-    operators, organ, sampler, single, Program, Set,
+    operators, organ, parts, sampler, single, Program, Set,
 };
 pub use crate::session::expression::Lane;
 use crate::{
@@ -646,6 +646,9 @@ pub trait Sound: Sized {
     fn new(set: &Self::Set, p: &Program, s: &Start) -> Self;
     /// Struck again while it sounds, as mono instruments do.
     fn strike(&mut self, _velocity: f32) {}
+    /// Goes on with another key, at once or in a glide. Only instruments that
+    /// `Program::slides` names do so themselves.
+    fn slide(&mut self, _key: f32, _jump: bool) {}
     fn release(&mut self, _set: &Self::Set, _p: &Program) {}
     /// Look at slow changes, once every `TICK` frames.
     fn look(&mut self, set: &Self::Set, p: &Program, m: &Mods);
@@ -672,6 +675,7 @@ enum Core {
     Drums(drums::Sound),
     Single(single::Sound),
     Classic(classic::Sound),
+    Parts(parts::Sound),
 }
 macro_rules! core {
     ($core:expr, $set:expr, $x:ident, $s:ident => $do:expr) => {
@@ -683,6 +687,7 @@ macro_rules! core {
             (Core::Drums($x), Set::Drums($s)) => $do,
             (Core::Single($x), Set::Single($s)) => $do,
             (Core::Classic($x), Set::Classic($s)) => $do,
+            (Core::Parts($x), Set::Parts($s)) => $do,
             _ => {}
         }
     };
@@ -697,6 +702,7 @@ impl Core {
             Set::Drums(x) => Self::Drums(Sound::new(&**x, p, s)),
             Set::Single(x) => Self::Single(Sound::new(x, p, s)),
             Set::Classic(x) => Self::Classic(Sound::new(&**x, p, s)),
+            Set::Parts(x) => Self::Parts(Sound::new(&**x, p, s)),
         }
     }
 }
@@ -724,6 +730,10 @@ impl Program {
             Set::Drums(_) | Set::Single(_) | Set::Classic(_) => None,
             _ => Some(self.tail()),
         }
+    }
+    /// Its voices glide by themselves, and are told the keys only.
+    fn slides(&self) -> bool {
+        matches!(self.set, Set::Parts(_))
     }
     /// One voice can carry a whole phrase.
     fn fluid(&self) -> bool {
@@ -801,7 +811,7 @@ impl Voice {
         let glide = Curve {
             from: s.from,
             to: s.key as f32,
-            frames: if s.from == s.key as f32 {
+            frames: if s.from == s.key as f32 || p.slides() {
                 0
             } else {
                 s.glide as u32
@@ -843,7 +853,12 @@ impl Voice {
                     self.was = Some((self.tag, TURN));
                     self.tag = tag;
                 }
-                self.key.head(key as f32, glide);
+                if p.slides() {
+                    self.key = Ramp::new(Curve::flat(key as f32));
+                    core!(self.core, &p.set, x, _s => x.slide(key as f32, glide <= 0.));
+                } else {
+                    self.key.head(key as f32, glide);
+                }
                 self.note = key;
                 self.left = u64::MAX;
                 for (lane, c) in self.lanes.iter_mut().zip(curves) {

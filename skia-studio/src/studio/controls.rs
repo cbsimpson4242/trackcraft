@@ -787,6 +787,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Instrument", "Kind", "goes back one", "Play this track's notes with the next instrument"),
             ("Instrument", "Preset", "goes back one", "Load the next factory sound"),
             ("Instrument", "Listen", "=", "Play a note with this sound"),
+            ("Instrument", "To a patch", "=", "@instrument.patch"),
             ("Instrument", "First key", "", "Key that plays pad 1. The others follow"),
             ("Instrument", "Soft clip", "=", "Round off the loudest peaks of the kit"),
             ("Instrument", "Output", "", "Level of the whole kit"),
@@ -1146,6 +1147,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Canvas", "Detune", "", "@patch.set.detune"),
             ("Canvas", "Spread", "", "@patch.set.spread"),
             ("Canvas", "Glide", "", "@patch.set.glide"),
+            ("Canvas", "Legato", "=", "@patch.set.legato"),
+            ("Canvas", "Ends", "goes back one", "@patch.set.ends"),
             ("Canvas", "Rate", "", "@patch.set.rate"),
             ("Canvas", "Macro knob", "puts it back", "@patch.raise"),
             ("Modular", "Page", "goes back one", "Nodes, cables or library, and on to the canvas"),
@@ -1270,6 +1273,38 @@ const SOUND: &[(&str, &str, &str)] = &[
     ("Sound", "Sweep time", "How long the pitch takes to fall"),
     ("Sound", "Click", "Level of the click at the start"),
     ("Sound", "", "Shapes the sound of this pad"),
+    // The synth of parts. Its headings begin like those of others.
+    ("Oscillator", "Type", "Kind of oscillator. What two kinds share stays as it is"),
+    ("Wave", "Width", "Width of the pulse"),
+    ("Wave", "Drift", "How far the pitch wanders by itself"),
+    ("Wave", "Warp to", "Shape that the sine is bent toward"),
+    ("Wave", "Warp", "How far the sine is bent"),
+    ("Wave", "Table", "Set of waves the oscillator reads"),
+    ("Wave", "Position", "Where in the table the wave is read"),
+    ("Wave", "", "How much of this wave is in the blend"),
+    ("Unison", "Lines", "Copies of the oscillator for every note"),
+    ("Sub", "Shape", "Waveform of the tone below the note"),
+    ("Sub", "Octave", "How far the sub tone lies below"),
+    ("Sub", "Level", "Level of the sub tone"),
+    ("Noise", "Colour", "Which part of the noise is strongest"),
+    ("Noise", "Level", "Level of the noise"),
+    ("Filter character", "Pass", "What this filter lets through"),
+    ("Filter character", "Slope", "How steep the edge of the filter is"),
+    ("Filter character", "Ladder mode", "What the ladder lets through"),
+    ("Filter character", "Pole mode", "Which taps of the filter are added up"),
+    ("Filter character", "Model", "What passes, and how steeply"),
+    ("Filter character", "Clips", "How the filter gives way when it gets loud"),
+    ("Filter character", "Warmth", "Add soft overtones after the filter"),
+    ("Filter character", "Peaks from", "What lies under the sharp peaks"),
+    ("Filter character", "Bright", "Move the peaks against the cutoff"),
+    ("Filter character", "Peaks move", "How the peaks travel with Bright"),
+    ("Filter envelope type", "Type", "Kind of envelope that opens the filter"),
+    ("Amp envelope type", "Type", "Kind of envelope for the loudness"),
+    ("", "Rise curve", "Bend the way up"),
+    ("", "Fall curve", "Bend the way down"),
+    ("", "Repeat", "Start the envelope over when it has ended"),
+    ("Filter envelope", "Hold", "Time at the top before the envelope falls"),
+    ("Amp envelope", "Hold", "Time at the top before the sound falls"),
     ("Oscillator", "Shape", "Waveform of this oscillator, blended from one to the next"),
     ("Oscillator", "Pulse width", "Width of the pulse, where the shape is one"),
     ("Oscillator", "Table", "Set of waves this oscillator reads"),
@@ -1403,6 +1438,12 @@ fn settings(kind: Kind) -> impl Iterator<Item = (&'static str, &'static str, boo
         }
     })
 }
+/// The setting of an instrument behind a control of its pages.
+pub fn setting(kind: Kind, group: &str, label: &str) -> Option<String> {
+    let layout = kind.layout();
+    let mine = |i: &usize| layout.title(*i) == group && layout.param(*i).name == label;
+    (0..layout.len()).find(mine).map(|i| layout.id(i))
+}
 /// Knobs of the drum voices. Which of them a pad has depends on its sound.
 fn knobs() -> impl Iterator<Item = &'static str> {
     KNOBS.iter().flatten().copied().filter(|name| *name != "-")
@@ -1417,6 +1458,7 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
     };
     match (group, label) {
         ("Instrument", "First key" | "Soft clip" | "Output") => kind == Kind::Drums,
+        ("Instrument", "To a patch") => kind == Kind::Parts,
         ("Instrument", "Add sample" | "Add folder" | "Map by names" | "Remove zone") => {
             kind == Kind::Sampler
         }
@@ -1507,10 +1549,8 @@ pub fn row_of(a: Action) -> Option<Control> {
         Action::Curve => (Sheet::Automation, "Graph"),
         Action::Patch(patch::Part::Setting(k)) => {
             // As they stand beside the canvas.
-            let names = [
-                "Power", "Voices", "Stack", "Detune", "Spread", "Glide", "Rate",
-            ];
-            (Sheet::Patch, *names.get(k)?)
+            let name = *patch::SETTINGS.get(k)?;
+            (Sheet::Patch, if k == 0 { "Power" } else { name })
         }
         Action::Patch(patch::Part::Macro(_)) => (Sheet::Patch, "Macro knob"),
         Action::Device(part) => (

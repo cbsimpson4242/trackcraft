@@ -554,6 +554,7 @@ fn moving_settings_reach_stored_and_live_notes_alike() -> Result<()> {
             Kind::Sampler => &["filter.cutoff", "play.tune"],
             Kind::Drums => &["pad01.tune", "pad03.pan", "kit.level"],
             Kind::Drum => &["out.pan", "out.level"],
+            Kind::Parts => &["filter.cutoff", "amp_env.release", "wave.width"],
         };
         let known: Vec<Param> = automation::list(&s, owner);
         let mut params: Vec<Param> = known

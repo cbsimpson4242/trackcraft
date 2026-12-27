@@ -11,7 +11,10 @@ use super::{
     voices::{Mods, Rules, Sound as Voice, Start},
     Program,
 };
-use crate::audio::modulation::rush::{runs, Rushes};
+use crate::audio::{
+    modular::part::line,
+    modulation::rush::{runs, Rushes},
+};
 use std::{array::from_fn, sync::OnceLock};
 
 const WIDE: usize = 8;
@@ -440,12 +443,8 @@ impl Set {
             if n == 1 || u >= n {
                 return (1., [1.; 2]);
             }
-            let x = 2. * u as f32 / (n - 1) as f32 - 1.;
-            // Neighbours in pitch go to opposite sides, and so do the voices
-            // that are as far above the key as below it.
-            let turn = |u: usize| if u.is_multiple_of(2) { -1. } else { 1. };
-            let side = if u * 2 < n { turn(u) } else { -turn(n - 1 - u) };
-            let side = side * x.abs() * width;
+            let (x, side) = line(u, n);
+            let side = side * width;
             let gain = 1. / (n as f32).sqrt();
             (
                 (x * detune / 12.).exp2(),

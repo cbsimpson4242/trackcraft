@@ -1588,18 +1588,24 @@ fn canvas(r: &mut Rows) {
         "How far the outer copies are out of tune, in cents",
         "How far apart the copies are, from left to right",
         "Time a voice takes to reach a new note",
+        "With a single voice, a new key moves the note on instead of striking it again",
+        "The envelope that ends a note once it has closed, or all of them",
         "Rate the patch runs at. Higher ones make distortion cleaner",
     ];
     for (k, (name, about)) in WHOLE.into_iter().zip(about).enumerate() {
         for d in [1, -1] {
-            // Power and rate go around with one click.
-            if d < 0 && k == 0 {
+            // Power and legato go around with one click.
+            if d < 0 && matches!(k, 0 | 6) {
                 continue;
             }
             let row = r.add("", &[], "", about, P(Nodes::Set(k, d)));
             let id = name.to_lowercase();
             (row.id, row.name) = match (k, d) {
                 (0, _) => ("patch.set.power".into(), "Patch on or off".into()),
+                (6, _) => (
+                    "patch.set.legato".into(),
+                    "Let a patch with a single voice play legato, on or off".into(),
+                ),
                 (_, 1) => (format!("patch.set.{id}").into(), format!("Patch {id}").into()),
                 _ => (format!("patch.set.{id}.lower").into(), format!("Patch {id}, lower").into()),
             };
@@ -1687,6 +1693,8 @@ fn instrument(r: &mut Rows) {
         .when(focused);
     r.add("instrument.lower-finely", &["Ctrl+Shift+Enter", "Ctrl+Shift+Keypad Enter"], "Lower focused control finely", "Make a small step down, like a right click with Ctrl held", Call(|a| a.fine_step(-1)))
         .when(focused);
+    r.add("instrument.patch", &["Ctrl+Alt+B"], "Turn instrument into a patch", "Put a patch that sounds the same in the place of the parts synth, ready to be wired in other ways", Call(|a| a.unfold_instrument()))
+        .when(|a| recording_or_live(a).or_else(|| a.unfold_refusal()));
 }
 /// Pictures of the sampler. See `sampler.rs`.
 #[rustfmt::skip]
@@ -2323,6 +2331,11 @@ impl Studio {
                     let patch = t.lane.sequence.as_ref()?.patch.as_ref()?;
                     if !controls::plays(patch.kind, group, label) {
                         return Some("The instrument of this track has no such control");
+                    }
+                    if patch.kind == audio::instruments::Kind::Parts {
+                        let id = controls::setting(patch.kind, group, label)?;
+                        return (!audio::instruments::shows(patch, &id))
+                            .then_some("The chosen type has no such setting");
                     }
                     let knob = group == "Sound" && !matches!(label, "Tune" | "Decay");
                     let pad = self.midi.inst.pad;

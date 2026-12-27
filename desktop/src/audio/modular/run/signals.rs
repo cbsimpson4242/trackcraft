@@ -40,7 +40,7 @@ fn half(s: &mut [f32], x: f32, a: &[f32; 3]) -> (f32, f32) {
     (low, high - K * band - rest)
 }
 
-impl Proc {
+impl Work<'_> {
     pub(super) fn mix(&mut self, io: &Io, out: &mut [Buf]) {
         let r = io.a..io.b;
         let x = io.x;
@@ -180,7 +180,7 @@ impl Proc {
                 one(io, out, |x| x * gain);
             }
             Kind::Average => {
-                let Space::Tape(tape) = &mut self.space else {
+                let Space::Tape(tape) = &mut *self.space else {
                     return;
                 };
                 let len = tape.len;

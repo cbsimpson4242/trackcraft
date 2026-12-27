@@ -7,8 +7,8 @@ use crate::{
     audio::{
         automation::Place,
         instruments::{
-            factory, zones, Kind, Patch, Zone, ACCENT, ENGINES, MAX_ZONES, PADS, PAD_SIZE, SAMPLE,
-            TURNS,
+            factory, shows, unfold, zones, Kind, Patch, Zone, ACCENT, ENGINES, MAX_ZONES, PADS,
+            PAD_SIZE, SAMPLE, TURNS,
         },
     },
     bridge::Tool,
@@ -71,6 +71,20 @@ const DRUM: &[Section] = &[
     ("Drum", &["hit", "knob", "out"]),
     ("Filter, voices", &["filter", "filter_env", "voice"]),
 ];
+const PARTS: &[Section] = &[
+    ("Oscillator", &["osc", "wave", "unison", "sub"]),
+    ("Filter", &["filter", "tone", "filter_form", "filter_env"]),
+    ("Amp, noise", &["amp_form", "amp_env", "noise", "out"]),
+    ("Voices", &["voice", "touch"]),
+];
+/// Controls ahead of the settings on a page of settings.
+fn ahead(kind: Kind) -> usize {
+    if kind == Kind::Parts {
+        5
+    } else {
+        4
+    }
+}
 fn sections(kind: Kind) -> &'static [Section] {
     match kind {
         Kind::Polysynth | Kind::Wavetable => SYNTH,
@@ -80,6 +94,7 @@ fn sections(kind: Kind) -> &'static [Section] {
         Kind::Sampler => SAMPLER,
         Kind::Drums => &[],
         Kind::Drum => DRUM,
+        Kind::Parts => PARTS,
     }
 }
 
@@ -358,6 +373,9 @@ impl Studio {
             Page::Settings(_) => {
                 out.push(tool("Instrument", "Preset", short(&p.name), false));
                 out.push(tool("Instrument", "Listen", "", false));
+                if p.kind == Kind::Parts {
+                    out.push(tool("Instrument", "To a patch", "", false));
+                }
                 for i in self.inst_params(s) {
                     let layout = p.kind.layout();
                     let param = layout.param(i);
@@ -617,7 +635,8 @@ impl Studio {
         for prefix in s.groups {
             out.extend((0..layout.len()).filter(|&i| {
                 let id = layout.id(i);
-                id.split_once('.').is_some_and(|(a, _)| a == *prefix)
+                let here = id.split_once('.').is_some_and(|(a, _)| a == *prefix);
+                here && (s.patch.kind != Kind::Parts || shows(s.patch, &id))
             }));
         }
         out
@@ -684,6 +703,7 @@ impl Studio {
         // The drum voice comes before the sampler and the drum machine.
         let order = |k: &Kind| match k {
             Kind::Drum => (Kind::Sampler as usize, 0),
+            Kind::Parts => (Kind::Phase as usize, 2),
             k => (*k as usize, 1),
         };
         let mut kinds = Kind::ALL;
@@ -810,6 +830,7 @@ impl Studio {
                 self.inst_listen();
                 return Ok(());
             }
+            (Page::Settings(_), 4) if kind == Kind::Parts => return self.unfold_instrument(),
             _ => {}
         }
         match page {
@@ -818,13 +839,59 @@ impl Studio {
             }
             Page::Settings(_) => {
                 let params = self.inst_params(s);
-                let k = *params.get(i - 4).context("Control changed")?;
+                let k = *params.get(i - ahead(kind)).context("Control changed")?;
                 self.inst_param(i, k, d, fine)
             }
             Page::Pads => self.inst_pads(i, d, fine, pad),
             Page::Zones => self.inst_zones(i, d, fine, zone),
             Page::Presets => self.inst_presets(i, d, &sounds()?),
         }
+    }
+    /// Why the instrument cannot become a patch now.
+    pub(crate) fn unfold_refusal(&self) -> Option<&'static str> {
+        let l = &self.now.session.tracks.get(self.now.track)?.lane;
+        let patch = l.sequence.as_ref().and_then(|s| s.patch.as_ref());
+        if patch.is_none_or(|p| p.kind != Kind::Parts) {
+            return Some("Only the parts synth can become a patch");
+        }
+        let full = !l.modular.nodes.is_empty();
+        full.then_some("This track has a patch already. Delete its modules first")
+    }
+    /// Put a patch that sounds the same in the place of the instrument, and
+    /// show it.
+    pub(crate) fn unfold_instrument(&mut self) -> Result<()> {
+        ensure!(
+            !self.recording() && !self.midi_recording(),
+            "Stop recording first"
+        );
+        if let Some(why) = self.unfold_refusal() {
+            anyhow::bail!(why);
+        }
+        self.finish_write();
+        let base = self.now.clone();
+        let told = match unfold(&mut self.now.session, self.now.track) {
+            Ok(told) => told,
+            Err(e) => {
+                self.now = base;
+                return Err(e);
+            }
+        };
+        self.commit(base);
+        self.rebuild()?;
+        self.action(Action::Tab(Tab::Tools(11)))?;
+        let mut said = String::from("The instrument is a patch now • Ctrl+Z to undo");
+        if told.fewer {
+            said.push_str(" • It has 32 voices at most");
+        }
+        if told.together > 0 {
+            said.push_str(" • Modulators that went by single notes move all notes alike");
+        }
+        if told.left > 0 {
+            let what = plural(told.left, "movement");
+            said.push_str(&format!(" • {what} found no setting in the patch"));
+        }
+        self.status = said;
+        Ok(())
     }
     /// The parameter behind a control of these pages.
     pub(super) fn inst_target(&self, i: usize) -> Option<Param> {
@@ -833,7 +900,7 @@ impl Studio {
         let at = |i: usize| crate::audio::instruments::pad_place(s.pad, i);
         let place = match (s.page, i) {
             (Page::Settings(_), _) => {
-                let at = *self.inst_params(s).get(i.checked_sub(4)?)?;
+                let at = *self.inst_params(s).get(i.checked_sub(ahead(kind))?)?;
                 (s.patch.knob_name(at) != Some("-")).then_some(at)?
             }
             (Page::Pads, 8) if s.patch.pad_model(s.pad) > 0 => at(crate::audio::instruments::MODEL),
@@ -1394,7 +1461,27 @@ mod tests {
         for kind in Kind::ALL {
             let mut a = studio(kind)?;
             let mut seen = std::collections::HashSet::new();
-            for page in 0..Page::all(kind).len() {
+            // What the synth of parts shows depends on the types it is built from.
+            const TYPES: &[&str] = &[
+                "osc.type",
+                "filter.type",
+                "filter_form.type",
+                "amp_form.type",
+            ];
+            let builds = if kind == Kind::Parts { 7 } else { 1 };
+            for (page, build) in
+                (0..Page::all(kind).len()).flat_map(|p| (0..builds).map(move |b| (p, b)))
+            {
+                if kind == Kind::Parts {
+                    a.midi_edit("Types", |s| {
+                        let patch = s.patch.as_mut().unwrap();
+                        for id in TYPES {
+                            let most = kind.layout().param(kind.layout().find(id).unwrap()).max;
+                            assert!(patch.set(id, (build as f32).min(most)));
+                        }
+                        Ok(())
+                    })?;
+                }
                 a.midi.inst.page = page;
                 let tools = a.midi_tools();
                 let shown = a.inst().unwrap().page;
@@ -1420,7 +1507,9 @@ mod tests {
                     // Files are tested against private folders.
                     let files = shown == Page::Presets && ["Save", "Load"].contains(&&*t.label);
                     let browse = ["Load sample", "Add sample", "Add folder"].contains(&&*t.label);
-                    if files || (browse && i > 0) || i == 1 {
+                    // This one has a test of its own.
+                    let patch = t.label == "To a patch";
+                    if files || patch || (browse && i > 0) || i == 1 {
                         continue;
                     }
                     for d in [1, -1, -1] {
@@ -1439,6 +1528,34 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_synth_of_parts_becomes_a_patch_and_comes_back() -> Result<()> {
+        let mut a = studio(Kind::Parts)?;
+        a.midi_tool(find(&a, "Type"), 1)?;
+        let i = find(&a, "To a patch");
+        let steps = a.undo.len();
+        a.midi_tool(i, 1)?;
+        assert_eq!(a.undo.len(), steps + 1);
+        let lane = &a.now.session.tracks[a.now.track].lane;
+        assert!(lane.modular.active() && lane.modular.nodes.len() > 10);
+        assert!(
+            a.patch_ready() && a.status.contains("Ctrl+Z"),
+            "{}",
+            a.status
+        );
+        // Not twice, and not over a patch that is there.
+        assert!(a.unfold_refusal().is_some() && a.unfold_instrument().is_err());
+        a.action(Undo)?;
+        assert!(a.now.session.tracks[a.now.track]
+            .lane
+            .modular
+            .nodes
+            .is_empty());
+        assert!(a.unfold_refusal().is_none());
+        a.inst_next(1)?;
+        assert!(a.unfold_refusal().is_some());
+        Ok(())
+    }
     #[test]
     fn f4_steps_through_every_instrument_and_keeps_the_notes() -> Result<()> {
         let mut a = Studio::new(None)?;

@@ -33,6 +33,7 @@ pub mod motion;
 mod operators;
 mod organ;
 mod params;
+mod parts;
 pub mod percussion;
 pub mod pictures;
 mod presets;
@@ -46,6 +47,7 @@ pub use drums::{
 };
 pub use motion::Way;
 pub use params::{Group, Layout, Param, Unit};
+pub use parts::{convert, draw as parts_picture, shows, unfold, Converted, Unfolded};
 pub use presets::factory;
 pub use sampler::{key_of, Own, Zone, CHOKES, MAX_MARKS, MAX_ZONES, TURNS, UNCHOKED};
 pub use score::Score;
@@ -62,9 +64,11 @@ pub enum Kind {
     Drums,
     /// One drum on every key.
     Drum,
+    /// Oscillator, filter and envelopes of a chosen type each.
+    Parts,
 }
 impl Kind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Polysynth,
         Self::Fm,
         Self::Wavetable,
@@ -73,6 +77,7 @@ impl Kind {
         Self::Sampler,
         Self::Drums,
         Self::Drum,
+        Self::Parts,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -84,11 +89,12 @@ impl Kind {
             Self::Sampler => "Multi sampler",
             Self::Drums => "Drum machine",
             Self::Drum => "Drum voice",
+            Self::Parts => "Parts synth",
         }
     }
     /// Every parameter in order. The order may grow; ids stay.
     pub fn layout(self) -> &'static Layout {
-        static ALL: [OnceLock<Layout>; 8] = [const { OnceLock::new() }; 8];
+        static ALL: [OnceLock<Layout>; 9] = [const { OnceLock::new() }; 9];
         ALL[self as usize].get_or_init(|| match self {
             Self::Polysynth => Layout::new(analog::POLYSYNTH),
             Self::Wavetable => Layout::new(analog::WAVETABLE),
@@ -98,6 +104,7 @@ impl Kind {
             Self::Sampler => Layout::new(sampler::GROUPS),
             Self::Drums => drums::layout(),
             Self::Drum => Layout::new(single::GROUPS),
+            Self::Parts => Layout::new(parts::GROUPS),
         })
     }
     /// Whether a setting came after the others. Files that count the settings
@@ -390,6 +397,7 @@ enum Set {
     Drums(Box<drums::Set>),
     Single(single::Set),
     Classic(Box<classic::Set>),
+    Parts(Box<parts::Set>),
 }
 /// A patch made ready to play.
 #[derive(Clone)]
@@ -417,6 +425,10 @@ impl Program {
             Kind::Sampler => Set::Sampler(sampler::Set::new(&patch.zones)),
             Kind::Drums => Set::Drums(Box::new(drums::Set::new(&patch.pads))),
             Kind::Drum => Set::Single(Default::default()),
+            Kind::Parts => {
+                parts::prepare();
+                Set::Parts(Default::default())
+            }
         };
         let mut out = Self {
             kind: Some(patch.kind),
@@ -526,6 +538,7 @@ impl Program {
         match (layout.prefix(i), param.id) {
             (_, "release" | "decay" | "hold") => high,
             ("grains", "size") => high,
+            (_, "attack") if kind == Kind::Parts => high,
             (_, "tune" | "fine") => low,
             // A playhead takes longest where it all but stands still.
             ("motion", "speed") => param.norm(0.).clamp(low, high),
@@ -595,6 +608,9 @@ impl Program {
     }
     /// Longest time a note rings after its key while these settings move.
     pub(crate) fn longest(&self, dials: &[Spot]) -> u64 {
+        if self.kind == Some(Kind::Parts) {
+            return self.longest_of_types(dials);
+        }
         // Any one of them may lengthen it, at either end of its range.
         let all = [0., 1.].map(|end| {
             let mut p = self.clone();
@@ -610,6 +626,26 @@ impl Program {
         });
         all.into_iter().chain(each).fold(self.tail(), u64::max)
     }
+    /// The same where a type that moves decides which of the others count.
+    fn longest_of_types(&self, dials: &[Spot]) -> u64 {
+        let mut p = self.clone();
+        for d in dials {
+            p.turn(std::iter::once((*d, self.longest_at(*d, 1., (0., 1.)))));
+        }
+        let types = Kind::Parts.layout().find("amp_form.type");
+        let moves = dials
+            .iter()
+            .find(|d| types.is_some_and(|i| **d == Spot::Value(i)));
+        let Some(&spot) = moves else {
+            return p.tail().max(self.tail());
+        };
+        let each = parts::ENVELOPES.iter().enumerate().map(|(i, _)| {
+            let at = i as f32 / (parts::ENVELOPES.len() - 1) as f32;
+            p.turn(std::iter::once((spot, at)));
+            p.tail()
+        });
+        each.fold(self.tail(), u64::max)
+    }
     fn refresh(&mut self) {
         let mut r = params::Reader::new(&self.values, self.bpm);
         match &mut self.set {
@@ -619,6 +655,7 @@ impl Program {
             Set::Sampler(s) => s.read(&mut r),
             Set::Drums(s) => s.read(&mut r),
             Set::Single(s) => s.read(&mut r),
+            Set::Parts(s) => s.read(&mut r),
             Set::Classic(_) => {}
         }
     }
@@ -629,6 +666,7 @@ impl Program {
             Set::Organ(s) => s.rules(),
             Set::Sampler(s) => s.rules,
             Set::Single(s) => s.rules,
+            Set::Parts(s) => s.rules,
             _ => voices::Rules {
                 bend: 2.,
                 ..Default::default()
@@ -662,6 +700,7 @@ impl Program {
             Set::Analog(s) => s.amp.release as u64 + 1,
             Set::Operators(s) => s.tail(),
             Set::Organ(s) => s.release as u64 + 1,
+            Set::Parts(s) => s.tail(),
         }
     }
 }

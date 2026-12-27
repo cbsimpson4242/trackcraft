@@ -633,8 +633,8 @@ fn edit(label: &'static str, p: Patch) -> Outcome {
 }
 
 /// Settings of the whole patch, in the column beside the canvas.
-pub const SETTINGS: [&str; 7] = [
-    "Patch", "Voices", "Stack", "Detune", "Spread", "Glide", "Rate",
+pub const SETTINGS: [&str; 9] = [
+    "Patch", "Voices", "Stack", "Detune", "Spread", "Glide", "Legato", "Ends", "Rate",
 ];
 pub fn setting(p: &Patch, i: usize) -> String {
     match i {
@@ -649,6 +649,17 @@ pub fn setting(p: &Patch, i: usize) -> String {
         3 => format!("{:.0} ct", p.detune),
         4 => format!("{:.0}%", p.spread * 100.),
         5 => format!("{:.0} ms", p.glide_ms),
+        6 => if p.legato { "On" } else { "Off" }.into(),
+        7 => match p.closer().and_then(|id| p.node(id)) {
+            Some(n) => n
+                .title()
+                .chars()
+                .take(12)
+                .collect::<String>()
+                .trim_end()
+                .into(),
+            None => "Last envelope".into(),
+        },
         _ => format!("{} kHz", p.oversample as u32 * 48),
     }
 }
@@ -698,6 +709,27 @@ fn change_setting(p: &mut Patch, i: usize, d: i32) -> &'static str {
                 (g, false) if g <= 10. => 0.,
                 (g, false) => (g / 2.).max(10.),
             }
+        }
+        6 => {
+            p.legato = !p.legato;
+            return match (p.legato, p.voices) {
+                (true, 2..) => "Legato on. It needs a patch with a single voice",
+                (true, _) => "Legato on",
+                (false, _) => "Legato off",
+            };
+        }
+        7 => {
+            // All of them, then each one.
+            let all: Vec<u16> = p.closers().map(|n| n.id).collect();
+            let at = p.closer().and_then(|id| all.iter().position(|x| *x == id));
+            let at = at.map_or(0, |i| i + 1) as i32 + d;
+            let at = at.rem_euclid(all.len() as i32 + 1) as usize;
+            p.closes = at.checked_sub(1).map(|i| all[i]);
+            return match (p.closes, all.is_empty()) {
+                (_, true) => "This patch has no envelope to end its notes",
+                (None, _) => "A note ends when all of its envelopes have closed",
+                (Some(_), _) => "A note ends as soon as this envelope has closed",
+            };
         }
         _ => {
             p.oversample = match (p.oversample, d > 0) {

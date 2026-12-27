@@ -42,6 +42,9 @@ order: 70
 = Fine: Moves the pitch by hundredths of a semitone.
 = Level: Loudness of the output.
 = Keys: Follow plays the notes of the track. Fixed starts from middle C, for drones and for pitches that are patched in whole.
+= Unison: How many copies of the wave sound for each note. One is the plain wave.
+= Detune: How far the outer copies are out of tune. At the top they lie a semitone away.
+= Spread: How far the copies are placed left and right.
 = Cutoff: Frequency the filter works at.
 = Resonance: Emphasis at the cutoff. Near the top the filter rings or sings.
 = Drive: Level into the module's distortion.
@@ -275,6 +278,9 @@ One pure tone. Patch another oscillator to FM or Phase and it grows overtones; t
 = Fine
 = Level
 = Keys
+= Unison
+= Detune
+= Spread
 < Pitch
 < FM
 < Phase: Pushes the place in the cycle. This is the gentle way to add overtones.
@@ -289,6 +295,9 @@ A soft tone, a little brighter than a sine. Good for flutes and for low notes th
 = Fine
 = Level
 = Keys
+= Unison
+= Detune
+= Spread
 < Pitch
 < FM
 < Phase
@@ -303,6 +312,9 @@ The wave for strings, brass and basses. It holds every overtone, so a filter beh
 = Fine
 = Level
 = Keys
+= Unison
+= Detune
+= Spread
 < Pitch
 < FM
 < Phase
@@ -318,6 +330,9 @@ A hollow wave whose tone depends on its width. In the middle it is a square; nea
 = Level
 = Keys
 = Width
+= Unison
+= Detune
+= Spread
 < Pitch
 < FM
 < Phase
@@ -335,6 +350,9 @@ Holds a table of waves and glides from one to the next as Position moves. Let an
 = Keys
 = Table
 = Position
+= Unison
+= Detune
+= Spread
 < Pitch
 < FM
 < Phase

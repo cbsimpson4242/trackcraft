@@ -65,12 +65,12 @@ pub(super) fn safe(x: f32) -> f32 {
     }
 }
 /// The first release's time constant: all but 1/10000 of the way in `ms`.
-fn reach(ms: f32, rate: f32) -> f32 {
+pub(super) fn reach(ms: f32, rate: f32) -> f32 {
     1. - (-9.21 / (ms.max(0.02) * rate / 1000.)).exp()
 }
 /// A setting as the node uses it: levels as gains and times as frames, or as
 /// coefficients in modules of the first release.
-fn prepared(kind: Kind, s: &Spec, v: f32, rate: f32) -> f32 {
+pub(super) fn prepared(kind: Kind, s: &Spec, v: f32, rate: f32) -> f32 {
     match (kind, s.unit) {
         (Kind::Drive | Kind::Shape, Unit::Db) if s.name == "Drive" => v,
         (Kind::Envelope, _) if s.name == "Attack" => 1000. / (v * rate),
@@ -125,6 +125,8 @@ pub(super) struct Proc {
     /// Takes its root and scale from the project.
     pub tonal: bool,
     pub voiced: bool,
+    /// A released voice waits for this envelope.
+    keeps: bool,
     /// Works on both sides. Otherwise the left one stands for both.
     pub stereo: bool,
     pub seed: u64,
@@ -208,7 +210,7 @@ pub(super) struct Board {
     pub tonal: Option<Key>,
 }
 impl Board {
-    const NEW: Self = Self {
+    pub(super) const NEW: Self = Self {
         velocity: [0; 128],
         channel: [0; 128],
         next: [0; 128],
@@ -318,6 +320,10 @@ pub struct Touch {
     pub pressure: f32,
     pub timbre: f32,
     pub pan: f32,
+    /// The two that make up pressure: what the note adds to its level, and how
+    /// hard its key is leaned on.
+    pub level: f32,
+    pub touch: f32,
     /// Frames the slide takes.
     pub frames: f32,
 }
@@ -332,6 +338,8 @@ impl Touch {
             pressure: (e.pressure as f32 + e.touch as f32).clamp(-100., 100.) / 100.,
             timbre: e.timbre as f32 / 100.,
             pan: e.pan as f32 / 100.,
+            level: e.pressure as f32 / 100.,
+            touch: e.touch as f32 / 100.,
             frames: frames as f32,
         }
     }
@@ -416,6 +424,8 @@ pub(super) struct Lane {
     pub open: bool,
     /// Pitch, pressure, timbre and pan of the note.
     pub touch: [Buf; 4],
+    /// The level that the note is set to, and how hard its key is leaned on.
+    pub lean: [Buf; 2],
     /// Level and place that curves give to the whole voice, if they do.
     shaped: bool,
     level: Buf,
@@ -436,12 +446,13 @@ pub(super) struct Lane {
     pub over: bool,
 }
 impl Lane {
-    const SILENT: Self = Self {
+    pub(super) const SILENT: Self = Self {
         pitch: [0.; N],
         gate: [0.; N],
         life: [0.; N],
         open: false,
         touch: [[0.; N]; 4],
+        lean: [[1.; N], [0.; N]],
         shaped: false,
         level: [1.; N],
         sides: [[1.; N]; 2],
@@ -481,6 +492,21 @@ pub(super) struct Now {
     pub since: u64,
 }
 impl Now {
+    /// For a voice that is on its own, so many frames after it began.
+    pub(super) const fn alone(frame: u64) -> Self {
+        Self {
+            frame,
+            start: frame as f64,
+            part: 1.,
+            shift: 0,
+            bpm: 120,
+            origin: (0., 0.),
+            meter: 4.,
+            bar: 0.,
+            tempo: 0.,
+            since: frame,
+        }
+    }
     /// A number that no other sample has.
     #[inline(always)]
     pub fn tick(&self, i: usize) -> u64 {
@@ -544,6 +570,10 @@ pub struct Engine {
     /// Voices without their copies.
     poly: usize,
     stack: usize,
+    /// One voice that is not struck again while a key is down.
+    legato: bool,
+    /// One envelope alone ends the voices, and at once.
+    closer: Option<u16>,
     glide: f32,
     detune: f32,
     spread: f32,
@@ -677,6 +707,7 @@ fn sides(p: &Patch, plan: &Plan, voiced: &[bool], pans: bool) -> Vec<bool> {
         .map(|n| match n.kind {
             Kind::Sample => n.sample.as_ref().is_some_and(|s| s.stereo),
             Kind::Colour => n.params[2] == 0.,
+            _ if n.lines() > 1 => true,
             Kind::HzToPitch | Kind::PitchToHz => n.params[1] != 0.,
             k => k.stereo(),
         })
@@ -733,6 +764,8 @@ impl Engine {
             live: Vec::with_capacity(slots),
             poly: patch.voices as usize,
             stack: patch.stack as usize,
+            legato: patch.legato && patch.voices == 1,
+            closer: patch.closer(),
             glide: if patch.glide_ms > 0. {
                 reach(patch.glide_ms, rate)
             } else {
@@ -796,6 +829,7 @@ impl Engine {
                 place[i] = out.procs.len();
                 let n = &patch.nodes[i];
                 let mut p = Self::proc(n, i, voiced[i], stereo[i], slots, times, base);
+                p.keeps = out.closer.is_none_or(|id| id == n.id);
                 p.picture = patch.picture(n.id).filter(|_| n.kind.pictured() > 0);
                 base += p.width * slots;
                 out.procs.push(p);
@@ -834,6 +868,8 @@ impl Engine {
             if p.kind == Kind::Expression && p.on {
                 // Its outputs are pitch, pressure, timbre and pan.
                 out.own |= p.used as u8 & 7 | (p.used as u8 >> 3 & 1) << 4;
+                // Pressure on its own is the sixth.
+                out.own |= (p.used as u8 >> 5 & 1) << 1;
             }
             if p.kind == Kind::NoteGain && p.on {
                 out.own |= 1 << 3;
@@ -883,6 +919,7 @@ impl Engine {
             on: n.on,
             tonal: n.tonal,
             voiced,
+            keeps: true,
             stereo,
             seed: n.id as u64,
             p: (n.params.iter().zip(info.params))
@@ -1331,20 +1368,7 @@ impl Engine {
                 let newest = (0..128u8).max_by_key(|&k| self.held[k as usize]);
                 let newest = newest.filter(|&k| self.held[k as usize] > 0);
                 if let (true, true, Some(k)) = (v.gate, v.key == key, newest) {
-                    let (feels, bent) = (self.feels[k as usize], self.bent[k as usize]);
-                    for v in &mut self.voices {
-                        v.key = k;
-                        v.target = pitch(k);
-                        // It moves on to where that key's curves are.
-                        for (lane, &to) in feels.iter().enumerate() {
-                            if (v.feel.bent | bent) & 1 << lane != 0 {
-                                v.feel.head(lane, to, SMOOTH * self.times);
-                            }
-                        }
-                        v.feel.bent = bent;
-                    }
-                    self.last = Some(pitch(k));
-                    return;
+                    return self.move_on(k);
                 }
             }
             for v in &mut self.voices {
@@ -1358,11 +1382,41 @@ impl Engine {
         self.held[key as usize] = self.serial;
         self.board.channel[key as usize] = self.board.next[key as usize];
         (self.feels[key as usize], self.bent[key as usize]) = (STILL, 0);
+        if self.legato {
+            if self.voices[0].active && self.voices[0].gate {
+                for v in &mut self.voices {
+                    v.touch = self.touches[key as usize];
+                    (v.channel, v.age) = (self.board.channel[key as usize], 0.);
+                }
+                self.touches[key as usize] = Touch::default();
+                return self.move_on(key);
+            }
+            // Nothing to come from: the first note is where it is at once.
+            self.last = Some(pitch(key));
+            self.voices.iter_mut().for_each(|v| v.pitch = pitch(key));
+        }
         for copy in 0..self.stack as u8 {
             self.start(key, velocity, copy, frame);
         }
         self.touches[key as usize] = Touch::default();
         self.last = Some(pitch(key));
+    }
+    /// The one voice goes on with another key that is down.
+    fn move_on(&mut self, k: u8) {
+        let to = (k as f32 - 60.) / 12.;
+        let (feels, bent) = (self.feels[k as usize], self.bent[k as usize]);
+        for v in &mut self.voices {
+            v.key = k;
+            v.target = to;
+            // It moves on to where that key's curves are.
+            for (lane, &to) in feels.iter().enumerate() {
+                if (v.feel.bent | bent) & 1 << lane != 0 {
+                    v.feel.head(lane, to, SMOOTH * self.times);
+                }
+            }
+            v.feel.bent = bent;
+        }
+        self.last = Some(to);
     }
     fn start(&mut self, key: u8, velocity: u8, copy: u8, frame: u64) {
         let target = (key as f32 - 60.) / 12.;
@@ -1526,7 +1580,7 @@ impl Engine {
     /// from time to time.
     fn holds(&self, slot: usize) -> Hold {
         let (mut close, mut loose) = (false, false);
-        for p in self.procs.iter().filter(|p| p.voiced && p.on) {
+        for p in self.procs.iter().filter(|p| p.voiced && p.on && p.keeps) {
             if p.kind == Kind::Envelope && p.keyed && !p.moving.is_empty() {
                 // Its release may get shorter at any time.
                 close |= p.cells[slot].level > 0.;
@@ -1626,10 +1680,7 @@ impl Engine {
                 l.pitch[..n].fill(v.pitch);
             } else {
                 for y in &mut l.pitch[..n] {
-                    v.pitch += (v.target - v.pitch) * self.glide;
-                    if (v.target - v.pitch).abs() < 1e-5 {
-                        v.pitch = v.target;
-                    }
+                    super::part::glide(&mut v.pitch, v.target, self.glide);
                     *y = v.pitch;
                 }
             }
@@ -1648,7 +1699,7 @@ impl Engine {
             for (i, y) in l.life[..n].iter_mut().enumerate().filter(|_| !full) {
                 if i > 0 {
                     v.life = if v.ending {
-                        (v.life - down).max(0.)
+                        (v.life - if self.closer.is_some() { up } else { down }).max(0.)
                     } else {
                         (v.life + up).min(1.)
                     };
@@ -1668,6 +1719,8 @@ impl Engine {
                     l.touch[1][i] = t.pressure * x;
                     l.touch[2][i] = t.timbre;
                     l.touch[3][i] = t.pan;
+                    l.lean[0][i] = 1. + t.level * x;
+                    l.lean[1][i] = t.touch * x;
                 }
                 l.gain[..n].fill(1.);
             }
@@ -1694,6 +1747,9 @@ impl Engine {
                             l.touch[k][i] = x;
                         }
                     }
+                    if bent & 2 != 0 {
+                        (l.lean[0][i], l.lean[1][i]) = (1., pressure);
+                    }
                     v.feel.step();
                 }
             }
@@ -1719,11 +1775,11 @@ impl Engine {
             if !v.gate && !v.ending {
                 // A released voice lives until its envelopes have closed.
                 let look = whole || self.holds(slot) != Hold::Loose;
-                v.ending = look && !self.procs.iter().any(|p| p.releasing(slot));
+                v.ending = look && !self.procs.iter().any(|p| p.keeps && p.releasing(slot));
             }
             if v.ending {
                 // 20 ms, for patches without an envelope on their level.
-                v.life -= down;
+                v.life -= if self.closer.is_some() { up } else { down };
                 v.active = v.life > 0.;
             } else {
                 v.life = (v.life + up).min(1.);

@@ -552,6 +552,25 @@ fn playing(kind: Kind) -> Result<Studio> {
     assert_eq!(a.sheet(), Some(Sheet::Instrument));
     Ok(a)
 }
+/// Build the synth of parts from other types: the first of each list, the
+/// second of each and so on.
+fn build(a: &mut Studio, n: usize) -> Result<()> {
+    let mut seq = a.now.session.tracks[0].sequence()?;
+    let patch = seq.patch.as_mut().unwrap();
+    for id in [
+        "osc.type",
+        "filter.type",
+        "filter_form.type",
+        "amp_form.type",
+    ] {
+        let layout = patch.kind.layout();
+        let most = layout.param(layout.find(id).unwrap()).max;
+        assert!(patch.set(id, (n as f32).min(most)));
+    }
+    a.now.session.reinstrument(0, seq, vec![])?;
+    a.refresh_tools(740.);
+    Ok(())
+}
 /// Give the first pad of a drum machine another sound.
 fn sound(a: &mut Studio, engine: usize) -> Result<()> {
     let mut seq = a.now.session.tracks[0].sequence()?;
@@ -648,7 +667,13 @@ fn later(id: &str) -> bool {
     ];
     groups.iter().any(|g| id.starts_with(g))
         || device.contains(&id)
-        || ["edit.history", "file.new", "control.learn-last"].contains(&id)
+        || [
+            "edit.history",
+            "file.new",
+            "control.learn-last",
+            "instrument.patch",
+        ]
+        .contains(&id)
         || canvas.contains(&id)
 }
 #[test]
@@ -1463,6 +1488,15 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
                     "{kind:?} {}",
                     t.label
                 );
+            }
+        }
+        for n in 0..7 * usize::from(kind == Kind::Parts) {
+            build(&mut a, n)?;
+            look(&a);
+            for _ in 0..5 {
+                a.adjust(0, 1)?;
+                a.refresh_tools(740.);
+                look(&a);
             }
         }
         for engine in 1..KNOBS.len() * usize::from(kind == Kind::Drums) {
@@ -2322,6 +2356,14 @@ fn the_palette_leads_to_every_control_of_every_instrument() -> Result<()> {
                 continue;
             }
             a.action(Tab(Page::Devices))?;
+            if let (Kind::Parts, Some(why)) = (kind, a.missing(sheet, group, label)) {
+                assert!(why.contains("type"), "{why}");
+                let shown = (0..7).any(|n| {
+                    build(&mut a, n).unwrap();
+                    a.missing(sheet, group, label).is_none()
+                });
+                assert!(shown, "no type has {group} {label}");
+            }
             if let Some(why) = a.missing(sheet, group, label) {
                 assert!(why.contains("pad"), "{why}");
                 let engine = KNOBS.iter().position(|k| k.contains(&label));

@@ -128,7 +128,11 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
     all.retain(|p| unit.holds(lane, p));
     // Files count these. Those of earlier builds end before the settings that
     // came later.
-    let added = |p: &Param| matches!(p, Param::Patch { kind, id } if kind.added(id));
+    let added = |p: &Param| match p {
+        Param::Patch { kind, id } => kind.added(id),
+        Param::Node { kind, param, .. } => *param as usize >= kind.first_settings(),
+        _ => false,
+    };
     let (late, mut all): (Vec<_>, Vec<_>) = all.into_iter().partition(added);
     all.extend(late);
     all

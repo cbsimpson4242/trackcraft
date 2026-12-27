@@ -43,7 +43,7 @@ fn within(io: &Io, i: usize, beats: f32) -> f32 {
         fract((t - dsp::floor64(t)) as f32)
     }
 }
-impl Proc {
+impl Work<'_> {
     pub(super) fn guide(&mut self, io: &Io, out: &mut [Buf]) {
         let r = io.a..io.b;
         let x = io.x;
@@ -180,7 +180,7 @@ impl Proc {
                 }
             }
             Kind::TableWrite => {
-                let Space::Numbers(all) = &mut self.space else {
+                let Space::Numbers(all) = &mut *self.space else {
                     return;
                 };
                 let cells = all.of(io.slot);

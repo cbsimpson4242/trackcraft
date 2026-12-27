@@ -105,6 +105,71 @@ Two oscillators that each move through a table of waves. The position decides wh
 = [Unison] Env to shape: How far the filter envelope moves the position in the tables.
 = [LFO # to] Shape: How far it moves the position in the tables.
 
+# instrument.Parts
+share: voices
+see: instrument.Polysynth, instrument.Wavetable, page.instruments
+One oscillator, a sub tone and noise, one filter, an amp and an envelope for each. What makes it special is that the oscillator, the filter and the envelopes are parts you swap: pick another type and the settings both have in common stay as they were.
+Every part is a module of the patch canvas. When you want to wire things in another way, turn the sound into a patch; it sounds the same and every cable is yours to move.
+= [Oscillator] Type: The kind of oscillator. Wave blend mixes three waves, Warped sine bends a sine toward other shapes, Wavetable moves through a set of waves.
+= [Oscillator] Tune: Pitch of the oscillator in semitones.
+= [Oscillator] Fine: Fine tuning, up to a semitone either way.
+= [Oscillator] Level: Loudness of the oscillator in the mix before the filter.
+= [Wave] Width: How long the pulse stays up. Half of the cycle sounds hollow, a small part of it thin.
+= [Wave] Pulse level, Saw level, Triangle level: How much of this wave is in the blend.
+= [Wave] Drift: How far the pitch wanders by itself, as on old hardware.
+= [Wave] Warp to: The shape that the sine is bent toward.
+= [Wave] Warp: How far it is bent. At zero it is a plain sine.
+= [Wave] Table: The set of waves.
+= [Wave] Position: Place in the table. Let an envelope or a slow wave move it.
+= [Unison] Lines: How many copies of the oscillator each note plays.
+= [Unison] Detune: How far the outer copies are out of tune.
+= [Unison] Spread: How far the copies are placed left and right.
+= [Sub] Shape: Wave of the tone below the note. Sine is round, Square has more edge.
+= [Sub] Octave: How many octaves it lies below the note.
+= [Sub] Level: Loudness of the sub tone.
+= [Noise] Colour: White is bright, Pink even to the ear, Brown dark, Blue and Violet thin.
+= [Noise] Level: How much noise is mixed to the oscillator.
+= [Filter] Type: The kind of filter. Each has its own way to ring and to distort.
+= [Filter] Cutoff: Frequency the filter works at.
+= [Filter] Resonance: Emphasis at the cutoff.
+= [Filter] Drive: Distortion inside the filter. The Multi type is clean and has none.
+= [Filter] Key track: How far the cutoff follows the keys. Middle C stays where it is.
+= [Filter] Envelope: How far the filter envelope opens the cutoff, or closes it below zero.
+= [Filter character] Pass: What gets through: lows, a band, highs, or all but a notch.
+= [Filter character] Slope: How steep the edge of the filter is.
+= [Filter character] Ladder mode: What the ladder lets through, and how steep it is.
+= [Filter character] Pole mode: Which of the taps of the filter are added up, from gentle slopes to notches.
+= [Filter character] Model: What passes and how steep the edge is.
+= [Filter character] Clips: How the filter gives way when it gets loud: round, sharp, or on one side only.
+= [Filter character] Warmth: Adds soft even overtones after the ladder.
+= [Filter character] Peaks from: What lies under the three sharp peaks.
+= [Filter character] Bright: Moves the peaks up or down against the cutoff of the filter.
+= [Filter character] Peaks move: How the peaks travel with Bright: side by side, away from each other, or both.
+= [Filter envelope type] Type: The kind of envelope. ADSR holds while the key is down, AHDSR waits at its height first, AD runs through once, Pluck starts at once and dies away.
+= [Filter envelope type] Rise curve: Bends the attack, from slow at first to fast at first.
+= [Filter envelope type] Fall curve: Bends the way down. Above zero it drops fast and then lingers.
+= [Filter envelope type] Repeat: Starts the envelope over each time it has ended.
+= [Filter envelope] Attack: Time until the filter envelope is at its height.
+= [Filter envelope] Hold: Time it stays at its height.
+= [Filter envelope] Decay: Time to fall from there.
+= [Filter envelope] Sustain: Level it holds while the key is down.
+= [Filter envelope] Release: Time to fall to zero after the key is up.
+= [Filter envelope] Velocity: How far soft notes open the filter less than hard ones.
+= [Amp envelope type] Type: The kind of envelope for the loudness, with the same choices as for the filter.
+= [Amp envelope type] Rise curve: Bends the attack of the loudness.
+= [Amp envelope type] Fall curve: Bends the decay and the release of the loudness.
+= [Amp envelope type] Repeat: Starts the envelope over each time it has ended, for as long as the key is down.
+= [Amp envelope] Attack: Time until the note is at full level.
+= [Amp envelope] Hold: Time it stays at full level.
+= [Amp envelope] Decay: Time to fall from there.
+= [Amp envelope] Sustain: Level while the key stays down.
+= [Amp envelope] Release: Time to fade after the key is up.
+= [Amp envelope] Velocity: How much softer a soft note is. At zero all notes are equally loud.
+= [Expression] Pressure: How far pressing a key harder opens the filter.
+= [Expression] Timbre: How far a slide along the key opens the filter.
+= [Expression] Timbre shape: How far a slide along the key moves the width, the warp or the place in the table.
+= [Output] Output: Loudness of the instrument.
+
 # instrument.Fm
 share: operators, filter, lfo, sway, voices
 see: instrument.Phase, instrument.Polysynth, page.instruments

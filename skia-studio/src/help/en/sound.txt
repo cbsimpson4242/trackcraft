@@ -79,6 +79,7 @@ see: page.piano, page.sampler, page.pads, page.modular, page.plugins, page.modul
 The instrument of the selected track, page by page: its settings, its samples or pads, and its presets.
 “Kind” chooses the instrument and “Preset” a finished sound. “Listen” plays a note. What the settings do is told in the topic of each instrument. A left click raises a setting and a right click lowers it; hold Ctrl for small steps.
 Your own sounds go into numbered slots, together with their samples. They are kept outside the project, so every project can load them.
+“To a patch” puts a patch in the place of the parts synth. It sounds the same, and curves, modulators and remote controls go along. The instrument stays with the track: switch the patch off and you hear it again.
 ! go.instrument
 ! instrument.*
 
@@ -108,6 +109,8 @@ Instruments, effects and note effects built from modules. Every module is a box 
 Drag from an output to an input to connect them. Double-click an empty place to add a module, or drop a cable there to add one that is connected at once. Drag a cable to change how much passes, and right-click it to remove it. Drag on empty space to choose several modules.
 A patch needs an “Audio out” to be heard. Without “Audio in” it is an instrument that plays the notes of the track. With it, it treats the sound of the track. A patch among the note effects sends notes instead.
 - Voices are copies of the patch, one for every note that sounds. Stack plays several slightly detuned voices for one note.
+- With one voice and Legato on, a key that is pressed while another is down moves the note on instead of striking it again.
+- “Ends” names the envelope that decides when a note is over. Usually a note waits until all its envelopes have closed; the envelope of the loudness is enough where nothing sounds after it.
 - Each module has a topic of its own. Put the focus on it and press <help.focus>.
 ! go.patch
 ## Move and choose

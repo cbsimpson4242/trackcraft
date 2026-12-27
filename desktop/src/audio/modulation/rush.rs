@@ -48,7 +48,13 @@ pub fn reach(lane: Option<&Lane>, to: &Param) -> Option<Reach> {
         Param::Voice(Place::Pan) => lane.map(|_| Reach::Pan),
         Param::Patch { kind, id } if id == "filter.cutoff" => matches!(
             kind,
-            Kind::Polysynth | Kind::Wavetable | Kind::Fm | Kind::Phase | Kind::Sampler | Kind::Drum
+            Kind::Polysynth
+                | Kind::Wavetable
+                | Kind::Fm
+                | Kind::Phase
+                | Kind::Sampler
+                | Kind::Drum
+                | Kind::Parts
         )
         .then_some(Reach::Cutoff),
         Param::Module { kind, param, .. } => sounds(*kind)

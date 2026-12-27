@@ -8,7 +8,10 @@ use super::{
     engine::{Buf, Frame, Io, Proc, GATE, N},
     *,
 };
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::{
+    array::from_fn,
+    f32::consts::{FRAC_PI_2, PI, TAU},
+};
 
 // The second part, by what the modules are for.
 pub mod curve;
@@ -21,11 +24,11 @@ mod signals;
 mod sums;
 mod waves;
 
-const MIDDLE_C: f32 = 261.625_58;
+pub const MIDDLE_C: f32 = 261.625_58;
 
 /// Running state of one node in one voice. Each kind uses what it needs.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Cell {
+pub(in crate::audio) struct Cell {
     pub phase: f64,
     /// Phase per frame, or filter coefficients, for the inputs in `key`.
     step: f32,
@@ -61,6 +64,18 @@ impl Cell {
         mark: [f32::NAN; 3],
         n: [0; 4],
     };
+    /// What another kind goes on from: the phase of an oscillator, and the
+    /// level of an envelope whose gate is as it was.
+    pub fn successor(&self) -> Self {
+        let level = self.d[0].max(self.level as f64).clamp(0., 1.);
+        let mut out = Self::NEW;
+        (out.phase, out.gate) = (self.phase, self.gate);
+        (out.d[0], out.level) = (level, level as f32);
+        // Held, or on its way down.
+        (out.d[1], out.d[3]) = (1., level);
+        (out.n[0], out.n[1]) = (if self.gate { FALL } else { LEAVE }, 1);
+        out
+    }
     /// Whether the gate opened on this frame.
     fn opened(&mut self, x: f32) -> bool {
         let open = x > GATE;
@@ -179,8 +194,18 @@ pub(super) enum Space {
     Reel(Reel),
     /// Filters around work at four times the rate.
     Fast(Vec<[dsp::Rates; 2]>),
+    /// What the unison of an oscillator needs.
+    Choir(Choir),
     /// Waves made of a recording.
     Waves(std::sync::Arc<Vec<dsp::Bank>>),
+}
+/// Most lines of a unison.
+pub const LINES_MOST: usize = 8;
+/// Lines beside the first one, whose cell every node has, and the filters
+/// of all of them.
+pub(super) struct Choir {
+    cells: Vec<[Cell; LINES_MOST - 1]>,
+    fast: Vec<[[dsp::Rates; 2]; LINES_MOST]>,
 }
 /// Frames of a line and of a recording: some 21 seconds.
 const REEL: usize = 1 << 20;
@@ -207,7 +232,13 @@ impl Space {
     pub fn bytes(node: &Node, slots: usize, times: usize) -> usize {
         let kind = node.kind;
         let numbers = Self::numbers(kind) * slots * 4;
+        let choir = if node.lines() > 1 {
+            slots * size_of::<[(Cell, [dsp::Rates; 2]); LINES_MOST]>()
+        } else {
+            0
+        };
         numbers
+            + choir
             + times
                 * match kind {
                     Kind::LineIn | Kind::Recorder => REEL * 8,
@@ -219,6 +250,15 @@ impl Space {
     }
     pub fn new(node: &Node, slots: usize, times: usize) -> Self {
         match node.kind {
+            kind if node.lines() > 1 => Self::Choir(Choir {
+                cells: vec![[Cell::NEW; LINES_MOST - 1]; slots],
+                fast: if kind == Kind::PhaseWarp {
+                    let rates = || from_fn(|_| [dsp::Rates::new(), dsp::Rates::new()]);
+                    (0..slots).map(|_| rates()).collect()
+                } else {
+                    vec![]
+                },
+            }),
             Kind::LineIn | Kind::Recorder => Self::Reel(Reel {
                 data: vec![[0.; 2]; REEL * times],
                 at: 0,
@@ -279,6 +319,7 @@ impl Space {
                 (r.at, r.used, r.stamp) = (0, 0, 0);
             }
             Self::Fast(f) => f.iter_mut().flatten().for_each(dsp::Rates::reset),
+            Self::Choir(c) => (0..c.cells.len()).for_each(|i| c.clear(i)),
             Self::Waves(_) => {}
         }
     }
@@ -288,6 +329,7 @@ impl Space {
             Self::Tape(t) => t.clear(slot),
             Self::Numbers(n) => n.clear(slot),
             Self::Fast(f) => f[slot].iter_mut().for_each(dsp::Rates::reset),
+            Self::Choir(c) => c.clear(slot),
             _ => {}
         }
     }
@@ -328,7 +370,22 @@ impl Space {
                     a.clone_from(b);
                 }
             }
+            (Self::Choir(a), Self::Choir(b)) => {
+                let slots = slots.min(a.cells.len()).min(b.cells.len());
+                a.cells[..slots].copy_from_slice(&b.cells[..slots]);
+                for (a, b) in a.fast.iter_mut().zip(&b.fast).take(slots) {
+                    a.clone_from(b);
+                }
+            }
             _ => {}
+        }
+    }
+}
+impl Choir {
+    fn clear(&mut self, slot: usize) {
+        self.cells[slot] = [Cell::NEW; LINES_MOST - 1];
+        if let Some(f) = self.fast.get_mut(slot) {
+            f.iter_mut().flatten().for_each(dsp::Rates::reset);
         }
     }
 }
@@ -440,6 +497,126 @@ enum Tone {
     Pulse(&'static dsp::Bank),
     Table(&'static dsp::Table),
 }
+/// A module at work: its settings, and what it keeps from one run to the next.
+/// The nodes of a patch lend theirs, and so do the voices of an instrument that
+/// is made of the same parts.
+pub(super) struct Work<'a> {
+    pub kind: Kind,
+    pub p: &'a [f32],
+    /// By voice.
+    pub cells: &'a mut [Cell],
+    pub space: &'a mut Space,
+    /// Two for each voice.
+    pub fast: &'a mut [dsp::Rates],
+    /// The other lines of a unison, for the voice that is worked on.
+    pub more: &'a mut [Cell],
+    /// Outputs in use.
+    pub used: u32,
+    pub seed: u64,
+    pub sample: Option<&'a Sample>,
+    pub tonal: bool,
+}
+impl Proc {
+    /// Compute frames `io.a..io.b` for one voice.
+    pub fn run(&mut self, io: &Io, out: &mut [Buf]) {
+        if self.kind.second() && self.kind.family() == Family::Io {
+            return self.talk(io, out);
+        }
+        let mut none = Space::None;
+        let (space, fast, more) = match &mut self.space {
+            Space::Fast(f) => (&mut none, f.as_flattened_mut(), &mut [][..]),
+            Space::Choir(c) => (
+                &mut none,
+                c.fast
+                    .get_mut(io.slot)
+                    .map_or(&mut [][..], |f| f.as_flattened_mut()),
+                &mut c.cells[io.slot][..],
+            ),
+            space => (space, &mut [][..], &mut [][..]),
+        };
+        let mut work = Work {
+            kind: self.kind,
+            p: &self.p,
+            cells: &mut self.cells,
+            space,
+            fast,
+            more,
+            used: self.used,
+            seed: self.seed,
+            sample: self.sample.as_ref(),
+            tonal: self.tonal,
+        };
+        work.run(io, out);
+    }
+}
+/// Where one of `count` lines of a unison is, as a share of the detune, and on
+/// which side. Neighbours in pitch go to opposite sides, and so do the lines
+/// that are as far above the key as below it.
+pub fn line(u: usize, count: usize) -> (f32, f32) {
+    if count < 2 || u >= count {
+        return (0., 0.);
+    }
+    let x = 2. * u as f32 / (count - 1) as f32 - 1.;
+    let turn = |u: usize| if u.is_multiple_of(2) { -1. } else { 1. };
+    let side = if u * 2 < count {
+        turn(u)
+    } else {
+        -turn(count - 1 - u)
+    };
+    (x, side * x.abs())
+}
+impl Work<'_> {
+    /// An oscillator as several lines, a little out of tune. They begin at
+    /// places of their own, the same for every note.
+    fn choir(&mut self, io: &Io, out: &mut [Buf], first: usize) {
+        let count = self.p[first] as usize;
+        let mut p = [0.; 16];
+        let p = &mut p[..self.p.len()];
+        p.copy_from_slice(self.p);
+        p[first] = 1.;
+        let r = io.a..io.b;
+        let mut sum = [[0.; N]; 2];
+        let level = 1. / (count as f32).sqrt();
+        for u in 0..count {
+            let (x, side) = line(u, count);
+            // In hundredths of a semitone.
+            p[1] = self.p[1] + x * self.p[first + 1] * 100.;
+            let side = side * self.p[first + 2];
+            let sides = [level * (1. - side).sqrt(), level * (1. + side).sqrt()];
+            let cell = match u {
+                0 => &mut self.cells[io.slot],
+                _ => &mut self.more[u - 1],
+            };
+            if u > 0 && cell.key[0].is_nan() {
+                cell.key[0] = 0.;
+                cell.phase = (u as f64 * 0.618_033_988_75).fract();
+            }
+            let mut none = Space::None;
+            let mut work = Work {
+                kind: self.kind,
+                p,
+                cells: std::slice::from_mut(cell),
+                space: &mut none,
+                fast: self.fast.get_mut(u * 2..u * 2 + 2).unwrap_or(&mut []),
+                more: &mut [],
+                used: self.used,
+                seed: (self.seed << 8 | io.slot as u64) << 8 | u as u64,
+                sample: None,
+                tonal: false,
+            };
+            let mut own = [[0.; N]; 2];
+            work.run(&Io { slot: 0, ..*io }, &mut own);
+            for ((sum, own), gain) in sum.iter_mut().zip(&own).zip(sides).take(io.chans) {
+                for i in r.clone() {
+                    sum[i] += own[i] * gain;
+                }
+            }
+        }
+        for (out, sum) in out.iter_mut().zip(&sum).take(io.chans) {
+            out[r.clone()].copy_from_slice(&sum[r.clone()]);
+        }
+    }
+}
 /// Read a wave at phases `t`, each moving `step` per sample. `extra` is the
 /// width or the position.
 #[inline(always)]
@@ -482,7 +659,7 @@ fn read(io: &Io, tone: Tone, t: &Buf, step: &Buf, extra: impl Fn(usize) -> f32, 
         }
     }
 }
-impl Proc {
+impl Work<'_> {
     /// Oscillators that count their own phase. Settings begin with Tune, Fine
     /// and Level; inputs are Pitch, FM, Phase, Reset, Level and `extra`.
     fn oscillate(&mut self, io: &Io, out: &mut [Buf], tone: Tone, extra: f32) {
@@ -639,7 +816,7 @@ impl Cell {
         }
     }
 }
-impl Proc {
+impl Work<'_> {
     fn envelope(&mut self, io: &Io, out: &mut [Buf], f: Form) {
         let c = &mut self.cells[io.slot];
         let r = io.a..io.b;
@@ -743,7 +920,7 @@ fn simper(g: f32, k: f32) -> [f32; 3] {
     let a = 1. / (1. + g * (g + k));
     [a, g * a, g * g * a]
 }
-impl Proc {
+impl Work<'_> {
     fn multi(&mut self, io: &Io, out: &mut [Buf]) {
         let (c, p, used) = (&mut self.cells[io.slot], &self.p, self.used);
         let steep = p[2] > 0.;
@@ -852,7 +1029,7 @@ impl Proc {
     }
     fn comb(&mut self, io: &Io, out: &mut [Buf]) {
         let (c, p) = (&mut self.cells[io.slot], &self.p);
-        let Space::Tape(tape) = &mut self.space else {
+        let Space::Tape(tape) = &mut *self.space else {
             return;
         };
         let most = (tape.len - 4) as f32;
@@ -975,7 +1152,7 @@ fn shape(io: &Io, out: &mut [Buf], p: &[f32], c: &mut Cell, curve: impl Fn(f32) 
 
 // -------------------------------------------------------------- sequences
 
-impl Proc {
+impl Work<'_> {
     /// Step, how far into it, and a number that changes with every step.
     #[inline(always)]
     fn place(&self, io: &Io, i: usize) -> (usize, f32, i64) {
@@ -1071,11 +1248,14 @@ impl Proc {
 
 // ------------------------------------------------------------------- all
 
-impl Proc {
+impl Work<'_> {
     /// Compute frames `io.a..io.b` for one voice.
     pub fn run(&mut self, io: &Io, out: &mut [Buf]) {
         if self.kind.legacy() {
             return self.first(io, out);
+        }
+        if let Some(first) = self.kind.choir().filter(|&i| self.p[i] > 1.) {
+            return self.choir(io, out, first);
         }
         if self.kind.second() {
             return self.second(io, out);
@@ -1291,7 +1471,7 @@ impl Proc {
                 }
             }
             Kind::Sample => {
-                let Some(s) = &self.sample else {
+                let Some(s) = self.sample else {
                     return out.iter_mut().for_each(|o| o[r.clone()].fill(0.));
                 };
                 let frames = s.frames() as f64;
@@ -1748,7 +1928,7 @@ impl Proc {
 
             // -------------------------------------------------- delays
             Kind::ShortDelay => {
-                let Space::Tape(tape) = &mut self.space else {
+                let Space::Tape(tape) = &mut *self.space else {
                     return;
                 };
                 let len = tape.len;
@@ -1767,7 +1947,7 @@ impl Proc {
                 c.n[0] = at as i32;
             }
             Kind::Diffuser => {
-                let Space::Tape(tape) = &mut self.space else {
+                let Space::Tape(tape) = &mut *self.space else {
                     return;
                 };
                 let len = tape.len;
@@ -1792,7 +1972,7 @@ impl Proc {
                 c.n[0] = at as i32;
             }
             Kind::LongDelay => {
-                let Space::Tape(tape) = &mut self.space else {
+                let Space::Tape(tape) = &mut *self.space else {
                     return;
                 };
                 let len = tape.len;
@@ -2152,7 +2332,7 @@ impl Proc {
                 }
             }
             Kind::Expression => {
-                for (k, t) in io.lane.touch.iter().enumerate() {
+                for (k, t) in io.lane.touch.iter().chain(&io.lane.lean).enumerate() {
                     out[k * 2][r.clone()].copy_from_slice(&t[r.clone()]);
                 }
             }
@@ -2214,7 +2394,8 @@ impl Proc {
             Family::Delay => self.echo(io, out),
             Family::Mix | Family::Level | Family::Display => self.mix(io, out),
             Family::Pitch | Family::Math | Family::Logic | Family::Random => self.reckon(io, out),
-            Family::Io => self.talk(io, out),
+            // Those need more than a voice has. See `Proc::run`.
+            Family::Io => {}
         }
     }
 
@@ -2423,7 +2604,7 @@ impl Proc {
                 }
             }
             Kind::Delay => {
-                let Space::Echo(e) = &mut self.space else {
+                let Space::Echo(e) = &mut *self.space else {
                     return;
                 };
                 let base = if p[0] > 0. {
@@ -2464,7 +2645,7 @@ impl Proc {
                 }
             }
             Kind::Reverb => {
-                let Space::Hall(h) = &mut self.space else {
+                let Space::Hall(h) = &mut *self.space else {
                     return;
                 };
                 let feedback = 0.7 + 0.28 * p[0];

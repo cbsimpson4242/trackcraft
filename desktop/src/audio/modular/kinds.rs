@@ -206,6 +206,10 @@ const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
 const TUNE: Spec = lin("Tune", -48., 48., 0., Semitones);
 const FINE: Spec = lin("Fine", -100., 100., 0., Cents);
 const LEVEL: Spec = lin("Level", 0., 1., 0.5, Percent);
+const LINES: Spec = lin("Unison", 1., 8., 1., Whole);
+/// All of it is a semitone either way.
+const DETUNE: Spec = lin("Detune", 0., 1., 0.2, Percent);
+const SPREAD: Spec = lin("Spread", 0., 1., 0.6, Percent);
 /// Fixed, the pitch input starts from middle C instead of the played note.
 const KEYS: Spec = choice("Keys", &["Follow", "Fixed"]);
 const WIDTH: Spec = lin("Width", 0.02, 0.98, 0.5, Percent);
@@ -461,19 +465,29 @@ kinds! {
     // ------------------------------------------------------- oscillators
     Sine "Sine" Oscillator "Pure tone with phase and through-zero frequency modulation"
         [NOTE_PITCH, ctl("FM"), phase("Phase"), gate("Reset"), LEVEL_IN] [AUDIO]
-        [TUNE, FINE, LEVEL, KEYS];
+        [TUNE, FINE, LEVEL, KEYS, LINES, DETUNE, SPREAD];
     Triangle "Triangle" Oscillator "Soft wave with odd harmonics"
         [NOTE_PITCH, ctl("FM"), phase("Phase"), gate("Reset"), LEVEL_IN] [AUDIO]
-        [TUNE, FINE, LEVEL, KEYS];
+        [TUNE, FINE, LEVEL, KEYS, LINES, DETUNE, SPREAD];
     Saw "Saw" Oscillator "Bright wave with every harmonic"
         [NOTE_PITCH, ctl("FM"), phase("Phase"), gate("Reset"), LEVEL_IN] [AUDIO]
-        [TUNE, FINE, LEVEL, KEYS];
+        [TUNE, FINE, LEVEL, KEYS, LINES, DETUNE, SPREAD];
     Pulse "Pulse" Oscillator "Square to narrow pulse, with width modulation"
         [NOTE_PITCH, ctl("FM"), phase("Phase"), gate("Reset"), LEVEL_IN, ctl("Width")] [AUDIO]
-        [TUNE, FINE, LEVEL, KEYS, WIDTH];
+        [TUNE, FINE, LEVEL, KEYS, WIDTH, LINES, DETUNE, SPREAD];
     Wavetable "Wavetable" Oscillator "Moves through sixteen band-limited waves"
         [NOTE_PITCH, ctl("FM"), phase("Phase"), gate("Reset"), LEVEL_IN, ctl("Position")] [AUDIO]
-        [TUNE, FINE, LEVEL, KEYS, choice("Table", TABLES), POSITION];
+        [
+            TUNE,
+            FINE,
+            LEVEL,
+            KEYS,
+            choice("Table", TABLES),
+            POSITION,
+            LINES,
+            DETUNE,
+            SPREAD
+        ];
     Swarm "Swarm" Oscillator "Up to nine detuned saws across the stereo field"
         [NOTE_PITCH, ctl("Detune"), LEVEL_IN] [AUDIO]
         [
@@ -935,7 +949,11 @@ kinds! {
     GateIn "Gate in" Io "Gate of the note and a pulse at its start"
         [] [gate("Gate"), gate("Trigger")] [];
     Expression "Expression" Io "Pitch, pressure, timbre and pan of each note as it sounds"
-        [] [pitch("Pitch"), ctl("Pressure"), ctl("Timbre"), ctl("Pan")] [];
+        []
+        [
+            pitch("Pitch"), ctl("Pressure"), ctl("Timbre"), ctl("Pan"), ctl("Level"), ctl("Touch")
+        ]
+        [];
     Release "Release" Io "Release velocity and a pulse as the key comes up"
         [] [ctl("Velocity"), gate("Trigger")] [];
     Sides "Audio in L/R" Io "The track's own sound, left and right apart"
@@ -962,7 +980,10 @@ kinds! {
             lin("Pulse", 0., 1., 0.5, Percent),
             lin("Saw", 0., 1., 0.5, Percent),
             lin("Triangle", 0., 1., 0., Percent),
-            lin("Drift", 0., 1., 0.1, Percent)
+            lin("Drift", 0., 1., 0.1, Percent),
+            LINES,
+            DETUNE,
+            SPREAD
         ];
     Duo "Cross pair" Oscillator "Two oscillators that sync, bend and multiply each other"
         [NOTE_PITCH, ctl("Cross FM"), ctl("Cross width"), pitch("B pitch"), LEVEL_IN] [AUDIO]
@@ -989,7 +1010,10 @@ kinds! {
             LEVEL,
             KEYS,
             choice("Way", &["Saw", "Square", "Pulse", "Double", "Peak", "Stairs"]),
-            lin("Warp", 0., 1., 0.5, Percent)
+            lin("Warp", 0., 1., 0.5, Percent),
+            LINES,
+            DETUNE,
+            SPREAD
         ];
     DrawnWave "Drawn wave" Oscillator "One cycle drawn with up to sixteen points"
         [NOTE_PITCH, ctl("FM"), phase("Phase"), gate("Reset"), LEVEL_IN] [AUDIO]
@@ -1867,6 +1891,7 @@ impl Kind {
     /// takes effect when the patch is prepared.
     pub fn settled(self, param: usize) -> bool {
         self.keys() == Some(param)
+            || self.choir() == Some(param)
             || matches!(
                 (self, param),
                 (Kind::Send | Kind::Return | Kind::Sidechain, 0)
@@ -1879,6 +1904,21 @@ impl Kind {
                     | (Kind::TableScan, 4)
                     | (Kind::NoteIn, 0)
             )
+    }
+    /// Where the settings of its unison begin, for an oscillator with one.
+    pub fn choir(self) -> Option<usize> {
+        Some(match self {
+            Kind::Sine | Kind::Triangle | Kind::Saw => 4,
+            Kind::Pulse => 5,
+            Kind::Wavetable | Kind::PhaseWarp => 6,
+            Kind::Trio => 9,
+            _ => return None,
+        })
+    }
+    /// Settings that every file has. Those behind them came later, and are
+    /// only written up to the last one that is not as it was.
+    pub fn first_settings(self) -> usize {
+        self.choir().unwrap_or(self.info().params.len())
     }
     /// Steps start behind the other settings of a sequence.
     pub fn sequence(self) -> bool {
