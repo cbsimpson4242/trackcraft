@@ -850,7 +850,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("To keys", "Lay on keys", "=", "Make a zone of every slice, each on a key of its own"),
             ("To keys", "Write notes", "=", "Write a clip that plays the slices as the loop had them"),
             ("Tempo", "Beats", "", "Length of the zone in quarter notes, for playing in tempo"),
-            ("Tempo", "Find tempo", "=", "Listen for the number of beats in this zone"),
+            ("Tempo", "Find tempo", "=", "Listen for the number of beats in this zone. Shows its tempo in BPM"),
             ("Pad strip", "Strip", "goes back one", "Select the next pad and hear it"),
             ("Pad strip", "Gain", "", "Level of this pad"),
             ("Pad strip", "Pan", "", "Place this pad to the left or right"),

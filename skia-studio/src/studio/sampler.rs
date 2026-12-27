@@ -694,7 +694,7 @@ impl Studio {
                     0. => "-".into(),
                     b => {
                         let seconds = (z.end - z.start) as f64 / RATE as f64;
-                        format!("{:.1} BPM", b as f64 * 60. / seconds)
+                        format!("{:.1}", b as f64 * 60. / seconds)
                     }
                 });
                 out.push(tool("Tempo", "Find tempo", bpm, false));

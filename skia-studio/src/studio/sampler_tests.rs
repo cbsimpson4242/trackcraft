@@ -353,7 +353,7 @@ fn a_loop_is_cut_laid_on_keys_and_written_as_notes() -> Result<()> {
     open(&mut a, Page::Slices);
     // Its beats were heard when it was loaded: four in two seconds.
     assert_eq!(patch(&a).zones[0].beats, 4., "{}", value(&a, "Beats"));
-    assert_eq!(value(&a, "Find tempo"), "120.0 BPM");
+    assert_eq!(value(&a, "Find tempo"), "120.0");
     control(&mut a, "Find slices", 1)?;
     assert_eq!(value(&a, "Find slices"), "3 cuts");
     control(&mut a, "Clear slices", 1)?;

@@ -15,7 +15,7 @@ const THUMB: f32 = 9.;
 const CLOSE: f64 = 6.;
 
 /// Key list, shown over the notes. Keys come from the registry.
-const KEYS: [Line; 49] = [
+const KEYS: [Line; 50] = [
     (&["notes.tools"], "Note tools"),
     (
         &["notes.left", "notes.right", "notes.up", "notes.down"],
@@ -147,6 +147,7 @@ const KEYS: [Line; 49] = [
     (&["notes.locate"], "Playhead to cursor"),
     (&["notes.listen", "notes.preview"], "Hear cursor, preview"),
     (&["notes.tool"], "Draw or select tool"),
+    (&["notes.steps"], "Step input"),
     // Drags are not keys, so these two are always as written.
     (&[], "Shift or Alt drag ignores the grid"),
     (&[], "Ctrl+drag selects an area"),
