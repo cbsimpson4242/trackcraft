@@ -169,7 +169,7 @@ fn chains_of_instruments_take_results_too() -> Result<()> {
     let mut a = bare(dir.path())?;
     take(&mut a, Sort::Selector.name())?;
     let rig = lane(&a, top).rig.as_ref().context("no container")?;
-    assert_eq!((rig.kind, rig.cells.len() > 0), (Sort::Selector, true));
+    assert_eq!((rig.kind, rig.cells.is_empty()), (Sort::Selector, false));
     Ok(())
 }
 #[test]
