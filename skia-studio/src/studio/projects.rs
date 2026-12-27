@@ -317,6 +317,7 @@ impl Studio {
         self.engine.pass_on(&mut next.engine);
         next.desk.palette = None;
         next.desk.editor = None;
+        next.desk.help.manual = None;
         next.panel.io = self.panel.io.clone();
         next.panel.output_rate = self.panel.output_rate;
         next.panel.listen = self.panel.listen;

@@ -19,6 +19,7 @@ use super::{
     controls::{self, Sheet},
     device::Key as Points,
     envelope::{Control, Key as Curves, Part as Piece},
+    help::Key as Pages,
     keymap::{Chord, Keymap, ALT, ANY, CTRL, SHIFT},
     launch::{Key as Clips, Knob},
     layout::Kind,
@@ -86,6 +87,9 @@ pub enum Context {
     /// The lists of modules, patches and clips on the patch canvas.
     Modules,
     List,
+    /// The help beside the workspace while it has the keys, and the manual.
+    Help,
+    Manual,
 }
 impl Context {
     pub fn name(self) -> &'static str {
@@ -115,6 +119,8 @@ impl Context {
             Self::Chooser => "Parameter list",
             Self::Modules => "Lists on the patch canvas",
             Self::List => "Palette and shortcuts",
+            Self::Help => "Help panel",
+            Self::Manual => "Manual",
         }
     }
     /// How to get there, shown beside actions that need it.
@@ -142,13 +148,15 @@ impl Context {
             Self::Library => "Open the library first",
             Self::Sheet(_) => "Open its page first",
             Self::Text | Self::Chooser | Self::Modules | Self::List => "Only while typing",
+            Self::Help => "Open the help panel first",
+            Self::Manual => "Open the manual first",
         }
     }
     /// These keys cannot be changed, so typing and Esc always work.
     pub fn fixed(self) -> bool {
         matches!(
             self,
-            Self::Text | Self::Chooser | Self::Modules | Self::List
+            Self::Text | Self::Chooser | Self::Modules | Self::List | Self::Manual
         )
     }
     /// A key that keeps its meaning elsewhere while this list takes the text:
@@ -205,6 +213,8 @@ pub enum Run {
     Control(Sheet, &'static str, &'static str, i32),
     Text(&'static str),
     List(Step),
+    /// A key of the help panel, the manual or the tour.
+    Help(Pages),
 }
 
 pub struct Command {
@@ -834,6 +844,68 @@ fn help(r: &mut Rows) {
     }))
         .when(|a| a.wave_clip().is_none().then_some("Select an audio clip first"));
     r.add("help.write-keys", &[], "Write key list", "Save every action and its keys as a Markdown file in Music/TrackCraft/Skia", Call(Studio::write_key_list));
+    help_pages(r);
+}
+
+/// The help panel, the manual and the tour.
+#[rustfmt::skip]
+fn help_pages(r: &mut Rows) {
+    use Run::{Call, Help as H};
+    fn touring(a: &Studio) -> Option<&'static str> {
+        a.desk.help.tour.is_none().then_some("Start the tour first")
+    }
+    r.add("help.focus", &["Shift+F1"], "Help for this", "Open the help panel on the control, device or page that has the focus or is under the pointer", Call(Studio::help_here))
+        .typing();
+    r.add("help.manual", &["Shift+F8"], "Manual", "Read about everything in the program, or search it", Call(|a| a.help_manual(false)))
+        .typing();
+    r.add("help.keys", &["Ctrl+Shift+F8"], "Key reference", "See every action with its keys, or only those that work here", Call(|a| a.help_manual(true)))
+        .typing();
+    r.add("help.write-manual", &[], "Write manual", "Save the manual and the key reference as text and web pages in a folder you choose", Call(Studio::help_ask_folder));
+    r.add("help.hints", &[], "Hints on or off", "Show a short note when the pointer rests on a control or the focus stays there", Call(Studio::hints_toggle));
+    r.add("help.language", &[], "Next help language", "Read the help in the next language that is in the folder languages beside the settings", Call(|a| a.language_step(1)));
+    r.add("help.tour", &[], "Start the tour", "Go through the main parts of the program step by step", Call(Studio::tour_start));
+    r.add("help.tour-next", &["Ctrl+Shift+F5"], "Next step of the tour", "Go on without doing what the card says", H(Pages::Step(1))).typing().when(touring);
+    r.add("help.tour-back", &["Ctrl+Shift+F3"], "Step before in the tour", "Go back to the step before", H(Pages::Step(-1))).typing().when(touring);
+    r.add("help.tour-leave", &["Ctrl+Shift+F7"], "Leave the tour", "Close the card. The tour can be started again at any time", H(Pages::Leave)).typing().when(touring);
+
+    r.section("Help panel", Context::Help, 0);
+    r.add("panel.next-link", &["Tab"], "Next link", "Move to the next link in the text", H(Pages::Link(1))).repeats();
+    r.add("panel.previous-link", &["Shift+Tab"], "Previous link", "Move to the link before", H(Pages::Link(-1))).repeats();
+    r.add("panel.follow", &["Enter", "Keypad Enter"], "Follow link", "Open the topic of the marked link", H(Pages::Follow));
+    r.add("panel.back", &["Alt+Left", "Backspace"], "Back to the topic before", "Go back the way you came", H(Pages::Back));
+    r.add("panel.forward", &["Alt+Right"], "Forward to the next topic", "Undo a step back", H(Pages::Forward));
+    r.add("panel.down", &["Down"], "Scroll help down", "Move the text on by a few lines", H(Pages::Scroll(1))).repeats();
+    r.add("panel.up", &["Up"], "Scroll help up", "Move the text back by a few lines", H(Pages::Scroll(-1))).repeats();
+    r.add("panel.page-down", &["Page Down"], "Help one page down", "Move the text on by as much as is in view", H(Pages::Leaf(1))).repeats();
+    r.add("panel.page-up", &["Page Up"], "Help one page up", "Move the text back by as much as is in view", H(Pages::Leaf(-1))).repeats();
+    r.add("panel.top", &["Home"], "Start of the help text", "Go to the first line", H(Pages::Top));
+    r.add("panel.end", &["End"], "End of the help text", "Go to the last line", H(Pages::End));
+    r.add("panel.pin", &["Alt+Enter", "Alt+Keypad Enter"], "Follow the focus", "Keep the panel open and show whatever has the focus, or stop doing so", H(Pages::Pin));
+    r.add("panel.side", &["Alt+Home"], "Other side", "Move the panel to the other side of the window", H(Pages::Side));
+    r.add("panel.wider", &["Shift+Left"], "Wider help panel", "Give the text more room", H(Pages::Wider(1))).repeats();
+    r.add("panel.narrower", &["Shift+Right"], "Narrower help panel", "Give the workspace more room", H(Pages::Wider(-1))).repeats();
+    r.add("panel.show", &["Ctrl+Enter", "Ctrl+Keypad Enter"], "Show me", "Open the page that the topic is about and mark the control", H(Pages::Show));
+    r.add("panel.close", &["Esc"], "Close help panel", "Close the panel and give the keys back", H(Pages::Close));
+
+    r.section("Manual", Context::Manual, 0);
+    r.add("manual.down", &["Down"], "Next entry", "Move down the list", H(Pages::Move(1))).repeats();
+    r.add("manual.up", &["Up"], "Previous entry", "Move up the list", H(Pages::Move(-1))).repeats();
+    r.add("manual.page-down", &["Page Down"], "Text or list on a page", "Manual: read on by a page. Key reference: move down by a page", H(Pages::Leaf(1))).repeats();
+    r.add("manual.page-up", &["Page Up"], "Text or list back a page", "Manual: read back by a page. Key reference: move up by a page", H(Pages::Leaf(-1))).repeats();
+    r.add("manual.first", &["Home"], "First entry", "Go to the start of the list", H(Pages::First));
+    r.add("manual.last", &["End"], "Last entry", "Go to the end of the list", H(Pages::Last));
+    r.add("manual.open", &["Right"], "Open area", "Show the topics of the marked area", H(Pages::Fold(true)));
+    r.add("manual.fold", &["Left"], "Close area", "Hide the topics of the area again", H(Pages::Fold(false)));
+    r.add("manual.follow", &["Enter", "Keypad Enter"], "Use entry", "Open an area, follow the marked link, or read about an action", H(Pages::Follow));
+    r.add("manual.next-link", &["Tab"], "Next link in the manual", "Move to the next link in the text", H(Pages::Link(1))).repeats();
+    r.add("manual.previous-link", &["Shift+Tab"], "Previous link in the manual", "Move to the link before", H(Pages::Link(-1))).repeats();
+    r.add("manual.back", &["Alt+Left"], "Back in the manual", "Go back to the topic before", H(Pages::Back));
+    r.add("manual.forward", &["Alt+Right"], "Forward in the manual", "Undo a step back", H(Pages::Forward));
+    r.add("manual.erase", &["Backspace", "Shift+Backspace"], "Delete a character of the manual's search", "Delete the last character", H(Pages::Erase)).repeats();
+    r.add("manual.wipe", &["Ctrl+Backspace"], "Clear the manual's search", "Go back to the contents or to the whole list", H(Pages::Wipe));
+    r.add("manual.show", &["Ctrl+Enter", "Ctrl+Keypad Enter"], "Show in the program", "Close the manual, open the page and mark the control", H(Pages::Show));
+    r.add("manual.here", &["Ctrl+F"], "Keys that work here", "Key reference: only show keys that work on the page below", H(Pages::Here));
+    r.add("manual.close", &["Esc"], "Close manual", "Close the manual or the key reference", H(Pages::Close));
 }
 
 /// Keys of the arrangement while it has them. What each does is in
@@ -1753,10 +1825,14 @@ fn writable(a: &Studio) -> Option<&'static str> {
 }
 
 /// Actions on the F8 page, in cards by category.
-pub(super) const QUICK: [&str; 38] = [
+pub(super) const QUICK: [&str; 42] = [
     "help.palette",
     "help.shortcuts",
     "help.explain",
+    "help.focus",
+    "help.manual",
+    "help.keys",
+    "help.tour",
     "help.write-keys",
     "help.notes",
     "help.launcher",
@@ -1805,6 +1881,8 @@ pub struct Desk {
     pub editor: Option<palette::Editor>,
     /// Show a card about whatever is under the pointer or has the focus.
     pub explain: bool,
+    /// The help panel, the manual, hints and the tour.
+    pub help: help::Guide,
     /// Palette choices, latest first.
     pub(super) recent: Vec<usize>,
     /// Window height at the last frame, in logical pixels.
@@ -1876,6 +1954,9 @@ impl Studio {
         if self.overlay() {
             return vec![Context::List, Context::Global];
         }
+        if let Some(help) = self.help_layer() {
+            return vec![help, Context::Global];
+        }
         if self.patch_typing() {
             return vec![Context::Modules, Context::Global];
         }
@@ -1945,6 +2026,7 @@ impl Studio {
         match &self.desk.editor {
             _ if self.desk.palette.is_some() => true,
             Some(e) => e.typing(),
+            None if self.help_layer().is_some() => self.help_typing(),
             None => self.entering() || self.library_typing() || self.choosing(),
         }
     }
@@ -1955,6 +2037,10 @@ impl Studio {
         }
         if self.entering() {
             return self.entry_type(text);
+        }
+        if self.help_layer().is_some() {
+            self.help_type(text);
+            return Ok(());
         }
         if self.choosing() && !self.library_typing() {
             return self.choose_text(text);
@@ -1984,7 +2070,12 @@ impl Studio {
         if self.capture(chord, repeat) {
             return Ok(());
         }
-        let Some(i) = self.resolve(chord) else {
+        let found = self.resolve(chord);
+        // The key that asks for help may still mean what the pointer is on.
+        if !chord.bare() && found != Some(index("help.focus")) {
+            self.help_keyed();
+        }
+        let Some(i) = found else {
             return Ok(());
         };
         let c = &registry().list[i];
@@ -2056,6 +2147,7 @@ impl Studio {
                 let k = self.show_control(sheet, group, label)?;
                 self.adjust(k, d)
             }
+            Run::Help(k) => self.help_key(k),
             Run::Text(_) | Run::List(_) => Ok(()),
         }
     }
@@ -2472,6 +2564,9 @@ pub struct Help {
     pub keys: String,
 }
 /// The action a button or key gives, if it is in the registry.
+pub(super) fn action_at(a: Action) -> Option<usize> {
+    action_of(a)
+}
 fn action_of(a: Action) -> Option<usize> {
     use launch::Part as Spot;
     let clips = match a {

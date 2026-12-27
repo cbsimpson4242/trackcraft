@@ -156,7 +156,7 @@ impl Sheet {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Control {
     pub sheet: Sheet,
     pub group: &'static str,
@@ -356,6 +356,11 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Playing notes", "Piano panel", "=", "@keys.panel"),
             ("Playing notes", "Lowest key", "", "Where the keys of the piano panel begin"),
             ("Playing notes", "Octaves shown", "", "How many octaves the piano panel shows"),
+            ("Help", "Hints", "goes back one", "How soon a note about the control under the pointer or focus appears"),
+            ("Help", "Help panel", "goes back one", "Where the help panel opens"),
+            ("Help", "Language", "goes back one", "Language of the help. Others are folders of text files beside the settings"),
+            ("Help", "Manual", "=", "@help.manual"),
+            ("Help", "Tour", "=", "@help.tour"),
         ],
     ),
     (

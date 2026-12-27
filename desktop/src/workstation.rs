@@ -150,6 +150,7 @@ fn run() -> Result<()> {
     app.load_engine(keys.as_ref().map(|p| p.with_file_name("engine.json")));
     app.open_journal(keys.as_ref().map(|p| p.with_file_name("running")));
     app.load_keys(keys);
+    app.help_welcome();
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
     let video = sdl.video().map_err(|e| anyhow!(e))?;
     let attrs = video.gl_attr();
@@ -332,7 +333,8 @@ fn run() -> Result<()> {
                     ..
                 } => {
                     let at = (mouse_x as f32 / scale, mouse_y as f32 / scale);
-                    if app.wave_wheel(at.0, at.1, x as f32, y as f32)
+                    if app.help_wheel(at.0, at.1, y as f32)
+                        || app.wave_wheel(at.0, at.1, x as f32, y as f32)
                         || app.shell_wheel(at.0, at.1, x as f32, y as f32)
                     {
                         Ok(())
@@ -405,7 +407,9 @@ fn run() -> Result<()> {
             Some(Action::Clip(..)) => 4,
             Some(Action::Seek) => 5,
             Some(
-                Action::Inspect(inspector::Part::Edge) | Action::Arrange(arrange::Part::Edge(_)),
+                Action::Inspect(inspector::Part::Edge)
+                | Action::Arrange(arrange::Part::Edge(_))
+                | Action::Help(studio::help::Part::Edge),
             ) => 2,
             Some(
                 Action::Arrange(arrange::Part::Height(_)) | Action::Strip(mixer::Part::Volume(_)),
@@ -417,6 +421,7 @@ fn run() -> Result<()> {
                 | Action::Strip(mixer::Part::Master),
             ) => 0,
             Some(Action::Grid(studio::launch::Part::Area)) => 0,
+            Some(Action::Help(part)) => part.pointer(),
             Some(Action::Sampler(part)) => part.pointer(),
             Some(Action::Overlay(bridge::Spot::Backdrop | bridge::Spot::Panel)) => 0,
             Some(_) => 1,

@@ -33,6 +33,8 @@ mod engine;
 pub mod entry;
 #[path = "studio/envelope.rs"]
 pub mod envelope;
+#[path = "studio/help.rs"]
+pub mod help;
 #[path = "studio/history.rs"]
 mod history;
 #[path = "studio/hosted.rs"]
@@ -490,6 +492,7 @@ impl Studio {
             || self.mixer_active()
             || self.hosted.active()
             || self.play.is_some()
+            || self.help_moves()
             || self.master_peak > 0.001
             || self.peaks.iter().any(|v| *v > 0.001)
     }
@@ -568,6 +571,7 @@ impl Studio {
         self.wave_tick()?;
         self.roll_tick();
         self.piano_tick();
+        self.help_tick();
         self.midi_tick()
     }
     fn pause(&mut self) -> Result<()> {
@@ -726,6 +730,9 @@ impl Studio {
         if let Some(hit) = self.hit(x, y) {
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
+            }
+            if let Action::Help(part) = hit.action {
+                return self.help_press(part, x);
             }
             if let Action::Piano(part) = hit.action {
                 return self.piano_press(part, x, y);
@@ -894,7 +901,8 @@ impl Studio {
             self.panel.dock = (base + from - y).clamp(216., self.panel.limit);
             return;
         }
-        if self.piano_motion(x, y)
+        if self.help_motion(x)
+            || self.piano_motion(x, y)
             || self.sway_motion(x, y)
             || self.grid_motion(x, y)
             || self.device_motion(x, y)
@@ -1020,6 +1028,7 @@ impl Studio {
     }
     pub fn release(&mut self) -> Result<()> {
         self.panel.resize = None;
+        self.help_release();
         self.piano_release();
         self.tab_release();
         self.sway_release()?;

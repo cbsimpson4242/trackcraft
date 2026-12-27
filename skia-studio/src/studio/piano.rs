@@ -384,7 +384,8 @@ impl Studio {
             return false;
         }
         if code == S::Escape {
-            if self.layers().first() == Some(&commands::Context::Assigning) {
+            use commands::Context::{Assigning, Help};
+            if matches!(self.layers().first(), Some(Assigning | Help)) {
                 // What was begun last ends first.
                 return false;
             }

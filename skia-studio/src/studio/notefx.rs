@@ -235,6 +235,10 @@ impl Studio {
     pub fn open_note_effects(&mut self) -> Result<()> {
         self.open_notefx(Page::Devices)
     }
+    /// Choose the effect whose settings the page shows.
+    pub(in crate::studio) fn choose_notefx(&mut self, device: usize) {
+        self.midi.fx.device = device;
+    }
     pub(in crate::studio) fn open_notefx(&mut self, page: Page) -> Result<()> {
         ensure!(!self.midi_recording(), "Stop MIDI recording first");
         self.action(Action::Tab(Tab::Tools(3)))?;

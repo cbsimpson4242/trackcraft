@@ -16,6 +16,13 @@ fn value(a: &mut Studio, label: &str) -> String {
 fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("trackcraft/settings.json");
+    // The language of the help can only be turned where there is another one.
+    let other = dir.path().join("trackcraft/languages/Another");
+    std::fs::create_dir_all(&other)?;
+    std::fs::write(
+        other.join("words.txt"),
+        "area: Words\n\n# words\n= close: Shut\n",
+    )?;
     let mut a = Studio::new(None)?;
     a.load_settings(Some(file.clone()));
     keys(&mut a, "Ctrl+F12")?;
@@ -36,6 +43,8 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
             "Open last projects",
             "Computer keys",
             "Piano panel",
+            "Manual",
+            "Tour",
         ];
         if elsewhere.contains(&label.as_str()) {
             continue;

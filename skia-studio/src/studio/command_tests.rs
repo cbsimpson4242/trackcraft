@@ -462,6 +462,7 @@ mod before {
     pub fn special(k: K, m: Mod) -> Option<&'static str> {
         let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
         let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+        let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
         Some(if ctrl && shift && k == K::B {
             "track.bounce"
         } else if ctrl && shift && k == K::E {
@@ -471,6 +472,11 @@ mod before {
         } else if shift && k == K::F4 {
             // Came with the instrument pages. It opened the MIDI page before.
             "go.instrument"
+        } else if shift && !ctrl && !alt && k == K::F1 {
+            // Came with the help. Shift made no difference to these two before.
+            "help.focus"
+        } else if shift && !ctrl && !alt && k == K::F8 {
+            "help.manual"
         } else if ctrl && k == K::F6 {
             "go.routing"
         } else if ctrl && k == K::B {
@@ -593,9 +599,24 @@ fn notes() -> Result<Studio> {
     Ok(a)
 }
 
+/// Keys of the help that work everywhere, also while a list takes text.
+fn helping(id: &str) -> bool {
+    [
+        "help.focus",
+        "help.manual",
+        "help.keys",
+        "help.tour-next",
+        "help.tour-back",
+        "help.tour-leave",
+    ]
+    .contains(&id)
+}
 /// Actions that came with projects in tabs, folders, markers and layouts. They
 /// use keys that did nothing before.
 fn later(id: &str) -> bool {
+    if helping(id) {
+        return true;
+    }
     let groups = [
         "project.",
         "marker.",
@@ -728,7 +749,8 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "modules.family-back",
                         "modules.family-next",
                     ];
-                    assert!(now.is_none_or(|i| new.contains(&id(i))), "{told}");
+                    let known = |i| new.contains(&id(i)) || helping(id(i));
+                    assert!(now.is_none_or(known), "{told}");
                 } else if let Some(want) = points {
                     assert!(matches!(run, Some(Run::Device(n)) if *n == want), "{told}");
                 } else if place == "instrument" && enter {
@@ -845,6 +867,13 @@ fn text_fields_keep_every_key_they_need() -> Result<()> {
                 // The palette opens over a field too.
                 K::K if bits == CTRL => Some("help.palette"),
                 K::F8 if bits == CTRL => Some("help.shortcuts"),
+                // So does the help.
+                K::F1 if bits == SHIFT => Some("help.focus"),
+                K::F8 if bits == SHIFT => Some("help.manual"),
+                K::F8 if bits == CTRL | SHIFT => Some("help.keys"),
+                K::F3 if bits == CTRL | SHIFT => Some("help.tour-back"),
+                K::F5 if bits == CTRL | SHIFT => Some("help.tour-next"),
+                K::F7 if bits == CTRL | SHIFT => Some("help.tour-leave"),
                 _ => None,
             };
             assert_eq!(a.resolve(c).map(id), want, "{c} in a field");

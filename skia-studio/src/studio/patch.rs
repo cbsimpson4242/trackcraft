@@ -538,6 +538,13 @@ impl Popup {
     fn waits(&self) -> bool {
         matches!(self.ask, Ask::Record(_) | Ask::Listen(_)) && self.all.is_empty()
     }
+    /// The marked module, if this is a list of modules.
+    pub fn kind(&self) -> Option<Kind> {
+        match self.row(self.pick)?.pick {
+            Pick::Kind(k) => Some(k),
+            _ => None,
+        }
+    }
     /// What the marked module is for.
     pub fn about(&self) -> Option<&'static str> {
         match self.row(self.pick)?.pick {

@@ -29,6 +29,8 @@ mod device;
 mod entry;
 #[path = "workspace/exchange.rs"]
 mod exchange;
+#[path = "workspace/help.rs"]
+pub mod help;
 #[path = "workspace/hosted.rs"]
 mod hosted;
 #[path = "workspace/inspector.rs"]
@@ -133,6 +135,7 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     }
     let h = whole;
     footer(d, v, w, h - FOOT);
+    help::draw(d, v, w, h);
     entry::draw(d, v, w, h);
     palette::draw(d, v, w, h);
 }

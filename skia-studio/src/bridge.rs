@@ -5,7 +5,8 @@ use crate::{
         arrange, clip,
         commands::Desk,
         controls::Sheet,
-        device, envelope, inspector, launch, layout, mixer, modulation, patch, piano, projects,
+        device, envelope, help, inspector, launch, layout, mixer, modulation, patch, piano,
+        projects,
         roll::{self, Part},
         sampler,
     },
@@ -35,6 +36,7 @@ pub enum Action {
     /// Any registered action, by its position in the registry.
     Command(u16),
     Overlay(Spot),
+    Help(help::Part),       // the panel, the manual and the tour
     Grid(launch::Part),     // clip launcher
     Device(device::Part),   // sound devices
     Patch(patch::Part),     // patch canvas

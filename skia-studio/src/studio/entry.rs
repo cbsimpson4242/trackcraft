@@ -26,6 +26,8 @@ pub enum What {
     SaveAs,
     /// File that a self-contained copy goes to.
     Collect,
+    /// Folder that the manual is written to.
+    Manual,
     /// Name of a bus.
     Bus(u16),
     /// Name of a knob of the project.
@@ -69,7 +71,7 @@ impl Studio {
     pub(super) fn enter(&mut self, what: What, title: &str, text: String, note: &str) {
         let limit = match what {
             What::Info(2) => session::range::Info::LONGEST,
-            What::Collect | What::SaveAs => 1024,
+            What::Collect | What::SaveAs | What::Manual => 1024,
             _ => 80,
         };
         self.desk.entry = Some(Entry {
@@ -159,6 +161,7 @@ impl Studio {
             What::Info(n) => self.info_set(*n, text),
             What::Template => self.template_save(text),
             What::Collect => self.collect(text),
+            What::Manual => self.help_write(text),
             What::SaveAs => self.save_named(text),
             What::Bus(id) => self.bus_name(*id, text),
             What::Knob(k) => self.sway_knob_name(*k, text),

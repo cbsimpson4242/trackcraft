@@ -1169,6 +1169,7 @@ impl Studio {
                 self.release()?;
                 return self.more_secondary(part);
             }
+            Some(Action::Help(_)) => return Ok(()),
             _ => return self.adjust_at(x, y, -1),
         };
         // The left button's gesture goes on.
