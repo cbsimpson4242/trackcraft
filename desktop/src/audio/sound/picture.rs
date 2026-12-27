@@ -292,8 +292,11 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         Kind::Saturator => shape(&|x| colour::saturate(p, x) * amp(p[5])),
         Kind::Folder => shape(&|x| colour::fold(p, x) * amp(p[5])),
         Kind::Crusher => shape(&|x| {
-            let levels = (p[1] - 1.).exp2();
-            (x * levels).round() / levels * amp(p[4])
+            let gate = p[fx::crush::GATE];
+            if gate > fx::crush::OPEN && 20. * x.abs().max(1e-6).log10() < gate {
+                return 0.;
+            }
+            fx::crush::level(p, x, 0.) * amp(p[4])
         }),
         Kind::DelayPlus | Kind::DualDelay | Kind::PingPong | Kind::FourTap => {
             let (taps, span) = repeats(m, bpm);

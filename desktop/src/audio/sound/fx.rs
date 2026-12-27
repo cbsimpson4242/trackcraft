@@ -7,6 +7,7 @@
 use super::*;
 use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
 
+pub(super) mod crush;
 mod deep;
 pub(super) mod swirl;
 
@@ -148,6 +149,13 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                     log("Rate", 200., 48000., 12000., Hz),
                     lin("Jitter", 0., 1., 0., Percent),
                     lin("Output", -24., 12., 0., Db),
+                    pick("Clock by", crush::CLOCKS, 0).fixed().later(),
+                    log("Per cycle", 1., 256., 16., Number).later(),
+                    lin("Gate", crush::OPEN, 0., crush::OPEN, Db).later(),
+                    pick("Shaper", crush::SHAPES, 0).later(),
+                    lin("Drive", 0., 36., 6., Db).later(),
+                    pick("Rounding", crush::ROUNDS, 0).later(),
+                    lin("Dither", 0., 1., 0., Percent).later(),
                 ]
             }
         }

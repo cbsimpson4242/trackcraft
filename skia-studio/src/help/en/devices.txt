@@ -215,6 +215,13 @@ Makes the sound rough by storing it with fewer steps and at a lower rate, as ear
 = Rate: How often per second the wave is sampled. Low rates add bright tones that do not belong to the note.
 = Jitter: Makes the moments of sampling uneven, which turns the added tones into noise.
 = Output
+= Clock by: Rate keeps the clock at Rate. Notes lets it follow the note you play last, so the added tones stay in tune with it. Without a note Rate is used.
+= Per cycle: How many samples one cycle of the note gets while the clock follows the notes. Few leave a rough organ tone.
+= Gate: Silences the sound while it is quieter than this, so that the noise of a few bits does not hang on. At the bottom it is off.
+= Shaper: Bends the wave before it is stored. Round and Clip press the peaks, Fold turns them back, Wrap lets them come in again from the other side, and Half wave keeps only the upper half.
+= Drive: Level of the wave as it enters the shaper. The more of it, the more is bent.
+= Rounding: Where a level between two steps goes. Nearest is the quietest. Down moves the whole wave a little lower. To zero swallows the smallest sounds.
+= Dither: Adds a little noise before the rounding. Quiet sounds then fade into noise and do not break up.
 
 # device.RingMod
 see: device.FreqShift, device.Tremolo, device.PitchFollower

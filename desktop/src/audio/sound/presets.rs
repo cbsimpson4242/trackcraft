@@ -954,6 +954,34 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ("Half of the track", &[("Layer", 0.5)]),
             ("Behind the track", &[("Layer", 1.), ("Level", -12.)]),
         ],
+        Kind::Crusher => &[
+            (
+                "In tune",
+                &[("Clock by", 1.), ("Per cycle", 12.), ("Bits", 6.)],
+            ),
+            (
+                "Clean twelve",
+                &[("Bits", 12.), ("Rate", 32_000.), ("Dither", 1.)],
+            ),
+            (
+                "Broken counter",
+                &[
+                    ("Shaper", 4.),
+                    ("Drive", 9.),
+                    ("Rate", 24_000.),
+                    ("Output", -6.),
+                ],
+            ),
+            (
+                "Gated grit",
+                &[
+                    ("Bits", 4.),
+                    ("Rounding", 2.),
+                    ("Gate", -36.),
+                    ("Rate", 16_000.),
+                ],
+            ),
+        ],
         Kind::Chorus => &[
             (
                 "String machine",

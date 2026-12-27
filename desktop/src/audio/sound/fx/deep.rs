@@ -34,6 +34,7 @@ impl Deep {
         let unit = || -> Option<Box<dyn Form>> {
             Some(match kind {
                 Kind::Chorus | Kind::Flanger | Kind::Phaser => Box::new(swirl::Swirl::new(kind)),
+                Kind::Crusher => Box::new(crush::Crush::new()),
                 _ => return None,
             })
         };
