@@ -538,6 +538,9 @@ impl Studio {
         if let Some(v) = self.hand_on(owner, param) {
             return Some(v);
         }
+        if *param == Param::Tempo {
+            return self.tempo_now();
+        }
         let s = &self.now.session;
         let curve = auto::points(s, owner, param).filter(|p| !p.is_empty());
         let curve = curve.filter(|_| self.play.is_some() && !param.envelope());
@@ -549,7 +552,8 @@ impl Studio {
     fn control_set(&mut self, aim: Aim, v: f32, ago: Duration) {
         let done = match aim {
             Aim::Master => self.midi_master(v * 1.5),
-            Aim::Param(owner, param) if self.armed() => {
+            // Nothing writes this curve during playback.
+            Aim::Param(owner, param) if self.armed() && param != Param::Tempo => {
                 self.controller(owner, param, v, ago);
                 Ok(())
             }
@@ -648,6 +652,9 @@ impl Studio {
         );
         mapping.reading = reading;
         mapping.high = learn.high;
+        if mapping.to == Goal::Bus(0, Param::Tempo) {
+            (mapping.low, mapping.high) = pace::LEARNED.map(auto::song::norm).into();
+        }
         mapping.label = learn.label.chars().take(200).collect();
         // The port has to listen to its controls from now on.
         let roles = &mut self.control.ports.setup_mut(id).roles;

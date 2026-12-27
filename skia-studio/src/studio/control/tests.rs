@@ -207,6 +207,39 @@ fn any_kind_of_control_can_be_learned_for_any_parameter() -> Result<()> {
 }
 
 #[test]
+fn a_controller_sets_the_tempo_and_the_project_goes_along_once() -> Result<()> {
+    let mut r = Rig::new(Studio::new(None)?, &[("keys", "Keys")])?;
+    r.control.ports.setup_mut("keys").roles.notes = true;
+    r.tick()?;
+    r.tempo_page()?;
+    r.learn(Owner::PROJECT, Param::Tempo, 1)?;
+    r.send_from("keys", &[0xb0, 21, 60])?;
+    let m = r.now.session.mappings[0].clone();
+    assert_eq!(m.to, Goal::Bus(0, Param::Tempo));
+    assert_eq!(r.learned(Owner::PROJECT, &Param::Tempo).0, "CC 21");
+    r.control.fresh = None;
+    let (steps, bpm) = (r.undo.len(), r.now.session.bpm);
+    r.send_from("keys", &[0xb0, 21, 0])?;
+    r.send_from("keys", &[0xb0, 21, 127])?;
+    r.send_from("keys", &[0xb0, 21, 64])?;
+    // It is on show at once, and the project follows once the knob rests.
+    let (shown, _) = r.tempo.turned.context("the knob passed the tempo")?;
+    assert_eq!(r.now.session.bpm, bpm);
+    near(r.param_now(Owner::PROJECT, &Param::Tempo).unwrap(), {
+        auto::song::norm(shown.f64())
+    });
+    r.tempo_settled(Instant::now() + Duration::from_secs(1))?;
+    assert_eq!((r.now.session.bpm, r.tempo.turned), (shown, None));
+    assert!((shown.f64() - 120.7).abs() < 0.2, "{shown}");
+    assert_eq!(r.undo.len(), steps + 1);
+    r.action(Undo)?;
+    assert_eq!(r.now.session.bpm, bpm);
+    r.learn(Owner::PROJECT, Param::Tempo, -1)?;
+    assert!(r.now.session.mappings.is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_knob_without_end_is_found_out_while_it_is_learned() -> Result<()> {
     let mut r = Rig::new(Studio::new(None)?, &[("keys", "Keys")])?;
     r.control.ports.setup_mut("keys").roles.surface = true;

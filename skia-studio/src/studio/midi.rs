@@ -304,6 +304,7 @@ impl Studio {
     pub(super) fn midi_active(&self) -> bool {
         self.control.ports.active()
             || self.midi.rebuild_at.is_some()
+            || self.tempo.turned.is_some()
             || self.midi.inst.loading()
             || self.more_moves()
     }
@@ -1972,6 +1973,9 @@ impl Studio {
         if self.tape_move(owner, &param, v) {
             return Ok(());
         }
+        if param == Param::Tempo {
+            return self.tempo_turned(v);
+        }
         if let (Owner::Track(i), true) = (owner, param.played()) {
             let setting = &mut self.midi.setting;
             setting.retain(|s| (s.0, &s.1) != (i, &param));
@@ -2283,6 +2287,7 @@ impl Studio {
             if ended || full.is_some() || !connected {
                 self.midi_finish()?;
             }
+            self.tempo_settled(now)?;
             if self.midi.rebuild_at.is_some_and(|at| now >= at) {
                 self.midi.rebuild_at = None;
                 if !self.live.running {

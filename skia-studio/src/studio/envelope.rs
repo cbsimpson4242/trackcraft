@@ -16,7 +16,7 @@ pub(super) use record::Hold;
 pub const MODES: [&str; 4] = ["Read", "Touch", "Latch", "Write"];
 /// What a curve of tempo cannot do.
 const STRAIGHT: &str = "Tempo moves in straight lines";
-const DRAWN: &str = "Tempo is drawn or typed. Controllers and playback do not write it";
+const DRAWN: &str = "Tempo is drawn, typed or set by a controller. Playback does not write it";
 /// Distance in which the pointer finds a point.
 const REACH: f32 = 10.;
 
@@ -1114,7 +1114,7 @@ impl Studio {
             Remove if points.is_empty() && fixed => Some("This curve is always there"),
             Remove if self.on_tempo() && points.len() < 2 => Some("This curve is always there"),
             Bend if self.on_tempo() => Some(STRAIGHT),
-            Mode | Learn if self.on_tempo() => Some(DRAWN),
+            Mode if self.on_tempo() => Some(DRAWN),
             Shape | Bend if steps => Some("This parameter only takes steps"),
             Shape if points.is_empty() => Some("Add a point first"),
             Bend if points.len() < 2 => Some("A curve needs two points"),
@@ -1320,7 +1320,6 @@ impl Studio {
             Control::Learn => {
                 let owner = self.curve_owner();
                 let param = self.curve_param().context("Add a curve first")?;
-                ensure!(!self.on_tempo(), DRAWN);
                 return self.learn(owner, param, d);
             }
             Control::Graph if d > 0 => return self.curve_key(Key::Insert, false),

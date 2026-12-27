@@ -22,6 +22,10 @@ pub const NO_LATER: &str = "No later change of tempo or meter";
 pub const NO_EARLIER: &str = "No earlier change of tempo or meter";
 /// Repeated steps that come sooner than this are one step to undo.
 const RECENT: Duration = Duration::from_millis(900);
+/// The tempos at the two ends of a controller that has just been learned.
+pub const LEARNED: [f64; 2] = [60., 240.];
+/// How long a controller rests before the project is moved to its tempo.
+const REST: Duration = Duration::from_millis(250);
 
 /// What takes a click.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +67,8 @@ pub struct Lane {
     pub followed: Option<f64>,
     /// A tempo that is being dragged in the transport.
     pub speed: Option<Bpm>,
+    /// One that a controller has turned to, and since when.
+    pub(super) turned: Option<(Bpm, Instant)>,
     /// Points as they are being dragged.
     draft: Option<Vec<Point>>,
     /// Where playback has to go on after the last change.
@@ -123,7 +129,7 @@ impl Studio {
         let points = self.tempo_points();
         if self.drag.is_none() {
             self.tempo.draft = None;
-            self.tempo.speed = None;
+            self.tempo.speed = self.tempo.turned.map(|t| t.0);
             let speeds = points.iter().map(|p| song::plain(p.value));
             let (low, high) = speeds.fold((f64::MAX, 0f64), |(a, b), x| (a.min(x), b.max(x)));
             self.tempo.range = (song::norm(low / 1.25), song::norm(high * 1.25));
@@ -250,6 +256,35 @@ impl Studio {
         };
         self.tempo_says(format!("{bpm} BPM{place}"));
         Ok(())
+    }
+    /// The tempo that a controller moves: the one in force at the playhead.
+    pub(super) fn tempo_now(&self) -> Option<f32> {
+        let s = self.time_base();
+        let bpm = match self.tempo.turned {
+            Some((bpm, _)) => bpm,
+            None => s.points()[s.point_at(self.cursor)].bpm,
+        };
+        Some(song::norm(bpm.f64()))
+    }
+    /// A controller moves it. Everything else in the project goes along once the
+    /// controller rests, as that may take new audio.
+    pub(super) fn tempo_turned(&mut self, value: f32) -> Result<()> {
+        self.tempo_still()?;
+        self.tempo_free()?;
+        let bpm = song::plain(value).clamp(Bpm::MIN.f64(), Bpm::MAX.f64());
+        let bpm = Bpm::near((bpm * 10.).round() / 10.);
+        self.tempo.turned = Some((bpm, Instant::now()));
+        self.status = format!("{bpm} BPM");
+        Ok(())
+    }
+    pub(super) fn tempo_settled(&mut self, now: Instant) -> Result<()> {
+        match self.tempo.turned {
+            Some((bpm, at)) if now >= at + REST => {
+                self.tempo.turned = None;
+                self.tempo_set(Some(Step::Speed), self.cursor, bpm)
+            }
+            _ => Ok(()),
+        }
     }
     /// Raise or lower the tempo in force at the playhead.
     pub fn tempo_nudge(&mut self, by: f64) -> Result<()> {
