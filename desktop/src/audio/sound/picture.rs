@@ -5,7 +5,7 @@
 use super::{
     bands, blur, catalog, clipper, colour, contour, dynamics, echoes, eq, filters,
     kit::{choice, on},
-    offset, passive, place, rotary, spectral, tones, tools, tracker, vocoder, *,
+    mids, offset, passive, place, rotary, spectral, tones, tools, tracker, vocoder, *,
 };
 
 /// Lowest and highest frequency of every response.
@@ -521,6 +521,11 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             range: (-24., 24.),
             lines: vec![],
         },
+        Kind::Mids => Picture::Response {
+            curves: vec![sweep(n, mids::curve(p))],
+            range: (-24., 24.),
+            lines: vec![],
+        },
         Kind::Split | Kind::HarmonicSplit | Kind::TransientSplit | Kind::LoudSplit => {
             let name = |i: usize| match (m.kind.parts().get(i), m.routing) {
                 (Some(name), _) => name.to_string(),
@@ -805,6 +810,12 @@ pub fn handles(m: &Module) -> Vec<Handle> {
                 handle(high.min(19_000.), p[8], None, Some(8), Some(7)),
             ]
         }
+        Kind::Mids => {
+            let hz = mids::chosen(p);
+            (0..3)
+                .map(|i| handle(hz[i], p[2 + i * 2], None, Some(2 + i * 2), Some(1 + i * 2)))
+                .collect()
+        }
         // Both curves, one after the other.
         Kind::Contour => (0..contour::POINTS * 2)
             .map(|i| {
@@ -885,6 +896,7 @@ pub fn telling(m: &Module, count: usize) -> Vec<usize> {
         Kind::Multiband => vec![9, 15, 21],
         Kind::Clipper => vec![4, 5, 6],
         Kind::Passive => vec![2, 3, 5],
+        Kind::Mids => vec![2, 4, 6],
         Kind::FilterPair => vec![
             filters::HEAD,
             filters::HEAD + 1,

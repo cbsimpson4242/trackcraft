@@ -52,6 +52,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::Offset => offset::SPECS,
         Kind::Clipper => clipper::SPECS,
         Kind::Passive => passive::SPECS,
+        Kind::Mids => mids::SPECS,
         _ => &[],
     }
 }
@@ -202,6 +203,7 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::Offset => Box::new(offset::Offset::new()),
         Kind::Clipper => Box::new(clipper::Clipper::new(&m.params)),
         Kind::Passive => Box::new(passive::Passive::new()),
+        Kind::Mids => Box::new(mids::Mids::new()),
         kind => unreachable!("{kind:?} has no device"),
     }
 }
@@ -220,6 +222,7 @@ pub const FAMILIES: [(&str, &[Kind]); 9] = [
             Kind::Tilt,
             Kind::Emphasis,
             Kind::Passive,
+            Kind::Mids,
             Kind::Ladder,
             Kind::FilterPair,
             Kind::Comb,
@@ -369,6 +372,7 @@ pub fn title(kind: Kind) -> &'static str {
         Kind::Offset => "Constant offset",
         Kind::Clipper => "Three-band clipper",
         Kind::Passive => "Passive low and high equalizer",
+        Kind::Mids => "Passive mid equalizer",
         kind => kind.name(),
     }
 }

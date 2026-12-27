@@ -56,6 +56,15 @@ fn drawn_responses_are_the_ones_heard() {
         0,
         0.05,
     );
+    let set = [
+        ("Low boost", 9.),
+        ("Low cut", -7.),
+        ("Peak boost", 6.),
+        ("High cut", -5.),
+    ];
+    agrees(named(Kind::Passive, &set), 0, 0.05);
+    let set = [("Low boost", 7.), ("Dip", -8.), ("High boost", 5.)];
+    agrees(named(Kind::Mids, &set), 0, 0.05);
     // Bands of a split and of the multiband, by silencing the others.
     for band in 0..2 {
         let mut split = with(Kind::Split, &[(1, 700.)]);

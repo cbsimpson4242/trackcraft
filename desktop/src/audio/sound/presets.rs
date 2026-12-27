@@ -941,6 +941,24 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 &[("High freq", 0.), ("High cut", -8.), ("Low boost", 3.)],
             ),
         ],
+        Kind::Mids => &[
+            (
+                "Voice to the front",
+                &[("Dip freq", 1.), ("Dip", -3.), ("High boost", 4.)],
+            ),
+            ("Room for a voice", &[("Dip freq", 6.), ("Dip", -4.)]),
+            (
+                "Body and bite",
+                &[
+                    ("Low freq", 0.),
+                    ("Low boost", 3.),
+                    ("Dip freq", 3.),
+                    ("Dip", -4.),
+                    ("High freq", 3.),
+                    ("High boost", 4.),
+                ],
+            ),
+        ],
         _ => &[],
     }
 }

@@ -12,6 +12,7 @@ mod dynamics;
 mod echoes;
 mod eq;
 mod filters;
+mod five;
 mod kept;
 mod picture;
 mod pitch;

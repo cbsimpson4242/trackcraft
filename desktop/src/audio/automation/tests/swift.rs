@@ -35,6 +35,7 @@ fn song(kind: Kind) -> Result<Session> {
             (m.params[2], m.params[3]) = (8., -6.);
             (m.params[5], m.params[8]) = (10., -6.);
         }
+        Kind::Mids => (m.params[2], m.params[4], m.params[6]) = (8., -6., 8.),
         _ => {}
     }
     t.lane.sound.insert(None, m)?;

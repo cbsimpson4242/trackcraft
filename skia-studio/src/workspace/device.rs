@@ -435,7 +435,14 @@ fn response(
     let zero = p.y((0. - range.0) / (range.1 - range.0));
     let single = matches!(
         kind,
-        Kind::EqPlus | Kind::Eq | Kind::DeEsser | Kind::Tilt | Kind::Emphasis | Kind::Contour
+        Kind::EqPlus
+            | Kind::Eq
+            | Kind::DeEsser
+            | Kind::Tilt
+            | Kind::Emphasis
+            | Kind::Contour
+            | Kind::Passive
+            | Kind::Mids
     );
     for (i, curve) in curves.iter().enumerate().rev() {
         if kind == Kind::Isolator && curve.iter().all(|v| *v <= range.0) {

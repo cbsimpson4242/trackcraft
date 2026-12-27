@@ -953,6 +953,18 @@ The bass can be raised and lowered at the same time. The two curves do not cance
 = High cut: Lowers the top of the spectrum. Together with a wide peak it gives presence without hiss.
 = Output
 
+# device.Mids
+see: device.Passive, device.EqPlus, device.Emphasis
+Three broad controls for the middle of the spectrum, where voices and guitars live: a peak that gives body, a dip that makes room, and a peak that brings a part forward.
+= Mix
+= Low freq: Middle of the lower peak.
+= Low boost: Raises the region that gives a part its body.
+= Dip freq: Middle of the dip.
+= Dip: Lowers a wide region. A little at a few hundred hertz takes away a boxy sound.
+= High freq: Middle of the upper peak.
+= High boost: Raises the region that makes a part clear and close.
+= Output
+
 # device.Plugin
 title: Plug-in
 see: page.plugins, panel.plugin-approval, page.devices
