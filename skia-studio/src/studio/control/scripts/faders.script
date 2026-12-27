@@ -1,0 +1,342 @@
+# A mixer with eight motor faders, a ninth for the mix, eight knobs with rings,
+# a display of two lines, and buttons with lights. Many surfaces speak this
+# protocol or have a mode for it.
+#
+# The profile for such surfaces that is on the MIDI ports page does much of
+# this too, and shares its volume scale and its letters with this script. Here
+# you can change every part of it, and there are also faders and knobs that
+# trade places, sends on faders, knobs that go back to their middle, and a
+# track of its own if you like.
+
+name "Mixer with eight motor faders"
+about "Faders with motors and touch, knobs with rings, a display, meters and transport, with everything open to change"
+
+setting bank_follows = on "Bank follows the track"
+setting show_meters = on "Meters"
+setting fine_steps = 2 from 1 to 8 "Steps of a knob"
+
+# ---------------------------------------------------------------- controls
+
+fader level[8] bend channel i takeover jump
+fader main bend channel 9 takeover jump
+touch finger[8] note 103 + i
+touch main_finger note 112
+motor level touch finger
+motor main touch main_finger
+
+encoder dial[8] cc 15 + i relative signed
+button push[8] note 31 + i
+encoder wheel cc 60 relative signed
+
+button arm_key[8] note i - 1
+button solo_key[8] note 7 + i
+button mute_key[8] note 15 + i
+button pick[8] note 23 + i
+light arm_key
+light solo_key
+light mute_key
+light pick
+
+button to_pan note 42
+button to_sends note 41
+button to_device note 43
+light to_pan
+light to_sends
+light to_device
+
+button bank_down note 46
+button bank_up note 47
+button one_down note 48
+button one_up note 49
+button flip_key note 50
+light flip_key
+button scene_key[8] note 53 + i
+light scene_key
+
+button read_key note 74
+button write_key note 75
+button touch_key note 77
+button latch_key note 78
+light read_key
+light write_key
+light touch_key
+light latch_key
+
+button save_key note 80
+button undo_key note 81
+button redo_key note 82
+light save_key
+light undo_key
+light redo_key
+
+button loop_key note 86
+button click_key note 89
+button back_key note 91
+button on_key note 92
+button stop_key note 93
+button play_key note 94
+button record_key note 95
+light loop_key
+light click_key
+light stop_key
+light play_key
+light record_key
+
+button up_key note 96
+button down_key note 97
+button left_key note 98
+button right_key note 99
+
+# ----------------------------------------------------------------- display
+
+# 0 is dark. 1 to 11 is one light, 17 to 27 counts from the middle, 33 to 43
+# from the left, and 64 more is the small light below.
+light around[8] cc 47 + i
+display top[8] width 7 at (i - 1) * 7 sysex "f0 00 00 66 14 12 {at} {text} f7"
+display bottom[8] width 7 at 49 + i * 7 sysex "f0 00 00 66 14 12 {at} {text} f7"
+light digit[10] cc 63 + i
+light bar[8] sysex "d0 {value}" rest (i - 1) * 16 again 200
+
+let flip = off
+let digits = list(10, 32)
+# Until when each cell shows a value in place of a name.
+let busy_until = list(8, 0)
+
+# A cell with a space at its end, which keeps it from the next.
+function cell(x)
+  if x == none
+    return ""
+  end
+  return fit(x, 6)
+end
+# A light at a place from 0 to 1.
+function dot(x)
+  return choose(x == none, 0, 1 + round(number(x) * 10))
+end
+function from_left(x)
+  return choose(x == none, 0, 33 + round(number(x) * 10))
+end
+function from_middle(x)
+  if x == none
+    return 0
+  end
+  let ring_value = 17 + round(x * 10)
+  if abs(x - 0.5) < 0.005
+    ring_value += 64
+  end
+  return ring_value
+end
+function touched(n)
+  busy_until[n] = time() + 1200
+end
+function is_busy(n)
+  return time() < busy_until[n]
+end
+# Twelve steps over sixty decibels, and one for too much.
+function height(peak)
+  if peak == none or peak <= 0
+    return 0
+  end
+  if peak >= 1
+    return 14
+  end
+  let steps = 0
+  let least = 0.001
+  while steps < 12 and peak > least
+    steps += 1
+    least *= 1.7783
+  end
+  return steps
+end
+
+# --------------------------------------------------------------- the strips
+
+bind finger[i] to bank.track[i].level.touch
+bind main to master.level taper
+bind level[i] to bank.track[i].level taper
+bind arm_key[i] to bank.track[i].arm
+bind solo_key[i] to bank.track[i].solo
+bind mute_key[i] to bank.track[i].mute
+bind pick[i] to bank.track[i].select
+show pick[i] = bank.track[i].selected == on
+
+show bar[i] = choose(show_meters, (i - 1) * 16 + height(bank.track[i].meter), none)
+
+on level[i] moved(x)
+  touched(i)
+end
+on dial[i] turned(steps)
+  touched(i)
+end
+
+mode pan
+  bind dial[i] to bank.track[i].pan step fine_steps
+  on push[i] pressed(v)
+    bank.track[i].pan = 0.5
+  end
+  show around[i] = from_middle(bank.track[i].pan)
+  show top[i] = cell(bank.track[i].name)
+  show bottom[i] = cell(choose(is_busy(i), bank.track[i].level.text, bank.track[i].pan.text))
+  layer pan_flipped when flip
+    bind level[i] to bank.track[i].pan
+    bind finger[i] to bank.track[i].pan.touch
+    bind dial[i] to bank.track[i].level step fine_steps
+    show around[i] = from_left(bank.track[i].level)
+  end
+end
+
+let send_number = 1
+mode sends
+  bind dial[i] to bank.track[i].send[send_number] step fine_steps
+  show around[i] = from_left(bank.track[i].send[send_number])
+  show top[i] = cell(bank.track[i].name)
+  show bottom[i] = cell(choose(is_busy(i), bank.track[i].send[send_number].text, bank.track[i].send_name[send_number]))
+  layer sends_flipped when flip
+    bind level[i] to bank.track[i].send[send_number] taper
+    bind finger[i] to bank.track[i].send[send_number].touch
+    bind dial[i] to bank.track[i].level step fine_steps
+    show around[i] = from_left(bank.track[i].level)
+  end
+end
+
+mode device_knobs
+  bind dial[i] to device.knob[i] step fine_steps
+  show around[i] = dot(device.knob[i])
+  show top[i] = cell(device.knob[i].name)
+  show bottom[i] = cell(device.knob[i].text)
+  bind left_key to device.previous_page
+  bind right_key to device.next_page
+  bind up_key to device.previous
+  bind down_key to device.next
+  layer device_flipped when flip
+    bind level[i] to device.knob[i]
+    bind finger[i] to device.knob[i].touch
+    bind dial[i] to bank.track[i].level step fine_steps
+    show around[i] = from_left(bank.track[i].level)
+  end
+end
+
+on to_pan pressed(v)
+  enter pan
+end
+on to_sends pressed(v)
+  # Again for the next send.
+  if mode_name() == "sends"
+    send_number = choose(bank.track[1].send_name[send_number + 1] == none, 1, send_number + 1)
+    notify("Send " + send_number)
+  end
+  enter sends
+end
+on to_device pressed(v)
+  enter device_knobs
+end
+show to_pan = mode_name() == "pan"
+show to_sends = mode_name() == "sends"
+show to_device = mode_name() == "device_knobs"
+on flip_key pressed(v)
+  flip = not flip
+end
+show flip_key = flip
+
+on start
+  bank.follow = bank_follows
+end
+on setting changed
+  bank.follow = bank_follows
+end
+bind bank_down to bank.previous
+bind bank_up to bank.next
+on one_down pressed(v)
+  bank.move(-1)
+end
+on one_up pressed(v)
+  bank.move(1)
+end
+bind left_key to bank.previous
+bind right_key to bank.next
+bind up_key to track.previous
+bind down_key to track.next
+
+# ------------------------------------------------------------ the transport
+
+bind play_key to transport.play
+bind stop_key to transport.stop
+bind record_key to transport.recording
+bind loop_key to transport.loop
+bind click_key to transport.click
+show play_key = transport.playing
+show stop_key = not transport.playing
+on back_key pressed(v)
+  transport.bars(-1)
+end
+on on_key pressed(v)
+  transport.bars(1)
+end
+on wheel turned(steps)
+  transport.jog(steps)
+end
+
+bind undo_key to history.undo
+bind redo_key to history.redo
+show undo_key = history.can_undo
+show redo_key = history.can_redo
+bind save_key to command["file.save"]
+show save_key = program.changed
+
+on read_key pressed(v)
+  transport.writing = 0
+end
+on touch_key pressed(v)
+  transport.writing = 1
+end
+on latch_key pressed(v)
+  transport.writing = 2
+end
+on write_key pressed(v)
+  transport.writing = 3
+end
+show read_key = transport.writing == 0
+show touch_key = transport.writing == 1
+show latch_key = transport.writing == 2
+show write_key = transport.writing == 3
+
+bind scene_key[i] to grid.row[i].launch
+show scene_key[i] = grid.row[i].state == "playing"
+
+# The playhead for ten digits, the last one first. A point is 64 more.
+on tick
+  let at_digit = 10
+  let point = off
+  let clock = transport.clock
+  for n = length(clock) to 1 step -1
+    let letter = clock[n]
+    if letter == "."
+      point = on
+    elif at_digit > 0
+      digits[11 - at_digit] = codes(letter)[1] + choose(point, 64, 0)
+      point = off
+      at_digit -= 1
+    end
+  end
+end
+show digit[i] = digits[i]
+
+# Some surfaces ask a question first, and are only at work once it has been
+# answered. The answer is worked out from the four numbers of the question.
+message question sysex "f0 00 00 66 ?? 01"
+on question received(bytes)
+  if length(bytes) < 18
+    return
+  end
+  let a = bytes[14]
+  let b = bytes[15]
+  let c = bytes[16]
+  let d = bytes[17]
+  let answer = [240, 0, 0, 102, bytes[5], 2] + part(bytes, 7, 7)
+  answer = add(answer, both(a + differ(b, 10) - d, 127))
+  answer = add(answer, both(differ(shift_bits(c, -min(d, 31)), a + d), 127))
+  answer = add(answer, both(differ(d - shift_bits(c, 2), either(a, b)), 127))
+  answer = add(answer, both(b - c + differ(240, shift_bits(d, 4)), 127))
+  send(add(answer, 247))
+  refresh()
+end

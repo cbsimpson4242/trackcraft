@@ -1018,7 +1018,7 @@ impl Studio {
             Ok(())
         })
     }
-    fn bus_change(
+    pub(super) fn bus_change(
         &mut self,
         id: u16,
         label: &str,

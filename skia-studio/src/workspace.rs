@@ -21,6 +21,8 @@ use std::borrow::Cow;
 
 #[path = "workspace/clip.rs"]
 mod audio;
+#[path = "workspace/controllers.rs"]
+mod controllers;
 #[path = "workspace/curve.rs"]
 mod curve;
 #[path = "workspace/device.rs"]
@@ -1757,6 +1759,9 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         MODULATORS if !v.tools.is_empty() => return modulation::draw(d, v, w, y, h),
         CURVE => return curve::draw(d, v, w, y, h),
         MIDI if !v.tools.is_empty() => {
+            if let Some(p) = v.studio.control_panel() {
+                return controllers::draw(d, v, &p, w, y, h);
+            }
             if let Some(n) = v.note.as_ref().filter(|n| notefx::draws(n)) {
                 return notefx::draw(d, v, n, w, y, h);
             }
@@ -1781,7 +1786,7 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         empty(d, w, y, h, &format!("{name} has no controls here"), body);
         return;
     }
-    tiles(d, v, w, y, h, NARROW);
+    tiles(d, v, w, y, h, NARROW, false);
 }
 /// Height of a control and of the cards that hold them.
 fn row_height(v: &View<'_>, h: f32) -> (f32, f32) {
@@ -1792,11 +1797,12 @@ fn row_height(v: &View<'_>, h: f32) -> (f32, f32) {
 }
 /// The controls of a page over a width that starts at the left edge.
 fn cards(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
-    tiles(d, v, w, y, h, 0.);
+    tiles(d, v, w, y, h, 0., false);
 }
 /// The same with cards that share a column where they would be narrower than
-/// `least`.
-fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
+/// `least`. With `full` each column takes what it has room for, however few
+/// there are then.
+fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, full: bool) {
     // Consecutive tools with one heading share a card, keeping their indices.
     let mut groups: Vec<Vec<(usize, &Tool)>> = vec![];
     for (i, tool) in v.tools.iter().enumerate() {
@@ -1810,12 +1816,21 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
     let wide = |n: usize| ((w - 24. - 10. * (n as f32 - 1.)) / n as f32).min(360.);
     let rows = |c: &[Vec<(usize, &Tool)>]| c.iter().map(Vec::len).sum::<usize>();
     let most = columns.iter().map(|c| rows(c)).max().unwrap_or(0);
-    while columns.len() > MANY && wide(columns.len()) < least {
+    while !full && columns.len() > MANY && wide(columns.len()) < least {
         let both = |i: &usize| rows(&columns[*i]) + rows(&columns[*i + 1]);
         let pairs = (0..columns.len() - 1).filter(|i| both(i) <= most);
         let Some(i) = pairs.min_by_key(both) else {
             break;
         };
+        let next = columns.remove(i + 1);
+        columns[i].extend(next);
+    }
+    let mut i = 0;
+    while full && i + 1 < columns.len() && wide(columns.len()) < least {
+        if rows(&columns[i]) + rows(&columns[i + 1]) > most {
+            i += 1;
+            continue;
+        }
         let next = columns.remove(i + 1);
         columns[i].extend(next);
     }

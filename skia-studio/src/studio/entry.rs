@@ -34,6 +34,12 @@ pub enum What {
     Knob(usize),
     /// Name of an input or an output of the audio device.
     Port(bool, audio::io::Jack),
+    /// Network addresses that a controller script may use.
+    Allowed(u64),
+    /// Text for a setting of a controller script.
+    Station(u64, usize),
+    /// Port that network control listens at.
+    Listen,
 }
 pub struct Entry {
     pub what: What,
@@ -74,6 +80,7 @@ impl Studio {
         let limit = match what {
             What::Info(2) => session::range::Info::LONGEST,
             What::Collect | What::SaveAs | What::Manual => 1024,
+            What::Allowed(_) => 400,
             _ => 80,
         };
         self.desk.entry = Some(Entry {
@@ -168,6 +175,7 @@ impl Studio {
             What::Bus(id) => self.bus_name(*id, text),
             What::Knob(k) => self.sway_knob_name(*k, text),
             What::Port(input, jack) => self.port_named(*input, *jack, text),
+            What::Allowed(_) | What::Station(..) | What::Listen => self.station_typed(what, text),
         }
     }
 

@@ -14,11 +14,13 @@ use crate::{
 };
 use launch::Now;
 
-struct Rig {
-    a: Studio,
-    desk: Desk,
+pub(super) struct Rig {
+    pub a: Studio,
+    pub desk: Desk,
     /// The audio device, and frames it has played.
-    out: Option<Device>,
+    pub out: Option<Device>,
+    /// What it played, the left side.
+    pub heard: Vec<f32>,
     _dir: tempfile::TempDir,
 }
 impl std::ops::Deref for Rig {
@@ -33,7 +35,7 @@ impl std::ops::DerefMut for Rig {
     }
 }
 impl Rig {
-    fn new(mut a: Studio, ports: &[(&str, &str)]) -> Result<Self> {
+    pub fn new(mut a: Studio, ports: &[(&str, &str)]) -> Result<Self> {
         let desk = Desk::default();
         for (id, name) in ports {
             desk.plug(id, name);
@@ -47,11 +49,12 @@ impl Rig {
             a,
             desk,
             out: None,
+            heard: vec![],
             _dir: dir,
         })
     }
     /// The demo song with one controller that runs a profile.
-    fn surface(profile: &str) -> Result<Self> {
+    pub fn surface(profile: &str) -> Result<Self> {
         let mut r = Self::new(Studio::new(None)?, &[("dev", "Device")])?;
         let s = r.control.ports.setup_mut("dev");
         (s.roles.surface, s.roles.notes) = (true, true);
@@ -61,10 +64,10 @@ impl Rig {
         Ok(r)
     }
     /// Send bytes and let the program take them in.
-    fn send(&mut self, bytes: &[u8]) -> Result<()> {
+    pub fn send(&mut self, bytes: &[u8]) -> Result<()> {
         self.send_from("dev", bytes)
     }
-    fn send_from(&mut self, id: &str, bytes: &[u8]) -> Result<()> {
+    pub fn send_from(&mut self, id: &str, bytes: &[u8]) -> Result<()> {
         self.desk.send(id, bytes);
         // The input thread looks every two milliseconds, or later on a machine
         // that is busy with other things. That the bytes are gone is not enough:
@@ -76,21 +79,21 @@ impl Rig {
         self.tick()
     }
     /// What the device was sent since the last time.
-    fn back(&mut self) -> Vec<u8> {
+    pub fn back(&mut self) -> Vec<u8> {
         self.back_from("dev")
     }
-    fn back_from(&mut self, id: &str) -> Vec<u8> {
+    pub fn back_from(&mut self, id: &str) -> Vec<u8> {
         std::thread::sleep(Duration::from_millis(8));
         self.desk.take(id)
     }
-    fn play(&mut self) -> Result<()> {
+    pub fn play(&mut self) -> Result<()> {
         self.a.live.desk = Some(vec![]);
         self.action(Play)?;
         self.out = self.a.live.desk.as_mut().and_then(Vec::pop);
         Ok(())
     }
     /// Let the device play on, without waiting for real time.
-    fn run(&mut self, frames: usize) -> Result<()> {
+    pub fn run(&mut self, frames: usize) -> Result<()> {
         let mut left = frames;
         while left > 0 {
             let n = left.min(480);
@@ -98,7 +101,7 @@ impl Rig {
                 self.out = Some(d);
             }
             if let Some(out) = &mut self.out {
-                out.play(n, Instant::now());
+                self.heard.extend(out.play(n, Instant::now()));
             }
             left -= n;
             self.tick()?;
@@ -109,10 +112,10 @@ impl Rig {
         Ok(())
     }
 }
-fn at(a: &Studio, track: usize, p: &Param) -> f32 {
+pub(super) fn at(a: &Studio, track: usize, p: &Param) -> f32 {
     auto::read(&a.now.session, Owner::Track(track), p).unwrap()
 }
-fn near(a: f32, b: f32) {
+pub(super) fn near(a: f32, b: f32) {
     assert!((a - b).abs() < 2e-3, "{a} is not {b}");
 }
 
@@ -375,7 +378,7 @@ fn a_keyboard_with_knobs_and_faders_runs_the_mixer_and_the_device() -> Result<()
 }
 
 /// More tracks than a surface has strips.
-fn wide() -> Result<Studio> {
+pub(super) fn wide() -> Result<Studio> {
     let mut a = Studio::new(None)?;
     for i in 0..14 {
         let mut t = a.now.session.tracks[i % 6].clone();
@@ -819,7 +822,7 @@ fn a_focused_control_goes_to_a_free_knob_of_its_device() -> Result<()> {
 }
 
 /// A project whose first track has a sound with a device of this kind.
-fn racked(kind: audio::sound::Kind) -> Result<Studio> {
+pub(super) fn racked(kind: audio::sound::Kind) -> Result<Studio> {
     let mut a = Studio::new(None)?;
     let mut p = audio::sound::Patch {
         enabled: true,
@@ -1219,7 +1222,7 @@ fn outside(notes: Vec<Note>, output: Output) -> Result<Rig> {
     r.tick()?;
     Ok(r)
 }
-fn mix(s: &Session) -> Result<Vec<f32>> {
+pub(super) fn mix(s: &Session) -> Result<Vec<f32>> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("mix.wav");
     audio::export(s, &path)?;

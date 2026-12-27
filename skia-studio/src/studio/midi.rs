@@ -138,7 +138,7 @@ pub(super) struct MidiState {
     /// Instrument settings that still have to be rendered.
     setting: Vec<(usize, Param, f32)>,
     /// The parameter a control has moved last, for one undo step.
-    moved: Option<(u64, Owner, Param)>,
+    pub(super) moved: Option<(u64, Owner, Param)>,
     /// How files are read: as they say, always with a zone, or never.
     pub(super) reading: usize,
     pub(super) map: Vec<(u8, Target)>,
@@ -292,6 +292,8 @@ impl Studio {
     /// Keep frames coming while hardware or a pending change needs attention.
     pub(super) fn midi_active(&self) -> bool {
         self.control.ports.active()
+            || self.control.stations.busy()
+            || self.control.net.busy()
             || self.midi.rebuild_at.is_some()
             || self.midi.inst.loading()
             || self.more_moves()

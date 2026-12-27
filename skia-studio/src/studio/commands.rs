@@ -349,6 +349,7 @@ fn build(r: &mut Rows) {
     views(r);
     pages(r);
     controllers(r);
+    scripts(r);
     keys(r);
     hosted(r);
     focus(r);
@@ -796,6 +797,19 @@ fn controllers(r: &mut Rows) {
     r.add("control.learn", &["Ctrl+L"], "Learn focused control", "Bind the next knob that moves to the control with the focus", Call(Studio::learn_focused))
         .when(|a| a.focused_parameter().is_none().then_some("Move the focus to a control with a parameter first")
             .or_else(|| (!a.midi_ready_to_learn()).then_some("Choose a MIDI input on F4 first")));
+}
+/// Controllers with a script of their own, and the network. No message from
+/// the network may run these.
+#[rustfmt::skip]
+fn scripts(r: &mut Rows) {
+    use Run::Call;
+    r.section("Controller scripts", Context::Global, 0);
+    r.add("go.controllers", &[], "Go to controllers", "Devices that a script drives, their settings, messages and errors", Call(|a| a.open_control(control::pages::Kind::Controllers)))
+        .when(|a| a.midi_recording().then_some(TAKING));
+    r.add("go.network", &[], "Go to network control", "Let other programs and tablets move this one", Call(|a| a.open_control(control::pages::Kind::Network)))
+        .when(|a| a.midi_recording().then_some(TAKING));
+    r.add("controllers.reload", &[], "Reload controller scripts", "Read all scripts again and start those in use anew", Call(Studio::stations_reload));
+    r.add("network.toggle", &[], "Network control on or off", "Take messages of other programs, or not", Call(Studio::net_toggle));
 }
 /// Playing without a MIDI keyboard. See `piano.rs`.
 #[rustfmt::skip]
@@ -1971,6 +1985,8 @@ impl Studio {
                 control::pages::Kind::Mappings => Sheet::Mappings,
                 control::pages::Kind::Remote => Sheet::Remotes,
                 control::pages::Kind::Track => Sheet::TrackMidi,
+                control::pages::Kind::Controllers => Sheet::Controllers,
+                control::pages::Kind::Network => Sheet::Network,
             },
             3 => match first {
                 Some("Note effects") => Sheet::NoteFx,
@@ -2474,6 +2490,8 @@ impl Studio {
             Sheet::Mappings => self.open_control(control::pages::Kind::Mappings)?,
             Sheet::Remotes => self.open_control(control::pages::Kind::Remote)?,
             Sheet::TrackMidi => self.open_control(control::pages::Kind::Track)?,
+            Sheet::Controllers => self.open_control(control::pages::Kind::Controllers)?,
+            Sheet::Network => self.open_control(control::pages::Kind::Network)?,
             Sheet::Buses => self.open_routing()?,
             Sheet::Hosted => self.open_plugins()?,
             Sheet::Project => self.open_project_page()?,

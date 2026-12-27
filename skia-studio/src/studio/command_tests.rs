@@ -1032,6 +1032,8 @@ fn no_page_takes_a_key_of_its_modulators() {
         Context::Sheet(Sheet::Midi),
         Context::Sheet(Sheet::Remotes),
         Context::Sheet(Sheet::TrackMidi),
+        Context::Sheet(Sheet::Controllers),
+        Context::Sheet(Sheet::Network),
         Context::Sheet(Sheet::Mix),
         Context::Sheet(Sheet::Buses),
         Context::Sheet(Sheet::Sound),
@@ -1380,7 +1382,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     for sheet in [
         Session, Engine, Master, Exchange, Project, Settings, Takes, Recording, Clip, Stretch,
         Midi, Detail, NoteFx, Launch, Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes,
-        TrackMidi, Wires,
+        TrackMidi, Controllers, Network, Wires,
     ] {
         let mut a = fresh()?;
         if sheet == Mappings {
@@ -1392,6 +1394,10 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             };
             let m = Mapping::new(from, Goal::Master);
             a.now.session.mappings.push(m);
+        }
+        if sheet == Controllers {
+            // The one with the most settings of its own.
+            a.station_add(":grid", None, true)?;
         }
         if sheet == Project {
             a.shelf.settings.recent = vec!["/x/Song.tcs".into()];

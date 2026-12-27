@@ -98,7 +98,9 @@ impl Unit {
 impl Studio {
     /// Make a unit for every open port with a profile.
     pub(super) fn surfaces_connect(&mut self) {
-        let open = self.control.ports.with_role(|r| r.surface);
+        let mut open = self.control.ports.with_role(|r| r.surface);
+        // A script has the lights and faders of its port to itself.
+        open.retain(|p| !self.control.stations.has(p));
         self.control.units.retain_mut(|u| {
             let wanted = open.contains(&u.port);
             if !wanted {
@@ -175,7 +177,7 @@ impl Studio {
         unit.down.push((signal, i, j));
         self.pad_press(i, j, true);
     }
-    fn pad_press(&mut self, i: usize, j: usize, down: bool) {
+    pub(super) fn pad_press(&mut self, i: usize, j: usize, down: bool) {
         let s = &self.now.session;
         if i >= s.tracks.len() || j >= s.scene_count() {
             return;
@@ -356,7 +358,7 @@ impl Studio {
         );
     }
     /// Move the playhead by so many steps of the grid.
-    fn jog(&mut self, n: i32) {
+    pub(super) fn jog(&mut self, n: i32) {
         if n == 0 || self.live.running || self.capturing() {
             return;
         }
@@ -367,7 +369,7 @@ impl Studio {
         let to = self.cursor as f64 + n as f64 * step;
         self.seek_to(to.clamp(0., self.now.session.end() as f64) as u64);
     }
-    fn seek_bars(&mut self, d: i32) {
+    pub(super) fn seek_bars(&mut self, d: i32) {
         if self.live.running || self.capturing() {
             return;
         }
@@ -384,7 +386,7 @@ impl Studio {
         let to = if to < 0. { 0 } else { to.round() as u64 };
         self.seek_to(to.min(self.now.session.end()));
     }
-    fn seek_to(&mut self, to: u64) {
+    pub(super) fn seek_to(&mut self, to: u64) {
         let playing = self.play.is_some();
         let done = (|| {
             if playing {
@@ -840,7 +842,7 @@ impl Studio {
     }
     /// The playhead for ten digits: bar, beat, sixteenth and ticks, or hours,
     /// minutes, seconds and thousandths.
-    fn clock_text(&self, beats: bool) -> String {
+    pub(super) fn clock_text(&self, beats: bool) -> String {
         let at = self.cursor;
         if !beats {
             let ms = at * 1000 / RATE as u64;

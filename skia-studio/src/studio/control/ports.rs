@@ -314,6 +314,8 @@ pub struct Ports {
     /// In a lasting order: channels of notes are counted by position.
     open: Vec<Option<Open>>,
     lost: bool,
+    /// Ports that scripts read and write, whatever their roles.
+    pub scripted: BTreeMap<String, (bool, bool)>,
 }
 impl Default for Ports {
     fn default() -> Self {
@@ -329,6 +331,7 @@ impl Ports {
             setups: BTreeMap::new(),
             open: vec![],
             lost: false,
+            scripted: BTreeMap::new(),
         }
     }
     /// Look for ports from now on, away from the interface.
@@ -441,21 +444,25 @@ impl Ports {
                 o.trouble = Some(("Disconnected".into(), Instant::now()));
                 (o.input, o.out) = (None, None);
             }
-            if !roles.any() {
+            let own = self.scripted.get(&o.id).copied().unwrap_or_default();
+            let (reads, writes) = (roles.reads() || own.0, roles.writes() || own.1);
+            if !reads && !writes {
                 *slot = None;
                 continue;
             }
-            if !roles.reads() {
+            if !reads {
                 o.input = None;
             }
-            if !roles.writes() {
+            if !writes {
                 o.out = None;
             }
         }
         for p in self.known.clone() {
             let setup = self.setup(&p.id);
             let roles = setup.roles;
-            let want = (roles.reads() && p.input, roles.writes() && p.output);
+            let own = self.scripted.get(&p.id).copied().unwrap_or_default();
+            let (reads, writes) = (roles.reads() || own.0, roles.writes() || own.1);
+            let want = (reads && p.input, writes && p.output);
             if want == (false, false) {
                 continue;
             }

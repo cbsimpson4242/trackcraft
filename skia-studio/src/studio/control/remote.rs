@@ -102,7 +102,7 @@ pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
     all
 }
 /// Whose parameter it is: the track's, or the project's.
-fn owner_of(track: usize, param: &Param) -> Owner {
+pub fn owner_of(track: usize, param: &Param) -> Owner {
     match param {
         Param::Global(_) => Owner::PROJECT,
         _ => Owner::Track(track),

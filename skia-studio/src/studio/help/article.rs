@@ -28,6 +28,7 @@ const FILES: &[(&str, &str)] = &[
     ("pages", include_str!("../../help/en/pages.txt")),
     ("editors", include_str!("../../help/en/editors.txt")),
     ("sound", include_str!("../../help/en/sound.txt")),
+    ("control", include_str!("../../help/en/control.txt")),
     ("instruments", include_str!("../../help/en/instruments.txt")),
     ("drums", include_str!("../../help/en/drums.txt")),
     ("notefx", include_str!("../../help/en/notefx.txt")),
@@ -40,7 +41,12 @@ const FILES: &[(&str, &str)] = &[
 ];
 pub fn english() -> &'static Book {
     static BOOK: OnceLock<Book> = OnceLock::new();
-    BOOK.get_or_init(|| Book::read(FILES.iter().copied()))
+    BOOK.get_or_init(|| {
+        // The words of controller scripts and network addresses come from the
+        // tables that they are looked up in.
+        let made = crate::studio::control::reference::text();
+        Book::read(FILES.iter().copied().chain([("reference", made.as_str())]))
+    })
 }
 impl Texts {
     fn books(&self) -> impl Iterator<Item = &Book> {

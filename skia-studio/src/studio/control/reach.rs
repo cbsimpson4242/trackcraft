@@ -1,0 +1,1320 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The program behind the table of places. A script or a client of the network
+//! reads and writes here, and everything it does goes the way that a learned
+//! control goes, with the same delay taken into account.
+use super::{
+    places::{Aspect, Cell, Field, Kind, Of, Place, Spot, Strip},
+    profile::Pad,
+    remote::{self, Focus},
+    script::{
+        lang::rgb,
+        run::{Index, World},
+        Value,
+    },
+    *,
+};
+use crate::session::{control::Page, interchange};
+use audio::instruments::Kind as Plays;
+use std::{fmt::Write as _, rc::Rc};
+
+/// Tracks of a bank, and of the window on the launcher, at first.
+const BANK: usize = 8;
+
+/// What a script or client looks at. Each has its own, or shares one.
+pub struct Cursor {
+    /// It has a track of its own and does not follow the selection.
+    pub own: bool,
+    /// That track, and what it is known by when others come and go.
+    track: usize,
+    known: (u32, String, usize),
+    focus: Focus,
+    /// First track of the bank, how many it has, and whether it goes along.
+    pub bank: usize,
+    pub size: usize,
+    follow: bool,
+    /// The cursor track when the bank last moved.
+    seen: Option<usize>,
+    pub grid: (usize, usize),
+    pub extent: (usize, usize),
+    drums: usize,
+    /// Settings that a hand is on.
+    touched: Vec<(Owner, Param)>,
+    /// Slots that are held down, by their place in the window.
+    down: Vec<((usize, usize), (usize, usize))>,
+    /// Keys that are held down.
+    keys: Vec<u8>,
+    /// The version of the project that this was put right for.
+    version: Option<u64>,
+    pages: Option<Pages>,
+}
+struct Pages {
+    of: (u64, usize, usize),
+    list: Vec<Page>,
+}
+impl Default for Cursor {
+    fn default() -> Self {
+        Self {
+            own: false,
+            track: 0,
+            known: Default::default(),
+            focus: Focus::default(),
+            bank: 0,
+            size: BANK,
+            follow: true,
+            seen: None,
+            grid: (0, 0),
+            extent: (BANK, BANK),
+            drums: 0,
+            touched: vec![],
+            down: vec![],
+            keys: vec![],
+            version: None,
+            pages: None,
+        }
+    }
+}
+impl Cursor {
+    pub fn own(track: usize) -> Self {
+        Self {
+            own: true,
+            track,
+            ..Self::default()
+        }
+    }
+    /// Another project is on show.
+    pub fn moved_on(&mut self) {
+        *self = Self {
+            // Whoever holds a key there lets it go here.
+            keys: std::mem::take(&mut self.keys),
+            own: self.own,
+            size: self.size,
+            follow: self.follow,
+            extent: self.extent,
+            ..Self::default()
+        };
+    }
+    fn name(&mut self, s: &Session) {
+        let Some(t) = s.tracks.get(self.track) else {
+            return;
+        };
+        let name = &t.lane.name;
+        let same = s.tracks[..self.track].iter();
+        let nth = same.filter(|t| t.lane.name == *name).count();
+        self.known = (t.lane.routing.id.into(), name.clone(), nth);
+    }
+    /// Find the track again after others came, went or moved, and keep every
+    /// window inside the project.
+    fn settle(&mut self, a: &Studio) {
+        let s = &a.now.session;
+        let n = s.tracks.len();
+        if self.version != Some(a.now.id) {
+            if self.own && self.version.is_some() {
+                let (id, name, nth) = &self.known;
+                let here = |t: &session::Track| t.lane.name == *name;
+                let same = s.tracks.get(self.track).is_some_and(here);
+                let by_id = |t: &session::Track| *id > 0 && u32::from(t.lane.routing.id) == *id;
+                let named = || {
+                    let mut all = s.tracks.iter().enumerate().filter(|(_, t)| here(t));
+                    all.nth(*nth).map(|x| x.0)
+                };
+                let count = s.tracks.iter().filter(|t| here(t)).count();
+                // By identity, or by name. A new name stays where it is.
+                let found = s.tracks.iter().position(by_id);
+                let found = found.or_else(|| if same && count == 1 { None } else { named() });
+                self.track = found.unwrap_or(self.track);
+            }
+            self.track = self.track.min(n.saturating_sub(1));
+            self.name(s);
+            self.version = Some(a.now.id);
+        }
+        let last = n.saturating_sub(self.size);
+        let at = self.at(a);
+        if self.follow && self.seen != Some(at) {
+            if at < self.bank || at >= self.bank + self.size {
+                self.bank = at / self.size * self.size;
+            }
+            self.seen = Some(at);
+        }
+        self.bank = self.bank.min(last);
+        self.grid.0 = self.grid.0.min(n.saturating_sub(self.extent.0));
+        self.grid.1 = (self.grid.1).min(s.scene_count().saturating_sub(self.extent.1));
+    }
+    /// The cursor track.
+    pub fn at(&self, a: &Studio) -> usize {
+        if self.own {
+            self.track
+        } else {
+            a.now.track
+        }
+    }
+    fn focus(&self, a: &Studio) -> Focus {
+        if self.own {
+            self.focus
+        } else {
+            a.control.focus
+        }
+    }
+    fn look(&mut self, a: &mut Studio, f: Focus) {
+        if self.own {
+            self.focus = f;
+        } else {
+            a.control.focus = f;
+        }
+    }
+}
+
+/// Letters of an address: small ones, digits and lines between them.
+fn slug(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '#' => out.push_str("sharp"),
+            c if c.is_ascii_alphanumeric() => out.push(c.to_ascii_lowercase()),
+            _ if !out.is_empty() && !out.ends_with('-') => out.push('-'),
+            _ => {}
+        }
+    }
+    let out = out.trim_end_matches('-');
+    if out.is_empty() {
+        "setting".into()
+    } else {
+        out.into()
+    }
+}
+/// Addresses of every setting of a track, a bus or the project, without whose
+/// they are. Two that are called the same are told apart by number.
+pub fn addresses(s: &Session, owner: Owner) -> Vec<(String, Param)> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut out = vec![];
+    for p in auto::list(s, owner) {
+        let Some(info) = auto::info(s, owner, &p) else {
+            continue;
+        };
+        let mut at = format!("{}/{}", slug(&info.group), slug(&info.name));
+        let n = seen.entry(at.clone()).or_default();
+        *n += 1;
+        if *n > 1 {
+            let _ = write!(at, ".{n}");
+        }
+        out.push((at, p));
+    }
+    out
+}
+
+/// The addresses of an owner with what each of them is.
+type Listed = Arc<Vec<(String, Param)>>;
+/// Addresses that were worked out for one version of the project.
+#[derive(Default)]
+pub struct Book {
+    version: Option<u64>,
+    known: Vec<(Owner, Listed)>,
+}
+impl Studio {
+    pub(super) fn addresses(&mut self, owner: Owner) -> Listed {
+        let book = &mut self.control.book;
+        if book.version != Some(self.now.id) {
+            book.version = Some(self.now.id);
+            book.known.clear();
+        }
+        if let Some(k) = book.known.iter().find(|k| k.0 == owner) {
+            return k.1.clone();
+        }
+        let all = Arc::new(addresses(&self.now.session, owner));
+        self.control.book.known.push((owner, all.clone()));
+        all
+    }
+    /// The full address of a setting.
+    pub(in crate::studio) fn address_of(&mut self, owner: Owner, param: &Param) -> Option<String> {
+        let whose = match owner {
+            Owner::Track(i) => format!("track/{}", i + 1),
+            Owner::PROJECT => "project".into(),
+            Owner::Bus(id) => {
+                let mut all = self.now.session.routing.buses.iter();
+                format!("bus/{}", all.position(|b| b.id == id)? + 1)
+            }
+            Owner::Clip(..) => return None,
+        };
+        let all = self.addresses(owner);
+        let found = all.iter().find(|x| x.1 == *param)?;
+        Some(format!("{whose}/{}", found.0))
+    }
+    /// Whose settings begin with this, such as `track/1`, and that written the
+    /// way addresses have it.
+    pub(super) fn owner_at(&self, whose: &str) -> Option<(Owner, String)> {
+        if whose == "project" {
+            return Some((Owner::PROJECT, whose.into()));
+        }
+        let (kind, n) = whose.split_once('/')?;
+        let i = n.parse::<usize>().ok()?.checked_sub(1)?;
+        let s = &self.now.session;
+        let owner = match kind {
+            "track" => (i < s.tracks.len()).then_some(Owner::Track(i))?,
+            "bus" => Owner::Bus(s.routing.buses.get(i)?.id),
+            _ => return None,
+        };
+        Some((owner, format!("{kind}/{}", i + 1)))
+    }
+    /// What an address names.
+    pub(super) fn setting_at(&mut self, address: &str) -> Option<(Owner, Param)> {
+        // One part says whose it is, or two with a number.
+        let parts = if address.starts_with("project/") { 1 } else { 2 };
+        let end = address.match_indices('/').nth(parts - 1)?.0;
+        let (owner, _) = self.owner_at(&address[..end])?;
+        let rest = &address[end + 1..];
+        let all = self.addresses(owner);
+        let found = all.iter().find(|x| x.0 == rest)?;
+        Some((owner, found.1.clone()))
+    }
+    fn beat_of(&self, frame: u64) -> f64 {
+        let s = self.now.session.section(frame);
+        s.beats + (frame - s.frame) as f64 * s.bpm as f64 / (RATE as f64 * 60.)
+    }
+    fn frame_of(&self, beat: f64) -> u64 {
+        let all = self.now.session.sections();
+        let s = all.iter().rev().find(|s| s.beats <= beat).unwrap_or(&all[0]);
+        let frame = s.frame as f64 + (beat - s.beats).max(0.) * RATE as f64 * 60. / s.bpm as f64;
+        (frame.round() as u64).min(self.now.session.end())
+    }
+    fn round(&self) -> (u64, u64) {
+        let whole = (0, self.now.session.end());
+        self.arrange.cycle.unwrap_or(whole)
+    }
+}
+
+/// One thing that happens: whoever wants it, and how long ago.
+pub struct Reach<'a> {
+    pub a: &'a mut Studio,
+    pub c: &'a mut Cursor,
+    pub at: Instant,
+    /// Notes for whatever plays, as if they came from a port.
+    pub notes: &'a mut Vec<(Instant, LiveMidi)>,
+}
+type Told<T> = std::result::Result<T, String>;
+/// A strip of the mixer setting that is one of the program's own.
+enum Knob {
+    Param(Owner, Param),
+    Master,
+}
+fn number(v: &Value) -> Told<f64> {
+    match v {
+        Value::Num(n) => Ok(*n),
+        Value::Bool(b) => Ok(f64::from(*b)),
+        v => Err(format!("A number belongs here, not a {}", v.kind())),
+    }
+}
+fn show_color(c: u32) -> Value {
+    format!("#{c:06x}").into()
+}
+const STATES: [Pad; 7] = [
+    Pad::Empty,
+    Pad::Armed,
+    Pad::Loaded,
+    Pad::Stopping,
+    Pad::Queued,
+    Pad::Playing,
+    Pad::Recording,
+];
+
+impl<'a> Reach<'a> {
+    pub fn new(
+        a: &'a mut Studio,
+        c: &'a mut Cursor,
+        at: Instant,
+        notes: &'a mut Vec<(Instant, LiveMidi)>,
+    ) -> Self {
+        c.settle(a);
+        Self { a, c, at, notes }
+    }
+    fn say(&mut self, done: Result<()>) {
+        if let Err(e) = done {
+            self.a.status = format!("{e:#}");
+        }
+    }
+    /// The numbers of a path from zero.
+    fn nth(at: &[Index], i: usize) -> Told<usize> {
+        match at.get(i) {
+            Some(Index::Num(n)) if *n >= 1 => Ok(*n as usize - 1),
+            Some(Index::Num(n)) => Err(format!("Places count from 1, so {n} is none")),
+            Some(Index::Text(t)) => Err(format!("\"{t}\" is no number of a place")),
+            None => Err("A number is missing".into()),
+        }
+    }
+    fn words(at: &[Index], i: usize) -> Told<Rc<str>> {
+        match at.get(i) {
+            Some(Index::Text(t)) => Ok(t.clone()),
+            Some(Index::Num(n)) => Err(format!("{n} is a number where a text belongs")),
+            None => Err("A text is missing".into()),
+        }
+    }
+    /// The track of a path, and how many numbers were used for it.
+    fn track(&self, of: Of, at: &[Index]) -> Told<(Option<usize>, usize)> {
+        let (i, used) = match of {
+            Of::Cursor => (self.c.at(self.a), 0),
+            Of::Bank => {
+                let n = Self::nth(at, 0)?;
+                if n >= self.c.size {
+                    return Ok((None, 1));
+                }
+                (self.c.bank + n, 1)
+            }
+            Of::All => (Self::nth(at, 0)?, 1),
+        };
+        Ok(((i < self.a.now.session.tracks.len()).then_some(i), used))
+    }
+    /// The setting behind a place. None if it is not there now.
+    fn knob(&mut self, spot: Spot, at: &[Index]) -> Told<Option<Knob>> {
+        let s = &self.a.now.session;
+        Ok(match spot {
+            Spot::Track(of, field) => {
+                let (track, used) = self.track(of, at)?;
+                let Some(i) = track else { return Ok(None) };
+                let param = match field {
+                    Field::Level => Param::Volume,
+                    Field::Pan => Param::Balance,
+                    Field::Send => {
+                        let n = Self::nth(at, used)?;
+                        match s.tracks[i].lane.routing.sends.get(n) {
+                            Some(x) => Param::Send(x.bus),
+                            // Without buses the first is the shared room.
+                            None if n == 0 && s.tracks[i].lane.routing.sends.is_empty() => {
+                                Param::Room
+                            }
+                            None => return Ok(None),
+                        }
+                    }
+                    Field::Param => {
+                        let name = Self::words(at, used)?;
+                        let all = self.a.addresses(Owner::Track(i));
+                        let found = all.iter().find(|x| *x.0 == *name);
+                        let Some(found) = found else { return Ok(None) };
+                        found.1.clone()
+                    }
+                    _ => return Ok(None),
+                };
+                Some(Knob::Param(Owner::Track(i), param))
+            }
+            Spot::Knob => {
+                let n = Self::nth(at, 0)?;
+                let track = self.c.at(self.a);
+                let f = self.c.focus(self.a);
+                let pages = self.pages();
+                let page = pages.get(f.page.min(pages.len().max(1) - 1));
+                let slot = page.and_then(|p| p.slots.get(n)).cloned().flatten();
+                slot.map(|s| Knob::Param(remote::owner_of(track, &s.param), s.param))
+            }
+            Spot::Bus(strip) => {
+                let Some(b) = s.routing.buses.get(Self::nth(at, 0)?) else {
+                    return Ok(None);
+                };
+                let param = match strip {
+                    Strip::Level => Param::Volume,
+                    Strip::Pan => Param::Balance,
+                    _ => return Ok(None),
+                };
+                Some(Knob::Param(Owner::Bus(b.id), param))
+            }
+            Spot::Master(Strip::Level) => Some(Knob::Master),
+            Spot::Param => {
+                let address = Self::words(at, 0)?;
+                let found = self.a.setting_at(&address);
+                found.map(|(owner, param)| Knob::Param(owner, param))
+            }
+            _ => None,
+        })
+    }
+    fn read_knob(&mut self, knob: Knob, aspect: Aspect) -> Value {
+        let Knob::Param(owner, param) = knob else {
+            let m = self.a.now.session.master;
+            return match aspect {
+                Aspect::Value => (m / 1.5).into(),
+                Aspect::Text if m < 0.001 => "-inf dB".into(),
+                Aspect::Text => format!("{:.1} dB", 20. * m.log10() + 0.).into(),
+                Aspect::Name => "Master volume".into(),
+                Aspect::Steps => 0usize.into(),
+                Aspect::Touch => false.into(),
+            };
+        };
+        if aspect == Aspect::Touch {
+            return (self.c.touched.iter().any(|t| (t.0, &t.1) == (owner, &param))).into();
+        }
+        // A knob of a page is called what the page calls it.
+        let Some(info) = auto::info(&self.a.now.session, owner, &param) else {
+            return Value::None;
+        };
+        match aspect {
+            Aspect::Name => info.name.into(),
+            Aspect::Steps => (info.scale.steps() as usize).into(),
+            _ => {
+                let Some(v) = self.a.param_now(owner, &param) else {
+                    return Value::None;
+                };
+                match aspect {
+                    Aspect::Text => info.scale.show(v).into(),
+                    _ => v.into(),
+                }
+            }
+        }
+    }
+    fn write_knob(&mut self, knob: Knob, v: f64) {
+        let v = v.clamp(0., 1.) as f32;
+        // The mouse owns the project until its drag ends.
+        if self.a.drag.is_some() {
+            return;
+        }
+        let ago = self.at.elapsed();
+        match knob {
+            Knob::Master => self.a.control_set(Aim::Master, v, ago),
+            Knob::Param(owner, param) => {
+                let held = self.c.touched.iter().any(|t| (t.0, &t.1) == (owner, &param));
+                if held && self.a.armed() {
+                    self.a.controller_held(owner, param, v, ago);
+                } else {
+                    self.a.control_set(Aim::Param(owner, param), v, ago);
+                }
+            }
+        }
+    }
+    fn touch(&mut self, knob: Knob, on: bool) {
+        let Knob::Param(owner, param) = knob else {
+            return;
+        };
+        let same = |t: &(Owner, Param)| (t.0, &t.1) == (owner, &param);
+        let held = self.c.touched.iter().any(same);
+        if on && !held {
+            self.c.touched.push((owner, param.clone()));
+            if self.a.armed() && self.a.drag.is_none() {
+                // From here on the curve is what the hand makes of it.
+                if let Some(v) = self.a.param_now(owner, &param) {
+                    let ago = self.at.elapsed();
+                    self.a.controller_held(owner, param, v, ago);
+                }
+            }
+        } else if !on && held {
+            self.c.touched.retain(|t| !same(t));
+            self.a.let_go_of(owner, &param);
+        }
+    }
+
+    // ------------------------------------------------------------- patterns
+
+    /// How far the next number in the path of a place goes now.
+    pub fn count(&self, p: &Place, at: &[Index]) -> usize {
+        let s = &self.a.now.session;
+        match (p.spot, at.len()) {
+            (Spot::Track(Of::Bank, _), 0) => self.c.size,
+            (Spot::Track(Of::All, _), 0) => s.tracks.len(),
+            (Spot::Track(of, Field::Send | Field::SendName), _) => {
+                let i = self.track(of, at).ok().and_then(|t| t.0);
+                i.map_or(0, |i| s.tracks[i].lane.routing.sends.len().max(1))
+            }
+            (Spot::Knob, _) => session::control::SLOTS,
+            (Spot::Bus(_), _) => s.routing.buses.len(),
+            (Spot::ColumnStop | Spot::ColumnBusy, _) => self.c.extent.0,
+            (Spot::SceneLaunch | Spot::SceneName | Spot::SceneState, _) => self.c.extent.1,
+            (Spot::CellState | Spot::CellName | Spot::CellColor, 0) => self.c.extent.0,
+            (Spot::CellPress | Spot::CellDo(_), 0) => self.c.extent.0,
+            (Spot::CellState | Spot::CellName | Spot::CellColor, _) => self.c.extent.1,
+            (Spot::CellPress | Spot::CellDo(_), _) => self.c.extent.1,
+            (Spot::DrumName | Spot::DrumKey | Spot::DrumLit | Spot::DrumHit, _) => {
+                audio::instruments::PADS
+            }
+            _ => 0,
+        }
+    }
+    /// Every text that may stand at the end of the path of a place.
+    pub fn texts(&mut self, p: &Place, at: &[Index]) -> Vec<String> {
+        let names = |a: &mut Studio, owner, whose: &str| -> Vec<String> {
+            let all = a.addresses(owner);
+            all.iter().map(|x| format!("{whose}{}", x.0)).collect()
+        };
+        match p.spot {
+            Spot::Param => {
+                let s = &self.a.now.session;
+                let tracks = (0..s.tracks.len()).map(|i| format!("track/{}", i + 1));
+                let buses = (0..s.routing.buses.len()).map(|i| format!("bus/{}", i + 1));
+                let all: Vec<_> = tracks.chain(buses).chain(["project".into()]).collect();
+                let all = all.iter().filter_map(|w| self.a.owner_at(w));
+                let all: Vec<_> = all.collect();
+                all.iter()
+                    .flat_map(|(owner, w)| names(self.a, *owner, &format!("{w}/")))
+                    .collect()
+            }
+            Spot::Track(of, _) => match self.track(of, at) {
+                Ok((Some(i), _)) => names(self.a, Owner::Track(i), ""),
+                _ => vec![],
+            },
+            Spot::Command | Spot::CommandName | Spot::CommandReady => {
+                let all = commands::registry().list.iter();
+                all.map(|c| c.id.to_string()).collect()
+            }
+            _ => vec![],
+        }
+    }
+    /// Whether this very text may stand there.
+    pub fn has_text(&mut self, p: &Place, at: &[Index], text: &str) -> bool {
+        match p.spot {
+            Spot::Param => self.a.setting_at(text).is_some(),
+            Spot::Track(of, _) => match self.track(of, at) {
+                Ok((Some(i), _)) => {
+                    let all = self.a.addresses(Owner::Track(i));
+                    all.iter().any(|x| x.0 == text)
+                }
+                _ => false,
+            },
+            _ => commands::registry().find(text).is_some(),
+        }
+    }
+
+    // --------------------------------------------------------------- devices
+
+    fn devices(&self) -> Vec<(remote::Place, String)> {
+        let t = self.a.now.session.tracks.get(self.c.at(self.a));
+        t.map_or(vec![], |t| remote::places(&t.lane))
+    }
+    fn device(&self) -> Option<(usize, usize, remote::Place, String)> {
+        let all = self.devices();
+        let n = all.len();
+        let at = self.c.focus(self.a).device.min(n.checked_sub(1)?);
+        let (place, name) = all.into_iter().nth(at)?;
+        Some((at, n, place, name))
+    }
+    /// The pages of the device, which are asked for many times in a row.
+    fn pages(&mut self) -> &[Page] {
+        let track = self.c.at(self.a);
+        let of = (self.a.now.id, track, self.c.focus(self.a).device);
+        if self.c.pages.as_ref().is_none_or(|p| p.of != of) {
+            let place = self.device().map(|d| d.2);
+            let s = &self.a.now.session;
+            let list = place.map_or(vec![], |p| remote::pages(s, track, p));
+            self.c.pages = Some(Pages { of, list });
+        }
+        &self.c.pages.as_ref().expect("made just now").list
+    }
+    fn go_device(&mut self, to: usize) {
+        let f = Focus {
+            device: to,
+            ..Focus::default()
+        };
+        self.c.look(self.a, f);
+    }
+    fn go_page(&mut self, to: usize) {
+        let f = Focus {
+            page: to,
+            ..self.c.focus(self.a)
+        };
+        self.c.look(self.a, f);
+    }
+
+    // --------------------------------------------------------------- strips
+
+    /// Bring a switch to where it should be with whatever changes its side.
+    fn flip(&mut self, now: bool, want: bool, change: impl FnOnce(&mut Studio) -> Result<()>) {
+        if now != want && self.a.drag.is_none() {
+            let done = change(self.a);
+            self.say(done);
+        }
+    }
+    fn read_track(&mut self, of: Of, f: Field, at: &[Index]) -> Told<Value> {
+        let (track, used) = self.track(of, at)?;
+        let Some(i) = track else {
+            return Ok(match f {
+                Field::Exists => false.into(),
+                _ => Value::None,
+            });
+        };
+        let l = &self.a.now.session.tracks[i].lane;
+        Ok(match f {
+            Field::Exists => true.into(),
+            Field::Number => (i + 1).into(),
+            Field::Name => l.name.as_str().into(),
+            Field::Color => show_color(interchange::hue_rgb(l.look.color, i)),
+            Field::Mute => l.mute.into(),
+            Field::Solo => l.solo.into(),
+            Field::Arm => self.a.live.armed(i).into(),
+            Field::Monitor => {
+                let all = session::takes::Monitor::ALL;
+                let at = all.iter().position(|m| *m == l.record.monitor);
+                at.unwrap_or(0).into()
+            }
+            Field::Selected => (i == self.c.at(self.a)).into(),
+            Field::Meter => self.a.peaks.get(i).copied().unwrap_or(0.).into(),
+            Field::Sends => l.routing.sends.len().into(),
+            Field::SendName => {
+                let n = Self::nth(at, used)?;
+                let bus = l.routing.sends.get(n).map(|s| s.bus);
+                let bus = bus.and_then(|b| self.a.now.session.routing.bus(b));
+                bus.map_or(Value::None, |b| b.name.as_str().into())
+            }
+            Field::Level | Field::Pan | Field::Send | Field::Param | Field::Select => Value::None,
+        })
+    }
+    fn write_track(&mut self, of: Of, f: Field, at: &[Index], v: &Value) -> Told<()> {
+        if (of, f) == (Of::Cursor, Field::Number) {
+            let n = number(v)?;
+            let last = self.a.now.session.tracks.len();
+            if last > 0 {
+                self.go((n.round() as i64 - 1).clamp(0, last as i64 - 1) as usize);
+            }
+            return Ok(());
+        }
+        let Some(i) = self.track(of, at)?.0 else {
+            return Ok(());
+        };
+        let l = &self.a.now.session.tracks[i].lane;
+        let (mute, solo) = (l.mute, l.solo);
+        match f {
+            Field::Mute => self.flip(mute, v.yes(), |a| a.action(Mute(i))),
+            Field::Solo => self.flip(solo, v.yes(), |a| a.action(Solo(i))),
+            Field::Arm => {
+                let now = self.a.live.armed(i);
+                self.flip(now, v.yes(), |a| a.arm(i));
+            }
+            Field::Name => {
+                let name: String = v.show().trim().chars().take(80).collect();
+                if name.is_empty() || name == l.name {
+                    return Ok(());
+                }
+                let done = self.a.arrange_mark("Track name", |s| {
+                    s.tracks[i].lane.name = name;
+                    Ok(())
+                });
+                self.say(done);
+            }
+            Field::Color => {
+                let Some(c) = rgb(&v.show()) else {
+                    return Err("A color is written \"#ff8000\"".into());
+                };
+                let color = interchange::nearest_hue(c);
+                if color != l.look.color {
+                    let done = self.a.arrange_mark("Track color", |s| {
+                        s.tracks[i].lane.look.color = color;
+                        Ok(())
+                    });
+                    self.say(done);
+                }
+            }
+            Field::Monitor => {
+                let want = number(v)?.round() as i32;
+                let all = session::takes::Monitor::ALL;
+                let now = all.iter().position(|m| *m == l.record.monitor);
+                let now = now.unwrap_or(0) as i32;
+                if want != now {
+                    let done = self.a.monitor_step(i, want - now);
+                    self.say(done);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    /// Put the cursor on a track.
+    fn go(&mut self, i: usize) {
+        if self.c.own {
+            self.c.track = i;
+            self.c.name(&self.a.now.session);
+            self.c.focus = Focus::default();
+        } else if i != self.a.now.track {
+            let done = self.a.show_track(i);
+            self.say(done);
+        }
+        self.c.settle(self.a);
+    }
+    fn bus(&self, at: &[Index]) -> Told<Option<(usize, u16)>> {
+        let n = Self::nth(at, 0)?;
+        let b = self.a.now.session.routing.buses.get(n);
+        Ok(b.map(|b| (n, b.id)))
+    }
+
+    // -------------------------------------------------------------- launcher
+
+    fn cell(&self, at: &[Index]) -> Told<(usize, usize)> {
+        let (x, y) = (Self::nth(at, 0)?, Self::nth(at, 1)?);
+        Ok((self.c.grid.0 + x, self.c.grid.1 + y))
+    }
+    /// Whether there is a slot, with a word for whoever presses it if takes
+    /// are in the way.
+    fn there(&mut self, i: usize, j: usize) -> bool {
+        let s = &self.a.now.session;
+        if i >= s.tracks.len() || j >= s.scene_count() {
+            return false;
+        }
+        if self.a.capturing() || self.a.drag.is_some() {
+            self.a.status = commands::TAKING.into();
+            return false;
+        }
+        true
+    }
+    fn do_cell(&mut self, what: Cell, i: usize, j: usize) {
+        if !self.there(i, j) {
+            return;
+        }
+        let a = &mut *self.a;
+        let filled = a.now.session.tracks[i].lane.slot(j).is_some();
+        let done = match what {
+            Cell::Launch if filled => a.launch(Some(i), Some(j)),
+            Cell::Launch => Ok(()),
+            Cell::Select => {
+                a.grid_focus(i, j);
+                Ok(())
+            }
+            Cell::Record => {
+                let taking = a.live.take.as_ref().is_some_and(|t| t.is(i, j));
+                if filled {
+                    a.status = "This slot has a clip already".into();
+                    Ok(())
+                } else {
+                    let armed = taking || a.live.armed(i);
+                    let ready = if armed { Ok(()) } else { a.arm(i) };
+                    ready.and_then(|()| a.slot_act(i, j))
+                }
+            }
+        };
+        self.say(done);
+    }
+
+    // ----------------------------------------------------------------- notes
+
+    fn drum(&self) -> Option<&audio::instruments::Patch> {
+        let t = self.a.now.session.tracks.get(self.a.now.track)?;
+        let p = t.lane.sequence.as_ref()?.patch.as_ref()?;
+        (p.kind == Plays::Drums).then_some(p)
+    }
+    fn drum_key(&self, at: &[Index]) -> Told<Option<(usize, u8)>> {
+        let i = self.c.drums + Self::nth(at, 0)?;
+        let base = self.drum().map(|p| p.base() as usize);
+        let key = base.map(|b| b + i).filter(|k| *k < 128);
+        Ok(key.filter(|_| i < audio::instruments::PADS).map(|k| (i, k as u8)))
+    }
+    fn note(&mut self, m: LiveMidi) {
+        if self.notes.len() < 1024 {
+            self.notes.push((self.at, m));
+        }
+    }
+    fn play(&mut self, key: u8, velocity: f64) {
+        self.lift(key);
+        self.c.keys.push(key);
+        self.note(LiveMidi::On {
+            channel: 0,
+            key,
+            velocity: (velocity * 127.).round().clamp(1., 127.) as u8,
+        });
+    }
+    fn lift(&mut self, key: u8) {
+        if self.c.keys.contains(&key) {
+            self.c.keys.retain(|k| *k != key);
+            self.note(LiveMidi::Off { channel: 0, key });
+        }
+    }
+    /// Let go of everything that is held: keys, clips and settings.
+    pub fn let_all_go(&mut self) {
+        for key in std::mem::take(&mut self.c.keys) {
+            self.note(LiveMidi::Off { channel: 0, key });
+        }
+        for (_, (i, j)) in std::mem::take(&mut self.c.down) {
+            self.a.pad_press(i, j, false);
+        }
+        for (owner, param) in std::mem::take(&mut self.c.touched) {
+            self.a.let_go_of(owner, &param);
+        }
+    }
+}
+
+impl World for Reach<'_> {
+    fn read(&mut self, p: &'static Place, at: &[Index], aspect: Aspect) -> Told<Value> {
+        if p.kind == Kind::Setting {
+            let knob = self.knob(p.spot, at)?;
+            let named = p.spot == Spot::Knob && aspect == Aspect::Name;
+            if named {
+                // Pages have names of their own for some.
+                let n = Self::nth(at, 0)?;
+                let f = self.c.focus(self.a);
+                let pages = self.pages();
+                let page = pages.get(f.page.min(pages.len().max(1) - 1));
+                let slot = page.and_then(|p| p.slots.get(n)).cloned().flatten();
+                let own = slot.map(|s| s.name).filter(|n| !n.is_empty());
+                if let Some(own) = own {
+                    return Ok(own.into());
+                }
+            }
+            return Ok(knob.map_or(Value::None, |k| self.read_knob(k, aspect)));
+        }
+        let a = &*self.a;
+        let s = &a.now.session;
+        Ok(match p.spot {
+            Spot::Playing => a.play.is_some().into(),
+            Spot::Recording => a.capturing().into(),
+            Spot::Looping => a.looping.into(),
+            Spot::LoopStart => a.beat_of(a.round().0).into(),
+            Spot::LoopEnd => a.beat_of(a.round().1).into(),
+            Spot::Tempo => f64::from(s.section(a.cursor).bpm).into(),
+            Spot::Beat => a.beat_of(a.cursor).into(),
+            Spot::Seconds => (a.cursor as f64 / RATE as f64).into(),
+            Spot::Length => a.beat_of(s.end()).into(),
+            Spot::Clock => a.clock_text(true).into(),
+            Spot::Click => a.control.click.into(),
+            Spot::Punch => (a.panel.punch_in.is_some() && a.panel.punch_out.is_some()).into(),
+            Spot::PunchIn => a.panel.punch_in.map_or(Value::None, |f| a.beat_of(f).into()),
+            Spot::PunchOut => a.panel.punch_out.map_or(Value::None, |f| a.beat_of(f).into()),
+            Spot::Writing => a.envelope.mode.into(),
+            Spot::Tracks => s.tracks.len().into(),
+            Spot::Track(of, f) => return self.read_track(of, f, at),
+            Spot::BankStart => (self.c.bank + 1).into(),
+            Spot::BankSize => self.c.size.into(),
+            Spot::BankFollow => self.c.follow.into(),
+            Spot::Devices => self.devices().len().into(),
+            Spot::Device => self.device().map_or(Value::None, |d| (d.0 + 1).into()),
+            Spot::DeviceName => self.device().map_or(Value::None, |d| d.3.into()),
+            Spot::Pages => self.pages().len().into(),
+            Spot::Page | Spot::PageName => {
+                let f = self.c.focus(self.a);
+                let pages = self.pages();
+                let Some(last) = pages.len().checked_sub(1) else {
+                    return Ok(Value::None);
+                };
+                let i = f.page.min(last);
+                match p.spot {
+                    Spot::Page => (i + 1).into(),
+                    _ => pages[i].name.as_str().into(),
+                }
+            }
+            Spot::Buses => s.routing.buses.len().into(),
+            Spot::Bus(strip) => {
+                let Some((n, id)) = self.bus(at)? else {
+                    return Ok(match strip {
+                        Strip::Exists => false.into(),
+                        _ => Value::None,
+                    });
+                };
+                let b = &s.routing.buses[n];
+                match strip {
+                    Strip::Exists => true.into(),
+                    Strip::Name => b.name.as_str().into(),
+                    Strip::Mute => b.mute.into(),
+                    Strip::Solo => b.solo.into(),
+                    Strip::Meter => a.mixer.level(mixer::Lane::Bus(id)).peak.into(),
+                    Strip::Level | Strip::Pan => Value::None,
+                }
+            }
+            Spot::Master(_) => a.master_peak.into(),
+            Spot::GridTrack => (self.c.grid.0 + 1).into(),
+            Spot::GridScene => (self.c.grid.1 + 1).into(),
+            Spot::GridWidth => self.c.extent.0.into(),
+            Spot::GridHeight => self.c.extent.1.into(),
+            Spot::CellState => {
+                let (i, j) = self.cell(at)?;
+                a.pad_state(i, j).name().into()
+            }
+            Spot::CellName | Spot::CellColor => {
+                let (i, j) = self.cell(at)?;
+                let t = s.tracks.get(i);
+                let Some((t, c)) = t.and_then(|t| Some((t, t.lane.slot(j)?))) else {
+                    return Ok(Value::None);
+                };
+                match p.spot {
+                    Spot::CellName => a.slot_name(i, j).into(),
+                    _ => show_color(match c.cue().color {
+                        0 => interchange::hue_rgb(t.lane.look.color, i),
+                        n => interchange::hue_rgb(n, 0),
+                    }),
+                }
+            }
+            Spot::Scenes => s.scene_count().into(),
+            Spot::SceneName => {
+                let j = self.c.grid.1 + Self::nth(at, 0)?;
+                if j >= s.scene_count() {
+                    return Ok(Value::None);
+                }
+                match s.scene(j).name {
+                    n if n.is_empty() => format!("Scene {}", j + 1).into(),
+                    n => n.into(),
+                }
+            }
+            Spot::SceneState => {
+                let j = self.c.grid.1 + Self::nth(at, 0)?;
+                let all = (0..s.tracks.len()).map(|i| a.pad_state(i, j));
+                let rank = |p: &Pad| STATES.iter().position(|s| s == p);
+                all.max_by_key(rank).unwrap_or(Pad::Empty).name().into()
+            }
+            Spot::ColumnBusy => a.live.owns(self.c.grid.0 + Self::nth(at, 0)?).into(),
+            Spot::Drums => self.drum().is_some().into(),
+            Spot::DrumFirst => (self.c.drums + 1).into(),
+            Spot::DrumName => {
+                let key = self.drum_key(at)?;
+                let name = key.and_then(|(i, _)| self.drum()?.pad_name(i));
+                name.map_or(Value::None, Value::from)
+            }
+            Spot::DrumKey => self.drum_key(at)?.map_or(Value::None, |k| (k.1 as usize).into()),
+            Spot::DrumLit => {
+                let key = self.drum_key(at)?.map(|k| k.1);
+                key.is_some_and(|k| a.playing.lit(k) || self.c.keys.contains(&k)).into()
+            }
+            Spot::Root | Spot::Scale => match (s.tonal.at(a.cursor), p.spot) {
+                (None, _) => Value::None,
+                (Some(k), Spot::Root) => (k.root as usize).into(),
+                (Some(k), _) => k.scale().name.into(),
+            },
+            Spot::CommandName | Spot::CommandReady => {
+                let id = Self::words(at, 0)?;
+                let Some(i) = commands::registry().find(&id) else {
+                    return Err(format!("There is no command called {id}"));
+                };
+                match p.spot {
+                    Spot::CommandName => commands::registry().list[i].name.as_ref().into(),
+                    _ => a.blocked_in(i, &a.layers()).is_none().into(),
+                }
+            }
+            Spot::CanUndo => (!a.undo.is_empty()).into(),
+            Spot::CanRedo => (!a.redo.is_empty()).into(),
+            Spot::Status => a.status.as_str().into(),
+            Spot::Title => a.title.as_str().into(),
+            Spot::Dirty => a.dirty().into(),
+            // Whatever is only done or pressed has nothing to read.
+            _ => Value::None,
+        })
+    }
+    fn write(&mut self, p: &'static Place, at: &[Index], aspect: Aspect, v: &Value) -> Told<()> {
+        if p.kind == Kind::Setting {
+            let knob = self.knob(p.spot, at)?;
+            let Some(knob) = knob else { return Ok(()) };
+            match aspect {
+                Aspect::Touch => self.touch(knob, v.yes()),
+                _ => {
+                    let v = number(v)?;
+                    self.write_knob(knob, v);
+                }
+            }
+            return Ok(());
+        }
+        if !p.write {
+            return Err(format!("{} can only be read", p.script()));
+        }
+        // Numbers stay between their ends.
+        let n = match p.kind {
+            Kind::Number(low, high, _) => number(v)?.clamp(low, high),
+            _ => 0.,
+        };
+        let place = (n.round() as usize).saturating_sub(1);
+        match p.spot {
+            Spot::Playing => {
+                let now = self.a.play.is_some();
+                self.flip(now, v.yes(), |a| a.action(Play));
+            }
+            Spot::Recording => {
+                let now = self.a.capturing();
+                self.flip(now, v.yes(), |a| a.action(Record));
+            }
+            Spot::Looping => {
+                let now = self.a.looping;
+                self.flip(now, v.yes(), |a| a.action(Loop));
+            }
+            Spot::Click => {
+                let now = self.a.control.click;
+                self.flip(now, v.yes(), Studio::toggle_click);
+            }
+            Spot::Tempo => {
+                let bpm = n.round() as u32;
+                if self.a.now.session.section(self.a.cursor).bpm != bpm && self.a.drag.is_none() {
+                    let done = self.a.tempo_here(bpm);
+                    self.say(done);
+                }
+            }
+            Spot::Beat | Spot::Seconds => {
+                if self.a.live.running || self.a.capturing() || self.a.drag.is_some() {
+                    self.a.status = commands::TAKING.into();
+                    return Ok(());
+                }
+                let to = match p.spot {
+                    Spot::Beat => self.a.frame_of(n),
+                    _ => ((n * RATE as f64) as u64).min(self.a.now.session.end()),
+                };
+                self.a.seek_to(to);
+            }
+            Spot::Punch => {
+                let on = self.a.panel.punch_in.is_some() && self.a.panel.punch_out.is_some();
+                if on == v.yes() || self.a.capturing() {
+                    return Ok(());
+                }
+                let marked = self.a.arrange.range.or(self.a.arrange.cycle);
+                let (from, to) = match (v.yes(), marked) {
+                    (false, _) => (None, None),
+                    (true, Some((a, b))) => (Some(a), Some(b)),
+                    (true, None) => {
+                        self.a.status = "Mark a stretch of the song or a loop first".into();
+                        return Ok(());
+                    }
+                };
+                (self.a.panel.punch_in, self.a.panel.punch_out) = (from, to);
+                self.a.status = if on { "Punch off" } else { "Punch on" }.into();
+            }
+            Spot::PunchIn | Spot::PunchOut => {
+                if self.a.capturing() {
+                    return Ok(());
+                }
+                let f = Some(self.a.frame_of(n));
+                match p.spot {
+                    Spot::PunchIn => self.a.panel.punch_in = f,
+                    _ => self.a.panel.punch_out = f,
+                }
+            }
+            Spot::Writing => {
+                let mode = n.round() as usize;
+                if mode != self.a.envelope.mode && mode < envelope::MODES.len() {
+                    self.a.finish_write();
+                    self.a.envelope.mode = mode;
+                    self.a.status = format!("Automation   •   {}", envelope::MODES[mode]);
+                }
+            }
+            Spot::Track(of, f) => return self.write_track(of, f, at, v),
+            Spot::BankStart => {
+                self.c.bank = place;
+                self.c.seen = Some(self.c.at(self.a));
+                self.c.settle(self.a);
+            }
+            Spot::BankSize => {
+                self.c.size = n.round() as usize;
+                self.c.settle(self.a);
+            }
+            Spot::BankFollow => self.c.follow = v.yes(),
+            Spot::Device => {
+                let count = self.devices().len();
+                if count > 0 {
+                    self.go_device(place.min(count - 1));
+                }
+            }
+            Spot::Page => {
+                let count = self.pages().len();
+                if count > 0 {
+                    self.go_page(place.min(count - 1));
+                }
+            }
+            Spot::Bus(strip) => {
+                let Some((n, id)) = self.bus(at)? else {
+                    return Ok(());
+                };
+                let b = &self.a.now.session.routing.buses[n];
+                let (now, want) = match strip {
+                    Strip::Mute => (b.mute, v.yes()),
+                    _ => (b.solo, v.yes()),
+                };
+                self.flip(now, want, |a| {
+                    let label = match strip {
+                        Strip::Mute => "Mute bus",
+                        _ => "Solo bus",
+                    };
+                    a.bus_change(id, label, |b| {
+                        match strip {
+                            Strip::Mute => b.mute = want,
+                            _ => b.solo = want,
+                        }
+                        Ok(())
+                    })
+                });
+            }
+            Spot::GridTrack | Spot::GridScene => {
+                match p.spot {
+                    Spot::GridTrack => self.c.grid.0 = place,
+                    _ => self.c.grid.1 = place,
+                }
+                self.c.settle(self.a);
+            }
+            Spot::GridWidth | Spot::GridHeight => {
+                match p.spot {
+                    Spot::GridWidth => self.c.extent.0 = n.round() as usize,
+                    _ => self.c.extent.1 = n.round() as usize,
+                }
+                self.c.settle(self.a);
+            }
+            Spot::CellPress => {
+                let here = (Self::nth(at, 0)?, Self::nth(at, 1)?);
+                let held = self.c.down.iter().position(|d| d.0 == here);
+                // Wherever the window is now, it lets go of what it pressed.
+                if let Some(k) = held {
+                    let (_, (i, j)) = self.c.down.remove(k);
+                    self.a.pad_press(i, j, false);
+                }
+                if number(v)? > 0. {
+                    let (i, j) = self.cell(at)?;
+                    self.c.down.push((here, (i, j)));
+                    self.a.pad_press(i, j, true);
+                }
+            }
+            Spot::DrumFirst => {
+                let most = audio::instruments::PADS;
+                self.c.drums = place.min(most - 1);
+            }
+            Spot::DrumHit => {
+                let v = number(v)?;
+                match self.drum_key(at)? {
+                    Some((_, key)) if v > 0. => self.play(key, v),
+                    Some((_, key)) => self.lift(key),
+                    None => {}
+                }
+            }
+            Spot::Status => self.a.status = v.show().chars().take(200).collect(),
+            _ => {}
+        }
+        Ok(())
+    }
+    fn act(&mut self, p: &'static Place, at: &[Index], args: &[Value]) -> Told<()> {
+        let arg = |i: usize| args.get(i).map_or(Ok(0.), number);
+        let key = |v: f64| {
+            let k = Some(v).filter(|k| k.fract() == 0. && (0. ..128.).contains(k));
+            k.map(|k| k as u8)
+                .ok_or_else(|| format!("Keys go from 0 to 127, not {v}"))
+        };
+        let word = *p.parts.last().expect("a path has parts");
+        // Two of a kind differ by their last word.
+        let way: i64 = if word.starts_with("previous") { -1 } else { 1 };
+        let by = arg(0)?.round().clamp(-1e6, 1e6) as i64;
+        let near = |at: usize, by: i64, n: usize| {
+            (at as i64 + by).clamp(0, n.max(1) as i64 - 1) as usize
+        };
+        match p.spot {
+            Spot::Play => {
+                let done = self.a.action(Play);
+                self.say(done);
+            }
+            Spot::Stop => {
+                let done = self.a.action(Stop);
+                self.say(done);
+            }
+            Spot::Tap => {
+                let done = self.a.tap_at(self.at);
+                self.say(done);
+            }
+            Spot::Bars => {
+                for _ in 0..by.unsigned_abs().min(1000) {
+                    self.a.seek_bars(by.signum() as i32);
+                }
+            }
+            Spot::Jog => self.a.jog(by as i32),
+            Spot::Track(of, Field::Select) => {
+                if let Some(i) = self.track(of, at)?.0 {
+                    if self.c.own && of == Of::Cursor {
+                        // Bring the selection to the cursor.
+                        let done = self.a.show_track(i);
+                        self.say(done);
+                    } else {
+                        self.go(i);
+                    }
+                }
+            }
+            Spot::CursorMove => {
+                let n = self.a.now.session.tracks.len();
+                if n > 0 {
+                    self.go(near(self.c.at(self.a), way, n));
+                }
+            }
+            Spot::BankMove => {
+                let by = match word {
+                    "move" => by,
+                    _ => way * self.c.size as i64,
+                };
+                let n = self.a.now.session.tracks.len();
+                self.c.bank = near(self.c.bank, by, n);
+                self.c.seen = Some(self.c.at(self.a));
+                self.c.settle(self.a);
+            }
+            Spot::DeviceMove => {
+                if let Some((i, n, ..)) = self.device() {
+                    self.go_device((i as i64 + way).rem_euclid(n as i64) as usize);
+                }
+            }
+            Spot::PageMove => {
+                let at = self.c.focus(self.a).page;
+                let n = self.pages().len();
+                if n > 0 {
+                    let at = at.min(n - 1) as i64;
+                    self.go_page((at + way).rem_euclid(n as i64) as usize);
+                }
+            }
+            Spot::GridMove => {
+                let down = arg(1)?.round().clamp(-1e6, 1e6) as i64;
+                let s = &self.a.now.session;
+                let (n, m) = (s.tracks.len(), s.scene_count());
+                self.c.grid = (near(self.c.grid.0, by, n), near(self.c.grid.1, down, m));
+                self.c.settle(self.a);
+            }
+            Spot::GridStop => {
+                if (0..self.a.now.session.tracks.len()).any(|i| self.a.live.owns(i)) {
+                    let done = self.a.halt(None);
+                    self.say(done);
+                }
+            }
+            Spot::CellDo(what) => {
+                let (i, j) = self.cell(at)?;
+                self.do_cell(what, i, j);
+            }
+            Spot::ColumnStop => {
+                let i = self.c.grid.0 + Self::nth(at, 0)?;
+                if self.a.live.owns(i) {
+                    let done = self.a.halt(Some(i));
+                    self.say(done);
+                }
+            }
+            Spot::SceneLaunch => {
+                let j = self.c.grid.1 + Self::nth(at, 0)?;
+                if self.there(0, j) {
+                    let done = self.a.launch_pad(j);
+                    self.say(done);
+                }
+            }
+            Spot::NotesPlay => {
+                let v = arg(1)?;
+                self.play(key(arg(0)?)?, v.clamp(0., 1.));
+            }
+            Spot::NotesStop => self.lift(key(arg(0)?)?),
+            Spot::NotesBend => {
+                let v = (arg(0)?.clamp(0., 1.) * 16383.).round() as i32 - 8192;
+                self.note(LiveMidi::Bend {
+                    channel: 0,
+                    // Half way is no bend at all.
+                    value: if v == 0 || v == -1 { 0 } else { v as i16 },
+                });
+            }
+            Spot::NotesPressure => {
+                let key = args.get(1).map(number).transpose()?.map(key).transpose()?;
+                self.note(LiveMidi::Pressure {
+                    channel: 0,
+                    key,
+                    value: (arg(0)?.clamp(0., 1.) * 127.).round() as u8,
+                });
+            }
+            Spot::NotesControl => {
+                let n = arg(0)?;
+                if n.fract() != 0. || !(0. ..120.).contains(&n) {
+                    return Err(format!("Controllers go from 0 to 119, not {n}"));
+                }
+                self.note(LiveMidi::Control {
+                    channel: 0,
+                    control: n as u8,
+                    value: (arg(1)?.clamp(0., 1.) * 127.).round() as u8,
+                });
+            }
+            Spot::NotesOff => {
+                self.c.keys.clear();
+                let done = self.a.panic();
+                self.say(done);
+            }
+            Spot::Command => {
+                let id = Self::words(at, 0)?;
+                if commands::registry().find(&id).is_none() {
+                    return Err(format!("There is no command called {id}"));
+                }
+                self.a.control_command(&id);
+            }
+            Spot::Undo => {
+                let done = self.a.action(Undo);
+                self.say(done);
+            }
+            Spot::Redo => {
+                let done = self.a.action(Redo);
+                self.say(done);
+            }
+            _ => {}
+        }
+        // Whatever was done may have changed what there is.
+        self.c.settle(self.a);
+        Ok(())
+    }
+}

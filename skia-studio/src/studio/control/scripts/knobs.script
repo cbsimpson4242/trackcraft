@@ -1,0 +1,42 @@
+# Eight knobs for the device in focus.
+#
+# This is the shortest useful script. A good way to begin: copy it with
+# "Edit a copy" on the controllers page, and change a line at a time.
+
+name "Eight knobs for a device"
+about "Eight knobs on the page of the device in focus, with four buttons that turn pages and devices"
+
+setting first = 20 from 0 to 108 "First knob, as a CC"
+setting announce = on "Say the page"
+
+# Eight knobs that send one controller each, from the first one on. For knobs
+# without ends, write encoder in place of knob and add: relative twos accel 3
+knob dial[8] cc first + i - 1 takeover scale
+
+# Knobs with lights around them are told where they are.
+ring dial[8]
+
+button page_back cc first + 8
+button page_on cc first + 9
+button device_back cc first + 10
+button device_on cc first + 11
+
+bind dial[i] to device.knob[i]
+bind page_back to device.previous_page
+bind page_on to device.next_page
+bind device_back to device.previous
+bind device_on to device.next
+
+# Which page the knobs are on, for a device without a display.
+function heading()
+  if device.name == none or device.page_name == none
+    return none
+  end
+  return device.name + ": " + device.page_name
+end
+
+on change heading() as text_now
+  if announce and text_now
+    notify(text_now)
+  end
+end

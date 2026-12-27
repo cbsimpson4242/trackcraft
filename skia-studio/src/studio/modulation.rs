@@ -388,7 +388,12 @@ impl Studio {
             // Ports and mappings are not about a device.
             Tab::Tools(3) => !matches!(
                 self.control_page(),
-                Some(Control::Ports | Control::Mappings)
+                Some(
+                    Control::Ports
+                        | Control::Mappings
+                        | Control::Controllers
+                        | Control::Network
+                )
             ),
             Tab::Tools(k) => matches!(k, 5 | 6 | 11 | PAGE),
         };
