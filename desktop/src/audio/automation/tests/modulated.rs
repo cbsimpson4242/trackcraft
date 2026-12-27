@@ -440,8 +440,15 @@ fn a_project_full_of_modulators_plays_as_it_is_exported() -> Result<()> {
     assert!(mix.iter().any(|x| x.abs() > 0.05));
     let calm = render(&busy()?)?;
     assert!(apart(&mix, &calm) > 0.05, "nothing moved");
-    let (mut p, mut speaker) = Playback::prepare(&s, 0, false, RATE, 0)?;
-    let heard = listen(&p, &mut speaker, usize::MAX);
+    // Something moves how much of the cues is blended in, which is no part of
+    // the mix.
+    let (mut p, mut ear) = Playback::simulated_mix(&s, 0, false)?;
+    let mut heard: Vec<Frame> = vec![];
+    while heard.len() < mix.len() / 2 {
+        ear.waits(256);
+        heard.extend(ear.frames(256));
+    }
+    heard.truncate(mix.len() / 2);
     p.stop()?;
     let limited: Vec<_> = mix.iter().map(|x| x.clamp(-1., 1.)).collect();
     same(heard.as_flattened(), &limited);

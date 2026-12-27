@@ -236,6 +236,11 @@ mod tests {
             ],
             &[
                 Meter {
+                    at: 0,
+                    over: 4,
+                    under: 4,
+                },
+                Meter {
                     at: tempo::parts(8.),
                     over: 6,
                     under: 8,

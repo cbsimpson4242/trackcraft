@@ -281,6 +281,36 @@ fn stated_latency_holds_for_dry_signal_and_parallel_chains() {
     }
 }
 
+/// A bounce, and every other place that brings notes to a track, goes by what
+/// a device says. One that hears notes without a word would sound different.
+#[test]
+fn every_device_that_hears_notes_says_so() {
+    let x = noise(12_000);
+    let mut dice = Dice::new(77);
+    let mut heard = 0;
+    for kind in Kind::ALL.iter().copied().filter(|k| *k != Kind::Split) {
+        for _ in 0..12 {
+            let m = random(kind, &mut dice);
+            let p = patch(vec![m.clone()]);
+            let play = |notes: &[(u16, u8, u8)]| {
+                let mut rack = Rack::new(&p, 120).unwrap();
+                let mut y = x.clone();
+                for (i, b) in y.chunks_mut(512).enumerate() {
+                    if i % 8 == 0 {
+                        rack.play(notes);
+                    }
+                    rack.process(b, i as u64 * 256);
+                }
+                y
+            };
+            let same = play(&[]) == play(&[(3, 71, 120), (90, 38, 20)]);
+            assert!(same || p.follows(), "{kind:?} {:?}", m.params);
+            heard += usize::from(!same);
+        }
+    }
+    assert!(heard > 12, "{heard}");
+}
+
 /// The wet signal leaves a device as late as it says, found by comparing it
 /// with the input at every distance.
 #[test]
