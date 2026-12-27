@@ -14,6 +14,8 @@ use trackcraft_native::dsp::Meter;
 
 // Classic only exports the default mix.
 #[allow(dead_code)]
+mod aiff;
+#[allow(dead_code)]
 mod delivery;
 pub(crate) mod flac;
 #[allow(unused_imports)]
@@ -311,6 +313,52 @@ fn render_with(
     let report = deliver(s, Some(temp.path()), dir, &opts, progress)?;
     progress.step(Stage::Check, 1, 1)?;
     // The error would otherwise keep the unfinished file alive.
+    temp.persist_noclobber(path)
+        .map_err(|e| e.error)
+        .with_context(|| format!("Could not create {}", path.display()))?;
+    File::open(dir)?.sync_all()?;
+    Ok(report)
+}
+/// Write `frames` finished frames, which `each` offers at 48 kHz, as a new
+/// file of any format. The rules for files are those of `render`.
+#[allow(dead_code)] // Classic writes mixes only.
+pub(super) fn write(
+    path: &Path,
+    spec: Spec,
+    frames: u64,
+    progress: &Progress,
+    each: impl FnOnce(&mut dyn FnMut(&[f32]) -> Result<()>) -> Result<()>,
+) -> Result<Report> {
+    let opts = Options {
+        spec,
+        ..Options::default()
+    };
+    opts.check(&Codecs::needed(spec.format))?;
+    let ext = spec.format.extension();
+    ensure!(
+        path.extension().is_some_and(|s| s == ext),
+        "Choose a .{ext} file"
+    );
+    ensure!(!path.try_exists()?, "Choose a new file name");
+    let dir = parent(path);
+    let temp = NamedTempFile::new_in(dir)?;
+    let kernel = (spec.rate != RATE)
+        .then(|| rate::Kernel::new(RATE, spec.rate))
+        .transpose()?;
+    let mut feed = Feed {
+        convert: kernel.map(|k| rate::Converter::new(k, frames, 0)),
+        pcm: vec![],
+    };
+    let mut out = Printer::new(Some(temp.path()), spec, 0)?;
+    let mut done = 0;
+    each(&mut |pcm| {
+        progress.step(Stage::Write, done, frames)?;
+        done += pcm.len() as u64 / 2;
+        out.write(feed.push(pcm)?)
+    })?;
+    out.write(feed.finish())?;
+    let report = Report::new(out.finish(progress)?, spec.rate, 0.);
+    progress.step(Stage::Check, 1, 1)?;
     temp.persist_noclobber(path)
         .map_err(|e| e.error)
         .with_context(|| format!("Could not create {}", path.display()))?;

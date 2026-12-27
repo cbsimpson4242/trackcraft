@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a finished file holds: format, rate, depth, dither and the encoders.
 //! Loudness and peaks are taken from the samples that were delivered.
-use super::{super::*, flac, Progress, Stage};
+use super::{super::*, aiff, flac, Progress, Stage};
 use std::{fmt, io::Seek, io::SeekFrom, io::Write, process::Command, process::Stdio};
 use trackcraft_native::{
     dsp::Meter,
@@ -16,6 +16,10 @@ pub enum Format {
     Mp3,
     Vorbis,
     Opus,
+    /// Whole numbers only.
+    Aiff,
+    /// AIFF-C, for floating point.
+    Aifc,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quality {
@@ -45,7 +49,15 @@ impl Dither {
 pub const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 use Quality::{Kbps, Vbr};
 impl Format {
-    pub const ALL: [Self; 5] = [Self::Wav, Self::Flac, Self::Mp3, Self::Vorbis, Self::Opus];
+    pub const ALL: [Self; 7] = [
+        Self::Wav,
+        Self::Flac,
+        Self::Mp3,
+        Self::Vorbis,
+        Self::Opus,
+        Self::Aiff,
+        Self::Aifc,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Wav => "WAV",
@@ -53,6 +65,8 @@ impl Format {
             Self::Mp3 => "MP3",
             Self::Vorbis => "Ogg Vorbis",
             Self::Opus => "Opus",
+            Self::Aiff => "AIFF",
+            Self::Aifc => "AIFF-C",
         }
     }
     pub fn extension(self) -> &'static str {
@@ -62,6 +76,8 @@ impl Format {
             Self::Mp3 => "mp3",
             Self::Vorbis => "ogg",
             Self::Opus => "opus",
+            Self::Aiff => "aiff",
+            Self::Aifc => "aifc",
         }
     }
     /// Rates the format itself can hold.
@@ -75,8 +91,9 @@ impl Format {
     /// Empty for lossy formats, which have a quality instead.
     pub fn depths(self) -> &'static [u16] {
         match self {
-            Self::Wav => &[16, 24, 32],
+            Self::Wav | Self::Aiff => &[16, 24, 32],
             Self::Flac => &[16, 24],
+            Self::Aifc => &[32],
             _ => &[],
         }
     }
@@ -283,6 +300,7 @@ enum Sink {
     /// Measure only.
     None,
     Wav(Wav<Out>),
+    Aiff(aiff::Writer<Out>),
     Flac(Box<flac::Writer<Out>>),
     Codec {
         encoder: Encoder,
@@ -340,7 +358,12 @@ impl Spec {
     }
     /// True when samples leave as floating point.
     pub fn float(&self) -> bool {
-        self.format.lossy() || self.bits == 32
+        self.format.lossy() || self.bits == 32 && self.format != Format::Aiff
+    }
+    /// "24-bit", or "32-bit float" where the other kind exists as well.
+    pub fn depth_name(&self) -> String {
+        let float = self.bits == 32 && self.float();
+        format!("{}-bit{}", self.bits, if float { " float" } else { "" })
     }
 }
 impl fmt::Display for Spec {
@@ -406,6 +429,10 @@ impl Printer {
                 Sink::None
             }
             (Some(p), Format::Wav) => Sink::Wav(Wav::new(open(p)?, spec.rate, spec.bits)?),
+            (Some(p), Format::Aiff | Format::Aifc) => {
+                let float = spec.float();
+                Sink::Aiff(aiff::Writer::new(open(p)?, spec.rate, spec.bits, float)?)
+            }
             (Some(p), Format::Flac) => {
                 Sink::Flac(Box::new(flac::Writer::new(open(p)?, spec.rate, spec.bits)?))
             }
@@ -432,7 +459,12 @@ impl Printer {
             }
         };
         Ok(Self {
-            round: Quantizer::new(spec.bits.min(24), spec.rate, spec.dither, seed),
+            round: Quantizer::new(
+                if spec.float() { 24 } else { spec.bits },
+                spec.rate,
+                spec.dither,
+                seed,
+            ),
             meter: Meter::new(spec.rate, 2, true),
             spec,
             sink,
@@ -453,6 +485,7 @@ impl Printer {
                     self.raw.extend(pcm.iter().flat_map(|x| x.to_le_bytes()));
                     wav.write(&self.raw)?;
                 }
+                Sink::Aiff(aiff) => aiff.floats(pcm)?,
                 _ => {}
             }
             self.meter.push(pcm);
@@ -466,6 +499,7 @@ impl Printer {
                 wav.write(&self.raw)?;
             }
             Sink::Flac(flac) => flac.write(&self.ints)?,
+            Sink::Aiff(aiff) => aiff.ints(&self.ints)?,
             _ => {}
         }
         let step = 1. / self.round.scale as f32;
@@ -483,6 +517,7 @@ impl Printer {
             Sink::None => {}
             Sink::Wav(wav) => sync(wav.finish()?)?,
             Sink::Flac(flac) => sync(flac.finish()?)?,
+            Sink::Aiff(aiff) => sync(aiff.finish()?)?,
             Sink::Codec { encoder, path, log } => {
                 encoder.finish()?;
                 drop(log);
