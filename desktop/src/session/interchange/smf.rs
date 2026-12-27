@@ -927,7 +927,11 @@ pub fn write(
         };
         for k in 0..steps {
             let (from, to) = (k as f64, (k + 1) as f64);
-            let place = |n: f64| x.beats + x.span * n / steps as f64;
+            // The last section has no end.
+            let place = |n: f64| match n > 0. {
+                true => x.beats + x.span * n / steps as f64,
+                false => x.beats,
+            };
             let bpm = match steps {
                 1 => x.bpm,
                 // The one that takes as long as this part of the ramp.

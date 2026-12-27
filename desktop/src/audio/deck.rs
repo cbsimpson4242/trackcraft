@@ -414,18 +414,18 @@ impl Deck {
     fn event(&self, slot: Option<usize>, stop: bool, frame: u64, replaced: Option<At>) -> Launch {
         let clip = slot.and_then(|j| self.slot(j)).cloned();
         let at = self.timeline(frame);
-        let section = self.sections[self.sections.partition_point(|s| s.frame <= at) - 1];
+        let bpm = tempo::at(&self.sections, at).bpm_at(at);
         let mut e = Launch {
             track: self.track,
             slot,
             frame,
             stop,
-            bpm: section.bpm,
+            bpm,
             hard: frame <= self.begin,
             ..Launch::default()
         };
         if let Some(c) = &clip {
-            let motion = Motion::new(c, section.bpm);
+            let motion = Motion::new(c, bpm);
             e.from = motion.entry();
             e.open = e.from;
             if let Some(at) = replaced.filter(|_| c.cue().legato) {
@@ -861,7 +861,7 @@ impl Deck {
         };
         let bpm = {
             let at = self.timeline(v.at);
-            self.sections[self.sections.partition_point(|s| s.frame <= at) - 1].bpm
+            tempo::at(&self.sections, at).bpm_at(at)
         };
         let motion = Motion::new(&clip, bpm);
         let region = |c: &Clip| {

@@ -22,7 +22,7 @@ use std::{
     io::{BufReader, BufWriter, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed},
         mpsc, Arc, Once,
     },
     thread::{self, JoinHandle},
@@ -49,6 +49,8 @@ mod launch_tests;
 pub mod simulated;
 #[cfg(test)]
 pub(crate) mod stage_tests;
+#[cfg(test)]
+mod tempo_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
@@ -85,6 +87,9 @@ pub mod rate;
 pub mod resample;
 pub mod routing;
 pub mod sound;
+mod steer;
+#[allow(unused_imports)]
+pub use steer::MOST as STEER;
 mod stems;
 #[allow(dead_code)] // Classic records onto new tracks only.
 pub mod takes;
@@ -463,7 +468,11 @@ impl Graph {
                     .map(|d| Effect::new(d, RATE, s.bpm.f64(), 2));
                 ids.iter().zip(made).map(|(d, e)| (d.0, d.1, e)).collect()
             };
-            let inserts = automation::Inserts::new(lane, effects, &map, &mut lines);
+            // A project in the older form keeps the delays that it was heard
+            // with, all at its first tempo.
+            let older = s.tempo.is_default();
+            let beats = if older { &map[..1] } else { &map[..] };
+            let inserts = automation::Inserts::new(lane, effects, beats, &mut lines);
             if inserts.is_some() {
                 devices.clear();
             }
@@ -731,8 +740,10 @@ pub fn export(s: &Session, path: &Path) -> Result<()> {
 #[derive(Default)]
 struct Stats {
     pulse: pulse::Pulse,
-    /// Device frames, at the device's own rate.
+    /// Frames of the mix or the take, at the device's own rate.
     frames: AtomicU64,
+    /// How much faster than its own rate to play, in billionths.
+    steer: AtomicI32,
     peak: AtomicU32,
     failed: AtomicBool,
     finished: AtomicBool,
@@ -916,6 +927,7 @@ struct Speaker {
     keys: Option<audition::Reader>,
     /// Set when the queue runs at another device's rate.
     convert: Option<Resampler>,
+    steer: steer::Steer,
     drained: bool,
 }
 impl Speaker {
@@ -925,16 +937,18 @@ impl Speaker {
             stats,
             keys: None,
             convert: None,
+            steer: steer::Steer::new(),
             drained: false,
         }
     }
-    fn next(&mut self) -> Option<Frame> {
+    /// The next frame, and how many of the mix it moves on by.
+    fn next(&mut self, speed: f64) -> Option<(Frame, usize)> {
         let Some(convert) = &mut self.convert else {
-            return self.rx.pop().ok();
+            return self.steer.next(speed, &mut self.rx);
         };
         loop {
             if let Some(frame) = convert.pull() {
-                return Some(frame);
+                return Some((frame, 1));
             }
             convert.push(self.rx.pop().ok()?);
         }
@@ -945,12 +959,13 @@ impl Speaker {
         if let Some(k) = &mut self.keys {
             k.drain();
         }
-        let mut n = 0;
+        let speed = f64::from(self.stats.steer.load(Relaxed)) * 1e-9;
+        let (mut n, mut moved) = (0, 0);
         let mut peak = 0f32;
         for pair in data.chunks_exact_mut(2) {
-            let values = match self.next() {
-                Some(v) => {
-                    n += 1;
+            let values = match self.next(speed) {
+                Some((v, by)) => {
+                    (n, moved) = (n + 1, moved + by);
                     v
                 }
                 None => [0., 0.],
@@ -962,7 +977,7 @@ impl Speaker {
                 *x = T::from_sample(s.clamp(-1., 1.));
             }
         }
-        self.stats.advance(n, peak);
+        self.stats.advance(moved, peak);
         if n < data.len() / 2 {
             if self.rx.is_abandoned() && self.rx.slots() == 0 {
                 if self.drained {
@@ -1008,7 +1023,7 @@ enum Update {
     Line(automation::Owner, automation::Param, automation::Data),
     /// A hand on a parameter, or off it again.
     Touch(automation::Owner, automation::Param, Option<f32>),
-    Replace(Box<Graph>, Session),
+    Replace(Box<Graph>, Box<Session>),
     Live(performance::Command),
     Patch(usize, patching::Change),
     Strip(usize, Controls),
@@ -1212,7 +1227,7 @@ impl Playback {
                                 replacement.crew_from(&mut graph);
                                 replacement.show(&shown);
                                 graph = *replacement;
-                                _media = media;
+                                _media = *media;
                             }
                         }
                     }
@@ -1339,7 +1354,7 @@ impl Playback {
         *self.slots.borrow_mut() = filled.collect();
         Ok(self
             .changes
-            .send(Update::Replace(Box::new(next), s.clone()))
+            .send(Update::Replace(Box::new(next), Box::new(s.clone())))
             .is_ok())
     }
     /// Send the points of one curve without preparing a new graph. The curve
@@ -1399,6 +1414,13 @@ impl Playback {
     fn begun(&self) -> u64 {
         let played = elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
         self.start + played.saturating_sub(self.intro)
+    }
+    /// Play this much faster than written, or slower, to stay with another
+    /// clock. It is reached little by little and is too small to be heard.
+    #[allow(dead_code)]
+    pub fn steer(&self, by: f64) {
+        let by = by.clamp(-steer::MOST, steer::MOST);
+        self.stats.steer.store((by * 1e9) as i32, Relaxed);
     }
     /// Timeline frames of the count-in that are still to come.
     #[allow(dead_code)]

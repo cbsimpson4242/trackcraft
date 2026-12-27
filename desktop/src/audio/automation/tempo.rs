@@ -105,3 +105,17 @@ pub(super) fn write(s: &mut Session, value: f32) -> Result<()> {
 pub fn at(s: &Session, frame: u64) -> f32 {
     norm(s.section(frame).speed(frame as f64))
 }
+/// The value of a curve at a frame of `map`, as the map would go through its
+/// points: in a straight line of tempo against beats. While points are being
+/// dragged they are not in the map yet.
+pub fn along(map: &[tempo::Section], curve: &[Point], frame: u64) -> Option<f32> {
+    let i = curve.partition_point(|p| p.at <= frame);
+    let a = curve.get(i.max(1) - 1)?;
+    let b = curve.get(i).filter(|_| i > 0 && a.shape != Shape::Hold);
+    let Some(b) = b else { return Some(a.value) };
+    let beat = |at: u64| tempo::beat(map, at as f64);
+    let (from, to) = (beat(a.at), beat(b.at));
+    let k = ((beat(frame) - from) / (to - from).max(1e-9)).clamp(0., 1.);
+    let (x, y) = (plain(a.value), plain(b.value));
+    Some(norm(x + (y - x) * k))
+}

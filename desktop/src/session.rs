@@ -21,9 +21,9 @@ pub mod edits;
 pub mod elastic;
 #[allow(dead_code)] // Classic plays curves but does not edit them.
 pub mod expression;
-#[allow(dead_code)] // Classic shows no folders.
 #[allow(dead_code)] // Classic plays tempo curves but does not draw them.
 pub mod flow;
+#[allow(dead_code)] // Classic shows no folders.
 pub mod folders;
 #[allow(dead_code)] // Classic plays plug-ins but has no pages for them.
 pub mod hosted;
@@ -51,6 +51,8 @@ pub mod tempo;
 mod timing;
 #[allow(dead_code)] // Classic has one project at a time.
 pub mod transfer;
+#[cfg(test)]
+mod tempo_tests;
 #[cfg(test)]
 mod warp_tests;
 #[cfg(test)]

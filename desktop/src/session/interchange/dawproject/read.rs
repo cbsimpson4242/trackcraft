@@ -279,7 +279,12 @@ impl<'a> Read<'a> {
                         let entry = c.cue().entry as f64 / RATE as f64;
                         let beats = matches!(&p.body, Body::Notes(_))
                             || matches!(&p.body, Body::Audio(a) if a.beats);
-                        let entry = if beats {
+                        let notes = matches!(&p.body, Body::Notes(_));
+                        let entry = if notes && self.clock.steps_aside() {
+                            // At the tempo of the notes, from their beginning.
+                            let all = (c.offset + c.cue().entry).max(1);
+                            p.from * c.cue().entry as f64 / all as f64
+                        } else if beats {
                             self.clock.beat(entry * RATE as f64)
                         } else {
                             entry

@@ -2841,6 +2841,8 @@ impl Envelope {
     }
 }
 
+/// Beats, feedback and mix of a delay without settings.
+const QUICK: [f64; 3] = [0.75, 0.32, 0.24];
 /// Seconds that the longest of the older delays takes at the slowest tempo.
 const DELAY: u32 = 6;
 
@@ -2960,15 +2962,16 @@ impl Inserts {
     pub fn new(
         lane: &Lane,
         effects: impl FnOnce() -> Vec<(u16, Fx, Effect)>,
-        map: &Arc<[Section]>,
+        map: &[Section],
         lines: &mut Vec<Line>,
     ) -> Option<Self> {
         let mut mine = take(lines, |p| matches!(p, Param::Insert { .. }));
         // The mixer keeps every delay at one tempo.
         let steady = map.iter().all(|s| s.steady() && s.bpm == map[0].bpm);
         let beat = 60. / map[0].bpm.f64();
-        let map = (!steady).then(|| map.clone());
+        let map: Option<Arc<[Section]>> = (!steady).then(|| map.into());
         let delays = lane.chain.iter().any(|d| d.enabled && d.fx == Fx::Delay);
+        let delays = delays || lane.fx == Fx::Delay;
         if mine.is_empty() && !(delays && map.is_some()) {
             return None;
         }
@@ -2976,7 +2979,12 @@ impl Inserts {
             let knobs = [Knob::Amount, Knob::Feedback, Knob::Mix];
             let scales = knobs.map(|k| knob_scale(fx, k).map(|x| x.1));
             let d = device(lane, id).filter(|_| id != 0).map(|i| &lane.chain[i]);
-            let plain = d.map_or([lane.cutoff, 0., 0.], |d| {
+            let quick = match fx {
+                // The quick one has no settings, only those it is made with.
+                Fx::Delay if map.is_some() => QUICK,
+                _ => [lane.cutoff, 0., 0.],
+            };
+            let plain = d.map_or(quick, |d| {
                 [d.amount, d.feedback / 100., d.mix / 100.]
             });
             let knobs = std::array::from_fn(|k| {

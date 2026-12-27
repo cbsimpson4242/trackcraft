@@ -218,7 +218,7 @@ fn movers(d: &mut Dice, s: &mut Session, owner: Owner, heard: &[Key]) -> Result<
 }
 
 /// Any project at all.
-fn song(seed: u64) -> Result<Session> {
+pub(super) fn song(seed: u64) -> Result<Session> {
     let d = &mut Dice::new(seed);
     let mut s = Session {
         master: 0.5 + d.real() * 0.5,

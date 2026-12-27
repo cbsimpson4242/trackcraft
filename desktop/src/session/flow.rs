@@ -18,6 +18,10 @@ use super::{
 };
 use crate::audio::automation::Curve;
 
+pub const FIRST_TEMPO: &str = "The tempo at the start stays. Change it instead";
+pub const LAST_TEMPO: &str = "There is no later tempo to go to";
+pub const FIRST_METER: &str = "The meter at the start stays. Change it instead";
+
 const PPQ: f64 = sequence::PPQ as f64;
 /// Pace of notes that follow the project beat for beat.
 const EVEN: u64 = 1_000_000_000;
@@ -27,6 +31,9 @@ fn even() -> u64 {
 fn is_even(x: &u64) -> bool {
     *x == EVEN
 }
+
+/// Writes the changed parts of a comp.
+type Write = fn(&mut Track, takes::Place, &[(u64, u64)]) -> Result<()>;
 
 /// How the notes of a clip run along the tempo map. The clip's source frames
 /// count from the first tick of its notes, as they do without one.
@@ -77,6 +84,19 @@ impl Flow {
     pub fn frame(&self, tick: f64) -> u64 {
         let at = place(&self.map, self.zero() + tick * self.step());
         (at.round() as i64 - self.origin).max(0) as u64
+    }
+    /// Quarter notes of the project from the first tick to a source frame.
+    pub fn beats(&self, frame: f64) -> f64 {
+        beat(&self.map, self.origin as f64 + frame) - self.zero()
+    }
+    /// The same to one of its ticks, with the swing of the notes.
+    pub fn beats_to(&self, tick: u32, swing: u8) -> f64 {
+        self.tick_of(tick, swing) * self.step()
+    }
+    /// Where the swing of the notes puts a tick, in ticks.
+    pub fn tick_of(&self, tick: u32, swing: u8) -> f64 {
+        let (half, by) = (sequence::STEP as f64, swing as f64 / 100.);
+        notefx::stretch(tick as f64, half, by)
     }
     /// The tick at a source frame, between ticks.
     pub fn tick(&self, frame: f64) -> f64 {
@@ -248,9 +268,63 @@ impl Clip {
         out.flow = flow;
         out
     }
+    /// Lay it on the beats where it starts, unless it is on them.
+    fn lie_down(&mut self, seq: Bpm, swing: u8, one: bool, map: &Arc<[Section]>) {
+        self.lie_at(seq, None, swing, one, map);
+    }
+    fn lie_at(
+        &mut self,
+        seq: Bpm,
+        pace: Option<u64>,
+        swing: u8,
+        one: bool,
+        map: &Arc<[Section]>,
+    ) {
+        let still = match &mut self.flow {
+            Some(f) if f.map == *map => {
+                f.map = map.clone();
+                f.origin == self.start as i64 - self.offset as i64
+            }
+            Some(_) => false,
+            None => one || fits(map, seq, pace.unwrap_or(EVEN), (self.start, self.end())),
+        };
+        if !still {
+            let own = self.flow.as_ref().map(|f| f.pace);
+            let pace = own.or(pace).unwrap_or(EVEN);
+            let b = snapped(map, self.start as i64);
+            *self = self.laid(b, pace, seq, seq, swing, map);
+        }
+    }
+    /// The same for a new clip whose notes lie at the tempo `seq`, where one of
+    /// their quarter notes is as many of the project as `pace` says.
+    pub(super) fn settle(&mut self, seq: Bpm, pace: f64, swing: u8, map: &Arc<[Section]>) {
+        let pace = (pace * EVEN as f64).round() as u64;
+        self.lie_at(seq, Some(pace.max(1)), swing, even_map(map), map);
+    }
+    /// Take the exact places of a clip that it was read from, if it lies along
+    /// the curve in the same way but for a frame.
+    pub(super) fn agree(&mut self, x: &Clip) {
+        let (Some(own), Some(theirs)) = (&self.flow, &x.flow) else {
+            return;
+        };
+        let mut flow = theirs.clone();
+        flow.map = own.map.clone();
+        flow.settle();
+        let close = own.pace.abs_diff(flow.pace) < 1_000
+            && own.origin.abs_diff(flow.origin) <= 1
+            && self.offset.abs_diff(x.offset) <= 1
+            && self.len.abs_diff(x.len) <= 1;
+        if close && flow.origin + x.offset as i64 == self.start as i64 {
+            (self.offset, self.len, self.flow) = (x.offset, x.len, Some(flow));
+        }
+    }
+    /// Quarter notes of the project in one of its notes.
+    pub(super) fn beats_in_one(&self, seq: Bpm, map: &[Section]) -> f64 {
+        self.pace(seq, map) as f64 / EVEN as f64
+    }
     /// The place of a tick in a comp that begins at source frame `at`, counted
     /// in frames from there.
-    pub(super) fn comp_frame(&self, seq: Bpm, swing: u8, at: u64, tick: u32) -> u64 {
+    pub fn comp_frame(&self, seq: Bpm, swing: u8, at: u64, tick: u32) -> u64 {
         let axis = Axis::of(seq, self.flow.as_ref());
         axis.frame(axis.whole(at, swing) + tick as f64)
             .saturating_sub(at)
@@ -300,8 +374,8 @@ impl takes::Takes {
 impl Track {
     /// Source frames that a clip of this track can show.
     pub fn room(&self, c: &Clip) -> u64 {
-        match (&c.flow, self.sequence()) {
-            (Some(f), Ok(seq)) => f.frame(seq.ticks() as f64),
+        match (&c.flow, &self.lane.sequence) {
+            (Some(f), Some(seq)) => f.frame(seq.ticks() as f64),
             _ => self.source_frames(),
         }
     }
@@ -346,6 +420,13 @@ pub struct Moved {
     after: Arc<[Section]>,
 }
 impl Moved {
+    /// Between two states of a project.
+    pub fn between(old: &Session, new: &Session) -> Self {
+        Self {
+            before: old.sections().into(),
+            after: new.sections().into(),
+        }
+    }
     /// Where the beat at a frame is now.
     pub fn to(&self, x: u64) -> u64 {
         match self.before == self.after {
@@ -377,19 +458,7 @@ impl Session {
             };
             let swing = t.lane.swing;
             for c in t.lane.clips.iter_mut().filter(|c| !c.is_blank()) {
-                let still = match &mut c.flow {
-                    Some(f) if f.map == map => {
-                        f.map = map.clone();
-                        f.origin == c.start as i64 - c.offset as i64
-                    }
-                    Some(_) => false,
-                    None => one || fits(&map, seq.bpm, EVEN, (c.start, c.end())),
-                };
-                if !still {
-                    let pace = c.flow.as_ref().map_or(EVEN, |f| f.pace);
-                    let b = snapped(&map, c.start as i64);
-                    *c = c.laid(b, pace, seq.bpm, seq.bpm, swing, &map);
-                }
+                c.lie_down(seq.bpm, swing, one, &map);
             }
             for c in t.lane.slots.iter_mut().flatten().flatten() {
                 if flowing(c) {
@@ -555,11 +624,21 @@ impl Session {
     }
     /// Set the meter that is in force at a frame.
     pub fn set_meter(&mut self, frame: u64, over: u8, under: u8) -> Result<Moved> {
-        let map = self.sections();
-        let b = tempo::parts(snapped(&map, frame as i64));
+        let i = self.meter_at(frame);
         let mut meters = self.meters();
-        let i = meters.partition_point(|m| m.at <= b).max(1) - 1;
         (meters[i].over, meters[i].under) = (over, under);
+        self.retime(&self.points(), &meters)
+    }
+    /// Set the meter of the section around a frame, from where it begins.
+    pub fn section_meter(&mut self, frame: u64, over: u8, under: u8) -> Result<Moved> {
+        let start = self.section(frame).beats;
+        let mut meters = self.meters();
+        meters.retain(|m| m.at != tempo::parts(start));
+        meters.push(Meter {
+            at: tempo::parts(start),
+            over,
+            under,
+        });
         self.retime(&self.points(), &meters)
     }
     /// Change the meter from the bar line at or before a frame on. Returns the
@@ -574,6 +653,103 @@ impl Session {
         // One that repeats the meter before it is still wanted by its place.
         let moved = self.retime(&self.points(), &meters)?;
         Ok(moved.to(line))
+    }
+    /// A tempo point at a frame that changes nothing yet: on a ramp it has the
+    /// tempo the ramp has there. Returns its position in the list.
+    pub fn add_point(&mut self, frame: u64) -> Result<usize> {
+        let map = self.sections();
+        let at = tempo::parts(snapped(&map, frame as i64));
+        let mut points = self.points();
+        let i = points.partition_point(|p| p.at <= at).max(1) - 1;
+        if points[i].at == at {
+            return Ok(i);
+        }
+        let from = points[i];
+        let bpm = match points.get(i + 1).filter(|_| from.ramp) {
+            Some(to) => {
+                let k = (at - from.at) as f64 / (to.at - from.at) as f64;
+                Bpm::from(from.bpm.f64() + (to.bpm.f64() - from.bpm.f64()) * k)
+            }
+            None => from.bpm,
+        };
+        points.insert(i + 1, Point { at, bpm, ..from });
+        self.retime(&points, &self.meters())?;
+        Ok(i + 1)
+    }
+    /// Take the tempo point away that is in force at a frame. The one at the
+    /// start stays.
+    pub fn remove_point(&mut self, frame: u64) -> Result<Moved> {
+        let i = self.point_at(frame);
+        ensure!(i > 0, "{FIRST_TEMPO}");
+        let mut points = self.points();
+        points.remove(i);
+        self.retime(&points, &self.meters())
+    }
+    /// A tempo point at a frame with a meter of its own, both the same as
+    /// before.
+    pub fn add_section(&mut self, frame: u64) -> Result<()> {
+        ensure!(frame > 0, "A section begins at the start already");
+        let old = self.section(frame);
+        if self.tempo.is_default() {
+            return self.timing(Marker {
+                frame,
+                bpm: old.bpm,
+                meter: old.meter,
+            });
+        }
+        self.add_point(frame)?;
+        let at = tempo::parts(snapped(&self.sections(), frame as i64));
+        let mut meters = self.meters();
+        meters.retain(|m| m.at != at);
+        meters.push(Meter {
+            at,
+            over: old.meter,
+            under: old.under,
+        });
+        self.set_tempo_map(&self.points(), &meters)
+    }
+    /// Take away what changes at the start of the section around a frame.
+    pub fn remove_section(&mut self, frame: u64) -> Result<()> {
+        let map = self.sections();
+        let i = map.partition_point(|s| s.frame <= frame).max(1) - 1;
+        ensure!(i > 0, "Keep the first section");
+        let (from, last) = (&map[i], &map[i - 1]);
+        if self.tempo.is_default() && (from.bpm, from.meter) == (last.bpm, last.meter) {
+            // Nothing moves, and the project keeps its form.
+            self.markers.retain(|m| m.frame != from.frame);
+            return Ok(());
+        }
+        let at = tempo::parts(from.beats);
+        let (mut points, mut meters) = (self.points(), self.meters());
+        let near = |x: u64| x.abs_diff(at) <= tempo::QUARTER / 1000;
+        points.retain(|p| p.at == 0 || !near(p.at));
+        meters.retain(|m| m.at == 0 || !near(m.at));
+        self.retime(&points, &meters)?;
+        Ok(())
+    }
+    /// Let the tempo in force at a frame move to the next point, or stand still
+    /// until there.
+    pub fn set_ramp(&mut self, frame: u64, ramp: bool) -> Result<Moved> {
+        let i = self.point_at(frame);
+        let mut points = self.points();
+        ensure!(i + 1 < points.len(), "{LAST_TEMPO}");
+        points[i].ramp = ramp;
+        self.retime(&points, &self.meters())
+    }
+    /// The meter change that is in force at a frame, by position. The first is
+    /// the meter at the start.
+    pub fn meter_at(&self, frame: u64) -> usize {
+        let map = self.sections();
+        let b = tempo::parts(snapped(&map, frame as i64));
+        self.meters().partition_point(|m| m.at <= b).max(1) - 1
+    }
+    /// Take the meter change away that is in force at a frame.
+    pub fn remove_meter(&mut self, frame: u64) -> Result<Moved> {
+        let i = self.meter_at(frame);
+        ensure!(i > 0, "{FIRST_METER}");
+        let mut meters = self.meters();
+        meters.remove(i);
+        self.retime(&self.points(), &meters)
     }
     /// Render what a change of tempo or meter left behind: notes at their new
     /// tempo and audio that follows.
@@ -611,7 +787,7 @@ impl Session {
         p: takes::Place,
         edit: impl FnOnce(&mut takes::Takes) -> Result<Vec<(u64, u64)>>,
         stack: fn(&mut Track, takes::Place) -> Result<()>,
-        write: fn(&mut Track, takes::Place, &[(u64, u64)]) -> Result<()>,
+        write: Write,
     ) -> Result<()> {
         let mut desk = Self {
             tracks: vec![self.tracks[track].clone()],

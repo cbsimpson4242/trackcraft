@@ -96,6 +96,8 @@ fn sounds(x: &Expression) -> bool {
 const CROWD: usize = 2048;
 /// Voices one pass of a built-in instrument may sound at once.
 const VOICES: usize = 512;
+/// Voices that a pass has room for from the start.
+const ROOM: usize = 64;
 /// Stages whose modulators are kept ready.
 const STAGES: usize = 3;
 /// They come and go by their boxes, which are never made anew.
@@ -719,7 +721,7 @@ impl Live {
             spares: vec![],
             guides: vec![],
             owners: [None; 128],
-            cues: vec![],
+            cues: Vec::with_capacity(4 * ROOM),
         })
     }
     /// Make what voices need to be moved before the first ones are struck.
@@ -1073,7 +1075,8 @@ impl Live {
             material: e.span,
             stage,
             player: self.player.clone(),
-            voices: vec![],
+            // Room for a crowded passage, so that nothing grows as it plays.
+            voices: Vec::with_capacity(ROOM),
             shapes: if e.shapes.iter().any(shaped) {
                 e.shapes
             } else {

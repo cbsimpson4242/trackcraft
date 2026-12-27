@@ -402,18 +402,22 @@ impl Exact {
 
 /// Beats against frames, before the start of the song as well.
 #[derive(Clone, Debug)]
-pub struct Clock(Vec<Section>);
+pub struct Clock(Vec<Section>, Option<Arc<[Section]>>);
 impl Clock {
     pub fn of(s: &Session) -> Self {
-        Self(s.sections())
+        let map = s.sections();
+        // Only a project in the newer form has notes that run along its map.
+        let own = (!s.tempo.is_default()).then(|| map.clone().into());
+        Self(map, own)
     }
     /// One tempo throughout.
     pub fn steady(bpm: Bpm) -> Self {
-        Self(vec![Section {
+        let one = Section {
             bpm,
             to: bpm,
             ..Section::default()
-        }])
+        };
+        Self(vec![one], None)
     }
     /// The clock of a file, before a project has taken its tempo over.
     pub fn exact(tempo: &[Pace]) -> Self {
@@ -436,6 +440,30 @@ impl Clock {
     /// Beats where the tempo changes.
     fn bends(&self) -> impl Iterator<Item = f64> + '_ {
         self.0[1..].iter().map(|s| s.beats)
+    }
+    /// The clock that notes are written with. Under a tempo curve that is the
+    /// tempo of their track, and each clip is laid along the curve afterwards.
+    fn of_notes(&self, bpm: Bpm, job: &Job) -> Self {
+        match self.curve() {
+            _ if job.slot.is_some() => self.launched(bpm),
+            None => self.clone(),
+            Some(map) => Self::steady(bpm.scaled(job.pace(bpm, map))),
+        }
+    }
+    /// The clock of launched notes. In a project of the newer form that is the
+    /// tempo of their track.
+    pub fn launched(&self, bpm: Bpm) -> Self {
+        match self.steps_aside() {
+            true => Self::steady(bpm),
+            false => self.clone(),
+        }
+    }
+    /// Whether launched notes have a clock of their own.
+    pub fn steps_aside(&self) -> bool {
+        self.1.is_some()
+    }
+    fn curve(&self) -> Option<&Arc<[Section]>> {
+        self.1.as_ref().filter(|_| !self.one())
     }
     /// Whether it only ever knows one tempo.
     pub fn one(&self) -> bool {
@@ -687,6 +715,12 @@ struct Job {
     slot: Option<usize>,
 }
 impl Job {
+    /// Quarter notes of the project in one of the notes, which our own files
+    /// know. Notes of others are written in those of the project.
+    fn pace(&self, bpm: Bpm, map: &[Section]) -> f64 {
+        let own = self.piece.exact.as_ref().filter(|_| self.slot.is_none());
+        own.map_or(1., |c| c.beats_in_one(bpm, map))
+    }
     /// The content it needs, from the first to the last moment.
     fn window(&self) -> (f64, f64) {
         let p = &self.piece;
@@ -898,6 +932,7 @@ impl Builder<'_> {
             self.arrange(s, &song, &places, x);
         }
         s.settle_folders();
+        s.conform()?;
         if routing::check(s).is_err() {
             // Sidechains can close a loop that outputs and sends do not.
             for t in &mut s.tracks {
@@ -1179,7 +1214,7 @@ impl Builder<'_> {
         let most = most.saturating_sub(1).clamp(1, MAX_BARS);
         let mut later = vec![];
         for job in jobs {
-            let mut set = score(&job, clock, bpm, player.swing);
+            let mut set = score(&job, &clock.of_notes(bpm, &job), bpm, player.swing);
             if set.end.div_ceil(BAR) > most || set.notes.len() > MAX_NOTES {
                 // Leave out what the clip does not play.
                 set.trim();
@@ -1278,15 +1313,15 @@ impl Builder<'_> {
         t.lane.clips.clear();
         let mut slots: Vec<(usize, Clip)> = vec![];
         for (job, base, set) in music.clips {
-            let p = &job.piece;
+            let (p, written) = (&job.piece, &clock.of_notes(bpm, &job));
             let frame = |bar: u32| Sequence::new(bpm, bar.max(1)).frames() * u64::from(bar > 0);
             let zero = frame(base) as f64 + set.pad;
-            let media = |c: f64| zero + set.local(c, clock);
+            let media = |c: f64| zero + set.local(c, written);
             let (lo, hi) = job.window();
             let offset = (media(lo).round().max(0.) as u64).min(whole - 1);
             let len = match job.slot {
-                None => span(clock, p.at, p.len),
-                Some(_) => (media(hi) - media(lo)).round().max(1.) as u64,
+                None if clock.curve().is_none() => span(clock, p.at, p.len),
+                _ => (media(hi) - media(lo)).round().max(1.) as u64,
             };
             let mut c = Clip {
                 start: frame_of(clock, p.at),
@@ -1298,10 +1333,14 @@ impl Builder<'_> {
             if job.slot.is_some() {
                 c.start = 0;
             }
-            dress(&mut c, &job, media, clock, whole);
+            dress(&mut c, &job, media, written, whole);
             c.curves = self.inner(s, strip, p, media);
+            if let Some(map) = clock.1.as_ref().filter(|_| job.slot.is_none()) {
+                c.settle(bpm, job.pace(bpm, map), player.swing, map);
+            }
             if let Some(x) = &p.exact {
-                adopt(&mut c, x, whole, job.slot.is_some());
+                let room = t.room(&c);
+                adopt(&mut c, x, room, job.slot.is_some());
             }
             match job.slot {
                 Some(i) => slots.push((i, c)),
@@ -2391,6 +2430,7 @@ fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) {
         return;
     }
     c.start = place;
+    c.agree(x);
     let moved = c.offset != x.offset;
     let shift = |v: u64| (v + c.offset).saturating_sub(x.offset).min(whole);
     let pair = |f: Option<(u64, u64)>| f.map(|(a, b)| (shift(a), shift(b))).filter(|(a, b)| a < b);
@@ -2518,7 +2558,8 @@ fn score(job: &Job, clock: &Clock, bpm: Bpm, swing: u8) -> Set {
     let first = tones.iter().map(|t| t.at).fold(lo, f64::min);
     let seq = Sequence::new(bpm, 1);
     let bar = FRAMES * 240. / bpm.f64();
-    let pads = (-local(first) / bar - 1e-6).ceil().max(0.);
+    // Places in frames are rounded, so less than half a tick is none.
+    let pads = (-local(first) / bar - 0.5 / BAR as f64).ceil().max(0.);
     let pad = pads * bar;
     let tick = |c: f64| {
         let frame = (local(c) + pad).round().max(0.) as u64;
@@ -2795,7 +2836,6 @@ pub fn check(s: &Session) -> Result<()> {
     );
     for t in &s.tracks {
         let l = &t.lane;
-        let whole = t.source_frames();
         let clips = l.clips.iter().chain(l.slots.iter().flatten().flatten());
         ensure!(
             !l.clips.is_empty()
@@ -2814,6 +2854,7 @@ pub fn check(s: &Session) -> Result<()> {
             l.name
         );
         for c in clips {
+            let whole = t.room(c);
             ensure!(
                 c.len > 0
                     && c.offset <= whole

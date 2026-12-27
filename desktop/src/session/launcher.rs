@@ -978,7 +978,7 @@ impl Session {
     /// Write one pass of a slot into the arrangement, over what is there.
     /// Returns where it ends.
     pub fn arrange_slot(&mut self, track: usize, slot: usize, at: u64) -> Result<u64> {
-        let bpm = self.section(at).bpm;
+        let bpm = self.bpm_at(at);
         let scenes = self.scene_count();
         let t = self.tracks.get_mut(track).context("Choose a track")?;
         let c = t.lane.slot(slot).context("This slot is empty")?.clone();

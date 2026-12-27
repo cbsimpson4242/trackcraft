@@ -601,10 +601,14 @@ impl Session {
             false => compile(&self.points(), &self.meters()),
         }
     }
+    /// The section at a frame, with the number of the bar that it starts in.
     pub fn section(&self, frame: u64) -> Section {
-        *at(&self.sections(), frame)
+        let mut s = *at(&self.sections(), frame);
+        let bars = (s.lead / s.measure() + 1e-9).floor();
+        s.bar += bars as u64;
+        s.lead = (s.lead - bars * s.measure()).max(0.);
+        s
     }
-    /// The tempo at a place in the timeline.
     pub fn bpm_at(&self, frame: u64) -> Bpm {
         self.section(frame).bpm_at(frame)
     }
@@ -650,7 +654,8 @@ impl Session {
             && self.markers.iter().all(|m| m.meter == 4)
             && t.meters.iter().all(|m| (m.over, m.under) == (4, 4))
     }
-    /// Every tempo point, at least the one at the start.
+    /// Every tempo point, at least the one at the start. A section of the older
+    /// form begins with one, also if it keeps the tempo so far.
     pub fn points(&self) -> Vec<Point> {
         if self.tempo.points.is_empty() {
             let mut out = vec![Point {
@@ -658,15 +663,11 @@ impl Session {
                 bpm: self.bpm,
                 ramp: false,
             }];
-            for s in self.classic_sections().iter().skip(1) {
-                if out.last().is_some_and(|p| p.bpm != s.bpm) {
-                    out.push(Point {
-                        at: parts(s.beats),
-                        bpm: s.bpm,
-                        ramp: false,
-                    });
-                }
-            }
+            out.extend(self.classic_sections().iter().skip(1).map(|s| Point {
+                at: parts(s.beats),
+                bpm: s.bpm,
+                ramp: false,
+            }));
             return out;
         }
         self.tempo.points.clone()
