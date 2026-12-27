@@ -322,7 +322,11 @@ fn pads(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, h
             py + bh / 2. + 9.,
             9.,
             &key,
-            if on { TEXT } else { DIM },
+            match (on, name.is_some()) {
+                (true, _) => TEXT,
+                (_, true) => MID,
+                _ => DIM,
+            },
         );
         let choke = s
             .patch

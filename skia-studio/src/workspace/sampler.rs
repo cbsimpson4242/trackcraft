@@ -113,7 +113,7 @@ fn zone(
     let (x, w) = (mx + z.low as f32 * kw, (z.high - z.low + 1) as f32 * kw);
     let y = my + (127 - z.loud) as f32 * vh;
     let h = ((z.loud - z.soft + 1) as f32 * vh).max(2.);
-    let face = mix(WELL, c, if on { 0.5 } else { 0.24 });
+    let face = mix(WELL, c, if on { 0.43 } else { 0.24 });
     let face = mix(face, TEXT, heat(v, a) * 0.16);
     let rim = if on { TEXT } else { mix(WELL, c, 0.7) };
     d.bezel(x, y, w.max(2.), h, 0., rim, face);
@@ -524,7 +524,7 @@ pub(super) fn mixer(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, area: Area, c
         let rim = if on { TEXT } else { EDGE };
         d.bezel(cx, sy, cw, sh, 3., rim, PANEL);
         let a = part(Fader::Name);
-        let ink = if name.is_some() { TEXT } else { FAINT };
+        let ink = if name.is_some() { TEXT } else { DIM };
         let label = fit(d, name.as_deref().unwrap_or("-"), 9., cw - 6.);
         d.center(cx + cw / 2., sy + 9., 9., &label, mix(ink, HOT, heat(v, a)));
         d.hit(a, cx, sy, cw, 17.);

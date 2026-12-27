@@ -1046,7 +1046,7 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
                 }
                 let on = p.family == k.checked_sub(1);
                 if on {
-                    d.rect(a.x + 6., y, Popup::SIDE - 10., Popup::LINE - 1., 3., EDGE);
+                    d.rect(a.x + 6., y, Popup::SIDE - 10., Popup::LINE - 1., 3., ROW_ON);
                 }
                 let name = match k.checked_sub(1) {
                     None => "All modules",

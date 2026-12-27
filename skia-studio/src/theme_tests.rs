@@ -149,11 +149,8 @@ fn contrast_steps_and_themes_differ_and_plain_colours_stay() {
 fn every_colour_is_in_the_table() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = vec![root.join("workspace.rs"), root.join("paint.rs")];
-    let more = std::fs::read_dir(root.join("workspace")).unwrap().flatten();
-    files.extend(more.map(|e| e.path()));
-    assert!(files.len() > 14);
     // Neither have the parts that hand a colour on to it.
-    let mut dirs = vec![root.join("studio")];
+    let mut dirs = vec![root.join("workspace"), root.join("studio")];
     files.push(root.join("studio.rs"));
     while let Some(dir) = dirs.pop() {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
@@ -165,6 +162,10 @@ fn every_colour_is_in_the_table() {
             }
         }
     }
+    let pages = files
+        .iter()
+        .filter(|f| f.starts_with(root.join("workspace")));
+    assert!(pages.count() > 14);
     for f in files {
         let text = std::fs::read_to_string(&f).unwrap();
         for (n, line) in text.lines().enumerate() {
