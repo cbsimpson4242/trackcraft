@@ -62,6 +62,7 @@ impl Studio {
                         browser::Part::Backdrop
                             | browser::Part::Panel
                             | browser::Part::Field
+                            | browser::Part::Input(_)
                             | browser::Part::Row(_)
                             | browser::Part::Bar
                     )

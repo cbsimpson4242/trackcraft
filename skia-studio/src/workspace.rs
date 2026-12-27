@@ -1836,9 +1836,11 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
         // A heading and a gap more for every card below the first.
         row = row.min(share(c.len(), rows(c)));
     }
-    for c in columns.iter().filter(|c| c.len() > 1) {
-        let heads = 42. * c.len() as f32 - 10.;
-        tall = (most.max(4) as f32 * row + 32.).max(rows(c) as f32 * row + heads);
+    if columns.iter().any(|c| c.len() > 1) {
+        // As high as the highest column with such rows.
+        let height = |c: &Vec<_>| rows(c) as f32 * row + 42. * c.len() as f32 - 10.;
+        let least = most.max(4) as f32 * row + 32.;
+        tall = columns.iter().map(height).fold(least, f32::max);
     }
     for (g, column) in columns.iter().enumerate() {
         let x = 12. + g as f32 * (cw + 10.);

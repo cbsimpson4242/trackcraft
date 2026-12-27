@@ -863,7 +863,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         panel(d, v, w, low);
     }
     hint(d, v, w, h);
-    tour(d, v, w, low);
+    // The card of the tour waits while the window of the browser is open.
+    if !v.studio.browser_over() {
+        tour(d, v, w, low);
+    }
     if let Some(m) = &g.manual {
         manual(d, v, m, w, h);
     }

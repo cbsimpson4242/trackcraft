@@ -1209,6 +1209,18 @@ fn the_help_and_the_browser_share_the_keyboard() -> Result<()> {
     assert_eq!(a.layers(), [Browser]);
     key(&mut a, "Esc")?;
     assert_eq!(a.browser.shown, None);
+    // The card of the tour does not lie on the window that was opened.
+    a.perform(commands::index("help.tour"))?;
+    let card = |a: &mut Studio| {
+        see(a);
+        let part = Action::Help(crate::studio::help::Part::Card);
+        a.hits.iter().any(|h| h.action == part)
+    };
+    assert!(card(&mut a));
+    key(&mut a, "Ctrl+Shift+W")?;
+    assert!(!card(&mut a));
+    key(&mut a, "Esc")?;
+    assert!(card(&mut a));
     Ok(())
 }
 /// A field takes letters before the piano on the computer keyboard does.
@@ -1332,5 +1344,14 @@ fn the_help_knows_every_part_of_the_browser() -> Result<()> {
         let shown = a.desk.help.hint.shown == Some(Action::Library(part));
         assert_eq!(shown, told, "{part:?}");
     }
+    // Nor does one lie on a form while somebody writes in it.
+    a.device_save(false)?;
+    see(&mut a);
+    let (x, y) = middle(find(&a, Action::Library(Part::Input(1))));
+    a.motion(x, y);
+    see(&mut a);
+    a.hint_wait_over();
+    see(&mut a);
+    assert_eq!(a.desk.help.hint.shown, None);
     Ok(())
 }
