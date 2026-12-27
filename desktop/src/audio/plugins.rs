@@ -730,6 +730,13 @@ thread_local! {
 pub(crate) fn use_config(dir: &Path) {
     CONFIG.with(|c| *c.borrow_mut() = Some(dir.into()));
 }
+/// Takes that folder along to a thread that the test starts.
+#[cfg(test)]
+#[allow(dead_code)] // Classic has no browser.
+pub(crate) fn same_config() -> impl FnOnce() + Send {
+    let dir = CONFIG.with(|c| c.borrow().clone());
+    move || CONFIG.with(|c| *c.borrow_mut() = dir)
+}
 #[cfg(test)]
 fn config() -> Result<PathBuf> {
     CONFIG

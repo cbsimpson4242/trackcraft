@@ -10,7 +10,7 @@ use crate::{
     },
     workspace,
 };
-use session::preset::rack::Which;
+use session::{hosted, preset::rack::Which};
 
 /// One with settings of the factory.
 const REVERB: sound::Kind = sound::Kind::ReverbPlus;
@@ -777,6 +777,48 @@ fn folders_and_the_creator_are_chosen_in_the_settings() -> Result<()> {
     // Backwards is the usual folder again.
     a.library_wish("Library folder", -1)?;
     assert_eq!(a.library_folder(), Some(library(dir.path())));
+    Ok(())
+}
+#[test]
+fn a_running_plug_in_goes_through_the_library_with_what_it_knows() -> Result<()> {
+    let _approved = crate::audio::plugins::tests::setup();
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    let plugin = crate::audio::plugins::studio_tests::studio("big");
+    let s = &mut a.now.session;
+    hosted::insert(s, Owner::Track(0), plugin, None)?;
+    s.settle_plugins();
+    a.now.track = 0;
+    a.open_plugins()?;
+    // It is turned while it runs, and has not told the project about it yet.
+    let (seat, _, p) = a.now.session.seats()[0];
+    let old = p.state().clone();
+    let hosted::Spot::Module(module) = seat.spot else {
+        anyhow::bail!("It is no device of the chain");
+    };
+    let knob = crate::audio::automation::Param::Hosted { module, id: 1000 };
+    let running = a.hosted_instance(p.uid())?;
+    a.param_moved(seat.owner, knob, 0.25)?;
+    assert!(running.ready(Instant::now() + Duration::from_secs(20)));
+    drop(running);
+    key(&mut a, "Ctrl+Shift+K")?;
+    a.type_text("Turned")?;
+    key(&mut a, "Enter")?;
+    settle(&mut a)?;
+    let was = a.now.session.seats()[0].2.clone();
+    assert!(*was.state() != old, "the state of now, not of before");
+    a.now.track = 1;
+    a.browser_panel()?;
+    search(&mut a, "Turned")?;
+    assert_eq!(a.browser.item().unwrap().sort(), Some(Kind::Plugin));
+    key(&mut a, "Enter")?;
+    settle(&mut a)?;
+    let seats = a.now.session.seats();
+    let new = seats.iter().find(|s| s.0.owner == Owner::Track(1));
+    let new = new.context("It is not there")?.2;
+    assert_eq!((new.state(), new.params()), (was.state(), was.params()));
+    assert!(new.uid() != was.uid() && !new.held && new.approved());
+    a.hosted_rest();
     Ok(())
 }
 #[test]

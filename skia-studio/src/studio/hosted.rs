@@ -210,7 +210,7 @@ impl Studio {
             (self.hosted.open, self.hosted.uid, self.hosted.bank) = (true, uid, 0);
         }
     }
-    fn hosted_instance(&mut self, uid: u64) -> Result<Arc<Instance>> {
+    pub(super) fn hosted_instance(&mut self, uid: u64) -> Result<Arc<Instance>> {
         // One that is still loading may yet be refused for want of approval.
         let runs = |i: &Arc<Instance>| matches!(i.status(), Status::Running);
         let approved = || {

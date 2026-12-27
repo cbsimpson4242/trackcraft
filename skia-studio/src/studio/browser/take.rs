@@ -542,10 +542,16 @@ impl Studio {
         let fit = self.prefs.set.browser.fit && item.what == What::Sample;
         let timed = fit.then(|| (frame_of(&self.now.session), at));
         let of = item.clone();
+        #[cfg(test)]
+        let config = crate::audio::plugins::same_config();
         self.browser.take.load = Some(Load {
             item,
             want,
-            work: std::thread::spawn(move || fetch(&of, timed)),
+            work: std::thread::spawn(move || {
+                #[cfg(test)]
+                config();
+                fetch(&of, timed)
+            }),
         });
     }
     /// The window has done its work. The panel stays.
