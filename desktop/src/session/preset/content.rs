@@ -97,7 +97,7 @@ pub fn kind_of(rack: &Rack, what: Which) -> Kind {
     }
 }
 
-fn joined(ranges: &mut Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+fn joined(ranges: &mut [(u64, u64)]) -> Vec<(u64, u64)> {
     ranges.sort_unstable();
     let mut out: Vec<(u64, u64)> = vec![];
     for &(a, b) in ranges.iter().filter(|r| r.0 < r.1) {

@@ -61,7 +61,7 @@ fn with(t: Track) -> Session {
 /// Renders take long in a build without optimisation, where some of them stand
 /// for the rest.
 fn often(n: usize) -> bool {
-    !cfg!(debug_assertions) || n % 8 == 0
+    !cfg!(debug_assertions) || n.is_multiple_of(8)
 }
 fn heard(s: &Session) -> Vec<f32> {
     let dir = tempfile::tempdir().unwrap();
