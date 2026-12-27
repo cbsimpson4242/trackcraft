@@ -577,6 +577,17 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Output", -14.),
                 ],
             ),
+            (
+                "Detail forward",
+                &[
+                    ("Levels", 1.),
+                    ("Cross level", -24.),
+                    ("Quiet drive", 9.),
+                    ("Drive", 0.),
+                    ("Curve", 2.),
+                    ("Output", -4.),
+                ],
+            ),
         ],
         Kind::Folder => &[
             ("One fold", &[("Fold", 0.3), ("Shape", 1.)]),

@@ -589,6 +589,10 @@ Bends the wave along one of six curves. A little adds warmth and density, a lot 
 = Output
 = Oversample
 = Phase
+= Levels: With two, the wave is divided at Cross level. What is quieter goes through a curve and a drive of its own, and Drive, Curve and Bias work only on what is louder.
+= Cross level: Border between the quiet and the loud part of the wave.
+= Quiet curve: The curve for the quiet part.
+= Quiet drive: Level of the quiet part into its curve. Above zero small details come up, below zero they sink.
 
 # device.Folder
 see: device.Saturator, device.RingMod

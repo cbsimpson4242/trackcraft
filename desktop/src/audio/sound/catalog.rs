@@ -117,7 +117,7 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         | Kind::UpDown
         | Kind::Expander
         | Kind::TruePeak => dynamics::latency(kind, p),
-        Kind::Saturator | Kind::Folder | Kind::Amp => colour::latency(p),
+        Kind::Saturator | Kind::Folder | Kind::Amp => colour::latency(kind, p),
         Kind::FreqSplit
         | Kind::HarmonicSplit
         | Kind::TransientSplit
