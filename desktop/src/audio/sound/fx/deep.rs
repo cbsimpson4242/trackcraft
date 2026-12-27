@@ -61,7 +61,7 @@ impl Deep {
         let mut back = false;
         if form != self.form && self.fade >= 1. {
             self.old = self.now;
-            self.now = (form > 0).then(|| match self.old {
+            self.now = (form > 0).then_some(match self.old {
                 Some(0) => 1,
                 _ => 0,
             });

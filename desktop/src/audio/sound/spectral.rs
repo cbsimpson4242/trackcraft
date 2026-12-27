@@ -449,7 +449,7 @@ impl Splitter {
         }
         let f0 = (self.pitch[0] * self.frames.n as f32 / RATE).max(1e-3);
         for (k, (all, even)) in all.iter().zip(even).enumerate() {
-            let second = (k as f32 / f0).round() as u32 % 2 == 0;
+            let second = ((k as f32 / f0).round() as u32).is_multiple_of(2);
             *even = if second { *all } else { 0. };
         }
     }

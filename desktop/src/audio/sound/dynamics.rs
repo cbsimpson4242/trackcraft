@@ -524,8 +524,8 @@ impl Device for Dynamics {
         let mut now = [0f32; 32];
         let used = |n: usize| self.kind == Kind::CompPlus && p.from[n].max(q[n]) > 0.;
         let banded = used(DETECT_BANDS);
-        let waits = |c: &Box<Colour>| c.share.is_some_and(|s| s > 0.);
-        let coloured_now = used(COLOUR) || self.colour.as_ref().is_some_and(waits);
+        let waits = |c: &Colour| c.share.is_some_and(|s| s > 0.);
+        let coloured_now = used(COLOUR) || self.colour.as_deref().is_some_and(waits);
         if let Some(c) = self.colour.as_mut().filter(|_| !coloured_now) {
             c.share = Some(0.);
         }

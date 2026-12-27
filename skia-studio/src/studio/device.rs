@@ -643,7 +643,7 @@ impl Studio {
         let tracks = tracks.map(|(i, t)| (Place::Track(i), t.lane.name.clone()));
         // A bus without a device has nothing that could show its sound.
         let buses = s.routing.buses.iter().enumerate();
-        let buses = buses.filter(|(_, b)| b.effects.enabled && b.effects.len() > 0);
+        let buses = buses.filter(|(_, b)| b.effects.enabled && !b.effects.is_empty());
         let buses = buses.map(|(i, b)| (Place::Bus(i), b.name.clone()));
         let own = self.sound_place();
         tracks.chain(buses).filter(|o| o.0 != own).collect()
