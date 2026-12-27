@@ -647,14 +647,12 @@ impl Vocoder {
                     turn,
                     at: u,
                 });
+            } else if formants {
+                self.hold_formants(&mut x, pitch(u as f64));
+                x = Self::turned(&x, &owner, |p| turn[p]);
+                self.put(&x, (u + n / 2) as usize, &mut out, &mut sum);
             } else {
-                if formants {
-                    self.hold_formants(&mut x, pitch(u as f64));
-                    x = Self::turned(&x, &owner, |p| turn[p]);
-                    self.put(&x, (u + n / 2) as usize, &mut out, &mut sum);
-                } else {
-                    self.put(&y, (u + n / 2) as usize, &mut out, &mut sum);
-                }
+                self.put(&y, (u + n / 2) as usize, &mut out, &mut sum);
             }
         }
         // The right end, in its own phases.

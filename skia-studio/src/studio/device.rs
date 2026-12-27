@@ -328,6 +328,46 @@ fn fresh_ids(m: &mut Module, p: &Patch, used: &mut Vec<u16>) {
     }
 }
 
+/// A sound with nothing but this device.
+pub(super) fn lone(mut m: Module) -> Patch {
+    fresh_ids(&mut m, &Patch::default(), &mut vec![]);
+    Patch {
+        enabled: true,
+        modules: vec![m],
+        ..Patch::default()
+    }
+}
+/// Put the only device of a sound in place of the one at `at`.
+pub(super) fn take(
+    e: &mut Editor,
+    p: &mut Patch,
+    at: usize,
+    mut one: Patch,
+) -> Result<&'static str> {
+    ensure!(
+        one.modules.len() == 1,
+        "This slot holds a whole sound. Load it on the Library page"
+    );
+    let mut new = one.modules.remove(0);
+    let m = p.module(at).context("Add a device first")?;
+    ensure!(
+        m.chains.iter().all(Vec::is_empty),
+        "Remove the devices inside this split first"
+    );
+    let (id, same) = (m.id, new.kind == m.kind);
+    let mut used = vec![id];
+    for m in new.chains.iter_mut().flatten() {
+        fresh_ids(m, p, &mut used);
+    }
+    let held = new.hosted.is_some() && !new.on;
+    (new.id, new.on) = (id, !held);
+    *p.module_mut(at).unwrap() = new;
+    if !same {
+        p.routes.retain(|r| r.module != id);
+    }
+    (e.param, e.chain, e.set) = (0, 0, 0);
+    Ok("Device loaded")
+}
 /// What the page's controls do to a copy of the sound. The first of them are
 /// the same for every device.
 pub(super) fn edit(
@@ -406,40 +446,12 @@ pub(super) fn edit(
         }
         8 => e.slot = cycle(e.slot, d, SLOTS),
         9 => {
-            let mut m = m.clone();
-            fresh_ids(&mut m, &Patch::default(), &mut vec![]);
-            let one = Patch {
-                enabled: true,
-                modules: vec![m],
-                ..Patch::default()
-            };
-            store(dir, e.slot % SLOTS, &one)?;
+            store(dir, e.slot % SLOTS, &lone(m.clone()))?;
             return Ok("Device saved in ~/Music/TrackCraft/Skia/Sounds".into());
         }
         10 => {
-            let mut one = recall(dir, e.slot % SLOTS)?;
-            ensure!(
-                one.modules.len() == 1,
-                "This slot holds a whole sound. Load it on the Library page"
-            );
-            let mut new = one.modules.remove(0);
-            ensure!(
-                m.chains.iter().all(Vec::is_empty),
-                "Remove the devices inside this split first"
-            );
-            let id = m.id;
-            let mut used = vec![id];
-            for m in new.chains.iter_mut().flatten() {
-                fresh_ids(m, p, &mut used);
-            }
-            (new.id, new.on) = (id, true);
-            let same = new.kind == p.module(at).unwrap().kind;
-            *p.module_mut(at).unwrap() = new;
-            if !same {
-                p.routes.retain(|r| r.module != id);
-            }
-            (e.param, e.chain, e.set) = (0, 0, 0);
-            return Ok("Device loaded".into());
+            let one = recall(dir, e.slot % SLOTS)?;
+            return Ok(take(e, p, at, one)?.into());
         }
         // A plain split chooses its routing here, as on the Modules page.
         11 if m.kind == Kind::Split => {
@@ -475,7 +487,7 @@ impl Studio {
         let e = &self.sound;
         let m = f.module.and_then(|i| p.module(i));
         let none = || "None".to_string();
-        let used = library().is_ok_and(|d| slot_path(&d, e.slot % SLOTS).exists());
+        let used = self.sound_slot_used();
         let split = m.filter(|m| m.kind.splits());
         let on = m.is_some_and(|m| m.on);
         let preset = m.map_or_else(none, |m| match presets::current(m) {
@@ -542,6 +554,11 @@ impl Studio {
                 Some(m) if m.kind == Kind::Split => {
                     tool("Slots", "Split routing", m.routing.name(), false)
                 }
+                Some(m) if m.kind == Kind::HardwareSynth => {
+                    let port = m.port.as_ref().map(|p| self.port_name(p));
+                    let name = port.unwrap_or_else(none);
+                    tool("Slots", "Notes to port", name, m.port.is_some())
+                }
                 _ => tool(
                     "Slots",
                     "Impulse file",
@@ -568,11 +585,36 @@ impl Studio {
             out.push(tool(
                 GROUP,
                 split_name(specs[n].name),
-                specs[n].show(m.params[n]),
+                self.setting_text(m, n),
                 routed,
             ));
         }
         out
+    }
+
+    /// Controls that choose something outside of the computer: the connectors
+    /// of hardware devices and the port for the notes. False for all others.
+    pub(super) fn outside(&mut self, p: &mut Patch, i: usize, d: i32) -> bool {
+        let Some(at) = self.sound.focus(p).module else {
+            return false;
+        };
+        let Some(m) = p.module_mut(at) else {
+            return false;
+        };
+        if i == FIXED - 1 && m.kind == Kind::HardwareSynth {
+            m.port = self.note_port(m.port.as_deref(), d);
+            return true;
+        }
+        let n = i.checked_sub(FIXED);
+        let Some(n) = n.and_then(|n| param(m, self.sound.set, n)) else {
+            return false;
+        };
+        let Some(next) = self.setting_step(m, n, d) else {
+            return false;
+        };
+        m.params[n] = next;
+        self.sound.param = n;
+        true
     }
 
     /// Whether the page is what the keys and the pointer work on.

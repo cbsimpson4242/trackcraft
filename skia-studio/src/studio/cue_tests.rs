@@ -224,12 +224,23 @@ fn where_the_cue_goes_is_kept_with_the_program() -> Result<()> {
     for bad in ["{", "[]", r#"{"outputs": 4, "metronome": "x", "solo": 3}"#] {
         std::fs::write(&path, bad)?;
         b.load_listening(Some(path.clone()));
-        assert_eq!(b.panel.io.cue, 0);
+        assert_eq!(b.cue_jack(), None);
         assert_eq!((b.phones.beat, b.phones.solo), (Beat::Main, false));
     }
     std::fs::write(&path, r#"{"outputs": 5}"#)?;
-    b.load_listening(Some(path));
-    assert_eq!(b.panel.io.cue, 5);
+    b.load_audio(Some(path.with_file_name("audio.json")));
+    b.load_listening(Some(path.clone()));
+    assert_eq!(b.cue_jack(), Some(Jack::Pair(4)));
+    // That is kept with the audio device from now on, and only there.
+    assert!(!std::fs::read_to_string(&path)?.contains("outputs"));
+    let mut c = Studio::new(None)?;
+    c.load_audio(Some(path.with_file_name("audio.json")));
+    c.load_listening(Some(path.clone()));
+    assert_eq!(c.cue_jack(), Some(Jack::Pair(4)));
+    // A choice that was made on the audio page stands.
+    std::fs::write(&path, r#"{"outputs": 7}"#)?;
+    c.load_listening(Some(path));
+    assert_eq!(c.cue_jack(), Some(Jack::Pair(4)));
     Ok(())
 }
 /// The controls act on what plays, without another mix.

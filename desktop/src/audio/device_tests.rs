@@ -219,7 +219,7 @@ fn loops_run_on_without_a_seam_or_drift() -> Result<()> {
 fn underruns_and_draining_are_told_apart() {
     for from in [44_100, 48_000] {
         let (mut tx, rx) = RingBuffer::<Frame>::new(4096);
-        let mut speaker = Speaker::new(rx, Default::default());
+        let mut speaker = Speaker::new(rx, Default::default(), 1);
         speaker.convert = Resampler::new(from, RATE);
         let stats = speaker.stats.clone();
         let state = || {
@@ -416,7 +416,7 @@ fn live_note_effects_run_in_the_callback_without_allocating() -> Result<()> {
     ];
     let (mut cue, keys) = audition::Cue::pair(RATE);
     let (_tx, rx) = RingBuffer::new(8);
-    let mut speaker = Speaker::new(rx, Default::default());
+    let mut speaker = Speaker::new(rx, Default::default(), 1);
     speaker.keys = Some(keys);
     let mut data = [0f32; 1024];
     let mut loudest = 0f32;

@@ -1,0 +1,246 @@
+area: Note effects
+order: 40
+
+# shared.notefx
+= Rate: Distance between two steps as a note length.
+= Seed: Picks another run of chance. The same number always gives the same notes, so playback and export agree.
+= Root: First note of the scale.
+= Scale: The notes that belong.
+= Key from: Takes root and scale from this effect or from the key of the project.
+= Timing: Whether the times are note lengths that follow the tempo, or milliseconds.
+= After release: Whether the strikes stop with the key or run out by themselves.
+= Velocity loss: How much weaker each strike is than the one before.
+
+# notefx.Arpeggiator
+see: notefx.StepPlayer, notefx.Repeats, page.notefx
+Plays the notes of a held chord one after the other. The pattern below the settings gives each step a level, a length and a pitch of its own; a step at zero is a rest.
+Hold a chord, choose an order and a rate, and shorten Gate for a dry sound. Two octaves or more make the run longer.
+= Order: The way through the notes. Up-down + plays the outer notes twice, and Chord plays all of them at every step.
+= Rate
+= Gate: How long each note sounds, as a share of the step. Above 100% notes overlap.
+= Octaves: How many octaves the run climbs.
+= Hold: Goes on after the keys are up, until a new chord comes.
+= Start: On key begins with the first key. On grid waits for the next step of the song, so late hands still play in time.
+= Pattern steps: How many steps of the pattern are used before it starts over.
+
+# notefx.Chord
+see: notefx.Strum, notefx.ChordFit, notefx.Scale
+Adds up to eight notes to every note you play, each at its own distance and strength. A voice at zero velocity is off.
+Put Key / scale behind it and the added notes stay in the key.
+= # pitch: Distance of this voice from the played note in semitones.
+= # velocity: Strength of this voice as a share of the played one. Zero leaves it out.
+= Played note: Whether the note itself is heard as well.
+
+# notefx.Echo
+see: notefx.Delay, notefx.Repeats, device.DelayPlus
+Repeats each note a few times at equal distances. Unlike an audio delay it plays the instrument again, so the echoes can change pitch.
+= Repeats: How many echoes follow.
+= Time: Distance between them.
+= Feedback: Strength of each echo as a share of the one before.
+= Velocity step: Is added at every echo. Above zero the echoes can grow.
+= Pitch step: Semitones that each echo moves on. Twelve climbs in octaves.
+
+# notefx.Repeats
+see: notefx.Arpeggiator, notefx.Bounce, module.Spread
+Strikes a held note again and again in a pattern. The hits are spread over the steps as evenly as whole steps allow, which gives many well-known rhythms.
+= Rate
+= Hits: How many steps of the pattern strike.
+= Steps: Length of the pattern.
+= Rotate: Starts the pattern at another step.
+= Gate: How long each strike sounds, as a share of a step.
+= Velocity curve: Above zero the pattern grows louder, below zero it fades.
+= Stop after: Ends after so many steps. At zero it goes on for as long as the key is held.
+
+# notefx.Transpose
+see: notefx.Scale, notefx.NoteMap
+Moves all notes up or down. Notes that would leave the MIDI range are dropped.
+Use it to try another key or to double a part an octave higher on a second track, while the drawn notes stay as they are.
+= Semitones: Distance in semitones.
+= Octaves: Distance in octaves, added to the semitones.
+
+# notefx.Scale
+see: notefx.ChordFit, notefx.NoteMap, notefx.Random
+Keeps notes inside a scale. Wrong notes move to a neighbor or are left out, so nothing can sound out of key.
+= Root
+= Scale
+= Other notes: What happens to a note outside the scale: it goes to the nearest one, up, down, or is removed.
+= Key from
+
+# notefx.Velocity
+see: notefx.Humanize, notefx.Length
+Changes how hard notes are struck. Use it to fit a keyboard to your hand, or to make programmed notes even.
+= Curve: Above zero soft notes get louder, below zero they get softer.
+= Lowest: Velocity of the softest note.
+= Highest: Velocity of the hardest note. Set it below Lowest to turn loud and soft around.
+= Fixed: Gives every note this velocity. Off leaves the curve in charge.
+
+# notefx.Humanize
+see: notefx.Quantize, notefx.Velocity
+Takes notes a little off the grid and out of the same strength. Small values bring a drum pattern to life.
+= Timing: Latest delay. Each note gets a random share of it.
+= Velocity: Greatest change of strength, up or down.
+= Chance: How many of the notes are heard at all.
+= Seed
+
+# notefx.Length
+see: notefx.Latch, notefx.Quantize
+Decides how long notes sound, whatever was played or drawn.
+Short fixed lengths make a line crisp. Legato suits instruments that glide from note to note.
+= Mode: Fixed gives all notes one length, Scaled multiplies it, Legato holds each note until the next one begins.
+= Length: Length in the Fixed mode.
+= Scale: Share of the played length in the Scaled mode.
+
+# notefx.Latch
+see: notefx.Length, notefx.Arpeggiator
+Holds notes after the keys are up. Play a chord, let go, and use both hands for something else.
+= Mode: Simple holds until a new chord begins. Toggle switches each key on and off by itself.
+
+# notefx.Strum
+see: notefx.Chord, notefx.Humanize
+Spreads the notes of a chord in time as a hand does on strings.
+Put it behind a Chord effect to play guitar-like chords with one finger. Longer times sound like a slow sweep.
+= Time per note: Delay from one string to the next.
+= Direction: Low to high, high to low, both in turn, or in the order the keys came.
+
+# notefx.Filter
+see: notefx.ChannelFilter, notefx.Velocity
+Lets only some notes through, by key and by strength. Split a keyboard with it, or give hard notes an instrument of their own.
+= Lowest key: First key that passes.
+= Highest key: Last key that passes.
+= Lowest vel: Softest velocity that passes.
+= Highest vel: Hardest velocity that passes.
+= Keep: Inside passes what lies within the limits, Outside everything else.
+
+# notefx.Random
+see: notefx.Scale, notefx.StepPlayer, notefx.Humanize
+Moves notes to a random pitch within a range. With a scale set, only its notes are drawn.
+Lower the chance to keep most of the melody and only surprise now and then. The same seed always gives the same notes.
+= Range: Farthest distance in semitones.
+= Direction: Whether notes move both ways, only up, or only down.
+= Root
+= Scale
+= Chance: How many of the notes are moved. The others stay.
+= Seed
+= Key from
+
+# notefx.Bend
+see: notefx.Retune, module.Glide
+Lets every note slide in from another pitch. A quick slide from below gives a scoop, a long one from above a fall.
+= From: Where the slide begins, in semitones from the note.
+= Cents: Fine distance on top of it.
+= Timing: Whether the slide has a set time or a length in beats.
+= Time: How long the slide takes while the timing is Time.
+= Length: How long the slide takes while the timing is Beats.
+= Curve: Zero is even. Above it most of the way is made at the end, below it at the start.
+= Wait: How long the note stays at the first pitch.
+
+# notefx.Bounce
+see: notefx.Reflect, notefx.Repeats, notefx.Echo
+Strikes a note again like a ball that is dropped: the gaps get shorter until it lies still. The picture shows every strike.
+= Timing
+= First gap: Time to the first bounce as a note length.
+= First time: Time to the first bounce in milliseconds.
+= Bounce: Length of each gap as a share of the one before.
+= Velocity loss: How far the strikes lose strength with the gaps. At zero all are equally loud.
+= Shortest gap: The ball lies still once the gap falls below this.
+= Most bounces: Ends after so many bounces in any case.
+= Gate: How long each strike sounds, as a share of its gap.
+= Soft is short: Makes weak strikes shorter as well.
+= After release
+= Hold last: Lets the last strike sound for as long as the key is down.
+
+# notefx.Reflect
+see: notefx.Bounce, notefx.Echo
+A ball flies through a room and strikes the note at every wall. Where it hits sets the side and the pitch, so the rhythm depends on angle and shape of the room.
+= Hits: How many walls it meets.
+= Timing
+= Crossing: Time to cross the room once, as a note length.
+= Crossing time: The same in milliseconds.
+= Angle: Direction it is thrown in, in degrees. Zero flies to the right.
+= Room depth: Depth of the room as a share of its width. A square room is 100%.
+= Start: Where it is thrown from, between the left wall and the right.
+= Slow down: Speed it loses at each wall.
+= Velocity loss
+= Pan spread: How far left and right are heard.
+= Pitch spread: Semitones between the middle and the far wall.
+= Gate: How long each strike sounds, as a share of the time to the next.
+= Played note: Whether the throw itself is heard.
+= After release
+
+# notefx.Quantize
+see: notefx.Humanize, page.groove, page.piano
+Moves notes to the grid while they play. The clip stays as it was, so you can go back at any time.
+Moving to the nearest step has to look ahead. Keys you play live therefore come a little later; Next step does not need that.
+= Grid: Distance of the steps.
+= Strength: How far a note goes toward its step. Less than 100% keeps some of the feel.
+= Swing: How late every second step lies.
+= Move to: The nearest step, or always the next one.
+= Let pass: Notes this shortly after a step stay where they are, while the way is Next step.
+= Note ends: Keeps the length of the notes, or moves their ends to the grid as well.
+
+# notefx.StepPlayer
+see: notefx.Arpeggiator, module.PitchSteps
+Plays held notes through a pattern of up to 64 steps. Each step has a level, a length, a pitch and a chance; drag across the bars to draw them.
+= Rate
+= Steps: How many steps are used before it starts over.
+= Direction: The way through the pattern. Wander goes one step on, one back, or stays, by chance.
+= Gate: How long the notes sound, as a share of a step.
+= Start: On key begins with the first key, On grid keeps to the song.
+= Play: Which of the held notes each step strikes.
+= Seed
+= Pitch counts: Whether the pitch of a step is counted in semitones or in notes of the project's key.
+
+# notefx.ChordFit
+see: notefx.Scale, notefx.Chord, page.launcher
+Moves notes into the chord that another track plays at the moment. Write a simple melody once and it follows every change of harmony.
+The guide track may be muted; its notes still count.
+= Chord from: Another track, one MIDI channel of the same track, or the key of the project.
+= Track: The track that gives the chord. Choose it by name in the panel.
+= Channel: The channel that gives the chord. Its own notes are not heard.
+= Move: Which way a note goes to reach the chord.
+= No chord: What happens while no chord is held.
+= Key gives: Whether the key of the project gives all its notes, its triad or its seventh chord.
+
+# notefx.NoteMap
+see: notefx.Scale, notefx.Transpose, notefx.Retune
+Gives each of the twelve notes another one to play instead, in every octave. Set a note to Silent to leave it out.
+= C to, C# to, D to, D# to, E to, F to, F# to, G to, G# to, A to, A# to, B to: The note that is played in place of this one.
+= Octave: Nearest takes the closest note of that name, Same stays within the octave.
+= Counts from: Whether the first row stands for C or for the root of the project's key.
+
+# notefx.Retune
+see: notefx.Bend, module.RatioSnap, notefx.NoteMap
+Changes the tuning of the keyboard. Choose one of the old tunings, set twelve values yourself, or load a scale file with any number of notes.
+= Tuning: The tuning. Own takes the values below, and Scala file the file you load.
+= Root: The note the tuning is built on. Next to middle C it keeps its pitch.
+= Amount: How far the notes go from equal steps to the tuning.
+= All notes: Moves the whole keyboard by this many cents.
+= Root + #: Cents by which this note differs from equal steps. It counts while the tuning is Own.
+= Root from: Takes the root from this effect or from the key of the project.
+
+# notefx.Delay
+see: notefx.Echo, notefx.Humanize
+Plays notes later, and again if you like. The note itself is left out unless you switch it on, which makes it useful for moving one layer behind another.
+= Timing
+= Length: Delay as a note length.
+= Time: Delay in milliseconds.
+= Repeats: How many more copies follow at the same distance.
+= Velocity: Strength of each copy as a share of the one before.
+= Note ends: Delayed keeps the length, At once ends the copies with the key.
+= Original: Whether the played note is heard at its own time as well.
+
+# notefx.ChannelFilter
+see: notefx.ChannelMap, notefx.Filter
+Lets notes pass by their MIDI channel. Switch off the channels this instrument should not play.
+= Channel #: Whether notes on this channel pass.
+
+# notefx.ChannelMap
+see: notefx.ChannelFilter, page.controllers
+Sends notes out on another MIDI channel, for plug-ins and devices that expect a certain one.
+= From channel: The channel whose notes are changed. All takes every note.
+= To channel: The channel they get.
+
+# notefx.Patch
+see: page.modular, module.NoteIn, module.NoteOut
+A modular patch that takes notes and plays others. A new one passes every note on as it is; open the canvas and put something between Note in and Note out.
+Build echoes, chords, counters and random lines here that no ready-made effect offers.

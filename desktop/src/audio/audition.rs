@@ -478,9 +478,9 @@ pub struct Cue {
     /// The knobs of the project, for modulators that read them.
     knobs: player::Knobs,
     reset: Arc<AtomicBool>,
-    /// Only a preview, for the cue.
-    apart: Arc<AtomicBool>,
     stream: Option<Stream>,
+    /// Its place on a shared device, with what the callbacks tell.
+    plug: Option<(io::rig::Plug, Arc<Stats>)>,
     failed: Arc<AtomicBool>,
 }
 pub(crate) struct Reader {
@@ -494,7 +494,6 @@ pub(crate) struct Reader {
     effects: Option<Box<Effects>>,
     wait: u32,
     reset: Arc<AtomicBool>,
-    apart: Arc<AtomicBool>,
     bank: Bank,
 }
 /// What sounds: the track's instrument, or the plain voices without one.
@@ -635,23 +634,11 @@ impl Reader {
         }
     }
 }
-impl Reader {
-    /// Whether it plays for the cue only.
-    pub(super) fn apart(&self) -> bool {
-        self.apart.load(Relaxed)
-    }
-}
 impl Cue {
-    /// Send what is played from here on to the cue, or into the mix.
-    #[allow(dead_code)] // Classic always plays into the mix.
-    pub fn set_apart(&self, on: bool) {
-        self.apart.store(on, Relaxed);
-    }
     /// `rate` is the output device's.
     pub(crate) fn pair(rate: u32) -> (Self, Reader) {
         let (tx, rx) = RingBuffer::new(512);
         let reset = Arc::new(AtomicBool::new(false));
-        let apart = Arc::new(AtomicBool::new(false));
         let (chain, chains) = RingBuffer::new(4);
         let (used, freed) = RingBuffer::new(8);
         let (player, players) = RingBuffer::new(4);
@@ -672,8 +659,8 @@ impl Cue {
                 knobs: Default::default(),
                 level: level.clone(),
                 reset: reset.clone(),
-                apart: apart.clone(),
                 stream: None,
+                plug: None,
                 failed: Default::default(),
             },
             Reader {
@@ -687,7 +674,6 @@ impl Cue {
                 effects: None,
                 wait: 0,
                 reset,
-                apart,
                 bank: Bank::new(rate),
             },
         )
@@ -769,8 +755,23 @@ impl Cue {
         self.reset.store(true, Relaxed);
     }
     pub fn failed(&self) -> bool {
-        self.failed.load(Relaxed)
+        let lost = |p: &(io::rig::Plug, Arc<Stats>)| p.1.failed.load(Relaxed);
+        self.failed.load(Relaxed) || self.plug.as_ref().is_some_and(lost)
     }
+    /// Play on a shared device, where its cue is heard.
+    #[allow(dead_code)] // Classic opens a stream of its own.
+    pub fn through(rig: &io::Rig) -> Result<Self> {
+        let (mut cue, keys) = Self::pair(rig.output()?.rate);
+        // Nothing comes out of the queue, only the keys are heard.
+        let (_, rx) = RingBuffer::new(1);
+        let mut speaker = Speaker::new(rx, Default::default(), 1);
+        speaker.keys = Some(keys);
+        let stats = speaker.stats.clone();
+        let plug = rig.play(speaker, vec![io::Feed::Cue], false, vec![])?;
+        cue.plug = Some((plug, stats));
+        Ok(cue)
+    }
+    #[allow(dead_code)] // The Studio shares one device.
     pub fn open(config: &AudioConfig) -> Result<Self> {
         let (d, c, fmt) = device(false, config)?;
         let (mut cue, keys) = Self::pair(c.sample_rate.0);
@@ -778,7 +779,6 @@ impl Cue {
             d: &Device,
             c: &StreamConfig,
             mut keys: Reader,
-            pair: Option<usize>,
             failed: Arc<AtomicBool>,
         ) -> Result<Stream> {
             let channels = c.channels as usize;
@@ -786,11 +786,10 @@ impl Cue {
                 c,
                 move |data: &mut [T], _| {
                     keys.drain();
-                    let at = pair.filter(|_| keys.apart()).unwrap_or(0);
                     for frame in data.chunks_exact_mut(channels) {
                         let sound = keys.frame();
                         frame.fill(T::from_sample(0f32));
-                        for (y, x) in frame[at..].iter_mut().zip(sound) {
+                        for (y, x) in frame.iter_mut().zip(sound) {
                             *y = T::from_sample(x.clamp(-1., 1.));
                         }
                     }
@@ -800,11 +799,10 @@ impl Cue {
             )?)
         }
         let fail = cue.failed.clone();
-        let pair = phones::pair(config, c.channels);
         let stream = match fmt {
-            SampleFormat::F32 => build::<f32>(&d, &c, keys, pair, fail),
-            SampleFormat::I16 => build::<i16>(&d, &c, keys, pair, fail),
-            _ => build::<i32>(&d, &c, keys, pair, fail),
+            SampleFormat::F32 => build::<f32>(&d, &c, keys, fail),
+            SampleFormat::I16 => build::<i16>(&d, &c, keys, fail),
+            _ => build::<i32>(&d, &c, keys, fail),
         }?;
         stream.play()?;
         cue.stream = Some(stream);

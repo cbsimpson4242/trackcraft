@@ -178,8 +178,11 @@ fn devices(d: &mut Dice, count: usize) -> Result<sound::Patch> {
         enabled: true,
         ..Default::default()
     };
+    // Hardware is silent here, and has projects of its own in `io::tests`.
+    let mut kinds = sound::Kind::ALL.to_vec();
+    kinds.retain(|k| !io::bay::hardware(*k));
     for _ in 0..count {
-        let mut m = sound::Module::new(d.pick(&sound::Kind::ALL));
+        let mut m = sound::Module::new(d.pick(&kinds));
         if d.one(2) {
             sound::presets::apply(&mut m, d.of(20));
         }

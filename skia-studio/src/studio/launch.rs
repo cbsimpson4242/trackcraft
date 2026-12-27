@@ -706,8 +706,7 @@ impl Studio {
             desk.push(out);
             return Ok(play);
         }
-        Playback::rolling(s, at, cycle, &self.panel.io, opening, roll)
-            .context("Check the audio output")
+        Playback::on(&self.rig(), s, at, cycle, opening, roll).context("Check the audio output")
     }
     fn player(&self) -> Result<&Playback> {
         self.play.as_ref().context("Start the transport first")

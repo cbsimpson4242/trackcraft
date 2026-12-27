@@ -1,0 +1,933 @@
+area: Sound devices
+order: 50
+
+# shared.device
+= Mix: How much of the processed sound you hear. At the bottom only the untouched signal passes, at the top only the processed one.
+= Output: Level after the device. Use it to bring the result back to the loudness it had, so that you compare the sound and not the volume.
+= Oversample: Runs the distortion at a multiple of the normal rate. More of it removes harsh tones that do not belong to the note, and costs more processor time.
+= Phase: How the filters of the oversampling treat time. Minimum adds no delay. Linear keeps all frequencies in step and adds a delay, which the program makes up for.
+= Knee: How gradually the device sets in around the threshold. At zero it starts at once; a wide knee begins gently before the threshold is reached.
+= Detector: What the device takes for loudness. Peak follows the highest points of the wave, RMS an average that is closer to what the ear hears.
+= RMS window: How long the average of the RMS detector reaches back. Short follows every beat, long follows the phrase. It does nothing while the detector is set to Peak.
+= Link: How far both sides share one gain. Fully linked, the stereo picture stands still; at zero each side is treated for itself.
+= SC low cut: Takes bass out of what the detector hears, not out of the sound. Raise it so that a bass drum does not set off the whole mix.
+= SC high cut: Takes treble out of what the detector hears, not out of the sound.
+= Key: Whose level the detector follows: this signal, or the sidechain input that the channel receives from another track.
+= SC listen: Plays what the detector hears, with its filters, instead of the sound. Use it to set the filters, then switch it off.
+= Look-ahead: Lets the device see a peak before it arrives, so a fast attack stays clean. It delays the signal by this time, which the program makes up for.
+= Window: Length of the spectrum the device works on, in samples. A longer window separates tones better but smears hits and adds more delay, which the program makes up for.
+
+# shared.delay
+= Time: Time between the sound and its echo while Sync is off. A change glides like a tape speeding up or slowing down, so the pitch bends for a moment.
+= Sync: On, the echo keeps to the song's tempo and uses Length. Off, it uses Time.
+= Length: Distance of the echo in note values while Sync is on. It follows every tempo change of the song.
+= Feedback: How much of the echo goes round again. More gives more repeats; near the top they go on almost without end.
+= Low cut: Takes bass out of the echoes. It sits inside the loop, so each repeat is thinner than the last.
+= High cut: Takes treble out of the echoes. It sits inside the loop, so each repeat is darker than the last.
+= Diffusion: Smears each repeat a little more than the one before, until the echoes run together like a small reverb.
+= Mod depth: Lets the echo time sway slowly, which makes the echoes waver in pitch. The two sides sway a quarter turn apart.
+= Mod rate: Speed of the sway set by Mod depth.
+= Ducking: Turns the echoes down while the input is loud and lets them come up in the gaps. Good for keeping a voice clear.
+= Drive: Bends the echoes warmly inside the loop. It rounds loud repeats and never makes the loop run away.
+= Width: Spread of the echoes between the speakers. Zero puts them in the middle, over 100% pushes them further out.
+
+# device.Gain
+see: device.Tool, device.Stereo, device.Limiter
+Sets the level, the balance and the stereo width of the signal at this place in the chain. It adds no color of its own.
+Put it in front of a distortion or a compressor to decide how hard that is driven, or at the end of a chain to match levels.
+= Gain: Louder or quieter by this much.
+= Balance: Turns the opposite side down. To the right, the left side gets quieter; the right side is never made louder.
+= Width: Difference between the sides. Zero is mono, 100% leaves the sound as it is, more widens it.
+
+# device.Lowpass
+see: device.Ladder, device.FilterPair, device.EqPlus
+Lets everything below the cutoff pass and takes away what is above it, more the higher it lies. It makes a sound darker.
+Assign a modulator to the cutoff for a sweep, or lower it to push a part into the background.
+= Mix
+= Cutoff: Where the filter starts to take treble away. Lower is darker.
+= Q: Emphasis at the cutoff. Higher values let the tones around it stand out and ring.
+
+# device.Bandpass
+see: device.Lowpass, device.Highpass, device.Emphasis
+Keeps a region around the cutoff and takes away both bass and treble. It gives thin sounds, such as a voice on a small speaker.
+= Mix
+= Cutoff: Middle of the region that is kept.
+= Q: How narrow that region is. High values leave little more than one tone.
+
+# device.Highpass
+see: device.Lowpass, device.EqPlus, device.Isolator
+Takes away what lies below the cutoff. Use it to clear rumble and to make room for the bass of other tracks.
+= Mix
+= Cutoff: Below this the sound is taken away. Raise it until the part gets too thin, then go back a little.
+= Q: Emphasis right at the cutoff. The default is flat.
+
+# device.Drive
+see: device.Saturator, device.Folder, device.Amp
+A simple soft distortion. It raises the level into a curve that rounds the peaks, which adds overtones and makes the sound denser.
+= Mix
+= Drive: How hard the signal is pushed into the curve. A little warms, a lot distorts.
+= Output
+
+# device.Eq
+see: device.EqPlus, device.Tilt, device.Emphasis
+Three bands to shape the tone: a shelf for the bass, a bell in the middle and a shelf for the treble. Each does nothing while its gain is at zero.
+For more bands, cuts and separate sides use the equalizer with eight bands.
+= Mix
+= Low freq: Below this the bass shelf works.
+= Low gain: Raises or lowers the bass.
+= Low Q: Steepness of the bass shelf. Above the default it dips a little next to its edge.
+= Peak freq: Middle of the bell.
+= Peak gain: Raises or lowers the region around the bell's middle.
+= Peak Q: How narrow the bell is. Wide bells sound natural, narrow ones pick out one problem.
+= High freq: Above this the treble shelf works.
+= High gain: Raises or lowers the treble.
+= High Q: Steepness of the treble shelf.
+
+# device.Compressor
+see: device.CompPlus, device.Limiter, device.Transient
+Turns loud passages down, so the quiet ones can be brought up afterwards. It follows the peaks of the louder side and moves both sides together.
+Lower the threshold until the gain meter moves on the loud notes, then add make-up.
+= Mix
+= Threshold: Above this level the sound is turned down.
+= Ratio: How strongly. At 4:1 a peak four decibels over the threshold comes out one decibel over it.
+= Attack: How fast the device reacts to a peak. Slow lets the beginning of a note through.
+= Release: How fast it lets go again. Too fast sounds restless, too slow never recovers between notes.
+= Knee
+= Makeup: Raises the result to make up for what was taken away.
+
+# device.Reverb
+see: device.ReverbPlus, device.Convolver
+A light reverb: it puts the sound into a room. It listens in mono and answers in stereo.
+Set Size first, then turn Mix up until you miss the room when it is gone. For long halls or real rooms take one of the larger reverbs below.
+= Mix
+= Size: How large the room feels. It sets how long the sound goes on.
+= Damping: How fast the treble dies away in the tail. More sounds softer, like a room full of curtains.
+= Pre-delay: Pause between the sound and its reverb. A little keeps the words of a voice clear.
+= Width: Spread of the reverb. Zero is mono.
+
+# device.Limiter
+see: device.TruePeak, device.CompPlus
+Keeps the signal under a ceiling at all times. It reacts at once, without looking ahead, so very loud peaks lose some shape.
+It measures the samples only. For a finished mix use the true-peak limiter, which also guards what lies between them.
+= Ceiling: No sample gets louder than this.
+= Input: Pushes the signal against the ceiling. More makes the result louder and flatter.
+= Release: How fast the gain comes back after a peak.
+
+# device.Split
+see: device.BandSplit, device.FreqSplit, device.HarmonicSplit
+Sends the signal through several chains of devices next to each other and adds them up again. What each chain receives depends on the routing.
+Choose the routing on the card, then select a chain and add devices to it.
+- Parallel gives every chain the whole signal, turned down so that the sum of empty chains is the input.
+- Mid / side gives the first chain what both sides share and the second what differs.
+- Left / right gives each side a chain of its own.
+- Low / high divides the signal at the crossover.
+= Mix
+= Crossover: Where the low chain ends and the high chain begins. It only matters with the routing Low / high.
+
+# device.Chorus
+see: device.Flanger, device.Rotary, device.DelayPlus
+Adds up to four slightly delayed copies whose pitch wavers. One voice then sounds like several, and thin sounds become wide.
+= Mix
+= Rate: Speed of the wavering.
+= Depth: How far the copies waver in pitch.
+= Delay: Distance of the copies from the original. Short is close and hollow, long is loose.
+= Voices: Number of copies. A value between two numbers fades the last one in.
+= Stereo: How differently the copies move on the two sides.
+
+# device.Flanger
+see: device.Phaser, device.Chorus, device.Comb
+Mixes the sound with a copy that is only a few thousandths of a second late and moves. This cuts a row of notches that sweeps through the spectrum.
+= Mix
+= Rate: Speed of the sweep.
+= Depth: How far the sweep reaches.
+= Delay: Shortest distance of the copy. Shorter values put the notches higher.
+= Feedback: Sends the copy round again, which sharpens the effect. Below zero it turns the wave over and gives a hollow tone.
+= Stereo: Lets the right side sweep behind the left one, by a quarter turn at the most.
+
+# device.Phaser
+see: device.Flanger, device.Tremolo
+Turns the phase of the sound in several stages and mixes it with the original. This gives a few notches that wander up and down, softer than a flanger.
+= Mix
+= Rate: Speed of the movement while Sync is off.
+= Sync: On, one cycle lasts as long as Beats says and keeps to the song.
+= Beats: Length of one cycle in beats while Sync is on. It uses the nearest note value.
+= Centre: The middle the notches move around.
+= Depth: How far they move from it.
+= Stages: Number of phase stages. Two stages make one notch. Odd numbers count as the even number next to them.
+= Feedback: Sharpens the notches. Below zero other frequencies are raised.
+= Stereo: Lets the right side move behind the left one.
+
+# device.Tremolo
+see: device.Phaser, modulator.Lfo
+Moves the level up and down in a steady rhythm. Synced, the loudest point falls on the beat.
+= Mix
+= Rate: Speed while Sync is off.
+= Sync: On, one cycle lasts as long as Beats says and keeps to the song.
+= Beats: Length of one cycle in beats while Sync is on. It uses the nearest note value.
+= Depth: How far the level falls. At the top it falls to silence.
+= Shape: Bends the soft wave toward a square, so the sound is chopped rather than swelled.
+= Stereo: Moves the sides apart. At the top one side is loud while the other is quiet, so the sound wanders from side to side.
+
+# device.Echo
+see: device.DelayPlus, device.PingPong
+Repeats the sound after a set time, each time quieter. The simplest of the delays.
+Switch Sync on to hear the repeats in time, and take some bass out of them so that they do not cover the next note.
+= Mix
+= Time: Distance of the repeats while Sync is off. A change glides like tape.
+= Sync: On, the distance is set by Beats and keeps to the song.
+= Beats: Distance of the repeats in beats while Sync is on. A distance too long for the device is halved until it fits.
+= Feedback: How much of each repeat is sent round again.
+= Low cut: Takes bass out of the repeats, more with every round.
+= High cut: Takes treble out of the repeats, more with every round.
+= Ping-pong: Lets the repeats jump from side to side.
+
+# device.Stereo
+see: device.Tool, device.Places, device.Vector
+Shapes the stereo picture: the level of the middle and of the sides, the bass in mono, and the place of the whole.
+Watch the stereo view while you widen a sound, and check it in mono.
+= Mix
+= Mid: Level of what both sides share, such as a lead voice.
+= Side: Level of what differs between them, such as room and width.
+= Bass mono: Removes the difference between the sides below the crossover.
+= Crossover: Up to here Bass mono works.
+= Rotate: Turns the whole picture to one side without losing either channel.
+= Haas: Delays one side by a few thousandths of a second. Below zero the left side comes late, above zero the right. The ear hears the sound from the side that comes first.
+
+# device.Crusher
+see: device.Saturator, device.Drive
+Makes the sound rough by storing it with fewer steps and at a lower rate, as early samplers did.
+= Mix
+= Bits: Number of steps in the level, as a power of two. Few bits add a noise that follows the sound.
+= Rate: How often per second the wave is sampled. Low rates add bright tones that do not belong to the note.
+= Jitter: Makes the moments of sampling uneven, which turns the added tones into noise.
+= Output
+
+# device.RingMod
+see: device.FreqShift, device.Tremolo, device.PitchFollower
+Multiplies the sound with a sine wave. The result holds the sums and the differences of both, so tones turn into bells and metal.
+= Mix
+= Frequency: Pitch of the sine. Below about 20 Hz you hear it as a tremble.
+= AM: Lets the original through beside the result, up to a plain modulation of the level.
+= Stereo: Moves the sine on the right side away from the one on the left.
+
+# device.FreqShift
+see: device.Pitch, device.PitchPlus, device.RingMod
+Moves every frequency by the same number of hertz. Unlike a change of pitch this breaks the relation between the overtones, so a small shift beats and a large one sounds metallic.
+= Mix
+= Shift: How far the frequencies move, up or down.
+= Fine: The same in small steps. A shift of one hertz or less makes a slow, endless phasing against the dry sound.
+= Feedback: Sends the result round again, so it climbs or falls in steps.
+= Stereo: Turns the shift of the right side toward the opposite direction.
+
+# device.Pitch
+see: device.PitchPlus, device.FreqShift
+Moves the pitch up or down without changing the speed. It works with two short moving windows, has no delay to make up for, and sounds a little grainy.
+For cleaner results use the spectral pitch shifter.
+= Mix
+= Pitch: The interval in semitones.
+= Cents: Fine tuning in hundredths of a semitone. A few cents beside the dry sound thicken it.
+= Window: Length of the moving windows. Short follows rhythm, long suits low and held notes.
+= Feedback: Sends the shifted sound round again, so each round moves by the interval once more.
+
+# device.Gate
+see: device.Expander, device.Transient
+Closes when the sound falls below a threshold and opens when it returns. Use it to silence hum and spill between notes.
+= Mix
+= Threshold: Above this the gate opens.
+= Hysteresis: How far below the threshold the sound must fall before the gate closes. More stops it from fluttering.
+= Range: Level while the gate is closed. The bottom is close to silence.
+= Attack: How fast it opens.
+= Hold: How long it stays open after the sound has fallen.
+= Release: How fast it closes after that.
+
+# device.Transient
+see: device.TransientSplit, device.CompPlus
+Changes the beginning of notes and their tail, whatever their level. There is no threshold to set.
+= Mix
+= Attack: Raises or lowers the hit at the start of each note.
+= Sustain: Raises or lowers what follows it. Lower it to dry out a drum in a room.
+= Output
+
+# device.EqPlus
+see: device.Eq, device.Contour, device.Spectrum
+Eight bands, each with its own shape and side, over a live curve. A bell or shelf at zero gain changes nothing at all, down to the last bit.
+Drag a point in the curve to set frequency and gain. The number of a point is the number of its band.
+- Bell raises or lowers a region. Low shelf and High shelf do the same with everything below or above.
+- Low cut and High cut take away what lies outside, as steep as Slope says.
+- Notch removes a narrow place. Band-pass keeps only a region.
+= Mix
+= Output
+= Auto gain: Makes up for the change in loudness that the curve causes, worked out for a signal with equal power in every octave.
+= Scale: Multiplies the gain of all bands. Zero is flat, 200% doubles every gain. Cuts, notches and band-passes do not change.
+= # Type: Shape of this band. Off takes it out.
+= # Freq: Place of this band in the spectrum.
+= # Gain: How much this band raises or lowers its region. Cuts, notches and band-passes do not use it.
+= # Q: Narrowness of the band. High values reach fewer neighbors. In a cut it raises the corner.
+= # Slope: Steepness of a low cut or high cut, in decibels per octave. Other shapes do not use it.
+= # Channel: What the band works on: both sides, one side, the middle they share, or the difference between them.
+
+# device.CompPlus
+see: device.Compressor, device.Multiband, device.UpDown
+The full compressor: five characters, a filtered detector, a sidechain input and look-ahead. It turns loud passages down and shows how much on its page.
+Set the threshold and the ratio first, then the attack and release by ear. To duck a pad under a bass drum, set Key to Sidechain and send the drum to this channel's sidechain.
+- Clean follows the settings exactly.
+- Punch lets the first moment of each peak through.
+- Opto lets go more slowly the longer it has been working.
+- Glue has a quick part on top of a slow one, which suits a whole mix.
+- Smooth goes through two stages, so its movement is never sudden.
+= Mix
+= Threshold: Above this level the compressor starts to work.
+= Ratio: How strongly it works above the threshold. The top is close to a limiter.
+= Knee
+= Attack: Time the gain needs to come down.
+= Release: Time the gain needs to come back.
+= Make-up: Level added after the compression.
+= Auto make-up: Adds half of what a signal at full scale would lose, on top of Make-up.
+= Character: How the gain moves between the attack and release you have set.
+= Range: The most the gain may come down. A small range keeps a hard setting in check.
+= Detector
+= RMS window
+= Link
+= SC low cut
+= SC high cut
+= Key
+= SC listen
+= Look-ahead
+
+# device.Multiband
+see: device.CompPlus, device.Isolator, device.UpDown
+Divides the sound into three or four bands and compresses each for itself. A loud bass then no longer pulls the treble down.
+Solo a band with its state to hear it alone while you set it. All bands on Bypass give the input back.
+= Mix
+= Bands: How many bands there are. With three, the settings of the fourth band and of the third crossover rest.
+= Phase: How the bands are divided. Minimum adds no delay and turns the phase a little. Linear leaves the phase alone and adds a delay, which the program makes up for.
+= Cross #: Border between a band and the one above it. The borders keep at least a third of an octave apart.
+= Knee
+= Link
+= Output
+= # Threshold: Above this level the band is turned down.
+= # Ratio: How strongly the band is turned down.
+= # Attack: How fast the band reacts. Low bands need more time than high ones.
+= # Release: How fast the band lets go again.
+= # Gain: Level of the band after its compression.
+= # State: On works, Solo plays only the bands set to it, Mute silences the band, and Bypass lets it pass without compression or gain.
+
+# device.DeEsser
+see: device.CompPlus, device.Multiband
+Turns down sharp S sounds. It listens only to the treble and acts when that gets too loud.
+Switch SC listen on and move the frequency until you hear mostly the hiss. Then lower the threshold until the meter moves on every S.
+= Mix
+= Frequency: Above this the device listens, and in the mode Split also acts.
+= Threshold: Loudness of the treble at which it starts to act.
+= Range: The most it may turn down.
+= Attack: How fast it reacts to an S.
+= Release: How fast it lets go after one.
+= Mode: Split turns only the treble down. Wide turns the whole sound down for that moment.
+= Relative: Compares the treble with the loudness of the whole sound instead of a fixed level, so quiet and loud passages are treated alike.
+= Link
+= SC listen
+= Look-ahead
+
+# device.UpDown
+see: device.CompPlus, device.Expander
+Works in both directions: loud passages are turned down and quiet ones are brought up. It makes a sound dense without flattening the peaks.
+= Mix
+= Down thresh: Whatever is louder than this is turned down.
+= Down ratio: How strongly loud passages are turned down.
+= Up thresh: Below this level the sound is raised.
+= Up ratio: How strongly quiet passages are raised.
+= Up range: The most they may be raised.
+= Floor: Below this level nothing is raised any more, so that noise stays where it is.
+= Knee
+= Attack: How fast the gain comes down.
+= Release: How fast the gain goes up.
+= Output
+= Detector
+= RMS window
+= Link
+= SC low cut
+= SC high cut
+= Key
+= SC listen
+= Look-ahead
+
+# device.Expander
+see: device.Gate, device.UpDown
+Makes quiet passages quieter. It is a gentle gate: the further the sound falls below the threshold, the more it is turned down.
+= Mix
+= Threshold: Below this level the sound is turned down.
+= Ratio: How strongly. High values work like a gate.
+= Range: The most it may be turned down.
+= Knee
+= Attack: How fast the sound comes back when it rises again.
+= Hold: How long the device waits before it turns down.
+= Release: How fast it turns down after that.
+= Output
+= Detector
+= RMS window
+= Link
+= SC low cut
+= SC high cut
+= Key
+= SC listen
+= Look-ahead
+
+# device.TruePeak
+see: device.Limiter, device.CompPlus, page.mixer
+The last device of a finished mix. It keeps the wave under the ceiling, also between the samples, where the peaks of a converter arise.
+Put it at the end of the main bus and raise the input until the mix is as loud as you want. If it starts to pump or crackle, go back.
+= Ceiling: The highest peak that leaves the device. One decibel below zero leaves room for later compression of the file.
+= Input: Pushes the signal against the ceiling.
+= Release: How fast the gain comes back after a peak.
+= Shape: Smooth keeps to the release you set. Fast lets go in about a third of that time. Automatic lets go quickly after single peaks and slowly after long loud passages.
+= Link
+= Look-ahead: How early the device sees a peak. Longer sounds cleaner. The delay it adds is made up for.
+
+# device.ReverbPlus
+see: device.Convolver, device.Reverb
+A full reverb with early reflections and a dense, slowly moving tail. The decay time holds at any size.
+Set the decay first, then the size, then balance Early and Tail. Longer pre-delay keeps the source in front.
+= Mix
+= Pre-delay: Pause between the sound and its first reflection.
+= Size: Distance between the walls. It changes the color and the density, not the length. A change glides.
+= Decay: Time until the tail has died away by 60 decibels.
+= Damping: How much faster the treble dies away than the middle.
+= Damp freq: Above this Damping works.
+= Bass decay: Length of the bass tail compared with the middle.
+= Diffusion: How much the sound is smeared before it enters the room. Little leaves single echoes, much gives a smooth start.
+= Early: Level of the first reflections, which tell the ear how near the walls are.
+= Tail: Level of the reverb that follows them.
+= Mod depth: Lets the room move a little, so that the tail does not ring on one note.
+= Mod rate: Speed of that movement.
+= Width: Spread of the reverb. Zero is mono, over 100% is wider than natural.
+= Low cut: Keeps bass out of the reverb.
+= High cut: Keeps treble out of the reverb.
+= Freeze: Holds the sound in the room without end and lets nothing new in. Switch it off to let it die away.
+
+# device.Convolver
+see: device.ReverbPlus, device.Reverb, page.files
+Puts the sound into a recorded or calculated space, given as an impulse: the answer of a room to one click. Eight impulses are built in, and you can load your own.
+Choose File as the impulse and load a sound file on the device's page. The recording is then stored with the sound, so the project needs no extra file.
+= Mix
+= Impulse: The space. The built-in ones are calculated by the program; File is the one you have loaded.
+= Start: Cuts the beginning of the impulse away.
+= End: Cuts the end away.
+= Stretch: Makes the impulse longer and lower or shorter and higher, like tape.
+= Reverse: Plays the impulse backwards, so the reverb swells before it stops.
+= Fade: Lets the impulse fade out toward its end. More makes the space shorter and drier.
+= Pre-delay: Pause between the sound and the reverb.
+= Width: Spread of the reverb. Zero is mono.
+= Low cut: Takes bass out of the reverb.
+= High cut: Takes treble out of the reverb.
+= Gain: Level of the reverb alone. Every impulse is first brought to the same loudness.
+
+# device.DelayPlus
+share: delay
+see: device.DualDelay, device.PingPong, device.FourTap
+An echo that keeps to the tempo and may last several bars. The tone, sway and warmth of the repeats are set inside the loop, so they build up.
+= Mix
+= Time
+= Sync
+= Length
+= Feedback
+= Low cut
+= High cut
+= Diffusion
+= Mod depth
+= Mod rate
+= Ducking
+= Drive
+= Width
+
+# device.DualDelay
+share: delay
+see: device.DelayPlus, device.PingPong
+Two delays in one: each side has its own time and its own feedback. Different note values on both sides give rhythms that one delay cannot play.
+= Mix
+= Sync: On, both sides keep to the tempo and use their lengths. Off, they use their times.
+= L time: Echo time of the left side while Sync is off.
+= L length: Echo time of the left side in note values while Sync is on.
+= L feedback: How much of the left echo goes round again.
+= R time: Echo time of the right side while Sync is off.
+= R length: Echo time of the right side in note values while Sync is on.
+= R feedback: How much of the right echo goes round again.
+= Crossfeed: Sends the repeats of one side into the other. At the top they change sides on every round.
+= Low cut
+= High cut
+= Diffusion
+= Mod depth
+= Mod rate
+= Ducking
+= Drive
+= Width
+
+# device.PingPong
+share: delay
+see: device.DelayPlus, device.DualDelay
+An echo that jumps from one side to the other with every repeat. The input is taken in mono and enters on one side.
+= Mix
+= Time
+= Sync
+= Length
+= Feedback
+= First side: The side on which the first repeat is heard.
+= Low cut
+= High cut
+= Diffusion
+= Mod depth
+= Mod rate
+= Ducking
+= Drive
+= Width
+
+# device.FourTap
+share: delay
+see: device.DelayPlus, device.Resonator
+Four echoes from one tape, each with its own time, level and place. Together they play a short rhythm, and the fourth one feeds the tape again.
+Set the four lengths to a pattern first, then place the taps between the speakers.
+= Mix
+= Sync: On, the taps keep to the tempo and use their lengths. Off, they use their times.
+= Feedback: How much of the fourth tap goes back into the tape, so that the whole pattern repeats.
+= # Time: Time of this tap after the sound, while Sync is off.
+= # Length: Time of this tap in note values, while Sync is on.
+= # Level: Loudness of this tap. The bottom silences it.
+= # Pan: Place of this tap, from left at the bottom to right at the top.
+= Low cut
+= High cut
+= Diffusion
+= Mod depth
+= Mod rate
+= Ducking
+= Drive
+= Width
+
+# device.Resonator
+see: device.Comb, device.Vocoder
+Six tuned resonators that ring when a sound hits them, like the strings of a piano with the pedal down. Drums turn into chords.
+Set the six pitches to a chord, or let the resonators follow the notes of the track.
+= Mix
+= Root: The note the pitches count from.
+= Key track: Off keeps the root. Last note uses the latest note of the track as root. Chord shares the held notes of the track between the resonators, an octave higher when there are more resonators than notes.
+= Model: String rings with all overtones, Pipe only with the odd ones, and Bell with one tone each.
+= Decay: How long a resonator rings.
+= Damping: How much sooner the overtones die away. Bells do not use it.
+= Spread: Fans the resonators out between the speakers.
+= Output
+= # Pitch: Distance of this resonator from the root.
+= # Level: Loudness of this resonator. The bottom switches it off.
+
+# device.Saturator
+see: device.Drive, device.Folder, device.Amp
+Bends the wave along one of six curves. A little adds warmth and density, a lot distorts. Its page draws the curve.
+- Soft and Warm round the peaks evenly.
+- Tube gives way sooner on one side of the wave, Tape comes in late and firm.
+- Hard cuts the peaks off, and Diode goes on growing slowly instead of stopping.
+= Mix
+= Drive: Level into the curve.
+= Curve: Shape the wave is bent along.
+= Bias: Moves the wave off the middle of the curve, so both halves bend differently. This adds even overtones.
+= Tone: Tilts the result toward bass or toward treble.
+= Output
+= Oversample
+= Phase
+
+# device.Folder
+see: device.Saturator, device.RingMod
+Folds the wave back whenever it gets too high instead of cutting it off. The more it folds, the more overtones appear. Pure tones gain the most from it.
+= Mix
+= Fold: How often the wave is folded.
+= Shape: Triangle folds with sharp corners, Sine with round ones, and Circuit makes the outer folds smaller.
+= Symmetry: Moves the wave off the middle, so it folds more on one side. This adds even overtones.
+= High cut: Takes treble out of the result.
+= Output
+= Oversample
+= Phase
+
+# device.Amp
+see: device.Saturator, device.Rotary, device.Convolver
+A guitar or bass amplifier with a speaker cabinet in front of a microphone. Two distorting stages, a tone section and a supply that sags under load work one after the other.
+Choose the model and the cabinet first. Use Tight to keep low notes clear when the gain is high.
+= Mix
+= Gain: How hard the first stage is driven.
+= Model: Clean stays open, Crunch breaks up when you play hard, Lead distorts all the time, and Bass keeps the low end firm.
+= Tight: Takes bass away before the distortion.
+= Pre mid: Raises or lowers the middle before the distortion, which changes how it breaks up.
+= Bass: Bass after the distortion.
+= Middle: Middle after the distortion.
+= Treble: Treble after the distortion.
+= Presence: Upper middle after the distortion, where the attack of the strings lies.
+= Sag: Lets loud notes pull the supply down, so they squash and then bloom.
+= Cabinet: The speaker box. Off gives the plain amplifier; the last one sounds like a small radio.
+= Mic: Place of the microphone: bright in the middle of the cone, dull toward its edge. It has no effect without a cabinet.
+= Output
+= Oversample
+= Phase
+
+# device.Rotary
+see: device.Chorus, device.Tremolo, device.Amp
+A cabinet with a turning horn for the treble and a turning drum for the bass, heard by two microphones. Organs and guitars wave in pitch, level and tone at once.
+Switch Speed between Slow and Fast while you play. The parts take their time to speed up, the drum longer than the horn.
+= Mix
+= Speed: Brake lets both parts come to rest, Slow and Fast run at the two rates below.
+= Slow rate: Turns per second at slow speed.
+= Fast rate: Turns per second at fast speed.
+= Inertia: Time the parts need to reach a new speed.
+= Horn: Level of the treble horn.
+= Drum: Level of the bass drum.
+= Crossover: Divides the sound between drum and horn.
+= Doppler: How much the pitch waves as the mouths come nearer and go away.
+= Tremble: How much the level and the brightness wave.
+= Mic angle: Distance between the two microphones. Zero puts them in one place, which gives mono.
+= Drive: Distortion in front of the speakers.
+= Output
+
+# device.Vocoder
+see: device.Resonator, device.PitchFollower
+Lets an instrument speak. It measures how loud the input is in each of its bands and gives the same shape to a carrier sound.
+Put it on a voice. Choose a built-in carrier and the notes it plays, or take another track as carrier through the sidechain.
+= Mix
+= Bands: Number of bands. Few sound like a robot, many make the words clear.
+= Carrier: The sound that speaks: a saw wave, a pulse, noise, or the sidechain input.
+= Note: Pitch of the built-in carrier while Key track is off or no note is known.
+= Key track: Lets the carrier follow the latest note of the track, or all held notes as a chord.
+= Attack: How fast a band opens.
+= Release: How fast a band closes. Long values blur the words.
+= Formant: Moves the shape of the voice up or down without changing the pitch. Up sounds smaller, down larger.
+= Bandwidth: Width of each band. Narrow bands ring, wide ones overlap.
+= Unvoiced: Puts noise in place of the carrier during S and T sounds, so words stay clear.
+= Lowest: Middle of the lowest band.
+= Highest: Middle of the highest band.
+= Output
+
+# device.Freeze
+see: device.ReverbPlus, device.PitchPlus
+Holds the spectrum of a moment for as long as you like, or blurs one moment into the next. Notes turn into pads.
+Switch Freeze on while the sound you want is playing.
+= Mix
+= Freeze: On, the present spectrum is held and the input is ignored.
+= Blur: How slowly the spectrum follows the input while it is not frozen.
+= Smear: Spreads each tone over its neighbors, up to a cloud of noise.
+= Scatter: Makes the phases wander, so that a held sound shimmers and does not buzz.
+= Output
+= Window
+
+# device.PitchPlus
+see: device.Pitch, device.FreqShift
+Moves the pitch in the spectrum, tone by tone. It sounds clean on chords and voices, and adds a delay that the program makes up for.
+= Mix
+= Pitch: The interval in semitones.
+= Cents: Fine tuning in hundredths of a semitone.
+= Formants: Keeps the character of a voice in place while its pitch moves. At zero the voice grows or shrinks with the pitch.
+= Transients: How readily a sudden hit is passed on with its original timing, which keeps drums sharp.
+= Window
+
+# device.Tool
+see: device.Gain, device.Stereo, device.Vector
+Small repairs in one place: gain, polarity, width, balance, mono bass, a filter against a constant offset, and a swap of the sides. At its defaults it returns the input exactly.
+= Gain: Louder or quieter by this much.
+= Invert L: Turns the wave of the left side upside down.
+= Invert R: Turns the wave of the right side upside down. Try it when two microphones of one source sound thin together.
+= Width: Difference between the sides. Zero is mono, 100% leaves it alone.
+= Balance: Turns the opposite side down.
+= Mono below: Bass below this has no difference between the sides. The bottom switches it off.
+= DC block: Removes a constant offset, which wastes room and can click at edits.
+= Swap: Exchanges left and right.
+
+# device.Tone
+see: device.Spectrum, device.Scope, device.Tuner
+Makes a test signal instead of the track's sound. Use it to check speakers, levels and connections.
+Turn your speakers down first. The device sounds as long as it is switched on.
+= Level: Loudness of the test signal.
+= Signal: The kind of signal. White noise has equal power at every frequency and Pink in every octave. Sweep climbs through the whole range in ten seconds.
+= Frequency: Pitch of the signal. The noises and the sweep do not use it.
+= Side: The side the signal is heard on.
+= Through: Lets the track's own sound pass beside the signal.
+
+# device.Scope
+see: device.Spectrum, device.Vector
+Draws the wave as it passes. The sound itself is not changed.
+Use it to see clipping, a wave that sits off center, or how a low note and a bass drum meet. Its place in the chain decides what it sees.
+= Time: Length of the wave shown from edge to edge.
+= Zoom: Makes the wave taller in the picture. The sound stays as it is.
+= Trigger: Lets the picture start where the wave crosses the level upwards or downwards, so it stands still. Free just runs.
+= Level: The level the trigger waits for.
+= View: What is drawn: both sides over each other, one side, the middle or the difference.
+= Hold: Stops the picture so that you can look at it.
+
+# device.Spectrum
+see: device.EqPlus, device.Vector, device.Scope
+Shows how loud each frequency is. The sound itself is not changed.
+Put it at the end of a chain to find a booming note or a harsh spot, then treat that spot with an equalizer in front of it.
+= Range: How far down the picture reaches.
+= Average: How long the picture takes to follow the sound. Long values show the balance of a whole mix.
+= Tilt: Raises the treble in the picture by this much per octave, so that a balanced mix looks level.
+= Peak hold: Leaves a line at the highest value of each frequency.
+= View: Which signals are drawn: the two sides, middle and difference, or the sum.
+= Window: Fineness of the picture. Longer windows tell low tones apart and react more slowly.
+= Hold: Stops the picture.
+
+# device.Vector
+see: device.Stereo, device.Tool, device.Scope
+Shows the stereo picture as a figure. An upright line is mono, a round cloud is wide, and a flat one means the sides cancel in mono. The sound itself is not changed.
+= Zoom: Makes the figure larger.
+= Memory: How much of the last moment is drawn at once.
+= Style: Draws the figure as dots or as one line.
+= Average: Time over which the meter of how alike the sides are is averaged.
+= Hold: Stops the picture.
+
+# device.Tuner
+see: device.PitchFollower, device.Pitch
+Shows which note a single voice plays and how many cents it is off. Play one string or one note at a time.
+= Reference: Pitch of the A above middle C.
+= Mute: Silences the track while you tune.
+= Listen to: The side the tuner hears.
+= Response: Fast shows a new note at once. Steady looks at a longer stretch and is more exact.
+= Lowest: Lowest pitch the tuner looks for. Raise it if it shows notes an octave too low.
+
+# device.Isolator
+see: device.BandSplit, device.EqPlus, device.Multiband
+Three bands with a level each and a switch to take a band out completely. Made for the hands: drop the bass, bring it back on the one.
+With all levels at zero the bands add up to the input again.
+= Low: Level of the bass. The bottom is silence.
+= Mid: Level of the middle. The bottom is silence.
+= High: Level of the treble. The bottom is silence.
+= Kill low: Silences the bass while it is on. The level stays where it was.
+= Kill mid: Silences the middle while it is on.
+= Kill high: Silences the treble while it is on.
+= Low cross: Border between bass and middle.
+= High cross: Border between middle and treble. It stays at least a third of an octave above the other.
+= Slope: How sharply the bands are divided, per octave.
+= Phase: Minimum adds no delay. Linear keeps all frequencies in step and adds a delay, which the program makes up for. The slope then has no effect.
+= Output
+
+# device.Tilt
+see: device.Eq, device.EqPlus
+Tips the whole spectrum about one point, like a balance: more treble means less bass by the same amount. One move makes a sound brighter or darker.
+= Mix
+= Tilt: Above zero raises the treble and lowers the bass, below zero the other way round.
+= Pivot: The frequency that keeps its level.
+= Slope: How suddenly the balance turns over at the pivot.
+= Output
+
+# device.Emphasis
+see: device.EqPlus, device.Bandpass
+Raises or lowers one region of the spectrum. Its width is given in octaves, and you can listen to the region alone.
+Switch Listen on, move the frequency until you have found the place, switch it off and set the gain.
+= Mix
+= Frequency: Middle of the region.
+= Gain: How much the region is raised or lowered.
+= Octaves: Width of the region.
+= Listen: Plays only the region.
+= Output
+
+# device.Nudge
+see: device.Tool, page.arranger
+Moves the sound earlier or later by a very small or a musical amount. Use it to line up two microphones or to push a part ahead of the beat.
+To play earlier, the device lets the program read the track ahead. How far it can go is set by Look-ahead.
+= Move by: Which of the three amounts below is used.
+= Time: Shift in milliseconds. Below zero is earlier.
+= Samples: Shift in samples, for exact alignment.
+= Beats: Shift in beats. It follows the tempo.
+= Side: Moves both sides or only one of them.
+= Look-ahead: The furthest the sound can be moved earlier.
+
+# device.Places
+see: device.Stereo, device.Gain
+Gives the left and the right side of a stereo sound a place each. Bring them closer together, put both to one side, or exchange them.
+= Left to: Place of the left side.
+= Right to: Place of the right side.
+= Width: Difference between the sides before they are placed.
+= Mid to side: Below zero takes the difference away, above zero takes the shared middle away.
+= Mono below: Bass below this has no difference between the sides. The bottom switches it off.
+= Centre: Level of a side placed in the middle, compared with one at the edge.
+= Output
+
+# device.PitchFollower
+see: device.Tuner, device.Vocoder, modulator.Pitches
+An oscillator that sings along with a single voice. It finds the pitch of the input and plays a wave at that pitch or at an interval from it.
+It needs one note at a time. Narrow the range from Lowest to Highest to what is played, and mistakes become rare.
+= Mix
+= Shape: The wave it plays.
+= Octave: Moves the oscillator by whole octaves.
+= Interval: Moves it by semitones.
+= Cents: Fine tuning. A few cents beside the voice thicken it.
+= Glide: Time it takes to reach a new pitch.
+= Tracking: Fast reacts sooner, Careful hears low notes better. If the lowest pitch needs it, the device looks longer by itself.
+= Lowest: Lowest pitch it looks for.
+= Highest: Highest pitch it looks for.
+= Combine: Add gives the oscillator by itself, to be mixed with the voice. Ring mod multiplies both.
+= Follow level: How far the oscillator takes over the loudness of the voice. At zero it plays at one level.
+= Attack: How fast its loudness rises with the voice.
+= Release: How fast its loudness falls with the voice.
+= Gate: Below this level the oscillator is silent.
+= Output
+
+# device.FilterPair
+see: device.Ladder, device.Comb, device.EqPlus
+Two filters, one after the other or side by side. Each has its own type, and both can move with the loudness of a signal, with a slow wave and with the notes of the track.
+= Mix
+= Parallel: At zero the first filter feeds the second. At the top both hear the input and are added.
+= Move both: Moves both cutoffs together, in octaves.
+= # Type: Shape of this filter. Off lets the sound pass.
+= # Cutoff: Frequency this filter works at. For a comb it is the pitch of its first tooth.
+= # Resonance: How much this filter lifts what lies at its cutoff.
+= # Drive: Distortion in front of this filter.
+= # Key track: How far the cutoff follows the latest note of the track. At the top it moves by an octave when the note does.
+= # Envelope: How many octaves the loudness moves the cutoff, up or down.
+= # LFO: How many octaves the slow wave moves it to either side.
+= Attack: How fast the loudness is followed upwards.
+= Release: How fast it is followed downwards.
+= Envelope of: Whose loudness moves the cutoffs: this signal or the sidechain input.
+= LFO rate: Speed of the slow wave while its sync is off.
+= LFO sync: Lets the wave keep to the song and use LFO beats.
+= LFO beats: Length of one cycle in beats while the sync is on.
+= LFO stereo: Moves the wave of the right side away from the left, up to the opposite.
+= Output
+
+# device.Ladder
+see: device.FilterPair, device.Lowpass, module.Ladder
+A resonant filter of four stages in a loop, as in classic synthesizers. It darkens a sound smoothly and sings when the resonance is high.
+Drive pushes the stages into a soft distortion. The cutoff can move with the loudness, a slow wave and the notes of the track.
+= Mix
+= Cutoff: Where the filter starts to work.
+= Resonance: Emphasis at the cutoff. Close to the top it whistles.
+= Drive: Level into the filter, which also makes it warmer.
+= Mode: What passes: the lows, steep or gentle, a band, or the highs.
+= Key track: How far the cutoff follows the latest note of the track.
+= Envelope: How many octaves a loud passage opens the filter, or closes it below zero.
+= LFO: How many octaves the filter sways up and down with the wave.
+= Attack: How fast the loudness is followed upwards.
+= Release: How fast it is followed downwards.
+= Envelope of: Whose loudness moves the cutoff: this signal or the sidechain input.
+= LFO rate: Speed of the slow wave while its sync is off.
+= LFO sync: Lets the wave keep to the song and use LFO beats.
+= LFO beats: Length of one cycle in beats while the sync is on.
+= LFO stereo: Moves the wave of the right side away from the left.
+= Output
+
+# device.Comb
+see: device.Resonator, device.Flanger, module.Comb
+A very short echo tuned to a pitch. It raises a whole row of overtones, so noise and drums take on a note.
+= Mix
+= Tune by: What sets the pitch: a frequency, a fixed note, or the notes of the track.
+= Frequency: Pitch while Tune by is set to Frequency.
+= Note: Pitch while Tune by is set to Note, and until the first note is played with Played keys.
+= Cents: Fine tuning in hundredths of a semitone.
+= Feedback: How strongly and how long it rings. Below zero the wave turns over, which sounds an octave lower and hollow.
+= Feed-forward: Adds the delayed sound once more after the loop, which cuts or raises the teeth without ringing.
+= Damping: How much sooner the high overtones die away.
+= Stereo: Tunes the two sides apart, in cents.
+= Output
+
+# device.Contour
+see: device.EqPlus, device.Spectrum
+A curve you draw over the spectrum, with 32 points from 20 Hz to 20 kHz. There are two curves, and a morph between them.
+Drag across the picture to draw. The bottom of the picture is silence, so you can also cut holes.
+= Mix
+= Morph: Goes from the first curve to the second.
+= Smooth: Rounds the curve. At zero it has steps.
+= Tilt: Adds a slope of this much per octave around 1 kHz.
+= Amount: Multiplies the whole curve. Zero is flat.
+= Output
+= Window
+= # Point #: Gain of one point of the curve. The first four groups of eight belong to the first curve, the last four to the second.
+
+# device.BandSplit
+see: device.Isolator, device.FreqSplit, device.Split
+Divides the sound into bass, middle and treble, each with a chain of its own. Empty chains add up to the input.
+Select a chain on the device's page and add devices to it, for example a distortion only for the middle.
+= Low cross: Border between the low and the middle chain.
+= High cross: Border between the middle and the high chain. It stays at least a third of an octave above the other.
+= Slope: How sharply the bands are divided, per octave.
+= Phase: Minimum adds no delay and turns the phase a little. Linear keeps it and adds a delay, which the program makes up for. The slope then has no effect.
+
+# device.FreqSplit
+see: device.BandSplit, device.HarmonicSplit
+Divides the spectrum into four bands with a chain each. It works on short spectra, so the bands can be cut far more sharply than with filters.
+= Mix
+= Cross #: Border between this band and the next. A border never falls below the one before it.
+= Slope: Width of the passage from one band to the next, in octaves. Small values cut sharply.
+= Window
+
+# device.HarmonicSplit
+see: device.TransientSplit, device.FreqSplit, device.PitchFollower
+Separates the overtones of one note from everything else, with a chain for each. It looks for the pitch itself, so it wants a single voice.
+= Mix
+= Lowest: Lowest pitch it looks for.
+= Highest: Highest pitch it looks for.
+= Width: How much around each overtone is taken along.
+= Harmonics: How many overtones belong to the note.
+= Sensitivity: How readily a sound is taken for a note. At zero only very clear pitches count.
+= Window
+
+# device.TransientSplit
+see: device.Transient, device.LoudSplit
+Separates hits from held tones, with a chain for each. Turn a room drum dry, or give the notes a reverb and leave the hits alone.
+= Mix
+= Balance: Moves the border: above zero more goes to the hits, below zero more to the tones.
+= Sharpness: How strictly the two are divided. Low values let them share.
+= Window
+
+# device.LoudSplit
+see: device.TransientSplit, device.Expander
+Separates loud parts of the spectrum from quiet ones, with a chain for each. Quiet hiss and room can then be treated without the notes.
+= Mix
+= Threshold: The border between loud and quiet, for each frequency by itself.
+= Softness: Width of the passage around the border.
+= Tilt: Counts higher frequencies as louder by this much per octave, since music has less level there.
+= Rise: How fast a frequency changes to the loud chain.
+= Fall: How fast it returns to the quiet one.
+= Window
+
+# device.HardwareFx
+see: guide.audio-hardware, page.audio-hardware, device.HardwareSynth, page.audio-missing
+Sends the sound to an effect outside of the computer and takes back what it returns, as if the effect stood at this place in the chain.
+Choose the connectors with Send to and Return. Then measure the round trip on the [page.audio-hardware|audio page] and give it to the device as its delay. All other tracks wait for the detour, so everything stays in step. A fader that you move while the song plays is heard a little later for it.
+Without a return nothing comes back and only the untouched part of Mix is heard. The buffer of the audio device must not be large, as the sound has to be back in time. An export needs a pass in real time first, which <file.export-live> does.
+= Mix
+= Send: Level on the way out to the effect. Set it so that the input of the effect is neither quiet nor too loud.
+= Level: Level of what comes back. Lower it by as much as Send was raised.
+= Send to: Output of the audio device that the effect is connected to.
+= Return: Input of the audio device that the effect comes back on. None leaves the way back open.
+= Delay: How long the sound is on its way out and back, in samples. A measurement finds the right number.
+
+# device.HardwareSynth
+see: guide.audio-hardware, page.audio-hardware, device.HardwareFx, page.track-midi, page.ports
+Plays an instrument outside of the computer with the notes of the track and brings its sound back into the chain, where the devices behind it can treat it.
+Choose the MIDI port with “Notes to port” under Slots, then the channel and the input that the instrument is connected to. Without a port no notes are sent. The notes leave early, by the delay that is set, so that the sound arrives on time.
+Like any hardware it needs a pass in real time before an export.
+= Level: Loudness of the instrument as it comes back.
+= Layer: How much of the sound that arrives from the track or the devices before is laid under the instrument. At zero only the instrument is heard.
+= Return: Input of the audio device that the instrument is connected to.
+= Channel: MIDI channel that the notes are sent on. Set the instrument to the same one.
+= Delay: Time from a note being sent to its sound coming back, in samples. Raise it if the instrument sounds late against the other tracks.
+
+# device.Plugin
+title: Plug-in
+see: page.plugins, panel.plugin-approval, page.devices
+A device made by someone else that runs inside the program. Its settings come from the plug-in, so their names and ranges are shown as it gives them.
+A plug-in is only loaded after you have approved it. If it stops working, the program goes on and the device passes the sound unchanged.
+= Mix
+
+# insert.Filter
+title: Filter insert
+see: page.devices, page.mix, device.Lowpass
+A small low-pass filter: it takes away what lies above the cutoff, by 12 dB for every octave.
+Add it with “Filter” on the second sheet of the [page.mix|Mix page]. For other shapes and a resonance of your own, use one of the filters of the [page.sound|Sound page].
+= Cutoff: Where the treble begins to fade. Turn it down for a darker and softer sound; fully up, almost everything passes.
+
+# insert.Drive
+title: Drive insert
+see: page.devices, page.mix, device.Drive
+Rounds off the peaks of the sound, which adds overtones and makes it denser. The graph shows what comes out for every level that goes in.
+It is added on the second sheet of the [page.mix|Mix page], as the other inserts are. It has one knob and no tone control, so put a filter behind it where the result is too bright.
+= Drive: How far the sound is raised before its peaks are rounded. A little warms it, a lot distorts it.
+
+# insert.Delay
+title: Delay insert
+see: page.devices, page.mix, device.DelayPlus
+A plain echo that keeps to the tempo of the song. Each repeat comes back quieter than the one before.
+The bars in the graph are the echoes, with time in beats from left to right. The Mix page adds this insert at the end of the chain.
+= Time: Beats between one echo and the next. 0.5 is an eighth note, and 0.75 a dotted eighth.
+= Feedback: How much of each echo goes round again. More of it makes the row of repeats longer; it can never grow louder.
+= Mix: Balance between the sound itself and its echoes. A quarter is plenty for most parts.

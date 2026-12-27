@@ -2,10 +2,10 @@
 use crate::{
     session::{interchange::Fate, Session},
     studio::{
-        arrange, clip,
+        arrange, browser, clip,
         commands::Desk,
         controls::Sheet,
-        device, envelope, inspector, launch, layout, mixer, modulation, pace, patch, piano,
+        device, envelope, help, inspector, launch, layout, mixer, modulation, pace, patch, piano,
         projects,
         roll::{self, Part},
         sampler,
@@ -28,6 +28,8 @@ pub enum Spot {
     /// Counted from the first row in view.
     Row(u16),
     Category(u16),
+    /// The column of the categories, between their rows.
+    Shelf,
     Button(u8),
     Choice(u8),
 }
@@ -36,6 +38,7 @@ pub enum Action {
     /// Any registered action, by its position in the registry.
     Command(u16),
     Overlay(Spot),
+    Help(help::Part),       // the panel, the manual and the tour
     Grid(launch::Part),     // clip launcher
     Device(device::Part),   // sound devices
     Patch(patch::Part),     // patch canvas
@@ -59,6 +62,8 @@ pub enum Action {
     Resize,
     New,
     Browse,
+    /// The browser, as a panel or a window.
+    Library(browser::Part),
     Focus(i32),
     Activate(i32),
     Play,

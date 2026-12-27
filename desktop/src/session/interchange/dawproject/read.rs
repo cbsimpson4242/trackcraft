@@ -559,8 +559,10 @@ impl<'a> Read<'a> {
             let extra = self.song.exact.as_ref();
             let key = &self.song.strips[at].key;
             let off = extra.is_some_and(|x| {
-                x.tracks.get(key).map(|t| t.lane.routing.output) == Some(Output::Off)
-                    || x.buses.get(key).map(|b| b.output) == Some(Output::Off)
+                let track = x.tracks.get(key).map(|t| t.lane.routing.output);
+                let bus = x.buses.get(key).map(|b| b.output);
+                let away = |o| matches!(o, Some(Output::Off | Output::Port(_)));
+                away(track) || away(bus)
             });
             let known = to.as_ref().and_then(|t| self.channels.get(t)).copied();
             let up = parent.filter(|p| *p != at);

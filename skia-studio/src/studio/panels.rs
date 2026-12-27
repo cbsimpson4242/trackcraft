@@ -220,7 +220,7 @@ impl Studio {
             Some(p) => p,
             None => self.next_version()?,
         };
-        let snapshot = self.now.session.clone();
+        let snapshot = self.truth().clone();
         self.panel.last_copy = Some(self.now.id);
         self.panel.writing = Some((self.now.id, path.clone()));
         self.panel.recovery = Some(std::thread::spawn(move || snapshot.save(&path, true)));
@@ -254,6 +254,7 @@ impl Studio {
             match hit.action {
                 Curve => return self.curve_press(hit, x, y, true),
                 Overlay(spot) => return self.overlay_press(spot, d),
+                Action::Library(part) => return self.browser_secondary(part),
                 Auto(part) => return self.curve_part(part, -1),
                 Wave(part) => return self.wave_secondary(part, x, y),
                 Action::Arrange(part) => return self.arrange_secondary(part),
@@ -336,12 +337,10 @@ impl Studio {
                 ))
             }
             list
+        } else if self.library_active() {
+            self.library_tools()
         } else {
-            if self.library_active() {
-                self.library_tools()
-            } else {
-                self.page(page)
-            }
+            self.page(page)
         };
         if self
             .panel
@@ -360,6 +359,7 @@ impl Studio {
             0 if self.mastering.active => self.mastering_tools(),
             0 if self.shelf.page => self.project_tools(),
             0 if self.engine.open => self.engine_tools(),
+            0 if self.wires.open => self.wires_tools(),
             0 if self.prefs.page => self.settings_tools(),
             0 if self.phones.open => self.cue_tools(),
             0 => vec![
@@ -527,6 +527,33 @@ impl Studio {
         self.panel.output_rate = Some(offer.negotiate(self.panel.io.rate)?);
         Ok(rates)
     }
+    /// The next sample rate that the output offers.
+    pub(super) fn rate_step(&mut self, d: i32) {
+        // The cue may hold the device. It reopens at the new rate.
+        self.midi.idle_cue = None;
+        let set = self.panel.io.rate;
+        let known = self.check_rate();
+        let all = audio::resample::RATES.to_vec();
+        let rate = step_rate(set, d, known.as_ref().unwrap_or(&all));
+        self.panel.io.rate = rate;
+        let name = if rate == 0 {
+            "Automatic rate".into()
+        } else {
+            audio::khz(rate)
+        };
+        self.status = match known.and_then(|_| self.check_rate()) {
+            Ok(_) => {
+                let actual = self.panel.output_rate.unwrap_or(RATE);
+                if actual == RATE {
+                    format!("{name} • device and timeline both at 48 kHz")
+                } else {
+                    let actual = audio::khz(actual);
+                    format!("{name} • device at {actual}, timeline at 48 kHz")
+                }
+            }
+            Err(e) => format!("{name} • could not check the output: {e:#}"),
+        };
+    }
     /// The next audio device for the input or the output.
     pub(super) fn device_step(&mut self, input: bool, d: i32) -> Result<()> {
         ensure!(self.play.is_none(), "Stop before switching devices");
@@ -560,7 +587,7 @@ impl Studio {
             !self.live.running
                 || matches!(page, 4 | 7)
                 || self.engine_control(page, i)
-                || page == 0 && (self.prefs.page || self.phones.open)
+                || page == 0 && (self.prefs.page || self.phones.open || self.wires.open)
                 || self.armed() && self.parameter(Tool(i)).is_some(),
             "Stop the performance before editing"
         );
@@ -592,13 +619,14 @@ impl Studio {
             (0, k) if self.mastering.active => self.mastering_tool(k, d)?,
             (0, k) if self.shelf.page => self.project_tool(k, d)?,
             (0, k) if self.engine.open => self.engine_tool(k, d)?,
+            (0, k) if self.wires.open => self.wires_tool(k, d)?,
             (0, k) if self.prefs.page => self.settings_tool(k, d)?,
             (0, k) if self.phones.open => self.cue_tool(k, d)?,
             (0, 27) => self.open_cue()?,
             (0, 0) if d < 0 => self.open_project_page()?,
             (0, k) if k >= engine::FIRST => self.engine_row(k - engine::FIRST, d)?,
             (0, 3) if d < 0 => self.open_mastering()?,
-            (0, 4) if d > 0 => self.library_open(0)?,
+            (0, 4) if d > 0 => self.browser_panel()?,
             (1, k) if self.tape.page => self.recording_tool(k, d)?,
             (1, k @ 16..) => self.track_record_tool(k - 16, d)?,
             (1, 8) => {
@@ -672,38 +700,15 @@ impl Studio {
                 self.panel.io.buffer = match (n, d > 0) {
                     (1, true) => 1024,
                     (1, false) => 256,
-                    (1024, true) => 128,
-                    (128, false) => 1024,
+                    (1024.., true) => 128,
+                    (..=128, false) => 1024,
                     (_, true) => n * 2,
                     _ => n / 2,
                 };
             }
             (0, 11) => {
                 ensure!(self.play.is_none(), "Stop playback first");
-                // The cue may hold the device. It reopens at the new rate.
-                self.midi.idle_cue = None;
-                let set = self.panel.io.rate;
-                let known = self.check_rate();
-                let all = audio::resample::RATES.to_vec();
-                let rate = step_rate(set, d, known.as_ref().unwrap_or(&all));
-                self.panel.io.rate = rate;
-                let name = if rate == 0 {
-                    "Automatic rate".into()
-                } else {
-                    audio::khz(rate)
-                };
-                self.status = match known.and_then(|_| self.check_rate()) {
-                    Ok(_) => {
-                        let actual = self.panel.output_rate.unwrap_or(RATE);
-                        if actual == RATE {
-                            format!("{name} • device and timeline both at 48 kHz")
-                        } else {
-                            let actual = audio::khz(actual);
-                            format!("{name} • device at {actual}, timeline at 48 kHz")
-                        }
-                    }
-                    Err(e) => format!("{name} • could not check the output: {e:#}"),
-                };
+                self.rate_step(d);
             }
             (0, 12) | (1, 1) => {
                 self.listen_toggle();

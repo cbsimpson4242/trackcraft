@@ -22,6 +22,8 @@ use std::borrow::Cow;
 
 #[path = "workspace/clip.rs"]
 mod audio;
+#[path = "workspace/browser.rs"]
+pub mod browser;
 #[path = "workspace/comment.rs"]
 mod comment;
 #[path = "workspace/curve.rs"]
@@ -32,6 +34,8 @@ mod device;
 mod entry;
 #[path = "workspace/exchange.rs"]
 mod exchange;
+#[path = "workspace/help.rs"]
+pub mod help;
 #[path = "workspace/hosted.rs"]
 mod hosted;
 #[path = "workspace/inspector.rs"]
@@ -112,25 +116,28 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let whole = h;
     let h = h - if v.piano.panel { PIANO } else { 0. };
     let left = v.layout.left();
+    // The browser takes its room at the right of the work.
+    let side = v.studio.browser_width();
     if v.layout.mixing() {
         let row = if v.studio.sway_strip() { STRIP } else { 0. };
         let (x, first) = (left + 1., d.hits.len());
-        mixer::draw(d, v, x, TOP, w - x, h - FOOT - TOP - row);
+        mixer::draw(d, v, x, TOP, w - x - side, h - FOOT - TOP - row);
         if row > 0. {
             modulation::page_marks(d, v, first);
-            modulation::strip(d, v, x, w - x, h - FOOT - row);
+            modulation::strip(d, v, x, w - x - side, h - FOOT - row);
         }
         inspector::draw(d, v, TOP, h - FOOT - TOP);
     } else {
         let split = h - FOOT - dock(h, v.dock_height, v.layout.least());
         // The patch canvas may take the whole window.
         if split > TOP {
-            rows::arrangement(d, v, left + 1., TOP, w - left - 1., split - TOP);
+            rows::arrangement(d, v, left + 1., TOP, w - left - 1. - side, split - TOP);
             inspector::draw(d, v, TOP, split - TOP);
         }
         lower(d, v, w, split + GRIP, h - FOOT - split - GRIP);
         divider(d, v, w, split);
     }
+    browser::panel(d, v, w);
     tabs::draw(d, v, w);
     below(d, PROJECTS, |d| header(d, v, w));
     if v.piano.panel {
@@ -138,6 +145,9 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     }
     let h = whole;
     footer(d, v, w, h - FOOT);
+    browser::over(d, v, w, h);
+    // The help explains what lies below it, also the window of the browser.
+    help::draw(d, v, w, h);
     entry::draw(d, v, w, h);
     comment::draw(d, v, w, h);
     palette::draw(d, v, w, h);
@@ -1800,7 +1810,7 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         empty(d, w, y, h, &format!("{name} has no controls here"), body);
         return;
     }
-    cards(d, v, w, y, h);
+    tiles(d, v, w, y, h, NARROW);
 }
 /// Height of a control and of the cards that hold them.
 fn row_height(v: &View<'_>, h: f32) -> (f32, f32) {
@@ -1811,6 +1821,11 @@ fn row_height(v: &View<'_>, h: f32) -> (f32, f32) {
 }
 /// The controls of a page over a width that starts at the left edge.
 fn cards(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
+    tiles(d, v, w, y, h, 0.);
+}
+/// The same with cards that share a column where they would be narrower than
+/// `least`.
+fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
     // Consecutive tools with one heading share a card, keeping their indices.
     let mut groups: Vec<Vec<(usize, &Tool)>> = vec![];
     for (i, tool) in v.tools.iter().enumerate() {
@@ -1819,18 +1834,62 @@ fn cards(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             _ => groups.push(vec![(i, tool)]),
         }
     }
-    let n = groups.len() as f32;
-    let cw = ((w - 24. - 10. * (n - 1.)) / n).min(360.);
-    let (y, (row, h)) = (y + 8., row_height(v, h));
-    for (g, group) in groups.iter().enumerate() {
+    // Short neighbours share it. The order of the controls stays.
+    let mut columns: Vec<Vec<_>> = groups.into_iter().map(|g| vec![g]).collect();
+    let wide = |n: usize| ((w - 24. - 10. * (n as f32 - 1.)) / n as f32).min(360.);
+    let rows = |c: &[Vec<(usize, &Tool)>]| c.iter().map(Vec::len).sum::<usize>();
+    let most = columns.iter().map(|c| rows(c)).max().unwrap_or(0);
+    // What is left for a row below so many headings.
+    let share = |cards: usize, rows: usize| (h - 6. - 42. * cards as f32) / rows as f32;
+    while columns.len() > MANY && wide(columns.len()) < least {
+        let both = |i: &usize| rows(&columns[*i]) + rows(&columns[*i + 1]);
+        let cards = |i: &usize| columns[*i].len() + columns[*i + 1].len();
+        let fits = |i: &usize| both(i) <= most || share(cards(i), both(i)) >= LOW;
+        let pairs = (0..columns.len() - 1).filter(fits);
+        let Some(i) = pairs.min_by_key(both) else {
+            break;
+        };
+        let next = columns.remove(i + 1);
+        columns[i].extend(next);
+    }
+    let cw = wide(columns.len());
+    let (y, (mut row, mut tall)) = (y + 8., row_height(v, h));
+    for c in columns.iter().filter(|c| c.len() > 1) {
+        // A heading and a gap more for every card below the first.
+        row = row.min(share(c.len(), rows(c)));
+    }
+    if columns.iter().any(|c| c.len() > 1) {
+        // As high as the highest column with such rows.
+        let height = |c: &Vec<_>| rows(c) as f32 * row + 42. * c.len() as f32 - 10.;
+        let least = most.max(4) as f32 * row + 32.;
+        tall = columns.iter().map(height).fold(least, f32::max);
+    }
+    for (g, column) in columns.iter().enumerate() {
         let x = 12. + g as f32 * (cw + 10.);
-        card(d, x, y, cw, h, group[0].1.group);
-        for (r, (i, t)) in group.iter().enumerate() {
-            let ry = y + 26. + r as f32 * row;
-            tool(d, v, *i, t, x + 8., ry, cw - 16., row - 5.);
+        let mut top = y;
+        for (k, group) in column.iter().enumerate() {
+            let h = match k + 1 == column.len() {
+                true => y + tall - top,
+                false => d.py(group.len() as f32 * row + 32.),
+            };
+            card(d, x, top, cw, h, group[0].1.group);
+            for (r, (i, t)) in group.iter().enumerate() {
+                let ry = top + 26. + r as f32 * row;
+                tool(d, v, *i, t, x + 8., ry, cw - 16., row - 5.);
+            }
+            top += h + 10.;
         }
     }
 }
+/// Cards narrower than this cut some of what they say. A page with no more
+/// than so many cards stays as it is.
+const NARROW: f32 = 200.;
+const MANY: usize = 6;
+/// The lowest row that can still be read and hit, with the gap below it.
+const LOW: f32 = 23.;
+/// What the settings need above the usual height, so that short cards can
+/// share a column.
+pub const SETTINGS: f32 = 40.;
 #[allow(clippy::too_many_arguments)]
 fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f32, h: f32) {
     let a = Action::Tool(i);
@@ -2277,6 +2336,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Wave(part) => audio::describe(v, part),
         Action::Strip(part) => mixer::spoken(v, part),
         Action::Overlay(_) => String::new(),
+        Action::Library(part) => browser::describe(part),
         a => hint(a).into(),
     }
 }

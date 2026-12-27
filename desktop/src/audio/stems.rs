@@ -87,8 +87,12 @@ pub fn render(
             })
             .collect();
         let mut dir = stage.path().to_owned();
-        if router.as_ref().is_some_and(|r| !r.direct(i)) {
-            dir.push("Grouped");
+        if let Some(r) = router.as_ref().filter(|r| !r.direct(i)) {
+            // What plays to outputs of the device is no part of the master.
+            dir.push(match r.port(i) {
+                Some(_) => "Direct outputs",
+                None => "Grouped",
+            });
             fs::create_dir_all(&dir)?;
         }
         let name = format!("{prefix}{n:0digits$} {}", name.trim());

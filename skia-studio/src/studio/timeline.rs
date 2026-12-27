@@ -17,6 +17,13 @@ struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<layout::Layout>,
 }
+/// Settings of a device as this program writes them.
+pub(super) fn usable(io: &audio::AudioConfig) -> bool {
+    io.channels <= 16
+        && matches!(io.buffer, 0 | 64 | 128 | 256 | 512 | 1024 | 2048)
+        && io.valid_rate()
+        && io.outs.max(io.ins) as usize <= audio::io::ports::MOST
+}
 impl Studio {
     fn profile(&self) -> Result<PathBuf> {
         let config = std::env::var_os("XDG_CONFIG_HOME")
@@ -47,9 +54,7 @@ impl Studio {
         ensure!(path.metadata()?.len() < 65536, "Workspace file too large");
         let data: Workspace = serde_json::from_slice(&std::fs::read(path)?)?;
         ensure!(
-            data.io.channels <= 16
-                && matches!(data.io.buffer, 0 | 128 | 256 | 512 | 1024)
-                && data.io.valid_rate()
+            usable(&data.io)
                 && data.compensation.abs() <= record::Settings::FAR
                 && (0.0..=8192.).contains(&data.dock)
                 && data.layout.as_ref().is_none_or(layout::Layout::valid)

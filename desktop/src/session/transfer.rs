@@ -63,6 +63,15 @@ fn follow_bus(param: &mut Param, bus: impl Fn(u16) -> Option<u16>) -> bool {
     true
 }
 impl Tracks {
+    /// One track by itself, and the names of buses that it asks for.
+    pub(super) fn alone(track: Track, others: Vec<(u16, String)>) -> Self {
+        Self {
+            tracks: vec![track],
+            folders: vec![],
+            own: vec![],
+            others,
+        }
+    }
     /// Names of followers that listen to a track which did not come along.
     pub fn deaf(&self) -> Vec<String> {
         let known = |id: u16| self.tracks.iter().any(|t| t.lane.routing.id == id);

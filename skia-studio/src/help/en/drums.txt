@@ -1,0 +1,368 @@
+area: Drum sounds
+order: 35
+
+# shared.drum
+= Drive: Distortion behind the drum.
+= Tone: Brightness of the sound, from dull to sharp.
+= Width: How differently the two sides sound.
+= Snap tone: Brightness of the snare noise.
+= Snap length: How long the snare noise lasts, as a share of the decay.
+= Sweep time: How long the pitch takes to fall.
+= Index time: How long the bright part of the stroke lasts.
+= Metal: Balance between hiss at the bottom and struck metal at the top.
+= Density: How far apart the metal tones lie. Low is thick, high is clear.
+
+# drum.empty
+see: instrument.Drums, page.pads
+The pad is silent. Choose a sound, a drum voice or a sample to give it something to play.
+An empty pad costs nothing, and it still holds its level, its place and its choke group for the sound that comes next.
+
+# drum.sample
+see: page.sampler, instrument.Drums
+The pad plays a recording. Drop a file on the pad or load one. With the decay at the top of its range the whole file is heard.
+= Tone: Takes treble away below the middle. From the middle up the sample is as it was.
+= Drive
+
+# drum.kick
+see: drum.sweep-kick, drum.bridge-kick
+The plain kick of the older set: a sine that falls to a low note.
+Raise Click when it gets lost among other instruments, and shorten the decay when it blurs with the bass.
+= Sweep: How far above its note the pitch begins.
+= Sweep time
+= Click: Loudness of the noise at the start.
+= Drive
+
+# drum.snare
+see: drum.tone-snare, drum.bridge-snare
+The plain snare of the older set: two tones and noise.
+Snap toward the noise gives a thin, bright snare, toward the tones a full one. Tune it to the song by ear.
+= Snap: Balance between the tones and the noise.
+= Snap tone
+= Body length: How long the tones ring against the noise.
+= Drive
+
+# drum.hat
+see: drum.closed-hat, drum.open-hat
+The plain hat of the older set. The decay makes it closed or open.
+Use it on two pads, one short and one long, and put both in one choke group so that the short one ends the long one.
+= Metal
+= Tone
+= Tick: Loudness of the stick.
+= Spread: Moves the metal tones apart and to both sides.
+
+# drum.clap
+see: drum.burst-clap
+The plain clap of the older set: three quick bursts and a tail.
+Wide bursts sound loose, narrow ones like a single hard clap. A little Room makes it sit behind the snare.
+= Bursts: Time between the hands.
+= Tone
+= Room: Loudness of the tail.
+= Width
+
+# drum.tom
+see: drum.low-tom, drum.mid-tom, drum.high-tom
+The plain tom of the older set. Tune it for a low, middle or high one.
+Copy the pad and tune the copies apart for a whole set of toms. More sweep makes them sound struck harder.
+= Sweep: How far above its note the pitch begins.
+= Sweep time
+= Skin: Loudness of the stick on the skin.
+= Drive
+
+# drum.cowbell
+see: drum.twin-cowbell
+The plain cowbell of the older set: two square tones through a filter.
+Keep the decay short for steady patterns. A larger interval sounds more like metal and less like a note.
+= Interval: Distance between the two tones.
+= Tone
+= Strike: Makes the start sharp and the rest short.
+= Drive
+
+# drum.cymbal
+see: drum.crash, drum.ride
+The plain cymbal of the older set, made like the hat but longer.
+Give it a long decay for a crash and a shorter one for accents. Shimmer covers the ringing of the metal tones.
+= Metal
+= Tone
+= Shimmer: Noise that is added to the start and the tail.
+= Spread: Moves the metal tones apart and to both sides.
+
+# drum.perc
+see: drum.wood-block, drum.claves
+A short, high knock of the older set for sticks and blocks.
+It fits between louder drums, for example on the off-beats. Turn Wood up for a hollow knock, Noise for a scratchy one.
+= Partial: Pitch of the second tone.
+= Wood: Loudness of the second tone.
+= Noise: Loudness of the scratch at the start.
+= Drive
+
+# drum.classic
+see: instrument.Drums
+A sound of the fixed kit from earlier versions, so that old projects sound as they did. The classic key chooses which one; the four knobs do nothing.
+
+# drum.sweep-kick
+see: drum.fm-kick, drum.bridge-kick
+The kick of dance music: a sine that drops fast into a low note. Sweep and its time decide between a thud and a snap.
+= Sweep: How far above its note the pitch begins.
+= Sweep time
+= Click: Loudness of the noise at the very start.
+= Drive
+= Hold: Time at full level before the decay begins.
+= Harmonics: Rounds the sine toward a square, so small speakers can play it.
+
+# drum.bridge-kick
+see: drum.sweep-kick, drum.low-tom
+A low mode that is pushed once and rings out, soft and deep. A long decay turns it into a bass note.
+= Attack: Loudness of the knock at the start.
+= Tone
+= Bend: How far the pitch falls in the first moment.
+= Drive
+= Overtone: Loudness of a second, higher ring.
+
+# drum.fm-kick
+see: drum.sweep-kick, drum.fm-snare
+A kick whose start is roughened by a second tone. It goes from round to hard and metallic.
+= Sweep: How far above its note the pitch begins.
+= Index: How rough the start is.
+= Ratio: Pitch of the second tone against the first.
+= Drive
+= Index time
+= Click: Loudness of the noise at the very start.
+
+# drum.tone-snare
+see: drum.bridge-snare, drum.fm-snare
+A snare of two tones and a layer of noise. It is dry and clear and sits well in electronic music.
+= Snap: Balance between the drum and the noise.
+= Snap tone
+= Snap length
+= Drive
+= Interval: Distance between the two tones.
+= Bend: How far the tones fall at the start.
+
+# drum.bridge-snare
+see: drum.tone-snare, drum.rimshot
+A snare whose skin rings in two modes. It sounds softer and more natural than the tone snare.
+= Snap: Balance between the drum and the noise.
+= Snap tone
+= Snap length
+= Drive
+= Upper mode: Balance between the low ring and the high one.
+= Strike: Loudness of the first hard contact with the skin.
+
+# drum.fm-snare
+see: drum.fm-kick, drum.tone-snare
+A harsh snare made of two tones that bend each other, with noise in between.
+With a high index it turns into noise with an edge, which suits hard electronic beats. A low one keeps a clear tone.
+= Index: How rough the tone is.
+= Ratio: Pitch of the second tone against the first.
+= Noise: Loudness of the noise, which roughens the tone as well.
+= Drive
+= Index time
+= Tone
+
+# drum.rimshot
+see: drum.claves, drum.bridge-snare
+The dry crack of a stick on the rim. Keep the decay short.
+It works well in place of a snare in quiet parts. Turn the click up when it has to cut through.
+= Click: Loudness of the crack at the start.
+= Interval: Pitch of the upper ring.
+= Body: From the low ring of the drum to the high ring of the rim.
+= Drive
+= Tone: Takes more of the low end away as it rises.
+
+# drum.burst-clap
+see: drum.clap, drum.fm-snare
+Several hands that do not quite meet, and the room behind them.
+More hands with more time between them sound like a crowd, two close ones like one person.
+= Hands: Number of claps, from two to six.
+= Spacing: Time from one hand to the next.
+= Room: Loudness of the tail after the last hand.
+= Drive
+= Tone
+= Width
+
+# drum.closed-hat
+see: drum.open-hat, drum.shaker
+A short tick of metal and hiss. Give it the same choke group as the open hat and it cuts that one off.
+= Metal
+= Tone
+= Density
+= Width
+= Strike: Loudness of the stick at the very start.
+= Drive
+
+# drum.open-hat
+see: drum.closed-hat, drum.ride
+The same hat with a long decay. A closed hat in its choke group ends it.
+Put it on the off-beats and let the closed hat cut it short. The choke group is set on the pad.
+= Metal
+= Tone
+= Density
+= Width
+= Strike: Loudness of the stick on the upper plate.
+= Drive
+
+# drum.ride
+see: drum.crash, drum.alloy-bell
+A cymbal with a clear bell in it for steady patterns.
+Turn the bell up for a pattern that has to be counted, and down for a wash behind the band.
+= Bell: Loudness of the bell.
+= Tone
+= Shimmer: Hiss that rings along.
+= Width
+= Strike: Loudness of the stick on the cymbal.
+= Density
+
+# drum.crash
+see: drum.ride, drum.air-sweep
+A wide cymbal that opens up and dies away slowly.
+Use it on the first beat of a new part. Lower its level instead of its decay when it takes too much room.
+= Metal: Loudness of the metal at the start.
+= Tone
+= Wash: How slowly the hiss opens up.
+= Width
+= Strike: Loudness of the stick on the metal.
+= Density
+
+# drum.twin-cowbell
+see: drum.cowbell, drum.alloy-bell
+Two square tones side by side through a ringing filter.
+More ring gives it a clear note of its own, so tune it to the song then.
+= Interval: Distance between the two tones.
+= Tone
+= Strike: Makes the start sharp and the rest short.
+= Drive
+= Ring: How strongly the filter rings.
+
+# drum.claves
+see: drum.wood-block, drum.rimshot
+Two hard sticks: very short, high and clear.
+They cut through any mix, so a low level is enough. Leave the decay at its shortest for a real click.
+= Click: Loudness of the noise at the start.
+= Overtone: Loudness of a second, higher ring.
+= Tone
+= Drive
+
+# drum.low-tom
+see: drum.mid-tom, drum.high-tom
+The deepest of the three toms. The three share their design, so a fill across them sounds like one kit.
+= Bend: How far the pitch drops after the stroke.
+= Bend time: How long the pitch takes to settle.
+= Skin: Loudness of the stick on the skin.
+= Drive
+= Overtone: Loudness of a second, higher tone.
+= Tone
+
+# drum.mid-tom
+see: drum.low-tom, drum.high-tom
+The middle tom, tuned between the low and the high one.
+In a fill it links the two others. Set its bend and decay between theirs so that the three sound like one kit.
+= Bend: How far the pitch drops after the stroke.
+= Bend time: How long the pitch takes to settle.
+= Skin: Loudness of the stick on the skin.
+= Drive
+= Overtone: Loudness of a second, higher tone.
+= Tone
+
+# drum.high-tom
+see: drum.mid-tom, drum.high-conga
+The highest of the three toms, with the shortest ring.
+A fill usually starts here and goes down. Less bend makes it sound tighter.
+= Bend: How far the pitch drops after the stroke.
+= Bend time: How long the pitch takes to settle.
+= Skin: Loudness of the stick on the skin.
+= Drive
+= Overtone: Loudness of a second, higher tone.
+= Tone
+
+# drum.low-conga
+see: drum.high-conga, drum.low-tom
+A deep hand drum. With Slap up, the hand stays on the skin and the note gets short and sharp.
+= Slap: From an open stroke to a slap.
+= Overtone: Loudness of the higher rings.
+= Skin: Noise of the hand on the skin.
+= Drive
+= Bend: How far the pitch falls at the start.
+= Tone
+
+# drum.high-conga
+see: drum.low-conga, drum.claves
+The smaller hand drum, for the answers to the low one.
+Let the velocity or a second pad with more slap play the accents, and the plain stroke fill the gaps.
+= Slap: From an open stroke to a slap.
+= Overtone: Loudness of the higher rings.
+= Skin: Noise of the hand on the skin.
+= Drive
+= Bend: How far the pitch falls at the start.
+= Tone
+
+# drum.shaker
+see: drum.tambourine, drum.closed-hat
+Beads in a shell that is moved to and fro. The back stroke gives the second half of the movement.
+= Grain: From a smooth hiss to single beads.
+= Tone
+= Swing: How slowly the stroke begins.
+= Drive
+= Width
+= Back stroke: Loudness of the way back.
+
+# drum.tambourine
+see: drum.shaker, drum.closed-hat
+Small jingles that hit each other for a while after the stroke.
+Play it with the snare for more brightness, or in eighths under a chorus. A shorter shake keeps fast patterns clear.
+= Jingle: From air to clear jingles.
+= Tone: Takes more of the low end away as it rises.
+= Shake: How long the jingles go on.
+= Width
+= Skin: Loudness of the hand on the skin.
+
+# drum.zap
+see: drum.sweep-kick, drum.air-sweep
+A tone that falls through many octaves, for effects and hard electronic kicks.
+A short fall is a hard kick, a long one a laser. Set the end of the fall with the tuning of the pad.
+= Range: How many octaves the tone falls through.
+= Fall time: How long it takes to fall.
+= Feedback: Roughens the tone.
+= Drive
+= Pulse: From a sine to a square.
+= Noise: Loudness of the hiss along the way.
+
+# drum.alloy-bell
+see: drum.struck-tube, drum.ride
+A bell of two pairs of tones that bend each other. Ratios off the whole numbers sound like real metal.
+= Index: How bright the stroke is.
+= Ratio: Pitch of the bending tones against the bell.
+= Strike: Loudness of the hammer.
+= Width
+= Index time
+= Beating: How far the upper tone is out of tune.
+
+# drum.air-sweep
+see: drum.crash, drum.zap
+Noise through a filter that travels down or up. Use it to lead from one part of a song to the next.
+= Range: How many octaves the filter travels.
+= Sweep time
+= Resonance: How strongly the filter sings.
+= Width
+= Upwards: From the middle on the filter rises instead of falling.
+= Rise: How slowly the sound swells.
+
+# drum.struck-tube
+see: drum.alloy-bell, drum.wood-block
+A bar or a tube with five ringing modes. It goes from a string to glass and metal.
+Tune it and play it from several pads for a small melody. More damping turns a bell into a wooden bar.
+= Material: From the even tones of a string to the wide ones of a metal bar.
+= Brightness: Loudness of the higher modes.
+= Damping: How much sooner the higher modes stop.
+= Drive
+= Strike: Loudness of the mallet.
+= Width
+
+# drum.wood-block
+see: drum.claves, drum.struck-tube
+A hollow block that is struck once. It is short, dry and easy to place in a rhythm.
+Two of them at different pitches make a pattern that sounds like a clock.
+= Interval: Distance of the second ring.
+= Strike: Loudness of the stick before the block rings.
+= Hollow: Balance between the first ring and the second.
+= Drive
+= Tone

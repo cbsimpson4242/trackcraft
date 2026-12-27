@@ -96,7 +96,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 23] = [
+    let all: [(_, _, &[u32]); 24] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -124,6 +124,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("cues", header!("cues"), &[0, 1, 2, 3, 4]),
         ("bounces", header!("bounces"), &[104, 1, 1, 2]),
         ("bounced", header!("bounced"), &BOUNCED),
+        ("outside", header!("outside"), &[0, 1, 2]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -575,6 +576,31 @@ fn a_project_with_bounces_is_unchanged() -> Result<()> {
     assert_eq!((l.clips.len(), l.clips[1].len), (2, 10_000));
     assert!(l.slot(0).is_some_and(|c| c.cue().looped && c.len == 6_000));
     assert!(s.tracks[1].lane.mute && s.tracks[2].lane.name.ends_with("(audio)"));
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Tracks and buses on connectors of the device, and hardware among devices.
+#[test]
+fn a_project_with_ports_and_hardware_is_unchanged() -> Result<()> {
+    use io::Jack;
+    use session::takes::Input;
+    let s = check(
+        include_bytes!("fixtures/outside-header.json"),
+        include_bytes!("fixtures/outside-mix.json"),
+        &[0, 1, 2],
+        1e-6,
+    )?;
+    let port = routing::Output::Port;
+    assert_eq!(s.tracks[0].lane.routing.output, port(Jack::Pair(2)));
+    assert_eq!(s.routing.buses[0].output, port(Jack::Mono(63)));
+    let inputs = s.tracks.iter().map(|t| t.lane.record.input);
+    assert!(inputs.eq([Input::Pair(4), Input::None, Input::Mono(17)]));
+    let spots = io::bay::spots(&s);
+    assert_eq!(spots.len(), 3);
+    let notes = &s.tracks[1].lane.sound.modules[0];
+    assert_eq!(notes.kind, sound::Kind::HardwareSynth);
+    assert_eq!(notes.port.as_deref(), Some("Some port"));
+    assert_eq!(io::bay::needs(&s).len(), 3);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

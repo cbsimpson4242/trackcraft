@@ -850,6 +850,7 @@ impl Studio {
         match o {
             Output::Master => "Master".into(),
             Output::Off => "Sends only".into(),
+            Output::Port(jack) => self.jack_name(false, jack),
             Output::Bus(id) => {
                 let b = self.now.session.routing.bus(id);
                 b.map_or("Master".into(), |b| b.name.clone())
@@ -1356,6 +1357,9 @@ impl Studio {
         }
         let label = self.inspect_label(f);
         self.editable()?;
+        if f == Field::Output {
+            self.ask_channels(false);
+        }
         let mut next = self.now.session.clone();
         self.inspect_edit(&mut next, f, &change)?;
         let strip = matches!(f, Field::Volume | Field::Pan | Field::Mute | Field::Solo);
@@ -1615,6 +1619,7 @@ impl Studio {
                 .map(|b| Output::Bus(b.id)),
         );
         all.push(Output::Off);
+        all.extend(self.output_ports(now));
         let at = all.iter().position(|o| *o == now).unwrap_or(0) as i32;
         for k in 1..=all.len() as i32 {
             let next = all[(at + k * d.signum()).rem_euclid(all.len() as i32) as usize];

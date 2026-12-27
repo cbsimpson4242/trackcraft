@@ -1,0 +1,203 @@
+area: Pages and panels
+order: 10
+
+# page.transport
+title: Transport
+see: page.arranger, page.recording, page.time, page.markers
+The bar under the row of projects. It starts, stops and records, and shows the position of the playhead, the tempo and the level of the master.
+<transport.play> plays from the playhead and pauses there. <transport.stop> stops and goes back to the start of the song. The [page.settings|settings page] says where the playhead goes in both cases. While the loop is on, playback repeats the marked time, or the whole song if no time is marked.
+- Click or drag on the ruler above the tracks to move the playhead. During playback the sound goes on from there.
+- The metronome is heard on the audio device only and never gets into an export.
+- “Tap tempo” sets the tempo under the playhead from the beats that you tap.
+! transport.play transport.stop transport.loop transport.click transport.tap
+
+# page.tabs
+title: Open projects
+see: page.project, page.files, page.browser
+Every open project has a tab at the top of the window. One of them is on show and plays; the others keep their undo history, selection and view, but use no processor time.
+Click a tab to show its project, drag it to another place, or right-click it to close it. A project with unsaved changes asks before it closes. Shortcuts, copied clips and tracks, controllers and the library belong to the program, so you can copy in one project and paste in another.
+Up to 16 projects can be open. If the program ended without being closed, the next start offers the recovery copies of unsaved work.
+! project.next project.previous project.close project.reopen project.reopen-all project.move-* project.recent
+
+# page.files
+title: File list
+see: page.browser, page.session, page.exchange
+Folders and files of the computer, shown in place of the Session page. Use it to open a project, to import audio or MIDI, or to choose a file that a device or a dialog has asked for.
+Click a folder to go into it, and a file to load it. A project opens in a tab of its own. Audio and MIDI files become new tracks. Move between the entries with <focus.next> and <focus.previous>, and take one with <focus.raise>. Files can also be dropped on the window from another program.
+! file.browse
+
+# page.session
+title: Session page
+see: page.files, page.export, page.engine, page.audio, page.settings, page.project
+The first of the pages: opening, saving and exporting, the audio devices, and the way to everything that concerns the whole program.
+Choose the output device first, then the buffer. The [page.audio|audio page] has the rest, such as names for connectors and more speakers. A small buffer reacts faster when you play notes; if you hear crackles or “Late blocks” counts up, choose a larger one. Monitoring lets you hear the input while it is recorded. Use headphones for it, or the microphone picks up its own sound.
+Saving writes the whole project into one file, with all of its audio. The version before stays beside it as a backup.
+! go.session go.engine
+! file.new file.save file.save-as file.save-copy file.open-backup file.rename-project
+
+# page.engine
+title: Engine page
+see: page.session, page.mixer
+How hard the processor works, and which tracks and buses that goes to. The load is the time that a block of sound takes, measured against the time that it lasts. Above 100 percent there are gaps in the sound.
+Click a track to select it, or a bus to open its page. To bring the load down, choose a larger buffer on the Session page, mix on more cores, switch devices off that you do not hear, or bounce a finished track to audio.
+A single long chain of devices cannot be shared between cores, so one heavy track sets a limit of its own.
+! engine.*
+
+# page.audio
+title: Audio page
+see: page.audio-device, page.audio-monitors, page.audio-connectors, page.audio-hardware, page.audio-missing, guide.audio-hardware, page.settings
+Everything about the audio device and its connectors, in five parts. “Page” goes through them: the device, the monitors, the connectors, hardware outside of the computer, and the routes that are missing.
+The settings here belong to the program and not to a project. Names of ports and the settings of the monitors are kept for each device, so that a device has its own again when you come back to it. If the open project asks for a connector that this device does not have, the page opens with the missing routes.
+If the device goes away, for example because its cable is pulled out, playback stops where it was, and a recording keeps what it has so far. The program keeps looking for the device and says when it is back.
+! go.audio
+
+# page.audio-device
+title: Audio device
+see: page.audio, page.audio-monitors, page.engine, page.session, guide.audio-hardware
+Which device the program plays on and listens to, how it is opened, and how late the sound is on its way.
+“Sound system” chooses between two ways: straight to the sound card, or through a sound server with the JACK interface. A server decides about the device, the rate and the buffer itself, and other programs can be connected to this one there. The names of your ports are shown to it as well.
+A small buffer reacts faster to the notes that you play and to an input that you listen to. If “Dropouts” counts up, choose a larger one. The device can only be changed while nothing plays or records.
+- “Outputs open” and “Inputs open” say how many channels to use. All is right for most devices; fewer save some work on a device that has many.
+- The latencies are what the device tells about itself. A [page.audio-hardware|measurement] finds out what it does not tell.
+- “Follow it” starts and stops the song together with the transport of the server. “Control it” starts and stops that transport from here. Without a server neither does anything.
+! go.audio-device
+
+# page.audio-monitors
+title: Monitors
+see: page.audio, page.audio-connectors, page.mixer, page.export
+Where you hear the mix: two pairs of speakers and headphones, each on outputs of their own. All of this comes behind the master, so an export, stems and a recording of the master stay the same whatever you do here.
+Switch a place on with “Heard” and choose its outputs with “Plays on”. Each has a level, “Dim” and “Mono”. Dim makes it quieter by the amount under “Dim by”, for example while somebody speaks. Mono plays both sides together, which shows what would get lost on a single speaker.
+<audio.dim> and <audio.mono> work on both pairs of speakers and leave the headphones alone. <audio.second> switches the second speakers and <audio.phones> the headphones. At first only the main speakers are heard.
+- “Preview on” says where you hear what is not part of the mix: the notes that you play yourself, and [page.previews|what the browser lets you hear]. Choose the outputs of a pair of speakers or of the headphones, and the level, “Dim” and “Mono” of that place count for it. Otherwise it is heard with the master.
+- “Missing outputs” says what becomes of tracks whose own output is not there: they are heard with the master, or they stay silent.
+! go.audio-monitors audio.dim audio.mono audio.main audio.second audio.phones
+
+# page.audio-connectors
+title: Connectors
+see: page.audio, panel.track-ports, page.audio-monitors, page.audio-missing
+The inputs and outputs of the device as you want to see them everywhere in the program. “Side” goes from the inputs to the outputs.
+Choose a port in the list, then give it a name such as Singer or Synth. A right click on the port, or <focus.lower>, asks for the name at once, and an empty text takes the name away. Names are up to 24 letters long.
+Two channels that follow each other make a stereo port, until “Width” splits them into two single ones. The same control puts them together again. Tracks that use a port keep its channel, so renaming it breaks nothing.
+While the inputs are on show, their rows show the level that arrives. This is the easiest way to find out which socket a cable is in.
+! go.audio-connectors
+
+# page.audio-hardware
+title: Hardware and round trip
+see: guide.audio-hardware, device.HardwareFx, device.HardwareSynth, page.takes, page.export
+Measures how long sound takes from an output of the device back to an input, and plays songs that use hardware in real time.
+Connect the two ports with a cable, choose them under “Plays on” and “Comes back on”, stop playback and start with “Measure”. A short burst of noise is played, so turn the speakers down if they are on that output. The result is exact to the sample. If nothing is found, check the cable, the ports and the levels.
+“Use as offset” moves later recordings by the part of the delay that the device does not know of. “Use as delay” gives the whole round trip to the hardware device that is chosen above it.
+## Songs with hardware
+An effect or an instrument outside of the computer cannot play faster than it does. That is why the song is played once from start to end, and what comes back is kept until the project changes. <file.export-live> then exports the master, and the other two write stems or turn the selected track into audio. Do not change the project during the pass; <transport.play> ends it early.
+! go.audio-hardware audio.measure file.export-live file.stems-live track.bounce-live
+
+# page.audio-missing
+title: Missing routes
+see: page.audio, page.audio-connectors, page.audio-monitors, panel.track-ports
+What the project asks for and this device does not have: outputs and inputs of tracks and buses, and the connectors of hardware devices. This happens when a project comes from another place, or when another device is chosen.
+Nothing is changed by itself. The routes stay in the project as they were saved, and work again once a device with these connectors is there. Until then “Missing outputs” decides whether such tracks are heard with the master or stay silent.
+Click a route to go to the track, bus or device that wants it. A right click, or <focus.lower>, gives the route up: an output goes to the master, an input goes back to the usual one, and a hardware device has none. Undo brings it back.
+! go.audio-missing
+
+# page.export
+title: Export page
+see: page.exchange, page.session, page.buses, page.audio-hardware
+Writes the song to an audio file, or measures its loudness without writing one. <file.export> uses the same settings without opening the page.
+Choose the format, the sample rate and the bit depth, then the range: the whole song, the time of the selected clip, or from one place of the playhead to another. “Effect tail” keeps some seconds after the end, so that echoes and reverb can fade.
+With “Normalize” on, the file gets the target loudness, but never more level than the true peak ceiling allows. It is a plain change of level; nothing is compressed. After an export or analysis the results show the loudness, its range and the highest peak.
+- Files go to the folder Music/TrackCraft/Skia. A file that is there is never overwritten.
+- Stems are one file for every track, all of the same length, so that they line up in another program.
+- Dither belongs to 16-bit and 24-bit files. Use it once, at the very end.
+- A track with an [panel.track-ports|output of its own] is not part of the master. Stems put it into a folder of its own, named Direct outputs.
+- With hardware effects or instruments the song has to be [page.audio-hardware|played once in real time] first.
+! file.export file.export-options
+
+# page.project
+title: Project page
+see: page.tabs, page.session, page.settings
+Notes about the piece, its files on disk, templates, and the ways back to an earlier state.
+“Collect and save” writes one file that holds everything the project uses and reads it back to check it. That is the file to give to somebody else or to put away. Plug-ins themselves cannot be collected; the page names those that the project needs.
+A template is a project to start new ones from, with its tracks, devices and routing. Snapshots are copies of unsaved work that the program makes by itself. Up to 24 are kept for each project, close together for the latest and further apart for older ones. Opening one never touches the project’s file.
+Undo reaches back up to 1000 steps, and the history lists them with their names.
+! project.page project.collect project.save-template project.templates project.versions project.snapshot
+! edit.undo edit.redo edit.history
+
+# page.settings
+title: Settings page
+see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help, page.project
+How the program looks, saves and behaves. These settings belong to the program and not to a project; they are the same in every tab and are kept when the program ends.
+The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the window. The high contrast theme has the clearest lines and text.
+Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual, the shortcuts and the tour. Under Library is what concerns the [page.settings-library|browser].
+Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file.
+! go.settings view.theme
+
+# page.exchange
+title: Import and export page
+see: page.export, page.files, page.browser
+How imported files become tracks, and how the project gets into other programs.
+DAWproject is an open format that keeps tracks, clips, notes, levels and automation. The project folder holds the audio files and a readable description. Neither can carry everything, so “Results” lists what was kept, changed and left out. Read it before you delete the original.
+- Imports run in the background. A file that cannot be read says why, and the others go on.
+- Loops that carry their length in beats can follow the tempo of the song at once.
+- “Write notes” decides whether a MIDI file holds the notes as written, or as they are heard after effects, repeats and groove.
+- One import or export runs at a time. Undo takes an import back in one step.
+! file.exchange file.export-dawproject file.export-folder file.export-midi file.export-clips file.export-parts file.results file.cancel-exchange
+
+# page.library
+title: File library
+see: page.browser, page.files, page.exchange, page.sampler
+A plain list of samples, MIDI files and projects from folders that you choose, with a search over their names. It is reached through the [panel.palette|palette] only. For everyday work use the [page.browser|browser], which finds all of this and presets and devices as well.
+Add a folder, then type into the search field. Choose a file and press “Preview” to hear up to 30 seconds of it. The preview of a project leaves its plug-ins out. “Load” opens a project in a tab, and adds anything else as a track.
+The list takes up to 50,000 files from up to 32 folders. The folders and favorites that it had are in the browser, too.
+! library.close
+
+# page.time
+title: Time page
+see: page.key, page.markers, page.transport, page.settings
+Tempo and meter along the song, the key of the project, and four stored workspaces.
+A section begins at the playhead and lasts to the next one. Each has a tempo and a number of beats in a bar. Clips that follow the tempo change with it; all other audio keeps its speed and its place in time.
+A workspace keeps the audio devices, the layouts, snap, loop and the controller map. Store one for the studio and one for the road, and recall it while playback is stopped.
+! go.time
+
+# panel.palette
+title: Command palette
+see: panel.shortcuts, guide.keyboard, guide.help
+Finds and runs any action by its name. It also finds the controls of every page, tracks, markers and scenes, so it is the shortest way to something whose key or page you do not know.
+Type a few letters. The words may come in any order, and parts of words are enough. The latest choices come first while the field is empty. An action that cannot run now says why and stays in the list.
+<list.accept> runs the marked row, and <list.other> lowers a control instead of raising it. <help.focus> explains the marked row.
+Other lists look and work the same: tracks, markers, recent projects, templates, snapshots, keys and the undo history.
+! help.palette
+! list.up list.down list.page-up list.page-down list.first list.last list.accept list.other list.erase list.wipe list.close
+
+# panel.shortcuts
+title: Shortcuts page
+see: panel.palette, guide.keyboard, panel.text
+Every action with its keys, by category, and the place to change them. An action can have up to six keys. The same key can do different things on different pages, where only one of them can have the focus.
+Choose an action and press <list.accept>, then the new key. If the key is taken, the page says by what and lets you swap, take or leave it. <list.find-key> looks up what a key does. Keys that are changed work at once and are kept with the program’s settings.
+<list.left> and <list.right> go through the categories, and the wheel scrolls them.
+Typing in text fields and moving through lists have fixed keys, so that you can always get out of them.
+! help.shortcuts
+! list.left list.right list.focus-next list.focus-previous list.clear-key list.reset-key list.find-key
+
+# panel.text
+title: Text fields
+see: panel.inspector, page.tabs, panel.palette
+A line that asks for a name, a value or a place on disk. While it is open, letters and most keys belong to the text.
+The suggested text is marked: typing replaces it, and backspace edits it. A value that does not make sense is refused with an example, and nothing is changed until you accept. Where a number is asked for, a unit is understood, such as -6 dB, 20 ms or 5.2.1 for a place in the song.
+! text.*
+
+# panel.inspector
+title: Inspector
+see: page.arranger, page.clips, panel.track-head, panel.text
+The panel at the left of the arrangement and the mixer. It lists the properties of whatever is selected: notes, clips, a folder or tracks.
+With several things selected, a row says whether they agree. Raising or lowering a value moves all of them and keeps their differences. A value that you type makes them equal.
+Drag a value up or down, right-click to lower it, double-click to type it. Shift makes small steps. The wheel scrolls the list. The panel’s right edge sets its width.
+! view.inspector view.inspect view.side-*
+! inspector.*
+
+# panel.track-ports
+title: Input and output of a track
+see: page.audio-connectors, page.audio-missing, page.takes, page.buses, panel.inspector
+Where a track records from and where it plays to. The rows are in the inspector; the output is also on the strip in the mixer, and the input on the Takes page.
+“Records” chooses the input: a port of the audio device, a single channel of it, the master, a bus, another track, or none. An armed track whose input is not there is left out of the recording. “Heard” says when the input is heard: always, never, or on Auto while the song stands and while it records.
+“Output” sends the track to the master, to a bus, to nothing but its sends, or straight to a port of the device. A track with a port of its own is not part of the mix. It is not heard on the speakers with the master, and the export of the master leaves it out.
+“Input, all” and “Monitor, all” belong to every track: the device that records, and whether inputs are heard at all.

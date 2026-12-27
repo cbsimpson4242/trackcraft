@@ -865,7 +865,7 @@ impl Modulators {
     }
     /// Drop routes to modulators and to other routes that are gone, and those
     /// that led to them.
-    fn prune(&mut self) {
+    pub(crate) fn prune(&mut self) {
         loop {
             let units: Vec<_> = self.list.iter().map(|m| (m.id, m.kind)).collect();
             let routes = self.list.iter();

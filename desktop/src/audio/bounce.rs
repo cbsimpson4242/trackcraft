@@ -26,6 +26,10 @@ const SAME: f32 = 1. / 131_072.;
 /// How long a loop has to settle that never repeats itself.
 const SETTLE: u64 = 20 * RATE as u64;
 
+/// A slot has no place in the song, which is all that hardware has played.
+pub const NO_SLOTS: &str = "Hardware plays the song in real time, but not a slot. Bounce the slot \
+     before its devices, or record the master while it plays";
+
 /// Where the sound is taken.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Point {
@@ -382,7 +386,7 @@ fn folder_nodes(s: &Session, id: u16) -> Vec<usize> {
                 let to = s.routing.index(to).map(|b| count + b);
                 to.is_none_or(|to| !all.contains(&to))
             }
-            routing::Output::Master => true,
+            routing::Output::Master | routing::Output::Port(_) => true,
             // Heard as a key only, unless it is the folder that was chosen.
             routing::Output::Off => {
                 let own = s.folder(id).and_then(|f| s.routing.index(f.bus));
@@ -392,6 +396,108 @@ fn folder_nodes(s: &Session, id: u16) -> Vec<usize> {
     };
     let out = all.iter().filter(|i| leaves(i)).copied();
     out.collect()
+}
+
+/// Where the parts of a folder that leave it go.
+pub fn folder_outputs(s: &Session, id: u16) -> Vec<routing::Output> {
+    let output = |i: usize| match i.checked_sub(s.tracks.len()) {
+        Some(b) => s.routing.buses[b].output,
+        None => s.tracks[i].lane.routing.output,
+    };
+    folder_nodes(s, id).into_iter().map(output).collect()
+}
+/// Tracks and buses whose hardware is part of what a tap takes, by position.
+/// None of it is ahead of the devices of a track.
+fn wired(s: &Session, tap: &Tap) -> Result<Vec<usize>> {
+    let tracks = s.tracks.len();
+    let owners = io::bay::spots(s).into_iter().filter(|x| x.from.is_some());
+    let node = |owner: automation::Owner| match owner.host() {
+        automation::Owner::Track(i) => Some(i),
+        automation::Owner::Bus(id) => Some(tracks + s.routing.index(id)?),
+        _ => None,
+    };
+    let mut owners: Vec<_> = owners.filter_map(|x| node(x.owner)).collect();
+    owners.dedup();
+    if owners.is_empty() {
+        return Ok(owners);
+    }
+    let bus = |id: u16| s.routing.index(id).map(|b| tracks + b);
+    let (full, raw) = match (tap.spot, tap.point) {
+        _ if tap.returns => ((0..tracks + s.routing.buses.len()).collect(), vec![]),
+        (Spot::Track(i), Point::Raw) => (vec![], vec![i]),
+        (Spot::Track(i), _) => (vec![i], vec![]),
+        (Spot::Bus(id), _) => (bus(id).into_iter().collect(), vec![]),
+        (Spot::Folder(id), _) => {
+            let mut all = folder_nodes(s, id);
+            all.extend(s.folder(id).and_then(|f| bus(f.bus)));
+            (all, vec![])
+        }
+    };
+    let heard = routing::upstream(s, &full, &raw)?;
+    owners.retain(|&i| heard[i]);
+    Ok(owners)
+}
+/// Names of the tracks and buses with hardware that taps of `s` cannot do
+/// without. What such hardware gives back is only known for the song as it is,
+/// so this refuses a render of `s` in which it would be fed anything else than
+/// in `song`.
+pub fn hardware(song: &Session, s: &Session, taps: &[Tap]) -> Result<Vec<String>> {
+    let (song, awake) = (song.awake(), s.awake());
+    let mut render = awake.clone().into_owned();
+    open(&mut render, taps);
+    let mut all: Vec<usize> = vec![];
+    for tap in taps {
+        all.extend(wired(&awake, tap)?);
+    }
+    all.sort_unstable();
+    all.dedup();
+    let tracks = awake.tracks.len();
+    let name = |i: usize| match i.checked_sub(tracks) {
+        None => awake.tracks[i].lane.name.clone(),
+        Some(b) => awake.routing.buses[b].name.clone(),
+    };
+    for &i in &all {
+        let feeds = routing::upstream(&awake, &[i], &[])?;
+        for (k, _) in feeds.iter().enumerate().filter(|(_, x)| **x) {
+            let (clips, heard) = match k.checked_sub(tracks) {
+                None => {
+                    let of = |s: &Session| {
+                        let l = &s.tracks[k].lane;
+                        (l.mute, l.volume == 0.)
+                    };
+                    let clips = &song.tracks[k].lane.clips == &render.tracks[k].lane.clips;
+                    (clips, of(&song) == of(&render))
+                }
+                Some(b) => {
+                    let mute = |s: &Session| s.routing.buses[b].mute;
+                    (true, mute(&song) == mute(&render))
+                }
+            };
+            ensure!(
+                clips,
+                "The hardware of {} plays the whole song in real time, not single clips of it. \
+                 Bounce the whole track, or a marked time without a tail",
+                name(i)
+            );
+            ensure!(
+                heard,
+                "{} is not heard now, so the hardware of {} would not hear it either. Turn it on \
+                 first",
+                name(k),
+                name(i)
+            );
+        }
+        let solo = |s: &Session| {
+            s.tracks.iter().any(|t| t.lane.solo) || s.routing.buses.iter().any(|b| b.solo)
+        };
+        ensure!(
+            i < tracks || !solo(&song),
+            "The hardware of {} does not hear everything while something is soloed. Turn solo off \
+             first",
+            name(i)
+        );
+    }
+    Ok(all.into_iter().map(name).collect())
 }
 
 /// Keeps what the cuts ask for of one signal.
@@ -568,7 +674,17 @@ pub fn take(
     let hold = HOLD.max(hosted::longest(&s, false));
     let hands = taps.iter().map(|t| Hand::new(&t.cuts, dir, hold));
     let mut hands = hands.collect::<Result<Vec<_>>>()?;
+    let wired = taps.iter().map(|t| wired(&s, t));
+    let wired = wired.collect::<Result<Vec<_>>>()?;
+    // Hardware that is not heard at any of the taps may well be silent.
+    let crane = match wired.iter().all(Vec::is_empty) {
+        true => None,
+        false => io::bay::offline(&s)?,
+    };
+    let bay = io::bay::Stage::enter(crane.as_ref().map(|c| c.bay.clone()));
     let mut g = Graph::new(&s, 0, false)?;
+    drop(bay);
+    g.crane = crane;
     g.pool = pool::Pool::offline(pool::threads());
     let ports = taps.iter().map(|t| Port::new(&mut g, &s, t));
     let mut ports = ports.collect::<Result<Vec<_>>>()?;
@@ -637,6 +753,7 @@ pub fn take_slot(
         cuts: vec![],
     };
     open(&mut s, std::slice::from_ref(&tap));
+    ensure!(wired(&s, &tap)?.is_empty(), NO_SLOTS);
     let clip = s.tracks[track].lane.slot(slot).cloned();
     let clip = clip.context("Choose a slot with a clip")?;
     let motion = session::launcher::Motion::new(&clip, s.bpm_at(0));

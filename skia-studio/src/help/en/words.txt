@@ -1,0 +1,49 @@
+area: Words of the help
+order: 0
+
+# words
+Short words and sentences that the help itself uses. Numbers in braces stand for what the program fills in.
+= range: {0} to {1}
+= many: {0} choices, from {1} to {2}
+= choice: One of {0}
+= normal: Normally {0}
+= fixed: The device starts anew when this changes
+= settings: Settings
+= inputs: Inputs
+= outputs: Outputs
+= controls: Controls on this page
+= see: See also
+= everywhere: Works everywhere.
+= only: Works here only: {0}.
+= command: Action
+= no-key: “{0}” in the command palette
+= manual: Manual
+= reference: Key reference
+= each: Every other control under this heading
+= back: Back
+= forward: Forward
+= show: Show me
+= follow: Follow the focus
+= following: Following
+= side: Other side
+= close: Close
+= here: Keys that work here
+= find: Search topics, settings and actions
+= find-keys: Search actions and keys
+= nothing: Nothing found. Try fewer letters
+= count: {0} entries
+= panel-keys: <panel.next-link> links, <panel.follow> follow, <panel.back> back, <panel.show> show me, <panel.close> close
+= panel-rest: {0} gives this panel the keys, and closes it again
+= manual-keys: Up and Down choose, <manual.next-link> links, <manual.follow> follow or open, <manual.show> show me, <manual.close> close
+= keys-keys: Up and Down choose, <manual.follow> reads about it, <manual.here> keys that work here, <manual.close> close
+= value: Now {0}
+= key: Key {0}
+= more: {0} for more
+= step: Step {0} of {1}
+= done: Done. The next step follows.
+= begin: Start
+= next: Next
+= finish: Finish
+= before: Back
+= leave: Leave the tour
+= not-now: Not now

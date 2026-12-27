@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Listening ahead: which tracks and buses are on the cue, where the cue and
 //! the beats are heard, and the crossfader of the master. Which outputs the cue
-//! takes, where the beats go and whether solos cue belong to the program and
-//! are kept with its settings. Everything else is part of the project.
+//! takes is kept with the settings of the audio device, where previews go the
+//! same way. Where the beats go and whether solos cue belong to the program and
+//! are kept with its settings, too. Everything else is part of the project.
 use super::*;
 use crate::{
     audio::{
         automation::{self as auto, Owner, Param},
-        phones::{Beat, Setup, MAX_OUTPUTS},
+        io::Jack,
+        phones::{Beat, Setup},
         routing::{Law, Master, Side},
     },
     bridge::Tool,
@@ -53,21 +55,14 @@ pub fn level(gain: f32) -> String {
 pub fn side_name(side: Option<Side>) -> &'static str {
     side.map_or("Neither", Side::name)
 }
-/// A pair of outputs, counted from one as on the device.
-fn pair_name(first: u16) -> String {
-    match first {
-        0 => "With the mix".into(),
-        n => format!("{n} and {}", n + 1),
-    }
-}
-
 /// Tracks by place and buses by identifier that a key works on.
 type Aim = (Vec<usize>, Vec<u16>);
 
 impl Studio {
     // ------------------------------------------------------------ settings
 
-    /// Read where the cue goes. Only the program itself calls this, so tests
+    /// Read how one listens. The settings of the audio device have been read
+    /// before, and take over the outputs that an older version kept here. Only the program itself calls this, so tests
     /// never touch a real settings folder. What cannot be read counts as not
     /// set.
     pub fn load_listening(&mut self, path: Option<PathBuf>) {
@@ -76,14 +71,19 @@ impl Studio {
         let data = small.then(|| std::fs::read(&path).ok()).flatten();
         let value = data.and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok());
         let value = value.unwrap_or_default();
+        // The first of a pair, counted from one, or nothing.
         let first = value.get("outputs").and_then(|v| v.as_u64()).unwrap_or(0);
-        let fits = |n: &u64| *n % 2 == 1 && (3..MAX_OUTPUTS as u64).contains(n);
-        self.panel.io.cue = Some(first).filter(fits).unwrap_or(0) as u16;
+        let fits = |n: &u64| *n % 2 == 1 && (3..64).contains(n);
+        let old = Some(first).filter(fits).map(|n| Jack::Pair(n as u8 - 1));
         let beat = value.get("metronome").cloned();
         let beat = beat.and_then(|b| serde_json::from_value(b).ok());
         self.phones.beat = beat.unwrap_or_default();
         self.phones.solo = value.get("solo").and_then(|v| v.as_bool()).unwrap_or(false);
         self.phones.path = Some(path);
+        if old.is_some() {
+            self.cue_adopt(old);
+            let _ = self.listening_store();
+        }
     }
     fn listening_store(&self) -> Result<()> {
         let Some(path) = &self.phones.path else {
@@ -93,7 +93,6 @@ impl Studio {
             std::fs::create_dir_all(path.parent().context("Missing settings folder")?)?;
             let data = json!({
                 "version": 1,
-                "outputs": self.panel.io.cue,
                 "metronome": self.phones.beat,
                 "solo": self.phones.solo,
             });
@@ -137,34 +136,18 @@ impl Studio {
         .into();
         self.listening_store()
     }
-    /// The next pair of outputs that the device has, or the cue along with the
-    /// mix.
+    /// The next outputs that the device has, or the cue along with the mix. It
+    /// is the same choice as on the audio page, and heard at once.
     pub(super) fn outputs_step(&mut self, d: i32) -> Result<()> {
-        ensure!(
-            self.play.is_none() && !self.capturing(),
-            "Stop before choosing the outputs of the cue"
-        );
-        let offer = audio::Offer::of(false, &self.panel.io)?;
-        let there = |first: &u16| {
-            offer.apart(&audio::AudioConfig {
-                cue: *first,
-                ..self.panel.io.clone()
-            })
+        self.cue_step(d);
+        self.status = match self.cue_jack() {
+            None => "The cue shares the output of the mix. Cue mix sets how much".into(),
+            Some(jack) => format!(
+                "The cue, previews and keys that you play go to {}",
+                self.jack_name(false, jack)
+            ),
         };
-        let pairs = (3..MAX_OUTPUTS).step_by(2).filter(there);
-        let all: Vec<u16> = std::iter::once(0).chain(pairs).collect();
-        let now = all.iter().position(|n| *n == self.panel.io.cue);
-        let next = (now.unwrap_or(0) as i32 + d.signum()).rem_euclid(all.len() as i32);
-        self.panel.io.cue = all[next as usize];
-        self.midi.idle_cue = None;
-        self.status = match self.panel.io.cue {
-            0 if all.len() == 1 => {
-                "This output has two channels, so the cue shares them. Cue mix sets how much".into()
-            }
-            0 => "The cue shares the output of the mix. Cue mix sets how much".into(),
-            n => format!("The cue goes to outputs {}", pair_name(n)),
-        };
-        self.listening_store()
+        Ok(())
     }
 
     // ------------------------------------------------- strips on the cue
@@ -453,8 +436,9 @@ impl Studio {
             tool(PAGE, "Clear cues", self.key_text("cue.clear"), self.cued()),
             listens(
                 "Outputs",
-                pair_name(self.panel.io.cue),
-                self.panel.io.cue > 0,
+                self.cue_jack()
+                    .map_or("With the mix".into(), |j| self.jack_name(false, j)),
+                self.cue_jack().is_some(),
             ),
             listens(
                 "Metronome",

@@ -76,6 +76,10 @@ pub struct Board {
     pub recording: AtomicBool,
 }
 impl Board {
+    #[cfg(test)]
+    pub fn horizon(&self) -> u64 {
+        self.horizon.load(Relaxed)
+    }
     /// Pass on what the last block announced.
     pub(super) fn publish(
         &self,
@@ -135,7 +139,8 @@ impl Bank {
         let (s, new) = (&*s.awake(), &*new.awake());
         let kept = old.is_some_and(|t| Arc::ptr_eq(&t.media, &new.media));
         let plugin = new.lane.plugin.as_ref().filter(|_| !new.lane.bypass);
-        let external = new.lane.midi.output.is_some();
+        let outside = !midiout::Tap::outboard(track, new).is_empty();
+        let external = new.lane.midi.output.is_some() || outside;
         let plays = plugin.is_some_and(plugins::Plugin::instrument);
         let hosted = plays || external || new.lane.hollow();
         let mut notes = notes::Notes::prepare(s, new, hosted, s.sections().into())?;
@@ -436,6 +441,13 @@ impl Clock {
         // Before the start during a count-in.
         Some((self.start as f64 + frames - self.intro as f64, at))
     }
+    /// The one that was played as frame `at` of a shared device. Fails unless
+    /// the playback is on one.
+    pub(super) fn beside(&self, at: i64, rate: u32) -> Option<f64> {
+        let zero = self.stats.zero().filter(|_| self.rate == rate)?;
+        let frames = (at - zero as i64) as f64 * RATE as f64 / rate as f64;
+        Some(self.start as f64 + frames - self.intro as f64)
+    }
     /// The same at some moment near now, also before the start.
     pub fn count_at(&self, at: std::time::Instant) -> Option<f64> {
         let (frame, then) = self.read()?;
@@ -453,6 +465,21 @@ impl Clock {
     }
     pub fn done(&self) -> bool {
         self.stats.finished.load(Relaxed) || self.stats.failed.load(Relaxed)
+    }
+    /// Performance frames that the device has taken. Before the start during a
+    /// count-in, as far as that can be told.
+    pub(super) fn performed(&self) -> u64 {
+        let taken = elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
+        (self.start + taken).saturating_sub(self.intro)
+    }
+    pub(super) fn rate(&self) -> u32 {
+        self.rate
+    }
+    /// The frame of the output at which a performance frame is heard.
+    pub(super) fn output_frame(&self, frame: u64) -> u64 {
+        let ahead = frame.saturating_sub(self.start) + self.intro;
+        let (from, to) = (u128::from(RATE), u128::from(self.rate));
+        (u128::from(ahead) * to).div_ceil(from) as u64
     }
     /// Timeline frame of a performance frame.
     pub fn timeline(&self, frame: u64) -> u64 {
@@ -675,9 +702,8 @@ impl Graph {
         self.heard = true;
         for (new, old) in self.sources.iter_mut().zip(&mut old.sources) {
             std::mem::swap(&mut new.deck, &mut old.deck);
-            if let Some(tap) = &mut new.external {
-                tap.adopted = true;
-            }
+            let taps = new.external.iter_mut().chain(&mut new.outboard);
+            taps.for_each(|tap| tap.adopted = true);
             let (fresh, deck) = (&mut old.deck, &mut new.deck);
             deck.quantum = fresh.quantum;
             let (slots, follow) = fresh.surrender();
@@ -847,8 +873,9 @@ impl Source {
             if let Some(notes) = &mut self.notes {
                 notes.shift = self.deck.shift;
                 notes.begin(at as u64 + self.deck.shift, jump && at == span.start);
-                if let Some(tap) = self.external.as_mut().filter(|_| jump && at == span.start) {
-                    tap.jump(at as u64 + self.deck.shift);
+                if jump && at == span.start {
+                    let taps = self.external.iter_mut().chain(&mut self.outboard);
+                    taps.for_each(|tap| tap.jump(at as u64 + self.deck.shift));
                 }
             }
             let first = at == span.start;
@@ -947,7 +974,7 @@ impl Source {
             for p in &mut self.players {
                 p.run(notes, (end - start) as usize)?;
             }
-            if let Some(tap) = &mut self.external {
+            for tap in self.external.iter_mut().chain(&mut self.outboard) {
                 tap.take(start + shift, end + shift, shift, notes);
             }
             self.note_players(start + shift);

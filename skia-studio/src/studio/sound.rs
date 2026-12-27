@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Sound design tools for the selected track. The first card is constant and
 //! its Page control chooses what the other three show.
+use super::browser::slots::{self, Pull, Shelf};
 use super::*;
 use crate::{
     audio::{
@@ -46,13 +47,13 @@ const PLUGIN: &str = "Remove the plug-in to have another device here";
 /// so every index is clamped where it is used.
 #[derive(Default)]
 pub(super) struct Editor {
-    page: usize,
+    pub(super) page: usize,
     module: usize,
     param: usize,
     chain: usize,
     route: usize,
     lfo: usize,
-    slot: usize,
+    pub(super) slot: usize,
     pub(super) copied: Option<Patch>,
     /// Band, tap or voice shown on the device page.
     set: usize,
@@ -144,7 +145,7 @@ fn library() -> Result<PathBuf> {
             .join("Music/TrackCraft/Skia/Sounds"),
     )
 }
-fn slot_path(dir: &Path, slot: usize) -> PathBuf {
+pub(super) fn slot_path(dir: &Path, slot: usize) -> PathBuf {
     dir.join(format!("Sound-{:02}.json", slot + 1))
 }
 fn store(dir: &Path, slot: usize, p: &Patch) -> Result<()> {
@@ -161,7 +162,7 @@ fn store(dir: &Path, slot: usize, p: &Patch) -> Result<()> {
         Ok(f.write_all(&data)?)
     })
 }
-fn recall(dir: &Path, slot: usize) -> Result<Patch> {
+pub(super) fn recall(dir: &Path, slot: usize) -> Result<Patch> {
     use std::io::Read;
     let path = slot_path(dir, slot);
     ensure!(path.is_file(), "Slot {} is empty", slot + 1);
@@ -202,12 +203,14 @@ impl Studio {
     pub(super) fn sound_missing(&self, group: &str, label: &str) -> Option<&'static str> {
         let m = self.sound_at().1;
         let split = m.is_some_and(|m| m.kind == Kind::Split);
+        let synth = m.is_some_and(|m| m.kind == Kind::HardwareSynth);
         let bus = self.tab == Tab::Tools(6) && self.sound_place() != Place::Track(self.now.track);
         let wrong = match (group, label) {
             ("Sound", "Track sound") => bus,
             ("Sound", "Bus sound") => !bus,
             ("Slots", "Split routing") => !split,
-            ("Slots", "Impulse file") => split,
+            ("Slots", "Notes to port") => !synth,
+            ("Slots", "Impulse file") => split || synth,
             (device::GROUP, _) => {
                 return match m {
                     None => Some("Add a device first"),
@@ -223,6 +226,8 @@ impl Studio {
             "Bus sound" => "Choose a bus with Sound of on the Device page first",
             "Track sound" => "The sound pages show a bus now",
             "Split routing" => "Only a split has a routing",
+            "Notes to port" => "Only a hardware instrument sends notes",
+            _ if synth => "A hardware instrument takes no impulse file",
             _ => "A split takes no impulse file",
         })
     }
@@ -443,7 +448,7 @@ impl Studio {
                 ]
             }
             _ => {
-                let used = library().is_ok_and(|d| slot_path(&d, e.slot % SLOTS).exists());
+                let used = self.sound_slot_used();
                 let mut v: Vec<_> = PRESETS
                     .iter()
                     .enumerate()
@@ -502,6 +507,12 @@ impl Studio {
         if self.sound.page % PAGES.len() == DEVICE && i == 15 && d > 0 && plain {
             return self.impulse_browse();
         }
+        if self.sound.page % PAGES.len() == DEVICE && self.outside(&mut p, i, d) {
+            return self.sound_apply(p);
+        }
+        if let Some(pull) = self.sound_pull(i) {
+            return self.sound_slot(pull, p);
+        }
         let fine = self.midi.roll.mods.ctrl;
         let e = &mut self.sound;
         e.page %= PAGES.len();
@@ -550,9 +561,13 @@ impl Studio {
             },
             _ => anyhow::bail!("Unknown sound control"),
         };
+        let note = note.to_string();
+        if matches!(self.sound.page, 0 | DEVICE) {
+            self.fresh_modules(&mut p);
+        }
         self.sound_apply(p)?;
         if !note.is_empty() {
-            self.status = note.into();
+            self.status = note;
         }
         Ok(())
     }
@@ -584,6 +599,62 @@ impl Studio {
         (e.module, e.param, e.chain, e.route, e.set) = (0, 0, 0, 0, 0);
     }
 
+    fn sound_slot_used(&self) -> bool {
+        let slot = self.sound.slot % SLOTS;
+        match self.slots_on() {
+            true => self.slot_used(Shelf::Sound, slot),
+            false => library().is_ok_and(|d| slot_path(&d, slot).exists()),
+        }
+    }
+    /// The controls that save and load slots, when slots are presets.
+    fn sound_pull(&self, i: usize) -> Option<Pull> {
+        let on = self.slots_on();
+        Some(match (self.sound.page % PAGES.len(), i) {
+            (3, 9) | (DEVICE, 13) if on => Pull::Save,
+            (3, 10) | (DEVICE, 14) if on => Pull::Load,
+            (3, 11) if on => Pull::Next,
+            _ => return None,
+        })
+    }
+    fn sound_slot(&mut self, pull: Pull, mut p: Patch) -> Result<()> {
+        let slot = self.sound.slot % SLOTS;
+        let device = self.sound.page % PAGES.len() == DEVICE;
+        let at = self.sound.focus(&p).module;
+        match pull {
+            Pull::Next => {
+                self.sound.slot = self.slot_next(Shelf::Sound, slot)?;
+                return Ok(());
+            }
+            Pull::Save if device => {
+                let m = p.module(at.context("Add a device first")?);
+                let m = m.context("Add a device first")?.clone();
+                let name = m.title();
+                return self.slot_save(
+                    Shelf::Sound,
+                    slot,
+                    &name,
+                    &slots::of_sound(device::lone(m), true),
+                );
+            }
+            Pull::Save => {
+                let name = format!("{} sound", self.owner_name(self.sound_owner()));
+                return self.slot_save(Shelf::Sound, slot, &name, &slots::of_sound(p, false));
+            }
+            Pull::Load => {}
+        }
+        let new = self.slot_load(Shelf::Sound, slot)?.sound;
+        let e = &mut self.sound;
+        let note = if device {
+            device::take(e, &mut p, at.context("Add a device first")?, new)?
+        } else {
+            p = new;
+            (e.module, e.param, e.chain, e.route) = (0, 0, 0, 0);
+            "Sound loaded"
+        };
+        self.sound_apply(p)?;
+        self.status = note.into();
+        Ok(())
+    }
     fn sound_apply(&mut self, p: Patch) -> Result<()> {
         ensure!(p.valid(), "Limit reached: 32 devices and 4 nested levels");
         if self.sound_patch() == Some(&p) {

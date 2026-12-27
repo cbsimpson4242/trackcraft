@@ -456,6 +456,12 @@ impl Studio {
         let chosen = self.sway.home.filter(|i| *i < homes.len());
         chosen.unwrap_or_else(|| self.sway_suggested(homes))
     }
+    /// The device that the page is about.
+    pub(super) fn sway_subject(&self) -> Option<Home> {
+        let homes = self.sway_homes();
+        let at = self.sway_home(&homes);
+        homes.into_iter().nth(at).map(|h| h.0)
+    }
     /// The modulators of that home, with those whose device is gone on the
     /// page of the track.
     fn sway_row(&self) -> Vec<u16> {
@@ -871,6 +877,7 @@ impl Studio {
         let homes = self.sway_homes();
         let at = self.sway_home(&homes);
         let before = self.sway_id().unwrap_or(0);
+        let mine = self.fresh_modulator(kind);
         let mut id = 0;
         self.sway_change(|s, owner| {
             let home = homes.get(at).context("Choose a device")?.0;
@@ -878,7 +885,11 @@ impl Studio {
             // Its identity may have been given just now.
             let home = model::homes(s, owner).get(at).context("Choose a device")?.0;
             let all = model::all_mut(s, owner).context("Choose a track")?;
-            id = all.add(Modulator::new(kind, home))?;
+            let mut new = Modulator::new(kind, home);
+            if let Some(m) = mine {
+                (new.params, new.port) = (m.params, m.port);
+            }
+            id = all.add(new)?;
             if kind.feeds().first().is_some_and(|name| *name != "Trigger") {
                 // It takes in the one that was chosen, to begin with.
                 let from = all.get(before).map(|m| Input {

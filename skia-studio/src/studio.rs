@@ -14,6 +14,8 @@ use std::{
 pub mod arrange;
 #[path = "studio/bounce.rs"]
 mod bounce;
+#[path = "studio/browser.rs"]
+pub mod browser;
 #[path = "studio/clip.rs"]
 pub mod clip;
 #[path = "studio/commands.rs"]
@@ -42,6 +44,8 @@ pub mod envelope;
 #[cfg(test)]
 #[path = "studio/follow_tests.rs"]
 pub mod follow_tests;
+#[path = "studio/help.rs"]
+pub mod help;
 #[path = "studio/history.rs"]
 mod history;
 #[path = "studio/hosted.rs"]
@@ -121,6 +125,8 @@ pub mod takes;
 mod timeline;
 #[path = "studio/tracks.rs"]
 mod tracks;
+#[path = "studio/wires.rs"]
+mod wires;
 pub use midi::{
     instrument::{sampler, Page as InstrumentPage, Shown},
     notefx::Change,
@@ -248,6 +254,7 @@ pub struct Studio {
     desk: commands::Desk,
     control: control::Control,
     engine: engine::Engine,
+    wires: wires::Wires,
     bounce: Option<bounce::Worker>,
     envelope: envelope::Editor,
     panel: Panel,
@@ -260,6 +267,7 @@ pub struct Studio {
     hosted: hosted::Rack,
     viewer: device::Viewer,
     library: library::Library,
+    pub(crate) browser: browser::Browser,
     routing: routing::Editor,
     routes: bool,
     modular: modular::Editor,
@@ -370,6 +378,7 @@ impl Studio {
             desk: Default::default(),
             control: Default::default(),
             engine: Default::default(),
+            wires: Default::default(),
             envelope: Default::default(),
             panel: Panel::default(),
             tape: Default::default(),
@@ -381,6 +390,7 @@ impl Studio {
             hosted: Default::default(),
             viewer: Default::default(),
             library: Default::default(),
+            browser: Default::default(),
             routing: Default::default(),
             routes: false,
             modular: Default::default(),
@@ -495,6 +505,7 @@ impl Studio {
             || self.mastering_busy()
             || self.exchange_pending()
             || self.library_pending()
+            || self.browser.active()
             || self.midi_active()
             || self.roll_active()
             || self.wave_active()
@@ -504,7 +515,9 @@ impl Studio {
             || self.arrange_active()
             || self.mixer_active()
             || self.hosted.active()
+            || self.wires_active()
             || self.play.is_some()
+            || self.help_moves()
             || self.master_peak > 0.001
             || self.peaks.iter().any(|v| *v > 0.001)
     }
@@ -515,8 +528,10 @@ impl Studio {
         self.mix_tick()?;
         self.hosted_tick();
         self.engine_tick();
+        self.wires_tick()?;
         self.save_tick()?;
         self.library_tick()?;
+        self.browser_tick()?;
         self.exchange_tick()?;
         self.projects_tick()?;
         self.mastering_tick()?;
@@ -557,6 +572,7 @@ impl Studio {
         self.wave_tick()?;
         self.roll_tick();
         self.piano_tick();
+        self.help_tick();
         self.midi_tick()
     }
     fn pause(&mut self) -> Result<()> {
@@ -654,6 +670,7 @@ impl Studio {
         self.arrange_refresh();
     }
     fn commit(&mut self, base: Revision) {
+        let base = self.trial_base(base);
         if !self.absorb(&base) {
             self.commit_step(base);
         }
@@ -720,6 +737,13 @@ impl Studio {
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
             }
+            if let Action::Help(part) = hit.action {
+                return self.help_press(part, x);
+            }
+            if let Action::Library(part) = hit.action {
+                return self.browser_press(part, hit, x, y);
+            }
+            self.browser.keys = false;
             if let Action::Piano(part) = hit.action {
                 return self.piano_press(part, x, y);
             }
@@ -889,7 +913,9 @@ impl Studio {
             self.panel.dock = (base + from - y).clamp(216., self.panel.limit);
             return;
         }
-        if self.comment_motion(x, y)
+        if self.help_motion(x)
+            || self.browser_motion(x, y)
+            || self.comment_motion(x, y)
             || self.piano_motion(x, y)
             || self.sway_motion(x, y)
             || self.grid_motion(x, y)
@@ -1019,6 +1045,8 @@ impl Studio {
     }
     pub fn release(&mut self) -> Result<()> {
         self.panel.resize = None;
+        self.help_release();
+        self.browser_release()?;
         self.comment_release();
         self.piano_release();
         self.tab_release();
@@ -1250,6 +1278,7 @@ impl Studio {
                 self.mastering.active = false;
                 self.exchange.active = false;
                 self.engine.open = false;
+                self.wires.open = false;
                 self.routes = false;
                 self.hosted.close();
                 self.shelf.page = false;

@@ -28,6 +28,8 @@ use std::{
 #[derive(Clone)]
 pub struct Route {
     pub track: usize,
+    /// Which of its instruments, as in `Pulse::device`.
+    pub device: u32,
     /// What the thread compares, to leave alone what has not changed.
     pub output: Output,
     /// Changes when the port was opened again.
@@ -53,7 +55,7 @@ struct Line {
     /// Keys that are down and may not be in the notes that go on.
     doubt: Vec<u8>,
     /// The frame at which that was asked.
-    since: u64,
+    since: i64,
     down: Vec<u8>,
 }
 impl Line {
@@ -297,7 +299,10 @@ fn run(orders: &mpsc::Receiver<Order>) {
             },
             Some((clock, glide)) => {
                 for p in clock.board.pulses() {
-                    if let Some(l) = lines.iter_mut().find(|l| l.route.track == p.track) {
+                    if let Some(l) = lines
+                        .iter_mut()
+                        .find(|l| (l.route.track, l.route.device) == (p.track, p.device))
+                    {
                         l.waiting.push_back(p);
                     }
                 }
@@ -316,7 +321,7 @@ fn run(orders: &mpsc::Receiver<Order>) {
                             .filter_map(|l| Some(l.waiting.front()?.frame as f64 - l.lead()));
                         let next = next.fold(f64::INFINITY, f64::min);
                         if next.is_finite() {
-                            let due = glide.when(next.max(0.));
+                            let due = glide.when(next);
                             wait = wait.min(due.saturating_duration_since(moment));
                         }
                     }
@@ -346,7 +351,7 @@ fn run(orders: &mpsc::Receiver<Order>) {
                         remotes: Default::default(),
                         ..o.clone()
                     };
-                    (a.track, a.serial) == (b.track, b.serial)
+                    (a.track, a.device, a.serial) == (b.track, b.device, b.serial)
                         && plain(&a.output) == plain(&b.output)
                 };
                 let mut old = std::mem::take(&mut lines);
@@ -363,7 +368,7 @@ fn run(orders: &mpsc::Receiver<Order>) {
                 old.iter_mut().for_each(Line::quiet);
             }
             Some(Order::Thru(track, m)) => {
-                if let Some(l) = lines.iter_mut().find(|l| l.route.track == track) {
+                for l in lines.iter_mut().filter(|l| l.route.track == track) {
                     l.thru(m);
                 }
             }

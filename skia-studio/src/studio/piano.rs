@@ -380,11 +380,14 @@ impl Studio {
             self.playing.lift(Finger::Letter(code));
             return false;
         }
-        if !self.playing.on || self.typing() || self.overlay() || held {
+        // Nothing behind the window of the browser is played, whatever lies on it.
+        let taken = self.typing() || self.overlay() || self.browser_over();
+        if !self.playing.on || taken || held {
             return false;
         }
         if code == S::Escape {
-            if self.layers().first() == Some(&commands::Context::Assigning) {
+            use commands::Context::{Assigning, Help};
+            if matches!(self.layers().first(), Some(Assigning | Help)) {
                 // What was begun last ends first.
                 return false;
             }
@@ -430,7 +433,7 @@ impl Studio {
         if shut || self.play.is_some() || self.midi.idle_cue.is_some() {
             return;
         }
-        match audio::audition::Cue::open(&self.panel.io) {
+        match audio::audition::Cue::through(&self.rig()) {
             Ok(cue) => self.midi.idle_cue = Some(cue),
             Err(e) => {
                 self.playing.mute = true;

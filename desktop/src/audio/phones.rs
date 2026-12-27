@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The way of the cue to whoever listens to it. With a pair of outputs of its
-//! own it leaves the mix alone. Otherwise the two share one output, blended on
-//! the way there. No export, stem or take ever passes here.
+//! What the cue is made of on its way to whoever listens to it. Where it is
+//! heard is up to `io::wiring`: on the outputs that the user chose for whatever
+//! is heard ahead of the mix. Those may be the ones where the mix is heard, and
+//! then the two are blended there. No export, stem or take ever passes here.
 use super::*;
-
-/// Outputs a device may have.
-pub const MAX_OUTPUTS: u16 = 64;
 
 /// Where the metronome is heard.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -33,32 +31,31 @@ impl Beat {
 /// How a playback is heard.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Setup {
-    /// The cue has outputs of its own.
+    /// The cue goes to the device beside the mix. Otherwise there is one stereo
+    /// output, and the cue is blended into the mix ahead of it.
     pub apart: bool,
     /// All of it is only a preview, and goes where the cue goes.
     pub preview: bool,
 }
 
-/// The first of the two outputs that the cue goes to, counted from zero, if
-/// the device has them.
-pub fn pair(config: &AudioConfig, channels: u16) -> Option<usize> {
-    // The first two belong to the mix.
-    let first = config.cue.checked_sub(1)?;
-    (first >= 2 && first + 2 <= channels).then_some(first as usize)
-}
-
-/// On the worker's side.
+/// The cue on the mixing thread.
 pub(super) struct Phones {
     pub setup: Setup,
     pub beat: Beat,
+    /// What is cued, at the level of the cue.
     pub cue: Box<[Frame; BLOCK]>,
+    /// What has to be added where the cue meets the mix, so that both are there
+    /// as the blend says. Exactly nothing while it stands in the middle.
+    pub blend: Box<[Frame; BLOCK]>,
 }
 impl Phones {
     pub fn new(setup: Setup) -> Self {
+        let silence = || Box::new([[0.; 2]; BLOCK]);
         Self {
             setup,
             beat: Beat::Main,
-            cue: Box::new([[0.; 2]; BLOCK]),
+            cue: silence(),
+            blend: silence(),
         }
     }
     /// The beats before the song begins, which have just been written to `buf`.
@@ -95,78 +92,20 @@ impl Phones {
         self.share(buf, graph.desk.levels(graph.lead()));
     }
     fn share(&mut self, buf: &mut [Frame], levels: impl Iterator<Item = (f32, [f32; 2])>) {
-        let frames = buf.iter_mut().zip(self.cue.iter_mut());
-        for ((mix, cue), (level, [main, own])) in frames.zip(levels) {
-            for (mix, cue) in mix.iter_mut().zip(cue) {
+        let own = self.cue.iter_mut().zip(self.blend.iter_mut());
+        let frames = buf.iter_mut().zip(own);
+        for ((mix, (cue, blend)), (level, [main, own])) in frames.zip(levels) {
+            for ((mix, cue), blend) in mix.iter_mut().zip(cue).zip(blend) {
                 *cue *= level;
-                if !self.setup.apart {
+                if self.setup.preview {
                     // A preview is all there is, wherever the blend stands.
-                    let own = if self.setup.preview { 1. } else { own };
+                    *mix += *cue;
+                } else if self.setup.apart {
+                    *blend = *mix * (main - 1.) + *cue * (own - 1.);
+                } else {
                     *mix = *mix * main + *cue * own;
                 }
             }
-        }
-    }
-}
-
-/// On the side of the device: the cue, in step with the mix.
-pub(super) struct Second {
-    pub rx: Consumer<Frame>,
-    pub convert: Option<Resampler>,
-    /// Moves on just as the mix does.
-    pub steer: steer::Steer,
-    /// The first of its outputs.
-    pub at: usize,
-}
-impl Second {
-    /// The frame that goes with the one that `mix` has just given at this
-    /// speed. The worker hands the cue on first, so it is there by then.
-    pub fn next(&mut self, speed: f64, mix: &steer::Steer) -> Frame {
-        if self.convert.is_none() {
-            let frame = self.steer.along(mix, speed, &mut self.rx);
-            return frame.map_or([0.; 2], |x| x.0);
-        }
-        next(&mut self.rx, &mut self.convert).unwrap_or([0.; 2])
-    }
-}
-pub(super) fn next(rx: &mut Consumer<Frame>, convert: &mut Option<Resampler>) -> Option<Frame> {
-    let Some(convert) = convert else {
-        return rx.pop().ok();
-    };
-    loop {
-        if let Some(frame) = convert.pull() {
-            return Some(frame);
-        }
-        convert.push(rx.pop().ok()?);
-    }
-}
-/// The worker's end of a queue to the device, at the device's rate.
-pub(super) struct Line {
-    pub tx: Producer<Frame>,
-    pub convert: Option<Resampler>,
-}
-impl Line {
-    pub fn push(&mut self, frames: &[Frame]) {
-        let Some(convert) = &mut self.convert else {
-            for &frame in frames {
-                self.tx.push(frame).expect("reserved block");
-            }
-            return;
-        };
-        for &frame in frames {
-            convert.push(frame);
-            while let Some(frame) = convert.pull() {
-                self.tx.push(frame).expect("reserved block");
-            }
-        }
-    }
-    /// The filter still holds the last moments of the song.
-    pub fn flush(&mut self) {
-        while let Some(frame) = self.convert.as_mut().and_then(Resampler::flush) {
-            while self.tx.is_full() && !self.tx.is_abandoned() {
-                thread::sleep(Duration::from_millis(1));
-            }
-            let _ = self.tx.push(frame);
         }
     }
 }

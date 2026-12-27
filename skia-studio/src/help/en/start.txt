@@ -1,0 +1,121 @@
+area: Getting started
+order: 0
+
+# guide.window
+title: The window
+see: guide.sound-path, guide.first-song, page.arranger, page.transport, page.tabs, guide.keyboard, panel.inspector, page.mixer
+At the top is a row of open projects, and below it the transport. The arrangement fills the middle: tracks from top to bottom, time from left to right. The lower panel shows one page at a time, such as notes, devices or settings. The line at the very bottom says what is under the pointer and what has just happened.
+Three layouts share out the room. <view.arrange> shows the arrangement above a panel, <view.mix> gives the whole window to the mixer, and <view.edit> makes the panel tall for notes, clips and devices.
+## How it works
+- Drag the divider above the lower panel to change its height. Every layout remembers its own.
+- The tabs on the divider and the keys <go.session> to <go.patch> choose a page. Many pages have several sheets, and the control “Page” goes through them.
+- The [panel.inspector|inspector] at the left shows the properties of whatever is selected.
+- <view.scale-down> draws everything smaller, <view.scale-up> larger. Usually the size follows the window.
+## Layouts and sizes
+! view.arrange view.mix view.edit view.switch
+! view.dock-* view.scale-up view.scale-down view.scale-auto
+
+# guide.sound-path
+title: The way of the sound
+see: page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export, page.audio
+A track plays clips, and every clip holds audio or notes. Notes go through the [page.notefx|note effects] of the track first, then to its [page.instruments|instrument], which turns them into sound. Audio skips both.
+From there the sound runs through the devices of the track in the order in which they stand, from left to right. After the last one come the fader and the pan. Then it goes to its output: the master, or a [page.buses|bus] that collects several tracks. Sends branch off a copy for another bus, before or after the fader.
+The master is the last stop before the audio device and before an [page.export|export]. What you hear is what is exported, apart from the metronome, the signals that you only monitor, and tracks that play to an [panel.track-ports|output of their own]. The levels of your [page.audio-monitors|speakers and headphones] come after all this.
+- Mute stops a track at its fader. Solo silences the others instead.
+- Delays that devices need for their work are made up for, so all tracks stay in step.
+- [page.modulation|Modulators] and [page.automation|automation] move settings along the way. They make no sound of their own.
+
+# guide.keyboard
+title: Working with the keyboard
+see: guide.pointer, panel.palette, panel.shortcuts, panel.piano, page.arranger, guide.help
+Everything can be reached without the pointer. Most keys belong to the part of the window that has the focus, so one letter can mean different things in the arrangement and in the piano roll.
+<view.switch> takes the keys to the arrangement and back to the panel below. On a page of controls, <focus.next> and <focus.previous> move the focus from one control to the next. <focus.raise> raises the control with the focus or presses it, and <focus.lower> lowers it, like a right click.
+## When you do not know the key
+- <help.palette> opens the [panel.palette|command palette]. Type part of a name, then Enter.
+- <help.keys> opens the key reference. It can show only the keys that work where you are.
+- <help.shortcuts> opens the page where every key can be changed.
+## Pages
+! focus.*
+! go.devices go.notes go.help
+
+# guide.pointer
+title: Working with the pointer
+see: guide.keyboard, page.settings, panel.inspector, page.automation
+A left click raises a setting or takes the next choice. A right click lowers it or goes back one, or does what the line at the bottom of the window says. Knobs and faders turn when you drag them up and down, and pans when you drag them sideways.
+- Hold Ctrl on instrument and modulator pages for small steps.
+- Alt+click on a knob shows its automation curve.
+- The wheel scrolls lists and panels. Over a timeline it moves or zooms the view.
+- Audio, MIDI, project and preset files can be dropped on the window. A drum pad, a sampler and a convolver take the files that are dropped on them.
+Rest the pointer on a control for a moment, and a note with its name, value and key appears. The [page.settings|settings page] says how soon, or turns the notes off.
+
+# guide.first-song
+title: A first song
+see: guide.sounds, page.piano, page.instruments, page.launcher, page.recording, page.export
+This is one way from an empty project to a file. The order is up to you, and every step can be undone.
+- Start a project with <file.new>. It opens in a tab of its own.
+- Open the MIDI page with <go.midi> and choose “New sequence”. This adds a track with an empty sequence and an instrument.
+- Press <go.notes> for the [page.piano|piano roll]. Drag on the grid to draw notes. <transport.play> plays and pauses.
+- Choose another instrument or sound with <go.instrument>.
+- Add an effect with <go.sound> and “Add or remove” under Chain.
+- Balance the tracks in the mixer with <view.mix>, then go back with <view.arrange>.
+- Save with <file.save>, and write an audio file with <file.export>.
+
+# guide.sounds
+title: Finding and keeping sounds
+see: page.browser, page.previews, page.presets, panel.preset-form, page.collections, guide.presets
+From a search to a sound of your own that you find again. It takes a few minutes and works in an empty project as well.
+## Search
+Open the [page.browser|browser] with <file.library> and type what you look for, such as bass. Every letter narrows the list. For more, go to the [panel.browser-filters|filters] with <browse.side>: choose Instrument under Kind, for example, and come back with the same key. <browse.wipe> starts over.
+## Hear a result
+Go through the list with the arrows and press <browse.hear> to [page.previews|hear] the chosen one. If you want to hear all of them as you go, turn on “Hear while choosing” with <browse.auto>.
+## Use it
+Press <browse.use>. The sound is on the selected track, or on a new one with <browse.use-new>. <browse.close> gives the keys back to the project. Then change the sound on its page until you like it. To compare it with others in the song, press <preset.replace> there.
+## Save it with tags
+Press <preset.save> while the page of the device is open. Type a name, go on to Tags with <browse.side>, and type two or three words such as warm, slow. <browse.use> saves it. In the browser it is under My library in the column Place.
+## Make a collection
+Go back to the browser and find your preset by one of its tags. <browse.collect> asks for a [page.collections|collection]: type Evening song, for example, and confirm. Do the same with other sounds for this song. The collection is in the first column of the filters from now on.
+## Set a default
+If you change the same setting every time you add a certain device, set it once and choose “Save as default” in the [panel.palette|palette] while its page is open. New devices of this kind begin that way. [guide.presets|What a preset holds] tells more about it.
+
+# guide.audio-hardware
+title: Connecting audio hardware
+see: page.audio, panel.track-ports, page.audio-hardware, device.HardwareFx, device.HardwareSynth, page.takes
+From a new audio device to a song that uses an effect outside of the computer. Take the steps that you need; each works by itself.
+## Choose the device
+Open the audio page with <go.audio>. Choose the “Output device” and the “Input device”, or a sound server under “Sound system”. Then choose the buffer: small if you play or sing along, larger if there are gaps in the sound. More in [page.audio-device|Audio device].
+## Name the ports
+Go on to the [page.audio-connectors|connectors] with “Page”. Play or speak into an input and watch which row moves. Right-click that row and type a name, such as Voice. Do the same on the other “Side” for the outputs. The names appear wherever a port can be chosen.
+## Record from an input
+Select a track that holds no notes and choose the port under “Records” in the [panel.inspector|inspector]. Arm the track with <record.arm> and press <transport.record>. Set “Heard” to hear yourself, and use headphones, so that the microphone does not pick up the speakers.
+## Send a track to an output
+Choose a port under “Output” in the inspector or on the strip in the mixer. The track then leaves the mix and plays there only, for example to a mixing desk or to somebody else’s headphones.
+## Measure the round trip
+Sound needs time to leave the computer and come back. Connect an output to an input with a cable, open the [page.audio-hardware|hardware part] of the audio page, choose both ports and press “Measure”. “Use as offset” then puts recordings where they belong.
+## Use an effect outside of the computer
+- Connect an output to the input of the effect, and its output to an input of the device.
+- Add a [device.HardwareFx|hardware effect] to a track or a bus with “Add or remove” on the [page.sound|Sound page].
+- Choose the two ports under “Send to” and “Return”.
+- Measure again, this time through the effect, with its sound set to pass unchanged. “Use as delay” gives the result to the device, and the track is in time again.
+- Export with <file.export-live>. The song plays once from start to end, as the effect cannot go faster.
+A synthesizer works the same way with a [device.HardwareSynth|hardware instrument], which sends it the notes of the track.
+
+# guide.help
+title: Using the help
+see: guide.window, guide.keyboard, panel.shortcuts, page.settings
+<help.focus> opens the help panel for whatever has the focus or is under the pointer: a page, a device, a setting, a clip or an action in the palette. The same key closes it.
+“Follow the focus” keeps the panel open while you work and shows the topic of whatever you go to next. “Show me” opens the page that a topic is about and marks the control. Drag the inner edge of the panel to change its width.
+<help.manual> opens the manual with all topics and a search. <help.keys> opens the key reference, which always has the keys as they are now. The Help page, <go.help>, starts the tour again.
+## Notes about controls
+A short note appears when the pointer rests on a control, or the focus stays there. It gives the name, the value and the key. <help.explain> turns on a larger card that also says what the control does.
+## Other languages
+Help in another language is a folder of text files inside the folder “languages”, which lies beside the settings file of the program. Choose it on the settings page. Topics that it lacks appear in English.
+## Opening help
+! help.focus help.manual help.keys help.explain help.hints help.language
+! help.write-manual help.write-keys
+! help.notes help.launcher help.patch help.automation help.audio
+## The tour
+! help.tour help.tour-next help.tour-back help.tour-leave
+## Keys of the help panel
+! panel.*
+## Keys of the manual
+! manual.*

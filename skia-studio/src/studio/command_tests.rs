@@ -462,6 +462,7 @@ mod before {
     pub fn special(k: K, m: Mod) -> Option<&'static str> {
         let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
         let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+        let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
         Some(if ctrl && shift && k == K::B {
             "track.bounce"
         } else if ctrl && shift && k == K::E {
@@ -471,6 +472,11 @@ mod before {
         } else if shift && k == K::F4 {
             // Came with the instrument pages. It opened the MIDI page before.
             "go.instrument"
+        } else if shift && !ctrl && !alt && k == K::F1 {
+            // Came with the help. Shift made no difference to these two before.
+            "help.focus"
+        } else if shift && !ctrl && !alt && k == K::F8 {
+            "help.manual"
         } else if ctrl && k == K::F6 {
             "go.routing"
         } else if ctrl && k == K::B {
@@ -593,9 +599,24 @@ fn notes() -> Result<Studio> {
     Ok(a)
 }
 
+/// Keys of the help that work everywhere, also while a list takes text.
+fn helping(id: &str) -> bool {
+    [
+        "help.focus",
+        "help.manual",
+        "help.keys",
+        "help.tour-next",
+        "help.tour-back",
+        "help.tour-leave",
+    ]
+    .contains(&id)
+}
 /// Actions that came with projects in tabs, folders, markers and layouts. They
 /// use keys that did nothing before.
 fn later(id: &str) -> bool {
+    if helping(id) {
+        return true;
+    }
     let groups = [
         "project.",
         "marker.",
@@ -614,6 +635,8 @@ fn later(id: &str) -> bool {
         "comment.",
         "launcher.rest",
         "launcher.comment",
+        "browser.",
+        "preset.",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [
@@ -626,7 +649,17 @@ fn later(id: &str) -> bool {
         "patch.previous-mark",
         "patch.home",
     ];
+    // The audio device and its monitors.
+    let device = [
+        "go.audio",
+        "audio.dim",
+        "audio.mono",
+        "audio.second",
+        "audio.phones",
+        "file.export-live",
+    ];
     groups.iter().any(|g| id.starts_with(g))
+        || device.contains(&id)
         || [
             "edit.history",
             "file.new",
@@ -745,7 +778,8 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "modules.family-back",
                         "modules.family-next",
                     ];
-                    assert!(now.is_none_or(|i| new.contains(&id(i))), "{told}");
+                    let known = |i| new.contains(&id(i)) || helping(id(i));
+                    assert!(now.is_none_or(known), "{told}");
                 } else if let Some(want) = points {
                     assert!(matches!(run, Some(Run::Device(n)) if *n == want), "{told}");
                 } else if place == "instrument" && enter {
@@ -862,6 +896,13 @@ fn text_fields_keep_every_key_they_need() -> Result<()> {
                 // The palette opens over a field too.
                 K::K if bits == CTRL => Some("help.palette"),
                 K::F8 if bits == CTRL => Some("help.shortcuts"),
+                // So does the help.
+                K::F1 if bits == SHIFT => Some("help.focus"),
+                K::F8 if bits == SHIFT => Some("help.manual"),
+                K::Q if bits == CTRL | ALT => Some("help.keys"),
+                K::F3 if bits == CTRL | SHIFT => Some("help.tour-back"),
+                K::SPACE if bits == CTRL | ALT => Some("help.tour-next"),
+                K::Q if bits == CTRL | SHIFT => Some("help.tour-leave"),
                 _ => None,
             };
             assert_eq!(a.resolve(c).map(id), want, "{c} in a field");
@@ -1119,6 +1160,8 @@ fn heavy(id: &str) -> bool {
             | "file.export"
             | "file.browse"
             | "file.library"
+            | "preset.next"
+            | "preset.previous"
             | "file.export-dawproject"
             | "file.export-folder"
             | "file.export-midi"
@@ -1130,6 +1173,7 @@ fn heavy(id: &str) -> bool {
             | "bounce.files"
             | "bounce.join"
             | "help.write-keys"
+            | "audio.measure"
             | "launcher.launch"
             | "launcher.record"
             | "launcher.record-take"
@@ -1363,7 +1407,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     for sheet in [
         Session, Engine, Master, Exchange, Project, Settings, Takes, Recording, Clip, Stretch,
         Midi, Detail, NoteFx, Launch, Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes,
-        TrackMidi, Cue, Bounce,
+        TrackMidi, Wires, Cue, Bounce,
     ] {
         let mut a = fresh()?;
         if sheet == Mappings {
@@ -1408,6 +1452,10 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             a.now.track = 1;
             a.refresh_tools(740.);
             look(&a);
+        }
+        if sheet == Wires {
+            // With a device that has something for every list.
+            wires::tests::every_face(&mut a, &mut look)?;
         }
         if sheet == Exchange {
             a.exchange.last = Some(Default::default());
@@ -2134,6 +2182,84 @@ fn shortcuts_page_browses_finds_by_key_and_takes_the_pointer() -> Result<()> {
     a.overlay_wheel(-2.);
     a.overlay_press(Spot::Button(7), 1)?;
     assert!(!a.overlay());
+    Ok(())
+}
+
+/// However many categories there are, each has a row of its own, and those
+/// that do not fit are reached by the arrows and by the wheel.
+#[test]
+fn categories_of_the_shortcuts_page_never_lie_on_each_other() -> Result<()> {
+    use crate::studio::shell_tests::look;
+    let count = registry().categories().len() + 1;
+    for size in [(1440, 900), (1160, 740), (900, 560)] {
+        let mut a = editing()?;
+        let drawn = |a: &mut Studio| -> Vec<(u16, Hit)> {
+            look(a, size);
+            let hits = a.hits.iter().filter_map(|h| match h.action {
+                Action::Overlay(Spot::Category(i)) => Some((i, *h)),
+                _ => None,
+            });
+            hits.collect()
+        };
+        let check = |rows: &[(u16, Hit)]| {
+            for pair in rows.windows(2) {
+                let (one, two) = (&pair[0].1, &pair[1].1);
+                assert!(one.y + one.h <= two.y, "{one:?} is on {two:?} at {size:?}");
+                assert_eq!(pair[0].0 + 1, pair[1].0);
+            }
+            assert!(rows.iter().all(|r| r.1.h >= 20.), "{size:?}");
+            assert!(rows.len() > 5, "{size:?}");
+        };
+        let rows = drawn(&mut a);
+        check(&rows);
+        // The buttons below stay free.
+        let close = a
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Overlay(Spot::Button(0)));
+        let last = rows.last().unwrap().1;
+        assert!(last.y + last.h <= close.unwrap().y, "{size:?}");
+        assert!(rows.len() < count, "this window has room for all of them");
+        // The arrows bring the chosen one into view, both ways around.
+        for step in ["Right", "Left"] {
+            for _ in 0..count {
+                a.key(chord(step), false)?;
+                let at = page(&a).category as u16;
+                let rows = drawn(&mut a);
+                check(&rows);
+                assert!(rows.iter().any(|r| r.0 == at), "{at} at {size:?}");
+            }
+            assert_eq!(page(&a).category, 0);
+        }
+        // The wheel moves the column under the pointer and nothing else.
+        let (at, top) = (page(&a).at, page(&a).top);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..count {
+            let rows = drawn(&mut a);
+            check(&rows);
+            seen.extend(rows.iter().map(|r| r.0));
+            // Between two rows as well.
+            let (x, y) = (rows[1].1.x + 9., rows[1].1.y + rows[1].1.h + 0.5);
+            a.motion(x, y);
+            a.overlay_wheel(-1.);
+        }
+        assert_eq!(seen.len(), count, "{size:?}");
+        assert_eq!((page(&a).at, page(&a).top), (at, top));
+        // A click takes the row that is there.
+        let rows = drawn(&mut a);
+        let (want, h) = rows.last().copied().unwrap();
+        assert_eq!(want as usize, count - 1);
+        a.motion(h.x + 9., h.y + 9.);
+        a.press(h.x + 9., h.y + 9.)?;
+        a.release()?;
+        assert_eq!(page(&a).category, want as usize);
+        // Elsewhere the wheel moves the actions, as it did.
+        a.key(chord("Right"), false)?;
+        drawn(&mut a);
+        a.hover = None;
+        a.overlay_wheel(-2.);
+        assert!(page(&a).top > 0 && page(&a).shelf == 0);
+    }
     Ok(())
 }
 

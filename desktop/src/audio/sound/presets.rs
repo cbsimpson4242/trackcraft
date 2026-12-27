@@ -842,6 +842,16 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ("Gentle", &[("Slope", 0.)]),
             ("Exact sum", &[("Phase", 1.)]),
         ],
+        Kind::HardwareFx => &[
+            ("Half and half", &[("Mix", 0.5)]),
+            ("Quiet send", &[("Send", -12.), ("Level", 12.)]),
+            ("Hot send", &[("Send", 6.), ("Level", -6.)]),
+        ],
+        Kind::HardwareSynth => &[
+            ("Over the track", &[("Layer", 1.)]),
+            ("Half of the track", &[("Layer", 0.5)]),
+            ("Behind the track", &[("Layer", 1.), ("Level", -12.)]),
+        ],
         _ => &[],
     }
 }
@@ -851,7 +861,10 @@ pub fn apply(m: &mut Module, i: usize) -> Option<&'static str> {
     let all = list(m.kind);
     let (name, set) = all.get(i.checked_rem(all.len())?)?;
     let specs = m.kind.specs();
-    for (v, s) in m.params.iter_mut().zip(specs) {
+    // What is plugged in where does not belong to the sound.
+    let wired = crate::audio::io::bay::hardware(m.kind);
+    let own = |s: &Spec| wired && s.fixed;
+    for (v, s) in m.params.iter_mut().zip(specs).filter(|x| !own(x.1)) {
         *v = s.default;
     }
     for (param, v) in *set {

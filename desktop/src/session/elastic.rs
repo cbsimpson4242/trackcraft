@@ -315,6 +315,17 @@ impl Warp {
             }
         }
     }
+    /// The same for audio that lies further behind in the media now.
+    pub(super) fn delay(&mut self, by: u64) {
+        self.cache += by;
+        match &mut self.mirror {
+            Some(m) => *m += by,
+            None => {
+                self.anchors.iter_mut().for_each(|a| a.0 += by);
+                self.bend.iter_mut().for_each(|b| b.0 += by);
+            }
+        }
+    }
     /// Media frames as this map counts them, rising.
     pub fn seen(&self, frames: impl DoubleEndedIterator<Item = u64>) -> Vec<u64> {
         match self.mirror {
@@ -1015,6 +1026,29 @@ impl Session {
                     ..new.unprinted()
                 });
             }
+        }
+        Ok(())
+    }
+    /// Fit one clip that follows the tempo to where it lies now, unless it does
+    /// already.
+    pub(super) fn refit_here(&mut self, track: usize, clip: usize) -> Result<()> {
+        let c = &self.tracks[track].lane.clips[clip];
+        let fits = match &c.elastic {
+            Some(w) if !w.beats.is_empty() => {
+                let pace = Pace::new(self);
+                let zero = pace.beat(c.start as f64);
+                let beat = |b: u64| b as f64 / BEAT;
+                let on = |(at, b): &(u64, u64)| {
+                    (pace.frame(zero + beat(*b)) - (c.start + at) as f64).abs() < 2.
+                };
+                let total = w.beats[w.beats.len() - 1].1;
+                let bends = pace.bends(zero, zero + beat(total)).len();
+                w.beats.iter().all(on) && bends + 2 == w.beats.len()
+            }
+            _ => true,
+        };
+        if !fits {
+            self.refit_clip(track, clip, &Progress::default())?;
         }
         Ok(())
     }

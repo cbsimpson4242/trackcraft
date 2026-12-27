@@ -59,6 +59,17 @@ pub enum Output {
     Bus(u16),
     /// Heard only through sends or as a sidechain key.
     Off,
+    /// Straight to channels of the device, past the master.
+    Port(super::io::Jack),
+}
+impl Output {
+    fn valid(self) -> bool {
+        match self {
+            Output::Bus(id) => id != 0,
+            Output::Port(jack) => jack.valid(),
+            _ => true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -167,7 +178,7 @@ pub struct Channel {
 }
 impl Channel {
     pub fn valid(&self) -> bool {
-        self.output != Output::Bus(0) && valid_sends(&self.sends) && self.dynamics.valid()
+        self.output.valid() && valid_sends(&self.sends) && self.dynamics.valid()
     }
     pub fn is_default(&self) -> bool {
         *self == Self::default()
@@ -260,6 +271,7 @@ impl Routing {
                     && self.index(b.id) == Some(i)
                     && b.name.chars().count() <= 80
                     && crate::session::rest::fits(&b.comment)
+                    && b.output.valid()
                     && match b.output {
                         Output::Bus(id) => known(id),
                         _ => true,
@@ -318,6 +330,55 @@ impl Routing {
 pub fn check(s: &Session) -> Result<()> {
     let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
     plan(&s.routing, &channels, &ears(s)).map(|_| ())
+}
+/// Everything that is part of what these channels sound like, by position with
+/// the tracks first and the buses behind them: the channels themselves, what
+/// leads there, and what their dynamics, devices, patches and modulators listen
+/// to. Those of `raw` are only meant up to where their devices begin.
+pub(super) fn upstream(s: &Session, full: &[usize], raw: &[usize]) -> Result<Vec<bool>> {
+    use super::{modular, modulation::Kind};
+    let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
+    let tracks = channels.len();
+    let track = |id: u16| channels.iter().position(|c| id != 0 && c.id == id);
+    let (links, _) = plan(&s.routing, &channels, &ears(s))?;
+    let modulators = |i: usize| match i.checked_sub(tracks) {
+        None => &s.tracks[i].lane.modulation.list,
+        Some(b) => &s.routing.buses[b].modulation.list,
+    };
+    let whole = &s.routing.master.modulation.list;
+    let mut found = vec![false; links.len()];
+    let mut seen = vec![false; tracks];
+    let mut todo: Vec<_> = full.iter().map(|&i| (i, true)).collect();
+    todo.extend(raw.iter().map(|&i| (i, false)));
+    while let Some((i, all)) = todo.pop() {
+        let known = match all {
+            true => &mut found[i],
+            false => &mut seen[i],
+        };
+        if std::mem::replace(known, true) {
+            continue;
+        }
+        let own = modulators(i).iter().filter(|m| m.on);
+        let global = own.clone().any(|m| m.kind == Kind::Global);
+        let own = own.chain(whole.iter().filter(|m| m.on && global));
+        todo.extend(own.filter_map(|m| Some((track(m.key)?, true))));
+        if i < tracks {
+            let patch = s.tracks[i].lane.modular.nodes.iter();
+            let keys = patch.filter(|n| n.kind == modular::Kind::Sidechain);
+            let keys = keys.filter_map(|n| track(*n.params.first()? as u16));
+            todo.extend(keys.map(|k| (k, true)));
+            todo.extend(s.feeder(i).map(|f| (f.0, false)));
+        }
+        if !all {
+            continue;
+        }
+        todo.extend(links[i].key.map(|k| (k, true)));
+        todo.extend(links[i].ears.iter().map(|e| (e.1, true)));
+        let leads = |l: &Links| l.out == Out::Node(i) || l.sends.iter().any(|s| s.0 == i);
+        let from = links.iter().enumerate().filter(|(_, l)| leads(l));
+        todo.extend(from.map(|(k, _)| (k, true)));
+    }
+    Ok(found)
 }
 /// What the plug-ins of each track listen to.
 fn ears(s: &Session) -> Vec<Vec<Ear>> {
@@ -392,6 +453,7 @@ enum Out {
     Master,
     Node(usize),
     Off,
+    Port(super::io::Jack),
 }
 struct Links {
     out: Out,
@@ -428,6 +490,7 @@ fn plan(
         out: match output {
             Output::Master => master,
             Output::Off => Out::Off,
+            Output::Port(jack) => Out::Port(jack),
             Output::Bus(id) => node(id).map_or(master, Out::Node),
         },
         sends: sends
@@ -1402,6 +1465,20 @@ impl Router {
     pub fn direct(&self, i: usize) -> bool {
         self.nodes[i].links.out == Out::Master
     }
+    /// The channels of the device that a node plays to by itself.
+    pub fn port(&self, i: usize) -> Option<super::io::Jack> {
+        match self.nodes[i].links.out {
+            Out::Port(jack) => Some(jack),
+            _ => None,
+        }
+    }
+    /// Connect hardware on buses.
+    pub(super) fn plug(&mut self, bay: &super::io::bay::Bay) {
+        for n in &mut self.nodes {
+            let owner = Owner::Bus(n.id);
+            n.rack.iter_mut().for_each(|r| r.1.plug(owner, bay));
+        }
+    }
     /// What the node passes to its output: silence when soloed away.
     pub fn stem(&self, i: usize) -> &[f32] {
         let n = &self.nodes[i];
@@ -1438,13 +1515,16 @@ impl Router {
         let w = &self.nodes[i].waits;
         (w.own, w.early[0].frames())
     }
-    /// Whether a node is one of the parts that meet in the main mix.
+    /// Whether a node is one of the parts that leave the whole: in the main mix,
+    /// or on an output of its own.
     pub fn meets(&self, i: usize, main: u16) -> bool {
         let is_main = |k: usize| main != 0 && self.nodes[k].id == main;
         match self.nodes[i].links.out {
             Out::Master => !is_main(i),
             Out::Node(to) => is_main(to),
             Out::Off => false,
+            // It leaves the computer on its own, next to the main mix.
+            Out::Port(_) => true,
         }
     }
     pub fn asleep(&self, i: usize) -> bool {

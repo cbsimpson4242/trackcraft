@@ -1,0 +1,210 @@
+area: Sound and mixing
+order: 25
+
+# page.mixer
+title: Mixer
+see: page.mix, page.buses, panel.track-head, page.automation, page.export
+A strip for every track, folder and bus, and the master at the right. Each has a fader, a pan, a meter, mute, solo, its output, sends and the devices that are inserted.
+Drag a fader up and down, and right-click it for 0 dB. The number above the meter is the highest peak so far. It turns red once the level went over 0 dB; a click clears it. Inserts are listed from top to bottom in the order in which the sound passes them. Click one to open it, drag it to another place, right-click it to switch it off.
+On the keyboard, <mixer.left> and <mixer.right> choose a strip, <mixer.next-part> goes through its controls, and Up and Down change them.
+Leave some room below 0 dB on the master. A track that is too loud is better turned down before its devices, because a fader comes after them.
+- The loudness of the mix is measured from the start of playback. It is what listeners notice, more than peaks.
+! go.mixer
+! mixer.*
+
+# page.mix
+title: Mix page
+see: page.mixer, page.buses, page.plugins, panel.plugin-approval
+Two sheets for the selected track. The first has the numbered groups, a send to the room reverb, tremolo and auto pan, and simple curves for gain and pan. The second lists the inserts and finds plug-in files.
+The groups are the quick way to give several tracks one fader: choose the same number on each of them. For more than that, use a [page.folders|folder] or a [page.buses|bus].
+The curves here are the same as those on the [page.automation|automation page], which shows them as a graph.
+! go.mix
+
+# page.buses
+title: Buses and sends
+see: page.mixer, page.folders, page.devices, page.export
+A bus collects the sound of several tracks or other buses, treats it once, and passes it on. Use one to compress all drums together, or for a reverb that many tracks share.
+“New group” adds a bus and sends the output of the track there. “New return” adds a bus and gives the track a send to it, so that the track itself still goes to the master. A send before the fader keeps its level when the fader moves; one behind it follows the fader.
+“Key” under Sidechain lets another track drive the dynamics of this one, for example a bass drum that turns the bass down. There can be up to 32 buses, and every channel can have up to 16 sends. A bus cannot feed itself, not even by way of others, so such choices are left out.
+A track or a bus can also play straight to an [panel.track-ports|output of the audio device]. It is then no longer part of the master.
+! go.routing
+
+# page.devices
+title: Devices of a track
+see: page.sound, page.device, page.modulation, page.plugins, page.mixer
+The devices of the selected track, side by side, in the order in which the sound passes them. Each shows a graph of what it does and a few of its knobs.
+Drag a knob or a point in the graph. Click the title of a device to open its page with all settings, and its switch to turn it off. Scroll the row with the wheel. A device that is switched off passes the sound on unchanged.
+Order matters: a compressor before an equalizer hears other levels than one behind it. To add, move and remove devices, use the [page.sound|Sound page].
+! device.row-next device.row-previous
+
+# page.sound
+title: Sound page
+see: page.device, page.devices, page.modulation, page.buses, page.plugins
+Where devices are added, ordered and set by the numbers. Its sheets are Modules, Modulation, Sources, Library and Device.
+“Add or remove” adds a device behind the chosen one. “Family” and “Type” then choose which it is. “Sound of” switches between the track and the buses. The Library sheet loads finished sounds and keeps your own.
+A split sends the sound through up to four chains side by side: all of it, the middle and the sides, left and right, or bands of frequencies. Devices can stand inside each chain, and splits can lie inside each other four deep.
+The older modulation sheets with two LFOs, a follower and macros still work. The [page.modulation|modulators] can do more and are easier to assign.
+! go.sound
+
+# page.device
+title: Page of one device
+see: page.devices, page.sound, page.automation, page.modulation
+One device with its graph and every setting. What the settings do is told in the topic of the device itself.
+Drag knobs and the points of the graph. Points can also be moved with the arrows, after <device.next-point> has chosen one. Right-click a knob or a point to put it back to its usual value. Alt+click a knob to draw a curve for it.
+Every device has factory settings under “Preset”. They are good places to start from.
+! go.device
+! device.next-point device.previous-point device.left device.right device.up device.down device.left-fine device.right-fine device.up-fine device.down-fine
+! device.narrower device.wider device.narrower-fine device.wider-fine device.add-band
+
+# page.plugins
+title: Plug-in pages
+see: panel.plugin-approval, page.sound, page.mix, page.automation, page.remotes
+Hosted CLAP and VST3 plug-ins on a track or bus: their parameters, presets, latency and connections, and the way to their own windows.
+Each plug-in runs in a process of its own. If it crashes, the song goes on without it, “Health” says why, and “Reload” starts it again with the settings from the project. The first sheet is about the plug-in as a whole, the next shows its parameters by eights, and the last its side-chain, further outputs and notes.
+Turn a knob in the plug-in’s own window, and “Last touched” finds the same parameter here, so that you can automate or learn it. A plug-in that makes notes can be recorded to a new track.
+The delay of a plug-in is made up for on all other tracks.
+! plugin.page plugin.window plugin.reload plugin.next-preset plugin.previous-preset plugin.outputs plugin.record plugin.mix
+
+# panel.plugin-approval
+title: Approving a plug-in
+see: page.plugins, page.mix
+Plug-ins are programs. They run with your permissions and can read and change your files. That is why no plug-in file is started before you have approved it on this computer.
+“Find plugins” lists the files in the usual folders. Choose one with “File”, which also shows where it lies, and click “Trust & run”. The first click only asks; the second one approves the file and starts it. If the file changes later, for example after an update, it has to be approved again.
+A process of its own protects the song from a crash. It does not protect you from a harmful plug-in, so approve only files from makers that you trust. A project that names a plug-in you have not approved opens without it and says so.
+! plugin.add
+
+# page.instruments
+title: Instrument pages
+see: page.piano, page.sampler, page.pads, page.modular, page.plugins, page.modulation
+The instrument of the selected track, page by page: its settings, its samples or pads, and its presets.
+“Kind” chooses the instrument and “Preset” a finished sound. “Listen” plays a note. What the settings do is told in the topic of each instrument. A left click raises a setting and a right click lowers it; hold Ctrl for small steps.
+Your own sounds go into numbered slots, together with their samples. Each slot stands for a [guide.presets|preset] in your library, so every project can load it, and the [page.browser|browser] finds it by name.
+! go.instrument
+! instrument.*
+
+# page.sampler
+title: Sampler pages
+see: page.instruments, page.pads, page.audio-clip, page.library, instrument.Sampler
+Zones say which sample plays on which keys and at which velocities. The pages show the zones as a list and as a map, the waveform of one zone, how it plays, and how to cut it into slices.
+Drop audio files on the page, or use “Add sample”. Files whose names contain a note can be laid out with “Map by names”; for the others “Map by pitch” listens to them. In the map, drag a zone or its edges, and drag its root key, which plays the sample at its own pitch.
+In the waveform, drag the start, the end, the loop and the cuts. A click places the cursor, and many actions work there. “Snap” keeps markers on places where the wave crosses zero, which avoids clicks.
+Files in the SFZ and SF2 formats bring all their zones along. A sampler can have up to 1024 zones.
+## Zone map
+! zones.*
+## Waveform
+! sample.*
+
+# page.pads
+title: Pads and pad mixer
+see: page.instruments, instrument.Drums, page.piano, page.sampler
+The pads of the drum machine in banks of sixteen, and a mixer with a strip for each of them. Every pad plays a drum voice or a sample.
+Click a pad to hear and choose it. Drop a sample on a pad to use it there. “Sound” chooses the drum voice, and the knobs under Character shape it; each voice has knobs of its own.
+Pads with the same choke group cut each other off, as an open and a closed hi-hat do. The pad mixer sets level, pan, mute and solo of the pads without touching the notes. In the piano roll, the drum view shows a row for each pad.
+
+# page.modular
+title: Patch canvas
+see: panel.modules, page.patch-list, page.notefx, page.modulation, page.instruments
+Instruments, effects and note effects built from modules. Every module is a box with inputs at its left and outputs at its right, and cables carry sound, movement and notes between them.
+Drag from an output to an input to connect them. Double-click an empty place to add a module, or drop a cable there to add one that is connected at once. Drag a cable to change how much passes, and right-click it to remove it. Drag on empty space to choose several modules.
+A patch needs an “Audio out” to be heard. Without “Audio in” it is an instrument that plays the notes of the track. With it, it treats the sound of the track. A patch among the note effects sends notes instead.
+- Voices are copies of the patch, one for every note that sounds. Stack plays several slightly detuned voices for one note.
+- Each module has a topic of its own. Put the focus on it and press <help.focus>.
+! go.patch
+## Move and choose
+! patch.left patch.right patch.up patch.down patch.extend-* patch.toggle patch.all patch.next patch.previous patch.next-cable patch.whole patch.escape
+## Build and change
+! patch.add patch.insert patch.swap patch.follow-key patch.enter patch.raise patch.lower patch.raise-fine patch.lower-fine patch.reset patch.automate
+! patch.unplug patch.power patch.name patch.record patch.nudge-* patch.push-* patch.delete patch.copy patch.cut patch.paste patch.duplicate
+! patch.text patch.frame patch.next-mark patch.previous-mark
+## Files and view
+! patch.load patch.save patch.home patch.full patch.list patch.fit patch.zoom-* patch.scroll-* patch.help
+## The whole patch
+! patch.set.*
+
+# page.patch-list
+title: Patch as rows of controls
+see: page.modular, panel.modules
+The same patch as on the canvas, but as rows of controls for one node and one cable at a time. It is slower for building, and exact for setting values.
+Choose a node, its type and its settings on the first sheet, and the ends and the amount of a cable on the second. The library sheet has the factory instruments and effects, and copies patches from track to track.
+! patch.canvas
+
+# panel.modules
+title: Lists on the patch canvas
+see: page.modular, panel.palette
+The list that opens to add or swap a module, to load a patch or to choose a clip or track. Type part of a name; for modules, <modules.family-next> and <modules.family-back> show one family at a time.
+A line above the list says what the marked module does. Press <help.focus> for its whole topic.
+! modules.*
+
+# page.modulation
+title: Modulator page
+see: panel.modulators, panel.assigning, page.automation, page.sound
+One modulator with its settings and its routes. A modulator is a small source of movement, such as an LFO, an envelope or a knob, that moves any number of settings on top of where their knobs stand.
+A route goes from a modulator to one setting and has an amount, up or down. Several modulators can move one setting; their movements add up. Amounts and the settings of modulators can be moved by other modulators in turn.
+In a built-in instrument each note can have a movement of its own. Elsewhere there is one movement for the whole track.
+A drawn modulator shows its curve or steps. Click for a point and drag it, and right-click to remove it.
+! go.modulators
+! modulator.point-add modulator.point-remove modulator.name-knob
+## Kinds to add
+! modulator.new.*
+
+# panel.modulators
+title: Row of modulators
+see: page.modulation, panel.assigning, page.device
+The row under every page of a track or device, with the modulators of that device. Each has a small picture of what it does at the moment.
+Click “Add a modulator” at the end of the row, then drag its handle, or press <modulator.assign>, to say what it moves. A right click switches one off. The name at the left goes to the next device that can have modulators.
+! modulator.assign modulator.add modulator.next modulator.previous modulator.kind-* modulator.home-* modulator.later modulator.earlier modulator.power modulator.output modulator.remove
+
+# panel.assigning
+title: Assigning a modulator
+see: panel.modulators, page.modulation
+While a modulator is being assigned, the knobs of the page do not turn. A drag on one of them sets how far the modulator moves it, up or down.
+With the keyboard, <modulator.target-next> goes from knob to knob, and <modulator.more> and <modulator.less> set the amount. You can change pages in between and go on there. <modulator.leave> ends it, and the knobs turn again.
+! modulator.target-* modulator.more modulator.less modulator.more-fine modulator.less-fine modulator.unassign modulator.leave
+
+# page.controllers
+title: Controllers and learning
+see: page.ports, page.mappings, page.remotes, page.track-midi
+Knobs, faders, pads and keys of MIDI devices can play notes, move settings and run the transport. What a message does is looked up in this order: a mapping of the project, one for all projects, one of the port’s profile, then the profile itself. What is left over plays notes.
+To learn a control, put the focus on a setting, press <control.learn>, and move a knob on the device. For a plug-in, turn the parameter in its own window first and use <control.learn-last>.
+If notes hang, <midi.panic> lets go of all of them, here and on instruments outside.
+! control.* midi.panic
+
+# page.ports
+title: MIDI ports page
+see: page.controllers, page.mappings, page.track-midi, page.recording
+Every MIDI port with what it is used for. A port can play notes, move the project as a control surface, give or take a clock, and lead to an instrument outside. One port can do several of these.
+Choose the port, then switch on what it is for. This is kept for the next time the device is connected. A profile says what the knobs and buttons of a known device do; you can add files of your own.
+Under Channels, set the zones of a keyboard that sends every note on a channel of its own, called MPE.
+! go.ports
+
+# page.mappings
+title: Mappings page
+see: page.controllers, page.remotes, page.automation
+All controls that have been learned, one by one: which message, from which port, and what it moves.
+“Lowest” and “Highest” limit how far the control goes, and “Invert” turns it around. “Takeover” says what happens when the knob on the device stands somewhere else than the setting: jump to it, wait until the knob passes it, or let both approach each other.
+A mapping can follow the selected track, or always belong to one. It is kept in the project, for every project, or with the profile of the port.
+! go.mappings
+
+# page.remotes
+title: Remote controls page
+see: page.controllers, page.mappings, page.plugins
+Eight knobs that always belong to the device in focus. Bind them once to eight knobs of a control surface, and they work for every device that you choose.
+Each device has pages of eight parameters that are made for it. You can change what is on a knob, name it, and add pages; the changes are kept in the project. Alt+click a knob to automate its parameter.
+! go.remotes remote.*
+
+# page.track-midi
+title: Track MIDI page
+see: page.ports, page.midi, page.recording, page.expression
+Where the notes of this track come from, and where they go. Usually a track hears every keyboard while it is selected. Here you can tie it to one port or channel.
+Under “Send notes to”, the track plays an instrument outside the computer: choose its port and channel, then the program and controllers for its sound. Choose the audio input on which the instrument comes back, and “Record return” prints it to a new track in real time.
+Such an instrument answers a little late. Enter by how much under “Late by”, and its notes are sent earlier by that time.
+To treat its sound with other devices of the track, use a [device.HardwareSynth|hardware instrument] instead.
+! go.track-midi
+
+# panel.piano
+title: Playing with computer keys and the piano panel
+see: page.instruments, page.recording, page.step-input, page.ports, page.settings
+Notes can be played without a MIDI keyboard. Two rows of letters become a piano for the selected track, and a panel of keys along the lower edge plays with the pointer.
+<keys.piano> switches the letters on and off. The row from A holds the white keys and the row above it the black ones. Z and X change the octave, C and V the velocity. While the letters play, they are no shortcuts; keys with Ctrl or Alt and the function keys still work. Escape gives the letters back.
+On the panel, a click lower on a key plays louder. It also shows the notes that arrive from other keyboards. “Latch” holds notes until they are played again.
+! keys.*

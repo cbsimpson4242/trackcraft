@@ -231,6 +231,7 @@ impl Studio {
                 && !self.writes(),
             "Wait for the current work to finish"
         );
+        self.browser_leave();
         self.release()?;
         self.finish_write();
         self.envelope.mode = 0;
@@ -305,6 +306,7 @@ impl Studio {
     pub(super) fn pass_to(&mut self, next: &mut Self) {
         next.shelf = std::mem::take(&mut self.shelf);
         next.library = std::mem::take(&mut self.library);
+        next.browser = std::mem::take(&mut self.browser);
         // Ports stay open, with everything that has been learned for all
         // projects. The mappings of a project are in the project.
         next.control = std::mem::take(&mut self.control);
@@ -319,10 +321,13 @@ impl Studio {
         next.printer.page = false;
         next.desk = std::mem::take(&mut self.desk);
         self.engine.pass_on(&mut next.engine);
+        next.wires = std::mem::take(&mut self.wires);
+        next.wires.moved_on();
         next.desk.palette = None;
         next.desk.editor = None;
         next.desk.comment = None;
         self.phones.pass_on(&mut next.phones);
+        next.desk.help.manual = None;
         next.panel.io = self.panel.io.clone();
         next.panel.output_rate = self.panel.output_rate;
         next.panel.listen = self.panel.listen;
@@ -626,6 +631,7 @@ impl Studio {
     }
     /// The window is about to close. True once nothing would be lost.
     pub fn quit(&mut self) -> Result<bool> {
+        self.browser_leave();
         self.release()?;
         self.closing = false;
         ensure!(

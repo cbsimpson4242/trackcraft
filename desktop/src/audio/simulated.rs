@@ -6,13 +6,19 @@ use super::*;
 use std::time::Instant;
 
 /// The output callback, with a clock of its own.
-pub struct Output(Speaker);
+pub struct Output(Way);
+enum Way {
+    Plain(Speaker),
+    /// Four outputs, of which the last two are for the cue.
+    Wide(Box<io::rig::Player>, Vec<f32>),
+}
+const WIDE: usize = 4;
 /// The input callback.
 pub struct Input(Capture);
 
 impl Playback {
     /// The same on a device whose cue has outputs of its own, so that the first
-    /// two have the mix alone.
+    /// two have the mix alone. `Output::play` and `frames` return those.
     pub fn simulated_mix(s: &Session, start: u64, cycle: bool) -> Result<(Self, Output)> {
         Self::simulated_apart(s, start, cycle, Default::default())
     }
@@ -29,9 +35,7 @@ impl Playback {
             },
             ..roll
         };
-        let (p, mut out) = Self::simulated_roll(s, start, cycle, RATE, None, roll)?;
-        out.0.channels = 2;
-        Ok((p, out))
+        Self::simulated_roll(s, start, cycle, RATE, None, roll)
     }
     pub fn simulated(s: &Session, start: u64, cycle: bool, rate: u32) -> Result<(Self, Output)> {
         Self::simulated_with(s, start, cycle, rate, None)
@@ -53,8 +57,18 @@ impl Playback {
         opening: performance::Opening,
         roll: takes::Roll,
     ) -> Result<(Self, Output)> {
+        let wide = roll.phones.apart;
         let (p, speaker) = Self::prime(s, start, cycle, rate, 512, opening, roll)?;
-        Ok((p, Output(speaker)))
+        if !wide {
+            return Ok((p, Output(Way::Plain(speaker))));
+        }
+        let section = io::Section {
+            cue: Some(io::Jack::Pair(2)),
+            ..Default::default()
+        };
+        let mut feeds = p.desk.feeds.clone();
+        let (player, _) = io::rig::Player::new(speaker, &mut feeds, &section, WIDE, vec![], false)?;
+        Ok((p, Output(Way::Wide(Box::new(player), vec![0.; 1 << 16]))))
     }
 }
 /// The input callback of a line.
@@ -76,45 +90,85 @@ impl Mouth {
     }
 }
 impl Output {
+    fn speaker(&self) -> &Speaker {
+        match &self.0 {
+            Way::Plain(s) => s,
+            Way::Wide(p, _) => p.speaker(),
+        }
+    }
+    /// Strands in the queue.
+    fn width(&self) -> usize {
+        match &self.0 {
+            Way::Plain(_) => 1,
+            Way::Wide(p, _) => p.width(),
+        }
+    }
     /// What the device tells about its delay, in its own frames.
     pub fn delay(&self, late: u32) {
-        self.0.stats.late.store(late, Relaxed);
+        self.speaker().stats.late.store(late, Relaxed);
     }
     pub(super) fn of(speaker: Speaker) -> Self {
-        Self(speaker)
+        Self(Way::Plain(speaker))
     }
     /// Wait for so many frames.
     pub fn waits(&self, frames: usize) {
+        self.queue(frames);
+        if let Some(guest) = &self.speaker().guest {
+            guest.waits(frames);
+        }
+    }
+    fn queue(&self, frames: usize) {
         let deadline = Instant::now() + Duration::from_secs(20);
-        while self.0.rx.slots() < frames && !self.0.rx.is_abandoned() {
+        let (rx, width) = (&self.speaker().rx, self.width());
+        while rx.slots() < frames * width && !rx.is_abandoned() {
             assert!(Instant::now() < deadline, "the queue never filled");
             thread::yield_now();
         }
     }
-    /// One callback into memory that is there already.
+    /// One callback for the first two outputs, into memory that is there
+    /// already.
     pub fn fill(&mut self, data: &mut [f32]) {
-        self.0.fill(data);
+        match &mut self.0 {
+            Way::Plain(s) => s.fill(data),
+            Way::Wide(p, room) => {
+                let all = &mut room[..data.len() / 2 * WIDE];
+                p.turn(all, WIDE);
+                let frames = all.chunks_exact(WIDE);
+                let pairs = data.chunks_exact_mut(2);
+                pairs
+                    .zip(frames)
+                    .for_each(|(y, x)| y.copy_from_slice(&x[..2]));
+            }
+        }
     }
     /// One callback with both channels, whatever is there.
     pub fn frames(&mut self, frames: usize) -> Vec<Frame> {
         let mut data = vec![0f32; frames * 2];
-        self.0.fill(&mut data);
+        self.fill(&mut data);
         data.as_chunks::<2>().0.to_vec()
     }
     /// One callback of a device with so many outputs, once it can be filled.
     pub fn wide(&mut self, frames: usize, outputs: usize) -> Vec<f32> {
         self.waits(frames);
-        self.0.channels = outputs;
         let mut data = vec![0f32; frames * outputs];
-        self.0.fill(&mut data);
+        match &mut self.0 {
+            Way::Wide(p, _) => {
+                assert_eq!(outputs, WIDE);
+                p.turn(&mut data, WIDE);
+            }
+            Way::Plain(_) => {
+                assert_eq!(outputs, 2);
+                self.fill(&mut data);
+            }
+        }
         self.settle();
         data
     }
     /// Wait until the renderer has nothing left to do.
     pub fn settle(&self) {
         let deadline = Instant::now() + Duration::from_secs(20);
-        let rx = &self.0.rx;
-        while !rx.is_abandoned() && rx.buffer().capacity() - rx.slots() >= BLOCK {
+        let (rx, width) = (&self.speaker().rx, self.width());
+        while !rx.is_abandoned() && rx.buffer().capacity() - rx.slots() >= BLOCK * width {
             assert!(Instant::now() < deadline, "the renderer never caught up");
             thread::yield_now();
         }
@@ -122,15 +176,11 @@ impl Output {
     /// One callback for `frames` device frames at some moment. Waits for the
     /// renderer, which runs as fast as it can. Returns the left channel.
     pub fn play(&mut self, frames: usize, at: Instant) -> Vec<f32> {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while self.0.rx.slots() < frames && !self.0.rx.is_abandoned() {
-            assert!(Instant::now() < deadline, "the queue never filled");
-            thread::yield_now();
-        }
-        let total = self.0.stats.frames.load(Relaxed);
+        self.queue(frames);
+        let total = self.speaker().stats.frames.load(Relaxed);
         let mut data = vec![0f32; frames * 2];
-        self.0.fill(&mut data);
-        self.0.stats.pulse.set(total, at);
+        self.fill(&mut data);
+        self.speaker().stats.pulse.set(total, at);
         self.settle();
         data.chunks_exact(2).map(|f| f[0]).collect()
     }

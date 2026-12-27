@@ -518,6 +518,11 @@ impl Studio {
         }
         Ok(())
     }
+    /// Seconds that an export goes on behind the end.
+    pub(super) fn mastering_tail(&self) -> Result<u32> {
+        let end = self.now.session.end();
+        Ok(self.mastering.settings.options(end)?.tail)
+    }
     pub(super) fn mastering_start(&mut self, work: Work) -> Result<()> {
         ensure!(
             !self.mastering_busy(),
@@ -536,10 +541,16 @@ impl Studio {
     fn mastering_launch(&mut self, work: Work, path: PathBuf) -> Result<()> {
         let settings = self.mastering.settings;
         let options = settings.options(self.now.session.end())?;
+        let print = self.printed()?;
+        ensure!(
+            print.is_none() || options.tail <= self.printed_tail(),
+            "The hardware was not heard for so long behind the end   •   {} plays the song again",
+            self.key_text("file.export-live")
+        );
         let session = self.now.session.clone();
         let progress = Arc::new(Progress::default());
         let (out, shared) = (path.clone(), progress.clone());
-        let handle = std::thread::spawn(move || {
+        let export = move || {
             Ok(match work {
                 Work::Master => Done::Report(render(&session, &out, options, &shared)?),
                 Work::Stems => Done::Stems(render_stems(&session, &out, options, &shared)?),
@@ -548,7 +559,8 @@ impl Studio {
                     Done::Report(analyze(&session, scratch, options, &shared)?)
                 }
             })
-        });
+        };
+        let handle = std::thread::spawn(move || audio::io::bay::printed(print, export));
         self.mastering.worker = Some(Worker {
             handle,
             progress,

@@ -19,6 +19,7 @@ use super::{
     controls::{self, Sheet},
     device::Key as Points,
     envelope::{Control, Key as Curves, Part as Piece},
+    help::Key as Pages,
     keymap::{Chord, Keymap, ALT, ANY, CTRL, SHIFT},
     launch::{Key as Clips, Knob},
     layout::Kind,
@@ -85,9 +86,14 @@ pub enum Context {
     Comment,
     /// The list that finds a parameter to automate.
     Chooser,
+    /// The browser, while it takes the text.
+    Browser,
     /// The lists of modules, patches and clips on the patch canvas.
     Modules,
     List,
+    /// The help beside the workspace while it has the keys, and the manual.
+    Help,
+    Manual,
 }
 impl Context {
     pub fn name(self) -> &'static str {
@@ -116,8 +122,11 @@ impl Context {
             Self::Text => "Text fields",
             Self::Comment => "Comment field",
             Self::Chooser => "Parameter list",
+            Self::Browser => "Browser",
             Self::Modules => "Lists on the patch canvas",
             Self::List => "Palette and shortcuts",
+            Self::Help => "Help panel",
+            Self::Manual => "Manual",
         }
     }
     /// How to get there, shown beside actions that need it.
@@ -143,24 +152,33 @@ impl Context {
             Self::ZoneMap => "Open the zone map of a sampler first",
             Self::Sample => "Open the waveform page of a sampler first",
             Self::Library => "Open the library first",
+            Self::Browser => "Open the browser first",
             Self::Sheet(_) => "Open its page first",
             Self::Text | Self::Comment | Self::Chooser | Self::Modules | Self::List => {
                 "Only while typing"
             }
+            Self::Help => "Open the help panel first",
+            Self::Manual => "Open the manual first",
         }
     }
     /// These keys cannot be changed, so typing and Esc always work.
     pub fn fixed(self) -> bool {
         matches!(
             self,
-            Self::Text | Self::Comment | Self::Chooser | Self::Modules | Self::List
+            Self::Text
+                | Self::Comment
+                | Self::Chooser
+                | Self::Browser
+                | Self::Modules
+                | Self::List
+                | Self::Manual
         )
     }
     /// A key that keeps its meaning elsewhere while this list takes the text:
     /// pages and files stay in reach of the parameter list.
     pub fn passes(self, chord: Chord) -> bool {
         let page = (i32::from(Keycode::F1)..=i32::from(Keycode::F12)).contains(&chord.key.into());
-        self == Self::Chooser && (chord.mods & CTRL != 0 || page)
+        matches!(self, Self::Chooser | Self::Browser) && (chord.mods & CTRL != 0 || page)
     }
 }
 
@@ -212,6 +230,8 @@ pub enum Run {
     /// A key of the field for comments.
     Write(comment::Key),
     List(Step),
+    /// A key of the help panel, the manual or the tour.
+    Help(Pages),
 }
 
 pub struct Command {
@@ -337,7 +357,9 @@ fn build(r: &mut Rows) {
     transport(r);
     tempo(r);
     engine(r);
+    device(r);
     files(r);
+    presets(r);
     projects(r);
     editing(r);
     markers(r);
@@ -371,6 +393,7 @@ fn build(r: &mut Rows) {
     page_controls(r);
     fixed(r);
     ahead::writing(r);
+    browser(r);
 }
 
 const SHIFT_ALT: u8 = SHIFT | ALT;
@@ -471,6 +494,44 @@ fn engine(r: &mut Rows) {
     r.add("engine.reset", &[], "Reset peak load", "Forget the highest load and the count of late blocks", Call(Studio::forget_load));
 }
 #[rustfmt::skip]
+fn device(r: &mut Rows) {
+    use audio::io::Place;
+    use wires::Face;
+    use Run::Call;
+    r.section("Audio device", Context::Global, 0);
+    r.add("go.audio", &["Ctrl+F10"], "Go to audio device", "Sound system, device, latency, connectors, monitors and hardware", Call(Studio::open_audio))
+        .when(|a| a.capturing().then_some(TAKING));
+    for (id, name, about, face) in [
+        ("go.audio-device", "Audio page: device", "Sound system, device, rate, buffer, channels, latency and dropouts", Face::Device),
+        ("go.audio-monitors", "Audio page: monitors", "Two pairs of speakers, headphones and the outputs for previews", Face::Monitors),
+        ("go.audio-connectors", "Audio page: connectors", "Name the inputs and outputs of the device and put them together", Face::Connectors),
+        ("go.audio-hardware", "Audio page: hardware", "Measure a round trip, and play a song with hardware once in real time", Face::Hardware),
+        ("go.audio-missing", "Audio page: missing routes", "What the project asks for and this device does not have", Face::Missing),
+    ] {
+        r.add(id, &[], name, about, Call(match face {
+            Face::Device => |a| a.open_face(Face::Device),
+            Face::Monitors => |a| a.open_face(Face::Monitors),
+            Face::Connectors => |a| a.open_face(Face::Connectors),
+            Face::Hardware => |a| a.open_face(Face::Hardware),
+            Face::Missing => |a| a.open_face(Face::Missing),
+        }))
+            .when(|a| a.capturing().then_some(TAKING));
+    }
+    r.add("audio.dim", &["Ctrl+Shift+F5"], "Dim speakers", "Turn both pairs of speakers down, and up again. Exports stay as they are", Call(Studio::dim_toggle));
+    r.add("audio.mono", &["Ctrl+Shift+F11"], "Mono speakers", "Hear both pairs of speakers in mono. Exports stay as they are", Call(Studio::mono_toggle));
+    r.add("audio.main", &[], "Main speakers on or off", "Mute or hear the first pair of speakers", Call(|a| a.place_toggle(Place::Main)));
+    r.add("audio.second", &["Ctrl+Shift+F7"], "Second speakers on or off", "Hear the mix on another pair of outputs", Call(|a| a.place_toggle(Place::Second)));
+    r.add("audio.phones", &["Ctrl+Shift+F8"], "Headphones on or off", "Hear the mix on the outputs for headphones", Call(|a| a.place_toggle(Place::Phones)));
+    r.add("audio.measure", &[], "Measure round trip", "Play a test signal and find it in an input, to the sample", Call(Studio::measure))
+        .when(|a| a.capturing().then_some(TAKING).or_else(|| a.play.is_some().then_some("Stop playback first")));
+    r.add("file.export-live", &["Ctrl+Shift+F12"], "Export in real time", "Play the song once with its hardware devices, then export the master", Call(Studio::export_live))
+        .when(|a| recording_or_live(a).or_else(|| a.unwired()));
+    r.add("file.stems-live", &[], "Export stems in real time", "Play the song once with its hardware devices, then export a file for every track", Call(Studio::stems_live))
+        .when(|a| recording_or_live(a).or_else(|| a.unwired()));
+    r.add("track.bounce-live", &[], "Bounce track in real time", "Play the song once with its hardware devices, then turn the track into audio", Call(Studio::bounce_live))
+        .when(|a| recording_or_live(a).or_else(|| a.unwired()));
+}
+#[rustfmt::skip]
 fn files(r: &mut Rows) {
     use Run::{Call, Do};
     r.section("Files", Context::Global, SHIFT_ALT);
@@ -502,10 +563,95 @@ fn files(r: &mut Rows) {
         .when(|a| recording_or_live(a).or_else(|| a.exchange.last.is_none().then_some("Nothing was imported or exported yet")));
     r.add("file.cancel-exchange", &[], "Cancel import or export", "Stop the import or export that is running. Nothing changes", Call(Studio::exchange_cancel))
         .when(|a| (!a.exchange_pending()).then_some("No import or export is running"));
-    r.add("file.library", &["Ctrl+B"], "Open the library", "Search samples, MIDI files and projects", Call(|a| a.library_open(0)))
-        .when(prompts);
+    r.add("file.library", &["Ctrl+B"], "Browser", "Find devices, presets, samples, clips and plug-ins in a panel beside the work", Call(Studio::browser_panel));
     r.add("file.rename-project", &["Ctrl+Shift+F2"], "Rename project", "Change the project name. Save as then suggests it", Call(|a| a.library_open(3)))
         .when(prompts);
+}
+/// The browser and named presets. See `browser.rs`.
+#[rustfmt::skip]
+fn presets(r: &mut Rows) {
+    use Run::Call;
+    fn device(a: &Studio) -> Option<&'static str> {
+        recording_or_live(a).or_else(|| a.no_device())
+    }
+    fn pad(a: &Studio) -> Option<&'static str> {
+        recording_or_live(a).or_else(|| a.pad_here().is_none().then_some("Open the pads of a drum machine first"))
+    }
+    /// Saving goes on during playback, but not into a take.
+    fn save(a: &Studio, why: Option<&'static str>) -> Option<&'static str> {
+        a.capturing().then_some(TAKING).or_else(|| a.no_library()).or(why)
+    }
+    r.section("Presets", Context::Global, 0);
+    r.add("browser.popup", &["Ctrl+Shift+W"], "Find something to add", "Open the browser as a window: devices, presets, samples, clips and plug-ins", Call(Studio::browser_popup))
+        .when(recording_or_live);
+    r.add("preset.replace", &["Ctrl+Shift+J"], "Try other presets here", "Browse for the device in focus. Each preset is tried in its place, and Esc undoes it", Call(Studio::browser_replace))
+        .when(device);
+    r.add("preset.replace-pad", &[], "Try other sounds on this pad", "Browse for the chosen pad of the drum machine", Call(Studio::browser_replace_pad))
+        .when(pad);
+    r.add("preset.next", &["Ctrl+Alt+7"], "Next preset", "Load the next preset of the device in focus", Call(|a| a.preset_step(1)))
+        .when(device);
+    r.add("preset.previous", &["Ctrl+Alt+6"], "Previous preset", "Load the preset before for the device in focus", Call(|a| a.preset_step(-1)))
+        .when(device);
+    r.add("preset.save", &["Ctrl+Shift+K"], "Save device as preset", "Keep the device in focus in your library, under a name", Call(|a| a.device_save(false)))
+        .when(|a| save(a, a.no_device()));
+    r.add("preset.save-pad", &[], "Save pad as preset", "Keep the chosen sound of the drum machine in your library", Call(|a| a.device_save(true)))
+        .when(|a| save(a, pad(a)));
+    r.add("preset.save-chain", &[], "Save chain as preset", "Keep all devices of this channel with their modulators, in order", Call(Studio::chain_save))
+        .when(|a| save(a, a.no_chain()));
+    r.add("preset.save-track", &[], "Save track as preset", "Keep the track without its clips: devices, mixer settings, sends and color", Call(Studio::track_save))
+        .when(|a| save(a, a.now.session.tracks.is_empty().then_some(NO_TRACKS)));
+    r.add("preset.save-clip", &[], "Save clip as preset", "Keep the selected clip with its notes or audio and its own curves", Call(Studio::clip_save))
+        .when(|a| save(a, a.no_clip()));
+    r.add("preset.save-pattern", &[], "Save drum pattern as preset", "Keep the notes of the selected clip for any drum machine", Call(Studio::pattern_save))
+        .when(|a| save(a, a.no_pattern()));
+    r.add("preset.save-curve", &[], "Save curve shape as preset", "Keep the selected points of the automation page, or the whole curve", Call(Studio::curve_save))
+        .when(|a| save(a, a.curve_drawn().is_err().then_some("Choose a curve with two points first")));
+    r.add("preset.default", &[], "Save as default", "New devices of this sort begin like the one in focus", Call(Studio::default_save))
+        .when(|a| save(a, a.no_default(false)));
+    r.add("preset.default-forget", &[], "Forget default", "New devices of this sort begin with the settings of the factory again", Call(Studio::default_forget))
+        .when(|a| save(a, a.no_default(true)));
+}
+/// Keys of the browser. They stay as they are, like those of every list.
+#[rustfmt::skip]
+fn browser(r: &mut Rows) {
+    use super::browser::Key as B;
+    r.section("Browser", Context::Browser, 0);
+    let mut add = |id: &'static str, keys: &[&str], name, about, run: fn(&mut Studio) -> Result<()>| {
+        r.add(id, keys, name, about, Run::Call(run)).typing = false;
+    };
+    add("browse.use", &["Enter", "Keypad Enter"], "Use result", "Put it on the track, in place of a device, or choose a filter", |a| a.browser_key(B::Use(false)));
+    add("browse.use-new", &["Shift+Enter"], "Use result on a new track", "Leave the selected track as it is", |a| a.browser_key(B::Use(true)));
+    add("browse.close", &["Esc"], "Leave browser", "Cancel the window, or give the keys back to the project", |a| a.browser_key(B::Close));
+    add("browse.side", &["Tab"], "Between filters and results", "Go to the columns of filters, or back", |a| a.browser_key(B::Side(1)));
+    add("browse.side-back", &["Shift+Tab"], "Between results and filters", "Go to the columns of filters, or back", |a| a.browser_key(B::Side(-1)));
+    add("browse.erase", &["Backspace"], "Delete a character of the search", "Delete the last character", |a| a.browser_key(B::Erase));
+    add("browse.wipe", &["Ctrl+Backspace"], "Clear search and filters", "Show everything again", |a| a.browser_key(B::Wipe));
+    add("browse.hear", &["Ctrl+Space"], "Hear result", "Play the chosen result, or stop. The project is not changed", |a| a.browser_key(B::Hear));
+    add("browse.auto", &["Alt+A"], "Hear while choosing", "Play every result as it is chosen, or only when asked", |a| a.browser_key(B::Auto));
+    add("browse.fit", &["Alt+B"], "Samples in tempo", "Samples follow the tempo of the song and begin on a beat, or stay as they are", |a| a.browser_key(B::Fit));
+    add("browse.keep", &["Alt+R"], "Keep mappings", "Whether curves, mappings and modulation go on with a new device", |a| a.browser_key(B::Keep));
+    add("browse.mark", &["Insert"], "Mark result", "Change several results at once: descriptions, favorites, collections", |a| a.browser_key(B::Mark));
+    add("browse.favorite", &["Alt+F"], "Favorite", "Add the result to your favorites, or take it out", |a| a.browser_key(B::Favorite));
+    add("browse.describe", &["Alt+E"], "Describe result", "Change name, category, tags, creator, comment, rating, key and tempo", |a| a.browser_key(B::Describe));
+    add("browse.collect", &["Alt+C"], "Add to collection", "Put the marked results into a collection of yours, or take them out", |a| a.browser_key(B::Collect));
+    add("browse.search", &["Alt+S"], "Save search as collection", "A collection that always holds what this search finds", |a| a.browser_key(B::Search));
+    add("browse.sort", &["Alt+O"], "Sort by something else", "Name, date, rating, use and more", |a| a.browser_key(B::Order(1)));
+    add("browse.sort-back", &["Alt+Shift+O"], "Sort by the one before", "Go back through the ways to sort", |a| a.browser_key(B::Order(-1)));
+    add("browse.swap", &["Alt+W"], "Panel or window", "Go from the panel to the window and back", |a| a.browser_key(B::Swap));
+    add("browse.delete", &["Alt+Delete"], "Delete preset or collection", "Delete your own preset from disk, or the chosen collection. It asks first", |a| a.browser_key(B::Delete));
+    let mut held = |id: &'static str, keys: &[&str], name, about, run: fn(&mut Studio) -> Result<()>| {
+        r.add(id, keys, name, about, Run::Call(run)).repeats();
+    };
+    held("browse.up", &["Up"], "Previous result", "Move up the results or the column", |a| a.browser_key(B::Move(-1)));
+    held("browse.down", &["Down"], "Next result", "Move down the results or the column", |a| a.browser_key(B::Move(1)));
+    held("browse.page-up", &["Page Up"], "Results up", "Move up by a page", |a| a.browser_key(B::Leaf(-1)));
+    held("browse.page-down", &["Page Down"], "Results down", "Move down by a page", |a| a.browser_key(B::Leaf(1)));
+    held("browse.first", &["Home"], "First result", "Move to the first line", |a| a.browser_key(B::Edge(false)));
+    held("browse.last", &["End"], "Last result", "Move to the last line", |a| a.browser_key(B::Edge(true)));
+    held("browse.left", &["Left"], "Column to the left", "Go to the column before, or turn a choice back", |a| a.browser_key(B::Across(-1)));
+    held("browse.right", &["Right"], "Column to the right", "Go to the next column or the results, or turn a choice on", |a| a.browser_key(B::Across(1)));
+    held("browse.louder", &["Alt+Up"], "Preview louder", "Raise the level of what is heard here. The song stays as it is", |a| a.browser_key(B::Level(1)));
+    held("browse.quieter", &["Alt+Down"], "Preview quieter", "Lower the level of what is heard here", |a| a.browser_key(B::Level(-1)));
 }
 /// Open projects and what belongs to them. See `projects.rs`.
 #[rustfmt::skip]
@@ -940,6 +1086,68 @@ fn help(r: &mut Rows) {
     }))
         .when(|a| a.wave_clip().is_none().then_some("Select an audio clip first"));
     r.add("help.write-keys", &[], "Write key list", "Save every action and its keys as a Markdown file in Music/TrackCraft/Skia", Call(Studio::write_key_list));
+    help_pages(r);
+}
+
+/// The help panel, the manual and the tour.
+#[rustfmt::skip]
+fn help_pages(r: &mut Rows) {
+    use Run::{Call, Help as H};
+    fn touring(a: &Studio) -> Option<&'static str> {
+        a.desk.help.tour.is_none().then_some("Start the tour first")
+    }
+    r.add("help.focus", &["Shift+F1"], "Help for this", "Open the help panel on the control, device or page that has the focus or is under the pointer", Call(Studio::help_here))
+        .typing();
+    r.add("help.manual", &["Shift+F8"], "Manual", "Read about everything in the program, or search it", Call(|a| a.help_manual(false)))
+        .typing();
+    r.add("help.keys", &["Ctrl+Alt+Q"], "Key reference", "See every action with its keys, or only those that work here", Call(|a| a.help_manual(true)))
+        .typing();
+    r.add("help.write-manual", &[], "Write manual", "Save the manual and the key reference as text and web pages in a folder you choose", Call(Studio::help_ask_folder));
+    r.add("help.hints", &[], "Hints on or off", "Show a short note when the pointer rests on a control or the focus stays there", Call(Studio::hints_toggle));
+    r.add("help.language", &[], "Next help language", "Read the help in the next language that is in the folder languages beside the settings", Call(|a| a.language_step(1)));
+    r.add("help.tour", &[], "Start the tour", "Go through the main parts of the program step by step", Call(Studio::tour_start));
+    r.add("help.tour-next", &["Ctrl+Alt+Space"], "Next step of the tour", "Go on without doing what the card says", H(Pages::Step(1))).typing().when(touring);
+    r.add("help.tour-back", &["Ctrl+Shift+F3"], "Step before in the tour", "Go back to the step before", H(Pages::Step(-1))).typing().when(touring);
+    r.add("help.tour-leave", &["Ctrl+Shift+Q"], "Leave the tour", "Close the card. The tour can be started again at any time", H(Pages::Leave)).typing().when(touring);
+
+    r.section("Help panel", Context::Help, 0);
+    r.add("panel.next-link", &["Tab"], "Next link", "Move to the next link in the text", H(Pages::Link(1))).repeats();
+    r.add("panel.previous-link", &["Shift+Tab"], "Previous link", "Move to the link before", H(Pages::Link(-1))).repeats();
+    r.add("panel.follow", &["Enter", "Keypad Enter"], "Follow link", "Open the topic of the marked link", H(Pages::Follow));
+    r.add("panel.back", &["Alt+Left", "Backspace"], "Back to the topic before", "Go back the way you came", H(Pages::Back));
+    r.add("panel.forward", &["Alt+Right"], "Forward to the next topic", "Undo a step back", H(Pages::Forward));
+    r.add("panel.down", &["Down"], "Scroll help down", "Move the text on by a few lines", H(Pages::Scroll(1))).repeats();
+    r.add("panel.up", &["Up"], "Scroll help up", "Move the text back by a few lines", H(Pages::Scroll(-1))).repeats();
+    r.add("panel.page-down", &["Page Down"], "Help one page down", "Move the text on by as much as is in view", H(Pages::Leaf(1))).repeats();
+    r.add("panel.page-up", &["Page Up"], "Help one page up", "Move the text back by as much as is in view", H(Pages::Leaf(-1))).repeats();
+    r.add("panel.top", &["Home"], "Start of the help text", "Go to the first line", H(Pages::Top));
+    r.add("panel.end", &["End"], "End of the help text", "Go to the last line", H(Pages::End));
+    r.add("panel.pin", &["Alt+Enter", "Alt+Keypad Enter"], "Follow the focus", "Keep the panel open and show whatever has the focus, or stop doing so", H(Pages::Pin));
+    r.add("panel.side", &["Alt+Home"], "Other side", "Move the panel to the other side of the window", H(Pages::Side));
+    r.add("panel.wider", &["Shift+Left"], "Wider help panel", "Give the text more room", H(Pages::Wider(1))).repeats();
+    r.add("panel.narrower", &["Shift+Right"], "Narrower help panel", "Give the workspace more room", H(Pages::Wider(-1))).repeats();
+    r.add("panel.show", &["Ctrl+Enter", "Ctrl+Keypad Enter"], "Show me", "Open the page that the topic is about and mark the control", H(Pages::Show));
+    r.add("panel.close", &["Esc"], "Close help panel", "Close the panel and give the keys back", H(Pages::Close));
+
+    r.section("Manual", Context::Manual, 0);
+    r.add("manual.down", &["Down"], "Next entry", "Move down the list", H(Pages::Move(1))).repeats();
+    r.add("manual.up", &["Up"], "Previous entry", "Move up the list", H(Pages::Move(-1))).repeats();
+    r.add("manual.page-down", &["Page Down"], "Text or list on a page", "Manual: read on by a page. Key reference: move down by a page", H(Pages::Leaf(1))).repeats();
+    r.add("manual.page-up", &["Page Up"], "Text or list back a page", "Manual: read back by a page. Key reference: move up by a page", H(Pages::Leaf(-1))).repeats();
+    r.add("manual.first", &["Home"], "First entry", "Go to the start of the list", H(Pages::First));
+    r.add("manual.last", &["End"], "Last entry", "Go to the end of the list", H(Pages::Last));
+    r.add("manual.open", &["Right"], "Open area", "Show the topics of the marked area", H(Pages::Fold(true)));
+    r.add("manual.fold", &["Left"], "Close area", "Hide the topics of the area again", H(Pages::Fold(false)));
+    r.add("manual.follow", &["Enter", "Keypad Enter"], "Use entry", "Open an area, follow the marked link, or read about an action", H(Pages::Follow));
+    r.add("manual.next-link", &["Tab"], "Next link in the manual", "Move to the next link in the text", H(Pages::Link(1))).repeats();
+    r.add("manual.previous-link", &["Shift+Tab"], "Previous link in the manual", "Move to the link before", H(Pages::Link(-1))).repeats();
+    r.add("manual.back", &["Alt+Left"], "Back in the manual", "Go back to the topic before", H(Pages::Back));
+    r.add("manual.forward", &["Alt+Right"], "Forward in the manual", "Undo a step back", H(Pages::Forward));
+    r.add("manual.erase", &["Backspace", "Shift+Backspace"], "Delete a character of the manual's search", "Delete the last character", H(Pages::Erase)).repeats();
+    r.add("manual.wipe", &["Ctrl+Backspace"], "Clear the manual's search", "Go back to the contents or to the whole list", H(Pages::Wipe));
+    r.add("manual.show", &["Ctrl+Enter", "Ctrl+Keypad Enter"], "Show in the program", "Close the manual, open the page and mark the control", H(Pages::Show));
+    r.add("manual.here", &["Ctrl+F"], "Keys that work here", "Key reference: only show keys that work on the page below", H(Pages::Here));
+    r.add("manual.close", &["Esc"], "Close manual", "Close the manual or the key reference", H(Pages::Close));
 }
 
 /// Keys of the arrangement while it has them. What each does is in
@@ -1766,7 +1974,7 @@ fn page_controls(r: &mut Rows) {
     // The library's own category continues here.
     let mut all: Vec<_> = controls::all().collect();
     let place = |c: &controls::Control| {
-        let own = matches!(c.sheet, Sheet::Instrument | Sheet::Engine);
+        let own = matches!(c.sheet, Sheet::Instrument | Sheet::Engine) || c.sheet == Sheet::Wires;
         (c.sheet != Sheet::Library, c.sheet.page(), own)
     };
     all.sort_by_key(place);
@@ -1785,6 +1993,7 @@ fn page_controls(r: &mut Rows) {
             Sheet::Library => "Library",
             Sheet::Instrument => INSTRUMENT,
             Sheet::Engine => "Engine page",
+            Sheet::Wires => "Audio device page",
             s => match s.page() {
                 0 => "Session page",
                 1 => "Takes page",
@@ -1859,6 +2068,15 @@ fn fixed(r: &mut Rows) {
     r.add("list.close", &["Esc"], "Close", "Close the palette or the shortcuts page", List(Step::Close));
 }
 
+/// What the help does everywhere, also over a window that takes every key.
+const HELP: [&str; 6] = [
+    "help.focus",
+    "help.manual",
+    "help.keys",
+    "help.tour-next",
+    "help.tour-back",
+    "help.tour-leave",
+];
 pub(super) const NO_TRACKS: &str = "Record or import a track first";
 pub(super) const TAKING: &str = "Stop recording first";
 pub(super) const LIVE: &str = "Stop the performance first";
@@ -1880,10 +2098,14 @@ fn writable(a: &Studio) -> Option<&'static str> {
 }
 
 /// Actions on the F8 page, in cards by category.
-pub(super) const QUICK: [&str; 38] = [
+pub(super) const QUICK: [&str; 42] = [
     "help.palette",
     "help.shortcuts",
     "help.explain",
+    "help.focus",
+    "help.manual",
+    "help.keys",
+    "help.tour",
     "help.write-keys",
     "help.notes",
     "help.launcher",
@@ -1932,6 +2154,8 @@ pub struct Desk {
     pub editor: Option<palette::Editor>,
     /// Show a card about whatever is under the pointer or has the focus.
     pub explain: bool,
+    /// The help panel, the manual, hints and the tour.
+    pub help: help::Guide,
     /// Palette choices, latest first.
     pub(super) recent: Vec<usize>,
     /// Window height at the last frame, in logical pixels.
@@ -1973,6 +2197,7 @@ impl Studio {
             0 if self.mastering.active => Sheet::Master,
             0 if self.shelf.page => Sheet::Project,
             0 if self.engine.open => Sheet::Engine,
+            0 if self.wires.open => Sheet::Wires,
             0 if self.prefs.page => Sheet::Settings,
             0 if self.phones.open => Sheet::Cue,
             0 => Sheet::Session,
@@ -2012,6 +2237,20 @@ impl Studio {
         }
         if self.commenting() {
             return vec![Context::Comment, Context::Global];
+        }
+        // Whichever of the help and the browser was given the keys last has
+        // them. The help lies on top, so its own focus counts first.
+        let front = self.help_layer();
+        let front = front.or_else(|| {
+            let mine = self.browsing() && !self.entering();
+            mine.then_some(Context::Browser)
+        });
+        if let Some(front) = front {
+            // Nothing behind the window of the browser can be reached.
+            return match self.browser_over() && !self.entering() {
+                true => vec![front],
+                false => vec![front, Context::Global],
+            };
         }
         if self.patch_typing() {
             return vec![Context::Modules, Context::Global];
@@ -2082,8 +2321,13 @@ impl Studio {
         match &self.desk.editor {
             _ if self.desk.palette.is_some() => true,
             Some(e) => e.typing(),
+            None if self.help_layer().is_some() => self.help_typing(),
             None => {
-                self.commenting() || self.entering() || self.library_typing() || self.choosing()
+                self.commenting()
+                    || self.entering()
+                    || self.library_typing()
+                    || self.choosing()
+                    || self.browsing()
             }
         }
     }
@@ -2099,6 +2343,13 @@ impl Studio {
         if self.entering() {
             return self.entry_type(text);
         }
+        if self.help_layer().is_some() {
+            self.help_type(text);
+            return Ok(());
+        }
+        if self.browsing() {
+            return self.browser_type(text);
+        }
         if self.choosing() && !self.library_typing() {
             return self.choose_text(text);
         }
@@ -2112,6 +2363,13 @@ impl Studio {
             let waits = |l: &Context| matches!(l, Context::NoteTools | Context::NoteSteps);
             let rest = layers.split_off(at);
             layers.extend(rest.into_iter().filter(|l| !waits(l)));
+        }
+        if layers.last() != Some(&Context::Global) {
+            // Over the window of the browser, the help is still there.
+            return map.find(&layers, chord).or_else(|| {
+                let i = map.find(&[Context::Global], chord);
+                i.filter(|i| HELP.contains(&&*registry().list[*i].id))
+            });
         }
         if !layers[0].fixed() {
             return map.find(&layers, chord);
@@ -2127,7 +2385,12 @@ impl Studio {
         if self.capture(chord, repeat) {
             return Ok(());
         }
-        let Some(i) = self.resolve(chord) else {
+        let found = self.resolve(chord);
+        // The key that asks for help may still mean what the pointer is on.
+        if !chord.bare() && found != Some(index("help.focus")) {
+            self.help_keyed();
+        }
+        let Some(i) = found else {
             return Ok(());
         };
         let c = &registry().list[i];
@@ -2200,6 +2463,7 @@ impl Studio {
                 self.adjust(k, d)
             }
             Run::Write(k) => self.comment_key(k),
+            Run::Help(k) => self.help_key(k),
             Run::Text(_) | Run::List(_) => Ok(()),
         }
     }
@@ -2478,6 +2742,7 @@ impl Studio {
             Sheet::Master => self.open_mastering()?,
             Sheet::Exchange => self.open_exchange()?,
             Sheet::Engine => self.open_engine()?,
+            Sheet::Wires => self.open_audio()?,
             Sheet::NoteFx => self.open_note_effects()?,
             Sheet::Instrument => self.open_instrument()?,
             Sheet::Ports => self.open_control(control::pages::Kind::Ports)?,
@@ -2618,6 +2883,9 @@ pub struct Help {
     pub keys: String,
 }
 /// The action a button or key gives, if it is in the registry.
+pub(super) fn action_at(a: Action) -> Option<usize> {
+    action_of(a)
+}
 fn action_of(a: Action) -> Option<usize> {
     use launch::Part as Spot;
     let clips = match a {
@@ -2632,6 +2900,9 @@ fn action_of(a: Action) -> Option<usize> {
     };
     if let Action::Sway(part) = a {
         return modulation::action_of(part).and_then(|id| registry().find(id));
+    }
+    if let Action::Library(part) = a {
+        return part.command().and_then(|id| registry().find(id));
     }
     use mixer::Part as M;
     let strip = match a {

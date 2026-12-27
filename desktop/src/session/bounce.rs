@@ -327,7 +327,42 @@ impl Session {
         if inside {
             out = self.widen(order, out)?;
         }
+        self.wired(&out)?;
         Ok(out)
+    }
+    /// Names of the channels whose hardware these jobs need. It has to play the
+    /// song in real time first, and an error tells why that would not help.
+    fn wired(&self, jobs: &[Job]) -> Result<Vec<String>> {
+        let mut all: Vec<String> = vec![];
+        if crate::audio::io::bay::needs(self).is_empty() {
+            return Ok(all);
+        }
+        for job in jobs {
+            match job {
+                Job::Song(s, taps) => {
+                    let taps: Vec<Tap> = taps.iter().map(|t| t.0.clone()).collect();
+                    all.extend(bounce::hardware(self, s, &taps)?);
+                }
+                Job::Slot(i, _, point, _) => {
+                    let tap = Tap {
+                        spot: Spot::Track(*i),
+                        point: *point,
+                        returns: false,
+                        cuts: vec![],
+                    };
+                    let names = bounce::hardware(self, self, &[tap])?;
+                    ensure!(names.is_empty(), bounce::NO_SLOTS);
+                }
+            }
+        }
+        all.sort_unstable();
+        all.dedup();
+        Ok(all)
+    }
+    /// Tracks and buses whose hardware has to be heard in real time before this
+    /// can be bounced.
+    pub fn bounce_needs(&self, order: &Order, inside: bool) -> Result<Vec<String>> {
+        self.wired(&self.jobs(order, inside)?)
     }
     /// For a bounce that stays on its track: once the devices are off, or the
     /// notes are gone, everything else on the track has to be printed too.
@@ -481,6 +516,28 @@ impl Session {
         );
         Ok(())
     }
+    /// The output that all of a folder leaves on, unless that is up to its own
+    /// bus or to the folder around it. One new track cannot play on several.
+    fn leaves(&self, spot: Spot) -> Result<Option<Output>> {
+        let Spot::Folder(id) = spot else {
+            return Ok(None);
+        };
+        if self.folder(id).is_none_or(|f| f.bus != 0) {
+            return Ok(None);
+        }
+        let mut all = bounce::folder_outputs(self, id);
+        let port = |o: &Output| matches!(o, Output::Port(_));
+        if !all.iter().any(port) {
+            return Ok(None);
+        }
+        all.dedup();
+        ensure!(
+            all.len() == 1,
+            "The tracks of {} play on several outputs. Bounce them one by one",
+            name(self, spot)
+        );
+        Ok(all.pop())
+    }
     /// The same for everything of an order that goes to new tracks.
     pub fn moves_along(&self, order: &Order) -> Result<()> {
         // Without its devices it sounds different anyway.
@@ -497,6 +554,9 @@ impl Session {
                 all.iter().filter_map(track).collect()
             }
         };
+        if let What::Spots(all, _) = &order.what {
+            all.iter().try_for_each(|s| self.leaves(*s).map(drop))?;
+        }
         if let (What::Spots(all, _), false) = (&order.what, order.returns) {
             let mixed = all.iter().filter(|s| !matches!(s, Spot::Track(_)));
             mixed
@@ -850,7 +910,10 @@ impl Session {
                 new.folder = folder.parent;
                 new.look = folder.look;
                 (new.volume, new.pan) = (1., 0.);
-                new.routing.output = self.folder_output(folder.parent);
+                new.routing.output = match self.leaves(take.spot) {
+                    Ok(Some(own)) => own,
+                    _ => self.folder_output(folder.parent),
+                };
                 let id = match take.spot {
                     Spot::Bus(id) => id,
                     _ => folder.bus,

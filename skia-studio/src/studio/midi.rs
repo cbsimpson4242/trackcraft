@@ -909,7 +909,7 @@ impl Studio {
                 } else {
                     self.midi_ready()?;
                     if self.play.is_none() {
-                        self.midi.idle_cue = Some(audio::audition::Cue::open(&self.panel.io)?);
+                        self.midi.idle_cue = Some(audio::audition::Cue::through(&self.rig())?);
                     }
                     self.midi.monitor = true;
                     let own = self.midi_arm();
@@ -1188,6 +1188,7 @@ impl Studio {
                 self.release()?;
                 return self.more_secondary(part);
             }
+            Some(Action::Help(_)) => return Ok(()),
             _ => return self.adjust_at(x, y, -1),
         };
         // The left button's gesture goes on.
@@ -1591,7 +1592,7 @@ impl Studio {
             return;
         }
         if key.is_some() && self.play.is_none() && self.midi.idle_cue.is_none() {
-            match audio::audition::Cue::open(&self.panel.io) {
+            match audio::audition::Cue::through(&self.rig()) {
                 Ok(cue) => self.midi.idle_cue = Some(cue),
                 Err(e) => {
                     self.midi.roll.audition = false;
@@ -1621,8 +1622,6 @@ impl Studio {
             key,
             velocity,
         });
-        // A note that is only tried out is for the cue.
-        cue.set_apart(true);
         for message in off.into_iter().chain(on) {
             if let Err(e) = cue.send(message) {
                 self.status = e.to_string();
@@ -2176,7 +2175,7 @@ impl Studio {
             self.midi_silence();
         }
         if self.midi.monitor && self.play.is_none() && self.midi.idle_cue.is_none() {
-            match audio::audition::Cue::open(&self.panel.io) {
+            match audio::audition::Cue::through(&self.rig()) {
                 Ok(c) => self.midi.idle_cue = Some(c),
                 Err(e) => {
                     self.midi.monitor = false;
@@ -2247,7 +2246,6 @@ impl Studio {
                     .map(|p| &mut p.cue)
                     .or(self.midi.idle_cue.as_mut())
                 {
-                    cue.set_apart(false);
                     if let Err(e) = cue.play(message) {
                         self.status = e.to_string();
                     }

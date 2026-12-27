@@ -70,6 +70,7 @@ pub enum Way {
     Inside,
     Files,
 }
+type Print = Option<Arc<audio::io::bay::Print>>;
 type Again = Box<dyn FnOnce(&mut Studio) -> Result<()>>;
 type Lent = Box<dyn FnOnce(&mut Studio, Track, Clip) -> Result<()>>;
 enum Then {
@@ -129,10 +130,24 @@ pub(super) struct Printer {
     pub page: bool,
     /// Waits for the answer whether to bounce first.
     again: Option<Again>,
+    /// Waits for hardware, or for the answer whether that is to play.
+    held: Option<Held>,
     /// A slot or bus that had the focus when the page was opened.
     about: Option<(From, Option<Spot>)>,
     pub(super) master: master::Master,
 }
+
+/// A bounce that has to wait until hardware has played the song.
+struct Held {
+    order: Order,
+    way: Way,
+    source: Source,
+    name: String,
+    then: Then,
+}
+/// Seconds behind the end in which hardware may ring on, for a bounce that
+/// goes on until it is silent.
+const RING: u32 = 10;
 
 /// The entry before or after one of a list whose ends meet.
 fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
@@ -291,6 +306,9 @@ impl Studio {
         if self.capturing() {
             return Some(commands::TAKING);
         }
+        if self.passing() {
+            return Some("Wait for the real-time pass to end");
+        }
         if self.now.session.tracks.is_empty() {
             return Some(commands::NO_TRACKS);
         }
@@ -337,6 +355,30 @@ impl Studio {
     /// says, as this key has always done.
     pub fn bounce_track(&mut self) -> Result<()> {
         self.bounce_ready()?;
+        let (order, name) = self.bounce_whole();
+        self.bounce_start(order, Way::Tracks, Source::Mute, name, Then::Done)
+    }
+    /// The same with its hardware, which plays the song for it right away.
+    pub(super) fn bounce_live(&mut self) -> Result<()> {
+        self.bounce_ready()?;
+        let (order, name) = self.bounce_whole();
+        let s = &self.now.session;
+        ensure!(
+            !s.bounce_needs(&order, false)?.is_empty(),
+            "{name} uses no hardware, so nothing has to play in real time   •   {} bounces it",
+            self.key_text("track.bounce")
+        );
+        s.moves_along(&order)?;
+        self.printer.held = Some(Held {
+            order,
+            way: Way::Tracks,
+            source: Source::Mute,
+            name,
+            then: Then::Done,
+        });
+        self.bounce_pass()
+    }
+    fn bounce_whole(&self) -> (Order, String) {
         let i = self.now.track;
         let name = self.now.session.tracks[i].lane.name.clone();
         let mut order = Order {
@@ -349,7 +391,65 @@ impl Studio {
             // Its fader is moved by its notes, so that goes into the sound.
             order.point = Point::Strip;
         }
-        self.bounce_start(order, Way::Tracks, Source::Mute, name, Then::Done)
+        (order, name)
+    }
+    /// Seconds behind the song that a bounce may want to hear of hardware.
+    fn bounce_tail(&self, order: &Order) -> u32 {
+        match order.tail {
+            Tail::None => 0,
+            Tail::Bars(n) => {
+                let end = self.now.session.end();
+                let bars = f64::from(n + 1) * self.now.session.section(end).measure();
+                (self.now.session.stretch_of(end, bars) / RATE as f64).ceil() as u32
+            }
+            Tail::Silent => RING,
+        }
+    }
+    /// What hardware has played for this order. None if that is still to be
+    /// heard, and the user is asked about it.
+    fn bounce_heard(&mut self, held: Held) -> Result<Option<(Held, Print)>> {
+        let s = &self.now.session;
+        let names = s.bounce_needs(&held.order, held.way == Way::Inside)?;
+        if names.is_empty() {
+            return Ok(Some((held, None)));
+        }
+        let enough = self.bounce_tail(&held.order) <= self.printed_tail();
+        if let (true, Ok(print)) = (enough, self.printed()) {
+            return Ok(Some((held, print)));
+        }
+        let uses = if names.len() == 1 { "uses" } else { "use" };
+        self.ask(entry::Ask {
+            matter: entry::Matter::Bounce,
+            title: format!("Play the song for {}?", held.name),
+            lines: vec![
+                format!("{} {uses} hardware,", names.join(", ")),
+                "which only plays in real time. The song plays once from start to".into(),
+                "end, and the bounce goes on after that with what came back.".into(),
+            ],
+            choices: vec!["Play and bounce", "Cancel"],
+            at: 0,
+        });
+        self.printer.held = Some(held);
+        Ok(None)
+    }
+    fn bounce_pass(&mut self) -> Result<()> {
+        let held = self.printer.held.as_ref().context("Nothing to bounce")?;
+        let tail = self.bounce_tail(&held.order);
+        let done = self.pass_bounce(tail);
+        if done.is_err() {
+            self.printer.held = None;
+        }
+        done
+    }
+    /// The hardware has played the song, or did not get to the end of it.
+    pub(super) fn bounce_passed(&mut self, heard: bool) -> Result<()> {
+        match self.printer.held.take().filter(|_| heard) {
+            Some(h) => {
+                self.bounce_ready()?;
+                self.bounce_start(h.order, h.way, h.source, h.name, h.then)
+            }
+            None => Ok(()),
+        }
     }
     fn bounce_start(
         &mut self,
@@ -364,6 +464,19 @@ impl Studio {
         if way == Way::Tracks {
             self.now.session.moves_along(&order)?;
         }
+        let held = Held {
+            order,
+            way,
+            source,
+            name,
+            then,
+        };
+        let Some((held, print)) = self.bounce_heard(held)? else {
+            return Ok(());
+        };
+        let Held {
+            order, name, then, ..
+        } = held;
         let dir = self.place("Takes")?;
         let files = match way {
             Way::Files => Some((self.bounce_folder()?, self.mastering_spec())),
@@ -374,7 +487,8 @@ impl Studio {
         let progress = Arc::new(Progress::default());
         let gauge = Gauge::Render(progress.clone());
         let work = move || {
-            let takes = session.print(&order, way == Way::Inside, &dir, &progress)?;
+            let takes = || session.print(&order, way == Way::Inside, &dir, &progress);
+            let takes = audio::io::bay::printed(print, takes)?;
             let Some((folder, spec)) = files else {
                 return Ok(match way {
                     Way::Inside => Made::Inside(takes),
@@ -488,6 +602,7 @@ impl Studio {
         // Say it now if it cannot be done.
         self.first_order(i)?;
         let name = self.now.session.tracks[i].lane.name.clone();
+        self.printer.held = None;
         self.printer.again = Some(Box::new(again));
         self.ask(entry::Ask {
             matter: entry::Matter::Bounce,
@@ -521,6 +636,14 @@ impl Studio {
         Err(last.unwrap_or_else(|| anyhow::anyhow!("Nothing plays here to bounce")))
     }
     pub(super) fn bounce_answer(&mut self, n: usize) -> Result<()> {
+        if self.printer.held.is_some() {
+            if n == 0 {
+                return self.bounce_pass();
+            }
+            self.printer.held = None;
+            self.status = "Nothing changed".into();
+            return Ok(());
+        }
         let again = self.printer.again.take();
         let Some(again) = again.filter(|_| n == 0) else {
             self.status = "Nothing changed".into();

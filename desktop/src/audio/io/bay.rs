@@ -1,0 +1,572 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Hardware in the middle of a chain of devices.
+//!
+//! A hardware effect sends its input out of the computer and goes on with what
+//! comes back. The mix is made well ahead of the speakers, so a return can only
+//! be there in time if the device is late by more than the mix is ahead. It
+//! states that much latency, and everything else waits for it, as for any other
+//! device with a latency. What it hears is therefore always the return of just
+//! what it has sent, to the frame, whatever the buffers are.
+//!
+//! The thread that makes the mix owns a `Crane`. Ahead of every block it puts
+//! the returns of the block where the devices find them, and behind it it takes
+//! away what they send. Devices only read and write numbers in a ring.
+//!
+//! Outside of real time there is no hardware. A pass in real time can keep every
+//! return in a file, and with those any export can run as fast as it likes and
+//! gives what was heard, bit for bit.
+use super::{
+    ports::Jack,
+    rig::{Holes, Plug, Rig},
+    wiring::Feed,
+    *,
+};
+use automation::Owner;
+use session::control::Output;
+use sound::{Kind, Module};
+use std::{
+    cell::RefCell,
+    io::{Read, Write},
+};
+
+/// Frames that a device is late on top of its own delay: the queue to the
+/// speakers, a few blocks of the largest buffer, and the filters of a device
+/// that runs at another rate.
+pub const HEAD: usize = 8192;
+/// Longest delay that can be made up for, in frames of the timeline.
+pub const LATEST: usize = 48_000;
+/// Frames of the timeline that the queue to the speakers may hold.
+pub const QUEUE: usize = 4096;
+/// Most frames of one callback that this leaves room for.
+pub const BLOCKS: usize = 1536;
+/// With less than that left, the mix goes on without a return that is late.
+pub const LOW: usize = 1024;
+const RING: usize = (HEAD + LATEST + 4 * BLOCK).next_power_of_two();
+
+/// A hardware device somewhere in a project.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spot {
+    pub owner: Owner,
+    pub module: u16,
+    /// Where it sends its input, if it does.
+    pub to: Option<Jack>,
+    pub from: Option<Jack>,
+    /// Frames of the timeline from a send to its return.
+    pub late: usize,
+    /// Where the notes of its track go.
+    pub notes: Option<Output>,
+}
+pub fn hardware(kind: Kind) -> bool {
+    matches!(kind, Kind::HardwareFx | Kind::HardwareSynth)
+}
+/// Position of a setting that both kinds have.
+fn setting(m: &Module, name: &str) -> f32 {
+    let at = m.kind.specs().iter().position(|s| s.name == name);
+    at.and_then(|i| m.params.get(i)).copied().unwrap_or(0.)
+}
+impl Spot {
+    pub fn of(owner: Owner, m: &Module) -> Self {
+        let notes = (m.kind == Kind::HardwareSynth).then(|| Output {
+            port: m.port.clone().unwrap_or_default(),
+            channel: (setting(m, "Channel").round() as u8).clamp(1, 16) - 1,
+            ..Output::default()
+        });
+        Self {
+            owner,
+            module: m.id,
+            to: Jack::of_code(setting(m, "Send to")),
+            from: Jack::of_code(setting(m, "Return")),
+            late: setting(m, "Delay").round().max(0.) as usize,
+            notes,
+        }
+    }
+}
+/// Switch the hardware of a patch off, for a copy that plays by itself.
+pub fn silence(patch: &mut sound::Patch) {
+    fn walk(list: &mut [Module]) {
+        for m in list {
+            m.on &= !hardware(m.kind);
+            m.chains.iter_mut().for_each(|c| walk(c));
+        }
+    }
+    walk(&mut patch.modules);
+}
+/// Hardware devices of a patch that are on and not deactivated, wherever they
+/// are nested. Only these take up connectors.
+pub fn within(owner: Owner, patch: &sound::Patch) -> Vec<Spot> {
+    fn walk(owner: Owner, list: &[Module], all: &mut Vec<Spot>) {
+        for m in list.iter().filter(|m| m.on && !m.off) {
+            if hardware(m.kind) {
+                all.push(Spot::of(owner, m));
+            }
+            m.chains.iter().for_each(|c| walk(owner, c, all));
+        }
+    }
+    let mut all = vec![];
+    if patch.enabled {
+        walk(owner, &patch.modules, &mut all);
+    }
+    all
+}
+/// Those of a whole project.
+pub fn spots(s: &Session) -> Vec<Spot> {
+    let tracks = s.tracks.iter().enumerate();
+    let tracks = tracks.filter(|(_, t)| !t.lane.rest.track);
+    let tracks = tracks.flat_map(|(i, t)| within(Owner::Track(i), &t.lane.sound));
+    let buses = s.routing.buses.iter().filter(|b| !b.off);
+    let buses = buses.flat_map(|b| within(Owner::Bus(b.id), &b.effects));
+    tracks.chain(buses).collect()
+}
+/// What the user calls a track or a bus.
+pub fn name(s: &Session, owner: Owner) -> Option<String> {
+    match owner.host() {
+        Owner::Track(i) => s.tracks.get(i).map(|t| t.lane.name.clone()),
+        Owner::Bus(id) => s.routing.bus(id).map(|b| b.name.clone()),
+        _ => None,
+    }
+}
+/// The tracks and buses that need hardware, by name and in order. A device that
+/// nothing comes back from is silent anywhere.
+pub fn needs(s: &Session) -> Vec<String> {
+    let mut all: Vec<String> = vec![];
+    for spot in spots(s).into_iter().filter(|x| x.from.is_some()) {
+        let name = name(s, spot.owner);
+        all.extend(name.filter(|n| all.last() != Some(n)));
+    }
+    all
+}
+
+/// What a hardware device and the thread that makes the mix share.
+pub struct Loop {
+    pub spot: Spot,
+    /// Frames that the device is late.
+    lead: u64,
+    /// The first frame that was ever sent.
+    origin: Arc<AtomicU64>,
+    /// Frames that its track or bus is late in this mix, but for its devices.
+    base: AtomicU64,
+    now: Arc<AtomicU64>,
+    sent: Box<[AtomicU64]>,
+    back: Box<[AtomicU64]>,
+}
+fn pack([l, r]: Frame) -> u64 {
+    (l.to_bits() as u64) << 32 | r.to_bits() as u64
+}
+fn unpack(x: u64) -> Frame {
+    [f32::from_bits((x >> 32) as u32), f32::from_bits(x as u32)]
+}
+impl Loop {
+    pub fn hold(&self, frames: usize) {
+        self.base.store(frames as u64, Relaxed);
+    }
+    /// The first frame that belongs to the song.
+    fn first(&self) -> u64 {
+        self.origin.load(Relaxed) + self.base.load(Relaxed)
+    }
+    /// Frames sent before the block that is worked on.
+    pub fn now(&self) -> u64 {
+        self.now.load(Relaxed)
+    }
+    pub fn send(&self, at: u64, x: Frame) {
+        self.sent[at as usize % self.sent.len()].store(pack(x), Relaxed);
+    }
+    /// What frame `at` of the device's output is to be.
+    pub fn hear(&self, at: u64) -> Frame {
+        match at.checked_sub(self.lead) {
+            Some(from) if from >= self.origin.load(Relaxed) => {
+                unpack(self.back[from as usize % RING].load(Relaxed))
+            }
+            _ => [0.; 2],
+        }
+    }
+}
+/// Frames that a device with these settings is late.
+pub fn latency(late: usize) -> usize {
+    (late.min(LATEST) + HEAD).next_multiple_of(16)
+}
+
+/// All hardware of one playback.
+pub struct Bay {
+    loops: Vec<Arc<Loop>>,
+    now: Arc<AtomicU64>,
+    origin: Arc<AtomicU64>,
+}
+impl Bay {
+    fn new(s: &Session) -> Arc<Self> {
+        let (now, origin): (Arc<AtomicU64>, Arc<AtomicU64>) = Default::default();
+        let make = |spot: Spot| {
+            let ring = |n: usize| (0..n).map(|_| AtomicU64::new(0)).collect();
+            Arc::new(Loop {
+                lead: latency(spot.late) as u64,
+                origin: origin.clone(),
+                base: AtomicU64::new(0),
+                now: now.clone(),
+                sent: ring(BLOCK * 2),
+                back: ring(RING),
+                spot,
+            })
+        };
+        Arc::new(Self {
+            loops: spots(s).into_iter().map(make).collect(),
+            now,
+            origin,
+        })
+    }
+    /// So many frames are played before the first is sent.
+    pub fn begin(&self, origin: u64) {
+        self.now.store(origin, Relaxed);
+        self.origin.store(origin, Relaxed);
+    }
+    pub fn find(&self, owner: Owner, module: u16) -> Option<Arc<Loop>> {
+        let mut all = self.loops.iter();
+        all.find(|l| (l.spot.owner, l.spot.module) == (owner, module))
+            .cloned()
+    }
+    /// Whether anything outside is sent notes.
+    pub fn plays(&self) -> bool {
+        self.loops.iter().any(|l| l.spot.notes.is_some())
+    }
+    /// Whether another version of the project can go on with these.
+    pub fn fits(&self, s: &Session) -> bool {
+        let same = |(a, b): (&Arc<Loop>, &Spot)| a.spot == *b;
+        let all = spots(s);
+        all.len() == self.loops.len() && self.loops.iter().zip(&all).all(same)
+    }
+    /// The strands that its sends go out on.
+    pub fn feeds(&self) -> Vec<Feed> {
+        let mut all: Vec<Feed> = vec![];
+        for jack in self.loops.iter().filter_map(|l| l.spot.to) {
+            if !all.contains(&Feed::Send(jack)) {
+                all.push(Feed::Send(jack));
+            }
+        }
+        all
+    }
+}
+
+thread_local! {
+    /// The bay for mixes that are prepared on this thread.
+    static BAY: RefCell<Option<Arc<Bay>>> = const { RefCell::new(None) };
+}
+/// While this lives, mixes made on this thread are given the hardware.
+pub struct Stage(Option<Arc<Bay>>);
+impl Stage {
+    pub fn enter(bay: Option<Arc<Bay>>) -> Self {
+        Self(BAY.replace(bay))
+    }
+}
+impl Drop for Stage {
+    fn drop(&mut self) {
+        BAY.set(self.0.take());
+    }
+}
+pub(in crate::audio) fn current() -> Option<Arc<Bay>> {
+    BAY.with_borrow(Clone::clone)
+}
+
+/// Where the returns of a device come from.
+enum Supply {
+    Queue {
+        rx: Consumer<Frame>,
+        convert: Option<Resampler>,
+        _plug: Plug,
+    },
+    File(BufReader<Kept>),
+    /// Nothing is connected.
+    None,
+}
+/// A file that several exports may read, each from where it is.
+struct Kept(File, u64);
+impl Read for Kept {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = std::os::unix::fs::FileExt::read_at(&self.0, buf, self.1)?;
+        self.1 += n as u64;
+        Ok(n)
+    }
+}
+struct Back {
+    of: Arc<Loop>,
+    supply: Supply,
+    /// Frames that have come back so far.
+    got: u64,
+    keep: Option<BufWriter<File>>,
+}
+impl Back {
+    fn put(&mut self, x: Frame) {
+        self.of.back[self.got as usize % RING].store(pack(x), Relaxed);
+        if let Some(file) = self.keep.as_mut().filter(|_| self.got >= self.of.first()) {
+            let bytes = x.map(f32::to_le_bytes);
+            // A full disk shows in the length of the file.
+            let _ = file.write_all(bytes.as_flattened());
+        }
+        self.got += 1;
+    }
+    /// Take what has come, up to frame `until`.
+    fn pump(&mut self, until: u64) {
+        while self.got < until {
+            let x = match &mut self.supply {
+                Supply::Queue { rx, convert, .. } => match convert {
+                    None => rx.pop().ok(),
+                    Some(r) => loop {
+                        if let Some(x) = r.pull() {
+                            break Some(x);
+                        }
+                        match rx.pop() {
+                            Ok(x) => r.push(x),
+                            Err(_) => break None,
+                        }
+                    },
+                },
+                Supply::File(_) if self.got < self.of.first() => Some([0.; 2]),
+                Supply::File(file) => {
+                    let mut raw = [[0; 4]; 2];
+                    // Behind the end of the pass there was nothing.
+                    let _ = file.read_exact(raw.as_flattened_mut());
+                    Some(raw.map(f32::from_le_bytes))
+                }
+                Supply::None => Some([0.; 2]),
+            };
+            match x {
+                Some(x) => self.put(x),
+                None => return,
+            }
+        }
+    }
+}
+/// The hardware of one playback, on the thread that makes its mix.
+pub(in crate::audio) struct Crane {
+    pub bay: Arc<Bay>,
+    backs: Vec<Back>,
+    /// Blocks for which a return came too late.
+    missed: Arc<AtomicU64>,
+    lost: Arc<AtomicU64>,
+}
+impl Crane {
+    /// Frames of returns that the next block wants of a device.
+    fn wants(&self, l: &Loop) -> u64 {
+        (self.bay.now.load(Relaxed) + BLOCK as u64).saturating_sub(l.lead)
+    }
+    /// Take what has come back. True if the next block can be made with it.
+    pub fn ready(&mut self) -> bool {
+        let mut all = true;
+        for i in 0..self.backs.len() {
+            let wants = self.wants(&self.backs[i].of);
+            let b = &mut self.backs[i];
+            // Everything there is, but never more than the ring can hold.
+            b.pump(match b.supply {
+                Supply::Queue { .. } => wants + (RING / 2) as u64,
+                _ => wants,
+            });
+            all &= b.got >= wants;
+        }
+        all
+    }
+    /// Go ahead with the next block, with silence for what is not there.
+    pub fn before(&mut self) {
+        if self.ready() {
+            return;
+        }
+        self.missed.fetch_add(1, Relaxed);
+        for b in &self.backs {
+            for at in b.got..self.wants(&b.of) {
+                b.of.back[at as usize % RING].store(0, Relaxed);
+            }
+        }
+    }
+    /// A block of so many frames is made.
+    pub fn after(&mut self, frames: usize) {
+        self.bay.now.fetch_add(frames as u64, Relaxed);
+    }
+    /// Add what was sent to a connector in the last block of `frames`.
+    pub fn sent(&self, jack: Jack, frames: usize, out: &mut [Frame]) {
+        let from = self.bay.now.load(Relaxed) - frames as u64;
+        for l in self.bay.loops.iter().filter(|l| l.spot.to == Some(jack)) {
+            for (i, y) in out[..frames].iter_mut().enumerate() {
+                let at = (from + i as u64) as usize % l.sent.len();
+                let x = unpack(l.sent[at].swap(0, Relaxed));
+                y[0] += x[0];
+                y[1] += x[1];
+            }
+        }
+    }
+    /// Blocks with a return that was not there in time, or not whole.
+    pub fn trouble(&self) -> Arc<AtomicU64> {
+        self.missed.clone()
+    }
+}
+impl Drop for Crane {
+    fn drop(&mut self) {
+        self.missed.fetch_add(self.lost.load(Relaxed), Relaxed);
+        for b in &mut self.backs {
+            if let Some(file) = &mut b.keep {
+                let _ = file.flush();
+            }
+        }
+    }
+}
+
+/// Returns that a pass in real time has kept, in the order of `spots`.
+pub struct Print {
+    files: Vec<(Spot, File)>,
+    trouble: Arc<AtomicU64>,
+}
+impl Print {
+    /// Files for the hardware of a project, still empty.
+    pub fn new(s: &Session, dir: &Path) -> Result<Self> {
+        let file = |spot| Ok((spot, tempfile::tempfile_in(dir)?));
+        Ok(Self {
+            files: spots(s).into_iter().map(file).collect::<Result<_>>()?,
+            trouble: Default::default(),
+        })
+    }
+    /// Blocks in which something came too late. A pass with any of them is not
+    /// what the hardware has played.
+    pub fn trouble(&self) -> u64 {
+        self.trouble.load(Relaxed)
+    }
+    pub fn fits(&self, s: &Session) -> bool {
+        let all = spots(s);
+        let own = self.files.iter().map(|f| &f.0);
+        all.len() == self.files.len() && own.eq(&all)
+    }
+    /// What one track has got, for a project with only that on it.
+    pub fn part(&self, from: Owner, to: Owner) -> Result<Self> {
+        let mine = self.files.iter().filter(|f| f.0.owner == from);
+        let copy = |(spot, file): &(Spot, File)| {
+            let owner = to;
+            Ok((
+                Spot {
+                    owner,
+                    ..spot.clone()
+                },
+                file.try_clone()?,
+            ))
+        };
+        Ok(Self {
+            files: mine.map(copy).collect::<Result<_>>()?,
+            trouble: self.trouble.clone(),
+        })
+    }
+    /// The hardware of a mix that is made from the kept returns.
+    fn crane(&self, s: &Session) -> Result<Crane> {
+        ensure!(self.fits(s), "The hardware of this project has changed");
+        let bay = Bay::new(s);
+        let mut backs = vec![];
+        for (l, (_, file)) in bay.loops.iter().zip(&self.files) {
+            let file = Kept(file.try_clone()?, 0);
+            backs.push(Back {
+                of: l.clone(),
+                supply: Supply::File(BufReader::with_capacity(1 << 16, file)),
+                got: 0,
+                keep: None,
+            });
+        }
+        Ok(Crane {
+            bay,
+            backs,
+            missed: Default::default(),
+            lost: Default::default(),
+        })
+    }
+}
+thread_local! {
+    /// Returns for exports that are made on this thread.
+    static PRINT: RefCell<Option<Arc<Print>>> = const { RefCell::new(None) };
+}
+/// Run an export with the returns of a pass in real time.
+pub fn printed<T>(print: Option<Arc<Print>>, f: impl FnOnce() -> T) -> T {
+    struct Back(Option<Arc<Print>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            PRINT.set(self.0.take());
+        }
+    }
+    let _back = Back(PRINT.replace(print));
+    f()
+}
+/// Do something with the returns of track `from` as those of the only track.
+pub(in crate::audio) fn solo<T>(from: usize, f: impl FnOnce() -> T) -> Result<T> {
+    let print = PRINT.with_borrow(Clone::clone);
+    let part = print.map(|p| p.part(Owner::Track(from), Owner::Track(0)));
+    Ok(printed(part.transpose()?.map(Arc::new), f))
+}
+/// The hardware for an export. An error names what it cannot do without.
+pub(in crate::audio) fn offline(s: &Session) -> Result<Option<Crane>> {
+    let names = needs(s);
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let print = PRINT.with_borrow(Clone::clone);
+    match print.filter(|p| p.fits(s)) {
+        Some(print) => print.crane(s).map(Some),
+        None => bail!(
+            "{} {} hardware, which only plays in real time. Run a real-time pass first",
+            names.join(", "),
+            if names.len() == 1 { "uses" } else { "use" }
+        ),
+    }
+}
+
+/// Connect the hardware of a project to an open device.
+pub(in crate::audio) fn connect(
+    s: &Session,
+    rig: &Rig,
+    rate: u32,
+    player: &Arc<Stats>,
+    print: Option<&Print>,
+) -> Result<(Crane, Vec<Holes>)> {
+    let bay = Bay::new(s);
+    let lost: Arc<AtomicU64> = Default::default();
+    let (mut backs, mut holes) = (vec![], vec![]);
+    for (i, l) in bay.loops.iter().enumerate() {
+        let channels = match l.spot.from {
+            Some(_) => rig.input()?.channels,
+            None => 0,
+        };
+        // A project may come from a machine with more inputs.
+        let supply = match l.spot.from.filter(|j| j.there(channels)) {
+            None => Supply::None,
+            Some(jack) => {
+                let scale = |n: usize| (n as u64 * rate as u64).div_ceil(RATE as u64) as usize;
+                let late = l.spot.late as f64 * rate as f64 / RATE as f64;
+                let (plug, rx, tell) = rig.give_back(
+                    [jack.first(), jack.last()],
+                    late.round() as usize,
+                    scale(RING),
+                    player,
+                    lost.clone(),
+                )?;
+                holes.push(tell);
+                Supply::Queue {
+                    rx,
+                    convert: Resampler::new(rate, RATE),
+                    _plug: plug,
+                }
+            }
+        };
+        let keep = match print.and_then(|p| p.files.get(i)) {
+            Some((_, file)) => {
+                let mut file = file.try_clone()?;
+                file.set_len(0)?;
+                file.seek(SeekFrom::Start(0))?;
+                Some(BufWriter::with_capacity(1 << 16, file))
+            }
+            None => None,
+        };
+        backs.push(Back {
+            of: l.clone(),
+            supply,
+            got: 0,
+            keep,
+        });
+    }
+    let missed = print.map_or_else(Default::default, |p| p.trouble.clone());
+    missed.store(0, Relaxed);
+    let crane = Crane {
+        bay,
+        backs,
+        missed,
+        lost,
+    };
+    Ok((crane, holes))
+}

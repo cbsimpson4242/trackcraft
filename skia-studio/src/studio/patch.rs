@@ -12,6 +12,7 @@ use crate::audio::modular::{
     Signal, Trace, Unit, MAX_AMOUNT, MAX_DETUNE, MAX_GLIDE, MAX_NAME, MAX_PLACE, MAX_SECONDS,
     MAX_SLOTS, MAX_STACK, MAX_VOICES, POINT, PRESETS, STEPS, STEP_HEAD,
 };
+use session::preset;
 use std::{collections::HashMap, fs, sync::OnceLock};
 
 #[path = "patch/marks.rs"]
@@ -538,6 +539,13 @@ impl Popup {
     fn waits(&self) -> bool {
         matches!(self.ask, Ask::Record(_) | Ask::Listen(_)) && self.all.is_empty()
     }
+    /// The marked module, if this is a list of modules.
+    pub fn kind(&self) -> Option<Kind> {
+        match self.row(self.pick)?.pick {
+            Pick::Kind(k) => Some(k),
+            _ => None,
+        }
+    }
     /// What the marked module is for.
     pub fn about(&self) -> Option<&'static str> {
         match self.row(self.pick)?.pick {
@@ -742,6 +750,8 @@ pub struct Canvas {
     /// The gesture is written to curves, so it leaves no edit.
     written: bool,
     clip: Option<Patch>,
+    /// The user's folder in the library, where patches are presets.
+    pub(super) library: Option<PathBuf>,
     /// Where the last paste went, so that repeated ones do not cover it.
     pasted: i16,
     click: Option<(Instant, f32, f32)>,
@@ -784,6 +794,7 @@ impl Default for Canvas {
             heard: None,
             written: false,
             clip: None,
+            library: None,
             pasted: 0,
             click: None,
             seen: None,
@@ -2160,6 +2171,7 @@ impl Canvas {
     /// Nodes that were copied go along to another project.
     pub fn take_copied(&mut self, from: &mut Self) {
         self.clip = from.clip.take();
+        self.library = from.library.take();
     }
     /// Let go of a gesture, an open list and everything that was heard.
     pub fn rest(&mut self) {
@@ -2284,7 +2296,7 @@ impl Canvas {
         self.ask(Ask::Add(at, wire), "Add a module", rows);
     }
     fn ask_load(&mut self) {
-        let mut rows: Vec<Row> = files()
+        let mut rows: Vec<Row> = files(self.library.as_deref())
             .into_iter()
             .map(|path| Row {
                 label: name_of(&path),
@@ -2308,13 +2320,20 @@ impl Canvas {
         }));
         self.ask(Ask::Load, "Load a patch", rows);
     }
+    /// Where a patch of this name goes.
+    fn file(&self, name: &str) -> Result<PathBuf> {
+        match &self.library {
+            Some(l) => Ok(browser::keep::path_for(l, preset::Kind::Patch, name)),
+            None => file(name),
+        }
+    }
     fn ask_save(&mut self) {
         let mut rows = vec![Row {
             label: "Save under this name".into(),
             side: String::new(),
             pick: Pick::Save,
         }];
-        rows.extend(files().into_iter().map(|path| Row {
+        rows.extend(files(self.library.as_deref()).into_iter().map(|path| Row {
             label: name_of(&path),
             side: "Replace".into(),
             pick: Pick::Replace(path),
@@ -2464,7 +2483,7 @@ impl Canvas {
             (Ask::Load, Pick::Open(path)) => Outcome::Load(path, other),
             (Ask::Save, Pick::Save) => {
                 ensure!(!text.is_empty(), "Type a name for the patch first");
-                Outcome::Store(file(&text)?, false)
+                Outcome::Store(self.file(&text)?, false)
             }
             (Ask::Save, Pick::Replace(path)) => Outcome::Store(path, true),
             (Ask::Rename(id), _) => {
@@ -2640,14 +2659,18 @@ fn shelf() -> Result<PathBuf> {
     Ok(home()?.join("Music/TrackCraft/Skia/Patches"))
 }
 /// The user's own patches by name.
-fn files() -> Vec<PathBuf> {
-    let Some(dir) = shelf().ok().and_then(|d| fs::read_dir(d).ok()) else {
+fn files(library: Option<&Path>) -> Vec<PathBuf> {
+    let (dir, ending) = match library {
+        Some(l) => (Ok(l.join(preset::Kind::Patch.name())), preset::SUFFIX),
+        None => (shelf(), "json"),
+    };
+    let Some(dir) = dir.ok().and_then(|d| fs::read_dir(d).ok()) else {
         return vec![];
     };
     let mut all: Vec<PathBuf> = dir
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter(|p| p.extension().is_some_and(|e| e == ending))
         .take(2000)
         .collect();
     all.sort_by_cached_key(|p| name_of(p).to_lowercase());
@@ -2664,12 +2687,22 @@ fn file(name: &str) -> Result<PathBuf> {
     );
     Ok(shelf()?.join(format!("{name}.json")))
 }
+fn ours(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == preset::SUFFIX)
+}
 fn store(path: &Path, p: &Patch, replace: bool) -> Result<()> {
-    let data = p.to_json()?;
     ensure!(
         replace || !path.exists(),
         "A patch of this name is there already. Choose it in the list to replace it"
     );
+    if ours(path) {
+        let content = browser::slots::of_patch(p.clone());
+        let old = preset::peek(path).ok().map(|h| h.about);
+        let mut about = old.unwrap_or_else(|| preset::About::named(&name_of(path)));
+        about.date = session::library::day(session::library::now());
+        return browser::keep::write(path, about, &content, replace);
+    }
+    let data = p.to_json()?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -2678,8 +2711,14 @@ fn store(path: &Path, p: &Patch, replace: bool) -> Result<()> {
         Ok(f.write_all(&data)?)
     })
 }
-fn recall(path: &Path) -> Result<Patch> {
+pub(super) fn recall(path: &Path) -> Result<Patch> {
     use std::io::Read;
+    if ours(path) {
+        let (mut content, _) = preset::Preset::read(path)?.content()?;
+        let rack = content.rack_mut().context("This preset is no patch")?;
+        ensure!(!rack.modular.nodes.is_empty(), "This preset is no patch");
+        return Ok(std::mem::take(&mut rack.modular));
+    }
     let mut data = vec![];
     // Bounded, as the file may be anything by now.
     fs::File::open(path)?
@@ -2804,6 +2843,9 @@ impl Studio {
             true if self.panel.dock == 0. => f32::MAX,
             // Room for the row of modulators below the page.
             _ if self.panel.dock == 0. && self.sway_strip() => -modulation::STRIP,
+            _ if self.panel.dock == 0. && self.prefs.page && self.tab == Tab::Tools(0) => {
+                -crate::workspace::SETTINGS
+            }
             _ => self.panel.dock,
         }
     }
@@ -2951,6 +2993,7 @@ impl Studio {
             Outcome::Store(path, replace) => {
                 store(&path, self.patch_now()?, replace)?;
                 self.status = format!("Saved as {} • P lists your patches", name_of(&path));
+                self.library_look(vec![path]);
             }
             Outcome::Listen(node, track) => {
                 ensure!(

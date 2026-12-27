@@ -1,0 +1,241 @@
+area: Editing
+order: 20
+
+# page.arranger
+title: Arrangement
+see: page.clips, panel.track-head, page.folders, page.markers, page.automation, page.launcher
+The song from left to right, with a row for every track. Clips on it play when the playhead reaches them.
+Click a clip to select it, drag it to move it, also to another track. Drag its edges to trim it, and the handles at its top to fade. On empty space a click moves the playhead, and a drag frames several clips. Mark a stretch of time in the narrow band under the ruler, or by dragging with Alt held; edits such as split, delete, duplicate and loop then work on that time.
+Click the arrangement or press <view.switch> to give it the keys. Then <arrange.next-clip> goes from clip to clip and the arrows go from track to track.
+- The wheel zooms at the pointer. With Shift it moves along the song, with Alt it changes the height of the rows. Over the names of the tracks it scrolls the tracks.
+- Snap holds edits to the grid. Switch it off, or use the fine keys, to place something freely.
+- A single click changes nothing. A double-click opens a clip in its editor, unless the settings say otherwise.
+## View
+! view.zoom-in view.zoom-out view.fit view.left view.right view.up view.down view.zoom-selection
+! view.rows-*
+## Select
+! arrange.next-clip arrange.previous-clip arrange.more-next arrange.more-previous
+! arrange.down arrange.up arrange.more-down arrange.more-up
+! arrange.all arrange.in-range arrange.none arrange.help arrange.open
+## Time
+! arrange.cursor-left arrange.cursor-right arrange.range-left arrange.range-right arrange.range-clips arrange.loop
+! arrange.insert-time arrange.delete-time arrange.duplicate-time arrange.paste-time
+
+# page.clips
+title: Clips in the arrangement
+see: page.arranger, page.clip, page.audio-clip, page.piano, panel.take-lanes
+A clip is a window on a recording or on notes. Moving, trimming or copying it never changes the recording, and trimming only hides what lies outside.
+Audio clips go on audio tracks and note clips on tracks with an instrument. Clips on one track may overlap; both are then heard, and a crossfade makes the change smooth.
+Drag a clip with Ctrl held to copy it. Drag its edges to trim it. Drag the handles at its top to fade in and out, and right-click a handle for another curve. The [panel.inspector|inspector] shows name, start, length, gain and fades of the selected clips.
+Copies of a note clip share their notes: an edit in one of them is heard in all.
+! edit.split edit.duplicate edit.delete edit.snap edit.next-clip edit.previous-clip
+! arrange.copy arrange.cut arrange.paste arrange.nudge-* arrange.fine-* arrange.carry-* arrange.mute arrange.name arrange.color-*
+
+# panel.track-head
+title: Names of the tracks
+see: page.folders, page.mixer, page.devices, page.recording
+Each track has its name, mute, solo, volume and pan at the left of its row. A click on the name selects the track, and the lower panel then shows its notes, devices and settings.
+Ctrl+click or Shift+click selects several tracks. Drag a name to move the track. Drag the lower edge of a row to change its height, and right-click that edge to go back to the usual one. The faders work like those in the mixer.
+Solo silences every other track. Shift+click plays this one alone, and a right click makes it safe, so that no solo silences it. That is useful for a bus with reverb.
+! track.rename track.next track.previous track.find track.filter
+! track.duplicate track.delete track.copy track.paste track.up track.down
+! track.color-* track.taller track.shorter track.mute track.solo track.solo-only track.solo-safe track.clear-solos track.clear-mutes
+! track.copy-devices track.paste-devices
+! track.bounce
+
+# page.folders
+title: Folders of tracks
+see: panel.track-head, page.buses, page.mixer
+A folder holds tracks, or other folders, and shows them as one row when it is folded. It keeps a large project in order, and it can have a bus of its own.
+With a bus, every track in the folder plays through it. The folder then has a fader, a pan, mute, solo and devices of its own, which act on all of its tracks at once. Without a bus it is only a heading.
+Select some tracks and press <track.group> to put them into a new folder. Drag a track into a folder or out of it. Double-click a folder to fold it. Removing a folder keeps its tracks; deleting it deletes them too.
+! track.group track.ungroup track.folder-bus track.fold track.fold-all
+
+# page.clip
+title: Clip page
+see: page.stretch, page.audio-clip, page.clips, panel.take-lanes
+Exact controls for the selected clip: slip, fades, gain, pan, stretch and simple comping between tracks.
+Slipping moves the audio inside its clip while the clip itself stays where it is. “Comp group” is an older way to choose between takes that lie on tracks of their own: tracks with the same number belong together, and “Comp region” silences the others during this clip. Newer recordings keep their takes in the clip, see [panel.take-lanes|take lanes].
+“Consolidate” prints what is marked or selected into one new clip. Do that before you hand a track to somebody else.
+! go.clip
+
+# page.stretch
+title: Stretch markers page
+see: page.audio-clip, page.clip, page.time
+Changes the length, tempo and pitch of an audio clip apart from each other.
+A marker pins one moment of the recording to a time in the song. Between two markers the audio is stretched evenly. Set markers on strong beats that should lie on the grid, then move them there.
+If the tempo of the recording is known, set “Source BPM” or the number of beats and use “Fit to tempo”. The clip then follows later changes of the tempo as well.
+- “Mode” decides how the audio is stretched. Stretch suits most mixed material, Slice suits drums, Grain a single voice, and Raw changes the pitch with the speed, as on tape.
+- “Formants” keeps a voice from sounding small or large when its pitch changes.
+! go.stretch
+
+# page.audio-clip
+title: Audio clip editor
+see: page.stretch, page.clips, page.sampler, page.clip
+The waveform of one audio clip, with its attacks, markers and envelopes. It opens on the Notes tab when an audio clip is selected.
+Drag on the waveform to mark a region. Double-click to add a warp marker and drag it to move that sound in time. “Edit” switches the pointer between warp markers, a gain envelope and a pitch envelope; in an envelope a click adds a point and a right click removes it.
+The program listens for attacks. Quantize moves them toward the grid, and the slice actions cut the clip there, or lay the slices out on drum pads or on the keys of a sampler, together with notes that replay the original.
+- The wheel zooms, and with Shift it scrolls.
+- The recording itself is never changed. Reverse, crop and normalize can all be undone.
+! audio.*
+
+# page.markers
+title: Markers
+see: page.arranger, page.time, page.key
+A marker is a name for a place in the song, such as a verse or a cue. Markers stand in the strip above the ruler.
+Double-click that strip to add one. Click a marker to go there, drag it to move it, double-click it to rename it, and right-click to remove it. Actions without a pointer work on the chosen marker, or on the last one before the playhead.
+! marker.*
+
+# page.key
+title: Key of the project
+see: page.piano, page.note-tools, page.notefx, page.time
+Root and scale of the music, which can change along the song. Setting it changes no notes. It tells the note tools, the piano roll, chord stamps, note effects and patch modules which notes belong to the music.
+Choose the key from a list by typing, such as D Dorian. A key change lies in the same strip as the markers and is moved in the same way. Without a key, everything works in semitones.
+! key.*
+
+# page.piano
+title: Piano roll
+see: page.velocity, page.note-tools, page.expression, page.operators, page.step-input, page.note-detail, page.instruments
+The notes of a sequence: keys from bottom to top, time from left to right. It opens on the Notes tab for a track with an instrument.
+With the draw tool, drag on an empty place to write a note; its length follows the pointer. Drag a note to move it, drag its end to change its length, and right-click it to delete it. With the select tool the same drag frames several notes. Ctrl switches between the two while it is held.
+On the keyboard there is a note cursor. The arrows move it, <notes.insert> writes a note there, and <notes.next> goes from one note to the next. Ctrl with the arrows moves the selected notes, Alt changes their length and velocity, and Shift makes a selection or finer steps.
+- The wheel scrolls the keys, with Shift the time, with Ctrl it zooms and with Alt it changes the height of the rows.
+- Click a key at the left to hear it.
+- The sequence belongs to all clips that show it, so an edit is heard in every repeat.
+## Find and select
+! notes.left notes.right notes.up notes.down notes.octave-* notes.start notes.end notes.next notes.previous
+! notes.join-* notes.extend-* notes.toggle notes.all notes.clear
+## Edit
+! notes.insert notes.delete notes.nudge-* notes.fine-* notes.transpose-* notes.shorten notes.lengthen notes.shorten-fine notes.lengthen-fine
+! notes.duplicate notes.copy notes.cut notes.paste notes.quantize notes.quantize-* notes.mute
+## View and tools
+! notes.grid-* notes.tool notes.listen notes.preview notes.locate notes.zoom-* notes.taller notes.shorter notes.scroll-* notes.fit notes.help
+
+# page.velocity
+title: Velocities of notes
+see: page.piano, page.note-tools, page.instruments
+The bars below the piano roll show how hard each note is played, from 1 to 127. What that changes is up to the instrument: usually the level, often the brightness as well.
+Drag a bar up or down. Drag across several bars to draw a ramp, or by hand with the velocity brush of the note tools. With notes selected, only those follow. The release lane shows how fast keys come up; not every instrument listens to that.
+! notes.louder notes.softer notes.louder-fine notes.softer-fine notes.ramp
+
+# page.expression
+title: Expression lanes
+see: page.piano, page.note-detail, page.track-midi, page.modulation
+Curves for single notes: pitch, pressure, timbre, gain and pan, from the beginning of a note to its end. Two notes of a chord can bend in different directions.
+Select notes, then choose a lane with <notes.lane-next>. Draw in the lane, drag its points, Ctrl+drag to choose several, and right-click to remove one. Keyboards that send expression for every note record these curves by themselves.
+Pressure and timbre do nothing until the instrument or a modulator uses them.
+! notes.lane-* notes.point-* notes.curve-* notes.pitch-*
+
+# page.note-tools
+title: Note tools
+see: page.piano, page.velocity, page.key, page.step-input
+A page beside the piano roll with everything that works on many notes at once: cutting and joining, chords, velocities, quantize, keys, and what the roll shows. Its pages are Edit, Velocity, Quantize, Key, Steps and View.
+Most tools work on the selected notes, or on all notes if none is selected. While the page has the keys, Up and Down choose a row, Left and Right change it, and every tool also has a letter. <tools.leave> gives the keys back to the notes without closing the page.
+Quantize moves notes toward lines of a grid. Less strength keeps some of the playing, and “Leave within” spares notes that are close already. “Show result” outlines the new places before anything is changed.
+! notes.tools
+! tools.*
+
+# page.step-input
+title: Step input
+see: page.note-tools, page.piano, panel.piano
+Writes notes from a keyboard one after the other, without playing in time. Each note or chord that you play goes to the note cursor, and the cursor moves on by a step.
+Choose the length of a step before you play, also with triplets and dots. While step input has the keys, there are keys for a rest, a tie and a step back. The computer keys work as a keyboard too when they are switched on.
+! steps.*
+
+# page.midi
+title: MIDI page
+see: page.piano, page.instruments, page.recording, page.ports, page.notefx
+The sequence of the selected track, its instrument in short, and MIDI input.
+“New sequence” adds a track with an empty sequence. “Bars” sets its length for every clip that repeats it. “Edit sound” opens the pages of the instrument, and the buttons under Playing lead to the note effects, operators and groove.
+Connect a keyboard with “MIDI input”. More about ports, channels and controllers is on the pages for [page.ports|MIDI ports] and [page.mappings|mappings]. “Export MIDI” writes this sequence to a standard MIDI file.
+! go.midi
+
+# page.note-detail
+title: Note detail page
+see: page.expression, page.piano, page.midi
+Exact numbers for one note: key, velocity, start and length in ticks, and how it changes until its end. A beat has 480 ticks.
+“Event” chooses the note. Slide, end gain and end pressure say what the note reaches at its end; for more than a straight line use the [page.expression|expression lanes]. The controls under Synth are for the built-in synth only.
+
+# page.notefx
+title: Note effects
+see: page.operators, page.groove, page.piano, page.key, page.modular
+Devices that change notes before the instrument hears them: arpeggios, chords, echoes, scales, chance and more. The notes in the piano roll stay as they are.
+A track can have up to 32 of them. They work one after the other, so an arpeggiator behind a chord effect plays the notes of the chord. “Add or remove” adds one after the chosen effect, and “Type” changes it. The Steps page draws the pattern of an effect that has one. The Library page loads finished chains and stores your own.
+To make notes from effects visible, export the track as MIDI with “Write notes” set to notes with effects.
+! go.note-effects notes.effects
+
+# page.operators
+title: Note operators
+see: page.piano, page.launcher, page.notefx
+Conditions for single notes: how likely a note plays, how often it repeats inside its length, and in which passes of the loop it plays.
+Select notes in the piano roll, then set them here or with their keys. Chance is decided anew in every pass, but always the same way for the same seed. An export therefore sounds like playback. Another seed gives other choices.
+The loop length is the number of passes after which the pattern of played and skipped passes starts again. “On fill” notes play in the bars that the groove page calls fills.
+! notes.operators notes.chance-* notes.repeats-* notes.condition-*
+
+# page.groove
+title: Groove
+see: page.operators, page.note-tools, page.time
+Shuffle and accents for the whole project. Notes are played later or louder than they are written, and the notes in the piano roll stay straight.
+The amount says how late every second step lands, and “Step” how large the steps are. Accents raise single steps in regular distances. A track or a clip can stay out of the groove.
+
+# page.takes
+title: Takes page
+see: page.recording, panel.take-lanes, page.stretch, panel.track-ports, page.audio-connectors
+Recording from the inputs of the audio device: what each track records, punch points, and quick corrections of timing.
+Arm the tracks that should record, choose their input under “Records”, and press <transport.record>. If no track is armed, a new one is made. Punch points limit the recording to a part of the song: playback starts earlier, and only what lies between the points is kept.
+“Offset frames” moves new takes earlier if they still sound late although the delay of the devices is made up for. The [page.audio-hardware|audio page] measures how much is right.
+An anchor is a quick way to correct one late sound: set it on the sound, move the playhead, and use “Move anchor”.
+! go.takes
+
+# page.recording
+title: Recording
+see: page.takes, panel.take-lanes, page.ports, panel.piano, page.transport
+How recordings begin and what becomes of them: count-in and pre-roll, files, quantizing notes, and the takes that a loop leaves.
+Audio from the inputs, notes from keyboards, and the output of other tracks or buses can all be recorded, on several armed tracks at once. With a loop, every round becomes a take, and you choose between them afterwards. Full recordings stay as files in Music/TrackCraft/Takes.
+If you played something good while nothing was recording, <record.phrase> makes a clip of the last phrase. If the program ended in the middle of a recording, “Recover takes” brings back what was written until then.
+! record.arm record.phrase record.punch record.punch-clear record.page record.recover
+! transport.record
+
+# panel.take-lanes
+title: Take lanes
+see: page.recording, page.takes, page.clips
+All takes of a clip, each in a lane below its track, and the comp that is made of them. The comp is what the clip plays: a row of regions, each from one take.
+Drag across a lane to use that take there. The arrows choose a take and a region, and <takes.use> puts them together. <takes.alone> plays one take alone. Drag a boundary to move it. Joins get a short crossfade whose length can be changed; notes are joined without one.
+The takes stay with the clip, so the comp can be changed at any time. “Flatten” turns it into an ordinary clip.
+! arrange.takes
+! takes.*
+
+# page.launcher
+title: Clip launcher
+see: page.launch, page.arranger, page.mappings, page.operators
+A grid of clips: a row for every track and a column for every scene. Clips are started by hand, in any order, and wait for the next bar or another point of the grid, so they stay in time.
+Click a full slot to launch it, and the head of a column to launch the scene on every track. A track plays one clip at a time; a launched clip takes the place of the arrangement on its track until you return it. Drag a clip to another slot, and right-click it for its settings below the grid.
+An empty slot on an armed track records. The recording ends at a launch point and loops at once.
+- Trigger starts the clip, Gate plays it while it is held, Toggle starts and stops it.
+- “Then” says what follows after the number of plays that “After” counts, for example the next clip or a random one.
+- With “Print on stop”, the performance is written into the arrangement when playback stops.
+! go.launcher
+! launcher.*
+
+# page.launch
+title: Launch page
+see: page.launcher, page.mappings, page.ports
+Launching from a list of scenes, without the grid, and the older settings for MIDI pads and clock.
+Choose a scene, put the selected clip into its slot, and launch the clip or the whole scene. “MIDI pads” launches from the keys 36 to 51 of a MIDI device. “Clock in” lets a device outside give tempo, start and stop.
+! go.launch
+
+# page.automation
+title: Automation page
+see: panel.parameters, page.modulation, page.mixer, page.mappings
+Curves that move a setting along the song. A track, a clip and a bus can each have curves for any of their parameters. A curve inside a clip moves, repeats and splits with the clip.
+Click the graph to add a point, and drag it. Shift+drag selects several points, Alt+drag between two points bends the line, and a right click removes a point. To begin from a knob, Alt+click it, or press <go.automate> while it has the focus.
+“Mode” decides what happens when you turn a control during playback. Read only plays the curve. Touch writes while you hold the control. Latch goes on writing until playback stops. Write replaces the curve from the moment playback starts.
+! go.automation go.automate
+! automation.*
+
+# panel.parameters
+title: Parameter list
+see: page.automation, page.mappings
+Every setting of a track, clip or bus that can have a curve, by device. Type part of its name, or of the device’s name, then press <choose.accept>.
+Choosing a setting that has a curve already shows that curve.
+! choose.*

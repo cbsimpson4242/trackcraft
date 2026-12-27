@@ -101,22 +101,27 @@ fn a_cue_with_outputs_of_its_own_leaves_the_mix_alone() -> Result<()> {
 }
 #[test]
 fn the_cue_goes_to_the_pair_that_was_chosen() {
-    let set = |cue| AudioConfig {
-        cue,
-        ..Default::default()
-    };
+    use io::{Feed, Jack, Section};
     // The first two belong to the mix, and a pair has to be there.
     for (cue, outputs, want) in [
-        (0, 8, None),
-        (1, 8, None),
-        (2, 8, None),
-        (3, 2, None),
-        (3, 4, Some(2)),
-        (4, 4, None),
-        (7, 8, Some(6)),
-        (9, 8, None),
+        (None, 8, None),
+        (Some(0), 8, None),
+        (Some(2), 2, None),
+        (Some(2), 4, Some(2)),
+        (Some(3), 4, None),
+        (Some(6), 8, Some(6)),
+        (Some(8), 8, None),
     ] {
-        assert_eq!(phones::pair(&set(cue), outputs), want, "{cue} {outputs}");
+        let section = Section {
+            cue: cue.map(Jack::Pair),
+            ..Default::default()
+        };
+        let own = !section.blends(outputs);
+        assert_eq!(own.then_some(cue).flatten(), want, "{cue:?} {outputs}");
+        let ways = io::wiring::ways(&section, &[Feed::Master, Feed::Cue], outputs);
+        let first = want.unwrap_or(0) as usize;
+        let to: Vec<_> = ways.iter().map(|w| (w.strand, w.channels)).collect();
+        assert_eq!(to, [(0, [0, 1]), (1, [first, first + 1])], "{cue:?}");
     }
 }
 #[test]

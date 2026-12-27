@@ -16,6 +16,13 @@ fn value(a: &mut Studio, label: &str) -> String {
 fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("trackcraft/settings.json");
+    // The language of the help can only be turned where there is another one.
+    let other = dir.path().join("trackcraft/languages/Another");
+    std::fs::create_dir_all(&other)?;
+    std::fs::write(
+        other.join("words.txt"),
+        "area: Words\n\n# words\n= close: Shut\n",
+    )?;
     let mut a = Studio::new(None)?;
     a.load_settings(Some(file.clone()));
     keys(&mut a, "Ctrl+F12")?;
@@ -36,6 +43,15 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
             "Open last projects",
             "Computer keys",
             "Piano panel",
+            "Audio device",
+            "Monitors",
+            "Manual",
+            "Tour",
+            // These ask for text or need some first. See the browser's tests.
+            "Library folder",
+            "Other folders",
+            "Remove folder",
+            "Creator",
         ];
         if elsewhere.contains(&label.as_str()) {
             continue;
@@ -150,6 +166,33 @@ fn settings_are_found_by_the_palette_and_by_the_first_page() -> Result<()> {
     assert!(a.prefs.page);
     keys(&mut a, "F1")?;
     assert!(!a.prefs.page);
+    Ok(())
+}
+
+/// All groups are there, each control has room for its name, and none lies on
+/// another or out of the page.
+#[test]
+fn the_page_has_room_for_everything_in_every_window() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    a.open_settings()?;
+    for size in [(1160, 740), (1440, 900), (2560, 1400)] {
+        look(&mut a, size);
+        let mut groups: Vec<&str> = a.panel.tools.iter().map(|t| t.group).collect();
+        groups.dedup();
+        let want = ["Look", "Saving", "Library", "Audio", "Playing", "Editing"];
+        assert_eq!(groups, [&want[..], &["Playing notes", "Help"]].concat());
+        let count = a.panel.tools.len();
+        let all: Vec<Hit> = (0..count).map(|i| find(&a, Action::Tool(i))).collect();
+        for (i, h) in all.iter().enumerate() {
+            assert!(h.w >= 150. && h.h >= 18., "{h:?} at {size:?}");
+            assert!(h.x + h.w <= size.0 as f32 && h.y + h.h <= size.1 as f32);
+            for o in &all[i + 1..] {
+                let apart =
+                    h.x + h.w <= o.x || o.x + o.w <= h.x || h.y + h.h <= o.y || o.y + o.h <= h.y;
+                assert!(apart, "{h:?} is on {o:?} at {size:?}");
+            }
+        }
+    }
     Ok(())
 }
 

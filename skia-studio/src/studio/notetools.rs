@@ -566,7 +566,7 @@ impl Studio {
             return;
         }
         if self.play.is_none() && self.midi.idle_cue.is_none() {
-            match audio::audition::Cue::open(&self.panel.io) {
+            match audio::audition::Cue::through(&self.rig()) {
                 Ok(cue) => self.midi.idle_cue = Some(cue),
                 Err(e) => {
                     self.midi.roll.audition = false;
@@ -596,8 +596,6 @@ impl Studio {
     fn tools_send(&mut self, m: LiveMidi) {
         let cue = self.play.as_mut().map(|p| &mut p.cue);
         if let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) {
-            // What is only tried out is for the cue.
-            cue.set_apart(true);
             if let Err(e) = cue.send(m) {
                 self.status = e.to_string();
             }

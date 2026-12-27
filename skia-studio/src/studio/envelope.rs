@@ -7,6 +7,7 @@ use super::{
     *,
 };
 use crate::audio::automation::{self as auto, Owner, Param, Point, Scale, Shape};
+use crate::session::preset::content::Drawn;
 use std::time::Duration;
 
 #[path = "envelope/record.rs"]
@@ -426,6 +427,54 @@ impl Studio {
             true => self.tempo_range(),
             false => (0., 1.),
         }
+    }
+    /// The stretch of the curve on show that a shape is about: the selected
+    /// points, or the whole curve.
+    fn curve_stretch(&self) -> Option<(u64, u64)> {
+        let mut all: Vec<u64> = self.curve_points().iter().map(|p| p.at).collect();
+        let chosen = &self.envelope.selected;
+        if all.iter().filter(|t| chosen.contains(t)).count() > 1 {
+            all.retain(|t| chosen.contains(t));
+        }
+        Some((*all.first()?, *all.last()?))
+    }
+    pub(super) fn curve_drawn(&self) -> Result<Drawn> {
+        let (from, to) = self.curve_stretch().context("There is no curve on show")?;
+        ensure!(from < to, "A shape takes two points or more");
+        let map = self.now.session.sections();
+        Drawn::of(&self.curve_points(), (from, to), &map)
+    }
+    /// Draw a shape over the selected points, or from the playhead on.
+    pub(super) fn curve_take(&mut self, d: &Drawn) -> Result<()> {
+        let points = self.curve_points();
+        let chosen = self.envelope.selected.len() > 1;
+        let (from, to) = match self.curve_stretch().filter(|s| chosen && s.0 < s.1) {
+            Some(s) => s,
+            None => {
+                let from = self.cursor.min(MAX_FRAMES);
+                // As many beats from there on, wherever the tempo goes.
+                (from, self.now.session.ahead(from, d.beats.max(0.25)))
+            }
+        };
+        ensure!(from < to, "There is no room behind the playhead");
+        let scale = self.curve_scale();
+        let steps = scale.is_some_and(|s| s.steps() > 0);
+        let mut new = d.over((from, to));
+        for p in &mut new {
+            p.value = land(scale, p.value);
+            if steps {
+                p.shape = Shape::Hold;
+            }
+        }
+        let times = new.iter().map(|p| p.at).collect();
+        let mut all = points;
+        all.retain(|p| p.at < from || p.at > to);
+        all.extend(new);
+        all.sort_by_key(|p| p.at);
+        self.curve_edit(None, all)?;
+        self.envelope.selected = times;
+        self.curve_says();
+        Ok(())
     }
     /// Add or drop a curve: playback is prepared again for that.
     fn curve_lane(&mut self, edit: impl FnOnce(&mut Session) -> Result<()>) -> Result<()> {

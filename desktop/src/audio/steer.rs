@@ -57,8 +57,8 @@ fn table() -> &'static [[f32; TAPS]] {
 
 pub struct Steer {
     table: &'static [[f32; TAPS]],
-    /// The last frames, stored twice to be read in one piece.
-    past: [[f32; TAPS * 2]; 2],
+    /// The last frames of each strand, stored twice to be read in one piece.
+    past: Vec<[[f32; TAPS * 2]; 2]>,
     head: usize,
     /// It has been asked for, so frames go through the filter from now on.
     on: bool,
@@ -71,10 +71,12 @@ pub struct Steer {
     after: usize,
 }
 impl Steer {
-    pub fn new() -> Self {
+    /// For a queue in which so many strands lie side by side. All of them stay
+    /// in step.
+    pub fn new(width: usize) -> Self {
         Self {
             table: table(),
-            past: [[0.; TAPS * 2]; 2],
+            past: vec![[[0.; TAPS * 2]; 2]; width],
             head: 0,
             on: false,
             speed: 0.,
@@ -83,76 +85,74 @@ impl Steer {
             after: 0,
         }
     }
-    fn store(&mut self, frame: Frame) {
-        for (past, x) in self.past.iter_mut().zip(frame) {
-            past[self.head] = x;
-            past[self.head + TAPS] = x;
+    /// Take the next frame of every strand, or none if they are not all there.
+    fn take(&mut self, rx: &mut Consumer<Frame>) -> bool {
+        if self.past.len() > 1 && rx.slots() < self.past.len() {
+            return false;
+        }
+        for strand in &mut self.past {
+            let Ok(frame) = rx.pop() else { return false };
+            for (past, x) in strand.iter_mut().zip(frame) {
+                past[self.head] = x;
+                past[self.head + TAPS] = x;
+            }
+        }
+        self.head = (self.head + 1) % TAPS;
+        true
+    }
+    fn rest(&mut self) {
+        for past in self.past.as_flattened_mut() {
+            past[self.head] = 0.;
+            past[self.head + TAPS] = 0.;
         }
         self.head = (self.head + 1) % TAPS;
     }
-    /// The next frame at a speed that is on its way to `1 + to`, and how many
-    /// frames of the mix it moves on by.
-    pub fn next(&mut self, to: f64, rx: &mut Consumer<Frame>) -> Option<(Frame, usize)> {
+    /// The next frame of every strand at a speed that is on its way to `1 + to`,
+    /// and how many frames of the mix it moves on by.
+    pub fn next(&mut self, to: f64, rx: &mut Consumer<Frame>, out: &mut [Frame]) -> Option<usize> {
+        let width = self.past.len();
         if !self.on {
             // The filter looks a little ahead.
-            if to != 0. && rx.slots() > TAPS {
-                self.begin();
+            if to != 0. && rx.slots() > TAPS * width {
+                self.on = true;
+                self.need = HALF + 1;
             } else {
-                let frame = rx.pop().ok()?;
-                self.store(frame);
-                return Some((frame, 1));
-            }
-        }
-        self.go(to, rx)
-    }
-    fn begin(&mut self) {
-        self.on = true;
-        self.need = HALF + 1;
-    }
-    /// The next frame of another signal that has to stay in step with one that
-    /// `lead` has just gone on with, at the same speed.
-    pub fn along(
-        &mut self,
-        lead: &Self,
-        to: f64,
-        rx: &mut Consumer<Frame>,
-    ) -> Option<(Frame, usize)> {
-        match (self.on, lead.on) {
-            (false, false) => self.next(0., rx),
-            (false, true) => {
-                self.begin();
-                self.go(to, rx)
-            }
-            _ => self.go(to, rx),
-        }
-    }
-    fn go(&mut self, to: f64, rx: &mut Consumer<Frame>) -> Option<(Frame, usize)> {
-        while self.need > 0 {
-            let frame = match rx.pop() {
-                Ok(frame) => frame,
-                Err(_) if rx.is_abandoned() && rx.slots() == 0 && self.after < HALF => {
-                    self.after += 1;
-                    [0.; 2]
+                if !self.take(rx) {
+                    return None;
                 }
-                Err(_) => return None,
-            };
-            self.store(frame);
+                let last = (self.head + TAPS - 1) % TAPS;
+                for (out, past) in out.iter_mut().zip(&self.past) {
+                    *out = [past[0][last], past[1][last]];
+                }
+                return Some(1);
+            }
+        }
+        while self.need > 0 {
+            if !self.take(rx) {
+                if !(rx.is_abandoned() && rx.slots() < width && self.after < HALF) {
+                    return None;
+                }
+                self.after += 1;
+                self.rest();
+            }
             self.need -= 1;
         }
         let at = self.part * PHASES as f64;
         let (row, mix) = (at as usize, at.fract() as f32);
         let (a, b) = (&self.table[row], &self.table[row + 1]);
-        let out = [0, 1].map(|ch| {
-            let past = &self.past[ch][self.head..][..TAPS];
-            let rows = a.iter().zip(b).zip(past);
-            rows.map(|((a, b), x)| (a + (b - a) * mix) * x).sum()
-        });
+        for (out, past) in out.iter_mut().zip(&self.past) {
+            *out = [0, 1].map(|ch| {
+                let past = &past[ch][self.head..][..TAPS];
+                let rows = a.iter().zip(b).zip(past);
+                rows.map(|((a, b), x)| (a + (b - a) * mix) * x).sum()
+            });
+        }
         let to = to.clamp(-MOST, MOST);
         self.speed += (to - self.speed).clamp(-SLEW, SLEW);
         self.part += 1. + self.speed;
         self.need = self.part as usize;
         self.part -= self.need as f64;
-        Some((out, self.need))
+        Some(self.need)
     }
 }
 
@@ -164,10 +164,11 @@ mod tests {
         let (mut tx, mut rx) = rtrb::RingBuffer::new(input.len());
         input.iter().for_each(|f| tx.push(*f).unwrap());
         drop(tx);
-        let (mut steer, mut out, mut moved) = (Steer::new(), vec![], 0);
-        while let Some((frame, n)) = steer.next(speed(out.len()), &mut rx) {
+        let (mut steer, mut out, mut moved) = (Steer::new(1), vec![], 0);
+        let mut frame = [[0.; 2]];
+        while let Some(n) = steer.next(speed(out.len()), &mut rx, &mut frame) {
             moved += n;
-            out.push(frame);
+            out.push(frame[0]);
         }
         (out, moved)
     }
@@ -191,30 +192,38 @@ mod tests {
     #[test]
     fn a_second_signal_stays_in_step() {
         let input = tone(9_000, 997.);
-        let queue = || rtrb::RingBuffer::<Frame>::new(input.len());
-        let ((mut a, mut mix), (mut b, mut cue)) = (queue(), queue());
-        let (mut lead, mut second) = (Steer::new(), Steer::new());
+        let other = |i: usize| input[i].map(|x| x * -0.5);
+        let queue = rtrb::RingBuffer::<Frame>::new(input.len() * 2);
+        let ((mut tx, mut rx), mut steer) = (queue, Steer::new(2));
         let (mut sent, mut out) = (0, 0);
+        let mut one = [[0.; 2]; 2];
         while out < 8_000 {
-            // The cue is ahead of the mix by a few frames at times.
-            while sent < input.len() && mix.slots() < 40 {
-                b.push(input[sent]).unwrap();
-                a.push(input[sent]).unwrap();
+            while sent < input.len() && tx.buffer().capacity() - tx.slots() < 80 {
+                tx.push(input[sent]).unwrap();
+                tx.push(other(sent)).unwrap();
                 sent += 1;
             }
             if sent < input.len() && sent.is_multiple_of(7) {
-                b.push(input[sent]).unwrap();
-                let one = lead.next(0.002, &mut mix).unwrap();
-                assert_eq!(second.along(&lead, 0.002, &mut cue), Some(one));
-                a.push(input[sent]).unwrap();
-                (sent, out) = (sent + 1, out + 1);
+                // The writer is in the middle of a frame.
+                while rx.slots() >= 2 {
+                    let Some(_) = steer.next(0.002, &mut rx, &mut one) else {
+                        break;
+                    };
+                    assert_eq!(one[1], one[0].map(|x| x * -0.5));
+                    out += 1;
+                }
+                tx.push(input[sent]).unwrap();
+                assert_eq!(steer.next(0.002, &mut rx, &mut one), None);
+                tx.push(other(sent)).unwrap();
+                sent += 1;
             }
             let speed = if out < 500 { 0. } else { 0.002 };
-            let one = lead.next(speed, &mut mix).unwrap();
-            assert_eq!(second.along(&lead, speed, &mut cue), Some(one));
-            out += 1;
+            if steer.next(speed, &mut rx, &mut one).is_some() {
+                assert_eq!(one[1], one[0].map(|x| x * -0.5));
+                out += 1;
+            }
         }
-        assert!(lead.on && second.on);
+        assert!(steer.on);
     }
 
     #[test]

@@ -34,6 +34,7 @@ mod hosted;
 pub mod impulse;
 mod kit;
 mod link;
+pub mod outboard;
 mod over;
 pub mod picture;
 pub mod pitch;
@@ -92,6 +93,8 @@ pub enum Unit {
     Choice(&'static [&'static str]),
     /// A signed number in steps of its own, such as single frames.
     Steps(&'static Grid),
+    /// A connector of the audio device, by number.
+    Jack,
 }
 /// Steps for a click and for a fine one, and how the number is written.
 #[derive(Debug, PartialEq)]
@@ -176,6 +179,7 @@ impl Spec {
                 let size = if fine { g.fine } else { g.coarse };
                 (((value / size).round() + d) * size).clamp(self.min, self.max)
             }
+            Unit::Jack => (value.round() + d).clamp(self.min, self.max),
             Unit::Key => (value + d * if fine { 0.1 } else { 1. }).clamp(self.min, self.max),
             _ => {
                 let size = if fine { 0.005 } else { 0.05 };
@@ -185,7 +189,7 @@ impl Spec {
     }
     /// Values between two settings mean nothing.
     fn stepped(&self) -> bool {
-        matches!(self.unit, Unit::Choice(_))
+        matches!(self.unit, Unit::Choice(_) | Unit::Jack)
     }
     /// As `value`, on one of the named settings where there are some.
     pub fn land(&self, norm: f32) -> f32 {
@@ -201,6 +205,7 @@ impl Spec {
         match self.unit {
             Unit::Switch => 1,
             Unit::Choice(names) => names.len() as u32 - 1,
+            Unit::Jack => self.max as u32,
             _ => 0,
         }
     }
@@ -245,6 +250,10 @@ impl Spec {
                 format!("{v:+.*} {}", g.digits, g.suffix)
             }
             Unit::Steps(g) => format!("{v:.*} {}", g.digits, g.suffix),
+            Unit::Jack => match super::io::Jack::of_code(v) {
+                Some(jack) => jack.label(),
+                None => "None".into(),
+            },
             Unit::Choice(names) => names[(v.round().max(0.) as usize).min(names.len() - 1)].into(),
         }
     }
@@ -318,6 +327,10 @@ pub enum Kind {
     Comb,
     Contour,
     BandSplit,
+    /// An effect outside of the computer.
+    HardwareFx,
+    /// An instrument outside of the computer, played by the track's notes.
+    HardwareSynth,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -328,7 +341,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 64] = [
+    pub const ALL: [Kind; 66] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -387,6 +400,8 @@ impl Kind {
         Kind::Ladder,
         Kind::Comb,
         Kind::Contour,
+        Kind::HardwareFx,
+        Kind::HardwareSynth,
         Kind::BandSplit,
         Kind::FreqSplit,
         Kind::HarmonicSplit,
@@ -461,6 +476,8 @@ impl Kind {
             Kind::Comb => "Comb",
             Kind::Contour => "Contour",
             Kind::BandSplit => "Three-way",
+            Kind::HardwareFx => "HW effect",
+            Kind::HardwareSynth => "HW synth",
         }
     }
     /// Positions are part of the file format.
@@ -605,6 +622,10 @@ pub struct Module {
     /// Deactivated, with everything nested in it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
+    /// Where a hardware instrument gets its notes. None is a port of the
+    /// program's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
 }
 impl Module {
     pub fn new(kind: Kind) -> Self {
@@ -621,6 +642,7 @@ impl Module {
             impulse: None,
             hosted: None,
             off: false,
+            port: None,
         }
     }
     fn count(&self) -> usize {
@@ -832,6 +854,9 @@ impl Patch {
                         && chains
                         && (m.impulse.is_none() || m.kind == Kind::Convolver)
                         && hosted::valid(m)
+                        && m.port.as_ref().is_none_or(|p| {
+                            m.kind == Kind::HardwareSynth && p.len() <= outboard::PORT
+                        })
                         && m.params.len() == specs.len()
                         && m.params
                             .iter()
@@ -1328,6 +1353,8 @@ trait Device: Send {
     fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue);
     /// Show levels that only the device knows.
     fn show(&mut self, _tap: &Tap) {}
+    /// Reach the hardware that the device stands for.
+    fn plug(&mut self, _way: &Arc<super::io::bay::Loop>) {}
 }
 
 struct Mod {
@@ -1960,6 +1987,8 @@ pub struct Rack {
     /// Holds the whole sound back until its sidechain key has arrived.
     held: Wait,
     tied: bool,
+    /// Some of its devices stand for hardware.
+    outboard: bool,
     /// How late the signal already is when it gets here.
     late: usize,
     /// The follower and the macros at the last ticks, for modules behind a
@@ -1984,6 +2013,7 @@ impl Rack {
             latency,
             held: Wait::default(),
             tied: false,
+            outboard: outboard::any(patch),
             late: 0,
             // With plug-ins, all ticks of a block are worked out at once.
             trail: vec![

@@ -62,7 +62,7 @@ struct Api {
     free: unsafe extern "C" fn(*mut c_void),
 }
 
-unsafe fn sym<T>(lib: *mut c_void, name: &str) -> Result<T> {
+pub(crate) unsafe fn sym<T>(lib: *mut c_void, name: &str) -> Result<T> {
     let c = CString::new(name).unwrap();
     let p = dlsym(lib, c.as_ptr());
     if p.is_null() {
@@ -71,10 +71,14 @@ unsafe fn sym<T>(lib: *mut c_void, name: &str) -> Result<T> {
     Ok(std::mem::transmute_copy(&p))
 }
 
-fn api() -> Result<Api> {
+/// The client library, if it is installed. It stays loaded.
+pub(crate) fn library() -> Result<*mut c_void> {
+    first_of(&["libjack.so.0\0", "libjack.so\0"])
+}
+pub(crate) fn first_of(names: &[&str]) -> Result<*mut c_void> {
     unsafe {
         let mut lib = std::ptr::null_mut();
-        for name in ["libjack.so.0\0", "libjack.so\0"] {
+        for name in names {
             lib = dlopen(name.as_ptr() as *const c_char, RTLD_NOW);
             if !lib.is_null() {
                 break;
@@ -83,6 +87,19 @@ fn api() -> Result<Api> {
         if lib.is_null() {
             bail!("JACK client library (libjack.so.0) is not installed");
         }
+        if let Ok(f) = sym::<unsafe extern "C" fn(MessageCb)>(lib, "jack_set_error_function") {
+            f(on_jack_error);
+        }
+        if let Ok(f) = sym::<unsafe extern "C" fn(MessageCb)>(lib, "jack_set_info_function") {
+            f(on_jack_info);
+        }
+        Ok(lib)
+    }
+}
+
+fn api() -> Result<Api> {
+    let lib = library()?;
+    unsafe {
         Ok(Api {
             client_open: sym(lib, "jack_client_open")?,
             client_close: sym(lib, "jack_client_close")?,
@@ -97,14 +114,6 @@ fn api() -> Result<Api> {
             get_ports: sym(lib, "jack_get_ports")?,
             connect: sym(lib, "jack_connect")?,
             free: sym(lib, "jack_free")?,
-        })
-        .inspect(|_| {
-            if let Ok(f) = sym::<unsafe extern "C" fn(MessageCb)>(lib, "jack_set_error_function") {
-                f(on_jack_error);
-            }
-            if let Ok(f) = sym::<unsafe extern "C" fn(MessageCb)>(lib, "jack_set_info_function") {
-                f(on_jack_info);
-            }
         })
     }
 }

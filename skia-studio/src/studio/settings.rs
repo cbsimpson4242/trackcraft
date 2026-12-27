@@ -83,6 +83,23 @@ choices! {
         Huge "Very large",
     }
 }
+choices! {
+    /// When the note about a control appears.
+    Hints {
+        Off "Off",
+        Soon "At once",
+        #[default] Rest "After a moment",
+        Late "After a while",
+    }
+}
+choices! {
+    /// Where the help panel goes.
+    Side {
+        #[default] Free "Away from the focus",
+        Right "Right",
+        Left "Left",
+    }
+}
 impl Rows {
     pub fn zoom(self) -> f32 {
         match self {
@@ -126,6 +143,15 @@ pub struct Settings {
     /// Lowest C of the piano panel, by octave, and how many octaves it shows.
     pub low: u8,
     pub octaves: u8,
+    /// Help: notes about controls, the panel, the folder of another language,
+    /// and whether the tour was taken or declined.
+    pub hints: Hints,
+    pub help_side: Side,
+    pub help_width: u16,
+    pub language: String,
+    pub toured: bool,
+    /// Where presets are, and how the browser plays them.
+    pub browser: browser::Wishes,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -151,6 +177,12 @@ impl Default for Settings {
             looping: true,
             low: 3,
             octaves: 4,
+            hints: Default::default(),
+            help_side: Default::default(),
+            help_width: help::WIDTH,
+            language: String::new(),
+            toured: false,
+            browser: Default::default(),
             other: Map::new(),
         }
     }
@@ -166,6 +198,8 @@ impl Settings {
             && (1..=session::MAX_BARS).contains(&self.bars)
             && (1..=7).contains(&self.octaves)
             && self.low <= 9
+            && help::WIDTHS.contains(&self.help_width)
+            && self.browser.valid()
     }
     /// Takes every entry that makes sense and leaves the others at what they
     /// are by default. The second value counts those.
@@ -244,10 +278,12 @@ impl Studio {
                 self.status = format!("{} unreadable: {e:#}", path.display());
             }
         }
+        let (folder, first) = (path.parent().map(Path::to_owned), !path.exists());
         self.prefs.file = Some(path);
         self.settle_prefs(true);
+        self.help_begin(folder.as_deref(), first);
     }
-    fn store_settings(&mut self) {
+    pub(super) fn store_settings(&mut self) {
         let Some(path) = &self.prefs.file else { return };
         let write = || -> Result<()> {
             fs::create_dir_all(path.parent().context("Missing settings folder")?)?;
@@ -400,7 +436,59 @@ impl Studio {
                 },
                 self.shelf.settings.reopen,
             ),
-            tool("Saving", "Shortcuts", key("help.shortcuts"), false),
+            tool(
+                "Library",
+                "Library folder",
+                Self::folder_text(self.library_folder().as_ref()),
+                s.browser.library.is_some(),
+            ),
+            tool(
+                "Library",
+                "Other folders",
+                arrange::count(s.browser.folders.len(), "folder"),
+                false,
+            ),
+            tool(
+                "Library",
+                "Remove folder",
+                Self::folder_text(s.browser.folders.last()),
+                false,
+            ),
+            tool(
+                "Library",
+                "Creator",
+                match s.browser.creator.as_str() {
+                    "" => "Nobody",
+                    name => name,
+                },
+                false,
+            ),
+            tool(
+                "Library",
+                "Preview level",
+                format!("{}%", s.browser.level),
+                false,
+            ),
+            tool(
+                "Library",
+                "Hear at once",
+                on(s.browser.hear),
+                s.browser.hear,
+            ),
+            tool(
+                "Library",
+                "Samples in tempo",
+                on(s.browser.fit),
+                s.browser.fit,
+            ),
+            tool(
+                "Library",
+                "Keep mappings",
+                on(s.browser.keep),
+                s.browser.keep,
+            ),
+            tool("Audio", "Audio device", key("go.audio"), false),
+            tool("Audio", "Monitors", "Open", false),
             tool("Playing", "Space", s.pause.name(), false),
             tool("Playing", "Stop", s.stop.name(), false),
             tool(
@@ -438,6 +526,12 @@ impl Studio {
                 false,
             ),
             tool("Playing notes", "Octaves shown", s.octaves, false),
+            tool("Help", "Hints", s.hints.name(), s.hints != Hints::Off),
+            tool("Help", "Help panel", s.help_side.name(), false),
+            tool("Help", "Language", self.language_name(), false),
+            tool("Help", "Manual", key("help.manual"), false),
+            tool("Help", "Shortcuts", key("help.shortcuts"), false),
+            tool("Help", "Tour", key("help.tour"), false),
         ]
     }
     pub(super) fn settings_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -501,6 +595,14 @@ impl Studio {
             (_, "Piano panel") => return self.piano_panel(),
             (_, "Lowest key") => return self.piano_range(d, 0),
             (_, "Octaves shown") => return self.piano_range(0, d),
+            (_, "Audio device") => return self.open_audio(),
+            (_, "Monitors") => return self.open_monitors(),
+            (_, "Hints") => self.prefer(|s| s.hints.step(d)),
+            (_, "Help panel") => self.prefer(|s| s.help_side.step(d)),
+            (_, "Language") => return self.language_step(d),
+            (_, "Manual") => return self.perform(commands::index("help.manual")),
+            (_, "Tour") => return self.perform(commands::index("help.tour")),
+            ("Library", name) => return self.library_wish(name, d),
             _ => anyhow::bail!("Control changed"),
         }
         let value = self.settings_tools().into_iter().nth(k);
