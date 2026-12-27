@@ -121,7 +121,7 @@ fn opening_sending_swapping_and_closing_keep_one_state() -> Result<()> {
     seen(&mut a);
     let before = bytes(&a);
     assert_eq!(titles(&a), ["Arrangement, Devices"]);
-    assert!(press(&mut a, 0, "Ctrl+Alt+Shift+S").is_err());
+    assert!(press(&mut a, 0, "Ctrl+Alt+Shift+J").is_err());
 
     // The second window comes with what is not on show yet.
     press(&mut a, 0, "Ctrl+Alt+Shift+2")?;
@@ -134,7 +134,7 @@ fn opening_sending_swapping_and_closing_keep_one_state() -> Result<()> {
     assert!(press(&mut a, 0, "Ctrl+Alt+Shift+2").is_err());
 
     // What is selected and undone in one is so in the other.
-    press(&mut a, 0, "Ctrl+Alt+Shift+N")?;
+    press(&mut a, 0, "Ctrl+Alt+Shift+G")?;
     let steps = a.undo.len();
     a.window_enter(a.window_ids()[0]);
     a.now.track = 5;
@@ -152,14 +152,14 @@ fn opening_sending_swapping_and_closing_keep_one_state() -> Result<()> {
     seen(&mut a);
     assert_eq!(titles(&a), ["Arrangement", "Mixer, Grid, Devices"]);
     assert_eq!(a.window_focus(), a.window_ids()[1]);
-    press(&mut a, 1, "Ctrl+Alt+Shift+S")?;
+    press(&mut a, 1, "Ctrl+Alt+Shift+J")?;
     seen(&mut a);
     assert_eq!(titles(&a), ["Mixer, Grid, Devices", "Arrangement"]);
     assert_eq!(a.window_focus(), a.window_ids()[0]);
-    press(&mut a, 0, "Ctrl+Alt+Shift+S")?;
+    press(&mut a, 0, "Ctrl+Alt+Shift+J")?;
 
     // And back below it.
-    press(&mut a, 1, "Ctrl+Alt+Shift+B")?;
+    press(&mut a, 1, "Ctrl+Alt+Shift+1")?;
     seen(&mut a);
     assert_eq!(titles(&a), ["Arrangement, Devices", "Mixer, Grid"]);
 
@@ -183,10 +183,10 @@ fn opening_sending_swapping_and_closing_keep_one_state() -> Result<()> {
 fn windows_without_panels_close_and_the_main_one_never_is_empty() -> Result<()> {
     let mut a = with_windows(2)?;
     a.window_pane(1, 0);
-    press(&mut a, 1, "Ctrl+Alt+Shift+B")?;
+    press(&mut a, 1, "Ctrl+Alt+Shift+1")?;
     seen(&mut a);
     a.window_pane(1, 0);
-    press(&mut a, 1, "Ctrl+Alt+Shift+B")?;
+    press(&mut a, 1, "Ctrl+Alt+Shift+1")?;
     seen(&mut a);
     assert_eq!(a.window_ids().len(), 1, "{:?}", titles(&a));
 
@@ -685,7 +685,7 @@ fn keys_go_to_the_window_that_has_them() -> Result<()> {
     assert_eq!(a.playing.drain().count(), 6);
     // Each window goes on to the next, and around.
     for w in [0, 1, 2] {
-        press(&mut a, w, "Ctrl+Alt+Shift+N")?;
+        press(&mut a, w, "Ctrl+Alt+Shift+G")?;
         assert_eq!(a.window_focus(), a.window_ids()[(w + 1) % 3]);
     }
     // Within a window the key for the focus goes through its panels.

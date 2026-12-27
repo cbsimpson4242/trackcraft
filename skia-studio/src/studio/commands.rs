@@ -698,16 +698,16 @@ fn windows(r: &mut Rows) {
     r.add("window.send", &["Ctrl+Alt+Shift+M"], "Send panel to next window", "Move the panel with the keys to the next window, or to a new one", Call(|a| a.window_send(None)));
     r.add("window.send-2", &[], "Send panel to second window", "Move the panel with the keys to the second window, or to a new one", Call(|a| a.window_send(Some(1))));
     r.add("window.send-3", &[], "Send panel to third window", "Move the panel with the keys to the third window", Call(|a| a.window_send(Some(2)))).when(missing);
-    r.add("window.bring", &["Ctrl+Alt+Shift+B"], "Bring panel back", "Move the panel with the keys to the main window, or fetch one from there", Call(Studio::window_bring)).when(alone);
-    r.add("window.swap", &["Ctrl+Alt+Shift+S"], "Swap windows", "This window and the next change what they show", Call(Studio::window_swap)).when(alone);
+    r.add("window.bring", &["Ctrl+Alt+Shift+1"], "Bring panel back", "Move the panel with the keys to the main window, or fetch one from there", Call(Studio::window_bring)).when(alone);
+    r.add("window.swap", &["Ctrl+Alt+Shift+J"], "Swap windows", "This window and the next change what they show", Call(Studio::window_swap)).when(alone);
     r.add("window.close", &["Ctrl+Alt+Shift+K"], "Close window", "Close an extra window. Its panels return to the main one", Call(Studio::window_close_here))
         .when(|a| alone(a).or_else(|| (a.window_focus() == a.window_ids()[0]).then_some("This is the main window. It closes with the program")));
-    r.add("window.next", &["Ctrl+Alt+Shift+N"], "Keys to next window", "Go to the next window of this program", Call(Studio::window_next)).when(alone);
+    r.add("window.next", &["Ctrl+Alt+Shift+G"], "Keys to next window", "Go to the next window of this program", Call(Studio::window_next)).when(alone);
     r.add("window.full", &["Ctrl+Alt+Shift+F"], "Full screen", "Let this window fill its display, or make it an ordinary one again", Call(Studio::window_full))
         .when(|a| a.window_unplaced().then_some("The window has no place yet"));
     r.add("window.panels", &["Ctrl+Alt+Shift+V"], "Panels and windows", "List everything that can be done with the windows and the panel with the keys", Call(|a| a.show_list(lists::Scope::Panels)));
     r.add("display.choose", &["Ctrl+Alt+Shift+P"], "Choose display profile", "List every arrangement of windows, built in or your own", Call(|a| a.show_list(lists::Scope::Displays)));
-    r.add("display.next", &["Ctrl+Alt+Shift+O"], "Next display profile", "Go on to the next arrangement of windows", Call(|a| a.profile_step(1)));
+    r.add("display.next", &["Ctrl+Alt+Shift+Q"], "Next display profile", "Go on to the next arrangement of windows", Call(|a| a.profile_step(1)));
     r.add("display.previous", &[], "Previous display profile", "Go back to the arrangement of windows before", Call(|a| a.profile_step(-1)));
     r.add("display.save", &["Ctrl+Alt+Shift+A"], "Save windows under a name", "Keep the windows, their panels and places as an arrangement of your own", Call(Studio::profile_save));
     r.add("display.rename", &[], "Rename window arrangement", "Give your own arrangement of windows another name", Call(Studio::profile_rename)).when(|a| a.profile_refusal());
