@@ -60,7 +60,7 @@ pub(super) fn latency(p: &[f32]) -> usize {
 
 /// A saturation curve with a slope of one through the origin.
 #[inline]
-fn bend(kind: usize, x: f32) -> f32 {
+pub(super) fn bend(kind: usize, x: f32) -> f32 {
     match kind {
         1 => {
             // One side gives way sooner, as in a triode.
@@ -86,7 +86,7 @@ pub fn saturate(p: &[f32], x: f32) -> f32 {
     bend(kind, x * amp(p[1]) + bias) - bend(kind, bias)
 }
 #[inline]
-fn crease(kind: usize, x: f32) -> f32 {
+pub(super) fn crease(kind: usize, x: f32) -> f32 {
     let triangle = || 1. - 4. * ((x * 0.25 + 0.25).rem_euclid(1.) - 0.5).abs();
     match kind {
         1 => (x * std::f32::consts::FRAC_PI_2).sin(),
@@ -108,9 +108,9 @@ fn fold_at(kind: usize, x: f32, bias: f32) -> f32 {
 
 /// Removes the constant part an uneven curve leaves behind.
 #[derive(Clone, Copy, Default)]
-struct Block([f32; 2]);
+pub(super) struct Block([f32; 2]);
 impl Block {
-    fn run(&mut self, ch: usize, x: f32) -> f32 {
+    pub fn run(&mut self, ch: usize, x: f32) -> f32 {
         // Four hertz.
         self.0[ch] = flush(self.0[ch] + (x - self.0[ch]) * 5.2e-4);
         x - self.0[ch]

@@ -21,7 +21,7 @@ const AHEAD: Spec = pick("Look-ahead", AHEADS, 0).fixed();
 const KEYS: &[&str] = &["Input", "Sidechain"];
 const AHEADS: &[&str] = &["Off", "1 ms", "2 ms", "5 ms", "10 ms"];
 /// Look-ahead in frames, all of them whole ticks.
-const FRAMES: [usize; 5] = [0, 48, 96, 240, 480];
+pub(super) const FRAMES: [usize; 5] = [0, 48, 96, 240, 480];
 /// How attack and release move, not where they lead.
 pub const CHARACTERS: &[&str] = &["Clean", "Punch", "Opto", "Glue", "Smooth"];
 
@@ -825,7 +825,7 @@ impl Peaks {
 }
 
 /// Lowest of the last `len` values.
-struct Lowest {
+pub(super) struct Lowest {
     queue: Box<[(f32, u64)]>,
     head: usize,
     count: usize,
@@ -833,7 +833,7 @@ struct Lowest {
     len: u64,
 }
 impl Lowest {
-    fn new(len: usize) -> Self {
+    pub fn new(len: usize) -> Self {
         Self {
             queue: vec![(1., 0); len + 1].into(),
             head: 0,
@@ -842,7 +842,7 @@ impl Lowest {
             len: len as u64,
         }
     }
-    fn push(&mut self, x: f32) -> f32 {
+    pub fn push(&mut self, x: f32) -> f32 {
         let n = self.queue.len();
         while self.count > 0 && self.queue[(self.head + self.count - 1) % n].0 >= x {
             self.count -= 1;
@@ -858,14 +858,14 @@ impl Lowest {
     }
 }
 /// Running mean in whole numbers, so nothing builds up over hours.
-struct Mean {
+pub(super) struct Mean {
     data: Box<[u64]>,
     at: usize,
     sum: u64,
 }
 impl Mean {
     const ONE: f64 = (1u64 << 40) as f64;
-    fn new(len: usize) -> Self {
+    pub fn new(len: usize) -> Self {
         let one = Self::ONE as u64;
         Self {
             data: vec![one; len].into(),
@@ -873,7 +873,7 @@ impl Mean {
             sum: one * len as u64,
         }
     }
-    fn push(&mut self, x: f64) -> f64 {
+    pub fn push(&mut self, x: f64) -> f64 {
         // Rounded down: the gain may be lower than asked, never higher.
         let x = (x * Self::ONE) as u64;
         self.sum = self.sum - self.data[self.at] + x;

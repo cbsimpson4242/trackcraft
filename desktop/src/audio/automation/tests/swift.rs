@@ -25,6 +25,11 @@ fn song(kind: Kind) -> Result<Session> {
         Kind::Emphasis => m.params[2] = 12.,
         Kind::Tilt => m.params[1] = 6.,
         Kind::Offset => m.params[2] = 0.,
+        Kind::Clipper => {
+            // Something in each band, and over each ceiling.
+            m.params[3] = 900.;
+            m.params[4..7].fill(-24.);
+        }
         _ => {}
     }
     t.lane.sound.insert(None, m)?;

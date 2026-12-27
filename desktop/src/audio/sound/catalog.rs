@@ -50,6 +50,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::HardwareSynth => outboard::INSTRUMENT,
         Kind::Blur => blur::SPECS,
         Kind::Offset => offset::SPECS,
+        Kind::Clipper => clipper::SPECS,
         _ => &[],
     }
 }
@@ -72,6 +73,7 @@ pub(super) fn blends(kind: Kind) -> bool {
             | Kind::BandSplit
             | Kind::HardwareSynth
             | Kind::Offset
+            | Kind::Clipper
     )
 }
 /// Whether a parameter only takes effect when the sound is prepared.
@@ -123,6 +125,7 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         Kind::Isolator | Kind::BandSplit => bands::latency(kind, p),
         Kind::Nudge => place::latency(p),
         Kind::Contour => contour::latency(p),
+        Kind::Clipper => clipper::latency(p),
         Kind::HardwareFx | Kind::HardwareSynth => outboard::latency(p),
         _ => 0,
     }
@@ -154,6 +157,7 @@ pub(super) fn speaks(kind: Kind) -> bool {
 pub(super) fn budget(kind: Kind) -> f64 {
     match kind {
         Kind::Multiband | Kind::TruePeak | Kind::ReverbPlus | Kind::Folder | Kind::Amp => 0.1,
+        Kind::Clipper => 0.12,
         Kind::PitchPlus | Kind::TransientSplit => 0.12,
         _ => 0.04,
     }
@@ -195,6 +199,7 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::HardwareFx | Kind::HardwareSynth => Box::new(outboard::Outboard::new(m)),
         Kind::Blur => Box::new(blur::Blur::new()),
         Kind::Offset => Box::new(offset::Offset::new()),
+        Kind::Clipper => Box::new(clipper::Clipper::new(&m.params)),
         kind => unreachable!("{kind:?} has no device"),
     }
 }
@@ -253,6 +258,7 @@ pub const FAMILIES: [(&str, &[Kind]); 9] = [
             Kind::Saturator,
             Kind::Folder,
             Kind::Amp,
+            Kind::Clipper,
             Kind::Drive,
             Kind::Crusher,
         ],
@@ -358,6 +364,7 @@ pub fn title(kind: Kind) -> &'static str {
         Kind::HardwareSynth => "Hardware instrument",
         Kind::Blur => "Diffusion blur",
         Kind::Offset => "Constant offset",
+        Kind::Clipper => "Three-band clipper",
         kind => kind.name(),
     }
 }

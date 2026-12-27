@@ -21,6 +21,7 @@ use std::sync::Arc;
 pub mod bands;
 mod blur;
 pub mod catalog;
+mod clipper;
 pub mod colour;
 pub mod contour;
 mod conv;
@@ -346,6 +347,7 @@ pub enum Kind {
     HardwareSynth,
     Blur,
     Offset,
+    Clipper,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -356,7 +358,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 68] = [
+    pub const ALL: [Kind; 69] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -419,6 +421,7 @@ impl Kind {
         Kind::HardwareSynth,
         Kind::Blur,
         Kind::Offset,
+        Kind::Clipper,
         Kind::BandSplit,
         Kind::FreqSplit,
         Kind::HarmonicSplit,
@@ -497,6 +500,7 @@ impl Kind {
             Kind::HardwareSynth => "HW synth",
             Kind::Blur => "Blur",
             Kind::Offset => "Offset",
+            Kind::Clipper => "Clipper",
         }
     }
     /// Positions are part of the file format.

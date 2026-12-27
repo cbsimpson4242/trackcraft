@@ -335,6 +335,7 @@ fn measured_latency_equals_the_stated_one() {
             // from most of the noise.
             Kind::Isolator => (plain.params[6], plain.params[7]) = (40., 12_000.),
             Kind::BandSplit => (plain.params[0], plain.params[1]) = (40., 16_000.),
+            Kind::Clipper => (plain.params[2], plain.params[3]) = (40., 16_000.),
             _ => {}
         }
         // Every setting that decides the latency, in every position.
@@ -352,7 +353,7 @@ fn measured_latency_equals_the_stated_one() {
                 let phase = kind.specs().iter().position(|s| s.name == "Phase");
                 let near = match (kind, phase.map(|i| m.params[i])) {
                     (Kind::Multiband, Some(0.)) => 24,
-                    (Kind::Isolator | Kind::BandSplit, Some(0.)) => 3,
+                    (Kind::Isolator | Kind::BandSplit, Some(0.)) | (Kind::Clipper, _) => 3,
                     (Kind::Multiband | Kind::Isolator | Kind::BandSplit, _)
                     | (_, None | Some(0.)) => 1,
                     _ => 8,

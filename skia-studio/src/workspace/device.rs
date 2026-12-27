@@ -447,7 +447,9 @@ fn response(
             (Kind::Multiband | Kind::FreqSplit | Kind::Split, i) => {
                 [accent, ORANGE, GREEN, COOL][i % 4]
             }
-            (Kind::Isolator | Kind::BandSplit, i) => [accent, COLORS[0], COOL][i % 3],
+            (Kind::Isolator | Kind::BandSplit | Kind::Clipper, i) => {
+                [accent, COLORS[0], COOL][i % 3]
+            }
             // Both drawn curves behind the one that is heard.
             (Kind::Contour, 1) => mix(WELL, COOL, 0.6),
             (Kind::Contour, 2) => mix(WELL, COLORS[0], 0.6),
@@ -463,7 +465,7 @@ fn response(
         let bold = i == 0 || curves.len() > 2 && kind != Kind::Contour;
         trace(d, &points, c, bold);
     }
-    if kind == Kind::Multiband {
+    if matches!(kind, Kind::Multiband | Kind::Clipper) {
         bands(d, s, p, range, lines);
     }
     for (i, hz) in lines.iter().enumerate() {
@@ -510,7 +512,10 @@ fn bands(d: &mut Draw<'_>, s: &Shown, p: &Plot, range: (f32, f32), lines: &[f32]
             0.,
             mix(WELL, HOT, 0.55),
         );
-        let threshold = s.module.params[dynamics::FIRST + b * dynamics::STEP];
+        let threshold = match s.module.kind {
+            Kind::Clipper => s.module.params[4 + b],
+            _ => s.module.params[dynamics::FIRST + b * dynamics::STEP],
+        };
         d.center(
             (l + r) / 2.,
             p.t + 7.,

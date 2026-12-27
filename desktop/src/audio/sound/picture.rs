@@ -3,7 +3,7 @@
 //! code that processes its sound wherever there is any to share. The screen
 //! only has to draw them.
 use super::{
-    bands, blur, catalog, colour, contour, dynamics, echoes, eq, filters,
+    bands, blur, catalog, clipper, colour, contour, dynamics, echoes, eq, filters,
     kit::{choice, on},
     offset, place, rotary, spectral, tones, tools, tracker, vocoder, *,
 };
@@ -509,6 +509,13 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             let other: &dyn Fn(f32) -> f32 = &|x| x + right;
             shapes(&|x| x + left, (left != right).then_some(other))
         }
+        Kind::Clipper => Picture::Response {
+            curves: (0..3)
+                .map(|b| sweep(n, |hz| clipper::most(p, b, hz)))
+                .collect(),
+            range: (-48., 15.),
+            lines: clipper::crossings(p).to_vec(),
+        },
         Kind::Split | Kind::HarmonicSplit | Kind::TransientSplit | Kind::LoudSplit => {
             let name = |i: usize| match (m.kind.parts().get(i), m.routing) {
                 (Some(name), _) => name.to_string(),
@@ -773,6 +780,17 @@ pub fn handles(m: &Module) -> Vec<Handle> {
         Kind::Comb if choice(p[1]) == 0 => {
             vec![handle(p[2], 0., Some(2), None, Some(5))]
         }
+        Kind::Clipper => {
+            let f = clipper::crossings(p);
+            let places = [
+                (f[0] * 20.).sqrt(),
+                (f[0] * f[1]).sqrt(),
+                (f[1] * 2e4).sqrt(),
+            ];
+            let edges = (0..2).map(|i| handle(f[i], 0., Some(2 + i), None, None));
+            let tops = (0..3).map(|b| handle(places[b], p[4 + b] + p[10], None, Some(4 + b), None));
+            edges.chain(tops).collect()
+        }
         // Both curves, one after the other.
         Kind::Contour => (0..contour::POINTS * 2)
             .map(|i| {
@@ -850,6 +868,7 @@ pub fn telling(m: &Module, count: usize) -> Vec<usize> {
             .filter(|&n| specs[n].unit != Unit::Db || m.params[n] != 0.)
             .collect(),
         Kind::Multiband => vec![9, 15, 21],
+        Kind::Clipper => vec![4, 5, 6],
         Kind::FilterPair => vec![
             filters::HEAD,
             filters::HEAD + 1,

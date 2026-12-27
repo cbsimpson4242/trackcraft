@@ -885,6 +885,39 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ("Down a little", &[("Left", -0.1)]),
             ("Apart", &[("Left", 0.2), ("Right", -0.2), ("Link", 0.)]),
         ],
+        Kind::Clipper => &[
+            (
+                "Loud drums",
+                &[
+                    ("Input", 6.),
+                    ("Low ceiling", -4.),
+                    ("Mid ceiling", -7.),
+                    ("High ceiling", -10.),
+                ],
+            ),
+            (
+                "Round bass",
+                &[
+                    ("Low ceiling", -14.),
+                    ("Mid ceiling", 0.),
+                    ("High ceiling", 0.),
+                    ("Knee", 1.),
+                ],
+            ),
+            (
+                "Tame the top",
+                &[
+                    ("Low ceiling", 0.),
+                    ("Mid ceiling", 0.),
+                    ("High ceiling", -18.),
+                    ("Look-ahead", 1.),
+                ],
+            ),
+            (
+                "Torn apart",
+                &[("Input", 24.), ("Output", -6.), ("Oversample", 2.)],
+            ),
+        ],
         _ => &[],
     }
 }

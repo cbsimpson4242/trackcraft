@@ -922,6 +922,22 @@ It also moves a control signal up or down before it leaves for other equipment. 
 = Right: How far the right side is moved while Link is off.
 = Link: Moves the right side by as much as the left one.
 
+# device.Clipper
+see: device.Saturator, device.Multiband, device.TruePeak
+Cuts off peaks in bass, middle and treble separately. A bass drum that hits its ceiling no longer tears the cymbals along, so a whole mix or a drum group can be made louder with less harm.
+Raise Input or lower a ceiling until the bar of that band moves. In the picture each band is as high as its ceiling allows.
+= Mix
+= Input: Level before the bands are cut. More of it drives all three into their ceilings.
+= Low cross: Border between the bass and the middle.
+= High cross: Border between the middle and the treble.
+= Low ceiling: The highest level the bass can have.
+= Mid ceiling: The highest level the middle can have.
+= High ceiling: The highest level the treble can have.
+= Knee: Hard leaves everything under the ceiling as it is. Soft begins to round at half of the ceiling, which sounds milder.
+= Look-ahead: Turns the level down shortly before a peak and clips only what is left of it. That is gentler, but the sound comes later by this time, which the program makes up for.
+= Oversample: The cutting runs at this multiple of the normal rate, so that hardly any harsh tones fold back. More costs more processor time.
+= Output
+
 # device.Plugin
 title: Plug-in
 see: page.plugins, panel.plugin-approval, page.devices
