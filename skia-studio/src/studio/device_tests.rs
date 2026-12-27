@@ -504,13 +504,14 @@ fn the_equalizer_shows_another_track_behind_its_curve() -> Result<()> {
     let row = labelled(&a, "Reference");
     assert_eq!(a.panel.tools[row].value, "None");
     a.adjust(row, 1)?;
+    draw(&mut a, 1440., 900.)?;
     assert_eq!(a.panel.tools[labelled(&a, "Reference")].value, "Other");
     a.live.desk = Some(vec![]);
     a.action(Play)?;
     let mut out = a.live.desk.as_mut().unwrap().pop().unwrap();
     play(&mut a, &mut out, 60)?;
     let o = a.viewer.other.as_ref().unwrap();
-    let level = |lo, hi| o.spectrum.level(1, lo, hi, false);
+    let level = |lo, hi| o.spectrum.level(0, lo, hi, false);
     assert!(level(980., 1020.) > level(3000., 9000.) + 40.);
     draw(&mut a, 1440., 900.)?;
     a.action(Play)?;
