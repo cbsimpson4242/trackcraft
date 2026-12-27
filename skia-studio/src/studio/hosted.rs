@@ -10,6 +10,7 @@ use super::*;
 use crate::{
     audio::{
         automation::{self as auto, Owner, Param},
+        instruments::MAX_STACK,
         modulation::Home,
         plugins::{
             self,
@@ -27,6 +28,10 @@ use crate::{
 };
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+/// Whether the notes of a track go to it directly, so that they can be stacked.
+fn stacks(seat: Seat, p: &Plugin) -> bool {
+    p.instrument() && seat.spot == Spot::Own
+}
 const PAGES: [&str; 3] = ["Device", "Parameters", "Connections"];
 /// Parameters on show at once.
 const BANK: usize = 8;
@@ -568,6 +573,38 @@ impl Studio {
                         false,
                     ),
                 ]);
+                let room = p.room().filter(|_| stacks(seat, p));
+                let moves = p.params().iter().filter(|x| p.has().moves_notes(x.id));
+                let moves = moves.count();
+                out.extend([
+                    tool(
+                        "Voice stack",
+                        "Stacked voices",
+                        room.map_or("—".into(), |r| r.1.to_string()),
+                        room.is_some_and(|r| r.1 > 1),
+                    ),
+                    tool(
+                        "Voice stack",
+                        "Most voices",
+                        match room {
+                            Some((1, each)) => format!("1 note x {each}"),
+                            Some((notes, each)) => format!("{notes} notes x {each}"),
+                            None => "—".into(),
+                        },
+                        false,
+                    ),
+                    tool(
+                        "Voice stack",
+                        "Moved per note",
+                        match moves {
+                            _ if !p.instrument() => "—".into(),
+                            0 => "None".into(),
+                            1 => "1 setting".into(),
+                            n => format!("{n} settings"),
+                        },
+                        moves > 0,
+                    ),
+                ]);
             }
         }
         out
@@ -746,6 +783,42 @@ impl Studio {
                     "Send it first"
                 );
                 self.hosted_step(owner, param, d)?;
+            }
+            (2, 15) => {
+                ensure!(
+                    p.room().is_some() && stacks(seat, p),
+                    "This plug-in does not say that it can play one key several times"
+                );
+                let most = MAX_STACK.min(p.has().voices as usize) as i32;
+                let next = (p.stack.max(1) as i32 + d).clamp(1, most) as u8;
+                self.plugin_change(seat, "Stacked voices", |p| {
+                    // One is what a project without the setting has.
+                    p.stack = if next == 1 { 0 } else { next };
+                    Ok(())
+                })?;
+            }
+            (2, 16) => {
+                self.status = match p.room().filter(|_| stacks(seat, p)) {
+                    Some((notes, each)) => {
+                        format!(
+                            "{name} says it has {} voices   •   {notes} at once with {each} each",
+                            p.has().voices
+                        )
+                    }
+                    None => format!("{name} does not say how many voices it has for one key"),
+                };
+            }
+            (2, 17) => {
+                let has = p.has();
+                let names = p.params().iter().filter(|x| has.moves_notes(x.id));
+                let names: Vec<_> = names.map(|x| x.name.as_str()).collect();
+                self.status = match names.is_empty() {
+                    true => format!("{name} moves its parameters for all notes at once"),
+                    false => format!(
+                        "Modulators move these for each note   •   {}",
+                        names.join(", ")
+                    ),
+                };
             }
             (2, _) => {
                 let all = p.controls.iter().map(|c| auto::control_name(c.0));

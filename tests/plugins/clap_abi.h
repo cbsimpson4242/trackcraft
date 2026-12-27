@@ -185,5 +185,11 @@ typedef struct clap_preset_discovery_factory {
     const clap_preset_discovery_provider_descriptor_t *(*get_descriptor)(const struct clap_preset_discovery_factory *, uint32_t);
     const clap_preset_discovery_provider_t *(*create)(const struct clap_preset_discovery_factory *, const clap_preset_discovery_indexer_t *, const char *);
 } clap_preset_discovery_factory_t;
+typedef struct {
+    clap_event_header_t header; uint32_t param_id; void *cookie;
+    int32_t note_id; int16_t port_index, channel, key; double amount;
+} clap_event_param_mod_t;
+typedef struct { uint32_t voice_count, voice_capacity; uint64_t flags; } clap_voice_info_t;
+typedef struct { bool (*get)(const clap_plugin_t *, clap_voice_info_t *); } clap_plugin_voice_info_t;
 #define CLAP_EXPORT __attribute__((visibility("default")))
 #endif

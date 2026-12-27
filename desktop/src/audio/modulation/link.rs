@@ -51,6 +51,9 @@ impl Source {
         if let Some(notes) = &mut self.notes {
             notes.sway(m.voices());
         }
+        if let Some(host) = self.host.as_mut().filter(|_| self.instrument) {
+            host.guide(m.voices());
+        }
         self.modulation = Some(m);
     }
     /// Work modulation out for the performance frames of a span.

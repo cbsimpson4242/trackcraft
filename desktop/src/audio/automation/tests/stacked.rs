@@ -124,9 +124,11 @@ fn nothing_is_moved_where_there_is_no_stack() -> Result<()> {
         .add(even())?;
     assign(&mut s, TRACK, id, 0, &to, 0.4)?;
     assign(&mut s, TRACK, id, 0, &Param::Voice(Place::Tune), 0.4)?;
-    assert!(super::apart(&render(&s)?, &still) < 1e-6);
+    let far = super::apart(&render(&s)?, &still);
+    // The cutoff goes to its share of the range and back, which rounds it.
+    assert!(far < 1e-5, "{far}");
     let mut seq = s.tracks[0].sequence()?;
-    seq.instrument = Instrument::Synth;
+    (seq.instrument, seq.patch) = (Instrument::Synth, None);
     let mut t = session::sequence_track("Synth".into(), seq, Voice::Saw, 0, &[])?;
     t.lane.volume = 1.;
     s.tracks = vec![t];
@@ -134,7 +136,8 @@ fn nothing_is_moved_where_there_is_no_stack() -> Result<()> {
     let id = modulation::all_mut(&mut s, TRACK)
         .context("no track")?
         .add(even())?;
-    assign(&mut s, TRACK, id, 0, &Param::Voice(Place::Tune), 0.4)?;
+    let to = Param::Instrument(crate::audio::automation::Tone::Interval);
+    assign(&mut s, TRACK, id, 0, &to, 0.4)?;
     assert!(super::apart(&render(&s)?, &still) < 1e-6);
     Ok(())
 }

@@ -25,6 +25,7 @@ use crate::{
         instruments::Lane,
         modular::dsp::Table,
         notes::Touch,
+        plugins::Opened,
         sound::Spec,
         BLOCK,
     },
@@ -158,10 +159,7 @@ impl Plan {
             },
             _ => false,
         };
-        let voiced = lane.is_some_and(|l| {
-            let hosted = l.plugin.as_ref().is_some_and(|p| p.instrument()) && !l.bypass;
-            !hosted
-        });
+        let guest = lane.and_then(|l| l.plugin.as_ref().filter(|p| p.instrument() && !l.bypass));
         let on = |i: usize| all.list[i].on && stands(all.list[i].home);
         let known = |to: &Param| {
             automation::info(s, owner, to).is_some() && super::refusal(s, owner, to).is_none()
@@ -326,16 +324,18 @@ impl Plan {
         if out.units.is_empty() {
             return None;
         }
-        if let Some(l) = lane.filter(|_| voiced) {
-            out.share(l, alone);
+        if let Some(l) = lane {
+            let always = alone && guest.is_none();
+            out.share(l, always, guest.map(|p| p.has()));
         }
         let wires = 0..out.wires.len() as u16;
         let line = |w: &u16| out.wires[*w as usize].quick == Some(Reach::Line);
         out.quick = wires.filter(line).collect();
         Some(out)
     }
-    /// Work out what each voice has to do for itself.
-    fn share(&mut self, l: &crate::session::Lane, alone: bool) {
+    /// Work out what each voice has to do for itself. The notes of a hosted
+    /// instrument only do so for parameters that it lets be moved for each.
+    fn share(&mut self, l: &crate::session::Lane, alone: bool, guest: Option<&Opened>) {
         let mut needed = vec![false; self.wires.len()];
         for t in &mut self.targets {
             let mut all = t.wires.iter().chain(&t.quick);
@@ -344,9 +344,16 @@ impl Plan {
             let own = |w: &u16| self.wires[*w as usize].quick != Some(Reach::Line);
             let quick = t.quick.iter().any(own);
             let always = alone || quick || matches!(t.param, Param::Voice(_));
-            t.seat = Seat::of(&t.param)
-                .filter(|_| noted || always)
-                .and_then(|seat| seat.within(l, &t.param));
+            t.seat = match (guest, &t.param) {
+                (None, _) => Seat::of(&t.param)
+                    .filter(|_| noted || always)
+                    .and_then(|seat| seat.within(l, &t.param)),
+                (Some(has), Param::Plugin { id, .. }) => {
+                    let moves = noted && has.moves_notes(*id);
+                    moves.then_some(Seat::Plug(*id))
+                }
+                _ => None,
+            };
             if t.seat.is_some() {
                 let all = t.wires.iter().chain(&t.quick);
                 all.for_each(|w| needed[*w as usize] = true);
@@ -411,6 +418,11 @@ impl Plan {
                 Step::Wire(w) => needed[w as usize] && self.wires[w as usize].noted,
             })
             .collect();
+    }
+    /// Whether that is for the notes of a hosted instrument.
+    pub fn hosts(&self) -> bool {
+        let mut all = self.targets.iter();
+        all.any(|t| matches!(t.seat, Some(Seat::Plug(_))))
     }
     /// Whether voices have anything to work out.
     pub(super) fn voiced(&self) -> bool {

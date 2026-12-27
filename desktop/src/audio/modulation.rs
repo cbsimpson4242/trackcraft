@@ -1510,3 +1510,16 @@ pub fn refusal(s: &Session, owner: Owner, to: &Param) -> Option<&'static str> {
 pub fn per_voice(to: &Param) -> bool {
     voices::Seat::of(to).is_some()
 }
+/// The same with a look at the plug-in that plays the track, if one does.
+pub fn per_note(s: &Session, owner: Owner, to: &Param) -> bool {
+    let lane = match owner {
+        Owner::Track(i) => s.tracks.get(i).map(|t| &t.lane),
+        _ => None,
+    };
+    let plugin = lane.and_then(|l| l.plugin.as_ref().filter(|p| p.instrument() && !l.bypass));
+    match (plugin, to) {
+        (Some(p), Param::Plugin { id, .. }) => p.has().moves_notes(*id),
+        (Some(_), _) => false,
+        _ => per_voice(to),
+    }
+}

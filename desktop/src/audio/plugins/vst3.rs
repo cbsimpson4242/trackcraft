@@ -1780,6 +1780,8 @@ impl Effect for Vst3 {
                     channels: b.channels.clamp(0, 64) as u8,
                 })
                 .collect(),
+            // The format moves nothing for single notes but their expression.
+            ..Opened::default()
         }
     }
 
@@ -1851,6 +1853,7 @@ impl Effect for Vst3 {
                             at,
                             key: x,
                             velocity,
+                            id: -1,
                         };
                         events.list.push(event(&note, channel, -1, clock));
                         continue;
@@ -1887,6 +1890,7 @@ impl Effect for Vst3 {
                         at: m.at,
                         key: x,
                         velocity: if status >> 4 == 9 { y } else { 0 },
+                        id: -1,
                     };
                     events.list.push(event(&note, channel, -1, clock));
                 }

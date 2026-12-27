@@ -23,6 +23,8 @@ use session::{
 };
 use std::time::Instant;
 
+#[path = "graph_tests/chosen.rs"]
+mod chosen;
 #[path = "graph_tests/union.rs"]
 pub(crate) mod union;
 

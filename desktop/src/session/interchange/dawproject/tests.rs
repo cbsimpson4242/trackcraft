@@ -741,6 +741,7 @@ fn with_plugins() -> Result<Session> {
     }
     let mut synth = hosted("Synth", true, &[9; 40])?;
     synth.controls = vec![(1, 12), (129, 64)];
+    synth.stack = 3;
     l.plugin = Some(synth);
     l.bypass = false;
     let routing::Key::Track(from) = routing::track_key(&mut s, keys)? else {
@@ -919,7 +920,17 @@ fn projects_of_every_stage_return_exactly() -> Result<()> {
         // The stand-in for the rendered notes of these is not what they sound
         // like, and a DAWproject file has the notes alone.
         let printed = ["exchange", "takes", "line-main"].contains(&name);
-        assert!(printed || part(&back)? == sound, "{name}");
+        if name == "parts" {
+            // That is so for the track whose plug-in is off, and for no other.
+            let without = |s: &Session| {
+                let mut s = s.clone();
+                s.tracks[5].lane.mute = true;
+                part(&s)
+            };
+            assert!(without(&back)? == without(&s)?, "{name}");
+        } else {
+            assert!(printed || part(&back)? == sound, "{name}");
+        }
         let folder = dir.path().join(name);
         super::super::write_folder(&s, "x", &folder, &Progress::default())?;
         let back = super::super::open(&folder, &Progress::default())?.session;

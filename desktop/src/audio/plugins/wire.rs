@@ -47,7 +47,38 @@ pub struct Opened {
     pub presets: bool,
     #[serde(default, skip_serializing_if = "super::plain")]
     pub outs: Vec<Output>,
+    /// Parameters that can be moved for single notes while their values stay.
+    #[serde(default, skip_serializing_if = "super::plain")]
+    pub noted: Vec<u32>,
+    /// The same where all notes on one key move together.
+    #[serde(default, skip_serializing_if = "super::plain")]
+    pub keyed: Vec<u32>,
+    /// Voices it has, if it can play one key several times at once and tells
+    /// those notes apart. Zero if not.
+    #[serde(default, skip_serializing_if = "super::plain")]
+    pub voices: u32,
 }
+impl Opened {
+    /// Whether a host can move this parameter for one note alone.
+    pub fn moves_notes(&self, id: u32) -> bool {
+        self.noted.contains(&id) || self.keyed.contains(&id)
+    }
+}
+/// How far a parameter is from its value for one note, or for all on a key if
+/// the note has no number.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Nudge {
+    pub at: u16,
+    pub key: u8,
+    pub channel: u8,
+    pub note: i32,
+    pub id: u32,
+    /// In the parameter's own unit. It is added to the value.
+    pub amount: f64,
+}
+const NUDGE: usize = 20;
+/// Most of them in one block.
+const MOST_NUDGES: usize = 1 << 16;
 /// The buses beyond the main ones that are connected.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Wanted {
@@ -119,6 +150,47 @@ fn put_midi(out: &mut Vec<u8>, list: &[Midi]) {
         out.extend(m.at.to_ne_bytes());
         out.extend(m.data);
     }
+}
+
+/// The numbers of the notes in a block, and how far they are moved.
+pub fn put_nudges(out: &mut Vec<u8>, ids: &[i32], nudges: &[Nudge]) {
+    out.extend((ids.len() as u32).to_ne_bytes());
+    ids.iter().for_each(|id| out.extend(id.to_ne_bytes()));
+    let nudges = &nudges[..nudges.len().min(MOST_NUDGES)];
+    out.extend((nudges.len() as u32).to_ne_bytes());
+    for n in nudges {
+        out.extend(n.at.to_ne_bytes());
+        out.extend([n.key, n.channel]);
+        out.extend(n.note.to_ne_bytes());
+        out.extend(n.id.to_ne_bytes());
+        out.extend(n.amount.to_ne_bytes());
+    }
+}
+/// The same read back, with what comes behind them.
+pub fn nudges<'a>(data: &'a [u8], ids: &mut Vec<i32>, nudges: &mut Vec<Nudge>) -> Result<&'a [u8]> {
+    let mut r = Reader(data);
+    let n = r.count(MAX_NOTES)?;
+    let number = |b: &[u8]| i32::from_ne_bytes([b[0], b[1], b[2], b[3]]);
+    ids.clear();
+    ids.extend(r.take(n * 4)?.chunks_exact(4).map(number));
+    let n = r.count(MOST_NUDGES)?;
+    nudges.clear();
+    nudges.extend(r.take(n * NUDGE)?.chunks_exact(NUDGE).map(|b| Nudge {
+        at: u16::from_ne_bytes([b[0], b[1]]),
+        key: b[2],
+        channel: b[3],
+        note: number(&b[4..]),
+        id: number(&b[8..]) as u32,
+        amount: f64::from_ne_bytes([b[12], b[13], b[14], b[15], b[16], b[17], b[18], b[19]]),
+    }));
+    let sound = |n: &Nudge| n.key < 128 && n.channel < 16 && n.amount.is_finite();
+    ensure!(
+        ids.iter().all(|id| *id >= -1)
+            && nudges.iter().all(sound)
+            && nudges.is_sorted_by_key(|n| n.at),
+        BAD
+    );
+    Ok(r.0)
 }
 
 impl<'a> Also<'a> {
@@ -196,6 +268,8 @@ pub struct Back<'a> {
     pub tail: u32,
     /// Share of the block's own duration that the plugin worked.
     pub load: f32,
+    /// Numbers of the notes that have ended, for a host that gave numbers.
+    pub ended: Option<&'a [i32]>,
 }
 impl Back<'_> {
     pub fn write(&self, out: &mut Vec<u8>) {
@@ -204,6 +278,11 @@ impl Back<'_> {
         out.extend(self.latency.to_ne_bytes());
         out.extend(self.tail.to_ne_bytes());
         out.extend(self.load.to_ne_bytes());
+        if let Some(ended) = self.ended {
+            let ended = &ended[..ended.len().min(MAX_NOTES)];
+            out.extend((ended.len() as u32).to_ne_bytes());
+            ended.iter().for_each(|id| out.extend(id.to_ne_bytes()));
+        }
     }
 }
 /// The same as the host keeps it from block to block.
@@ -215,6 +294,9 @@ pub struct Received {
     pub latency: u32,
     pub tail: u32,
     pub load: f32,
+    /// Notes were given numbers, so the answer tells which ones have ended.
+    pub numbered: bool,
+    pub ended: Vec<i32>,
 }
 impl Received {
     /// Splits a reply to a block of `samples`, of which `pcm` takes the sound.
@@ -228,6 +310,13 @@ impl Received {
         self.latency = u32::from_ne_bytes(r.take(4)?.try_into()?);
         self.tail = u32::from_ne_bytes(r.take(4)?.try_into()?);
         self.load = f32::from_ne_bytes(r.take(4)?.try_into()?);
+        self.ended.clear();
+        if self.numbered {
+            let n = r.count(MAX_NOTES)?;
+            let all = r.take(n * 4)?.chunks_exact(4);
+            let all = all.map(|b| i32::from_ne_bytes([b[0], b[1], b[2], b[3]]));
+            self.ended.extend(all);
+        }
         ensure!(r.0.is_empty(), SHORT);
         self.outs.clear();
         self.outs.extend(floats(further));

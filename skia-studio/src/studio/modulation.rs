@@ -963,7 +963,11 @@ impl Studio {
         };
         let name = auto::info(&self.now.session, owner, param).map(|i| i.label());
         let amount = self.sway_amount(owner, param);
-        let own = if model::per_voice(param) && self.sway_chosen().is_some_and(Modulator::noted) {
+        let own = if self
+            .sway_owner()
+            .is_some_and(|o| model::per_note(&self.now.session, o, param))
+            && self.sway_chosen().is_some_and(Modulator::noted)
+        {
             "   •   Each note by itself"
         } else {
             ""

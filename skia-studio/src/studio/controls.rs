@@ -805,6 +805,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Instrument", "Map by names", "=", "Lay the zones out over the keys that their names say"),
             ("Instrument", "Remove zone", "=", "Take the selected zone away"),
             ("Instrument", "Reset", "=", "Put every setting back to its default. Samples stay"),
+            ("Voice stack", "Most voices", "=", "How many notes can sound at once, and with how many voices each"),
             ("Pad", "Bank", "goes back one", "Go to the next sixteen pads"),
             ("Pad", "Pad", "goes back one", "Select the next pad and hear it"),
             ("Pad", "Sound", "goes back one", "What this pad plays, a drum voice or a sample"),
@@ -988,6 +989,9 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Controllers", "Curve", "=", "Show the curve of this controller"),
             ("Controllers", "All sent", "=", "List the controllers that this instrument is sent"),
             ("Controllers", "Resting value", "", "Value of this controller where it has no curve"),
+            ("Voice stack", "Stacked voices", "goes back one", "Voices of the plug-in that each note starts"),
+            ("Voice stack", "Most voices", "=", "How many notes can sound at once, as the plug-in tells it"),
+            ("Voice stack", "Moved per note", "=", "List the settings that modulators can move for each note by itself"),
         ],
     ),
     (
@@ -1323,7 +1327,6 @@ const SOUND: &[(&str, &str, &str)] = &[
     ("Oscillator", "Fine", "Detune this oscillator"),
     ("Oscillator", "Level", "Level of this oscillator"),
     ("Voice stack", "Stacked voices", "Voices that each note starts, for the modulator Stack position to set apart"),
-    ("Voice stack", "Most voices", "How many notes can sound at once, and with how many voices each"),
     ("Pair", "Combine", "What the second oscillator does to the first"),
     ("Pair", "Balance", "From oscillator 1 alone to what the second one makes of it"),
     ("Pair", "Unison 2", "Copies of the second oscillator, like the first or a number of its own"),
@@ -1488,6 +1491,7 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
     match (group, label) {
         ("Instrument", "First key" | "Soft clip" | "Output") => kind == Kind::Drums,
         ("Instrument", "To a patch") => kind == Kind::Parts,
+        ("Voice stack", "Most voices") => true,
         ("Instrument", "Oscillator" | "Table" | "Remove table")
         | ("From a file" | "From audio", _) => !kind.tables().is_empty(),
         ("Instrument", "Add sample" | "Add folder" | "Map by names" | "Remove zone") => {

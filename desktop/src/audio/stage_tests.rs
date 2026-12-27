@@ -33,6 +33,7 @@ const SILENT: [(u32, u32); 2] = [(102, 192_000), (103, 96_000)];
 const MAIN: [u32; 11] = [0, 103, 2, 3, 100, 101, 102, 0, 1, 2, 3];
 const VOICES: [u32; 10] = [0, 1, 0, 1, 2, 0, 1, 2, 5, 6];
 const CANVAS: [u32; 13] = [0, 1, 2, 0, 1, 2, 3, 4, 5, 6, 0, 1, 2];
+const PARTS: [u32; 6] = [0, 1, 103, 103, 103, 103];
 /// The audio of a track, by a number of its own.
 fn media(i: u32) -> Result<Vec<u8>> {
     let mut wav = std::io::Cursor::new(vec![]);
@@ -66,7 +67,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 19] = [
+    let all: [(_, _, &[u32]); 20] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -90,6 +91,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("line-voices", header!("line-voices"), &VOICES),
         ("line-canvas", header!("line-canvas"), &CANVAS),
         ("outside", header!("outside"), &[0, 1, 2]),
+        ("parts", header!("parts"), &PARTS),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -464,6 +466,37 @@ fn a_project_with_ports_and_hardware_is_unchanged() -> Result<()> {
     assert_eq!(notes.kind, sound::Kind::HardwareSynth);
     assert_eq!(notes.port.as_deref(), Some("Some port"));
     assert_eq!(io::bay::needs(&s).len(), 3);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the first build with synths of chosen parts, wavetables of the
+/// project, combined oscillators and stacks of voices.
+#[test]
+fn a_project_with_chosen_parts_tables_and_stacks_is_unchanged() -> Result<()> {
+    use instruments::Kind;
+    let _dir = tempdir()?;
+    plugins::use_config(_dir.path());
+    let s = check(
+        include_bytes!("fixtures/parts-header.json"),
+        include_bytes!("fixtures/parts-mix.json"),
+        &PARTS,
+        1e-6,
+    )?;
+    let patch = |i: usize| s.tracks[i].lane.sequence.as_ref().unwrap().patch.as_deref();
+    let [parts, tables, pairs] = [2, 3, 4].map(|i| patch(i).unwrap());
+    assert_eq!(
+        [parts.kind, tables.kind, pairs.kind],
+        [Kind::Parts, Kind::Wavetable, Kind::Polysynth]
+    );
+    let stacks = [parts, tables, pairs].map(|p| p.get("stack.voices"));
+    assert_eq!(stacks, [Some(4.), Some(2.), Some(1.)]);
+    assert_eq!(pairs.get("pair.how"), Some(3.));
+    // The long table stands behind the audio, and is as long as it was.
+    let long = tables.waves[0].as_ref().unwrap();
+    assert_eq!((long.size(), long.cycles()), (1024, 150));
+    assert_eq!(s.waves().len(), 2);
+    let p = s.tracks[5].lane.plugin.as_ref().unwrap();
+    assert!(p.stack == 3 && p.has().moves_notes(7) && !p.approved());
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

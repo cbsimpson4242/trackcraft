@@ -22,6 +22,7 @@ use crate::{
     session::Lane,
 };
 use std::sync::Arc;
+pub mod guests;
 
 /// Voices of a host, with those that are fading out.
 const POOL: usize = MAX_VOICES * 2;
@@ -35,6 +36,8 @@ pub enum Seat {
     Whole(Place),
     /// A setting of the older instruments.
     Tone(Tone),
+    /// A parameter of a hosted instrument, by the plug-in's own number.
+    Plug(u32),
 }
 /// Settings that are about how notes share voices, or about their sum.
 const SHARED: [&str; 14] = [

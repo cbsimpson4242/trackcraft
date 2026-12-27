@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Synthetic plugins for what a studio asks of a host besides a gain: latency
  * that changes, side-chains, further outputs, notes in and out, thousands of
- * parameters, large states, knobs that move by themselves, tails, presets and
- * accidents. Each class does one thing in a way that a test can read from its
+ * parameters, large states, knobs that move by themselves, tails, presets,
+ * parameters that move for single notes, and accidents. Each class does one thing in a way that a test can read from its
  * output. The host contract is checked with a crash. */
 #include "clap_abi.h"
 #include <math.h>
@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum kind { LATE, LISTEN, MULTI, OCTAVE, MANY, BIG, HAND, BREAK, RING, PLACE, MONO, WIDE, MIDI, PRESETS, FLOAT, KINDS };
+enum kind { LATE, LISTEN, MULTI, OCTAVE, MANY, BIG, HAND, BREAK, RING, PLACE, MONO, WIDE, MIDI, PRESETS, FLOAT, CHOIR, KEYED, KINDS };
 static const char *const effect[] = {"audio-effect", NULL}, *const synth[] = {"instrument", NULL}, *const notes[] = {"note-effect", NULL};
 #define CLASS(id, name, features) {{1, 2, 0}, "org.trackcraft.studio." id, name, "TrackCraft", "", "", "", "1", "", features}
 static const clap_plugin_descriptor_t classes[KINDS] = {
@@ -19,12 +19,16 @@ static const clap_plugin_descriptor_t classes[KINDS] = {
     CLASS("many", "Many", effect), CLASS("big", "Big", effect), CLASS("hand", "Hand", effect), CLASS("break", "Break", effect),
     CLASS("ring", "Ring", effect), CLASS("place", "Place", effect), CLASS("mono", "Mono", effect), CLASS("wide", "Wide", effect),
     CLASS("midi", "Midi", synth), CLASS("presets", "Presets", effect), CLASS("float", "Float", effect),
+    CLASS("choir", "Choir", synth), CLASS("keyed", "Keyed", synth),
 };
 /* What the parameters of each class are, but for the one with thousands. */
 struct param { const char *name; double max, normal; uint32_t flags; };
 #define STEPPED 1u
 #define BYPASS (1u << 4)
 #define READONLY (1u << 3)
+#define MOVES (1u << 10)
+#define BY_NOTE (1u << 11)
+#define BY_KEY (1u << 12)
 static const struct param params_of[KINDS][3] = {
     [LATE] = {{"Delay", 4096, 100, STEPPED}},
     [LISTEN] = {{"Amount", 4, 1, 0}},
@@ -40,9 +44,16 @@ static const struct param params_of[KINDS][3] = {
     [MIDI] = {{"Level", 1, 1, 0}},
     [PRESETS] = {{"Level", 4, 1, 0}},
     [FLOAT] = {{"Level", 4, 1, 0}},
+    [CHOIR] = {{"Level", 4, 1, MOVES | BY_NOTE}, {"Step", 4, 0, STEPPED | MOVES | BY_NOTE | BY_KEY}, {"Gain", 4, 1, 0}},
+    [KEYED] = {{"Level", 4, 1, MOVES | BY_KEY}, {"Step", 4, 0, STEPPED}, {"Gain", 4, 1, MOVES}},
 };
 #define THOUSANDS 2000
+/* One note of the two that move parameters for each of them. */
+#define VOICES 32
+#define FADE 480
+struct voice { bool on, held; int32_t id; int16_t channel, key; double velocity, moved[2]; uint32_t left, age; };
 struct studio {
+    struct voice voices[VOICES];
     clap_plugin_t plugin;
     const clap_host_t *host;
     enum kind kind;
@@ -69,7 +80,7 @@ static uint32_t port_count(const clap_plugin_t *p, bool input) {
         case LISTEN: return input ? 2 : 1;
         case MULTI: return input ? 0 : 4;
         case OCTAVE: return 0;
-        case MIDI: return input ? 0 : 1;
+        case MIDI: case CHOIR: case KEYED: return input ? 0 : 1;
         default: return 1;
     }
 }
@@ -230,7 +241,7 @@ static bool activate(const clap_plugin_t *p, double rate, uint32_t lo, uint32_t 
 static void deactivate(const clap_plugin_t *p) { need(self(p)->active && !self(p)->running); self(p)->active = false; }
 static bool start(const clap_plugin_t *p) { on_audio(self(p), true); return self(p)->running = self(p)->active; }
 static void stop(const clap_plugin_t *p) { on_audio(self(p), true); self(p)->running = false; }
-static void reset(const clap_plugin_t *p) { on_audio(self(p), true); memset(self(p)->ring, 0, sizeof self(p)->ring); memset(self(p)->held, 0, sizeof self(p)->held); self(p)->tail_left = 0; }
+static void reset(const clap_plugin_t *p) { on_audio(self(p), true); memset(self(p)->ring, 0, sizeof self(p)->ring); memset(self(p)->held, 0, sizeof self(p)->held); memset(self(p)->voices, 0, sizeof self(p)->voices); self(p)->tail_left = 0; }
 
 static void give(const clap_process_t *d, uint32_t at, uint16_t type, const void *event, uint32_t size) {
     clap_event_header_t *h = (void *)event;
@@ -241,7 +252,7 @@ static void give(const clap_process_t *d, uint32_t at, uint16_t type, const void
 static void turn(struct studio *s, const clap_process_t *d) {
     if (s->values[0] < .5) { s->turned = 0; return; }
     clap_event_param_gesture_t g = {.param_id = 1001};
-    if (!s->turned) give(d, 0, 6, &g, sizeof g);
+    if (!s->turned) give(d, 0, 7, &g, sizeof g);
     if (s->turned < 40) {
         s->values[1] = 2 + s->turned / 10.;
         clap_event_param_value_t v = {.param_id = 1001, .note_id = -1, .port_index = -1, .channel = -1, .key = -1, .value = s->values[1]};
@@ -250,11 +261,75 @@ static void turn(struct studio *s, const clap_process_t *d) {
         v.value = .5;
         give(d, 0, 5, &v, sizeof v);
     }
-    if (s->turned == 40) give(d, 0, 7, &g, sizeof g);
+    if (s->turned == 40) give(d, 0, 8, &g, sizeof g);
     s->turned++;
+}
+/* A voice has fallen silent, and the host may forget its number. */
+static void end(const clap_process_t *d, struct voice *v, uint32_t at) {
+    clap_event_note_t e = {.note_id = v->id, .port_index = 0, .channel = v->channel, .key = v->key};
+    v->on = false;
+    give(d, at, 3, &e, sizeof e);
+}
+/* Whether an event is about a voice. Anything below zero stands for all. */
+static bool about(const struct voice *v, int32_t id, int16_t channel, int16_t key) {
+    return v->on && (id < 0 || id == v->id) && (channel < 0 || channel == v->channel) && (key < 0 || key == v->key);
+}
+static void sing(struct studio *s, const clap_process_t *d, const clap_event_header_t *h) {
+    if (h->type == 0) {
+        const clap_event_note_t *e = (const void *)h;
+        need(h->size == sizeof *e && e->key >= 0 && e->key < 128 && e->channel >= 0 && e->port_index == 0);
+        struct voice *to = NULL;
+        for (int i = 0; i < VOICES; i++) {
+            struct voice *v = &s->voices[i];
+            /* No two that sound share a number. */
+            need(!v->on || e->note_id < 0 || v->id != e->note_id);
+            if (!v->on) { if (!to || to->on) to = v; }
+            else if (!to || (to->on && v->age > to->age)) to = v;
+        }
+        if (to->on) end(d, to, h->time);
+        *to = (struct voice){.on = true, .held = true, .id = e->note_id, .channel = e->channel, .key = e->key, .velocity = e->velocity};
+        return;
+    }
+    if (h->type == 1) {
+        const clap_event_note_t *e = (const void *)h;
+        for (int i = 0; i < VOICES; i++) {
+            struct voice *v = &s->voices[i];
+            if (about(v, e->note_id, e->channel, e->key) && v->held) { v->held = false; v->left = FADE; }
+        }
+        return;
+    }
+    if (h->type == 6) {
+        const clap_event_param_mod_t *e = (const void *)h;
+        need(h->size == sizeof *e && e->param_id >= 1000 && e->param_id < 1002 && isfinite(e->amount));
+        uint32_t i = e->param_id - 1000, flags = params_of[s->kind][i].flags;
+        /* Only what was offered, and only in the way it was offered. */
+        need(flags & MOVES && (e->note_id >= 0 ? flags & BY_NOTE : e->key >= 0 && flags & BY_KEY));
+        for (int k = 0; k < VOICES; k++)
+            if (about(&s->voices[k], e->note_id, e->channel, e->key)) s->voices[k].moved[i] = e->amount;
+    }
+}
+/* The left side adds the levels of all voices, the right side their squares. */
+static void voices_out(struct studio *s, const clap_process_t *d, uint32_t at, float **out) {
+    double sum = 0, squares = 0;
+    for (int i = 0; i < VOICES; i++) {
+        struct voice *v = &s->voices[i];
+        if (!v->on) continue;
+        if (!v->held && !v->left--) { end(d, v, at); continue; }
+        double level = s->values[0] + v->moved[0], step = s->values[1] + v->moved[1];
+        need(level > -1e-9 && level < 4 + 1e-9 && step == floor(step) && step >= 0 && step <= 4);
+        double x = level + 8 * step;
+        sum += v->velocity * x;
+        squares += v->velocity * x * x;
+        v->age++;
+    }
+    out[0][at] = (float)(sum * s->values[2] / 256);
+    out[1][at] = (float)(squares * s->values[2] / 256);
 }
 static void hear(struct studio *s, const clap_process_t *d, const clap_event_header_t *h) {
     if (h->type == 5) { put(s, (const void *)h); return; }
+    if (s->kind == CHOIR || s->kind == KEYED) { sing(s, d, h); return; }
+    /* The others never said that they could do this. */
+    need(h->type != 6);
     if (h->type <= 1) {
         clap_event_note_t e = *(const clap_event_note_t *)h;
         need(h->size == sizeof e && e.key >= 0 && e.key < 128);
@@ -327,6 +402,7 @@ static int32_t process(const clap_plugin_t *p, const clap_process_t *d) {
                         d->audio_outputs[o].data32[c][i] = s->held[60 + o] * (float)v / (float)(c + 1);
                 break;
             case OCTAVE: break;
+            case CHOIR: case KEYED: voices_out(s, d, i, out); break;
             case MANY: {
                 float gain = s->values[0] > .5 ? 1 : 1 + (float)s->values[1999] + (float)s->values[THOUSANDS];
                 for (int c = 0; c < 2; c++) out[c][i] = in[c][i] * gain;
@@ -453,10 +529,18 @@ static void on_timer(const clap_plugin_t *p, uint32_t id) {
 }
 static const clap_plugin_timer_support_t timers = {on_timer};
 
+static bool voice_info(const clap_plugin_t *p, clap_voice_info_t *o) {
+    on_audio(self(p), false);
+    *o = (clap_voice_info_t){VOICES, VOICES, 1};
+    return true;
+}
+static const clap_plugin_voice_info_t voicing = {voice_info};
+
 static const void *extension(const clap_plugin_t *p, const char *id) {
     enum kind k = self(p)->kind;
     if (!strcmp(id, "clap.audio-ports")) return k == OCTAVE ? NULL : &ports;
-    if (!strcmp(id, "clap.note-ports")) return k == MULTI || k == OCTAVE || k == MIDI ? &note_ports : NULL;
+    if (!strcmp(id, "clap.note-ports")) return k == MULTI || k == OCTAVE || k == MIDI || k == CHOIR || k == KEYED ? &note_ports : NULL;
+    if (!strcmp(id, "clap.voice-info")) return k == CHOIR ? &voicing : NULL;
     if (!strcmp(id, "clap.params")) return &params;
     if (!strcmp(id, "clap.state")) return &state;
     if (!strcmp(id, "clap.latency")) return &latency;

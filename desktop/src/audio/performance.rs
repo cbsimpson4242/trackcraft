@@ -940,7 +940,12 @@ impl Source {
                 dst.fill(0.);
                 let midi = self.heard.take(start, end, &self.players);
                 let host = self.host.as_mut().context("Missing instrument host")?;
-                let feed = plugins::Feed { midi, side: &[] };
+                let feed = plugins::Feed {
+                    midi,
+                    lifts: &notes.lifts,
+                    now: (start + shift) as i64,
+                    ..Default::default()
+                };
                 host.process_fed(dst, &notes.events, &notes.touches, feed)?;
                 if let Some(outs) = &mut self.outs {
                     outs.take(host, dst.len() / 2);

@@ -546,7 +546,7 @@ impl Info {
     }
 }
 
-fn plugin_scale(uid: u64, p: &plugins::Param) -> Scale {
+pub(super) fn plugin_scale(uid: u64, p: &plugins::Param) -> Scale {
     Scale::Own(Range {
         min: p.min,
         max: p.max,

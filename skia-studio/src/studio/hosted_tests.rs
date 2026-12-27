@@ -430,6 +430,66 @@ fn instruments_get_tracks_controllers_and_recordings() -> Result<()> {
 }
 
 #[test]
+fn a_plugin_starts_a_stack_of_its_voices() -> Result<()> {
+    let _dir = setup();
+    let mut a = project(&["listen"])?;
+    // Only an instrument has notes to stack.
+    a.hosted.page = 2;
+    a.refresh_tools(900.);
+    for label in ["Stacked voices", "Most voices", "Moved per note"] {
+        assert_eq!(value(&a, label), "—");
+    }
+    assert!(click(&mut a, "Stacked voices", 1).is_err());
+
+    a.now.session.tracks[0] = session::synth(120, vec![(4, 40, 100)], session::Voice::Sine, 0)?;
+    a.plugin_place(Owner::Track(0), plugin("choir"), false)?;
+    a.open_plugins()?;
+    a.hosted.page = 2;
+    a.refresh_tools(900.);
+    assert_eq!(value(&a, "Stacked voices"), "1");
+    assert_eq!(value(&a, "Most voices"), "32 notes x 1");
+    assert_eq!(value(&a, "Moved per note"), "2 settings");
+    click(&mut a, "Stacked voices", 1)?;
+    click(&mut a, "Stacked voices", 1)?;
+    assert_eq!(value(&a, "Stacked voices"), "3");
+    assert_eq!(value(&a, "Most voices"), "10 notes x 3");
+    let stack = |a: &Studio| a.now.session.tracks[0].lane.plugin.as_ref().unwrap().stack;
+    assert_eq!(stack(&a), 3);
+    for _ in 0..20 {
+        click(&mut a, "Stacked voices", 1)?;
+    }
+    assert_eq!(
+        (stack(&a), value(&a, "Most voices")),
+        (16, "2 notes x 16".into())
+    );
+    for _ in 0..20 {
+        click(&mut a, "Stacked voices", -1)?;
+    }
+    assert_eq!(
+        (stack(&a), value(&a, "Most voices")),
+        (0, "32 notes x 1".into())
+    );
+    click(&mut a, "Most voices", 1)?;
+    assert!(a.status.contains("32 voices"), "{}", a.status);
+    click(&mut a, "Moved per note", 1)?;
+    assert!(
+        a.status.starts_with("Modulators move these"),
+        "{}",
+        a.status
+    );
+
+    // The keyed one knows notes by their key alone, so none can be stacked.
+    a.plugin_place(Owner::Track(0), plugin("keyed"), false)?;
+    a.open_plugins()?;
+    a.hosted.page = 2;
+    a.refresh_tools(900.);
+    assert_eq!(value(&a, "Stacked voices"), "—");
+    assert_eq!(value(&a, "Moved per note"), "1 setting");
+    assert!(click(&mut a, "Stacked voices", 1).is_err());
+    Ok(())
+}
+
+#[test]
 fn a_save_takes_along_what_plugins_have_not_told_yet() -> Result<()> {
     let dir = setup();
     let mut a = project(&["big"])?;
