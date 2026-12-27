@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Note effect, operator and groove pages of the MIDI tools. The first control
 //! of every page chooses the next one.
+use super::browser::slots::{self, Shelf};
 use super::*;
 use crate::{
     bridge::Tool,
@@ -92,7 +93,7 @@ const GROUPS: [&str; LONG / 4] = [
 fn library() -> Result<PathBuf> {
     Ok(home()?.join("Music/TrackCraft/Skia/NoteEffects"))
 }
-fn slot_path(dir: &Path, slot: usize) -> PathBuf {
+pub(in crate::studio) fn slot_path(dir: &Path, slot: usize) -> PathBuf {
     dir.join(format!("Notes-{:02}.json", slot + 1))
 }
 fn store(dir: &Path, slot: usize, chain: &Chain) -> Result<()> {
@@ -110,7 +111,7 @@ fn store(dir: &Path, slot: usize, chain: &Chain) -> Result<()> {
         Ok(f.write_all(&data)?)
     })
 }
-fn recall(dir: &Path, slot: usize) -> Result<Chain> {
+pub(in crate::studio) fn recall(dir: &Path, slot: usize) -> Result<Chain> {
     use std::io::Read;
     let path = slot_path(dir, slot);
     ensure!(path.is_file(), "Slot {} is empty", slot + 1);
@@ -543,7 +544,10 @@ impl Studio {
             }
             Page::Library => {
                 let slot = e.slot % SLOTS;
-                let used = library().is_ok_and(|d| slot_path(&d, slot).exists());
+                let used = match self.slots_on() {
+                    true => self.slot_used(Shelf::Notes, slot),
+                    false => library().is_ok_and(|d| slot_path(&d, slot).exists()),
+                };
                 let mut out = vec![
                     turn,
                     tool("Note effects", "Copy effects", "", e.copied.is_some()),
@@ -834,6 +838,19 @@ impl Studio {
             Some(Kind::ChordFit) if i == 9 => return self.fx_source(shown, d),
             _ => {}
         }
+        // What is new here begins as the user wants it to.
+        let chosen = chain
+            .0
+            .get(self.midi.fx.device.min(chain.0.len().saturating_sub(1)));
+        let next = match (i, chosen) {
+            (2, Some(device)) => {
+                let all = Kind::ALL;
+                let k = all.iter().position(|k| *k == device.kind).unwrap_or(0);
+                all[cycle(k, all.len(), d)]
+            }
+            _ => Kind::Arpeggiator,
+        };
+        let next = self.fresh_notes(next).unwrap_or_else(|| Device::new(next));
         let e = &mut self.midi.fx;
         let at = e.device.min(chain.0.len().saturating_sub(1));
         if i == 4 && d > 0 {
@@ -842,7 +859,7 @@ impl Studio {
                 chain.0.len() < MAX_DEVICES,
                 "A track holds up to {MAX_DEVICES} effects"
             );
-            chain.0.insert(at, Device::new(Kind::Arpeggiator));
+            chain.0.insert(at, next);
             (e.device, e.bank) = (at, 0);
             return self.fx_apply("Effect added after this one. Choose its type", chain);
         }
@@ -855,13 +872,11 @@ impl Studio {
                 return Ok(());
             }
             2 => {
-                let all = Kind::ALL;
-                let k = all.iter().position(|k| *k == device.kind).unwrap_or(0);
                 // It stays the home of its modulators.
                 *device = Device {
                     id: device.id,
                     on: device.on,
-                    ..Device::new(all[cycle(k, all.len(), d)])
+                    ..next
                 };
                 e.bank = 0;
                 device.kind.name().to_string()
@@ -1065,11 +1080,21 @@ impl Studio {
         Ok(())
     }
     fn fx_library(&mut self, i: usize, d: i32, dir: &Path) -> Result<()> {
+        let on = self.slots_on();
+        self.midi.fx.slot %= SLOTS;
+        let slot = self.midi.fx.slot;
+        let mine = match i {
+            14 if on => Some(self.slot_load(Shelf::Notes, slot)?.notes),
+            _ => None,
+        };
         let e = &mut self.midi.fx;
-        e.slot %= SLOTS;
         let (status, mut chain) = match i {
             12 => {
                 e.slot = cycle(e.slot, SLOTS, d);
+                return Ok(());
+            }
+            15 if on => {
+                self.midi.fx.slot = self.slot_next(Shelf::Notes, slot)?;
                 return Ok(());
             }
             15 => {
@@ -1085,6 +1110,16 @@ impl Studio {
                     ensure!(!chain.is_empty(), "Add a note effect first");
                     self.midi.fx.copied = Some(chain);
                     self.status = "Copied. Select another track to paste".into();
+                } else if on {
+                    ensure!(!chain.is_empty(), "Add a note effect first");
+                    let name = match &chain.0[..] {
+                        [one] => one.kind.name().to_string(),
+                        _ => format!(
+                            "{} note effects",
+                            self.owner_name(Owner::Track(self.now.track))
+                        ),
+                    };
+                    self.slot_save(Shelf::Notes, slot, &name, &slots::of_notes(chain))?;
                 } else {
                     store(dir, self.midi.fx.slot, &chain)?;
                     self.status = "Saved in ~/Music/TrackCraft/Skia/NoteEffects".into();
@@ -1096,7 +1131,13 @@ impl Studio {
                 ("Effects pasted".into(), chain)
             }
             3 => ("Effects cleared".into(), Chain::default()),
-            14 => ("Effects loaded".into(), recall(dir, e.slot)?),
+            14 => (
+                "Effects loaded".into(),
+                match mine {
+                    Some(chain) => chain,
+                    None => recall(dir, e.slot)?,
+                },
+            ),
             _ => {
                 // The later ones come after the slots.
                 let i = if i < 12 { i - 4 } else { i - 16 + FIRST };

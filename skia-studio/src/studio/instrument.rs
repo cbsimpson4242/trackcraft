@@ -2,7 +2,9 @@
 //! Pages for the selected track's instrument, reached from F4 or with
 //! Shift+F4. The first control of every page chooses the next one. Settings
 //! come from the instrument's own list, so a new one needs no code here.
+use super::browser::slots::{self, Shelf};
 use super::*;
+use crate::session::preset::rack::Voice;
 use crate::{
     audio::{
         automation::Place,
@@ -196,7 +198,7 @@ fn sounds() -> Result<PathBuf> {
     Ok(home()?.join("Music/TrackCraft/Skia/Instruments"))
 }
 /// Settings alone, or a small project when the sound has samples.
-fn slot_paths(dir: &Path, slot: usize) -> [PathBuf; 2] {
+pub(in crate::studio) fn slot_paths(dir: &Path, slot: usize) -> [PathBuf; 2] {
     ["json", "tcs"].map(|ext| dir.join(format!("Instrument-{:02}.{ext}", slot + 1)))
 }
 fn used(dir: &Path, slot: usize) -> bool {
@@ -224,15 +226,20 @@ fn store(dir: &Path, slot: usize, patch: &Patch, bank: &Bank) -> Result<()> {
     s.tracks.push(t);
     s.save(&project, false)
 }
-fn recall(dir: &Path, slot: usize) -> Result<(Patch, Bank)> {
-    use std::io::Read;
-    let [plain, project] = slot_paths(dir, slot);
+pub(in crate::studio) fn recall(dir: &Path, slot: usize) -> Result<(Patch, Bank)> {
+    let [_, project] = slot_paths(dir, slot);
     if project.is_file() {
         let mut s = Session::open(&project)?;
         let t = s.tracks.pop().context("This slot holds no instrument")?;
         let patch = t.lane.sequence.and_then(|s| s.patch);
         return Ok((*patch.context("This slot holds no instrument")?, t.bank));
     }
+    Ok((recall_plain(dir, slot)?, vec![]))
+}
+/// One without samples.
+pub(in crate::studio) fn recall_plain(dir: &Path, slot: usize) -> Result<Patch> {
+    use std::io::Read;
+    let [plain, _] = slot_paths(dir, slot);
     ensure!(plain.is_file(), "Slot {} is empty", slot + 1);
     let mut data = vec![];
     // Bounded, as the file may have been replaced since it was saved.
@@ -241,7 +248,7 @@ fn recall(dir: &Path, slot: usize) -> Result<(Patch, Bank)> {
         .read_to_end(&mut data)?;
     let patch: Patch = serde_json::from_slice(&data)?;
     ensure!(patch.fits(&[]), "The samples of this sound are missing");
-    Ok((patch, vec![]))
+    Ok(patch)
 }
 fn audio_file(p: &Path) -> bool {
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or_default();
@@ -584,7 +591,10 @@ impl Studio {
                     out.push(tool(card, &f.name, if on { "Loaded" } else { "Load" }, on));
                 }
                 let slot = self.midi.inst.slot % SLOTS;
-                let taken = sounds().is_ok_and(|d| used(&d, slot));
+                let taken = match self.slots_on() {
+                    true => self.slot_used(Shelf::Instrument, slot),
+                    false => sounds().is_ok_and(|d| used(&d, slot)),
+                };
                 let state = if taken { "In use" } else { "Empty" };
                 out.push(tool("Your sounds", "Slot", slot + 1, false));
                 out.push(tool("Your sounds", "Save", state, false));
@@ -707,12 +717,20 @@ impl Studio {
             }
             _ => None,
         };
+        let mine = kind
+            .filter(|_| old.is_none())
+            .and_then(|k| self.fresh_voice(k));
         let name = kind.map_or(format!("{instrument:?}"), |k| k.name().into());
         self.inst_edit(&name, |seq, bank| {
             seq.instrument = instrument;
             seq.patch = None;
             bank.clear();
             let Some(kind) = kind else { return Ok(()) };
+            if let Some((patch, own)) = mine {
+                seq.play_with(patch);
+                *bank = own;
+                return Ok(());
+            }
             let mut patch = factory(kind).swap_remove(0);
             if let Some((media, s)) = old {
                 let mut zone = Zone::new("Sample".into(), 0, media.frames, s.root);
@@ -1082,12 +1100,26 @@ impl Studio {
             0 => self.midi.inst.slot = cycle(slot, SLOTS, d),
             4 if patch.kind == Kind::Sampler => return self.sampler_save(),
             5 if patch.kind == Kind::Sampler => return self.sampler_program(d),
+            1 if self.slots_on() => {
+                let name = match patch.name.as_str() {
+                    "" => patch.kind.name().to_string(),
+                    name => name.into(),
+                };
+                let content = slots::of_voice(patch, bank);
+                self.slot_save(Shelf::Instrument, slot, &name, &content)?;
+            }
             1 => {
                 store(dir, slot, &patch, &bank)?;
                 self.status = "Saved in ~/Music/TrackCraft/Skia/Instruments".into();
             }
             2 => {
-                let (mut patch, own) = recall(dir, slot)?;
+                let (mut patch, own) = match self.slots_on() {
+                    true => match self.slot_load(Shelf::Instrument, slot)?.voice {
+                        Some(Voice::Collected(p, bank)) => (*p, bank),
+                        _ => anyhow::bail!("Slot {} holds no instrument", slot + 1),
+                    },
+                    false => recall(dir, slot)?,
+                };
                 self.midi.inst.last = None;
                 if patch.name.is_empty() {
                     patch.name = format!("Slot {}", slot + 1);
@@ -1099,6 +1131,9 @@ impl Studio {
                 })?;
                 let pages = Page::all(self.inst().context("Control changed")?.patch.kind);
                 self.midi.inst.page = pages.len() - 1;
+            }
+            _ if self.slots_on() => {
+                self.midi.inst.slot = self.slot_next(Shelf::Instrument, slot)?;
             }
             _ => {
                 self.midi.inst.slot = (0..SLOTS)
@@ -1175,7 +1210,7 @@ impl Studio {
         self.status = "Loading samples…".into();
         Ok(true)
     }
-    fn inst_kind(&self) -> Option<Kind> {
+    pub(in crate::studio) fn inst_kind(&self) -> Option<Kind> {
         let t = self.now.session.tracks.get(self.now.track)?;
         t.lane.sequence.as_ref()?.patch.as_ref().map(|p| p.kind)
     }

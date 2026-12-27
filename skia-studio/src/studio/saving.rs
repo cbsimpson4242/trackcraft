@@ -204,7 +204,7 @@ impl Studio {
             expect,
             purpose,
         } = next;
-        let (s, id) = (self.now.session.clone(), self.now.id);
+        let (s, id) = (self.truth().clone(), self.now.id);
         if purpose == Purpose::Copy {
             self.job = Some(std::thread::spawn(move || {
                 s.save(&path, false)?;

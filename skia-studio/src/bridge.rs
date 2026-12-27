@@ -2,7 +2,7 @@
 use crate::{
     session::{interchange::Fate, Session},
     studio::{
-        arrange, clip,
+        arrange, browser, clip,
         commands::Desk,
         controls::Sheet,
         device, envelope, help, inspector, launch, layout, mixer, modulation, patch, piano,
@@ -61,6 +61,8 @@ pub enum Action {
     Resize,
     New,
     Browse,
+    /// The browser, as a panel or a window.
+    Library(browser::Part),
     Focus(i32),
     Activate(i32),
     Play,

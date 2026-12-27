@@ -21,6 +21,8 @@ use std::borrow::Cow;
 
 #[path = "workspace/clip.rs"]
 mod audio;
+#[path = "workspace/browser.rs"]
+pub mod browser;
 #[path = "workspace/curve.rs"]
 mod curve;
 #[path = "workspace/device.rs"]
@@ -109,25 +111,28 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let whole = h;
     let h = h - if v.piano.panel { PIANO } else { 0. };
     let left = v.layout.left();
+    // The browser takes its room at the right of the work.
+    let side = v.studio.browser_width();
     if v.layout.mixing() {
         let row = if v.studio.sway_strip() { STRIP } else { 0. };
         let (x, first) = (left + 1., d.hits.len());
-        mixer::draw(d, v, x, TOP, w - x, h - FOOT - TOP - row);
+        mixer::draw(d, v, x, TOP, w - x - side, h - FOOT - TOP - row);
         if row > 0. {
             modulation::page_marks(d, v, first);
-            modulation::strip(d, v, x, w - x, h - FOOT - row);
+            modulation::strip(d, v, x, w - x - side, h - FOOT - row);
         }
         inspector::draw(d, v, TOP, h - FOOT - TOP);
     } else {
         let split = h - FOOT - dock(h, v.dock_height, v.layout.least());
         // The patch canvas may take the whole window.
         if split > TOP {
-            rows::arrangement(d, v, left + 1., TOP, w - left - 1., split - TOP);
+            rows::arrangement(d, v, left + 1., TOP, w - left - 1. - side, split - TOP);
             inspector::draw(d, v, TOP, split - TOP);
         }
         lower(d, v, w, split + GRIP, h - FOOT - split - GRIP);
         divider(d, v, w, split);
     }
+    browser::panel(d, v, w);
     tabs::draw(d, v, w);
     below(d, PROJECTS, |d| header(d, v, w));
     if v.piano.panel {
@@ -135,6 +140,8 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     }
     let h = whole;
     footer(d, v, w, h - FOOT);
+    browser::over(d, v, w, h);
+    // The help explains what lies below it, also the window of the browser.
     help::draw(d, v, w, h);
     entry::draw(d, v, w, h);
     palette::draw(d, v, w, h);
@@ -1810,9 +1817,13 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
     let wide = |n: usize| ((w - 24. - 10. * (n as f32 - 1.)) / n as f32).min(360.);
     let rows = |c: &[Vec<(usize, &Tool)>]| c.iter().map(Vec::len).sum::<usize>();
     let most = columns.iter().map(|c| rows(c)).max().unwrap_or(0);
+    // What is left for a row below so many headings.
+    let share = |cards: usize, rows: usize| (h - 6. - 42. * cards as f32) / rows as f32;
     while columns.len() > MANY && wide(columns.len()) < least {
         let both = |i: &usize| rows(&columns[*i]) + rows(&columns[*i + 1]);
-        let pairs = (0..columns.len() - 1).filter(|i| both(i) <= most);
+        let cards = |i: &usize| columns[*i].len() + columns[*i + 1].len();
+        let fits = |i: &usize| both(i) <= most || share(cards(i), both(i)) >= LOW;
+        let pairs = (0..columns.len() - 1).filter(fits);
         let Some(i) = pairs.min_by_key(both) else {
             break;
         };
@@ -1823,8 +1834,7 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
     let (y, (mut row, mut tall)) = (y + 8., row_height(v, h));
     for c in columns.iter().filter(|c| c.len() > 1) {
         // A heading and a gap more for every card below the first.
-        let heads = 42. * c.len() as f32 - 10.;
-        row = row.min((h - 16. - heads) / rows(c) as f32);
+        row = row.min(share(c.len(), rows(c)));
     }
     for c in columns.iter().filter(|c| c.len() > 1) {
         let heads = 42. * c.len() as f32 - 10.;
@@ -1851,6 +1861,11 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
 /// than so many cards stays as it is.
 const NARROW: f32 = 200.;
 const MANY: usize = 6;
+/// The lowest row that can still be read and hit, with the gap below it.
+const LOW: f32 = 23.;
+/// What the settings need above the usual height, so that short cards can
+/// share a column.
+pub const SETTINGS: f32 = 40.;
 #[allow(clippy::too_many_arguments)]
 fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f32, h: f32) {
     let a = Action::Tool(i);
@@ -2296,6 +2311,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Wave(part) => audio::describe(v, part),
         Action::Strip(part) => mixer::spoken(v, part),
         Action::Overlay(_) => String::new(),
+        Action::Library(part) => browser::describe(part),
         a => hint(a).into(),
     }
 }

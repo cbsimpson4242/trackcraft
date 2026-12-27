@@ -339,7 +339,10 @@ impl Studio {
         let Some(h) = self.help_spot() else {
             return right;
         };
-        let (at_right, at_left) = (h.x + h.w > whole - wide, h.x < wide);
+        // At the right it goes beside the browser.
+        let edge = whole - self.browser_width();
+        let at_right = h.x < edge && h.x + h.w > edge - wide;
+        let at_left = h.x < wide;
         match (at_right, at_left) {
             (true, false) => false,
             (false, true) => true,

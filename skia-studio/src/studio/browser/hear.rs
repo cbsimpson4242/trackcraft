@@ -1,0 +1,441 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Letting a result be heard before it is chosen. The project is not touched:
+//! what sounds is a small session that a thread makes for it. It leaves the
+//! program through the port in `audio/preview.rs` and nowhere else.
+use super::*;
+use crate::audio::{
+    automation::Owner,
+    instruments,
+    preview::{Booth, Phase, Show},
+};
+use session::{
+    folders,
+    preset::{
+        content::{base, ClipSound, Content, Spot, TrackSound},
+        rack::{Put, Rack, Voice, Which},
+    },
+    Note, STEP,
+};
+
+/// Longest preview.
+const MOST: u64 = RATE as u64 * 60;
+/// Bars of a clip that are played with devices.
+const BARS: u64 = 4;
+/// What rings on after the last note.
+const TAIL: u64 = RATE as u64 * 2;
+/// An output of its own is given back after so long.
+const IDLE: Duration = Duration::from_secs(8);
+
+#[derive(Default)]
+pub struct Hearing {
+    booth: Option<Booth>,
+    /// It sounds in the output of the song.
+    in_song: bool,
+    name: String,
+    phase: Phase,
+    since: Option<Instant>,
+    /// Tests have no output, and look at what would be heard.
+    #[cfg(test)]
+    pub made: Option<Result<Show>>,
+}
+impl Hearing {
+    pub(in crate::studio) fn active(&self) -> bool {
+        matches!(self.phase, Phase::Preparing | Phase::Sounding)
+    }
+}
+
+/// What a preview is made from. A thread has it to itself.
+pub(super) struct Stage {
+    song: Session,
+    track: usize,
+    /// Where the song is.
+    at: u64,
+    fit: bool,
+}
+impl Stage {
+    /// An empty song in the tempo that is there now.
+    fn bare(&self) -> Session {
+        let now = self.song.section(self.at);
+        Session {
+            bpm: now.bpm,
+            meter: now.meter,
+            ..Session::default()
+        }
+    }
+    /// The chosen track with one of its clips, away from the song.
+    fn own(&self) -> Result<Option<(Session, u64)>> {
+        let Some(t) = self.song.tracks.get(self.track) else {
+            return Ok(None);
+        };
+        let clips = t.lane.clips.iter().filter(|c| !c.is_blank() && !c.silent);
+        // The one that plays now, or else the nearest.
+        let away = |c: &&session::Clip| match c.start <= self.at && self.at < c.end() {
+            true => 0,
+            false => c.start.abs_diff(self.at).min(c.end().abs_diff(self.at)) + 1,
+        };
+        let Some(clip) = clips.min_by_key(away) else {
+            return Ok(None);
+        };
+        let mut s = self.bare();
+        let mut sound = TrackSound::of(&self.song, self.track)?;
+        (sound.lane.mute, sound.lane.solo) = (false, false);
+        let top = folders::Place {
+            folder: 0,
+            index: 0,
+        };
+        s.put_track(&sound, top)?;
+        let part = ClipSound::of(&self.song, self.track, clip)?;
+        let bar = beat(&s) * u64::from(s.meter.max(1)) * BARS;
+        let (track, at, _) = s.put_clip(&part, Spot::Song(Some(0), 0))?;
+        ensure!(track == 0, "This track cannot be heard alone");
+        let len = at.map_or(0, |at| s.tracks[0].lane.clips[at].len);
+        Ok(Some((s, len.min(bar))))
+    }
+    /// A few notes for whatever has none.
+    fn phrase(&self, rack: Rack, bass: bool) -> Result<(Session, u64)> {
+        let mut s = self.bare();
+        let mut sound = TrackSound::with("Preview", rack);
+        sound.keys = true;
+        sound.lane.volume = 0.7;
+        let top = folders::Place {
+            folder: 0,
+            index: 0,
+        };
+        s.put_track(&sound, top)?;
+        let t = &mut s.tracks[0];
+        let seq = t.sequence()?;
+        let note = |step: u32, key: u8, len: u32, velocity: u8| Note {
+            tick: step * STEP,
+            key,
+            len: len * STEP,
+            velocity,
+            expression: Default::default(),
+            ops: Default::default(),
+        };
+        let notes: Vec<Note> = match seq.percussive() {
+            true => {
+                let first = base(&seq);
+                let beat = [
+                    (0, 0),
+                    (4, 1),
+                    (8, 0),
+                    (12, 1),
+                    (2, 2),
+                    (6, 2),
+                    (10, 2),
+                    (14, 3),
+                ];
+                let more = [
+                    (16, 0),
+                    (18, 4),
+                    (20, 1),
+                    (22, 5),
+                    (24, 6),
+                    (26, 7),
+                    (28, 1),
+                ];
+                let all = beat.into_iter().chain(more);
+                all.map(|(step, pad)| note(step, first + pad, 1, 100))
+                    .collect()
+            }
+            false => {
+                let low = if bass { 36 } else { 60 };
+                let line = [
+                    (0, 0),
+                    (2, 3),
+                    (4, 7),
+                    (6, 12),
+                    (8, 10),
+                    (10, 7),
+                    (12, 3),
+                    (14, 7),
+                ];
+                let line = line
+                    .into_iter()
+                    .map(|(step, up)| note(step, low + up, 2, 92));
+                let chord = if bass { vec![0] } else { vec![0, 3, 7, 12] };
+                let chord = chord.into_iter().map(|up| note(16, low + up, 12, 86));
+                line.chain(chord).collect()
+            }
+        };
+        let len = session::Sequence::new(s.bpm, 2).frames();
+        let clip = s.tracks[0].append_notes(notes, len)?;
+        s.tracks[0].lane.clips = vec![clip];
+        Ok((s, len))
+    }
+    /// The same strike four times, louder and softer.
+    fn strikes(&self, rack: Rack) -> Result<(Session, u64)> {
+        let (mut s, len) = self.phrase(rack, false)?;
+        let t = &mut s.tracks[0];
+        let first = base(&t.sequence()?);
+        let hit = |(k, velocity): (usize, u8)| Note {
+            tick: k as u32 * 4 * STEP,
+            key: first,
+            len: STEP,
+            velocity,
+            expression: Default::default(),
+            ops: Default::default(),
+        };
+        let notes = [110, 70, 100, 120].into_iter().enumerate().map(hit);
+        let clip = t.append_notes(notes.collect(), len)?;
+        t.lane.clips = vec![clip];
+        Ok((s, len))
+    }
+    fn show(mut s: Session, from: u64, frames: u64) -> Show {
+        // Nothing outside the program plays along.
+        for t in &mut s.tracks {
+            t.lane.midi.output = None;
+        }
+        Show {
+            session: s,
+            from,
+            frames: frames.min(MOST),
+        }
+    }
+    /// Devices as they would sound on the chosen track, or with a few notes.
+    fn devices(&self, kind: Kind, rack: &Rack, bass: bool) -> Result<Show> {
+        let plays = rack.voice.is_some() || rack.plugin.as_ref().is_some_and(|p| p.0.instrument());
+        if let (Kind::Drum, Some((kit, bank))) = (kind, &rack.pad) {
+            let rack = Rack {
+                voice: Some(Voice::Collected(kit.clone(), bank.clone())),
+                ..Rack::default()
+            };
+            let (s, len) = self.strikes(rack)?;
+            return Ok(Self::show(s, 0, len));
+        }
+        let kit = matches!(kind, Kind::Kit);
+        let own = match kit {
+            // Another kit has its own sounds on the same keys.
+            true if !self.drums() => None,
+            _ => self.own()?.filter(|(s, _)| {
+                !rack.wants_notes() || s.tracks.first().is_some_and(|t| t.takes_notes())
+            }),
+        };
+        let (s, len) = match own {
+            Some((mut s, len)) => {
+                let put = match plays && rack.count() == 1 {
+                    true => Put::Instead {
+                        old: Which::Voice,
+                        keep: false,
+                    },
+                    false => Put::After(None),
+                };
+                s.put_rack(Owner::Track(0), rack, put)?;
+                (s, len)
+            }
+            None => self.phrase(rack.clone(), bass)?,
+        };
+        Ok(Self::show(s, 0, len + TAIL))
+    }
+    fn drums(&self) -> bool {
+        let t = self.song.tracks.get(self.track);
+        t.is_some_and(|t| t.takes_notes() && t.sequence().is_ok_and(|s| s.percussive()))
+    }
+    /// Read a result and make something to hear of it.
+    pub(in crate::studio) fn make(&self, item: &Item) -> Result<Show> {
+        let bass = item.about.category == "Bass";
+        let content = match &item.origin {
+            Origin::Factory(thing) => thing.content()?,
+            Origin::Offered(..) => anyhow::bail!("Its plug-in has to play this. Enter loads it"),
+            Origin::File(path) if item.what == What::Sample => {
+                let timed = self.fit.then(|| (take::frame_of(&self.song), self.at));
+                let mut s = self.bare();
+                let part = take::sample(item, path, timed)?;
+                let (track, clip, _) = s.put_clip(&part, Spot::Song(None, 0))?;
+                let len = s.tracks[track].lane.clips[clip.unwrap_or(0)].len;
+                return Ok(Self::show(s, 0, len));
+            }
+            Origin::File(path) => {
+                ensure!(item.describes_itself(), "Enter loads this");
+                let (mut c, _) = Preset::read(path)?.content()?;
+                if let Some(rack) = c.rack_mut().filter(|r| !r.plugins().is_empty()) {
+                    let (trusted, there) = preset::installed();
+                    rack.locate(&trusted, &there);
+                }
+                c
+            }
+        };
+        match content {
+            Content::Rack(kind, rack) => {
+                if kind == Kind::Modulator {
+                    anyhow::bail!("A modulator is heard once it moves something. Enter adds it");
+                }
+                self.devices(kind, &rack, bass)
+            }
+            Content::Track(t) => {
+                let mut rack = t.rack.clone();
+                rack.modulation = Default::default();
+                self.devices(Kind::Chain, &rack, bass)
+            }
+            Content::Clip(c) => {
+                let mut s = self.bare();
+                let (track, clip, _) = s.put_clip(&c, Spot::Song(None, 0))?;
+                let len = s.tracks[track].lane.clips[clip.unwrap_or(0)].len;
+                Ok(Self::show(s, 0, len + TAIL / 4))
+            }
+            Content::Pattern(p) => {
+                use session::library::factory::Thing;
+                let own = self.drums().then(|| self.own()).transpose()?.flatten();
+                let mut s = match own {
+                    Some((s, _)) => s,
+                    None => {
+                        let kit = Thing::Instrument(instruments::Kind::Drums, Some(0)).content()?;
+                        let kit = kit.rack().context("No drum kit")?.clone();
+                        self.phrase(kit, false)?.0
+                    }
+                };
+                let clip = s.pattern_clip(&p, 0, "Preview")?;
+                let len = clip.len;
+                s.tracks[0].lane.clips = vec![clip];
+                Ok(Self::show(s, 0, len + TAIL / 4))
+            }
+            Content::Curve(_) => {
+                anyhow::bail!("A curve is heard once it moves something. Enter draws it")
+            }
+        }
+    }
+}
+fn beat(s: &Session) -> u64 {
+    RATE as u64 * 60 / u64::from(s.bpm.max(1))
+}
+
+impl Studio {
+    fn stage(&self) -> Stage {
+        Stage {
+            song: self.now.session.clone(),
+            track: self.now.track,
+            at: self.cursor,
+            fit: self.prefs.set.browser.fit,
+        }
+    }
+    pub(in crate::studio) fn hear_item(&mut self, item: Arc<Item>) -> Result<()> {
+        self.browser.heard = Some(item.id.clone());
+        let silent = match item.what {
+            What::Midi | What::Project => Some("Enter opens this file"),
+            What::Plugin => Some("Enter adds this plug-in"),
+            _ => None,
+        };
+        if let Some(why) = item.trouble.as_deref().or(silent) {
+            self.hear_stop();
+            self.status = format!("{}   •   {why}", item.about.name);
+            return Ok(());
+        }
+        let (stage, name) = (self.stage(), item.about.name.clone());
+        self.hear(name, move || stage.make(&item))
+    }
+    /// The track that a device is being tried on. A bus is heard with a few
+    /// notes.
+    pub(in crate::studio) fn hear_track(&mut self, owner: Owner) -> Result<()> {
+        let (mut stage, name) = (self.stage(), self.owner_name(owner));
+        let rack = match owner.host() {
+            Owner::Track(i) | Owner::Clip(i, _) => {
+                stage.track = i;
+                self.now.session.rack(Owner::Track(i), Which::All)?
+            }
+            Owner::Bus(_) => self.now.session.rack(owner, Which::All)?,
+        };
+        let bus = matches!(owner, Owner::Bus(_));
+        self.hear(name, move || {
+            let own = if bus { None } else { stage.own()? };
+            let (s, len) = match own {
+                Some(own) => own,
+                None => stage.phrase(rack, false)?,
+            };
+            Ok(Stage::show(s, 0, len + TAIL))
+        })
+    }
+    fn hear(
+        &mut self,
+        name: String,
+        make: impl FnOnce() -> Result<Show> + Send + 'static,
+    ) -> Result<()> {
+        self.hear_stop();
+        let level = f32::from(self.prefs.set.browser.level) / 100.;
+        let h = &mut self.browser.hear;
+        h.name = name;
+        h.since = None;
+        if let Some(p) = &mut self.play {
+            h.in_song = true;
+            let clock = p.clock();
+            p.preview.level(level);
+            p.preview.hear(make, Some(clock));
+            h.phase = Phase::Preparing;
+            return Ok(());
+        }
+        h.in_song = false;
+        #[cfg(test)]
+        {
+            h.made = Some(make());
+            Ok(())
+        }
+        #[cfg(not(test))]
+        {
+            if h.booth.is_none() {
+                let booth = Booth::open(&self.panel.io);
+                h.booth = Some(booth.context("Check the audio output")?);
+            }
+            let booth = h.booth.as_mut().context("Check the audio output")?;
+            booth.level(level);
+            booth.hear(make, None);
+            h.phase = Phase::Preparing;
+            Ok(())
+        }
+    }
+    fn booth(&mut self) -> Option<&mut Booth> {
+        match self.browser.hear.in_song {
+            true => self.play.as_mut().map(|p| &mut p.preview),
+            false => self.browser.hear.booth.as_mut(),
+        }
+    }
+    pub(in crate::studio) fn hear_stop(&mut self) {
+        if let Some(b) = self.booth() {
+            b.stop();
+        }
+        self.browser.hear.phase = Phase::Idle;
+    }
+    pub(in crate::studio) fn hear_level(&mut self) {
+        let level = f32::from(self.prefs.set.browser.level) / 100.;
+        if let Some(b) = self.booth() {
+            b.level(level);
+        }
+    }
+    pub(in crate::studio) fn hear_toggle(&mut self) -> Result<()> {
+        if self.browser.hear.active() {
+            self.hear_stop();
+            self.status = "Preview stopped".into();
+            return Ok(());
+        }
+        if let (true, Some(goal)) = (self.trial_on(), &self.browser.goal) {
+            return self.hear_track(goal.owner);
+        }
+        let item = self
+            .browser
+            .item()
+            .context("Choose a result first")?
+            .clone();
+        self.hear_item(item)
+    }
+    /// What sounds now, and for how many seconds.
+    pub fn hearing(&self) -> Option<(&str, f64)> {
+        let h = &self.browser.hear;
+        let booth = match h.in_song {
+            true => self.play.as_ref().map(|p| &p.preview),
+            false => h.booth.as_ref(),
+        };
+        let heard = booth.map_or(0., Booth::heard);
+        h.active().then_some((h.name.as_str(), heard))
+    }
+    pub(in crate::studio) fn hear_tick(&mut self) {
+        let phase = self.booth().map_or(Phase::Idle, |b| b.phase());
+        let h = &mut self.browser.hear;
+        if let (Phase::Failed(why), false) = (&phase, h.phase == phase) {
+            self.status = format!("{}   •   {why}", h.name);
+        }
+        h.phase = phase;
+        if h.active() || h.booth.is_none() {
+            h.since = None;
+        } else if h.since.get_or_insert_with(Instant::now).elapsed() > IDLE {
+            h.booth = None;
+        }
+    }
+}

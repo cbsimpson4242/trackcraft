@@ -68,6 +68,9 @@ impl Output {
             assert!(Instant::now() < deadline, "the queue never filled");
             thread::yield_now();
         }
+        if let Some(guest) = &self.0.guest {
+            guest.waits(frames);
+        }
     }
     /// One callback with both channels, whatever is there.
     pub fn frames(&mut self, frames: usize) -> Vec<Frame> {

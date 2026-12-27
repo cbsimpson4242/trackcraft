@@ -1,0 +1,1062 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Putting a result to use: on a track, in place of a device, in a clip slot,
+//! at a time in the song or on a track of its own. Files are read by a thread.
+//! While the window is open for a device, a result sits in its place for a
+//! try, and cancelling puts back what was there.
+use super::*;
+use crate::audio::{
+    automation::{self as auto, Owner},
+    instruments,
+    modulation::Home,
+    plugins::{self, Plugin},
+};
+use session::{
+    elastic,
+    folders::{self, Row},
+    library::{book::Offer, factory},
+    preset::{
+        content::{ClipSound, Content, Matter, Spot, TrackSound},
+        rack::{Done, Put, Rack, Voice, Which},
+    },
+};
+
+/// The device that a result will take the place of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Goal {
+    pub owner: Owner,
+    pub which: Which,
+    /// What can be there.
+    pub fits: Vec<Kind>,
+    /// What it is called, and what it is on.
+    pub name: String,
+    pub place: String,
+}
+impl Goal {
+    pub(in crate::studio) fn narrow(&self, f: &mut Filter) {
+        f.fits = self.fits.clone();
+    }
+}
+/// Where a result goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Target {
+    /// A track, at this frame if it has a time.
+    Track(usize, Option<u64>),
+    /// Another track, at this place among them.
+    New(folders::Place, u64),
+    Slot(usize, usize),
+    /// In place of this device, or behind it if it is of another sort.
+    Device(Owner, Which),
+    Channel(Owner),
+    /// The curve on the automation page.
+    Curve,
+}
+/// What was read for it.
+enum Cargo {
+    Content(Box<Content>),
+    /// The classes of a plug-in file, and which one is meant.
+    Plugins(
+        Vec<Plugin>,
+        Option<String>,
+        Option<plugins::presets::Preset>,
+    ),
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Want {
+    Use(Target),
+    Try,
+}
+struct Load {
+    item: Arc<Item>,
+    want: Want,
+    work: JoinHandle<Result<Cargo>>,
+}
+/// A device that is being tried in place of another one.
+struct Trial {
+    /// The project as it was, bit for bit.
+    base: Revision,
+    item: Arc<Item>,
+    done: Done,
+}
+#[derive(Default)]
+pub struct Taking {
+    load: Option<Load>,
+    trial: Option<Trial>,
+    /// The device and the result that stepping through presets chose last.
+    step: Option<(Owner, Which, String)>,
+    /// Which of how many it is, while that is on its way.
+    stepping: Option<(usize, usize, String)>,
+    /// What plug-ins offered when that was written down last.
+    offered: u64,
+}
+impl Taking {
+    pub(in crate::studio) fn active(&self) -> bool {
+        self.load.is_some()
+    }
+    /// What is being read is not wanted any more.
+    pub(in crate::studio) fn forget(&mut self) {
+        self.load = None;
+    }
+}
+
+/// Read what an entry stands for. `timed` are the sections of the song and the
+/// frame it is for, if a sample is to follow them.
+fn fetch(item: &Item, timed: Option<(Session, u64)>) -> Result<Cargo> {
+    let content = |c| Ok(Cargo::Content(Box::new(c)));
+    match &item.origin {
+        Origin::Factory(thing) => content(thing.content()?),
+        Origin::Offered(file, id, preset) => {
+            let list = Plugin::approve_all(file)?;
+            Ok(Cargo::Plugins(list, Some(id.clone()), Some(preset.clone())))
+        }
+        Origin::File(path) => match item.what {
+            What::Plugin => Ok(Cargo::Plugins(Plugin::approve_all(path)?, None, None)),
+            What::Sample => content(Content::Clip(Box::new(sample(item, path, timed)?))),
+            What::Preset(_) if item.describes_itself() => {
+                let (mut c, _) = Preset::read(path)?.content()?;
+                if let Some(rack) = c.rack_mut() {
+                    if !rack.plugins().is_empty() {
+                        let (trusted, there) = preset::installed();
+                        rack.locate(&trusted, &there);
+                    }
+                }
+                content(c)
+            }
+            What::Preset(_) => {
+                // A preset file of the plug-in's own format.
+                let need = item.needs.first();
+                let need = need.context("Load this file on the page of its plug-in")?;
+                let (trusted, _) = preset::installed();
+                let named = |p: &&PathBuf| p.file_name().is_some_and(|n| n == &*need.file);
+                let file = trusted.iter().find(named);
+                let file = file.with_context(|| format!("Approve {} first", need.name))?;
+                let list = Plugin::approve_all(file)?;
+                let own = plugins::presets::Preset {
+                    name: item.about.name.clone(),
+                    from: plugins::presets::From::File(path.clone(), None),
+                };
+                Ok(Cargo::Plugins(list, Some(need.id.clone()), Some(own)))
+            }
+            _ => anyhow::bail!("This file is opened as a whole"),
+        },
+    }
+}
+/// A sample as a clip, as it is or in the tempo of the song.
+pub(in crate::studio) fn sample(
+    item: &Item,
+    path: &Path,
+    timed: Option<(Session, u64)>,
+) -> Result<ClipSound> {
+    let t = session::import(path)?;
+    let mut clip = t.lane.clips[0].clone();
+    let name = item.about.name.clone();
+    clip.set_cue(|c| c.name = name.clone());
+    let bpm = timed.as_ref().map_or(120, |(s, at)| s.section(*at).bpm);
+    let plain = ClipSound {
+        clip,
+        matter: Matter::Audio(t.media),
+        swing: 0,
+        bpm,
+        rack: Rack::default(),
+    };
+    let Some(((mut s, at), beats)) = timed.zip(beats(item)) else {
+        return Ok(plain);
+    };
+    let (track, clip, _) = s.put_clip(&plain, Spot::Song(None, at))?;
+    s.elastic(
+        track,
+        clip.context("The timeline has no room for this")?,
+        elastic::Edit::Fit(beats),
+    )?;
+    let t = &s.tracks[track];
+    ClipSound::of(&s, track, &t.lane.clips[clip.unwrap_or(0)])
+}
+/// Whole beats of a sample that has a tempo. One that ends between two beats
+/// is no loop, and is left alone.
+pub(in crate::studio) fn beats(item: &Item) -> Option<f64> {
+    let beats = item.facts.seconds * f64::from(item.about.tempo) / 60.;
+    let whole = beats.round();
+    (whole >= 1. && (beats - whole).abs() < 0.12).then_some(whole)
+}
+/// The song without anything in it: only its tempo and meter.
+pub(in crate::studio) fn frame_of(s: &Session) -> Session {
+    Session {
+        bpm: s.bpm,
+        meter: s.meter,
+        markers: s.markers.clone(),
+        ..Session::default()
+    }
+}
+/// The parts of a device that one of this sort can take the place of.
+fn suits(kind: Kind, which: Which, instrument: bool) -> bool {
+    match which {
+        Which::Module(_) | Which::Insert(_) => {
+            matches!(kind, Kind::Device | Kind::Plugin | Kind::Chain)
+        }
+        Which::Plugin if !instrument => matches!(kind, Kind::Device | Kind::Plugin | Kind::Chain),
+        Which::Voice | Which::Plugin => matches!(kind, Kind::Instrument | Kind::Kit | Kind::Plugin),
+        Which::Notes(_) | Which::Player(_) => matches!(kind, Kind::Notes),
+        Which::Pad(_) => kind == Kind::Drum,
+        Which::Patch => kind == Kind::Patch,
+        Which::Modulator(_) => kind == Kind::Modulator,
+        Which::All => kind == Kind::Chain,
+    }
+}
+fn fits(which: Which, instrument: bool) -> Vec<Kind> {
+    let all = Kind::ALL.into_iter();
+    all.filter(|k| suits(*k, which, instrument)).collect()
+}
+fn report(done: &Done) -> String {
+    let mut out = String::new();
+    if !done.held.is_empty() {
+        out += &format!("   •   Off until approved: {}", done.held.join(", "));
+    }
+    if !done.lost.is_empty() {
+        out += &format!("   •   Left out: {}", done.lost.join(", "));
+    }
+    out
+}
+
+impl Studio {
+    // ------------------------------------------------- the device in focus
+
+    /// What a page of devices is about, by the name its modulators have for it.
+    fn which_of(&self, owner: Owner, home: &Home) -> Option<Which> {
+        let lane = match owner.host() {
+            Owner::Track(i) | Owner::Clip(i, _) => Some(&self.now.session.tracks.get(i)?.lane),
+            Owner::Bus(_) => None,
+        };
+        let place = |all: Vec<u16>, id: &u16| all.iter().position(|x| x == id);
+        Some(match home {
+            Home::Track => return None,
+            Home::Instrument => Which::Voice,
+            Home::Notes(id) => Which::Notes(place(auto::note_ids(lane?), id)?),
+            Home::Patch => Which::Patch,
+            Home::Plugin => Which::Plugin,
+            Home::Player(k) => Which::Player(*k as usize),
+            Home::Module(id) => Which::Module(*id),
+            Home::Insert(id) => Which::Insert(place(auto::device_ids(lane?), id)?),
+        })
+    }
+    /// The device that the page is about. On a page about a whole track it is
+    /// what plays the notes, or else the first sound device.
+    pub(in crate::studio) fn device_here(&self) -> Option<(Owner, Which)> {
+        let owner = self.sway_owner()?;
+        if self.tab == Tab::Tools(modulation::PAGE) {
+            if let Some(m) = self.sway_chosen() {
+                return Some((owner, Which::Modulator(m.id)));
+            }
+        }
+        if let Some(which) = self.sway_subject().and_then(|h| self.which_of(owner, &h)) {
+            return Some((owner, which));
+        }
+        let s = &self.now.session;
+        let rack = s.rack(owner, Which::All).ok()?;
+        let plugin = rack.plugin.as_ref().map(|p| p.0.instrument());
+        let first = rack.sound.modules.first().map(|m| Which::Module(m.id));
+        let which = match owner {
+            _ if plugin == Some(true) => Some(Which::Plugin),
+            Owner::Track(_) if matches!(rack.voice, Some(Voice::Collected(..))) => {
+                Some(Which::Voice)
+            }
+            _ => first
+                .or((!rack.chain.is_empty()).then_some(Which::Insert(0)))
+                .or(plugin.map(|_| Which::Plugin))
+                .or(rack.voice.map(|_| Which::Voice)),
+        };
+        which.map(|w| (owner, w))
+    }
+    /// The chosen pad of a drum machine on show.
+    pub(in crate::studio) fn pad_here(&self) -> Option<(Owner, Which)> {
+        let kit = self.inst_kind() == Some(instruments::Kind::Drums);
+        let pad = self.inst().filter(|_| kit)?.pad;
+        Some((Owner::Track(self.now.track), Which::Pad(pad)))
+    }
+    pub(in crate::studio) fn owner_name(&self, owner: Owner) -> String {
+        let s = &self.now.session;
+        match owner.host() {
+            Owner::Track(i) | Owner::Clip(i, _) => s
+                .tracks
+                .get(i)
+                .map_or(String::new(), |t| t.lane.name.clone()),
+            Owner::Bus(id) => s.routing.bus(id).map_or(String::new(), |b| b.name.clone()),
+        }
+    }
+    fn goal_for(&self, (owner, which): (Owner, Which)) -> Result<Goal> {
+        let rack = self.now.session.rack(owner, which)?;
+        ensure!(
+            rack.count() > 0 || !rack.modulation.list.is_empty(),
+            "Choose a device first"
+        );
+        let instrument = rack.plugin.as_ref().is_some_and(|p| p.0.instrument());
+        let names = rack.names();
+        Ok(Goal {
+            owner,
+            which,
+            fits: fits(which, instrument),
+            name: names.first().cloned().unwrap_or_else(|| "device".into()),
+            place: self.owner_name(owner),
+        })
+    }
+    /// The window over everything, to put something in place of the device in
+    /// focus.
+    pub fn browser_replace(&mut self) -> Result<()> {
+        self.editable()?;
+        let here = self
+            .device_here()
+            .context("Open the page of a device first")?;
+        let goal = self.goal_for(here)?;
+        self.browser_show(Place::Popup, Some(goal))
+    }
+    pub fn browser_replace_pad(&mut self) -> Result<()> {
+        self.editable()?;
+        let here = self
+            .pad_here()
+            .context("Open the pads of a drum machine first")?;
+        let goal = self.goal_for(here)?;
+        self.browser_show(Place::Popup, Some(goal))
+    }
+    pub(in crate::studio) fn no_device(&self) -> Option<&'static str> {
+        let none = self.now.session.tracks.is_empty();
+        match none {
+            true => Some(commands::NO_TRACKS),
+            false => self
+                .device_here()
+                .is_none()
+                .then_some("Open the page of a device first"),
+        }
+    }
+
+    // ------------------------------------------------------------- targets
+
+    /// Where a result goes without being dropped anywhere.
+    fn usual_target(&self, item: &Item, beside: bool) -> Target {
+        let s = &self.now.session;
+        let end = folders::Place {
+            folder: 0,
+            index: s.tracks.len(),
+        };
+        let new = Target::New(end, self.cursor);
+        let Some(t) = s.tracks.get(self.now.track) else {
+            return new;
+        };
+        let on = Target::Track(self.now.track, None);
+        match (item.what, item.sort()) {
+            _ if beside => new,
+            (_, Some(Kind::Curve)) => Target::Curve,
+            (_, Some(Kind::Track)) => on,
+            (What::Sample, _) | (_, Some(Kind::Clip | Kind::Pattern)) => {
+                match self.grid_ready() && !self.live.head {
+                    true => Target::Slot(self.now.track, self.live.slot),
+                    false => Target::Track(self.now.track, Some(self.cursor)),
+                }
+            }
+            (_, Some(Kind::Instrument | Kind::Kit)) if !t.takes_notes() => new,
+            _ => match self.sway_owner() {
+                Some(owner @ Owner::Bus(_)) => Target::Channel(owner),
+                _ => on,
+            },
+        }
+    }
+    /// What lies under the pointer, with the part of the window to mark.
+    pub(in crate::studio) fn drop_target(&self, x: f32, y: f32) -> Option<(Target, Hit)> {
+        use crate::{studio::arrange::Part as Lanes, studio::launch::Part as Clips};
+        let hit = self.hit(x, y)?;
+        let s = &self.now.session;
+        let end = folders::Place {
+            folder: 0,
+            index: s.tracks.len(),
+        };
+        let row = |y: f32| {
+            let field = self.field()?;
+            let (at, below) = self.spot(x, y);
+            let line = self.arrange.row_at(below);
+            let frame = self.grid(at).min(MAX_FRAMES);
+            let Some(k) = line else {
+                let top = field.y + self.arrange.above(self.arrange.rows.len())
+                    - self.arrange.above(self.first);
+                let top = top.clamp(field.y, field.y + field.h - 24.);
+                let h = field.y + field.h - top;
+                return Some((Target::New(end, frame), Hit { y: top, h, ..field }));
+            };
+            let top = field.y + self.arrange.above(k) - self.arrange.above(self.first);
+            let mark = Hit {
+                y: top,
+                h: self.arrange.heights[k],
+                ..field
+            };
+            Some(match self.arrange.rows[k].row {
+                Row::Track(i) => (Target::Track(i, Some(frame)), mark),
+                Row::Folder(f) => {
+                    let f = &s.folders[f];
+                    let index = s.folder_tracks(f.id).end;
+                    (
+                        Target::New(
+                            folders::Place {
+                                folder: f.id,
+                                index,
+                            },
+                            frame,
+                        ),
+                        mark,
+                    )
+                }
+            })
+        };
+        let owner = |n: u16| match self.mixer.strips.get(n as usize)?.lane {
+            mixer::Lane::Track(i) => Some(Owner::Track(i)),
+            mixer::Lane::Folder(_, 0) => None,
+            mixer::Lane::Folder(_, id) | mixer::Lane::Bus(id) => Some(Owner::Bus(id)),
+        };
+        match hit.action {
+            Action::Library(_) | Overlay(_) => None,
+            Grid(Clips::Cell(i, j) | Clips::Play(i, j)) if i < s.tracks.len() => {
+                Some((Target::Slot(i, j), hit))
+            }
+            Action::Arrange(Lanes::Field)
+            | Clip(..)
+            | Left(..)
+            | Right(..)
+            | FadeIn(..)
+            | FadeOut(..) => row(y),
+            Select(i) | Mute(i) | Solo(i) | Volume(i) | Pan(i) if i < s.tracks.len() => {
+                let track = match self.strip_under(x, y) {
+                    Some(n) => match owner(n as u16) {
+                        Some(o @ Owner::Bus(_)) => return Some((Target::Channel(o), hit)),
+                        Some(Owner::Track(i)) => i,
+                        _ => i,
+                    },
+                    None => i,
+                };
+                Some((Target::Track(track, None), hit))
+            }
+            Strip(part) => {
+                use mixer::Part as P;
+                let n = match part {
+                    P::Select(n) | P::Volume(n) | P::Pan(n) | P::Mute(n) | P::Solo(n) => n,
+                    P::Insert(n, _) | P::Power(n, _) | P::Send(n, _) | P::AddSend(n) => n,
+                    _ => return None,
+                };
+                Some((Target::Channel(owner(n)?), hit))
+            }
+            Curve | Auto(_) => Some((Target::Curve, hit)),
+            // One of the devices in the row, or the one on the page.
+            Device(device::Part::Open(k) | device::Part::Power(k)) => {
+                let id = self.sound_patch()?.module(k)?.id;
+                Some((Target::Device(self.sound_owner(), Which::Module(id)), hit))
+            }
+            ToggleFx(k) | Amount(k) | Mix(k) | Feedback(k) => Some((
+                Target::Device(Owner::Track(self.now.track), Which::Insert(k)),
+                hit,
+            )),
+            Cell(k) if self.pad_here().is_some() && k < instruments::PADS => Some((
+                Target::Device(Owner::Track(self.now.track), Which::Pad(k)),
+                hit,
+            )),
+            Tool(_) | Device(_) | Action::Sampler(_) | Action::Patch(_) | Sway(_) => {
+                let (owner, which) = self.device_here()?;
+                Some((Target::Device(owner, which), hit))
+            }
+            _ => None,
+        }
+    }
+
+    // ------------------------------------------------------------- use one
+
+    pub(in crate::studio) fn browser_use(&mut self, beside: bool) -> Result<()> {
+        let item = self.browser.item().cloned();
+        let item = item.context(match self.browser.busy() {
+            true => "Folders are still being read",
+            false => "Nothing matches",
+        })?;
+        if let Some(goal) = &self.browser.goal {
+            let on = self.browser.take.trial.as_ref();
+            if on.is_some_and(|t| t.item.id == item.id) {
+                return self.trial_accept();
+            }
+            let target = Target::Device(goal.owner, goal.which);
+            return self.take_item(item, target);
+        }
+        let target = self.usual_target(&item, beside);
+        self.take_item(item, target)
+    }
+    /// Read it and put it there.
+    pub(in crate::studio) fn take_item(&mut self, item: Arc<Item>, target: Target) -> Result<()> {
+        match target {
+            // Clips come and go while they are played.
+            Target::Slot(..) => ensure!(!self.capturing(), commands::TAKING),
+            _ => self.editable()?,
+        }
+        ensure!(
+            self.browser.take.load.is_none(),
+            "Wait for the last one to load"
+        );
+        let path = item.path().map(Path::to_owned);
+        match (item.what, path) {
+            (What::Project, Some(path)) => {
+                self.browser_done()?;
+                self.browser_used(&item.id);
+                return self.take_files(vec![path], false);
+            }
+            (What::Midi, Some(path)) => {
+                self.browser_done()?;
+                self.browser_used(&item.id);
+                return self.take_files(vec![path], false);
+            }
+            (What::Plugin, Some(path)) if !plugins::trusted(&path) => {
+                // Only the Mix page asks for trust.
+                self.browser_done()?;
+                let owner = match target {
+                    Target::Device(owner, _) | Target::Channel(owner) => owner,
+                    Target::Track(i, _) => Owner::Track(i),
+                    _ => Owner::Track(self.now.track),
+                };
+                return self.plugin_offer(path, owner);
+            }
+            (What::Sample, Some(path)) => {
+                let sampler = matches!(target, Target::Device(_, Which::Voice | Which::Pad(_)));
+                if sampler {
+                    if let Target::Device(_, Which::Pad(k)) = target {
+                        self.hover = Some(Cell(k));
+                    }
+                    if self.inst_takes(&path)? {
+                        self.browser_done()?;
+                        self.browser_used(&item.id);
+                        return Ok(());
+                    }
+                }
+            }
+            _ => {}
+        }
+        if let Some(why) = &item.trouble {
+            // A chain with one plug-in that is missing is still of use.
+            ensure!(item.describes_itself() && !item.needs.is_empty(), "{why}");
+        }
+        self.load(item, Want::Use(target));
+        Ok(())
+    }
+    fn load(&mut self, item: Arc<Item>, want: Want) {
+        let at = match want {
+            Want::Use(Target::Track(_, Some(at)) | Target::New(_, at)) => at,
+            _ => self.cursor,
+        };
+        let fit = self.prefs.set.browser.fit && item.what == What::Sample;
+        let timed = fit.then(|| (frame_of(&self.now.session), at));
+        let of = item.clone();
+        #[cfg(test)]
+        let config = crate::audio::plugins::same_config();
+        self.browser.take.load = Some(Load {
+            item,
+            want,
+            work: std::thread::spawn(move || {
+                #[cfg(test)]
+                config();
+                fetch(&of, timed)
+            }),
+        });
+    }
+    /// The window has done its work. The panel stays.
+    fn browser_done(&mut self) -> Result<()> {
+        if self.browser.shown == Some(Place::Popup) {
+            self.browser_close()?;
+        }
+        Ok(())
+    }
+    pub(in crate::studio) fn browser_used(&mut self, id: &str) {
+        self.browser.note(|book| {
+            let m = book.mark(id);
+            m.uses += 1;
+            m.used = lib::now();
+        });
+    }
+    /// What was being read is here.
+    pub(in crate::studio) fn take_ready(&mut self) -> Result<()> {
+        let there = self.browser.take.load.as_ref();
+        if !there.is_some_and(|l| l.work.is_finished()) {
+            return Ok(());
+        }
+        let Some(l) = self.browser.take.load.take() else {
+            return Ok(());
+        };
+        let read = l.work.join();
+        let read = read.unwrap_or_else(|_| Err(anyhow::anyhow!("The reader stopped")));
+        let name = l.item.about.name.clone();
+        let cargo = read.with_context(|| format!("{name} cannot be used"))?;
+        match l.want {
+            Want::Use(target) => self.put(&l.item, cargo, target),
+            Want::Try => self.trial_put(l.item, cargo),
+        }
+    }
+    fn put(&mut self, item: &Arc<Item>, cargo: Cargo, target: Target) -> Result<()> {
+        let from_window = self.browser.shown == Some(Place::Popup);
+        self.trial_end();
+        let mut later = None;
+        let content = match cargo {
+            Cargo::Content(c) => self.fresh_content(item, *c),
+            Cargo::Plugins(list, id, preset) => {
+                // The plug-in that is there may be the one the preset is for.
+                if let (Target::Device(owner, which), Some(id), Some(p)) = (target, &id, &preset) {
+                    let here = self.now.session.rack(owner, which)?.plugins();
+                    if let Some(uid) = here.iter().find(|x| x.id() == id).map(Plugin::uid) {
+                        self.browser_done()?;
+                        self.browser_used(&item.id);
+                        self.status = format!("Loading {}", item.about.name);
+                        return self.plugin_preset_load(uid, p.clone());
+                    }
+                }
+                let owner = match target {
+                    Target::Device(owner, _) | Target::Channel(owner) => Some(owner),
+                    Target::Track(i, _) => Some(Owner::Track(i)),
+                    _ => None,
+                };
+                let suits = |p: &&Plugin| match (&id, owner) {
+                    (Some(id), _) => p.id() == id,
+                    (None, Some(owner)) => self.plugin_suits(owner, p),
+                    (None, None) => true,
+                };
+                let found = list.iter().find(suits);
+                let found = found.or(list.first().filter(|_| id.is_none()));
+                let plugin = found.context("This plug-in is not in its file any more")?;
+                later = preset;
+                let rack = Rack {
+                    plugin: Some((plugin.clone(), true)),
+                    ..Rack::default()
+                };
+                Content::Rack(Kind::Plugin, Box::new(rack))
+            }
+        };
+        let name = item.about.name.clone();
+        let (place, done) = match content {
+            Content::Rack(kind, rack) => self.put_devices(kind, &rack, &name, target)?,
+            Content::Track(t) => self.put_whole(&t, &name, target)?,
+            Content::Clip(c) => {
+                let named = name.clone();
+                self.put_part(&name, target, move |s, spot| {
+                    let count = s.tracks.len();
+                    let out = s.put_clip(&c, spot)?;
+                    if s.tracks.len() > count && c.name().is_empty() {
+                        // The clip has no name of its own and shows that of its track.
+                        s.tracks[out.0].lane.name = named;
+                    }
+                    Ok(out)
+                })?
+            }
+            Content::Pattern(p) => {
+                let named = name.clone();
+                self.put_part(&name, target, move |s, spot| {
+                    let mut done = Done::default();
+                    let (track, at) = match spot {
+                        Spot::Song(t, at) => (t.filter(|t| drums(s, *t)), at),
+                        Spot::Slot(t, _) => (Some(t), 0),
+                    };
+                    let track = match track {
+                        Some(t) => t,
+                        None => {
+                            let kit = factory::Thing::Instrument(instruments::Kind::Drums, Some(0));
+                            let kit = kit.content()?;
+                            let rack = kit.rack().context("No drum kit")?.clone();
+                            let end = folders::Place {
+                                folder: 0,
+                                index: s.tracks.len(),
+                            };
+                            let (t, d) = s.put_track(&TrackSound::with(&named, rack), end)?;
+                            done = d;
+                            t
+                        }
+                    };
+                    let mut clip = s.pattern_clip(&p, track, &named)?;
+                    clip.start = at;
+                    let place = match spot {
+                        Spot::Song(..) => {
+                            let l = &mut s.tracks[track].lane;
+                            l.clips.retain(|c| !c.is_blank());
+                            l.clips.push(clip);
+                            Some(l.clips.len() - 1)
+                        }
+                        Spot::Slot(_, slot) => {
+                            s.put_slot(track, slot, Some(clip))?;
+                            None
+                        }
+                    };
+                    Ok((track, place, done))
+                })?
+            }
+            Content::Curve(c) => {
+                self.curve_take(&c)?;
+                ("the curve".to_string(), Done::default())
+            }
+        };
+        self.browser_used(&item.id);
+        let status = format!("{name} on {place}{}   •   Ctrl+Z to undo", report(&done));
+        if from_window {
+            self.browser_close()?;
+        }
+        self.status = status;
+        self.preset_stepped(&item.id);
+        if let (Some(preset), Some(which)) = (later, done.at) {
+            let owner = match target {
+                Target::Device(owner, _) | Target::Channel(owner) => owner,
+                _ => Owner::Track(self.now.track),
+            };
+            let there = self.now.session.rack(owner, which)?.plugins();
+            if let Some(p) = there.first() {
+                self.plugin_preset_load(p.uid(), preset)?;
+            }
+        }
+        Ok(())
+    }
+    /// Devices, on a channel, in place of one or on a track of their own.
+    fn put_devices(
+        &mut self,
+        kind: Kind,
+        rack: &Rack,
+        name: &str,
+        target: Target,
+    ) -> Result<(String, Done)> {
+        let label = |verb: &str| format!("{verb} {name}");
+        let s = &self.now.session;
+        let here = self.device_here();
+        let behind = |owner: Owner| {
+            // Beside the device on the page if it is of the same sort.
+            let own = here.filter(|h| h.0 == owner).map(|h| h.1);
+            own.filter(|w| kind == Kind::Modulator || suits(kind, *w, false))
+        };
+        let (owner, put) = match target {
+            Target::Device(owner, which) => {
+                let old = s.rack(owner, which)?;
+                let instrument = old.plugin.is_some_and(|p| p.0.instrument());
+                let keep = self.prefs.set.browser.keep;
+                match suits(kind, which, instrument) {
+                    true => (owner, Put::Instead { old: which, keep }),
+                    false => (
+                        owner,
+                        Put::After(Some(which).filter(|_| kind == Kind::Modulator)),
+                    ),
+                }
+            }
+            Target::Track(i, _) | Target::Slot(i, _) => {
+                let owner = Owner::Track(i);
+                (owner, Put::After(behind(owner)))
+            }
+            Target::Channel(owner) => (owner, Put::After(behind(owner))),
+            Target::Curve => anyhow::bail!("Only a curve goes there"),
+            Target::New(to, _) => {
+                ensure!(
+                    kind != Kind::Modulator,
+                    "A modulator goes on a track or a device"
+                );
+                let mut rack = rack.clone();
+                if let Some((kit, bank)) = rack.pad.take() {
+                    // A kit with nothing else on it.
+                    rack.voice = Some(Voice::Collected(kit, bank));
+                }
+                let sound = TrackSound::with(name, rack);
+                let (at, done) = self.arrange_change(&label("Add"), |s| s.put_track(&sound, to))?;
+                self.landed(at, None);
+                return Ok((self.owner_name(Owner::Track(at)), done));
+            }
+        };
+        let verb = match put {
+            Put::Instead { .. } => "Load",
+            Put::After(_) => "Add",
+        };
+        let mut done = self.arrange_change(&label(verb), |s| s.put_rack(owner, rack, put))?;
+        if let Owner::Track(i) = owner {
+            self.landed(i, Some(self.now.clip).filter(|_| i == self.now.track));
+        }
+        self.browser.take.step = None;
+        if let (Some(which), Put::Instead { .. }) = (done.at, put) {
+            self.browser.take.step = Some((owner, which, String::new()));
+        }
+        done.lost.dedup();
+        Ok((self.owner_name(owner), done))
+    }
+    fn put_whole(&mut self, t: &TrackSound, name: &str, target: Target) -> Result<(String, Done)> {
+        let to = match target {
+            Target::New(to, _) => to,
+            Target::Track(i, _)
+            | Target::Slot(i, _)
+            | Target::Device(Owner::Track(i), _)
+            | Target::Channel(Owner::Track(i)) => folders::Place {
+                folder: self.now.session.tracks[i].lane.folder,
+                index: i + 1,
+            },
+            _ => folders::Place {
+                folder: 0,
+                index: self.now.session.tracks.len(),
+            },
+        };
+        let label = format!("Add track {name}");
+        let (at, done) = self.arrange_change(&label, |s| s.put_track(t, to))?;
+        self.landed(at, None);
+        Ok(("a new track".into(), done))
+    }
+    /// Something with a place in time.
+    fn put_part(
+        &mut self,
+        name: &str,
+        target: Target,
+        edit: impl FnOnce(&mut Session, Spot) -> Result<(usize, Option<usize>, Done)>,
+    ) -> Result<(String, Done)> {
+        let spot = match target {
+            Target::Slot(i, j) => {
+                let mut out = None;
+                self.grid_change(&format!("{name} in slot {}", j + 1), |s| {
+                    out = Some(edit(s, Spot::Slot(i, j))?);
+                    Ok(())
+                })?;
+                let (_, _, done) = out.context("Choose a slot")?;
+                return Ok((
+                    format!("slot {} of {}", j + 1, self.owner_name(Owner::Track(i))),
+                    done,
+                ));
+            }
+            Target::Track(i, at) => Spot::Song(Some(i), at.unwrap_or(self.cursor)),
+            Target::New(_, at) => Spot::Song(None, at),
+            Target::Device(..) | Target::Channel(_) | Target::Curve => {
+                Spot::Song(Some(self.now.track), self.cursor)
+            }
+        };
+        let label = format!("Add clip {name}");
+        let count = self.now.session.tracks.len();
+        let (track, clip, done) = self.arrange_change(&label, |s| edit(s, spot))?;
+        let place = match self.now.session.tracks.len() > count {
+            true => "a new track".into(),
+            false => self.owner_name(Owner::Track(track)),
+        };
+        self.landed(track, clip);
+        Ok((place, done))
+    }
+    /// Show what is new.
+    fn landed(&mut self, track: usize, clip: Option<usize>) {
+        let Some(t) = self.now.session.tracks.get(track) else {
+            return;
+        };
+        self.now.track = track;
+        self.now.clip = clip.unwrap_or(0).min(t.lane.clips.len().saturating_sub(1));
+        self.pick_tracks(vec![track]);
+        self.reveal_row(Row::Track(track));
+    }
+
+    // -------------------------------------------------------- trying it out
+
+    pub(in crate::studio) fn trial_on(&self) -> bool {
+        self.browser.take.trial.is_some()
+    }
+    /// The project without what is only being tried.
+    pub(in crate::studio) fn truth(&self) -> &Session {
+        let trial = self.browser.take.trial.as_ref();
+        trial.map_or(&self.now.session, |t| &t.base.session)
+    }
+    pub(in crate::studio) fn trial_begin(&mut self, item: Arc<Item>) -> Result<()> {
+        if item.what == What::Plugin || matches!(item.origin, Origin::Offered(..)) {
+            // It would have to be started, or change by itself.
+            self.trial_end();
+            self.status = format!("Enter loads {}", item.about.name);
+            return Ok(());
+        }
+        if let Some(why) = item.trouble.as_ref().filter(|_| item.needs.is_empty()) {
+            anyhow::bail!("{why}");
+        }
+        self.load(item, Want::Try);
+        Ok(())
+    }
+    /// The switches changed what the chosen result would do.
+    pub(in crate::studio) fn trial_again(&mut self) -> Result<()> {
+        let item = self.browser.take.trial.as_ref().map(|t| t.item.clone());
+        match item {
+            Some(item) => self.trial_begin(item),
+            None => Ok(()),
+        }
+    }
+    fn trial_put(&mut self, item: Arc<Item>, cargo: Cargo) -> Result<()> {
+        let chosen = self.browser.item().is_some_and(|i| i.id == item.id);
+        let window = self.browser.shown == Some(Place::Popup);
+        let (Some(goal), true, true) = (self.browser.goal.clone(), window, chosen) else {
+            return Ok(());
+        };
+        let Cargo::Content(content) = cargo else {
+            return Ok(());
+        };
+        let content = self.fresh_content(&item, *content);
+        let Some(rack) = content.rack() else {
+            anyhow::bail!("{} is not a device", item.about.name);
+        };
+        let base = match self.browser.take.trial.take() {
+            Some(t) => t.base,
+            None => {
+                self.editable()?;
+                self.finish_write();
+                self.now.clone()
+            }
+        };
+        let keep = self.prefs.set.browser.keep;
+        let put = Put::Instead {
+            old: goal.which,
+            keep,
+        };
+        let mut next = base.clone();
+        let done = next.session.put_rack(goal.owner, rack, put);
+        let done = done.and_then(|d| next.session.check_whole().map(|_| d));
+        let done = match done {
+            Ok(done) => done,
+            Err(e) => {
+                self.now = base;
+                self.rebuild()?;
+                return Err(e.context(format!("{} does not fit here", item.about.name)));
+            }
+        };
+        self.now = next;
+        self.status = format!(
+            "Trying {}{}   •   Enter keeps it, Esc puts the old one back",
+            item.about.name,
+            report(&done)
+        );
+        self.browser.take.trial = Some(Trial { base, item, done });
+        self.rebuild()?;
+        if self.play.is_none() && self.prefs.set.browser.hear {
+            self.hear_track(goal.owner)?;
+        }
+        Ok(())
+    }
+    /// Put back what was there.
+    pub(in crate::studio) fn trial_end(&mut self) {
+        if self
+            .browser
+            .take
+            .load
+            .as_ref()
+            .is_some_and(|l| l.want == Want::Try)
+        {
+            self.browser.take.load = None;
+        }
+        if let Some(t) = self.browser.take.trial.take() {
+            self.now = t.base;
+            self.hear_stop();
+            if let Err(e) = self.rebuild() {
+                self.status = format!("{e:#}");
+            }
+        }
+    }
+    fn trial_accept(&mut self) -> Result<()> {
+        let Some(t) = self.browser.take.trial.take() else {
+            return Ok(());
+        };
+        let goal = self.browser.goal.clone();
+        self.saying = Some(format!("Load {}", t.item.about.name));
+        self.commit(t.base);
+        self.saying = None;
+        self.rebuild()?;
+        self.browser_used(&t.item.id);
+        self.hear_stop();
+        self.browser_close()?;
+        if let (Some(goal), Some(which)) = (goal, t.done.at) {
+            self.browser.take.step = Some((goal.owner, which, t.item.id.clone()));
+            self.status = format!(
+                "{} on {}{}   •   Ctrl+Z to undo",
+                t.item.about.name,
+                goal.place,
+                report(&t.done)
+            );
+        }
+        Ok(())
+    }
+    /// Something else changed the project while a device was being tried. Both
+    /// become one step.
+    pub(in crate::studio) fn trial_base(&mut self, base: Revision) -> Revision {
+        self.browser.take.trial.take().map_or(base, |t| t.base)
+    }
+
+    // --------------------------------------------- one preset to the next
+
+    /// The next or previous preset for the device in focus.
+    pub fn preset_step(&mut self, d: i32) -> Result<()> {
+        self.editable()?;
+        ensure!(
+            self.browser.take.load.is_none(),
+            "Wait for the last one to load"
+        );
+        let (owner, which) = self
+            .device_here()
+            .context("Open the page of a device first")?;
+        self.browser_start();
+        let rack = self.now.session.rack(owner, which)?;
+        let kind = session::preset::content::kind_of(&rack, which);
+        let names = rack.names();
+        let name = names.first().context("Choose a device first")?;
+        let all = self.browser.catalogue();
+        let mine = |i: &&Arc<Item>| {
+            i.what == What::Preset(kind)
+                && i.trouble.is_none()
+                && (i.devices.contains(name) || matches!(which, Which::Patch))
+        };
+        let list: Vec<&Arc<Item>> = all.items.iter().filter(mine).collect();
+        ensure!(
+            !list.is_empty(),
+            match all.busy {
+                true => "The library is still being read".to_string(),
+                false => format!("There are no presets for {name} yet"),
+            }
+        );
+        let step = self.browser.take.step.as_ref();
+        let last = step.filter(|x| (x.0, x.1) == (owner, which));
+        let at = last.and_then(|x| list.iter().position(|i| i.id == x.2));
+        let n = list.len() as i32;
+        let next = match at {
+            Some(at) => (at as i32 + d).rem_euclid(n),
+            None if d > 0 => 0,
+            None => n - 1,
+        };
+        let item = list[next as usize].clone();
+        self.take_item(item.clone(), Target::Device(owner, which))?;
+        self.browser.take.stepping = Some((next as usize + 1, n as usize, item.id.clone()));
+        self.status = format!("{} of {n}   •   {}", next + 1, item.about.name);
+        Ok(())
+    }
+    /// The step is done, so the next one goes on from here.
+    fn preset_stepped(&mut self, id: &str) {
+        let Some((at, n, _)) = self.browser.take.stepping.take_if(|s| s.2 == id) else {
+            return;
+        };
+        if let Some(step) = &mut self.browser.take.step {
+            step.2 = id.into();
+        }
+        self.status = format!("{at} of {n}   •   {}", self.status);
+    }
+
+    // ----------------------------------------------------------- plug-ins
+
+    /// Write down what plug-ins that are running offer, so that it is in the
+    /// library also while they are not.
+    pub(in crate::studio) fn offers_note(&mut self) {
+        let mut new: Vec<Offer> = vec![];
+        let (number, all) = self.hosted_offers();
+        if number == self.browser.take.offered {
+            return;
+        }
+        for (p, presets) in all {
+            let offer = Offer {
+                file: p.path().to_owned(),
+                id: p.id().into(),
+                name: p.name(),
+                instrument: p.instrument(),
+                presets: presets.to_vec(),
+            };
+            if !new.contains(&offer) && !self.browser.book.offers.contains(&offer) {
+                new.push(offer);
+            }
+        }
+        self.browser.take.offered = number;
+        if !new.is_empty() {
+            self.browser.note(|book| {
+                for o in new {
+                    book.offers.retain(|x| (&x.file, &x.id) != (&o.file, &o.id));
+                    book.offers.push(o);
+                }
+            });
+        }
+    }
+}
+fn drums(s: &Session, track: usize) -> bool {
+    let t = s.tracks.get(track);
+    t.is_some_and(|t| t.takes_notes() && t.sequence().is_ok_and(|q| q.percussive()))
+}

@@ -62,7 +62,9 @@ impl Studio {
         };
         let topic = self.help_shown().map_or(String::new(), |p| p.topic.clone());
         let manual = self.desk.help.manual.take();
-        let done = self.help_reach(&target);
+        // What is shown may lie behind the window of the browser.
+        let done = self.browser_make_way();
+        let done = done.and_then(|()| self.help_reach(&target));
         if done.is_err() {
             // The text stays where the thing cannot be reached now.
             self.desk.help.manual = manual;
@@ -105,6 +107,10 @@ impl Studio {
         }
     }
     fn help_page_by(&mut self, id: &str) -> Result<()> {
+        if id == "file.library" && self.browser.shown == Some(browser::Place::Panel) {
+            self.browser.keys = true;
+            return Ok(());
+        }
         // These close what they open, and it may be open already.
         let there = match id {
             "keys.panel" => self.playing.panel,

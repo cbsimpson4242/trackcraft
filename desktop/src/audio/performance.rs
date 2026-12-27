@@ -458,6 +458,21 @@ impl Clock {
     pub fn done(&self) -> bool {
         self.stats.finished.load(Relaxed) || self.stats.failed.load(Relaxed)
     }
+    /// Performance frames that the device has taken. Before the start during a
+    /// count-in, as far as that can be told.
+    pub(super) fn performed(&self) -> u64 {
+        let taken = elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
+        (self.start + taken).saturating_sub(self.intro)
+    }
+    pub(super) fn rate(&self) -> u32 {
+        self.rate
+    }
+    /// The frame of the output at which a performance frame is heard.
+    pub(super) fn output_frame(&self, frame: u64) -> u64 {
+        let ahead = frame.saturating_sub(self.start) + self.intro;
+        let (from, to) = (u128::from(RATE), u128::from(self.rate));
+        (u128::from(ahead) * to).div_ceil(from) as u64
+    }
     /// Timeline frame of a performance frame.
     pub fn timeline(&self, frame: u64) -> u64 {
         self.lap.map_or(frame, |lap| lap.timeline(frame))

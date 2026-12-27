@@ -36,6 +36,7 @@ mod key_tests;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
 pub mod level;
+pub mod library;
 mod media;
 #[allow(dead_code)]
 mod midi;
@@ -44,6 +45,7 @@ pub mod mpe;
 #[allow(dead_code)]
 pub mod notefx;
 pub mod onsets;
+pub mod preset;
 #[allow(dead_code)] // Classic edits one clip at a time.
 pub mod range;
 pub mod saving;

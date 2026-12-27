@@ -58,6 +58,13 @@ impl Studio {
                     | Action::Clip(..)
                     | Action::Resize
                     | Action::Piano(_)
+                    | Action::Library(
+                        browser::Part::Backdrop
+                            | browser::Part::Panel
+                            | browser::Part::Field
+                            | browser::Part::Row(_)
+                            | browser::Part::Bar
+                    )
                     | Action::Wave(clip::Part::Wave | clip::Part::Ruler | clip::Part::Markers)
                     | Action::Roll(
                         roll::Part::Grid

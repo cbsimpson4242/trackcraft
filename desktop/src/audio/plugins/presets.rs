@@ -54,6 +54,15 @@ pub(super) fn whole(component: &[u8], controller: &[u8]) -> Vec<u8> {
     out.extend(controller);
     out
 }
+/// The plugin that a `.vstpreset` file is for, by its class.
+pub fn class_of(path: &Path) -> Option<String> {
+    let mut head = [0; 40];
+    let mut file = std::fs::File::open(path).ok()?;
+    std::io::Read::read_exact(&mut file, &mut head).ok()?;
+    let class = head.strip_prefix(b"VST3")?.get(4..)?;
+    let hex = class.iter().all(u8::is_ascii_hexdigit);
+    hex.then(|| String::from_utf8_lossy(class).into())
+}
 /// A `.vstpreset` file: a header, the chunks, and a list of where they are.
 fn vst_file(class: &str, state: &[u8]) -> Result<Vec<u8>> {
     let (component, controller) = halves(state)?;

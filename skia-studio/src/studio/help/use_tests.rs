@@ -422,6 +422,8 @@ fn no_spot_on_any_page_is_without_a_topic() -> Result<()> {
         "help.palette",
         "help.manual",
         "help.keys",
+        "file.library",
+        "browser.popup",
     ] {
         let mut a = song()?;
         a.perform(index(id))?;
@@ -857,7 +859,7 @@ fn show_me_goes_to_the_thing_and_changes_nothing() -> Result<()> {
     }
     assert!(!a.dirty() && steps(&a) == 0);
     // An action: the palette has it ready.
-    keys(&mut a, "Ctrl+Shift+K")?;
+    keys(&mut a, "Ctrl+Alt+Q")?;
     a.type_text("write key list")?;
     keys(&mut a, "Ctrl+Enter")?;
     let p = a.desk.palette.as_ref().context("no palette")?;
@@ -896,7 +898,7 @@ fn the_key_reference_is_the_registry_with_the_keys_of_now() -> Result<()> {
         }
     }
     // Only keys that work here, and all of them.
-    keys(&mut a, "Ctrl+Shift+K")?;
+    keys(&mut a, "Ctrl+Alt+Q")?;
     let below = a.layers_below();
     keys(&mut a, "Ctrl+F")?;
     see(&mut a);
@@ -921,7 +923,7 @@ fn the_key_reference_is_the_registry_with_the_keys_of_now() -> Result<()> {
     let name = &list[play].name;
     assert!(txt.contains(&format!("{name}: Ctrl+Alt+F5\n")), "{name}");
     assert!(html.contains("<kbd>Ctrl+Alt+F5</kbd>"));
-    keys(&mut a, "Ctrl+Shift+K")?;
+    keys(&mut a, "Ctrl+Alt+Q")?;
     a.type_text("ctrl+alt+f5")?;
     assert_eq!(listed(&book(&a).rows).first(), Some(&play));
     // Enter reads about it.
@@ -1138,7 +1140,9 @@ fn the_keys_for_help_arrive_as_the_window_sends_them() -> Result<()> {
         a.key(Chord::of(K::F8, shift), false)?;
         assert!(!book(&a).keys, "{shift:?}");
         a.key(Chord::of(K::ESCAPE, Mod::NOMOD), false)?;
-        a.key(Chord::of(K::K, shift | Mod::RCTRLMOD), false)?;
+        let locks = shift & (Mod::NUMMOD | Mod::CAPSMOD);
+        let keys = Mod::RCTRLMOD | Mod::LALTMOD | locks;
+        a.key(Chord::of(K::Q, keys), false)?;
         assert!(book(&a).keys, "{shift:?}");
         a.key(Chord::of(K::ESCAPE, Mod::NOMOD), false)?;
     }
@@ -1231,7 +1235,7 @@ fn the_tour_runs_to_its_end_by_keys_and_leaves_an_empty_project_alone() -> Resul
         let before = bytes(&a)?;
         look(&mut a, size);
         for step in 1..tour::count() {
-            tap(&mut a, size, "Ctrl+Shift+J")?;
+            tap(&mut a, size, "Ctrl+Alt+Space")?;
             let t = a.desk.help.tour.as_ref().context("it ended early")?;
             assert_eq!(t.at, step);
             let id = t.id();
@@ -1260,13 +1264,13 @@ fn the_tour_runs_to_its_end_by_keys_and_leaves_an_empty_project_alone() -> Resul
         }
         tap(&mut a, size, "Ctrl+Shift+F3")?;
         assert_eq!(a.desk.help.tour.as_ref().unwrap().at, tour::count() - 2);
-        tap(&mut a, size, "Ctrl+Shift+J Ctrl+Shift+J")?;
+        tap(&mut a, size, "Ctrl+Alt+Space Ctrl+Alt+Space")?;
         assert!(a.desk.help.tour.is_none() && a.prefs.set.toured);
         assert!(bytes(&a)? == before);
         assert!(!a.dirty() && steps(&a) == 0);
         // It can be left at any step, and started again.
         a.perform(index("help.tour"))?;
-        tap(&mut a, size, "Ctrl+Shift+J Ctrl+Shift+J Ctrl+Shift+Q")?;
+        tap(&mut a, size, "Ctrl+Alt+Space Ctrl+Alt+Space Ctrl+Shift+Q")?;
         assert!(a.desk.help.tour.is_none());
     }
     Ok(())
@@ -1283,7 +1287,7 @@ fn the_tour_waits_for_the_user_to_do_the_thing() -> Result<()> {
             if a.desk.help.tour.as_ref().context("over")?.id() == id {
                 return Ok(());
             }
-            tap(a, size, "Ctrl+Shift+J")?;
+            tap(a, size, "Ctrl+Alt+Space")?;
         }
         anyhow::bail!("no step {id}")
     };
@@ -1456,7 +1460,7 @@ fn old_projects_stay_the_same_while_somebody_reads() -> Result<()> {
         keys(&mut a, "Ctrl+Enter")?;
         a.perform(index("help.tour"))?;
         for _ in 0..tour::count() {
-            keys(&mut a, "Ctrl+Shift+J")?;
+            keys(&mut a, "Ctrl+Alt+Space")?;
             see(&mut a);
         }
         assert!(!a.dirty(), "{name}");

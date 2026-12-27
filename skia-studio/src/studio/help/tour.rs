@@ -34,6 +34,7 @@ fn control(a: &Studio, sheet: Sheet, group: &str, label: &str) -> Option<Action>
 fn command(id: &str) -> Option<Action> {
     Some(Action::Command(index(id) as u16))
 }
+const BROWSER: &str = "tour.browser";
 const STEPS: &[Step] = &[
     Step {
         id: "tour.welcome",
@@ -100,6 +101,20 @@ const STEPS: &[Step] = &[
             |_| Some(Tab(Page::Devices)),
         ],
         done: |a, c| a.tour_count().devices > c.devices,
+    },
+    Step {
+        id: BROWSER,
+        begin: |a| {
+            arrange(a)?;
+            a.focus_panel();
+            a.browser_show(browser::Place::Panel, None)
+        },
+        at: &[|_| Some(Action::Library(browser::Part::Field))],
+        // Something was found and used.
+        done: |a, c| {
+            let now = a.tour_count();
+            now.tracks > c.tracks || now.devices > c.devices
+        },
     },
     Step {
         id: "tour.launcher",
@@ -214,7 +229,9 @@ impl Studio {
         let Some(t) = &self.desk.help.tour else {
             return Ok(());
         };
+        let from = t.id();
         let to = t.at as i32 + d;
+        self.browser_make_way()?;
         if to >= STEPS.len() as i32 {
             return self.tour_leave();
         }
@@ -222,6 +239,9 @@ impl Studio {
         // What the last step has opened may lie over the next one.
         if d != 0 {
             self.desk.palette = None;
+            if from == BROWSER && self.browser.shown.is_some() {
+                self.browser_close()?;
+            }
             if at + 1 == STEPS.len() {
                 self.desk.help.panel = None;
             }
@@ -262,7 +282,8 @@ impl Studio {
         }
         let over = |t: &Tour| t.done.is_some_and(|d| d.elapsed() >= PAUSE);
         // A list or a recording that was opened is not taken away.
-        let free = !self.overlay() && !self.capturing() && self.drag.is_none();
+        let free =
+            !self.overlay() && !self.browser_over() && !self.capturing() && self.drag.is_none();
         let last = self
             .desk
             .help
@@ -287,7 +308,8 @@ impl Studio {
         let Some(t) = &self.desk.help.tour else {
             return false;
         };
-        let soon = |d: Instant| d.elapsed() < PAUSE || !self.overlay() && !self.capturing();
+        let free = !self.overlay() && !self.browser_over() && !self.capturing();
+        let soon = |d: Instant| d.elapsed() < PAUSE || free;
         t.at + 1 < STEPS.len() && t.done.is_some_and(soon)
     }
     /// What the card points at, among everything on the screen.

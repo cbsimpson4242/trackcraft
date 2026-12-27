@@ -380,7 +380,9 @@ impl Studio {
             self.playing.lift(Finger::Letter(code));
             return false;
         }
-        if !self.playing.on || self.typing() || self.overlay() || held {
+        // Nothing behind the window of the browser is played, whatever lies on it.
+        let taken = self.typing() || self.overlay() || self.browser_over();
+        if !self.playing.on || taken || held {
             return false;
         }
         if code == S::Escape {

@@ -210,7 +210,7 @@ impl Studio {
             (self.hosted.open, self.hosted.uid, self.hosted.bank) = (true, uid, 0);
         }
     }
-    fn hosted_instance(&mut self, uid: u64) -> Result<Arc<Instance>> {
+    pub(super) fn hosted_instance(&mut self, uid: u64) -> Result<Arc<Instance>> {
         // One that is still loading may yet be refused for want of approval.
         let runs = |i: &Arc<Instance>| matches!(i.status(), Status::Running);
         let approved = || {
@@ -1119,7 +1119,28 @@ impl Studio {
         let (_, _, p) = self.hosted_seat().context(NONE)?;
         self.plugin_preset(p.uid(), d)
     }
-    fn plugin_preset_load(&mut self, uid: u64, preset: Preset) -> Result<()> {
+    /// What plug-ins that are running offer, and a number that is another one
+    /// when that has changed.
+    pub(super) fn hosted_offers(&self) -> (u64, Vec<(&Plugin, &[Preset])>) {
+        let all = &self.hosted.presets;
+        let number = |(uid, l): (&u64, &Vec<Preset>)| (uid ^ (l.len() as u64 + 1)) >> 1;
+        let sum = all.iter().map(number).sum();
+        let mine = all.iter().filter_map(|(uid, l)| {
+            let seat = self.now.session.seat_of(*uid)?;
+            Some((self.now.session.plugin(seat)?, &l[..]))
+        });
+        (sum, mine.collect())
+    }
+    /// Show a file that nobody has approved yet, so that `Trust & run` puts it
+    /// on this channel.
+    pub(super) fn plugin_offer(&mut self, path: PathBuf, owner: Owner) -> Result<()> {
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
+        self.show_control(controls::Sheet::Mix, "Mix", "File")?;
+        self.hosted.adding = Some((owner, None));
+        self.mix_choose(path)
+    }
+    pub(super) fn plugin_preset_load(&mut self, uid: u64, preset: Preset) -> Result<()> {
         use plugins::presets::From;
         let seat = self.now.session.seat_of(uid).context(NONE)?;
         let p = self.now.session.plugin(seat).context(NONE)?;

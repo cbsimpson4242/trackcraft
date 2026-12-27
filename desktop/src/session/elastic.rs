@@ -285,6 +285,17 @@ impl Warp {
             }
         }
     }
+    /// The same for audio that lies further behind in the media now.
+    pub(super) fn delay(&mut self, by: u64) {
+        self.cache += by;
+        match &mut self.mirror {
+            Some(m) => *m += by,
+            None => {
+                self.anchors.iter_mut().for_each(|a| a.0 += by);
+                self.bend.iter_mut().for_each(|b| b.0 += by);
+            }
+        }
+    }
     /// Media frames as this map counts them, rising.
     pub fn seen(&self, frames: impl DoubleEndedIterator<Item = u64>) -> Vec<u64> {
         match self.mirror {

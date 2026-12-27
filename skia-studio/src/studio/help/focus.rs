@@ -95,6 +95,9 @@ impl Studio {
         if self.overlay() || self.desk.help.manual.is_some() {
             return None;
         }
+        if self.browsing() {
+            return Some(Action::Library(self.browser_spot()));
+        }
         if self.inspector.focus {
             let row = self.inspector.at.checked_sub(self.inspector.top)?;
             return Some(Action::Inspect(inspector::Part::Row(row)));
@@ -185,6 +188,9 @@ impl Studio {
         let pointed = pointed.filter(|a| !matches!(a, Action::Help(_)));
         if let Some(a) = pointed {
             return self.help_of(a);
+        }
+        if self.browsing() {
+            return self.help_browser(self.browser_spot());
         }
         // The canvas and the graph of a device have a focus of their own.
         if self.patch_ready() && !self.arrange.focus && !self.inspector.focus {
@@ -352,6 +358,7 @@ impl Studio {
             }
             Overlay(_) => page("panel.palette".into()),
             Action::Help(_) => page("guide.help".into()),
+            Action::Library(part) => self.help_browser(part),
             a => match commands::action_at(a) {
                 Some(i) => of_command(i),
                 None => match a {
@@ -363,6 +370,24 @@ impl Studio {
                 },
             },
         }
+    }
+    /// A part of the browser.
+    fn help_browser(&self, part: browser::Part) -> Place {
+        use browser::Part as B;
+        let b = &self.browser;
+        if b.form.is_some() {
+            // Whatever is typed there, and its two buttons.
+            return Place::topic("panel.preset-form");
+        }
+        if let Some(i) = commands::action_at(Action::Library(part)) {
+            return of_command(i);
+        }
+        Place::topic(match part {
+            B::Column(_) | B::Value(..) => "panel.browser-filters",
+            _ if b.goal.is_some() => "page.presets",
+            _ if self.browser_over() => "panel.browser-window",
+            _ => "page.browser",
+        })
     }
     /// A control of a tool page.
     fn help_tool(&self, i: usize) -> Place {

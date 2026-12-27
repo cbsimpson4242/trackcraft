@@ -397,12 +397,31 @@ fn button(
 
 // ------------------------------------------------------------------- panel
 
+fn width(v: &View<'_>, w: f32) -> f32 {
+    (v.settings.help_width as f32).min(w * 0.5)
+}
+/// Where a window over the workspace has room beside the panel: its left edge
+/// and its width. In a small window it goes below the panel.
+pub(super) fn beside_panel(v: &View<'_>, w: f32) -> (f32, f32) {
+    let g = &v.desk.help;
+    let Some(p) = g.panel.as_ref().filter(|_| g.manual.is_none()) else {
+        return (0., w);
+    };
+    let wide = width(v, w);
+    match (w - wide >= 720., p.right) {
+        (false, _) => (0., w),
+        (_, true) => (0., w - wide),
+        (_, false) => (wide, w - wide),
+    }
+}
 fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let g = &v.desk.help;
     let Some(p) = &g.panel else { return };
     let texts = &g.texts;
-    let wide = (v.settings.help_width as f32).min(w * 0.5);
-    let x = d.px(if p.right { w - wide } else { 0. });
+    let wide = width(v, w);
+    // The browser at the right stays in view.
+    let right = w - v.studio.browser_width() - wide;
+    let x = d.px(if p.right { right.max(0.) } else { 0. });
     let (y, tall) = (TOP, h - TOP - FOOT);
     d.rect(x, y, wide, tall, 0., PANEL);
     put(d, Part::Panel, x, y, wide, tall);

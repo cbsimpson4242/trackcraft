@@ -12,6 +12,8 @@ use std::{
 };
 #[path = "studio/arrange.rs"]
 pub mod arrange;
+#[path = "studio/browser.rs"]
+pub mod browser;
 #[path = "studio/clip.rs"]
 pub mod clip;
 #[path = "studio/commands.rs"]
@@ -255,6 +257,7 @@ pub struct Studio {
     hosted: hosted::Rack,
     viewer: device::Viewer,
     library: library::Library,
+    pub(crate) browser: browser::Browser,
     routing: routing::Editor,
     routes: bool,
     modular: modular::Editor,
@@ -374,6 +377,7 @@ impl Studio {
             hosted: Default::default(),
             viewer: Default::default(),
             library: Default::default(),
+            browser: Default::default(),
             routing: Default::default(),
             routes: false,
             modular: Default::default(),
@@ -486,6 +490,7 @@ impl Studio {
             || self.mastering_busy()
             || self.exchange_pending()
             || self.library_pending()
+            || self.browser.active()
             || self.midi_active()
             || self.roll_active()
             || self.wave_active()
@@ -537,6 +542,7 @@ impl Studio {
         self.wires_tick()?;
         self.save_tick()?;
         self.library_tick()?;
+        self.browser_tick()?;
         self.exchange_tick()?;
         self.projects_tick()?;
         self.mastering_tick()?;
@@ -670,6 +676,7 @@ impl Studio {
         self.arrange_refresh();
     }
     fn commit(&mut self, base: Revision) {
+        let base = self.trial_base(base);
         if !self.absorb(&base) {
             self.commit_step(base);
         }
@@ -740,6 +747,10 @@ impl Studio {
             if let Action::Help(part) = hit.action {
                 return self.help_press(part, x);
             }
+            if let Action::Library(part) = hit.action {
+                return self.browser_press(part, hit, x, y);
+            }
+            self.browser.keys = false;
             if let Action::Piano(part) = hit.action {
                 return self.piano_press(part, x, y);
             }
@@ -908,6 +919,7 @@ impl Studio {
             return;
         }
         if self.help_motion(x)
+            || self.browser_motion(x, y)
             || self.piano_motion(x, y)
             || self.sway_motion(x, y)
             || self.grid_motion(x, y)
@@ -1035,6 +1047,7 @@ impl Studio {
     pub fn release(&mut self) -> Result<()> {
         self.panel.resize = None;
         self.help_release();
+        self.browser_release()?;
         self.piano_release();
         self.tab_release();
         self.sway_release()?;

@@ -47,6 +47,11 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
             "Monitors",
             "Manual",
             "Tour",
+            // These ask for text or need some first. See the browser's tests.
+            "Library folder",
+            "Other folders",
+            "Remove folder",
+            "Creator",
         ];
         if elsewhere.contains(&label.as_str()) {
             continue;
@@ -174,7 +179,7 @@ fn the_page_has_room_for_everything_in_every_window() -> Result<()> {
         look(&mut a, size);
         let mut groups: Vec<&str> = a.panel.tools.iter().map(|t| t.group).collect();
         groups.dedup();
-        let want = ["Look", "Saving", "Audio", "Playing", "Editing"];
+        let want = ["Look", "Saving", "Library", "Audio", "Playing", "Editing"];
         assert_eq!(groups, [&want[..], &["Playing notes", "Help"]].concat());
         let count = a.panel.tools.len();
         let all: Vec<Hit> = (0..count).map(|i| find(&a, Action::Tool(i))).collect();

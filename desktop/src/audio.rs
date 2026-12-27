@@ -82,6 +82,7 @@ pub mod performance;
 pub mod plugins;
 #[allow(dead_code)] // Classic always chooses by itself.
 pub mod pool;
+pub mod preview;
 mod pulse;
 pub mod rate;
 pub mod resample;
@@ -973,6 +974,8 @@ struct Speaker {
     rx: Consumer<Frame>,
     stats: Arc<Stats>,
     keys: Option<audition::Reader>,
+    /// Something that is listened to before it is chosen.
+    guest: Option<preview::Port>,
     /// Set when the queue runs at another device's rate.
     convert: Option<Resampler>,
     drained: bool,
@@ -983,6 +986,7 @@ impl Speaker {
             rx,
             stats,
             keys: None,
+            guest: None,
             convert: None,
             drained: false,
         }
@@ -1004,9 +1008,13 @@ impl Speaker {
         if let Some(k) = &mut self.keys {
             k.drain();
         }
+        if let Some(g) = &mut self.guest {
+            g.drain(total);
+        }
         let mut n = 0;
         let mut peak = 0f32;
         for pair in data.chunks_exact_mut(2) {
+            let at = total + n as u64;
             let values = match self.next() {
                 Some(v) => {
                     n += 1;
@@ -1015,8 +1023,9 @@ impl Speaker {
                 None => [0., 0.],
             };
             let cue = self.keys.as_mut().map_or([0.; 2], |k| k.frame());
-            for ((x, s), cue) in pair.iter_mut().zip(values).zip(cue) {
-                let s = s + cue;
+            let guest = self.guest.as_mut().map_or([0.; 2], |g| g.frame(at));
+            for (((x, s), cue), guest) in pair.iter_mut().zip(values).zip(cue).zip(guest) {
+                let s = s + cue + guest;
                 peak = peak.max(s.abs());
                 *x = T::from_sample(s.clamp(-1., 1.));
             }
@@ -1088,6 +1097,9 @@ pub struct Playback {
     /// Device rate. `stats` counts frames of it.
     rate: u32,
     pub cue: audition::Cue,
+    /// What is listened to while the song plays.
+    #[allow(dead_code)] // Classic has no previews.
+    pub preview: preview::Booth,
     patches: patching::Bench,
     feedback: performance::Feedback,
     board: Arc<performance::Board>,
@@ -1388,9 +1400,11 @@ impl Playback {
         });
         crew.raise(&worker);
         let (cue, keys) = audition::Cue::pair(rate);
+        let (preview, port) = preview::Booth::pair(rate);
         let mut p = Self {
             rate,
             cue,
+            preview,
             patches,
             feedback: performance::Feedback::new(feedback),
             peaks,
@@ -1428,6 +1442,7 @@ impl Playback {
         }
         let mut speaker = Speaker::new(rx, p.stats.clone());
         speaker.keys = Some(keys);
+        speaker.guest = Some(port);
         Ok((p, speaker))
     }
     /// Replace a prepared render graph on the next block without reopening the device.

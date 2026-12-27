@@ -93,6 +93,7 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Sheet(sheet) => of_sheet(sheet),
         Context::Text => "panel.text",
         Context::Chooser => "panel.parameters",
+        Context::Browser => "page.browser",
         Context::Modules => "panel.modules",
         Context::List => "panel.palette",
         Context::Help | Context::Manual => "guide.help",
@@ -135,6 +136,7 @@ pub fn of_control(c: &Control) -> Option<&'static str> {
         | (Sheet::NoteFx, "Note effects", "Selected" | "Mute" | "Clear all") => "page.operators",
         (Sheet::NoteFx, "Shuffle" | "Accent" | "Random choices", _)
         | (Sheet::NoteFx, "Note effects", "Groove" | "This track" | "This clip") => "page.groove",
+        (Sheet::Settings, "Library", _) => "page.settings-library",
         _ => of_sheet(c.sheet),
     })
 }
@@ -161,7 +163,12 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.project", "project.page"),
     ("page.settings", "go.settings"),
     ("page.exchange", "file.exchange"),
-    ("page.library", "file.library"),
+    ("page.browser", "file.library"),
+    ("panel.browser-window", "browser.popup"),
+    ("page.presets", "preset.replace"),
+    ("page.previews", "file.library"),
+    ("page.collections", "file.library"),
+    ("page.settings-library", "go.settings"),
     ("page.takes", "go.takes"),
     ("page.recording", "record.page"),
     ("panel.take-lanes", "view.arrange arrange.takes"),

@@ -625,6 +625,8 @@ fn later(id: &str) -> bool {
         "record.",
         "launcher.record",
         "plugin.",
+        "browser.",
+        "preset.",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [
@@ -880,9 +882,9 @@ fn text_fields_keep_every_key_they_need() -> Result<()> {
                 // So does the help.
                 K::F1 if bits == SHIFT => Some("help.focus"),
                 K::F8 if bits == SHIFT => Some("help.manual"),
-                K::K if bits == CTRL | SHIFT => Some("help.keys"),
+                K::Q if bits == CTRL | ALT => Some("help.keys"),
                 K::F3 if bits == CTRL | SHIFT => Some("help.tour-back"),
-                K::J if bits == CTRL | SHIFT => Some("help.tour-next"),
+                K::SPACE if bits == CTRL | ALT => Some("help.tour-next"),
                 K::Q if bits == CTRL | SHIFT => Some("help.tour-leave"),
                 _ => None,
             };
@@ -1141,6 +1143,8 @@ fn heavy(id: &str) -> bool {
             | "file.export"
             | "file.browse"
             | "file.library"
+            | "preset.next"
+            | "preset.previous"
             | "file.export-dawproject"
             | "file.export-folder"
             | "file.export-midi"
