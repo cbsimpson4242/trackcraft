@@ -1938,8 +1938,8 @@ impl Studio {
             return vec![];
         };
         let a = &self.live;
-        let c = t.lane.slot(a.slot);
-        let len = c.map_or("Empty".into(), |c| {
+        let c = t.lane.launched(a.slot);
+        let len = c.as_ref().map_or("Empty".into(), |c| {
             format!("{:.2} beats", c.len as f64 / s.bpm.beat())
         });
         let heard = a.sounding(self.now.track);

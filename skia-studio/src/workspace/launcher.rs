@@ -419,7 +419,7 @@ fn slot(d: &mut Draw<'_>, v: &View<'_>, (i, j): (usize, usize), x: f32, y: f32, 
         ring(d);
         return;
     }
-    let Some(c) = t.lane.slot(j) else {
+    let Some(c) = t.lane.launched(j) else {
         let (pin, armed) = (pinnable(v, i), live.armed(i));
         let lift = if pin || armed { hot * 0.3 } else { hot * 0.1 };
         frame(d, RULE, mix(WELL, FAINT, lift));
@@ -495,7 +495,7 @@ fn slot(d: &mut Draw<'_>, v: &View<'_>, (i, j): (usize, usize), x: f32, y: f32, 
         if lit { ink } else { hue },
         if lit { 0.45 } else { 0.7 },
     );
-    waveform(d, &axis, t, c, (l, r), wy, wh, wave, true);
+    waveform(d, &axis, t, &c, (l, r), wy, wh, wave, true);
 
     // The way round the clip: a rail with its loop, and the current place.
     let rail = y + h - 4.;

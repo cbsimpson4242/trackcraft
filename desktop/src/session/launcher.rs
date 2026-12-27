@@ -912,10 +912,10 @@ impl Session {
     fn bank(&mut self, track: usize) -> Result<&mut Vec<Option<Clip>>> {
         let count = self.scene_count();
         let lane = &mut self.tracks.get_mut(track).context("Choose a track")?.lane;
-        let bank = lane.slots.get_or_insert_with(|| {
-            let clips = lane.clips.iter().take(count).cloned();
-            clips.map(|c| (!c.is_blank()).then_some(c)).collect()
-        });
+        if lane.slots.is_none() {
+            lane.slots = Some(lane.stand_ins(count));
+        }
+        let bank = lane.slots.as_mut().context("Missing slots")?;
         bank.resize(count, None);
         Ok(bank)
     }
@@ -1020,7 +1020,8 @@ impl Session {
         let bpm = self.bpm_at(at);
         let scenes = self.scene_count();
         let t = self.tracks.get_mut(track).context("Choose a track")?;
-        let c = t.lane.slot(slot).context("This slot is empty")?.clone();
+        let c = t.lane.launched(slot).context("This slot is empty")?;
+        let c = c.into_owned();
         let motion = Motion::new(&c, bpm);
         let len = if c.cue().looped {
             let (a, b) = c.loop_range();
@@ -1035,10 +1036,9 @@ impl Session {
         let old = &t.lane.clips;
         let around = |c: &Clip| [c.slice(0, at), c.slice(at + len, MAX_FRAMES)];
         let mut clips: Vec<Clip> = old.iter().flat_map(around).flatten().collect();
-        t.lane.slots.get_or_insert_with(|| {
-            let bank = old.iter().take(scenes);
-            bank.cloned().map(Some).collect()
-        });
+        if t.lane.slots.is_none() {
+            t.lane.slots = Some(t.lane.stand_ins(scenes));
+        }
         let from = (motion.entry(), motion.entry(), 0);
         let keys = t.takes_notes();
         pieces(&c, &motion, from, at, 0, len, keys, |p, _| {
@@ -1264,7 +1264,7 @@ impl Heard {
         };
         let clip = match &e.clip {
             Some(c) => c.as_ref(),
-            None => lane.slot(slot).context("Missing launch clip")?,
+            None => &lane.launched(slot).context("Missing launch clip")?,
         };
         let motion = Motion::new(clip, e.bpm);
         let from = (e.from, e.open, e.cycle);
@@ -1470,10 +1470,9 @@ impl Session {
                 }
             }
             // The slots stay as they are, also where they followed the clips.
-            t.lane.slots.get_or_insert_with(|| {
-                let bank = lane.clips.iter().take(scenes);
-                bank.cloned().map(Some).collect()
-            });
+            if t.lane.slots.is_none() {
+                t.lane.slots = Some(lane.stand_ins(scenes));
+            }
             if let Some(score) = &mut score {
                 wraps.iter().for_each(|&at| score.wrapped(&clips, at));
                 mark(&mut clips, &score.heard);

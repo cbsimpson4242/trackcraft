@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Voice {
@@ -72,6 +73,22 @@ impl Lane {
             None => self.clips.get(i).filter(|c| !c.is_blank()),
             Some(bank) => bank.get(i)?.as_ref(),
         }
+    }
+    /// The clip of a slot as it is launched. One that stands in for a slot may
+    /// follow the tempo of the arrangement, while slots are at one tempo.
+    pub fn launched(&self, i: usize) -> Option<Cow<'_, Clip>> {
+        let c = self.slot(i)?;
+        Some(match &self.sequence {
+            Some(seq) if c.flow.is_some() => Cow::Owned(c.loose(seq.bpm, self.swing)),
+            _ => Cow::Borrowed(c),
+        })
+    }
+    /// The clips that stand in for slots, for a track to keep as its own.
+    pub(super) fn stand_ins(&self, count: usize) -> Vec<Option<Clip>> {
+        let slots = 0..self.clips.len().min(count);
+        slots
+            .map(|i| self.launched(i).map(Cow::into_owned))
+            .collect()
     }
     pub(super) fn valid_studio_settings(&self) -> bool {
         self.follow <= 2

@@ -305,7 +305,7 @@ pub(super) struct Deck {
 /// Slots as the engine keeps them.
 pub(super) fn bank(lane: &session::Lane) -> Vec<Option<Arc<Clip>>> {
     (0..lane.slot_count().min(session::launcher::MAX_SCENES))
-        .map(|j| lane.slot(j).map(|c| Arc::new(c.clone())))
+        .map(|j| lane.launched(j).map(|c| Arc::new(c.into_owned())))
         .collect()
 }
 impl Deck {

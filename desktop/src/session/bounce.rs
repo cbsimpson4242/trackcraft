@@ -619,8 +619,8 @@ impl Session {
                     c.curves = match take.slot {
                         None => automation::gathered(self, i, (c.start, c.end()), offset),
                         Some(slot) => {
-                            let old = self.tracks[i].lane.slot(slot);
-                            let old = old.context("This slot is empty")?;
+                            let old = self.tracks[i].lane.launched(slot);
+                            let old = &*old.context("This slot is empty")?;
                             c.start = old.start;
                             launch_like(&mut c, old);
                             let place = |at: u64| offset + (at - old.offset).min(c.len - 1);
@@ -936,7 +936,7 @@ impl Session {
                     ..Clip::default()
                 };
                 if let Some(slot) = take.slot {
-                    let old = l.slot(slot).context("This slot is empty")?;
+                    let old = &*l.launched(slot).context("This slot is empty")?;
                     c.start = old.start;
                     let place = |at: u64| offset + (at - old.offset).min(c.len - 1);
                     c.curves = automation::remap(old, place);

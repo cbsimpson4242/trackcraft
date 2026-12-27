@@ -341,7 +341,7 @@ impl Playback {
         skip: i64,
         s: &Session,
     ) -> Result<()> {
-        let clip = t.lane.slot(slot).context("Empty slot")?;
+        let clip = t.lane.launched(slot).context("Empty slot")?;
         let mut bank = Bank::new(track, Some(t), t, s)?;
         bank.take = Some(Take::open(path, slot, clip.offset, skip)?);
         self.install(track, t, bank)
@@ -357,7 +357,7 @@ impl Playback {
         skip: i64,
         s: &Session,
     ) -> Result<()> {
-        let clip = t.lane.slot(slot).context("Empty slot")?;
+        let clip = t.lane.launched(slot).context("Empty slot")?;
         let mut bank = Bank::new(track, Some(t), t, s)?;
         bank.take = Some(Take::raw(tape.file()?, slot, clip.offset, skip));
         self.install(track, t, bank)

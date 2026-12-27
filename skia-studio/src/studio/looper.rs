@@ -271,7 +271,7 @@ impl Studio {
         let bars = self.now.session.launcher.take_bars;
         // Another take of a clip lasts as long as the clip does.
         let same = items.iter().filter(|i| i.over).filter_map(|i| {
-            let c = self.now.session.tracks[i.track].lane.slot(i.slot)?;
+            let c = self.now.session.tracks[i.track].lane.launched(i.slot)?;
             Some(c.len)
         });
         let same = same.max();
@@ -593,7 +593,9 @@ impl Studio {
                         launch: old.lane.slot(slot).and_then(|c| c.launch.clone()),
                         ..Region::default()
                     };
-                    let all = (0..count).map(|j| old.lane.slot(j).cloned()).collect();
+                    let all = (0..count)
+                        .map(|j| old.lane.launched(j).map(std::borrow::Cow::into_owned))
+                        .collect();
                     t.lane.slots.insert(all)[slot] = Some(clip);
                     let tape = &take.reels[reel].files[file].tape;
                     let s = &self.now.session;

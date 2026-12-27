@@ -870,3 +870,80 @@ mod latent;
 mod nodes;
 mod notes;
 mod patches;
+
+/// Along a tempo that changes a clip of the arrangement is bent, and it stands
+/// in for a slot until the track has its own. Slots are at the tempo of the
+/// notes, so it is launched as long as they are.
+#[test]
+fn a_clip_that_stands_in_for_a_slot_leaves_the_arrangements_tempo_behind() -> Result<()> {
+    use session::{
+        tempo::{Meter, Point},
+        Sequence, Voice,
+    };
+    let mut seq = Sequence::new(120, 2);
+    for i in 0..8 {
+        seq.toggle(i * 480, 48 + i as u8, 240, 90)?;
+    }
+    let whole = seq.frames();
+    let t = session::sequence_track("Keys".into(), seq, Voice::Saw, 0, &[])?;
+    let was = t.lane.clips[0].clone();
+    let mut s = Session {
+        master: 1.,
+        tracks: vec![t],
+        ..Session::default()
+    };
+    let point = |beats: u64, bpm: u32, ramp| Point {
+        at: beats * session::tempo::QUARTER,
+        bpm: bpm.into(),
+        ramp,
+    };
+    let meter = Meter {
+        at: 0,
+        over: 4,
+        under: 4,
+    };
+    s.retime(&[point(0, 120, true), point(6, 180, false)], &[meter])?;
+    let lane = &s.tracks[0].lane;
+    assert!(lane.slots.is_none() && lane.clips[0].flow.is_some());
+    assert!(lane.clips[0].len < whole);
+    let clip = lane.launched(0).context("slot")?.into_owned();
+    assert!(clip.flow.is_none());
+    assert_eq!((clip.len, clip.offset), (whole, was.offset));
+
+    let mut own = s.clone();
+    own.tracks[0].lane.slots = Some(vec![Some(was)]);
+    let hear = |s: &Session| -> Result<(Vec<f32>, Vec<Launch>)> {
+        let mut rig = Rig::new(s, 0, false)?;
+        rig.run(700)?;
+        rig.send(Command::Press(0, 0));
+        rig.run(5 * whole / 2)?;
+        Ok((rig.heard.clone(), rig.events()))
+    };
+    let ((a, launches), (b, _)) = (hear(&s)?, hear(&own)?);
+    assert!(a[whole as usize..].iter().any(|x| x.abs() > 1e-3));
+    assert!(a == b, "it is not what a slot of its own plays");
+    // What was played is written as it was heard, and the slot stays what it is.
+    let heard = |s: &Session| -> Result<Session> {
+        let mut s = s.clone();
+        s.capture(&launches, 2 * whole)?;
+        Ok(s)
+    };
+    let (x, y) = (heard(&s)?, heard(&own)?);
+    assert_eq!(x.tracks[0].lane.clips, y.tracks[0].lane.clips);
+    // The same by hand, and when its settings are changed.
+    for change in [
+        |s: &mut Session| s.arrange_slot(0, 0, 0).map(|_| ()),
+        |s: &mut Session| s.edit_slot(0, 0, |c| c.set_cue(|q| q.name = "Riff".into())),
+    ] {
+        let (mut x, mut y) = (s.clone(), own.clone());
+        change(&mut x)?;
+        change(&mut y)?;
+        let slot = |s: &Session| s.tracks[0].lane.slot(0).cloned().context("slot");
+        let (mut c, d) = (slot(&x)?, slot(&y)?);
+        assert_eq!((c.flow.is_none(), c.len), (true, whole));
+        c.start = d.start;
+        assert_eq!(c, d);
+        assert_eq!(x.tracks[0].lane.clips, y.tracks[0].lane.clips);
+    }
+    Ok(())
+}
