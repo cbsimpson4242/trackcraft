@@ -120,7 +120,8 @@ fn the_cue_goes_to_the_pair_that_was_chosen() {
         assert_eq!(own.then_some(cue).flatten(), want, "{cue:?} {outputs}");
         let ways = io::wiring::ways(&section, &[Feed::Master, Feed::Cue], outputs);
         let first = want.unwrap_or(0) as usize;
-        let to: Vec<_> = ways.iter().map(|w| (w.strand, w.channels)).collect();
+        let heard = ways.iter().filter(|w| w.gain > 0.);
+        let to: Vec<_> = heard.map(|w| (w.strand, w.channels)).collect();
         assert_eq!(to, [(0, [0, 1]), (1, [first, first + 1])], "{cue:?}");
     }
 }

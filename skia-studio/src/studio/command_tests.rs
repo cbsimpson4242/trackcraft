@@ -899,7 +899,7 @@ fn text_fields_keep_every_key_they_need() -> Result<()> {
                 // So does the help.
                 K::F1 if bits == SHIFT => Some("help.focus"),
                 K::F8 if bits == SHIFT => Some("help.manual"),
-                K::Q if bits == CTRL | ALT => Some("help.keys"),
+                K::Q if bits == ALT | SHIFT => Some("help.keys"),
                 K::F3 if bits == CTRL | SHIFT => Some("help.tour-back"),
                 K::SPACE if bits == CTRL | ALT => Some("help.tour-next"),
                 K::Q if bits == CTRL | SHIFT => Some("help.tour-leave"),

@@ -98,8 +98,12 @@ impl Phones {
             for ((mix, cue), blend) in mix.iter_mut().zip(cue).zip(blend) {
                 *cue *= level;
                 if self.setup.preview {
-                    // A preview is all there is, wherever the blend stands.
-                    *mix += *cue;
+                    // A preview is all there is, wherever the blend stands. On
+                    // outputs of its own it is heard there and nowhere else.
+                    *blend = 0.;
+                    if !self.setup.apart {
+                        *mix += *cue;
+                    }
                 } else if self.setup.apart {
                     *blend = *mix * (main - 1.) + *cue * (own - 1.);
                 } else {

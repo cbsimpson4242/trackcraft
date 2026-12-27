@@ -190,3 +190,63 @@ fn notes_are_heard_through_an_instrument_at_any_rate() -> Result<()> {
     }
     Ok(())
 }
+
+/// Where the beats are not evenly apart, the next one is where the song has it,
+/// and so are those behind it that a late preview waits for.
+#[test]
+fn previews_begin_on_the_beats_of_a_song_that_winds() -> Result<()> {
+    use session::tempo::{self, parts, Meter, Point};
+    let mut s = session(track(12, |_| 0.));
+    let point = |beat, bpm: f64, ramp| Point {
+        at: parts(beat),
+        bpm: bpm.into(),
+        ramp,
+    };
+    let meter = |beat, over, under| Meter {
+        at: parts(beat),
+        over,
+        under,
+    };
+    let points = [
+        point(0., 200., true),
+        point(4., 60., true),
+        point(8., 170., false),
+    ];
+    s.retime(&points, &[meter(0., 4, 4), meter(4., 3, 8)])?;
+    let map = s.sections();
+    let (mut p, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+    let mut at = 0;
+    for beats in [1., 3., 5.] {
+        // Half a beat ahead of it.
+        let goal = tempo::frame(&map, beats - 0.5);
+        while at + HALL as u64 <= goal {
+            out.waits(HALL);
+            assert!(out.frames(HALL).iter().all(|f| *f == [0.; 2]), "{beats}");
+            at += HALL as u64;
+        }
+        let (first, later, _) = beat(&p.clock());
+        let want: Vec<u64> = (0..=BEATS)
+            .map(|i| tempo::frame(&map, beats + i as f64))
+            .collect();
+        assert_eq!(first, want[0]);
+        for (a, b) in later.iter().zip(&want[1..]) {
+            assert!(a.abs_diff(*b) <= 1, "{later:?} {want:?}");
+        }
+        p.preview.hear(steady(0.25), Some(p.clock()));
+        wait(&p.preview, "ready", |x| *x == Phase::Sounding);
+        let mut heard = vec![];
+        while p.preview.phase() != Phase::Ended {
+            out.waits(HALL);
+            heard.extend(out.frames(HALL));
+            assert!(heard.len() < 3 * RATE as usize);
+        }
+        let begun = heard.iter().position(|f| f[0].abs() > 0.1).unwrap() as u64;
+        assert!(
+            (at + begun).abs_diff(want[0]) < 200,
+            "{} {want:?}",
+            at + begun
+        );
+        at += heard.len() as u64;
+    }
+    Ok(())
+}

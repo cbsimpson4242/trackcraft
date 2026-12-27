@@ -353,6 +353,7 @@ impl Studio {
             Inspect(_) => self.help_field(a),
             Action::Piano(_) => page("panel.piano".into()),
             Grid(launch::Part::Help) | Grid(launch::Part::Area) => page("page.launcher".into()),
+            Action::Tempo(_) => page("page.tempo".into()),
             Strip(mixer::Part::Desk(_) | mixer::Part::Law) => page("page.cue".into()),
             Strip(mixer::Part::Cue(_) | mixer::Part::Side(_)) => page("page.cue".into()),
             Master | Strip(_) if commands::action_at(a).is_none() => page("page.mixer".into()),

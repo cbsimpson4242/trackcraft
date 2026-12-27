@@ -424,6 +424,19 @@ impl Print {
     pub fn trouble(&self) -> u64 {
         self.trouble.load(Relaxed)
     }
+    /// Whether something still came back when the pass ended, so that more of it
+    /// would have followed.
+    pub fn rings(&self) -> bool {
+        let loud = |file: &File| -> std::io::Result<bool> {
+            let end = file.metadata()?.len();
+            let mut last = vec![0; end.min(RATE as u64 / 10 * 8) as usize];
+            let from = end - last.len() as u64;
+            std::os::unix::fs::FileExt::read_exact_at(file, &mut last, from)?;
+            let mut all = last.as_chunks::<4>().0.iter();
+            Ok(all.any(|x| f32::from_le_bytes(*x).abs() > 1e-5))
+        };
+        self.files.iter().any(|f| loud(&f.1).unwrap_or(false))
+    }
     pub fn fits(&self, s: &Session) -> bool {
         let all = spots(s);
         let own = self.files.iter().map(|f| &f.0);

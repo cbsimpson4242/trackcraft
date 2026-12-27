@@ -1115,3 +1115,222 @@ fn a_blank_clip_keeps_a_pass_open_for_the_tail() -> Result<()> {
     assert!(Print::new(&long, dir.path())?.fits(&short));
     Ok(())
 }
+
+/// A track that is only on the cue, as steady as the preview of `sample`.
+fn cued() -> Session {
+    let mut t = track("Cued", 48_000, |_| 0.25);
+    t.lane.mute = true;
+    t.lane.routing.cue = true;
+    song(vec![track("Still", 48_000, |_| 0.), t])
+}
+#[test]
+fn the_cue_is_heard_where_previews_are_and_as_loud() -> Result<()> {
+    let near = |a: Frame, b: Frame| (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5;
+    let s = cued();
+    for (what, section, first, want) in choices() {
+        let d = taped(8, 0, 256);
+        let rig = d.rig();
+        rig.wire(section);
+        let p = play(&rig, &s)?;
+        d.run(4_000);
+        let at = zero(&p) + 2_000;
+        for c in [0, 2, 4, 6] {
+            let heard = pair(&d, c);
+            match c == usize::from(first) {
+                true => assert!(near(heard[at], want), "{what}: {:?}", heard[at]),
+                false => assert!(quiet(&heard), "{what}, but also on {c}"),
+            }
+        }
+        // Another choice counts at once, while it plays.
+        rig.wire(Section {
+            cue: Some(Pair(6)),
+            ..Section::default()
+        });
+        d.run(1_024);
+        let last = |c| *pair(&d, c).last().unwrap();
+        assert!(near(last(6), [0.25, -0.125]), "{what}: {:?}", last(6));
+        assert_eq!(last(if first == 6 { 4 } else { first.into() }), [0.; 2]);
+        assert_eq!(d.bench().allocated, 0, "{what}");
+    }
+    // A single channel has both sides of it, too.
+    let d = taped(8, 0, 256);
+    let rig = d.rig();
+    rig.wire(Section {
+        cue: Some(Mono(5)),
+        ..Section::default()
+    });
+    let p = play(&rig, &s)?;
+    d.run(4_000);
+    let heard = pair(&d, 4)[zero(&p) + 2_000];
+    assert!(near(heard, [0., 0.0625]), "{heard:?}");
+    assert!(quiet(&pair(&d, 0)));
+    Ok(())
+}
+/// The blend is for one place that has both the mix and the cue. The mix that
+/// is heard elsewhere has nothing of it.
+#[test]
+fn the_blend_works_where_the_mix_and_the_cue_meet_and_nowhere_else() -> Result<()> {
+    let mut s = cued();
+    s.tracks[0] = track("Mix", 48_000, |_| 0.5);
+    let mut section = Section::default();
+    (section.phones.jack, section.phones.on) = (Pair(4), true);
+    section.cue = Some(Pair(4));
+    for (blend, want) in [(0., 0.5), (0.5, 0.75), (1., 0.25)] {
+        s.routing.master.blend = blend;
+        let d = taped(6, 0, 256);
+        let rig = d.rig();
+        rig.wire(section);
+        let p = play(&rig, &s)?;
+        d.run(4_000);
+        let at = zero(&p) + 2_000;
+        let (main, phones) = (pair(&d, 0)[at][0], pair(&d, 4)[at][0]);
+        assert_eq!(main, 0.5, "{blend}");
+        assert!((phones - want).abs() < 1e-5, "{blend}: {phones}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_cue_is_in_no_pass_and_no_recording_of_the_master() -> Result<()> {
+    let dir = tempdir()?;
+    let made = |cue: bool| -> Result<(Vec<Frame>, Vec<Frame>)> {
+        let mut s = song(vec![
+            track("A", 48_000, |n| noise(n as usize) / 2.),
+            track("B", 48_000, |n| noise(n as usize + 7) / 2.),
+        ]);
+        s.tracks[0].lane.sound = effect(Pair(2), Pair(2), 500);
+        s.tracks[1].lane.mute = true;
+        for t in &mut s.tracks {
+            t.lane.routing.cue = cue;
+        }
+        let d = taped(8, 4, 256);
+        d.bench().cable = Some(500);
+        // The cue is on the outputs of the hardware, which is the worst case.
+        let rig = d.rig();
+        rig.wire(Section {
+            cue: Some(Pair(0)),
+            ..Section::default()
+        });
+        let print = Arc::new(Print::new(&s, dir.path())?);
+        let keep = takes::Keep {
+            dir: dir.path().into(),
+            depth: takes::Depth::Float,
+            scratch: None,
+        };
+        let (tap, mut reel) = takes::Tap::new(&s, Input::Master, &keep, "Master")?;
+        let roll = takes::Roll {
+            print: Some(print.clone()),
+            taps: vec![tap],
+            ..Default::default()
+        };
+        let mut p = Playback::on(&rig, &s, 0, false, None, roll)?;
+        while !p.done() {
+            d.run(256);
+        }
+        p.stop()?;
+        drop(p);
+        reel.stop()?;
+        let out = dir.path().join(format!("{cue}.wav"));
+        let options = mastering::Options::default();
+        bay::printed(Some(print), || {
+            mastering::render(&s, &out, options, &Default::default())
+        })?;
+        let mut file = hound::WavReader::open(&out)?;
+        let all: Vec<f32> = file.samples::<f32>().collect::<Result<_, _>>()?;
+        Ok((all.as_chunks::<2>().0.to_vec(), tape(&reel.files[0])?))
+    };
+    let (without, with) = (made(false)?, made(true)?);
+    assert!(!quiet(&without.0));
+    assert_eq!(without.0, with.0, "the export");
+    let n = without.1.len().min(with.1.len());
+    assert!(n > 40_000 && without.1[..n] == with.1[..n], "the recording");
+    Ok(())
+}
+
+/// Delays of hardware are times and not beats, so a tempo that moves changes
+/// nothing about them.
+#[test]
+fn hardware_stays_in_step_while_tempo_and_meter_change() -> Result<()> {
+    use session::tempo::{parts, Meter, Point};
+    let bend = |s: &mut Session| -> Result<()> {
+        let point = |beat, bpm: f64, ramp| Point {
+            at: parts(beat),
+            bpm: bpm.into(),
+            ramp,
+        };
+        let meter = |beat, over, under| Meter {
+            at: parts(beat),
+            over,
+            under,
+        };
+        let points = [
+            point(0., 90., true),
+            point(1.5, 200., true),
+            point(2.5, 70., false),
+        ];
+        s.retime(&points, &[meter(0., 4, 4), meter(1., 3, 8)])?;
+        s.refit_audio()
+    };
+    let mut wet = track("Wet", 40_000, |n| noise(n as usize) / 2.);
+    let mut other = track("Dry", 40_000, |n| -noise(n as usize) / 2.);
+    // Two clips on beats, so that the curve moves them.
+    for t in [&mut wet, &mut other] {
+        let c = t.lane.clips[0].clone();
+        t.lane.clips = vec![
+            Clip {
+                len: 9_000,
+                ..c.clone()
+            },
+            Clip {
+                start: RATE as u64,
+                offset: 9_000,
+                len: 9_000,
+                ..c
+            },
+        ];
+    }
+    wet.lane.sound = effect(Pair(2), Pair(2), 1_111);
+    let mut s = song(vec![wet, other]);
+    bend(&mut s)?;
+    assert_ne!(s.tracks[0].lane.clips[1].start, RATE as u64);
+    let d = taped(6, 4, 256);
+    d.bench().cable = Some(1_111);
+    let rig = d.rig();
+    let p = play(&rig, &s)?;
+    d.run(100_000);
+    let heard = pair(&d, 0);
+    assert!(quiet(&heard[zero(&p)..]));
+    assert!(!quiet(&pair(&d, 2)));
+    Ok(())
+}
+
+#[test]
+fn a_deactivated_hardware_device_gives_its_ports_back() -> Result<()> {
+    let mut wet = track("Wet", 20_000, |n| noise(n as usize) / 2.);
+    wet.lane.sound = effect(Pair(2), Pair(2), 100);
+    let on = song(vec![wet.clone()]);
+    assert_eq!(
+        (bay::spots(&on).len(), bay::needs(&on)),
+        (1, vec!["Wet".into()])
+    );
+    let mut device = on.clone();
+    device.tracks[0].lane.sound.modules[0].off = true;
+    let mut whole = on.clone();
+    whole.tracks[0].lane.rest.track = true;
+    for (what, s) in [("device", device), ("track", whole)] {
+        assert!(
+            bay::spots(&s).is_empty() && bay::needs(&s).is_empty(),
+            "{what}"
+        );
+        // It plays without them, sends nothing, and exports like any other.
+        let d = taped(6, 4, 256);
+        d.bench().cable = Some(100);
+        let rig = d.rig();
+        let p = play(&rig, &s)?;
+        d.run(24_000);
+        assert!(quiet(&pair(&d, 2)), "{what}");
+        assert_eq!(!quiet(&pair(&d, 0)[zero(&p)..]), what == "device");
+        mix(&s)?;
+    }
+    Ok(())
+}

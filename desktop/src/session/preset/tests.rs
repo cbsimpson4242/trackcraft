@@ -1380,3 +1380,204 @@ fn a_project_with_a_preset_in_it_needs_no_other_file() {
     new.save(&project, false).unwrap();
     same_sound(&s, &Session::open(&project).unwrap(), "project");
 }
+
+/// A song that speeds up, slows down and counts another meter on the way.
+fn wind(s: &mut Session) {
+    let point = |beat: f64, bpm: f64, ramp| tempo::Point {
+        at: tempo::parts(beat),
+        bpm: bpm.into(),
+        ramp,
+    };
+    let meter = |beat: f64, over, under| tempo::Meter {
+        at: tempo::parts(beat),
+        over,
+        under,
+    };
+    let points = [
+        point(0., 240., true),
+        point(3., 120., true),
+        point(6., 190., false),
+        point(9., 150., false),
+    ];
+    s.retime(&points, &[meter(0., 4, 4), meter(4., 3, 8)])
+        .unwrap();
+    s.refit_audio().unwrap();
+}
+/// A clip from a preset lies as if it had been in the song when its tempo
+/// changed: notes keep their beats, audio its speed, and audio that was fitted
+/// to beats is fitted again.
+#[test]
+fn clips_from_presets_follow_the_tempo_where_they_are_used() {
+    let fitted = {
+        let mut s = with(tone(2.));
+        s.elastic(0, 0, elastic::Edit::Fit(6.)).unwrap();
+        s
+    };
+    let notes = {
+        let mut s = with(keys());
+        let c = &mut s.tracks[0].lane.clips[0];
+        c.curves = vec![Curve {
+            param: Param::Gain,
+            label: "Gain".into(),
+            points: vec![
+                Point::new(0, 0.2, Shape::Linear),
+                Point::new(c.len, 1., Shape::Linear),
+            ],
+        }];
+        s
+    };
+    for (what, old) in [
+        ("notes", notes),
+        ("audio", with(tone(0.7))),
+        ("fitted", fitted),
+    ] {
+        // Taken from a song in one tempo, and from one that winds.
+        let mut wound = old.clone();
+        wind(&mut wound);
+        for (of, from) in [("plain", &old), ("wound", &wound)] {
+            if (what, of) == ("audio", "wound") {
+                // Nothing about it is any different.
+                assert_eq!(from.tracks[0].lane.clips[0].len, 33_600);
+            }
+            let c = &from.tracks[0].lane.clips[0];
+            let clip = ClipSound::of(from, 0, c).unwrap();
+            let Content::Clip(clip) = through(&Content::Clip(Box::new(clip))) else {
+                panic!("no clip")
+            };
+            for beat in [0., 1., 2.5, 5.] {
+                // Before the tempo changed, and into the song as it is after that.
+                let mut before = Session {
+                    bpm: 240.into(),
+                    ..Session::default()
+                };
+                let mut after = before.clone();
+                let at = |s: &Session| tempo::frame(&s.sections(), beat);
+                before
+                    .put_clip(&clip, Spot::Song(None, at(&before)))
+                    .unwrap();
+                wind(&mut before);
+                wind(&mut after);
+                after.put_clip(&clip, Spot::Song(None, at(&after))).unwrap();
+                after.conform().unwrap();
+                let place = |s: &Session| {
+                    let c = &s.tracks[0].lane.clips[0];
+                    (c.start, c.len)
+                };
+                let (a, b) = (place(&before), place(&after));
+                let near = a.0 == b.0 && a.1.abs_diff(b.1) <= 1;
+                assert!(near, "{what} {of} at {beat}: {a:?} {b:?}");
+                let (a, b) = (heard(&before), heard(&after));
+                let apart = |(x, y): (&f32, &f32)| (x - y).abs();
+                let worst = a.iter().zip(&b).map(apart).fold(0f32, f32::max);
+                assert!(worst < 2e-3, "{what} {of} at {beat} differs by {worst}");
+            }
+            // A slot has the tempo of the notes, or of the place it is made for.
+            let mut s = Session::default();
+            wind(&mut s);
+            let (t, ..) = s.put_clip(&clip, Spot::Song(None, 0)).unwrap();
+            s.put_clip(&clip, Spot::Slot(t, 1)).unwrap();
+            s.conform().unwrap();
+            s.check_whole().unwrap();
+        }
+    }
+}
+/// The same for the notes of drum patterns, and for shapes of curves.
+#[test]
+fn patterns_and_shapes_last_as_many_beats_anywhere() {
+    let mut s = plays(instruments::factory(Inst::Drums).remove(0), vec![]);
+    let c = s.tracks[0].lane.clips[0].clone();
+    let p = Pattern::of(&s, 0, &c).unwrap();
+    let long = s.quarters(c.start, c.end());
+    wind(&mut s);
+    let c = s.tracks[0].lane.clips[0].clone();
+    // Taken where the tempo changes, it is the same pattern.
+    assert_eq!(p.notes, Pattern::of(&s, 0, &c).unwrap().notes);
+    let map = s.sections();
+    for beat in [0., 2., 5.] {
+        let mut c = s.pattern_clip(&p, 0, "Beat").unwrap();
+        c.start = tempo::frame(&map, beat);
+        s.tracks[0].lane.clips = vec![c];
+        s.conform().unwrap();
+        let c = &s.tracks[0].lane.clips[0];
+        let now = s.quarters(c.start, c.end());
+        assert!(
+            (now - long).abs() < 1e-3,
+            "{now} beats at {beat}, not {long}"
+        );
+        heard(&s);
+    }
+    // Two beats of a ramp are two beats.
+    let at = |beat| tempo::frame(&map, beat);
+    let points = [
+        Point::new(at(1.), 0., Shape::Linear),
+        Point::new(at(3.), 1., Shape::Linear),
+    ];
+    let d = Drawn::of(&points, (at(1.), at(3.)), &map).unwrap();
+    assert!((d.beats - 2.).abs() < 1e-4, "{}", d.beats);
+}
+
+/// What the lane of a track says besides its devices goes along, and so does
+/// what is deactivated.
+#[test]
+fn deactivated_parts_and_settings_of_the_mix_go_along() {
+    use crate::audio::routing::Side;
+    let mut s = everything();
+    let l = &mut s.tracks[0].lane;
+    l.rest.instrument = true;
+    l.rest.patch = true;
+    l.chain[0].off = true;
+    l.sound.modules[0].off = true;
+    let mut seq = l.sequence.take().unwrap();
+    seq.fx.0[0].off = true;
+    l.sequence = Some(seq);
+    l.routing.cue = true;
+    l.routing.side = Some(Side::B);
+    l.comment = "Two bars late on purpose".into();
+    let of = |l: &Lane| {
+        let fx = &l.sequence.as_ref().unwrap().fx;
+        (
+            l.rest,
+            l.chain[0].off,
+            l.sound.modules[0].off,
+            fx.0[0].off,
+            (l.routing.cue, l.routing.side, l.comment.clone()),
+        )
+    };
+    let place = folders::Place {
+        folder: 0,
+        index: 0,
+    };
+    for track in [false, true] {
+        s.tracks[0].lane.rest.track = track;
+        let t = TrackSound::of(&s, 0).unwrap();
+        let content = Content::Track(Box::new(t));
+        let mut freight = Freight::default();
+        let text = Value::Object(content.tree(&mut freight).unwrap()).to_string();
+        for name in [
+            "\"cue\":true",
+            "\"side\":\"B\"",
+            "\"off\":true",
+            "on purpose",
+        ] {
+            assert!(text.contains(name), "{name} is not in it by name");
+        }
+        let Content::Track(t) = through(&content) else {
+            panic!("no track")
+        };
+        let mut new = Session::default();
+        new.put_track(&t, place).unwrap();
+        assert_eq!(of(&new.tracks[0].lane), of(&s.tracks[0].lane));
+        heard(&new);
+    }
+    // One device alone, and what is not deactivated says nothing of it.
+    s.tracks[0].lane.rest = Default::default();
+    let rack = s.rack(T, Which::Insert(0)).unwrap();
+    let rack = rack_of(through(&Content::Rack(Kind::Device, Box::new(rack))));
+    let mut one = with(keys());
+    one.put_rack(T, &rack, Put::After(None)).unwrap();
+    assert!(one.tracks[0].lane.chain[0].off);
+    let rack = s.rack(T, Which::Insert(1)).unwrap();
+    let content = Content::Rack(Kind::Device, Box::new(rack));
+    let text = Value::Object(content.tree(&mut Freight::default()).unwrap()).to_string();
+    assert!(!text.contains("\"off\""), "{text}");
+}

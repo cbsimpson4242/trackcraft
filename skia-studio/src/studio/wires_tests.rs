@@ -691,3 +691,264 @@ fn a_preset_of_hardware_takes_the_names_of_ports_along() -> Result<()> {
     assert_eq!(values(&a), [to(None), four, six]);
     Ok(())
 }
+
+impl Desk {
+    /// Go on until nothing is played, bounced or exported any more.
+    fn through(&mut self) -> Result<()> {
+        let until = Instant::now() + Duration::from_secs(60);
+        while self.app.passing() || self.app.busy() {
+            assert!(Instant::now() < until, "{}", self.app.status);
+            if self.app.play.is_some() {
+                self.d.run(1_024);
+            }
+            self.app.tick()?;
+        }
+        Ok(())
+    }
+    /// The song as an export has it, with what hardware has played.
+    fn mix(&mut self) -> Result<Vec<f32>> {
+        let print = self.app.printed()?;
+        let out = self.dir.path().join("mix.wav");
+        let s = self.app.now.session.clone();
+        bay::printed(print, || {
+            render(&s, &out, Options::default(), &Default::default())
+        })?;
+        let mut file = hound::WavReader::open(&out)?;
+        std::fs::remove_file(&out)?;
+        Ok(file.samples::<f32>().collect::<Result<_, _>>()?)
+    }
+}
+#[track_caller]
+fn alike(a: &[f32], b: &[f32]) {
+    let at = |x: &[f32], i| x.get(i).copied().unwrap_or(0.);
+    let apart = (0..a.len().max(b.len())).map(|i| (at(a, i) - at(b, i)).abs());
+    let worst = apart.fold(0f32, f32::max);
+    let first = |x: &[f32]| x.iter().position(|x| x.abs() > 1e-6);
+    assert!(
+        worst < 1e-5,
+        "they differ by {worst}, are {} and {} long and begin at {:?} and {:?}",
+        a.len(),
+        b.len(),
+        first(a),
+        first(b)
+    );
+    assert!(a.iter().any(|x| *x != 0.), "nothing but silence");
+}
+fn looped() -> Double {
+    let d = Double::new(6, 4);
+    d.bench().cable = Some(400);
+    d
+}
+
+/// The hardware cannot go faster than it plays, so the song is played for it,
+/// and the bounce goes on by itself.
+#[test]
+fn a_bounce_with_hardware_plays_the_song_first_and_goes_on() -> Result<()> {
+    use bounce::Way as To;
+    let mut wet = track("Vox", 60_000, |n| noise(n) / 4.);
+    wet.lane.sound = effect(Jack::Pair(2), Jack::Pair(2), 400.);
+    let dry = track("Dry", 60_000, |n| noise(n + 9) / 4.);
+    for way in [To::Inside, To::Tracks, To::Files] {
+        let mut a = desk(looped(), vec![dry.clone(), wet.clone()])?;
+        a.app.show_track(1)?;
+        a.app.arrange.on = arrange::On::Tracks;
+        // The answer may be no.
+        a.app.bounce_go(way)?;
+        let q = a.app.desk.ask.as_ref().context("not asked")?;
+        assert_eq!(q.title, "Play the song for Vox?");
+        assert!(q.lines[0].contains("Vox uses hardware"));
+        assert!(!a.passing() && a.app.bounce.is_none());
+        crate::studio::shell_tests::key(&mut a.app, "Esc")?;
+        assert!(a.app.desk.ask.is_none() && a.play.is_none());
+        assert!(a.undo.is_empty());
+        // Or yes. It is left alone in between.
+        a.app.bounce_go(way)?;
+        crate::studio::shell_tests::key(&mut a.app, "Enter")?;
+        assert!(a.passing(), "{}", a.status);
+        a.through()?;
+        let folder = a.dir.path().join("Bounces");
+        let files = std::fs::read_dir(folder).map_or(0, |d| d.count());
+        assert_eq!(files, usize::from(way == To::Files), "{}", a.status);
+        assert_eq!(a.undo.len(), usize::from(way != To::Files), "{}", a.status);
+        // It is audio now, and what it needed no more hardware for is as loud.
+        let mut plain = a.now.session.clone();
+        plain.tracks = vec![dry.clone(), wet.clone()];
+        plain.tracks[1].lane.sound = Default::default();
+        let out = a.dir.path().join("plain.wav");
+        render(&plain, &out, Options::default(), &Default::default())?;
+        let mut file = hound::WavReader::open(&out)?;
+        let want: Vec<f32> = file.samples::<f32>().collect::<Result<_, _>>()?;
+        match way {
+            To::Inside => {
+                let l = &a.now.session.tracks[1].lane;
+                assert!(l.sound.modules[0].off && a.now.session.tracks.len() == 2);
+                // Its ports are free, and an export needs no pass any more.
+                assert!(bay::spots(&a.now.session).is_empty());
+                assert!(a.app.printed()?.is_none());
+                alike(&a.mix()?, &want);
+            }
+            To::Tracks => {
+                let t = &a.now.session.tracks;
+                assert!(t.len() == 3 && t[1].lane.mute && !t[2].lane.mute);
+                assert!(t[2].lane.sound.modules.is_empty());
+                let mut s = a.now.session.clone();
+                s.tracks.remove(1);
+                a.app.now.session = s;
+                alike(&a.mix()?, &want);
+            }
+            To::Files => {
+                // The project is as it was, so one pass is enough for more.
+                a.app.bounce_go(way)?;
+                assert!(a.app.desk.ask.is_none() && a.app.bounce.is_some());
+                a.through()?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What the pass cannot do is refused with the reason, and tracks that have
+/// nothing to do with hardware need none.
+#[test]
+fn bounces_that_hardware_cannot_do_say_why() -> Result<()> {
+    use bounce::Way as To;
+    let mut wet = track("Vox", 60_000, |n| noise(n) / 4.);
+    wet.lane.sound = effect(Jack::Pair(2), Jack::Pair(2), 400.);
+    let dry = track("Dry", 60_000, |n| noise(n + 9) / 4.);
+    let mut a = desk(looped(), vec![dry, wet])?;
+    let c = a.now.session.tracks[1].lane.clips[0].clone();
+    a.app.now.session.put_slot(1, 0, Some(c))?;
+    a.app.now.track = 1;
+    a.app.live.slot = 0;
+    let e = a.app.bounce_slot(To::Tracks).unwrap_err().to_string();
+    assert!(e.contains("not a slot"), "{e}");
+    // The other track goes at once.
+    a.app.show_track(0)?;
+    a.app.arrange.on = arrange::On::Tracks;
+    a.app.bounce_go(To::Tracks)?;
+    assert!(a.app.desk.ask.is_none(), "{}", a.status);
+    a.through()?;
+    assert_eq!(a.now.session.tracks.len(), 3, "{}", a.status);
+    // One key does it without a question, but not where it is of no use.
+    let e = a.app.bounce_live().unwrap_err().to_string();
+    assert!(e.contains("uses no hardware"), "{e}");
+    let vox = a
+        .now
+        .session
+        .tracks
+        .iter()
+        .position(|t| t.lane.name == "Vox");
+    a.app.show_track(vox.unwrap())?;
+    a.app.bounce_live()?;
+    assert!(a.app.desk.ask.is_none() && a.passing());
+    a.through()?;
+    assert_eq!(a.now.session.tracks.len(), 4, "{}", a.status);
+    // A pass that is ended early gives no bounce.
+    a.app.action(Undo)?;
+    a.app.show_track(vox.unwrap())?;
+    a.app.bounce_live()?;
+    a.run(8_000)?;
+    a.app.pause()?;
+    a.app.tick()?;
+    assert!(a.status.contains("Nothing was bounced"), "{}", a.status);
+    assert_eq!(a.now.session.tracks.len(), 3);
+    Ok(())
+}
+
+/// A track that plays to an output of its own is bounced from there and plays
+/// there again.
+#[test]
+fn a_bounced_track_stays_on_its_output() -> Result<()> {
+    use bounce::Way as To;
+    let level = |n: usize| noise(n) / 4.;
+    let mut own = track("Click", 20_000, level);
+    own.lane.routing.output = Output::Port(Jack::Pair(4));
+    let song = vec![track("A", 20_000, |n| noise(n + 9) / 4.), own];
+    for way in [To::Tracks, To::Inside] {
+        let d = Double::new(6, 0);
+        d.bench().tape = Some(vec![]);
+        let mut a = desk(d, song.clone())?;
+        a.app.show_track(1)?;
+        a.app.arrange.on = arrange::On::Tracks;
+        a.app.bounce_go(way)?;
+        assert!(a.app.desk.ask.is_none());
+        a.through()?;
+        let new = a.now.session.tracks.last().unwrap();
+        assert_eq!(new.lane.routing.output, Output::Port(Jack::Pair(4)));
+        a.app.start_playing()?;
+        a.run(24_000)?;
+        a.app.pause()?;
+        let near = |c: usize, x: &dyn Fn(usize) -> f32| {
+            let t = a.tape(c);
+            let from = t.iter().position(|v| *v != 0.).unwrap();
+            let first = (0..).find(|n| x(*n) != 0.).unwrap();
+            (first..18_000).all(|n| (t[from - first + n] - x(n)).abs() < 1e-5)
+        };
+        assert!(near(4, &level), "{way:?} on its own output");
+        assert!(near(0, &|n| noise(n + 9) / 4.), "{way:?} on the master");
+    }
+    // The master is recorded without it, and a folder whose tracks play in
+    // several places cannot be one track.
+    let mut a = desk(Double::new(6, 0), song)?;
+    let place = session::folders::Place {
+        folder: 0,
+        index: 0,
+    };
+    let id = a.app.now.session.add_folder("Both", place)?;
+    for t in &mut a.app.now.session.tracks {
+        t.lane.folder = id;
+    }
+    let order = session::bounce::Order {
+        what: session::bounce::What::Spots(vec![session::bounce::Spot::Folder(id)], None),
+        point: session::bounce::Point::Strip,
+        tail: session::bounce::Tail::None,
+        returns: false,
+    };
+    let e = a.now.session.moves_along(&order).unwrap_err().to_string();
+    assert!(e.contains("several outputs"), "{e}");
+    Ok(())
+}
+
+/// The real-time pass writes any format that the Export page has, the stems
+/// just as the mix.
+#[test]
+fn a_pass_in_real_time_writes_aiff() -> Result<()> {
+    let mut wet = track("Vox", 30_000, |n| noise(n) / 4.);
+    wet.lane.sound = effect(Jack::Pair(2), Jack::Pair(2), 400.);
+    let mut a = desk(looped(), vec![wet])?;
+    crate::studio::shell_tests::key(&mut a.app, "Ctrl+Shift+E")?;
+    while a.shows("Format", "Format") != "AIFF" {
+        a.press("Format", "Format", 1)?;
+    }
+    let there = || -> Result<Vec<PathBuf>> {
+        let all = std::fs::read_dir(folder("Skia")?)?;
+        Ok(all.map(|f| Ok(f?.path())).collect::<Result<_>>()?)
+    };
+    for stems in [false, true] {
+        let before = there()?;
+        match stems {
+            true => a.app.stems_live()?,
+            false => a.app.export_live()?,
+        }
+        a.through()?;
+        let new = there()?.into_iter().find(|p| {
+            !before.contains(p)
+                && a.status
+                    .contains(&*p.file_name().unwrap().to_string_lossy())
+        });
+        let path = new.with_context(|| a.status.clone())?;
+        let file = match stems {
+            true => std::fs::read_dir(&path)?.next().context("empty")??.path(),
+            false => path,
+        };
+        assert_eq!(file.extension().unwrap(), "aiff", "{}", a.status);
+        let mut head = [0; 12];
+        std::io::Read::read_exact(&mut std::fs::File::open(&file)?, &mut head)?;
+        assert_eq!((&head[..4], &head[8..]), (&b"FORM"[..], &b"AIFF"[..]));
+        let mut pcm = vec![];
+        let mut it = session::decode::open(&file)?.context("not audio")?;
+        while it.read(&mut pcm)? > 0 {}
+        assert!(pcm.iter().any(|x| x.abs() > 0.05));
+    }
+    Ok(())
+}

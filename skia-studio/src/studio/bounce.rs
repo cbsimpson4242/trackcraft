@@ -132,6 +132,8 @@ pub(super) struct Printer {
     again: Option<Again>,
     /// Waits for hardware, or for the answer whether that is to play.
     held: Option<Held>,
+    /// What hardware has played ends before it was silent.
+    short: bool,
     /// A slot or bus that had the focus when the page was opened.
     about: Option<(From, Option<Spot>)>,
     pub(super) master: master::Master,
@@ -410,11 +412,16 @@ impl Studio {
     fn bounce_heard(&mut self, held: Held) -> Result<Option<(Held, Print)>> {
         let s = &self.now.session;
         let names = s.bounce_needs(&held.order, held.way == Way::Inside)?;
+        self.printer.short = false;
         if names.is_empty() {
             return Ok(Some((held, None)));
         }
         let enough = self.bounce_tail(&held.order) <= self.printed_tail();
-        if let (true, Ok(print)) = (enough, self.printed()) {
+        // Until it is silent can only mean as far as it was heard, if the song
+        // has just been played for an export. A number of bars is a wish.
+        let silent = held.order.tail == Tail::Silent;
+        if let (true, Ok(print)) = (enough || silent, self.printed()) {
+            self.printer.short = !enough && print.as_ref().is_some_and(|p| p.rings());
             return Ok(Some((held, print)));
         }
         let uses = if names.len() == 1 { "uses" } else { "use" };
@@ -712,6 +719,8 @@ impl Studio {
             return Ok(());
         }
         let done = done?;
+        let whole = matches!(done, Made::Tracks(..) | Made::Inside(_) | Made::Files(_));
+        let short = std::mem::take(&mut self.printer.short) && whole;
         if !matches!(done, Made::Files(_)) {
             self.release()?;
             self.finish_write();
@@ -783,6 +792,9 @@ impl Studio {
                     return then(self, made.0, made.1);
                 }
             }
+        }
+        if short {
+            self.status += "   •   Its hardware was heard to the end of the pass only";
         }
         match w.then {
             Then::Again(again) => again(self),

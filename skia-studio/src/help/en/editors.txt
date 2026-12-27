@@ -56,7 +56,7 @@ title: Clip page
 see: page.stretch, page.audio-clip, page.clips, panel.take-lanes
 Exact controls for the selected clip: slip, fades, gain, pan, stretch and simple comping between tracks.
 Slipping moves the audio inside its clip while the clip itself stays where it is. “Comp group” is an older way to choose between takes that lie on tracks of their own: tracks with the same number belong together, and “Comp region” silences the others during this clip. Newer recordings keep their takes in the clip, see [panel.take-lanes|take lanes].
-“Consolidate” prints what is marked or selected into one new clip. Do that before you hand a track to somebody else.
+“Consolidate” prints what is marked or selected into one new clip, and the rows under Bounce do more on the [page.bounce|Bounce page]. Do that before you hand a track to somebody else.
 ! go.clip
 
 # page.stretch
@@ -139,8 +139,8 @@ Quantize moves notes toward lines of a grid. Less strength keeps some of the pla
 title: Step input
 see: page.note-tools, page.piano, panel.piano
 Writes notes from a keyboard one after the other, without playing in time. Each note or chord that you play goes to the note cursor, and the cursor moves on by a step.
-Choose the length of a step before you play, also with triplets and dots. While step input has the keys, there are keys for a rest, a tie and a step back. The computer keys work as a keyboard too when they are switched on.
-! steps.*
+<notes.steps> in the piano roll turns it on and off. Choose the length of a step before you play, also with triplets and dots. While step input has the keys, there are keys for a rest, a tie and a step back. The computer keys work as a keyboard too when they are switched on.
+! notes.steps steps.*
 
 # page.midi
 title: MIDI page
@@ -207,14 +207,15 @@ The takes stay with the clip, so the comp can be changed at any time. “Flatten
 
 # page.launcher
 title: Clip launcher
-see: page.launch, page.arranger, page.mappings, page.operators
+see: page.follow, page.launch, page.bounce, page.cue, page.arranger
 A grid of clips: a row for every track and a column for every scene. Clips are started by hand, in any order, and wait for the next bar or another point of the grid, so they stay in time.
 Click a full slot to launch it, and the head of a column to launch the scene on every track. A track plays one clip at a time; a launched clip takes the place of the arrangement on its track until you return it. Drag a clip to another slot, and right-click it for its settings below the grid.
 An empty slot on an armed track records. The recording ends at a launch point and loops at once.
 - Trigger starts the clip, Gate plays it while it is held, Toggle starts and stops it.
-- “Then” says what follows after the number of plays that “After” counts, for example the next clip or a random one.
+- “Then” says what [page.follow|follows] after some plays or bars, for example the next clip or a random one.
 - With “Print on stop”, the performance is written into the arrangement when playback stops.
 ! go.launcher
+- <bounce.in-place> turns the slot with the focus into audio, as a loop of the same length.
 ! launcher.*
 
 # page.launch

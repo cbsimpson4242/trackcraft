@@ -695,7 +695,7 @@ pub fn take(
     let mut pcm = Vec::with_capacity(BLOCK * 2);
     while !hands.iter().all(Hand::done) {
         progress.step(Stage::Render, share.done + g.now, share.total)?;
-        let n = g.step(&mut buf)?;
+        let n = g.turn(&mut buf)?;
         if n == 0 {
             // At the very end of the longest song there is no more.
             for h in &mut hands {
@@ -801,7 +801,7 @@ pub fn take_slot(
     let mut steady = false;
     while !hand.done() && !steady {
         progress.step(Stage::Render, share.done + g.now.min(limit), share.total)?;
-        let n = g.step(&mut buf)?;
+        let n = g.turn(&mut buf)?;
         if n == 0 {
             while !hand.done() {
                 hand.take(hand.next as i64, &[0.; BLOCK * 2])?;

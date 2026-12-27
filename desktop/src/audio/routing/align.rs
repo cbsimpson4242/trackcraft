@@ -367,14 +367,20 @@ impl Graph {
             }
         }
     }
-    /// One step of the engine. None while the mix is still behind the start.
-    pub(in crate::audio) fn stride(&mut self, out: &mut [Frame; BLOCK]) -> Result<Option<usize>> {
+    /// One step of the engine, with what hardware gives back for it. Whoever
+    /// wants all that is made, and not only the finished mix, asks here.
+    pub(in crate::audio) fn turn(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
         self.crane.iter_mut().for_each(|c| c.before());
         let before = self.now;
         let frames = self.step(out)?;
         self.stepped = (self.now - before) as usize;
         let stepped = self.stepped;
         self.crane.iter_mut().for_each(|c| c.after(stepped));
+        Ok(frames)
+    }
+    /// The same for the mix. None while the mix is still behind the start.
+    pub(in crate::audio) fn stride(&mut self, out: &mut [Frame; BLOCK]) -> Result<Option<usize>> {
+        let frames = self.turn(out)?;
         let Ahead { blocks, at, .. } = &mut self.ahead;
         let count = blocks.len();
         let Some(slot) = blocks.get_mut(*at) else {

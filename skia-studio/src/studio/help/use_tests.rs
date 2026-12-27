@@ -859,7 +859,7 @@ fn show_me_goes_to_the_thing_and_changes_nothing() -> Result<()> {
     }
     assert!(!a.dirty() && steps(&a) == 0);
     // An action: the palette has it ready.
-    keys(&mut a, "Ctrl+Alt+Q")?;
+    keys(&mut a, "Alt+Shift+Q")?;
     a.type_text("write key list")?;
     keys(&mut a, "Ctrl+Enter")?;
     let p = a.desk.palette.as_ref().context("no palette")?;
@@ -898,7 +898,7 @@ fn the_key_reference_is_the_registry_with_the_keys_of_now() -> Result<()> {
         }
     }
     // Only keys that work here, and all of them.
-    keys(&mut a, "Ctrl+Alt+Q")?;
+    keys(&mut a, "Alt+Shift+Q")?;
     let below = a.layers_below();
     keys(&mut a, "Ctrl+F")?;
     see(&mut a);
@@ -923,7 +923,7 @@ fn the_key_reference_is_the_registry_with_the_keys_of_now() -> Result<()> {
     let name = &list[play].name;
     assert!(txt.contains(&format!("{name}: Ctrl+Alt+F5\n")), "{name}");
     assert!(html.contains("<kbd>Ctrl+Alt+F5</kbd>"));
-    keys(&mut a, "Ctrl+Alt+Q")?;
+    keys(&mut a, "Alt+Shift+Q")?;
     a.type_text("ctrl+alt+f5")?;
     assert_eq!(listed(&book(&a).rows).first(), Some(&play));
     // Enter reads about it.
@@ -1140,9 +1140,7 @@ fn the_keys_for_help_arrive_as_the_window_sends_them() -> Result<()> {
         a.key(Chord::of(K::F8, shift), false)?;
         assert!(!book(&a).keys, "{shift:?}");
         a.key(Chord::of(K::ESCAPE, Mod::NOMOD), false)?;
-        let locks = shift & (Mod::NUMMOD | Mod::CAPSMOD);
-        let keys = Mod::RCTRLMOD | Mod::LALTMOD | locks;
-        a.key(Chord::of(K::Q, keys), false)?;
+        a.key(Chord::of(K::Q, shift | Mod::LALTMOD), false)?;
         assert!(book(&a).keys, "{shift:?}");
         a.key(Chord::of(K::ESCAPE, Mod::NOMOD), false)?;
     }

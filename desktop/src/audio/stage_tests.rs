@@ -96,7 +96,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 24] = [
+    let all: [(_, _, &[u32]); 25] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -125,6 +125,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("bounces", header!("bounces"), &[104, 1, 1, 2]),
         ("bounced", header!("bounced"), &BOUNCED),
         ("outside", header!("outside"), &[0, 1, 2]),
+        ("merged", header!("merged"), &[0, 1, 102]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -601,6 +602,40 @@ fn a_project_with_ports_and_hardware_is_unchanged() -> Result<()> {
     assert_eq!(notes.kind, sound::Kind::HardwareSynth);
     assert_eq!(notes.port.as_deref(), Some("Some port"));
     assert_eq!(io::bay::needs(&s).len(), 3);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the first build that had all of it: a tempo curve and meters, the
+/// cue and the crossfader, a chain that came from a preset with one part
+/// deactivated, hardware that is deactivated, and connectors of the device.
+#[test]
+fn a_project_with_all_that_came_together_later_is_unchanged() -> Result<()> {
+    use io::Jack;
+    let s = check(
+        include_bytes!("fixtures/merged-header.json"),
+        include_bytes!("fixtures/merged-mix.json"),
+        &[0, 1, 102],
+        1e-6,
+    )?;
+    let l = |i: usize| &s.tracks[i].lane;
+    assert_eq!((s.points().len(), s.meters().len()), (4, 2));
+    assert!(l(0).routing.cue && l(0).routing.side == Some(master::Side::A));
+    assert_eq!(
+        (s.routing.master.fade, l(2).routing.side),
+        (0.4, Some(master::Side::B))
+    );
+    let modules = &l(0).sound.modules;
+    assert!(modules.len() > 1 && modules[0].off && !modules[1].off);
+    let hardware = l(1).sound.modules.last().context("no device")?;
+    assert_eq!(
+        (hardware.kind, hardware.off),
+        (sound::Kind::HardwareFx, true)
+    );
+    // It asks for no connector, so an export needs no hardware.
+    assert!(io::bay::spots(&s).is_empty());
+    assert_eq!(l(1).routing.output, routing::Output::Port(Jack::Pair(6)));
+    assert_eq!(l(1).record.input, session::takes::Input::Mono(3));
+    assert_eq!(l(2).comment, "Later in the bar");
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

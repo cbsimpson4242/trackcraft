@@ -20,7 +20,7 @@ title: The way of the sound
 see: page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export, page.audio
 A track plays clips, and every clip holds audio or notes. Notes go through the [page.notefx|note effects] of the track first, then to its [page.instruments|instrument], which turns them into sound. Audio skips both.
 From there the sound runs through the devices of the track in the order in which they stand, from left to right. After the last one come the fader and the pan. Then it goes to its output: the master, or a [page.buses|bus] that collects several tracks. Sends branch off a copy for another bus, before or after the fader.
-The master is the last stop before the audio device and before an [page.export|export]. What you hear is what is exported, apart from the metronome, the signals that you only monitor, and tracks that play to an [panel.track-ports|output of their own]. The levels of your [page.audio-monitors|speakers and headphones] come after all this.
+The master is the last stop before the audio device and before an [page.export|export]. What you hear is what is exported, apart from the metronome, the [page.cue|cue], the signals that you only monitor, and tracks that play to an [panel.track-ports|output of their own]. The levels of your [page.audio-monitors|speakers and headphones] come after all this.
 - Mute stops a track at its fader. Solo silences the others instead.
 - Delays that devices need for their work are made up for, so all tracks stay in step.
 - [page.modulation|Modulators] and [page.automation|automation] move settings along the way. They make no sound of their own.
@@ -98,6 +98,38 @@ Sound needs time to leave the computer and come back. Connect an output to an in
 - Measure again, this time through the effect, with its sound set to pass unchanged. “Use as delay” gives the result to the device, and the track is in time again.
 - Export with <file.export-live>. The song plays once from start to end, as the effect cannot go faster.
 A synthesizer works the same way with a [device.HardwareSynth|hardware instrument], which sends it the notes of the track.
+
+# guide.tempo
+title: Changing tempo and meter in a song
+see: page.tempo, page.time, page.stretch, page.automation, page.markers
+From one steady tempo to a song that slows down, speeds up and has a bar of another length. Stop recording and performing first; playback can go on.
+## Set the first tempo
+Go to the start of the song with <transport.stop> and press <tempo.type>. Type a number such as 96 or 124.5, and confirm. As long as there is only one tempo, it holds for the whole song.
+## Change it later on
+Put the playhead where the change begins and press <tempo.point>. Nothing is different yet: the new point has the tempo that was there. Press <tempo.type> again for the new one. The song jumps to it at the playhead.
+## Slow down smoothly
+Go to the place where the slowing begins, and add a point. Then add another one where it ends, and give that the slower tempo. Go back to the first with <tempo.previous> and press <tempo.ramp>. The tempo now moves in a line between the two.
+## Change the meter
+Put the playhead in the bar that is different and press <meter.add>. Type 7/8, for example. All bars from here on have this length, so add another change where the old meter returns.
+## What to check afterwards
+- Recordings keep their speed unless they follow the tempo. Turn that on for loops, with “Fit to tempo” on the [page.stretch|Stretch markers page].
+- Echoes, modulators and other timings that are set in beats follow the curve by themselves.
+- Undo takes each step back, with everything that moved along.
+
+# guide.bounce
+title: Bouncing and freeing the computer
+see: page.bounce, page.rest, page.engine, page.export, page.audio-hardware
+When a song gets too heavy for the processor, turn finished parts into audio. You can go back to the notes and devices at any time.
+## Find out what is heavy
+Open the [page.engine|engine page] with <go.engine>, play the busiest part of the song and look for the tracks at the top. A track with large plug-ins or many voices gives most back.
+## Bounce in place
+Select the track and press <bounce.in-place>. Its clips are audio now, and the instrument and the devices that they went through are deactivated. Volume, pan and what comes behind the tap point still work.
+## Bounce beside it
+If you want to keep the notes on show, use <bounce.new-track>. The new track is below the old one, which is muted. Then press <rest.track> on the old one, as a muted track still works in the background.
+## Go back
+Undo takes the bounce back. If that is long ago, bring the devices back with <rest.device>, one after the other. After a bounce to a new track, delete that one, press <rest.track> on the old one and take its mute away.
+## Free the computer without bouncing
+Anything that is only a try-out, such as a second instrument or an old idea, can be deactivated as it is. It stays in the project and uses nothing.
 
 # guide.help
 title: Using the help

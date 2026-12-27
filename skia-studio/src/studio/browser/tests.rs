@@ -1193,7 +1193,7 @@ fn the_help_and_the_browser_share_the_keyboard() -> Result<()> {
     settle(&mut a)?;
     assert_eq!(a.layers(), [Browser]);
     assert_eq!(hears(&a, "Ctrl+S"), None);
-    assert_eq!(hears(&a, "Ctrl+Alt+Q").as_deref(), Some("help.keys"));
+    assert_eq!(hears(&a, "Alt+Shift+Q").as_deref(), Some("help.keys"));
     key(&mut a, "Shift+F1")?;
     assert_eq!(help(&a), "panel.browser-window");
     assert_eq!(a.layers(), [Help]);

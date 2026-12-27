@@ -1100,7 +1100,7 @@ fn help_pages(r: &mut Rows) {
         .typing();
     r.add("help.manual", &["Shift+F8"], "Manual", "Read about everything in the program, or search it", Call(|a| a.help_manual(false)))
         .typing();
-    r.add("help.keys", &["Ctrl+Alt+Q"], "Key reference", "See every action with its keys, or only those that work here", Call(|a| a.help_manual(true)))
+    r.add("help.keys", &["Alt+Shift+Q"], "Key reference", "See every action with its keys, or only those that work here", Call(|a| a.help_manual(true)))
         .typing();
     r.add("help.write-manual", &[], "Write manual", "Save the manual and the key reference as text and web pages in a folder you choose", Call(Studio::help_ask_folder));
     r.add("help.hints", &[], "Hints on or off", "Show a short note when the pointer rests on a control or the focus stays there", Call(Studio::hints_toggle));

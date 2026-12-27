@@ -516,27 +516,24 @@ impl Session {
         );
         Ok(())
     }
-    /// The output that all of a folder leaves on, unless that is up to its own
-    /// bus or to the folder around it. One new track cannot play on several.
+    /// The output that all of a folder leaves on, if that is one of the device.
+    /// One new track cannot play on several, also not if the folder has a bus
+    /// and some of its tracks go past it.
     fn leaves(&self, spot: Spot) -> Result<Option<Output>> {
         let Spot::Folder(id) = spot else {
             return Ok(None);
         };
-        if self.folder(id).is_none_or(|f| f.bus != 0) {
-            return Ok(None);
-        }
-        let mut all = bounce::folder_outputs(self, id);
+        let all = bounce::folder_outputs(self, id);
         let port = |o: &Output| matches!(o, Output::Port(_));
         if !all.iter().any(port) {
             return Ok(None);
         }
-        all.dedup();
         ensure!(
-            all.len() == 1,
+            all.iter().all(|o| *o == all[0]),
             "The tracks of {} play on several outputs. Bounce them one by one",
             name(self, spot)
         );
-        Ok(all.pop())
+        Ok(all.first().copied())
     }
     /// The same for everything of an order that goes to new tracks.
     pub fn moves_along(&self, order: &Order) -> Result<()> {
