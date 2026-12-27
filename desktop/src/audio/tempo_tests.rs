@@ -11,6 +11,8 @@ use session::{
     Sequence, Voice,
 };
 
+mod readers;
+
 /// Without optimization there is only time for a few of them.
 const SLOW: bool = cfg!(debug_assertions);
 
