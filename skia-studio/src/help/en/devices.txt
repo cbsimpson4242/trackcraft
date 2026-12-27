@@ -18,7 +18,7 @@ order: 50
 = Window: Length of the spectrum the device works on, in samples. A longer window separates tones better but smears hits and adds more delay, which the program makes up for.
 
 # shared.delay
-= Time: Time between the sound and its echo while Sync is off. A change glides like a tape speeding up or slowing down, so the pitch bends for a moment.
+= Time: Time between the sound and its echo while Sync is off. How a change of it sounds is up to Time change.
 = Sync: On, the echo keeps to the song's tempo and uses Length. Off, it uses Time.
 = Length: Distance of the echo in note values while Sync is on. It follows every tempo change of the song.
 = Feedback: How much of the echo goes round again. More gives more repeats; near the top they go on almost without end.
@@ -30,6 +30,11 @@ order: 50
 = Ducking: Turns the echoes down while the input is loud and lets them come up in the gaps. Good for keeping a voice clear.
 = Drive: Bends the echoes warmly inside the loop. It rounds loud repeats and never makes the loop run away.
 = Width: Spread of the echoes between the speakers. Zero puts them in the middle, over 100% pushes them further out.
+= Time change: What happens to echoes under way when the time or the tempo changes. Repitch lets the tape speed up or slow down, so they bend in pitch. Crossfade goes over to the new time without a change of pitch.
+= Freeze: Holds what is on the tape and repeats it without end. Nothing new is recorded meanwhile, and filters and drive leave the held sound as it is. Switch it off and the echoes fade as usual.
+= Reverse: Plays every repeat backwards. Pieces as long as the echo time are turned around, and they begin on the beat while Sync is on. Times over 40 seconds are cut to that.
+= Character: Plain keeps each repeat clear. Soft cloud and Long cloud dissolve it, a little more on every round, while the first repeat still comes in time.
+= Loop boost: Adds to the feedback until the echoes grow by themselves and sing on. A limiter inside the loop keeps them at a safe level.
 
 # device.Gain
 see: device.Tool, device.Stereo, device.Limiter
@@ -438,6 +443,11 @@ An echo that keeps to the tempo and may last several bars. The tone, sway and wa
 = Ducking
 = Drive
 = Width
+= Time change
+= Freeze
+= Reverse
+= Character
+= Loop boost
 
 # device.DualDelay
 share: delay
@@ -460,6 +470,11 @@ Two delays in one: each side has its own time and its own feedback. Different no
 = Ducking
 = Drive
 = Width
+= Time change
+= Freeze
+= Reverse
+= Character
+= Loop boost
 
 # device.PingPong
 share: delay
@@ -479,6 +494,11 @@ An echo that jumps from one side to the other with every repeat. The input is ta
 = Ducking
 = Drive
 = Width
+= Time change
+= Freeze
+= Reverse
+= Character
+= Loop boost
 
 # device.FourTap
 share: delay
@@ -500,6 +520,15 @@ Set the four lengths to a pattern first, then place the taps between the speaker
 = Ducking
 = Drive
 = Width
+= Time change
+= Freeze
+= Reverse
+= Character
+= Loop boost
+= Crossfeed: How much of what goes round again changes sides on the way.
+= # Filter: A filter for this tap alone. It also colours what this tap sends back.
+= # Cutoff: Frequency at which the filter of this tap works. It does nothing while the filter is off.
+= # Send back: How much of this tap goes back onto the tape, where all four taps read it again. The fourth tap has Feedback for that. All of them together stay below full strength.
 
 # device.Resonator
 see: device.Comb, device.Vocoder

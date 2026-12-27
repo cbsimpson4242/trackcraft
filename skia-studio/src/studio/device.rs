@@ -271,6 +271,9 @@ fn split_name(name: &str) -> &str {
         _ => name,
     }
 }
+fn numbered(name: &str, number: char) -> bool {
+    split_name(name) != name && name.starts_with(number)
+}
 /// Parameters on the page: all but those of other sets.
 fn visible(m: &Module, set: usize) -> Vec<usize> {
     let n = m.params.len();
@@ -280,7 +283,13 @@ fn visible(m: &Module, set: usize) -> Vec<usize> {
     let own = first + set.min(count - 1) * size;
     // Sets are numbered, whatever comes after them is not.
     let rest = (first..n).filter(|&i| split_name(m.kind.specs()[i].name) == m.kind.specs()[i].name);
-    (own..own + size).chain(0..first).chain(rest).collect()
+    // Settings that a band or tap got later stand behind all sets.
+    let number = char::from_digit(set.min(count - 1) as u32 + 1, 10);
+    let later = (first + size * count..n)
+        .filter(|&i| m.kind.specs()[i].later)
+        .filter(|&i| number.is_some_and(|c| numbered(m.kind.specs()[i].name, c)));
+    let own = (own..own + size).chain(later);
+    own.chain(0..first).chain(rest).collect()
 }
 /// The parameter behind setting `n` of the page, unless that chooses the set.
 pub(super) fn param(m: &Module, set: usize, n: usize) -> Option<usize> {

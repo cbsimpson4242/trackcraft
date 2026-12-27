@@ -328,6 +328,27 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Low cut", 250.),
                 ],
             ),
+            (
+                "Backwards",
+                &[
+                    ("Length", 1.),
+                    ("Reverse", 1.),
+                    ("Feedback", 0.35),
+                    ("Mix", 0.45),
+                ],
+            ),
+            (
+                "Never ending",
+                &[
+                    ("Length", 0.75),
+                    ("Feedback", 0.9),
+                    ("Loop boost", 3.),
+                    ("Drive", 6.),
+                    ("Low cut", 200.),
+                    ("High cut", 3500.),
+                    ("Mix", 0.3),
+                ],
+            ),
         ],
         Kind::DualDelay => &[
             (
@@ -354,6 +375,16 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Diffusion", 0.4),
                 ],
             ),
+            (
+                "Two clouds",
+                &[
+                    ("L length", 1.),
+                    ("R length", 1.5),
+                    ("Character", 2.),
+                    ("L feedback", 0.6),
+                    ("R feedback", 0.5),
+                ],
+            ),
         ],
         Kind::PingPong => &[
             ("Eighth bounce", &[("Length", 0.5), ("Feedback", 0.55)]),
@@ -369,6 +400,15 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Drive", 12.),
                     ("Low cut", 300.),
                     ("High cut", 3000.),
+                ],
+            ),
+            (
+                "Turned around",
+                &[
+                    ("Length", 1.),
+                    ("Reverse", 1.),
+                    ("Character", 1.),
+                    ("Feedback", 0.6),
                 ],
             ),
         ],
@@ -403,6 +443,21 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("3 Level", -5.),
                     ("4 Level", -2.),
                     ("Feedback", 0.),
+                ],
+            ),
+            (
+                "Web of filters",
+                &[
+                    ("Feedback", 0.25),
+                    ("Crossfeed", 0.6),
+                    ("1 Filter", 3.),
+                    ("1 Cutoff", 700.),
+                    ("1 Send back", 0.3),
+                    ("2 Filter", 2.),
+                    ("2 Cutoff", 2500.),
+                    ("3 Filter", 1.),
+                    ("3 Cutoff", 900.),
+                    ("3 Send back", 0.3),
                 ],
             ),
         ],

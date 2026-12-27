@@ -565,10 +565,22 @@ fn repeats(m: &Module, bpm: f64) -> (Vec<(f32, f32, f32)>, f32) {
         .map(|t| t as f32)
         .collect();
     let mut taps = vec![];
+    // What each round leaves: all of it while the tape is held, and what the
+    // loop's limiter lets through when it gains.
+    let held = echoes::frozen(m.kind, p);
+    let back = |n: usize| {
+        let g = if held {
+            1.
+        } else {
+            echoes::feedback(m.kind, p, n)
+        };
+        g.min(1.)
+    };
     match m.kind {
         Kind::DualDelay => {
-            for (side, (ms, g)) in [(times[0], p[4]), (times[1], p[7])].into_iter().enumerate() {
-                let own = g * (1. - p[8]);
+            let own = [(times[0], back(4)), (times[1], back(7))];
+            for (side, (ms, g)) in own.into_iter().enumerate() {
+                let own = if held { g } else { g * (1. - p[8]) };
                 for k in 0..64 {
                     let level = own.powi(k);
                     if level < 0.01 {
@@ -578,9 +590,29 @@ fn repeats(m: &Module, bpm: f64) -> (Vec<(f32, f32, f32)>, f32) {
                 }
             }
         }
+        Kind::FourTap if !held && (0..3).any(|t| p[echoes::tap(t)[2]] > 0.) => {
+            // Every tap feeds the tape, so its repeats have repeats.
+            let sends = [0, 1, 2, 3].map(|t| back(echoes::tap(t)[2]));
+            let share = (0.98 / sends.iter().sum::<f32>()).min(1.);
+            let mut due = vec![(0f32, 1f32)];
+            let mut next = 0;
+            while let Some(&(from, level)) = due.get(next) {
+                next += 1;
+                for (t, ms) in times.iter().enumerate() {
+                    let gain = amp(p[5 + t * 4]) * level;
+                    if gain > 0.0015 {
+                        taps.push((from + ms, gain, p[6 + t * 4]));
+                    }
+                    let again = level * sends[t] * share;
+                    if again > 0.05 && due.len() < 200 {
+                        due.push((from + ms, again));
+                    }
+                }
+            }
+        }
         Kind::FourTap => {
             for round in 0..16 {
-                let level = p[2].powi(round);
+                let level = back(2).powi(round);
                 if level < 0.01 {
                     break;
                 }
@@ -599,7 +631,7 @@ fn repeats(m: &Module, bpm: f64) -> (Vec<(f32, f32, f32)>, f32) {
                 0.
             };
             for k in 0..64 {
-                let level = p[4].powi(k);
+                let level = back(4).powi(k);
                 if level < 0.01 {
                     break;
                 }
