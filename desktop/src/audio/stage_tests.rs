@@ -33,6 +33,7 @@ const SILENT: [(u32, u32); 2] = [(102, 192_000), (103, 96_000)];
 const MAIN: [u32; 11] = [0, 103, 2, 3, 100, 101, 102, 0, 1, 2, 3];
 const VOICES: [u32; 10] = [0, 1, 0, 1, 2, 0, 1, 2, 5, 6];
 const CANVAS: [u32; 13] = [0, 1, 2, 0, 1, 2, 3, 4, 5, 6, 0, 1, 2];
+const TOGETHER: [u32; 6] = [0, 1, 103, 103, 103, 5];
 /// The audio of a track, by a number of its own.
 fn media(i: u32) -> Result<Vec<u8>> {
     let mut wav = std::io::Cursor::new(vec![]);
@@ -66,7 +67,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 19] = [
+    let all: [(_, _, &[u32]); 20] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -89,6 +90,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("line-main", header!("line-main"), &MAIN),
         ("line-voices", header!("line-voices"), &VOICES),
         ("line-canvas", header!("line-canvas"), &CANVAS),
+        ("together", header!("together"), &TOGETHER),
         ("tempo", header!("tempo"), &[0, 1, 102]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
@@ -440,6 +442,25 @@ fn projects_of_three_lines_that_came_together_are_unchanged() -> Result<()> {
         assert!(s.tracks.iter().filter(|t| moved(t)).count() > 5);
         assert!(graph_tests::assert_same(s, 1, FRAMES as usize, 1)?);
     }
+    Ok(())
+}
+/// Written by the last build of the three lines in one: a sampler, a kit and an
+/// organ with note effects, every kind of modulator, a key that changes and a
+/// project knob that moves.
+#[test]
+fn a_project_of_the_three_lines_in_one_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/together-header.json"),
+        include_bytes!("fixtures/together-mix.json"),
+        &TOGETHER,
+        1e-6,
+    )?;
+    let moves = s.tracks.iter().map(|t| t.lane.modulation.list.len());
+    assert!(moves.sum::<usize>() > 40);
+    let fx = s.tracks.iter().flat_map(|t| &t.lane.sequence);
+    assert!(fx.flat_map(|q| &q.fx.0).count() > 6);
+    assert_eq!((s.tonal.marks.len(), s.globals.curves.len()), (1, 1));
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }
 /// Written by the build that brought tempo curves and meters.
