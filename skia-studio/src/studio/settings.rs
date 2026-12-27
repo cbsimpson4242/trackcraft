@@ -126,6 +126,8 @@ pub struct Settings {
     /// Lowest C of the piano panel, by octave, and how many octaves it shows.
     pub low: u8,
     pub octaves: u8,
+    /// Where presets are, and how the browser plays them.
+    pub browser: browser::Wishes,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -151,6 +153,7 @@ impl Default for Settings {
             looping: true,
             low: 3,
             octaves: 4,
+            browser: Default::default(),
             other: Map::new(),
         }
     }
@@ -166,6 +169,7 @@ impl Settings {
             && (1..=session::MAX_BARS).contains(&self.bars)
             && (1..=7).contains(&self.octaves)
             && self.low <= 9
+            && self.browser.valid()
     }
     /// Takes every entry that makes sense and leaves the others at what they
     /// are by default. The second value counts those.
@@ -438,6 +442,57 @@ impl Studio {
                 false,
             ),
             tool("Playing notes", "Octaves shown", s.octaves, false),
+            tool(
+                "Library",
+                "Library folder",
+                Self::folder_text(self.library_folder().as_ref()),
+                s.browser.library.is_some(),
+            ),
+            tool(
+                "Library",
+                "Other folders",
+                arrange::count(s.browser.folders.len(), "folder"),
+                false,
+            ),
+            tool(
+                "Library",
+                "Remove folder",
+                Self::folder_text(s.browser.folders.last()),
+                false,
+            ),
+            tool(
+                "Library",
+                "Creator",
+                match s.browser.creator.as_str() {
+                    "" => "Nobody",
+                    name => name,
+                },
+                false,
+            ),
+            tool(
+                "Library",
+                "Preview level",
+                format!("{}%", s.browser.level),
+                false,
+            ),
+            tool(
+                "Library",
+                "Hear at once",
+                on(s.browser.hear),
+                s.browser.hear,
+            ),
+            tool(
+                "Library",
+                "Samples in tempo",
+                on(s.browser.fit),
+                s.browser.fit,
+            ),
+            tool(
+                "Library",
+                "Keep mappings",
+                on(s.browser.keep),
+                s.browser.keep,
+            ),
         ]
     }
     pub(super) fn settings_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -501,6 +556,7 @@ impl Studio {
             (_, "Piano panel") => return self.piano_panel(),
             (_, "Lowest key") => return self.piano_range(d, 0),
             (_, "Octaves shown") => return self.piano_range(0, d),
+            ("Library", name) => return self.library_wish(name, d),
             _ => anyhow::bail!("Control changed"),
         }
         let value = self.settings_tools().into_iter().nth(k);

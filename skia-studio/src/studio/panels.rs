@@ -220,7 +220,7 @@ impl Studio {
             Some(p) => p,
             None => self.next_version()?,
         };
-        let snapshot = self.now.session.clone();
+        let snapshot = self.truth().clone();
         self.panel.last_copy = Some(self.now.id);
         self.panel.writing = Some((self.now.id, path.clone()));
         self.panel.recovery = Some(std::thread::spawn(move || snapshot.save(&path, true)));
@@ -254,6 +254,7 @@ impl Studio {
             match hit.action {
                 Curve => return self.curve_press(hit, x, y, true),
                 Overlay(spot) => return self.overlay_press(spot, d),
+                Action::Library(part) => return self.browser_secondary(part),
                 Auto(part) => return self.curve_part(part, -1),
                 Wave(part) => return self.wave_secondary(part, x, y),
                 Action::Arrange(part) => return self.arrange_secondary(part),
@@ -585,7 +586,7 @@ impl Studio {
             (0, 0) if d < 0 => self.open_project_page()?,
             (0, k) if k >= engine::FIRST => self.engine_row(k - engine::FIRST, d)?,
             (0, 3) if d < 0 => self.open_mastering()?,
-            (0, 4) if d > 0 => self.library_open(0)?,
+            (0, 4) if d > 0 => self.browser_panel()?,
             (1, k) if self.tape.page => self.recording_tool(k, d)?,
             (1, k @ 16..) => self.track_record_tool(k - 16, d)?,
             (1, 8) => {

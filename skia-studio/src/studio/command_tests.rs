@@ -604,6 +604,8 @@ fn later(id: &str) -> bool {
         "record.",
         "launcher.record",
         "plugin.",
+        "browser.",
+        "preset.",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [
@@ -1102,6 +1104,8 @@ fn heavy(id: &str) -> bool {
             | "file.export"
             | "file.browse"
             | "file.library"
+            | "preset.next"
+            | "preset.previous"
             | "file.export-dawproject"
             | "file.export-folder"
             | "file.export-midi"

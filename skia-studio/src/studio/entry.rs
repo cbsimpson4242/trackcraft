@@ -30,6 +30,11 @@ pub enum What {
     Bus(u16),
     /// Name of a knob of the project.
     Knob(usize),
+    /// The user's own folder for presets, and another one for the browser.
+    LibraryFolder,
+    MoreFolder,
+    /// Who is named in new presets.
+    Creator,
 }
 pub struct Entry {
     pub what: What,
@@ -69,7 +74,7 @@ impl Studio {
     pub(super) fn enter(&mut self, what: What, title: &str, text: String, note: &str) {
         let limit = match what {
             What::Info(2) => session::range::Info::LONGEST,
-            What::Collect | What::SaveAs => 1024,
+            What::Collect | What::SaveAs | What::LibraryFolder | What::MoreFolder => 1024,
             _ => 80,
         };
         self.desk.entry = Some(Entry {
@@ -162,6 +167,9 @@ impl Studio {
             What::SaveAs => self.save_named(text),
             What::Bus(id) => self.bus_name(*id, text),
             What::Knob(k) => self.sway_knob_name(*k, text),
+            What::LibraryFolder => self.library_choose(text),
+            What::MoreFolder => self.folder_add(text),
+            What::Creator => self.creator_set(text),
         }
     }
 

@@ -138,6 +138,24 @@ impl Studio {
         );
         Ok(())
     }
+    /// Have this file chosen, as if it had been found.
+    pub(super) fn mix_choose(&mut self, path: PathBuf) -> Result<()> {
+        if !self.mix_has_files() {
+            self.mix_find()?;
+        }
+        let m = &mut self.mix;
+        m.confirm = None;
+        m.pick = match m.candidates.iter().position(|p| *p == path) {
+            Some(i) => i,
+            None => {
+                m.candidates.push(path.clone());
+                m.candidates.len() - 1
+            }
+        };
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        self.status = format!("{name} was never approved   •   Trust & run checks it and adds it");
+        Ok(())
+    }
     pub(super) fn mix_tools(&self) -> Vec<Tool> {
         let s = &self.now.session;
         let Some(track) = s.tracks.get(self.now.track) else {

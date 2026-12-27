@@ -143,6 +143,17 @@ fn run() -> Result<()> {
     let keys = Keymap::place(folder("XDG_CONFIG_HOME"), folder("HOME"));
     app.load_control(keys.as_ref().and_then(|p| Some(p.parent()?.to_owned())));
     app.load_settings(keys.as_ref().map(|p| p.with_file_name("settings.json")));
+    let home = folder("HOME").filter(|p| p.is_absolute());
+    let place = |name, usual: &str| {
+        let own = folder(name).filter(|p| p.is_absolute());
+        own.or_else(|| Some(home.as_ref()?.join(usual)))
+    };
+    app.open_browser(
+        keys.as_ref().and_then(|p| Some(p.parent()?.to_owned())),
+        place("XDG_DATA_HOME", ".local/share"),
+        place("XDG_CACHE_HOME", ".cache"),
+        home.as_ref().map(|h| h.join("Music/TrackCraft/Skia")),
+    );
     app.open_shelf(
         keys.as_ref().map(|p| p.with_file_name("projects.json")),
         path.is_none(),
@@ -209,6 +220,8 @@ fn run() -> Result<()> {
     let mut last = Instant::now();
     let text_input = video.text_input();
     text_input.stop();
+    // The last key was a shortcut, whatever is held by the time its text comes.
+    let mut shortcut = false;
     loop {
         if app.typing() != text_input.is_active() {
             if app.typing() {
@@ -268,7 +281,7 @@ fn run() -> Result<()> {
                 }
                 // Alt with a key is a shortcut. AltGr, on the right, types.
                 Event::TextInput { text, .. }
-                    if app.typing() && !m.intersects(Mod::LALTMOD | Mod::LCTRLMOD) =>
+                    if app.typing() && !shortcut && !m.intersects(Mod::LALTMOD | Mod::LCTRLMOD) =>
                 {
                     app.type_text(&text)
                 }
@@ -289,6 +302,7 @@ fn run() -> Result<()> {
                 } => {
                     // As it was with this key, not as it is by now.
                     let held = Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::RALTMOD;
+                    shortcut = m.intersects(Mod::LALTMOD | Mod::LCTRLMOD);
                     match keycode {
                         _ if app.piano_key(scancode, true, repeat, m.intersects(held)) => Ok(()),
                         Some(key) => app.key(Chord::of(key, m), repeat),
@@ -298,6 +312,7 @@ fn run() -> Result<()> {
                 Event::KeyUp {
                     keycode, scancode, ..
                 } => {
+                    shortcut = false;
                     app.piano_key(scancode, false, false, false);
                     app.key_up(keycode)
                 }
@@ -316,7 +331,7 @@ fn run() -> Result<()> {
                     x,
                     y,
                     ..
-                } if !app.overlay() => {
+                } if !app.overlay() && !app.browser_over() => {
                     sdl.mouse().capture(true);
                     app.patch_middle(x as f32 / scale, y as f32 / scale)
                 }
@@ -332,7 +347,8 @@ fn run() -> Result<()> {
                     ..
                 } => {
                     let at = (mouse_x as f32 / scale, mouse_y as f32 / scale);
-                    if app.wave_wheel(at.0, at.1, x as f32, y as f32)
+                    if app.browser_wheel(at.0, at.1, y as f32)
+                        || app.wave_wheel(at.0, at.1, x as f32, y as f32)
                         || app.shell_wheel(at.0, at.1, x as f32, y as f32)
                     {
                         Ok(())
@@ -419,6 +435,9 @@ fn run() -> Result<()> {
             Some(Action::Grid(studio::launch::Part::Area)) => 0,
             Some(Action::Sampler(part)) => part.pointer(),
             Some(Action::Overlay(bridge::Spot::Backdrop | bridge::Spot::Panel)) => 0,
+            Some(Action::Library(
+                studio::browser::Part::Backdrop | studio::browser::Part::Panel,
+            )) => 0,
             Some(_) => 1,
             None => 0,
         };

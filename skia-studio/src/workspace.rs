@@ -21,6 +21,8 @@ use std::borrow::Cow;
 
 #[path = "workspace/clip.rs"]
 mod audio;
+#[path = "workspace/browser.rs"]
+pub mod browser;
 #[path = "workspace/curve.rs"]
 mod curve;
 #[path = "workspace/device.rs"]
@@ -107,25 +109,28 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let whole = h;
     let h = h - if v.piano.panel { PIANO } else { 0. };
     let left = v.layout.left();
+    // The browser takes its room at the right of the work.
+    let side = v.studio.browser_width();
     if v.layout.mixing() {
         let row = if v.studio.sway_strip() { STRIP } else { 0. };
         let (x, first) = (left + 1., d.hits.len());
-        mixer::draw(d, v, x, TOP, w - x, h - FOOT - TOP - row);
+        mixer::draw(d, v, x, TOP, w - x - side, h - FOOT - TOP - row);
         if row > 0. {
             modulation::page_marks(d, v, first);
-            modulation::strip(d, v, x, w - x, h - FOOT - row);
+            modulation::strip(d, v, x, w - x - side, h - FOOT - row);
         }
         inspector::draw(d, v, TOP, h - FOOT - TOP);
     } else {
         let split = h - FOOT - dock(h, v.dock_height, v.layout.least());
         // The patch canvas may take the whole window.
         if split > TOP {
-            rows::arrangement(d, v, left + 1., TOP, w - left - 1., split - TOP);
+            rows::arrangement(d, v, left + 1., TOP, w - left - 1. - side, split - TOP);
             inspector::draw(d, v, TOP, split - TOP);
         }
         lower(d, v, w, split + GRIP, h - FOOT - split - GRIP);
         divider(d, v, w, split);
     }
+    browser::panel(d, v, w);
     tabs::draw(d, v, w);
     below(d, PROJECTS, |d| header(d, v, w));
     if v.piano.panel {
@@ -134,6 +139,7 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let h = whole;
     footer(d, v, w, h - FOOT);
     entry::draw(d, v, w, h);
+    browser::over(d, v, w, h);
     palette::draw(d, v, w, h);
 }
 /// Draw something further down, by whole pixels so that it stays sharp.
@@ -2254,6 +2260,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Wave(part) => audio::describe(v, part),
         Action::Strip(part) => mixer::spoken(v, part),
         Action::Overlay(_) => String::new(),
+        Action::Library(part) => browser::describe(part),
         a => hint(a).into(),
     }
 }

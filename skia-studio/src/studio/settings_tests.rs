@@ -36,6 +36,11 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
             "Open last projects",
             "Computer keys",
             "Piano panel",
+            // These ask for text or need some first. See the browser's tests.
+            "Library folder",
+            "Other folders",
+            "Remove folder",
+            "Creator",
         ];
         if elsewhere.contains(&label.as_str()) {
             continue;

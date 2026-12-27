@@ -1,0 +1,787 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Drawing for the browser: the panel beside the arrangement, the window over
+//! it, and the form for descriptions. Its state lives in `studio/browser.rs`.
+use super::*;
+use crate::{
+    session::library::{
+        query::{Facet, Order},
+        Item, What,
+    },
+    studio::browser::{Form, Key, Part, Place, RESULTS},
+};
+
+/// Width of the panel.
+pub const PANEL: f32 = 304.;
+/// Height of a result, which has two lines.
+const ROW: f32 = 34.;
+const VALUE: f32 = 18.;
+const VALUES: usize = 6;
+/// What lies above the results, in the panel and in the window.
+const HEAD_PANEL: f32 = 122.;
+const HEAD_POPUP: f32 = 248.;
+const FOOT_POPUP: f32 = 36.;
+const DETAILS: f32 = 142.;
+const LEAST: f32 = 560.;
+const FIELD: f32 = 34.;
+
+/// The panel keeps the details of a result out where there is little room.
+fn details(h: f32) -> f32 {
+    if h >= HEAD_PANEL + DETAILS + 4. * ROW {
+        DETAILS
+    } else {
+        0.
+    }
+}
+/// Results in view in a panel this high.
+pub fn panel_rows(h: f32) -> usize {
+    ((h - HEAD_PANEL - details(h) - 2.) / ROW).max(1.) as usize
+}
+fn popup_height(h: f32) -> f32 {
+    (h.max(LEAST) - 48.).min(820.)
+}
+pub fn popup_rows(h: f32) -> usize {
+    ((popup_height(h) - HEAD_POPUP - FOOT_POPUP - 4.) / ROW).max(1.) as usize
+}
+/// Values of a column in view in the window.
+pub fn value_rows() -> usize {
+    VALUES
+}
+
+/// The panel at the right, below the header.
+pub(super) fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
+    if v.studio.browser.shown != Some(Place::Panel) {
+        return;
+    }
+    let (x, y, h) = (d.px(w - PANEL), TOP, v.studio.panel_height());
+    if h < ROW {
+        return;
+    }
+    let b = &v.studio.browser;
+    let keys = v.studio.browsing() && !v.studio.browser_over();
+    d.rect(x, y, PANEL, h, 0., PANEL_FACE);
+    d.rect(x, y, 1., h, 0., if keys { RED } else { EDGE });
+    d.hit(Action::Library(Part::Panel), x, y, PANEL, h);
+    d.clip(x, y, PANEL, h);
+    let (left, width) = (x + 9., PANEL - 18.);
+    d.bold(left, y + 16., 12., "Browser", if keys { TEXT } else { MID });
+    let mut right = x + PANEL - 8.;
+    for (k, label, lit) in [
+        (Key::Close, "Close", false),
+        (Key::Swap, "Window", false),
+        (Key::Auto, "Hear", v.settings.browser.hear),
+        (Key::Fit, "In tempo", v.settings.browser.fit),
+    ] {
+        let kw = d.measure(label, 10.) + 14.;
+        right -= kw;
+        small(d, v, k, right, y + 6., kw, label, lit);
+        right -= 4.;
+    }
+    let search = |d: &mut Draw<'_>| {
+        let on = keys && b.focus == RESULTS;
+        field(
+            d,
+            left,
+            y + 32.,
+            width,
+            28.,
+            &b.filter.text,
+            "Search names, tags, creators",
+            on,
+        );
+        if on && b.fresh {
+            // The next letter takes its place.
+            let old = fit(d, &b.filter.text, 12., width - 24.);
+            let ow = d.measure(&old, 12.);
+            d.rect(d.px(left + 8.), y + 37., ow + 4., 18., 2., LIT);
+            d.text(left + 10., y + 46., 12., &old, HOT);
+        }
+        d.hit(Action::Library(Part::Field), left, y + 32., width, 28.);
+    };
+    search(d);
+    // One column at a time, in place of the results.
+    let column = (b.focus < RESULTS).then_some(b.focus);
+    let cy = y + 66.;
+    arrow(d, v, Key::Across(-1), left, cy, b.focus > 0);
+    arrow(
+        d,
+        v,
+        Key::Across(1),
+        left + width - 24.,
+        cy,
+        b.focus < RESULTS,
+    );
+    let (title, side) = match column {
+        Some(k) => (
+            Facet::ALL[k].name().to_string(),
+            "Enter chooses".to_string(),
+        ),
+        None if b.filter.count() == 0 => ("Results".into(), "Filters: arrows".into()),
+        None => ("Results".into(), count(b.filter.count(), "filter")),
+    };
+    d.bezel(left + 28., cy, width - 56., 22., 4., EDGE, WELL);
+    d.text(left + 37., cy + 11., 11., &title, TEXT);
+    d.right(left + width - 37., cy + 11., 10., &side, MID);
+    let a = Action::Library(Part::Do(Key::Side(1)));
+    d.hit(a, left + 28., cy, width - 56., 22.);
+    summary(d, v, left, y + 94., width);
+    let top = y + HEAD_PANEL;
+    let shown = panel_rows(h);
+    match column {
+        Some(k) => {
+            let row = ROW * shown as f32;
+            let fit = (row / 24.) as usize;
+            values(d, v, k, (left, top, width), 24., shown.min(fit), keys);
+        }
+        None => {
+            results(d, v, (left, top, width), shown, keys);
+        }
+    }
+    let low = details(h);
+    if low > 0. {
+        let ly = y + h - low;
+        d.rect(x + 1., ly, PANEL - 1., 1., 0., RULE);
+        if let Some(item) = b.item() {
+            let sound = (left, ly + 8., width, low - 12.);
+            about(d, v, item, sound, true);
+        }
+    }
+    d.restore();
+}
+const PANEL_FACE: u32 = crate::theme::PANEL;
+
+/// Whatever covers everything else.
+pub(super) fn over(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
+    let b = &v.studio.browser;
+    if b.shown == Some(Place::Popup) {
+        cover(d, w, h);
+        popup(d, v, w, h);
+    }
+    if let Some(form) = &b.form {
+        cover(d, w, h);
+        fields(d, v, form, w, h);
+    }
+    if let Some(c) = b.carry.as_ref().filter(|c| c.begun) {
+        if let Some((_, h)) = c.goal {
+            d.rect(h.x, h.y, h.w, 2., 0., RED);
+            d.rect(h.x, h.y + h.h - 2., h.w, 2., 0., RED);
+            d.rect(h.x, h.y, 2., h.h, 0., RED);
+            d.rect(h.x + h.w - 2., h.y, 2., h.h, 0., RED);
+        }
+        let name = fit(d, &c.item.about.name, 11., 200.);
+        let nw = d.measure(&name, 11.) + 20.;
+        let (x, y) = (d.px(c.at.0 + 12.), d.py(c.at.1 + 10.));
+        d.bezel(x, y, nw, 22., 4., EDGE, RAISED);
+        d.text(x + 10., y + 11., 11., &name, TEXT);
+    }
+}
+fn count(n: usize, one: &str) -> String {
+    arrange::count(n, one)
+}
+fn cover(d: &mut Draw<'_>, w: f32, h: f32) {
+    d.veil(0., 0., w, h, 150);
+    d.hit(Action::Library(Part::Backdrop), 0., 0., w, h);
+}
+fn window(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
+    d.bezel(x - 1., y - 1., w + 2., h + 2., 9., INK, INK);
+    d.bezel(x, y, w, h, 8., FRAME, PANEL_FACE);
+    d.hit(Action::Library(Part::Panel), x, y, w, h);
+}
+#[allow(clippy::too_many_arguments)]
+fn field(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, text: &str, empty: &str, on: bool) {
+    d.bezel(x, y, w, h, 4., if on { MID } else { EDGE }, WELL);
+    let cy = y + h / 2.;
+    let left = x + 10.;
+    let room = w - 20.;
+    // The end that is typed stays in view.
+    let mut shown: &str = text;
+    while d.measure(shown, 12.) > room && !shown.is_empty() {
+        let next = shown.char_indices().nth(1).map_or(shown.len(), |c| c.0);
+        shown = &shown[next..];
+    }
+    if text.is_empty() {
+        let empty = fit(d, empty, 12., room - 4.);
+        d.text(left + 4., cy, 12., &empty, DIM);
+    } else {
+        d.text(left, cy, 12., shown, TEXT);
+    }
+    if on {
+        let end = d.px(left + d.measure(shown, 12.) + 1.);
+        d.rect(end, cy - 8., 1., 16., 0., HOT);
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn small(d: &mut Draw<'_>, v: &View<'_>, k: Key, x: f32, y: f32, w: f32, label: &str, lit: bool) {
+    let a = Action::Library(Part::Do(k));
+    key(d, x, y, w, 19., lit, LIT, heat(v, a));
+    d.center(
+        x + w / 2.,
+        y + 10.,
+        10.,
+        label,
+        if lit { HOT } else { TEXT },
+    );
+    d.hit(a, x, y, w, 20.);
+}
+fn arrow(d: &mut Draw<'_>, v: &View<'_>, k: Key, x: f32, y: f32, on: bool) {
+    let a = Action::Library(Part::Do(k));
+    key(
+        d,
+        x,
+        y,
+        24.,
+        21.,
+        false,
+        LIT,
+        if on { heat(v, a) } else { 0. },
+    );
+    let way = if matches!(k, Key::Across(d) if d < 0) {
+        -1.
+    } else {
+        1.
+    };
+    let (cx, cy, ink) = (x + 12., y + 11., if on { TEXT } else { FAINT });
+    d.poly(
+        &[
+            (cx + 4. * way, cy),
+            (cx - 3. * way, cy - 4.5),
+            (cx - 3. * way, cy + 4.5),
+        ],
+        ink,
+    );
+    if on {
+        d.hit(a, x, y, 24., 22.);
+    }
+}
+/// How many there are, and how they are sorted.
+fn summary(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
+    let b = &v.studio.browser;
+    let all = b.found.as_ref().map_or(0, |f| f.from.items.len());
+    let mut text = match b.count() {
+        n if n == all => count(n, "result"),
+        n => format!("{n} of {all}"),
+    };
+    if b.busy() {
+        let files = b.found.as_ref().map_or(0, |f| f.from.files);
+        text = format!("{text}, reading {}", count(files, "file"));
+    }
+    if !b.marked.is_empty() {
+        text = format!("{} marked", b.marked.len());
+    }
+    let label = format!("Sort: {}", b.order.name());
+    let widest = Order::ALL.iter().map(|o| d.measure(o.name(), 10.));
+    let kw = widest.fold(0., f32::max) + d.measure("Sort: ", 10.) + 16.;
+    let text = fit(d, &text, 11., w - kw - 10.);
+    d.text(x + 1., y + 10., 11., &text, MID);
+    small(d, v, Key::Order(1), x + w - kw, y, kw, &label, false);
+}
+fn thumb(
+    d: &mut Draw<'_>,
+    (x, y, h): (f32, f32, f32),
+    top: usize,
+    shown: usize,
+    count: usize,
+    bar: bool,
+) {
+    if count <= shown || shown == 0 {
+        return;
+    }
+    let size = (h * shown as f32 / count as f32).max(24.).min(h);
+    let at = (h - size) * top as f32 / (count - shown) as f32;
+    d.rect(x, y, 4., h, 2., WELL);
+    d.rect(x, y + at.min(h - size), 4., size, 2., FAINT);
+    if bar {
+        d.hit(Action::Library(Part::Bar), x - 4., y, 12., h);
+    }
+}
+/// The values of a column, with how many results each has.
+fn values(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    k: usize,
+    (x, y, w): (f32, f32, f32),
+    line: f32,
+    shown: usize,
+    keys: bool,
+) {
+    let b = &v.studio.browser;
+    let all = b.column(k);
+    let (at, top) = b.values[k];
+    let chosen = b.filter.chosen(Facet::ALL[k]);
+    let size = if line > 20. { 11. } else { 10. };
+    let room = w - if all.len() > shown { 7. } else { 0. };
+    for (n, (name, count)) in all.iter().skip(top).take(shown).enumerate() {
+        let ry = y + n as f32 * line;
+        let a = Action::Library(Part::Value(k as u8, n as u16));
+        let on = chosen.contains(name);
+        let here = keys && b.focus == k && top + n == at;
+        if on {
+            d.rect(x, ry, room, line - 1., 3., TINT);
+            d.rect(x + 1., ry + 3., 2., line - 7., 0., RED);
+        } else if heat(v, a) > 0. {
+            d.rect(x, ry, room, line - 1., 3., RAISED);
+        }
+        if here {
+            frame(d, x, ry, room, line - 1.);
+        }
+        let cy = ry + (line - 1.) / 2.;
+        let number = count.to_string();
+        d.right(x + room - 4., cy, 9., &number, DIM);
+        let name = fit(d, name, size, room - 16. - d.measure(&number, 9.));
+        let ink = match (on, *count) {
+            (true, _) => TEXT,
+            (_, 0) => DIM,
+            _ => MID,
+        };
+        d.text(x + 7., cy, size, &name, ink);
+        d.hit(a, x, ry, room, line);
+    }
+    if all.is_empty() {
+        d.text(x + 7., y + line / 2., 10., "Nothing yet", DIM);
+    }
+    thumb(
+        d,
+        (x + w - 4., y, line * shown as f32),
+        top,
+        shown,
+        all.len(),
+        false,
+    );
+}
+/// A line around what the keys are on, for eyes that cannot tell the fills
+/// apart.
+fn frame(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
+    let ((x, y, w, h), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
+    d.rect(x, y, w, uy, 0., TEXT);
+    d.rect(x, y + h - uy, w, uy, 0., TEXT);
+    d.rect(x, y, ux, h, 0., TEXT);
+    d.rect(x + w - ux, y, ux, h, 0., TEXT);
+}
+fn star(d: &mut Draw<'_>, x: f32, y: f32, r: f32, c: u32) {
+    let point = |i: usize| {
+        let r = if i.is_multiple_of(2) { r } else { r * 0.42 };
+        polar(x, y, r, i as f32 * 36. - 90.)
+    };
+    let all: Vec<_> = (0..10).map(point).collect();
+    d.poly(&all, c);
+}
+/// One colour for each family of things.
+fn hue_of(what: What) -> u32 {
+    use crate::session::preset::Kind as K;
+    match what {
+        What::Device => MID,
+        What::Preset(K::Instrument | K::Patch) => TEAL,
+        What::Preset(K::Kit | K::Drum | K::Pattern) => ORANGE,
+        What::Preset(K::Notes | K::Modulator | K::Curve) => VIOLET,
+        What::Preset(K::Track | K::Clip) => PINK,
+        What::Preset(_) => BLUE,
+        What::Sample | What::Midi => GREEN,
+        What::Project | What::Plugin => RED,
+    }
+}
+fn round(x: f64) -> String {
+    let x = (x * 100.).round() / 100.;
+    format!("{x}")
+}
+/// What matters about a result of this kind.
+pub fn facts(i: &Item) -> String {
+    let mut out = vec![i.what.name().to_string()];
+    let a = &i.about;
+    if !a.category.is_empty() {
+        out.push(a.category.clone());
+    }
+    let f = &i.facts;
+    if i.what == What::Sample && f.seconds > 0. {
+        out.push(format!("{:.2} s", f.seconds));
+    }
+    if f.beats > 0. {
+        let beats = round(f.beats);
+        out.push(format!(
+            "{beats} beat{}",
+            if beats == "1" { "" } else { "s" }
+        ));
+    }
+    if f.notes > 0 {
+        out.push(count(f.notes as usize, "note"));
+    }
+    if f.samples > 0 && i.what != What::Sample {
+        out.push(count(f.samples as usize, "sample"));
+    }
+    if a.tempo > 0. {
+        out.push(format!("{} BPM", round(a.tempo as f64)));
+    }
+    if !a.key.is_empty() {
+        out.push(a.key.clone());
+    }
+    if let Some(s) = &i.sound {
+        out.push(match s.channels {
+            1 => "Mono".into(),
+            2 => "Stereo".into(),
+            n => format!("{n} channels"),
+        });
+        out.push(format!("{} kHz", round(s.rate as f64 / 1000.)));
+    }
+    let named = |d: &&String| **d != a.name;
+    out.extend(i.devices.iter().filter(named).take(2).cloned());
+    out.join("  •  ")
+}
+fn results(d: &mut Draw<'_>, v: &View<'_>, (x, y, w): (f32, f32, f32), shown: usize, keys: bool) {
+    let b = &v.studio.browser;
+    let all = b.count();
+    let room = w - if all > shown { 8. } else { 0. };
+    let heard = v.studio.hearing().map(|h| h.0);
+    for n in 0..shown.min(all.saturating_sub(b.top)) {
+        let at = b.top + n;
+        let Some(i) = b.found.as_ref().and_then(|f| f.item(at)) else {
+            break;
+        };
+        let ry = y + n as f32 * ROW;
+        let a = Action::Library(Part::Row(n as u16));
+        let (h, on, marked) = (ROW - 2., at == b.at, b.marked.contains(&i.id));
+        if on {
+            d.bezel(x, ry, room, h, 4., mix(RED, INK, 0.35), TINT);
+            if keys && b.focus == RESULTS {
+                d.rect(x + 1., ry + 5., 3., h - 10., 1., RED);
+            }
+        } else if heat(v, a) > 0. || marked {
+            d.rect(x, ry, room, h, 4., RAISED);
+        }
+        d.hit(a, x, ry, room, ROW);
+        let hue = hue_of(i.what);
+        match marked {
+            true => {
+                // A tick says it without a colour.
+                d.elbow(
+                    &[(x + 8., ry + 11.), (x + 11., ry + 14.), (x + 16., ry + 7.)],
+                    1.8,
+                    TEXT,
+                );
+            }
+            false if heard == Some(i.about.name.as_str()) => {
+                d.poly(
+                    &[(x + 9., ry + 6.5), (x + 16., ry + 11.), (x + 9., ry + 15.5)],
+                    hue,
+                );
+            }
+            false => d.circle(x + 12., ry + 11., 3.5, hue),
+        }
+        let end = x + room;
+        let s = Action::Library(Part::Star(n as u16));
+        let ink = match (i.favourite, heat(v, s) > 0.) {
+            (true, _) => ORANGE,
+            (false, true) => MID,
+            (false, false) => EDGE,
+        };
+        star(d, end - 12., ry + 11., 6., ink);
+        d.hit(s, end - 24., ry, 24., 22.);
+        let mut stars = 0.;
+        if i.about.rating > 0 {
+            let text = format!("{}/5", i.about.rating);
+            stars = d.measure(&text, 10.) + 6.;
+            d.right(end - 25., ry + 11., 10., &text, DIM);
+        }
+        let ink = if i.trouble.is_some() { DIM } else { TEXT };
+        let name = fit(d, &i.about.name, 12., room - 52. - stars);
+        d.text(x + 23., ry + 11., 12., &name, ink);
+        // Words as well as a colour say that it cannot be used.
+        let (text, ink) = match &i.trouble {
+            Some(why) => (why.clone(), HOT),
+            None => (facts(i), MID),
+        };
+        let text = fit(d, &text, 10., room - 32.);
+        d.text(x + 23., ry + 25., 10., &text, ink);
+    }
+    if all == 0 {
+        let (title, body) = match (b.busy(), b.filter.is_empty()) {
+            (true, _) => ("One moment", "Folders are being read"),
+            (_, false) => ("Nothing matches", "Ctrl+Backspace clears the search"),
+            _ => ("Nothing here yet", "Add folders in the settings"),
+        };
+        d.center(x + w / 2., y + 40., 13., title, TEXT);
+        d.center(x + w / 2., y + 60., 11., body, MID);
+    }
+    let tall = shown as f32 * ROW;
+    thumb(d, (x + w - 4., y, tall), b.top, shown, all, true);
+}
+/// Lines of text that fit into a width.
+fn wrap(d: &Draw<'_>, text: &str, size: f32, w: f32, most: usize) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for word in text.split_whitespace() {
+        let longer = out.last().map(|l| format!("{l} {word}"));
+        match longer.filter(|l| d.measure(l, size) <= w) {
+            Some(l) => *out.last_mut().unwrap() = l,
+            None if out.len() == most => {
+                let last = out.last_mut().unwrap();
+                *last = fit(d, &format!("{last} {word}"), size, w);
+                break;
+            }
+            None => out.push(fit(d, word, size, w)),
+        }
+    }
+    out
+}
+/// Everything that is known of the chosen result, and what can be done.
+fn about(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    i: &Item,
+    (x, y, w, h): (f32, f32, f32, f32),
+    tight: bool,
+) {
+    let end = y + h - 26.;
+    let mut ty = y + 7.;
+    let title = if tight { 12. } else { 15. };
+    let name = fit_bold(d, &i.about.name, title, w - 4.);
+    d.bold(x, ty, title, &name, TEXT);
+    ty += if tight { 16. } else { 23. };
+    let a = &i.about;
+    let mut lines: Vec<(String, u32)> = vec![];
+    if let Some(why) = &i.trouble {
+        lines.push((why.clone(), HOT));
+    }
+    lines.push((facts(i), MID));
+    let mut made = vec![];
+    if !a.creator.is_empty() {
+        made.push(format!("By {}", a.creator));
+    }
+    if !a.date.is_empty() {
+        made.push(a.date.clone());
+    }
+    if a.rating > 0 {
+        made.push(count(a.rating as usize, "star"));
+    }
+    if i.uses > 0 {
+        made.push(format!(
+            "Used {}",
+            if i.uses == 1 {
+                "once".into()
+            } else {
+                format!("{} times", i.uses)
+            }
+        ));
+    }
+    if !made.is_empty() {
+        lines.push((made.join("  •  "), MID));
+    }
+    if !a.tags.is_empty() {
+        lines.push((format!("Tags: {}", a.tags.join(", ")), MID));
+    }
+    if !a.comment.is_empty() {
+        lines.push((a.comment.clone(), TEXT));
+    }
+    if !tight {
+        if i.devices.len() > 2 {
+            lines.push((format!("With {}", i.devices.join(", ")), MID));
+        }
+        lines.push((format!("From {}", i.place()), DIM));
+    }
+    let (size, step) = if tight { (10., 14.) } else { (11., 17.) };
+    'all: for (text, ink) in &lines {
+        for l in wrap(d, text, size, w, if tight { 2 } else { 6 }) {
+            if ty + step / 2. > end - 4. {
+                break 'all;
+            }
+            d.text(x, ty, size, &l, *ink);
+            ty += step;
+        }
+        ty += if tight { 0. } else { 5. };
+    }
+    let hearing = v.studio.hearing().is_some();
+    let play = if hearing { "Stop" } else { "Hear" };
+    let mut bx = x;
+    let goal = v.studio.browser.goal.is_some();
+    for (k, label) in [
+        (Key::Hear, play),
+        (Key::Use(false), if goal { "Replace" } else { "Use" }),
+        (Key::Describe, "Describe"),
+        (Key::Collect, "Collect"),
+    ] {
+        let kw = d.measure(label, 10.) + 18.;
+        small(d, v, k, bx, end + 4., kw, label, k == Key::Hear && hearing);
+        bx += kw + 5.;
+    }
+    if bx + 74. < x + w {
+        // The level of what is heard here, which the song has no part in.
+        let level = v.settings.browser.level;
+        let text = format!("{level}%");
+        let lx = x + w - 74.;
+        small(d, v, Key::Level(-1), lx, end + 4., 18., "-", false);
+        d.center(lx + 37., end + 14., 10., &text, MID);
+        small(d, v, Key::Level(1), lx + 56., end + 4., 18., "+", false);
+    }
+}
+
+fn popup(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
+    let b = &v.studio.browser;
+    let (pw, ph) = ((w - 48.).min(1180.), popup_height(h).min(h - 8.));
+    let (x, y) = (d.px((w - pw) / 2.), d.py((h - ph) / 2.));
+    window(d, x, y, pw, ph);
+    let (left, width) = (x + 14., pw - 28.);
+    let title = match &b.goal {
+        Some(g) => format!("Replace {} on {}", g.name, g.place),
+        None => "Browser".into(),
+    };
+    let set = &v.settings.browser;
+    let mut right = left + width;
+    let mut keys = vec![
+        (Key::Close, "Cancel", false),
+        (Key::Swap, "Panel", false),
+        (Key::Auto, "Hear", set.hear),
+        (Key::Fit, "In tempo", set.fit),
+    ];
+    if b.goal.is_some() {
+        keys.push((Key::Keep, "Keep mappings", set.keep));
+    }
+    for (k, label, lit) in keys {
+        let kw = d.measure(label, 10.) + 16.;
+        right -= kw;
+        small(d, v, k, right, y + 11., kw, label, lit);
+        right -= 5.;
+    }
+    let title = fit_bold(d, &title, 14., right - left - 10.);
+    d.bold(left, y + 21., 14., &title, TEXT);
+    let empty = "Search names, tags, creators and comments";
+    let on = b.focus == RESULTS && b.form.is_none();
+    field(d, left, y + 42., width, 32., &b.filter.text, empty, on);
+    d.hit(Action::Library(Part::Field), left, y + 42., width, 32.);
+    // All columns at once.
+    let top = y + 84.;
+    let step = width / RESULTS as f32;
+    for (k, f) in Facet::ALL.iter().enumerate() {
+        let cx = d.px(left + k as f32 * step);
+        let cw = step - 6.;
+        let a = Action::Library(Part::Column(k as u8));
+        let chosen = b.filter.chosen(*f).len();
+        let here = b.focus == k;
+        d.bezel(
+            cx,
+            top,
+            cw,
+            22. + VALUE * VALUES as f32,
+            4.,
+            if here { MID } else { RULE },
+            BASE,
+        );
+        let ink = if here || chosen > 0 { TEXT } else { MID };
+        let name = fit_bold(d, f.name(), 10., cw - 26.);
+        d.bold(cx + 7., top + 10.5, 10., &name, ink);
+        if chosen > 0 {
+            d.right(cx + cw - 7., top + 10.5, 10., &chosen.to_string(), HOT);
+        }
+        d.hit(a, cx, top, cw, 20.);
+        values(d, v, k, (cx + 2., top + 20., cw - 4.), VALUE, VALUES, true);
+    }
+    let side = (width * 0.34).max(250.);
+    let list = width - side - 16.;
+    summary(d, v, left, y + HEAD_POPUP - 28., list);
+    let shown = popup_rows(h);
+    let from = y + HEAD_POPUP;
+    results(d, v, (left, from, list), shown, true);
+    let sx = left + list + 16.;
+    d.rect(sx - 8., from - 26., 1., shown as f32 * ROW + 26., 0., RULE);
+    if let Some(i) = b.item() {
+        let room = (sx, from - 22., side, shown as f32 * ROW + 20.);
+        about(d, v, i, room, false);
+    }
+    let fy = y + ph - FOOT_POPUP;
+    d.rect(x + 1., fy, pw - 2., 1., 0., RULE);
+    let help = "Tab: filters   •   Ctrl+Space: hear   •   Enter: use   •   Esc: cancel";
+    let hw = d.measure(help, 10.);
+    d.right(left + width, fy + 18., 10., help, MID);
+    let status = fit(d, v.status, 11., width - hw - 20.);
+    d.text(left, fy + 18., 11., &status, TEXT);
+}
+
+fn fields(d: &mut Draw<'_>, v: &View<'_>, f: &Form, w: f32, h: f32) {
+    let pw = (w - 48.).min(560.);
+    let ph = 118. + f.fields.len() as f32 * FIELD;
+    let (x, y) = (d.px((w - pw) / 2.), d.py(((h - ph) / 2.).max(0.)));
+    window(d, x, y, pw, ph);
+    let (left, width) = (x + 18., pw - 36.);
+    let title = fit_bold(d, &f.title, 14., width);
+    d.bold(left, y + 22., 14., &title, TEXT);
+    let lines = wrap(d, &f.note, 11., width, 1);
+    d.text(left, y + 44., 11., lines.first().map_or("", |l| l), MID);
+    let top = y + 60.;
+    for (k, one) in f.fields.iter().enumerate() {
+        let fy = top + k as f32 * FIELD;
+        let on = k == f.at;
+        d.text(left, fy + 14., 11., one.name, if on { TEXT } else { MID });
+        let turns = !one.choices.is_empty();
+        let fw = width - 90. - if turns { 56. } else { 0. };
+        field(d, left + 90., fy, fw, 28., &one.text, &one.hint, on);
+        d.hit(
+            Action::Library(Part::Input(k as u8)),
+            left,
+            fy,
+            90. + fw,
+            FIELD - 2.,
+        );
+        if turns {
+            for (n, way) in [-1., 1.].into_iter().enumerate() {
+                let a = Action::Library(Part::Turn(k as u8, way as i32));
+                let bx = left + width - 52. + n as f32 * 28.;
+                key(d, bx, fy + 3., 24., 21., false, LIT, heat(v, a));
+                let (cx, cy) = (bx + 12., fy + 14.);
+                d.poly(
+                    &[
+                        (cx + 4. * way, cy),
+                        (cx - 3. * way, cy - 4.5),
+                        (cx - 3. * way, cy + 4.5),
+                    ],
+                    TEXT,
+                );
+                d.hit(a, bx, fy + 3., 24., 22.);
+            }
+        }
+    }
+    let by = y + ph - 38.;
+    let mut right = left + width;
+    for (k, label) in [(Key::Use(false), f.action), (Key::Close, "Cancel")] {
+        let kw = (d.measure(label, 11.) + 28.).max(76.);
+        right -= kw;
+        let a = Action::Library(Part::Do(k));
+        key(d, right, by, kw, 25., k != Key::Close, LIT, heat(v, a));
+        d.center(
+            right + kw / 2.,
+            by + 13.,
+            11.,
+            label,
+            if k == Key::Close { TEXT } else { HOT },
+        );
+        d.hit(a, right, by, kw, 26.);
+        right -= 8.;
+    }
+    let status = fit(d, v.status, 10., right - left);
+    d.text(left, by + 13., 10., &status, MID);
+}
+/// What a part does, for the status line.
+pub(super) fn describe(p: Part) -> String {
+    let fixed = match p {
+        Part::Backdrop => "Cancel",
+        Part::Panel => "",
+        Part::Field => "Type to search. Ctrl+Backspace clears the search and all filters",
+        Part::Column(_) => "Choose from this column. A second click lets go of its filters",
+        Part::Value(..) => "Show only results like this, or let go of it",
+        Part::Row(_) => "Click hears it, a double-click uses it, dragging puts it where you like",
+        Part::Star(_) => "Add to favorites, or take it out",
+        Part::Bar => "Scroll the results",
+        Part::Input(_) => "Type here. Left and Right go through what is on offer",
+        Part::Turn(..) => "Go through what is on offer",
+        Part::Do(k) => match k {
+            Key::Across(_) | Key::Side(_) => "Go to another column of filters, or the results",
+            Key::Use(_) => "Use this. On the form it confirms",
+            Key::Close => "Close",
+            Key::Hear => "Hear the chosen result, or stop",
+            Key::Describe => "Change name, category, tags and more, for all marked results",
+            Key::Order(_) => "Sort by something else. A right click goes back one",
+            Key::Auto => "Hear every result as it is chosen",
+            Key::Fit => "Samples follow the tempo of the song and begin on a beat",
+            Key::Level(_) => "Level of what is heard here. The song is not changed",
+            Key::Keep => "Curves, mappings and modulation go on with the new device",
+            Key::Swap => "Go from the panel to the window and back",
+            Key::Collect => "Put the marked results into a collection, or take them out",
+            _ => "Use this control",
+        },
+    };
+    fixed.into()
+}

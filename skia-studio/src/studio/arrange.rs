@@ -385,7 +385,7 @@ impl Arrange {
         self.heights.len() - fit
     }
 }
-pub(super) fn count(n: usize, what: &str) -> String {
+pub fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 /// Lowest automatic row, which still shows a clip and its name.
@@ -1388,12 +1388,12 @@ impl Studio {
 
     // ------------------------------------------------------------ pointer
 
-    fn field(&self) -> Option<Hit> {
+    pub(super) fn field(&self) -> Option<Hit> {
         let field = Action::Arrange(Part::Field);
         self.hits.iter().find(|h| h.action == field).copied()
     }
     /// Frame and height below the first row, also outside the lanes.
-    fn spot(&self, x: f32, y: f32) -> Spot {
+    pub(super) fn spot(&self, x: f32, y: f32) -> Spot {
         let h = match self.field().or(self.ruler()) {
             Some(h) => h,
             None => return (self.cursor as f64, 0.),
