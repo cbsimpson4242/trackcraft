@@ -302,6 +302,7 @@ impl Rows {
 }
 fn build(r: &mut Rows) {
     transport(r);
+    tempo(r);
     engine(r);
     files(r);
     projects(r);
@@ -344,6 +345,74 @@ fn transport(r: &mut Rows) {
     r.add("transport.tap", &["Ctrl+Space"], "Tap tempo", "Tap the beat, and the tempo under the playhead follows", Run::Call(Studio::tap_tempo))
         .when(recording_or_live)
         .loose(0);
+}
+/// Tempo and meter. See `tempo.rs`.
+#[rustfmt::skip]
+fn tempo(r: &mut Rows) {
+    use Run::Call;
+    fn free(a: &Studio) -> Option<&'static str> {
+        recording_or_live(a).or_else(|| a.following().then_some(super::pace::FOLLOWING))
+    }
+    fn song(a: &Studio) -> &Session {
+        &a.now.session
+    }
+    fn point(a: &Studio) -> Option<&'static str> {
+        free(a).or_else(|| (song(a).point_at(a.cursor) == 0).then_some(session::flow::FIRST_TEMPO))
+    }
+    fn ramp(a: &Studio) -> Option<&'static str> {
+        let last = || song(a).point_at(a.cursor) + 1 >= song(a).points().len();
+        free(a).or_else(|| last().then_some(session::flow::LAST_TEMPO))
+    }
+    fn meter(a: &Studio) -> Option<&'static str> {
+        recording_or_live(a)
+            .or_else(|| (song(a).meter_at(a.cursor) == 0).then_some(session::flow::FIRST_METER))
+    }
+    fn later(a: &Studio) -> Option<&'static str> {
+        recording_or_live(a).or_else(|| {
+            let none = !song(a).sections().iter().any(|s| s.frame > a.cursor);
+            none.then_some(super::pace::NO_LATER)
+        })
+    }
+    fn earlier(a: &Studio) -> Option<&'static str> {
+        recording_or_live(a).or_else(|| (a.cursor == 0).then_some(super::pace::NO_EARLIER))
+    }
+    r.section("Tempo and meter", Context::Global, 0);
+    r.add("tempo.up", &["Alt+'", "Alt+Keypad +"], "Faster", "Raise the tempo at the playhead by one beat per minute", Call(|a| a.tempo_nudge(1.)))
+        .when(free).repeats();
+    r.add("tempo.down", &["Alt+;", "Alt+Keypad -"], "Slower", "Lower the tempo at the playhead by one beat per minute", Call(|a| a.tempo_nudge(-1.)))
+        .when(free).repeats();
+    r.add("tempo.up-fine", &["Alt+Shift+'", "Alt+Shift+Keypad +"], "Slightly faster", "Raise the tempo at the playhead by a hundredth", Call(|a| a.tempo_nudge(0.01)))
+        .when(free).repeats();
+    r.add("tempo.down-fine", &["Alt+Shift+;", "Alt+Shift+Keypad -"], "Slightly slower", "Lower the tempo at the playhead by a hundredth", Call(|a| a.tempo_nudge(-0.01)))
+        .when(free).repeats();
+    r.add("tempo.type", &["Ctrl+Alt+Shift+T"], "Type tempo", "Enter the tempo at the playhead, with decimals", Call(Studio::tempo_ask))
+        .when(free);
+    r.add("tempo.point", &["Alt+Shift+I"], "Add tempo point", "Let the tempo change from the playhead on. Nothing moves yet", Call(Studio::tempo_point))
+        .when(free);
+    r.add("tempo.remove", &["Alt+Shift+X"], "Remove tempo point", "Take away the tempo point that is in force at the playhead", Call(Studio::tempo_remove))
+        .when(point);
+    r.add("tempo.ramp", &["Alt+X"], "Ramp to next tempo", "Move smoothly from this tempo point to the next one, or jump there", Call(Studio::tempo_ramp))
+        .when(ramp);
+    r.add("tempo.curve", &["Ctrl+Alt+Shift+C"], "Edit tempo curve", "Show the tempo of the song on the automation page, with all of its keys", Call(Studio::tempo_page));
+    r.add("tempo.lane", &["Ctrl+Alt+Shift+L"], "Show tempo lane", "Show or hide tempo and meter below the ruler", Call(Studio::tempo_lane_toggle));
+    r.add("tempo.next", &["Ctrl+Alt+'"], "Next tempo or meter change", "Move the playhead to where tempo or meter change next", Call(|a| a.tempo_step(1)))
+        .when(later);
+    r.add("tempo.previous", &["Ctrl+Alt+;"], "Previous tempo or meter change", "Move the playhead to the change before", Call(|a| a.tempo_step(-1)))
+        .when(earlier);
+    r.add("meter.type", &["Alt+Y"], "Type meter", "Enter the time signature at the playhead, such as 7/8", Call(|a| a.meter_ask(a.cursor, false)))
+        .when(recording_or_live);
+    r.add("meter.add", &["Alt+M"], "Change meter from this bar", "Enter another time signature for the bar at the playhead and those after it", Call(|a| a.meter_ask(a.cursor, true)))
+        .when(recording_or_live);
+    r.add("meter.remove", &["Alt+Shift+Y"], "Remove meter change", "Take away the time signature change that is in force at the playhead", Call(|a| a.meter_remove(a.cursor)))
+        .when(meter);
+    r.add("meter.more", &[], "More beats in a bar", "Add a beat to the bars at the playhead", Call(|a| a.meter_step(a.cursor, 1)))
+        .when(recording_or_live).repeats();
+    r.add("meter.fewer", &[], "Fewer beats in a bar", "Take a beat off the bars at the playhead", Call(|a| a.meter_step(a.cursor, -1)))
+        .when(recording_or_live).repeats();
+    r.add("meter.shorter", &[], "Shorter beats", "Count the next shorter note value", Call(|a| a.meter_unit(a.cursor, 1)))
+        .when(recording_or_live);
+    r.add("meter.longer", &[], "Longer beats", "Count the next longer note value", Call(|a| a.meter_unit(a.cursor, -1)))
+        .when(recording_or_live);
 }
 #[rustfmt::skip]
 fn engine(r: &mut Rows) {

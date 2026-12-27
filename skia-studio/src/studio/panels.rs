@@ -257,6 +257,7 @@ impl Studio {
                 Auto(part) => return self.curve_part(part, -1),
                 Wave(part) => return self.wave_secondary(part, x, y),
                 Action::Arrange(part) => return self.arrange_secondary(part),
+                Action::Tempo(part) => return self.tempo_secondary(part, hit, x, y, d),
                 Strip(part) => return self.mixer_secondary(part),
                 Solo(i) => return self.solo_safe(Some(i), None),
                 Volume(_) | Pan(_) => {
@@ -292,7 +293,9 @@ impl Studio {
         let least = self.layout.least();
         self.panel.limit = crate::workspace::dock(height, f32::MAX, least);
         self.panel.effective = crate::workspace::dock(height, self.dock_want(), least);
-        self.arrange.room = crate::workspace::lanes(height, self.panel.effective);
+        self.tempo_refresh();
+        let room = crate::workspace::lanes(height, self.panel.effective);
+        self.arrange.room = (room - self.tempo.height()).max(22.);
         self.arrange_refresh();
         self.mixer_refresh();
         self.inspect_refresh();
@@ -592,10 +595,7 @@ impl Studio {
                 self.panel.io.channels = (self.panel.io.channels as i32 + d).rem_euclid(17) as u16
             }
             (1, 9) => self.stems()?,
-            (1, 10) => self.change(|s, _, _| {
-                s.meter = (s.meter as i32 + d).clamp(1, 16) as u8;
-                Ok(())
-            })?,
+            (1, 10) => self.meter_step(self.cursor, d)?,
             (1, 12) => {
                 let c = self
                     .now
@@ -698,10 +698,7 @@ impl Studio {
                 self.listen_toggle();
             }
             (0, 13) | (1, 11) => {
-                self.change(|session, _, _| {
-                    session.bpm = Bpm::near(session.bpm.f64() + d as f64);
-                    Ok(())
-                })?;
+                self.tempo_nudge(d as f64)?;
             }
             (0, 14) => self.action(Snap)?,
             (0, 15) => self.action(Loop)?,

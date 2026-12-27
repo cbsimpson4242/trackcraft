@@ -208,7 +208,7 @@ impl Studio {
                 .context("Select a clip")?;
             let map = s.sections();
             let t = s.tracks.get_mut(i).context("Select a track")?;
-            let available = t.source_frames();
+            let available = t.room(&t.lane.clips[j]);
             let c = &mut t.lane.clips[j];
             let (lo, hi) = c.elastic_bounds().unwrap_or((0, available));
             let len = c.len;

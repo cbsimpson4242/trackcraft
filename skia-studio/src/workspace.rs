@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Workspace presentation. Reads a `View`, paints it and registers hits.
 use crate::{
+    audio::automation as auto,
     bridge::{Action, Tab, Tool, View},
     paint::Draw,
     session::{
         folders::{Row, HUES},
         launcher::MAX_COLOR,
-        Clip, Device, Fx, Instrument, Note, Section, Track, BAR, PEAK, RATE, STEP,
+        Bpm, Clip, Device, Fx, Instrument, Note, Section, Track, BAR, PEAK, RATE, STEP,
     },
     studio::{
         arrange,
@@ -53,6 +54,8 @@ mod roll;
 mod rows;
 #[path = "workspace/tabs.rs"]
 mod tabs;
+#[path = "workspace/tempo.rs"]
+mod tempo_lane;
 #[path = "workspace/takes.rs"]
 mod takes;
 
@@ -890,25 +893,9 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     d.text(x + 106., 20., 13., &clock(v.cursor), TEXT);
     d.text(x + 106., 36., 10., "Time", DIM);
     d.rect(x + 188., 13., 1., 24., 0., RULE);
-    let now = v.session.section(v.cursor);
-    // The tempo takes taps.
-    let tap = Action::Command(commands::index("transport.tap") as u16);
-    let hot = heat(v, tap);
-    if hot > 0. {
-        d.rect(x + 192., 9., 34., 32., 3., mix(WELL, FAINT, hot));
-    }
-    d.text(x + 198., 20., 13., &now.bpm_at(v.cursor).to_string(), TEXT);
-    d.text(
-        x + 198.,
-        36.,
-        10.,
-        if hot > 0. { "Tap" } else { "BPM" },
-        DIM,
-    );
-    d.hit(tap, x + 189., 7., 40., 36.);
-    d.right(x + 252., 20., 11., &now.signature(), MID);
+    tempo_lane::values(d, v, x + 189.);
     if v.recording {
-        d.right(x + 252., 36., 10., "REC", HOT);
+        d.right(x + 88., 36., 10., "REC", HOT);
     }
 
     let room = left - 14. - 46.;
@@ -1145,9 +1132,11 @@ fn lines(axis: &Axis, sections: &[Section], mut f: impl FnMut(usize, Line)) {
         let end = axis.at(stop);
         // Beats are counted from the last meter change, in whatever tempo.
         let lead = s.lead / s.unit();
-        let own = |at: f64| lead + s.gone(at) / s.unit();
-        let skip = own(from.max(start)) / fine;
-        let skip = if from > start { skip.floor() } else { (skip - 1e-6).ceil() } as u64;
+        // Its first frame is a whole one, so it may lie just beside its beat.
+        let skip = match from > start {
+            true => ((lead + s.gone(from) / s.unit()) / fine).floor(),
+            false => (lead / fine - 1e-6).ceil(),
+        } as u64;
         let goes_on = sections.get(i + 1).is_some_and(|n| n.lead > 0.);
         for n in skip..skip + 4000 {
             let beat = n as f64 * fine;
@@ -1155,7 +1144,7 @@ fn lines(axis: &Axis, sections: &[Section], mut f: impl FnMut(usize, Line)) {
             let x = axis.at(at);
             // The next section's own first line wins over a near miss.
             let late = match goes_on {
-                true => at >= stop,
+                true => at + 1. >= stop,
                 false => beat > lead && (at + 1. >= stop || end - x < 4.),
             };
             if x > axis.x + axis.w || late {
@@ -1362,7 +1351,7 @@ fn score(t: &Track) -> Option<Score<'_>> {
 }
 impl Score<'_> {
     /// Source frame of a tick, delayed by swing exactly as it is rendered.
-    fn frame(&self, tick: u32) -> f64 {
+    fn frame(&self, c: &Clip, tick: u32) -> f64 {
         let (pair, half) = (STEP * 2, STEP as f64);
         let p = (tick % pair) as f64;
         let warped = if p < half {
@@ -1370,14 +1359,22 @@ impl Score<'_> {
         } else {
             half * (1. + self.swing) + (p - half) * (1. - self.swing)
         };
-        ((tick - tick % pair) as f64 + warped) * self.scale
+        let at = (tick - tick % pair) as f64 + warped;
+        match &c.flow {
+            Some(f) => f.frame(at) as f64,
+            None => at * self.scale,
+        }
     }
     /// At most about `budget` notes from each group that may sound between two
     /// source frames. Dense passages are thinned by a pick that stays put while
     /// scrolling.
-    fn visible(&self, from: f64, to: f64, budget: usize) -> Vec<Note> {
-        let first = ((from / self.scale).max(0.) as u32).saturating_sub(STEP + REACH);
-        let last = (to / self.scale).max(0.) as u32 + STEP;
+    fn visible(&self, c: &Clip, from: f64, to: f64, budget: usize) -> Vec<Note> {
+        let tick = |x: f64| match &c.flow {
+            Some(f) => f.tick(x),
+            None => x / self.scale,
+        };
+        let first = (tick(from).max(0.) as u32).saturating_sub(STEP + REACH);
+        let last = tick(to).max(0.) as u32 + STEP;
         let a = self.notes.partition_point(|n| n.tick < first);
         let b = a + self.notes[a..].partition_point(|n| n.tick < last);
         let mut out = vec![];
@@ -1472,11 +1469,11 @@ fn clip(
         let source = |x: f32| axis.frame(x) - c.start as f64 + c.offset as f64;
         let (first, last) = (source(vl), source(vr));
         let budget = ((vr - vl) * 1.5) as usize + 16;
-        for n in score.visible(first, last, budget) {
-            let attack = score.frame(n.tick);
+        for n in score.visible(c, first, last, budget) {
+            let attack = score.frame(c, n.tick);
             let from = attack.max(first).max(c.offset as f64);
             let to = score
-                .frame(n.tick + n.len)
+                .frame(c, n.tick + n.len)
                 .min(last)
                 .min((c.offset + c.len) as f64);
             let struck = attack >= from;
@@ -2224,6 +2221,7 @@ fn hint(a: Action) -> &'static str {
         Action::Strip(part) => mixer::describe(part),
         Action::Project(part) => tabs::describe(part),
         Action::Piano(part) => piano::describe(part),
+        Action::Tempo(part) => tempo_lane::describe(part),
         Action::Inspect(part) => inspector::describe(part),
         _ => "Use this control",
     }

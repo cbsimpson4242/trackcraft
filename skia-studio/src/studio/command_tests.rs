@@ -604,6 +604,8 @@ fn later(id: &str) -> bool {
         "record.",
         "launcher.record",
         "plugin.",
+        "tempo.",
+        "meter.",
     ];
     groups.iter().any(|g| id.starts_with(g))
         || ["edit.history", "file.new", "control.learn-last"].contains(&id)

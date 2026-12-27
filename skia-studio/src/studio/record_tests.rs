@@ -210,7 +210,10 @@ impl Rig {
         let mut out = vec![];
         for c in t.lane.clips.iter().filter(|c| !c.is_blank()) {
             for n in &seq.notes {
-                let at = seq.frame(n.tick, t.lane.swing);
+                let at = match &c.flow {
+                    Some(f) => f.frame(f.tick_of(n.tick, t.lane.swing)),
+                    None => seq.frame(n.tick, t.lane.swing),
+                };
                 if (c.offset..c.offset + c.len).contains(&at) {
                     out.push((c.start + at - c.offset, n.key));
                 }
@@ -1033,5 +1036,101 @@ fn takes_go_into_the_slots_of_every_armed_track() -> Result<()> {
         .collect();
     assert_eq!(got, [(480, 60), (480, 61)]);
     r.action(Play)?;
+    Ok(())
+}
+
+/// Waltz that speeds up, jumps, and slows down again.
+fn wind(r: &mut Rig) -> Result<Vec<session::Section>> {
+    use session::tempo::{parts, Meter, Point};
+    let point = |beat, bpm: f64, ramp| Point {
+        at: parts(beat),
+        bpm: bpm.into(),
+        ramp,
+    };
+    let s = &mut r.now.session;
+    s.retime(
+        &[
+            point(0., 90.5, true),
+            point(6., 155.25, false),
+            point(9., 100., true),
+            point(15., 70., false),
+        ],
+        &[Meter {
+            at: 0,
+            over: 3,
+            under: 4,
+        }],
+    )?;
+    Ok(s.sections())
+}
+/// The beats of the notes on a track, to a tick.
+fn beats(r: &Rig, i: usize, map: &[session::Section]) -> Vec<(f64, u8)> {
+    let beat = |f| (session::tempo::beat(map, f as f64) * 480.).round() / 480.;
+    r.notes(i).into_iter().map(|(f, k)| (beat(f), k)).collect()
+}
+
+#[test]
+fn takes_across_a_tempo_curve_land_on_its_beats() -> Result<()> {
+    let mut r = Rig::new(vec![track("Voice", 480_000, |_| 0.), keys()])?;
+    let map = wind(&mut r)?;
+    r.arm(&[0, 1])?;
+    r.recorder_set(|s| s.count_in = 1);
+    let at = |b: f64| session::tempo::frame(&map, b);
+    r.cursor = at(3.);
+    r.toggle_record()?;
+    // Counted for one bar of three, as fast as the song is there.
+    let bar = 3. * 60. * RATE as f64 / map[0].speed(at(3.) as f64);
+    let counting = r.play.as_ref().unwrap().counting() as f64;
+    assert!((counting - bar).abs() <= 1., "{counting} for {bar}");
+    let mut want = vec![];
+    for b in 3..12u8 {
+        let beat = f64::from(b);
+        r.until(at(beat) + 2_048)?;
+        r.key(at(beat), 48 + b, 90);
+        r.key(at(beat + 0.5), 48 + b, 0);
+        want.push((beat, 48 + b));
+    }
+    r.until(at(13.))?;
+    let end = r.play.as_ref().unwrap().performed();
+    r.finish()?;
+    assert_eq!(beats(&r, 1, &map), want);
+    let seq = r.now.session.tracks[1].sequence()?;
+    assert!(seq.notes.iter().all(|n| n.len.abs_diff(240) <= 1), "{:?}", seq.notes);
+    // Sound is where it was sung, whatever the tempo did meanwhile.
+    let x = r.plays(0, 0, 480_000);
+    for n in at(3.) + 300..end - 300 {
+        assert_eq!(x[n as usize], sung(n as i64), "at {n}");
+    }
+    Ok(())
+}
+
+#[test]
+fn rounds_of_a_loop_over_a_tempo_change_are_takes_on_their_beats() -> Result<()> {
+    for merge in [false, true] {
+        let mut r = Rig::new(vec![keys(), track("Long", 480_000, |_| 0.)])?;
+        let map = wind(&mut r)?;
+        let at = |b: f64| session::tempo::frame(&map, b);
+        r.arm(&[0])?;
+        r.recorder_set(|s| s.merge = merge);
+        // From the ramp over the jump into the next one.
+        let (a, b) = (at(3.), at(12.));
+        r.arrange.cycle = Some((a, b));
+        r.looping = true;
+        r.cursor = a;
+        r.toggle_record()?;
+        for (round, beat, key) in [(0, 4., 60), (1, 7., 62), (2, 10.5, 64)] {
+            let there = |b: f64| round * (at(12.) - a) + at(b);
+            r.until(there(beat) + 2_048)?;
+            r.key(there(beat), key, 100);
+            r.key(there(beat + 0.25), key, 0);
+        }
+        r.until(3 * (b - a) + a + 5_000)?;
+        r.finish()?;
+        let want = [(4., 60), (7., 62), (10.5, 64)];
+        match merge {
+            true => assert_eq!(beats(&r, 0, &map), want),
+            false => assert_eq!(beats(&r, 0, &map), want[2..]),
+        }
+    }
     Ok(())
 }

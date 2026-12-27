@@ -174,7 +174,7 @@ fn midi_brings_its_tempo_into_an_empty_project_only() -> Result<()> {
     };
     s.tracks
         .push(session::synth(91, vec![(0, 60, 90)], Voice::Saw, 0)?);
-    s.timing(Marker {
+    s.timing(session::Marker {
         frame: 60_000,
         bpm: 150.into(),
         meter: 4,

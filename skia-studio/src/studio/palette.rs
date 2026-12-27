@@ -368,7 +368,7 @@ impl Studio {
         }
         for (i, a) in sections.iter().enumerate() {
             out.push(Entry {
-                name: format!("Section {} at bar {}", i + 1, a.bar),
+                name: format!("Section {} at bar {}", i + 1, a.count(a.frame).0),
                 category: format!("Marker {}", i + 1),
                 about: format!("{}   •   Move the playhead there", a.words()),
                 keys: String::new(),

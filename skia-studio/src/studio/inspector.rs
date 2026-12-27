@@ -312,7 +312,7 @@ impl Studio {
         if !notes.is_empty() {
             const N: &str = "Notes";
             let all = || notes.iter().map(|i| self.midi.roll.notes()[*i]);
-            let ticks = |t: &u32| roll::place(*t);
+            let ticks = |t: &u32| self.midi.roll.meters.place(*t);
             row(
                 N,
                 Field::Pitch,
@@ -1445,7 +1445,7 @@ impl Studio {
             // Frames that quarter notes from the start of the clip take.
             let beats = |n: f64| tempo::place(&map, zero + n) - from as f64;
             let t = &mut s.tracks[i];
-            let whole = t.source_frames();
+            let whole = t.room(&t.lane.clips[j]);
             let c = &mut t.lane.clips[j];
             let (low, high) = c.elastic_bounds().unwrap_or((0, whole));
             match f {
@@ -1572,8 +1572,7 @@ impl Studio {
                             .collect::<Result<_>>()?;
                         ensure!(p.iter().all(|p| *p > 0), "Type a place such as 1.3.1");
                         let part = |k: usize| p.get(k).map_or(0, |v| v - 1);
-                        part(0) * session::BAR as i64
-                            + part(1) * session::PPQ as i64
+                        self.midi.roll.meters.start(part(0), part(1))
                             + part(2) * session::STEP as i64
                     };
                     n.tick = tick.clamp(0, (end - n.len.min(end)) as i64) as u32;

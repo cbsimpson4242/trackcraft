@@ -32,7 +32,7 @@ use std::{
 use studio::{
     arrange, inspector,
     keymap::{Chord, Keymap},
-    mixer,
+    mixer, pace,
     roll::Pointer,
     Studio,
 };
@@ -411,6 +411,8 @@ fn run() -> Result<()> {
                 Action::Arrange(arrange::Part::Height(_)) | Action::Strip(mixer::Part::Volume(_)),
             ) => 3,
             Some(Action::Arrange(arrange::Part::Time)) => 5,
+            Some(Action::Tempo(pace::Part::Speed)) => 3,
+            Some(Action::Tempo(pace::Part::Strip)) => 0,
             Some(
                 Action::Arrange(arrange::Part::Field | arrange::Part::Flags)
                 | Action::Inspect(inspector::Part::Panel)

@@ -19,7 +19,7 @@ use crate::{
         elastic::{Edit, Warp},
         interchange::{self, Fate, Imported, Report, Split},
         stretch::Progress,
-        Marker, Track,
+        Track,
     },
 };
 use std::sync::{

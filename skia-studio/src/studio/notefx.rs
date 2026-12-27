@@ -988,7 +988,7 @@ mod tests {
         a.roll_sync();
         assert_eq!(a.midi.roll.groove, Some(g));
         // The playhead follows the shifted steps.
-        let clock = Clock::new(&a.now.session.tracks[0], BAR).with(Some(g));
+        let clock = Clock::new(&a.now.session.tracks[0], BAR).with(Some(g), &Default::default());
         for tick in (0..BAR).step_by(37) {
             let back = clock.tick(clock.frame(tick as f64));
             assert!((back - tick as f64).abs() < 0.08, "{tick} became {back}");

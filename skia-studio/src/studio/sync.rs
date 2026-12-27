@@ -9,9 +9,10 @@
 //!
 //! Following another device's clock is a separate, optional mode: its start,
 //! stop and song position move the transport, and its smoothed tempo sets the
-//! project's.
+//! project's. From then on playback runs a very little faster or slower to
+//! stay with it, so that it is not started again for the drift of two clocks.
 use super::*;
-use crate::session::{launcher::Lap, Beat};
+use crate::session::{launcher::Lap, tempo, Beat};
 use audio::performance::{Clock, Waiting};
 use std::{
     collections::VecDeque,
@@ -324,6 +325,10 @@ pub(super) struct Follower {
     ticks: VecDeque<Instant>,
     /// Ticks in a row that do not fit the tempo so far.
     odd: usize,
+    /// The last tempo there was enough history for.
+    steady: Option<f64>,
+    /// Smoothed distance in seconds that this transport is ahead by.
+    off: Option<f64>,
     running: bool,
     /// Ticks since the song's start that the last tick stands for. The first
     /// tick after a start is the beat itself.
@@ -335,8 +340,10 @@ pub(super) struct Follower {
     pub checked: Option<Instant>,
 }
 impl Follower {
-    /// Two beats of history smooth the tempo.
-    const HISTORY: usize = 49;
+    /// Eight beats of history give the tempo two decimals. When it changes,
+    /// only the last half beat is kept.
+    const HISTORY: usize = 193;
+    const RECENT: usize = 12;
     pub fn feed(&mut self, at: Instant, beat: Beat) -> Option<Cue> {
         match beat {
             Beat::Position(step) => {
@@ -385,28 +392,55 @@ impl Follower {
             };
             if self.odd > 3 || gap > 1. {
                 self.ticks.clear();
-                self.odd = 0;
+                (self.odd, self.steady) = (0, None);
             }
         }
         if self.ticks.len() == Self::HISTORY {
             self.ticks.pop_front();
         }
         self.ticks.push_back(at);
+        if self.turned() {
+            self.ticks.drain(..self.ticks.len() - Self::RECENT);
+        }
+        if self.ticks.len() > PPQN as usize {
+            self.steady = self.period().map(|p| 60. / PPQN / p);
+        }
+    }
+    /// Seconds of a tick since the first one in the history.
+    fn second(&self, i: usize) -> f64 {
+        let since = self.ticks[i].saturating_duration_since(self.ticks[0]);
+        since.as_secs_f64()
+    }
+    /// Whether the last ticks have left the line of those before them.
+    fn turned(&self) -> bool {
+        let n = self.ticks.len().saturating_sub(Self::RECENT);
+        if n < PPQN as usize {
+            return false;
+        }
+        let Some((last, slope)) = self.line(n) else {
+            return false;
+        };
+        let miss = |i: usize| self.second(i) - (last + slope * (i as f64 - (n - 1) as f64));
+        let noise = (0..n).map(|i| miss(i).powi(2)).sum::<f64>() / n as f64;
+        let recent = (n..n + Self::RECENT).map(miss).sum::<f64>() / Self::RECENT as f64;
+        // Readings that all come late by a few milliseconds are noise too.
+        recent.abs() > (noise.sqrt() * 2.).max(0.001)
     }
     /// Least squares over the last ticks: position and seconds per tick.
     fn fit(&self) -> Option<(f64, f64)> {
-        let n = self.ticks.len();
+        self.line(self.ticks.len())
+    }
+    /// The same over the first `n` of them, at the last of those.
+    fn line(&self, n: usize) -> Option<(f64, f64)> {
         if n < 8 {
             return None;
         }
-        let first = self.ticks[0];
-        let (mean_x, mut mean_y) = ((n - 1) as f64 / 2., 0.);
-        let y = |t: &Instant| t.saturating_duration_since(first).as_secs_f64();
-        self.ticks.iter().for_each(|t| mean_y += y(t) / n as f64);
+        let mean_x = (n - 1) as f64 / 2.;
+        let mean_y = (0..n).map(|i| self.second(i)).sum::<f64>() / n as f64;
         let (mut xy, mut xx) = (0., 0.);
-        for (i, t) in self.ticks.iter().enumerate() {
+        for i in 0..n {
             let x = i as f64 - mean_x;
-            xy += x * (y(t) - mean_y);
+            xy += x * (self.second(i) - mean_y);
             xx += x * x;
         }
         let slope = xy / xx;
@@ -415,10 +449,22 @@ impl Follower {
     fn period(&self) -> Option<f64> {
         self.fit().map(|f| f.1).filter(|p| *p > 0.)
     }
+    /// The tempo, once there has been a beat of it. While a new tempo is made
+    /// out it is still the one before.
     pub fn bpm(&self) -> Option<f64> {
-        // The estimate settles within a beat.
-        let ready = self.ticks.len() > PPQN as usize;
-        self.period().filter(|_| ready).map(|p| 60. / PPQN / p)
+        self.steady
+    }
+    /// The tempo of the last beat and a half or more, so not one in between.
+    fn settled(&self) -> Option<f64> {
+        let ready = self.ticks.len() >= PPQN as usize * 3 / 2;
+        self.steady.filter(|_| ready)
+    }
+    /// The tempo another device is most likely set to. A clock measures a
+    /// little fast or slow, so what is close to a whole number is one.
+    fn meant(bpm: f64) -> Option<Bpm> {
+        let near = (bpm - bpm.round()).abs() < 0.03;
+        let bpm = if near { bpm.round() } else { bpm };
+        (20.0..=666.).contains(&bpm).then(|| Bpm::neat(bpm))
     }
     /// Beats from the song's start at some moment, while it runs.
     pub fn beat(&self, at: Instant) -> Option<f64> {
@@ -478,7 +524,7 @@ impl Studio {
     pub(super) fn follow_text(&self) -> String {
         match &self.sync.follower {
             None => "Off".into(),
-            Some(f) => f.bpm().map_or("Waiting".into(), |b| format!("{b:.1} BPM")),
+            Some(f) => f.bpm().map_or("Waiting".into(), |b| format!("{b:.2} BPM")),
         }
     }
     pub(super) fn follow_toggle(&mut self) -> Result<()> {
@@ -532,12 +578,18 @@ impl Studio {
             cue = f.feed(at, beat).or(cue);
         }
         if self.recording() || self.midi_recording() {
+            // A take is as long as what it was played to.
+            if let Some(p) = &self.play {
+                p.steer(0.);
+            }
             return Ok(());
         }
         match cue {
             Some(Cue::Stop) => {
                 if self.play.is_some() {
                     self.pause()?;
+                    // By now it is known better than when it started.
+                    self.follow_tempo()?;
                     self.status = "Stopped by the external clock".into();
                 }
             }
@@ -552,26 +604,38 @@ impl Studio {
         }
         Ok(())
     }
-    /// Take over a tempo that is clearly another one. Tempo sections stay.
+    /// Take over the tempo. One that is only measured a little differently is
+    /// the same, and a tempo curve stays. False if nothing changes.
     fn follow_tempo(&mut self) -> Result<bool> {
-        let bpm = self.sync.follower.as_ref().and_then(Follower::bpm);
-        let Some(bpm) = bpm.filter(|b| (20.0..=666.).contains(b)) else {
+        let f = self.sync.follower.as_ref();
+        let Some(bpm) = f.and_then(Follower::bpm).and_then(Follower::meant) else {
             return Ok(false);
         };
         let own = self.now.session.bpm;
-        if !self.now.session.markers.is_empty() || (bpm - own.f64()).abs() < 0.7 {
+        if !self.now.session.one_tempo() || (bpm.f64() - own.f64()).abs() < 0.025 {
             return Ok(false);
         }
         if self.live.running {
             // A change of tempo would end what is being played.
-            self.status = format!("External clock at {bpm:.1} BPM, project at {own}");
+            self.status = format!("External clock at {bpm} BPM, project at {own}");
+            return Ok(false);
+        }
+        if self
+            .wave
+            .coming_tempo(self.now.id)
+            .is_some_and(|r| r.session.bpm == bpm) {
+            // Audio is on its way to that tempo.
             return Ok(false);
         }
         self.change(|s, _, _| {
-            s.bpm = Bpm::neat(bpm);
-            Ok(())
+            let one = tempo::Point {
+                at: 0,
+                bpm,
+                ramp: false,
+            };
+            s.retime(&[one], &s.meters()).map(drop)
         })?;
-        Ok(true)
+        Ok(self.now.session.bpm == bpm)
     }
     /// Start playback where the other device is by then.
     fn follow_locate(&mut self, beat: Option<f64>) -> Result<()> {
@@ -596,18 +660,20 @@ impl Studio {
         self.cursor = frame.round() as u64;
         self.start_playing()?;
         if let Some(f) = &mut self.sync.follower {
-            f.checked = Some(now);
+            (f.checked, f.off) = (Some(now), None);
         }
         self.status = "Following the external clock".into();
         Ok(())
     }
-    /// Compare both clocks once a second and correct what can be heard.
+    /// Compare both clocks and stay with the other one.
     fn follow_check(&mut self) -> Result<()> {
+        /// Seconds in which a distance is made up for.
+        const CATCH: f64 = 2.;
         let now = self.moment();
         let (Some(f), Some(p)) = (&mut self.sync.follower, &self.play) else {
             return Ok(());
         };
-        let wait = if f.tries < 3 { 250 } else { 1000 };
+        let wait = if f.tries < 3 { 250 } else { 100 };
         let due = f
             .checked
             .is_none_or(|t| now.saturating_duration_since(t).as_millis() >= wait);
@@ -616,7 +682,8 @@ impl Studio {
             return Ok(());
         };
         f.checked = Some(now);
-        let mut off = ours - frame_of(&clock.sections, theirs);
+        let place = frame_of(&clock.sections, theirs);
+        let mut off = ours - place;
         if let Some(lap) = clock.lap {
             // Round a loop only the distance within it counts.
             let lap = lap.len() as f64;
@@ -627,30 +694,43 @@ impl Studio {
             f.tries += 1;
             if off.abs() < 0.012 {
                 f.tries = 3;
+            } else {
+                // The transport came late or early by this. Start again with
+                // that known, unless clips are playing already.
+                f.lag = (f.lag - off).clamp(0., 1.);
+                if !self.live.running {
+                    return self.follow_locate(None);
+                }
                 return Ok(());
             }
-            // The transport came late or early by this. Start again with that
-            // known, unless clips are playing already.
-            f.lag = (f.lag - off).clamp(0., 1.);
-            if !self.live.running {
+        }
+        // While a new tempo is made out it goes on as before.
+        let Some(bpm) = f.settled() else {
+            return Ok(());
+        };
+        let place = clock.timeline(place.max(0.) as u64);
+        let own = tempo::at(&clock.sections, place).bpm_at(place).f64();
+        let faster = bpm / own - 1.;
+        if faster.abs() > audio::STEER * 0.75 {
+            p.steer(0.);
+            f.off = None;
+            if self.follow_tempo()? {
                 return self.follow_locate(None);
+            }
+            if !self.now.session.one_tempo() {
+                self.status = format!("External clock at {bpm:.2} BPM, the song at {own:.2} here");
             }
             return Ok(());
         }
-        let bpm = f.bpm().unwrap_or(0.);
-        let own = clock.sections[0].bpm.f64();
-        if (bpm - own).abs() >= 0.7 && self.now.session.markers.is_empty() {
-            if self.live.running {
-                self.status = format!("External clock at {bpm:.1} BPM, project at {own}");
-            } else if self.follow_tempo()? {
+        let smooth = f.off.map_or(off, |was| was + (off - was) * 0.2);
+        f.off = Some(smooth);
+        p.steer(faster - smooth / CATCH);
+        if smooth.abs() > 0.05 {
+            // Further than it can catch up with soon.
+            if !self.live.running {
                 return self.follow_locate(None);
             }
-        } else if off.abs() > 0.03 {
-            // Only a tempo both can hold is worth a correction.
-            if !self.live.running && (bpm / own - 1.).abs() < 0.002 {
-                return self.follow_locate(None);
-            }
-            self.status = format!("{:+.0} ms from the external clock", off * 1000.);
+            self.status = format!("{:+.0} ms from the external clock", smooth * 1000.);
         }
         Ok(())
     }

@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     session::{expression::Lane, PPQ},
-    studio::roll::{level, place, plural, Area, Frame, Key, Part, Roll, Way, Zone},
+    studio::roll::{level, plural, Area, Frame, Key, Part, Roll, Way, Zone},
 };
 
 const GUTTER: f32 = 52.;
@@ -294,7 +294,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
 fn spacing(roll: &Roll, f: &Frame) -> u32 {
     let per = f.area.w as f64 / f.span;
     let mut step = roll.grid;
-    for next in [PPQ, BAR] {
+    let (bar, beat) = roll.meters.sizes(f.start.max(0.) as u32);
+    for next in [beat, bar] {
         if step as f64 * per < CLOSE {
             step = step.max(next);
         }
@@ -305,15 +306,12 @@ fn spacing(roll: &Roll, f: &Frame) -> u32 {
     step
 }
 fn each_line(roll: &Roll, f: &Frame, mut draw: impl FnMut(u32, f32)) {
-    let step = spacing(roll, f);
-    let first = (f.start.max(0.) / step as f64).ceil() as u32;
-    for k in first.. {
-        let tick = k * step;
-        if tick >= roll.ticks() || tick as f64 > f.start + f.span {
-            break;
+    let end = (f.start + f.span).min(roll.ticks() as f64 - 1.);
+    roll.meters.lines(spacing(roll, f), f.start, end, |tick| {
+        if tick as f64 >= f.start {
+            draw(tick, f.x(tick as f64));
         }
-        draw(tick, f.x(tick as f64));
-    }
+    });
 }
 /// Where the groove puts every second step, as dashed lines.
 fn guides(d: &mut Draw<'_>, roll: &Roll, f: &Frame) {
@@ -341,10 +339,10 @@ fn guides(d: &mut Draw<'_>, roll: &Roll, f: &Frame) {
         }
     }
 }
-fn line_ink(tick: u32) -> u32 {
-    if tick.is_multiple_of(BAR) {
+fn line_ink(roll: &Roll, tick: u32) -> u32 {
+    if roll.meters.is_bar(tick) {
         LINE_BAR
-    } else if tick.is_multiple_of(PPQ) {
+    } else if roll.meters.is_beat(tick) {
         GROOVE
     } else {
         LINE_MID
@@ -386,7 +384,7 @@ fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Opt
         }
     }
     each_line(roll, f, |tick, x| {
-        d.rect(x, a.y, 1., a.h, 0., line_ink(tick));
+        d.rect(x, a.y, 1., a.h, 0., line_ink(roll, tick));
     });
     guides(d, roll, f);
     let close = f.x(roll.ticks() as f64);
@@ -476,8 +474,8 @@ fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
     let end = f.x(roll.ticks() as f64).min(a.x + a.w);
     d.rect(a.x, a.y, end - a.x, a.h, 0., LANE);
     each_line(roll, f, |tick, x| {
-        if tick.is_multiple_of(PPQ) {
-            d.rect(x, a.y, 1., a.h, 0., mix(line_ink(tick), WELL, 0.35));
+        if roll.meters.is_beat(tick) {
+            d.rect(x, a.y, 1., a.h, 0., mix(line_ink(roll, tick), WELL, 0.35));
         }
     });
     let shown = roll.feel_notes();
@@ -669,8 +667,8 @@ fn velocities(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
     let end = f.x(roll.ticks() as f64).min(a.x + a.w);
     d.rect(a.x, a.y, end - a.x, a.h, 0., LANE);
     each_line(roll, f, |tick, x| {
-        if tick.is_multiple_of(PPQ) {
-            d.rect(x, a.y, 1., a.h, 0., mix(line_ink(tick), WELL, 0.35));
+        if roll.meters.is_beat(tick) {
+            d.rect(x, a.y, 1., a.h, 0., mix(line_ink(roll, tick), WELL, 0.35));
         }
     });
     d.rect(a.x, a.y + a.h - level(&a, 64), end - a.x, 1., 0., NOTCH);
@@ -844,27 +842,25 @@ fn heading(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
     d.rect(a.x, a.y, a.w, a.h, 0., mix(PANEL, LIFT, hot * 0.06));
     let per = a.w as f64 / f.span;
     // Number bars, thinned when they crowd, and beats when there is room.
-    let mut step = if PPQ as f64 * per >= 42. { PPQ } else { BAR };
+    let (bar, beat) = roll.meters.sizes(f.start.max(0.) as u32);
+    let mut step = if beat as f64 * per >= 42. { beat } else { bar };
     while step as f64 * per < 30. {
         step *= 2;
     }
-    let first = (f.start.max(0.) / step as f64) as u32;
-    for k in first.. {
-        let tick = k * step;
-        if tick >= roll.ticks() || tick as f64 > f.start + f.span {
-            break;
-        }
+    let last = (f.start + f.span).min(roll.ticks() as f64 - 1.);
+    roll.meters.lines(step, f.start, last, |tick| {
         let x = d.px(f.x(tick as f64));
-        let bar = tick.is_multiple_of(BAR);
-        d.rect(x, a.y, ux, a.h - 5., 0., line_ink(tick));
+        let bar = roll.meters.is_bar(tick);
+        d.rect(x, a.y, ux, a.h - 5., 0., line_ink(roll, tick));
         let label = if bar {
-            (tick / BAR + 1).to_string()
+            roll.meters.count(tick).0.to_string()
         } else {
-            format!("{}.{}", tick / BAR + 1, tick % BAR / PPQ + 1)
+            let (bar, beat, _) = roll.meters.count(tick);
+            format!("{bar}.{beat}")
         };
         let ink = if bar { TEXT } else { DIM };
         d.text(x + 4., a.y + 8., 10., &label, ink);
-    }
+    });
     // The part of the sequence the selected clip plays, with solid ends.
     if let Some((p, q)) = roll.window {
         let (l, r) = (d.px(f.x(p)), d.px(f.x(q)));
@@ -928,7 +924,10 @@ fn pane(
         "Step pattern"
     };
     d.bold(x, y + 12., 12., title, TEXT);
-    let long = if bars == 1 {
+    let long = if roll.meters != Default::default() {
+        // Its length is in whole notes, whatever its bars are.
+        format!("{} quarters", roll.ticks() / PPQ)
+    } else if bars == 1 {
         "1 bar".into()
     } else {
         format!("{bars} bars")
@@ -945,7 +944,7 @@ fn pane(
         if !n.ops.is_default() {
             lines.push(("Plays", n.ops.summary()));
         }
-        lines.push(("Start", place(n.tick)));
+        lines.push(("Start", roll.meters.place(n.tick)));
         lines.push(("Length", length(n.len)));
         let (mut low, mut high) = (127, 0);
         for k in (0..total).filter(|k| roll.picked(*k)) {
@@ -960,7 +959,7 @@ fn pane(
         lines.push(("Velocity", loud));
     } else {
         let (tick, key) = roll.cursor;
-        lines.push(("Cursor", format!("{} {}", key_name(key), place(tick))));
+        lines.push(("Cursor", format!("{} {}", key_name(key), roll.meters.place(tick))));
         lines.push((
             "Plays",
             match kind {
@@ -1117,7 +1116,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         format!(
             "{} at {}, length {}, velocity {}{ops}",
             name(n.key),
-            place(n.tick),
+            roll.meters.place(n.tick),
             length(n.len),
             n.velocity
         )
@@ -1131,7 +1130,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             (Some(n), _) => format!("{}: drag, or right-click to delete", tell(n)),
             (_, Some((tick, key))) => {
                 let verb = if roll.select { "select" } else { "draw" };
-                format!("{} at {}: drag to {verb}", name(key), place(tick))
+                format!("{} at {}: drag to {verb}", name(key), roll.meters.place(tick))
             }
             _ => String::new(),
         },

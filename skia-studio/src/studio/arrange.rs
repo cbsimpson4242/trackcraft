@@ -471,6 +471,7 @@ impl Studio {
     /// Keep the selection on the same clips and tracks after a change, or let
     /// go of what is gone.
     pub(super) fn arrange_follow(&mut self, old: &Session) {
+        self.time_follow(old);
         use std::sync::Arc;
         let s = &self.now.session;
         let same = |i: usize, k: usize| {
@@ -866,7 +867,13 @@ impl Studio {
                 self.arrange_change("Duplicate time", |s| {
                     s.duplicate_range((a, b), lanes.as_deref())
                 })?;
-                self.arrange.range = Some((b, b + b - a));
+                let s = &self.now.session;
+            // As many beats, which is another time under a tempo curve.
+            let end = match s.tempo.is_default() {
+                true => b + b - a,
+                false => s.ahead(b, s.quarters(a, b)),
+            };
+            self.arrange.range = Some((b, end));
                 Ok(())
             }
             Key::MuteClips => {

@@ -11,6 +11,8 @@ use anyhow::{ensure, Context, Result};
 
 #[path = "roll/feel.rs"]
 pub mod feel;
+#[path = "roll/meters.rs"]
+pub mod meters;
 pub use feel::Way;
 
 /// Status line on opening the Notes tab.
@@ -326,6 +328,8 @@ pub struct Roll {
     middle: f32,
     row: f32,
     pub grid: u32,
+    /// Bars and beats where the selected clip lies.
+    pub meters: meters::Meters,
     pub snap: bool,
     /// Defaults for new notes.
     pub len: u32,
@@ -365,6 +369,7 @@ impl Default for Roll {
             middle: 66.,
             row: ROW,
             grid: STEP,
+            meters: Default::default(),
             snap: true,
             len: STEP,
             velocity: 96,
@@ -397,15 +402,6 @@ fn settle(mut all: Vec<(Note, bool)>) -> (Vec<Note>, Vec<bool>) {
         same
     });
     all.into_iter().unzip()
-}
-/// Bar, beat and sixteenth inside the sequence, with any leftover ticks.
-pub fn place(tick: u32) -> String {
-    let (bar, beat, six) = (tick / BAR, tick % BAR / PPQ, tick % PPQ / STEP);
-    let rest = match tick % STEP {
-        0 => String::new(),
-        t => format!(" + {t} ticks"),
-    };
-    format!("{}.{}.{}{rest}", bar + 1, beat + 1, six + 1)
 }
 pub fn plural(n: usize) -> String {
     if n == 1 {
@@ -692,13 +688,12 @@ impl Roll {
     }
     /// Last grid line that can start a note.
     fn last_line(&self) -> u32 {
-        (self.ticks - 1) / self.step() * self.step()
+        self.meters.floor(self.ticks - 1, self.step())
     }
     /// Nearest grid line, or nearest tick without snapping.
     fn near(&self, tick: f64) -> i64 {
         if self.snap && !self.mods.fine() {
-            let g = self.step() as f64;
-            ((tick / g).round() * g) as i64
+            self.meters.near(tick, self.step())
         } else {
             tick.round() as i64
         }
@@ -953,7 +948,7 @@ impl Roll {
                     self.anchor = None;
                     let step = self.step();
                     let tick = if self.snap && !self.mods.fine() {
-                        at.0 as u32 / step * step
+                        self.meters.floor(at.0 as u32, step)
                     } else {
                         at.0 as u32
                     };
@@ -1036,7 +1031,7 @@ impl Roll {
     }
     fn place(&mut self, at: (f64, i32)) {
         let tick = at.0.clamp(0., (self.ticks - 1) as f64) as u32;
-        self.cursor = (tick / self.step() * self.step(), at.1.clamp(0, 127) as u8);
+        self.cursor = (self.meters.floor(tick, self.step()), at.1.clamp(0, 127) as u8);
         self.anchor = None;
     }
     /// Notes a velocity line may change: all but unselected notes that share
@@ -1086,8 +1081,8 @@ impl Roll {
             Gesture::Draw { note, cell } => {
                 let at = tick.clamp(0., self.ticks as f64 - 1.);
                 let (a, b) = if snaps {
-                    let line = at as u32 / self.step() * self.step();
-                    (line, line + self.step())
+                    let (at, step) = (at as u32, self.step());
+                    (self.meters.floor(at, step), self.meters.after(at, step))
                 } else {
                     (at as u32, at as u32 + 1)
                 };
@@ -1327,8 +1322,8 @@ impl Roll {
         // From between lines, the first step lands on the next line.
         let t = match dt {
             0 => t,
-            d if d > 0 => (t / step + d as u32) * step,
-            d => t.div_ceil(step).saturating_sub(d.unsigned_abs() as u32) * step,
+            d if d > 0 => (0..d).fold(t, |t, _| self.meters.after(t, step)),
+            d => (d..0).fold(t, |t, _| self.meters.floor(t.saturating_sub(1), step)),
         };
         self.cursor.0 = t.min(self.last_line());
         self.cursor.1 = (self.cursor.1 as i32 + dk as i32).clamp(0, 127) as u8;
@@ -1580,7 +1575,9 @@ impl Roll {
                 // A whole pattern repeats from the next bar, a phrase from the
                 // first grid step after it.
                 let at = if block.len() == self.notes.len() {
-                    from + (from % BAR + end).div_ceil(BAR) * BAR
+                    let bar = self.meters.sizes(from).0;
+                    let into = from - self.meters.floor(from, bar);
+                    from + (into + end).div_ceil(bar) * bar
                 } else {
                     from + end.div_ceil(self.step()) * self.step()
                 };
@@ -1619,7 +1616,8 @@ impl Roll {
                         let mut n = *n;
                         if *on || every {
                             if starts {
-                                n.tick = line(n.tick).min(self.last_line());
+                                let at = self.meters.near(n.tick.into(), step) as u32;
+                                n.tick = at.min(self.last_line());
                             }
                             if lengths {
                                 n.len = line(n.len).max(step);

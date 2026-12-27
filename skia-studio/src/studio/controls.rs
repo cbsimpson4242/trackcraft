@@ -983,6 +983,10 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Library", "Recent takes", "=", "Browse recorded takes"),
             ("Library", "Recovery", "=", "Browse the automatic recovery copies"),
             ("Library", "Latest copy", "=", "Open the newest readable recovery copy"),
+            ("Tempo", "Type tempo", "=", "@tempo.type"),
+            ("Tempo", "Beat unit", "goes the other way", "Note value that this meter counts, from whole notes to 32nds"),
+            ("Tempo", "To next point", "=", "@tempo.ramp"),
+            ("Tempo", "Lane", "=", "@tempo.lane"),
         ],
     ),
     (

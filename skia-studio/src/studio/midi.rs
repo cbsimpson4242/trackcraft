@@ -74,27 +74,25 @@ struct Take {
     began: Instant,
     // Timeline position when recording began.
     anchor: u64,
-    bpm: Bpm,
+    map: Vec<session::Section>,
     // Playback started with the take. Its own stop also ends the take.
     synced: bool,
     aligned: bool,
     looping: bool,
 }
 impl Take {
-    fn bar(&self) -> f64 {
-        4. * self.bpm.beat()
-    }
     // Start on a bar line so quantizing follows the timeline grid.
-    fn origin(&self) -> (u64, u32) {
-        let bar = ((self.anchor + 1) as f64 / self.bar()).floor();
-        let frame = (bar * self.bar()).round() as u64;
-        let rest = self.anchor.saturating_sub(frame) as f64;
-        (frame, (rest / self.bar() * BAR as f64).round() as u32)
+    fn origin(&self) -> u64 {
+        // Both may be off by a rounding.
+        let bar = session::Section::measure;
+        session::tempo::last_line(&self.map, self.anchor + 1, bar)
     }
     fn tick(&self, at: Instant) -> u32 {
         let elapsed = at.saturating_duration_since(self.began).as_secs_f64();
-        let ticks = elapsed * RATE as f64 / self.bar() * BAR as f64;
-        self.origin().1 + ticks.round().min((MAX_BARS * BAR) as f64) as u32
+        let now = self.anchor as f64 + elapsed * RATE as f64;
+        let beat = |frame: f64| session::tempo::beat(&self.map, frame);
+        let ticks = (beat(now) - beat(self.origin() as f64)) * session::sequence::PPQ as f64;
+        ticks.round().clamp(0., (MAX_BARS * BAR) as f64) as u32
     }
     fn frame(&self, at: Instant) -> u64 {
         let elapsed = at.saturating_duration_since(self.began).as_secs_f64();
@@ -233,6 +231,7 @@ struct Clock {
     swing: f64,
     ticks: f64,
     groove: Option<session::notefx::Groove>,
+    flow: Option<session::flow::Flow>,
 }
 impl Clock {
     fn new(t: &session::Track, ticks: u32) -> Self {
@@ -242,10 +241,16 @@ impl Clock {
             swing: t.lane.swing as f64 / 100.,
             ticks: ticks as f64,
             groove: None,
+            flow: None,
         }
     }
-    fn with(self, groove: Option<session::notefx::Groove>) -> Self {
-        Self { groove, ..self }
+    /// As one clip plays it.
+    fn with(self, groove: Option<session::notefx::Groove>, c: &session::Clip) -> Self {
+        Self {
+            groove,
+            flow: c.flow.clone(),
+            ..self
+        }
     }
     /// Each odd sixteenth is late by the swing, and time stretches between.
     fn frame(&self, tick: f64) -> u64 {
@@ -259,11 +264,17 @@ impl Clock {
         };
         let warped = tick - p + warped;
         let warped = self.groove.map_or(warped, |g| g.shift(warped));
-        (warped * self.scale).round() as u64
+        match &self.flow {
+            Some(f) => f.frame(warped),
+            None => (warped * self.scale).round() as u64,
+        }
     }
     fn tick(&self, frame: u64) -> f64 {
         let half = STEP as f64;
-        let at = frame as f64 / self.scale;
+        let at = match &self.flow {
+            Some(f) => f.tick(frame as f64),
+            None => frame as f64 / self.scale,
+        };
         let at = self.groove.map_or(at, |g| g.unshift(at));
         let p = at % (half * 2.);
         let late = half * (1. + self.swing);
@@ -973,7 +984,7 @@ impl Studio {
         let lane = &t.lane;
         let play = &self.now.session.play;
         let ticks = m.roll.ticks();
-        let clock = |c| Clock::new(t, ticks).with(play.groove_of(t, c));
+        let clock = |c| Clock::new(t, ticks).with(play.groove_of(t, c), c);
         m.roll.playhead = lane
             .clips
             .iter()
@@ -984,6 +995,15 @@ impl Studio {
             (time.tick(c.offset), time.tick(c.offset + c.len))
         });
         let clip = lane.clips.get(self.now.clip);
+        let map = self.now.session.sections();
+        m.roll.meters = match clip {
+            Some(c) => {
+                let time = clock(c);
+                let tick = |frame: u64| time.tick(c.offset + frame - c.start);
+                roll::meters::Meters::under(&map, (c.start, c.end()), tick)
+            }
+            None => roll::meters::Meters::new(&[(0, map[0].meter, map[0].under)]),
+        };
         m.roll.groove = clip.and_then(|c| play.groove_of(t, c));
     }
     /// Whether the roll takes keys and wheel movement now.
@@ -1277,7 +1297,7 @@ impl Studio {
                 let tick = self.midi.roll.cursor.0;
                 self.roll_locate(tick as f64)?;
                 self.roll_resume()?;
-                self.status = format!("Playhead at {}", roll::place(tick));
+                self.status = format!("Playhead at {}", self.midi.roll.meters.place(tick));
             }
             Key::Audition => {
                 self.midi.roll.audition ^= true;
@@ -1334,7 +1354,7 @@ impl Studio {
     fn roll_says(&self) -> String {
         let roll = &self.midi.roll;
         let (tick, key) = roll.cursor;
-        let mut out = format!("{} at {}", key_name(key), roll::place(tick));
+        let mut out = format!("{} at {}", key_name(key), self.midi.roll.meters.place(tick));
         let here = roll
             .notes()
             .binary_search_by(|n| (n.tick, n.key).cmp(&roll.cursor));
@@ -1359,7 +1379,7 @@ impl Studio {
         let play = &self.now.session.play;
         let clips = &t.lane.clips;
         let place = |c: &session::Clip| {
-            let time = Clock::new(t, self.midi.roll.ticks()).with(play.groove_of(t, c));
+            let time = Clock::new(t, self.midi.roll.ticks()).with(play.groove_of(t, c), c);
             let frame = time.frame(tick);
             let inside = (c.offset..c.offset + c.len).contains(&frame);
             inside.then(|| c.start + frame - c.offset)
@@ -1415,6 +1435,9 @@ impl Studio {
     /// Wheel movement: over the roll it scrolls or zooms the notes, elsewhere
     /// it zooms the arrangement.
     pub fn wheel(&mut self, x: f32, y: f32, across: f32, up: f32) -> Result<()> {
+        if self.tempo_wheel(x, y, up)? {
+            return Ok(());
+        }
         if let Some(done) = self.device_wheel(x, y, across, up) {
             return done;
         }
@@ -1671,7 +1694,7 @@ impl Studio {
             recorder: Recorder::default(),
             began: Instant::now(),
             anchor: 0,
-            bpm: 120.into(),
+            map: Session::default().sections(),
             synced: false,
             aligned: false,
             looping: false,
@@ -1696,7 +1719,7 @@ impl Studio {
             recorder: Recorder::bending(self.bend_range()),
             began: Instant::now(),
             anchor: self.cursor,
-            bpm: self.now.session.bpm_at(self.cursor),
+            map: self.now.session.sections(),
             synced,
             aligned: false,
             looping,
@@ -1726,7 +1749,7 @@ impl Studio {
             }
         }
         let playback = self.pause();
-        let (start, _) = take.origin();
+        let start = take.origin();
         let now = take.tick(Instant::now());
         let notes = take.recorder.finish(now);
         if notes.is_empty() {
@@ -1735,7 +1758,7 @@ impl Studio {
         }
         let limit = MAX_BARS * BAR;
         let end = notes.iter().map(|(_, n)| n.tick + n.len).max().unwrap_or(1);
-        let mut seq = Sequence::new(take.bpm, end.min(limit).div_ceil(BAR));
+        let mut seq = Sequence::new(self.now.session.bpm_at(start), end.min(limit).div_ceil(BAR));
         if notes.iter().all(|n| n.0 % 16 == 9) {
             seq.instrument = Instrument::Drums;
         }
@@ -2366,7 +2389,7 @@ mod tests {
             recorder: Recorder::default(),
             began,
             anchor: 96000 + 48000,
-            bpm: 120.into(),
+            map: Session::default().sections(),
             synced: false,
             aligned: false,
             looping: true,
@@ -2662,7 +2685,7 @@ mod tests {
             recorder: Recorder::default(),
             began: Instant::now(),
             anchor: 0,
-            bpm: 120.into(),
+            map: Session::default().sections(),
             synced: false,
             aligned: false,
             looping: false,

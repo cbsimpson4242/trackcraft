@@ -397,6 +397,12 @@ impl Wave {
     pub(super) fn pending_tempo(&mut self, id: u64) -> Option<Revision> {
         self.take_tempo().filter(|r| r.id == id)
     }
+    /// The same, left as it is.
+    pub(super) fn coming_tempo(&self, id: u64) -> Option<&Revision> {
+        let queued = self.queue.iter().rev().find_map(|t| t.tempo.as_ref());
+        let running = self.running.as_ref().and_then(|r| r.tempo.as_ref());
+        queued.or(running).filter(|r| r.id == id)
+    }
     fn take_tempo(&mut self) -> Option<Revision> {
         if let Some(t) = self.queue.iter_mut().rev().find(|t| t.tempo.is_some()) {
             let r = t.tempo.take();

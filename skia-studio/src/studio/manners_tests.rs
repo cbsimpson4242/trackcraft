@@ -217,7 +217,7 @@ fn taps_set_the_tempo_in_one_step() -> Result<()> {
     for n in [600, 1210, 1795, 2400, 3000] {
         a.tap_at(ms(n))?;
     }
-    assert_eq!(a.now.session.bpm, 100);
+    assert_eq!(a.now.session.bpm, 100.07);
     assert_eq!(steps(&a), 1, "one step to undo");
     a.action(Undo)?;
     assert_eq!(a.now.session.bpm, 120);
@@ -238,7 +238,7 @@ fn taps_set_the_tempo_in_one_step() -> Result<()> {
         meter: 4,
     })?;
     see(&mut a);
-    let tap = Action::Command(commands::index("transport.tap") as u16);
+    let tap = Action::Tempo(pace::Part::Speed);
     let h = find(&a, tap);
     a.manners.taps = Default::default();
     assert!(h.y < 40. && h.w >= 36.);

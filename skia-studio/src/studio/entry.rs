@@ -28,6 +28,10 @@ pub enum What {
     Collect,
     /// Name of a bus.
     Bus(u16),
+    /// Tempo in force at a frame.
+    Tempo(u64),
+    /// Meter in force at a frame, or a new one from its bar on.
+    Meter(u64, bool),
 }
 pub struct Entry {
     pub what: What,
@@ -159,6 +163,8 @@ impl Studio {
             What::Collect => self.collect(text),
             What::SaveAs => self.save_named(text),
             What::Bus(id) => self.bus_name(*id, text),
+            What::Tempo(at) => self.tempo_typed(*at, text),
+            What::Meter(at, new) => self.meter_typed(*at, *new, text),
         }
     }
 
