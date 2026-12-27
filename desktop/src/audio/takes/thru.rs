@@ -40,6 +40,7 @@ pub struct Thru {
     changes: mpsc::Sender<News>,
     worker: Option<JoinHandle<()>>,
     stream: Option<Stream>,
+    plug: Option<io::rig::Plug>,
     halt: Arc<AtomicBool>,
     failed: Arc<Stats>,
     /// Tells its plug-in instances from those of the playback.
@@ -70,6 +71,8 @@ fn alone(s: &Session, track: usize) -> Result<Session> {
         ..t.lane
     };
     t.lane.modular.relisten(|_| 0);
+    // Hardware is for one at a time, and takes too long to play along.
+    io::bay::silence(&mut t.lane.sound);
     Ok(Session {
         tracks: vec![t],
         bpm: s.bpm,
@@ -105,6 +108,28 @@ impl Thru {
             .context("The monitor has no output. Use a shared output, or turn it off")?;
         stream.play()?;
         thru.stream = Some(stream);
+        Ok(thru)
+    }
+    /// The same on a shared device: on the outputs that all of the tracks have,
+    /// or where the master is heard.
+    pub fn through(
+        rig: &io::Rig,
+        line: &mut Line,
+        s: &Session,
+        voices: Vec<Voice>,
+    ) -> Result<Self> {
+        let shape = rig.output()?;
+        let feed = |v: &Voice| match s.tracks.get(v.track).map(|t| t.lane.routing.output) {
+            Some(routing::Output::Port(jack)) => io::Feed::Port(jack),
+            _ => io::Feed::Master,
+        };
+        let feeds: Vec<_> = voices.iter().map(feed).collect();
+        let same = feeds.iter().all(|f| *f == feeds[0]);
+        let feed = feeds.first().filter(|_| same);
+        let feed = feed.copied().unwrap_or(io::Feed::Master);
+        let (mut thru, speaker) = Self::new(line, s, voices, shape.rate)?;
+        thru.failed = speaker.stats.clone();
+        thru.plug = Some(rig.play(speaker, vec![feed], false, vec![])?);
         Ok(thru)
     }
     pub(in crate::audio) fn new(
@@ -149,6 +174,7 @@ impl Thru {
             changes,
             worker: Some(worker),
             stream: None,
+            plug: None,
             halt,
             failed: Default::default(),
             tenant,
@@ -193,6 +219,7 @@ impl Thru {
 impl Drop for Thru {
     fn drop(&mut self) {
         self.stream.take();
+        self.plug.take();
         self.halt.store(true, Relaxed);
         if let Some(w) = self.worker.take() {
             let _ = w.join();

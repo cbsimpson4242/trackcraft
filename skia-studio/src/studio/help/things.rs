@@ -210,6 +210,9 @@ fn of_sound(s: &sound::Spec) -> Range {
     let names = match s.unit {
         sound::Unit::Choice(all) => all.iter().map(|n| n.to_string()).collect(),
         sound::Unit::Switch => [s.min, s.max].map(|v| s.show(v)).to_vec(),
+        // Single channels first, then pairs. The first and the last would
+        // read like a range of channels.
+        sound::Unit::Jack => (0..=s.steps()).map(|n| s.show(n as f32)).collect(),
         _ => vec![],
     };
     Range {

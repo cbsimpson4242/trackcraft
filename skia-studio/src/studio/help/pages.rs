@@ -6,6 +6,7 @@ use crate::studio::{
     commands::Context,
     controls::{Control, Sheet},
     device, modulation,
+    wires::Face,
 };
 
 /// The topic of a set of controls.
@@ -14,6 +15,7 @@ pub fn of_sheet(sheet: Sheet) -> &'static str {
         Sheet::Files => "page.files",
         Sheet::Session => "page.session",
         Sheet::Engine => "page.engine",
+        Sheet::Wires => "page.audio",
         Sheet::Master => "page.export",
         Sheet::Project => "page.project",
         Sheet::Settings => "page.settings",
@@ -42,6 +44,29 @@ pub fn of_sheet(sheet: Sheet) -> &'static str {
         Sheet::Automation => "page.automation",
         Sheet::Audio => "page.audio-clip",
     }
+}
+/// The topic of a part of the audio page.
+pub(in crate::studio) fn of_face(face: Face) -> &'static str {
+    match face {
+        Face::Device => "page.audio-device",
+        Face::Monitors => "page.audio-monitors",
+        Face::Connectors => "page.audio-connectors",
+        Face::Hardware => "page.audio-hardware",
+        Face::Missing => "page.audio-missing",
+    }
+}
+/// The part of the audio page that has a control. Two of them are in all.
+fn face_of(group: &str, label: &str) -> Option<Face> {
+    Some(match (group, label) {
+        ("Audio", "Page" | "Back to settings") => return None,
+        ("Audio", "State") | ("Device" | "Channels" | "Now" | "Server transport", _) => {
+            Face::Device
+        }
+        ("Audio", _) | ("Not on this device" | "More of them" | "Even more", _) => Face::Missing,
+        ("Main speakers" | "Second speakers" | "Headphones" | "For all", _) => Face::Monitors,
+        ("Test signal" | "Round trip" | "Hardware devices" | "Real time", _) => Face::Hardware,
+        _ => Face::Connectors,
+    })
 }
 /// The topic of a set of keys.
 pub fn of_context(context: Context) -> &'static str {
@@ -105,6 +130,7 @@ pub fn of_control(c: &Control) -> Option<&'static str> {
             _,
         ) => "page.sampler",
         (Sheet::Instrument, ..) => return None,
+        (Sheet::Wires, group, label) => face_of(group, label).map_or("page.audio", of_face),
         (Sheet::NoteFx, "Play when" | "Repeats" | "In loops 1-4" | "In loops 5-8", _)
         | (Sheet::NoteFx, "Note effects", "Selected" | "Mute" | "Clear all") => "page.operators",
         (Sheet::NoteFx, "Shuffle" | "Accent" | "Random choices", _)
@@ -125,6 +151,12 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.files", "file.browse"),
     ("page.session", "go.session"),
     ("page.engine", "go.engine"),
+    ("page.audio", "go.audio"),
+    ("page.audio-device", "go.audio-device"),
+    ("page.audio-monitors", "go.audio-monitors"),
+    ("page.audio-connectors", "go.audio-connectors"),
+    ("page.audio-hardware", "go.audio-hardware"),
+    ("page.audio-missing", "go.audio-missing"),
     ("page.export", "file.export-options"),
     ("page.project", "project.page"),
     ("page.settings", "go.settings"),
@@ -164,6 +196,7 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.automation", "go.automation"),
     ("panel.parameters", "go.automation automation.choose"),
     ("panel.inspector", "view.inspect"),
+    ("panel.track-ports", "view.inspect"),
     ("panel.piano", "keys.panel"),
     ("panel.palette", "help.palette"),
     ("panel.shortcuts", "help.shortcuts"),

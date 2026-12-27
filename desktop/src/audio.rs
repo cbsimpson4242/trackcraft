@@ -65,6 +65,8 @@ mod graph;
 pub mod hosted;
 #[allow(dead_code, unused_imports)]
 pub mod instruments;
+#[allow(unused_imports)] // Classic does not show it.
+pub mod io;
 pub mod levels;
 #[allow(dead_code)] // Classic does not show it.
 pub mod load;
@@ -103,6 +105,8 @@ struct Source {
     instrument: bool,
     /// An instrument outside of the computer plays the notes instead.
     external: Option<midiout::Tap>,
+    /// So do hardware instruments among its devices.
+    outboard: Vec<midiout::Tap>,
     notes: Option<notes::Notes>,
     rack: sound::Rack,
     host: Option<plugins::Host>,
@@ -177,7 +181,9 @@ impl Source {
     }
     /// Something on this track listens to another one.
     fn tied(&self) -> bool {
-        self.key.is_some() || self.modulation.as_ref().is_some_and(|m| m.tied())
+        self.rack.outboard()
+            || self.key.is_some()
+            || self.modulation.as_ref().is_some_and(|m| m.tied())
     }
     fn visit(&mut self, f: automation::Visit) {
         self.envelope.visit(f);
@@ -238,6 +244,10 @@ pub struct Graph {
     costs: Option<load::Costs>,
     /// Frames that plug-ins may ring on for past the end.
     tail: u64,
+    /// Hardware among the devices, if it can be reached.
+    crane: Option<io::bay::Crane>,
+    /// Frames of the last step.
+    stepped: usize,
 }
 
 /// A numbered group's sum over one block, and what it does to ducked tracks.
@@ -535,8 +545,9 @@ impl Graph {
                 );
             }
             let out = lane.midi.output.as_ref().filter(|_| t.sequence().is_ok());
+            let outboard = midiout::Tap::outboard(i, t);
             // Note effects hand their notes to a plug-in or a patch.
-            let hosted = instrument || out.is_some();
+            let hosted = instrument || out.is_some() || !outboard.is_empty();
             ensure!(
                 players.is_empty() || hosted || lane.modular.active(),
                 hosted::NOBODY
@@ -547,7 +558,8 @@ impl Graph {
                 let control = |p: &automation::Param| matches!(p, automation::Param::Control(_));
                 midiout::Tap::new(i, o, automation::take(&mut lines, control))
             });
-            if let Some(notes) = notes.as_mut().filter(|_| external.is_some()) {
+            let outside = external.is_some() || !outboard.is_empty();
+            if let Some(notes) = notes.as_mut().filter(|_| outside) {
                 notes.whole = true;
             }
             let envelope = automation::Envelope::new(s, i, &mut lines);
@@ -564,6 +576,7 @@ impl Graph {
                 heard,
                 instrument,
                 external,
+                outboard,
                 synth,
                 key: patching::key(s, &lane.modular),
                 envelope,
@@ -643,7 +656,10 @@ impl Graph {
             heard: false,
             ahead,
             tail,
+            crane: None,
+            stepped: 0,
         };
+        graph.plug_in();
         graph.limit += tail;
         graph.tie();
         graph.tell_transport(s, cycle);
@@ -760,8 +776,24 @@ struct Stats {
     full: AtomicBool,
     /// Device frames between a callback and the sound, as the device tells.
     late: AtomicU32,
+    /// One more than the frame of a shared device at which frame 0 was played
+    /// or heard. `zero` moves on with every frame that was missing since.
+    born: AtomicU64,
+    zero: AtomicU64,
 }
 impl Stats {
+    fn sit(&self, at: u64) {
+        if self.born.load(Relaxed) == 0 {
+            self.zero.store(at + 1, Relaxed);
+            self.born.store(at + 1, Relaxed);
+        }
+    }
+    fn born(&self) -> Option<u64> {
+        self.born.load(Relaxed).checked_sub(1)
+    }
+    fn zero(&self) -> Option<u64> {
+        self.zero.load(Relaxed).checked_sub(1)
+    }
     fn advance(&self, n: usize, peak: f32) {
         self.frames.fetch_add(n as u64, Relaxed);
         self.peak.fetch_max(peak.to_bits(), Relaxed);
@@ -779,6 +811,14 @@ pub struct AudioConfig {
     /// Device rate in Hz. Zero prefers 48 kHz, then the best rate on offer.
     #[serde(default)]
     pub rate: u32,
+    /// How the device is reached.
+    #[serde(default, skip_serializing_if = "io::Kind::is_direct")]
+    pub system: io::Kind,
+    /// Channels to open each way. Zero takes all that the device has.
+    #[serde(default, skip_serializing_if = "io::whole")]
+    pub outs: u16,
+    #[serde(default, skip_serializing_if = "io::whole")]
+    pub ins: u16,
 }
 impl AudioConfig {
     pub fn valid_rate(&self) -> bool {
@@ -1059,6 +1099,9 @@ pub struct Playback {
     scope: Arc<modulation::Scope>,
     bpm: u32,
     stream: Option<Stream>,
+    /// Its place on a shared device.
+    plug: Option<io::rig::Plug>,
+    desk: io::desk::Desk,
     stats: Arc<Stats>,
     worker: Option<JoinHandle<Result<()>>>,
     changes: mpsc::Sender<Update>,
@@ -1121,6 +1164,21 @@ impl Playback {
         opening: performance::Opening,
         roll: takes::Roll,
     ) -> Result<(Self, Speaker)> {
+        let desk = io::desk::Desk::plain(s);
+        Self::prime_on(s, start, cycle, rate, buffer, opening, roll, desk)
+    }
+    /// The same for a device that `desk` knows.
+    #[allow(clippy::too_many_arguments)]
+    fn prime_on(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        rate: u32,
+        buffer: usize,
+        opening: performance::Opening,
+        roll: takes::Roll,
+        mut desk: io::desk::Desk,
+    ) -> Result<(Self, Speaker)> {
         let first = if cycle && start >= s.cycle_range().1 {
             s.cycle_range().0
         } else {
@@ -1130,21 +1188,28 @@ impl Playback {
             intro,
             mut taps,
             notes,
+            ..
         } = roll;
         let tenant = plugins::live::fresh();
         let on_stage = plugins::live::Stage::enter(tenant);
         // Whatever takes longer joins in when it is ready.
         let _loaded = hosted::load(s);
+        let bay = desk.enter();
         let mut graph = Graph::new(s, start, cycle)?;
-        drop(on_stage);
+        drop((on_stage, bay));
         let lead = graph.lead();
+        // Hardware needs the time that the mix is behind, before the start.
+        let (wait, whole) = desk.begin(&mut graph, intro);
+        let mut strands = desk.strands(rate);
+        let width = desk.feeds.len();
         let clock = std::time::SystemTime::UNIX_EPOCH.elapsed();
         graph.seed(clock.map_or(0, |t| t.as_nanos() as u64));
         let mut convert = Resampler::new(RATE, rate);
-        let room = convert.as_ref().map_or(BLOCK, |r| r.most(BLOCK));
-        let queue = (4096 * speed(rate)).max(buffer * 4);
+        let room = convert.as_ref().map_or(BLOCK, |r| r.most(BLOCK)) * width;
+        let queue = desk.room(rate, buffer) * width;
         let (mut tx, rx) = RingBuffer::new(queue);
-        let stats = Arc::new(Stats::default());
+        let stats = desk.stats.clone();
+        let health = stats.clone();
         let (events, news) = mpsc::channel();
         let (tell, feedback) = mpsc::channel();
         let board = Arc::new(performance::Board::default());
@@ -1174,11 +1239,18 @@ impl Playback {
             let mut watched = routing::Watched::new();
             // Performance frame of the next one that is handed on, and what is
             // left of the count-in.
-            let (mut made, mut counting) = (first, intro);
+            let (mut made, mut counting) = (first, whole);
             while !tx.is_abandoned() && !shared.halted.load(Relaxed) {
                 if tx.slots() < room {
                     thread::sleep(Duration::from_millis(1));
                     continue;
+                }
+                if counting <= wait && graph.wanting() {
+                    let low = queue - tx.slots() < io::bay::LOW * speed(rate) * width;
+                    if !low && !health.failed.load(Relaxed) {
+                        thread::sleep(Duration::from_micros(500));
+                        continue;
+                    }
                 }
                 for msg in updates.try_iter() {
                     match msg {
@@ -1230,6 +1302,7 @@ impl Playback {
                                 replacement.watch(&watched);
                                 replacement.crew_from(&mut graph);
                                 replacement.show(&shown);
+                                replacement.crane = graph.crane.take();
                                 graph = *replacement;
                                 _media = media;
                             }
@@ -1238,7 +1311,16 @@ impl Playback {
                 }
                 let count = counting > 0;
                 let n = if count {
-                    click.count(made, counting, &mut buf)
+                    let apart = counting.checked_sub(wait).filter(|n| *n > 0);
+                    if apart.is_none() {
+                        graph.prime()?;
+                    }
+                    let most = apart.unwrap_or(counting).min(BLOCK as u64) as usize;
+                    let n = click.count(made, counting, &mut buf[..most]);
+                    // The hardware has begun, but nobody counts yet.
+                    let early = counting.saturating_sub(intro).min(n as u64);
+                    buf[..early as usize].fill([0.; 2]);
+                    n
                 } else {
                     meter.block(&mut graph, &mut buf, startup.is_none())?
                 };
@@ -1261,27 +1343,35 @@ impl Playback {
                     routes.publish(graph.router.as_ref());
                     tap.hear(&graph.mixer, graph.router.as_ref(), &buf[..n]);
                 }
+                // Whatever is not the mix joins here, or goes beside it.
+                strands.gather(&mut graph, count, &mut buf[..n]);
                 match &mut convert {
                     Some(convert) => {
-                        for &frame in &buf[..n] {
+                        for (i, &frame) in buf[..n].iter().enumerate() {
                             convert.push(frame);
+                            strands.push(i);
                             while let Some(frame) = convert.pull() {
                                 tx.push(frame).expect("reserved block");
+                                strands.pull(|x| tx.push(x).expect("reserved block"));
                             }
                         }
                         // The filter still holds the last moments of the song.
                         if n < BLOCK && !count {
                             while let Some(frame) = convert.flush() {
-                                while tx.is_full() && !tx.is_abandoned() {
+                                while tx.slots() < width && !tx.is_abandoned() {
                                     thread::sleep(Duration::from_millis(1));
                                 }
                                 let _ = tx.push(frame);
+                                strands.flush(|x| {
+                                    let _ = tx.push(x);
+                                });
                             }
                         }
                     }
                     None => {
-                        for &frame in &buf[..n] {
+                        for (i, &frame) in buf[..n].iter().enumerate() {
                             tx.push(frame).expect("reserved block");
+                            strands.each(i, |x| tx.push(x).expect("reserved block"));
                         }
                     }
                 }
@@ -1317,12 +1407,14 @@ impl Playback {
                 .into(),
             bpm: s.bpm,
             stream: None,
+            plug: None,
+            desk,
             stats,
             worker: Some(worker),
             changes,
             start: first,
             end: s.end(),
-            intro,
+            intro: whole,
             cycle,
             range: s.cycle_range(),
             lead: lead.into(),
@@ -1347,12 +1439,18 @@ impl Playback {
             || self.bpm != s.bpm
             || self.sections != s.sections()
             || self.slots.borrow().len() != s.tracks.len()
+            || !self.desk.fits(s)
         {
             return Ok(false);
         }
         let on_stage = plugins::live::Stage::enter(self.tenant);
+        let bay = self.desk.enter();
         let next = Graph::leading(s, 0, cycle, self.lead.get())?;
-        drop(on_stage);
+        drop((on_stage, bay));
+        if self.desk.bound() && next.lead() != self.lead.get() {
+            // The hardware is that far ahead already.
+            return Ok(false);
+        }
         self.lead.set(next.lead());
         let filled = s.tracks.iter().map(|t| performance::filled_slots(&t.lane));
         *self.slots.borrow_mut() = filled.collect();
@@ -1462,6 +1560,7 @@ impl Playback {
     }
     pub fn stop(&mut self) -> Result<()> {
         self.stream.take();
+        self.plug.take();
         self.board.halted.store(true, Relaxed);
         if let Some(w) = self.worker.take() {
             w.join().map_err(|_| anyhow!("Playback worker failed"))??;

@@ -11,7 +11,9 @@ use super::{
 use crate::{
     audio::{
         automation::{knob_scale, list, Knob, Owner},
-        instruments, modular, modulation, sound,
+        instruments,
+        io::Jack,
+        modular, modulation, sound,
     },
     session::{notefx, Fx},
     studio::{
@@ -417,6 +419,12 @@ fn every_range_and_unit_on_show_is_the_one_in_the_table() {
             let names = match s.unit {
                 sound::Unit::Choice(all) => words(all),
                 sound::Unit::Switch => vec![s.show(0.), s.show(1.)],
+                sound::Unit::Jack => {
+                    let one = (0..64).map(|n| Some(Jack::Mono(n)));
+                    let two = (0..63).map(|n| Some(Jack::Pair(n)));
+                    let all = std::iter::once(None).chain(one).chain(two);
+                    all.map(|j| j.map_or("None".into(), Jack::label)).collect()
+                }
                 _ => vec![],
             };
             let ends = [s.min, s.max, s.default].map(|v| s.show(v));
@@ -625,6 +633,7 @@ fn drawn() -> String {
         include_str!("../inspector.rs"),
         include_str!("../launch.rs"),
         include_str!("../help.rs"),
+        include_str!("../wires.rs"),
         include_str!("../roll/desk.rs"),
         include_str!("../../../../desktop/src/session/notefx.rs"),
     ]

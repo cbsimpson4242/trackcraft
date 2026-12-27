@@ -339,6 +339,7 @@ impl Rows {
 fn build(r: &mut Rows) {
     transport(r);
     engine(r);
+    device(r);
     files(r);
     projects(r);
     editing(r);
@@ -394,6 +395,44 @@ fn engine(r: &mut Rows) {
     r.add("engine.fewer-cores", &[], "Mix on fewer cores", "Leave more of the processor to other programs. Playback goes on", Call(|a| a.step_cores(-1)));
     r.add("engine.auto-cores", &[], "Choose cores automatically", "Mix on every processor core but one", Call(Studio::auto_cores));
     r.add("engine.reset", &[], "Reset peak load", "Forget the highest load and the count of late blocks", Call(Studio::forget_load));
+}
+#[rustfmt::skip]
+fn device(r: &mut Rows) {
+    use audio::io::Place;
+    use wires::Face;
+    use Run::Call;
+    r.section("Audio device", Context::Global, 0);
+    r.add("go.audio", &["Ctrl+F10"], "Go to audio device", "Sound system, device, latency, connectors, monitors and hardware", Call(Studio::open_audio))
+        .when(|a| a.capturing().then_some(TAKING));
+    for (id, name, about, face) in [
+        ("go.audio-device", "Audio page: device", "Sound system, device, rate, buffer, channels, latency and dropouts", Face::Device),
+        ("go.audio-monitors", "Audio page: monitors", "Two pairs of speakers, headphones and the outputs for previews", Face::Monitors),
+        ("go.audio-connectors", "Audio page: connectors", "Name the inputs and outputs of the device and put them together", Face::Connectors),
+        ("go.audio-hardware", "Audio page: hardware", "Measure a round trip, and play a song with hardware once in real time", Face::Hardware),
+        ("go.audio-missing", "Audio page: missing routes", "What the project asks for and this device does not have", Face::Missing),
+    ] {
+        r.add(id, &[], name, about, Call(match face {
+            Face::Device => |a| a.open_face(Face::Device),
+            Face::Monitors => |a| a.open_face(Face::Monitors),
+            Face::Connectors => |a| a.open_face(Face::Connectors),
+            Face::Hardware => |a| a.open_face(Face::Hardware),
+            Face::Missing => |a| a.open_face(Face::Missing),
+        }))
+            .when(|a| a.capturing().then_some(TAKING));
+    }
+    r.add("audio.dim", &["Ctrl+Shift+F5"], "Dim speakers", "Turn both pairs of speakers down, and up again. Exports stay as they are", Call(Studio::dim_toggle));
+    r.add("audio.mono", &["Ctrl+Shift+F11"], "Mono speakers", "Hear both pairs of speakers in mono. Exports stay as they are", Call(Studio::mono_toggle));
+    r.add("audio.main", &[], "Main speakers on or off", "Mute or hear the first pair of speakers", Call(|a| a.place_toggle(Place::Main)));
+    r.add("audio.second", &["Ctrl+Shift+F7"], "Second speakers on or off", "Hear the mix on another pair of outputs", Call(|a| a.place_toggle(Place::Second)));
+    r.add("audio.phones", &["Ctrl+Shift+F8"], "Headphones on or off", "Hear the mix on the outputs for headphones", Call(|a| a.place_toggle(Place::Phones)));
+    r.add("audio.measure", &[], "Measure round trip", "Play a test signal and find it in an input, to the sample", Call(Studio::measure))
+        .when(|a| a.capturing().then_some(TAKING).or_else(|| a.play.is_some().then_some("Stop playback first")));
+    r.add("file.export-live", &["Ctrl+Shift+F12"], "Export in real time", "Play the song once with its hardware devices, then export the master", Call(Studio::export_live))
+        .when(|a| recording_or_live(a).or_else(|| a.unwired()));
+    r.add("file.stems-live", &[], "Export stems in real time", "Play the song once with its hardware devices, then export a file for every track", Call(Studio::stems_live))
+        .when(|a| recording_or_live(a).or_else(|| a.unwired()));
+    r.add("track.bounce-live", &[], "Bounce track in real time", "Play the song once with its hardware devices, then turn the track into audio", Call(Studio::bounce_live))
+        .when(|a| recording_or_live(a).or_else(|| a.unwired()));
 }
 #[rustfmt::skip]
 fn files(r: &mut Rows) {
@@ -858,15 +897,15 @@ fn help_pages(r: &mut Rows) {
         .typing();
     r.add("help.manual", &["Shift+F8"], "Manual", "Read about everything in the program, or search it", Call(|a| a.help_manual(false)))
         .typing();
-    r.add("help.keys", &["Ctrl+Shift+F8"], "Key reference", "See every action with its keys, or only those that work here", Call(|a| a.help_manual(true)))
+    r.add("help.keys", &["Ctrl+Shift+K"], "Key reference", "See every action with its keys, or only those that work here", Call(|a| a.help_manual(true)))
         .typing();
     r.add("help.write-manual", &[], "Write manual", "Save the manual and the key reference as text and web pages in a folder you choose", Call(Studio::help_ask_folder));
     r.add("help.hints", &[], "Hints on or off", "Show a short note when the pointer rests on a control or the focus stays there", Call(Studio::hints_toggle));
     r.add("help.language", &[], "Next help language", "Read the help in the next language that is in the folder languages beside the settings", Call(|a| a.language_step(1)));
     r.add("help.tour", &[], "Start the tour", "Go through the main parts of the program step by step", Call(Studio::tour_start));
-    r.add("help.tour-next", &["Ctrl+Shift+F5"], "Next step of the tour", "Go on without doing what the card says", H(Pages::Step(1))).typing().when(touring);
+    r.add("help.tour-next", &["Ctrl+Shift+J"], "Next step of the tour", "Go on without doing what the card says", H(Pages::Step(1))).typing().when(touring);
     r.add("help.tour-back", &["Ctrl+Shift+F3"], "Step before in the tour", "Go back to the step before", H(Pages::Step(-1))).typing().when(touring);
-    r.add("help.tour-leave", &["Ctrl+Shift+F7"], "Leave the tour", "Close the card. The tour can be started again at any time", H(Pages::Leave)).typing().when(touring);
+    r.add("help.tour-leave", &["Ctrl+Shift+Q"], "Leave the tour", "Close the card. The tour can be started again at any time", H(Pages::Leave)).typing().when(touring);
 
     r.section("Help panel", Context::Help, 0);
     r.add("panel.next-link", &["Tab"], "Next link", "Move to the next link in the text", H(Pages::Link(1))).repeats();
@@ -1711,7 +1750,7 @@ fn page_controls(r: &mut Rows) {
     // The library's own category continues here.
     let mut all: Vec<_> = controls::all().collect();
     let place = |c: &controls::Control| {
-        let own = matches!(c.sheet, Sheet::Instrument | Sheet::Engine);
+        let own = matches!(c.sheet, Sheet::Instrument | Sheet::Engine) || c.sheet == Sheet::Wires;
         (c.sheet != Sheet::Library, c.sheet.page(), own)
     };
     all.sort_by_key(place);
@@ -1730,6 +1769,7 @@ fn page_controls(r: &mut Rows) {
             Sheet::Library => "Library",
             Sheet::Instrument => INSTRUMENT,
             Sheet::Engine => "Engine page",
+            Sheet::Wires => "Audio device page",
             s => match s.page() {
                 0 => "Session page",
                 1 => "Takes page",
@@ -1919,6 +1959,7 @@ impl Studio {
             0 if self.mastering.active => Sheet::Master,
             0 if self.shelf.page => Sheet::Project,
             0 if self.engine.open => Sheet::Engine,
+            0 if self.wires.open => Sheet::Wires,
             0 if self.prefs.page => Sheet::Settings,
             0 => Sheet::Session,
             1 if self.tape.page => Sheet::Recording,
@@ -2426,6 +2467,7 @@ impl Studio {
             Sheet::Master => self.open_mastering()?,
             Sheet::Exchange => self.open_exchange()?,
             Sheet::Engine => self.open_engine()?,
+            Sheet::Wires => self.open_audio()?,
             Sheet::NoteFx => self.open_note_effects()?,
             Sheet::Instrument => self.open_instrument()?,
             Sheet::Ports => self.open_control(control::pages::Kind::Ports)?,

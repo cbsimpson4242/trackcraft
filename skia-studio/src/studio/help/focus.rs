@@ -210,6 +210,9 @@ impl Studio {
     }
     fn help_tab(&self, tab: Page) -> Place {
         let here = (tab == self.tab).then(|| self.sheet()).flatten();
+        if here == Some(controls::Sheet::Wires) {
+            return Place::topic(pages::of_face(self.wires_face()));
+        }
         if let Some(sheet) = here {
             return Place::topic(pages::of_sheet(sheet));
         }
@@ -503,6 +506,9 @@ impl Studio {
                 own.map_or(panel, |d| topic(Thing::Insert(d.fx)))
             }
             F::Sound => Place::topic("page.devices"),
+            F::Input | F::Output | F::Source | F::Heard | F::Monitor => {
+                Place::topic("panel.track-ports")
+            }
             _ => panel,
         }
     }

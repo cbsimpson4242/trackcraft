@@ -488,6 +488,7 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         Kind::Tuner | Kind::Freeze | Kind::Scope | Kind::Spectrum | Kind::Vector | Kind::Plugin => {
             Picture::Live
         }
+        Kind::HardwareFx | Kind::HardwareSynth => Picture::Live,
         Kind::Split | Kind::HarmonicSplit | Kind::TransientSplit | Kind::LoudSplit => {
             let name = |i: usize| match (m.kind.parts().get(i), m.routing) {
                 (Some(name), _) => name.to_string(),

@@ -452,6 +452,8 @@ pub struct Cue {
     knobs: player::Knobs,
     reset: Arc<AtomicBool>,
     stream: Option<Stream>,
+    /// Its place on a shared device, with what the callbacks tell.
+    plug: Option<(io::rig::Plug, Arc<Stats>)>,
     failed: Arc<AtomicBool>,
 }
 pub(crate) struct Reader {
@@ -630,6 +632,7 @@ impl Cue {
                 level: level.clone(),
                 reset: reset.clone(),
                 stream: None,
+                plug: None,
                 failed: Default::default(),
             },
             Reader {
@@ -722,8 +725,23 @@ impl Cue {
         self.reset.store(true, Relaxed);
     }
     pub fn failed(&self) -> bool {
-        self.failed.load(Relaxed)
+        let lost = |p: &(io::rig::Plug, Arc<Stats>)| p.1.failed.load(Relaxed);
+        self.failed.load(Relaxed) || self.plug.as_ref().is_some_and(lost)
     }
+    /// Play on a shared device, where its cue is heard.
+    #[allow(dead_code)] // Classic opens a stream of its own.
+    pub fn through(rig: &io::Rig) -> Result<Self> {
+        let (mut cue, keys) = Self::pair(rig.output()?.rate);
+        // Nothing comes out of the queue, only the keys are heard.
+        let (_, rx) = RingBuffer::new(1);
+        let mut speaker = Speaker::new(rx, Default::default());
+        speaker.keys = Some(keys);
+        let stats = speaker.stats.clone();
+        let plug = rig.play(speaker, vec![io::Feed::Cue], false, vec![])?;
+        cue.plug = Some((plug, stats));
+        Ok(cue)
+    }
+    #[allow(dead_code)] // The Studio shares one device.
     pub fn open(config: &AudioConfig) -> Result<Self> {
         let (d, c, fmt) = device(false, config)?;
         let (mut cue, keys) = Self::pair(c.sample_rate.0);

@@ -117,7 +117,7 @@ impl Setup {
             Input::Mono(n) => n < MAX_INPUTS,
             Input::Pair(n) => n < MAX_INPUTS - 1,
             Input::Track(id) | Input::Bus(id) => id > 0,
-            Input::Master => true,
+            Input::Master | Input::None => true,
         }
     }
 }
@@ -133,6 +133,8 @@ pub enum Input {
     Track(u16),
     Bus(u16),
     Master,
+    /// Nothing, also while the track is armed.
+    None,
 }
 impl Default for Input {
     fn default() -> Self {
@@ -148,7 +150,7 @@ impl Input {
             _ => 0,
         }
     }
-    /// Comes from the mix rather than from a device.
+    /// Comes from the mix rather than from a device. So does nothing at all.
     pub fn inside(self) -> bool {
         self.channels() == 0
     }

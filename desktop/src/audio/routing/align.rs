@@ -183,7 +183,7 @@ impl Router {
             input[i] = input[i].max(late.saturating_sub(before));
             output[i] = input[i] + latency;
         }
-        let direct = (0..self.nodes.len()).filter(|&i| self.direct(i));
+        let direct = (0..self.nodes.len()).filter(|&i| self.direct(i) || self.port(i).is_some());
         let lead = direct.map(|i| output[i]).max().unwrap_or(0);
         self.lead = lead.next_multiple_of(BLOCK).max(ahead);
         if self.lead == 0 && output.iter().all(|v| *v == 0) {
@@ -349,17 +349,26 @@ impl Graph {
     /// The next block of the finished mix and how many frames it holds.
     pub(in crate::audio) fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
         loop {
-            let frames = self.step(out)?;
-            let Ahead { blocks, at, .. } = &mut self.ahead;
-            let count = blocks.len();
-            let Some(slot) = blocks.get_mut(*at) else {
-                return Ok(frames);
-            };
-            *at = (*at + 1) % count;
-            if let Some(due) = slot.replace(frames) {
+            if let Some(due) = self.stride(out)? {
                 return Ok(due);
             }
         }
+    }
+    /// One step of the engine. None while the mix is still behind the start.
+    pub(in crate::audio) fn stride(&mut self, out: &mut [Frame; BLOCK]) -> Result<Option<usize>> {
+        self.crane.iter_mut().for_each(|c| c.before());
+        let before = self.now;
+        let frames = self.step(out)?;
+        self.stepped = (self.now - before) as usize;
+        let stepped = self.stepped;
+        self.crane.iter_mut().for_each(|c| c.after(stepped));
+        let Ahead { blocks, at, .. } = &mut self.ahead;
+        let count = blocks.len();
+        let Some(slot) = blocks.get_mut(*at) else {
+            return Ok(Some(frames));
+        };
+        *at = (*at + 1) % count;
+        Ok(slot.replace(frames))
     }
     /// Go on from another graph at the same cursor. Blocks it had run ahead
     /// need not be run again.

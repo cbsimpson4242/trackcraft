@@ -56,6 +56,17 @@ pub enum Output {
     Bus(u16),
     /// Heard only through sends or as a sidechain key.
     Off,
+    /// Straight to channels of the device, past the master.
+    Port(super::io::Jack),
+}
+impl Output {
+    fn valid(self) -> bool {
+        match self {
+            Output::Bus(id) => id != 0,
+            Output::Port(jack) => jack.valid(),
+            _ => true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -158,7 +169,7 @@ pub struct Channel {
 }
 impl Channel {
     pub fn valid(&self) -> bool {
-        self.output != Output::Bus(0) && valid_sends(&self.sends) && self.dynamics.valid()
+        self.output.valid() && valid_sends(&self.sends) && self.dynamics.valid()
     }
     pub fn is_default(&self) -> bool {
         *self == Self::default()
@@ -234,6 +245,7 @@ impl Routing {
                 b.id != 0
                     && self.index(b.id) == Some(i)
                     && b.name.chars().count() <= 80
+                    && b.output.valid()
                     && match b.output {
                         Output::Bus(id) => known(id),
                         _ => true,
@@ -365,6 +377,7 @@ enum Out {
     Master,
     Node(usize),
     Off,
+    Port(super::io::Jack),
 }
 struct Links {
     out: Out,
@@ -401,6 +414,7 @@ fn plan(
         out: match output {
             Output::Master => master,
             Output::Off => Out::Off,
+            Output::Port(jack) => Out::Port(jack),
             Output::Bus(id) => node(id).map_or(master, Out::Node),
         },
         sends: sends
@@ -1277,6 +1291,20 @@ impl Router {
     /// Is this node one of the parts whose sum is the master?
     pub fn direct(&self, i: usize) -> bool {
         self.nodes[i].links.out == Out::Master
+    }
+    /// The channels of the device that a node plays to by itself.
+    pub fn port(&self, i: usize) -> Option<super::io::Jack> {
+        match self.nodes[i].links.out {
+            Out::Port(jack) => Some(jack),
+            _ => None,
+        }
+    }
+    /// Connect hardware on buses.
+    pub(super) fn plug(&mut self, bay: &super::io::bay::Bay) {
+        for n in &mut self.nodes {
+            let owner = Owner::Bus(n.id);
+            n.rack.iter_mut().for_each(|r| r.1.plug(owner, bay));
+        }
     }
     /// What the node passes to its output: silence when soloed away.
     pub fn stem(&self, i: usize) -> &[f32] {

@@ -106,13 +106,13 @@ pub struct Control {
     pub click: bool,
     /// What the threads for clock and instruments were told last.
     clocked: Vec<String>,
-    routed: Vec<(usize, session::control::Output, u64, u32)>,
+    routed: Vec<((usize, u32), session::control::Output, u64, u32)>,
     /// Counts openings of each port.
     opened: HashMap<String, u64>,
     /// A port for notes that vanished since this was last looked at.
     pub lost: Option<String>,
     /// The input of an outside instrument, heard beside the mix.
-    pub listen: Option<audio::Recording>,
+    pub listen: Option<(audio::takes::Line, audio::takes::thru::Thru)>,
 }
 impl Default for Control {
     fn default() -> Self {
@@ -161,6 +161,19 @@ impl Drop for Control {
     }
 }
 
+/// Everything outside of the computer that plays the notes of a track: its own
+/// output, and the hardware instruments among its devices.
+fn instruments(
+    track: usize,
+    t: &session::Track,
+) -> impl Iterator<Item = (u32, session::control::Output)> {
+    let own = t.lane.midi.output.clone().map(|o| (0, o));
+    let spots = audio::io::bay::within(audio::automation::Owner::Track(track), &t.lane.sound);
+    let devices = spots
+        .into_iter()
+        .filter_map(|s| Some((s.module as u32 + 1, s.notes?)));
+    own.into_iter().chain(devices)
+}
 impl Studio {
     // ------------------------------------------------------------ settings
 
@@ -303,27 +316,27 @@ impl Studio {
         let fresh =
             |id: &String| !ports.setups.contains_key(id) && ports.known.iter().any(|p| p.id == *id);
         let named = self.now.session.tracks.iter();
-        let named = named.filter_map(|t| Some(t.lane.midi.output.as_ref()?.port.clone()));
+        let named = named.enumerate().flat_map(|(i, t)| instruments(i, t));
+        let named: Vec<_> = named.map(|(_, o)| o.port).collect();
         if let Some(id) = named.into_iter().find(fresh) {
             self.instrument_port(&id);
         }
         let control = &self.control;
         let mut want = vec![];
         let mut routes = vec![];
-        for (i, t) in self.now.session.tracks.iter().enumerate() {
-            let Some(o) = &t.lane.midi.output else {
-                continue;
-            };
+        let tracks = self.now.session.tracks.iter().enumerate();
+        for (i, (device, o)) in tracks.flat_map(|(i, t)| instruments(i, t).map(move |o| (i, o))) {
             let setup = control.ports.setups.get(&o.port);
             let latency = setup.map_or(0., |s| s.latency);
             let Some(out) = control.ports.out(&o.port) else {
                 continue;
             };
             let serial = control.opened.get(&o.port).copied().unwrap_or(0);
-            want.push((i, o.clone(), serial, latency.to_bits()));
+            want.push(((i, device), o.clone(), serial, latency.to_bits()));
             routes.push(external::Route {
                 track: i,
-                output: o.clone(),
+                device,
+                output: o,
                 serial,
                 out,
                 latency,

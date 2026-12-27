@@ -433,6 +433,8 @@ impl Studio {
                 self.shelf.settings.reopen,
             ),
             tool("Saving", "Shortcuts", key("help.shortcuts"), false),
+            tool("Audio", "Audio device", key("go.audio"), false),
+            tool("Audio", "Monitors", "Open", false),
             tool("Playing", "Space", s.pause.name(), false),
             tool("Playing", "Stop", s.stop.name(), false),
             tool(
@@ -538,6 +540,8 @@ impl Studio {
             (_, "Piano panel") => return self.piano_panel(),
             (_, "Lowest key") => return self.piano_range(d, 0),
             (_, "Octaves shown") => return self.piano_range(0, d),
+            (_, "Audio device") => return self.open_audio(),
+            (_, "Monitors") => return self.open_monitors(),
             (_, "Hints") => self.prefer(|s| s.hints.step(d)),
             (_, "Help panel") => self.prefer(|s| s.help_side.step(d)),
             (_, "Language") => return self.language_step(d),

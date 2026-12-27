@@ -352,7 +352,7 @@ impl<'a> Export<'a> {
             _ => None,
         };
         let to = match output {
-            Output::Off => None,
+            Output::Off | Output::Port(_) => None,
             Output::Bus(id) => (s.routing.index(id)).map(|b| self.buses[b].channel.clone()),
             Output::Master => group.or_else(|| {
                 // Everything passes this one, except itself.
@@ -361,7 +361,14 @@ impl<'a> Export<'a> {
                 (!itself).then(|| self.buses[main].channel.clone())
             }),
         };
-        let to = to.or_else(|| (output != Output::Off).then(|| MASTER.into()));
+        let away = matches!(output, Output::Off | Output::Port(_));
+        let to = to.or_else(|| (!away).then(|| MASTER.into()));
+        if let Output::Port(jack) = output {
+            self.report.rough(format!(
+                "{name:?} plays to outputs {} of the audio device. Other programs may send it to the master",
+                jack.label()
+            ));
+        }
         if output == Output::Off {
             self.report.rough(format!(
                 "{name:?} has no output here. Other programs may send it to the master"

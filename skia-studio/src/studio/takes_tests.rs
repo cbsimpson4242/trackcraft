@@ -247,15 +247,18 @@ fn split_takes_and_the_pages_for_them() -> Result<()> {
     let seen = |a: &Studio| a.panel.tools[source].value.clone();
     assert_eq!(seen(&a), "In 1-2");
     let mut all = vec![];
-    for _ in 0..8 {
+    for _ in 0..9 {
         a.adjust(source, 1)?;
         a.refresh_tools(900.);
         all.push(seen(&a));
     }
     assert_eq!(
         all,
-        ["In 3-4", "In 1", "In 2", "In 3", "In 4", "Master", "Level", "In 1-2"]
+        ["In 3-4", "In 1", "In 2", "In 3", "In 4", "Master", "Level", "None", "In 1-2"]
     );
+    a.adjust(source, -1)?;
+    a.refresh_tools(900.);
+    assert_eq!(seen(&a), "None");
     a.adjust(source, -1)?;
     a.refresh_tools(900.);
     assert_eq!(seen(&a), "Level");

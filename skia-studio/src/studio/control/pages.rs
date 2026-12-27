@@ -955,8 +955,21 @@ impl Studio {
             return Ok(());
         }
         ensure!(!self.recording(), commands::TAKING);
-        let (config, only) = self.return_config()?;
-        self.control.listen = Some(audio::Recording::listen(&config, only)?);
+        let (_, only) = self.return_config()?;
+        let picks = only.map_or(vec![0, 1], |c| vec![c]);
+        let rig = self.rig();
+        let mut line = audio::takes::Line::through(&rig, picks[picks.len() - 1] + 1)?;
+        let mut plain = crate::session::import_rest()?;
+        plain.lane.volume = 1.;
+        let s = Session {
+            tracks: vec![plain],
+            master: 1.,
+            ..Session::default()
+        };
+        let voice = audio::takes::thru::Voice { track: 0, picks };
+        let thru = audio::takes::thru::Thru::through(&rig, &mut line, &s, vec![voice])?;
+        thru.gate(0, true);
+        self.control.listen = Some((line, thru));
         self.status = "Listening to the input   •   It plays beside the mix".into();
         Ok(())
     }

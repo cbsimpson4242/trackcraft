@@ -46,9 +46,13 @@ pub enum What {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pulse {
-    /// Performance frame, as launches have it.
-    pub frame: u64,
+    /// Performance frame, as launches have it. Before the start for hardware
+    /// instruments, which have to begin earlier.
+    pub frame: i64,
     pub track: usize,
+    /// Zero for the track's own output, or one more than the address of the
+    /// hardware instrument among its devices.
+    pub device: u32,
     pub what: What,
 }
 
@@ -61,6 +65,9 @@ struct Dial {
 /// What one track sends.
 pub(super) struct Tap {
     track: usize,
+    device: u32,
+    /// Frames that the notes have to leave earlier.
+    pub early: i64,
     dials: Vec<Dial>,
     out: Vec<Pulse>,
     /// Played in this block, and in the one before. A muted track is not.
@@ -84,11 +91,30 @@ impl Tap {
         Self {
             dials: dials.collect(),
             track,
+            device: 0,
+            early: 0,
             out: Vec::with_capacity(1024),
             pulled: false,
             silent: true,
             adopted: false,
         }
+    }
+    /// One for each hardware instrument among the devices of a track.
+    pub fn outboard(track: usize, t: &session::Track) -> Vec<Self> {
+        if t.sequence().is_err() {
+            return vec![];
+        }
+        let all = io::bay::within(automation::Owner::Track(track), &t.lane.sound);
+        let all = all.into_iter().filter(|s| s.notes.is_some());
+        all.map(|spot| Self {
+            device: spot.module as u32 + 1,
+            ..Self::new(track, &Output::default(), vec![])
+        })
+        .collect()
+    }
+    /// The hardware instrument that it plays.
+    pub fn module(&self) -> u16 {
+        self.device.saturating_sub(1) as u16
     }
     pub fn visit(&mut self, f: Visit) {
         self.dials.iter_mut().for_each(|d| f(&mut d.line));
@@ -100,8 +126,9 @@ impl Tap {
     fn push(&mut self, frame: u64, what: What) {
         if self.out.len() < MOST {
             self.out.push(Pulse {
-                frame,
+                frame: frame as i64 - self.early,
                 track: self.track,
+                device: self.device,
                 what,
             });
         }
@@ -171,7 +198,8 @@ impl performance::Board {
     /// Pass on what the tracks have sent in the last block.
     pub(super) fn collect(&self, graph: &mut Graph) {
         let now = graph.now;
-        let taps = graph.sources.iter_mut().filter_map(|s| s.external.as_mut());
+        let taps = graph.sources.iter_mut();
+        let taps = taps.flat_map(|s| s.external.iter_mut().chain(&mut s.outboard));
         let mut all = None;
         for tap in taps {
             tap.close(now);

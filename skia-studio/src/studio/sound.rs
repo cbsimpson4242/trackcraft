@@ -202,12 +202,14 @@ impl Studio {
     pub(super) fn sound_missing(&self, group: &str, label: &str) -> Option<&'static str> {
         let m = self.sound_at().1;
         let split = m.is_some_and(|m| m.kind == Kind::Split);
+        let synth = m.is_some_and(|m| m.kind == Kind::HardwareSynth);
         let bus = self.tab == Tab::Tools(6) && self.sound_place() != Place::Track(self.now.track);
         let wrong = match (group, label) {
             ("Sound", "Track sound") => bus,
             ("Sound", "Bus sound") => !bus,
             ("Slots", "Split routing") => !split,
-            ("Slots", "Impulse file") => split,
+            ("Slots", "Notes to port") => !synth,
+            ("Slots", "Impulse file") => split || synth,
             (device::GROUP, _) => {
                 return match m {
                     None => Some("Add a device first"),
@@ -223,6 +225,8 @@ impl Studio {
             "Bus sound" => "Choose a bus with Sound of on the Device page first",
             "Track sound" => "The sound pages show a bus now",
             "Split routing" => "Only a split has a routing",
+            "Notes to port" => "Only a hardware instrument sends notes",
+            _ if synth => "A hardware instrument takes no impulse file",
             _ => "A split takes no impulse file",
         })
     }
@@ -496,6 +500,9 @@ impl Studio {
         let plain = split(self.sound.focus(&p)).is_none();
         if self.sound.page % PAGES.len() == DEVICE && i == 15 && d > 0 && plain {
             return self.impulse_browse();
+        }
+        if self.sound.page % PAGES.len() == DEVICE && self.outside(&mut p, i, d) {
+            return self.sound_apply(p);
         }
         let fine = self.midi.roll.mods.ctrl;
         let e = &mut self.sound;
