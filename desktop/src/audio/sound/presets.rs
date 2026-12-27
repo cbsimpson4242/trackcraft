@@ -687,6 +687,24 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 ],
             ),
             ("Gentle", &[("Slope", 1.5)]),
+            (
+                "Sixteen by turns",
+                &[
+                    ("Bands", 3.),
+                    ("Cross 1", 120.),
+                    ("Cross 3", 9000.),
+                    ("Slope", 0.1),
+                ],
+            ),
+            (
+                "Rolling upward",
+                &[
+                    ("Bands", 2.),
+                    ("Move", 1.),
+                    ("Cross 1", 150.),
+                    ("Cross 3", 8000.),
+                ],
+            ),
         ],
         Kind::HarmonicSplit => &[
             ("Voice", &[("Lowest", 80.), ("Highest", 600.)]),
@@ -695,6 +713,7 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 &[("Lowest", 40.), ("Highest", 250.), ("Window", 3.)],
             ),
             ("First partials", &[("Harmonics", 4.), ("Width", 0.3)]),
+            ("Odd and even", &[("Parts", 1.), ("Lowest", 60.)]),
         ],
         Kind::TransientSplit => &[
             ("Drums", &[("Window", 0.), ("Sharpness", 0.7)]),
@@ -707,6 +726,10 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             (
                 "Peaks only",
                 &[("Threshold", -28.), ("Rise", 1.), ("Fall", 40.)],
+            ),
+            (
+                "Three layers",
+                &[("Parts", 1.), ("Threshold", -36.), ("Low thresh", -64.)],
             ),
         ],
         Kind::Freeze => &[

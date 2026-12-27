@@ -92,9 +92,9 @@ pub(super) fn settled(kind: Kind, p: &[f32], n: usize) -> bool {
 pub(super) fn parts(kind: Kind) -> &'static [&'static str] {
     match kind {
         Kind::FreqSplit => &["Low", "Low mid", "High mid", "High"],
-        Kind::HarmonicSplit => &["Harmonics", "Rest"],
+        Kind::HarmonicSplit => &["Harmonics", "Rest", "Even"],
         Kind::TransientSplit => &["Transients", "Tones"],
-        Kind::LoudSplit => &["Loud", "Quiet"],
+        Kind::LoudSplit => &["Loud", "Quiet", "Middle"],
         Kind::BandSplit => &["Low", "Mid", "High"],
         _ => &[],
     }

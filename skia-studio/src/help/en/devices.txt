@@ -905,6 +905,9 @@ Divides the spectrum into four bands with a chain each. It works on short spectr
 = Cross #: Border between this band and the next. A border never falls below the one before it.
 = Slope: Width of the passage from one band to the next, in octaves. Small values cut sharply.
 = Window
+= Bands: How many bands the spectrum is cut into. With more than four they take turns: the first goes to the first chain, the fifth to the first again. Cross 1 and Cross 3 are then the lowest and the highest border and Cross 2 is the middle one. Take a long window for many bands.
+= Place: Moves all bands upward by this many of them. At four every chain has its old bands again.
+= Move: How many bands they travel in one beat, upward or downward. At zero they stand still.
 
 # device.HarmonicSplit
 see: device.TransientSplit, device.FreqSplit, device.PitchFollower
@@ -916,6 +919,7 @@ Separates the overtones of one note from everything else, with a chain for each.
 = Harmonics: How many overtones belong to the note.
 = Sensitivity: How readily a sound is taken for a note. At zero only very clear pitches count.
 = Window
+= Parts: With three, the first chain keeps the odd overtones, the chain Even gets the even ones, and Rest what belongs to no overtone. With two, the chain Even stays silent.
 
 # device.TransientSplit
 see: device.Transient, device.LoudSplit
@@ -935,6 +939,8 @@ Separates loud parts of the spectrum from quiet ones, with a chain for each. Qui
 = Rise: How fast a frequency changes to the loud chain.
 = Fall: How fast it returns to the quiet one.
 = Window
+= Parts: With three, the chain Middle gets what lies between both thresholds. With two it stays silent.
+= Low thresh: The border between the middle and the quiet chain. It never lies over Threshold.
 
 # device.HardwareFx
 see: guide.audio-hardware, page.audio-hardware, device.HardwareSynth, page.audio-missing

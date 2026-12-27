@@ -221,10 +221,14 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         }
         Kind::FreqSplit => {
             let f = spectral::crossings(p);
+            let deal = spectral::Deal::new(p, p[m.kind.first() + 1]);
             let curves = (0..spectral::PARTS)
                 .map(|b| {
                     sweep(n, |hz| {
-                        let share = spectral::share(hz as f32, b, &f, p[4]);
+                        let share = match &deal {
+                            Some(deal) => deal.shares((hz as f32).log2())[b],
+                            None => spectral::share(hz as f32, b, &f, p[4]),
+                        };
                         20. * (share as f64).max(1e-4).log10()
                     })
                 })

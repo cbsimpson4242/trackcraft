@@ -1638,6 +1638,9 @@ impl Proc {
                 if let Some(bands) = &mut f.bands {
                     bands.tick(self.kind, &self.to);
                 }
+                if let Some(s) = &mut f.spectral {
+                    s.tick(&self.to, t);
+                }
                 for p in chains.iter_mut().flatten() {
                     p.tick(at, now, late);
                 }
