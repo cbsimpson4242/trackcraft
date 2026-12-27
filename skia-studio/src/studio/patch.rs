@@ -748,6 +748,35 @@ pub struct Canvas {
     /// The track on show, and the frames until its patch is fitted into view.
     seen: Option<(usize, u8)>,
 }
+/// The part of the canvas that is in view.
+pub struct Sight {
+    view: View,
+    area: Area,
+    seen: Option<(usize, u8)>,
+    full: bool,
+    pointer: Option<(f32, f32)>,
+    hover: Option<Spot>,
+    levels: Vec<f32>,
+}
+impl Default for Sight {
+    fn default() -> Self {
+        let c = Canvas::default();
+        Self {
+            view: c.view,
+            area: c.area,
+            seen: None,
+            full: false,
+            pointer: None,
+            hover: None,
+            levels: vec![],
+        }
+    }
+}
+impl Sight {
+    pub fn settles(&self) -> bool {
+        self.seen.is_none_or(|s| s.1 > 0)
+    }
+}
 impl Default for Canvas {
     fn default() -> Self {
         Self {
@@ -2161,6 +2190,17 @@ impl Canvas {
     pub fn take_copied(&mut self, from: &mut Self) {
         self.clip = from.clip.take();
     }
+    /// What every window that shows the canvas has for itself.
+    pub fn trade(&mut self, s: &mut Sight) {
+        use std::mem::swap;
+        swap(&mut self.view, &mut s.view);
+        swap(&mut self.area, &mut s.area);
+        swap(&mut self.seen, &mut s.seen);
+        swap(&mut self.full, &mut s.full);
+        swap(&mut self.pointer, &mut s.pointer);
+        swap(&mut self.hover, &mut s.hover);
+        swap(&mut self.levels, &mut s.levels);
+    }
     /// Let go of a gesture, an open list and everything that was heard.
     pub fn rest(&mut self) {
         (self.drag, self.work, self.heard) = (None, None, None);
@@ -2690,7 +2730,7 @@ fn recall(path: &Path) -> Result<Patch> {
 
 // ---------------------------------------------------------------- project
 
-const PAGE: Tab = Tab::Tools(11);
+pub(super) const PAGE: Tab = Tab::Tools(11);
 impl Studio {
     /// The canvas is on show.
     pub fn patch_ready(&self) -> bool {
@@ -2702,6 +2742,7 @@ impl Studio {
     /// The view is still to be fitted, so another frame is needed.
     pub(super) fn patch_settles(&self) -> bool {
         self.patch_ready() && self.patch.seen.is_none_or(|s| s.1 > 0)
+            || self.windows.others().any(|o| o.patch().1)
     }
     /// Letters go to a list on the canvas.
     pub fn patch_typing(&self) -> bool {
@@ -2799,6 +2840,9 @@ impl Studio {
     }
     /// Height of the dock, which the canvas uses as far as it can.
     pub(super) fn dock_want(&self) -> f32 {
+        if let Some(all) = self.windows.dock() {
+            return all;
+        }
         match self.patch_ready() {
             true if self.patch.full => f32::INFINITY,
             true if self.panel.dock == 0. => f32::MAX,
@@ -2827,7 +2871,10 @@ impl Studio {
         let settled = self.patch_area();
         if let Some(p) = &self.play {
             let own = shown && self.patch_home() == Home::Track;
-            p.tap().watch(own.then_some(self.now.track));
+            // Another window may show it while this one does not.
+            if own || !self.windows.others().any(|o| o.patch().0) {
+                p.tap().watch(own.then_some(self.now.track));
+            }
         }
         let Some(track) = self
             .now

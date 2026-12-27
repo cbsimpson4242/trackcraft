@@ -356,6 +356,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Playing notes", "Piano panel", "=", "@keys.panel"),
             ("Playing notes", "Lowest key", "", "Where the keys of the piano panel begin"),
             ("Playing notes", "Octaves shown", "", "How many octaves the piano panel shows"),
+            ("Displays", "Profile", "goes back one", "Which windows there are and what each shows"),
+            ("Displays", "Fewer displays", "=", "What becomes of windows that have no display of their own"),
         ],
     ),
     (

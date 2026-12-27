@@ -172,6 +172,10 @@ pub(in crate::studio) struct Editor {
     last: Option<(u64, usize, usize, Instant)>,
 }
 impl Editor {
+    /// Whether the page is open, which each window has for itself.
+    pub fn opened(&mut self) -> &mut bool {
+        &mut self.open
+    }
     pub fn close(&mut self) {
         self.open = false;
     }

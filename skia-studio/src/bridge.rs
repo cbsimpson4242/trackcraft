@@ -7,7 +7,7 @@ use crate::{
         controls::Sheet,
         device, envelope, inspector, launch, layout, mixer, modulation, patch, piano, projects,
         roll::{self, Part},
-        sampler,
+        sampler, windows,
     },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +49,8 @@ pub enum Action {
     Strip(mixer::Part),
     Project(projects::Part),
     Piano(piano::Part),
+    /// What is around the panels where a program has several windows.
+    Window(windows::Part),
     Tool(usize),
     /// A pad or zone on an instrument page.
     Cell(usize),

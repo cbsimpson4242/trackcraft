@@ -336,6 +336,7 @@ fn build(r: &mut Rows) {
     project_key(r);
     tracks(r);
     views(r);
+    windows(r);
     pages(r);
     controllers(r);
     keys(r);
@@ -678,6 +679,47 @@ fn views(r: &mut Rows) {
         .when(|a| a.scale_beside(-1).is_none().then_some("This is the smallest scale"));
     r.add("view.scale-auto", &["Ctrl+Alt+0"], "Automatic interface scale", "Let the size of everything follow the window", Call(Studio::scale_auto));
     r.add("view.theme", &[], "Next theme", "Go from dark to light to high contrast", Call(|a| a.theme_step(1)));
+}
+/// The windows of the program. See `windows.rs` and `displays.rs`.
+#[rustfmt::skip]
+fn windows(r: &mut Rows) {
+    use Run::Call;
+    fn alone(a: &Studio) -> Option<&'static str> {
+        (a.window_count() < 2).then_some("No other window is open")
+    }
+    fn missing(a: &Studio) -> Option<&'static str> {
+        (a.window_count() < 2).then_some("Open the second window first")
+    }
+    r.section("Windows", Context::Global, 0);
+    r.add("window.open-2", &["Ctrl+Alt+Shift+2"], "Open second window", "Another window for this program, with the mixer and the launcher or whatever is not on show yet", Call(|a| a.window_open(2)))
+        .when(|a| (a.window_count() > 1).then_some("This window is open already"));
+    r.add("window.open-3", &["Ctrl+Alt+Shift+3"], "Open third window", "A second and a third window for this program", Call(|a| a.window_open(3)))
+        .when(|a| (a.window_count() > 2).then_some("This window is open already"));
+    r.add("window.send", &["Ctrl+Alt+Shift+M"], "Send panel to next window", "Move the panel with the keys to the next window, or to a new one", Call(|a| a.window_send(None)));
+    r.add("window.send-2", &[], "Send panel to second window", "Move the panel with the keys to the second window, or to a new one", Call(|a| a.window_send(Some(1))));
+    r.add("window.send-3", &[], "Send panel to third window", "Move the panel with the keys to the third window", Call(|a| a.window_send(Some(2)))).when(missing);
+    r.add("window.bring", &["Ctrl+Alt+Shift+B"], "Bring panel back", "Move the panel with the keys to the main window, or fetch one from there", Call(Studio::window_bring)).when(alone);
+    r.add("window.swap", &["Ctrl+Alt+Shift+S"], "Swap windows", "This window and the next change what they show", Call(Studio::window_swap)).when(alone);
+    r.add("window.close", &["Ctrl+Alt+Shift+K"], "Close window", "Close an extra window. Its panels return to the main one", Call(Studio::window_close_here))
+        .when(|a| alone(a).or_else(|| (a.window_focus() == a.window_ids()[0]).then_some("This is the main window. It closes with the program")));
+    r.add("window.next", &["Ctrl+Alt+Shift+N"], "Keys to next window", "Go to the next window of this program", Call(Studio::window_next)).when(alone);
+    r.add("window.full", &["Ctrl+Alt+Shift+F"], "Full screen", "Let this window fill its display, or make it an ordinary one again", Call(Studio::window_full))
+        .when(|a| a.window_unplaced().then_some("The window has no place yet"));
+    r.add("window.panels", &["Ctrl+Alt+Shift+V"], "Panels and windows", "List everything that can be done with the windows and the panel with the keys", Call(|a| a.show_list(lists::Scope::Panels)));
+    r.add("display.choose", &["Ctrl+Alt+Shift+P"], "Choose display profile", "List every arrangement of windows, built in or your own", Call(|a| a.show_list(lists::Scope::Displays)));
+    r.add("display.next", &["Ctrl+Alt+Shift+O"], "Next display profile", "Go on to the next arrangement of windows", Call(|a| a.profile_step(1)));
+    r.add("display.previous", &[], "Previous display profile", "Go back to the arrangement of windows before", Call(|a| a.profile_step(-1)));
+    r.add("display.save", &["Ctrl+Alt+Shift+A"], "Save windows under a name", "Keep the windows, their panels and places as an arrangement of your own", Call(Studio::profile_save));
+    r.add("display.rename", &[], "Rename window arrangement", "Give your own arrangement of windows another name", Call(Studio::profile_rename)).when(|a| a.profile_refusal());
+    r.add("display.delete", &[], "Delete window arrangement", "Forget your own arrangement on show and go back to one window", Call(Studio::profile_delete)).when(|a| a.profile_refusal());
+    r.add("display.reset", &[], "Reset display profile", "Put a built-in profile back to how it came", Call(Studio::profile_reset)).when(|a| a.profile_reset_refusal());
+    r.add("display.large", &[], "Single display, large", "Arrangement or mixer above a page, in one window", Call(|a| a.windows_use("")));
+    r.add("display.small", &[], "Single display, small", "One window with one panel at a time in all of it", Call(|a| a.windows_use("small")));
+    r.add("display.tablet", &[], "Tablet", "One window with large buttons and keys on the screen", Call(|a| a.windows_use("tablet")));
+    r.add("display.dual-mixer", &[], "Dual display, arranger and mixer", "Arrangement with devices, and a window with mixer and launcher", Call(|a| a.windows_use("dual-mixer")));
+    r.add("display.dual-edit", &[], "Dual display, edit", "Arrangement, and a window with clip editor and devices", Call(|a| a.windows_use("dual-edit")));
+    r.add("display.dual-studio", &[], "Dual display, studio", "Arrangement with launcher and inspector, and a window with mixer, devices and editor", Call(|a| a.windows_use("dual-studio")));
+    r.add("display.triple", &[], "Triple display", "Arrangement, a window with mixer and launcher, and one with editor and devices", Call(|a| a.windows_use("triple")));
 }
 #[rustfmt::skip]
 fn pages(r: &mut Rows) {
@@ -1812,6 +1854,12 @@ pub struct Desk {
     /// The key that holds down a launcher slot.
     held: Option<sdl2::keyboard::Keycode>,
 }
+impl Desk {
+    /// It is held down in one window.
+    pub(super) fn holds(&mut self) -> &mut Option<sdl2::keyboard::Keycode> {
+        &mut self.held
+    }
+}
 
 impl Studio {
     /// Read the user's shortcuts. Only the program itself calls this, so tests
@@ -2499,6 +2547,7 @@ fn action_of(a: Action) -> Option<usize> {
         _ => None,
     };
     let named = match a {
+        Action::Window(windows::Part::Panel) => Some("window.panels"),
         Action::Project(projects::Part::New) => Some("file.new"),
         Action::Project(projects::Part::Close(_)) => Some("project.close"),
         Action::Project(projects::Part::Recent) => Some("project.recent"),

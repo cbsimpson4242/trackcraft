@@ -286,7 +286,7 @@ impl Piano {
 impl Studio {
     /// Height the panel takes above the status line.
     pub fn piano_room(&self) -> f32 {
-        match self.playing.panel {
+        match self.playing.panel && !self.windows.shared() {
             true => crate::workspace::PIANO,
             false => 0.,
         }

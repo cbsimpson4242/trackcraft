@@ -604,6 +604,8 @@ fn later(id: &str) -> bool {
         "record.",
         "launcher.record",
         "plugin.",
+        "window.",
+        "display.",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [

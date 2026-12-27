@@ -336,6 +336,10 @@ impl Arrange {
     pub fn picked(&self, track: usize, clip: usize) -> bool {
         self.clips.binary_search(&(track, clip)).is_ok()
     }
+    /// A track or folder is dragged to another place.
+    pub fn carries_row(&self) -> bool {
+        matches!(self.grab(), Some(Grab::Row(_)))
+    }
     pub fn grab(&self) -> Option<Grab> {
         self.held.as_ref().map(|h| h.grab)
     }

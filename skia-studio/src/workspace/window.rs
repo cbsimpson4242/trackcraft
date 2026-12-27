@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What a window has around its panels when there are several of them, and the
+//! large buttons of the touch layout. What the parts do is in
+//! `studio/windows.rs`.
+use super::*;
+use crate::studio::{
+    keymap::Chord,
+    windows::{Part, Rect, BAR, DECK, GAP, LATCHES, LISTS, PADS},
+};
+
+/// The button on a panel that says where else it can go.
+pub(super) fn button(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
+    let a = Action::Window(Part::Panel);
+    let (w, h) = (26., 23.);
+    key(d, x, y, w, h, false, RED, heat(v, a));
+    let (x, y) = (d.px(x + 7.), d.py(y + 6.));
+    let (ux, uy) = d.unit();
+    // Two windows, one before the other.
+    d.rect(x + 3., y, 9., 7., 0., MID);
+    d.rect(
+        x + 3. + ux,
+        y + 2. * uy,
+        9. - 2. * ux,
+        7. - 3. * uy,
+        0.,
+        KEY,
+    );
+    d.rect(x, y + 3., 9., 8., 0., TEXT);
+    d.rect(
+        x + ux,
+        y + 3. + 2. * uy,
+        9. - 2. * ux,
+        8. - 3. * uy,
+        0.,
+        KEY,
+    );
+    d.hit(a, x - 7., y - 6., w, h);
+}
+/// One pane of several. It believes to be alone in a window of this size.
+pub fn pane(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
+    wear(v.look);
+    d.rect(0., 0., w, h, 0., INK);
+    panels(d, v, w, h);
+}
+/// Behind everything.
+pub fn ground(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
+    wear(v.look);
+    d.rect(0., 0., w, h, 0., INK);
+}
+/// Everything around the panes, and lists and questions above them. `end` is
+/// where the panes end.
+pub fn frame(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    panes: &[(Rect, String)],
+    (w, h): (f32, f32),
+    end: f32,
+) {
+    wear(v.look);
+    let here = v.studio.pane_at();
+    for (k, (r, name)) in panes.iter().enumerate() {
+        if r.folded {
+            folded(d, v, k, name, w, r.y);
+        } else if panes.len() > 1 && k == here {
+            // Which panel has the keys shows in a line at its top.
+            d.rect(0., r.y, w, 2., 0., HOT);
+        }
+        let open = k > 0 && !r.folded && !panes[k - 1].0.folded;
+        if k > 0 {
+            divider(d, v, w, r.y - GAP, open.then_some(k));
+        }
+    }
+    let touch = v.studio.touch();
+    if touch {
+        above(d, v, w);
+    } else {
+        tabs::draw(d, v, w);
+        below(d, PROJECTS, |d| header(d, v, w));
+    }
+    if v.piano.panel {
+        piano::draw(d, v, 0., end, w, PIANO);
+    }
+    if touch {
+        let y = h - 2. * DECK;
+        pads(d, v, w, y);
+        pages(d, v, w, y + DECK);
+    } else {
+        footer(d, v, w, h - FOOT);
+    }
+    // Lists are larger under a finger, and leave the keys on the screen free.
+    let zoom = if touch { LISTS } else { 1. };
+    let h = if touch { h - 2. * DECK } else { h };
+    let first = d.hits.len();
+    d.canvas.save();
+    d.canvas.scale((zoom, zoom));
+    let (sx, sy) = (d.sx, d.sy);
+    (d.sx, d.sy) = (sx * zoom, sy * zoom);
+    entry::draw(d, v, w / zoom, h / zoom);
+    palette::draw(d, v, w / zoom, h / zoom);
+    (d.sx, d.sy) = (sx, sy);
+    d.canvas.restore();
+    for h in &mut d.hits[first..] {
+        (h.x, h.y, h.w, h.h) = (h.x * zoom, h.y * zoom, h.w * zoom, h.h * zoom);
+    }
+}
+fn divider(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, k: Option<usize>) {
+    d.rect(0., y, w, GAP, 0., INK);
+    let Some(k) = k else { return };
+    let a = Action::Window(Part::Divider(k as u8));
+    let hot = heat(v, a);
+    d.rect(0., y + 1., w, GAP - 2., 0., mix(RAISED, FAINT, hot));
+    d.rect(w / 2. - 18., y + 2., 36., 2., 0., mix(FAINT, TEXT, hot));
+    d.hit(a, 0., y - 2., w, GAP + 4.);
+}
+fn folded(d: &mut Draw<'_>, v: &View<'_>, k: usize, name: &str, w: f32, y: f32) {
+    let a = Action::Window(Part::Pane(k as u8));
+    let hot = heat(v, a);
+    d.shade(0., y, w, BAR, mix(BAR_HIGH, LIFT, hot * 0.1), BAR_LOW);
+    d.rect(0., y, w, 1., 0., BAR_EDGE);
+    let (cx, cy) = (d.px(16.), d.py(y + BAR / 2.));
+    let ink = mix(MID, TEXT, hot * 2.);
+    d.poly(
+        &[(cx - 3., cy - 5.), (cx + 4., cy), (cx - 3., cy + 5.)],
+        ink,
+    );
+    d.text(30., y + BAR / 2., 11., name, TEXT);
+    d.hit(a, 0., y, w, BAR);
+}
+
+// ------------------------------------------------------------ touch layout
+
+/// A large button with a word, or a sign and a word.
+#[allow(clippy::too_many_arguments)]
+fn plate(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    a: Action,
+    x: f32,
+    y: f32,
+    w: f32,
+    label: &str,
+    lit: bool,
+    sign: bool,
+) {
+    let h = DECK - 5.;
+    let solid = matches!(a, Action::Play | Action::Record);
+    key(
+        d,
+        x,
+        y,
+        w,
+        h,
+        lit,
+        if solid { RED } else { LIT },
+        heat(v, a),
+    );
+    let ink = match lit {
+        true if solid => ON_RED,
+        true => HOT,
+        _ => TEXT,
+    };
+    let (cx, cy) = (x + w / 2., y + h / 2.);
+    if sign {
+        let red = a == Action::Record && !lit;
+        icon(d, a, cx, cy - 6., if red { RED } else { ink });
+        d.center(cx, cy + 13., 10., label, ink);
+    } else {
+        let label = fit(d, label, 11., w - 6.);
+        d.center(cx, cy, 11., &label, ink);
+    }
+    d.hit(a, x, y, w, h);
+}
+/// Transport, files and lists.
+fn above(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
+    d.shade(0., 0., w, DECK - 1., STRIP_TOP, PANEL);
+    d.rect(0., DECK - 1., w, 1., 0., INK);
+    let named = |id: &str| Action::Command(commands::index(id) as u16);
+    let left = [
+        (Action::Stop, "Stop", false, true),
+        (Action::Play, "Play", v.playing, true),
+        (Action::Loop, "Loop", v.looping, true),
+        (Action::Record, "Record", v.recording, true),
+        (Action::Undo, "Undo", false, true),
+        (Action::Redo, "Redo", false, true),
+        (Action::Save, "Save", false, true),
+    ];
+    let right = [
+        (named("help.palette"), "Actions", false),
+        (named("project.recent"), "Projects", false),
+        (named("go.settings"), "Settings", false),
+        (named("display.choose"), "Displays", false),
+    ];
+    let bw = 64.;
+    let mut x = 6.;
+    for (a, label, lit, sign) in left {
+        plate(d, v, a, x, 2., bw, label, lit, sign);
+        x += bw + 4.;
+    }
+    let mut end = w - 2.;
+    for (a, label, lit) in right.into_iter().rev() {
+        end -= bw + 4.;
+        plate(d, v, a, end, 2., bw, label, lit, false);
+    }
+    // Where the song is, and what the program says.
+    let room = end - x - 16.;
+    if room > 90. {
+        d.bold(x + 8., 17., 15., &bars(v, v.cursor), TEXT);
+        let text = if v.status.is_empty() {
+            v.title
+        } else {
+            v.status
+        };
+        let text = fit(d, text, 11., room);
+        d.text(x + 8., 37., 11., &text, MID);
+    }
+}
+/// Keys, for everything that needs an exact pointer or a second button.
+fn pads(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
+    d.shade(0., y, w, DECK, STRIP_TOP, PANEL);
+    d.rect(0., y, w, 1., 0., INK);
+    let n = (LATCHES.len() + PADS.len()) as f32;
+    let each = (w - 8.) / n;
+    let latched = v.studio.latched();
+    let mut x = 6.;
+    for (k, label) in LATCHES.iter().enumerate() {
+        let a = Action::Window(Part::Latch(k as u8));
+        plate(d, v, a, x, y + 2., each - 4., label, latched[k], false);
+        x += each;
+    }
+    for (k, (label, chord)) in PADS.iter().enumerate() {
+        debug_assert!(Chord::parse(chord).is_some());
+        let a = Action::Window(Part::Key(k as u8));
+        plate(d, v, a, x, y + 2., each - 4., label, false, false);
+        x += each;
+    }
+}
+fn pages(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
+    d.shade(0., y, w, DECK, BAR_HIGH, BAR_LOW);
+    let all = v.studio.touch_pages();
+    let each = (w - 8.) / all.len() as f32;
+    for (k, (label, on)) in all.iter().enumerate() {
+        let a = Action::Window(Part::Page(k as u8));
+        let x = 6. + k as f32 * each;
+        plate(d, v, a, x, y + 2., each - 4., label, *on, false);
+    }
+}

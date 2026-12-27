@@ -79,6 +79,12 @@ pub struct Shown {
     seen: u64,
 }
 impl Viewer {
+    /// What is listened to for the pictures on show.
+    fn heard(&self) -> impl Iterator<Item = (Place, u16, Arc<Tap>)> + '_ {
+        let place = self.place;
+        let all = self.shown.iter();
+        all.filter_map(move |s| Some((place?, s.module.id, s.tap.clone())))
+    }
     /// Forget pictures and taps. They are made again when they are looked at.
     pub fn rest(&mut self) {
         self.shown = vec![];
@@ -671,15 +677,14 @@ impl Studio {
             return;
         };
         // The worker keeps what it was told, until playback starts anew.
-        let list: Vec<_> = v
-            .shown
-            .iter()
-            .map(|s| (s.module.id, Arc::as_ptr(&s.tap)))
-            .collect();
+        // It hears everything that some window shows.
+        let mut all: Vec<_> = v.heard().collect();
+        all.extend(self.windows.others().flat_map(|o| o.viewer().heard()));
+        all.sort_by_key(|x| Arc::as_ptr(&x.2));
+        let list: Vec<_> = all.iter().map(|x| (x.1, Arc::as_ptr(&x.2))).collect();
         let sent = (std::ptr::from_ref(play.routing()) as usize, list);
         if v.sent.as_ref() != Some(&sent) {
-            let all = v.shown.iter();
-            play.watch(all.map(|s| (place, s.module.id, s.tap.clone())).collect());
+            play.watch(all);
             v.sent = Some(sent);
         }
         v.shown.iter_mut().for_each(|s| s.listen(seconds));

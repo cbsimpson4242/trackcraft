@@ -111,7 +111,7 @@ pub(super) struct MidiState {
     expression: bool,
     selected: usize,
     /// Note effect, operator and groove pages.
-    fx: notefx::Editor,
+    pub(super) fx: notefx::Editor,
     /// Instrument pages.
     pub(super) inst: instrument::Editor,
     pub(super) roll: Roll,

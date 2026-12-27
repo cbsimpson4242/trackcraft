@@ -180,7 +180,7 @@ impl Studio {
         Ok(())
     }
     fn palette_shown(&self) -> usize {
-        palette_rows(self.desk.height)
+        palette_rows(self.windows.tall(self.desk.height))
     }
     /// Rebuild the list for what is typed and possible now.
     fn palette_list(&mut self) {
@@ -579,7 +579,7 @@ impl Studio {
     /// The wheel moves the view and takes the selected row along at its edge.
     pub fn overlay_wheel(&mut self, up: f32) {
         let by = -(up * 3.).round() as i32;
-        let height = self.desk.height;
+        let height = self.windows.tall(self.desk.height);
         let (top, at, count, shown) = match (&mut self.desk.palette, &mut self.desk.editor) {
             (Some(p), _) => (&mut p.top, &mut p.at, p.rows.len(), palette_rows(height)),
             (_, Some(e)) if matches!(e.mode, Mode::Browse) => {
@@ -746,7 +746,12 @@ impl Studio {
         let searching = !e.query.trim().is_empty();
         e.at = same.filter(|_| !searching).unwrap_or(0);
         let count = e.rows.len();
-        follow(&mut e.top, e.at, editor_rows(self.desk.height), count);
+        follow(
+            &mut e.top,
+            e.at,
+            editor_rows(self.windows.tall(self.desk.height)),
+            count,
+        );
     }
     /// Keys while the page waits for one. True if the press was used up.
     pub(super) fn capture(&mut self, chord: Chord, repeat: bool) -> bool {
@@ -831,7 +836,7 @@ impl Studio {
         }
     }
     fn editor_step(&mut self, step: Step) -> Result<()> {
-        let shown = editor_rows(self.desk.height);
+        let shown = editor_rows(self.windows.tall(self.desk.height));
         let map = &self.desk.map;
         let Some(e) = &mut self.desk.editor else {
             return Ok(());

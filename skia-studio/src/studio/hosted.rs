@@ -89,6 +89,10 @@ impl Rack {
                     || k.of.status() == Status::Loading
             })
     }
+    /// Whether the page is open, which each window has for itself.
+    pub fn opened(&mut self) -> &mut bool {
+        &mut self.open
+    }
     /// Leave the sound pages as they were.
     pub fn close(&mut self) {
         self.open = false;
@@ -827,7 +831,7 @@ impl Studio {
             return Ok(());
         }
         let place = plugins::Place {
-            at: p.window,
+            at: self.window_corner(p.window),
             scale: p.scale.map(|s| f64::from(s) / 100.),
         };
         let name = p.name();

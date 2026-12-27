@@ -126,6 +126,8 @@ pub struct Settings {
     /// Lowest C of the piano panel, by octave, and how many octaves it shows.
     pub low: u8,
     pub octaves: u8,
+    /// The windows of the program, see `displays.rs`.
+    pub(super) windows: displays::Store,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -151,6 +153,7 @@ impl Default for Settings {
             looping: true,
             low: 3,
             octaves: 4,
+            windows: Default::default(),
             other: Map::new(),
         }
     }
@@ -166,6 +169,7 @@ impl Settings {
             && (1..=session::MAX_BARS).contains(&self.bars)
             && (1..=7).contains(&self.octaves)
             && self.low <= 9
+            && self.windows.valid()
     }
     /// Takes every entry that makes sense and leaves the others at what they
     /// are by default. The second value counts those.
@@ -439,6 +443,9 @@ impl Studio {
             ),
             tool("Playing notes", "Octaves shown", s.octaves, false),
         ]
+        .into_iter()
+        .chain(self.display_tools())
+        .collect()
     }
     pub(super) fn settings_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let what = self.panel.tools.get(k).map(|t| (t.group, t.label.clone()));
@@ -465,6 +472,8 @@ impl Studio {
                 return self.rows_preset(rows);
             }
             (_, "Back to session") => self.prefs.page = false,
+            (_, "Profile") => return self.profile_step(d),
+            (_, "Fewer displays") => self.display_fold(),
             (_, "Autosave") => {
                 self.prefer(|s| s.autosave = turn(&AUTOSAVE, s.autosave, d));
                 self.panel.restart();

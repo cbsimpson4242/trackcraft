@@ -108,6 +108,7 @@ impl Studio {
         if self.library_active() {
             self.library_close()?;
         }
+        self.windows.asks(kind);
         self.layout.now_mut().dock = self.panel.dock;
         let first = kind == Kind::Edit && self.layout.sizes[Kind::Edit as usize].dock == 0.;
         self.layout.kind = kind;
@@ -154,6 +155,9 @@ impl Studio {
     }
     /// The divider above the lower panel, by keys.
     pub fn dock_step(&mut self, d: i32) -> Result<()> {
+        if self.pane_grow(d) {
+            return Ok(());
+        }
         ensure!(
             !self.layout.mixing(),
             "The mixer has the whole window. Another layout has panels"
@@ -201,6 +205,9 @@ impl Studio {
     /// Give the keys to the arrangement, or back to the panel below.
     pub fn switch_focus(&mut self) -> Result<()> {
         self.release()?;
+        if self.pane_next() {
+            return Ok(());
+        }
         if self.layout.mixing() {
             self.inspector.focus = !self.inspector.focus && self.layout.side_open();
         } else {

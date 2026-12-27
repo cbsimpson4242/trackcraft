@@ -154,6 +154,10 @@ pub(super) struct Library {
 }
 
 impl Library {
+    /// Whether it is on show and where it goes back to, for one window.
+    pub fn opened(&mut self) -> (&mut bool, &mut Option<crate::bridge::Tab>) {
+        (&mut self.open, &mut self.back)
+    }
     fn config(&self) -> Result<PathBuf> {
         if let Some(p) = &self.config {
             return Ok(p.clone());

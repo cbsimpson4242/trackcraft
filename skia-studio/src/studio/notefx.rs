@@ -43,7 +43,7 @@ const BANK: usize = 8;
 /// What the pages are looking at. Undo and track changes can shorten a chain,
 /// so every index is clamped where it is used.
 #[derive(Default)]
-pub(super) struct Editor {
+pub(in crate::studio) struct Editor {
     pub page: Option<Page>,
     device: usize,
     bank: usize,
