@@ -682,6 +682,8 @@ impl Studio {
     pub(super) fn open_output(&mut self, opening: audio::performance::Opening) -> Result<Playback> {
         let roll = audio::takes::Roll {
             mix: self.master_open()?,
+            click: self.control.click,
+            beat: self.phones.beat,
             ..Default::default()
         };
         let play = self.open_rolling(opening, roll);

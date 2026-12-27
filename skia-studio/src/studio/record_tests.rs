@@ -1270,3 +1270,316 @@ fn rounds_of_a_loop_over_a_tempo_change_are_takes_on_their_beats() -> Result<()>
     }
     Ok(())
 }
+
+/// Playback is made ahead of what is heard, so the metronome has to be there
+/// from the start: on the first beat, and never where it was turned away from.
+#[test]
+fn the_metronome_begins_with_the_first_beat_and_in_the_right_place() -> Result<()> {
+    use audio::phones::Beat;
+    for (beat, counting) in [
+        (Beat::Main, false),
+        (Beat::Cue, false),
+        (Beat::Main, true),
+        (Beat::Cue, true),
+    ] {
+        let mut r = Rig::new(vec![track("Voice", 480_000, |_| 0.)])?;
+        r.now.session.routing.master.blend = 0.;
+        r.phones.beat = beat;
+        r.toggle_click()?;
+        if counting {
+            r.arm(&[0])?;
+            r.recorder_set(|s| s.count_in = 1);
+            r.toggle_record()?;
+        } else {
+            r.start_playing()?;
+        }
+        r.until(BEAT + 2_048)?;
+        let loud = |at: u64| r.heard[at as usize..][..500].iter().any(|x| x.abs() > 0.1);
+        let main = beat == Beat::Main;
+        assert!(loud(0) == main && loud(BEAT) == main, "{beat:?} {counting}");
+        assert!(
+            main || r.heard.iter().all(|x| *x == 0.),
+            "{beat:?} {counting}"
+        );
+    }
+    Ok(())
+}
+/// Hits at every quarter for two seconds.
+fn hits() -> Track {
+    track("Loop", 96_000, |n| {
+        let x = (n % BEAT) as f32;
+        (x * 0.21).sin() * 0.5 * (-x / 1_500.).exp()
+    })
+}
+/// The frames at which something begins after a silence.
+fn onsets(x: &[f32], rest: usize) -> Vec<usize> {
+    let mut quiet = rest;
+    let mut out = vec![];
+    for (i, x) in x.iter().enumerate() {
+        if x.abs() < 1e-4 {
+            quiet += 1;
+            continue;
+        }
+        if quiet >= rest {
+            out.push(i);
+        }
+        quiet = 0;
+    }
+    out
+}
+/// From an empty song to the files that leave it: a tempo that rises into 6/8,
+/// a sampler, drum voices behind note effects and a modulator in tempo, scenes
+/// that follow each other, a deactivated track, comments and a crossfader that
+/// moves. A take goes across all of it, the program dies after a save, and what
+/// was in the file is exported on one thread and on eight.
+#[test]
+fn a_song_with_everything_is_recorded_saved_reopened_and_exported() -> Result<()> {
+    use audio::{
+        automation::{self, Owner, Param, Shape},
+        instruments::{factory, Kind as Voiced},
+        master::Side,
+        modulation::{Home, Kind as Mover, Modulator},
+    };
+    use session::{
+        follow::{Follow, Then},
+        notefx::{Chain, Device as Effect, Kind as Effector},
+        tempo::{parts, Meter, Point},
+    };
+    use std::fs;
+    let mut r = Rig::new(vec![track("Voice", 960_000, |_| 0.), keys(), hits()])?;
+    // Three bars of 4/4 that speed up, then 6/8.
+    let point = |beat, bpm: f64, ramp| Point {
+        at: parts(beat),
+        bpm: bpm.into(),
+        ramp,
+    };
+    let meter = |beat, over, under| Meter {
+        at: parts(beat),
+        over,
+        under,
+    };
+    r.now.session.retime(
+        &[
+            point(0., 96., false),
+            point(4., 96., true),
+            point(12., 140., false),
+        ],
+        &[meter(0., 4, 4), meter(12., 6, 8)],
+    )?;
+    let map = r.now.session.sections();
+    let at = |b: f64| session::tempo::frame(&map, b);
+
+    // The loop becomes a sampler with a zone for each hit.
+    (r.now.track, r.now.clip) = (2, 0);
+    r.slice_to_sampler(clip::Slices::Onsets)?;
+    let until = Instant::now() + Duration::from_secs(60);
+    while r.wave_active() {
+        assert!(Instant::now() < until, "{}", r.status);
+        std::thread::sleep(Duration::from_millis(2));
+        r.tick()?;
+    }
+    let seq = r.now.session.tracks[3].sequence()?;
+    let patch = seq.patch.as_ref().context("no patch")?;
+    assert_eq!((patch.kind, patch.zones.len()), (Voiced::Sampler, 4));
+
+    // Drum voices, repeated by an arpeggiator and moved by a wave in beats.
+    let mut seq = Sequence::new(96, 4);
+    seq.notes = (0..4)
+        .map(|k| session::Note {
+            tick: k * 1_920,
+            key: 36,
+            len: 900,
+            velocity: 100,
+            expression: Default::default(),
+            ops: Default::default(),
+        })
+        .collect();
+    let mut drums = factory(Voiced::Drums).swap_remove(0);
+    drums.dress(0, 3);
+    seq.play_with(drums);
+    let mut echo = Effect::new(Effector::Arpeggiator);
+    let rate = echo.kind.specs().iter().position(|s| s.name == "Rate");
+    let quarter = session::notefx::RATES.iter().position(|r| r.0 == 480);
+    echo.values[rate.context("no rate")?] = quarter.context("no quarter")? as i16;
+    seq.fx = Chain(vec![echo]);
+    let mut t = session::sequence::instrument_track("Drums".into(), seq, 0, vec![])?;
+    t.lane.volume = 0.8;
+    let mut wave = Modulator::new(Mover::Lfo, Home::Instrument);
+    let clock = wave.kind.specs().iter().position(|s| s.name == "Clock");
+    wave.params[clock.context("no clock")?] = 1.;
+    let id = t.lane.modulation.add(wave)?;
+    t.lane
+        .modulation
+        .connect(id, 0, Param::Pan, 0.4, String::new())?;
+    let s = &mut r.app.now.session;
+    s.tracks.push(t);
+    // One that is there and takes no part.
+    let mut off = hits();
+    off.lane.name = "Later".into();
+    off.lane.rest.track = true;
+    s.tracks.push(off);
+    s.conform()?;
+    let line = |b: f64, v| automation::Point::new(at(b), v, Shape::Linear);
+    automation::store(
+        s,
+        Owner::PROJECT,
+        &Param::Crossfade,
+        vec![line(2., 0.2), line(14., 0.8)],
+    )?;
+    s.tracks[3].lane.routing.side = Some(Side::A);
+    s.tracks[4].lane.routing.side = Some(Side::B);
+    s.tracks[0].lane.comment = "Sing closer".into();
+    s.tracks[4].lane.clips[0].comment = "Fill at the end".into();
+    // Two scenes, the first for a bar and then the other.
+    (r.now.track, r.now.clip) = (3, 0);
+    for j in 0..2 {
+        r.live.slot = j;
+        r.grid_command(launch::Key::Pin)?;
+        r.now
+            .session
+            .edit_slot(3, j, |c| c.set_cue(|q| q.looped = true))?;
+    }
+    let s = &mut r.app.now.session;
+    s.scenes_mut()[0].follow = Some(Follow {
+        then: Then::Next,
+        bars: 1,
+    });
+    s.check_whole()?;
+    r.app.arrange_refresh();
+
+    // Count one bar, and record a voice and keys over the ramp into 6/8.
+    r.arm(&[0, 1])?;
+    r.recorder_set(|s| s.count_in = 1);
+    r.cursor = at(4.);
+    r.toggle_record()?;
+    let bar = 4. * 60. * RATE as f64 / 96.;
+    let counting = r.play.as_ref().context("no playback")?.counting();
+    assert!((counting as f64 - bar).abs() <= 1., "{counting} for {bar}");
+    let mut want = vec![];
+    for (k, beat) in [5., 6.5, 9., 11.75, 12., 13.5, 15.].into_iter().enumerate() {
+        let key = 60 + k as u8;
+        r.until(at(beat) + 2_048)?;
+        r.key(at(beat), key, 90);
+        r.key(at(beat + 0.2), key, 0);
+        want.push((beat, key));
+    }
+    r.until(at(16.5))?;
+    let end = r.play.as_ref().context("no playback")?.performed();
+    r.finish()?;
+    assert_eq!(beats(&r, 1, &map), want);
+    let sang = r.plays(0, 0, at(17.));
+    let there = at(4.) + 300..end - 300;
+    assert!(there.clone().all(|n| sang[n as usize] == sung(n as i64)));
+
+    // Scenes follow each other on the bars of the map.
+    r.cursor = 0;
+    r.app.launch(None, Some(0))?;
+    r.until(at(4.) + 4_096)?;
+    assert_eq!(r.live.heard[3].slot, Some(1), "{:?}", r.live.heard);
+    r.pause()?;
+
+    // The metronome alone, on the lines of the map.
+    let song = r.now.session.clone();
+    r.now
+        .session
+        .tracks
+        .iter_mut()
+        .for_each(|t| t.lane.mute = true);
+    r.toggle_click()?;
+    r.cursor = 0;
+    r.heard.clear();
+    r.start_playing()?;
+    r.until(at(16.) + 4_800)?;
+    r.pause()?;
+    r.toggle_click()?;
+    let first = r.heard.iter().position(|x| *x != 0.).context("no click")?;
+    let clicks = onsets(&r.heard[first..], 3_000);
+    // Quarters of 4/4, then the eighths of 6/8.
+    let lines = (0..12)
+        .map(f64::from)
+        .chain((0..=8).map(|k| 12. + f64::from(k) / 2.));
+    for (n, line) in lines.enumerate() {
+        let is = clicks.get(n).copied().unwrap_or(0) as u64;
+        assert!(
+            is.abs_diff(at(line)) <= 2,
+            "click {n}: {is} for {}",
+            at(line)
+        );
+    }
+    r.app.now.session = song;
+
+    // Saved, and the program is gone.
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Everything.tcs");
+    r.app.file = Some(path.clone());
+    r.app.now.session.save(&path, false)?;
+    let was = r.app.now.session.clone();
+    drop(r);
+    let s = Session::open(&path)?;
+    assert!(s
+        .tracks
+        .iter()
+        .zip(&was.tracks)
+        .all(|(a, b)| a.lane == b.lane));
+    assert_eq!((s.points(), s.meters()), (was.points(), was.meters()));
+    assert!(s.routing == was.routing && s.globals == was.globals);
+    assert_eq!(s.scene(0).follow, was.scene(0).follow);
+    let again = dir.path().join("again.tcs");
+    s.save(&again, false)?;
+    assert!(fs::read(&path)? == fs::read(&again)?);
+
+    // The same files on any number of threads, and stems that are the mix.
+    let mut all = vec![];
+    for threads in [1, 8] {
+        audio::pool::FORCED.set(threads);
+        let to = dir.path().join(format!("on {threads}"));
+        fs::create_dir(&to)?;
+        audio::export(&s, &to.join("mix.wav"))?;
+        audio::export(&s, &to.join("all.stems"))?;
+        let mut files = vec![("mix.wav".to_string(), fs::read(to.join("mix.wav"))?)];
+        for f in fs::read_dir(to.join("all.stems"))? {
+            let f = f?;
+            let name = f.file_name().to_string_lossy().into_owned();
+            files.push((name, fs::read(f.path())?));
+        }
+        files[1..].sort();
+        all.push(files);
+    }
+    audio::pool::FORCED.set(0);
+    assert!(all[0].len() > 4 && all[0] == all[1]);
+    let to = dir.path().join("on 8");
+    let pcm = |p: &Path| -> Result<Vec<f32>> {
+        let t = session::import(p)?;
+        t.media.samples(0, t.media.frames)
+    };
+    let mix = pcm(&to.join("mix.wav"))?;
+    let mut sum = vec![0f32; mix.len()];
+    let mut drums = vec![];
+    for (name, _) in all[0][1..].iter().filter(|f| f.0.ends_with(".wav")) {
+        let x = pcm(&to.join("all.stems").join(name))?;
+        sum.iter_mut().zip(&x).for_each(|(a, b)| *a += b);
+        assert!(!name.contains("Later") || x.iter().all(|x| *x == 0.));
+        if name.contains("Drums") {
+            drums = x;
+        }
+    }
+    let worst = sum.iter().zip(&mix).map(|(a, b)| (a - b).abs());
+    let worst = worst.fold(0f32, f32::max);
+    assert!(
+        worst < 2e-5 && mix.iter().any(|x| x.abs() > 0.05),
+        "{worst}"
+    );
+    // The arpeggiator strikes on the quarters of the map.
+    let left: Vec<f32> = drums.iter().step_by(2).copied().collect();
+    for beat in [0., 1., 4., 5., 8., 9., 12., 13.] {
+        let from = at(beat) as usize;
+        let level = |a: usize, b: usize| left[a..b].iter().fold(0f32, |m, x| m.max(x.abs()));
+        let before = level(from.saturating_sub(200), from.max(1) - 1);
+        let after = level(from, from + 400);
+        assert!(
+            after > before * 2. && after > 1e-3,
+            "{beat}: {before} {after}"
+        );
+    }
+    Ok(())
+}

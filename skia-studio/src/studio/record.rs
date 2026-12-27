@@ -585,7 +585,13 @@ impl Studio {
     }
     fn tape_output(&mut self, s: &Session, at: u64, cycle: bool, roll: Roll) -> Result<Playback> {
         let mix = self.master_open()?;
-        let play = self.tape_rolling(s, at, cycle, Roll { mix, ..roll });
+        let roll = Roll {
+            mix,
+            click: self.control.click,
+            beat: self.phones.beat,
+            ..roll
+        };
+        let play = self.tape_rolling(s, at, cycle, roll);
         if play.is_err() {
             self.master_undo();
         }

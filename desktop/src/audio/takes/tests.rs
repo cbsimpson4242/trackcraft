@@ -310,7 +310,7 @@ fn tracks_buses_and_the_master_are_recorded_as_they_are_heard() -> Result<()> {
             taps,
             mix: None,
             notes: false,
-            phones: Default::default(),
+            ..Roll::default()
         };
         let (mut p, mut out) = Playback::simulated_roll(&s, 5_000, false, RATE, None, roll)?;
         let mut heard = vec![];

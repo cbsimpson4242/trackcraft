@@ -767,6 +767,9 @@ pub struct Roll {
     pub notes: bool,
     /// Where the cue is heard.
     pub phones: phones::Setup,
+    /// Whether the metronome is on from the first frame, and where it is heard.
+    pub click: bool,
+    pub beat: phones::Beat,
 }
 
 #[cfg(test)]

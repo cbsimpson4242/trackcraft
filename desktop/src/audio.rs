@@ -1299,6 +1299,8 @@ impl Playback {
             mut mix,
             notes,
             phones: setup,
+            click: beating,
+            beat,
         } = roll;
         let tenant = plugins::live::fresh();
         let on_stage = plugins::live::Stage::enter(tenant);
@@ -1344,6 +1346,8 @@ impl Playback {
         let snapshot = s.clone();
         let mut click = click::Click::new(s, cycle);
         let mut heard = phones::Phones::new(setup);
+        // What is told later is too late for all that is made beforehand.
+        (click.on, heard.beat) = (beating, beat);
         let worker = thread::spawn(move || -> Result<()> {
             let mut _media = Box::new(snapshot);
             let mut buf = [[0.; 2]; BLOCK];
