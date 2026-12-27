@@ -368,7 +368,7 @@ impl Device for Echoes {
                     aim[i] = frames(i, 1, 3 + i * 4, 4 + i * 4);
                     let [kind, cut, _] = tap(i);
                     let now = [p[kind], p[cut]];
-                    if self.tuned[i] != now && now[0] > 0. {
+                    if self.tuned[i] != now && choice(now[0]) > 0 {
                         self.tuned[i] = now;
                         let (kind, q) = (choice(now[0]).min(3) - 1, 0.9);
                         self.taps
@@ -389,7 +389,7 @@ impl Device for Echoes {
             self.held = f32::from(on(p[self.later + FREEZE]));
             self.turned = f32::from(on(p[self.later + REVERSE]));
             if self.kind == Kind::FourTap {
-                self.open = [0, 1, 2, 3].map(|i| f32::from(p[tap(i)[0]] > 0.));
+                self.open = [0, 1, 2, 3].map(|i| f32::from(choice(p[tap(i)[0]]) > 0));
             }
             self.fresh = false;
         }
@@ -445,7 +445,11 @@ impl Device for Echoes {
                 };
                 let pan = p.get(6 + t * 4, i);
                 let mut y = [0, 1].map(|ch| self.heads.read(&self.tape, t, sway, ch));
-                toward(&mut self.open[t], f32::from(p.to[tap(t)[0]] > 0.), 8.);
+                toward(
+                    &mut self.open[t],
+                    f32::from(choice(p.to[tap(t)[0]]) > 0),
+                    8.,
+                );
                 let open = self.open[t];
                 let filter = |cell: &mut Cell, y: &mut [f32; 2]| {
                     for (ch, y) in y.iter_mut().enumerate() {
