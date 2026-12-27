@@ -573,6 +573,10 @@ fn buses_have_the_same_pages_as_tracks() -> Result<()> {
     a.action(Action::Tab(Tab::Devices))?;
     draw(&mut a, 1440., 900.)?;
     assert_eq!(a.viewer.shown[0].module.kind, Kind::Gain);
+    // The list of devices takes some of the room for the cards.
+    let (x, y) = middle(find(&a, Device(Part::Scroll(1))));
+    a.press(x, y)?;
+    draw(&mut a, 1440., 900.)?;
     let open = find(&a, Device(Part::Open(0)));
     a.press(open.x + open.w / 2., open.y + 60.)?;
     assert_eq!(a.sound_place(), Place::Track(0));

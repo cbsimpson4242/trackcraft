@@ -713,7 +713,7 @@ impl Studio {
                 let chain = self.pad_chain_name(s.pad);
                 let on = chain.is_some();
                 out.push(tool(
-                    "Pad strip",
+                    "Pad chain",
                     "Chain",
                     chain.unwrap_or("Add".into()),
                     on,
