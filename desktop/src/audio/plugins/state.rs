@@ -62,7 +62,7 @@ impl State {
 }
 
 /// States that go behind the settings of a project file.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Store(Vec<Arc<[u8]>>);
 impl Store {
     /// Leaves the place of a long state where it was.

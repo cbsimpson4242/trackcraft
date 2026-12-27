@@ -293,6 +293,14 @@ impl Plugin {
     pub fn relocate(&mut self, path: PathBuf) {
         self.path = path;
     }
+    /// Leave out what only means something on this computer or in this project:
+    /// where the file is, what it listens to and where its window was. `file`
+    /// stands for it instead.
+    pub fn uproot(&mut self, file: PathBuf) {
+        self.path = file;
+        self.uid = Uid::default();
+        (self.key, self.window, self.held) = (None, None, false);
+    }
     /// Without its state, which is kept elsewhere.
     pub fn outline(&self) -> Self {
         Self {
@@ -627,6 +635,12 @@ fn kind(path: &Path) -> Option<&str> {
 pub fn trusted(path: &Path) -> bool {
     let mark = fs::canonicalize(path).map(|p| Mark::of(&p));
     matches!((mark, approvals()), (Ok(Ok(mark)), Ok(all)) if all.contains(&mark))
+}
+
+/// The files that were approved on this computer. They may have changed since.
+#[allow(dead_code)] // Classic has no library.
+pub fn approved_files() -> Result<Vec<PathBuf>> {
+    Ok(approvals()?.into_iter().map(|m| m.path).collect())
 }
 
 /// The shared object behind a plugin path, found without loading anything.
