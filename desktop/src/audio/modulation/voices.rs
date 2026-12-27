@@ -17,7 +17,7 @@ use super::{
 use crate::{
     audio::{
         automation::{Param, Place, Tone, TICK},
-        instruments::{self, Kind, Program, Spot, MAX_VOICES},
+        instruments::{self, Program, Spot, MAX_VOICES},
     },
     session::Lane,
 };
@@ -239,11 +239,7 @@ impl Guide {
         if seats.is_empty() && wholes.is_empty() {
             return None;
         }
-        let tables = |(_, spot, _): &(usize, Spot, f32)| match spot {
-            Spot::Value(i) => kind.layout().param(*i).id == "table",
-            _ => false,
-        };
-        if kind == Kind::Wavetable && seats.iter().any(tables) {
+        if instruments::chooses_tables(kind, seats.iter().map(|s| s.1)) {
             // A voice must not be the first to use one.
             instruments::warm();
         }

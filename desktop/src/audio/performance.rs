@@ -194,7 +194,13 @@ pub(super) fn moving(
     let t = &s.tracks[track];
     let collected = matches!(&t.lane.sequence, Some(s) if s.patch.is_some());
     let moving = if collected {
-        Moving::dials(automation::dials(s, track, mine))
+        let dials = automation::dials(s, track, mine);
+        let patch = t.lane.sequence.as_ref().and_then(|q| q.patch.as_ref());
+        if patch.is_some_and(|p| instruments::chooses_tables(p.kind, dials.iter().map(|d| d.1))) {
+            // Playing notes must not be the first to use one.
+            instruments::warm();
+        }
+        Moving::dials(dials)
     } else {
         Moving::new(automation::tone_lines(s, track, &mut mine))
     };

@@ -666,6 +666,11 @@ impl Program {
     }
 }
 
+/// Whether another wavetable is among what these places set.
+pub(super) fn chooses_tables(kind: Kind, mut spots: impl Iterator<Item = Spot>) -> bool {
+    let table = |i| kind.layout().param(i).id == "table";
+    kind == Kind::Wavetable && spots.any(|s| matches!(s, Spot::Value(i) if table(i)))
+}
 /// Make every wavetable, so that none has to be made while notes play.
 pub(super) fn warm() {
     (0..analog::WAVETABLES.len()).for_each(|i| {
