@@ -581,16 +581,10 @@ fn levels(
         d.circle(at.0, at.1, 3.5, TEXT);
     }
     let gr = s.levels[0].clamp(-24., 24.);
-    let middle = if s.module.kind == Kind::UpDown {
-        p.y(0.5)
-    } else {
-        p.t
-    };
-    let share = if s.module.kind == Kind::UpDown {
-        0.5
-    } else {
-        1.
-    };
+    // From the middle where a device can raise the level as well.
+    let both = s.module.kind == Kind::UpDown || gr > 0.;
+    let middle = if both { p.y(0.5) } else { p.t };
+    let share = if both { 0.5 } else { 1. };
     let far = (p.b - p.t) * share * gr.abs() / 24.;
     let top = if gr > 0. { middle - far } else { middle };
     d.rect(mx, top, mw, far.max(1.), 1., HOT);

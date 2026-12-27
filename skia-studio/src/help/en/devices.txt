@@ -307,6 +307,13 @@ Set the threshold and the ratio first, then the attack and release by ear. To du
 = Key
 = SC listen
 = Look-ahead
+= Band detect: Lets bass, middle and treble decide together how much to turn down. At zero the loudest one decides alone, so a bass drum can pull the whole mix down. At the top each of the three has a third of the say.
+= Low timing: Multiplies attack and release for the bass while Band detect is up. Slower bass stays steady, faster bass moves.
+= High timing: Multiplies attack and release for the treble while Band detect is up.
+= Ratio by: Chooses whether Ratio or Slope says how strongly the device works.
+= Slope: The share of the overshoot that is taken away. At 50% it is 2:1, at 100% the device is a limiter, and above that loud sounds come out quieter than soft ones. Below zero it makes loud sounds louder still.
+= Colour type: The kind of distortion that Colour adds. Tube adds even overtones, the others odd ones, each with a corner of its own.
+= Colour: Bends the sound a little after it was turned down. Zero leaves it clean.
 
 # device.Multiband
 see: device.CompPlus, device.Isolator, device.UpDown

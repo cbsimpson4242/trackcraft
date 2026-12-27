@@ -904,7 +904,9 @@ pub fn idle(m: &Module, n: usize) -> bool {
             }
         }
         Kind::Multiband => n == 5 && choice(p[1]) == 0 || n >= 27 && choice(p[1]) == 0,
-        Kind::CompPlus => n == 11 && choice(p[10]) == 0,
+        Kind::CompPlus => {
+            n == 11 && choice(p[10]) == 0 || n == 2 && choice(p[dynamics::RATIO_BY]) == 1
+        }
         Kind::UpDown => n == 12 && choice(p[11]) == 0,
         Kind::Expander => n == 10 && choice(p[9]) == 0,
         Kind::Resonator => n >= 8 && n.is_multiple_of(2) && choice(p[2]) == 2,

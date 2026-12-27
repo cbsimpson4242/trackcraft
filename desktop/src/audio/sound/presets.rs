@@ -111,6 +111,39 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Range", 18.),
                 ],
             ),
+            (
+                "Mix without pumping",
+                &[
+                    ("Threshold", -20.),
+                    ("Ratio", 2.),
+                    ("Attack", 25.),
+                    ("Release", 180.),
+                    ("Detector", 1.),
+                    ("Band detect", 0.8),
+                    ("Low timing", 1.6),
+                    ("High timing", 0.6),
+                ],
+            ),
+            (
+                "Turned inside out",
+                &[
+                    ("Threshold", -28.),
+                    ("Ratio by", 1.),
+                    ("Slope", 1.5),
+                    ("Attack", 1.),
+                    ("Mix", 0.6),
+                ],
+            ),
+            (
+                "Warm and close",
+                &[
+                    ("Threshold", -24.),
+                    ("Ratio", 3.),
+                    ("Character", 2.),
+                    ("Colour type", 1.),
+                    ("Colour", 0.45),
+                ],
+            ),
         ],
         Kind::Multiband => &[
             (

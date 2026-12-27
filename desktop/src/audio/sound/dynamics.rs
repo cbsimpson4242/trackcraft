@@ -2,8 +2,10 @@
 //! Compressor, two-way dynamics, expander, multiband compressor, de-esser and
 //! true-peak limiter.
 use super::{
+    colour::{bend, Block},
     conv::{dot, Bank},
     kit::{choice, on, sinc, Cell},
+    over::Over,
     *,
 };
 
@@ -44,7 +46,47 @@ pub(super) const COMP: &[Spec] = &[
     KEY,
     LISTEN,
     AHEAD,
+    // How far three bands decide together instead of the loudest one alone.
+    lin("Band detect", 0., 1., 0., Percent).later(),
+    log("Low timing", 0.25, 4., 1., Number).later(),
+    log("High timing", 0.25, 4., 1., Number).later(),
+    pick("Ratio by", &["Ratio", "Slope"], 0).later(),
+    // Share of what is over the threshold that is taken away. More than all
+    // of it, and less than nothing.
+    lin("Slope", -1., 2., 0.75, Percent).later(),
+    pick("Colour type", COLOURS, 0).later(),
+    lin("Colour", 0., 1., 0., Percent).later(),
 ];
+/// Places of those that came later.
+pub(super) const DETECT_BANDS: usize = 18;
+pub(super) const TIMING: usize = 19;
+pub(super) const RATIO_BY: usize = 21;
+pub(super) const SLOPE: usize = 22;
+pub(super) const COLOUR_TYPE: usize = 23;
+pub(super) const COLOUR: usize = 24;
+const COLOURS: &[&str] = &["Tape", "Tube", "Iron", "Edge"];
+/// The curves behind them, as the saturator has them.
+const BENDS: [usize; 4] = [2, 1, 4, 5];
+/// Crossovers of the detector's bands.
+const EDGES: [f64; 2] = [200., 2800.];
+/// Bands of the same loudness are heard as loud as their sum.
+const SHARE_DB: f32 = 4.7712;
+/// What the colour stage makes of a level at an amount.
+#[inline]
+fn coloured(kind: usize, x: f32, amount: f32) -> f32 {
+    let drive = amp(12. * amount);
+    let kind = BENDS[kind.min(3)];
+    // Quiet sound comes up by about as much as the loudest goes down.
+    bend(kind, x * drive) / drive.powf(0.7)
+}
+/// Share of the overshoot that is taken away.
+fn slope(p: &[f32]) -> f32 {
+    if choice(p[RATIO_BY]) == 1 {
+        p[SLOPE]
+    } else {
+        1. - 1. / p[2]
+    }
+}
 pub(super) const UPDOWN: &[Spec] = &[
     MIX,
     lin("Down thresh", -60., 0., -18., Db),
@@ -158,7 +200,7 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         Kind::TruePeak => FRAMES[choice(p[5]).min(3) + 1] + HALF,
         Kind::Multiband if choice(p[2]) == 1 => LINEAR,
         Kind::Multiband => 0,
-        _ => FRAMES[choice(p[p.len() - 1]).min(4)],
+        _ => FRAMES[choice(p[kind.first() - 1]).min(4)],
     }
 }
 
@@ -179,7 +221,7 @@ fn over(level: f32, threshold: f32, knee: f32) -> f32 {
 /// gain. The processors and the drawing both use this.
 pub fn gain(kind: Kind, p: &[f32], level: f32) -> f32 {
     match kind {
-        Kind::CompPlus => -(over(level, p[1], p[3]) * (1. - 1. / p[2])).min(p[9]),
+        Kind::CompPlus => -(over(level, p[1], p[3]) * slope(p)).clamp(-p[9], p[9]),
         Kind::UpDown => {
             let down = over(level, p[1], p[7]) * (1. - 1. / p[2]);
             // Boost below the threshold, and let go again under the floor.
@@ -288,8 +330,75 @@ impl Detector {
 
 // ------------------------------------------------- compressor and relatives
 
+/// Three bands of a key with a level and a gain each.
+#[derive(Default)]
+struct Several {
+    cuts: [Cell; 4],
+    detect: [[Detector; 2]; 3],
+    ride: [[Ride; 2]; 3],
+    rates: [Rates; 3],
+    level: [[f32; 2]; 3],
+}
+impl Several {
+    fn new() -> Self {
+        let mut s = Self::default();
+        let q = std::f64::consts::FRAC_1_SQRT_2;
+        for (i, c) in s.cuts.iter_mut().enumerate() {
+            c.plain(i % 2 == 1, EDGES[i / 2], q);
+        }
+        s
+    }
+    fn hear(&mut self, k: [f32; 2], window: Option<f32>, link: f32) {
+        for ch in 0..2 {
+            let x = k[ch] as f64;
+            let [low, above, below, high] = &mut self.cuts;
+            let middle = above.run(ch, x);
+            let parts = [low.run(ch, x), below.run(ch, middle), high.run(ch, x)];
+            for (b, x) in parts.into_iter().enumerate() {
+                self.level[b][ch] = self.detect[b][ch].level(x as f32, window) + SHARE_DB;
+            }
+        }
+        for level in &mut self.level {
+            let loudest = level[0].max(level[1]);
+            level.iter_mut().for_each(|l| *l += (loudest - *l) * link);
+        }
+    }
+    /// Gain of one side that all bands agree on.
+    fn gain(&mut self, now: &[f32], ch: usize, way: f32) -> f32 {
+        let mut sum = 0.;
+        for b in 0..3 {
+            let target = gain(Kind::CompPlus, now, self.level[b][ch]);
+            sum += self.ride[b][ch].to(target * way, &self.rates[b]) * way;
+        }
+        sum / 3.
+    }
+}
+/// A bend behind the gain, at twice the rate and without delay.
+struct Colour {
+    over: Over,
+    block: Block,
+    /// How much of it is heard, which follows the setting in twenty
+    /// milliseconds at the fastest. None before the start.
+    share: Option<f32>,
+}
+impl Colour {
+    /// The smallest amounts lead over from the sound as it is.
+    fn step(&mut self, amount: f32) -> f32 {
+        let want = (amount * 10.).min(1.);
+        let by = 1. / (0.02 * RATE);
+        let share = self.share.map_or(want, |s| s + (want - s).clamp(-by, by));
+        self.share = Some(share);
+        share
+    }
+}
+
 pub(super) struct Dynamics {
     kind: Kind,
+    several: Option<Box<Several>>,
+    colour: Option<Box<Colour>>,
+    /// Minus one while the device raises what is over the threshold.
+    way: f32,
+    gains: [f32; 2],
     ahead: Wait,
     cuts: [Cell; 2],
     detect: [Detector; 2],
@@ -307,8 +416,19 @@ pub(super) struct Dynamics {
 }
 impl Dynamics {
     pub fn new(kind: Kind, p: &[f32]) -> Self {
+        let more = kind == Kind::CompPlus;
         Self {
             kind,
+            several: more.then(|| Box::new(Several::new())),
+            colour: more.then(|| {
+                Box::new(Colour {
+                    over: Over::new(0, 1),
+                    block: Block::default(),
+                    share: None,
+                })
+            }),
+            way: 1.,
+            gains: [0.; 2],
             ahead: Wait::new(latency(kind, p)),
             cuts: Default::default(),
             detect: Default::default(),
@@ -345,6 +465,12 @@ impl Device for Dynamics {
             0
         };
         self.rates = Rates::new(character, p[time], p[release]);
+        if let Some(s) = &mut self.several {
+            // The middle keeps the times as they are set.
+            for (rates, by) in s.rates.iter_mut().zip([p[TIMING], 1., p[TIMING + 1]]) {
+                *rates = Rates::new(character, p[time] * by, p[release] * by);
+            }
+        }
         let cuts = [p[side + 3], p[side + 4]];
         if self.last[..2] != cuts {
             let q = std::f64::consts::FRAC_1_SQRT_2;
@@ -395,7 +521,14 @@ impl Device for Dynamics {
         self.cuts.iter_mut().for_each(Cell::rest);
         self.ahead.run(buf);
         // Parameters glide, so take them once for each frame.
-        let mut now = [0f32; 24];
+        let mut now = [0f32; 32];
+        let used = |n: usize| self.kind == Kind::CompPlus && p.from[n].max(q[n]) > 0.;
+        let banded = used(DETECT_BANDS);
+        let waits = |c: &Box<Colour>| c.share.is_some_and(|s| s > 0.);
+        let coloured_now = used(COLOUR) || self.colour.as_ref().is_some_and(waits);
+        if let Some(c) = self.colour.as_mut().filter(|_| !coloured_now) {
+            c.share = Some(0.);
+        }
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             for (n, v) in now.iter_mut().enumerate().take(q.len()) {
                 *v = p.get(n, i);
@@ -406,6 +539,22 @@ impl Device for Dynamics {
             self.auto = flush(self.auto + (auto - self.auto) * glide);
             self.listen = flush(self.listen + (listen - self.listen) * glide);
             let output = amp(level_at(i) + self.auto);
+            if self.kind == Kind::CompPlus {
+                let way = if slope(&now) < 0. { -1. } else { 1. };
+                if way != self.way {
+                    // The attack is the way away from no change at all.
+                    self.way = way;
+                    let several = self.several.iter_mut().flat_map(|s| s.ride.iter_mut());
+                    for r in several.flatten().chain(&mut self.ride) {
+                        (r.now, r.slow, r.stage) = (-r.now, -r.slow, -r.stage);
+                    }
+                }
+            }
+            if let Some(s) = self.several.as_mut().filter(|_| banded) {
+                s.hear(k, window, link);
+            }
+            let colour = self.colour.as_mut().filter(|_| coloured_now);
+            let share = colour.map_or(0., |c| c.step(now[COLOUR]));
             for ch in 0..2 {
                 level[ch] += (loudest - level[ch]) * link;
                 let mut target = gain(self.kind, &now, level[ch]);
@@ -426,16 +575,26 @@ impl Device for Dynamics {
                     let ride = &mut self.ride[ch];
                     ride.now = flush(ride.now + (target - ride.now) * rate);
                 } else {
-                    self.ride[ch].to(target, &self.rates);
+                    self.ride[ch].to(target * self.way, &self.rates);
                 }
-                let y = f[ch] * amp(self.ride[ch].now) * output;
+                let mut gain = self.ride[ch].now * self.way;
+                if let Some(s) = self.several.as_mut().filter(|_| banded) {
+                    let all = s.gain(&now, ch, self.way);
+                    gain += (all - gain) * now[DETECT_BANDS];
+                }
+                self.gains[ch] = gain;
+                let mut x = f[ch] * amp(gain);
+                if let Some(c) = self.colour.as_mut().filter(|_| coloured_now) {
+                    let (kind, amount) = (choice(q[COLOUR_TYPE]), now[COLOUR]);
+                    let bent = c.over.run(ch, x, &mut |v| coloured(kind, v, amount));
+                    let bent = c.block.run(ch, bent);
+                    x += (bent - x) * share;
+                }
+                let y = x * output;
                 f[ch] = y + (k[ch] - y) * self.listen;
             }
-            let deepest = if self.ride[0].now.abs() > self.ride[1].now.abs() {
-                self.ride[0].now
-            } else {
-                self.ride[1].now
-            };
+            let [a, b] = self.gains;
+            let deepest = if a.abs() > b.abs() { a } else { b };
             if deepest.abs() >= self.shown[0].abs() {
                 self.shown[0] = deepest;
             }
@@ -445,7 +604,7 @@ impl Device for Dynamics {
     fn show(&mut self, tap: &Tap) {
         tap.level(0, self.shown[0]);
         tap.level(1, self.shown[1]);
-        self.shown = [self.ride[0].now, self.shown[1] - 0.02];
+        self.shown = [self.gains[0], self.shown[1] - 0.02];
     }
 }
 
