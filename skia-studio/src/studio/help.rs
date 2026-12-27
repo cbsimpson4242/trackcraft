@@ -616,3 +616,10 @@ impl Studio {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "help/text_tests.rs"]
+mod text_tests;
+#[cfg(test)]
+#[path = "help/use_tests.rs"]
+mod use_tests;
