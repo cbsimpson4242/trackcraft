@@ -907,6 +907,113 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ("Half of the track", &[("Layer", 0.5)]),
             ("Behind the track", &[("Layer", 1.), ("Level", -12.)]),
         ],
+        Kind::Chorus => &[
+            (
+                "String machine",
+                &[
+                    ("Character", 1.),
+                    ("Rate", 0.5),
+                    ("Depth", 0.7),
+                    ("Mix", 0.6),
+                ],
+            ),
+            (
+                "Old pedal",
+                &[
+                    ("Character", 2.),
+                    ("Rate", 0.8),
+                    ("Depth", 0.6),
+                    ("Delay", 12.),
+                ],
+            ),
+            (
+                "Many players",
+                &[
+                    ("Character", 3.),
+                    ("Rate", 0.25),
+                    ("Depth", 0.8),
+                    ("Mix", 0.6),
+                ],
+            ),
+            (
+                "Ever higher",
+                &[("Sweep", 2.), ("Rate", 0.6), ("Depth", 0.6)],
+            ),
+        ],
+        Kind::Flanger => &[
+            (
+                "Two machines",
+                &[
+                    ("Character", 1.),
+                    ("Mix", 1.),
+                    ("Depth", 1.),
+                    ("Delay", 3.),
+                    ("Rate", 0.12),
+                    ("Feedback", 0.),
+                ],
+            ),
+            (
+                "Take-off",
+                &[
+                    ("Character", 2.),
+                    ("Rate", 0.08),
+                    ("Feedback", 0.8),
+                    ("Depth", 0.9),
+                ],
+            ),
+            (
+                "Falling forever",
+                &[
+                    ("Sweep", 3.),
+                    ("Rate", 0.1),
+                    ("Feedback", 0.6),
+                    ("Depth", 0.8),
+                ],
+            ),
+            (
+                "Standing comb",
+                &[
+                    ("Sweep", 1.),
+                    ("Position", -0.4),
+                    ("Feedback", 0.8),
+                    ("Stereo", 0.),
+                ],
+            ),
+        ],
+        Kind::Phaser => &[
+            (
+                "Soft keys",
+                &[("Character", 1.), ("Rate", 0.3), ("Depth", 0.7)],
+            ),
+            (
+                "Slow lamp",
+                &[
+                    ("Character", 2.),
+                    ("Rate", 1.2),
+                    ("Depth", 0.8),
+                    ("Stereo", 0.),
+                ],
+            ),
+            (
+                "Climbing",
+                &[
+                    ("Sweep", 2.),
+                    ("Rate", 0.12),
+                    ("Stages", 4.),
+                    ("Feedback", 0.5),
+                ],
+            ),
+            (
+                "Talking",
+                &[
+                    ("Sweep", 4.),
+                    ("Rate", 0.7),
+                    ("Depth", 0.9),
+                    ("Feedback", 0.6),
+                    ("Stereo", 0.2),
+                ],
+            ),
+        ],
         Kind::Blur => &[
             (
                 "Soft edges",

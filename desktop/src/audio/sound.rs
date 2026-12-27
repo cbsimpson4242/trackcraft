@@ -1810,7 +1810,7 @@ impl Proc {
                 }
             }
             Dsp::Plugin => {}
-            Dsp::Fx(fx) => fx.run(from, to, at, buf),
+            Dsp::Fx(fx) => fx.run(&Ramp { from, to, at }, buf, cue.keys().last),
             Dsp::Device(device) => {
                 device.run(&Ramp { from, to, at }, buf, &cue.behind(self.lag));
                 // The last of a tail must not slow down whatever follows.

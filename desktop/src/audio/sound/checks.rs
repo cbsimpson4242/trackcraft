@@ -20,6 +20,7 @@ mod place;
 mod quiet;
 mod space;
 mod spectral;
+mod swirl;
 mod tools;
 
 /// Every device added since the first rack.
@@ -29,6 +30,12 @@ pub(super) fn added() -> impl Iterator<Item = Kind> {
         .iter()
         .copied()
         .filter(|k| *k != Kind::Split)
+}
+/// The first effects that can do more than they once could.
+fn deeper() -> impl Iterator<Item = Kind> {
+    let all = Kind::ALL.into_iter();
+    all.filter(|k| *k as usize <= Kind::Transient as usize)
+        .filter(|k| k.specs().iter().any(|s| s.later))
 }
 /// Print a figure for the report: `cargo test -- --nocapture`.
 macro_rules! measure {
@@ -170,7 +177,7 @@ fn added_devices_describe_themselves() {
 #[test]
 fn added_devices_do_not_depend_on_block_size() {
     let x = noise(9000);
-    for kind in added() {
+    for kind in added().chain(deeper()) {
         let mut p = patch(vec![with(kind, &[])]);
         p.routes = vec![Route {
             source: Source::Lfo1,
@@ -202,7 +209,7 @@ fn added_devices_stay_finite_at_every_extreme() {
     x[1000] = f32::MAX;
     x[1001] = f32::NAN;
     x[1002] = f32::NEG_INFINITY;
-    for kind in added() {
+    for kind in added().chain(deeper()) {
         for _ in 0..if cfg!(debug_assertions) { 4 } else { 24 } {
             let m = random(kind, &mut dice);
             let mut p = patch(vec![m]);

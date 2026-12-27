@@ -362,6 +362,28 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
                 lines,
             }
         }
+        Kind::Chorus | Kind::Flanger | Kind::Phaser
+            if m.params[m.kind.first()..][..2] != [0.; 2] =>
+        {
+            // Rate, depth and stereo of each.
+            let (hz, depth, side) = match m.kind {
+                Kind::Chorus => (p[1], p[2], p[5] * 0.25),
+                Kind::Flanger => (p[1], p[2], p[5] * 0.5),
+                _ => (tempo(2, 1, 3), p[5], p[8] * 0.5),
+            };
+            // Endless notches always go all the way.
+            let endless = fx::swirl::endless(choice(p[m.kind.first() + 1]));
+            let depth = if endless && m.kind != Kind::Chorus {
+                1.
+            } else {
+                depth
+            };
+            let all = fx::swirl::movement(m.kind, p, side).into_iter();
+            Picture::Wave {
+                curves: all.map(|c| line(n, 0., 2., |t| depth * c.at(t))).collect(),
+                seconds: 2. / hz.max(0.01),
+            }
+        }
         Kind::Chorus => motion(p[1], &|t, s| p[2] * turn(t + s as f32 * p[5] * 0.25)),
         Kind::Flanger => motion(p[1], &|t, s| p[2] * turn(t + s as f32 * p[5] * 0.5)),
         Kind::Phaser => motion(tempo(2, 1, 3), &|t, s| {

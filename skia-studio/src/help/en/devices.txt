@@ -138,6 +138,9 @@ Adds up to four slightly delayed copies whose pitch wavers. One voice then sound
 = Delay: Distance of the copies from the original. Short is close and hollow, long is loose.
 = Voices: Number of copies. A value between two numbers fades the last one in.
 = Stereo: How differently the copies move on the two sides.
+= Character: Modern is clear, with up to four voices. Ensemble has three voices close by that tremble like a string machine. Vintage has one dull voice that moves against the other side. Drift has four voices that wander without a pattern, spread to both sides.
+= Sweep: Wave moves the voices up and down. Held lets them stand where Position says. Rising and Falling move them in one direction without end.
+= Position: Where the voices stand while Sweep is Held, between both ends of what Depth allows.
 
 # device.Flanger
 see: device.Phaser, device.Chorus, device.Comb
@@ -148,6 +151,9 @@ Mixes the sound with a copy that is only a few thousandths of a second late and 
 = Delay: Shortest distance of the copy. Shorter values put the notches higher.
 = Feedback: Sends the copy round again, which sharpens the effect. Below zero it turns the wave over and gives a hollow tone.
 = Stereo: Lets the right side sweep behind the left one, by a quarter turn at the most.
+= Character: Studio moves evenly around the delay. Through zero passes a second copy that stands still, so all comes together for a moment; raise Mix to the top for it. Jet reaches far and sends its feedback to the other side. Glass is short and bright, moves quickly up and slowly down, and keeps the bass out of its feedback.
+= Sweep: Wave moves the notches up and down. Held lets them stand where Position says. Rising and Falling move them in one direction without end. Depth does not matter then, and Mix at 50% makes them clearest.
+= Position: Where the notches stand while Sweep is Held, between both ends of what Depth allows.
 
 # device.Phaser
 see: device.Flanger, device.Tremolo
@@ -161,6 +167,9 @@ Turns the phase of the sound in several stages and mixes it with the original. T
 = Stages: Number of phase stages. Two stages make one notch. Odd numbers count as the even number next to them.
 = Feedback: Sharpens the notches. Below zero other frequencies are raised.
 = Stereo: Lets the right side move behind the left one.
+= Character: Even has as many equal stages as Stages says. Soft four has four stages near each other, moves in straight lines and rounds its feedback. Lamp has four stages far apart, brightens quickly and dims slowly. Deep twelve has twelve stages and the sharpest notches.
+= Sweep: Wave moves the notches up and down. Held lets them stand where Position says. Rising and Falling move them in one direction without end. Depth does not matter then, and Mix at 50% makes them clearest. Vowels turns the notches into the peaks of a voice that goes from oo over ah to ee; it sounds best with Mix at 50%.
+= Position: Where the notches stand while Sweep is Held, between both ends of what Depth allows.
 
 # device.Tremolo
 see: device.Phaser, modulator.Lfo

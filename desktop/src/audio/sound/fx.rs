@@ -7,6 +7,9 @@
 use super::*;
 use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
 
+mod deep;
+pub(super) mod swirl;
+
 /// Longest echo. Longer synced times are halved until they fit.
 const ECHO_SECONDS: usize = 4;
 const STAGES: usize = 12;
@@ -43,6 +46,7 @@ pub(super) fn division(beats: f32) -> f32 {
 
 const SYNC: Spec = lin("Sync", 0., 1., 0., Switch);
 const STEREO: Spec = lin("Stereo", 0., 1., 0.5, Percent);
+const POSITION: Spec = lin("Position", -1., 1., 0., Percent).later();
 const HALF: Spec = lin("Mix", 0., 1., 0.5, Percent);
 
 /// Positions are part of the file format. Mix always comes first.
@@ -57,6 +61,9 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                     lin("Delay", 5., 40., 15., Ms),
                     lin("Voices", 1., VOICES as f32, 3., Number),
                     lin("Stereo", 0., 1., 1., Percent),
+                    pick("Character", swirl::CHORUS, 0).later(),
+                    pick("Sweep", swirl::SWEEPS, 0).later(),
+                    POSITION,
                 ]
             }
         }
@@ -69,6 +76,9 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                     log("Delay", 0.1, 10., 1.5, Ms),
                     lin("Feedback", -0.95, 0.95, 0.5, Percent),
                     STEREO,
+                    pick("Character", swirl::FLANGER, 0).later(),
+                    pick("Sweep", swirl::SWEEPS, 0).later(),
+                    POSITION,
                 ]
             }
         }
@@ -84,6 +94,9 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                     lin("Stages", 2., STAGES as f32, 6., Number),
                     lin("Feedback", -0.95, 0.95, 0.3, Percent),
                     STEREO,
+                    pick("Character", swirl::PHASER, 0).later(),
+                    pick("Sweep", swirl::VOWELS, 0).later(),
+                    POSITION,
                 ]
             }
         }
@@ -289,6 +302,9 @@ impl Hilbert {
             late: 0.,
         }
     }
+    fn clear(&mut self) {
+        (self.state, self.late) = ([[[[0.; 2]; 2]; POLES]; 2], 0.);
+    }
     /// In-phase and quadrature versions of the input.
     fn run(&mut self, x: f32) -> [f32; 2] {
         let mut out = [x, self.late];
@@ -333,8 +349,20 @@ enum State {
     Transient([f32; 4]),
 }
 
+impl State {
+    /// Empty the lines of those that have a second form.
+    fn clear(&mut self) {
+        match self {
+            State::Chorus(line) | State::Flanger(line) => line.data.fill([0.; 2]),
+            State::Phaser(cells, last) => (*cells, *last) = ([[0.; STAGES]; 2], [0.; 2]),
+            _ => {}
+        }
+    }
+}
+
 pub(super) struct Fx {
     state: State,
+    deep: Option<deep::Deep>,
     /// Oscillator positions and increments, in cycles.
     phase: [f64; 2],
     step: [f64; 2],
@@ -386,6 +414,7 @@ impl Fx {
         };
         Some(Self {
             state,
+            deep: deep::Deep::new(kind),
             phase: [0.; 2],
             step: [0.; 2],
             lag: [0.; VOICES * 2],
@@ -395,6 +424,12 @@ impl Fx {
 
     /// Update everything that follows parameters `p` once per tick.
     pub fn tick(&mut self, p: &[f32], t: &Tick) {
+        if let Some(deep) = &mut self.deep {
+            if deep.tick(p, t) {
+                // Nothing of what was heard before it was left is left in it.
+                self.state.clear();
+            }
+        }
         let rate = RATE as f64;
         // Free-running oscillators are placed from the absolute frame after a
         // jump. Audio-rate carriers and pitch heads only on the first tick.
@@ -444,8 +479,25 @@ impl Fx {
 
     /// Process frames of the current tick from frame `at` within it. The rack
     /// blends in the dry signal afterwards.
-    pub fn run(&mut self, from: &[f32], to: &[f32], at: usize, buf: &mut [f32]) {
+    pub fn run(&mut self, p: &Ramp, buf: &mut [f32], key: u8) {
+        let Some(deep) = self.deep.as_ref().filter(|d| d.busy()) else {
+            self.first(p.from, p.to, p.at, buf);
+            return;
+        };
+        let mut x = [0.; TICK * 2];
+        let x = &mut x[..buf.len()];
+        x.copy_from_slice(buf);
+        if deep.plain() {
+            self.first(p.from, p.to, p.at, buf);
+        }
+        if let Some(deep) = &mut self.deep {
+            deep.run(p, x, buf, key);
+        }
+    }
+    /// The first form of every effect.
+    fn first(&mut self, from: &[f32], to: &[f32], at: usize, buf: &mut [f32]) {
         let Self {
+            deep: _,
             state,
             phase,
             step,

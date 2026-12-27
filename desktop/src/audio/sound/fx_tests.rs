@@ -166,7 +166,8 @@ fn shifters_move_pitch_and_reject_the_other_sideband() {
 fn sweeps_modulate_and_spread_the_channels() {
     let x = sine(500., 0.5, 48000);
     for kind in [Kind::Chorus, Kind::Flanger, Kind::Phaser] {
-        let last = kind.specs().len() - 1;
+        // The last of its first settings.
+        let last = kind.first() - 1;
         let y = render(&patch(vec![with(kind, &[(last, 1.)])]), &x);
         assert!(y.chunks(2).any(|f| (f[0] - f[1]).abs() > 0.05), "{kind:?}");
         let y = render(&patch(vec![with(kind, &[(last, 0.)])]), &x);
