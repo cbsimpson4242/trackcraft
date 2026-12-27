@@ -985,6 +985,17 @@ fn addresses(l: &mut Lane, f: &mut dyn FnMut(&mut Param)) {
     let routes = l.modulation.list.iter_mut().flat_map(|m| &mut m.routes);
     routes.for_each(|r| f(&mut r.to));
 }
+/// Drop the curves of these parameters, in every place that has any.
+fn stills(l: &mut Lane, of: &dyn Fn(&Param) -> bool) {
+    l.curves.retain(|c| !of(&c.param));
+    let slots = l.slots.iter_mut().flatten().flatten();
+    for c in l.clips.iter_mut().chain(slots) {
+        c.curves.retain(|c| !of(&c.param));
+        for t in c.takes.iter_mut().flat_map(|t| &mut t.takes) {
+            t.lines.retain(|c| !of(&c.param));
+        }
+    }
+}
 /// The address of the setting that is called the same on another device in the
 /// same place, or none.
 fn same_setting(p: &Param, old: &Rack, new: &Rack) -> Option<Param> {
@@ -1256,6 +1267,14 @@ impl Session {
                     for m in &mut l.modulation.list {
                         m.routes.retain(|r| !is_on(&r.to, &there, what));
                     }
+                    stills(l, &|p| is_on(p, &there, what));
+                    mappings.retain(|m| match (&m.to, owner) {
+                        (Goal::Track(t, p), Owner::Track(_)) if *t == id && id != 0 => {
+                            !is_on(p, &there, what)
+                        }
+                        (Goal::Bus(b, p), Owner::Bus(id)) if *b == id => !is_on(p, &there, what),
+                        _ => true,
+                    });
                 }
                 Ok(())
             })?;

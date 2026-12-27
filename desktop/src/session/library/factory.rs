@@ -178,6 +178,19 @@ impl Thing {
             Self::Module(_, None) | Self::Instrument(_, None) | Self::Notes(_) | Self::Modulator(_)
         )
     }
+    /// What a plain device is. Of the others their content knows.
+    pub fn kind(self) -> Kind {
+        match self {
+            Self::Module(..) => Kind::Device,
+            Self::Instrument(instruments::Kind::Drums, _) => Kind::Kit,
+            Self::Instrument(..) => Kind::Instrument,
+            Self::Drum(_) => Kind::Drum,
+            Self::Notes(_) => Kind::Notes,
+            Self::Patch(_) => Kind::Patch,
+            Self::Modulator(_) => Kind::Modulator,
+            Self::Row(_) | Self::NoteRow(_) => Kind::Chain,
+        }
+    }
     fn name(self) -> String {
         match self {
             Self::Module(kind, None) => catalog::title(kind).into(),

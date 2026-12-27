@@ -316,6 +316,8 @@ impl Read {
                 self.facts.beats = b.count;
             }
         }
+        // A chord can look like a note that nobody played, though never clearly.
+        let pitch = pitch.filter(|_| tuned);
         if let (true, 0., Some(p)) = (self.about.key.is_empty(), self.about.tempo, pitch) {
             self.about.key = letter(p.key);
         }

@@ -215,6 +215,18 @@ impl ClipSound {
 }
 
 impl TrackSound {
+    /// An empty track with these devices, for notes if one of them needs some.
+    pub fn with(name: &str, rack: Rack) -> Self {
+        Self {
+            lane: Lane {
+                name: name.into(),
+                ..rack::blank()
+            },
+            keys: rack.wants_notes(),
+            rack,
+            buses: vec![],
+        }
+    }
     pub fn of(s: &Session, track: usize) -> Result<Self> {
         let t = s.tracks.get(track).context("Select a track first")?;
         let mut rack = s.rack(Owner::Track(track), Which::All)?;

@@ -16,6 +16,10 @@ pub struct Filter {
     pub text: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub what: Vec<What>,
+    /// Only what can go in one certain place, whether it is a device as it
+    /// comes or a preset. No column shows this.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fits: Vec<preset::Kind>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub category: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -95,7 +99,7 @@ impl Facet {
         }
     }
 }
-pub const FAVOURITES: &str = "Favourites";
+pub const FAVOURITES: &str = "Favorites";
 pub const RECENT: &str = "Recently used";
 /// Tempos to choose from, in beats a minute.
 pub const TEMPOS: [(&str, f32, f32); 7] = [
@@ -329,7 +333,9 @@ impl<'a> Sieve<'a> {
         }
     }
     fn says(&self, i: &Item) -> bool {
-        self.words.iter().all(|w| i.text.contains(w.as_str()))
+        let fits = &self.of.fits;
+        let fit = fits.is_empty() || i.sort().is_some_and(|k| fits.contains(&k));
+        fit && self.words.iter().all(|w| i.text.contains(w.as_str()))
     }
     fn passes(&self, of: Facet, i: &Item) -> bool {
         let any = |all: &[String], x: &str| {
@@ -379,6 +385,15 @@ impl<'a> Sieve<'a> {
     }
 }
 impl Item {
+    /// The sort of preset that it would be.
+    pub fn sort(&self) -> Option<preset::Kind> {
+        match (&self.what, &self.origin) {
+            (What::Preset(kind), _) => Some(*kind),
+            (What::Device, Origin::Factory(thing)) => Some(thing.kind()),
+            (What::Plugin, _) => Some(preset::Kind::Plugin),
+            _ => None,
+        }
+    }
     /// Which part of the library it is in, for the column of places.
     pub fn place(&self) -> &str {
         match &self.origin {
