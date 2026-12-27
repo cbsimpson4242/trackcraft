@@ -623,6 +623,12 @@ pub mod memory {
         received: Vec<(Instant, Vec<u8>)>,
         /// Counts how often it was plugged in. Old cables stay dead.
         plugged: usize,
+        /// Whoever reads has come back for more since the last bytes, and found
+        /// none. By then it is done with them.
+        done: bool,
+        /// How long a reader is kept after it has taken bytes, as on a machine
+        /// that is busy with other things.
+        slow: Duration,
     }
     /// The far ends of all cables.
     #[derive(Clone, Default)]
@@ -638,13 +644,18 @@ pub mod memory {
     }
     impl Read for End {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            self.with(|d| {
+            let (n, slow) = self.with(|d| {
                 let n = buf.len().min(d.sent.len());
                 for (to, from) in buf.iter_mut().zip(d.sent.drain(..n)) {
                     *to = from;
                 }
-                n
-            })
+                d.done |= n == 0;
+                (n, d.slow)
+            })?;
+            if n > 0 && !slow.is_zero() {
+                std::thread::sleep(slow);
+            }
+            Ok(n)
         }
     }
     impl Write for End {
@@ -669,11 +680,17 @@ pub mod memory {
         }
         pub fn send(&self, id: &str, bytes: &[u8]) {
             let mut all = self.0.lock().unwrap();
-            all.get_mut(id).unwrap().sent.extend(bytes);
+            let d = all.get_mut(id).unwrap();
+            d.sent.extend(bytes);
+            d.done = false;
         }
-        /// Bytes from the device that nobody has read yet.
-        pub fn pending(&self, id: &str) -> usize {
-            self.0.lock().unwrap()[id].sent.len()
+        /// Whether whoever reads has taken every byte and handed on what they
+        /// mean. A cable that nobody reads is never done.
+        pub fn done(&self, id: &str) -> bool {
+            self.0.lock().unwrap()[id].done
+        }
+        pub fn slow(&self, id: &str, by: Duration) {
+            self.0.lock().unwrap().get_mut(id).unwrap().slow = by;
         }
         /// Every byte the device has been sent since the last call.
         pub fn take(&self, id: &str) -> Vec<u8> {

@@ -67,12 +67,12 @@ impl Rig {
     fn send_from(&mut self, id: &str, bytes: &[u8]) -> Result<()> {
         self.desk.send(id, bytes);
         // The input thread looks every two milliseconds, or later on a machine
-        // that is busy with other things.
+        // that is busy with other things. That the bytes are gone is not enough:
+        // it may not have handed them on yet.
         let began = Instant::now();
-        while self.desk.pending(id) > 0 && began.elapsed() < Duration::from_secs(2) {
-            std::thread::sleep(Duration::from_millis(2));
+        while !self.desk.done(id) && began.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(1));
         }
-        std::thread::sleep(Duration::from_millis(12));
         self.tick()
     }
     /// What the device was sent since the last time.
@@ -971,6 +971,27 @@ fn every_device_and_module_can_be_moved_by_a_learned_control() -> Result<()> {
         near(at(&r, 0, p), 1.);
     }
     assert!(r.now.session.tracks[0].lane.modular.valid());
+    Ok(())
+}
+
+/// A thread that is kept from its work between taking bytes and handing on what
+/// they mean makes them late, and nothing gets lost.
+#[test]
+fn an_input_thread_that_is_held_up_loses_nothing() -> Result<()> {
+    let mut r = Rig::new(racked(audio::sound::Kind::Saturator)?, &[("keys", "Keys")])?;
+    r.control.ports.setup_mut("keys").roles.surface = true;
+    r.tick()?;
+    let id = r.now.session.tracks[0].lane.sound.module(0).unwrap().id;
+    let param = remote::params(&r.now.session, 0, Place::Module(id))[0].clone();
+    r.learn(Owner::Track(0), param.clone(), 1)?;
+    r.send_from("keys", &[0xb0, 20, 60])?;
+    let spot = r.mapping_spots()[0].clone();
+    r.mapping_change(&spot, |m| m.takeover = Takeover::Jump);
+    r.desk.slow("keys", Duration::from_millis(40));
+    for (sent, want) in [(0, 0.), (127, 1.), (0, 0.)] {
+        r.send_from("keys", &[0xb0, 20, sent])?;
+        near(at(&r, 0, &param), want);
+    }
     Ok(())
 }
 
