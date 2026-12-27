@@ -1,0 +1,823 @@
+area: Patch modules
+order: 70
+
+# module.PoleMix
+see: module.Ladder, module.Slopes
+Mixes the four stages of a ladder in fifteen ways. The same resonance then shapes lows, highs, bands and notches.
+= Cutoff
+= Resonance
+= Drive
+= Mode: The kind of filter and its steepness.
+< Audio
+< Cutoff
+< Resonance
+> Audio
+
+# module.WarmLadder
+see: module.Ladder, module.SallenKey
+A ladder in which every stage gives way a little when it is loud. It is worked out at twice the rate, so the warmth stays free of false tones.
+= Cutoff
+= Resonance
+= Drive
+= Warmth: Adds soft even overtones after the filter.
+< Audio
+< Cutoff
+< Resonance
+> Audio
+
+# module.SallenKey
+see: module.WarmLadder, module.DriveSvf
+A filter with a rough edge. When resonance and drive are high, its amplifier clips and the sound screams.
+= Cutoff
+= Resonance
+= Drive
+= Model: What passes, and how steeply.
+= Clips: How the amplifier gives way: round, sharp, or on one side only.
+< Audio
+< Cutoff
+< Resonance
+> Audio
+
+# module.DriveSvf
+see: module.Svf, module.SallenKey
+The multi filter with states that saturate. Quiet sounds pass cleanly, loud ones growl. With full resonance it swings by itself.
+= Cutoff
+= Resonance
+= Drive
+< Audio
+< Cutoff
+< Resonance
+> Low
+> Band
+> High
+> Notch
+
+# module.Slopes
+see: module.OnePole, module.TwoBands
+A filter without character, for clean cuts. It has no resonance, and the steepest setting takes away nearly everything beyond the cutoff.
+= Cutoff
+= Mode: Whether the lows or the highs pass.
+= Slope: How steeply it cuts per octave.
+< Audio
+< Cutoff
+> Audio
+
+# module.PassGate
+see: module.Vca, module.Pluck
+Opens like a lamp behind a sensor: quick to light up, slow to go dark, and duller as it closes. Short pulses sound like wood and skin.
+= Mode: Whether it acts on loudness and brightness together or on one of them.
+= Attack
+= Decay: How long it takes to go dark.
+= Colour: How dull it gets as it closes.
+< Audio
+< Level: Opens the gate. Unpatched, the played note does.
+> Audio
+> Light: How far it is open.
+
+# module.Nodes
+see: module.Peaks, module.LoopFilter
+A low-pass with three ringing peaks in its feedback path. They stand at whole multiples of the cutoff when spread out, so it sounds like an object of wood or metal.
+= Cutoff
+= Drive
+= Feedback: How strongly the peaks ring. Below zero they change places with the gaps.
+= Turn: Turns the peaks against each other, which moves the weight between them.
+= Spread: How far the peaks lie from the cutoff, upwards or downwards.
+= Layout: Whether the peaks stand at odd or at even multiples.
+< Audio
+< Cutoff
+< Spread: Is added to the spread.
+> Audio
+
+# module.Peaks
+see: module.Nodes, module.Vowel
+A gentle filter with three sharp peaks of its own. They move against the cutoff, which gives sounds between a filter sweep and a voice.
+= Cutoff
+= Resonance: Height and sharpness of the peaks.
+= Drive
+= Type: What lies under the peaks.
+= Bright: Moves the peaks up or down against the cutoff.
+= Peaks: Whether they slide together, pull apart, or do both.
+< Audio
+< Cutoff
+< Bright: Is added to the brightness.
+> Audio
+
+# module.LoopFilter
+see: module.Send, module.Nodes
+Sends the filtered sound through a second filter and back in. From the middle on it rings, near the ends it howls. Turn the level down before you explore it.
+= Cutoff
+= Drive
+= Feedback: Strength of the loop. Below zero the wave is turned over on its way.
+= Loop: Frequency of the filter inside the loop, which sets the pitch of the howl.
+= Nature: Kind of that filter: a gentle one, a narrow one, or one that folds.
+< Audio
+< Cutoff
+< Loop: Moves the loop frequency in octaves.
+> Audio
+
+# module.Quadrature
+see: module.FreqShift, module.Follower
+Makes two copies of a sound that differ by a quarter turn at every frequency. From them it works out how loud the sound is and where in its cycle it stands, without any delay.
+< Audio
+> Real: The first copy.
+> Imaginary: The copy a quarter turn later.
+> Size: The outline of the loudness.
+> Angle: The place in the cycle as a phase, which can read other waves.
+
+# module.Smear
+see: module.AllPass, module.Diffuser
+Delays the frequencies around the center more than others. A click turns into the chirp of a wet pan or a spring.
+= Centre: Where the delay is longest.
+= Stages: How long the chirp gets.
+= Sharpness: How narrow the delayed region is.
+= Mix
+< Audio
+< Centre
+> Audio
+
+# module.DiodeClip
+see: module.Shape, module.Character
+Works like the small circuit of a distortion pedal, step by step. It loses treble as it is driven harder, which keeps it from getting shrill.
+= Drive
+= Bias: Moves the wave off the middle, so one side clips first.
+= Cutoff: How much treble the circuit lets through.
+= Output
+= Mix
+< Audio
+< Drive
+< Bias
+> Audio
+
+# module.Halves
+see: module.Rectify, module.Knees
+Gives the parts of the wave above and below zero a gain each. Unequal gains add even overtones; a minus sign folds a half over.
+= Upper: Gain above zero.
+= Lower: Gain below zero.
+< Audio
+< Upper: Is added to the upper gain.
+< Lower: Is added to the lower gain.
+> Audio
+
+# module.Knees
+see: module.DrawnShape, module.Shape
+Treats the loud and the quiet parts of a wave apart. Round the peaks off, lift the small details, or sink them so that the noise goes.
+= Drive
+= Loud from: Level above which the wave counts as loud.
+= Loud: How strongly loud parts are rounded.
+= Quiet to: Level below which the wave counts as quiet.
+= Quiet: Above zero lifts quiet parts, below zero sinks them.
+= Loud skew: Gives more of the rounding to the upper or the lower half.
+= Quiet skew: Gives more of the lift to the upper or the lower half.
+= Mix
+< Audio
+< Drive
+> Audio
+
+# module.DrawnShape
+see: module.Shape, module.DrawnWave
+A distortion you draw: the level that comes in is on the bottom edge, the level that goes out is the height of the curve. A straight line changes nothing.
+= Drive: Level into the curve.
+= Below zero: Drawn uses the whole curve, Mirror uses it for both halves alike, Silent cuts the lower half away.
+= Smooth: Works at four times the rate, which removes false tones.
+= Mix
+= Points
+= # at
+= # level
+= # bend
+< Audio
+< Drive
+> Audio
+
+# module.Character
+see: module.DiodeClip, module.Fold
+Five kinds of distortion that all work with one knob. Try each at half way before you go further.
+= Colour: The kind of distortion, from round to broken.
+= Drive: How far it goes.
+= Smooth: Works at four times the rate, which removes false tones.
+= Output
+= Mix
+< Audio
+< Drive
+> Audio
+
+# module.LineIn
+see: module.LineOut, module.Send
+Writes a sound into a delay line. Any number of Line outs can read it at different distances, for rooms and patterns of echoes.
+= Number
+< Audio: What is written.
+> Audio: The same sound, passed on.
+
+# module.LineOut
+see: module.LineIn, module.LongDelay
+Reads what a Line in wrote some time ago. Lead it back into the Line in for a loop, with whatever you like in between.
+= Number
+= Clock
+= Time: How long ago, while the clock is free.
+= Length: How many beats ago, while the clock follows the tempo.
+= Moves: Glide bends the pitch when the time changes, Jump goes there at once.
+< Time
+> Audio: The delayed sound.
+
+# module.Recorder
+see: module.TakeOut, module.TableWrite
+Records inside the patch while a gate is open. Take outs of the same number play it. The recording is lost when the patch is prepared again.
+= Number
+= Mode: New take starts over each time, Go on adds behind the last one, Round writes in a circle.
+= Length: The longest take that there is room for.
+= Keep: How much of the old sound stays under the new one.
+< Audio: The sound to record.
+< Record: Records while this is open.
+< Clear: Throws the recording away.
+> Audio: The same sound, passed on.
+> Place: How far the recording has come.
+> Running: Open while it records.
+
+# module.TakeOut
+see: module.Recorder, module.Sample
+Plays what a recorder of the same number keeps, at the pitch of the note or wherever a phase points.
+= Number
+= Tune
+= Fine
+= Start: Where it begins.
+= End: Where it stops.
+= Loop: Repeats the part between start and end.
+= Runs: Forward or backward.
+= Level
+= Keys
+< Gate: Starts the recording each time it opens.
+< Pitch
+< Place: A phase that reads the recording directly. The gate and the pitch then do not count.
+< Level
+> Audio: The recorded take as it plays.
+> End
+
+# module.Chorus
+see: module.Swarm, module.ShortDelay, device.Chorus
+Adds copies that wander in pitch. Two voices are mild, the ensemble is thick, and Vibrato gives the copy alone.
+= Style: Number and movement of the copies.
+= Rate: Speed of the wandering.
+= Depth: How far the copies wander.
+= Spread: How differently the two sides move.
+= Mix: Balance of dry sound and copies. Vibrato does not use it.
+< Audio
+< Rate
+> Audio
+
+# module.Flanger
+see: module.Phaser, module.ShortDelay, device.Flanger
+Mixes the sound with a copy a few thousandths of a second away that keeps moving. Through zero lets the copy pass the original, for the sound of two tapes.
+= Style: How the copy is mixed in.
+= Rate: Speed of the sweep.
+= Time: Middle distance of the copy.
+= Depth: How far the sweep goes from there.
+= Feedback
+= Spread: How far the right side runs behind the left.
+= Mix
+< Audio
+< Sweep
+> Audio
+
+# module.Phaser
+see: module.AllPass, module.Flanger, device.Phaser
+Cuts moving notches into a sound. More stages mean more notches; feedback sharpens them.
+A slow rate with some feedback suits held chords. Set Mix to the middle, where the notches are deepest.
+= Style: Number of stages.
+= Rate: Speed of the sweep.
+= Centre: The middle of the sweep.
+= Depth: How far it goes from there.
+= Feedback
+= Spread: How far the right side runs behind the left.
+= Mix
+< Audio
+< Sweep
+> Audio
+
+# module.FreqShift
+see: module.Quadrature, module.Ring, device.FreqShift
+Moves all frequencies by the same number of hertz and gives the shift up and the shift down on two outputs. Small shifts drift, large ones turn a tone into metal.
+= Shift: How far, as a share of the range, up or down.
+= Range: Largest shift, or one cycle in a number of beats.
+= Length: That number of beats, while the range follows the tempo.
+= Feedback
+= Delay: Delay in the feedback path. With it the echoes climb or fall.
+= Sides: Turns the right side against the left.
+= Mix
+< Audio
+< Shift: Is added to the shift.
+< Phase: Turns the result directly, instead of or beside the shift.
+> Up: Shifted by the amount.
+> Down: Shifted the other way.
+
+# module.PitchShift
+see: module.FreqShift, module.TakeOut, device.PitchPlus
+Changes the pitch of any sound as it passes. Short grains suit speech and drums, long ones held notes.
+= Semitones: Distance to the new pitch, up or down.
+= Cents: Fine tuning on top of it.
+= Grain: Length of the pieces the sound is cut into.
+= Fade: How softly the pieces overlap.
+= Mix
+< Audio
+< Pitch: Moves the interval in octaves.
+< Grain: Moves the grain length in octaves.
+> Audio
+
+# module.TwoBands
+see: module.ThreeBands, module.Slopes
+Divides a sound into lows and highs for separate treatment. Added again unchanged, they are as loud at every frequency as before.
+= Split: Border between the two.
+< Audio
+< Split: Moves the border in octaves.
+> Low: What lies below the border.
+> High: What lies above the border.
+
+# module.ThreeBands
+see: module.TwoBands, device.BandSplit
+Divides a sound into three bands. If the borders cross, the lower one still counts as the lower.
+= Lower: Border between low and middle.
+= Upper: Border between middle and high.
+< Audio
+< Lower: Moves the lower border in octaves.
+< Upper: Moves the upper border in octaves.
+> Low: The bass, below the first crossover.
+> Middle: What lies between the borders.
+> High: The treble, above the second crossover.
+
+# module.ScanIn
+see: module.Select, module.Blend, module.ScanOut
+Moves through a row of sounds and fades from one to the next. A slow wave at Place makes a sound that is always on its way.
+= Inputs: How many of the inputs take part.
+= Place: Where in the row it stands.
+= Ends: Whether it stops at the last input or goes on to the first.
+= Law
+< In #
+< Place: Is added to the place in the row.
+> Audio
+
+# module.ScanOut
+see: module.Route, module.ScanIn
+Moves one sound through a row of outputs. Put a different effect behind each.
+A slow wave at Place lets the sound wander from one effect to the next.
+= Outputs: How many of the outputs take part.
+= Place: Where in the row it stands.
+= Ends: Whether it stops at the last output or goes on to the first.
+= Law
+< Audio
+< Place: Is added to the place in the row of outputs.
+> Out #
+
+# module.SideGains
+see: module.Pan, module.Split
+Sets the level of the two sides apart. Two slow waves here let a sound move freely between the speakers.
+= Left: Level of the left side.
+= Right: Level of the right side.
+< Audio
+< Left: Is added to the left gain, where 1 is full level.
+< Right: Is added to the right gain, where 1 is full level.
+> Audio
+
+# module.StackMix
+see: module.StackGate, module.VoiceInfo
+Works when each note is stacked from several copies. Every copy gets a level, a place and a switch, so a stack can be mixed like a small choir.
+= Level #: Loudness of this copy.
+= Pan #: Place of this copy between the speakers.
+= Copy #: On, Off, or Alone, which silences all copies not set to it.
+< Audio
+> Audio
+
+# module.StackGate
+see: module.StackMix, module.VoiceInfo
+Lets only some copies of a stack into a path. Put a filter behind it and only those copies are filtered.
+= Copy #: Whether this copy passes.
+< Audio
+< Only: Lets one copy through by its number, counted from 1. The switches then do not count.
+> Audio
+> Open: Open for the copies that pass.
+
+# module.Flatten
+see: module.VoiceInfo, module.Average
+Turns the signals of all voices into one, for modules that work for the whole patch. Newest takes the value of the last note.
+= Take: How the voices are brought together.
+< In
+> Out
+> Voices: How many voices are sounding.
+
+# module.OnSwitch
+see: module.Vca, module.Button
+Switches a path on and off with a short fade.
+Let a trigger flip it to change between two paths, or switch it by hand to compare a sound with and without a part.
+= Signal: Whether the sound passes.
+= Fade: Length of the fade.
+< Audio
+< Flip: Changes the switch over each time it opens.
+> Audio
+
+# module.DbValue
+see: module.Value, module.DbRange
+Gives a level as a factor, so you can set a gain input in decibels.
+Patch it to the gain of an amplifier, or multiply a signal by it.
+= Level: The level in decibels that is given on as a factor.
+> Out: The factor, which is 1 at zero decibels.
+
+# module.VeloGain
+see: module.Velocity, module.Vca
+Makes soft notes softer. Put it at the end of a voice, before the output.
+Do not use it together with a velocity cable to the level of the same voice, or soft notes get too soft.
+= Amount: How far the velocity decides the loudness.
+= Curve: Whether soft notes already count much or only hard ones.
+< Audio
+> Audio
+
+# module.Average
+see: module.Follower, module.Lag
+Gives the mean of a short stretch of its input. Of its power it is the loudness as an engineer measures it.
+= Time: Length of the stretch.
+= Of: Whether the plain values or the power is averaged.
+< In
+> Out
+
+# module.Bender
+see: module.SCurve, module.Power
+Bends a control signal, for example to let an envelope or a knob start slowly. The ends stay where they are.
+= Bend: Above zero rises early, below zero late.
+= Range: Whether the signal lies between 0 and 1 or on both sides of 0.
+< In
+< Bend
+> Out
+
+# module.SCurve
+see: module.Bender, module.Lerp
+Bends a control signal in two halves that mirror each other.
+Behind a slow wave it lets the movement rest at the ends or rush through the middle.
+= Bend: Above zero it is flat in the middle and steep at the ends, below zero the other way.
+= Range: Whether the signal lies between 0 and 1 or on both sides of 0.
+< In
+< Bend
+> Out
+
+# module.DbRange
+see: module.DbValue, module.Vca
+Makes an even fade out of a straight one. Put it between an envelope and the gain input of an amplifier.
+= From: Level when the input is 0.
+= To: Level when the input is 1.
+< In
+> Gain: The factor for the amplifier.
+
+# module.PeakHold
+see: module.Follower, module.TrackHold
+Keeps the highest value it has seen for a moment, then lets it sink. Good for slow meters and for envelopes from drums.
+= Hold: How long the value stays.
+= Release: How slowly it sinks after that.
+= Of: Whether it looks at the highest value or at the size without its sign.
+< In
+< Reset: Takes the present value at once.
+> Out
+
+# module.ShiftLine
+see: module.Hold, module.Turns
+A row of memories. Each trigger takes in a value and moves the older ones on. Voices that read different outputs play the same melody in canon.
+= Length: How many memories are in use.
+= Round: Adds the last value to the first, so a pattern goes round.
+< In
+< Trigger
+< Clear: Empties the row.
+> Out #
+
+# module.Polarity
+see: module.Bias, module.MapRange
+Changes between the two common ranges. A slow wave that swings to both sides becomes one that suits a level, or back.
+= To: The range that comes out.
+< In
+> Out
+
+# module.FixedPitch
+see: module.PitchIn, module.Constant
+Always the same note. Patch it to the pitch input of an oscillator for a drone or a drum.
+Added to nothing else it ignores the keys, so every note of the clip sounds at this pitch.
+= Key: The note that always sounds.
+= Cents: Fine tuning in hundredths of a semitone.
+> Pitch: That note in octaves from middle C.
+
+# module.NotePick
+see: module.Scale, module.KeysHeld
+Moves a pitch to the nearest note that is allowed. Allowed are the notes you switch on, or those that are held on the keyboard now. On its card you can choose to follow the key of the project.
+= Notes: Which notes count.
+= C, C#, D, D#, E, F, F#, G, G#, A, A#, B: Whether this note is allowed. It only counts while Notes is set to Chosen.
+< Pitch
+> Pitch: The nearest allowed note.
+> Changed: A short pulse when the note changes.
+
+# module.RatioSnap
+see: module.Scale, module.Ratio
+Tunes notes by pure ratios instead of equal steps. Chords near the root stand perfectly still; distant keys sound strange.
+= Root: The note the ratios count from.
+= Ratios: The set of ratios.
+< Pitch
+> Pitch: The tuned pitch.
+
+# module.PitchSum
+see: module.Transpose, module.Merge
+Brings several movements of pitch together: the note, a vibrato, a melody and an envelope. The scale of each input says how many semitones a value of 1 stands for.
+= In #: Semitones for a value of 1 at this input. Twelve is right for pitches.
+< In #
+> Pitch: All pitches added up, for one oscillator.
+
+# module.PitchFind
+see: module.PitchToHz, device.PitchFollower
+Listens to one voice and gives its pitch. Narrow the range to what is sung or played. It needs a clear tone without chords.
+= Lowest: Lowest pitch it looks for.
+= Highest: Highest pitch it looks for.
+= Quiet: Below this level it keeps the last pitch.
+< Audio: The voice or instrument to listen to, one note at a time.
+> Pitch: The pitch it heard last.
+> Found: Open while it is sure.
+
+# module.HzToPitch
+see: module.PitchToHz, module.PitchFind
+Turns a number of hertz into a pitch that oscillators understand.
+Use it for sounds that are given in hertz, such as a mains hum or a test tone.
+= 1.0 is: How many hertz a value of 1 stands for.
+= Sides: Moves the two sides apart by this many hertz, for a slow beat.
+< In: The frequency as a number.
+> Pitch: The pitch in octaves from middle C.
+
+# module.PitchToHz
+see: module.HzToPitch, module.Exponent
+Turns a pitch into a number of hertz, for maths with frequencies.
+With it you can add a fixed number of hertz to a note, which gives beats of the same speed on every key.
+= 1.0 is: How many hertz a value of 1 stands for.
+= Sides: Moves the two sides apart by this many hertz.
+< Pitch
+> Out: The frequency as a number.
+
+# module.PitchToDc
+see: module.DcToPitch, module.PitchToHz
+Gives a pitch as a steady level for a synthesizer that is played by voltage. It needs an audio output that passes such levels. Tune it with the trim.
+= Octaves: How many octaves full level stands for.
+= Root key: The key at which the level is zero.
+= Trim: Fine tuning against the synthesizer.
+< Pitch
+> Out: The level that the other synthesizer reads as a pitch.
+
+# module.DcToPitch
+see: module.PitchToDc, module.HzToPitch
+Reads a pitch from the level that such a synthesizer sends into an audio input.
+Set Octaves and Root key to what the other instrument uses, then play a scale and correct by ear.
+= Octaves: How many octaves full level stands for.
+= Root key: The key that zero stands for.
+= Smooth: Time to follow a change, which calms a noisy input.
+= Snap: Rounds the pitch to semitones.
+< In: The level as it comes from the audio input.
+> Pitch: The pitch in octaves from middle C.
+
+# module.Reciprocal
+see: module.Quotient, module.Negate
+Turns a number into its share of one: 2 becomes a half, a half becomes 2.
+A time turned over is a speed: a beat of half a second becomes two beats per second.
+< In
+> Out
+
+# module.SignOf
+see: module.Absolute, module.Multiply
+Takes a signal apart into its size and its direction. Bend the size and multiply both to get it back.
+< In
+> Size: The distance from zero.
+> Sign: 1 above zero, -1 below and 0 at zero.
+
+# module.Product
+see: module.Multiply, module.Merge
+Multiplies all signals that are patched. Free inputs do not count, and with none at all it gives zero.
+< In #
+> Out: All inputs multiplied with each other.
+
+# module.ExpBase
+see: module.LogBase, module.Exponent
+Raises 2, e or 10 to the power that comes in. With 2 it turns octaves into factors.
+Use it when a movement should feel even to the ear, since pitch and loudness grow by factors and not by sums.
+= Base: The number that is raised.
+< In
+> Out
+
+# module.LogBase
+see: module.ExpBase, module.Logarithm
+Asks to which power a base must be raised to give the input. The sign of the input does not count.
+= Base: The number whose power is looked for.
+< In
+> Out
+
+# module.ToDb
+see: module.FromDb, module.Readout
+Turns a level, where 1 is full, into decibels.
+Put it before a readout to see the level of an envelope or a follower in the unit that meters use.
+< In: The level as a factor, 1 for full.
+> Out: Decibels, zero at full level.
+
+# module.FromDb
+see: module.ToDb, module.DbValue
+Turns decibels into a level that an amplifier can use.
+Do the maths on levels in decibels, then use this as the last step before the amplifier.
+< In: The level in decibels.
+> Out: The level, 1 at zero decibels.
+
+# module.WholePower
+see: module.Power, module.Root
+Multiplies the input by itself. Even powers lose the sign. Below zero it divides instead.
+With a power of 2, an envelope starts more gently and falls more quickly at first.
+= Power: How often the signal is multiplied by itself.
+< In
+> Out
+
+# module.Root
+see: module.WholePower, module.Bender
+Undoes a power. A square root raises small values, which makes a quiet signal stand out.
+Behind an envelope it holds the level up for longer, before it falls away.
+= Degree: 2 is the square root, 3 the cube root.
+< In
+> Out
+
+# module.Button
+see: module.Macro, module.Latch
+A switch to press by hand. It can hold a gate open or give one pulse each time it is switched on.
+= Button: The switch itself.
+= Gives: A lasting gate or a single pulse.
+= Length: Length of that pulse.
+> Gate
+
+# module.ClockWait
+see: module.Clock, module.GateDelay
+Puts loose triggers on the beat. A trigger waits until the next pulse and then passes.
+Use it so that a key pressed a little early or late still starts a pattern on the beat.
+= Clock: Whether the pulses are patched in or come from the song.
+= Length: Distance of the song's pulses in beats.
+< Trigger: What has to wait.
+< Clock: What it waits for, while the clock is set to Patched.
+> Gate
+
+# module.GateRepeat
+see: module.Clock, module.Times
+Repeats a note for as long as it is held, beginning with the note itself.
+Patch Gate to an envelope for rolls and repeated chords. Phase can drive a drawn curve once for each repeat.
+= Clock
+= Rate: Repeats per second while the clock is free.
+= Length: Distance of the repeats in beats while the clock follows the tempo.
+= Width: Share of each repeat that the gate stays open.
+< Gate
+< Rate
+> Gate
+> Phase: Rises once through each repeat.
+
+# module.GateDelay
+see: module.GateLength, module.ClockWait
+Moves the start and the end of a gate, each by its own time. A longer second time makes notes ring on.
+= Open after: Delay of the start.
+= Close after: Delay of the end.
+< Gate
+> Gate
+
+# module.Turns
+see: module.Counter, module.ShiftLine
+Opens its outputs one after the other. Four envelopes on four outputs give each hit of a rhythm its own sound.
+= Outputs: How many outputs take part.
+= Order: The order in which they come.
+< Trigger: Moves on to the next output.
+< Reset: Closes all outputs and starts over.
+< Number: Moves the open output on by whole places.
+> Gate 1, Gate 2, Gate 3, Gate 4, Gate 5, Gate 6, Gate 7, Gate 8: Open while it is this output's turn.
+
+# module.Nand
+see: module.And, module.Not
+The reverse of And. It is open until both gates are.
+Use it to let a sound stop only at the moments when two patterns meet.
+< A
+< B
+> Gate
+
+# module.Nor
+see: module.Or, module.Not
+The reverse of Or. It fills the pauses of two rhythms.
+Patch it to a second sound that answers wherever the first two say nothing.
+< A
+< B
+> Gate
+
+# module.Xnor
+see: module.Xor, module.And
+The reverse of Xor. It is open when both gates are open and when both are closed.
+Two clocks of slightly different speed give a gate whose length swells and shrinks.
+< A
+< B
+> Gate
+
+# module.NoteGain
+see: module.Expression, module.VeloGain
+The level that a note carries by itself, from its drawn curve or from the way it ends.
+While it is in a patch, the program leaves this level to it, so multiply the level of the voice by it.
+> Gain: The factor, 1 for a note without a curve.
+
+# module.NoteIn
+see: module.NoteOut, module.Note
+Everything a note carries, on separate outputs. Lead them to Note out one by one and change what you want on the way.
+= Channel: Only notes of this channel open the gate.
+> Gate: Open while the key is down.
+> Pitch: Pitch of the note in octaves.
+> Velocity: How hard it was struck.
+> Channel: Number of its channel, counted from 1.
+> Pressure: How hard the key is pressed.
+> Timbre: How far the finger slides.
+> Gain: Level of the note.
+> Pan: Place of the note.
+
+# module.NoteOut
+see: module.NoteIn, module.ControlOut, page.notefx
+Plays notes instead of sound. In a patch that stands before the instrument it takes the place of the keyboard, for chords, echoes and patterns.
+= Velocity: Strength of the notes while nothing is patched to it.
+= Channel: Channel the notes are sent on.
+= Keys
+< Gate: Starts a note when it opens and ends it when it closes.
+< Pitch
+< Velocity: How hard the note is struck.
+< Channel: Sends each note on the channel of this number.
+< Pressure: Pressure during the note.
+< Timbre: Slide during the note.
+< Gain: Level of the note.
+< Pan: Place of the note.
+
+# module.ControlIn
+see: module.ControlOut, modulator.Midi, page.controllers
+A knob, wheel or pedal of a MIDI controller as a signal in the patch.
+Move the controller once to see it on the card, then patch it to any input. Smooth takes the steps out of it.
+= CC: Number of the controller.
+= Channel: MIDI channel it listens to.
+= Smooth
+= Range
+> Out
+
+# module.ControlOut
+see: module.ControlIn, module.NoteOut
+Sends a movement of the patch as a MIDI controller to the instrument behind it.
+Use it to let an LFO of the patch move a setting of a hosted plug-in or an instrument at a port.
+= CC: Number of the controller.
+= Channel: MIDI channel it is sent on.
+= Value: What is sent while nothing is patched.
+= Range: Whether it reads 0 to 1 or both sides of 0.
+< Value: The movement that is sent.
+
+# module.KeyGate
+see: module.KeysHeld, module.Button
+Uses one key as a switch, whichever note a voice is playing. A low key can start a sequence or open a filter.
+= Key: The key that counts.
+= Channel: Only this channel counts.
+> Gate: Open while the key is down.
+> Velocity: How hard it was struck last.
+
+# module.KeysHeld
+see: module.KeyGate, module.NotePick
+Knows the whole hand and not only the note of one voice. Let the lowest key drive a bass, or open something from the third key on.
+> Count: Number of keys that are down.
+> Any: Open while at least one key is down.
+> Lowest: Pitch of the lowest key. It stays when all keys are up.
+> Highest: Pitch of the highest key. It stays when all keys are up.
+
+# module.ValueOut
+see: modulator.Offered, module.Macro
+Offers a movement of the patch to the rest of the track. The modulator Patch value picks it up there. Name the module so you can find it.
+= Range: Whether the value lies on both sides of 0 or above it.
+< In
+> Out: The same signal, passed on.
+
+# module.TwinScope
+see: module.Scope, module.Spectrum
+Draws two signals into one picture, to see how they stand to each other. Both pass unchanged.
+= Time: Length of the wave shown from edge to edge.
+= Height: Value at the top of the picture.
+= Range: Whether both sides of zero or only the upper one is shown.
+= Voices: Draws the newest voice or all of them.
+< A
+< B
+> A: The first signal, unchanged.
+> B: The second signal, unchanged.
+
+# module.Spectrum
+see: module.TwinScope, device.Spectrum
+Shows which frequencies up to four sounds hold, each in its own color. They pass unchanged.
+= Floor: Lowest level in the picture, in decibels.
+= Tilt: Raises the treble in the picture by so many decibels per octave.
+< In #
+> Out #
+
+# module.Readout
+see: module.Meter, module.Scope
+Writes the value in a cable as a number, in the unit you choose. It helps to find out what a module really gives.
+= Unit: How the value is read.
+< In
+> Out: The same signal, unchanged.
+
+# module.Pad
+see: module.Macro, modulator.Pad
+A surface on the card with one point to drag. It gives two values at once.
+Patch the two outputs to a cutoff and a resonance, or to the levels of two sounds, and move both with one hand.
+= X: Place from left to right.
+= Y: Place from bottom to top.
+= Range
+= Smooth
+> X: Moves with the point, from left to right.
+> Y: Moves with the point, from bottom to top.

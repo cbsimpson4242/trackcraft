@@ -1,0 +1,135 @@
+area: Pages and panels
+order: 10
+
+# page.transport
+title: Transport
+see: page.arranger, page.recording, page.time, page.markers
+The bar under the row of projects. It starts, stops and records, and shows the position of the playhead, the tempo and the level of the master.
+<transport.play> plays from the playhead and pauses there. <transport.stop> stops and goes back to the start of the song. The [page.settings|settings page] says where the playhead goes in both cases. While the loop is on, playback repeats the marked time, or the whole song if no time is marked.
+- Click or drag on the ruler above the tracks to move the playhead. During playback the sound goes on from there.
+- The metronome is heard on the audio device only and never gets into an export.
+- “Tap tempo” sets the tempo under the playhead from the beats that you tap.
+! transport.play transport.stop transport.loop transport.click transport.tap
+
+# page.tabs
+title: Open projects
+see: page.project, page.files, page.library
+Every open project has a tab at the top of the window. One of them is on show and plays; the others keep their undo history, selection and view, but use no processor time.
+Click a tab to show its project, drag it to another place, or right-click it to close it. A project with unsaved changes asks before it closes. Shortcuts, copied clips and tracks, controllers and the library belong to the program, so you can copy in one project and paste in another.
+Up to 16 projects can be open. If the program ended without being closed, the next start offers the recovery copies of unsaved work.
+! project.next project.previous project.close project.reopen project.reopen-all project.move-* project.recent
+
+# page.files
+title: File list
+see: page.library, page.session, page.exchange
+Folders and files of the computer, shown in place of the Session page. Use it to open a project, to import audio or MIDI, or to choose a file that a device or a dialog has asked for.
+Click a folder to go into it, and a file to load it. A project opens in a tab of its own. Audio and MIDI files become new tracks. Move between the entries with <focus.next> and <focus.previous>, and take one with <focus.raise>. Files can also be dropped on the window from another program.
+! file.browse
+
+# page.session
+title: Session page
+see: page.files, page.export, page.engine, page.settings, page.project
+The first of the pages: opening, saving and exporting, the audio devices, and the way to everything that concerns the whole program.
+Choose the output device first, then the buffer. A small buffer reacts faster when you play notes; if you hear crackles or “Late blocks” counts up, choose a larger one. Monitoring lets you hear the input while it is recorded. Use headphones for it, or the microphone picks up its own sound.
+Saving writes the whole project into one file, with all of its audio. The version before stays beside it as a backup.
+! go.session go.engine
+! file.new file.save file.save-as file.save-copy file.open-backup file.rename-project
+
+# page.engine
+title: Engine page
+see: page.session, page.mixer
+How hard the processor works, and which tracks and buses that goes to. The load is the time that a block of sound takes, measured against the time that it lasts. Above 100 percent there are gaps in the sound.
+Click a track to select it, or a bus to open its page. To bring the load down, choose a larger buffer on the Session page, mix on more cores, switch devices off that you do not hear, or bounce a finished track to audio.
+A single long chain of devices cannot be shared between cores, so one heavy track sets a limit of its own.
+! engine.*
+
+# page.export
+title: Export page
+see: page.exchange, page.session, page.buses
+Writes the song to an audio file, or measures its loudness without writing one. <file.export> uses the same settings without opening the page.
+Choose the format, the sample rate and the bit depth, then the range: the whole song, the time of the selected clip, or from one place of the playhead to another. “Effect tail” keeps some seconds after the end, so that echoes and reverb can fade.
+With “Normalize” on, the file gets the target loudness, but never more level than the true peak ceiling allows. It is a plain change of level; nothing is compressed. After an export or analysis the results show the loudness, its range and the highest peak.
+- Files go to the folder Music/TrackCraft/Skia. A file that is there is never overwritten.
+- Stems are one file for every track, all of the same length, so that they line up in another program.
+- Dither belongs to 16-bit and 24-bit files. Use it once, at the very end.
+! file.export file.export-options
+
+# page.project
+title: Project page
+see: page.tabs, page.session, page.settings
+Notes about the piece, its files on disk, templates, and the ways back to an earlier state.
+“Collect and save” writes one file that holds everything the project uses and reads it back to check it. That is the file to give to somebody else or to put away. Plug-ins themselves cannot be collected; the page names those that the project needs.
+A template is a project to start new ones from, with its tracks, devices and routing. Snapshots are copies of unsaved work that the program makes by itself. Up to 24 are kept for each project, close together for the latest and further apart for older ones. Opening one never touches the project’s file.
+Undo reaches back up to 1000 steps, and the history lists them with their names.
+! project.page project.collect project.save-template project.templates project.versions project.snapshot
+! edit.undo edit.redo edit.history
+
+# page.settings
+title: Settings page
+see: panel.shortcuts, panel.piano, guide.help, page.project
+How the program looks, saves and behaves. These settings belong to the program and not to a project; they are the same in every tab and are kept when the program ends.
+The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the window. The high contrast theme has the clearest lines and text.
+Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file.
+! go.settings view.theme
+
+# page.exchange
+title: Import and export page
+see: page.export, page.files, page.library
+How imported files become tracks, and how the project gets into other programs.
+DAWproject is an open format that keeps tracks, clips, notes, levels and automation. The project folder holds the audio files and a readable description. Neither can carry everything, so “Results” lists what was kept, changed and left out. Read it before you delete the original.
+- Imports run in the background. A file that cannot be read says why, and the others go on.
+- Loops that carry their length in beats can follow the tempo of the song at once.
+- “Write notes” decides whether a MIDI file holds the notes as written, or as they are heard after effects, repeats and groove.
+- One import or export runs at a time. Undo takes an import back in one step.
+! file.exchange file.export-dawproject file.export-folder file.export-midi file.export-clips file.export-parts file.results file.cancel-exchange
+
+# page.library
+title: Library
+see: page.files, page.exchange, page.sampler
+Samples, MIDI files and projects from folders that you choose, with a search over their names. The files stay where they are; the library only remembers them.
+Add a folder, then type into the search field. Choose a file and press “Preview” to hear up to 30 seconds of it. The preview of a project leaves its plug-ins out. “Load” opens a project in a tab, and adds anything else as a track. Mark files that you use often as favorites.
+The library lists up to 50,000 files from up to 32 folders.
+! file.library library.close
+
+# page.time
+title: Time page
+see: page.key, page.markers, page.transport, page.settings
+Tempo and meter along the song, the key of the project, and four stored workspaces.
+A section begins at the playhead and lasts to the next one. Each has a tempo and a number of beats in a bar. Clips that follow the tempo change with it; all other audio keeps its speed and its place in time.
+A workspace keeps the audio devices, the layouts, snap, loop and the controller map. Store one for the studio and one for the road, and recall it while playback is stopped.
+! go.time
+
+# panel.palette
+title: Command palette
+see: panel.shortcuts, guide.keyboard, guide.help
+Finds and runs any action by its name. It also finds the controls of every page, tracks, markers and scenes, so it is the shortest way to something whose key or page you do not know.
+Type a few letters. The words may come in any order, and parts of words are enough. The latest choices come first while the field is empty. An action that cannot run now says why and stays in the list.
+<list.accept> runs the marked row, and <list.other> lowers a control instead of raising it. <help.focus> explains the marked row.
+Other lists look and work the same: tracks, markers, recent projects, templates, snapshots, keys and the undo history.
+! help.palette
+! list.up list.down list.page-up list.page-down list.first list.last list.accept list.other list.erase list.wipe list.close
+
+# panel.shortcuts
+title: Shortcuts page
+see: panel.palette, guide.keyboard, panel.text
+Every action with its keys, by category, and the place to change them. An action can have up to six keys. The same key can do different things on different pages, where only one of them can have the focus.
+Choose an action and press <list.accept>, then the new key. If the key is taken, the page says by what and lets you swap, take or leave it. <list.find-key> looks up what a key does. Keys that are changed work at once and are kept with the program’s settings.
+Typing in text fields and moving through lists have fixed keys, so that you can always get out of them.
+! help.shortcuts
+! list.left list.right list.focus-next list.focus-previous list.clear-key list.reset-key list.find-key
+
+# panel.text
+title: Text fields
+see: panel.inspector, page.tabs, panel.palette
+A line that asks for a name, a value or a place on disk. While it is open, letters and most keys belong to the text.
+The suggested text is marked: typing replaces it, and backspace edits it. A value that does not make sense is refused with an example, and nothing is changed until you accept. Where a number is asked for, a unit is understood, such as -6 dB, 20 ms or 5.2.1 for a place in the song.
+! text.*
+
+# panel.inspector
+title: Inspector
+see: page.arranger, page.clips, panel.track-head, panel.text
+The panel at the left of the arrangement and the mixer. It lists the properties of whatever is selected: notes, clips, a folder or tracks.
+With several things selected, a row says whether they agree. Raising or lowering a value moves all of them and keeps their differences. A value that you type makes them equal.
+Drag a value up or down, right-click to lower it, double-click to type it. Shift makes small steps. The wheel scrolls the list. The panel’s right edge sets its width.
+! view.inspector view.inspect view.side-*
+! inspector.*

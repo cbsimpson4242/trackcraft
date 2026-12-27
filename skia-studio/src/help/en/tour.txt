@@ -1,0 +1,61 @@
+area: Tour
+order: 90
+
+# tour.welcome
+title: Welcome to TrackCraft
+A short tour shows where things are, in eleven steps. Do what the card says, or go on with <help.tour-next>. Nothing in your project changes unless you do it yourself.
+You can leave at any time and start again from the Help page.
+
+# tour.transport
+title: Transport
+This bar plays and stops the song. Press <transport.play> to play and press it again to pause. <transport.stop> goes back to the start.
+In an empty project there is nothing to hear yet.
+
+# tour.arranger
+title: Arrangement
+This is the song: a row for every track, and time from left to right. Click the empty space below the ruler, or press <view.switch>, to give it the keys.
+The wheel zooms, and <view.fit> shows the whole song.
+
+# tour.track
+title: Add a track
+Click “New sequence” for a track with an instrument and an empty sequence, or press <focus.raise> while it has the focus.
+You can also drop an audio file on the window to get an audio track. Undo takes either back.
+
+# tour.piano
+title: Write notes
+These are the keys from low to high, with time to the right. Drag on the grid to draw a note, or move the note cursor with the arrows and press <notes.insert>.
+
+# tour.device
+title: Add a device
+Devices change the sound of a track. Click “Add or remove” to add one; “Family” and “Type” choose what it is.
+The Devices tab shows all devices of the track with their graphs.
+
+# tour.launcher
+title: Clip launcher
+Here clips are started by hand, scene by scene. A click on a full slot launches it on the next bar, and <launcher.launch> does the same.
+An empty slot takes the clip that is selected in the arrangement.
+
+# tour.mixer
+title: Mixer
+Every track has a strip with a fader. Drag one up or down, or use the arrows. A right click sets it to 0 dB.
+<view.arrange> goes back to the arrangement when you work on your own.
+
+# tour.recording
+title: Recording
+Choose what a track records on this page. Then <transport.record> starts and ends a recording, with or without a track that is armed.
+If nothing is connected, just go on.
+
+# tour.saving
+title: Saving
+Press <file.save> to save the project, with all of its audio in one file. The version before is kept as a backup.
+<file.export> writes the song as an audio file.
+
+# tour.palette
+title: Command palette
+Press <help.palette> and type what you want to do. It finds every action, control, track and marker, and shows the keys.
+Escape closes it again.
+
+# tour.help
+title: Help
+Point at anything and press <help.focus> to read about it. <help.manual> opens the manual, and <help.keys> all keys.
+That was the last step.

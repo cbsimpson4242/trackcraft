@@ -1,0 +1,475 @@
+area: Modulators
+order: 60
+
+# shared.modulator
+= Range: Bipolar moves a setting to both sides of where it stands, Unipolar only in the direction of the amount.
+= Clock: Whether the speed is given in hertz by Rate or in note values by Length.
+= Rate: Speed in cycles per second, while the clock runs in hertz.
+= Length: Length of one cycle in note values, while the clock runs in beats. It follows the tempo.
+= Phase: Where in its cycle it begins.
+= Width: Share of the cycle that a square stays up. The other shapes do not use it.
+= Start: With the song, the place in the song decides where the movement stands, so it sounds the same every time. With each note, every note has a movement of its own.
+= Smooth: Time it takes to follow a change. It takes the edge off jumps.
+= Attack: Time to rise from the bottom to the top.
+= Decay: Time to fall from the top to the held level.
+= Sustain: Level that is held while the key stays down.
+= Release: Time to fall to nothing after the key comes up.
+= Attack bend: Shape of the rise. Zero is a straight line; to either side it starts slowly or quickly.
+= Fall bend: Shape of the fall and the release.
+= Delay: Pause before anything happens.
+= Overlap: What a new note does while another key is still down: begin again from the present level, or leave the movement alone.
+= Rise: Time to go from off to on.
+= Fall: Time to go from on to off.
+= Direction: Order in which the steps come.
+
+# modulator.Lfo
+see: modulator.Drawn, modulator.Scan, modulator.Swung, page.modulation
+Repeats a shape over and over. Slow, it sweeps a filter or a pan; fast, it makes a tremble. It is the first choice for steady movement.
+Add it on the page of a device, then draw a route from it to a setting.
+= Shape: The wave it repeats. The two random shapes give a new value each cycle, in steps or gliding.
+= Clock
+= Rate
+= Length
+= Phase
+= Width
+= Range
+= Start
+= Fade in: Time until the movement has its full size, counted from the start or from the note.
+
+# modulator.Adsr
+see: modulator.Ahdsr, modulator.Path, modulator.After
+An envelope that every note starts. It rises, falls to a level, stays there while the key is down, and falls when it comes up. Give it to a cutoff for a plucked sound.
+= Attack
+= Decay
+= Sustain
+= Release
+= Attack bend
+= Fall bend
+= Delay
+= Overlap
+
+# modulator.Ahdsr
+see: modulator.Adsr, modulator.Stages
+The envelope with one more part: after the rise it stays at the top for a set time before it falls. Good for sounds that need a firm start.
+= Attack
+= Hold: Time it stays at the top before the decay.
+= Decay
+= Sustain
+= Release
+= Attack bend
+= Fall bend
+= Delay
+= Overlap
+
+# modulator.Stages
+see: modulator.Path, modulator.Adsr
+An envelope of up to eight stages. Each has a time, a level it goes to, and a bend. A stretch of stages can repeat, which turns it into a rhythm.
+= Stages: Number of stages in use.
+= Start level: Where the first stage begins.
+= Loop: Repeats the stages from Loop from to Loop to: never, while the key is down, or always.
+= Loop from: First stage of the loop.
+= Loop to: Last stage of the loop. After it comes the first one again.
+= Key up: Release falls to nothing when the key comes up. Play on lets the stages run to their end.
+= Release
+= Release bend: Shape of the release.
+= # Time: Time this stage takes.
+= # Level: Level this stage goes to.
+= # Bend: Shape of the way there.
+
+# modulator.Steps
+see: modulator.Sets, modulator.Count, panel.modulators
+A row of up to 64 levels that plays in time with the song. Use it for gates, stepped filters and melodies of a setting.
+Drag across the steps to draw them, or go from step to step with the keys.
+= Steps: Number of steps before the row repeats.
+= Length: Length of one step in note values.
+= Glide: Share of each step spent on the way from the last level.
+= Direction
+= Range
+= Start
+= Step #: Level of this step.
+
+# modulator.Random
+see: modulator.Hold, modulator.Lfo
+Draws a new value at a steady speed, or one for each note. The same place in the song always gives the same value, so a take can be repeated.
+= Clock
+= Rate
+= Length
+= Smooth: Share of each step spent on the way to the new value.
+= Range
+= Start
+= Seed: Chooses another row of random values.
+
+# modulator.Follower
+see: modulator.Signal, device.CompPlus, modulator.Compare
+Follows how loud something is: the device it belongs to, or another track. Let the bass drum push the pad down, or open a filter with the voice.
+= Listen to: Its own sound, or the track chosen beside it.
+= Attack: How fast it follows a rising level.
+= Release: How fast it follows a falling one.
+= Gain: Level before it is measured. Raise it for quiet sources until the movement uses its whole range.
+
+# modulator.Macro
+see: modulator.Global, modulator.Button, page.modulation
+One knob that moves many settings at once, each by its own amount. Name it after what it does and play it by hand, by a controller or by a curve.
+= Value: Position of the knob.
+= Range
+
+# modulator.Button
+see: modulator.Toggle, modulator.Macro
+A switch that moves many settings at once. Rise and fall soften the change.
+Assign it to several settings, then switch between two sounds with one click or one curve.
+= State: Whether it is on. A click changes it over.
+= Rise
+= Fall
+
+# modulator.Pad
+see: modulator.Blend, modulator.Macro
+A surface with two directions, each with routes of its own. Drag the point, or move it with the arrow keys.
+= Across: Position from left to right.
+= Up: Position from bottom to top.
+= Range
+> Across: Follows the point from left to right.
+> Up: Follows the point from bottom to top.
+
+# modulator.Velocity
+see: modulator.Pressure, modulator.Key, modulator.Reshape
+Gives each note a value from how hard it was struck, and keeps it until the note ends.
+Assign it to a filter cutoff as well as to the level, since hard notes are not only louder but also brighter.
+= Curve: Shape between touch and value. To one side soft notes count more, to the other less.
+
+# modulator.Key
+see: modulator.Pitches, modulator.Reshape
+Gives each note a value from its place on the keyboard. High notes can then be brighter or shorter than low ones.
+= Centre: The key that gives nothing.
+= Span: Distance from the center at which the value is full.
+
+# modulator.Pressure
+see: modulator.Timbre, modulator.Velocity, modulator.Vibrato
+Follows how hard a key is pressed after it was struck, for each note if the keyboard sends that.
+= Curve: Shape between pressure and value.
+= Smooth
+
+# modulator.Timbre
+see: modulator.Pressure, page.controllers
+Follows how far a finger slides along its key, for each note, on keyboards that send this. The middle gives nothing.
+= Smooth
+
+# modulator.Lift
+see: modulator.After, modulator.Velocity
+Gives a value from how fast a key came up, once it has.
+Assign it to the release time, so that the way a key is let go decides how the note ends. Few keyboards measure it.
+= Where unknown: Value while the key is down, and for keyboards that do not measure this.
+
+# modulator.Gate
+see: modulator.Toggle, modulator.Adsr
+On while a key is down and off when it comes up. The simplest envelope.
+Assign it to anything that should only happen while you play, such as the mix of an effect.
+= Rise
+= Fall
+
+# modulator.Midi
+see: page.controllers, modulator.Macro, modulator.Pressure
+Takes its value from a MIDI keyboard or controller: a numbered knob, the pitch wheel, or the pressure of the whole keyboard.
+= Source: What it listens to.
+= Number: Number of the controller. The other sources do not use it.
+= Channel: MIDI channel it listens to.
+= Value: The last value received. It can also be set by hand.
+= Smooth
+
+# modulator.Maths
+see: modulator.Mix, modulator.Select, modulator.Reshape
+Makes one movement from two others. Choose the two, then what to do with them.
+Multiplying a wave by an envelope lets the wave fade in with each note.
+= Operation: Add, multiply, take the lower or the higher, crossfade between them, round the sum to steps, or let the sum lag behind.
+= Blend: Share of the second one in the crossfade.
+= Steps: Number of steps that Quantise rounds to.
+= Time: How slowly the lag follows.
+< First: One of the two movements.
+< Second: The other movement, which the operation joins to the first.
+
+# modulator.Drawn
+see: modulator.Lfo, modulator.Path, modulator.Reshape
+Repeats a curve that you draw from up to 32 points. Click in the picture to add a point, drag to move it.
+= Points: Number of points in use.
+= Clock
+= Rate
+= Length
+= Phase
+= Range
+= Start: With the song, with each note from the beginning of the curve, or with each note from a random place.
+= Play: Repeat without end, stop at the end of the curve, or go forward and back.
+= Smooth
+= # Place: Where this point lies in the cycle. A point never lies ahead of the one before it.
+= # Level: Height of this point.
+= # Bend: Shape of the way to the next point.
+
+# modulator.Path
+see: modulator.Stages, modulator.Drawn
+The longest envelope: up to 24 segments with a time, a level and a bend each. A stretch of them can loop, also forward and back.
+= Segments: Number of segments in use.
+= Start level: Where the first segment begins.
+= Times: As written keeps the times in milliseconds. With the tempo takes them as written for 120 beats a minute and scales them with the song.
+= Time scale: Makes all segments longer or shorter together.
+= Loop: Repeats the segments between the two marks: never, while the key is down, or always.
+= Loop way: Always forward, or forward and back.
+= Loop from: First segment of the loop.
+= Loop to: Last segment of the loop.
+= Key up: Release falls to nothing when the key comes up. Play on lets the path run to its end.
+= Release
+= Release bend: Shape of the release.
+= Start: With each note, only with the first of several held notes, or with the song.
+= Range
+= # Time: Time this segment takes.
+= # Level: Level this segment goes to.
+= # Bend: Shape of the way there.
+
+# modulator.Scan
+see: modulator.Lfo, modulator.Drawn
+An LFO whose shape is not fixed. It holds eight sets of related shapes, and Position moves through one set without steps. Let another modulator move the position.
+= Set: The family of shapes.
+= Position: Place between the first and the last shape of the set.
+= Clock
+= Rate
+= Length
+= Phase
+= Range
+= Start
+= Smooth
+
+# modulator.Vibrato
+see: modulator.Lfo, modulator.Pressure
+The vibrato of a player: it waits a moment after each note begins and then grows. As a tremolo it moves only downwards, for the level.
+= Style: Vibrato moves to both sides, Tremolo only down.
+= Shape: The wave of the movement.
+= Clock
+= Rate
+= Length
+= Delay: Pause between the start of the note and the start of the movement.
+= Fade in: Time until the movement has grown to its depth.
+= Depth: Size of the movement.
+= By pressure: How much of the depth waits for pressure on the key.
+
+# modulator.Swung
+see: modulator.Lfo, page.groove
+An LFO that divides the beat like a shuffled rhythm: every second part of a pair comes late.
+= Shape: The wave it repeats.
+= Length
+= Repeats: Number of cycles in one length.
+= Swing: How late every second part comes.
+= Swung: Which notes are paired, sixteenths or eighths.
+= Swing of: Uses the swing set here, that of the track, or that of the song.
+= Phase
+= Width
+= Range
+= Start
+
+# modulator.After
+see: modulator.Lift, modulator.Adsr
+An envelope that begins when a key comes up. Use it for a click at the end of a note or a filter that opens as a note dies away.
+= Attack
+= Hold: Time it stays at the top.
+= Decay: Time to fall back to nothing.
+= Attack bend
+= Fall bend
+
+# modulator.Cue
+see: modulator.Follower, modulator.Adsr
+An envelope started by the notes of another track. It reacts to the notes, not to the sound, so it is exact even when that track is quiet.
+= Attack
+= Decay
+= Sustain
+= Release
+= Attack bend
+= Fall bend
+= Delay
+= By velocity: How much softer notes give a smaller envelope.
+
+# modulator.Ramp
+see: modulator.Path, modulator.Song
+Goes once from one end to the other over a set time, up to many bars. Use it for builds and slow changes. It can also repeat, and another modulator can start it.
+= Start: What sets it off: playback, each note, or the place in the song.
+= Count in: Whether its length is a time or a number of note values.
+= Time: How long it takes, when counted in time.
+= Length: The note value, when counted in beats.
+= Lengths: How many of those note values it takes.
+= Delay
+= Bend: Shape of the way.
+= Direction: Up goes from the bottom to the top, Down the other way.
+= Play: Stop at the end, or begin again.
+= Range
+< Trigger: Starts the ramp again whenever this rises.
+
+# modulator.Blend
+see: modulator.Pad, modulator.Select
+Holds four or eight values and mixes them by where a point stands. Each corner can also have routes of its own, so a move of the point crossfades between whole sounds.
+= Corners: Four or eight of them.
+= Layout: In a line uses Across alone. On a plane places the corners around a surface and uses both directions.
+= Across: Position from left to right.
+= Up: Position from bottom to top. A line does not use it.
+= Corner #: Value of this corner.
+> Blend: The mixed value of all corners.
+> Corner #: How near the point is to this corner, times its value.
+
+# modulator.Sets
+see: modulator.Steps, modulator.Blend
+Up to sixteen steps, each with routes of its own. While a step plays, its settings move by its amount and return when the next step comes.
+= Steps: Number of steps before it repeats.
+= Goes on: What moves to the next step: the song, the time since a note, each new note, or another modulator.
+= Length: Length of a step in note values, when it goes with the time.
+= Glide time: Time to pass from one step to the next.
+= Direction
+= Step #: Amount of this step.
+< Trigger: Goes to the next step whenever this rises, if Goes on is set to a modulator.
+> Step #: Follows this step alone.
+
+# modulator.Signal
+see: modulator.Follower, page.modulation
+Uses the wave of the sound itself, or of another track, as movement. Where a setting can follow that fast, this gives new tones; elsewhere it gives a rough tremble.
+= Listen to: Its own sound, or the track chosen beside it.
+= Gain: Level of the wave.
+= Filter: Puts a low-pass in front, so that only slow movement is left.
+= Cutoff: Where that low-pass begins.
+= Keeps: Both sides follows the wave, Its size turns its lower half upwards.
+
+# modulator.Pitches
+see: modulator.Key, modulator.Channel
+Gives each of the twelve note names an amount, whatever the octave. Each name also has an output of its own.
+= C, C#, D, D#, E, F, F#, G, G#, A, A#, B: Amount for notes of this name.
+= Smooth
+= Key up: Whether the value stays when the key comes up or returns to nothing.
+> Value: The amount of the note that plays.
+> C, C#, D, D#, E, F, F#, G, G#, A, A#, B: Follows only notes of this name.
+
+# modulator.Count
+see: modulator.Steps, modulator.Voice
+Goes one step on with every note. Repeated notes then differ from each other in a fixed pattern.
+= Steps: Number of steps before it repeats.
+= Values: Even spreads the steps from bottom to top. Drawn uses the levels below.
+= Notes each: How many notes a step lasts.
+= Direction
+= Range
+= Step #: Level of this step while the values are drawn.
+
+# modulator.Channel
+see: modulator.Pitches, page.controllers
+Gives notes an amount by the MIDI channel they came in on. Two players or two halves of a keyboard can then differ on one track.
+= Channel #: Amount for notes from this channel.
+= Smooth
+= Key up: Whether the value stays when the key comes up or returns to nothing.
+= Where unknown: Channel that is taken for notes without one, such as drawn notes.
+> Value: The amount of the channel that plays.
+> Channel #: Follows only notes from this channel.
+
+# modulator.Voice
+see: modulator.Count, modulator.Voicing
+Spreads the notes of a chord apart, for example over the stereo field. The first note gets one value, the next another.
+= Counts: By the place of a note in the chord, or by turns as notes come in.
+= Voices: How many different values there are before it repeats.
+= Spread: How the values lie: from the bottom up, to both sides, each half of the last, as fractions of one, or drawn below.
+= Voice #: Amount of this voice.
+> Value: The value of the voice that plays.
+> Voice #: Follows only this voice.
+
+# modulator.Reshape
+see: modulator.Maths, modulator.Drawn, modulator.Key
+Sends a value through a curve you draw: another modulator, the key or the velocity. It can turn a straight movement into steps, or raise only the loudest notes.
+= Points: Number of points in use.
+= Take in: What goes into the curve.
+= Reads: Whether the input is read from its lowest negative value on, or only from nothing upwards.
+= Range
+= # Place: Input at which this point lies.
+= # Level: Output at this point.
+= # Bend: Shape of the way to the next point.
+< Input: The modulator that goes into the curve.
+
+# modulator.Global
+see: modulator.Macro, page.modulation
+Reads one of eight knobs that belong to the project. Every track can follow the same knob, so one hand changes the whole song.
+= Knob: Which of the eight.
+= Range
+= Smooth
+
+# modulator.Song
+see: modulator.Ramp, page.launcher
+Knows where the song is. Its outputs follow the position, the bar, the beat and the tempo, and tell whether it plays and whether a fill is asked for.
+= Bars: Number of bars after which the output Bars begins again.
+= Tempo from: Tempo that gives the bottom value.
+= Tempo to: Tempo that gives the top value.
+= Range
+> Song: Rises from the beginning of the song to its end.
+> Bars: Rises over the number of bars set above.
+> Beat: Rises over each beat.
+> Tempo: Follows the tempo between the two limits.
+> Playing: On while the song plays.
+> Fill: On while fills are asked for.
+
+# modulator.Hold
+see: modulator.Random, modulator.Toggle
+Takes a value from another modulator, keeps it for a while and then takes the next. Slow movement becomes steps.
+= Sample: When it takes a new value: at a rate, with each note, or when the trigger rises.
+= Clock
+= Rate
+= Length
+= Smooth
+< Input: The movement it takes its values from.
+< Trigger: Takes a new value whenever this rises, if Sample is set to it.
+
+# modulator.Select
+see: modulator.Mix, modulator.Blend
+Passes on one of up to four modulators. Move the choice by hand or with yet another one.
+With an LFO as the choice, the movement itself changes from bar to bar.
+= Choice: Which of them is heard, from the first at the bottom to the last at the top.
+= Choices: How many of the four take part.
+= Between: Switch goes over at once, Fade mixes neighbors.
+= Smooth
+< First: The movement at the bottom of the choice.
+< Second: The movement that comes after the first one.
+< Third: The third one, if three or more take part.
+< Fourth: The fourth one, if all take part.
+
+# modulator.Mix
+see: modulator.Maths, modulator.Select
+Adds up to four modulators, each at a level of its own. A level below zero turns a movement upside down.
+= Level #: Level of this input.
+= Sum: Add gives the plain sum, Average divides it by the number of inputs so that it stays in range.
+< First: The movement for Level 1.
+< Second: The movement for Level 2.
+< Third: The movement for Level 3.
+< Fourth: The movement for Level 4.
+
+# modulator.Compare
+see: modulator.Toggle, modulator.Follower
+Turns on while another modulator is beyond a level and off when it returns. It makes a switch out of a movement.
+= Threshold: The level it compares with.
+= Gap: How far the input must return before it turns off, so it does not flutter.
+= On when: Above or below the threshold.
+= Rise
+= Fall
+< Input: The movement that is compared.
+
+# modulator.Toggle
+see: modulator.Compare, modulator.Button
+Turns on with one note and off with the next. With Every it waits for more of them in between.
+= Turn with: Notes, or the rise of another modulator.
+= Every: Number of notes or rises before it turns.
+= Begins: Its state at the start.
+= Rise
+= Fall
+< Trigger: Turns it whenever this rises, if Turn with is set to a modulator.
+
+# modulator.Voicing
+see: page.instruments, modulator.Voice
+Moves how the instrument handles its notes: the way it shares voices, its glide and its detune. These settings have no knob that an ordinary route could reach.
+= Mode: Moves the voice mode, for example from chords to single notes.
+= Glide: Moves the glide time.
+= Detune: Moves the detune.
+= Detune by: Detunes all notes alike, by their velocity, or by their place in the chord.
+> Mode: Goes to the voice mode of the instrument.
+> Glide: Goes to the glide of the instrument.
+> Detune: Goes to the detune of the instrument.
+
+# modulator.Offered
+see: module.ValueOut, page.modular
+Brings a value out of the track's modular patch. Put a Value out module into the patch and choose it here; the movement can then reach any setting of the track.
+= Module: The Value out module it reads, by number. At zero it takes the first one there is.
+= Range
+= Smooth

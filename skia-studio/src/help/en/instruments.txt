@@ -1,0 +1,250 @@
+area: Instruments
+order: 30
+
+# shared.filter
+= [Filter] Type: What passes: lows with a soft or a steep edge, a band, highs, or all but a notch.
+= [Filter] Cutoff: Frequency the filter works at.
+= [Filter] Resonance: Emphasis at the cutoff.
+= [Filter] Drive: Distortion inside the filter.
+= [Filter] Key track: How far the cutoff follows the keys, so high notes stay bright. Middle C stays where it is.
+= [Filter] Envelope: How far the filter envelope opens the cutoff, or closes it below zero.
+= [Filter envelope] Attack: Time until the filter envelope is at its height.
+= [Filter envelope] Decay: Time to fall to its sustain level.
+= [Filter envelope] Sustain: Level it holds while the key is down.
+= [Filter envelope] Release: Time to fall to zero after the key is up.
+= [Filter envelope] Velocity: How far soft notes open the filter less than hard ones.
+
+# shared.amp
+= [Amp envelope] Attack: Time until the note is at full level.
+= [Amp envelope] Decay: Time to fall to the sustain level.
+= [Amp envelope] Sustain: Level while the key stays down.
+= [Amp envelope] Release: Time to fade after the key is up.
+= [Amp envelope] Velocity: How much softer a soft note is. At zero all notes are equally loud.
+
+# shared.lfo
+= [LFO #] Shape: Form of the movement. Steps jumps to random values, Drift glides between them.
+= [LFO #] Rate: Speed while the clock is Free.
+= [LFO #] Clock: Free uses the rate. A note length follows the tempo of the song.
+= [LFO #] Start: Free run goes on by itself, Each note starts it over.
+= [LFO #] Fade in: Time until it reaches its full strength after a note begins.
+
+# shared.sway
+= [LFO # to] Pitch: How far it moves the pitch, for vibrato.
+= [LFO # to] Cutoff: How far it moves the cutoff of the filter.
+= [LFO # to] Level: How far it lowers the loudness at its lowest point, for tremolo.
+
+# shared.voices
+= [Voices] Mode: Poly plays chords. Mono plays one note and strikes it again each time. Legato lets overlapping notes flow into each other.
+= [Voices] Voices: Most notes at once. When more are played, an old one makes room.
+= [Voices] Glide: Time to slide from the last note to the new one.
+= [Voices] Bend range: How far the pitch wheel bends at its end.
+
+# shared.touch
+= [Expression] Pressure: How far pressing a key harder opens the filter.
+= [Expression] Pressure gain: How much louder pressure makes the note.
+= [Expression] Timbre: How far a slide along the key opens the filter.
+
+# shared.operators
+= [Operator #] Ratio: Pitch as a multiple of the note. Whole numbers are in tune, others ring like metal.
+= [Operator #] Fine: Fine tuning. A little makes two operators beat.
+= [Operator #] Follows: Keys plays the note, Fixed keeps one frequency for drums and scrapes.
+= [Operator #] Fixed at: That frequency.
+= [Operator #] Output: How much of this operator you hear. At zero it can still move others.
+= [Envelope #] Attack: Time until this operator is at its height.
+= [Envelope #] Decay: Time to fall to its sustain level.
+= [Envelope #] Sustain: Its level while the key stays down.
+= [Envelope #] Release: Time to fade after the key is up.
+= [Envelope #] Velocity: How far soft notes play this operator softer. On one that moves another, soft notes sound rounder.
+= [Into operator #] From #: How strongly that operator moves this one. From itself it is feedback, which leans toward a saw and then to noise.
+= [Noise and keys] Noise level: Loudness of the noise.
+= [Noise and keys] Noise tilt: Below zero the noise is dark, above it bright.
+= [Noise and keys] Noise decay: Time in which the noise falls to its sustain, for breath and hammer sounds.
+= [Noise and keys] Noise sustain: Noise that stays while the note sounds.
+= [Noise and keys] Key softening: Makes high notes rounder, as on real instruments.
+= [LFO # to] Modulation: How far it moves the depth at which operators act on each other.
+= [Expression] Pressure: How far pressure deepens the modulation.
+= [Expression] Timbre: How far a slide along the key deepens the modulation, or lessens it below zero.
+= [Expression] Timbre cutoff: How far a slide opens the filter.
+= [Expression] Output: Loudness of the instrument.
+
+# shared.analog
+= [Mixer] Sync 2 to 1: Starts oscillator 2 over with each cycle of oscillator 1. Tune the second one up and bend it for a tearing sound.
+= [Mixer] Sub level: Loudness of a plain tone below the note.
+= [Mixer] Sub shape: Sine is round, Square has more edge.
+= [Mixer] Sub octave: One or two octaves down.
+= [Mixer] Noise level: Loudness of the noise.
+= [Mixer] Noise tilt: Below zero the noise is dark, above it bright.
+= [Unison] Voices: How many copies of both oscillators each note plays.
+= [Unison] Detune: How far the outer copies are out of tune.
+= [Unison] Spread: How far the copies are placed left and right.
+= [Expression] Timbre shape: How far a slide along the key moves the shape of the oscillators.
+= [Output] Output: Loudness of the instrument.
+
+# instrument.Polysynth
+share: analog, filter, amp, lfo, sway, voices, touch
+see: instrument.Wavetable, instrument.Fm, page.instruments
+Two oscillators, a sub tone and noise go through one filter. This is the place to start for basses, pads, leads and brass.
+Set the shape first, then the filter and its envelope. A few unison voices make any sound wide.
+= [Oscillator #] Shape: Glides from sine through triangle and saw to pulse. All places in between are sounds too.
+= [Oscillator #] Pulse width: Width of the pulse. In the middle it is hollow, near the ends thin.
+= [Oscillator #] Tune: Pitch of this oscillator in semitones.
+= [Oscillator #] Fine: Fine tuning. A few cents between the two oscillators thicken the sound.
+= [Oscillator #] Level: Loudness of this oscillator.
+= [Unison] Env to shape: How far the filter envelope moves the shape of the oscillators, or the width of a pulse.
+= [LFO # to] Shape: How far it moves the shape of the oscillators, or the width of a pulse.
+
+# instrument.Wavetable
+share: analog, filter, amp, lfo, sway, voices, touch
+see: instrument.Polysynth, module.Wavetable, page.instruments
+Two oscillators that each move through a table of waves. The position decides which wave you hear, so an envelope or a slow wave there changes the tone while a note lasts.
+= [Oscillator #] Table: The set of waves.
+= [Oscillator #] Position: Place in the table.
+= [Oscillator #] Tune: Pitch of this oscillator in semitones.
+= [Oscillator #] Fine: Fine tuning of this oscillator.
+= [Oscillator #] Level: Loudness of this oscillator.
+= [Unison] Env to shape: How far the filter envelope moves the position in the tables.
+= [LFO # to] Shape: How far it moves the position in the tables.
+
+# instrument.Fm
+share: operators, filter, lfo, sway, voices
+see: instrument.Phase, instrument.Polysynth, page.instruments
+Four sine waves that bend each other. It is at home with electric pianos, bells, plucked basses and glass.
+Turn up the output of one operator and let a second one act on it under Into operator. The envelope of the second then shapes the brightness.
+
+# instrument.Phase
+share: operators, filter, lfo, sway, voices
+see: instrument.Fm, module.PhaseWarp, page.instruments
+Four operators whose cycles are bent before they sound. Each gives everything from a sine to a sharp wave without a filter, and they can act on each other as in the FM synth.
+= [Distortion #] Shape: The wave this operator turns into as it is bent.
+= [Distortion #] Distortion: How far it is bent at the height of the bend envelope.
+= [Bend envelope] Attack: Time until the waves are bent the most.
+= [Bend envelope] Decay: Time to fall to the sustain level.
+= [Bend envelope] Sustain: How bent they stay while the key is down.
+= [Bend envelope] Release: Time to become round again after the key is up.
+= [Bend envelope] Velocity: How far soft notes are bent less.
+
+# instrument.Organ
+see: instrument.Polysynth, device.Rotary, page.instruments
+Nine drawbars add pure tones to each key, with percussion, key click and a turning speaker. Drag the bars down as on the real thing; the number is how far each is drawn.
+= [Low drawbars] 16', 5 1/3', 8', 4', 2 2/3': Loudness of this pipe. Each step is 3 decibels.
+= [High drawbars] 2', 1 3/5', 1 1/3', 1': Loudness of this high pipe. Each step is 3 decibels.
+= [Percussion] Percussion: A short ping on the second or third harmonic. It sounds with the first key of a phrase, not with keys added to it.
+= [Percussion] Level: Loudness of the ping.
+= [Percussion] Decay: How long the ping rings.
+= [Percussion] Key click: Noise of the contact as a key goes down.
+= [Percussion] Release click: Noise of the contact as a key comes up.
+= [Speaker] Turns: Speed of the turning speaker.
+= [Speaker] Depth: How strongly the turning is heard.
+= [Speaker] Vibrato: How far the pitch swings.
+= [Speaker] Vibrato rate: Speed of that swing and of the chorus.
+= [Speaker] Chorus: Adds a copy that swings the other way.
+= [Keys] Attack: Time until a note is at full level.
+= [Keys] Release: Time to fade after the key is up.
+= [Keys] Velocity: How much softer a soft note is. A real organ knows no difference, so it starts at zero.
+= [Keys] Voices: Most notes at once.
+= [Keys] Bend range: How far the pitch wheel bends at its end.
+= [Output] Drive: Warmth and growl of an amplifier that is played too loud.
+= [Output] Pressure swell: How much louder pressing the keys makes the sound.
+= [Output] Output: Loudness of the instrument.
+
+# instrument.Sampler
+share: filter, lfo, sway, voices, touch, amp
+see: page.sampler, sampler-mode.Repitch, sampler-mode.Texture, page.instruments
+Plays your own recordings over the keyboard. Each recording gets a zone of keys and velocities, and every zone chooses one of five ways to play.
+Drop files on the page or load a folder; note names in the file names place them by themselves. Zones, loops and slices are edited on the sampler pages.
+= [Playback] Tune: Pitch of all zones in semitones.
+= [Playback] Fine: Pitch of all zones in cents.
+= [Playback] Start offset: How far into the recording a note begins.
+= [Playback] Soft starts late: Lets soft notes begin later, past the hard attack.
+= [Playback] Output: Loudness of the instrument.
+= [Motion] Speed: Speed of the playhead for zones that do not use Repitch. Zero freezes the sound, below zero it runs backwards.
+= [Motion] Follows: Recording keeps its own speed, Song tempo fits the beats of the zone to the song.
+= [Motion] Position: Place in the zone the playhead starts from. Move it to scan by hand.
+= [Cycle] Length: How much of the recording is repeated as one wave, counted in cycles.
+= [Cycle] Formant: Moves the tone color without the pitch.
+= [Cycle] Between: Steps changes from one cycle to the next at once, Smooth fades.
+= [Grains] Grain size: Length of each grain.
+= [Grains] Density: How many grains start each second.
+= [Grains] Scatter: How unevenly they start.
+= [Grains] Window: How each grain fades in and out.
+= [Grains] Direction: Whether grains play forward, backward or either way.
+= [Spray] Place: How far around the playhead grains are taken from.
+= [Spray] Pitch: How far grains are out of tune with each other.
+= [Spray] Width: How far grains are placed left and right.
+= [Fragments] Begin at: Where a new fragment starts: at the slices of the zone or on the beat.
+= [Fragments] Gaps: What fills the time when a fragment is over too soon.
+= [Fragments] Gate: How much of each fragment is heard.
+= [Fragments] Fade: Softens the end of a fragment that the gate cuts.
+= [Spectral] Window: Length that is taken apart at once. Short suits drums, long suits held chords.
+= [Spectral] Formant: Moves the tone color without the pitch.
+= [Spectral] Follow key: How far the tone color moves along with the keys.
+= [Spectral] Attacks: Kept leaves drum strokes sharp at slow speeds, Stretched spreads them.
+= [Pitch envelope] Depth: How far the pitch is moved at the height of this envelope.
+= [Pitch envelope] Attack: Time until the pitch is moved the most.
+= [Pitch envelope] Decay: Time to fall to the sustain level.
+= [Pitch envelope] Sustain: How far the pitch stays moved while the key is down.
+= [Pitch envelope] Release: Time to return after the key is up.
+= [More] Hold: Time a note stays at full level before it decays.
+= [More] Layers: Most zones that one key can start at once.
+
+# instrument.Drums
+see: page.pads, page.sampler, drum.sample, instrument.Drum
+Sixty-four pads in four banks, played by keys from the first key upwards. Each pad has a drum voice, one of the older drum sounds or a sample of yours.
+Select a pad to see its settings. The six knobs change their names with the sound that is chosen.
+= [Kit] First key: Key that plays the first pad.
+= [Kit] Soft clip: Rounds the peaks of the whole kit.
+= [Kit] Output: Loudness of the whole kit.
+= [Pad #] Sound: What the pad plays while no drum voice is chosen.
+= [Pad #] Tune: Pitch in semitones.
+= [Pad #] Decay: How long it rings. A sample plays to its end at the top of the range.
+= [Pad #] A, B, C, D, E, F: A knob of the chosen sound. Its topic says what the knob does there.
+= [Pad #] Gain: Loudness of the pad.
+= [Pad #] Pan: Place between the speakers.
+= [Pad #] Choke group: Pads of one number cut each other off, like an open and a closed hat. Zero is none.
+= [Pad #] Velocity: How much softer a soft stroke is.
+= [Pad #] Start: How far into the sample it begins.
+= [Pad #] Classic key: Which sound of the old kit the pad plays while its sound is Classic.
+= [Pad #] Drum voice: The drum voice. None goes back to the sound above.
+= [Pad #] Accent: How much louder and brighter the hardest strokes get.
+= [Pad #] Mute: Silences the pad.
+= [Pad #] Solo: Silences all pads that are not in solo.
+
+# instrument.Drum
+share: filter, voices
+see: instrument.Drums, drum.sweep-kick, page.instruments
+One drum voice on every key. Use it for a kick that plays a bass line, or give each drum a track with its own effects.
+= [Drum] Sound: The drum voice. It sets the names of the six knobs.
+= [Drum] Tune: Pitch in semitones.
+= [Drum] Fine: Pitch in cents.
+= [Drum] Decay: How long it rings.
+= [Drum] Key track: How far the pitch follows the keys. At zero every key sounds the same.
+= [Drum] Accent: How much louder and brighter the hardest strokes get.
+= [Character] Knob #: A knob of the chosen drum voice. Its topic says what the knob does there.
+= [Level] Output: Loudness of the instrument.
+= [Level] Pan: Place between the speakers.
+= [Level] Velocity: How much softer a soft stroke is.
+
+# sampler-mode.Repitch
+see: instrument.Sampler, page.sampler
+Plays the recording like a tape: higher keys play faster. It is the cleanest way and the right one for single notes, drums and effects.
+Use loops for notes that should last longer than the recording. The settings of Motion do not count here.
+
+# sampler-mode.Cycle
+see: instrument.Sampler, instrument.Wavetable, sampler-mode.Spectral
+Repeats one cycle at the playhead, so a recording becomes a wavetable. A sung note turns into an oscillator that you can play at any pitch and hold for ever.
+Set the root key right, since it says how long a cycle is. Speed zero stays on one wave; Position scans the rest. Formant changes the color.
+
+# sampler-mode.Texture
+see: instrument.Sampler, device.Freeze, sampler-mode.Spectral
+Builds a cloud out of short grains around the playhead. Time and pitch are free of each other: slow the speed down and the pitch stays.
+Large, dense grains sound smooth; small, few ones crackle. A little Place and Width opens the sound up.
+
+# sampler-mode.Fragments
+see: instrument.Sampler, page.sampler
+Cuts the recording at its slices or on the beat and starts every piece in time. Attacks stay as they were recorded, which keeps drum loops crisp at any tempo.
+Give the zone its length in beats and set Follows to Song tempo. Where the song is slower, Gaps says what fills the holes.
+
+# sampler-mode.Spectral
+see: instrument.Sampler, sampler-mode.Texture, device.Spectrum
+Takes the sound apart into its frequencies and builds it again at another speed or pitch. It stretches chords and whole mixes smoothly.
+A long window is best for held sounds, a short one for rhythm. At speed zero it freezes the moment. It needs more power than the other ways.
