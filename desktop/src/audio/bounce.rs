@@ -65,6 +65,10 @@ pub struct Cut {
     pub limit: u64,
     /// End the tail once it is silent.
     pub quiet: bool,
+    /// All that is heard of the channel is wanted, also where nothing was put
+    /// for it to play: what sounds since the last cut comes along, and it is
+    /// not over before this frame.
+    pub all: Option<u64>,
 }
 #[derive(Clone, Debug)]
 pub struct Tap {
@@ -80,6 +84,8 @@ pub struct Tap {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Print {
     pub from: u64,
+    /// Frames of it that were heard before the cut began.
+    pub lead: u64,
     pub parts: Vec<(u64, u64)>,
 }
 impl Print {
@@ -400,6 +406,10 @@ struct Hand<'a> {
     /// last loud one of it.
     begun: u64,
     loud: u64,
+    /// The first frame of it, once there is one, and the first that is in no
+    /// earlier cut.
+    start: Option<u64>,
+    free: u64,
     /// How long a silence has to last.
     hold: u64,
     prints: Vec<Print>,
@@ -422,6 +432,8 @@ impl<'a> Hand<'a> {
             next: 0,
             begun: 0,
             loud: 0,
+            start: None,
+            free: 0,
             hold,
             prints: vec![],
         })
@@ -455,8 +467,22 @@ impl<'a> Hand<'a> {
     fn put(&mut self, mut at: u64, mut pcm: &[f32]) -> Result<()> {
         while let Some(cut) = self.cuts.get(self.prints.len()).copied() {
             let end = at + pcm.len() as u64 / 2;
-            let (a, b) = (at.max(cut.from), end.min(cut.limit));
+            let b = end.min(cut.limit);
+            let from = match (self.start, cut.all) {
+                (Some(_), _) => at,
+                (None, Some(_)) => {
+                    let near = at.max(self.free);
+                    let loud = (near..b.min(cut.from)).find(|x| {
+                        let k = (x - at) as usize * 2;
+                        pcm[k].abs().max(pcm[k + 1].abs()) > SILENCE
+                    });
+                    loud.unwrap_or(cut.from).max(at)
+                }
+                (None, None) => cut.from,
+            };
+            let a = at.max(from);
             if a < b {
+                self.start.get_or_insert(a);
                 let part = &pcm[(a - at) as usize * 2..(b - at) as usize * 2];
                 for (k, f) in part.chunks_exact(2).enumerate() {
                     ensure!(f[0].is_finite() && f[1].is_finite(), "Invalid mix sample");
@@ -468,17 +494,22 @@ impl<'a> Hand<'a> {
                 }
                 self.written += b - a;
             }
-            let quiet = cut.quiet && end >= cut.to && end - self.loud.max(cut.to) >= self.hold;
+            let quiet = cut.quiet
+                && end >= cut.to.max(cut.all.unwrap_or(0))
+                && end - self.loud.max(cut.to) >= self.hold;
             if end < cut.limit && !quiet {
                 return Ok(());
             }
             let all = self.written - self.begun;
+            let from = self.start.take().unwrap_or(cut.from).min(cut.from);
             let len = match cut.quiet {
-                true => (self.loud.max(cut.to) - cut.from).min(all),
+                true => (self.loud.max(cut.to) - from).min(all),
                 false => all,
             };
+            self.free = b;
             self.prints.push(Print {
-                from: cut.from,
+                from,
+                lead: cut.from - from,
                 parts: vec![(self.begun, len)],
             });
             self.begun = self.written;
@@ -486,7 +517,10 @@ impl<'a> Hand<'a> {
                 return Ok(());
             };
             // The same frames may reach into the next one.
-            let keep = next.from.clamp(at, end);
+            let keep = match next.all {
+                Some(_) => self.free.clamp(at, end),
+                None => next.from.clamp(at, end),
+            };
             pcm = &pcm[(keep - at) as usize * 2..];
             at = keep;
             self.loud = 0;
@@ -625,6 +659,7 @@ pub fn take_slot(
         to: if looped { limit } else { clip.len - entry },
         limit,
         quiet: !looped && tail.is_some(),
+        all: None,
     };
     let cuts = [if !looped && tail.is_none() {
         Cut {
@@ -743,7 +778,11 @@ pub fn take_slot(
     parts.retain(|p| p.1 > 0);
     Ok(Printed {
         tape,
-        prints: vec![Print { from: 0, parts }],
+        prints: vec![Print {
+            from: 0,
+            lead: 0,
+            parts,
+        }],
     })
 }
 /// Whether round `n` of a loop sounds like the one before.

@@ -138,6 +138,7 @@ impl Session {
             to,
             limit: self.rest(to, tail).min(next(i)),
             quiet: tail == Tail::Silent,
+            all: None,
         };
         parts.iter().enumerate().map(cut).collect()
     }
@@ -362,11 +363,25 @@ impl Session {
                         all.sort_unstable();
                     }
                     if !all.is_empty() {
+                        let mut cuts = self.cuts_of(&all, tail);
+                        if tail == Tail::Silent {
+                            // Some devices are heard before what they are fed,
+                            // and others without anything. A patch may even
+                            // begin again after a long silence.
+                            let t = self.tracks[i].awake();
+                            let alone = t.lane.modular.active() || t.lane.plugin.is_some();
+                            let end = if alone { self.end() } else { 0 };
+                            cuts.iter_mut().for_each(|c| c.all = Some(0));
+                            if let Some(last) = cuts.last_mut() {
+                                last.all = Some(end);
+                                last.limit = last.limit.max(end).min(MAX_FRAMES);
+                            }
+                        }
                         let tap = Tap {
                             spot: Spot::Track(i),
                             point,
                             returns: false,
-                            cuts: self.cuts_of(&all, tail),
+                            cuts,
                         };
                         out.push(Job::Song(self.clone().into(), vec![(tap, vec![])]));
                     }
@@ -404,6 +419,16 @@ impl Session {
     fn moves_on(&self, track: usize, point: Point) -> Result<()> {
         let t = self.tracks[track].awake();
         let (l, notes) = (&t.lane, t.sequence().is_ok());
+        // The sidechain turns down the room as well, which stays behind.
+        let room = |p: &Param| matches!(p, Param::Room);
+        let room = l.send != 0.
+            || l.curves.iter().any(|c| room(&c.param))
+            || !bounce::needed(&l.modulation, room).list.is_empty();
+        ensure!(
+            point != Point::Devices || l.routing.dynamics.key == Key::None || !room,
+            "The room of {} comes ahead of its sidechain. Bounce it after the fader instead",
+            l.name
+        );
         let patch = l.modular.active() && (notes || point != Point::Raw);
         let left = bounce::needed(&l.modulation, |p| match point {
             Point::Raw => !bounce::printed_with(p, notes),
@@ -425,6 +450,37 @@ impl Session {
         );
         Ok(())
     }
+    /// Refuse to print the fader of a channel into its sound if a send leaves
+    /// ahead of it: that would then get what is behind.
+    fn sends_on(&self, spot: Spot, point: Point) -> Result<()> {
+        let bus = |id| self.routing.bus(id);
+        let (sends, neutral, curves, modulation) = match spot {
+            Spot::Track(i) => {
+                let l = &self.tracks[i].lane;
+                let neutral = l.volume == 1. && l.pan == 0. && l.group == 0;
+                (&l.routing.sends, neutral, &l.curves, &l.modulation)
+            }
+            _ => {
+                let own = match spot {
+                    Spot::Folder(id) => self.folder(id).and_then(|f| bus(f.bus)),
+                    Spot::Bus(id) => bus(id),
+                    Spot::Track(_) => None,
+                };
+                let Some(b) = own else { return Ok(()) };
+                let neutral = b.gain == 1. && b.pan == 0.;
+                (&b.sends, neutral, &b.curves, &b.modulation)
+            }
+        };
+        let fader = |p: &Param| matches!(p, Param::Volume | Param::Balance | Param::Mute);
+        let moves = curves.iter().any(|c| fader(&c.param))
+            || !bounce::needed(modulation, fader).list.is_empty();
+        ensure!(
+            point != Point::Strip || !sends.iter().any(|s| s.pre) || neutral && !moves,
+            "A send of {} leaves ahead of its fader. Bounce it before the fader instead",
+            name(self, spot)
+        );
+        Ok(())
+    }
     /// The same for everything of an order that goes to new tracks.
     pub fn moves_along(&self, order: &Order) -> Result<()> {
         // Without its devices it sounds different anyway.
@@ -441,10 +497,19 @@ impl Session {
                 all.iter().filter_map(track).collect()
             }
         };
+        if let (What::Spots(all, _), false) = (&order.what, order.returns) {
+            let mixed = all.iter().filter(|s| !matches!(s, Spot::Track(_)));
+            mixed
+                .filter(|s| !self.rests(**s))
+                .try_for_each(|s| self.sends_on(*s, order.point))?;
+        }
         let there = tracks.into_iter().filter(|i| *i < self.tracks.len());
         there
             .filter(|i| !self.rests(Spot::Track(*i)))
-            .try_for_each(|i| self.moves_on(i, order.point))
+            .try_for_each(|i| {
+                self.sends_on(Spot::Track(i), order.point)?;
+                self.moves_on(i, order.point)
+            })
     }
     /// Refuse to print a track where it is if it would sound different after.
     fn replaceable(&self, track: usize, point: Point) -> Result<()> {
@@ -465,6 +530,7 @@ impl Session {
             "Devices of {} follow its notes. Bounce it before the fader instead",
             l.name
         );
+        self.sends_on(Spot::Track(track), point)?;
         self.moves_on(track, point)?;
         let id = l.routing.id;
         let guided = |o: &Track| {
@@ -493,7 +559,10 @@ impl Session {
         match job {
             Job::Song(_, taps) => {
                 let ends = taps.iter().filter_map(|t| t.0.cuts.last());
-                let last = ends.map(|c| if c.quiet { c.to } else { c.limit });
+                let last = ends.map(|c| match c.quiet {
+                    true => c.to.max(c.all.unwrap_or(0)),
+                    false => c.limit,
+                });
                 last.max().unwrap_or(0)
             }
             Job::Slot(i, j, ..) => self.tracks[*i].lane.slot(*j).map_or(0, |c| c.len * 3),
@@ -948,8 +1017,17 @@ impl Session {
                 let inside = |x: &&Clip| x.heard() && x.start >= c.start && x.start < c.end();
                 let mut old = l.clips.iter().filter(inside);
                 if let (Some(x), None) = (old.next(), old.next()) {
-                    if x.start == c.start {
+                    if x.start == c.start + print.lead {
                         launch_like(&mut c, x);
+                        if print.lead > 0 {
+                            // What came before it is no part of the loop, nor of
+                            // where it begins.
+                            let (a, b) = x.loop_range();
+                            c.set_cue(|q| {
+                                (q.loop_start, q.loop_len) = (a + print.lead, b - a);
+                                q.entry += print.lead;
+                            });
+                        }
                     }
                 }
                 c.curves = automation::gathered(self, i, (c.start, c.end()), offset);

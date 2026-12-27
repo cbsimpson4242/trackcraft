@@ -20,6 +20,7 @@ fn whole(s: &Session) -> Cut {
         to: s.end(),
         limit: s.end(),
         quiet: false,
+        all: None,
     }
 }
 fn tap(spot: Spot, point: Point, cuts: Vec<Cut>) -> Tap {
@@ -276,7 +277,7 @@ pub(crate) fn along_a_curve(s: &mut Session, seed: u64) -> Result<()> {
     };
     let own = s.bpm.f64().min(200.);
     let points = [
-        at(0, s.bpm.f64(), seed % 3 != 0),
+        at(0, s.bpm.f64(), !seed.is_multiple_of(3)),
         at(2, own * 1.31, false),
         at(3, own * 0.77, true),
         at(6, own * 1.1, false),
@@ -358,18 +359,21 @@ fn cuts_are_parts_of_the_whole_and_tails_end_by_themselves() -> Result<()> {
             to: 7_000,
             limit: 7_000,
             quiet: false,
+            all: None,
         },
         Cut {
             from: 7_000,
             to: 7_001,
             limit: 9_001,
             quiet: false,
+            all: None,
         },
         Cut {
             from: 30_011,
             to: 60_000,
             limit: 80_000,
             quiet: true,
+            all: None,
         },
     ];
     let dir = tempfile::tempdir()?;
@@ -387,6 +391,7 @@ fn cuts_are_parts_of_the_whole_and_tails_end_by_themselves() -> Result<()> {
         to: 60_000,
         limit,
         quiet,
+        all: None,
     };
     let t = |c| tap(Spot::Track(0), Point::Devices, vec![c]);
     let long = one(&s, t(cut(60_000 + CEILING, true)))?;
@@ -549,6 +554,7 @@ fn a_single_pass_keeps_its_tail_and_its_entry() -> Result<()> {
                 to: 17_000,
                 limit: 17_000 + CEILING,
                 quiet: true,
+                all: None,
             }],
         ),
     )?;
@@ -566,6 +572,7 @@ fn a_bounce_that_is_cancelled_leaves_no_file() -> Result<()> {
         to: 60_000,
         limit: 3600 * RATE as u64,
         quiet: false,
+        all: None,
     };
     let stop = progress.clone();
     let path = dir.path().to_owned();
@@ -584,4 +591,9 @@ fn a_bounce_that_is_cancelled_leaves_no_file() -> Result<()> {
     assert_eq!(fs::read_dir(dir.path())?.count(), 0);
     println!("Stopped after {late:?}");
     Ok(())
+}
+/// Frames that a track is behind the cursor in the mixer.
+pub(crate) fn late(s: &Session, track: usize) -> Result<usize> {
+    let g = Graph::new(s, 0, false)?;
+    Ok(g.router.as_ref().map_or(0, |r| r.late(track).0))
 }

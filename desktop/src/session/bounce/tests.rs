@@ -163,6 +163,16 @@ fn a_bounce_in_place_sounds_the_same_and_is_not_processed_twice() -> Result<()> 
     }
     Ok(())
 }
+/// Whether a patch on another track listens to one that is behind the others,
+/// as devices that look ahead make it. The patch hears it that much late, and
+/// on time once those devices are printed.
+fn heard_late(s: &Session, track: usize) -> Result<bool> {
+    use crate::audio::{bounce::tests::late, modular::Kind as Part};
+    let id = s.tracks[track].lane.routing.id;
+    let mut nodes = s.tracks.iter().flat_map(|t| &t.lane.modular.nodes);
+    let hears = nodes.any(|n| n.kind == Part::Sidechain && n.params[0] as u16 == id);
+    Ok(id != 0 && hears && late(s, track)? > 0)
+}
 /// Everything there is, along a changing tempo. A bounce either sounds the same
 /// or says why it cannot be made.
 #[test]
@@ -178,6 +188,10 @@ fn any_track_is_replaced_by_its_sound_or_says_why_not() -> Result<()> {
             let slots = t.lane.slots.iter_mut().flatten().flatten();
             slots.for_each(|c| c.len = c.len.min(t.media.frames - c.offset));
         }
+        // Solo is a way to listen, and no part of what is printed. A patch that
+        // listens to a track which solo keeps silent would hear it there.
+        s.tracks.iter_mut().for_each(|t| t.lane.solo = false);
+        s.routing.buses.iter_mut().for_each(|b| b.solo = false);
         let was = render(&s)?;
         let point = Point::ALL[seed as usize % 3];
         let count = s.tracks.len();
@@ -188,6 +202,10 @@ fn any_track_is_replaced_by_its_sound_or_says_why_not() -> Result<()> {
                 let text = e.to_string();
                 *why.entry(text.replace(&s.tracks[i].lane.name, "X"))
                     .or_default() += 1;
+                continue;
+            }
+            if point != Point::Raw && heard_late(&s, i)? {
+                *why.entry("A patch hears X late".into()).or_default() += 1;
                 continue;
             }
             let now = match inside(&s, &o).and_then(|new| render(&new)) {
@@ -786,5 +804,168 @@ fn modulators_that_need_notes_are_not_left_without_them() -> Result<()> {
     let new = inside(&s, &at(Point::Devices))?;
     assert_eq!(new.tracks[1].lane.modulation.list[0].home, Home::Track);
     near(&render(&new)?, &was, 1e-5, "a slow wave");
+    Ok(())
+}
+/// A patch may sound where no clip is, and a device that looks ahead is heard
+/// before its clip. Both are part of what takes the place of the track.
+#[test]
+fn a_track_is_replaced_with_what_it_sounds_outside_of_its_clips() -> Result<()> {
+    use crate::audio::modular::{Cable, Kind as Part, Node, Patch};
+    let mut s = song()?;
+    s.tracks.truncate(1);
+    let start = |s: &Session| -> Vec<_> {
+        let clips = &s.tracks[0].lane.clips;
+        clips.iter().map(|c| (c.start, c.end())).collect()
+    };
+    let was = start(&s);
+    // Nothing is heard ahead of these clips, so they begin where they did.
+    let o = order(
+        What::Spots(vec![Spot::Track(0)], None),
+        Point::Devices,
+        Tail::Silent,
+    );
+    let new = start(&inside(&s, &o)?);
+    let same = new.iter().zip(&was).all(|(a, b)| a.0 == b.0 && a.1 >= b.1);
+    assert!(same && new.len() == 3, "{new:?}");
+
+    let mut linear = s.clone();
+    let mut m = Module::new(Kind::Contour);
+    m.params[7..23].fill(-40.);
+    linear.tracks[0].lane.sound.insert(None, m)?;
+    let l = &mut linear.tracks[0].lane;
+    l.clips.truncate(1);
+    l.clips[0].start = 6_000;
+    l.clips[0].set_cue(|q| {
+        (q.loop_start, q.loop_len, q.entry) = (1_000, 8_000, 500);
+        q.name = "Riff".into();
+    });
+    let new = inside(&linear, &o)?;
+    near(&render(&new)?, &render(&linear)?, 1e-5, "ahead of the clip");
+    let c = &new.tracks[0].lane.clips[0];
+    let lead = 6_000 - c.start;
+    assert!((1..2_048).contains(&lead), "{lead}");
+    let q = c.cue();
+    let at = (q.loop_start, q.loop_len, q.entry, q.name.as_str());
+    assert_eq!(at, (1_000 + lead, 8_000, 500 + lead, "Riff"));
+
+    // A tone that is always there, below a song that goes on for longer.
+    let mut drone = song()?;
+    drone.tracks[0].lane.clips = vec![clip(20_000, 0, 4_000), clip(60_000, 0, 1_000)];
+    drone.tracks[0].lane.modular = Patch {
+        enabled: true,
+        nodes: (0..)
+            .zip([Part::Input, Part::Triangle, Part::Output])
+            .map(|(id, kind)| Node {
+                id,
+                ..Node::new(kind)
+            })
+            .collect(),
+        cables: vec![Cable {
+            from: 1,
+            output: 0,
+            to: 2,
+            input: 0,
+            amount: 0.3,
+        }],
+        ..Patch::default()
+    };
+    // It keeps its pitch, so it waits for no key.
+    drone.tracks[0].lane.modular.nodes[1].params[3] = 1.;
+    drone.tracks[2].lane.clips[1].start = 300_000;
+    let was = render(&drone)?;
+    assert!(was[..2_000].iter().any(|x| x.abs() > 1e-3));
+    let late = &was[500_000..580_000];
+    assert!(late.iter().any(|x| x.abs() > 1e-3));
+    for point in [Point::Devices, Point::Strip] {
+        let o = order(What::Spots(vec![Spot::Track(0)], None), point, Tail::Silent);
+        let new = inside(&drone, &o)?;
+        near(&render(&new)?, &was, 1e-5, &format!("a drone, {point:?}"));
+        // The wave rises from nothing.
+        assert!(start(&new)[0].0 < 10);
+    }
+    // Asked for no tail, it plays where the clips are and nowhere else.
+    let o = order(
+        What::Spots(vec![Spot::Track(0)], None),
+        Point::Devices,
+        Tail::None,
+    );
+    let new = start(&inside(&drone, &o)?);
+    assert_eq!(new, [(20_000, 24_000), (60_000, 61_000)]);
+    Ok(())
+}
+/// A send ahead of the fader would get what is behind it once that is printed.
+#[test]
+fn a_send_ahead_of_the_fader_keeps_the_fader_out_of_the_sound() -> Result<()> {
+    let mut s = song()?;
+    let hall = s.routing.add("Hall")?;
+    let send = |pre| routing::Send {
+        bus: hall,
+        level: 0.5,
+        pre,
+    };
+    let all = |spot, point| order(What::Spots(vec![spot], None), point, Tail::Silent);
+    let track = |point| all(Spot::Track(0), point);
+    s.tracks[0].lane.routing.sends = vec![send(true)];
+    let was = render(&s)?;
+    let why = s.bounce_length(&track(Point::Strip), true).unwrap_err();
+    assert!(why.to_string().contains("before the fader"), "{why}");
+    assert!(s.moves_along(&track(Point::Strip)).is_err());
+    let before = track(Point::Devices);
+    s.moves_along(&before)?;
+    near(&render(&inside(&s, &before)?)?, &was, 1e-5, "in place");
+    near(&render(&beside(&s, &before)?)?, &was, 1e-5, "beside");
+    // Behind the fader, or with a fader that does nothing, it can be printed.
+    for change in [
+        |l: &mut Lane| l.routing.sends[0].pre = false,
+        |l: &mut Lane| (l.volume, l.pan) = (1., 0.),
+    ] {
+        let mut s = s.clone();
+        change(&mut s.tracks[0].lane);
+        let was = render(&s)?;
+        s.moves_along(&track(Point::Strip))?;
+        near(
+            &render(&inside(&s, &track(Point::Strip))?)?,
+            &was,
+            1e-5,
+            "behind",
+        );
+    }
+    // The same for a bus.
+    let group = s.routing.add("Group")?;
+    s.tracks[1].lane.routing.output = Output::Bus(group);
+    let b = s.routing.buses.iter_mut().find(|b| b.id == group);
+    let b = b.context("bus")?;
+    (b.gain, b.sends) = (0.5, vec![send(true)]);
+    let bus = |point| all(Spot::Bus(group), point);
+    assert!(s.moves_along(&bus(Point::Strip)).is_err());
+    s.moves_along(&bus(Point::Devices))?;
+    Ok(())
+}
+/// A sidechain turns down what is in the room too, so the two are printed
+/// together or not at all.
+#[test]
+fn the_room_is_not_left_behind_a_sidechain() -> Result<()> {
+    let mut s = song()?;
+    s.tracks[0].lane.send = 0.6;
+    let was = render(&s)?;
+    let at = |point| order(What::Spots(vec![Spot::Track(0)], None), point, Tail::Silent);
+    let why = s.bounce_length(&at(Point::Devices), true).unwrap_err();
+    assert!(why.to_string().contains("after the fader"), "{why}");
+    assert!(s.moves_along(&at(Point::Devices)).is_err());
+    for point in [Point::Raw, Point::Strip] {
+        s.moves_along(&at(point))?;
+        near(&render(&inside(&s, &at(point))?)?, &was, 1e-5, "in place");
+    }
+    // Either of them alone is no trouble.
+    for change in [
+        |l: &mut Lane| l.send = 0.,
+        |l: &mut Lane| l.routing.dynamics.key = Key::None,
+    ] {
+        let mut s = s.clone();
+        change(&mut s.tracks[0].lane);
+        let was = render(&s)?;
+        let new = inside(&s, &at(Point::Devices))?;
+        near(&render(&new)?, &was, 1e-5, "one of them");
+    }
     Ok(())
 }

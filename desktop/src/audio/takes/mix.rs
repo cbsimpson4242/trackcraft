@@ -217,6 +217,7 @@ mod tests {
             to: 30_000,
             limit: 30_000,
             quiet: false,
+            all: None,
         };
         let taps = [Spot::Track(0), Spot::Track(1), Spot::Bus(bus)].map(|spot| bounce::Tap {
             spot,
