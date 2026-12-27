@@ -269,7 +269,9 @@ impl Studio {
         let mut about = About::named(name);
         about.creator = self.prefs.set.browser.creator.clone();
         about.date = lib::day(lib::now());
-        let path = add(&folder, &about, content)?;
+        let mut content = content.clone();
+        self.ports_name(&mut content);
+        let path = add(&folder, &about, &content)?;
         let id = scan::id_of(Some(&folder), &path);
         self.browser.note(|b| b.slots.insert(shelf.key(slot), id));
         self.status = format!(
@@ -286,7 +288,8 @@ impl Studio {
         let slot = slot % SLOTS;
         let path = self.slot_path(shelf, slot).filter(|p| p.is_file());
         let path = path.with_context(|| format!("Slot {} is empty", slot + 1))?;
-        let (mut content, _) = Preset::read(&path)?.content()?;
+        let (content, _) = Preset::read(&path)?.content()?;
+        let mut content = self.ports_find(content);
         let what = content.kind();
         let rack = content.rack_mut().map(std::mem::take).unwrap_or_default();
         let right = match shelf {

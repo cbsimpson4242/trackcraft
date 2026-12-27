@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::{
-    preset::{rack::Which, Content, Kind, Preset},
+    preset::{rack::Which, Kind, Preset},
     query::{run, Ask, Finder, FAVOURITES, RECENT},
     scan::Places,
     *,

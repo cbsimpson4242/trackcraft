@@ -143,6 +143,19 @@ impl Side {
         };
         Some(format!("{} {side}", p.name))
     }
+    /// The port that the user calls so.
+    pub fn find(&self, name: &str) -> Option<Jack> {
+        let name = clean(name);
+        if name.is_empty() {
+            return None;
+        }
+        let same = |jack: &Jack| {
+            let own = self.named(*jack);
+            own.is_some_and(|n| n.to_lowercase() == name.to_lowercase())
+        };
+        let whole = self.0.iter().map(|p| p.jack).find(same);
+        whole.or_else(|| (0..MOST as u8).map(Jack::Mono).find(same))
+    }
     /// Its name, or its numbers.
     pub fn name(&self, jack: Jack) -> String {
         self.named(jack).unwrap_or_else(|| jack.label())
@@ -231,6 +244,11 @@ mod tests {
         assert_eq!(side.name(Pair(2)), "Synth");
         assert_eq!(side.name(Mono(3)), "Synth R");
         assert_eq!(side.name(Pair(4)), "5-6");
+        // And the other way round.
+        assert_eq!(side.find("mic 1"), Some(Mono(0)));
+        assert_eq!(side.find(" Synth"), Some(Pair(2)));
+        assert_eq!(side.find("Synth R"), Some(Mono(3)));
+        assert_eq!((side.find("5-6"), side.find(" ")), (None, None));
         // Splitting and joining again gives the same.
         let was = side.clone();
         side.split(Pair(2));

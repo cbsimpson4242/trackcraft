@@ -16,7 +16,7 @@ use crate::{
         AudioConfig,
     },
     bridge::Tool,
-    session::takes::Input,
+    session::{preset::content::Content, takes::Input},
 };
 use std::sync::Arc;
 
@@ -304,6 +304,17 @@ impl Studio {
             *slot = Some((io, count));
         }
         self.channels(input)
+    }
+    /// A preset takes the names that the user gave the ports, and no channels.
+    pub(super) fn ports_name(&self, content: &mut Content) {
+        let (io, book) = (self.device(), &self.wires.book);
+        content.name_ports(&book.inputs(&io), &book.outputs(&io));
+    }
+    /// The ports of this machine that are called as a preset says.
+    pub(super) fn ports_find(&self, mut content: Content) -> Content {
+        let (io, book) = (self.device(), &self.wires.book);
+        content.find_ports(&book.inputs(&io), &book.outputs(&io));
+        content
     }
     /// The name of a port, or its numbers, and whether it is there.
     pub(super) fn jack_name(&self, input: bool, jack: Jack) -> String {

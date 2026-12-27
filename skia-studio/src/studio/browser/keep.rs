@@ -235,11 +235,12 @@ impl Studio {
     // --------------------------------------------------------------- saving
 
     /// Open the form for a new preset.
-    fn save_form(&mut self, content: Content, name: String) -> Result<()> {
+    fn save_form(&mut self, mut content: Content, name: String) -> Result<()> {
         if let Some(why) = self.no_library() {
             anyhow::bail!(why);
         }
         self.browser_start();
+        self.ports_name(&mut content);
         let kind = content.kind();
         let about = self.about_new(name, kind);
         let mut form = Form::new(
@@ -428,6 +429,7 @@ impl Studio {
                 false => rack.modulation = Default::default(),
             }
         }
+        self.ports_name(&mut content);
         let path = folder
             .join(DEFAULTS)
             .join(format!("{stem}.{}", preset::SUFFIX));
@@ -506,6 +508,9 @@ impl Studio {
                 continue;
             }
             let own = self.default_of(Kind::Device, kind.name());
+            let own = own.map(|r| Content::Rack(Kind::Device, Box::new(r.clone())));
+            let own = own.map(|c| self.ports_find(c));
+            let own = own.as_ref().and_then(Content::rack);
             let own = own.and_then(|r| r.sound.modules.first());
             if let Some(own) = own.filter(|o| o.kind == kind && o.chains.iter().all(Vec::is_empty))
             {
@@ -517,17 +522,18 @@ impl Studio {
             }
         }
     }
-    /// The user's default in place of a device as the factory has it.
+    /// The user's default in place of a device as the factory has it, and the
+    /// ports of this machine that have the names in it.
     pub(in crate::studio) fn fresh_content(&self, item: &Item, content: Content) -> Content {
         let plain = matches!(&item.origin, Origin::Factory(thing) if thing.plain());
         let name = content.rack().and_then(|r| r.names().first().cloned());
         let own = name
             .filter(|_| plain)
             .and_then(|n| self.default_of(content.kind(), &n));
-        match own {
+        self.ports_find(match own {
             Some(rack) => Content::Rack(content.kind(), Box::new(rack.clone())),
             None => content,
-        }
+        })
     }
     pub(in crate::studio) fn fresh_voice(
         &self,

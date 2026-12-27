@@ -6,8 +6,10 @@ use crate::audio::{
     self,
     automation::{self as auto, Curve, Owner, Param, Point, Shape},
     instruments::{self, motion::Way, Kind as Inst},
+    io::{Jack, Side},
     modular,
     modulation::{Home, Modulator},
+    routing::Output,
     sound::{Kind as Dev, Module},
 };
 use std::f32::consts::TAU;
@@ -134,6 +136,10 @@ fn every_sound_device_comes_back_with_every_setting() {
         for (k, (v, s)) in m.params.iter_mut().zip(kind.specs()).enumerate() {
             let x = s.min + (s.max - s.min) * chance(n * 100 + k);
             *v = if s.steps() > 0 { x.round() } else { x };
+            // Channels of this machine stay here. Ports have a test of their own.
+            if audio::io::bay::hardware(kind) && ["Send to", "Return"].contains(&s.name) {
+                *v = Jack::code(None);
+            }
         }
         if let Some(c) = m.chains.last_mut() {
             let mut inner = Module::new(Dev::ALL[1]);
@@ -1166,6 +1172,8 @@ fn presets_say_nothing_about_the_computer_they_are_from() {
     m.port = "Desk of someone".into();
     l.modulation.add(m).unwrap();
     l.name = "/path/to/someone/Beats.wav".into();
+    // Hardware on this computer, and names that say who connected it.
+    let (inputs, outputs) = wired(l);
     let c = l.clips[0].clone();
     let mut all = vec![
         Content::Track(Box::new(TrackSound::of(&s, 0).unwrap())),
@@ -1180,7 +1188,13 @@ fn presets_say_nothing_about_the_computer_they_are_from() {
     all.push(Content::Clip(Box::new(
         ClipSound::of(&audio, 0, &c).unwrap(),
     )));
+    all.push(Content::Rack(
+        Kind::Device,
+        Box::new(s.rack(T, Which::Module(HARDWARE)).unwrap()),
+    ));
     let mut banned = vec!["/path/to".to_string(), "Desk of".into(), "/tmp/".into()];
+    // Not even the user's own names, unless they are asked for.
+    banned.extend(["Spring".into(), "Voice".into(), "Listen".into()]);
     banned.push(std::env::temp_dir().to_string_lossy().into());
     for v in ["HOME", "USER", "LOGNAME", "HOSTNAME"] {
         banned.extend(std::env::var(v).ok().filter(|x| x.len() > 3));
@@ -1197,8 +1211,145 @@ fn presets_say_nothing_about_the_computer_they_are_from() {
                 content.kind()
             );
         }
-        p.content().unwrap();
+        let (back, _) = p.content().unwrap();
+        unplugged(&back);
+        // With them the numbers are still nowhere.
+        let mut named = content.clone();
+        named.name_ports(&inputs, &outputs);
+        unplugged(&named);
+        let p = Preset::new(About::named("One"), &named).unwrap();
+        let mut out = vec![];
+        p.write_to(&mut out).unwrap();
+        let text = String::from_utf8_lossy(&out);
+        for word in &banned[..3] {
+            assert!(!text.contains(word.as_str()), "{word}");
+        }
     }
+}
+/// Identity of the hardware effect of `wired`.
+const HARDWARE: u16 = 900;
+fn place(m: &Module, name: &str) -> usize {
+    let at = m.kind.specs().iter().position(|s| s.name == name);
+    at.expect("no such setting")
+}
+fn jack(m: &Module, name: &str) -> Option<Jack> {
+    Jack::of_code(m.params[place(m, name)])
+}
+/// Give a track a hardware effect in a split, a hardware instrument, an input
+/// and an output, on a device with named ports.
+fn wired(l: &mut Lane) -> (Side, Side) {
+    let (mut inputs, mut outputs) = (Side::default(), Side::default());
+    inputs.rename(Jack::Pair(4), "Spring return");
+    inputs.rename(Jack::Mono(9), "Voice");
+    outputs.rename(Jack::Pair(6), "Spring send");
+    outputs.rename(Jack::Pair(10), "Listen");
+    let mut fx = Module::new(Dev::HardwareFx);
+    for (name, value) in [
+        ("Send to", Jack::code(Some(Jack::Pair(6)))),
+        ("Return", Jack::code(Some(Jack::Pair(4)))),
+        ("Delay", 321.),
+        ("Send", -7.),
+    ] {
+        let at = place(&fx, name);
+        fx.params[at] = value;
+    }
+    fx.id = HARDWARE;
+    let mut keys = Module::new(Dev::HardwareSynth);
+    let at = place(&keys, "Return");
+    keys.params[at] = Jack::code(Some(Jack::Mono(9)));
+    let at = place(&keys, "Channel");
+    keys.params[at] = 5.;
+    keys.port = Some("Desk of someone".into());
+    keys.id = HARDWARE + 1;
+    let mut split = Module::new(Dev::Split);
+    split.id = HARDWARE + 2;
+    split.chains[0].push(keys);
+    l.sound.modules.extend([fx, split]);
+    l.sound.enabled = true;
+    l.routing.output = Output::Port(Jack::Pair(10));
+    l.record.input = takes::Input::Mono(9);
+    (inputs, outputs)
+}
+fn hardware(p: &audio::sound::Patch) -> Vec<&Module> {
+    let all = (0..p.len()).filter_map(|i| p.module(i));
+    all.filter(|m| matches!(m.kind, Dev::HardwareFx | Dev::HardwareSynth))
+        .collect()
+}
+/// No channel and no port of a device is left.
+#[track_caller]
+fn unplugged(c: &Content) {
+    for m in c.rack().map_or(vec![], |r| hardware(&r.sound)) {
+        assert_eq!((jack(m, "Return"), &m.port), (None, &None));
+        if m.kind == Dev::HardwareFx {
+            assert_eq!(jack(m, "Send to"), None);
+        }
+    }
+    if let Content::Track(t) = c {
+        assert_eq!(t.lane.routing.output, Output::Master);
+        assert_eq!(t.lane.record.input, takes::Input::default());
+    }
+}
+#[test]
+fn ports_are_found_by_the_names_that_the_user_gave_them() {
+    let mut s = with(tone(0.2));
+    let (inputs, outputs) = wired(&mut s.tracks[0].lane);
+    let mut content = Content::Track(Box::new(TrackSound::of(&s, 0).unwrap()));
+    content.name_ports(&inputs, &outputs);
+    let preset = through(&content);
+    let load = |inputs: &Side, outputs: &Side| {
+        let mut c = preset.clone();
+        c.find_ports(inputs, outputs);
+        let Content::Track(t) = c else {
+            panic!("no track")
+        };
+        let mut new = Session::default();
+        let end = folders::Place {
+            folder: 0,
+            index: 0,
+        };
+        let (at, done) = new.put_track(&t, end).unwrap();
+        (new.tracks[at].lane.clone(), done.lost)
+    };
+
+    // The same device: all is as it was, and the settings with it.
+    let (l, lost) = load(&inputs, &outputs);
+    assert_eq!(lost, Vec::<String>::new());
+    assert_eq!(l.routing.output, Output::Port(Jack::Pair(10)));
+    assert_eq!(l.record.input, takes::Input::Mono(9));
+    let all = hardware(&l.sound);
+    assert_eq!(jack(all[0], "Send to"), Some(Jack::Pair(6)));
+    assert_eq!(jack(all[0], "Return"), Some(Jack::Pair(4)));
+    assert_eq!(all[0].params[place(all[0], "Delay")], 321.);
+    assert_eq!(all[0].params[place(all[0], "Send")], -7.);
+    assert_eq!(jack(all[1], "Return"), Some(Jack::Mono(9)));
+    assert_eq!(all[1].params[place(all[1], "Channel")], 5.);
+    assert_eq!(all[1].port, None, "a MIDI port has no name of the user's");
+
+    // Another device, where some of the names are on other channels.
+    let (mut there, mut out) = (Side::default(), Side::default());
+    there.rename(Jack::Mono(0), "voice");
+    out.rename(Jack::Pair(2), "SPRING SEND");
+    let (l, lost) = load(&there, &out);
+    let all = hardware(&l.sound);
+    assert_eq!(l.record.input, takes::Input::Mono(0));
+    assert_eq!(jack(all[0], "Send to"), Some(Jack::Pair(2)));
+    assert_eq!(jack(all[0], "Return"), None);
+    assert_eq!(l.routing.output, Output::Master);
+    let mut lost = lost;
+    lost.sort();
+    assert_eq!(lost, ["the input Spring return", "the output Listen"]);
+
+    // One without any names.
+    let (l, lost) = load(&Side::default(), &Side::default());
+    assert_eq!(lost.len(), 4, "{lost:?}");
+    assert_eq!(l.record.input, takes::Input::default());
+    let all = hardware(&l.sound);
+    assert_eq!(jack(all[1], "Return"), None);
+    // Ports without a name leave no trace, not even a number.
+    let mut c = Content::Track(Box::new(TrackSound::of(&s, 0).unwrap()));
+    c.name_ports(&Side::default(), &Side::default());
+    unplugged(&c);
+    assert!(c.rack().unwrap().ports.is_empty());
 }
 #[test]
 fn a_project_with_a_preset_in_it_needs_no_other_file() {

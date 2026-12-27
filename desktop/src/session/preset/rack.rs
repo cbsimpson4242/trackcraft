@@ -5,7 +5,7 @@
 //!
 //! In a file every device is a [`Node`]: a tree, as devices that hold others
 //! have them as chains of nodes in `inside`. Splits do so today.
-use super::{named, wire, Media};
+use super::{named, ports::Ports, wire, Media};
 use crate::{
     audio::{
         automation::{self, Owner, Param},
@@ -98,6 +98,8 @@ pub struct Rack {
     pub buses: Vec<(u16, String)>,
     /// Routes that lead to something else, by name.
     pub left: Vec<String>,
+    /// Ports by the names that the user gave them.
+    pub ports: Ports,
 }
 
 /// Which device of a track or bus is meant.
@@ -237,6 +239,7 @@ impl Rack {
             modulation: l.modulation,
             buses: vec![],
             left: vec![],
+            ports: Ports::default(),
         })
     }
     /// The effects of a bus.
@@ -406,6 +409,7 @@ impl Rack {
         });
         self.modular.relisten(|_| 0);
         self.notes.relisten(|_| 0);
+        self.unplug();
         for m in &mut self.modulation.list {
             m.port.clear();
             m.key = 0;
@@ -727,6 +731,9 @@ impl Rack {
         if !self.buses.is_empty() {
             out.insert("buses".into(), serde_json::to_value(&self.buses)?);
         }
+        if !self.ports.is_empty() {
+            out.insert("ports".into(), serde_json::to_value(&self.ports)?);
+        }
         Ok(out)
     }
     /// The rack of a file. Names of settings that this version does not know
@@ -821,6 +828,9 @@ impl Rack {
         }
         if let Some(v) = map.remove("buses") {
             out.buses = wire::read(v, unknown)?;
+        }
+        if let Some(v) = map.remove("ports") {
+            out.ports = wire::read(v, unknown)?;
         }
         out.check()?;
         Ok(out)

@@ -295,6 +295,17 @@ impl TrackSound {
         if let takes::Input::Track(_) = l.record.input {
             l.record.input = Default::default();
         }
+        self.unplug();
+    }
+    /// Channels of a device mean nothing on another one.
+    pub(super) fn unplug(&mut self) {
+        let l = &mut self.lane;
+        if let Output::Port(_) = l.routing.output {
+            l.routing.output = Output::Master;
+        }
+        if !l.record.input.inside() {
+            l.record.input = Default::default();
+        }
     }
 }
 impl Pattern {
