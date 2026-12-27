@@ -337,7 +337,10 @@ fn values(
         d.hit(a, x, ry, room, line);
     }
     if all.is_empty() {
-        d.text(x + 7., y + line / 2., 10., "Nothing yet", DIM);
+        // Beside the help, the columns are narrow.
+        let fits = |t: &&str| d.measure(t, 10.) <= w - 11.;
+        let word = ["Nothing yet", "None"].into_iter().find(fits);
+        d.text(x + 7., y + line / 2., 10., word.unwrap_or("-"), DIM);
     }
     thumb(
         d,
