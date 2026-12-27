@@ -123,7 +123,7 @@ fn drawn_levels_and_shapes_are_the_ones_heard() {
         if kind == Kind::Folder {
             m.params[4] = 20000.;
         }
-        let Picture::Shape { curve, top } = picture::picture(&m, 120., 201) else {
+        let Picture::Shape { curve, top, .. } = picture::picture(&m, 120., 201) else {
             panic!("{kind:?}");
         };
         assert!(top >= 1. && curve.len() == 201);
@@ -233,7 +233,11 @@ fn every_device_has_a_picture_and_sound_handles() {
                     );
                     curves.into_iter().flatten().chain(lines).collect()
                 }
-                Picture::Levels { curve, .. } | Picture::Shape { curve, .. } => curve,
+                Picture::Levels { curve, .. } => curve,
+                Picture::Shape { curve, other, .. } => curve
+                    .into_iter()
+                    .chain(other.into_iter().flatten())
+                    .collect(),
                 Picture::Echoes { taps, span } => taps
                     .iter()
                     .flat_map(|t| [t.0, t.1, t.2])

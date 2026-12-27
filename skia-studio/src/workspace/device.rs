@@ -290,7 +290,9 @@ pub(super) fn graph(
             lines,
         } => response(d, v, s, &p, curves, *range, lines, accent, labels),
         Picture::Levels { curve, low } => levels(d, v, s, &p, curve, *low, accent, labels),
-        Picture::Shape { curve, top } => shape(d, &p, curve, *top, accent, on, labels),
+        Picture::Shape { curve, other, top } => {
+            shape(d, &p, curve, other.as_deref(), *top, accent, on, labels)
+        }
         Picture::Echoes { taps, span } => echoes(d, v, &p, taps, *span, accent, labels),
         Picture::Decay { curves, seconds } => {
             decay(d, &p, curves, *seconds, accent, on, labels);
@@ -582,7 +584,17 @@ fn levels(
     d.rect(mx, top, mw, far.max(1.), 1., HOT);
 }
 
-fn shape(d: &mut Draw<'_>, p: &Plot, curve: &[f32], top: f32, accent: u32, on: bool, labels: bool) {
+#[allow(clippy::too_many_arguments)]
+fn shape(
+    d: &mut Draw<'_>,
+    p: &Plot,
+    curve: &[f32],
+    other: Option<&[f32]>,
+    top: f32,
+    accent: u32,
+    on: bool,
+    labels: bool,
+) {
     for i in 0..=4 {
         let t = i as f32 / 4.;
         let c = if i == 2 { ZERO } else { GRID };
@@ -592,6 +604,9 @@ fn shape(d: &mut Draw<'_>, p: &Plot, curve: &[f32], top: f32, accent: u32, on: b
     let points = p.curve(curve, (-top, top));
     if on {
         p.fill(d, &points, p.y(0.5), TINT);
+    }
+    if let Some(other) = other {
+        trace(d, &p.curve(other, (-top, top)), COOL, false);
     }
     trace(d, &points, accent, true);
     if labels {

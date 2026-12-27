@@ -74,6 +74,7 @@ pub fn sounds(kind: sound::Kind) -> impl Iterator<Item = usize> {
         Comb => &["Feedback", "Output"],
         Contour => &["Output"],
         Blur => &["Feedback", "Output"],
+        Offset => &["Left", "Right"],
         _ => &[],
     };
     let specs = kind.specs().iter().enumerate();

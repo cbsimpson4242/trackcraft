@@ -880,6 +880,11 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 &[("Size", 45.), ("Width", 1.5), ("Mix", 0.3)],
             ),
         ],
+        Kind::Offset => &[
+            ("Up a little", &[("Left", 0.1)]),
+            ("Down a little", &[("Left", -0.1)]),
+            ("Apart", &[("Left", 0.2), ("Right", -0.2), ("Link", 0.)]),
+        ],
         _ => &[],
     }
 }

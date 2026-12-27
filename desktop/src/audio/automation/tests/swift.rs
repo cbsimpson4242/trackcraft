@@ -24,6 +24,7 @@ fn song(kind: Kind) -> Result<Session> {
         // At rest there is nothing to move about.
         Kind::Emphasis => m.params[2] = 12.,
         Kind::Tilt => m.params[1] = 6.,
+        Kind::Offset => m.params[2] = 0.,
         _ => {}
     }
     t.lane.sound.insert(None, m)?;

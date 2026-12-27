@@ -49,6 +49,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::HardwareFx => outboard::EFFECT,
         Kind::HardwareSynth => outboard::INSTRUMENT,
         Kind::Blur => blur::SPECS,
+        Kind::Offset => offset::SPECS,
         _ => &[],
     }
 }
@@ -70,6 +71,7 @@ pub(super) fn blends(kind: Kind) -> bool {
             | Kind::Places
             | Kind::BandSplit
             | Kind::HardwareSynth
+            | Kind::Offset
     )
 }
 /// Whether a parameter only takes effect when the sound is prepared.
@@ -192,6 +194,7 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::Contour => Box::new(contour::Contour::new(&m.params)),
         Kind::HardwareFx | Kind::HardwareSynth => Box::new(outboard::Outboard::new(m)),
         Kind::Blur => Box::new(blur::Blur::new()),
+        Kind::Offset => Box::new(offset::Offset::new()),
         kind => unreachable!("{kind:?} has no device"),
     }
 }
@@ -301,6 +304,7 @@ pub const FAMILIES: [(&str, &[Kind]); 9] = [
             Kind::Tuner,
             Kind::Nudge,
             Kind::Places,
+            Kind::Offset,
             Kind::HardwareFx,
             Kind::HardwareSynth,
         ],
@@ -353,6 +357,7 @@ pub fn title(kind: Kind) -> &'static str {
         Kind::HardwareFx => "Hardware effect",
         Kind::HardwareSynth => "Hardware instrument",
         Kind::Blur => "Diffusion blur",
+        Kind::Offset => "Constant offset",
         kind => kind.name(),
     }
 }

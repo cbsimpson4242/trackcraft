@@ -34,6 +34,7 @@ mod hosted;
 pub mod impulse;
 mod kit;
 mod link;
+mod offset;
 pub mod outboard;
 mod over;
 pub mod picture;
@@ -344,6 +345,7 @@ pub enum Kind {
     /// An instrument outside of the computer, played by the track's notes.
     HardwareSynth,
     Blur,
+    Offset,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -354,7 +356,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 67] = [
+    pub const ALL: [Kind; 68] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -416,6 +418,7 @@ impl Kind {
         Kind::HardwareFx,
         Kind::HardwareSynth,
         Kind::Blur,
+        Kind::Offset,
         Kind::BandSplit,
         Kind::FreqSplit,
         Kind::HarmonicSplit,
@@ -493,6 +496,7 @@ impl Kind {
             Kind::HardwareFx => "HW effect",
             Kind::HardwareSynth => "HW synth",
             Kind::Blur => "Blur",
+            Kind::Offset => "Offset",
         }
     }
     /// Positions are part of the file format.

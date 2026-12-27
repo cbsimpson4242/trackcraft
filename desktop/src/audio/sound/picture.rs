@@ -5,7 +5,7 @@
 use super::{
     bands, blur, catalog, colour, contour, dynamics, echoes, eq, filters,
     kit::{choice, on},
-    place, rotary, spectral, tones, tools, tracker, vocoder, *,
+    offset, place, rotary, spectral, tones, tools, tracker, vocoder, *,
 };
 
 /// Lowest and highest frequency of every response.
@@ -33,8 +33,12 @@ pub enum Picture {
     },
     /// Output over input, both in decibels from `low` to zero.
     Levels { curve: Vec<f32>, low: f32 },
-    /// Output over input from minus to plus full scale.
-    Shape { curve: Vec<f32>, top: f32 },
+    /// Output over input from minus to plus full scale. The other curve is that of the right side, or of quiet sound.
+    Shape {
+        curve: Vec<f32>,
+        other: Option<Vec<f32>>,
+        top: f32,
+    },
     /// Repeats: time in milliseconds, level and side.
     Echoes {
         taps: Vec<(f32, f32, f32)>,
@@ -92,14 +96,18 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         curve: line(n, low, 0., |x| x + f(x)),
         low,
     };
-    let shape = |f: &dyn Fn(f32) -> f32| {
+    let shapes = |f: &dyn Fn(f32) -> f32, other: Option<&dyn Fn(f32) -> f32>| {
         let curve = line(n, -1., 1., f);
-        let top = curve.iter().fold(0f32, |a, v| a.max(v.abs()));
+        let other = other.map(|f| line(n, -1., 1., f));
+        let all = curve.iter().chain(other.iter().flatten());
+        let top = all.fold(0f32, |a, v| a.max(v.abs()));
         Picture::Shape {
             curve,
+            other,
             top: top.max(1.),
         }
     };
+    let shape = |f: &dyn Fn(f32) -> f32| shapes(f, None);
     let filter = |f: &dyn Fn(&mut Svf)| {
         let mut svf = Svf::default();
         f(&mut svf);
@@ -496,6 +504,11 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
                 seconds,
             }
         }
+        Kind::Offset => {
+            let [left, right] = offset::added(p);
+            let other: &dyn Fn(f32) -> f32 = &|x| x + right;
+            shapes(&|x| x + left, (left != right).then_some(other))
+        }
         Kind::Split | Kind::HarmonicSplit | Kind::TransientSplit | Kind::LoudSplit => {
             let name = |i: usize| match (m.kind.parts().get(i), m.routing) {
                 (Some(name), _) => name.to_string(),
@@ -801,6 +814,7 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::Split => n == 1 && m.routing != Routing::Bands,
         Kind::Isolator => n == 8 && choice(p[9]) == 1 || n < 3 && on(p[3 + n]),
         Kind::BandSplit => n == 2 && choice(p[3]) == 1,
+        Kind::Offset => n == 1 && on(p[2]),
         Kind::Nudge => (1..4).contains(&n) && n != choice(p[0]) + 1,
         Kind::Comb => n == 2 && choice(p[1]) != 0 || n == 3 && choice(p[1]) == 0,
         Kind::Ladder => {

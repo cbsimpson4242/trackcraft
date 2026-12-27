@@ -914,6 +914,14 @@ The picture shows how the cloud of a single click grows and fades.
 = Width: Difference between the sides of the cloud. Zero is mono, and even a mono sound spreads above that.
 = Output
 
+# device.Offset
+see: device.Drive, device.Saturator, device.Tool
+Adds a constant to the wave, so that it stands above or below its middle. You do not hear a constant by itself. In front of a distortion it lets one half of the wave bend more than the other, which adds warm even overtones.
+It also moves a control signal up or down before it leaves for other equipment. The DC block of the [device.Tool|tool] takes a constant away again.
+= Left: How far the left side is moved. The top is as far as the loudest wave reaches.
+= Right: How far the right side is moved while Link is off.
+= Link: Moves the right side by as much as the left one.
+
 # device.Plugin
 title: Plug-in
 see: page.plugins, panel.plugin-approval, page.devices
