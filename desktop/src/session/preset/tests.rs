@@ -504,10 +504,13 @@ fn every_modulator_comes_back_with_its_routes() {
 
 /// A track with something of everything.
 fn everything() -> Session {
+    everything_with(samples().remove(0))
+}
+fn everything_with(sample: Arc<Media>) -> Session {
     let mut p = instruments::factory(Inst::Drums).remove(0);
     p.put(instruments::pad_place(20, 0), instruments::SAMPLE as f32);
     p.pad_mut(20).sample = Some(0);
-    let mut s = plays(p, samples()[..1].to_vec());
+    let mut s = plays(p, vec![sample]);
     s.routing.add("Hall").unwrap();
     let bus = s.routing.buses[0].id;
     let l = &mut s.tracks[0].lane;
@@ -1580,4 +1583,79 @@ fn deactivated_parts_and_settings_of_the_mix_go_along() {
     let content = Content::Rack(Kind::Device, Box::new(rack));
     let text = Value::Object(content.tree(&mut Freight::default()).unwrap()).to_string();
     assert!(!text.contains("\"off\""), "{text}");
+}
+
+/// Every value of `old` stands in `new`, which may say more.
+#[track_caller]
+fn stands_in(old: &Value, new: &Value, at: &str) {
+    match (old, new) {
+        (Value::Object(a), Value::Object(b)) => {
+            for (k, v) in a {
+                let to = b.get(k).unwrap_or_else(|| panic!("{at}/{k} is gone"));
+                stands_in(v, to, &format!("{at}/{k}"));
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            assert_eq!(a.len(), b.len(), "{at}");
+            for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                stands_in(a, b, &format!("{at}/{i}"));
+            }
+        }
+        _ => assert_eq!(old, new, "{at}"),
+    }
+}
+/// The file was written by the first build that had presets, before devices
+/// could be deactivated and before there were a cue and a crossfader.
+#[test]
+fn a_track_preset_of_the_first_build_with_presets_loads_unchanged() {
+    let file = include_bytes!("../../audio/fixtures/track-preset.tcpreset");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Beats with hardware.tcpreset");
+    std::fs::write(&path, file).unwrap();
+    let about = peek(&path).unwrap();
+    assert_eq!(about.about.name, "Beats with hardware");
+    let (content, unknown) = Preset::read(&path).unwrap().content().unwrap();
+    assert_eq!(unknown, Vec::<String>::new());
+    // Written again it says all that it said, and about the same samples.
+    let again = dir.path().join("Again.tcpreset");
+    let p = Preset::new(About::named("Beats with hardware"), &content).unwrap();
+    p.write(&again, false).unwrap();
+    stands_in(&lines(&path).1, &lines(&again).1, "");
+    let sound = |p: &Path| std::fs::read(p).unwrap()[file.len() - 7748..].to_vec();
+    if lines(&path).1 == lines(&again).1 {
+        assert_eq!(sound(&path), sound(&again));
+    }
+    // And it is what this build makes of the same track.
+    let mut s = everything_with(tone(0.02).media);
+    let (inputs, outputs) = wired(&mut s.tracks[0].lane);
+    let mut now = Content::Track(Box::new(TrackSound::of(&s, 0).unwrap()));
+    now.name_ports(&inputs, &outputs);
+    let load = |c: &Content| {
+        let Content::Track(t) = c else {
+            panic!("no track");
+        };
+        let mut new = Session {
+            bpm: 240.into(),
+            ..Session::default()
+        };
+        new.routing.add("Hall").unwrap();
+        let end = folders::Place {
+            folder: 0,
+            index: 0,
+        };
+        let (at, done) = new.put_track(t, end).unwrap();
+        assert_eq!(done.lost, Vec::<String>::new());
+        let mut seq = new.tracks[at].sequence().unwrap();
+        seq.notes = s.tracks[0].sequence().unwrap().notes;
+        new.resequence(at, seq, Default::default(), 0).unwrap();
+        new.tracks[at].lane.clips = s.tracks[0].lane.clips.clone();
+        new
+    };
+    let (old, now) = (load(&content), load(&now));
+    let l = &old.tracks[0].lane;
+    assert!(!l.routing.cue && l.routing.side.is_none() && l.comment.is_empty());
+    assert!(l.sound.modules.iter().all(|m| !m.off));
+    assert_eq!(hardware(&l.sound).len(), 2);
+    same_settings(&old, &now, "old file");
+    same_sound(&old, &now, "old file");
 }

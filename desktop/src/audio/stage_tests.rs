@@ -625,7 +625,8 @@ fn a_project_with_all_that_came_together_later_is_unchanged() -> Result<()> {
         (0.4, Some(master::Side::B))
     );
     let modules = &l(0).sound.modules;
-    assert!(modules.len() > 1 && modules[0].off && !modules[1].off);
+    assert!(modules.len() > 2 && modules[1].off);
+    assert_eq!(modules.iter().filter(|m| m.off).count(), 1);
     let hardware = l(1).sound.modules.last().context("no device")?;
     assert_eq!(
         (hardware.kind, hardware.off),

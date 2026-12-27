@@ -465,7 +465,7 @@ pub fn hardware(song: &Session, s: &Session, taps: &[Tap]) -> Result<Vec<String>
                         let l = &s.tracks[k].lane;
                         (l.mute, l.volume == 0.)
                     };
-                    let clips = &song.tracks[k].lane.clips == &render.tracks[k].lane.clips;
+                    let clips = song.tracks[k].lane.clips == render.tracks[k].lane.clips;
                     (clips, of(&song) == of(&render))
                 }
                 Some(b) => {

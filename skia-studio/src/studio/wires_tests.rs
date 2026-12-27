@@ -922,7 +922,7 @@ fn a_pass_in_real_time_writes_aiff() -> Result<()> {
     }
     let there = || -> Result<Vec<PathBuf>> {
         let all = std::fs::read_dir(folder("Skia")?)?;
-        Ok(all.map(|f| Ok(f?.path())).collect::<Result<_>>()?)
+        all.map(|f| Ok(f?.path())).collect::<Result<_>>()
     };
     for stems in [false, true] {
         let before = there()?;

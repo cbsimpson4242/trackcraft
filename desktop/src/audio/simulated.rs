@@ -8,7 +8,7 @@ use std::time::Instant;
 /// The output callback, with a clock of its own.
 pub struct Output(Way);
 enum Way {
-    Plain(Speaker),
+    Plain(Box<Speaker>),
     /// Four outputs, of which the last two are for the cue.
     Wide(Box<io::rig::Player>, Vec<f32>),
 }
@@ -60,7 +60,7 @@ impl Playback {
         let wide = roll.phones.apart;
         let (p, speaker) = Self::prime(s, start, cycle, rate, 512, opening, roll)?;
         if !wide {
-            return Ok((p, Output(Way::Plain(speaker))));
+            return Ok((p, Output(Way::Plain(Box::new(speaker)))));
         }
         let section = io::Section {
             cue: Some(io::Jack::Pair(2)),
@@ -108,7 +108,7 @@ impl Output {
         self.speaker().stats.late.store(late, Relaxed);
     }
     pub(super) fn of(speaker: Speaker) -> Self {
-        Self(Way::Plain(speaker))
+        Self(Way::Plain(Box::new(speaker)))
     }
     /// Wait for so many frames.
     pub fn waits(&self, frames: usize) {

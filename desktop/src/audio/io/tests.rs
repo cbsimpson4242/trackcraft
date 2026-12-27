@@ -664,8 +664,8 @@ fn a_device_that_vanishes_ends_playback_and_keeps_the_take() -> Result<()> {
     // Everything up to that moment is there.
     let took = tape(&reel.files[0])?;
     assert!(took.len() >= 15_360, "{}", took.len());
-    let from = reel.began().context("nothing came")? as usize;
-    assert!((0..10_240).all(|n| took[n][0] == noise(2_048 + from.min(0) + n)));
+    reel.began().context("nothing came")?;
+    assert!((0..10_240).all(|n| took[n][0] == noise(2_048 + n)));
     drop((p, line));
     assert!(rig.output().is_err());
     assert!(play(&rig, &s).is_err());

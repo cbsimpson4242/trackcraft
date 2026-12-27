@@ -695,11 +695,10 @@ impl Studio {
                 self.wires.counts = [None, None];
                 self.status = format!("Audio is back: {name}   •   Space to play");
             }
-            Some(News::Told(text)) => {
-                if !self.capturing() && self.wires.pass.is_none() {
-                    self.status = text;
-                }
+            Some(News::Told(text)) if !self.capturing() && self.wires.pass.is_none() => {
+                self.status = text;
             }
+            Some(News::Told(_)) => {}
         }
         if !self.recording() {
             if let Some(why) = self.wires.broke.take() {
