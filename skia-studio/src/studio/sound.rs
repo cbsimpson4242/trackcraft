@@ -203,13 +203,15 @@ impl Studio {
         let m = self.sound_at().1;
         let split = m.is_some_and(|m| m.kind == Kind::Split);
         let synth = m.is_some_and(|m| m.kind == Kind::HardwareSynth);
+        let curve = m.is_some_and(|m| m.kind == Kind::EqPlus);
         let bus = self.tab == Tab::Tools(6) && self.sound_place() != Place::Track(self.now.track);
         let wrong = match (group, label) {
             ("Sound", "Track sound") => bus,
             ("Sound", "Bus sound") => !bus,
             ("Slots", "Split routing") => !split,
             ("Slots", "Notes to port") => !synth,
-            ("Slots", "Impulse file") => split || synth,
+            ("Slots", "Impulse file") => split || synth || curve,
+            ("Slots", "Reference") => !curve,
             (device::GROUP, _) => {
                 return match m {
                     None => Some("Add a device first"),
@@ -226,7 +228,9 @@ impl Studio {
             "Track sound" => "The sound pages show a bus now",
             "Split routing" => "Only a split has a routing",
             "Notes to port" => "Only a hardware instrument sends notes",
+            "Reference" => "Only the equalizer shows another track behind its curve",
             _ if synth => "A hardware instrument takes no impulse file",
+            _ if curve => "An equalizer takes no impulse file",
             _ => "A split takes no impulse file",
         })
     }
@@ -498,6 +502,11 @@ impl Studio {
         let d = d.signum();
         let split = |f: Focus| p.module(f.module?).filter(|m| m.kind == Kind::Split);
         let plain = split(self.sound.focus(&p)).is_none();
+        let compared = self.sound.focus(&p).module.and_then(|m| p.module(m));
+        let compared = compared.is_some_and(|m| m.kind == Kind::EqPlus);
+        if self.sound.page % PAGES.len() == DEVICE && i == 15 && compared {
+            return self.reference_step(d);
+        }
         if self.sound.page % PAGES.len() == DEVICE && i == 15 && d > 0 && plain {
             return self.impulse_browse();
         }

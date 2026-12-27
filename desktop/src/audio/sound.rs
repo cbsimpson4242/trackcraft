@@ -57,7 +57,7 @@ pub mod vocoder;
 use fx::{Fx, Tick};
 use kit::Ramp;
 pub(super) use kit::Wait;
-pub use link::latency;
+pub use link::{latency, OUTLET};
 use link::{Cue, KeyRing, NoteLog};
 use tap::Tap;
 
@@ -1989,6 +1989,8 @@ impl Past {
 
 /// Prepared patch for one track.
 pub struct Rack {
+    /// Shows what leaves the whole sound.
+    outlet: Option<Arc<Tap>>,
     /// The song as it came in, for modules that are behind it.
     past: Past,
     active: bool,
@@ -2028,6 +2030,7 @@ impl Rack {
         let latency = patch.latency();
         Ok(Self {
             latency,
+            outlet: None,
             held: Wait::default(),
             tied: false,
             outboard: outboard::any(patch),
@@ -2180,6 +2183,12 @@ impl Rack {
     /// Process interleaved stereo in place; `start` is the timeline frame of
     /// the first pair. Tails and envelopes carry across timeline jumps.
     pub fn process(&mut self, buf: &mut [f32], start: u64) {
+        self.through(buf, start);
+        if let Some(tap) = &self.outlet {
+            tap.write(buf, buf);
+        }
+    }
+    fn through(&mut self, buf: &mut [f32], start: u64) {
         if !self.active {
             return;
         }

@@ -276,6 +276,7 @@ Drag a point in the curve to set frequency and gain. The number of a point is th
 - Bell raises or lowers a region. Low shelf and High shelf do the same with everything below or above.
 - Low cut and High cut take away what lies outside, as steep as Slope says.
 - Notch removes a narrow place. Band-pass keeps only a region.
+- Reference, among the slots of the page, shows the spectrum of another track or bus as a line behind the curve. It changes no sound and is not saved.
 = Mix
 = Output
 = Auto gain: Makes up for the change in loudness that the curve causes, worked out for a signal with equal power in every octave.
@@ -286,6 +287,7 @@ Drag a point in the curve to set frequency and gain. The number of a point is th
 = # Q: Narrowness of the band. High values reach fewer neighbors. In a cut it raises the corner.
 = # Slope: Steepness of a low cut or high cut, in decibels per octave. Other shapes do not use it.
 = # Channel: What the band works on: both sides, one side, the middle they share, or the difference between them.
+= # Shape: Two more shapes that take the place of Type. Tilt raises everything above the frequency and lowers everything below it by as much, or the other way round. All-pass changes no level and only turns the phase, by a half turn for every twelve decibels of Slope; use it to line up two tracks that take from each other.
 
 # device.CompPlus
 see: device.Compressor, device.Multiband, device.UpDown

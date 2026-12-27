@@ -24,6 +24,10 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 ],
             ),
             (
+                "Brighter as a whole",
+                &[("4 Shape", 1.), ("4 Freq", 900.), ("4 Gain", 3.)],
+            ),
+            (
                 "Kick shape",
                 &[
                     ("2 Freq", 60.),

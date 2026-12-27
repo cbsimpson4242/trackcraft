@@ -4,6 +4,10 @@
 //! it on screen.
 use super::{kit::whole, *};
 
+/// Instead of a module, for a tap on what leaves the whole sound. Modules get
+/// the lowest numbers that are free, and never so many.
+pub const OUTLET: u16 = u16::MAX;
+
 impl Module {
     /// Frames between a signal entering and leaving this module.
     pub fn latency(&self) -> usize {
@@ -190,11 +194,12 @@ impl Rack {
             p.ear = Some(ear.clone());
         }
     }
-    /// Show these modules, and no others.
+    /// Show these modules, and no others. `OUTLET` is what leaves the last one.
     pub(in crate::audio) fn watch<'a>(
         &mut self,
         taps: impl Iterator<Item = (u16, &'a Arc<Tap>)> + Clone,
     ) {
+        self.outlet = taps.clone().find(|t| t.0 == OUTLET).map(|t| t.1.clone());
         for p in &mut self.modules {
             p.each(&mut |p| {
                 let found = taps.clone().find(|t| t.0 == p.id);

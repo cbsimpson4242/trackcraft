@@ -9,7 +9,7 @@ use crate::audio::sound::{
     picture::{self, Handle, Picture},
     pitch, presets,
     tap::{Tap, LEVELS, VIEW},
-    view, Spec, Unit,
+    view, Spec, Unit, OUTLET,
 };
 use envelope::Hold;
 use std::sync::Arc;
@@ -84,6 +84,7 @@ impl Viewer {
         self.sent = None;
         self.grab = None;
         self.wanted = None;
+        self.other = None;
     }
 }
 impl Shown {
@@ -246,8 +247,25 @@ pub struct Viewer {
     sent: Option<(usize, Vec<(u16, *const Tap)>)>,
     /// The convolver an open file list is for.
     wanted: Option<(Place, u16)>,
+    /// Another sound to compare the equalizer's with, if one is chosen.
+    pub other: Option<Other>,
+}
+/// The spectrum of another track or bus.
+pub struct Other {
+    pub name: String,
+    pub spectrum: view::Spectrum,
+    place: Place,
+    tap: Arc<Tap>,
 }
 impl Viewer {
+    /// Whether the page is one that shows another sound as well.
+    pub fn compares(&self) -> bool {
+        self.open
+            && self
+                .shown
+                .first()
+                .is_some_and(|s| s.module.kind == Kind::EqPlus)
+    }
     pub fn module(&self, index: usize) -> Option<&Shown> {
         self.shown.iter().find(|s| s.index == index)
     }
@@ -555,6 +573,11 @@ impl Studio {
                     let name = port.unwrap_or_else(none);
                     tool("Slots", "Notes to port", name, m.port.is_some())
                 }
+                Some(m) if m.kind == Kind::EqPlus => {
+                    let other = self.viewer.other.as_ref();
+                    let name = other.map_or_else(none, |o| o.name.clone());
+                    tool("Slots", "Reference", name, other.is_some())
+                }
                 _ => tool(
                     "Slots",
                     "Impulse file",
@@ -613,6 +636,39 @@ impl Studio {
         true
     }
 
+    /// Every sound that the one on the page can be compared with.
+    fn others(&self) -> Vec<(Place, String)> {
+        let s = &self.now.session;
+        let tracks = s.tracks.iter().enumerate();
+        let tracks = tracks.map(|(i, t)| (Place::Track(i), t.lane.name.clone()));
+        // A bus without a device has nothing that could show its sound.
+        let buses = s.routing.buses.iter().enumerate();
+        let buses = buses.filter(|(_, b)| b.effects.enabled && b.effects.len() > 0);
+        let buses = buses.map(|(i, b)| (Place::Bus(i), b.name.clone()));
+        let own = self.sound_place();
+        tracks.chain(buses).filter(|o| o.0 != own).collect()
+    }
+    /// Choose the next sound to compare with, or none. Nothing is edited.
+    pub(super) fn reference_step(&mut self, d: i32) -> Result<()> {
+        let all = self.others();
+        ensure!(!all.is_empty(), "There is no other track to compare with");
+        let old = self.viewer.other.take();
+        let at = old.and_then(|o| all.iter().position(|a| a.0 == o.place));
+        let next = cycle(at.map_or(0, |i| i + 1), d, all.len() + 1);
+        let other = next.checked_sub(1).map(|i| all[i].clone());
+        self.status = match &other {
+            Some((_, name)) => format!("The line behind the curve is {name}"),
+            None => "No other spectrum is shown".into(),
+        };
+        self.viewer.other = other.map(|(place, name)| Other {
+            name,
+            spectrum: view::Spectrum::new(4096),
+            place,
+            tap: Default::default(),
+        });
+        Ok(())
+    }
+
     /// Whether the page is what the keys and the pointer work on.
     pub(in crate::studio) fn device_open(&self) -> bool {
         self.tab == Tab::Tools(6)
@@ -667,6 +723,16 @@ impl Studio {
                 self.device_follow(p, i);
             }
         }
+        // A track that was moved is found again by its name.
+        if let Some(mut o) = self.viewer.other.take() {
+            let all = self.others();
+            let named = |a: &&(Place, String)| a.1 == o.name;
+            let found = all.iter().find(|a| a.0 == o.place && a.1 == o.name);
+            if let Some(a) = found.or(all.iter().find(named)) {
+                o.place = a.0;
+                self.viewer.other = Some(o);
+            }
+        }
         let v = &mut self.viewer;
         v.open = open;
         v.set = self.sound.set;
@@ -709,18 +775,28 @@ impl Studio {
             return;
         };
         // The worker keeps what it was told, until playback starts anew.
+        let other = v.other.as_ref().filter(|_| v.compares());
+        let other = other.map(|o| (o.place, OUTLET, o.tap.clone()));
         let list: Vec<_> = v
             .shown
             .iter()
             .map(|s| (s.module.id, Arc::as_ptr(&s.tap)))
+            .chain(other.iter().map(|o| (o.1, Arc::as_ptr(&o.2))))
             .collect();
         let sent = (std::ptr::from_ref(play.routing()) as usize, list);
         if v.sent.as_ref() != Some(&sent) {
             let all = v.shown.iter();
-            play.watch(all.map(|s| (place, s.module.id, s.tap.clone())).collect());
+            let all = all.map(|s| (place, s.module.id, s.tap.clone()));
+            play.watch(all.chain(other).collect());
             v.sent = Some(sent);
         }
         v.shown.iter_mut().for_each(|s| s.listen(seconds));
+        if let Some(o) = &mut v.other {
+            // Slow enough to show what the other track is like as a whole. It
+            // stays when playback ends.
+            let pick = |f: &[f32; 4]| [(f[2] + f[3]) * 0.5, 0.];
+            o.spectrum.update(&o.tap, pick, 400., seconds);
+        }
     }
 
     /// Put the settings of a module where their curves have them now.
@@ -867,7 +943,7 @@ impl Studio {
             return Ok(());
         };
         let m = p.module_mut(at).unwrap();
-        let free = (0..eq::BANDS).find(|b| m.params[eq::HEAD + b * eq::EACH] == 0.);
+        let free = (0..eq::BANDS).find(|b| eq::kind(&m.params, *b) == 0);
         let band = free.context("All eight bands are in use")?;
         let at = eq::HEAD + band * eq::EACH;
         let specs = m.kind.specs();
@@ -894,6 +970,7 @@ impl Studio {
                 let specs = m.kind.specs();
                 if m.kind == Kind::EqPlus {
                     m.params[eq::HEAD + i * eq::EACH] = 0.;
+                    m.params[eq::SHAPE + i] = 0.;
                 } else if let Some(h) = picture::handles(m).get(i) {
                     for n in [h.across, h.up].into_iter().flatten() {
                         m.params[n] = specs[n].default;
@@ -1235,7 +1312,7 @@ impl Studio {
             if s.module.kind != Kind::EqPlus {
                 return Some("Only the equalizer has bands to add");
             }
-            if (0..eq::BANDS).all(|b| s.module.params[eq::HEAD + b * eq::EACH] != 0.) {
+            if (0..eq::BANDS).all(|b| eq::kind(&s.module.params, b) != 0) {
                 return Some("All eight bands are in use");
             }
         } else if s.handles.is_empty() {

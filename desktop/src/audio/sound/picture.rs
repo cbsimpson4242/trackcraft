@@ -772,14 +772,14 @@ pub fn handles(m: &Module) -> Vec<Handle> {
         Kind::EqPlus => (0..eq::BANDS)
             .map(|b| {
                 let at = eq::HEAD + b * eq::EACH;
-                let kind = choice(p[at]);
-                let gains = (1..=3).contains(&kind);
+                let kind = eq::kind(p, b);
+                let gains = eq::gains(kind);
                 Handle {
                     x: p[at + 1],
                     y: if gains { p[at + 2] } else { 0. },
                     across: Some(at + 1),
                     up: gains.then_some(at + 2),
-                    wide: Some(at + 3),
+                    wide: (kind != eq::TILT).then_some(at + 3),
                     on: kind > 0,
                 }
             })

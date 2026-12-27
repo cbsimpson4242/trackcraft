@@ -18,6 +18,7 @@ use crate::{
 /// Second curve, second channel, and the signal before a device.
 const COOL: u32 = COOL_BLUE;
 const BEFORE: u32 = BEFORE_LINE;
+const REFERENCE: u32 = GREEN;
 const GRID: u32 = SCREEN_GRID;
 const ZERO: u32 = ZERO_LINE;
 /// Floor of the live spectrum behind a response.
@@ -393,18 +394,19 @@ fn outline(
         })
         .collect()
 }
+/// Height of a level in a live spectrum. Tilted, so music lies level as the ear
+/// hears it.
+fn level(hz: f32, db: f32) -> f32 {
+    let db = db + 3. * (hz / 1000.).log2();
+    (db - FLOOR) / -FLOOR
+}
 /// Signal before and after the device, behind its curve.
 fn behind(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32) {
     let Some(spectrum) = &s.spectrum else { return };
-    // Tilted, so music lies level as the ear hears it.
-    let place = |hz: f32, db: f32| {
-        let db = db + 3. * (hz / 1000.).log2();
-        (db - FLOOR) / -FLOOR
-    };
-    let before = outline(p, spectrum, 0, false, place);
+    let before = outline(p, spectrum, 0, false, level);
     p.fill(d, &before, p.b, GHOST);
     d.path(&before, 1., BEFORE);
-    let after = outline(p, spectrum, 1, false, place);
+    let after = outline(p, spectrum, 1, false, level);
     d.path(&after, 1.2, mix(WELL, mix(accent, LIFT, 0.35), 0.55));
 }
 
@@ -431,6 +433,22 @@ fn response(
     let kind = s.module.kind;
     if v.playing || s.peaks[1] > 0. {
         behind(d, s, p, accent);
+    }
+    if let Some(o) = v
+        .device
+        .other
+        .as_ref()
+        .filter(|_| labels && kind == Kind::EqPlus)
+    {
+        let line = outline(p, &o.spectrum, 0, false, level);
+        d.path(&line, 1.4, REFERENCE);
+        d.right(
+            p.r - 8.,
+            p.t + 9.,
+            9.,
+            &format!("Reference: {}", o.name),
+            REFERENCE,
+        );
     }
     let zero = p.y((0. - range.0) / (range.1 - range.0));
     let single = matches!(
