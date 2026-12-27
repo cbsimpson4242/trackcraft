@@ -331,6 +331,20 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 "Into the light",
                 &[("Impulse", 3.), ("Reverse", 1.), ("Mix", 0.5)],
             ),
+            (
+                "All around",
+                &[("Impulse", 3.), ("Paths", 2.), ("Mix", 0.35)],
+            ),
+            (
+                "Slow gate",
+                &[
+                    ("Impulse", 4.),
+                    ("End", 0.3),
+                    ("Fade in", 0.5),
+                    ("Fade out", 0.15),
+                    ("Mix", 0.5),
+                ],
+            ),
         ],
         Kind::DelayPlus => &[
             (

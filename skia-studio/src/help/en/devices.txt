@@ -428,7 +428,7 @@ Set the decay first, then the size, then balance Early and Tail. Longer pre-dela
 # device.Convolver
 see: device.ReverbPlus, device.Reverb, page.files
 Puts the sound into a recorded or calculated space, given as an impulse: the answer of a room to one click. Eight impulses are built in, and you can load your own.
-Choose File as the impulse and load a sound file on the device's page. The recording is then stored with the sound, so the project needs no extra file.
+Choose File as the impulse and load a sound file on the device's page. The recording is then stored with the sound, so the project needs no extra file. A file with four channels is read as left to left, left to right, right to left and right to right.
 = Mix
 = Impulse: The space. The built-in ones are calculated by the program; File is the one you have loaded.
 = Start: Cuts the beginning of the impulse away.
@@ -441,6 +441,11 @@ Choose File as the impulse and load a sound file on the device's page. The recor
 = Low cut: Takes bass out of the reverb.
 = High cut: Takes treble out of the reverb.
 = Gain: Level of the reverb alone. Every impulse is first brought to the same loudness.
+= Paths: How the sides of the sound reach the sides of the space. Two keeps left on the left and right on the right. Four also sends each side to the other one, as a real room does, and takes twice the work. Auto uses four when the loaded file has them.
+= Tune: Plays the impulse higher and shorter or lower and longer, in semitones. It adds to Stretch.
+= Fade in: Lets the space swell from nothing over this part of its length.
+= Fade bend: Shape of what Fade does. Above zero the space keeps its level first and falls late, below zero it falls at once.
+= Fade out: Rounds off this last part of the space, so that a short End does not cut hard.
 
 # device.DelayPlus
 share: delay

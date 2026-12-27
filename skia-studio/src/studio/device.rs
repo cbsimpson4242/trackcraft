@@ -5,8 +5,7 @@
 use super::*;
 use crate::audio::automation as auto;
 use crate::audio::sound::{
-    catalog, contour, eq,
-    impulse::{self, Impulse},
+    catalog, contour, eq, impulse,
     picture::{self, Handle, Picture},
     pitch, presets,
     tap::{Tap, LEVELS, VIEW},
@@ -1302,12 +1301,8 @@ impl Studio {
             return Ok(false);
         };
         self.device_ready(false)?;
-        let t = session::import(path)?;
-        let mut wav = hound::WavReader::open(&t.media.path)?;
-        let most = impulse::LONGEST * 4;
-        let pcm = wav.samples::<f32>().take(most);
-        let pcm = pcm.collect::<hound::Result<Vec<_>>>()?;
-        let file = Impulse::new(&t.lane.name, &pcm)?;
+        let file = session::import_space(path)?;
+        let ways = if file.four() { ", four channels" } else { "" };
         let seconds = file.frames() as f64 / RATE as f64;
         // The file list has taken the place of the page meanwhile.
         let bus = match place {
@@ -1327,7 +1322,7 @@ impl Studio {
         self.viewer.wanted = None;
         self.open_device(at)?;
         self.sound.bus = bus;
-        self.status = format!("Impulse loaded, {seconds:.2} s, stored with the project");
+        self.status = format!("Impulse loaded, {seconds:.2} s{ways}, stored with the project");
         Ok(true)
     }
 }

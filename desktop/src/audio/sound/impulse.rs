@@ -25,6 +25,13 @@ pub const IMPULSES: &[&str] = &[
     "File",
 ];
 pub const FILE: usize = IMPULSES.len() - 1;
+/// Which ways lead from an input side to an output side: those that the impulse
+/// has, only the two that stay on their side, or all four.
+const PATHS: &[&str] = &["Auto", "Two", "Four"];
+/// The first of the settings that came later.
+const LATER: usize = 12;
+pub(super) const FADE: usize = 6;
+pub(super) const BEND: usize = LATER + 3;
 
 pub(super) const SPECS: &[Spec] = &[
     lin("Mix", 0., 1., 0.3, Percent),
@@ -39,6 +46,11 @@ pub(super) const SPECS: &[Spec] = &[
     log("Low cut", 20., 2000., 20., Hz),
     log("High cut", 1000., 20000., 20000., Hz),
     lin("Gain", -24., 24., 0., Db),
+    pick("Paths", PATHS, 0).fixed().later(),
+    lin("Tune", -24., 24., 0., Semitones).fixed().later(),
+    lin("Fade in", 0., 1., 0., Percent).fixed().later(),
+    lin("Fade bend", -1., 1., 0., Percent).fixed().later(),
+    lin("Fade out", 0., 1., 0., Percent).fixed().later(),
 ];
 
 /// A recording of a space: interleaved stereo at the engine's rate.
@@ -46,6 +58,9 @@ pub(super) const SPECS: &[Spec] = &[
 pub struct Impulse {
     pub name: String,
     pcm: Arc<[f32]>,
+    /// The ways that change sides, if it was recorded with them: what the left
+    /// output gets from the right input, then the right one from the left.
+    cross: Option<Arc<[f32]>>,
 }
 impl std::fmt::Debug for Impulse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -54,8 +69,14 @@ impl std::fmt::Debug for Impulse {
 }
 impl PartialEq for Impulse {
     fn eq(&self, other: &Self) -> bool {
+        let same = |a: &Arc<[f32]>, b: &Arc<[f32]>| Arc::ptr_eq(a, b) || a[..] == b[..];
         self.name == other.name
-            && (Arc::ptr_eq(&self.pcm, &other.pcm) || self.pcm[..] == other.pcm[..])
+            && same(&self.pcm, &other.pcm)
+            && match (&self.cross, &other.cross) {
+                (Some(a), Some(b)) => same(a, b),
+                (None, None) => true,
+                _ => false,
+            }
     }
 }
 /// Frames that share one scale in a stored impulse. Sixteen bits then serve
@@ -68,22 +89,45 @@ struct Stored {
     frames: usize,
     /// Base64: for each group its scale, then its samples in 16 bits.
     pcm: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cross: Option<String>,
+}
+fn pack(pcm: &[f32]) -> String {
+    let mut bytes = Vec::with_capacity(pcm.len() * 2 + pcm.len() / GROUP * 2 + 8);
+    for group in pcm.chunks(GROUP * 2) {
+        let top = group.iter().fold(0f32, |a, x| a.max(x.abs()));
+        bytes.extend(top.to_le_bytes());
+        for x in group {
+            let v = if top > 0. { x / top * 32767. } else { 0. };
+            bytes.extend((v.round() as i16).to_le_bytes());
+        }
+    }
+    encode(&bytes)
+}
+fn unpack(text: &str, frames: usize) -> Option<Arc<[f32]>> {
+    let bytes = decode(text)?;
+    let mut pcm = Vec::with_capacity(frames * 2);
+    let mut rest = &bytes[..];
+    while pcm.len() < frames * 2 {
+        let n = (frames * 2 - pcm.len()).min(GROUP * 2);
+        let (head, tail) = rest.split_at_checked(4 + n * 2)?;
+        let top = f32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+        if !(0. ..=RAIL).contains(&top) {
+            return None;
+        }
+        let samples = head[4..].chunks_exact(2);
+        pcm.extend(samples.map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32767. * top));
+        rest = tail;
+    }
+    rest.is_empty().then(|| pcm.into())
 }
 impl Serialize for Impulse {
     fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        let mut bytes = Vec::with_capacity(self.pcm.len() * 2 + self.pcm.len() / GROUP * 2 + 8);
-        for group in self.pcm.chunks(GROUP * 2) {
-            let top = group.iter().fold(0f32, |a, x| a.max(x.abs()));
-            bytes.extend(top.to_le_bytes());
-            for x in group {
-                let v = if top > 0. { x / top * 32767. } else { 0. };
-                bytes.extend((v.round() as i16).to_le_bytes());
-            }
-        }
         Stored {
             name: self.name.clone(),
             frames: self.frames(),
-            pcm: encode(&bytes),
+            pcm: pack(&self.pcm),
+            cross: self.cross.as_deref().map(pack),
         }
         .serialize(s)
     }
@@ -95,26 +139,11 @@ impl<'de> Deserialize<'de> for Impulse {
         if !(1..=LONGEST).contains(&stored.frames) || stored.name.chars().count() > 80 {
             return Err(bad());
         }
-        let bytes = decode(&stored.pcm).ok_or_else(bad)?;
-        let mut pcm = Vec::with_capacity(stored.frames * 2);
-        let mut rest = &bytes[..];
-        while pcm.len() < stored.frames * 2 {
-            let n = (stored.frames * 2 - pcm.len()).min(GROUP * 2);
-            let (head, tail) = rest.split_at_checked(4 + n * 2).ok_or_else(bad)?;
-            let top = f32::from_le_bytes([head[0], head[1], head[2], head[3]]);
-            if !(0. ..=RAIL).contains(&top) {
-                return Err(bad());
-            }
-            let samples = head[4..].chunks_exact(2);
-            pcm.extend(samples.map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32767. * top));
-            rest = tail;
-        }
-        if !rest.is_empty() {
-            return Err(bad());
-        }
+        let read = |text: &String| unpack(text, stored.frames).ok_or_else(bad);
         Ok(Self {
+            pcm: read(&stored.pcm)?,
+            cross: stored.cross.as_ref().map(read).transpose()?,
             name: stored.name,
-            pcm: pcm.into(),
         })
     }
 }
@@ -164,18 +193,33 @@ impl Impulse {
     /// From interleaved stereo at 48 kHz. Silence before the first sound and
     /// anything past the longest length is cut off.
     pub fn new(name: &str, pcm: &[f32]) -> Result<Self> {
+        Self::cut(name, pcm, 2)
+    }
+    /// The same with all four ways: from left to left, left to right, right to
+    /// left and right to right.
+    pub fn wide(name: &str, pcm: &[f32]) -> Result<Self> {
+        Self::cut(name, pcm, 4)
+    }
+    fn cut(name: &str, pcm: &[f32], wide: usize) -> Result<Self> {
         let top = pcm.iter().fold(0f32, |a, x| a.max(x.abs()));
         ensure!(
             top.is_finite() && top > 1e-6,
             "This file holds no impulse to use"
         );
-        let first = pcm.iter().position(|x| x.abs() > top * 1e-3).unwrap_or(0) / 2;
-        let end = (pcm.len() / 2).min(first + LONGEST);
+        let first = pcm.iter().position(|x| x.abs() > top * 1e-3).unwrap_or(0) / wide;
+        let end = (pcm.len() / wide).min(first + LONGEST);
         // Kept near full scale, so the stored form loses nothing.
-        let pcm: Vec<f32> = pcm[first * 2..end * 2].iter().map(|x| x / top).collect();
+        let frames = pcm[first * wide..end * wide].chunks_exact(wide);
+        let pair = |a: usize, b: usize| -> Arc<[f32]> {
+            frames
+                .clone()
+                .flat_map(|f| [f[a] / top, f[b] / top])
+                .collect()
+        };
         Ok(Self {
             name: name.chars().take(80).collect(),
-            pcm: pcm.into(),
+            pcm: pair(0, wide - 1),
+            cross: (wide == 4).then(|| pair(2, 1)),
         })
     }
     pub fn frames(&self) -> usize {
@@ -184,21 +228,46 @@ impl Impulse {
     pub fn pcm(&self) -> &[f32] {
         &self.pcm
     }
+    /// Whether it says what each side gives to the other.
+    pub fn four(&self) -> bool {
+        self.cross.is_some()
+    }
 }
 
 /// The impulse a module uses, trimmed, turned round, stretched and faded.
 pub fn shape(m: &Module) -> Vec<f32> {
-    let p = &m.params;
-    let which = choice(p[1]);
-    let made;
-    let source: &[f32] = match &m.impulse {
-        Some(i) if which == FILE => i.pcm(),
-        _ if which >= FILE => return vec![],
+    shapes(m).0
+}
+/// The same with the ways that change sides, if they are in use.
+pub fn shapes(m: &Module) -> (Vec<f32>, Option<Vec<f32>>) {
+    let which = choice(m.params[1]);
+    let paths = choice(m.params[LATER]);
+    let (mut own, mut cross) = match &m.impulse {
+        Some(i) if which == FILE => {
+            let cross = match (&i.cross, paths) {
+                (Some(x), 0 | 2) => Some(form(x, m)),
+                // What came from one place in the middle comes from both sides.
+                (None, 2) => Some(form(&i.pcm, m)),
+                _ => None,
+            };
+            (form(&i.pcm, m), cross)
+        }
+        _ if which >= FILE => return (vec![], None),
         _ => {
-            made = air(generate(which));
-            &made
+            let make = |pair| form(&air(generate(which, pair)), m);
+            (make(0), (paths == 2).then(|| make(1)))
         }
     };
+    // Noise comes out as loud as it went in.
+    let sum = |h: &[f32]| h.iter().map(|x| (*x as f64).powi(2)).sum::<f64>();
+    let power = (sum(&own) + cross.as_deref().map_or(0., sum)) / 2.;
+    let gain = (1. / power.max(1e-12).sqrt()) as f32;
+    let all = own.iter_mut().chain(cross.iter_mut().flatten());
+    all.for_each(|x| *x *= gain);
+    (own, cross)
+}
+fn form(source: &[f32], m: &Module) -> Vec<f32> {
+    let p = &m.params;
     let frames = source.len() / 2;
     let from = (p[2] as f64 * frames as f64) as usize;
     let to = ((p[3] as f64 * frames as f64) as usize).clamp(from + 1, frames.max(from + 1));
@@ -217,16 +286,24 @@ pub fn shape(m: &Module) -> Vec<f32> {
             }
         }
     }
-    let mut out = if p[4] == 1. {
+    // Tuning is the same as another speed of a tape.
+    let speed = (p[LATER + 1] as f64 / 12.).exp2();
+    let mut out = if p[4] == 1. && speed == 1. {
         cut
     } else {
-        stretch(&cut, p[4] as f64)
+        stretch(&cut, p[4] as f64 / speed)
     };
     let n = out.len() / 2;
     if p[6] > 0. {
-        // From untouched to sixty decibels down at the end.
+        // From untouched to sixty decibels down at the end, evenly or most of
+        // it late or early.
+        let bend = (2. * p[BEND]).exp2();
         for (i, f) in out.chunks_exact_mut(2).enumerate() {
-            let g = amp(-60. * p[6] * i as f32 / n as f32);
+            let g = if p[BEND] == 0. {
+                amp(-60. * p[6] * i as f32 / n as f32)
+            } else {
+                amp(-60. * p[6] * (i as f32 / n as f32).powf(bend))
+            };
             f[0] *= g;
             f[1] *= g;
         }
@@ -237,10 +314,16 @@ pub fn shape(m: &Module) -> Vec<f32> {
             out.swap(i * 2 + 1, (n - 1 - i) * 2 + 1);
         }
     }
-    // Noise comes out as loud as it went in.
-    let power: f64 = out.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / 2.;
-    let gain = (1. / power.max(1e-12).sqrt()) as f32;
-    out.iter_mut().for_each(|x| *x *= gain);
+    // Both edges as they are heard in the end.
+    for (share, late) in [(p[LATER + 2], false), (p[LATER + 4], true)] {
+        let edge = (share * n as f32) as usize;
+        for i in 0..edge {
+            let g = 0.5 - 0.5 * (std::f32::consts::PI * (i as f32 + 0.5) / edge as f32).cos();
+            let at = if late { n - 1 - i } else { i };
+            out[at * 2] *= g;
+            out[at * 2 + 1] *= g;
+        }
+    }
     out
 }
 /// Longer and lower or shorter and higher, like tape, without aliases.
@@ -293,8 +376,9 @@ fn air(mut h: Vec<f32>) -> Vec<f32> {
     h
 }
 /// Built-in impulses: noise that decays faster the higher it is, behind a
-/// pattern of reflections, or an impulse sent through many allpasses.
-fn generate(which: usize) -> Vec<f32> {
+/// pattern of reflections, or an impulse sent through many allpasses. The second
+/// `pair` is another place in the same space.
+fn generate(which: usize, pair: usize) -> Vec<f32> {
     struct Room {
         /// Decay to -60 dB in the middle and in the treble, build-up of the
         /// tail and first reflections, all in seconds, and how many of those.
@@ -319,14 +403,14 @@ fn generate(which: usize) -> Vec<f32> {
         2 => room(1.2, 0.8, 0.01, 0.06, 16, 9000.),
         3 => room(2.6, 1.1, 0.025, 0.11, 14, 7000.),
         4 => room(6., 1.8, 0.08, 0.18, 12, 5000.),
-        5 => return plate(),
-        6 => return spring(),
+        5 => return plate(pair),
+        6 => return spring(pair),
         _ => room(2.2, 1.2, 0.9, 0., 0, 8000.),
     };
     let n = (r.decay * 1.15 * RATE as f64) as usize;
     let mut out = vec![0f32; n * 2];
     for ch in 0..2 {
-        let mut dice = Dice::new(715 + which as u32 * 31 + ch as u32 * 7919);
+        let mut dice = Dice::new(715 + which as u32 * 31 + (pair * 2 + ch) as u32 * 7919);
         let mut low = [0f64; 2];
         for i in 0..n {
             let t = i as f64 / RATE as f64;
@@ -366,11 +450,11 @@ fn taper(out: &mut [f32]) {
 }
 /// Highs run ahead of lows in a steel sheet: dense at once, bright, with a
 /// slight downward sweep.
-fn plate() -> Vec<f32> {
+fn plate(pair: usize) -> Vec<f32> {
     let n = RATE as usize * 2;
     let mut out = vec![0f32; n * 2];
     for ch in 0..2 {
-        let mut dice = Dice::new(4242 + ch as u32 * 977);
+        let mut dice = Dice::new(4242 + (pair * 2 + ch) as u32 * 977);
         let mut x = vec![0f32; n];
         for i in 0..n {
             let t = i as f32 / RATE;
@@ -399,7 +483,7 @@ fn sweep(x: &mut [f32], a: f32, count: usize) {
     }
 }
 /// Echoes along a coil, each more smeared than the last.
-fn spring() -> Vec<f32> {
+fn spring(pair: usize) -> Vec<f32> {
     let n = RATE as usize * 5 / 2;
     let mut out = vec![0f32; n * 2];
     for ch in 0..2 {
@@ -407,9 +491,10 @@ fn spring() -> Vec<f32> {
             .into_iter()
             .enumerate()
         {
-            let step = ((seconds + ch as f64 * 0.0013) * RATE as f64) as usize;
+            let step = ((seconds + (pair * 2 + ch) as f64 * 0.0013) * RATE as f64) as usize;
             let mut x = vec![0f32; n];
-            let mut at = 0;
+            // Another place along the coil hears them at other times.
+            let mut at = pair * step / 3;
             let mut sign = 1.;
             while at < n {
                 let t = at as f32 / RATE;
@@ -439,12 +524,18 @@ fn spring() -> Vec<f32> {
     out
 }
 
+/// What stays on its side and, if in use, what changes sides.
+struct Kernels {
+    own: Arc<Kernel>,
+    cross: Option<Arc<Kernel>>,
+}
 /// Kernels in use, so an edit elsewhere never works one out again.
-type Known = (Vec<u32>, Option<Arc<[f32]>>, Weak<Kernel>);
+type Known = (Vec<u32>, Option<Arc<[f32]>>, Weak<Kernels>);
 static KNOWN: Mutex<Vec<Known>> = Mutex::new(vec![]);
 /// Called while a sound is prepared, never from the audio thread.
-fn kernel(m: &Module) -> Arc<Kernel> {
-    let key: Vec<u32> = m.params[1..7].iter().map(|v| v.to_bits()).collect();
+fn kernel(m: &Module) -> Arc<Kernels> {
+    let used = m.params[1..7].iter().chain(&m.params[LATER..]);
+    let key: Vec<u32> = used.map(|v| v.to_bits()).collect();
     let file = m.impulse.as_ref().filter(|_| choice(m.params[1]) == FILE);
     let file = file.map(|i| i.pcm.clone());
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
@@ -460,13 +551,21 @@ fn kernel(m: &Module) -> Arc<Kernel> {
     if let Some(found) = known.iter().find(same).and_then(|k| k.2.upgrade()) {
         return found;
     }
-    let made = Arc::new(Kernel::new(&shape(m)));
+    let (own, cross) = shapes(m);
+    let made = Arc::new(Kernels {
+        own: Arc::new(Kernel::new(&own)),
+        cross: cross.map(|h| Arc::new(Kernel::new(&h))),
+    });
     known.push((key, file, Arc::downgrade(&made)));
     made
 }
 
 pub(super) struct Hall {
+    /// Keeps the kernels known while they are in use.
+    _kernels: Arc<Kernels>,
     convolver: Box<Convolver>,
+    /// Fed with the sides exchanged.
+    cross: Option<Box<Convolver>>,
     pre: Tape,
     delay: f32,
     cuts: [Cell; 2],
@@ -475,8 +574,12 @@ pub(super) struct Hall {
 }
 impl Hall {
     pub fn new(m: &Module) -> Self {
+        let kernels = kernel(m);
+        let make = |k: &Arc<Kernel>| Box::new(Convolver::new(k.clone()));
         Self {
-            convolver: Box::new(Convolver::new(kernel(m))),
+            convolver: make(&kernels.own),
+            cross: kernels.cross.as_ref().map(make),
+            _kernels: kernels,
             pre: Tape::new(RATE as usize / 2 + 64),
             delay: 0.,
             cuts: Default::default(),
@@ -521,7 +624,11 @@ impl Device for Hall {
                 [0, 1].map(|ch| self.pre.read(d, ch))
             };
             self.pre.write(x);
-            let y = self.convolver.run(fed);
+            let mut y = self.convolver.run(fed);
+            if let Some(cross) = &mut self.cross {
+                let z = cross.run([fed[1], fed[0]]);
+                y = [y[0] + z[0], y[1] + z[1]];
+            }
             let gain = p.amp(11, i);
             let side = (y[0] - y[1]) * 0.5 * p.get(8, i);
             let middle = (y[0] + y[1]) * 0.5;
