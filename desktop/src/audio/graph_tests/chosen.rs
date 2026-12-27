@@ -180,7 +180,8 @@ fn chosen_parts_tables_and_stacks_are_the_same_on_any_number_of_threads() -> Res
     }
     assert!(heard > 0);
     // Seven oscillators and filters, four envelopes twice, eight ways to pair.
-    assert!(seen.len() >= 7 + 7 + 4 + 4 + 8 + 1, "{seen:?}");
+    let all = 7 + 7 + 4 + 4 + 8 + 1;
+    assert!(seen.len() >= all, "{seen:?}");
     Ok(())
 }
 #[test]

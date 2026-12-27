@@ -646,9 +646,8 @@ impl Voice for Sound {
         let shape = sum(|s| s.shape) + env * set.env_shape + m.timbre * set.touch.timbre_shape;
         let shape = shape + to(|t| t.wave) + deeper.play.shape * self.velocity;
         let apart = [0., self.deeper.pitch2];
-        for i in 0..2 {
-            let osc = &set.osc[i];
-            self.share[i] = increment(pitch + osc.tune + apart[i]);
+        for (i, (osc, apart)) in set.osc.iter().zip(apart).enumerate() {
+            self.share[i] = increment(pitch + osc.tune + apart);
             if set.wavetable {
                 self.shape[i] = osc.shape + shape;
             } else if osc.shape >= 2.5 {

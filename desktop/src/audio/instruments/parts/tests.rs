@@ -434,7 +434,7 @@ fn project(p: &Patch) -> crate::session::Session {
             len: 90 + i % 5 * 60,
             key: 40 + (i * 7 % 31) as u8,
             velocity: 50 + (i * 23 % 70) as u8,
-            ..q.notes[0].clone()
+            ..q.notes[0]
         })
         .collect();
     q.play_with(p.clone());

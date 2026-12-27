@@ -495,8 +495,10 @@ fn a_place_without_tables_takes_none() -> Result<()> {
     assert!(p.check().is_err());
     let mut lfo = Modulator::new(Mover::Lfo, Home::Track);
     lfo.waves = Some(own);
-    let mut all = Modulators::default();
-    all.last = 1;
+    let mut all = Modulators {
+        last: 1,
+        ..Default::default()
+    };
     lfo.id = 1;
     all.list.push(lfo);
     assert!(!all.valid());
@@ -611,13 +613,13 @@ fn a_recording_is_cut_into_cycles_at_its_pitch() -> Result<()> {
             // The fundamental rises from zero everywhere.
             let (s, c) = harmonics(&own.cycle(i));
             assert!(c[1].abs() < s[1] * 0.02, "{key}: {} {}", s[1], c[1]);
-            for h in 1..40 {
+            for (h, now) in all.iter().enumerate().take(40).skip(1) {
                 let there = h <= 12 && h as f64 * hz < 20_000.;
                 let want = match there {
                     true => (1. + t * 11. - (h - 1) as f64).clamp(0., 1.) / h as f64,
                     false => 0.,
                 };
-                worst = worst.max((all[h] / first - want).abs());
+                worst = worst.max((now / first - want).abs());
             }
         }
         println!("key {key}: harmonics within {:.1} dB", 20. * worst.log10());
