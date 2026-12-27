@@ -322,6 +322,7 @@ fn pads_of_earlier_builds_sound_the_same_to_the_bit() {
                 velocity,
                 seed: round,
                 time: 0,
+                beats: None,
                 from: key as f32,
                 glide: 0.,
                 alone: true,

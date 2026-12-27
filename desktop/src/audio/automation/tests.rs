@@ -229,7 +229,7 @@ fn rich() -> Result<Session> {
 fn owners(s: &Session) -> Vec<Owner> {
     let tracks = (0..s.tracks.len()).map(Owner::Track);
     let buses = s.routing.buses.iter().map(|b| Owner::Bus(b.id));
-    tracks.chain(buses).collect()
+    tracks.chain(buses).chain([Owner::PROJECT]).collect()
 }
 /// Set a control, with whatever has to be rendered again for it.
 fn turn(s: &mut Session, owner: Owner, p: &Param, v: f32) -> Result<()> {
@@ -294,7 +294,9 @@ fn a_flat_curve_sounds_like_the_control_it_stands_for() -> Result<()> {
             // So short a render only gets to the first steps of a sequence.
             let later = matches!(param, Param::Node { kind, param, .. }
                 if kind.sequence() && param as usize > modular::STEP_HEAD);
-            if apart(&a, &plain) < 1e-6 && !idle && !later {
+            // Another tempo is another length.
+            let same = a.len() == plain.len() && apart(&a, &plain) < 1e-6;
+            if same && !idle && !later {
                 silent.push(what);
             }
         }
@@ -380,7 +382,8 @@ fn every_address_round_trips_and_reads_back_what_was_written() -> Result<()> {
         }
         assert!(write(&mut s, owner, &Param::Send(99), 0.5).is_err());
     }
-    // Whatever was written is still a valid project.
+    // Whatever was written is still a valid project, in its new tempo.
+    s.refit_audio()?;
     let dir = tempdir()?;
     let path = dir.path().join("all.tcs");
     s.save(&path, false)?;
@@ -626,7 +629,7 @@ fn values_land_on_their_frame_after_seeks_and_loops_and_tempo_changes() -> Resul
     for frame in [1111, 2002, 3999] {
         s.timing(session::Marker {
             frame,
-            bpm: 60 + frame as u32 % 100,
+            bpm: (60 + frame as u32 % 100).into(),
             meter: 3,
         })?;
     }
@@ -840,7 +843,7 @@ fn busy() -> Result<Session> {
     s.master = 0.4;
     s.timing(session::Marker {
         frame: 3001,
-        bpm: 97,
+        bpm: 97.into(),
         meter: 3,
     })?;
     Ok(s)

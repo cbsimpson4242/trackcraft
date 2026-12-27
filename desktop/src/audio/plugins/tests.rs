@@ -1146,7 +1146,7 @@ fn curves_around_latencies_act_when_their_sound_is_heard() -> Result<()> {
     automation::store(&mut s, track, &Param::Gain, curve)?;
     s.timing(session::Marker {
         frame: 4_001,
-        bpm: 97,
+        bpm: 97.into(),
         meter: 4,
     })?;
     let plain = render(&s)?;

@@ -380,7 +380,7 @@ pub(super) fn launcher_only(a: &Session, b: &Session) -> bool {
         ..l.clone()
     };
     a.tracks.len() == b.tracks.len()
-        && (a.bpm, a.meter, &a.markers) == (b.bpm, b.meter, &b.markers)
+        && a.time_same(b)
         && (a.bus_gain, &a.extra_groups) == (b.bus_gain, &b.extra_groups)
         && buses(a) == buses(b)
         && a.tracks.iter().zip(&b.tracks).all(|(x, y)| {
@@ -391,17 +391,17 @@ pub(super) fn launcher_only(a: &Session, b: &Session) -> bool {
                 && rest(&x.lane) == rest(&y.lane)
         })
 }
-fn sixteenths(frames: u64, bpm: u32) -> f64 {
-    frames as f64 * bpm as f64 / (RATE as f64 * 15.)
+fn sixteenths(frames: u64, bpm: Bpm) -> f64 {
+    frames as f64 * bpm.f64() / (RATE as f64 * 15.)
 }
 /// Move by sixteenths from the nearest one, so that frames never add up wrong.
-fn stepped(frames: u64, bpm: u32, d: i32) -> u64 {
+fn stepped(frames: u64, bpm: Bpm, d: i32) -> u64 {
     let at = sixteenths(frames, bpm).round() as i64 + d as i64;
-    (at.max(0) as f64 * RATE as f64 * 15. / bpm as f64).round() as u64
+    (at.max(0) as f64 * RATE as f64 * 15. / bpm.f64()).round() as u64
 }
 /// A length in bars and sixteenths of them.
-fn span_text(frames: u64, bpm: u32, meter: u8) -> String {
-    let bar = 4. * meter.max(1) as f64;
+fn span_text(frames: u64, bpm: Bpm, bar: f64) -> String {
+    let bar = 4. * bar;
     let n = sixteenths(frames, bpm);
     if (n / bar - (n / bar).round()).abs() < 1e-3 && n >= bar {
         let bars = (n / bar).round();
@@ -972,7 +972,7 @@ impl Studio {
             add(Knob::SceneRemove, "Delete", "Scene".into(), false, false);
         } else if let Some(c) = clip {
             let (cue, at) = (c.cue(), s.section(c.start));
-            let len = |x| span_text(x, at.bpm, at.meter);
+            let len = |x| span_text(x, at.bpm, at.measure());
             let (a, b) = c.loop_range();
             add(Knob::Length, "Length", len(c.len), false, false);
             let q = cue.quantum.map_or("Default", Quantum::name);
@@ -1057,7 +1057,11 @@ impl Studio {
         let lane = s.tracks.get(i).map(|t| &t.lane);
         let clip = lane.and_then(|l| l.slot(j)).cloned();
         let at = s.section(clip.as_ref().map_or(0, |c| c.start));
-        let steps = if coarse { d * 4 * at.meter as i32 } else { d };
+        let steps = if coarse {
+            d * (4. * at.measure()) as i32
+        } else {
+            d
+        };
         let step = |x: u64| stepped(x, at.bpm, steps);
         let turn = |at: Option<usize>, count: usize| -> Option<usize> {
             // None comes before the first choice.
@@ -1727,10 +1731,7 @@ impl Studio {
         let a = &self.live;
         let c = t.lane.slot(a.slot);
         let len = c.map_or("Empty".into(), |c| {
-            format!(
-                "{:.2} beats",
-                c.len as f64 * s.bpm as f64 / (60. * RATE as f64)
-            )
+            format!("{:.2} beats", c.len as f64 / s.bpm.beat())
         });
         let heard = a.sounding(self.now.track);
         let mut tools = vec![

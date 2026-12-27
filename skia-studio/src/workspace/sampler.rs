@@ -331,7 +331,7 @@ fn playhead(p: &Patch, z: &Zone, since: f32, key: u8, v: &View<'_>) -> Option<u6
         }
         _ => {
             let speed = get("motion.speed") / 100.;
-            let song = v.session.section(v.cursor).bpm as f64;
+            let song = v.session.bpm_at(v.cursor).f64();
             match z.beats > 0. && get("motion.tempo") > 0. {
                 true => speed * len / (z.beats as f64 * 60. / song * RATE as f64),
                 false => speed,

@@ -5,7 +5,7 @@
 //! beyond the notes of one sequence: the project's key, sound and other tracks.
 //!
 //! Tools work on the selected notes, or on all of them if none are.
-use super::{fold::Fold, *};
+use super::{fold::Fold, meters::Meters, *};
 use crate::session::{
     expression::{Lane, Point, LIFE},
     key::{self, Pull, STAMPS, VOICINGS},
@@ -236,14 +236,19 @@ pub struct Quant {
     pub lengths: bool,
 }
 impl Quant {
-    /// The nearest line, of two the later one.
-    pub fn line(&self, tick: u32) -> u32 {
-        let near = tick / self.grid;
+    /// The nearest line, of two the later one. Every bar begins a grid of its
+    /// own, as it does on the page.
+    pub fn line(&self, meters: &Meters, tick: u32) -> u32 {
         let late = self.grid * self.swing / 100;
-        let line = |k: u32| k * self.grid + if k % 2 == 1 { late } else { 0 };
-        let all = near.saturating_sub(1)..=near + 1;
+        let here = meters.floor(tick, self.grid);
+        let before = meters.floor(here.saturating_sub(1), self.grid);
+        let line = |l: u32| match meters.nth(l, self.grid) % 2 {
+            1 => l + late,
+            _ => l,
+        };
+        let all = [before, here, meters.after(tick, self.grid)];
         let far = |l: &u32| (l.abs_diff(tick), std::cmp::Reverse(*l));
-        all.map(line).min_by_key(far).unwrap_or(tick)
+        all.into_iter().map(line).min_by_key(far).unwrap_or(tick)
     }
     /// Where a time goes that has its line at `line`.
     fn pulled(&self, tick: u32, line: u32) -> u32 {
@@ -257,19 +262,20 @@ impl Quant {
         (tick as i64 + part) as u32
     }
     /// The note where it belongs in a sequence of so many ticks.
-    pub fn note(&self, n: &Note, ticks: u32) -> Note {
+    pub fn note(&self, meters: &Meters, n: &Note, ticks: u32) -> Note {
         let mut out = *n;
         let stop = n.tick + n.len;
         if self.starts {
-            let mut line = self.line(n.tick);
+            let mut line = self.line(meters, n.tick);
             while line >= ticks {
-                line = self.line(line.saturating_sub(self.grid));
+                line = self.line(meters, line.saturating_sub(self.grid));
             }
             out.tick = self.pulled(n.tick, line);
         }
         if self.ends {
             // The end goes to a line of its own, but never ahead of the start.
-            let line = self.line(stop).max(self.line(n.tick) + self.grid);
+            let after = self.line(meters, n.tick) + self.grid;
+            let line = self.line(meters, stop).max(after);
             let end = self.pulled(stop, line).max(out.tick + SHORTEST);
             out.len = end - out.tick;
         }
@@ -797,12 +803,12 @@ impl Roll {
                 }
                 let step = self.step();
                 let at = match self.snap && !self.mods.fine() {
-                    true => tick as u32 / step * step,
+                    true => self.meters.floor(tick as u32, step),
                     false => tick as u32,
                 };
                 self.picked.fill(false);
                 self.cursor = (at, key as u8);
-                let cell = (at, (at + step).min(self.ticks));
+                let cell = (at, self.meters.after(at, step).min(self.ticks));
                 Drag::Stamp {
                     notes: self.stamped(at, key as u8, self.len.min(self.ticks - at)),
                     cell,
@@ -866,7 +872,7 @@ impl Roll {
             Drag::Stamp { notes, cell } => {
                 let at = tick.clamp(0., self.ticks as f64 - 1.);
                 let end = match self.snap && !self.mods.fine() {
-                    true => (at as u32 / self.step() + 1) * self.step(),
+                    true => self.meters.after(at as u32, self.step()),
                     false => at as u32 + 1,
                 };
                 let end = end.max(cell.1).min(self.ticks);
@@ -1185,7 +1191,7 @@ impl Roll {
         }
         let q = t.quant(self.step());
         let of = self.targets().into_iter().map(|i| &self.notes[i]);
-        of.map(|n| (n, q.note(n, self.ticks)))
+        of.map(|n| (n, q.note(&self.meters, n, self.ticks)))
             .filter(|(a, b)| *a != b)
             .map(|p| p.1)
             .collect()
@@ -1483,7 +1489,7 @@ impl Roll {
                     q.starts || q.ends || q.lengths,
                     "Choose starts, ends or lengths first"
                 );
-                self.each("Quantized", |n| q.note(n, self.ticks))
+                self.each("Quantized", |n| q.note(&self.meters, n, self.ticks))
             }
             Act::Humanize => self.humanized(),
             Act::Legato => self.legato(),

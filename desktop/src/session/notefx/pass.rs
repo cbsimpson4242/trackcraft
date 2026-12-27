@@ -17,7 +17,9 @@ pub(super) struct Setup {
     pub fx: Chain,
     pub moving: Moving,
     pub seed: u64,
-    pub bpm: u32,
+    pub bpm: Bpm,
+    /// How the clip runs along the tempo map.
+    pub flow: Option<Flow>,
     pub chords: Vec<(u16, Vec<(Time, u16)>)>,
     pub keys: Keys,
     /// When patches begin to play, and from when on all of it counts.
@@ -34,7 +36,8 @@ impl Setup {
         }
     }
     fn engine(&self) -> Engine {
-        let engine = Engine::moving(&self.fx, self.seed, self.bpm, &self.moving);
+        let flow = self.flow.as_ref();
+        let engine = Engine::moving(&self.fx, self.seed, self.bpm, &self.moving, flow);
         let mut engine = engine.keyed(self.keys.clone());
         for (track, list) in &self.chords {
             engine.chords(*track, list);
@@ -152,7 +155,7 @@ pub struct Pass {
     known: RefCell<Vec<(usize, Time, f32)>>,
 }
 /// Reads dials by the time of the engine.
-fn turned<'a>(look: Look<'a>, span: Span, timing: Timing) -> impl Fn(usize, Time) -> f32 + 'a {
+fn turned<'a>(look: Look<'a>, span: Span, timing: &'a Timing) -> impl Fn(usize, Time) -> f32 + 'a {
     move |k, t| {
         let at = timing.frame(t.max(0)) + span.start;
         look(k, at.saturating_sub(span.from))
@@ -235,7 +238,7 @@ impl Pass {
         mut sink: impl FnMut(Cue),
         mut also: impl FnMut(Aside),
     ) {
-        let read = look.map(|look| turned(look, self.span, self.timing));
+        let read = look.map(|look| turned(look, self.span, &self.timing));
         let known = &self.known;
         let noted = read.as_ref().map(|read| {
             move |k: usize, t: Time| {
@@ -252,7 +255,7 @@ impl Pass {
         // Effects that wait are run that much ahead, and come out in time.
         let wait = self.engine.wait;
         let until = self.timing.time(self.local(before)) + wait;
-        let (span, timing, end) = (self.span, self.timing, self.end);
+        let (span, timing, end) = (self.span, &self.timing, self.end);
         let place = |t: Time| {
             let at = timing.frame(t).max(span.from);
             let at = if t <= end { at.min(span.to) } else { at };
@@ -339,7 +342,7 @@ impl Pass {
     }
     /// The same while settings move.
     pub fn close_led(&mut self, at: u64, look: Option<Look>) {
-        let read = look.map(|look| turned(look, self.span, self.timing));
+        let read = look.map(|look| turned(look, self.span, &self.timing));
         let known = &self.known;
         let again = read.as_ref().map(|read| {
             move |k: usize, t: Time| {

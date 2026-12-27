@@ -1052,6 +1052,10 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Key", "Scale", "goes back one", "Scale of the key at the playhead"),
             ("Key", "From list", "begins the key at the playhead", "Choose root and scale from the list of all keys"),
             ("Key", "Remove key", "=", "@key.remove"),
+            ("Tempo", "Type tempo", "=", "@tempo.type"),
+            ("Tempo", "Beat unit", "goes the other way", "Note value that this meter counts, from whole notes to 32nds"),
+            ("Tempo", "To next point", "=", "@tempo.ramp"),
+            ("Tempo", "Lane", "=", "@tempo.lane"),
         ],
     ),
     (

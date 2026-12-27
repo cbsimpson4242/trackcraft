@@ -19,6 +19,7 @@ fn at(frame: u64) -> Moment {
         frame: frame as f64,
         beat: frame as f64 * TEMPO,
         tempo: TEMPO,
+        bend: 0.,
     }
 }
 fn ms(ms: u64) -> u64 {
@@ -231,6 +232,7 @@ fn a_path_goes_through_its_segments_and_loops_both_ways() {
     slow.strike(60, 100);
     let now = Moment {
         tempo: TEMPO / 2.,
+        bend: 0.,
         ..at(ms(100))
     };
     let (kind, p) = (slow.m.kind, slow.m.params.clone());

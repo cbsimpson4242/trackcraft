@@ -24,14 +24,7 @@ fn tune() -> Vec<Note> {
     all
 }
 fn plan(chain: Vec<Device>, moving: Vec<Dial>) -> Plan {
-    let sections = Arc::new([Section {
-        frame: 0,
-        end: u64::MAX,
-        beats: 0.,
-        bpm: 120,
-        meter: 4,
-        bar: 1,
-    }]);
+    let sections = Arc::new([Section::default()]);
     let mut q = Sequence::new(120, 1);
     q.notes = tune();
     q.fx = Chain(chain);
@@ -228,7 +221,7 @@ fn turning_settings_takes_no_memory() {
         let d = device(kind);
         let moving = Moving(dials(&d, 0));
         let chain = Chain(vec![d]);
-        let mut engine = Engine::moving(&chain, 1, 120, &moving);
+        let mut engine = Engine::moving(&chain, 1, 120.into(), &moving, None);
         let mut input = vec![];
         for n in tune() {
             let (a, len) = (n.tick as Time * SUB, n.len as Time * SUB);

@@ -649,7 +649,7 @@ fn a_project_from_the_64_track_build_opens_and_sounds_the_same() -> Result<()> {
     let path = dir.path().join("alpha7.tcs");
     fs::write(&path, &file)?;
     let s = Session::open(&path)?;
-    assert_eq!((s.tracks.len(), s.bpm, s.markers.len()), (3, 127, 1));
+    assert_eq!((s.tracks.len(), s.bpm, s.markers.len()), (3, 127.into(), 1));
     assert_eq!((s.tracks[0].lane.group, s.group_gain(63)), (63, 0.75));
     // What alpha 7 itself rendered from this project.
     let old: Vec<f32> = serde_json::from_slice(include_bytes!("fixtures/alpha7-mix.json"))?;
@@ -674,7 +674,7 @@ fn twelve_hours_are_playable_to_the_last_frame() -> Result<()> {
     let mut s = song(5_000, noise)?;
     s.timing(session::Marker {
         frame: end - 9_000,
-        bpm: 97,
+        bpm: 97.into(),
         meter: 5,
     })?;
     s.tracks[0].lane.clips[0].start = end - 5_000;
@@ -786,7 +786,7 @@ fn edited_sequences_export_as_they_play() -> Result<()> {
     let mut s = Session {
         tracks: vec![new(&seq)?, new(&seq)?],
         master: 0.8,
-        bpm: 97,
+        bpm: 97.into(),
         ..Default::default()
     };
     // Change, remove and add a few notes, as the piano roll does. Only the

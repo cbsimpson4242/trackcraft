@@ -14,23 +14,23 @@ fn note(tick: u32, key: u8, len: u32, velocity: u8) -> Note {
 }
 fn song() -> Result<Session> {
     let mut s = Session {
-        bpm: 97,
+        bpm: 97.into(),
         meter: 3,
         ..Session::default()
     };
     s.timing(Marker {
         frame: 200_001,
-        bpm: 140,
+        bpm: 140.into(),
         meter: 4,
     })?;
     s.timing(Marker {
         frame: 200_001 + 82_286,
-        bpm: 140,
+        bpm: 140.into(),
         meter: 4,
     })?;
     s.timing(Marker {
         frame: 500_000,
-        bpm: 61,
+        bpm: 61.into(),
         meter: 7,
     })?;
     let mut q = Sequence::new(97, 9);
@@ -86,9 +86,14 @@ fn a_song_with_tempo_changes_returns() -> Result<()> {
         Split::Channels,
         &Progress::default(),
     )?;
-    let (bpm, meter, markers) = m.time.context("no tempo map")?;
+    let Tempos {
+        bpm,
+        meter,
+        markers,
+        ..
+    } = m.time.context("no tempo map")?;
     // The tempo, meter and sections come back to the frame.
-    assert_eq!((bpm, meter), (97, 3));
+    assert_eq!((bpm, meter), (97.into(), 3));
     for (a, b) in markers.iter().zip(&s.markers) {
         assert!(a.frame.abs_diff(b.frame) <= 16, "{a:?} {b:?}");
         assert_eq!((a.bpm, a.meter), (b.bpm, b.meter));
@@ -143,6 +148,58 @@ fn a_song_with_tempo_changes_returns() -> Result<()> {
     assert_eq!(m.tracks[0].lane.sequence, back.tracks[0].lane.sequence);
     Ok(())
 }
+/// A file has no ramps. Its steps take as long as they do, so nothing drifts.
+#[test]
+fn a_tempo_curve_returns_as_steps_that_take_as_long() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("a.mid");
+    let mut s = song()?;
+    let point = |beat, bpm: f64, ramp| tempo::Point {
+        at: tempo::parts(beat),
+        bpm: bpm.into(),
+        ramp,
+    };
+    let meter = |beat, over, under| tempo::Meter {
+        at: tempo::parts(beat),
+        over,
+        under,
+    };
+    s.retime(
+        &[
+            point(0., 88.25, true),
+            point(7., 163.4, true),
+            point(9.5, 71.07, false),
+        ],
+        &[meter(0., 7, 8), meter(7., 5, 16)],
+    )?;
+    let mut report = Report::default();
+    write(&s, "Title", &path, true, &mut report)?;
+    let own = Session::default();
+    let m = read(&path, &own, true, Split::Channels, &Progress::default())?;
+    let mut back = Session {
+        tracks: m.tracks,
+        ..Session::default()
+    };
+    m.time.context("no tempo map")?.give(&mut back);
+    assert_eq!(back.meters(), s.meters());
+    let last = back.points().last().copied().context("no points")?;
+    assert_eq!((last.at, last.bpm), (tempo::parts(9.5), 71.07.into()));
+    let (a, b) = (s.sections(), back.sections());
+    for i in 0..120 {
+        let beat = i as f64 / 4.;
+        let (x, y) = (tempo::frame(&a, beat), tempo::frame(&b, beat));
+        assert!(x.abs_diff(y) <= 3, "beat {beat}: {x} {y}");
+    }
+    for (a, b) in all(&s)?.iter().zip(all(&back)?) {
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(b) {
+            assert_eq!((x.2, x.3), (y.2, y.3));
+            // A tick at the slowest tempo is 85 frames, and a step bends less.
+            assert!(x.0.abs_diff(y.0) <= 170, "{x:?} {y:?}");
+        }
+    }
+    Ok(())
+}
 #[test]
 fn the_projects_tempo_can_be_kept() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -150,7 +207,7 @@ fn the_projects_tempo_can_be_kept() -> Result<()> {
     let s = song()?;
     write(&s, "T", &path, true, &mut Report::default())?;
     let project = Session {
-        bpm: 200,
+        bpm: 200.into(),
         ..Session::default()
     };
     let m = read(
@@ -164,7 +221,10 @@ fn the_projects_tempo_can_be_kept() -> Result<()> {
     assert!(m.report.to_string().contains("Notes follow the project"));
     let q = m.tracks[0].lane.sequence.as_ref().unwrap();
     // The same beats at another tempo.
-    assert_eq!((q.bpm, q.notes[0].tick, q.notes[0].len), (200, 0, 700));
+    assert_eq!(
+        (q.bpm, q.notes[0].tick, q.notes[0].len),
+        (200.into(), 0, 700)
+    );
     assert_eq!((q.notes[2].tick, q.notes[2].len), (481, 1_111));
     Ok(())
 }
@@ -280,8 +340,8 @@ fn channels_controllers_and_bends_find_their_place() -> Result<()> {
         ]],
     );
     let m = load(data, Split::Channels)?;
-    let (bpm, meter, _) = m.time.clone().unwrap();
-    assert_eq!((bpm, meter), (120, 3));
+    let time = m.time.clone().unwrap();
+    assert_eq!((time.bpm, time.meter, time.tempo.under), (120.into(), 6, 8));
     let names: Vec<_> = m.tracks.iter().map(|t| t.lane.name.as_str()).collect();
     assert_eq!(names, ["Song 1", "Song 10"]);
     let l = &m.tracks[0].lane;
@@ -416,7 +476,7 @@ fn single_notes_keep_their_movements() -> Result<()> {
         tracks: m.tracks,
         ..Session::default()
     };
-    (back.bpm, back.meter, back.markers) = m.time.unwrap();
+    m.time.unwrap().give(&mut back);
     let again = dir.path().join("b.mid");
     write(&back, "T", &again, true, &mut Report::default())?;
     let n = read(&again, &Session::default(), true, Split::Channels, &quiet)?;
@@ -553,7 +613,7 @@ fn markers_have_names_and_sections_stay_sections() -> Result<()> {
     write(&s, "T", &path, true, &mut Report::default())?;
     let quiet = Progress::default();
     let m = read(&path, &Session::default(), true, Split::Channels, &quiet)?;
-    assert_eq!(m.time.as_ref().unwrap().2.len(), 3);
+    assert_eq!(m.time.as_ref().unwrap().markers.len(), 3);
     let names: Vec<_> = m.cues.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["Intro", "Größe", "Section 9"]);
     for (a, b) in m.cues.iter().zip(&s.cues) {
@@ -561,7 +621,7 @@ fn markers_have_names_and_sections_stay_sections() -> Result<()> {
     }
     // On the beats of a project that keeps its own tempo.
     let project = Session {
-        bpm: 194,
+        bpm: 194.into(),
         ..Session::default()
     };
     let m = read(&path, &project, false, Split::Channels, &quiet)?;

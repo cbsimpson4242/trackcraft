@@ -160,7 +160,7 @@ fn single_frames_are_the_same_in_blocks_of_any_length_and_take_nothing() -> Resu
     busy.markers = (0..20)
         .map(|i| session::Marker {
             frame: place(i),
-            bpm: 120,
+            bpm: 120.into(),
             meter: 4,
         })
         .collect();

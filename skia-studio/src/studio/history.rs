@@ -231,13 +231,10 @@ pub(super) fn describe(a: &Session, b: &Session) -> String {
         };
     }
     if a.bpm != b.bpm {
-        return format!("Tempo to {}", b.bpm);
+        return format!("Tempo to {:.2}", b.bpm).replace(".00", "");
     }
     for (is, words) in [
-        (
-            a.markers != b.markers || a.meter != b.meter,
-            "Tempo and meter",
-        ),
+        (!a.time_same(b), "Tempo and meter"),
         (a.cues.len() < b.cues.len(), "Add marker"),
         (a.cues.len() > b.cues.len(), "Remove marker"),
         (a.cues != b.cues, "Change marker"),
@@ -422,7 +419,7 @@ mod tests {
         a.cursor = 48_000;
         a.action(Split)?;
         a.change(|s, _, _| {
-            s.bpm = 97;
+            s.bpm = 97.into();
             Ok(())
         })?;
         a.action(Solo(2))?;
@@ -445,7 +442,10 @@ mod tests {
         // The list stays whole, so the way ahead is open.
         assert_eq!(a.history().0, all);
         a.history_jump(3)?;
-        assert_eq!((a.now.session.bpm, a.undo.len(), a.redo.len()), (97, 3, 1));
+        assert_eq!(
+            (a.now.session.bpm, a.undo.len(), a.redo.len()),
+            (97.into(), 3, 1)
+        );
         a.action(Redo)?;
         assert_eq!(a.now.id, id);
         a.history_jump(0)?;

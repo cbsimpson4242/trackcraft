@@ -397,6 +397,12 @@ impl Wave {
     pub(super) fn pending_tempo(&mut self, id: u64) -> Option<Revision> {
         self.take_tempo().filter(|r| r.id == id)
     }
+    /// The same, left as it is.
+    pub(super) fn coming_tempo(&self, id: u64) -> Option<&Revision> {
+        let queued = self.queue.iter().rev().find_map(|t| t.tempo.as_ref());
+        let running = self.running.as_ref().and_then(|r| r.tempo.as_ref());
+        queued.or(running).filter(|r| r.id == id)
+    }
     fn take_tempo(&mut self) -> Option<Revision> {
         if let Some(t) = self.queue.iter_mut().rev().find(|t| t.tempo.is_some()) {
             let r = t.tempo.take();
@@ -778,7 +784,7 @@ impl Studio {
     /// Commit a new tempo map once the clips that follow it are ready.
     pub(super) fn wave_refit(&mut self, draft: Revision) -> Result<()> {
         let (id, target) = (self.now.id, draft.clone());
-        let bpm = draft.session.section(self.cursor).bpm;
+        let bpm = draft.session.bpm_at(self.cursor);
         self.wave_submit(Task {
             work: Box::new(move |_, progress| {
                 let mut new = target;
@@ -793,7 +799,7 @@ impl Studio {
                 }))
             }),
             doing: FITTING,
-            done: format!("{bpm} BPM   •   Audio fitted   •   Ctrl+Z to undo"),
+            done: format!("{bpm:.2} BPM   •   Audio fitted   •   Ctrl+Z to undo"),
             shown: None,
             tempo: Some(draft),
         })
@@ -851,7 +857,9 @@ impl Studio {
         let Some((key, media, meter)) = self.wave_clip().and_then(|c| {
             let t = &self.now.session.tracks[self.now.track];
             let region = Warp::of(c).ok()?.region();
-            let meter = self.now.session.section(c.start).meter;
+            // Beats that are listened for are quarter notes.
+            let bar = self.now.session.section(c.start).measure();
+            let meter = bar.round().clamp(1., 16.) as u8;
             // Printed audio may replace what a place in the media held.
             let places = t.media.places(region.0, region.1);
             let key = (t.media.origin().to_owned(), places, region, meter);
@@ -1803,9 +1811,8 @@ impl Studio {
             Slices::Markers => s.w.markers().iter().any(|m| inside(m.1 as f64)),
             Slices::Grid => {
                 let beats = self.wave.grid_beats();
-                let bpm = self.now.session.section(s.c.start).bpm as f64;
-                let step = RATE as f64 * 60. / bpm * beats;
                 let from = s.c.start as f64 + a;
+                let step = self.now.session.stretch_of(from as u64, beats);
                 let line = self.now.session.grid_line(from, beats) as f64 - s.c.start as f64;
                 [line, line + step].into_iter().any(inside)
             }
@@ -1918,7 +1925,7 @@ impl Studio {
         let s = &self.now.session;
         let beats = self.wave.grid_beats();
         let at = c.start as f64 + t;
-        let step = RATE as f64 * 60. / s.section(at.max(0.) as u64).bpm as f64 * beats;
+        let step = s.stretch_of(at.max(0.) as u64, beats);
         let near = s.grid_line(at, beats) as f64;
         let next = if (near - at) * d as f64 > 0.5 {
             near
@@ -2188,8 +2195,8 @@ impl Studio {
                     (Some(b), _) => b,
                     (_, Some(t)) => s.w.source_len() as f64 * t.bpm / (60. * RATE as f64),
                     _ => {
-                        let bpm = self.now.session.section(s.c.start).bpm as f64;
-                        (len * bpm / (60. * RATE as f64)).round().max(1.)
+                        let (from, s) = (s.c.start, &self.now.session);
+                        s.quarters(from, from + len as u64).round().max(1.)
                     }
                 };
                 let says = format!("{beats:.2} beats at the project tempo   •   Ctrl+Z to undo");
@@ -2694,7 +2701,7 @@ mod tests {
         let steps = a.undo.len();
         a.wave.patience = Duration::ZERO;
         let faster = |s: &mut Session, _: usize, _: usize| {
-            s.bpm += 1;
+            s.bpm = Bpm::whole(s.bpm.round() + 1);
             Ok(())
         };
         for _ in 0..5 {
@@ -2717,11 +2724,11 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(bpm(&a).0 >= 126 && bpm(&a).1, "{:?}", bpm(&a));
+        assert!(bpm(&a).0 >= 126.into() && bpm(&a).1, "{:?}", bpm(&a));
         while a.undo.len() > steps {
             a.action(Undo)?;
         }
-        assert_eq!((a.now.session.bpm, audio(&a).len), (120, 384_000));
+        assert_eq!((a.now.session.bpm, audio(&a).len), (120.into(), 384_000));
         Ok(())
     }
 

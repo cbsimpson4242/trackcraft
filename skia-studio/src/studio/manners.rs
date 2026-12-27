@@ -64,6 +64,7 @@ impl Studio {
     /// One tap of the tempo. From the second on, the section under the
     /// playhead follows, and all taps in a row are one step to undo.
     pub fn tap_tempo(&mut self) -> Result<()> {
+        ensure!(!self.following(), pace::FOLLOWING);
         self.tap_at(Instant::now())
     }
     pub(super) fn tap_at(&mut self, now: Instant) -> Result<()> {
@@ -71,30 +72,23 @@ impl Studio {
             self.status = "Tap on, at least once more".into();
             return Ok(());
         };
-        // As fine as the project stores it.
-        let set = (bpm.round() as i64).clamp(30, 300) as u32;
-        let a = self.now.session.section(self.cursor);
-        if a.bpm != set {
+        let set = Bpm::neat(bpm);
+        let s = &self.now.session;
+        if s.points()[s.point_at(self.cursor)].bpm != set {
             let joins = self.manners.taps.made == Some(self.now.id) && !self.undo.is_empty();
             if joins {
                 // The step before gives way to this one.
                 self.step_history(true, 1);
             }
-            let (frame, meter) = (a.frame, a.meter);
+            let at = self.cursor;
             self.saying = Some("Tap tempo".into());
-            let done = self.change(|s, _, _| {
-                s.timing(session::Marker {
-                    frame,
-                    bpm: set,
-                    meter,
-                })
-            });
+            let done = self.change(|s, _, _| s.set_bpm(at, set).map(|_| ()));
             self.saying = None;
             done?;
             self.manners.taps.made = Some(self.now.id);
         }
         self.status = format!(
-            "{bpm:.1} BPM from {}   •   Set to {set}",
+            "{bpm:.2} BPM from {}   •   Set to {set}",
             arrange::count(self.manners.taps.at.len(), "tap")
         );
         Ok(())
@@ -334,7 +328,9 @@ impl Studio {
         let over = self.hits.iter().find(|h| {
             let lanes = matches!(
                 h.action,
-                Seek | Curve | Action::Arrange(arrange::Part::Field | arrange::Part::Time)
+                Seek | Curve
+                    | Action::Arrange(arrange::Part::Field | arrange::Part::Time)
+                    | Action::Tempo(pace::Part::Graph | pace::Part::Strip)
             );
             lanes && x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h
         });

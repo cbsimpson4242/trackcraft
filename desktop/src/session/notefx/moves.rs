@@ -16,35 +16,51 @@ fn start(d: &Device) -> i16 {
     d.get(0) * 100 + d.get(1)
 }
 /// The bend a device gives to every note.
-pub fn bend_of(d: &Device, bpm: u32) -> Shade {
-    bend(d, unit(bpm))
+pub fn bend_of(d: &Device, bpm: impl Into<Bpm>) -> Shade {
+    let clock = Clock {
+        unit: unit(bpm.into()),
+        ..Clock::default()
+    };
+    bend(d, &clock, 0)
 }
-fn bend(d: &Device, unit: f64) -> Shade {
+/// The bend of a note that comes at `at`.
+fn bend(d: &Device, clock: &Clock, at: Time) -> Shade {
+    let wait = clock.span(at, d.get(6) as f64);
     let time = if d.get(2) == 0 {
-        (d.get(3) as f64 * unit) as Time
+        clock.span(at + wait, d.get(3) as f64)
     } else {
         RATES[d.get(4) as usize].0 as Time * SUB
     };
     Shade {
         from: start(d),
-        wait: (d.get(6) as f64 * unit) as u32,
+        wait: wait as u32,
         time: time.max(1) as u32,
         curve: d.get(5) as i8,
         ..Shade::default()
     }
 }
-pub(super) struct Bend(Shade);
+pub(super) struct Bend {
+    /// The same for every note, but where the tempo changes.
+    shade: Shade,
+    winds: Option<(Box<Device>, Clock)>,
+}
 impl Bend {
     pub fn new(m: &Make) -> Self {
-        Self(bend(m.d, m.unit))
+        let winds = || (Box::new(m.d.clone()), m.clock.clone());
+        Self {
+            shade: bend(m.d, m.clock, 0),
+            winds: m.clock.winds().then(winds),
+        }
     }
 }
 impl Extra for Bend {
     fn take(&mut self, mut e: Event, _: &Now, out: &mut Vec<Event>) {
-        if e.act == Act::On && self.0.from != 0 {
+        if e.act == Act::On && self.shade.from != 0 {
+            let winds = self.winds.as_ref();
+            let own = winds.map_or(self.shade, |(d, clock)| bend(d, clock, e.at));
             let s = &mut e.shade;
-            (s.from, s.wait) = (self.0.from, self.0.wait);
-            (s.time, s.curve) = (self.0.time, self.0.curve);
+            (s.from, s.wait) = (own.from, own.wait);
+            (s.time, s.curve) = (own.time, own.curve);
         }
         out.push(e);
     }
@@ -57,7 +73,11 @@ impl Extra for Bend {
     }
     fn reset(&mut self) {}
     fn turn(&mut self, m: &Make) {
-        *self = Self::new(m);
+        self.shade = bend(m.d, m.clock, 0);
+        if let Some((d, _)) = &mut self.winds {
+            // It has room for every setting.
+            d.values.clone_from(&m.d.values);
+        }
     }
 }
 
@@ -76,14 +96,15 @@ struct Late {
     at: Time,
     copies: u64,
     /// The time between two of them.
-    by: Time,
+    by: Lasting,
     /// The note as it came went on, too.
     dry: bool,
 }
 /// Plays notes later, and then again if it should. The note as it came is left
 /// out unless it is asked for, which sets this apart from the echo.
 pub(super) struct Delay {
-    by: Time,
+    by: Lasting,
+    clock: Clock,
     copies: u64,
     fall: f32,
     /// Releases are not delayed.
@@ -97,6 +118,7 @@ impl Delay {
     pub fn new(m: &Make) -> Self {
         Self {
             by: m.time(0, 1, 2),
+            clock: m.clock.clone(),
             copies: 1 + m.d.get(3) as u64,
             fall: m.share(4) as f32,
             now: m.on(5),
@@ -125,7 +147,7 @@ impl Extra for Delay {
                         break;
                     }
                     let note = Event {
-                        at: e.at + self.by * (k as Time + 1),
+                        at: e.at + self.by.from(e.at, k as Time + 1, &self.clock),
                         id: child(self.place, e.id, k),
                         velocity: loud(velocity),
                         ..e
@@ -151,13 +173,13 @@ impl Extra for Delay {
                 };
                 let h = self.held.swap_remove(i);
                 for k in 0..h.copies {
-                    let by = h.by * (k as Time + 1);
+                    let by = |at| h.by.from(at, k as Time + 1, &self.clock);
                     // An early end comes one moment after the attack at least,
                     // so that the note is let go in any case.
                     let at = if self.now {
-                        e.at.max(h.at + by + 1)
+                        e.at.max(h.at + by(h.at) + 1)
                     } else {
-                        e.at + by
+                        e.at + by(e.at)
                     };
                     self.later.off(at, child(self.place, e.id, k));
                 }
@@ -176,7 +198,7 @@ impl Extra for Delay {
         {
             for k in 0..h.copies {
                 self.later.pass(Event {
-                    at: e.at + h.by * (k as Time + 1),
+                    at: e.at + h.by.from(e.at, k as Time + 1, &self.clock),
                     id: child(self.place, e.id, k),
                     ..e
                 });

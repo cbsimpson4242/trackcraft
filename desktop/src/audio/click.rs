@@ -22,30 +22,19 @@ impl Click {
             lap: (cycle && from < to).then_some(session::launcher::Lap { from, to }),
         }
     }
-    /// Frames since the last beat of the timeline, and whether that was the
-    /// first of a bar.
+    /// Frames since the last beat of the meter, where the ruler has it, and
+    /// whether that was the first of a bar.
     fn beat(&self, frame: u64) -> (u64, bool) {
-        let i = self.sections.partition_point(|s| s.frame <= frame).max(1) - 1;
-        let s = &self.sections[i];
-        let length = RATE as f64 * 60. / s.bpm as f64;
-        // Beats are where the ruler has them, to the frame.
-        let place = |n: f64| s.frame + (n * length).round() as u64;
-        let mut n = ((frame - s.frame) as f64 / length).floor();
-        if place(n + 1.) <= frame {
-            n += 1.;
-        }
-        (
-            frame - place(n),
-            (n as u64).is_multiple_of(s.meter.max(1) as u64),
-        )
+        let (_, beat, since) = tempo::at(&self.sections, frame).count(frame);
+        (since, beat == 0)
     }
     /// The beats before frame `start`, with `left` frames to go. Always heard.
     pub fn count(&self, start: u64, left: u64, out: &mut [Frame]) -> usize {
         let n = (out.len() as u64).min(left) as usize;
         let frame = self.lap.map_or(start, |lap| lap.timeline(start));
-        let i = self.sections.partition_point(|s| s.frame <= frame).max(1) - 1;
-        let s = &self.sections[i];
-        let length = RATE as f64 * 60. / s.bpm as f64;
+        // At the tempo and in the meter that it leads up to.
+        let s = tempo::at(&self.sections, frame);
+        let length = RATE as f64 * 60. / s.speed(frame as f64) * s.unit();
         for (i, y) in out[..n].iter_mut().enumerate() {
             let left = left - i as u64;
             // Whole beats to go, and the frames since the last of them.
@@ -71,10 +60,22 @@ impl Click {
         if !self.on {
             return;
         }
+        // Where the last click began, for as long as nothing else can come.
+        let (mut since, mut first, mut until) = (0, false, 0);
         for (i, y) in out.iter_mut().enumerate() {
             let at = at + i as u64;
-            let frame = self.lap.map_or(at, |lap| lap.timeline(at));
-            let (since, first) = self.beat(frame);
+            if at >= until {
+                let frame = self.lap.map_or(at, |lap| lap.timeline(at));
+                (since, first) = self.beat(frame);
+                let next = tempo::next_line(&self.sections, frame, session::Section::unit);
+                let end = self.lap.map_or(next, |lap| match frame < lap.to {
+                    true => next.min(lap.to),
+                    false => next,
+                });
+                until = at + (end - frame);
+            } else {
+                since += 1;
+            }
             let x = Self::sound(since, first);
             y[0] += x;
             y[1] += x;
@@ -91,7 +92,7 @@ mod tests {
         let mut s = Session::default();
         s.timing(session::Marker {
             frame: 60_000,
-            bpm: 90,
+            bpm: 90.into(),
             meter: 3,
         })
         .unwrap();

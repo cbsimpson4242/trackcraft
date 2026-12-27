@@ -212,12 +212,12 @@ fn taps_set_the_tempo_in_one_step() -> Result<()> {
     let t = Instant::now();
     let ms = |n: u64| t + Duration::from_millis(n);
     a.tap_at(ms(0))?;
-    assert_eq!((a.now.session.bpm, steps(&a)), (120, 0));
+    assert_eq!((a.now.session.bpm, steps(&a)), (120.into(), 0));
     // Half a second is 120, then the taps settle around 100.
     for n in [600, 1210, 1795, 2400, 3000] {
         a.tap_at(ms(n))?;
     }
-    assert_eq!(a.now.session.bpm, 100);
+    assert_eq!(a.now.session.bpm, 100.07);
     assert_eq!(steps(&a), 1, "one step to undo");
     a.action(Undo)?;
     assert_eq!(a.now.session.bpm, 120);
@@ -225,7 +225,7 @@ fn taps_set_the_tempo_in_one_step() -> Result<()> {
     for n in [9000, 9100, 9200, 9300] {
         a.tap_at(ms(n))?;
     }
-    assert_eq!((a.now.session.bpm, steps(&a)), (300, 1));
+    assert_eq!((a.now.session.bpm, steps(&a)), (600.into(), 1));
     // Another change in between is a step of its own.
     a.action(Mute(0))?;
     a.tap_at(ms(10_300))?;
@@ -234,11 +234,11 @@ fn taps_set_the_tempo_in_one_step() -> Result<()> {
     a.cursor = 192_000;
     a.now.session.timing(session::Marker {
         frame: 192_000,
-        bpm: 90,
+        bpm: 90.into(),
         meter: 4,
     })?;
     see(&mut a);
-    let tap = Action::Command(commands::index("transport.tap") as u16);
+    let tap = Action::Tempo(pace::Part::Speed);
     let h = find(&a, tap);
     a.manners.taps = Default::default();
     assert!(h.y < 40. && h.w >= 36.);
@@ -249,7 +249,10 @@ fn taps_set_the_tempo_in_one_step() -> Result<()> {
     }
     let first = a.now.session.section(0).bpm;
     let there = a.now.session.section(192_000).bpm;
-    assert!(first != there && (140..=210).contains(&there), "{there}");
+    assert!(
+        first != there && (140. ..=210.).contains(&there.f64()),
+        "{there}"
+    );
     Ok(())
 }
 

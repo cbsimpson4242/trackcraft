@@ -16,6 +16,8 @@ use crate::{
 };
 use std::io::Cursor;
 
+mod curves;
+
 fn note(tick: u32, key: u8, len: u32, velocity: u8) -> Note {
     Note {
         tick,
@@ -32,12 +34,12 @@ pub fn rich() -> Result<Session> {
     s.tracks.iter_mut().for_each(|t| t.lane.clips.truncate(1));
     s.timing(Marker {
         frame: 96_000,
-        bpm: 97,
+        bpm: 97.into(),
         meter: 3,
     })?;
     s.timing(Marker {
         frame: 336_123,
-        bpm: 140,
+        bpm: 140.into(),
         meter: 4,
     })?;
     s.master = 0.61;
@@ -287,7 +289,7 @@ fn shell(s: &mut Session) -> Result<()> {
     // A section that changes nothing, but begins a bar.
     s.timing(Marker {
         frame: 420_000,
-        bpm: 140,
+        bpm: 140.into(),
         meter: 4,
     })?;
     (s.info.author, s.info.comments) = ("Someone".into(), "Two\nlines".into());
@@ -1199,14 +1201,18 @@ fn projects_of_other_programs_are_mapped() -> Result<()> {
         report,
         ..
     } = super::super::open(&path, &Progress::default())?;
-    assert_eq!((title.as_str(), s.bpm, s.meter), ("Song", 150, 3));
-    // Everything keeps to the grid of the whole tempo. Markers are markers,
-    // and no longer stand for sections.
-    let beat = 48_000 * 60 / 150;
-    let marks: Vec<_> = s.markers.iter().map(|m| (m.frame, m.bpm)).collect();
-    assert_eq!(marks, [(24 * beat, 75)]);
+    let time = (s.bpm, s.meter, s.tempo.under);
+    assert_eq!((title.as_str(), time), ("Song", (149.6.into(), 6, 8)));
+    // Everything is where the file says, to the frame. Markers are markers, and
+    // no longer stand for sections.
+    let exact = 48_000. * 60. / 149.6;
+    let beats = |n: f64| (n * exact).round() as u64;
+    let marks: Vec<_> = s.sections().iter().map(|m| (m.frame, m.bpm)).collect();
+    assert_eq!(marks, [(0, 149.6.into()), (beats(24.), 75.into())]);
+    let whole = |x: u64| (x as f64 / exact).round() as u64;
+    let near = |a: u64, b: f64| a.abs_diff(beats(b)) <= 1;
     let cues: Vec<_> = s.cues.iter().map(|f| (f.frame, f.name.as_str())).collect();
-    assert_eq!(cues, [(0, "Intro"), (12 * beat, "Verse")]);
+    assert_eq!(cues, [(0, "Intro"), (beats(12.), "Verse")]);
     let f = &s.folders[0];
     assert_eq!((s.folders.len(), f.name.as_str()), (1, "Band"));
     assert_eq!(
@@ -1232,10 +1238,11 @@ fn projects_of_other_programs_are_mapped() -> Result<()> {
     let clips: Vec<_> = l
         .clips
         .iter()
-        .map(|c| (c.start / beat, c.len / beat))
+        .inspect(|c| assert!(near(c.start, whole(c.start) as f64)))
+        .map(|c| (whole(c.start), whole(c.len)))
         .collect();
     assert_eq!(clips, [(3, 3), (6, 4), (12, 4)]);
-    assert_eq!(l.clips[0].offset, l.clips[1].offset + beat);
+    assert!(near(l.clips[0].offset - l.clips[1].offset, 1.));
     assert_eq!(l.clips[1].offset, l.clips[2].offset);
     assert_eq!(
         (l.clips[0].cue().name.as_str(), l.clips[0].cue().color),
@@ -1259,7 +1266,7 @@ fn projects_of_other_programs_are_mapped() -> Result<()> {
     let has = |p: Param| l.curves.iter().find(|c| c.param == p).cloned();
     let volume = has(Param::Volume).context("no volume")?;
     assert_eq!(volume.points[0], Point::new(0, 0.5, Shape::Linear));
-    assert_eq!(volume.points[1], Point::new(4 * beat, 0.25, Shape::Hold));
+    assert_eq!(volume.points[1], Point::new(beats(4.), 0.25, Shape::Hold));
     let level = has(Param::Module {
         module: m.id,
         kind: m.kind,
@@ -1274,35 +1281,43 @@ fn projects_of_other_programs_are_mapped() -> Result<()> {
     })
     .is_some());
     let slot = l.slot(0).context("no slot")?;
-    assert_eq!((slot.len, slot.cue().looped), (2 * beat, true));
+    assert_eq!((slot.len, slot.cue().looped), (beats(2.), true));
     assert_eq!(s.scene(0).name, "One");
-    // Three rounds of two events, each half a second for a beat, at 150 BPM.
+    // Three rounds of two events, each half a second for a beat.
     let l = &s.tracks[1].lane;
     let clips: Vec<_> = l
         .clips
         .iter()
-        .map(|c| (c.start / beat, c.len / beat))
+        .inspect(|c| assert!(near(c.start, whole(c.start) as f64)))
+        .map(|c| (whole(c.start), whole(c.len)))
         .collect();
     assert_eq!(clips, [(0, 4), (5, 3), (8, 4), (13, 3), (16, 4), (21, 3)]);
-    assert_eq!(l.clips[0].fade_in.map(|f| f.1 - f.0), Some(beat));
-    assert_eq!(l.clips[5].fade_out.map(|f| f.1 - f.0), Some(beat / 2));
+    assert!(l.clips[0].fade_in.is_some_and(|f| near(f.1 - f.0, 1.)));
+    assert!(l.clips[5].fade_out.is_some_and(|f| near(f.1 - f.0, 0.5)));
     assert!(l.clips[1..].iter().all(|c| c.fade_in.is_none()));
     let w = Warp::of(&l.clips[1])?;
-    assert_eq!(w.anchors(), [(24_000, 0), (96_000, 3 * beat)]);
+    assert_eq!(w.anchors(), [(24_000, 0), (96_000, beats(3.))]);
     assert_eq!(w.beats(), Some(3.));
     // What was left out is said.
     let text = report.to_string();
     for word in [
         "secret.wav",
         "passwd",
-        "149.6",
-        "6/8",
         "Nice Synth",
         "2 markers",
         "channelController",
     ] {
         assert!(text.contains(word), "{word} in {text}");
     }
+    // Tempo and meter need no words, since nothing about them was changed.
+    let changed = text
+        .lines()
+        .filter(|l| !l.starts_with("Kept"))
+        .collect::<String>();
+    assert!(
+        !changed.contains("BPM") && !changed.contains("6/8"),
+        "{text}"
+    );
     assert!(report.count(super::super::Fate::Dropped) >= 3);
     Ok(())
 }
@@ -1503,7 +1518,7 @@ fn our_order_never_tears_folders() -> Result<()> {
 }
 
 #[test]
-fn audio_at_its_own_speed_keeps_time_when_tempos_are_rounded() -> Result<()> {
+fn audio_at_its_own_speed_keeps_time_at_decimal_tempos() -> Result<()> {
     let xml = r#"<Project version="1.0"><Application name="X" version="1"/>
       <Transport><Tempo unit="bpm" value="120.5"/></Transport>
       <Structure><Track id="t" name="A" contentType="audio"><Channel id="c" role="regular"/></Track>
@@ -1526,13 +1541,13 @@ fn audio_at_its_own_speed_keeps_time_when_tempos_are_rounded() -> Result<()> {
         got.session.tracks[1].lane.clips[0].start,
         (16. * beat).round() as u64
     );
-    assert_eq!(got.session.bpm, 121);
-    assert!(got.report.to_string().contains("keeps its time"));
+    assert_eq!(got.session.bpm, 120.5);
+    assert_eq!(got.report.count(super::super::Fate::Approximated), 0);
     Ok(())
 }
 
 #[test]
-fn tempo_ramps_become_sections() -> Result<()> {
+fn tempo_ramps_stay_ramps() -> Result<()> {
     let xml = r#"<Project version="1.0"><Application name="X" version="1"/>
       <Transport><Tempo id="t" unit="bpm" value="100"/></Transport>
       <Structure><Track id="n" name="N" contentType="notes"><Channel id="d"/></Track></Structure>
@@ -1542,15 +1557,24 @@ fn tempo_ramps_become_sections() -> Result<()> {
       <RealPoint time="16" value="104"/></TempoAutomation></Arrangement></Project>"#;
     let (_dir, path) = file(xml, &[])?;
     let s = super::super::open(&path, &Progress::default())?.session;
-    let bpms: Vec<_> = s.sections().iter().map(|x| x.bpm).collect();
-    assert_eq!(bpms.first(), Some(&100));
-    assert_eq!(bpms.last(), Some(&104));
-    assert!(bpms.windows(2).all(|w| w[0] <= w[1]) && bpms.len() > 3);
+    let points: Vec<_> = s.points().iter().map(|p| (p.at, p.bpm, p.ramp)).collect();
+    let q = tempo::QUARTER;
+    assert_eq!(
+        points[points.len() - 2..],
+        [(8 * q, 100.into(), true), (16 * q, 104.into(), false)]
+    );
+    assert_eq!(s.bpm, 100);
+    // Eight beats that go from 100 to 104 take this long.
+    let ramp = 48_000. * 60. * 8. / 4. * (1.04f64).ln();
+    let (a, b) = (s.sections()[1], s.sections()[2]);
+    assert!((b.exact - a.exact - ramp).abs() < 1e-3, "{a:?} {b:?}");
+    assert_eq!(s.bpm_at((a.frame + b.frame) / 2).round(), 102);
     // The last note is still on beat 31, wherever that is now.
     let l = &s.tracks[0].lane;
     let seq = l.sequence.as_ref().unwrap();
     let clock = Clock::of(&s);
-    let at = seq.frame(seq.notes[0].tick, 0) - l.clips[0].offset;
+    let flow = l.clips[0].flow.as_ref().context("no flow")?;
+    let at = flow.frame(seq.notes[0].tick.into()) - l.clips[0].offset;
     assert!((at as f64 - clock.frame(31.)).abs() < 60., "{at}");
     Ok(())
 }

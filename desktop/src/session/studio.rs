@@ -126,9 +126,15 @@ impl Session {
     }
 }
 
-pub fn synth(bpm: u32, notes: Vec<(u8, u8, u8)>, voice: Voice, swing: u8) -> Result<Track> {
-    ensure!((30..=300).contains(&bpm), "Tempo outside range");
-    let mut t = render_bar(((RATE * 240 + bpm / 2) / bpm) as usize, notes, voice, swing)?;
+pub fn synth(
+    bpm: impl Into<Bpm>,
+    notes: Vec<(u8, u8, u8)>,
+    voice: Voice,
+    swing: u8,
+) -> Result<Track> {
+    let bpm = bpm.into();
+    ensure!(bpm.valid(), "Tempo outside range");
+    let mut t = render_bar(Sequence::new(bpm, 1).frames() as usize, notes, voice, swing)?;
     t.lane.name = format!("Synth • {bpm} BPM");
     Ok(t)
 }

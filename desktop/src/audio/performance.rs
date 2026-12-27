@@ -827,7 +827,7 @@ impl Source {
             let first = at == span.start;
             let lapped = first && std::mem::take(&mut self.lapped);
             if let Some(host) = self.host.as_mut().filter(|_| self.instrument) {
-                if (jump && first) || at as u64 == section.frame || lapped {
+                if (jump && first) || at as u64 == section.frame || lapped || !section.steady() {
                     host.timing(at as u64, section, jump && first)?;
                 }
             }
@@ -862,7 +862,8 @@ impl Source {
             let n = left.min(rest.len() as u64 / 2);
             let (part, tail) = std::mem::take(&mut rest).split_at_mut(n as usize * 2);
             rest = tail;
-            if (first && (jump || lapped)) || here == section.frame && at >= late {
+            let turns = here == section.frame || !section.steady();
+            if (first && (jump || lapped)) || turns && at >= late {
                 host.moved(at, here, section, first && jump)?;
             }
             if let Some(m) = &self.modulation {

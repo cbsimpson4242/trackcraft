@@ -284,7 +284,7 @@ fn movers(
 }
 
 /// Any project at all.
-fn song(seed: u64) -> Result<Session> {
+pub(super) fn song(seed: u64) -> Result<Session> {
     let d = &mut Dice::new(seed);
     let mut s = Session {
         master: 0.5 + d.real() * 0.5,
@@ -293,7 +293,7 @@ fn song(seed: u64) -> Result<Session> {
     if d.one(2) {
         s.timing(Marker {
             frame: 20_000 + d.of(30_000) as u64,
-            bpm: 60 + d.of(120) as u32,
+            bpm: (60 + d.of(120) as u32).into(),
             meter: 3,
         })?;
     }
@@ -601,7 +601,7 @@ fn wired(d: &mut Dice) -> Result<modular::Patch> {
 /// The same projects with a key that changes, chains of any note effects among
 /// which some follow another track or are patches, and modules and devices of
 /// every kind.
-fn newer(seed: u64) -> Result<Session> {
+pub(super) fn newer(seed: u64) -> Result<Session> {
     use session::{key::Key as Tonic, notefx::Program};
     let mut s = song(seed)?;
     let d = &mut Dice::new(seed + 7_000);

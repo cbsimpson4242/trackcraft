@@ -72,7 +72,7 @@ const KEYS: [roll::Line; 24] = [
     ),
     (
         &["automation.owner-previous", "automation.owner-next"],
-        "Track, clip or bus",
+        "Track, clip, bus or song",
     ),
     (
         &["automation.focus-next", "automation.focus-previous"],
@@ -104,22 +104,32 @@ pub(super) fn describe(part: Part) -> &'static str {
 }
 
 /// One curve with the graph's vertical scale.
-struct Envelope<'a> {
-    points: &'a [Point],
-    rest: f32,
-    y: f32,
-    h: f32,
+pub(super) struct Envelope<'a> {
+    pub points: &'a [Point],
+    pub rest: f32,
+    pub y: f32,
+    pub h: f32,
+    /// Values at the bottom and at the top.
+    pub range: (f32, f32),
+    /// For a curve of tempo, the map that its lines are straight in.
+    pub map: Option<&'a [Section]>,
 }
 impl Envelope<'_> {
     /// Value at a frame, matching the audio engine.
     fn value(&self, frame: u64) -> f32 {
-        auto::value(self.points, frame).unwrap_or(self.rest)
+        let found = match self.map {
+            Some(map) => auto::song::along(map, self.points, frame),
+            None => auto::value(self.points, frame),
+        };
+        found.unwrap_or(self.rest)
     }
-    fn at(&self, value: f32) -> f32 {
-        self.y + self.h * (1. - value.clamp(0., 1.))
+    pub fn at(&self, value: f32) -> f32 {
+        let (low, high) = self.range;
+        let up = (value - low) / (high - low);
+        self.y + self.h * (1. - up.clamp(0., 1.))
     }
     /// Points in view.
-    fn seen(&self, axis: &Axis) -> &[Point] {
+    pub fn seen(&self, axis: &Axis) -> &[Point] {
         let end = axis.start + axis.span;
         let a = self.points.partition_point(|p| (p.at as f64) < axis.start);
         let b = self.points.partition_point(|p| p.at as f64 <= end);
@@ -127,7 +137,7 @@ impl Envelope<'_> {
     }
     /// Visible outline, read once per physical column. Points in between add
     /// their extremes, so the cost follows the width and no peak is lost.
-    fn trace(&self, axis: &Axis, density: f32) -> Vec<(f32, f32)> {
+    pub fn trace(&self, axis: &Axis, density: f32) -> Vec<(f32, f32)> {
         let columns = (axis.w * density).ceil().max(1.) as usize;
         let mut out: Vec<(f32, f32)> = Vec::with_capacity(columns / 2);
         let mut add = |x: f32, y: f32| {
@@ -198,11 +208,14 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         empty_at(d, x, w - x, y, h, title, body);
         return;
     }
+    let sections = v.session.sections();
     let e = Envelope {
         points: &p.points,
         rest: p.rest,
         y: y + HEADING + MARGIN,
         h: h - HEADING - 2. * MARGIN,
+        range: p.range.unwrap_or((0., 1.)),
+        map: p.range.is_some().then_some(&sections[..]),
     };
     let axis = Axis {
         x,
@@ -531,7 +544,8 @@ fn graph(
     let marks = if (1..=4).contains(&steps) { steps } else { 4 };
     let mut last = String::new();
     for n in 0..=marks {
-        let value = 1. - n as f32 / marks as f32;
+        let share = 1. - n as f32 / marks as f32;
+        let value = e.range.0 + share * (e.range.1 - e.range.0);
         let ly = d.py(e.at(value));
         let middle = n * 2 == marks;
         d.rect(x, ly, w, 1., 0., if middle { LINE_BEAT } else { LINE_THIN });
@@ -541,7 +555,7 @@ fn graph(
             // Long numbers give up their space before anything else.
             let wide = d.measure(&text, 10.) > 48.;
             let text = if wide {
-                text.replace(' ', "")
+                text.trim_end_matches(" BPM").replace(' ', "")
             } else {
                 text.clone()
             };
@@ -698,6 +712,8 @@ mod tests {
             rest: 0.5,
             y: 10.,
             h: 100.,
+            range: (0., 1.),
+            map: None,
         }
     }
     const AXIS: Axis = Axis {

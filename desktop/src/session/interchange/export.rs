@@ -31,6 +31,7 @@ fn alone(s: &Session, track: usize, clip: usize) -> Result<Session> {
         bpm: s.bpm,
         meter: s.meter,
         markers: s.markers.clone(),
+        tempo: s.tempo.clone(),
         play: s.play,
         master: 1.,
         ..Session::default()

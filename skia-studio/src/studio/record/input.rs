@@ -312,6 +312,9 @@ impl Studio {
                 }
             }
         }
+        if let Some(thru) = &mut self.tape.thru {
+            thru.pace(self.now.session.bpm_at(self.cursor));
+        }
         let open: Vec<bool> = want.iter().map(|i| self.lets_through(*i)).collect();
         if let Some(thru) = &self.tape.thru {
             for (k, on) in open.into_iter().enumerate() {

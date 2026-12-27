@@ -398,6 +398,63 @@ fn the_monitor_goes_through_the_devices_and_never_into_the_take() -> Result<()> 
     Ok(())
 }
 
+/// A delay in beats is as long as the tempo of the moment makes it, and what
+/// rings goes on when that changes.
+#[test]
+fn the_monitor_goes_along_with_the_tempo() -> Result<()> {
+    let mut s = Session {
+        tracks: vec![track(4_800, |_| 0.)],
+        master: 1.,
+        ..Session::default()
+    };
+    s.tracks[0].lane.volume = 1.;
+    let mut echo = sound::Module::new(sound::Kind::Echo);
+    for (v, spec) in echo.params.iter_mut().zip(sound::Kind::Echo.specs()) {
+        *v = match spec.name {
+            "Sync" | "Mix" => 1.,
+            "Beats" => 0.25,
+            "Feedback" => 0.,
+            _ => *v,
+        };
+    }
+    s.tracks[0].lane.sound.enabled = true;
+    s.tracks[0].lane.sound.insert(None, echo)?;
+    let (mut line, mut mouth) = Line::simulated(RATE, 1);
+    let voices = vec![thru::Voice {
+        track: 0,
+        picks: vec![0],
+    }];
+    let (mut thru, speaker) = thru::Thru::new(&mut line, &s, voices, RATE)?;
+    thru.gate(0, true);
+    let mut out = simulated::Output::of(speaker);
+    let mut hear = |thru: &mut thru::Thru, bpm: f64| -> usize {
+        thru.pace(bpm.into());
+        let mut heard = vec![];
+        for k in 0..60 {
+            let mut block = [0f32; N];
+            block[0] = if k == 30 { 0.9 } else { 0. };
+            mouth.hear(&block, 1, 0, Instant::now());
+            out.waits(N);
+            heard.extend(out.frames(N).iter().map(|f| f[0].abs()));
+        }
+        let loud = |from: usize| {
+            let all = heard.iter().enumerate().skip(from);
+            all.max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |x| x.0)
+        };
+        loud(0) - 30 * N
+    };
+    let first = hear(&mut thru, 120.);
+    let slower = hear(&mut thru, 96.5);
+    let faster = hear(&mut thru, 171.25);
+    // A quarter of a beat, wherever the way through the monitor adds a little.
+    let quarter = |bpm: f64| 15. / bpm * RATE as f64;
+    for (d, bpm) in [(slower, 96.5), (faster, 171.25)] {
+        let by = d as f64 - first as f64 - (quarter(bpm) - quarter(120.));
+        assert!(by.abs() < 40., "{first} {slower} {faster}");
+    }
+    Ok(())
+}
+
 /// A plug-in on the way to the ears is heard as late as it is, which is said
 /// nowhere in the take. Its process goes on when the track around it changes.
 #[test]

@@ -34,6 +34,24 @@ pub struct Moment {
     pub beat: f64,
     /// Beats in one frame here.
     pub tempo: f64,
+    /// How that grows from frame to frame on a ramp of the tempo, as a share.
+    pub bend: f64,
+}
+impl Moment {
+    /// Beats in the last `frames` before it.
+    pub fn gone(&self, frames: f64) -> f64 {
+        if self.bend == 0. {
+            return frames * self.tempo;
+        }
+        -(-self.bend * frames).exp_m1() * self.tempo / self.bend
+    }
+    /// The same stretch in frames as long as those here.
+    fn even(&self, frames: f64) -> f64 {
+        match self.bend == 0. {
+            true => frames,
+            false => self.gone(frames) / self.tempo,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -300,8 +318,11 @@ impl State {
     /// Move the clock of a repeating kind.
     fn turn(&mut self, now: &Moment, dt: f32, noted: bool, beats: bool, rate: f64) {
         if noted {
-            let each = if beats { now.tempo } else { 1. / FS };
-            self.phase += dt as f64 * each * rate;
+            self.phase += match beats {
+                true if now.bend != 0. => now.gone(dt as f64) * rate,
+                true => dt as f64 * now.tempo * rate,
+                false => dt as f64 * (1. / FS) * rate,
+            };
             (self.rate, self.beats) = (rate, beats);
         } else {
             self.song(now, beats, rate);

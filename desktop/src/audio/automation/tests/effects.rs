@@ -221,7 +221,7 @@ fn settings_that_move_the_time_of_notes_agree_with_blocks_of_any_kind() -> Resul
     // Sections end anywhere, and cut the blocks of the mix.
     s.markers = vec![session::Marker {
         frame: 33_333,
-        bpm: 93,
+        bpm: 93.into(),
         meter: 4,
     }];
     let lfo = Modulator::new(Mover::Lfo, Home::Track).with(&[("Rate", 3.3)]);

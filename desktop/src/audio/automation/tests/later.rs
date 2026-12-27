@@ -439,7 +439,7 @@ fn the_song_is_read_across_changes_of_tempo_and_bars() -> Result<()> {
     s.meter = 3;
     s.timing(session::Marker {
         frame: 72_000,
-        bpm: 60,
+        bpm: 60.into(),
         meter: 2,
     })?;
     let read = |s: &mut Session, output: u8| -> Result<Vec<f32>> {

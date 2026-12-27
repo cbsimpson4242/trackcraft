@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use crate::{
     audio::{self, Playback, Recording},
-    session::{self, Fx, Session, Track, MAX_FRAMES, MAX_TRACKS, PEAK, RATE},
+    session::{self, tempo, Bpm, Fx, Session, Track, MAX_FRAMES, MAX_TRACKS, PEAK, RATE},
 };
 use anyhow::{ensure, Result};
 use eframe::egui::*;
@@ -847,9 +847,8 @@ impl Studio {
         let recording = self.recording.is_some();
         let running = self.playback.is_some();
         let wide = ui.available_width() > 1100.;
-        let beats = self.cursor as f64 * self.session.bpm.max(1) as f64 / (RATE as f64 * 60.);
-        let bar_no = (beats / 4.).floor() as u64 + 1;
-        let beat = beats.floor() as u64 % 4 + 1;
+        let here = self.session.section(self.cursor);
+        let (bar_no, beat, _) = here.spell(self.cursor);
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.;
             if wide {
@@ -958,14 +957,18 @@ impl Studio {
                 mono,
                 DIM,
             );
-            r.on_hover_text("Bar . beat at the playhead (4/4), elapsed time and arrangement length");
+            r.on_hover_text(format!(
+                "Bar . beat at the playhead ({}), elapsed time and arrangement length",
+                here.signature()
+            ));
             ui.add(Separator::default().vertical().spacing(10.));
-            let mut bpm = self.session.bpm;
+            let mut bpm = here.bpm_at(self.cursor).f64();
             if ui
                 .add_enabled(
                     !recording,
                     DragValue::new(&mut bpm)
-                        .range(30..=300)
+                        .range(20. ..=666.)
+                        .max_decimals(2)
                         .speed(0.25)
                         .update_while_editing(false)
                         .suffix(" BPM"),
@@ -977,7 +980,10 @@ impl Studio {
                 && self.ready()
             {
                 self.before_gesture(ui);
-                self.session.bpm = bpm;
+                let done = self.session.set_bpm(self.cursor, Bpm::neat(bpm));
+                if let Err(e) = done {
+                    self.fail(e);
+                }
             }
 
             // Output, pinned right.
@@ -1029,9 +1035,9 @@ impl Studio {
     }
 
     fn grid(&self, frame: f64) -> u64 {
-        let beat = RATE as f64 * 60. / self.session.bpm as f64;
         if self.snap {
-            ((frame / beat).round() * beat).round() as u64
+            let map = self.session.sections();
+            tempo::nearest_line(&map, frame.round().max(0.) as u64, |s| s.unit())
         } else {
             frame.round() as u64
         }
@@ -1154,11 +1160,7 @@ impl Studio {
         let width = (room.x - head_w - 8.).max(100.) * self.zoom;
         let duration = self.session.end().max(RATE as u64 * 4) as f32 * 1.04;
         let scale = width / duration;
-        let beat = RATE as f32 * 60. / self.session.bpm as f32;
-        let mut stride = 1.;
-        while stride * beat * scale < 52. {
-            stride *= 2.;
-        }
+        let map = self.session.sections();
         let count = self.session.tracks.len();
         let h = ((room.y - RULER - 8.) / count as f32).clamp(50., 104.);
         ScrollArea::both()
@@ -1198,16 +1200,11 @@ impl Studio {
                     );
                 }
                 ruler.rect_filled(strip, 0, BG);
-                let mut index = ((lanes.left() - left) / (beat * scale * stride))
-                    .max(0.)
-                    .floor() as u64;
-                loop {
-                    let x = left + index as f32 * beat * stride * scale;
-                    if x > view.right() {
-                        break;
-                    }
-                    let n = (index as f32 * stride) as u64;
-                    let downbeat = n.is_multiple_of(4);
+                let from = ((lanes.left() - left) / scale).max(0.) as u64;
+                let to = ((view.right() - left) / scale).max(0.) as u64;
+                for (frame, bar, beat) in tempo::ruler(&map, from, to + 1, 52. / scale as f64) {
+                    let x = pos(frame);
+                    let downbeat = beat == 0;
                     painter.vline(
                         x,
                         top..=bottom,
@@ -1222,14 +1219,13 @@ impl Studio {
                         pos2(x + 4., strip.top() + 3.),
                         Align2::LEFT_TOP,
                         if downbeat {
-                            format!("{}", n / 4 + 1)
+                            format!("{bar}")
                         } else {
-                            format!("{}.{}", n / 4 + 1, n % 4 + 1)
+                            format!("{bar}.{}", beat + 1)
                         },
                         FontId::proportional(11.5),
                         if downbeat { TEXT } else { DIM },
                     );
-                    index += 1;
                 }
                 let mut seek = None;
                 let mut scrub = None;

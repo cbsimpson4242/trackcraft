@@ -69,6 +69,10 @@ impl Output {
             thread::yield_now();
         }
     }
+    /// One callback into memory that is there already.
+    pub fn fill(&mut self, data: &mut [f32]) {
+        self.0.fill(data);
+    }
     /// One callback with both channels, whatever is there.
     pub fn frames(&mut self, frames: usize) -> Vec<Frame> {
         let mut data = vec![0f32; frames * 2];

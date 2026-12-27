@@ -15,7 +15,7 @@
 //! [`dsp::TICK`] frames of its own life, and starts and ends on any frame, so
 //! the size of a block changes nothing.
 use super::automation::{self, Place};
-use crate::session::{self, control::Book, sequence::Sequence, RATE};
+use crate::session::{self, control::Book, sequence::Sequence, tempo, Bpm, Section, RATE};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -399,15 +399,23 @@ pub struct Program {
     /// Sets this track's random choices apart from other tracks.
     pub seed: u32,
     bpm: f32,
+    pulse: Option<Pulse>,
     waves: Vec<Wave>,
     set: Set,
 }
+/// How the tempo runs under voices while it changes.
+#[derive(Clone)]
+struct Pulse {
+    map: Arc<[Section]>,
+    /// Where the clock of the voices begins on the timeline.
+    place: i64,
+}
 impl Program {
-    pub fn new(patch: &Patch, waves: Vec<Wave>, seed: u32, bpm: u32) -> Result<Self> {
+    pub fn new(patch: &Patch, waves: Vec<Wave>, seed: u32, bpm: impl Into<Bpm>) -> Result<Self> {
         let frames: Vec<_> = waves.iter().map(|w| w.len() as u64 / 2).collect();
         ensure!(patch.fits(&frames), "Missing sample for this instrument");
         dsp::tables();
-        let (values, bpm) = (patch.values.clone(), bpm as f32);
+        let (values, bpm) = (patch.values.clone(), bpm.into().f32());
         let set = match patch.kind {
             Kind::Polysynth => Set::Analog(analog::Set::new(false)),
             Kind::Wavetable => Set::Analog(analog::Set::new(true)),
@@ -423,6 +431,7 @@ impl Program {
             values,
             seed,
             bpm,
+            pulse: None,
             waves,
             set,
         };
@@ -438,10 +447,62 @@ impl Program {
             kind: None,
             values: vec![],
             seed: 0,
-            bpm: seq.bpm as f32,
+            bpm: seq.bpm.f32(),
+            pulse: None,
             waves: vec![source],
             set: Set::Classic(Box::new(classic::Set::new(seq, voice))),
         }
+    }
+    /// Follow a changing tempo. The clock of the voices begins at `place` on
+    /// the timeline.
+    pub(crate) fn pulse(&mut self, map: &Arc<[Section]>, place: i64) {
+        let new = Some(Pulse {
+            map: map.clone(),
+            place,
+        });
+        if std::mem::replace(&mut self.pulse, new).is_none() {
+            self.refresh();
+        }
+    }
+    /// Go at another tempo from here on. Allocates nothing.
+    pub(crate) fn paced(&mut self, bpm: f32) {
+        if self.bpm != bpm {
+            self.bpm = bpm;
+            self.refresh();
+        }
+    }
+    /// What keeps to beats goes at the mean tempo of this tick now, so that
+    /// nothing is lost or gained on a ramp. Returns the frame up to which it
+    /// does.
+    pub(crate) fn keep(&mut self, clock: u64) -> Option<u64> {
+        const TICK: i64 = dsp::TICK as i64;
+        let p = self.pulse.as_ref()?;
+        let frame = clock as i64 + p.place;
+        let from = frame.div_euclid(TICK) * TICK;
+        let beat = |at: i64| tempo::beat(&p.map, at as f64);
+        let one = tempo::at(&p.map, from.max(0) as u64);
+        let bpm = match one.steady() && (from + TICK) as u64 <= one.end {
+            true => one.bpm.f64(),
+            false => (beat(from + TICK) - beat(from)) * dsp::FS as f64 * 60. / TICK as f64,
+        };
+        self.paced(bpm as f32);
+        Some(clock + (from + TICK - frame) as u64)
+    }
+    /// The same for a longer stretch that nobody hears, at its mean tempo.
+    pub(crate) fn keep_over(&mut self, from: u64, to: u64) {
+        let Some(p) = self.pulse.as_ref().filter(|_| from < to) else {
+            return;
+        };
+        let beat = |clock: u64| tempo::beat(&p.map, (clock as i64 + p.place) as f64);
+        let minutes = (to - from) as f64 / (dsp::FS as f64 * 60.);
+        let bpm = (beat(to) - beat(from)) / minutes;
+        self.paced(bpm as f32);
+    }
+    /// Quarter notes that have passed in the last `time` frames.
+    pub(crate) fn beats(&self, clock: u64, time: u64) -> Option<f64> {
+        let p = self.pulse.as_ref()?;
+        let now = (clock as i64 + p.place) as f64;
+        Some(tempo::beat(&p.map, now) - tempo::beat(&p.map, now - time as f64))
     }
     pub fn kind(&self) -> Option<Kind> {
         self.kind
@@ -560,6 +621,8 @@ impl Program {
                 (a.cents, a.gain, a.pan) = (b.cents, b.gain, b.pan);
             }
         }
+        let paced = self.bpm != base.bpm;
+        self.bpm = base.bpm;
         next.clear();
         next.extend_from_slice(&base.values);
         for (spot, norm) in moved {
@@ -572,7 +635,7 @@ impl Program {
                 Spot::Zone(..) => self.turn(std::iter::once((spot, norm))),
             }
         }
-        if self.values != *next {
+        if paced || self.values != *next {
             self.values.copy_from_slice(next);
             self.refresh();
         }
@@ -611,7 +674,7 @@ impl Program {
         all.into_iter().chain(each).fold(self.tail(), u64::max)
     }
     fn refresh(&mut self) {
-        let mut r = params::Reader::new(&self.values, self.bpm);
+        let mut r = params::Reader::new(&self.values, self.bpm).winding(self.pulse.is_some());
         match &mut self.set {
             Set::Analog(s) => s.read(&mut r),
             Set::Operators(s) => s.read(&mut r),

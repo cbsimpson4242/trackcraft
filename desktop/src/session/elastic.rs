@@ -139,20 +139,40 @@ impl Pace {
         }
     }
     fn rate(s: &Section) -> f64 {
-        s.bpm as f64 / (60. * RATE as f64)
+        s.bpm.f64() / (60. * RATE as f64)
     }
     fn beat(&self, frame: f64) -> f64 {
-        let i = self
-            .sections
-            .partition_point(|s| s.frame as f64 <= frame)
-            .max(1);
-        let s = &self.sections[i - 1];
-        s.beats + (frame - s.frame as f64) * Self::rate(s)
+        tempo::beat(&self.sections, frame)
     }
     fn frame(&self, beat: f64) -> f64 {
-        let i = self.sections.partition_point(|s| s.beats <= beat).max(1);
-        let s = &self.sections[i - 1];
-        s.frame as f64 + (beat - s.beats) / Self::rate(s)
+        tempo::place(&self.sections, beat)
+    }
+    /// Beats between two others where a clip that follows needs an anchor:
+    /// tempo changes, and enough places in a ramp to stay within half a
+    /// millisecond of it.
+    fn bends(&self, from: f64, to: f64) -> Vec<f64> {
+        let mut out = vec![];
+        for (i, s) in self.sections.iter().enumerate() {
+            let end = s.beats + s.span;
+            if end <= from || s.beats >= to {
+                continue;
+            }
+            // The tempo of a new meter alone is no other tempo.
+            let old = i.checked_sub(1).map(|i| self.sections[i]);
+            if old.is_some_and(|o| !(o.steady() && s.steady() && o.bpm == s.bpm)) {
+                out.push(s.beats);
+            }
+            if !s.steady() {
+                let slow = s.bpm.min(s.to).f64();
+                let slope = (s.to.f64() - s.bpm.f64()).abs() / s.span;
+                let step = (8. * 24. * slow / slope * slow / (60. * RATE as f64)).sqrt();
+                let count = (s.span / step.clamp(0.25, 16.)).ceil();
+                let line = (1..count as u32).map(|k| s.beats + s.span * k as f64 / count);
+                out.extend(line);
+            }
+        }
+        out.retain(|b| *b > from && *b < to);
+        out
     }
     /// The line nearest to a frame. Every section starts its own grid.
     fn line(&self, frame: f64, grid: f64) -> f64 {
@@ -161,6 +181,10 @@ impl Pace {
             .partition_point(|s| s.frame as f64 <= frame)
             .max(1);
         let s = &self.sections[i - 1];
+        if !s.plain() || self.sections.get(i).is_some_and(|n| n.lead > 0.) {
+            let at = frame.round().max(0.) as u64;
+            return tempo::nearest_line(&self.sections, at, |_| grid) as f64;
+        }
         let step = grid / Self::rate(s);
         let line = s.frame as f64 + ((frame - s.frame as f64) / step).round() * step;
         line.min(s.end as f64)
@@ -172,6 +196,12 @@ impl Pace {
             .partition_point(|s| s.frame as f64 <= frame)
             .max(1);
         let s = &self.sections[i - 1];
+        if !s.plain() || self.sections.get(i).is_some_and(|n| n.lead > 0.) {
+            let at = frame.floor().max(0.) as u64;
+            let line = tempo::last_line(&self.sections, at, Section::measure);
+            let next = tempo::next_line(&self.sections, at, Section::measure);
+            return (line as f64, next as f64);
+        }
         let bar = s.meter as f64 / Self::rate(s);
         let n = ((frame - s.frame as f64) / bar).floor().max(0.);
         let at = s.frame as f64 + n * bar;
@@ -405,11 +435,8 @@ impl Warp {
                 .collect()
         };
         let back = flip(&pulse);
-        let bends: Vec<f64> = pace.sections[1..]
-            .iter()
-            .map(|s| s.beats - zero)
-            .filter(|b| *b > 0. && *b < beats)
-            .collect();
+        let bends = pace.bends(zero, zero + beats);
+        let bends: Vec<f64> = bends.into_iter().map(|b| b - zero).collect();
         // (source, beat, frame), always rising.
         let mut points: Vec<(f64, f64, f64)> = self
             .anchors
@@ -762,7 +789,12 @@ impl Warp {
             }
             Edit::Follow => {
                 let heard = heard.context("Analyze the clip first")?;
-                let meter = session.section(start).meter as usize;
+                let here = session.section(start);
+                // Beats of a whole bar in quarter notes, if it has whole ones.
+                let meter = match here.measure().fract() == 0. {
+                    true => here.measure() as usize,
+                    false => here.meter as usize,
+                };
                 let tempo = heard
                     .tempo(meter)
                     .context("No steady beat found. Set the source BPM by hand")?;
@@ -937,7 +969,7 @@ impl Session {
     pub fn refit_audio(&mut self) -> Result<()> {
         self.refit(&Progress::default())
     }
-    pub fn refit(&mut self, progress: &Progress) -> Result<()> {
+    pub(super) fn refit_followers(&mut self, progress: &Progress) -> Result<()> {
         for i in 0..self.tracks.len() {
             // Slots mostly hold copies of clips, which share their render.
             let mut fitted: Vec<(Clip, Clip)> = vec![];
@@ -1161,6 +1193,7 @@ impl Session {
             blend: vec![],
             turn: None,
             takes: c.takes.clone(),
+            flow: None,
         };
         let cache = new.cache;
         let mut next = next;
@@ -1501,7 +1534,7 @@ mod tests {
         // Halfway through, the project slows to 80 BPM.
         s.timing(Marker {
             frame: 96000,
-            bpm: 80,
+            bpm: 80.into(),
             meter: 4,
         })?;
         for _ in 0..2 {

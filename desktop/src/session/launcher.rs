@@ -80,6 +80,16 @@ impl Quantum {
             Self::Beats4 => 16,
         }
     }
+    /// Length in quarter notes under the meter of a section.
+    pub fn quarters(self, s: &Section) -> f64 {
+        match self {
+            Self::Bar => s.measure(),
+            Self::Bars2 => 2. * s.measure(),
+            Self::Bars4 => 4. * s.measure(),
+            Self::Bars8 => 8. * s.measure(),
+            q => q.sixteenths(4) as f64 / 4.,
+        }
+    }
     /// The closest setting in beats, which earlier builds read.
     fn beats(self) -> u32 {
         match self {
@@ -303,14 +313,18 @@ pub struct Motion {
 }
 impl Motion {
     /// `bpm` is the tempo where the clip was launched. Zero keeps no tempo.
-    pub fn new(c: &Clip, bpm: u32) -> Self {
+    pub fn new(c: &Clip, bpm: impl Into<Bpm>) -> Self {
         let cue = c.cue();
         let (a, b) = c.loop_range();
         let entry = cue
             .entry
             .min(if cue.looped { b } else { c.len }.saturating_sub(1));
-        let (cycle, bpm) = ((b - a) * bpm as u64, bpm as u64);
-        let whole = (cycle + SIXTEENTH / 2) / SIXTEENTH * SIXTEENTH;
+        // Fractions that both have in common only make the numbers larger.
+        let bpm = bpm.into().micros();
+        let by = gcd(bpm, SIXTEENTH * 1_000_000).max(1);
+        let (bpm, sixteenth) = (bpm / by, SIXTEENTH * 1_000_000 / by);
+        let cycle = (b - a) * bpm;
+        let whole = (cycle + sixteenth / 2) / sixteenth * sixteenth;
         Self {
             looped: cue.looped,
             len: c.len,
@@ -530,14 +544,21 @@ impl Clip {
     }
 }
 
+fn gcd(a: u64, b: u64) -> u64 {
+    match b {
+        0 => a,
+        b => gcd(b, a % b),
+    }
+}
 /// Grid point strictly after `at`, counting sixteenths from a section start.
 /// Exact for tempos whose beats are not whole frames.
-pub fn grid_after(at: u64, bpm: u32, sixteenths: u64) -> u64 {
+pub fn grid_after(at: u64, bpm: impl Into<Bpm>, sixteenths: u64) -> u64 {
     if sixteenths == 0 {
         return at;
     }
-    let (step, bpm) = (SIXTEENTH * sixteenths, bpm as u64);
-    (((at * bpm + (bpm - 1) / 2) / step + 1) * step + bpm / 2) / bpm
+    let bpm = bpm.into().micros() as u128;
+    let step = (SIXTEENTH * sixteenths) as u128 * 1_000_000;
+    (((((at as u128 * bpm + (bpm - 1) / 2) / step) + 1) * step + bpm / 2) / bpm) as u64
 }
 /// Part of the timeline that playback repeats. What lies before it is played
 /// once on the way in, and performance frames count on over every wrap.
@@ -566,9 +587,17 @@ impl Lap {
 }
 /// The next launch point after `at`. Every section starts a grid of its own.
 pub fn boundary(map: &[Section], at: u64, q: Quantum) -> u64 {
-    let s = map[map.partition_point(|s| s.frame <= at) - 1];
-    let next = grid_after(at - s.frame, s.bpm, q.sixteenths(s.meter));
-    (s.frame + next).min(s.end.max(at))
+    let i = map.partition_point(|s| s.frame <= at) - 1;
+    let s = map[i];
+    if q == Quantum::Off {
+        return at;
+    }
+    // One tempo from a whole frame on is counted in whole numbers.
+    if s.plain() && map.get(i + 1).is_none_or(|n| n.lead == 0.) {
+        let next = grid_after(at - s.frame, s.bpm, q.sixteenths(s.meter));
+        return (s.frame + next).min(s.end.max(at));
+    }
+    tempo::next_line(map, at, |s| q.quarters(s))
 }
 /// The sixteenth within two frames of `at`, or `at`. Clip lengths are rounded
 /// to frames, and a chain of next actions must not add those up.
@@ -709,6 +738,15 @@ impl Track {
     }
     /// Bring a clip of `from` onto this track, with its audio or its notes.
     pub(super) fn graft(&mut self, from: &Track, c: &Clip) -> Result<Clip> {
+        let loose;
+        let c = match from.sequence() {
+            // Other notes lie at one tempo, until the clip has its place.
+            Ok(seq) if c.flow.is_some() && !Arc::ptr_eq(&self.media, &from.media) => {
+                loose = c.loose(seq.bpm, from.lane.swing);
+                &loose
+            }
+            _ => c,
+        };
         if let Some(clip) = self.graft_takes(from, c)? {
             return Ok(clip);
         }
@@ -731,8 +769,7 @@ impl Track {
                 let base = self.extend(((end - start).div_ceil(BAR)).max(1), part)?;
                 if old.bpm != new.bpm {
                     // The same music at the tempo of this track's notes.
-                    let scale =
-                        |x: u64| (x as f64 * old.bpm as f64 / new.bpm as f64).round() as u64;
+                    let scale = |x: u64| (x as f64 * old.bpm.f64() / new.bpm.f64()).round() as u64;
                     clip.len = scale(c.len).max(1);
                     clip.set_cue(|c| {
                         c.loop_start = scale(c.loop_start);
@@ -743,7 +780,7 @@ impl Track {
                 clip.offset = base;
                 clip.len = clip.len.min(self.source_frames() - base);
                 (clip.fade_in, clip.fade_out, clip.elastic) = (None, None, None);
-                let bpm = (old.bpm as f64, new.bpm as f64);
+                let bpm = (old.bpm.f64(), new.bpm.f64());
                 clip.follow(c, |at| base + (at as f64 * bpm.0 / bpm.1).round() as u64);
                 Ok(clip)
             }
@@ -805,7 +842,7 @@ impl Session {
             0 => Quantum::Off,
             1 => Quantum::Quarter,
             2 => Quantum::Half,
-            _ if self.meter == 4 && self.markers.iter().all(|m| m.meter == 4) => Quantum::Bar,
+            _ if self.common_time() => Quantum::Bar,
             _ => Quantum::Beats4,
         }
     }
@@ -940,7 +977,7 @@ impl Session {
     /// Write one pass of a slot into the arrangement, over what is there.
     /// Returns where it ends.
     pub fn arrange_slot(&mut self, track: usize, slot: usize, at: u64) -> Result<u64> {
-        let bpm = self.section(at).bpm;
+        let bpm = self.bpm_at(at);
         let scenes = self.scene_count();
         let t = self.tracks.get_mut(track).context("Choose a track")?;
         let c = t.lane.slot(slot).context("This slot is empty")?.clone();
@@ -1250,7 +1287,12 @@ impl Session {
             1
         };
         if laps > 1 {
-            next.markers = self.lap_markers(lap, laps, end)?;
+            if self.tempo.is_default() {
+                next.markers = self.lap_markers(lap, laps, end)?;
+            } else {
+                let (points, meters) = self.lap_curve(lap, laps, end);
+                next.set_tempo_map(&points, &meters)?;
+            }
             automation::unroll(&mut next, lap, laps, end, written)?;
         }
         let scenes = self.scene_count();

@@ -16,6 +16,7 @@ fn at(frame: u64) -> Moment {
         frame: frame as f64,
         beat: frame as f64 * TEMPO,
         tempo: TEMPO,
+        bend: 0.,
     }
 }
 /// A modulator on its own, moved in steps of any size.

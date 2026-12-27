@@ -95,8 +95,8 @@ fn axis(d: &mut Draw<'_>, (x, y, w, h): Area, ms: f32) {
         t += step;
     }
 }
-fn ms_of(time: f64, bpm: u32) -> f32 {
-    (time * 60_000. / (bpm as f64 * PPQ_TIME as f64)) as f32
+fn ms_of(time: f64, bpm: crate::session::Bpm) -> f32 {
+    (time * 60_000. / (bpm.f64() * PPQ_TIME as f64)) as f32
 }
 
 fn bend(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, accent: u32) {
@@ -360,7 +360,7 @@ fn copies(d: &mut Draw<'_>, n: &NoteDevice<'_>, area: Area, accent: u32) {
     let one = if q(0) == 0 {
         (RATES[q(1) as usize].0 as i64 * SUB) as f64
     } else {
-        q(2) as f64 * n.bpm as f64 * PPQ_TIME as f64 / 60_000.
+        q(2) as f64 * n.bpm.f64() * PPQ_TIME as f64 / 60_000.
     };
     let hit = |at: f64, level: f32| Hit {
         at,

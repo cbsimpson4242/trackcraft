@@ -633,6 +633,7 @@ pub fn forecast(m: &Modulator, points: usize) -> Option<Vec<f32>> {
             frame: at,
             beat: at * 2. / fs,
             tempo: 2. / fs,
+            bend: 0.,
         };
         s.advance(m.kind, &p, &now, if i == 0 { 0. } else { step as f32 }, &[]);
         if i == 0 {

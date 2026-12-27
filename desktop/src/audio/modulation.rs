@@ -1483,10 +1483,16 @@ pub fn assign(
 }
 /// Why modulators cannot move a parameter.
 pub fn refusal(s: &Session, owner: Owner, to: &Param) -> Option<&'static str> {
-    if matches!(to, Param::Voice(_)) {
-        return None;
+    match to {
+        Param::Voice(_) => None,
+        // Where a beat is has to be known before anything plays, and a modulator
+        // is known only once everything before it has played.
+        Param::Tempo => Some("Modulators run on the tempo. A curve or a controller moves it"),
+        Param::Global(_) => {
+            Some("Modulators read the knobs of the project. A curve or a controller moves them")
+        }
+        _ => automation::fixed(s, owner, to),
     }
-    automation::fixed(s, owner, to)
 }
 /// Whether every note of the track's own instrument gets its own movement of
 /// this parameter, when a modulator that follows notes is on it.

@@ -14,6 +14,9 @@ mod record;
 pub(super) use record::Hold;
 
 pub const MODES: [&str; 4] = ["Read", "Touch", "Latch", "Write"];
+/// What a curve of tempo cannot do.
+const STRAIGHT: &str = "Tempo moves in straight lines";
+const DRAWN: &str = "Tempo is drawn or typed. Controllers and playback do not write it";
 /// Distance in which the pointer finds a point.
 const REACH: f32 = 10.;
 
@@ -148,6 +151,8 @@ pub struct Page {
     pub scale: Option<Scale>,
     pub stale: bool,
     pub points: Vec<Point>,
+    /// Lowest and highest value of the graph, unless it shows all of them.
+    pub range: Option<(f32, f32)>,
     /// The value while there are no points.
     pub rest: f32,
     /// Times of the selected points.
@@ -204,7 +209,7 @@ pub(super) struct Editor {
     /// The selected clip's own curves instead of its track's.
     clip: bool,
     pub(super) param: Param,
-    selected: Vec<u64>,
+    pub(super) selected: Vec<u64>,
     copied: Vec<Point>,
     focus: Option<Control>,
     pub(super) finder: Option<Finder>,
@@ -302,6 +307,7 @@ impl Studio {
         let owner = self.curve_owner();
         let first = match owner {
             Owner::Track(i) if i < self.now.session.tracks.len() => vec![Param::Gain, Param::Pan],
+            Owner::PROJECT => vec![Param::Tempo],
             _ => vec![],
         };
         let more = auto::curves(&self.now.session, owner).iter();
@@ -310,6 +316,10 @@ impl Studio {
         let more: Vec<_> = more.collect();
         first.into_iter().chain(more).collect()
     }
+    /// The tempo of the project is shown.
+    pub(super) fn on_tempo(&self) -> bool {
+        self.curve_owner() == Owner::PROJECT && self.curve_param() == Some(Param::Tempo)
+    }
     /// The curve that is shown.
     fn curve_param(&self) -> Option<Param> {
         let lanes = self.curve_lanes();
@@ -317,6 +327,9 @@ impl Studio {
         now.or(lanes.first()).cloned()
     }
     fn curve_points(&self) -> Vec<Point> {
+        if self.on_tempo() {
+            return self.tempo_points();
+        }
         self.curve_param()
             .and_then(|p| auto::points(&self.now.session, self.curve_owner(), &p))
             .unwrap_or_default()
@@ -327,6 +340,9 @@ impl Studio {
     }
     /// What the curve gives at a frame, or the control without points.
     fn curve_at(&self, owner: Owner, param: &Param, frame: u64) -> f32 {
+        if *param == Param::Tempo {
+            return self.tempo_value(frame);
+        }
         if let Some(v) = self.hand_on(owner, param) {
             return v;
         }
@@ -363,6 +379,10 @@ impl Studio {
     }
     /// Let playback hear the points that were just stored.
     fn curve_play(&self, owner: Owner, param: &Param) {
+        if *param == Param::Tempo {
+            // Playback goes by the map, which has been built again.
+            return;
+        }
         if let Some(play) = &self.play {
             play.curve(&self.now.session, owner, param);
         }
@@ -371,6 +391,9 @@ impl Studio {
     /// again goes on with its last one.
     fn curve_edit(&mut self, key: Option<Key>, points: Vec<Point>) -> Result<bool> {
         self.curve_ready_to_edit()?;
+        if self.on_tempo() {
+            return self.tempo_curve(key, &points);
+        }
         self.finish_write();
         let owner = self.curve_owner();
         let param = self.curve_param().context("Add a curve first")?;
@@ -389,6 +412,20 @@ impl Studio {
         self.envelope.step = key.map(|k| (self.now.id, k, Instant::now()));
         self.curve_play(owner, &param);
         Ok(true)
+    }
+    /// Select points that an edit has just put somewhere.
+    fn curve_pick(&mut self, times: Vec<u64>) {
+        match self.on_tempo() {
+            true => self.tempo_pick(times),
+            false => self.envelope.selected = times,
+        }
+    }
+    /// Lowest and highest value of the graph.
+    fn curve_range(&self) -> (f32, f32) {
+        match self.on_tempo() {
+            true => self.tempo_range(),
+            false => (0., 1.),
+        }
     }
     /// Add or drop a curve: playback is prepared again for that.
     fn curve_lane(&mut self, edit: impl FnOnce(&mut Session) -> Result<()>) -> Result<()> {
@@ -509,9 +546,11 @@ impl Studio {
     // --------------------------------------------------------------- pointer
 
     fn curve_near(&self, h: Hit, points: &[Point], x: f32, y: f32) -> Option<u64> {
+        let (low, high) = self.curve_range();
         let place = |p: &Point| {
             let t = (p.at as f64 - self.start as f64) / self.span.max(1) as f64;
-            (h.x + h.w * t as f32, h.y + h.h * (1. - p.value))
+            let up = (p.value - low) / (high - low);
+            (h.x + h.w * t as f32, h.y + h.h * (1. - up))
         };
         points
             .iter()
@@ -529,8 +568,12 @@ impl Studio {
         let at = self
             .grid(self.start as f64 + self.span as f64 * t)
             .min(self.now.session.end());
-        let v = 1. - ((y - h.y) / h.h.max(1.)).clamp(0., 1.);
-        (at, land(self.curve_scale(), v))
+        let mut up = 1. - (y - h.y) / h.h.max(1.);
+        let (low, high) = self.curve_range();
+        if !self.on_tempo() {
+            up = up.clamp(0., 1.);
+        }
+        (at, land(self.curve_scale(), low + up * (high - low)))
     }
     pub(super) fn curve_press(&mut self, h: Hit, x: f32, y: f32, remove: bool) -> Result<()> {
         self.curve_ready_to_edit()?;
@@ -552,7 +595,7 @@ impl Studio {
         let base = self.now.clone();
         let mut changed = false;
         let on_clip = matches!(self.curve_owner(), Owner::Clip(..));
-        let grab = if self.armed() && !on_clip {
+        let grab = if self.armed() && !on_clip && !self.on_tempo() {
             Grab::Hand
         } else if mods.shift {
             let keep = self.envelope.selected.clone();
@@ -577,6 +620,7 @@ impl Studio {
             );
             let steps = self.curve_scale().is_some_and(|s| s.steps() > 0);
             ensure!(!steps, "This parameter only takes steps");
+            ensure!(!self.on_tempo(), STRAIGHT);
             Grab::Bend {
                 at: points[i - 1].at,
                 all: points,
@@ -606,8 +650,14 @@ impl Studio {
             all.insert(i, Point::new(at, value, shape));
             self.finish_write();
             let owner = self.curve_owner();
-            auto::store(&mut self.now.session, owner, &param, all.clone())?;
-            self.curve_play(owner, &param);
+            if param == Param::Tempo {
+                // Whole beats per minute, as for one that is dragged.
+                all[i].value = auto::song::norm(auto::song::plain(value).round());
+                self.tempo_draft(all.clone());
+            } else {
+                auto::store(&mut self.now.session, owner, &param, all.clone())?;
+                self.curve_play(owner, &param);
+            }
             self.envelope.selected = vec![at];
             changed = true;
             Grab::Points {
@@ -684,6 +734,21 @@ impl Studio {
                 let dt = (spot.0 as i64 - held.at as i64)
                     .clamp(-(first as i64), MAX_FRAMES as i64 - last as i64);
                 let dv = spot.1 - held.value;
+                if param == Param::Tempo {
+                    let points = self.tempo_dragged(all, chosen, *held, (dt, dv));
+                    let still = chosen.contains(&0);
+                    let times = chosen.iter().map(|t| (*t as i64 + dt) as u64);
+                    let times = if still {
+                        chosen.clone()
+                    } else {
+                        times.collect()
+                    };
+                    self.envelope.selected = times;
+                    self.tempo_draft(points);
+                    self.drag.as_mut().unwrap().changed = true;
+                    self.curve_says();
+                    return;
+                }
                 let (points, times) = moved(all, chosen, |p| Point {
                     at: (p.at as i64 + dt) as u64,
                     value: land(scale, p.value + dv),
@@ -703,6 +768,10 @@ impl Studio {
         self.envelope.page.frame = None;
         match self.envelope.grab.take() {
             Some(Grab::Hand) => self.let_go(),
+            _ if d.changed && self.on_tempo() => match self.tempo_drop() {
+                Ok(()) => self.curve_says(),
+                Err(e) => self.status = format!("{e:#}"),
+            },
             _ if d.changed => {
                 self.commit(d.base);
                 self.curve_says();
@@ -804,11 +873,14 @@ impl Studio {
                 let all = self.curve_points();
                 let first = *chosen.iter().min().unwrap_or(&0);
                 let last = *chosen.iter().max().unwrap_or(&0);
+                ensure!(
+                    !self.on_tempo() || first > 0,
+                    "The tempo at the start stays there"
+                );
                 let step = if matches!(k, Key::ShiftFine(_)) {
                     48
                 } else {
-                    let bpm = self.now.session.section(first).bpm;
-                    (RATE as f64 * 15. / bpm as f64).round() as i64
+                    self.now.session.stretch_of(first, 0.25).round() as i64
                 };
                 let dt = (d as i64 * step).clamp(-(first as i64), MAX_FRAMES as i64 - last as i64);
                 let (all, times) = moved(&all, &chosen, |p| Point {
@@ -816,7 +888,7 @@ impl Studio {
                     ..*p
                 });
                 self.curve_edit(Some(k), all)?;
-                self.envelope.selected = times;
+                self.curve_pick(times);
                 self.curve_says();
             }
             Key::Raise(d) => return self.curve_raise(k, d as f32 * 0.01),
@@ -851,12 +923,16 @@ impl Studio {
                     ..*p
                 });
                 self.curve_edit(Some(k), all)?;
-                self.envelope.selected = times;
+                self.curve_pick(times);
                 self.status = format!("Times stretched by {:.0}%", by * 100.);
             }
             Key::Bend(d) => return self.curve_bend(Some(k), d as f32 * 0.05),
             Key::Lane(d) => return self.curve_control(Control::Lanes, d),
             Key::Owner(d) => return self.curve_control(Control::Owner, d),
+            Key::Insert if self.on_tempo() => {
+                self.tempo_point()?;
+                self.curve_says();
+            }
             Key::Insert => {
                 let owner = self.curve_owner();
                 let param = self
@@ -937,7 +1013,7 @@ impl Studio {
                 all.extend(new);
                 all.sort_by_key(|p| p.at);
                 self.curve_edit(None, all)?;
-                self.envelope.selected = times;
+                self.curve_pick(times);
                 self.curve_says();
             }
             Key::Escape if self.envelope.help => self.envelope.help = false,
@@ -1036,6 +1112,9 @@ impl Studio {
             && param.as_ref().is_some_and(Param::envelope);
         match c {
             Remove if points.is_empty() && fixed => Some("This curve is always there"),
+            Remove if self.on_tempo() && points.len() < 2 => Some("This curve is always there"),
+            Bend if self.on_tempo() => Some(STRAIGHT),
+            Mode | Learn if self.on_tempo() => Some(DRAWN),
             Shape | Bend if steps => Some("This parameter only takes steps"),
             Shape if points.is_empty() => Some("Add a point first"),
             Bend if points.len() < 2 => Some("A curve needs two points"),
@@ -1062,6 +1141,16 @@ impl Studio {
     }
     fn curve_raise(&mut self, key: Key, by: f32) -> Result<()> {
         let chosen = self.curve_chosen()?;
+        if self.on_tempo() {
+            // One beat per minute, or a hundredth of one.
+            let small = matches!(key, Key::RaiseFine(_));
+            let by = by.signum() as f64 * if small { 0.01 } else { 1. };
+            let all = self.tempo_raised(&self.curve_points(), &chosen, by);
+            self.curve_edit(Some(key), all)?;
+            self.curve_pick(chosen);
+            self.curve_says();
+            return Ok(());
+        }
         let scale = self.curve_scale();
         let steps = scale.map_or(0, |s| s.steps());
         let by = if steps > 0 {
@@ -1095,6 +1184,7 @@ impl Studio {
     fn curve_bend(&mut self, key: Option<Key>, by: f32) -> Result<()> {
         let steps = self.curve_scale().is_some_and(|s| s.steps() > 0);
         ensure!(!steps, "This parameter only takes steps");
+        ensure!(!self.on_tempo(), STRAIGHT);
         let mut all = self.curve_points();
         ensure!(all.len() > 1, "A curve needs two points");
         let chosen = self.curve_ways(&all);
@@ -1133,7 +1223,9 @@ impl Studio {
                 self.status = match next {
                     0 => "Curves of the selected track",
                     1 => "Curves inside the selected clip. They move, split and repeat with it",
-                    2 => "Curves of the knobs that all tracks share",
+                    2 => {
+                        "Curves of the whole project: its tempo and the knobs that all tracks share"
+                    }
                     _ => "Curves of a bus",
                 }
                 .into();
@@ -1149,6 +1241,18 @@ impl Studio {
             Control::Remove => {
                 let param = self.curve_param().context("No curve to remove")?;
                 let owner = self.curve_owner();
+                if param == Param::Tempo {
+                    let mut all = self.curve_points();
+                    ensure!(
+                        all.len() > 1,
+                        "This curve is always there. It has one tempo"
+                    );
+                    all.truncate(1);
+                    self.curve_edit(None, all)?;
+                    self.envelope.selected.clear();
+                    self.status = "One tempo from start to end   •   Ctrl+Z to undo".into();
+                    return Ok(());
+                }
                 if auto::points(&self.now.session, owner, &param).is_some_and(|p| p.is_empty())
                     && param.envelope()
                     && matches!(owner, Owner::Track(_))
@@ -1176,12 +1280,13 @@ impl Studio {
                 let picked = |p: &Point| chosen.contains(&p.at);
                 let now = all.iter().find(|p| picked(p)).map(|p| p.shape);
                 let kinds = [Shape::Linear, Shape::Hold, Shape::Curve(0.5)];
+                let kinds = &kinds[..if self.on_tempo() { 2 } else { 3 }];
                 let at = match now {
                     Some(Shape::Hold) => 1,
                     Some(Shape::Curve(_)) => 2,
                     _ => 0,
                 };
-                let next = kinds[cycle(at, d, 3)];
+                let next = kinds[cycle(at, d, kinds.len())];
                 for p in all.iter_mut().filter(|p| picked(p)) {
                     p.shape = next;
                 }
@@ -1202,6 +1307,7 @@ impl Studio {
             }
             Control::Mode => {
                 self.finish_write();
+                ensure!(!self.on_tempo(), DRAWN);
                 self.envelope.mode = cycle(self.envelope.mode, d, MODES.len());
                 self.status = [
                     "Read and edit",
@@ -1214,6 +1320,7 @@ impl Studio {
             Control::Learn => {
                 let owner = self.curve_owner();
                 let param = self.curve_param().context("Add a curve first")?;
+                ensure!(!self.on_tempo(), DRAWN);
                 return self.learn(owner, param, d);
             }
             Control::Graph if d > 0 => return self.curve_key(Key::Insert, false),
@@ -1406,6 +1513,7 @@ impl Studio {
                 }
                 format!("Clip {} of {}   {}", j + 1, l.clips.len(), l.name)
             }
+            Owner::PROJECT if self.on_tempo() => "Song".into(),
             Owner::PROJECT => "Project knobs".into(),
             Owner::Bus(id) => {
                 let name = s.routing.bus(id).map_or("", |b| b.name.as_str());
@@ -1441,6 +1549,7 @@ impl Studio {
         }
         page.focus = e.focus;
         page.points = self.curve_points();
+        page.range = self.on_tempo().then(|| self.tempo_range());
         let steps = self.curve_scale().is_some_and(|s| s.steps() > 0);
         let picked: Vec<_> = page
             .points
@@ -1504,7 +1613,7 @@ impl Studio {
 /// What a control does, for the status line.
 pub fn hint(c: Control) -> &'static str {
     match c {
-        Control::Owner => "Curves of the selected track, its selected clip, or a bus",
+        Control::Owner => "Curves of the selected track, its selected clip, a bus or the song",
         Control::Lanes => "Choose a curve",
         Control::Add => "Add a curve for any parameter",
         Control::Remove => "Remove this curve",

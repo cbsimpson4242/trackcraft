@@ -35,11 +35,14 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
     };
     toolbar(d, v, x, y, w);
     let top = y + TOOLS;
-    let lanes = top + RULER;
-    let tall = (h - TOOLS - RULER - SCROLL).max(1.);
+    let lanes = top + RULER + v.tempo.height();
+    let tall = (h - TOOLS - RULER - SCROLL - v.tempo.height()).max(1.);
     let bottom = lanes + tall;
     let sections = v.session.sections();
     ruler(d, v, &axis, &sections, x, top);
+    if v.tempo.shown {
+        tempo_lane::lane(d, v, &axis, &sections, top + RULER);
+    }
 
     let a = v.arrange;
     d.rect(axis.x, lanes, axis.w, tall, 0., WELL);

@@ -53,23 +53,28 @@ pub struct Hit {
 /// loses most of its speed at every wall would never stop.
 const LONGEST: f64 = (16 * BAR as Time * SUB) as f64;
 /// All strikes of a device, the played note first.
-pub fn hits(d: &Device, bpm: u32) -> Vec<Hit> {
-    list(d, unit(bpm))
+pub fn hits(d: &Device, bpm: impl Into<Bpm>) -> Vec<Hit> {
+    list(d, unit(bpm.into()))
 }
 /// Most strikes of one note, with itself.
 const MOST: usize = 65;
 fn list(d: &Device, unit: f64) -> Vec<Hit> {
     let mut out = Vec::with_capacity(MOST);
-    fill(&mut out, d, unit);
+    fill(&mut out, d, unit, unit);
     out
 }
-/// Takes no memory if there is room for `MOST`.
-fn fill(out: &mut Vec<Hit>, d: &Device, unit: f64) {
+/// Whether its gaps are milliseconds.
+fn timed(d: &Device) -> bool {
+    d.get(if d.kind == Kind::Bounce { 0 } else { 1 }) != 0
+}
+/// Takes no memory if there is room for `MOST`. The shortest gap may count in
+/// a unit of its own.
+fn fill(out: &mut Vec<Hit>, d: &Device, unit: f64, least: f64) {
     out.clear();
     let share = |i: usize| d.get(i) as f64 / 100.;
     if d.kind == Kind::Bounce {
         let mut gap = length(d, unit, 0, 1, 2) as f64;
-        let shortest = d.get(5) as f64 * unit;
+        let shortest = d.get(5) as f64 * least;
         let mut at = 0.;
         // The first strike is the note itself, and stands for no bounce.
         for k in 0..=d.get(6) {
@@ -196,6 +201,11 @@ pub(super) struct Hits {
     /// The lists, and the one that new notes take.
     lists: Vec<Vec<Hit>>,
     now: usize,
+    clock: Clock,
+    /// Gaps of these lists are milliseconds.
+    timed: [bool; WAYS],
+    /// Milliseconds of the shortest gap, where the tempo of each decides.
+    shortest: Option<f64>,
     gate: f64,
     soft: f64,
     ring: bool,
@@ -205,15 +215,38 @@ pub(super) struct Hits {
     balls: Vec<Ball>,
     later: Later,
 }
+/// The unit of the shortest gap. Where the tempo changes, a list has every gap
+/// that could be long enough.
+fn least(m: &Make) -> f64 {
+    match timed(m.d) {
+        true => m.clock.unit,
+        false => m.clock.least(),
+    }
+}
+fn shortest(m: &Make) -> Option<f64> {
+    let own = m.d.kind == Kind::Bounce && !timed(m.d) && m.clock.winds();
+    own.then(|| m.d.get(5) as f64)
+}
+/// So much of a list after a time.
+fn after(clock: &Clock, timed: bool, at: Time, x: f64) -> f64 {
+    match timed && clock.winds() {
+        true => clock.span(at, x / clock.unit) as f64,
+        false => x,
+    }
+}
 impl Hits {
     pub fn new(m: &Make) -> Self {
         let bounce = m.d.kind == Kind::Bounce;
         let ways = if m.moves { WAYS } else { 1 };
         let mut lists: Vec<_> = (1..ways).map(|_| Vec::with_capacity(MOST)).collect();
-        lists.insert(0, list(m.d, m.unit));
+        lists.insert(0, Vec::with_capacity(MOST));
+        fill(&mut lists[0], m.d, m.clock.unit, least(m));
         Self {
             lists,
             now: 0,
+            clock: m.clock.clone(),
+            timed: [timed(m.d); WAYS],
+            shortest: shortest(m),
             gate: m.share(if bounce { 7 } else { 11 }),
             soft: if bounce { m.share(8) } else { 0. },
             ring: m.on(if bounce { 9 } else { 13 }),
@@ -229,8 +262,14 @@ impl Hits {
         let (k, list) = (b.k, &self.lists[b.list]);
         let h = list[k];
         b.k += 1;
+        let (clock, timed) = (&self.clock, self.timed[b.list]);
+        let short = |ms: f64| clock.ms(t, h.gap) < ms;
         b.next = match list.get(b.k) {
-            Some(n) => b.note.at + (n.at * b.scale).round() as Time,
+            _ if self.shortest.is_some_and(short) => Time::MAX,
+            Some(n) => {
+                let by = after(clock, timed, b.note.at, n.at * b.scale);
+                b.note.at + by.round() as Time
+            }
             None => Time::MAX,
         };
         let velocity = b.note.velocity as f32 * h.level;
@@ -255,7 +294,8 @@ impl Hits {
             b.sounds = Some((note.id, Time::MAX));
             return out.push(Event { len: 0, ..note });
         }
-        let len = ((h.gap * b.scale * self.gate) as Time).max(1);
+        let len = after(clock, timed, t, h.gap * b.scale * self.gate);
+        let len = (len as Time).max(1);
         b.sounds = Some((note.id, t + len));
         self.later.whole(note, len, out);
     }
@@ -344,10 +384,11 @@ impl Extra for Hits {
         self.ring = m.on(if bounce { 9 } else { 13 });
         self.keep = bounce && m.on(10);
         self.first = bounce || !m.on(12);
+        self.shortest = shortest(m);
         let used = |n: usize| self.balls.iter().any(|b| b.list == n);
         if let Some(free) = (0..self.lists.len()).find(|n| !used(*n)) {
-            fill(&mut self.lists[free], m.d, m.unit);
-            self.now = free;
+            fill(&mut self.lists[free], m.d, m.clock.unit, least(m));
+            (self.now, self.timed[free]) = (free, timed(m.d));
         }
     }
 }

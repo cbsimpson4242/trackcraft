@@ -270,7 +270,7 @@ fn picture(
         waveform(d, axis, track, &own, (l, r), y, h, ink, false);
         return;
     }
-    let Some(bpm) = track.lane.sequence.as_ref().map(|s| s.bpm) else {
+    let Some(seq) = track.lane.sequence.as_ref() else {
         return;
     };
     let (low, high) = take
@@ -278,7 +278,11 @@ fn picture(
         .iter()
         .fold((127, 0), |(a, b), n| (n.key.min(a), n.key.max(b)));
     let span = (high.max(low) - low).max(7) as f32;
-    let frame = |tick: u32| tick as f64 * 60. * RATE as f64 / (bpm as f64 * PPQ as f64);
+    let first = c.takes.as_ref().map_or(0, |t| t.at);
+    let frame = |tick: u32| match c.flow {
+        Some(_) => c.comp_frame(seq.bpm, 0, first, tick) as f64,
+        None => tick as f64 * 60. * RATE as f64 / (seq.bpm.f64() * PPQ as f64),
+    };
     // A pixel shows one note, however many there are.
     let mut last = f32::MIN;
     for n in &take.notes {

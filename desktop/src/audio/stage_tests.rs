@@ -66,7 +66,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 18] = [
+    let all: [(_, _, &[u32]); 19] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -89,6 +89,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("line-main", header!("line-main"), &MAIN),
         ("line-voices", header!("line-voices"), &VOICES),
         ("line-canvas", header!("line-canvas"), &CANVAS),
+        ("tempo", header!("tempo"), &[0, 1, 102]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -439,5 +440,22 @@ fn projects_of_three_lines_that_came_together_are_unchanged() -> Result<()> {
         assert!(s.tracks.iter().filter(|t| moved(t)).count() > 5);
         assert!(graph_tests::assert_same(s, 1, FRAMES as usize, 1)?);
     }
+    Ok(())
+}
+/// Written by the build that brought tempo curves and meters.
+#[test]
+fn a_project_with_a_tempo_curve_and_meters_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/tempo-header.json"),
+        include_bytes!("fixtures/tempo-mix.json"),
+        &[0, 1, 102],
+        1e-6,
+    )?;
+    let (points, meters) = (s.points(), s.meters());
+    assert_eq!((points.len(), meters.len()), (4, 2));
+    assert!(points[0].ramp && points[0].bpm == 101.25 && !points[2].ramp);
+    assert_eq!((meters[1].over, meters[1].under), (7, 16));
+    assert!(s.tracks[2].lane.clips[0].flow.is_some());
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

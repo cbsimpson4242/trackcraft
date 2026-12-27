@@ -19,7 +19,7 @@ use crate::{
         elastic::{Edit, Warp},
         interchange::{self, Fate, Imported, Report, Split},
         stretch::Progress,
-        Marker, Track,
+        Track,
     },
 };
 use std::sync::{
@@ -109,7 +109,7 @@ struct Added {
     beat: Beat,
     files: usize,
     /// A MIDI file's tempo map, which its notes need.
-    time: Option<(u32, u8, Vec<Marker>)>,
+    time: Option<interchange::Tempos>,
     /// Named places of MIDI files.
     cues: Vec<session::range::Flag>,
     /// Its key signatures, which belong to that tempo map.
@@ -217,6 +217,7 @@ fn fit(s: &Session, track: &mut Track, clip: usize, beats: f64, progress: &Progr
         bpm: s.bpm,
         meter: s.meter,
         markers: s.markers.clone(),
+        tempo: s.tempo.clone(),
         tracks: vec![track.clone()],
         ..Session::default()
     };
@@ -674,9 +675,9 @@ impl Studio {
         let mut lost_cues = 0;
         let tonal = Some(a.tonal).filter(|t| !t.is_default());
         match time {
-            Some((bpm, meter, markers)) => self.change_inner(|r| {
+            Some(time) => self.change_inner(|r| {
                 let s = &mut r.session;
-                (s.bpm, s.meter, s.markers) = (bpm, meter, markers);
+                time.give(s);
                 if let Some(keys) = tonal {
                     s.tonal = keys;
                 }

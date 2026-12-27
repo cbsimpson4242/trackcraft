@@ -19,7 +19,7 @@ fn attacks(chain: &[Device], notes: &[Plain], end: i64) -> Vec<Event> {
 fn pitch(e: &Event, ms: f64) -> f32 {
     // Of the finished expression, at 120 beats a minute.
     let (x, glide) = e.shaded();
-    let t = ms * unit(120) / glide as f64;
+    let t = ms * unit(120.into()) / glide as f64;
     e.key as f32 + x.at(Lane::Pitch, t) / 100.
 }
 
@@ -34,7 +34,7 @@ fn a_bend_starts_away_from_the_note_and_arrives_in_time() {
             pitch(&e, ms)
         );
         // Live keys follow the same line without a curve.
-        let live = 60. + e.shade.at(ms * unit(120)) / 100.;
+        let live = 60. + e.shade.at(ms * unit(120.into())) / 100.;
         assert!((live - want).abs() < 0.02);
     }
     // Bent early or late, in beats, and by cents.
@@ -585,7 +585,7 @@ fn any_settings_end_every_note_and_do_not_depend_on_blocks() {
                 d.values[0] = 1;
             }
             let longest = notes.iter().map(|n| n.1 - n.0).max().unwrap() * SUB;
-            let late = more::wait(&d) + d.tail(longest, unit(120));
+            let late = more::wait(&d) + d.tail(longest, unit(120.into()));
             let last = notes.iter().map(|n| n.1).max().unwrap() * SUB;
             let out = drive(
                 std::slice::from_ref(&d),

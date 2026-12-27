@@ -207,7 +207,7 @@ fn slices_in_place_sound_exactly_like_the_clip() -> Result<()> {
 #[test]
 fn a_sliced_kit_replays_the_recording() -> Result<()> {
     let mut s = drums(6)?;
-    s.bpm = 113;
+    s.bpm = 113.into();
     s.tracks[0].lane.clips[0].start = 5000;
     let before = render(&s)?;
     let cuts = s.cuts(0, 0, Cut::Onsets, &Progress::default())?;
@@ -263,7 +263,7 @@ fn slices_go_to_pads_of_the_drum_machine_and_replay_the_recording() -> Result<()
     let left = |x: &[f32]| x.iter().step_by(2).copied().collect::<Vec<_>>();
     let power = |x: &[f32]| x.iter().map(|x| x * x).sum::<f32>();
     let mut s = drums(6)?;
-    s.bpm = 113;
+    s.bpm = 113.into();
     s.tracks[0].lane.clips[0].start = 5000;
     s.tracks[0].lane.clips[0].level.gain = 0.7;
     let a = left(&render(&s)?);
@@ -575,12 +575,12 @@ fn following_the_tempo_puts_beats_on_the_grid_and_keeps_them_there() -> Result<(
     // A later tempo change moves them along with the grid.
     s.timing(Marker {
         frame: 288_000,
-        bpm: 90,
+        bpm: 90.into(),
         meter: 3,
     })?;
     s.timing(Marker {
         frame: 288_000 + 6 * 32_000,
-        bpm: 150,
+        bpm: 150.into(),
         meter: 4,
     })?;
     s.refit_audio()?;

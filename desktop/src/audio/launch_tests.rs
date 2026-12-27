@@ -41,7 +41,7 @@ fn session(bpm: u32, song: u64, audio: u64, slots: Vec<Option<Clip>>) -> Result<
     };
     t.lane.slots = Some(slots.into_iter().map(|c| c.map(shifted)).collect());
     Ok(Session {
-        bpm,
+        bpm: bpm.into(),
         master: 1.,
         tracks: vec![t],
         ..Session::default()
@@ -116,7 +116,11 @@ fn every_quantization_lands_on_its_exact_frame_also_across_tempo_changes() -> Re
     for bpm in [120, 127, 143] {
         let mut s = session(bpm, 2_000_000, 30_000, vec![Some(clip(0, 30_000))])?;
         for (frame, bpm, meter) in [(500_003, 97, 3), (1_100_001, 171, 4)] {
-            s.timing(Marker { frame, bpm, meter })?;
+            s.timing(Marker {
+                frame,
+                bpm: bpm.into(),
+                meter,
+            })?;
         }
         let map = s.sections();
         for q in Quantum::ALL {
@@ -131,7 +135,7 @@ fn every_quantization_lands_on_its_exact_frame_also_across_tempo_changes() -> Re
                 // The first grid line after the request, counted from the
                 // section start, unless the next section comes first.
                 let sec = map[map.partition_point(|s| s.frame <= asked) - 1];
-                let step = q.sixteenths(sec.meter) as f64 * 720_000. / sec.bpm as f64;
+                let step = q.sixteenths(sec.meter) as f64 * 720_000. / sec.bpm.f64();
                 let want = if q == Quantum::Off {
                     asked
                 } else {
@@ -702,13 +706,13 @@ fn a_captured_loop_keeps_its_tempo_map() -> Result<()> {
     let event = |frame| Launch {
         frame,
         slot: Some(0),
-        bpm: 120,
+        bpm: 120.into(),
         ..Launch::default()
     };
     // Five beats in 4/4 do not line up with bars, so sections restart them.
     s.capture_laps(&[event(24_000)], 300_000, true)?;
     let frames: Vec<_> = s.markers.iter().map(|m| (m.frame, m.bpm)).collect();
-    assert_eq!(frames, [(120_000, 120), (240_000, 120)]);
+    assert_eq!(frames, [(120_000, 120.into()), (240_000, 120.into())]);
     assert_eq!(s.section(130_000).bar, 3);
     assert_eq!(s.end(), 300_000);
     // Whole bars need none.

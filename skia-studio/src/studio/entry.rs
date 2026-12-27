@@ -30,6 +30,10 @@ pub enum What {
     Bus(u16),
     /// Name of a knob of the project.
     Knob(usize),
+    /// Tempo in force at a frame.
+    Tempo(u64),
+    /// Meter in force at a frame, or a new one from its bar on.
+    Meter(u64, bool),
 }
 pub struct Entry {
     pub what: What,
@@ -162,6 +166,8 @@ impl Studio {
             What::SaveAs => self.save_named(text),
             What::Bus(id) => self.bus_name(*id, text),
             What::Knob(k) => self.sway_knob_name(*k, text),
+            What::Tempo(at) => self.tempo_typed(*at, text),
+            What::Meter(at, new) => self.meter_typed(*at, *new, text),
         }
     }
 

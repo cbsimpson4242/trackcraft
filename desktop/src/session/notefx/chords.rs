@@ -232,7 +232,7 @@ impl Plan {
         for part in Self::parts(&t.lane.clips).iter().filter(|p| !p.silent) {
             let span = part.span(SHIFT);
             let (begin, end) = (part.begin + SHIFT, part.end + SHIFT);
-            let mut pass = plan.pass(span);
+            let mut pass = plan.pass_along(span, part.flow());
             let mut held: Vec<(u64, u64, u8)> = vec![];
             let mut take = |cue: Cue| {
                 if cue.on {

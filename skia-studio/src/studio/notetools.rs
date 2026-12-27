@@ -169,9 +169,8 @@ impl Studio {
         let t = &self.now.session.tonal;
         let i = t.part(self.cursor).ok_or("Go to a key change first")?;
         let from = t.marks[i].frame;
-        let bpm = self.now.session.section(from).bpm as f64;
-        let step = (RATE as f64 * 15. / bpm).round() as i64;
-        let to = (from as i64 + step * d as i64).max(1) as u64;
+        // By sixteenths, along whatever the tempo does on the way.
+        let to = self.now.session.ahead(from, d as f64 / 4.).max(1);
         let low = i.checked_sub(1).map_or(0, |i| t.marks[i].frame);
         let high = t.marks.get(i + 1).map_or(MAX_FRAMES, |m| m.frame);
         match low < to && to < high {
@@ -429,7 +428,8 @@ impl Studio {
                 }
                 let grid = self.roll_grid();
                 self.midi.roll.step_show(grid);
-                let at = roll::place(self.midi.roll.step_at());
+                let roll = &self.midi.roll;
+                let at = roll.meters.place(roll.step_at());
                 self.status = format!("{}   •   Next step at {at}", item_name(act));
             }
             _ => {}
@@ -463,7 +463,7 @@ impl Studio {
         let clip = t.lane.clips.get(self.now.clip);
         let ticks = self.midi.roll.ticks();
         let play = &s.play;
-        let clock = |t, c, ticks| Clock::new(t, ticks).with(play.groove_of(t, c));
+        let clock = |t, c, ticks| Clock::new(t, ticks).with(play.groove_of(t, c), c);
         // Keys by the ticks where the selected clip plays them.
         let mut keys: Vec<(u32, Option<ProjectKey>)> = vec![];
         if !s.tonal.is_default() {
@@ -634,7 +634,7 @@ impl Studio {
             }
             _ => "No notes".into(),
         };
-        self.status = format!("{what} at {}", roll::place(tick as u32));
+        self.status = format!("{what} at {}", self.midi.roll.meters.place(tick as u32));
     }
     /// Move the playhead along the grid and hear the notes there.
     fn scrub(&mut self, d: i8) -> Result<()> {

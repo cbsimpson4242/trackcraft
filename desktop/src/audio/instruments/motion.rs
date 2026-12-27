@@ -329,6 +329,8 @@ pub struct Motion {
     pub speed: f32,
     pub tempo: bool,
     pub bpm: f32,
+    /// The tempo changes on the way, so fragments count the beats.
+    pub winds: bool,
     /// Share of the zone.
     pub position: f32,
     pub cycle: Cycling,
@@ -468,8 +470,11 @@ pub struct Desk {
     // Grains.
     until: f32,
     grains: [Grain; MOST],
-    /// Start of the fragment that plays.
+    /// Start of the fragment that plays, or its number where the tempo changes.
     cut: f64,
+    /// Fragments of the grid that have passed under a changing tempo, and what
+    /// the position added last.
+    passed: Option<(f64, f64)>,
     slices: [Slice; 3],
     bins: Option<Vocoder>,
 }
@@ -492,6 +497,7 @@ impl Desk {
             until: 0.,
             grains: [Grain::default(); MOST],
             cut: 0.,
+            passed: None,
             slices: [Slice::default(); 3],
             bins: bins.map(Vocoder::new),
         }
@@ -509,6 +515,7 @@ impl Desk {
         (self.seed, self.count, self.begun) = (seed, 0, false);
         (self.phase, self.cells, self.was) = (0., [0.; 2], (0., 0));
         self.until = 0.;
+        self.passed = None;
         self.grains.fill(Grain::default());
         self.slices.fill(Slice::default());
         if let Some(b) = &mut self.bins {
@@ -529,6 +536,13 @@ impl Desk {
         self.count = self.count.wrapping_add(1);
         spread(hash(self.seed, self.count))
     }
+    /// Count fragments of `grid` frames at this tempo while the playhead goes
+    /// on by `by` frames. `v` is where it is before that.
+    fn count(&mut self, grid: f64, m: &Motion, v: f64, by: f64) {
+        let shift = m.position as f64 * self.view.len() as f64;
+        let (gone, was) = self.passed.unwrap_or((v / grid, shift));
+        self.passed = Some((gone + (shift - was + by) / grid, shift));
+    }
     /// Move the playhead over a tick, and return where it is at both ends.
     fn travel(&mut self, m: &Motion, rate: f64, frames: f64) -> (f64, f64) {
         let shift = m.position as f64 * self.view.len() as f64;
@@ -547,6 +561,14 @@ impl Desk {
     /// Pass over frames that nobody hears.
     pub fn skip(&mut self, z: &Zone, m: &Motion, pitch: f32, frames: u64) {
         let rate = m.rate(z);
+        if m.winds && z.way == Way::Fragments && z.beats <= 0. {
+            let inside = |k: &u64| z.start < *k && *k < z.end;
+            if let Some(grid) = m.grid(z, z.marks.iter().any(inside)) {
+                let v = self.head + m.position as f64 * self.view.len() as f64;
+                let v = self.view.place(v);
+                self.count(grid, m, v, rate * frames as f64);
+            }
+        }
         self.head += rate * frames as f64;
         if let Some((a, b)) = self.view.repeat {
             let len = (b - a) as f64 * 2.;
@@ -788,8 +810,13 @@ impl Desk {
     fn chop(&mut self, z: &Zone, cuts: &[i64], m: &Motion, rate: f64, speed: f64) {
         let (from, to) = self.travel(m, rate, TICK as f64);
         let len = self.view.len() as f64;
-        let ends = |v: f64| !self.view.loops() && !(0. ..len).contains(&v);
         let grid = m.grid(z, cuts.len() > 1);
+        let counted = grid.filter(|_| m.winds && z.beats <= 0.);
+        if let Some(g) = counted {
+            let by = if self.begun { to - from } else { 0. };
+            self.count(g, m, from, by);
+        }
+        let ends = |v: f64| !self.view.loops() && !(0. ..len).contains(&v);
         // The fragment around a place: where it starts, and where the next does.
         let around = |v: f64| -> (f64, f64) {
             let last = self.view.repeat.map_or(len, |(_, b)| b as f64);
@@ -816,12 +843,24 @@ impl Desk {
             return;
         }
         let v = self.view.place(now);
-        let (a, b) = around(v);
+        let (mut a, mut b) = around(v);
         let again = self.view.loops() && rate > 0. && v < self.view.place(from);
-        if begun && a == self.cut && !again {
+        let mut name = a;
+        if let (Some(g), Some((gone, _))) = (counted, &mut self.passed) {
+            if again {
+                *gone = v / g;
+            }
+            // As long as the next one is at this tempo.
+            name = gone.floor();
+            let first = self.view.repeat.map_or(0., |(a, _)| a as f64);
+            a = v - (*gone - name) * g;
+            a = if again { a.max(first) } else { a };
+            b = a + g;
+        }
+        if begun && name == self.cut && !again {
             return;
         }
-        self.cut = a;
+        self.cut = name;
         // The first one starts at once, wherever the playhead is. The others
         // start on the frame where it crosses into them.
         let past = if rate >= 0. { v - a } else { b - v };

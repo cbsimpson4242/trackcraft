@@ -96,6 +96,8 @@ fn sounds(x: &Expression) -> bool {
 const CROWD: usize = 2048;
 /// Voices one pass of a built-in instrument may sound at once.
 const VOICES: usize = 512;
+/// Voices that a pass has room for from the start.
+const ROOM: usize = 64;
 /// Stages whose modulators are kept ready.
 const STAGES: usize = 3;
 /// They come and go by their boxes, which are never made anew.
@@ -621,7 +623,11 @@ impl Stage {
         levels: &Levels,
         moving: Option<&Moving>,
         place: i64,
+        tempo: Option<&Arc<[session::Section]>>,
     ) {
+        if let Some(map) = tempo {
+            self.host.program.pulse(map, place);
+        }
         self.events.sort_by_key(instruments::Event::order);
         let mut next = self.events.iter().peekable();
         let mut from = 0;
@@ -633,18 +639,22 @@ impl Stage {
                     if let Some(m) = moving {
                         m.turn_at(p, place + at as i64);
                     }
+                    p.keep(at);
                 };
-                self.host.catch_up(&past, at, moving.map(|_| &turn as _));
+                let turned = moving.is_some() || tempo.is_some();
+                self.host.catch_up(&past, at, turned.then_some(&turn as _));
             }
             if let Some(m) = moving {
                 m.turn(&mut self.host.program, from);
             }
+            let kept = self.host.program.keep(now);
             self.host.place(now);
             while let Some(e) = next.next_if(|e| e.at <= now) {
                 self.host.event(e);
             }
             let join = self.past.as_ref().map(|p| p.0);
-            let to = next.peek().map(|e| e.at).into_iter().chain(join);
+            let to = next.peek().map(|e| e.at).into_iter();
+            let to = to.chain(join).chain(kept);
             let to = to
                 .map(|at| (at - base) as usize)
                 .fold(out.len(), usize::min);
@@ -785,7 +795,7 @@ impl Live {
             spares: vec![],
             guides: vec![],
             owners: [None; 128],
-            cues: Vec::with_capacity(256),
+            cues: Vec::with_capacity(4 * ROOM),
         })
     }
     /// How late note effects hear modulators, which are worked out after the
@@ -1139,7 +1149,8 @@ impl Live {
         let shaped =
             |c: &Clip| c.fade_in.is_some() || c.fade_out.is_some() || !c.level.is_default();
         self.serial += 1;
-        let mut pass = self.plan.pass(e.span);
+        let flow = e.shapes.first().and_then(|c| c.flow.as_ref());
+        let mut pass = self.plan.pass_along(e.span, flow);
         if let Some(stop) = e.stop {
             pass.close(stop);
         }
@@ -1155,9 +1166,9 @@ impl Live {
             material: e.span,
             stage,
             player: self.player.clone(),
-            // Room for what sounds at once, so that none is made on the way.
-            voices: Vec::with_capacity(64),
-            asides: Vec::with_capacity(64),
+            // Room for a crowded passage, so that nothing grows as it plays.
+            voices: Vec::with_capacity(ROOM),
+            asides: Vec::with_capacity(ROOM),
             shapes: if e.shapes.iter().any(shaped) {
                 e.shapes
             } else {
@@ -1372,6 +1383,7 @@ impl Live {
         }
         let moving = self.moving.as_ref();
         let base = base + EPOCH;
+        let tempo = self.plan.winds();
         let mut block = [[0f32; 2]; BLOCK];
         let block = &mut block[..dst.len() / 2];
         for s in &mut self.stages {
@@ -1380,7 +1392,7 @@ impl Live {
                 levels.extend(r.levels(base, block.len()).map(|l| (r.serial, l)));
             }
             block.fill([0.; 2]);
-            s.render(base, block, &levels, moving, place);
+            s.render(base, block, &levels, moving, place, tempo);
             for (y, x) in dst.chunks_exact_mut(2).zip(&*block) {
                 y[0] += x[0];
                 y[1] += x[1];

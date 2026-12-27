@@ -616,6 +616,7 @@ impl Set {
             speed: r.share(),
             tempo: r.index() == 1,
             bpm: r.bpm(),
+            winds: r.winds(),
             position: r.share(),
             cycle: Cycling {
                 length: r.index(),
@@ -839,7 +840,7 @@ impl Voice for Sound {
             bend: Env::default(),
             amp: Env::default(),
             shaper: Env::default(),
-            lfo: Lfo::new(&set.slow, s.time, hash(s.seed, 100)),
+            lfo: Lfo::new(&set.slow, s.when(), hash(s.seed, 100)),
             filter: Filter::default(),
             velocity: s.velocity,
             speed: 1.,

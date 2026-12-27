@@ -316,7 +316,7 @@ impl Voice for Sound {
             env: from_fn(|_| Env::default()),
             bend_env: Env::default(),
             shaper: Env::default(),
-            lfo: Lfo::new(&set.sway.slow, s.time, hash(s.seed, 100)),
+            lfo: Lfo::new(&set.sway.slow, s.when(), hash(s.seed, 100)),
             noise: Noise::new(s.seed),
             noise_env: 1.,
             fading: Env::default(),

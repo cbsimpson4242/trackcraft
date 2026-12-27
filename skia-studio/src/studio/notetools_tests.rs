@@ -523,7 +523,7 @@ fn played_notes_can_be_brought_into_the_key() -> Result<()> {
         recorder: Recorder::default(),
         began,
         anchor: 0,
-        bpm: 120,
+        map: a.now.session.sections(),
         synced: false,
         aligned: false,
         looping: false,

@@ -51,8 +51,8 @@ pub(super) struct Make<'a> {
     pub d: &'a Device,
     pub place: u64,
     pub seed: u64,
-    /// Engine time in one millisecond.
-    pub unit: f64,
+    /// How milliseconds become engine time.
+    pub clock: &'a Clock,
     /// How long it holds notes back, whatever its settings come to.
     pub wait: Time,
     /// Its settings may move while it plays.
@@ -66,8 +66,28 @@ impl Make<'_> {
         self.d.get(i) as f64 / 100.
     }
     /// A time that is set as a note value or in milliseconds.
-    pub fn time(&self, how: usize, rate: usize, ms: usize) -> Time {
-        length(self.d, self.unit, how, rate, ms)
+    pub fn time(&self, how: usize, rate: usize, ms: usize) -> Lasting {
+        match self.d.get(how) {
+            0 => Lasting::Beats(RATES[self.d.get(rate) as usize].0 as Time * SUB),
+            _ => Lasting::Time(self.d.get(ms) as f64),
+        }
+    }
+}
+/// A length that keeps to the beat, or so many milliseconds.
+#[derive(Clone, Copy)]
+pub(super) enum Lasting {
+    Beats(Time),
+    Time(f64),
+}
+impl Lasting {
+    /// So many of it after a time.
+    pub fn from(self, at: Time, count: Time, clock: &Clock) -> Time {
+        match self {
+            Self::Beats(t) => t * count,
+            Self::Time(ms) if clock.winds() => clock.span(at, ms * count as f64),
+            // Each of them is a whole number.
+            Self::Time(ms) => clock.span(at, ms) * count,
+        }
     }
 }
 pub(super) fn length(d: &Device, unit: f64, how: usize, rate: usize, ms: usize) -> Time {
@@ -107,9 +127,9 @@ impl Board {
     }
     /// The song is at this time now. Both clocks are read in blocks, so small
     /// differences are only followed slowly.
-    pub fn sync(&self, song: Time, bpm: u32) {
+    pub fn sync(&self, song: Time, bpm: impl Into<Bpm>) {
         let (old, new) = (self.shift.load(Relaxed), song - self.now.load(Relaxed));
-        let near = (new - old).abs() as f64 <= 25. * unit(bpm);
+        let near = (new - old).abs() as f64 <= 25. * unit(bpm.into());
         let next = if near { old + (new - old) / 16 } else { new };
         self.shift.store(next, Relaxed);
     }

@@ -113,7 +113,7 @@ fn arranged_fill_returns_in_phase_and_preserves_the_backing_track() -> Result<()
         (90_709, 113_386, 136_063, 158_740, 181_417, 204_094);
     let tmp = tempdir()?;
     let mut s = Session {
-        bpm: 127,
+        bpm: 127.into(),
         master: 1.,
         ..Session::default()
     };
@@ -279,7 +279,7 @@ fn stream_four_long_tracks_and_seek() -> Result<()> {
 fn live_scene_and_return_print_exactly_as_heard() -> Result<()> {
     let tmp = tempdir()?;
     let mut s = Session {
-        bpm: 127,
+        bpm: 127.into(),
         ..Default::default()
     };
     for pitch in [60, 64] {
@@ -455,7 +455,7 @@ fn pinned_slots_survive_arrangement_edits_and_capture() -> Result<()> {
 #[test]
 fn launch_quantization_across_fractional_beats() -> Result<()> {
     let mut s = Session {
-        bpm: 127,
+        bpm: 127.into(),
         ..Default::default()
     };
     let mut lane = session::pattern(127, vec![(0, 60, 127)])?;
@@ -512,7 +512,7 @@ fn synth_swing_and_revoice_preserve_source_length_and_edits() -> Result<()> {
         .push(session::synth(120, notes.clone(), Voice::Sine, 0)?);
     let original = render(&s)?;
     let old = s.clone();
-    s.bpm = 137;
+    s.bpm = 137.into();
     s.set_slot(0, 3, Some(0))?;
     let mut prior = original.clone();
     for voice in [Voice::Saw, Voice::Triangle, Voice::Square, Voice::Sine] {
@@ -643,7 +643,7 @@ fn mapped_launch_uses_section_grid_and_next_marker() -> Result<()> {
     let mut s = fixture(tmp.path())?;
     s.timing(session::Marker {
         frame: 221,
-        bpm: 90,
+        bpm: 90.into(),
         meter: 3,
     })?;
     s.tracks[0].lane.clips[0].start = 48000;
@@ -667,7 +667,7 @@ fn invalid_maps_or_automation_cannot_reach_playback() -> Result<()> {
     let path = tmp.path().join("broken.tcs");
     s.markers.push(session::Marker {
         frame: 50,
-        bpm: 0,
+        bpm: 0.into(),
         meter: 4,
     });
     s.save(&path, false)?;

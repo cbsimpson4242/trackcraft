@@ -360,28 +360,23 @@ impl Studio {
         if n == 0 || self.live.running || self.capturing() {
             return;
         }
-        let step = {
-            let s = self.now.session.section(self.cursor);
-            RATE as f64 * 15. / s.bpm as f64
-        };
-        let to = self.cursor as f64 + n as f64 * step;
-        self.seek_to(to.clamp(0., self.now.session.end() as f64) as u64);
+        let s = &self.now.session;
+        let to = s.ahead(self.cursor, n as f64 / 4.).min(s.end());
+        self.seek_to(to);
     }
     fn seek_bars(&mut self, d: i32) {
         if self.live.running || self.capturing() {
             return;
         }
-        let s = self.now.session.section(self.cursor);
-        let bar = RATE as f64 * 60. * s.meter as f64 / s.bpm as f64;
-        let at = (self.cursor - s.frame) as f64 / bar;
+        let map = self.now.session.sections();
         // Back goes to the start of this bar first.
-        let bars = if d > 0 {
-            (at + 1e-6).floor() + 1.
-        } else {
-            (at - 1e-3).ceil() - 1.
+        let to = match d > 0 {
+            true => tempo::next_line(&map, self.cursor, Section::measure),
+            false => {
+                let near = self.cursor.saturating_sub(RATE as u64 / 500);
+                tempo::last_line(&map, near, Section::measure)
+            }
         };
-        let to = s.frame as f64 + bars * bar;
-        let to = if to < 0. { 0 } else { to.round() as u64 };
         self.seek_to(to.min(self.now.session.end()));
     }
     fn seek_to(&mut self, to: u64) {
@@ -848,10 +843,11 @@ impl Studio {
             return format!("{h:>3}.{m:02}.{s:02}.{:03}", ms % 1000);
         }
         let s = self.now.session.section(at);
-        let beat = (at - s.frame) as f64 * s.bpm as f64 / (RATE as f64 * 60.) + 1e-6;
         let meter = s.meter.max(1) as u64;
-        let whole = beat as u64;
-        let rest = beat.fract() * 4.;
+        // In beats of the meter.
+        let whole = s.line(at, s.unit()).0;
+        let beat = (s.lead + s.gone(at as f64)) / s.unit() + 1e-6;
+        let rest = (beat - whole as f64).clamp(0., 0.999_999) * 4.;
         format!(
             "{:>3}.{:>2}.{:>2}.{:03}",
             (s.bar + whole / meter) % 1000,

@@ -620,7 +620,7 @@ impl Cells {
 pub struct Tide {
     data: Box<[AtomicU32]>,
     /// Timeline frame, beat and beats per frame of each tick.
-    moments: Box<[[AtomicU64; 3]]>,
+    moments: Box<[[AtomicU64; 4]]>,
     width: usize,
     first: AtomicI64,
     last: AtomicI64,
@@ -666,12 +666,13 @@ impl Tide {
         f32::from_bits(self.data[self.place(tick) * self.width + i].load(Relaxed))
     }
     pub(super) fn moment(&self, tick: i64) -> Moment {
-        let [frame, beat, tempo] = &self.moments[self.place(tick)];
+        let [frame, beat, tempo, bend] = &self.moments[self.place(tick)];
         let get = |x: &AtomicU64| f64::from_bits(x.load(Relaxed));
         Moment {
             frame: get(frame),
             beat: get(beat),
             tempo: get(tempo),
+            bend: get(bend),
         }
     }
     /// The sum of modulation in a slot at a performance frame.
@@ -781,12 +782,16 @@ impl Scope {
 }
 /// Where a frame of the song is in time.
 fn moment(section: &Section, frame: u64) -> Moment {
-    let tempo = section.bpm as f64 / (60. * RATE as f64);
-    let frame = frame as i64 as f64;
+    let frame = frame as i64;
+    let bend = section.bend();
+    let section = section.here(frame.max(0) as u64);
+    let tempo = section.bpm.f64() / (60. * RATE as f64);
+    let frame = frame as f64;
     Moment {
         frame,
         beat: section.beats + (frame - section.frame as f64) * tempo,
         tempo,
+        bend,
     }
 }
 /// A number for each track and bus.
@@ -1296,8 +1301,10 @@ impl Engine {
     /// Tell those that read the song where it is.
     fn songs(&mut self, now: &Moment, section: &Section) {
         for n in &self.songs {
-            let beats = now.beat - section.beats;
-            let bars = (section.bar - 1) as f64 + beats / section.meter as f64;
+            // Bars and beats count from the last change of the meter.
+            let beats = now.beat - section.beats + section.lead;
+            let bars = (section.bar - 1) as f64 + beats / section.measure();
+            let beats = beats / section.unit();
             let share = (now.frame / self.end).clamp(0., 1.) as f32;
             let fill = match self.fill {
                 n @ 0..=1 => n == 1,
@@ -1305,7 +1312,8 @@ impl Engine {
             };
             let state = &mut self.cells.states[*n as usize];
             let on = [!self.counted, fill];
-            state.place(share, bars, beats, section.bpm as f32, on);
+            let bpm = now.tempo * 60. * RATE as f64;
+            state.place(share, bars, beats, bpm as f32, on);
         }
     }
     /// Put knobs that follow curves where they are at a frame of the song.
@@ -1457,7 +1465,7 @@ impl Engine {
     fn write(&self, tick: i64, now: &Moment) {
         let (plan, tide, cells) = (&*self.plan, &*self.tide, &self.cells);
         let place = &tide.moments[tide.place(tick)];
-        for (x, v) in place.iter().zip([now.frame, now.beat, now.tempo]) {
+        for (x, v) in place.iter().zip([now.frame, now.beat, now.tempo, now.bend]) {
             x.store(v.to_bits(), Relaxed);
         }
         let targets = plan.targets.iter().map(|t| {

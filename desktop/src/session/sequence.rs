@@ -200,7 +200,7 @@ pub struct Sequence {
     pub osc_interval: i8,
     #[serde(default)]
     pub fm: u8,
-    pub bpm: u32,
+    pub bpm: Bpm,
     pub bars: u32,
     pub notes: Vec<Note>,
     #[serde(default)]
@@ -249,12 +249,12 @@ fn is_zero(x: &u32) -> bool {
 }
 
 impl Sequence {
-    pub fn new(bpm: u32, bars: u32) -> Self {
+    pub fn new(bpm: impl Into<Bpm>, bars: u32) -> Self {
         Self {
             osc_mix: 0,
             osc_interval: 0,
             fm: 0,
-            bpm,
+            bpm: bpm.into(),
             bars,
             notes: vec![],
             instrument: Instrument::Synth,
@@ -314,7 +314,7 @@ impl Sequence {
         Some((p.0 as u64, p.1 as u64))
     }
     /// A one-bar pattern as a sequence that sounds the same.
-    pub fn from_bar(bpm: u32, notes: &[(u8, u8, u8)]) -> Self {
+    pub fn from_bar(bpm: impl Into<Bpm>, notes: &[(u8, u8, u8)]) -> Self {
         let mut s = Self::new(bpm, 1);
         (s.inside, s.release) = (true, 10);
         s.notes = notes
@@ -335,11 +335,12 @@ impl Sequence {
         self.bars * BAR
     }
     pub fn frames(&self) -> u64 {
-        let bpm = self.bpm as u64;
-        (self.bars as u64 * RATE as u64 * 240 + bpm / 2) / bpm
+        let bpm = self.bpm.micros() as u128;
+        let bars = self.bars as u128 * RATE as u128 * 240_000_000;
+        ((bars + bpm / 2) / bpm) as u64
     }
     pub(super) fn valid(&self) -> bool {
-        (30..=300).contains(&self.bpm)
+        self.bpm.playable()
             && (1..=MAX_BARS).contains(&self.bars)
             && self.frames() + self.sample.map_or(0, |s| s.len.min(MAX_MEDIA)) <= MAX_MEDIA
             && self.osc_mix <= 100
@@ -404,9 +405,13 @@ impl Sequence {
     /// Move attacks to the nearest grid line and keep note lengths.
     pub fn quantize(&mut self, grid: u32) {
         let grid = grid.clamp(1, BAR);
+        self.quantize_to(grid, |tick| (tick + grid / 2) / grid * grid);
+    }
+    /// The same with lines of any kind that are so far apart at most.
+    pub fn quantize_to(&mut self, grid: u32, line: impl Fn(u32) -> u32) {
         let end = self.ticks();
         for n in &mut self.notes {
-            let line = (n.tick + grid / 2) / grid * grid;
+            let line = line(n.tick);
             n.tick = if line < end { line } else { end - grid };
             let len = n.len.min(end - n.tick);
             n.expression = n.expression.part(0., len as f64 / n.len.max(1) as f64);
@@ -462,7 +467,7 @@ impl Sequence {
     }
     /// The inverse of `frame`, between ticks.
     pub(crate) fn tick_at(&self, frame: u64, swing: u8) -> f64 {
-        let scale = RATE as f64 * 60. / (self.bpm as f64 * PPQ as f64);
+        let scale = RATE as f64 * 60. / (self.bpm.f64() * PPQ as f64);
         let (at, half) = (frame as f64 / scale, STEP as f64);
         let s = swing as f64 / 100.;
         let p = at % (half * 2.);
@@ -1141,6 +1146,16 @@ fn render(
     t.bank = bank;
     Ok(t)
 }
+/// The audio of notes under some settings.
+pub(super) fn rendered(
+    seq: Sequence,
+    voice: Voice,
+    swing: u8,
+    source: &[f32],
+    bank: Bank,
+) -> Result<Arc<Media>> {
+    Ok(render("Notes".into(), seq, voice, swing, source, bank)?.media)
+}
 /// Where two lists in order of attack differ.
 fn changed(was: &[Strike], now: &[Strike]) -> Option<(u64, u64)> {
     let (mut i, mut j) = (0, 0);
@@ -1351,7 +1366,7 @@ impl Track {
             !self.lane.notes.is_empty(),
             "Select a synth or sequence track"
         );
-        let bpm = (RATE as f64 * 240. / self.media.frames as f64).round() as u32;
+        let bpm = (RATE as f64 * 240. / self.media.frames as f64).round();
         Ok(Sequence::from_bar(bpm, &self.lane.notes))
     }
     /// Left channel of part of the track's audio.
@@ -1449,6 +1464,7 @@ impl Session {
             return Ok(());
         }
         let old = t.source_frames();
+        let ticks = (previous.ticks(), seq.ticks());
         let next = render(t.lane.name.clone(), seq, voice, swing, &source, bank)?;
         let new = next.lane.clips[0].len;
         let mut starts: Vec<_> = t.lane.clips.iter().map(|c| c.start).collect();
@@ -1462,6 +1478,10 @@ impl Session {
                     .get(starts.partition_point(|&x| x < c.end()))
                     .copied()
                     .unwrap_or(MAX_FRAMES);
+                let (old, new) = match &c.flow {
+                    Some(f) => (f.frame(ticks.0 as f64), f.frame(ticks.1 as f64)),
+                    None => (old, new),
+                };
                 refit(c, old, new, limit.saturating_sub(c.end()))
             })
             .collect();
@@ -1534,7 +1554,7 @@ mod tests {
             |q| q.notes[0].velocity = 0,
             |q| q.notes[0].key = 128,
             |q| q.bars = u32::MAX,
-            |q| q.bpm = 0,
+            |q| q.bpm = 0.into(),
             |q| q.instrument = Instrument::Sampler,
             |q| {
                 q.sample = Some(Sample {
@@ -1560,7 +1580,7 @@ mod tests {
         s.tracks.push(synth(127, bar.clone(), Voice::Sine, 30)?);
         let old = s.tracks[0].media.frames;
         let mut seq = s.tracks[0].sequence()?;
-        assert_eq!((seq.bpm, seq.frames()), (127, old));
+        assert_eq!((seq.bpm, seq.frames()), (127.into(), old));
         let mut second = s.tracks[0].lane.clips[0].clone();
         second.start = old;
         second.fade_out = Some((old - 100, old));
@@ -1577,7 +1597,7 @@ mod tests {
         assert!(s.tracks[0].lane.clips.iter().all(|c| c.len == old));
         // Classic rendering refuses a sequence instead of replacing it.
         assert!(s.revoice(0, bar, Voice::Sine, 0).is_err());
-        seq.bpm = 0;
+        seq.bpm = 0.into();
         let before = s.tracks[0].lane.clone();
         assert!(s.resequence(0, seq, Voice::Sine, 0).is_err());
         assert_eq!(s.tracks[0].lane, before);

@@ -1023,13 +1023,15 @@ impl Studio {
         let s = self.inst().context("Control changed")?;
         let zones: Vec<Zone> = mates.iter().map(|i| s.patch.zones[*i].clone()).collect();
         let sum: f32 = zones.iter().map(|z| z.beats).sum();
-        let bpm = self.now.session.tracks[self.now.track].sequence()?.bpm;
+        let song = &self.now.session;
+        let clip = song.tracks[self.now.track].lane.clips.get(self.now.clip);
+        let from = clip.map_or(self.cursor, |c| c.start);
         let last = zones.iter().map(|z| z.end).max().unwrap_or(0);
         let long = last - zones[0].start;
         // Without a tempo of its own, it plays as fast as it was recorded.
         let beats = match sum > 0. {
             true => (sum as f64 * 4.).round() / 4.,
-            false => long as f64 / RATE as f64 * bpm as f64 / 60.,
+            false => song.quarters(from, from + long),
         };
         let notes = analysis::replay(&zones, beats);
         let bars = ((beats / 4.).ceil() as u32).max(1);
@@ -1717,7 +1719,7 @@ impl Studio {
             self.midi.inst.more.font = Some((file, programs, at));
         }
         if target == Target::Track {
-            let mut seq = Sequence::new(self.now.session.section(self.cursor).bpm, 1);
+            let mut seq = Sequence::new(self.now.session.bpm_at(self.cursor), 1);
             seq.play_with(patch);
             let name = short_name(&name);
             let t = session::sequence::instrument_track(name, seq, 0, bank)?;

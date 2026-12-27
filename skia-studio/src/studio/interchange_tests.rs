@@ -168,36 +168,39 @@ fn midi_brings_its_tempo_into_an_empty_project_only() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("Song.mid");
     let mut s = Session {
-        bpm: 91,
+        bpm: 91.into(),
         meter: 3,
         ..Session::default()
     };
     s.tracks
         .push(session::synth(91, vec![(0, 60, 90)], Voice::Saw, 0)?);
-    s.timing(Marker {
+    s.timing(session::Marker {
         frame: 60_000,
-        bpm: 150,
+        bpm: 150.into(),
         meter: 4,
     })?;
     interchange::write_midi(&s, "Song", &path, true, &mut Report::default())?;
     let mut a = empty()?;
     a.drop_file(&path)?;
-    assert_eq!((a.now.session.bpm, a.now.session.meter), (91, 3));
+    assert_eq!((a.now.session.bpm, a.now.session.meter), (91.into(), 3));
     assert_eq!(a.now.session.markers.len(), 1);
     a.action(Undo)?;
-    assert_eq!((a.now.session.bpm, a.now.session.markers.len()), (120, 0));
+    assert_eq!(
+        (a.now.session.bpm, a.now.session.markers.len()),
+        (120.into(), 0)
+    );
     let mut a = Studio::new(None)?;
     let count = a.now.session.tracks.len();
     a.drop_file(&path)?;
     assert_eq!(
         (a.now.session.bpm, a.now.session.tracks.len()),
-        (120, count + 1)
+        (120.into(), count + 1)
     );
     a.exchange.settings.beat = Beat::File;
     a.drop_file(&path)?;
     assert_eq!(
         (a.now.session.bpm, a.now.session.tracks.len()),
-        (91, count + 2)
+        (91.into(), count + 2)
     );
     Ok(())
 }
@@ -208,7 +211,7 @@ fn projects_open_and_say_what_became_of_them() -> Result<()> {
     let quiet = Progress::default();
     let mut a = Studio::new(None)?;
     let mut s = a.now.session.clone();
-    s.bpm = 77;
+    s.bpm = 77.into();
     interchange::write_dawproject(&s, "Mine", &path, &quiet, &mut Report::default())?;
     // Unsaved work stays in its tab, and the project gets one of its own.
     a.action(Mute(0))?;
@@ -223,7 +226,7 @@ fn projects_open_and_say_what_became_of_them() -> Result<()> {
     assert!(a.tick().unwrap_err().to_string().contains("one at a time"));
     a.offer(&path)?;
     a.tick()?;
-    assert_eq!((a.title.as_str(), a.now.session.bpm), ("Mine", 77));
+    assert_eq!((a.title.as_str(), a.now.session.bpm), ("Mine", 77.into()));
     // It has no file of its own yet.
     assert!(a.dirty());
     assert!(a.exchange.last.is_some());
@@ -362,7 +365,7 @@ fn a_tempo_map_never_lands_out_of_sight_where_audio_follows() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("Song.mid");
     let mut s = Session {
-        bpm: 91,
+        bpm: 91.into(),
         ..Session::default()
     };
     s.tracks
@@ -382,7 +385,7 @@ fn a_tempo_map_never_lands_out_of_sight_where_audio_follows() -> Result<()> {
     let there = a.project_of(first).context("it is gone")?;
     assert_eq!(
         (there.now.session.bpm, there.now.session.tracks.len()),
-        (120, count)
+        (120.into(), count)
     );
     Ok(())
 }
@@ -536,7 +539,7 @@ fn files_named_at_the_start_come_whole_and_say_what_is_missing() -> Result<()> {
         dir.path().join("Set.dawproject"),
     );
     let mut s = Session {
-        bpm: 91,
+        bpm: 91.into(),
         meter: 3,
         ..Session::default()
     };
@@ -554,7 +557,10 @@ fn files_named_at_the_start_come_whole_and_say_what_is_missing() -> Result<()> {
     )?;
     let a = Studio::new(Some(&midi))?;
     let now = &a.now.session;
-    assert_eq!((a.title.as_str(), now.bpm, now.meter), ("Tune", 91, 3));
+    assert_eq!(
+        (a.title.as_str(), now.bpm, now.meter),
+        ("Tune", 91.into(), 3)
+    );
     assert_eq!((now.tracks.len(), now.cues.len()), (1, 1));
     let a = Studio::new(Some(&daw))?;
     assert_eq!((a.title.as_str(), a.now.session.cues.len()), ("Set", 1));

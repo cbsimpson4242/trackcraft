@@ -754,7 +754,7 @@ fn clips_in_slots_follow_the_tempo_and_keep_their_launch_points() -> Result<()> 
     // Eight beats that follow the project, in the arrangement and in slots.
     s.elastic(0, 0, Edit::Fit(8.))?;
     let c = s.tracks[0].lane.clips[0].clone();
-    assert_eq!((s.bpm, c.len), (120, 192_000));
+    assert_eq!((s.bpm, c.len), (120.into(), 192_000));
     let mut part = c.clone();
     part.set_cue(|q| {
         (q.loop_start, q.loop_len, q.entry) = (48_000, 96_000, 24_000);
@@ -762,7 +762,7 @@ fn clips_in_slots_follow_the_tempo_and_keep_their_launch_points() -> Result<()> 
     // A plain copy shares the render. One with other settings gets its own.
     s.tracks[0].lane.slots = Some(vec![Some(c), None, Some(part)]);
     assert_eq!(s.followers(), 3 * 192_000);
-    s.bpm = 90;
+    s.bpm = 90.into();
     s.refit_audio()?;
     let lane = &s.tracks[0].lane;
     let clip = &lane.clips[0];

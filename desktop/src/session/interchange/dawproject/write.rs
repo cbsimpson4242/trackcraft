@@ -218,6 +218,8 @@ impl<'a> Export<'a> {
         }
 
         let (tempo, meter) = (self.id(), self.id());
+        // A project in the older form says exactly what it always did.
+        let classic = s.tempo.is_default() && (Bpm::whole(30)..=Bpm::whole(300)).contains(&s.bpm);
         self.xml.start("Project").attr("version", "1.0");
         self.xml
             .start("Application")
@@ -230,15 +232,15 @@ impl<'a> Export<'a> {
             .attr("id", &tempo)
             .attr("name", "Tempo")
             .attr("unit", "bpm")
-            .attr("min", "30.0")
-            .attr("max", "300.0")
-            .number("value", s.bpm.into())
+            .attr("min", if classic { "30.0" } else { "20.0" })
+            .attr("max", if classic { "300.0" } else { "666.0" })
+            .number("value", s.bpm.f64())
             .end();
         self.xml
             .start("TimeSignature")
             .attr("id", &meter)
             .attr("numerator", s.meter)
-            .attr("denominator", 4)
+            .attr("denominator", s.tempo.under)
             .end()
             .end();
         self.xml.start("Structure");
@@ -839,7 +841,7 @@ impl<'a> Export<'a> {
         self.xml.end();
         Ok(())
     }
-    fn tempo(&mut self, tempo: &str, meter: &str) {
+    fn tempo(&mut self, bpm: &str, meter: &str) {
         let map = self.s.sections();
         if !self.s.cues.is_empty() {
             let id = self.id();
@@ -861,13 +863,22 @@ impl<'a> Export<'a> {
             .start("TempoAutomation")
             .attr("id", id)
             .attr("unit", "bpm");
-        self.xml.start("Target").attr("parameter", tempo).end();
-        for (i, x) in map.iter().enumerate() {
+        self.xml.start("Target").attr("parameter", bpm).end();
+        for p in self.s.tempo.points.iter() {
+            self.xml
+                .start("RealPoint")
+                .number("time", tempo::beat_of(p.at))
+                .number("value", p.bpm.f64())
+                .attr("interpolation", if p.ramp { "linear" } else { "hold" })
+                .end();
+        }
+        let steps = map.iter().enumerate();
+        for (i, x) in steps.filter(|_| self.s.tempo.points.is_empty()) {
             if i == 0 || map[i - 1].bpm != x.bpm {
                 self.xml
                     .start("RealPoint")
                     .number("time", x.beats)
-                    .number("value", x.bpm.into())
+                    .number("value", x.bpm.f64())
                     .attr("interpolation", "hold")
                     .end();
             }
@@ -877,12 +888,12 @@ impl<'a> Export<'a> {
         self.xml.start("TimeSignatureAutomation").attr("id", id);
         self.xml.start("Target").attr("parameter", meter).end();
         // Every section begins a bar, whatever it changes.
-        for x in &map {
+        for x in map.iter().filter(|x| x.lead == 0.) {
             self.xml
                 .start("TimeSignaturePoint")
                 .number("time", x.beats)
                 .attr("numerator", x.meter)
-                .attr("denominator", 4)
+                .attr("denominator", x.under)
                 .end();
         }
         self.xml.end();
@@ -988,7 +999,11 @@ impl<'a> Export<'a> {
         } else {
             c.start as i64
         };
-        let clock = self.clock.clone();
+        let clock = match t.sequence() {
+            // Under a tempo curve launched notes keep to the tempo of the track.
+            Ok(seq) if slot => self.clock.launched(seq.bpm),
+            _ => self.clock.clone(),
+        };
         let beats =
             |from: i64, len: u64| clock.beat((from + len as i64) as f64) - clock.beat(from as f64);
         let seq = t.sequence().ok();
@@ -1010,7 +1025,17 @@ impl<'a> Export<'a> {
         };
         let raw = seq.is_none() && warp.is_none();
         let base = clock.beat(origin);
+        // Notes that keep to one tempo do so before and after their clip, too.
+        let even = seq.as_ref().filter(|_| !s.tempo.is_default()).map(|q| {
+            let pace = match slot {
+                true => 1.,
+                false => c.beats_in_one(q.bpm, &s.sections()),
+            };
+            q.bpm.f64() * pace / (60. * RATE as f64)
+        });
         let place = |frame: f64| match (raw, seq.is_some()) {
+            (_, true) if c.flow.is_some() => c.flow.as_ref().map_or(0., |f| f.beats(frame)),
+            (_, true) if even.is_some() => frame * even.unwrap_or(0.),
             (true, _) => frame / RATE as f64,
             (_, true) => clock.beat(origin + frame) - base,
             _ => clock.beat(origin + frame - c.offset as f64) - base,
@@ -1182,11 +1207,18 @@ impl<'a> Export<'a> {
         let swing = t.lane.swing;
         let channel = if seq.percussive() { 9 } else { 0 };
         for n in seq.notes.iter().filter(|n| !n.ops.mute) {
-            let (on, off) = (seq.frame(n.tick, swing), seq.frame(n.tick + n.len, swing));
+            let frame = |tick| match &c.flow {
+                Some(f) => f.frame(f.tick_of(tick, swing)),
+                None => seq.frame(tick, swing),
+            };
+            let (on, off) = (frame(n.tick), frame(n.tick + n.len));
             if !self.whole && (off <= c.offset || on >= c.offset + c.len) {
                 continue;
             }
-            let (time, end) = (place(on as f64), place(off as f64));
+            let (time, end) = match &c.flow {
+                Some(f) => (f.beats_to(n.tick, swing), f.beats_to(n.tick + n.len, swing)),
+                None => (place(on as f64), place(off as f64)),
+            };
             let level = f64::from(n.velocity) / 127.;
             self.xml
                 .start("Note")

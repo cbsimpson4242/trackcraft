@@ -225,17 +225,16 @@ fn stretches(
 pub(super) fn struck(
     events: impl Iterator<Item = (f64, LiveMidi)>,
     (start, end): (u64, u64),
-    bpm: u32,
+    count: &tempo::Counter,
     bend: f32,
     held: bool,
 ) -> Result<Vec<Note>> {
-    let per = bpm as f64 * PPQ as f64 / (60. * RATE as f64);
     // Everything counts from well before the start.
     let lead = EARLY + session::BAR * 8;
-    let last = ((end - start) as f64 * per).round() as u32 + lead;
+    let last = count.ticks((end - start) as f64).round() as u32 + lead;
     let mut recorder = Recorder::bending(bend);
     for (at, message) in events {
-        let ticks = ((at - start as f64) * per).round() + lead as f64;
+        let ticks = count.ticks(at - start as f64).round() + lead as f64;
         recorder.event(ticks.max(0.) as u32, message)?;
     }
     let from = if held { 0 } else { lead - EARLY };
@@ -257,8 +256,9 @@ pub(super) fn struck(
     Ok(out)
 }
 fn bars(s: &Session, at: u64, n: u8) -> u64 {
+    // The count goes at the tempo that is about to be played.
     let x = s.section(at);
-    (n as f64 * x.meter as f64 * RATE as f64 * 60. / x.bpm as f64).round() as u64
+    (n as f64 * x.measure() * x.bpm_at(at).beat()).round() as u64
 }
 pub(in crate::studio) fn input_picks(input: Input, channels: usize) -> Vec<usize> {
     match input {
@@ -922,7 +922,7 @@ impl Studio {
             let notes = struck(
                 events,
                 (from, from + len),
-                seq.bpm,
+                &self.now.session.counter(seq.bpm, start),
                 bend.unwrap_or(2.),
                 false,
             )?;
@@ -934,7 +934,10 @@ impl Studio {
             self.unswing(&mut take.notes, t, start)?;
             if set.merge && pass.lap.is_some() {
                 if let Some(first) = out.first_mut() {
-                    merge(first, start, len, take, seq.bpm);
+                    merge(first, start, len, take, |a, b| {
+                        let count = self.now.session.counter(seq.bpm, a);
+                        count.ticks((b - a) as f64).round() as u32
+                    });
                     continue;
                 }
             }
@@ -1209,18 +1212,20 @@ impl Studio {
         // Played along, it lies where it was heard. Otherwise its first note
         // begins the bar of the playhead.
         let at = place.map_or(self.cursor, |f| f as u64);
-        let section = s.section(at);
-        let bar = RATE as f64 * 60. * section.meter as f64 / section.bpm as f64;
-        let n = ((at - section.frame) as f64 / bar + 1e-6).floor();
-        let zero = section.frame as f64 + n * bar;
+        let map = s.sections();
+        let zero = tempo::last_line(&map, at, Section::measure) as f64;
         let lead = place.map_or(0., |f| f - zero);
         let frame =
             |t: Instant| t.saturating_duration_since(began).as_secs_f64() * RATE as f64 + lead;
         let over = phrase.last().map_or(0., |p| frame(p.at));
-        let long = (((over / bar).ceil().max(1.)) * bar).round() as u64;
+        let mut line = tempo::next_line(&map, zero as u64, Section::measure);
+        while (line as f64) < zero + over && line < MAX_FRAMES {
+            line = tempo::next_line(&map, line, Section::measure);
+        }
+        let long = line - zero as u64;
         let bpm = match track {
             Some(i) => s.tracks[i].sequence()?.bpm,
-            None => section.bpm,
+            None => tempo::at(&map, at).bpm_at(at),
         };
         let bend = track.and_then(|i| {
             let q = s.tracks[i].lane.sequence.as_ref()?;
@@ -1232,7 +1237,8 @@ impl Studio {
         // Nobody is asked about a track that is yet to be.
         let own = track.unwrap_or(usize::MAX);
         let phrase = self.corrected(own, phrase, there);
-        let notes = struck(phrase.into_iter(), (0, long), bpm, bend, true)?;
+        let ticks = s.counter(bpm, zero as u64);
+        let notes = struck(phrase.into_iter(), (0, long), &ticks, bend, true)?;
         ensure!(
             !notes.is_empty(),
             "No notes were played since the last recording"
@@ -1424,12 +1430,10 @@ fn controls(t: &mut Track, shots: &[Shot]) {
     }
 }
 /// Lay another round over the first one.
-fn merge(first: &mut Shot, start: u64, len: u64, take: Take, bpm: u32) {
+fn merge(first: &mut Shot, start: u64, len: u64, take: Take, ticks: impl Fn(u64, u64) -> u32) {
     let end = (first.start + first.len).max(start + len);
-    let per = bpm as f64 * PPQ as f64 / (60. * RATE as f64);
-    let shift = |by: u64| (by as f64 * per).round() as u32;
     if start < first.start {
-        let by = shift(first.start - start);
+        let by = ticks(start, first.start);
         first.take.notes.iter_mut().for_each(|n| n.tick += by);
         for p in first.take.lines.iter_mut().flat_map(|c| &mut c.points) {
             p.at += first.start - start;
@@ -1437,7 +1441,7 @@ fn merge(first: &mut Shot, start: u64, len: u64, take: Take, bpm: u32) {
         first.start = start;
     }
     first.len = end - first.start;
-    let by = shift(start - first.start);
+    let by = ticks(first.start, start);
     let notes = &mut first.take.notes;
     notes.extend(take.notes.into_iter().map(|n| Note {
         tick: n.tick + by,

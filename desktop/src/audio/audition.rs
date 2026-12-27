@@ -204,14 +204,25 @@ struct Sounding {
     cents: i16,
     bent: i16,
 }
+/// Tempo of the song where it is, in millionths. Zero until it is told.
+type Tempo = Arc<AtomicU32>;
+fn told(tempo: &Tempo) -> Option<Bpm> {
+    let micros = tempo.load(Relaxed);
+    (micros > 0).then(|| Bpm::of_micros(micros))
+}
 /// The selected track's note effects, between the keys and the voices. Built
 /// by the interface and run by the audio callback, where it frees and
 /// allocates nothing.
 struct Effects {
     engine: Engine,
-    /// Engine time in one device frame.
+    /// Engine time in one device frame, for the frames since a place.
     pace: f64,
+    from: f64,
     frames: u64,
+    rate: u32,
+    bpm: Bpm,
+    /// The tempo of the song where it is.
+    tempo: Tempo,
     now: Time,
     serial: u64,
     keys: Vec<Key>,
@@ -220,13 +231,18 @@ struct Effects {
     sounding: Vec<Sounding>,
 }
 impl Effects {
-    fn new(chain: &Chain, seed: u64, bpm: u32, rate: u32, board: Arc<Board>) -> Self {
-        let mut engine = Engine::new(chain, seed, bpm);
+    fn new(chain: &Chain, seed: u64, tempo: Tempo, rate: u32, board: Arc<Board>) -> Self {
+        let bpm = told(&tempo).unwrap_or(Bpm::whole(120));
+        let mut engine = Engine::live(chain, seed, bpm);
         engine.listen(board);
         Self {
             engine,
-            pace: bpm as f64 / 60. * PPQ_TIME as f64 / rate as f64,
+            pace: Self::pace(bpm, rate),
+            from: 0.,
             frames: 0,
+            rate,
+            bpm,
+            tempo,
             now: 0,
             serial: 0,
             keys: Vec::with_capacity(KEYS),
@@ -234,6 +250,9 @@ impl Effects {
             input: Vec::with_capacity(KEYS * 8),
             sounding: Vec::with_capacity(SOUNDING),
         }
+    }
+    fn pace(bpm: Bpm, rate: u32) -> f64 {
+        bpm.f64() / 60. * PPQ_TIME as f64 / rate as f64
     }
     fn push(&mut self, e: Event) {
         if self.input.len() < self.input.capacity() {
@@ -351,8 +370,15 @@ impl Effects {
     }
     /// Play the next `frames` device frames.
     fn run(&mut self, frames: u32, mut sink: impl FnMut(LiveMidi)) {
+        if let Some(bpm) = told(&self.tempo).filter(|b| *b != self.bpm) {
+            // What is under way goes on from here at the new tempo.
+            self.from += self.frames as f64 * self.pace;
+            (self.frames, self.bpm) = (0, bpm);
+            self.pace = Self::pace(bpm, self.rate);
+            self.engine.pace(bpm);
+        }
         self.frames += u64::from(frames);
-        let until = ((self.frames as f64 * self.pace) as Time).max(self.now + 1);
+        let until = ((self.from + self.frames as f64 * self.pace) as Time).max(self.now + 1);
         self.input.sort_unstable();
         let n = self.input.partition_point(|e| e.at < until);
         for e in self.engine.run(&self.input[..n], until) {
@@ -440,7 +466,8 @@ pub struct Cue {
     chain: Producer<Option<Box<Effects>>>,
     /// Effects the callback no longer uses, freed here.
     used: Consumer<Option<Box<Effects>>>,
-    current: (Chain, u64, u32),
+    current: (Chain, u64),
+    tempo: Tempo,
     /// What the effects are told about the song.
     pub board: Arc<Board>,
     /// Instruments for the callback, and those it is done with.
@@ -622,6 +649,7 @@ impl Cue {
                 chain,
                 used: freed,
                 current: Default::default(),
+                tempo: Default::default(),
                 board: Default::default(),
                 player,
                 spent: gone,
@@ -648,10 +676,12 @@ impl Cue {
         )
     }
     /// Set the note effects that `play` goes through, if they have changed.
+    /// Another tempo only makes everything go on faster or slower.
     #[allow(dead_code)] // Classic has no note effects.
-    pub fn effects(&mut self, chain: &Chain, seed: u64, bpm: u32) {
+    pub fn effects(&mut self, chain: &Chain, seed: u64, bpm: impl Into<Bpm>) {
+        self.tempo.store(bpm.into().micros() as u32, Relaxed);
         while self.used.pop().is_ok() {}
-        let same = (&self.current.0, self.current.1, self.current.2) == (chain, seed, bpm);
+        let same = (&self.current.0, self.current.1) == (chain, seed);
         let off = |c: &Chain| !c.active();
         if same || self.chain.is_full() || (off(chain) && off(&self.current.0)) {
             return;
@@ -660,13 +690,13 @@ impl Cue {
             Box::new(Effects::new(
                 chain,
                 seed,
-                bpm,
+                self.tempo.clone(),
                 self.rate,
                 self.board.clone(),
             ))
         });
         if self.chain.push(next).is_ok() {
-            self.current = (chain.clone(), seed, bpm);
+            self.current = (chain.clone(), seed);
         }
     }
     /// Play a track's own instrument from here on, at its place in the mix.
@@ -685,8 +715,8 @@ impl Cue {
         if next != self.voicing && !self.player.is_full() {
             let player = match (&next, t) {
                 (Some(v), Some(t)) => {
-                    let knobs = self.knobs.clone();
-                    Some(Box::new(v.player(t, self.rate, knobs)?))
+                    let shared = (self.knobs.clone(), self.tempo.clone());
+                    Some(Box::new(v.player(t, self.rate, shared)?))
                 }
                 _ => None,
             };
@@ -827,7 +857,7 @@ mod tests {
         input: &[(u64, LiveMidi)],
         frames: u64,
     ) -> Vec<(u64, LiveMidi)> {
-        let mut fx = Effects::new(chain, seed, 120, RATE, Default::default());
+        let mut fx = Effects::new(chain, seed, Default::default(), RATE, Default::default());
         let mut out = vec![];
         let mut input = input.iter().peekable();
         for at in (0..frames).step_by(STRIDE as usize) {
@@ -875,7 +905,13 @@ mod tests {
         assert!((third - 16).abs() <= 1, "{third}");
         assert_eq!(said(vec![own.clone(), bend]).last().unwrap().1, third);
         // A finger that bends the key adds to it.
-        let mut fx = Effects::new(&Chain(vec![own]), 0, 120, RATE, Default::default());
+        let mut fx = Effects::new(
+            &Chain(vec![own]),
+            0,
+            Default::default(),
+            RATE,
+            Default::default(),
+        );
         assert_eq!(fx.take(on(60)), None);
         fx.run(STRIDE, |_| {});
         let bent = Express {
@@ -1029,6 +1065,83 @@ mod tests {
         r.drain();
         assert!((0..48_000).all(|_| r.sample() == 0.));
         Ok(())
+    }
+    /// Held keys go on under another tempo, without a new start. The notes of
+    /// an arpeggio come as close as the tempo of the moment has them, and a
+    /// delay in milliseconds stays as long as it was.
+    #[test]
+    fn effects_go_along_with_the_tempo_under_held_keys() {
+        let tempo = Tempo::default();
+        let set = |bpm: f64| tempo.store(Bpm::from(bpm).micros() as u32, Relaxed);
+        set(120.);
+        let chain = Chain(vec![Fx::new(Kind::Arpeggiator)]);
+        let mut fx = Effects::new(&chain, 0, tempo.clone(), RATE, Default::default());
+        for key in [60, 64, 67] {
+            fx.take(on(key));
+        }
+        let mut starts = vec![];
+        let mut keys = vec![];
+        for block in 0..6_000u64 {
+            // Faster and faster, from 120 to 240, as on a ramp.
+            set(120. * (1. + block as f64 / 6_000.));
+            fx.run(STRIDE, |m| {
+                if let On {
+                    key, velocity: 1.., ..
+                } = m
+                {
+                    starts.push(block * STRIDE as u64);
+                    keys.push(key);
+                }
+            });
+        }
+        // The order goes on: nothing starts over on the way.
+        assert!(
+            keys.len() > 8 && keys.windows(4).all(|k| k[0] == k[3]),
+            "{keys:?}"
+        );
+        let step = PPQ_TIME as f64 / 4.;
+        let beat = |frame: u64| {
+            let (x, all) = (frame as f64, 6_000. * STRIDE as f64);
+            2. / RATE as f64 * (x + x * x / (2. * all)) * PPQ_TIME as f64
+        };
+        for (i, at) in starts.iter().enumerate().skip(1) {
+            let off = beat(*at) - i as f64 * step;
+            let block = 4. / RATE as f64 * STRIDE as f64 * PPQ_TIME as f64;
+            assert!(off.abs() < 2.5 * block, "{i}: {off} of {step}");
+        }
+        // Milliseconds stay milliseconds.
+        let mut delay = Fx::new(Kind::Delay);
+        for (i, spec) in Kind::Delay.specs().iter().enumerate() {
+            match spec.name {
+                "Timing" => delay.values[i] = 1,
+                "Time" => delay.values[i] = 200,
+                _ => {}
+            }
+        }
+        set(120.);
+        let mut fx = Effects::new(
+            &Chain(vec![delay]),
+            0,
+            tempo.clone(),
+            RATE,
+            Default::default(),
+        );
+        fx.run(STRIDE, |_| {});
+        set(60.);
+        fx.run(STRIDE, |_| {});
+        fx.take(on(60));
+        let mut last = 0;
+        for block in 0..2_000u64 {
+            fx.run(STRIDE, |m| {
+                if matches!(m, On { velocity: 1.., .. }) {
+                    last = block * STRIDE as u64;
+                }
+            });
+        }
+        assert!(
+            last.abs_diff(RATE as u64 / 5) <= 2 * STRIDE as u64,
+            "{last}"
+        );
     }
     /// A note patch in front of the voices takes the keys, and controllers as
     /// they come.

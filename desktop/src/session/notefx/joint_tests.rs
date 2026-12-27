@@ -7,14 +7,7 @@ use crate::{
 };
 
 fn sections() -> Arc<[Section]> {
-    Arc::new([Section {
-        frame: 0,
-        end: u64::MAX,
-        beats: 0.,
-        bpm: 120,
-        meter: 4,
-        bar: 1,
-    }])
+    Arc::new([Section::default()])
 }
 fn notes(all: &[(u32, u32, u8)]) -> Vec<Note> {
     let note = |&(tick, len, key): &(u32, u32, u8)| Note {

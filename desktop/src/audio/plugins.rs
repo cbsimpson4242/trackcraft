@@ -778,7 +778,7 @@ pub struct Host {
     dials: Vec<Dial>,
     outs: usize,
     /// What goes along with the next block.
-    place: Option<[u8; 42]>,
+    place: Option<[u8; 59]>,
     transport: Option<wire::Transport>,
     sets: Vec<(u32, f64)>,
     /// What came with the last one.
@@ -1112,21 +1112,33 @@ impl Host {
         ensure!(bpm.is_finite() && bpm > 0., "Invalid plugin tempo");
         self.frame = frame;
         self.dials.iter_mut().for_each(Dial::renew);
-        self.stand(frame, bpm, (0, 0., 0, 4), true);
+        let bpm = bpm.into();
+        let section = crate::session::Section {
+            bpm,
+            to: bpm,
+            ..Default::default()
+        };
+        self.stand(frame, section, true);
         Ok(())
     }
     /// Notes the position for the next block. A reset that is still to come
     /// does not get lost.
-    fn stand(&mut self, at: u64, bpm: f64, section: (u64, f64, u64, u8), reset: bool) {
+    fn stand(&mut self, at: u64, s: crate::session::Section, reset: bool) {
         let reset = reset || self.place.is_some_and(|p| p[41] != 0);
-        let (start, beats, bar, meter) = section;
-        let mut data = [0; 42];
+        // Bars are counted from the last change of meter.
+        let zero = s.beats - s.lead;
+        let rise = s.speed(at as f64 + 1.) - s.speed(at as f64);
+        let s = s.here(at);
+        let mut data = [0; 59];
         data[..8].copy_from_slice(&at.to_ne_bytes());
-        data[8..16].copy_from_slice(&bpm.to_ne_bytes());
-        data[16..24].copy_from_slice(&start.to_ne_bytes());
-        data[24..32].copy_from_slice(&beats.to_ne_bytes());
-        data[32..40].copy_from_slice(&bar.to_ne_bytes());
-        (data[40], data[41]) = (meter, reset.into());
+        data[8..16].copy_from_slice(&s.bpm.f64().to_ne_bytes());
+        data[16..24].copy_from_slice(&s.frame.min(at).to_ne_bytes());
+        data[24..32].copy_from_slice(&s.beats.to_ne_bytes());
+        data[32..40].copy_from_slice(&s.bar.saturating_sub(1).to_ne_bytes());
+        (data[40], data[41]) = (s.meter, reset.into());
+        data[42] = s.under;
+        data[43..51].copy_from_slice(&zero.to_ne_bytes());
+        data[51..].copy_from_slice(&rise.to_ne_bytes());
         self.place = Some(data);
     }
 
@@ -1151,12 +1163,7 @@ impl Host {
         if reset {
             self.dials.iter_mut().for_each(Dial::renew);
         }
-        self.stand(
-            at,
-            s.bpm as f64,
-            (s.frame, s.beats, s.bar - 1, s.meter),
-            reset,
-        );
+        self.stand(at, s, reset);
         Ok(())
     }
     fn snapshot(&mut self, path: PathBuf, id: String, label: String) -> Result<Plugin> {

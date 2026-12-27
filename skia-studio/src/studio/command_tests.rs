@@ -604,6 +604,8 @@ fn later(id: &str) -> bool {
         "record.",
         "launcher.record",
         "plugin.",
+        "tempo.",
+        "meter.",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [
@@ -1599,7 +1601,7 @@ fn palette_runs_jumps_and_remembers() -> Result<()> {
     a.action(Tab(Page::Tools(1)))?;
     a.refresh_tools(740.);
     run(&mut a, "inputs tempo", "Enter")?;
-    assert_eq!(a.now.session.bpm, bpm + 1);
+    assert_eq!(a.now.session.bpm.f64(), bpm.f64() + 1.);
     a.refresh_tools(740.);
     run(&mut a, "inputs tempo", "Shift+Enter")?;
     assert_eq!(a.now.session.bpm, bpm);
@@ -1611,7 +1613,7 @@ fn palette_runs_jumps_and_remembers() -> Result<()> {
     let at = a.cursor;
     a.now.session.timing(session::Marker {
         frame: at,
-        bpm: 140,
+        bpm: 140.into(),
         meter: 3,
     })?;
     a.cursor = 0;
@@ -1945,11 +1947,11 @@ fn a_control_can_have_a_key_on_its_page() -> Result<()> {
     a.desk.map.bind(slower, chord(","), false, Clash::Ask)?;
     let bpm = a.now.session.bpm;
     a.key(chord(","), false)?;
-    assert_eq!(a.now.session.bpm, bpm - 1);
+    assert_eq!(a.now.session.bpm.f64(), bpm.f64() - 1.);
     // Elsewhere the same key does nothing.
     a.action(Tab(Page::Devices))?;
     a.key(chord(","), false)?;
-    assert_eq!(a.now.session.bpm, bpm - 1);
+    assert_eq!(a.now.session.bpm.f64(), bpm.f64() - 1.);
     Ok(())
 }
 

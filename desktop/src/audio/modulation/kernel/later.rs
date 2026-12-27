@@ -517,19 +517,31 @@ impl State {
             }
             Kind::Path => {
                 let long = Long::new(p, now.tempo);
+                let beats = p[2] >= 0.5 && !blind;
+                let step = match beats {
+                    true => now.even(dt as f64),
+                    false => dt as f64,
+                };
                 if p[11] < 2. || blind {
-                    long.go(self, dt as f64);
+                    long.go(self, step);
                     self.more.place += dt as f64;
                     return;
                 }
                 let on = self.more.begun && (now.frame - self.more.place - dt as f64).abs() < 2.;
                 if on {
-                    long.go(self, dt as f64);
+                    long.go(self, step);
                 } else {
                     // All the way from the beginning of the song.
                     self.gate = true;
                     long.start(self, p[1]);
-                    long.go(self, now.frame.max(0.));
+                    long.go(
+                        self,
+                        match beats {
+                            // As long as all beats so far would take here.
+                            true => (now.beat / now.tempo).max(0.),
+                            false => now.frame.max(0.),
+                        },
+                    );
                 }
                 (self.more.begun, self.more.place) = (true, now.frame);
             }
@@ -658,7 +670,10 @@ impl State {
                 let delay = frames(p[5]);
                 if p[0] >= 2. {
                     self.turn(now, 0., false, beats, 1. / len);
-                    let late = delay as f64 * if beats { now.tempo } else { 1. / FS };
+                    let late = match beats {
+                        true => now.gone(delay as f64),
+                        false => delay as f64 * (1. / FS),
+                    };
                     self.more.place = self.cycles(now, false) - late / len;
                     return;
                 }

@@ -45,6 +45,9 @@ fn a_steady_modulator_sounds_like_the_control_moved_by_its_amount() -> Result<()
             let info = info(&base, owner, &param).unwrap();
             if modulation::refusal(&base, owner, &param).is_some() {
                 let mut s = base.clone();
+                if modulation::all(&s, owner).is_none() {
+                    continue;
+                }
                 let m = full(&mut s, owner)?;
                 assert!(assign(&mut s, owner, m, 0, &param, 0.5).is_err());
                 continue;
@@ -335,6 +338,9 @@ pub(super) fn swarm(mut s: Session, most: usize) -> Result<Session> {
         _ => unreachable!(),
     };
     for (n, owner) in owners(&s).into_iter().enumerate() {
+        if modulation::all(&s, owner).is_none() {
+            continue;
+        }
         let params: Vec<_> = list(&s, owner)
             .into_iter()
             .filter(|p| modulation::refusal(&s, owner, p).is_none())
@@ -416,7 +422,8 @@ fn a_project_full_of_modulators_plays_as_it_is_exported() -> Result<()> {
     let s = swarm(busy()?, 60)?;
     let count: usize = owners(&s)
         .iter()
-        .flat_map(|o| &modulation::all(&s, *o).unwrap().list)
+        .filter_map(|o| modulation::all(&s, *o))
+        .flat_map(|all| &all.list)
         .map(|m| m.routes.len())
         .sum();
     assert!(count > 300, "{count}");

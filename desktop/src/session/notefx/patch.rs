@@ -77,9 +77,9 @@ struct Feel {
 }
 impl Feel {
     /// Where a lane is after so many frames.
-    fn at(&self, lane: Lane, frames: u64, pace: f64) -> f32 {
+    fn at(&self, lane: Lane, frames: u64, pace: &Pace) -> f32 {
         let e = &self.event;
-        let time = frames as f64 * pace;
+        let time = pace.since(self.since, frames);
         let value = e.expression.at(lane, time / e.glide.max(1) as f64);
         lane.plain(match lane {
             Lane::Pitch => value + e.shade.at(time),
@@ -93,6 +93,47 @@ impl Feel {
         lane == Lane::Pitch && bent || x.curves.line(lane).is_some()
     }
 }
+/// Engine time against the frames of a clip, which have a length that is a
+/// little different everywhere where the tempo changes.
+struct Pace {
+    /// Engine time in one frame.
+    per: f64,
+    /// A frame from which on this holds, and its time.
+    from: (f64, f64),
+    flow: Option<Flow>,
+}
+impl Pace {
+    fn per(bpm: Bpm) -> f64 {
+        bpm.f64() * PPQ_TIME as f64 / (60. * RATE as f64)
+    }
+    /// The time at a frame, and the frame at a time, between whole ones.
+    fn time(&self, frame: f64) -> f64 {
+        match &self.flow {
+            Some(f) => f.tick(frame) * SUB as f64,
+            None => self.from.1 + (frame - self.from.0) * self.per,
+        }
+    }
+    fn frame(&self, at: Time) -> f64 {
+        match &self.flow {
+            Some(f) => f.place(at as f64 / SUB as f64),
+            None => self.from.0 + (at as f64 - self.from.1) / self.per,
+        }
+    }
+    /// Frames of a stretch of time.
+    fn long(&self, at: Time, len: Time) -> u64 {
+        match &self.flow {
+            Some(_) => (self.frame(at + len) - self.frame(at)) as u64,
+            None => (len as f64 / self.per) as u64,
+        }
+    }
+    /// Time that has passed so many frames after another one.
+    fn since(&self, from: u64, frames: u64) -> f64 {
+        match &self.flow {
+            Some(_) => self.time((from + frames) as f64) - self.time(from as f64),
+            None => frames as f64 * self.per,
+        }
+    }
+}
 /// A patch at work.
 pub(super) struct Speaker {
     engine: modular::Engine,
@@ -100,8 +141,10 @@ pub(super) struct Speaker {
     /// How late notes are when they get here. The patch itself knows nothing
     /// of it: its frames are those of the clip.
     late: Time,
-    /// Engine time in one frame.
-    pace: f64,
+    pace: Pace,
+    /// The tempo map of the clip, and the section that plays.
+    map: Vec<Section>,
+    section: usize,
     /// The frame that comes next, and one before which only keys count.
     frame: u64,
     skip: u64,
@@ -134,18 +177,25 @@ pub(super) struct Speaker {
 const TURN: u64 = 64;
 impl Speaker {
     /// None if the patch leaves notes alone.
-    pub fn new(p: &Program, place: u64, seed: u64, bpm: u32, late: Time) -> Option<Self> {
+    pub fn new(p: &Program, place: u64, seed: u64, bpm: Bpm, clock: &Clock) -> Option<Self> {
         let p = p.patch();
         if !p.speaks() {
             return None;
         }
         let mut engine = modular::Engine::speaking(p, bpm).ok()?;
         engine.vary(seed);
+        let flow = clock.flow.clone();
         Some(Self {
             engine,
             place,
-            late,
-            pace: bpm as f64 * PPQ_TIME as f64 / (60. * RATE as f64),
+            late: clock.late,
+            map: flow.as_ref().map_or(vec![], Flow::own),
+            section: usize::MAX,
+            pace: Pace {
+                per: Pace::per(bpm),
+                from: (0., 0.),
+                flow,
+            },
             frame: 0,
             skip: 0,
             waiting: VecDeque::with_capacity(QUEUE),
@@ -211,6 +261,19 @@ impl Speaker {
         self.sounding.clear();
         self.closed = None;
         self.looked = None;
+        self.section = usize::MAX;
+    }
+    /// Go on in the section at this frame. Returns the frame that ends it.
+    fn enter(&mut self) -> u64 {
+        if self.map.is_empty() {
+            return u64::MAX;
+        }
+        let i = self.map.partition_point(|s| s.frame <= self.frame).max(1) - 1;
+        if self.section != i {
+            self.section = i;
+            self.engine.section(self.map[i]);
+        }
+        self.map.get(i + 1).map_or(u64::MAX, |s| s.frame)
     }
     pub fn idle(&self) -> bool {
         self.closed.is_some()
@@ -218,13 +281,39 @@ impl Speaker {
             && self.sounding.is_empty()
             && !self.engine.sounding()
     }
+    /// Go on at another tempo from the next frame on, under live keys.
+    pub fn pace(&mut self, bpm: Bpm) {
+        let frame = self.frame as f64;
+        self.pace.from = (frame, self.pace.time(frame));
+        self.pace.per = Pace::per(bpm);
+        let beats = self.pace.from.1 / PPQ_TIME as f64;
+        self.engine.section(Section {
+            beats,
+            lead: beats,
+            frame: self.frame,
+            exact: frame,
+            bpm,
+            to: bpm,
+            ..Section::default()
+        });
+    }
     /// The frame that a time falls on, rounded as `Timing::frame` does.
     fn frame_of(&self, at: Time) -> u64 {
-        (at.max(0) as f64 / self.pace).round() as u64
+        self.pace.frame(at.max(0)).round().max(0.) as u64
     }
     /// The last time that falls on a frame.
     fn time_of(&self, frame: u64) -> Time {
-        ((frame as f64 + 0.5) * self.pace).ceil() as Time - 1
+        let mut t = self.pace.time(frame as f64 + 0.5).ceil() as Time - 1;
+        if self.pace.flow.is_some() {
+            // Both ways through the map are rounded.
+            while t > 0 && self.frame_of(t) > frame {
+                t -= 1;
+            }
+            while self.frame_of(t + 1) <= frame {
+                t += 1;
+            }
+        }
+        t
     }
 
     pub fn run(
@@ -280,11 +369,12 @@ impl Speaker {
             }
             if self.idle() {
                 // Nothing begins any more.
-                let to = ((until as f64 / self.pace) as u64).max(self.frame + 1);
+                let to = (self.pace.frame(until).max(0.) as u64).max(self.frame + 1);
                 self.frame = next.min(to).max(self.frame + 1);
                 continue;
             }
-            let mut n = (next - self.frame).min(BLOCK as u64);
+            let end = self.enter();
+            let mut n = (next.min(end) - self.frame).min(BLOCK as u64);
             if turn.is_some() {
                 n = n.min(TURN - self.frame % TURN);
             }
@@ -300,7 +390,7 @@ impl Speaker {
             self.frame += n;
             self.listen(out);
             if let Some(end) = self.closed {
-                let most = (TAIL as f64 / self.pace) as u64;
+                let most = self.pace.long(self.time_of(end), TAIL);
                 if self.frame >= end + most {
                     self.end(out);
                 }
@@ -309,7 +399,7 @@ impl Speaker {
     }
     /// How held notes move from one frame to another.
     fn feel(&mut self, from: u64, to: u64) {
-        let pace = self.pace;
+        let pace = &self.pace;
         for f in &mut self.feels {
             for lane in Lane::ALL {
                 if !f.moves(lane) {
@@ -350,7 +440,7 @@ impl Speaker {
         let key = e.key & 127;
         match e.act {
             Act::On => {
-                let len = (e.glide as f64 / self.pace) as u64;
+                let len = self.pace.long(e.at, e.glide as Time);
                 let mut touch = Touch::of(e.expression, len);
                 touch.pan = (touch.pan + e.shade.pan as f32 / 1000.).clamp(-1., 1.);
                 self.engine.touch(key, touch);
@@ -543,14 +633,7 @@ mod tests {
     fn plan(chain: Vec<Device>, notes: &[(u32, u32, u8, u8)]) -> Plan {
         let mut seq = sequence(notes);
         seq.fx = Chain(chain);
-        let sections: Vec<Section> = vec![Section {
-            frame: 0,
-            end: u64::MAX,
-            beats: 0.,
-            bpm: 120,
-            meter: 4,
-            bar: 1,
-        }];
+        let sections: Vec<Section> = vec![Section::default()];
         Plan::new(&seq, 0, Play::default(), sections.into())
     }
     fn span(from: u64, to: u64) -> Span {
@@ -693,20 +776,7 @@ mod tests {
     fn long_ways_are_made_up_for_quickly() {
         let mut seq = sequence(&[(0, 480 * 4 * 299, 60, 100)]);
         (seq.bars, seq.fx) = (300, Chain(vec![device(Patch::notes())]));
-        let plan = Plan::new(
-            &seq,
-            0,
-            Play::default(),
-            vec![Section {
-                frame: 0,
-                end: u64::MAX,
-                beats: 0.,
-                bpm: 120,
-                meter: 4,
-                bar: 1,
-            }]
-            .into(),
-        );
+        let plan = Plan::new(&seq, 0, Play::default(), vec![Section::default()].into());
         let end = 300 * 96_000;
         let mut pass = plan.pass(span(0, end));
         // Nine minutes in, within a note that began at the start.

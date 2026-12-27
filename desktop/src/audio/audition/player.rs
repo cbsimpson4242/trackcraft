@@ -45,7 +45,7 @@ impl Movers {
     /// Modulation is worked out this far ahead of the voices.
     const AHEAD: u64 = CHUNK as u64;
     const MOST: usize = 256;
-    fn new(t: &Track, bpm: u32, program: &Program, knobs: Knobs) -> Option<(Self, Box<Guide>)> {
+    fn new(t: &Track, bpm: Bpm, program: &Program, knobs: Knobs) -> Option<(Self, Box<Guide>)> {
         let mut lane = t.lane.clone();
         // Neither notes nor clips have anything to do with it.
         if let Some(seq) = &mut lane.sequence {
@@ -115,6 +115,20 @@ impl Movers {
             }
         }
     }
+    /// Go on at another tempo from `now` on.
+    fn pace(&mut self, bpm: Bpm, now: u64) {
+        let frame = now + Self::AHEAD;
+        let beats = self.section.beat_at(frame as f64);
+        self.section = session::Section {
+            beats,
+            lead: beats,
+            frame,
+            exact: frame as f64,
+            bpm,
+            to: bpm,
+            ..self.section
+        };
+    }
     /// Work out the next frames, from `now` on the voices' clock.
     fn run(&mut self, now: u64) {
         let knobs = &self.knobs;
@@ -145,6 +159,9 @@ pub struct Player {
     pub(super) pedal: [bool; CHANNELS],
     /// Follows the volume of the track. None before the first frame.
     level: Option<Frame>,
+    /// The tempo of the song where it is, and the one that this goes at.
+    tempo: Tempo,
+    bpm: Option<Bpm>,
 }
 impl Player {
     fn new(program: Program, rate: u32) -> Self {
@@ -159,6 +176,8 @@ impl Player {
             keys: Vec::with_capacity(KEYS),
             pedal: [false; CHANNELS],
             level: None,
+            tempo: Default::default(),
+            bpm: None,
         }
     }
     #[cfg(test)]
@@ -176,9 +195,14 @@ impl Player {
             // Voices cannot be handed from one set of modulators to another.
             std::mem::swap(&mut self.host, &mut next.host);
             std::mem::swap(&mut self.movers, &mut next.movers);
+            std::mem::swap(&mut self.bpm, &mut next.bpm);
             (self.now, self.at) = (0, CHUNK);
             self.keys.clear();
-        } else if !self.host.swap(&mut next.host) {
+            return;
+        }
+        // The other program is at the tempo of its sequence.
+        self.bpm = None;
+        if !self.host.swap(&mut next.host) {
             // Other instruments cannot go on with these voices.
             self.keys.clear();
         }
@@ -398,6 +422,13 @@ impl Player {
     fn timeline(&mut self) -> Frame {
         if self.at == CHUNK {
             self.chunk = [[0.; 2]; CHUNK];
+            if let Some(bpm) = told(&self.tempo).filter(|b| self.bpm != Some(*b)) {
+                self.bpm = Some(bpm);
+                self.host.program.paced(bpm.f32());
+                if let Some(m) = &mut self.movers {
+                    m.pace(bpm, self.now);
+                }
+            }
             if let Some(m) = &mut self.movers {
                 m.run(self.now);
                 self.host.place(self.now);
@@ -487,7 +518,7 @@ impl Voicing {
             modulation: lane.modulation.clone(),
         })
     }
-    pub fn player(&self, t: &Track, rate: u32, knobs: Knobs) -> Result<Player> {
+    pub fn player(&self, t: &Track, rate: u32, (knobs, tempo): (Knobs, Tempo)) -> Result<Player> {
         let seq = &self.seq;
         let program = match seq.patch.as_deref() {
             Some(patch) => {
@@ -509,6 +540,7 @@ impl Voicing {
             false => Movers::new(t, seq.bpm, &program, knobs),
         };
         let mut player = Player::new(program, rate);
+        player.tempo = tempo;
         if let Some((movers, guide)) = movers {
             player.host = player.host.guided(Some(guide));
             player.movers = Some(movers);

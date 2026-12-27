@@ -98,7 +98,10 @@ fn quantize_goes_part_of_the_way_to_straight_or_late_lines() {
         ends: false,
         lengths: false,
     };
-    let start = |q: Quant, tick| q.note(&note((tick, 60, 50, 100)), BAR).tick;
+    let start = |q: Quant, tick| {
+        q.note(&Default::default(), &note((tick, 60, 50, 100)), BAR)
+            .tick
+    };
     let full = q(120, 100, 0, 0);
     assert_eq!(
         [0, 59, 60, 61, 181, 1910].map(|t| start(full, t)),
@@ -131,6 +134,48 @@ fn quantize_goes_part_of_the_way_to_straight_or_late_lines() {
         [0, 360, 1080]
     );
 }
+/// The bars of 5/8 and 7/16 do not end on lines that are counted through.
+#[test]
+fn quantize_goes_to_the_lines_of_every_bar() {
+    let meters = Meters::new(&[(0, 5, 8), (2_400, 7, 16)]);
+    let q = |swing| Quant {
+        grid: 480,
+        strength: 100,
+        swing,
+        window: 0,
+        starts: true,
+        ends: false,
+        lengths: false,
+    };
+    let start = |swing, tick| {
+        q(swing)
+            .note(&meters, &note((tick, 60, 50, 100)), 6_000)
+            .tick
+    };
+    let near = [430, 1_110, 1_190, 1_600, 2_390, 2_860, 3_230, 3_700];
+    assert_eq!(
+        near.map(|t| start(0, t)),
+        [480, 1_200, 1_200, 1_680, 2_400, 2_880, 3_240, 3_720]
+    );
+    // The second line of each bar is late, however many there are.
+    assert_eq!(
+        [500, 1_190, 1_700].map(|t| start(25, t)),
+        [600, 1_200, 1_800]
+    );
+    // The page draws the same lines, and the tools on F4 use them, too.
+    let mut lines = vec![];
+    meters.lines(480, 0., 3_300., |t| lines.push(t));
+    assert_eq!(
+        lines,
+        [0, 480, 960, 1_200, 1_680, 2_160, 2_400, 2_880, 3_240]
+    );
+    let mut s = crate::session::Sequence::new(120, 2);
+    s.notes = [430, 1_190, 2_860].map(|t| note((t, 60, 50, 100))).into();
+    s.quantize_to(480, |tick| meters.near(tick.into(), 480) as u32);
+    let ticks: Vec<u32> = s.notes.iter().map(|n| n.tick).collect();
+    assert_eq!(ticks, [480, 1_200, 2_880]);
+}
+
 #[test]
 fn quantize_takes_starts_ends_and_lengths_apart() {
     let q = |starts, ends, lengths| Quant {
@@ -143,7 +188,7 @@ fn quantize_takes_starts_ends_and_lengths_apart() {
         lengths,
     };
     let to = |q: Quant, n: Plain| {
-        let n = q.note(&note(n), BAR);
+        let n = q.note(&Default::default(), &note(n), BAR);
         (n.tick, n.len)
     };
     let n = (130, 60, 200, 100);

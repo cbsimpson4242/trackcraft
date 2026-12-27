@@ -74,7 +74,7 @@ pub struct Shown {
     pub correlation: f32,
     /// Peaks before and after, falling slowly.
     pub peaks: [f32; 2],
-    bpm: u32,
+    bpm: Bpm,
     tap: Arc<Tap>,
     seen: u64,
 }
@@ -88,7 +88,7 @@ impl Viewer {
     }
 }
 impl Shown {
-    fn new(index: usize, module: Module, bpm: u32) -> Self {
+    fn new(index: usize, module: Module, bpm: Bpm) -> Self {
         let mut s = Self {
             index,
             picture: Picture::Live,
@@ -112,7 +112,7 @@ impl Shown {
     }
     fn work_out(&mut self) {
         let m = &self.module;
-        self.picture = picture::picture(m, self.bpm as f64, POINTS);
+        self.picture = picture::picture(m, self.bpm.f64(), POINTS);
         self.handles = picture::handles(m);
         self.about = picture::about(m);
         self.preset = presets::current(m);
@@ -610,7 +610,7 @@ impl Studio {
         let open = self.device_open();
         let tab = self.tab == Tab::Devices;
         let place = self.sound_place();
-        let bpm = self.now.session.section(self.cursor).bpm;
+        let bpm = self.now.session.bpm_at(self.cursor);
         let mut wanted = vec![];
         if let Some(p) = self.sound_patch().filter(|_| open || tab) {
             if open {
@@ -1290,7 +1290,8 @@ pub(in crate::studio) fn unchanged(a: &Session, b: &Session) -> bool {
         name: String::new(),
         ..l.clone()
     };
-    (a.bpm, a.meter, &a.markers, a.quantum) == (b.bpm, b.meter, &b.markers, b.quantum)
+    a.time_same(b)
+        && a.quantum == b.quantum
         && a.cycle == b.cycle
         && (a.master, a.bus_gain, &a.extra_groups) == (b.master, b.bus_gain, &b.extra_groups)
         && (&a.routing, &a.play, &a.launcher) == (&b.routing, &b.play, &b.launcher)

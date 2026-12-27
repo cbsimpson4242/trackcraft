@@ -62,7 +62,7 @@ pub(super) struct Editor {
 /// The device on the page, for the picture beside its settings.
 pub struct NoteDevice<'a> {
     pub device: &'a Device,
-    pub bpm: u32,
+    pub bpm: session::Bpm,
     /// The key of the project at the playhead.
     pub key: Option<session::key::Key>,
     /// The pattern page is open, on these sixteen steps.
@@ -620,7 +620,7 @@ impl Studio {
         };
         Some(NoteDevice {
             device,
-            bpm: self.now.session.section(self.cursor).bpm,
+            bpm: self.now.session.bpm_at(self.cursor),
             key: self.key_here(),
             part,
             lane: self.midi.fx.lane % lanes(Some(device)),
@@ -757,9 +757,9 @@ impl Studio {
         board.tune(s.tonal.at(self.cursor));
         if self.play.is_some() {
             let here = s.section(self.cursor);
-            let passed = (self.cursor - here.frame) as f64 * here.bpm as f64 / 60. / RATE as f64;
-            let beats = here.beats + passed;
-            board.sync((beats * session::notefx::PPQ_TIME as f64) as i64, here.bpm);
+            let beats = here.beat_at(self.cursor as f64);
+            let time = (beats * session::notefx::PPQ_TIME as f64) as i64;
+            board.sync(time, here.bpm_at(self.cursor));
         }
     }
     /// The parameter that control `i` of a page sets.
@@ -1518,7 +1518,7 @@ mod tests {
         a.roll_sync();
         assert_eq!(a.midi.roll.groove, Some(g));
         // The playhead follows the shifted steps.
-        let clock = Clock::new(&a.now.session.tracks[0], BAR).with(Some(g));
+        let clock = Clock::new(&a.now.session.tracks[0], BAR).with(Some(g), &Default::default());
         for tick in (0..BAR).step_by(37) {
             let back = clock.tick(clock.frame(tick as f64));
             assert!((back - tick as f64).abs() < 0.08, "{tick} became {back}");

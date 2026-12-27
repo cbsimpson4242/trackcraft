@@ -82,8 +82,13 @@ impl Studio {
                 format!("Bar {}", a.bar),
                 self.cursor == a.frame,
             ),
-            tool("Section", "Tempo", format!("{} BPM", a.bpm), false),
-            tool("Section", "Meter", format!("{}/4", a.meter), false),
+            tool(
+                "Section",
+                "Tempo",
+                format!("{} BPM", s.points()[s.point_at(self.cursor)].bpm),
+                false,
+            ),
+            tool("Section", "Meter", a.signature(), false),
             tool("Section", "Remove", "Current", false),
             tool("Navigate", "Previous", "‹", false),
             tool("Navigate", "Next", "›", false),
@@ -116,6 +121,20 @@ impl Studio {
             ),
             tool("Key", "From list", "Choose", false),
             tool("Key", "Remove key", "At cursor", false),
+            tool("Tempo", "Type tempo", "Enter", false),
+            tool("Tempo", "Beat unit", format!("1/{}", a.under), false),
+            tool(
+                "Tempo",
+                "To next point",
+                if a.steady() { "Jump" } else { "Ramp" },
+                !a.steady(),
+            ),
+            tool(
+                "Tempo",
+                "Lane",
+                if self.tempo.shown { "Shown" } else { "Hidden" },
+                self.tempo.shown,
+            ),
         ]
     }
     pub(super) fn timeline_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -123,38 +142,16 @@ impl Studio {
         let at = self.cursor;
         let a = s.section(at);
         match k {
-            0..=2 => self.change(|s, _, _| {
-                s.timing(session::Marker {
-                    frame: if k == 0 { at } else { a.frame },
-                    bpm: (a.bpm as i32 + if k == 1 { d } else { 0 }).clamp(30, 300) as u32,
-                    meter: (a.meter as i32 + if k == 2 { d } else { 0 }).clamp(1, 16) as u8,
-                })
-            })?,
-            3 => self.change(|s, _, _| {
-                ensure!(a.frame != 0, "Keep the first section");
-                s.markers.retain(|p| p.frame != a.frame);
-                Ok(())
-            })?,
-            4..=6 => {
-                let frame = match k {
-                    4 => s
-                        .markers
-                        .iter()
-                        .rev()
-                        .find(|m| m.frame < at)
-                        .map_or(0, |m| m.frame),
-                    5 => {
-                        s.markers
-                            .iter()
-                            .find(|m| m.frame > at)
-                            .context("No later section")?
-                            .frame
-                    }
-                    _ => a.frame,
-                };
+            0 => self.section_add()?,
+            1 => self.tempo_nudge(d as f64)?,
+            2 => self.section_step(d, 0)?,
+            3 => self.section_remove()?,
+            4 => self.tempo_step(-1)?,
+            5 => self.tempo_step(1)?,
+            6 => {
                 self.pause()?;
-                self.cursor = frame;
-                self.start = frame.saturating_sub(self.span / 2);
+                self.cursor = a.frame;
+                self.start = a.frame.saturating_sub(self.span / 2);
             }
             7 => self.action(Snap)?,
             8 => self.timeline.slot = (self.timeline.slot as i32 + d).rem_euclid(4) as usize,
@@ -182,6 +179,10 @@ impl Studio {
             18 if d > 0 => self.key_choose()?,
             18 => self.key_change()?,
             19 => self.key_remove()?,
+            20 => self.tempo_ask()?,
+            21 => self.section_step(0, d)?,
+            22 => self.tempo_ramp()?,
+            23 => self.tempo_lane_toggle()?,
             _ => {}
         }
         Ok(())
@@ -229,9 +230,9 @@ mod tests {
         assert!(a.restore_profile(&file).is_err());
         assert_eq!(a.panel.io.rate, 0);
         a.timeline_tool(3, 1)?;
-        assert_eq!(a.now.session.markers.len(), 1);
+        assert_eq!(a.now.session.sections().len(), 2);
         a.action(Undo)?;
-        assert_eq!(a.now.session.markers.len(), 2);
+        assert_eq!(a.now.session.sections().len(), 3);
         Ok(())
     }
 }

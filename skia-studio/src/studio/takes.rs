@@ -323,14 +323,11 @@ impl Studio {
         if fine {
             return (at as i64 + d as i64 * RATE as i64 / 1000).max(0) as u64;
         }
-        let s = self.now.session.section(at);
-        let step = RATE as f64 * 15. / s.bpm as f64;
-        let n = (at - s.frame) as f64 / step;
-        let n = match d > 0 {
-            true => (n + 1e-3).floor() + d as f64,
-            false => (n - 1e-3).ceil() + d as f64,
-        };
-        s.frame + (n * step).round().max(0.) as u64
+        let map = self.now.session.sections();
+        (0..d.unsigned_abs()).fold(at, |at, _| match d > 0 {
+            true => tempo::next_line(&map, at, |_| 0.25),
+            false => tempo::last_line(&map, at.saturating_sub(1), |_| 0.25),
+        })
     }
     pub(super) fn lanes_split(&mut self) -> Result<()> {
         let at = self.comp_cursor();

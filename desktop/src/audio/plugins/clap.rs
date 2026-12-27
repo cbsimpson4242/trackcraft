@@ -1181,7 +1181,7 @@ impl Effect for Clap {
             beats: time(clock.beats()),
             seconds: time(clock.frame as f64 / RATE),
             tempo: clock.bpm,
-            tempo_inc: 0.,
+            tempo_inc: clock.rise,
             loop_start_beats: time(from.0),
             loop_end_beats: time(to.0),
             loop_start_seconds: time(from.1),
@@ -1189,7 +1189,7 @@ impl Effect for Clap {
             bar_start: (clock.bar_start() * fixed) as i64,
             bar_number: clock.first_bar as i32 + clock.bar() as i32,
             numerator: clock.meter.into(),
-            denominator: 4,
+            denominator: clock.under.into(),
         };
         let inputs = buffers(&mut voice.inputs);
         let mut outputs = buffers(&mut voice.outputs);

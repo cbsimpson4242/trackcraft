@@ -8,7 +8,7 @@
 //! this and never has it in it. Sends and buses belong to the mix, and the
 //! monitor goes to the output without them.
 use super::*;
-use session::{Clip, Session, MAX_FRAMES};
+use session::{Bpm, Clip, Session, MAX_FRAMES};
 
 /// Blocks that may wait for the output. More than that is only delay.
 const AHEAD: usize = 4;
@@ -31,6 +31,8 @@ struct Channel {
 }
 enum News {
     Graph(usize, Box<Graph>),
+    /// The song goes on at this tempo.
+    Pace(Bpm),
 }
 pub struct Thru {
     voices: Vec<Voice>,
@@ -42,6 +44,8 @@ pub struct Thru {
     stream: Option<Stream>,
     halt: Arc<AtomicBool>,
     failed: Arc<Stats>,
+    /// The tempo that all of them go at.
+    bpm: Bpm,
     /// Tells its plug-in instances from those of the playback.
     tenant: u64,
 }
@@ -74,6 +78,10 @@ fn alone(s: &Session, track: usize) -> Result<Session> {
         tracks: vec![t],
         bpm: s.bpm,
         meter: s.meter,
+        tempo: session::tempo::Tempo {
+            under: s.tempo.under,
+            ..Default::default()
+        },
         master: s.master,
         ..Session::default()
     })
@@ -151,6 +159,7 @@ impl Thru {
             stream: None,
             halt,
             failed: Default::default(),
+            bpm: s.bpm,
             tenant,
         };
         Ok((thru, speaker))
@@ -172,15 +181,25 @@ impl Thru {
     pub fn heard(&self, voice: usize) -> bool {
         self.gates.get(voice).is_some_and(|g| g.load(Relaxed))
     }
+    /// Have everything that keeps to beats do so at the tempo where the song
+    /// is. What rings goes on.
+    pub fn pace(&mut self, bpm: Bpm) {
+        if self.bpm != bpm {
+            self.bpm = bpm;
+            let _ = self.changes.send(News::Pace(bpm));
+        }
+    }
     /// Follow changes of the devices and the faders.
     pub fn follow(&mut self, s: &Session) -> Result<()> {
         for (i, v) in self.voices.iter().enumerate() {
             let own = alone(s, v.track)?;
             let old = &self.known[i];
             let same = own.tracks[0].lane == old.tracks[0].lane
-                && (own.bpm, own.meter, own.master) == (old.bpm, old.meter, old.master);
+                && own.time_same(old)
+                && own.master == old.master;
             if !same {
                 let _ = self.changes.send(News::Graph(i, graph(&own, self.tenant)?));
+                let _ = self.changes.send(News::Pace(self.bpm));
                 self.known[i] = own;
             }
         }
@@ -219,8 +238,11 @@ fn run(
     let mut out = [[0f32; 2]; BLOCK];
     let full = tx.buffer().capacity();
     while !halt.load(Relaxed) && !tx.is_abandoned() {
-        for News::Graph(i, new) in news.try_iter() {
-            all[i].graph = new;
+        for news in news.try_iter() {
+            match news {
+                News::Graph(i, new) => all[i].graph = new,
+                News::Pace(bpm) => all.iter_mut().for_each(|c| c.graph.pace(bpm)),
+            }
         }
         if !drain.take(BLOCK, &mut heard) {
             if drain.rx.is_abandoned() {

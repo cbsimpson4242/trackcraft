@@ -29,12 +29,15 @@ use super::{
 use crate::session::{
     launcher::{Lap, Motion},
     notefx::{self, Dial as NoteDial, Moving, What as Moves},
-    Clip, Fx, Instrument, Lane, Section, Session, MAX_FRAMES, RATE,
+    tempo, Clip, Fx, Instrument, Lane, Section, Session, MAX_FRAMES, RATE,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc};
 use trackcraft_native::dsp::{lowpass, Effect};
+
+#[path = "automation/tempo.rs"]
+pub mod song;
 
 /// Most curves one track or bus can hold.
 pub const MAX_CURVES: usize = 4096;
@@ -199,7 +202,7 @@ pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
 pub enum Owner {
     /// By position.
     Track(usize),
-    /// By identifier.
+    /// By identifier. The project itself is `PROJECT`.
     Bus(u16),
     /// A clip of a track, both by position. Its curves act on the track's
     /// parameters ahead of the fader, for as long as the clip plays, and take
@@ -349,6 +352,8 @@ pub enum Param {
     Voice(Place),
     /// A knob of the project, by number.
     Global(u8),
+    /// Tempo of the project. The points of its curve are those of the map.
+    Tempo,
 }
 impl Param {
     /// Belongs to the mixer strip, after a bounce's tap.
@@ -400,6 +405,7 @@ enum Unit {
     Cents,
     Number,
     Whole,
+    Tempo,
     /// Whatever the plug-in calls it: its instance and parameter.
     Hosted(u64, u32),
 }
@@ -522,6 +528,7 @@ impl Scale {
             Unit::Cents => format!("{:+.0} ct", v),
             Unit::Number => format!("{v:.3}"),
             Unit::Whole => format!("{v:.0}"),
+            Unit::Tempo => format!("{v:.2} BPM"),
             Unit::Hosted(uid, id) => match plugins::live::text(uid, id, v) {
                 Some(text) => text,
                 None if r.steps == 1 => if norm >= 0.5 { "On" } else { "Off" }.into(),
@@ -1016,7 +1023,9 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
     let l = match owner {
         Owner::Track(i) | Owner::Clip(i, _) => &s.tracks.get(i)?.lane,
         Owner::PROJECT => {
-            let Param::Global(k) = param else { return None };
+            let Param::Global(k) = param else {
+                return (*param == Param::Tempo).then(song::info);
+            };
             let known = (*k as usize) < modulation::kinds::KNOBS;
             return known.then(|| of("Project", &s.globals.name(*k as usize), PART))?;
         }
@@ -1043,6 +1052,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
         }
     };
     match param {
+        Param::Tempo => None,
         Param::Gain => of("Envelope", "Gain", FADER),
         Param::Pan => of("Envelope", "Pan", SIDES),
         Param::Volume => of("Mixer", "Volume", FADER),
@@ -1246,7 +1256,10 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
         }
     }
     match owner {
-        Owner::PROJECT => out.extend((0..modulation::kinds::KNOBS as u8).map(Param::Global)),
+        Owner::PROJECT => {
+            out.push(Param::Tempo);
+            out.extend((0..modulation::kinds::KNOBS as u8).map(Param::Global));
+        }
         Owner::Bus(id) => {
             let Some(b) = s.routing.bus(id) else {
                 return out;
@@ -1370,6 +1383,9 @@ pub(super) fn response_mut(d: &mut routing::Dynamics, r: Response) -> &mut f32 {
 /// Where the control itself stands, 0 to 1, whatever its curve does.
 pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
     let scale = info(s, owner, param)?.scale;
+    if *param == Param::Tempo {
+        return Some(song::read(s));
+    }
     if let Param::Modulator { .. } | Param::Route { .. } = param {
         let plain = modulation::value(modulation::all(s, owner)?, param)?;
         return Some(scale.norm(*plain as f64));
@@ -1472,7 +1488,8 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                 Param::Control(cc) => external(l, *cc)?.1.into(),
                 Param::Voice(Place::Gain) => 1.,
                 Param::Voice(_) => 0.,
-                Param::Modulator { .. } | Param::Route { .. } | Param::Global(_) => return None,
+                Param::Modulator { .. } | Param::Route { .. } => return None,
+                Param::Global(_) | Param::Tempo => return None,
             }
         }
     };
@@ -1579,7 +1596,8 @@ fn bus_slot<'a>(b: &'a mut routing::Bus, param: &Param) -> Option<Slot<'a>> {
 }
 fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
     Some(match param {
-        Param::Gain | Param::Pan | Param::Voice(_) | Param::Global(_) => return None,
+        Param::Gain | Param::Pan | Param::Voice(_) => return None,
+        Param::Global(_) | Param::Tempo => return None,
         Param::Modulator { .. } | Param::Route { .. } => {
             return modulation::value_mut(&mut l.modulation, param).map(Slot::Single);
         }
@@ -1709,6 +1727,9 @@ pub fn write(s: &mut Session, owner: Owner, param: &Param, norm: f32) -> Result<
         .context("This parameter no longer exists")?
         .scale;
     ensure!(norm.is_finite(), "Parameters must be finite");
+    if *param == Param::Tempo {
+        return song::write(s, norm);
+    }
     settle(s, owner, param);
     let slot = match owner {
         Owner::Track(i) | Owner::Clip(i, _) => lane_slot(&mut s.tracks[i].lane, param),
@@ -1971,6 +1992,9 @@ pub fn points(s: &Session, owner: Owner, param: &Param) -> Option<Vec<Point>> {
         }
         return Some(out);
     }
+    if (owner, param) == (Owner::PROJECT, &Param::Tempo) {
+        return Some(song::points(s));
+    }
     if let Some(c) = curves(s, owner).iter().find(|c| c.param == *param) {
         return Some(c.points.clone());
     }
@@ -1981,6 +2005,9 @@ pub fn points(s: &Session, owner: Owner, param: &Param) -> Option<Vec<Point>> {
 }
 /// Store a curve, adding it if needed.
 pub fn store(s: &mut Session, owner: Owner, param: &Param, mut points: Vec<Point>) -> Result<()> {
+    if (owner, param) == (Owner::PROJECT, &Param::Tempo) {
+        return song::store(s, &points);
+    }
     if let Owner::Clip(i, j) = owner {
         ensure!(!param.strip(), "The mixer's curves belong to the track");
         let clip = s.tracks.get(i).and_then(|t| t.lane.clips.get(j));
@@ -2087,8 +2114,13 @@ fn store_older(l: &mut Lane, param: &Param, points: &[Point]) -> bool {
     l.stepped = stepped;
     true
 }
-/// Drop a curve. The envelopes stay, but empty.
+/// Drop a curve. The envelopes stay, but empty, and the tempo stays the first
+/// one.
 pub fn remove(s: &mut Session, owner: Owner, param: &Param) {
+    if (owner, param) == (Owner::PROJECT, &Param::Tempo) {
+        let _ = song::store(s, &[]);
+        return;
+    }
     if let Some(list) = curves_mut(s, owner) {
         list.retain(|c| c.param != *param);
     }
@@ -3158,6 +3190,7 @@ impl Envelope {
         if self.gain.still() && self.pan.still() && !modulated {
             return;
         }
+        let plain = section.steady() && section.exact == section.frame as f64;
         for (i, pair) in dst.chunks_exact_mut(2).enumerate() {
             let frame = start + i as u64;
             let mut gain = self.gain.within(frame, 0., 2.);
@@ -3165,7 +3198,10 @@ impl Envelope {
             if modulated {
                 // Absolute phase keeps seeks and loop wraps locked to the song.
                 let here = frame as f64 - (section.frame + self.lag) as f64;
-                let beats = section.beats + here * section.bpm as f64 / (60. * RATE as f64);
+                let beats = match plain {
+                    true => section.beats + here * section.bpm.f64() / (60. * RATE as f64),
+                    false => section.beat_at(frame as f64 - self.lag as f64),
+                };
                 let wave = (beats * self.radians_per_beat).sin() as f32;
                 gain *= 1. - self.tremolo.at(frame) * (1. - wave) * 0.5;
                 pan = (pan + self.sweep.at(frame) * wave).clamp(-1., 1.);
@@ -3175,6 +3211,11 @@ impl Envelope {
         }
     }
 }
+
+/// Beats, feedback and mix of a delay without settings.
+const QUICK: [f64; 3] = [0.75, 0.32, 0.24];
+/// Seconds that the longest of the older delays takes at the slowest tempo.
+const DELAY: u32 = 6;
 
 /// Values that move in a straight line across each tick.
 struct Ramp<const N: usize> {
@@ -3211,8 +3252,9 @@ struct Insert {
     ramp: Ramp<5>,
     /// Where the delay time is heading, in frames.
     goal: f64,
-    /// Seconds per beat.
+    /// Seconds per beat, and where they follow a tempo that changes.
     beat: f64,
+    map: Option<Arc<[Section]>>,
     next: Option<u64>,
 }
 impl Insert {
@@ -3230,13 +3272,17 @@ impl Insert {
             }
             Effect::Drive { .. } => [10f64.powf(v[0] / 20.), 0., 0., 0., 0.],
             Effect::Delay { .. } => {
-                self.goal = ((v[0] * self.beat).min(4.) * RATE as f64).max(128.);
+                if let Some(map) = &self.map {
+                    self.beat = 60. / tempo::at(map, frame).speed(frame as f64);
+                }
+                self.goal = ((v[0] * self.beat).min(DELAY as f64) * RATE as f64).max(128.);
                 [v[1], v[2], 0., 0., 0.]
             }
         }
     }
     fn run(&mut self, dst: &mut [f32], start: u64) {
-        if self.knobs.iter().all(Line::still) {
+        let still = self.map.is_none() || !matches!(self.effect, Effect::Delay { .. });
+        if still && self.knobs.iter().all(Line::still) {
             self.effect.process(dst, 2);
             self.next = Some(start + dst.len() as u64 / 2);
             return;
@@ -3287,20 +3333,29 @@ impl Inserts {
     pub fn new(
         lane: &Lane,
         effects: impl FnOnce() -> Vec<(u16, Fx, Effect)>,
-        bpm: u32,
+        map: &[Section],
         lines: &mut Vec<Line>,
     ) -> Option<Self> {
         let mut mine = take(lines, |p| matches!(p, Param::Insert { .. }));
-        if mine.is_empty() {
+        // The mixer keeps every delay at one tempo.
+        let steady = map.iter().all(|s| s.steady() && s.bpm == map[0].bpm);
+        let beat = 60. / map[0].bpm.f64();
+        let map: Option<Arc<[Section]>> = (!steady).then(|| map.into());
+        let delays = lane.chain.iter().any(|d| d.enabled && d.fx == Fx::Delay);
+        let delays = delays || lane.fx == Fx::Delay;
+        if mine.is_empty() && !(delays && map.is_some()) {
             return None;
         }
         let list = effects().into_iter().map(|(id, fx, mut effect)| {
             let knobs = [Knob::Amount, Knob::Feedback, Knob::Mix];
             let scales = knobs.map(|k| knob_scale(fx, k).map(|x| x.1));
             let d = device(lane, id).filter(|_| id != 0).map(|i| &lane.chain[i]);
-            let plain = d.map_or([lane.cutoff, 0., 0.], |d| {
-                [d.amount, d.feedback / 100., d.mix / 100.]
-            });
+            let quick = match fx {
+                // The quick one has no settings, only those it is made with.
+                Fx::Delay if map.is_some() => QUICK,
+                _ => [lane.cutoff, 0., 0.],
+            };
+            let plain = d.map_or(quick, |d| [d.amount, d.feedback / 100., d.mix / 100.]);
             let knobs = std::array::from_fn(|k| {
                 let param = Param::Insert {
                     device: id,
@@ -3311,7 +3366,7 @@ impl Inserts {
             });
             if let Effect::Delay { buf, .. } = &mut effect {
                 // Room for any time a curve may ask for, now or later.
-                buf.fill(vec![0.; RATE as usize * 4 + 4]);
+                buf.fill(vec![0.; RATE as usize * DELAY as usize + 4]);
             }
             Insert {
                 effect,
@@ -3319,7 +3374,8 @@ impl Inserts {
                 scales,
                 ramp: Ramp::new([0.; 5]),
                 goal: 0.,
-                beat: 60. / bpm as f64,
+                beat,
+                map: map.clone(),
                 next: None,
             }
         });

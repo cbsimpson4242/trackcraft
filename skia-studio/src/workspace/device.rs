@@ -611,7 +611,7 @@ fn echoes(
     labels: bool,
 ) {
     // Lines on the beats of the tempo at the cursor.
-    let beat = 60_000. / v.session.section(v.cursor).bpm as f32;
+    let beat = 60_000. / v.session.bpm_at(v.cursor).f32();
     let every = [0.25, 0.5, 1., 2., 4., 8., 16., 32.]
         .into_iter()
         .find(|b| span / (beat * b) <= (p.r - p.l) / 34.)

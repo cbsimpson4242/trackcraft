@@ -157,7 +157,7 @@ fn devices_beside_a_plugin_sound_as_before() -> Result<()> {
     let mut s = song(2, 30_000)?;
     s.timing(session::Marker {
         frame: 12_345,
-        bpm: 97,
+        bpm: 97.into(),
         meter: 3,
     })?;
     for preset in 0..4 {
@@ -696,7 +696,7 @@ fn plugins_know_where_the_song_is() -> Result<()> {
     let mut s = song(1, 250_000)?;
     s.timing(session::Marker {
         frame: 96_000,
-        bpm: 90,
+        bpm: 90.into(),
         meter: 3,
     })?;
     let seat = put(&mut s, track(0), &studio("place"))?;

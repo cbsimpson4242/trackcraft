@@ -14,6 +14,7 @@ use super::{
     automation::{follow, Line as Curve, Param, Visit, TICK as GRID},
     modulation::{rush, Ear},
 };
+use crate::session::{Bpm, Section};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -640,10 +641,10 @@ impl Clock {
             Clock::Beats(v) => (0.0625..=64.).contains(&v),
         }
     }
-    fn cycles_per_frame(self, bpm: u32) -> f64 {
+    fn cycles_per_frame(self, bpm: Bpm) -> f64 {
         match self {
             Clock::Hz(v) => v as f64 / RATE as f64,
-            Clock::Beats(v) => bpm as f64 / (60. * RATE as f64 * v as f64),
+            Clock::Beats(v) => bpm.f64() / (60. * RATE as f64 * v as f64),
         }
     }
 }
@@ -1847,9 +1848,16 @@ struct Piece {
     /// Frames that had come in before it, and the timeline frame it began on.
     pos: u64,
     frame: u64,
-    /// Beat-aligned frame offset of its tempo section.
-    origin: f64,
-    bpm: u32,
+    section: Section,
+}
+impl Piece {
+    /// The tempo at a frame of it, and how many frames come before the first at
+    /// that tempo.
+    fn pace(&self, frame: u64) -> (f64, Bpm) {
+        let s = self.section.here(frame);
+        let origin = s.beats * 60. * 48000. / s.bpm.f64() - s.frame as f64;
+        (origin, s.bpm)
+    }
 }
 /// What came in lately. A module behind a latency still works on the end of a
 /// loop, or of a tempo, when the next one has begun.
@@ -1857,32 +1865,33 @@ struct Past {
     pieces: [Piece; 8],
     count: usize,
     /// The section that comes in now, and whether a piece of it has begun.
-    origin: f64,
-    bpm: u32,
+    section: Section,
     begun: bool,
     pos: u64,
 }
 impl Past {
-    fn new(bpm: u32) -> Self {
+    fn new(bpm: Bpm) -> Self {
+        let section = Section {
+            bpm,
+            to: bpm,
+            ..Section::default()
+        };
         let piece = Piece {
             pos: 0,
             frame: 0,
-            origin: 0.,
-            bpm,
+            section,
         };
         Self {
             pieces: [piece; 8],
             count: 0,
-            origin: 0.,
-            bpm,
+            section,
             begun: false,
             pos: 0,
         }
     }
     fn section(&mut self, s: crate::session::Section) {
-        let origin = s.beats * 60. * 48000. / s.bpm as f64 - s.frame as f64;
-        self.begun &= (origin, s.bpm) == (self.origin, self.bpm);
-        (self.origin, self.bpm) = (origin, s.bpm);
+        self.begun &= s == self.section;
+        self.section = s;
     }
     /// Go on at timeline frame `at`.
     fn open(&mut self, at: u64, jumped: bool) {
@@ -1893,8 +1902,7 @@ impl Past {
         self.pieces[self.count % 8] = Piece {
             pos: self.pos,
             frame: at,
-            origin: self.origin,
-            bpm: self.bpm,
+            section: self.section,
         };
         self.count += 1;
     }
@@ -1961,8 +1969,9 @@ pub struct Rack {
     failed: Option<Box<anyhow::Error>>,
 }
 impl Rack {
-    pub fn new(patch: &Patch, bpm: u32) -> Result<Self> {
-        ensure!(patch.valid() && bpm > 0, "Invalid sound patch");
+    pub fn new(patch: &Patch, bpm: impl Into<Bpm>) -> Result<Self> {
+        let bpm = bpm.into();
+        ensure!(patch.valid() && bpm.micros() > 0, "Invalid sound patch");
         let (hosted, known) = hosted::Desk::open(patch)?;
         let patch = known.as_ref().unwrap_or(patch);
         let active = patch.enabled && !patch.is_empty();
@@ -2078,7 +2087,8 @@ impl Rack {
     /// Everything a module `lag` frames behind the input needs to know.
     fn tick(&self, lag: usize, snap: bool, jumped: bool) -> Tick {
         let (frame, piece) = self.past.back(self.late + self.held.frames() + lag);
-        let mut sources = self.sources(frame, piece);
+        let (origin, bpm) = piece.pace(frame);
+        let mut sources = self.sources(frame, origin, bpm);
         if lag > 0 {
             let past = self.ticks.wrapping_sub(lag / TICK) & (self.trail.len() - 1);
             let (envelope, macros) = self.trail[past];
@@ -2088,20 +2098,20 @@ impl Rack {
         Tick {
             sources,
             frame,
-            origin: piece.origin,
-            bpm: piece.bpm as f64,
+            origin,
+            bpm: bpm.f64(),
             snap,
             jumped,
         }
     }
-    fn sources(&self, frame: u64, piece: &Piece) -> [f32; 8] {
+    fn sources(&self, frame: u64, start: f64, bpm: Bpm) -> [f32; 8] {
         let cycles = |c: Clock| {
             let origin = if matches!(c, Clock::Beats(_)) {
-                piece.origin
+                start
             } else {
                 0.
             };
-            (frame as f64 + origin) * c.cycles_per_frame(piece.bpm)
+            (frame as f64 + origin) * c.cycles_per_frame(bpm)
         };
         let lfo = |l: &Lfo| l.shape.at(cycles(l.clock) + l.phase as f64);
         let [a, b, c, d] = self.macros;

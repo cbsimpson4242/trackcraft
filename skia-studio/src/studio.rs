@@ -2,7 +2,7 @@
 use crate::{
     audio::{self, Playback},
     bridge::{Action, Action::*, Hit, Tab, View},
-    session::{self, Device, Fx, Session, Voice, MAX_FRAMES, RATE},
+    session::{self, tempo, Bpm, Device, Fx, Section, Session, Voice, MAX_FRAMES, RATE},
 };
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -33,6 +33,9 @@ mod engine;
 pub mod entry;
 #[path = "studio/envelope.rs"]
 pub mod envelope;
+#[cfg(test)]
+#[path = "studio/follow_tests.rs"]
+pub mod follow_tests;
 #[path = "studio/history.rs"]
 mod history;
 #[path = "studio/hosted.rs"]
@@ -70,6 +73,8 @@ pub mod mixer;
 mod modular;
 #[path = "studio/modulation.rs"]
 pub mod modulation;
+#[path = "studio/tempo.rs"]
+pub mod pace;
 #[cfg(test)]
 #[path = "studio/pages_tests.rs"]
 mod pages_tests;
@@ -245,6 +250,7 @@ pub struct Studio {
     tape: record::Tape,
     midi: midi::MidiState,
     timeline: timeline::Settings,
+    tempo: pace::Lane,
     sync: sync::Sync,
     sound: sound::Editor,
     hosted: hosted::Rack,
@@ -363,6 +369,7 @@ impl Studio {
             tape: Default::default(),
             midi: Default::default(),
             timeline: Default::default(),
+            tempo: Default::default(),
             sync: Default::default(),
             sound: Default::default(),
             hosted: Default::default(),
@@ -428,6 +435,7 @@ impl Studio {
             sheet: self.sheet(),
             live: &self.live,
             auto: self.curve_page(),
+            tempo: self.tempo_lane(),
             device: &self.viewer,
             patch: &self.patch,
             roll: &self.midi.roll,
@@ -641,6 +649,7 @@ impl Studio {
         }
         if self.play.is_some() {
             self.pause()?;
+            self.time_resume();
             self.start_playing()?
         }
         Ok(())
@@ -705,11 +714,7 @@ impl Studio {
         if !self.snap {
             return x.round() as u64;
         }
-        let segment = self.now.session.section(x as u64);
-        let step = RATE as f64 * 15. / segment.bpm as f64;
-        let grid =
-            segment.frame + (((x - segment.frame as f64) / step).round() * step).round() as u64;
-        grid.min(segment.end).min(MAX_FRAMES)
+        self.now.session.grid_line(x, 0.25).min(MAX_FRAMES)
     }
     fn ruler(&self) -> Option<Hit> {
         self.hits.iter().find(|h| h.action == Seek).copied()
@@ -804,6 +809,7 @@ impl Studio {
                 Clip(i, j) if self.clip_twice(i, j)? => return Ok(()),
                 Select(i) if self.track_twice(i)? => return Ok(()),
                 Action::Project(part) => return self.tab_press(part, x),
+                Action::Tempo(part) => return self.tempo_press(part, hit, x, y),
                 Action::Inspect(part) => return self.inspect_press(part, x, y),
                 Strip(part) => return self.mixer_press(part, hit, x, y),
                 Action::Arrange(part) => {
@@ -912,6 +918,9 @@ impl Studio {
             Err(e) => self.status = format!("{e:#}"),
         }
         self.hover = self.hit(x, y).map(|h| h.action);
+        if self.tempo_motion(y) {
+            return;
+        }
         let Some(d) = &self.drag else {
             self.roll_hover(x, y);
             self.wave_hover(x);
@@ -931,7 +940,7 @@ impl Studio {
             return;
         }
         let a = d.hit.action;
-        if a == Curve {
+        if a == Curve || a == Action::Tempo(pace::Part::Graph) {
             self.curve_motion(x, y);
             return;
         }
@@ -954,7 +963,7 @@ impl Studio {
                 let t = &base.tracks[i];
                 let c = &t.lane.clips[j];
                 let mut out = c.clone();
-                let (min, max) = c.elastic_bounds().unwrap_or((0, t.source_frames()));
+                let (min, max) = c.elastic_bounds().unwrap_or((0, t.room(c)));
                 match a {
                     Left(..) => {
                         let start = self
@@ -1038,7 +1047,10 @@ impl Studio {
             if matches!(a, Wave(_)) {
                 return self.wave_release(d);
             }
-            if a == Curve {
+            if a == Action::Tempo(pace::Part::Speed) {
+                return self.tempo_release(d);
+            }
+            if a == Curve || a == Action::Tempo(pace::Part::Graph) {
                 self.curve_release(d);
                 return Ok(());
             }
