@@ -42,6 +42,7 @@ pub mod presets;
 mod rotary;
 mod space;
 pub mod spectral;
+mod stored;
 pub mod tap;
 pub mod tones;
 pub mod tools;
@@ -115,6 +116,9 @@ pub struct Spec {
     /// Decides how the device is built: its latency, tables or band count.
     /// Changing it prepares the sound again. Modulation leaves it alone.
     pub fixed: bool,
+    /// Came after the first build of its device; see `stored.rs`. Those stand
+    /// at the end of the table.
+    pub later: bool,
 }
 pub(super) const fn lin(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Spec {
     Spec {
@@ -125,6 +129,7 @@ pub(super) const fn lin(name: &'static str, min: f32, max: f32, default: f32, un
         unit,
         log: false,
         fixed: false,
+        later: false,
     }
 }
 pub(super) const fn log(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Spec {
@@ -136,6 +141,7 @@ pub(super) const fn log(name: &'static str, min: f32, max: f32, default: f32, un
         unit,
         log: true,
         fixed: false,
+        later: false,
     }
 }
 pub(super) const fn pick(
@@ -155,6 +161,12 @@ impl Spec {
     pub(super) const fn fixed(self) -> Self {
         Spec {
             fixed: true,
+            ..self
+        }
+    }
+    pub(super) const fn later(self) -> Self {
+        Spec {
+            later: true,
             ..self
         }
     }
@@ -187,7 +199,7 @@ impl Spec {
         }
     }
     /// Values between two settings mean nothing.
-    fn stepped(&self) -> bool {
+    pub fn stepped(&self) -> bool {
         matches!(self.unit, Unit::Choice(_) | Unit::Jack)
     }
     /// As `value`, on one of the named settings where there are some.
@@ -601,26 +613,21 @@ impl Routing {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(from = "stored::Stored")]
 pub struct Module {
     /// Stable modulation address, unique within the patch.
     pub id: u16,
     pub on: bool,
     pub kind: Kind,
     pub params: Vec<f32>,
-    #[serde(default)]
     pub routing: Routing,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chains: Vec<Vec<Module>>,
     /// A recording of a space, for the convolver. Stored with the sound.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub impulse: Option<impulse::Impulse>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hosted: Option<Box<super::plugins::Plugin>>,
     /// Where a hardware instrument gets its notes. None is a port of the
     /// program's own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<String>,
 }
 impl Module {

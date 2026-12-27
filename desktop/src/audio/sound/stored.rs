@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! How a module is written to files. Settings and chains that a kind got after
+//! its first build stand at the end of its lists, and are left out as long as
+//! nothing was done with them. So a project of any earlier build is saved again
+//! as it was, and one of an earlier build opens with what is new at rest.
+use super::*;
+
+impl Kind {
+    /// How many settings the kind had from the start, which all files have.
+    pub fn first(self) -> usize {
+        let specs = self.specs();
+        specs.iter().position(|s| s.later).unwrap_or(specs.len())
+    }
+}
+
+/// What is written, borrowed from the module.
+#[derive(Serialize)]
+struct Written<'a> {
+    id: u16,
+    on: bool,
+    kind: Kind,
+    params: &'a [f32],
+    routing: Routing,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    chains: &'a [Vec<Module>],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    impulse: &'a Option<impulse::Impulse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hosted: &'a Option<Box<crate::audio::plugins::Plugin>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    port: &'a Option<String>,
+}
+impl Serialize for Module {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        let specs = self.kind.specs();
+        let mut count = self.params.len();
+        while count > self.kind.first()
+            && specs.get(count - 1).map(|s| s.default) == Some(self.params[count - 1])
+        {
+            count -= 1;
+        }
+        let mut chains = self.chains.len();
+        while chains > catalog::first_parts(self.kind) && self.chains[chains - 1].is_empty() {
+            if self.kind == Kind::Split {
+                break; // These are all the user's own.
+            }
+            chains -= 1;
+        }
+        Written {
+            id: self.id,
+            on: self.on,
+            kind: self.kind,
+            params: &self.params[..count],
+            routing: self.routing,
+            chains: &self.chains[..chains],
+            impulse: &self.impulse,
+            hosted: &self.hosted,
+            port: &self.port,
+        }
+        .serialize(s)
+    }
+}
+
+/// What is read. Whoever takes it checks the module as before.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Stored {
+    id: u16,
+    on: bool,
+    kind: Kind,
+    params: Vec<f32>,
+    #[serde(default)]
+    routing: Routing,
+    #[serde(default)]
+    chains: Vec<Vec<Module>>,
+    #[serde(default)]
+    impulse: Option<impulse::Impulse>,
+    #[serde(default)]
+    hosted: Option<Box<crate::audio::plugins::Plugin>>,
+    #[serde(default)]
+    port: Option<String>,
+}
+impl From<Stored> for Module {
+    fn from(s: Stored) -> Self {
+        let specs = s.kind.specs();
+        let mut params = s.params;
+        // Fewer than there were from the start are an error, and stay one.
+        if (s.kind.first()..specs.len()).contains(&params.len()) {
+            params.extend(specs[params.len()..].iter().map(|x| x.default));
+        }
+        let (first, all) = (catalog::first_parts(s.kind), s.kind.parts().len());
+        let mut chains = s.chains;
+        if (first..all).contains(&chains.len()) {
+            chains.resize_with(all, Vec::new);
+        }
+        Self {
+            id: s.id,
+            on: s.on,
+            kind: s.kind,
+            params,
+            routing: s.routing,
+            chains,
+            impulse: s.impulse,
+            hosted: s.hosted,
+            port: s.port,
+        }
+    }
+}

@@ -812,7 +812,7 @@ pub fn idle(m: &Module, n: usize) -> bool {
 }
 /// The parameter so many places before the last one.
 fn specs_from_end(m: &Module, back: usize) -> usize {
-    m.params.len() - 1 - back
+    m.kind.first() - 1 - back
 }
 /// The few settings that say most about a module as it is set.
 pub fn telling(m: &Module, count: usize) -> Vec<usize> {

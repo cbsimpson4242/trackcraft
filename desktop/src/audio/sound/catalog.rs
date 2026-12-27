@@ -92,6 +92,14 @@ pub(super) fn parts(kind: Kind) -> &'static [&'static str] {
         _ => &[],
     }
 }
+/// Parts the kind had from the start. Files leave later ones out while there is
+/// nothing in them.
+pub(super) fn first_parts(kind: Kind) -> usize {
+    match kind {
+        Kind::HarmonicSplit | Kind::LoudSplit => 2,
+        kind => parts(kind).len(),
+    }
+}
 /// Frames of delay through the device alone. It must depend on nothing but
 /// fixed parameters, and be whole ticks.
 pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
