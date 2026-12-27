@@ -351,14 +351,15 @@ impl Studio {
             return;
         }
         let id = self.windows.name.clone();
-        let mut all = self.windows_plan();
         let first = built_in(&id);
-        if let Some(b) = first.as_ref().filter(|b| b.len() == 1) {
+        let all = match first.clone().filter(|b| b.len() == 1) {
             // Of one window only its place. What it shows is the project's.
-            let place = all[0].place;
-            all = b.clone();
-            all[0].place = place;
-        }
+            Some(mut b) => {
+                self.windows_each(|w| b[0].place = w.place);
+                b
+            }
+            None => self.windows_plan(),
+        };
         let same = first.is_some_and(|b| b == all);
         self.prefer(|s| {
             s.windows.at.clone_from(&id);
