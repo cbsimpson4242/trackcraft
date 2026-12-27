@@ -75,6 +75,7 @@ pub mod midiout;
 pub mod modular;
 pub mod modulation;
 mod notes;
+mod order;
 mod patching;
 #[allow(dead_code)]
 pub mod performance;

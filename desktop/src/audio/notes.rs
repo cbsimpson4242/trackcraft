@@ -13,6 +13,7 @@
 use super::{
     deck::Ramp,
     instruments::{Act, Host, Program, Shape, LAST},
+    order::settle,
     *,
 };
 use session::{
@@ -98,6 +99,8 @@ pub(super) const CUT: u8 = session::notefx::nest::CUT;
 const CROWD: usize = 2048;
 /// Voices one pass of a built-in instrument may sound at once.
 const VOICES: usize = 512;
+/// How many of them have modulators of their own ready before they are struck.
+const SOLOS: usize = 64;
 /// Stages whose modulators are kept ready.
 const STAGES: usize = 3;
 /// They come and go by their boxes, which are never made anew.
@@ -269,6 +272,9 @@ impl Notes {
                 m.sway(tide.clone());
             }
             live.furnish();
+            if let Some(next) = &mut live.next {
+                next.furnish();
+            }
         }
     }
     /// Add what a built-in instrument plays from `begin` to `finish`.
@@ -505,7 +511,7 @@ impl Notes {
     /// Follow the curves of the notes that are held in this block.
     fn feel(&mut self, end: u64) {
         if self.feels.is_empty() && self.struck.is_empty() {
-            return self.touches.sort_by_key(|t| t.at);
+            return settle(&mut self.touches, &|t| t.at);
         }
         let (base, whole) = (self.base, self.whole);
         for &(at, key, velocity) in &self.events {
@@ -530,7 +536,7 @@ impl Notes {
             f.tell(whole, base, end, &mut self.touches);
         }
         self.struck.clear();
-        self.touches.sort_by_key(|t| t.at);
+        settle(&mut self.touches, &|t| t.at);
     }
 }
 
@@ -684,13 +690,13 @@ impl Stage {
         moving: Option<&Moving>,
         place: i64,
     ) {
-        self.events.sort_by_key(instruments::Event::order);
+        settle(&mut self.events, &instruments::Event::order);
         let mut next = self.events.iter().peekable();
         let mut from = 0;
         while from < out.len() {
             let now = base + from as u64;
             if let Some((at, mut past)) = self.past.take_if(|p| p.0 <= now) {
-                past.sort_by_key(instruments::Event::order);
+                settle(&mut past, &instruments::Event::order);
                 let turn = |p: &mut Program, at: u64| {
                     if let Some(m) = moving {
                         m.turn_at(p, place + at as i64);
@@ -851,7 +857,7 @@ impl Live {
             turned: None,
             next: None,
             loose: None,
-            spares: vec![],
+            spares: Vec::with_capacity(4 * SOLOS),
             guides: vec![],
             owners: [None; 128],
             cues: Vec::with_capacity(256),
@@ -872,6 +878,13 @@ impl Live {
                     break;
                 };
                 self.guides.push(g);
+            }
+        }
+        let older = self.moving.as_ref().and_then(Moving::older);
+        if let Some(older) = older.filter(|_| !self.hosted && self.player.program.is_none()) {
+            self.spares.retain(|s| older.serves(s));
+            while self.spares.len() < SOLOS {
+                self.spares.push(older.solo(Default::default(), None));
             }
         }
     }
@@ -1015,6 +1028,7 @@ impl Live {
                 (self.parts, self.index) = (next.parts, next.index);
                 self.dials = next.dials;
                 (self.turns, self.moving) = (next.turns, next.moving);
+                self.spares = next.spares;
                 self.reach = next.reach;
                 return;
             }
@@ -1462,7 +1476,7 @@ impl Live {
                 }
             }
         }
-        controls.sort_by_key(|c| c.0);
+        settle(controls, &|c| c.0);
     }
     /// Forget voices and passes that are silent from `end` on.
     fn sweep(&mut self, end: u64) {
@@ -1471,7 +1485,7 @@ impl Live {
             let spares = &mut self.spares;
             r.voices.retain_mut(|v| {
                 let on = v.held || (!mute && v.strike.stop > end);
-                if !on {
+                if !on && spares.len() < spares.capacity() {
                     spares.extend(v.solo.take());
                 }
                 on
