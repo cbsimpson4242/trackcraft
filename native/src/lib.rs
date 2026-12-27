@@ -11,6 +11,7 @@ pub mod mixer;
 pub mod project;
 pub mod render;
 pub mod room;
+pub mod server;
 pub mod sinks;
 pub mod transport;
 pub mod util;

@@ -185,3 +185,13 @@ fn time_and_argument_parsing() {
     let a = Args::parse(vec!["--bogus".into()], &[]).unwrap();
     assert!(a.finish().is_err());
 }
+
+#[test]
+fn a_missing_client_library_is_told_and_nothing_else_happens() {
+    let e = crate::jack::first_of(&["libnobody-has-this.so.0\0"]).unwrap_err();
+    assert!(e.to_string().contains("not installed"), "{e}");
+    // With the library there may still be no server. Neither is a crash.
+    if let Ok(calls) = crate::server::Calls::load() {
+        drop(crate::server::Visit::new(calls, "trackcraft-test"));
+    }
+}
