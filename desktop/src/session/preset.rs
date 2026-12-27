@@ -26,11 +26,13 @@ pub mod content;
 mod named;
 pub mod ports;
 pub mod rack;
+mod rig;
 #[cfg(test)]
 mod tests;
 mod wire;
 pub use content::Content;
 pub use rack::{Done, Put, Rack, Voice, Which};
+pub use rig::Site;
 
 /// Without the dot.
 pub const SUFFIX: &str = "tcpreset";

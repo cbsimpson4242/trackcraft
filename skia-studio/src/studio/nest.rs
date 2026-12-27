@@ -72,6 +72,10 @@ struct Turn {
 }
 
 impl Nest {
+    /// What was chosen in the list for this track, once something was.
+    pub(super) fn chosen(&self, track: usize) -> Option<Item> {
+        self.cursor.filter(|_| self.of == track).map(|c| c.1)
+    }
     /// Nothing is held any more.
     pub(super) fn rest(&mut self) {
         (self.held, self.turn, self.focus) = (None, None, false);

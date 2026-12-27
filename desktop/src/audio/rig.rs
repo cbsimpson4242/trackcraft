@@ -204,7 +204,10 @@ fn single(gate: &mut notefx::Device, rig: &Rig, mine: usize, kit: Option<&instru
         l.put(layer::LOW as u16, key);
         l.put(layer::HIGH as u16, key);
     }
-    let Some(kit) = kit else { return };
+    // Another instrument has no pads that choke each other.
+    let Some(kit) = kit.filter(|k| k.kind == instruments::Kind::Drums) else {
+        return;
+    };
     let choke = |i: usize| kit.values()[instruments::pad_place(i, instruments::CHOKING)] as u8;
     let group = choke(pad.into());
     if group > 0 {
@@ -949,4 +952,4 @@ impl Source {
 
 #[cfg(test)]
 #[path = "rig/tests.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;

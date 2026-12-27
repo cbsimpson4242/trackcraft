@@ -360,7 +360,7 @@ fn a_point_mixes_four_corners() -> Result<()> {
 }
 
 /// A sound device with others in every chain that it has.
-fn stuffed(d: &mut dyn FnMut(usize) -> usize, kind: sound::Kind, deep: usize) -> Module {
+pub(crate) fn stuffed(d: &mut dyn FnMut(usize) -> usize, kind: sound::Kind, deep: usize) -> Module {
     let mut m = Module::new(kind);
     let holds: Vec<_> = sound::Kind::ALL
         .into_iter()
@@ -401,7 +401,7 @@ fn stuffed(d: &mut dyn FnMut(usize) -> usize, kind: sound::Kind, deep: usize) ->
     m
 }
 /// The same for note effects.
-fn noted(d: &mut dyn FnMut(usize) -> usize) -> notefx::Device {
+pub(crate) fn noted(d: &mut dyn FnMut(usize) -> usize) -> notefx::Device {
     use notefx::Kind as Note;
     let kinds = [Note::Chord, Note::Echo, Note::Transpose, Note::Arpeggiator];
     let kind = [Note::Group, Note::Layers, Note::Selector][d(3)];
@@ -485,7 +485,7 @@ fn fill(d: &mut dyn FnMut(usize) -> usize, deep: usize, plugins: bool) -> Result
     Ok(l)
 }
 /// A track with a container, of this kind if it matters.
-pub(in crate::audio) fn nest(
+pub(crate) fn nest(
     d: &mut dyn FnMut(usize) -> usize,
     plugins: bool,
     kind: Option<Kind>,

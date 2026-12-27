@@ -57,11 +57,12 @@ impl Module {
             None => self.kind.name().into(),
         }
     }
-    /// Whether it or a device inside of it is a plug-in or a receiver, which
-    /// only work on whole blocks.
+    /// Whether it or a device inside of it is a plug-in, a receiver or
+    /// hardware, which only work on whole blocks.
     pub(super) fn hosts(&self) -> bool {
         self.hosted.is_some()
             || self.kind == Kind::Receiver
+            || crate::audio::io::bay::hardware(self.kind)
             || self.chains.iter().flatten().any(Self::hosts)
     }
 }

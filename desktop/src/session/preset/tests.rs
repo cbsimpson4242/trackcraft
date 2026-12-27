@@ -14,6 +14,9 @@ use crate::audio::{
 };
 use std::f32::consts::TAU;
 
+#[path = "tests/nested.rs"]
+mod nested;
+
 const T: Owner = Owner::Track(0);
 
 /// A number that is always the same for the same place, from 0 to 1.
@@ -144,6 +147,13 @@ fn every_sound_device_comes_back_with_every_setting() {
         if let Some(c) = m.chains.last_mut() {
             let mut inner = Module::new(Dev::ALL[1]);
             (inner.id, inner.on) = (9, false);
+            if kind.layered() {
+                // There is nothing but layers in these.
+                inner = Module {
+                    id: 8,
+                    ..Module::layer(vec![inner])
+                };
+            }
             c.push(inner);
         }
         let mut s = with(tone(0.25));
@@ -159,6 +169,9 @@ fn every_sound_device_comes_back_with_every_setting() {
             a.id = b.id;
             for (x, y) in a.chains.iter_mut().flatten().zip(b.chains.iter().flatten()) {
                 x.id = y.id;
+                for (x, y) in x.chains.iter_mut().flatten().zip(y.chains.iter().flatten()) {
+                    x.id = y.id;
+                }
             }
             assert_eq!(a, *b);
         }
@@ -382,6 +395,11 @@ fn every_note_effect_comes_back_with_every_setting() {
             panic!("{kind:?} is not valid to begin with");
         }
         let new = moved(&s, Which::Notes(0), with(keys()), kind.name());
+        if let Some(at) = notefx::listens_at(&d).filter(|_| kind == notefx::Kind::Receiver) {
+            // The track it takes notes from belongs to its project.
+            let fx = &mut s.tracks[0].lane.sequence.as_mut().unwrap().fx;
+            fx.0[0].put(at as u16, 0);
+        }
         same_settings(&s, &new, kind.name());
         let mut back = new.tracks[0].lane.sequence.as_ref().unwrap().fx.0[0].clone();
         back.id = d.id;

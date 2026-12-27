@@ -256,7 +256,7 @@ impl Patch {
         }
         walk(&mut self.modules);
     }
-    fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
         ensure!(self.len() <= MAX_MODULES, FULL);
         let deepest = self.modules.iter().map(Module::depth).max().unwrap_or(0);
         ensure!(deepest < MAX_DEPTH, DEEP);
@@ -266,7 +266,7 @@ impl Patch {
         }
         ensure!(
             !loops(&self.modules),
-            "A plug-in cannot be in the feedback of an echo, which is shorter than its blocks"
+            "Plug-ins, receivers and hardware work in blocks, which are longer than the feedback of an echo"
         );
         Ok(())
     }

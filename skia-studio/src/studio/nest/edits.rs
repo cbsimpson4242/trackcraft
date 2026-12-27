@@ -165,6 +165,23 @@ fn instrument(kind: Option<instruments::Kind>) -> Lane {
     }
     l
 }
+/// Let the instrument of a chain play this sound with its samples, if there is
+/// one, and forget samples that nothing plays any more.
+fn begin_with(
+    t: &mut Track,
+    way: Way,
+    own: Option<(instruments::Patch, session::bank::Bank)>,
+) -> Result<()> {
+    if let Some((mut patch, bank)) = own {
+        let first = t.bank.len() as u16;
+        patch.renumber(|i| first + i);
+        t.bank.extend(bank);
+        let q = lane(t, way)?.sequence.as_mut();
+        q.context("Only a track with notes has an instrument")?
+            .play_with(patch);
+    }
+    t.compact_bank()
+}
 /// Random choices need a seed that no other track has.
 fn seeded(t: &mut Track, seed: u32) {
     if let Some(q) = t.lane.sequence.as_mut().filter(|q| q.seed == 0) {
@@ -404,56 +421,61 @@ impl Studio {
         let label = format!("{word} {}", title(new));
         let seed = self.fresh_seed();
         let pad = self.midi.inst.pad;
+        // It begins with what the user has saved as its default.
         match new {
-            New::Module(kind) => self.nest_change(&label, |t, _| {
-                let l = lane(t, way)?;
-                let (home, mut spot) = module_spot(l, way, item, to)?;
-                let mut on = true;
-                if let (Where::Instead, Item::Module(id)) = (to, item) {
-                    let i = l.sound.index_of(id).context(GONE)?;
-                    let old = l.sound.module(i).context(GONE)?;
-                    ensure!(
-                        old.kind != sound::Kind::Layer,
-                        "Replace the devices in this layer, or its container"
-                    );
-                    on = old.on;
-                    spot = l.sound.spot(i).context(GONE)?;
-                    l.sound.remove(i);
-                }
-                let l = lane(t, home)?;
-                l.sound.enabled |= l.sound.is_empty();
-                let m = Module {
-                    on,
-                    ..Module::new(kind)
-                };
-                let at = l.sound.put(spot, vec![m])?;
-                Ok(Some((home, own_module(l, at)?)))
-            }),
-            New::Notes(kind) => self.nest_change(&label, |t, _| {
-                with_notes(t)?;
-                auto::settle_notes(lane(t, way)?);
-                let l = lane(t, way)?;
-                let (home, mut berth) = note_berth(l, way, item, to)?;
-                let mut on = true;
-                if let (Where::Instead, Item::Notes(id)) = (to, item) {
-                    let all = fx(l)?;
-                    berth = all.berth(id).context(GONE)?;
-                    let at = all.place(id).context(GONE)?;
-                    let (list, i) = tree::locate(&mut all.0, at).context(GONE)?;
-                    ensure!(
-                        list[i].kind != notefx::Kind::Layer,
-                        "Replace the effects in this layer, or its container"
-                    );
-                    on = list.remove(i).on;
-                }
-                let l = lane(t, home)?;
-                let mut d = notefx::Device::new(kind);
-                d.on = on;
-                // The lane finds an identity that no curve knows.
-                let id = place_note(l, berth, d)?;
-                seeded(t, seed);
-                Ok(Some((home, Item::Notes(id))))
-            }),
+            New::Module(kind) => {
+                let new = self.fresh_module(kind);
+                let new = new.unwrap_or_else(|| Module::new(kind));
+                self.nest_change(&label, |t, _| {
+                    let l = lane(t, way)?;
+                    let (home, mut spot) = module_spot(l, way, item, to)?;
+                    let mut on = true;
+                    if let (Where::Instead, Item::Module(id)) = (to, item) {
+                        let i = l.sound.index_of(id).context(GONE)?;
+                        let old = l.sound.module(i).context(GONE)?;
+                        ensure!(
+                            old.kind != sound::Kind::Layer,
+                            "Replace the devices in this layer, or its container"
+                        );
+                        on = old.on;
+                        spot = l.sound.spot(i).context(GONE)?;
+                        l.sound.remove(i);
+                    }
+                    let l = lane(t, home)?;
+                    l.sound.enabled |= l.sound.is_empty();
+                    let m = Module { on, ..new };
+                    let at = l.sound.put(spot, vec![m])?;
+                    Ok(Some((home, own_module(l, at)?)))
+                })
+            }
+            New::Notes(kind) => {
+                let new = self.fresh_notes(kind);
+                let new = new.unwrap_or_else(|| notefx::Device::new(kind));
+                self.nest_change(&label, |t, _| {
+                    with_notes(t)?;
+                    auto::settle_notes(lane(t, way)?);
+                    let l = lane(t, way)?;
+                    let (home, mut berth) = note_berth(l, way, item, to)?;
+                    let mut on = true;
+                    if let (Where::Instead, Item::Notes(id)) = (to, item) {
+                        let all = fx(l)?;
+                        berth = all.berth(id).context(GONE)?;
+                        let at = all.place(id).context(GONE)?;
+                        let (list, i) = tree::locate(&mut all.0, at).context(GONE)?;
+                        ensure!(
+                            list[i].kind != notefx::Kind::Layer,
+                            "Replace the effects in this layer, or its container"
+                        );
+                        on = list.remove(i).on;
+                    }
+                    let l = lane(t, home)?;
+                    let d = notefx::Device { on, id: 0, ..new };
+                    // The lane finds an identity that no curve knows.
+                    let id = place_note(l, berth, d)?;
+                    seeded(t, seed);
+                    Ok(Some((home, Item::Notes(id))))
+                })
+            }
             New::Rig(kind) => {
                 let home = match item {
                     Item::Cell(id) => way.then(id),
@@ -465,48 +487,56 @@ impl Studio {
                     }
                     let id = t.add_rig(home, kind, pad)?;
                     seeded(t, seed);
-                    let own = if kind.beside() { Item::Cell(id) } else { Item::Rig };
+                    let own = if kind.beside() {
+                        Item::Cell(id)
+                    } else {
+                        Item::Rig
+                    };
                     Ok(Some((home, own)))
                 })
             }
-            New::Instrument(kind) => self.nest_change(&label, |t, _| {
-                with_notes(t)?;
-                if to == Where::Instead || !matches!(item, Item::Rig | Item::Cell(_)) {
-                    ensure!(
-                        to == Where::Instead,
-                        "Choose a container of instruments or one of its layers, or replace this one"
-                    );
-                    let home = match item {
-                        Item::Cell(id) => way.then(id),
-                        _ => way,
-                    };
-                    let l = lane(t, home)?;
-                    ensure!(
-                        l.rigged().is_none(),
-                        "Unwrap or remove this container first, or choose one of its layers"
-                    );
-                    if l.instrument().is_some() {
-                        l.plugin = None;
-                        l.bypass = false;
-                    }
-                    let q = l.sequence.as_mut().context("Only a track with notes has an instrument")?;
-                    match kind {
-                        Some(k) => q.play_with(fresh(k)),
-                        None => {
-                            q.patch = None;
-                            q.instrument = session::sequence::Instrument::Synth;
+            New::Instrument(kind) => {
+                let own = kind.and_then(|k| self.fresh_voice(k));
+                self.nest_change(&label, |t, _| {
+                    with_notes(t)?;
+                    if to == Where::Instead || !matches!(item, Item::Rig | Item::Cell(_)) {
+                        ensure!(
+                            to == Where::Instead,
+                            "Choose a container of instruments or one of its layers, or replace this one"
+                        );
+                        let home = match item {
+                            Item::Cell(id) => way.then(id),
+                            _ => way,
+                        };
+                        let l = lane(t, home)?;
+                        ensure!(
+                            l.rigged().is_none(),
+                            "Unwrap or remove this container first, or choose one of its layers"
+                        );
+                        if l.instrument().is_some() {
+                            l.plugin = None;
+                            l.bypass = false;
                         }
+                        let q = l.sequence.as_mut().context("Only a track with notes has an instrument")?;
+                        match kind {
+                            Some(k) => q.play_with(fresh(k)),
+                            None => {
+                                q.patch = None;
+                                q.instrument = session::sequence::Instrument::Synth;
+                            }
+                        }
+                        begin_with(t, home, own)?;
+                        return Ok(Some((home, Item::Instrument)));
                     }
-                    t.compact_bank()?;
-                    return Ok(Some((home, Item::Instrument)));
-                }
-                let (home, after) = match item {
-                    Item::Cell(id) => (way, Some(id)),
-                    _ => (way, None),
-                };
-                let id = t.add_cell(home, after, instrument(kind))?;
-                Ok(Some((home, Item::Cell(id))))
-            }),
+                    let (home, after) = match item {
+                        Item::Cell(id) => (way, Some(id)),
+                        _ => (way, None),
+                    };
+                    let id = t.add_cell(home, after, instrument(kind))?;
+                    begin_with(t, home.then(id), own)?;
+                    Ok(Some((home, Item::Cell(id))))
+                })
+            }
             New::Layer => self.nest_layer(&label),
             New::Plugin => self.add_plugin_at(way, item, to),
         }
@@ -611,7 +641,7 @@ impl Studio {
             }
         })
     }
-    pub(super) fn lane_at(&self, way: Way) -> Result<&Lane> {
+    pub(in crate::studio) fn lane_at(&self, way: Way) -> Result<&Lane> {
         let t = self.now.session.tracks.get(self.now.track);
         t.context(commands::NO_TRACKS)?
             .lane

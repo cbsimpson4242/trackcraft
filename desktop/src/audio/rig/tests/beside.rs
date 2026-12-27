@@ -190,6 +190,21 @@ fn kit(list: &[(u8, u8)], pads: Vec<(u8, Lane)>, set: &[(&str, f32)]) -> Result<
     Ok(s)
 }
 #[test]
+fn chains_of_pads_go_on_beside_an_instrument_that_has_none() -> Result<()> {
+    let list = [(39, 90), (45, 100)];
+    let mut s = kit(&list, vec![(3, layer("Saw", Voice::Saw))], &[])?;
+    let patch = instruments::Patch::new(instruments::Kind::Polysynth);
+    let q = s.tracks[0].lane.sequence.as_mut().unwrap();
+    q.play_with(patch);
+    let got = mix(&s, 60_000)?;
+    s.tracks[0].lane.rig = None;
+    live(&mut s.tracks[0]);
+    let plain = mix(&s, 60_000)?;
+    assert!(got.iter().all(|x| x.is_finite()));
+    assert!(loud(&got) > 0.05 && loud(&plain) > 0.05 && got != plain);
+    Ok(())
+}
+#[test]
 fn a_pad_with_a_chain_plays_that_through_its_own_strip() -> Result<()> {
     let list = [
         (36, 100),

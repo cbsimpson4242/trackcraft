@@ -1154,7 +1154,17 @@ impl Studio {
         ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
         self.show_control(controls::Sheet::Mix, "Mix", "File")?;
         self.hosted.adding = Some((owner, None));
+        self.hosted.within = None;
         self.mix_choose(path)
+    }
+    /// The place among the devices of a track that it is meant for.
+    pub(super) fn plugin_there(&mut self, at: Option<(usize, Way, Item)>) {
+        self.hosted.within = at.map(|(track, way, item)| Within {
+            track,
+            way,
+            item,
+            to: Where::Behind,
+        });
     }
     pub(super) fn plugin_preset_load(&mut self, uid: u64, preset: Preset) -> Result<()> {
         use plugins::presets::From;
