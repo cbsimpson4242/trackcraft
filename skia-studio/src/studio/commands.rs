@@ -67,6 +67,8 @@ pub enum Context {
     Sheet(Sheet),
     // Fixed keys of text fields and lists.
     Text,
+    /// The field for comments, with several lines.
+    Comment,
     /// The list that finds a parameter to automate.
     Chooser,
     /// The lists of modules, patches and clips on the patch canvas.
@@ -93,6 +95,7 @@ impl Context {
             Self::Library => "Library list",
             Self::Sheet(s) => s.name(),
             Self::Text => "Text fields",
+            Self::Comment => "Comment field",
             Self::Chooser => "Parameter list",
             Self::Modules => "Lists on the patch canvas",
             Self::List => "Palette and shortcuts",
@@ -117,14 +120,16 @@ impl Context {
             Self::Assigning => "Assign a modulator first",
             Self::Library => "Open the library first",
             Self::Sheet(_) => "Open its page first",
-            Self::Text | Self::Chooser | Self::Modules | Self::List => "Only while typing",
+            Self::Text | Self::Comment | Self::Chooser | Self::Modules | Self::List => {
+                "Only while typing"
+            }
         }
     }
     /// These keys cannot be changed, so typing and Esc always work.
     pub fn fixed(self) -> bool {
         matches!(
             self,
-            Self::Text | Self::Chooser | Self::Modules | Self::List
+            Self::Text | Self::Comment | Self::Chooser | Self::Modules | Self::List
         )
     }
     /// A key that keeps its meaning elsewhere while this list takes the text:
@@ -178,6 +183,8 @@ pub enum Run {
     /// A control on a tool page, by heading and label. 1 raises, -1 lowers.
     Control(Sheet, &'static str, &'static str, i32),
     Text(&'static str),
+    /// A key of the field for comments.
+    Write(comment::Key),
     List(Step),
 }
 
@@ -308,6 +315,9 @@ fn build(r: &mut Rows) {
     editing(r);
     markers(r);
     tracks(r);
+    ahead::cue(r);
+    ahead::rest(r);
+    ahead::comments(r);
     views(r);
     pages(r);
     controllers(r);
@@ -329,6 +339,7 @@ fn build(r: &mut Rows) {
     library(r);
     page_controls(r);
     fixed(r);
+    ahead::writing(r);
 }
 
 const SHIFT_ALT: u8 = SHIFT | ALT;
@@ -814,6 +825,8 @@ fn arrangement(r: &mut Rows) {
     r.add("arrange.fine-right", &["Ctrl+Shift+Right"], "Move clips slightly later", "Move the selected clips a millisecond later", K(Lanes::NudgeFine(1)));
     r.add("arrange.carry-up", &["Ctrl+Up"], "Move clips to track above", "Move the selected clips up a track, with their audio or notes", K(Lanes::Carry(-1)));
     r.add("arrange.carry-down", &["Ctrl+Down"], "Move clips to track below", "Move the selected clips down a track, with their audio or notes", K(Lanes::Carry(1)));
+    r.add("arrange.rest", &["Shift+M"], "Deactivate clips", "Leave the selected clips out, or bring them back", Run::Call(Studio::clips_turn_here))
+        .when(|a| a.clips_turn_refusal());
     r.add("arrange.mute", &["M"], "Mute clips", "Silence the selected clips, or bring them back", K(Lanes::MuteClips));
     r.add("arrange.name", &["Alt+Enter"], "Rename clips", "Type a name for the selected clips", K(Lanes::Name));
     r.add("arrange.color-next", &["C"], "Next arrangement clip color", "Give the selected clips the next color", K(Lanes::Color(1)));
@@ -881,10 +894,15 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.solo", &["O"], "Solo strip", "Hear only this strip and other solos", K(Desk_::Solo));
     r.add("mixer.solo-only", &["Shift+O"], "Solo strip alone", "Hear only this strip, and clear every other solo", K(Desk_::SoloOnly));
     r.add("mixer.solo-safe", &["P"], "Solo safe strip", "Keep this strip heard whatever else is soloed, as returns often need", K(Desk_::SoloSafe));
+    r.add("mixer.cue", &["C"], "Cue strip", "Hear this strip on the cue. The mix goes on as it is", K(Desk_::Cue));
+    r.add("mixer.side", &["X"], "Next crossfader side", "Put the strip on side A, side B or neither", K(Desk_::Side(1)));
+    r.add("mixer.side-back", &["Shift+X"], "Previous crossfader side", "The same choices the other way", K(Desk_::Side(-1)));
+    r.add("mixer.rest", &["Shift+M"], "Deactivate strip", "Take the strip out of the project's work, or bring it back as it was", K(Desk_::RestStrip));
     r.add("mixer.arm", &["E"], "Arm strip", "Let empty launcher slots of this track record", K(Desk_::Arm));
     r.add("mixer.help", &["H"], "List mixer keys", "List the keys of the mixer, and change them", Run::Call(|a| a.show_keys("Mixer")));
     r.add("mixer.fold", &["F"], "Fold strip", "Hide or show the strips in this folder", K(Desk_::Fold));
     r.add("mixer.bypass", &["B"], "Insert on or off", "Switch the insert with the focus", K(Desk_::Bypass));
+    r.add("mixer.rest-insert", &["Shift+B"], "Deactivate insert", "Take the insert with the focus out of the project's work, or bring it back as it was", K(Desk_::Rest));
     r.add("mixer.open", &["Ctrl+Up"], "Open insert", "Show the page that edits the insert with the focus", K(Desk_::Open));
     r.add("mixer.carry-up", &["Alt+Up"], "Move insert up", "Move the insert ahead of the one before it", K(Desk_::Carry(-1)));
     r.add("mixer.carry-down", &["Alt+Down"], "Move insert down", "Move the insert after the next one", K(Desk_::Carry(1)));
@@ -1088,6 +1106,12 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.name", &["N"], "Name clip or scene", "Type a name for the clip in this slot, or for the scene", G(Clips::Name)).loose(SHIFT);
     r.add("launcher.color-next", &["C"], "Next clip color", "Give the clip or scene its next color", G(Clips::Color(1)));
     r.add("launcher.color-previous", &["Shift+C"], "Previous clip color", "Give the clip or scene the color before", G(Clips::Color(-1)));
+    r.add("launcher.rest", &["M"], "Deactivate slot", "Leave the clip in this slot out, or bring it back", Run::Call(Studio::clips_turn_here))
+        .loose(SHIFT)
+        .when(|a| a.clips_turn_refusal());
+    r.add("launcher.comment", &["Y"], "Comment on slot or scene", "Write about the clip in this slot, or about the scene", Run::Call(Studio::comment_edit))
+        .loose(SHIFT)
+        .when(|a| a.comment_refusal(&a.comment_here()));
     r.add("launcher.arrange", &["P"], "Slot to arrangement", "Write one pass of this slot into the arrangement at the playhead", G(Clips::Arrange)).loose(SHIFT);
     r.add("launcher.pin", &["I"], "Arrangement clip to slot", "Put the selected arrangement clip into this slot", G(Clips::Pin)).loose(SHIFT);
 
@@ -1108,7 +1132,7 @@ type Setting = (
 );
 /// Settings under the grid that have no key of their own.
 #[rustfmt::skip]
-const KNOBS: [Setting; 14] = [
+const KNOBS: [Setting; 21] = [
     ("launcher.set.take", Some("launcher.set.take.lower"), Knob::Which, "Slot take", "Which of the takes in this slot plays"),
     ("launcher.set.length", Some("launcher.set.length.lower"), Knob::Length, "Slot length", "How much of the source this slot holds"),
     ("launcher.set.launch-at", Some("launcher.set.launch-at.lower"), Knob::Quantum, "Slot launch point", "Where a launch of this slot waits for. Default follows the project"),
@@ -1120,6 +1144,13 @@ const KNOBS: [Setting; 14] = [
     ("launcher.set.legato", None, Knob::Legato, "Slot legato on or off", "Go on from the position of the clip it replaces"),
     ("launcher.set.then", Some("launcher.set.then.lower"), Knob::Then, "Slot next action", "What follows after its plays, within neighbouring slots"),
     ("launcher.set.after", Some("launcher.set.after.lower"), Knob::Plays, "Plays before next action", "How often the clip plays before its next action"),
+    ("launcher.set.after-bars", Some("launcher.set.after-bars.lower"), Knob::Bars, "Bars before next action", "Bars until the next action, in place of plays. No bars and beats counts plays"),
+    ("launcher.set.after-beats", Some("launcher.set.after-beats.lower"), Knob::Beats, "Beats before next action", "Beats until the next action, on top of the bars"),
+    ("launcher.set.chance", Some("launcher.set.chance.lower"), Knob::Chance, "Chance of next action", "How often the next action happens. Otherwise the second one does"),
+    ("launcher.set.else", Some("launcher.set.else.lower"), Knob::Second, "Second next action", "What happens when the next action does not"),
+    ("launcher.set.scene-then", Some("launcher.set.scene-then.lower"), Knob::SceneThen, "Scene follow action", "What follows after this scene has played for its bars. Empty scenes are passed over"),
+    ("launcher.set.scene-after", Some("launcher.set.scene-after.lower"), Knob::SceneBars, "Bars before scene follow action", "How many bars this scene plays before what follows"),
+    ("launcher.set.seed", Some("launcher.set.seed.lower"), Knob::Seed, "Order of random actions", "Another number draws another order. The same one always draws the same"),
     ("launcher.set.default", Some("launcher.set.default.lower"), Knob::Global, "Default launch point", "Where launches wait for, unless a clip says otherwise"),
     ("launcher.set.record-for", Some("launcher.set.record-for.lower"), Knob::TakeBars, "Slot recording length", "Length of a recording. An open end stops on the next launch"),
     ("launcher.set.print", None, Knob::Print, "Print performance on stop", "Write the performance into the arrangement when it stops"),
@@ -1638,6 +1669,11 @@ pub struct Desk {
     pub(super) height: f32,
     /// The key that holds down a launcher slot.
     held: Option<sdl2::keyboard::Keycode>,
+    /// A comment being written, and words copied from one.
+    pub comment: Option<comment::Writing>,
+    pub(super) copied: Option<String>,
+    /// They were copied just now, and the shared clipboard has yet to get them.
+    pub(super) lends: bool,
 }
 
 impl Studio {
@@ -1669,6 +1705,7 @@ impl Studio {
             0 if self.shelf.page => Sheet::Project,
             0 if self.engine.open => Sheet::Engine,
             0 if self.prefs.page => Sheet::Settings,
+            0 if self.phones.open => Sheet::Cue,
             0 => Sheet::Session,
             1 if self.tape.page => Sheet::Recording,
             1 => Sheet::Takes,
@@ -1702,6 +1739,9 @@ impl Studio {
     pub fn layers(&self) -> Vec<Context> {
         if self.overlay() {
             return vec![Context::List, Context::Global];
+        }
+        if self.commenting() {
+            return vec![Context::Comment, Context::Global];
         }
         if self.patch_typing() {
             return vec![Context::Modules, Context::Global];
@@ -1750,12 +1790,18 @@ impl Studio {
         match &self.desk.editor {
             _ if self.desk.palette.is_some() => true,
             Some(e) => e.typing(),
-            None => self.entering() || self.library_typing() || self.choosing(),
+            None => {
+                self.commenting() || self.entering() || self.library_typing() || self.choosing()
+            }
         }
     }
     pub fn type_text(&mut self, text: &str) -> Result<()> {
         if self.overlay() {
             self.overlay_text(text);
+            return Ok(());
+        }
+        if self.commenting() {
+            self.comment_type(text);
             return Ok(());
         }
         if self.entering() {
@@ -1854,6 +1900,7 @@ impl Studio {
                 let k = self.show_control(sheet, group, label)?;
                 self.adjust(k, d)
             }
+            Run::Write(k) => self.comment_key(k),
             Run::Text(_) | Run::List(_) => Ok(()),
         }
     }
@@ -2141,6 +2188,7 @@ impl Studio {
             Sheet::Hosted => self.open_plugins()?,
             Sheet::Project => self.open_project_page()?,
             Sheet::Settings => self.open_settings()?,
+            Sheet::Cue => self.open_cue()?,
             Sheet::Recording => self.open_recording()?,
             _ => {
                 self.action(Tab(Page::Tools(sheet.page())))?;
@@ -2289,6 +2337,8 @@ fn action_of(a: Action) -> Option<usize> {
         Strip(M::Mute(_)) => Some(Desk_::Mute),
         Strip(M::Solo(_)) => Some(Desk_::Solo),
         Strip(M::Arm(_)) => Some(Desk_::Arm),
+        Strip(M::Cue(_)) => Some(Desk_::Cue),
+        Strip(M::Side(_)) => Some(Desk_::Side(1)),
         Strip(M::Fold(_)) => Some(Desk_::Fold),
         Strip(M::AddSend(_)) => Some(Desk_::AddSend),
         Strip(M::Insert(..)) => Some(Desk_::Open),
@@ -2398,6 +2448,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
     Some(help)
 }
 
+#[path = "command_cue.rs"]
+mod ahead;
 #[cfg(test)]
 #[path = "command_tests.rs"]
 pub(super) mod tests;

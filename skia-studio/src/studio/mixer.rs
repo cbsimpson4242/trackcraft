@@ -7,7 +7,7 @@ use super::{arrange::On, inspector::Field, *};
 use crate::audio::{
     automation::{self as auto, Owner, Param},
     levels::Loud,
-    routing::{self, Bus, Output, Send, MAX_SENDS},
+    routing::{self, Bus, Master, Output, Send, Side, MAX_SENDS},
 };
 use session::folders::Row;
 
@@ -28,6 +28,12 @@ pub enum Part {
     Mute(u16),
     Solo(u16),
     Arm(u16),
+    Cue(u16),
+    /// Its side of the crossfader.
+    Side(u16),
+    /// Controls of the master, as in `Master::PARAMS`, and the curve.
+    Desk(u8),
+    Law,
     Output(u16),
     Group(u16),
     /// A send by its place, and the row that adds one.
@@ -63,6 +69,8 @@ pub struct Insert {
     pub slot: Slot,
     pub name: String,
     pub on: bool,
+    /// Deactivated, which is more than switched off.
+    pub off: bool,
 }
 #[derive(Clone, Debug)]
 pub struct Strip {
@@ -76,6 +84,11 @@ pub struct Strip {
     pub solo: bool,
     /// Heard whatever else is soloed.
     pub safe: bool,
+    pub cue: bool,
+    pub side: Option<Side>,
+    /// Deactivated.
+    pub off: bool,
+    pub comment: String,
     pub output: String,
     pub group: String,
     /// Bus, name, level, and whether it is taken before the fader.
@@ -130,6 +143,9 @@ pub enum Spot {
     Group,
     Send(usize),
     Insert(usize),
+    /// Of the master.
+    Desk(usize),
+    Law,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -143,6 +159,12 @@ pub enum Key {
     /// This strip alone, and one that solos do not silence.
     SoloOnly,
     SoloSafe,
+    /// On the cue, and the side of the crossfader.
+    Cue,
+    Side(i32),
+    /// Deactivate the strip, or the insert with the focus.
+    RestStrip,
+    Rest,
     Arm,
     Bypass,
     Open,
@@ -209,11 +231,13 @@ fn inserts_of(chain: &[Device], sound: &audio::sound::Patch) -> Vec<Insert> {
         slot: Slot::Module(k),
         name: m.title(),
         on: m.on && sound.enabled,
+        off: m.off,
     });
     let chain = chain.iter().enumerate().map(|(k, d)| Insert {
         slot: Slot::Device(k),
         name: format!("{:?}", d.fx),
         on: d.enabled,
+        off: d.off,
     });
     modules.chain(chain).collect()
 }
@@ -239,6 +263,10 @@ impl Studio {
             mute: b.mute,
             solo: b.solo,
             safe: b.safe,
+            cue: b.cue,
+            side: b.side,
+            off: b.off,
+            comment: b.comment.clone(),
             output: self.output_name(b.output),
             group: String::new(),
             sends: sends(&b.sends),
@@ -257,6 +285,7 @@ impl Studio {
                                 slot: Slot::Patch,
                                 name: "Patch".into(),
                                 on: l_.modular.enabled,
+                                off: l_.rest.patch,
                             },
                         );
                     }
@@ -267,6 +296,7 @@ impl Studio {
                                 slot: Slot::Plugin,
                                 name: p.name(),
                                 on: !l_.bypass,
+                                off: l_.rest.plugin,
                             },
                         );
                     }
@@ -274,6 +304,7 @@ impl Studio {
                         slot: Slot::Player(i),
                         name: p.plugin.name(),
                         on: p.on,
+                        off: p.off,
                     });
                     inserts.splice(0..0, players);
                     strips.push(Strip {
@@ -287,6 +318,10 @@ impl Studio {
                         mute: l_.mute,
                         solo: l_.solo,
                         safe: l_.routing.safe,
+                        cue: l_.routing.cue,
+                        side: l_.routing.side,
+                        off: l_.rest.track,
+                        comment: l_.comment.clone(),
                         output: self.output_name(l_.routing.output),
                         group: match (l_.bus, l_.duck) {
                             (true, _) => format!("Group {}", l_.group as u16 + 1),
@@ -424,14 +459,17 @@ impl Studio {
             .get(n as usize)
             .context("This strip is gone")
     }
-    /// The track or bus of the strip with the focus. The master and folders
-    /// without a bus have nothing that could be moved.
+    /// The track or bus of the strip with the focus. Folders without a bus
+    /// have nothing that could be moved.
     pub(super) fn mixer_owner(&self) -> Option<Owner> {
         if self.mixer.strips.is_empty() {
             // Not put together yet.
             return Some(Owner::Track(self.now.track));
         }
-        match self.mixer.strips.get(self.mixer.at)?.lane {
+        let Some(strip) = self.mixer.strips.get(self.mixer.at) else {
+            return Some(Owner::MASTER);
+        };
+        match strip.lane {
             Lane::Track(i) => Some(Owner::Track(i)),
             Lane::Folder(_, 0) => None,
             Lane::Folder(_, id) | Lane::Bus(id) => Some(Owner::Bus(id)),
@@ -448,6 +486,7 @@ impl Studio {
             Part::Volume(n) => (owner(n)?, Param::Volume),
             Part::Pan(n) => (owner(n)?, Param::Balance),
             Part::Mute(n) => (owner(n)?, Param::Mute),
+            Part::Desk(k) => (Owner::MASTER, Master::PARAMS.get(k as usize)?.clone()),
             Part::Send(n, k) => {
                 let bus = self.mixer.strips.get(n as usize)?.sends.get(k as usize)?.0;
                 (owner(n)?, Param::Send(bus))
@@ -462,6 +501,7 @@ impl Studio {
             Spot::Volume => Part::Volume(n),
             Spot::Pan => Part::Pan(n),
             Spot::Send(k) => Part::Send(n, k as u8),
+            Spot::Desk(k) if self.mixer.at == self.mixer.strips.len() => Part::Desk(k as u8),
             _ => return None,
         })
     }
@@ -498,6 +538,8 @@ impl Studio {
             | Part::Mute(n)
             | Part::Solo(n)
             | Part::Arm(n)
+            | Part::Cue(n)
+            | Part::Side(n)
             | Part::Output(n)
             | Part::Group(n)
             | Part::Send(n, _)
@@ -511,6 +553,9 @@ impl Studio {
             self.strip(n)?;
             self.mixer_select(n as usize)?;
         }
+        if let Part::Desk(_) | Part::Law = part {
+            self.mixer_select(self.mixer.strips.len())?;
+        }
         let spot = match part {
             Part::Volume(_) => Some(Spot::Volume),
             Part::Pan(_) => Some(Spot::Pan),
@@ -518,14 +563,24 @@ impl Studio {
             Part::Group(_) => Some(Spot::Group),
             Part::Send(_, k) => Some(Spot::Send(k as usize)),
             Part::Insert(_, k) | Part::Power(_, k) => Some(Spot::Insert(k as usize)),
+            Part::Desk(k) => Some(Spot::Desk(k as usize)),
+            Part::Law => Some(Spot::Law),
             _ => None,
         };
+        let shift = self.midi.roll.mods.shift;
         self.mixer.spot = spot.unwrap_or(self.mixer.spot);
         match part {
             Part::Select(n) if twice => return self.mixer_name(n as usize),
             Part::Select(_) => {}
-            Part::Volume(_) | Part::Pan(_) | Part::Send(..) if twice => return self.mixer_reset(),
-            Part::Volume(_) | Part::Pan(_) | Part::Send(..) | Part::Bar | Part::Insert(..) => {
+            Part::Volume(_) | Part::Pan(_) | Part::Send(..) | Part::Desk(_) if twice => {
+                return self.mixer_reset()
+            }
+            Part::Volume(_)
+            | Part::Pan(_)
+            | Part::Send(..)
+            | Part::Desk(_)
+            | Part::Bar
+            | Part::Insert(..) => {
                 if part != Part::Bar {
                     ensure!(!self.capturing(), commands::TAKING);
                 }
@@ -534,7 +589,7 @@ impl Studio {
                     from: (x, y),
                     travel: match part {
                         Part::Volume(_) => (hit.h - 24.).max(60.),
-                        Part::Pan(_) | Part::Send(..) => hit.w.max(20.),
+                        Part::Pan(_) | Part::Send(..) | Part::Desk(_) => hit.w.max(20.),
                         _ => hit.w.max(1.),
                     },
                     base: self.now.clone(),
@@ -546,12 +601,17 @@ impl Studio {
                     self.mixer_motion(x, y);
                 }
             }
+            Part::Mute(_) if shift => return self.mixer_do(Key::RestStrip),
             Part::Mute(_) => return self.mixer_do(Key::Mute),
+            Part::Cue(_) => return self.mixer_do(Key::Cue),
+            Part::Side(_) => return self.mixer_do(Key::Side(1)),
+            Part::Law => return self.mixer_do(Key::Turn(1)),
             Part::Solo(_) if self.midi.roll.mods.shift => return self.mixer_do(Key::SoloOnly),
             Part::Solo(_) => return self.mixer_do(Key::Solo),
             Part::Arm(_) => return self.mixer_do(Key::Arm),
             Part::Output(_) | Part::Group(_) => return self.mixer_do(Key::Turn(1)),
             Part::AddSend(_) => return self.mixer_do(Key::AddSend),
+            Part::Power(..) if shift => return self.mixer_do(Key::Rest),
             Part::Power(..) => return self.mixer_do(Key::Bypass),
             Part::Fold(_) => return self.mixer_do(Key::Fold),
             Part::Clip(_) => self.clear_marks(true, false),
@@ -627,8 +687,12 @@ impl Studio {
         let v = (old + by * fine).clamp(0., 1.);
         let _ = auto::write(&mut self.now.session, owner, &param, v);
         let level = matches!(param, Param::Volume | Param::Balance);
-        if level && matches!(owner, Owner::Track(_)) {
+        if level && matches!(owner, Owner::Track(_)) || owner == Owner::MASTER {
             self.update_mix();
+            self.status = match part {
+                Part::Desk(_) => self.desk_says(&param),
+                _ => std::mem::take(&mut self.status),
+            };
             return true;
         }
         // Buses and sends are part of the graph. A new one follows the hand as
@@ -663,7 +727,7 @@ impl Studio {
             let tracks = matches!(self.strip_lane(g.part), Some(Lane::Track(_)));
             let fader = matches!(g.part, Part::Volume(_) | Part::Pan(_));
             self.commit(g.base);
-            if tracks && fader {
+            if tracks && fader || matches!(g.part, Part::Desk(_)) {
                 self.update_mix();
             } else {
                 self.rebuild()?;
@@ -682,7 +746,16 @@ impl Studio {
     pub(super) fn mixer_secondary(&mut self, part: Part) -> Result<()> {
         let n = match part {
             Part::Output(n) | Part::Group(n) | Part::Send(n, _) | Part::Insert(n, _) => n,
-            Part::Volume(n) | Part::Pan(n) | Part::Solo(n) => n,
+            Part::Volume(n) | Part::Pan(n) | Part::Solo(n) | Part::Side(n) => n,
+            Part::Cue(_) => return self.cues_clear(),
+            Part::Desk(_) | Part::Law => {
+                self.mixer_select(self.mixer.strips.len())?;
+                if let Part::Desk(k) = part {
+                    self.mixer.spot = Spot::Desk(k as usize);
+                    return self.mixer_reset();
+                }
+                return self.law_step(-1);
+            }
             Part::Device(input) => return self.device_step(input, -1),
             _ => return Ok(()),
         };
@@ -690,6 +763,7 @@ impl Studio {
         self.mixer_select(n as usize)?;
         match part {
             Part::Solo(_) => return self.mixer_do(Key::SoloSafe),
+            Part::Side(_) => return self.mixer_do(Key::Side(-1)),
             Part::Output(_) => self.mixer.spot = Spot::Output,
             Part::Group(_) => self.mixer.spot = Spot::Group,
             Part::Send(_, k) => {
@@ -732,6 +806,8 @@ impl Studio {
                 all.extend((0..s.sends.len()).map(Spot::Send));
                 all.extend((0..s.inserts.len()).map(Spot::Insert));
             }
+        } else {
+            all.extend([Spot::Desk(0), Spot::Law, Spot::Desk(1), Spot::Desk(2)]);
         }
         all
     }
@@ -739,6 +815,15 @@ impl Studio {
         self.mixer_refresh();
         let m = &self.mixer;
         let Some(s) = m.strips.get(m.at) else {
+            if let Spot::Desk(k) = m.spot {
+                self.status = self.desk_says(&Master::PARAMS[k]);
+                return;
+            }
+            if m.spot == Spot::Law {
+                let law = self.now.session.routing.master.law.name();
+                self.status = format!("Crossfader curve • {law}");
+                return;
+            }
             let db = 20. * self.now.session.master.max(1e-5).log10();
             self.status = format!("Master • {db:.1} dB   Up and Down change it");
             return;
@@ -760,8 +845,14 @@ impl Studio {
                 format!("Send to {} {}, {tap} the fader", x.1, db(x.2 as f64))
             }),
             Spot::Insert(k) => s.inserts.get(k).map_or("No insert".into(), |x| {
-                format!("{} {}", x.name, if x.on { "on" } else { "off" })
+                let on = match (x.off, x.on) {
+                    (true, _) => "deactivated",
+                    (_, true) => "on",
+                    _ => "off",
+                };
+                format!("{} {on}", x.name)
             }),
+            Spot::Desk(_) | Spot::Law => String::new(),
         };
         self.status = format!("{} • {what}", s.name);
     }
@@ -776,8 +867,15 @@ impl Studio {
             ensure!(!self.capturing(), commands::TAKING);
             let level = matches!(
                 k,
-                Key::Turn(_) | Key::Fine(_) | Key::Mute | Key::Solo | Key::SoloOnly
+                Key::Turn(_)
+                    | Key::Fine(_)
+                    | Key::Mute
+                    | Key::Solo
+                    | Key::SoloOnly
+                    | Key::Cue
+                    | Key::Side(_)
             );
+            let level = level || self.desk_ahead(k);
             ensure!(!self.live.running || level, commands::LIVE);
         }
         match k {
@@ -821,6 +919,28 @@ impl Studio {
                     Key::SoloOnly => self.solo_these(&tracks, bus),
                     _ => self.safe_these(&tracks, bus),
                 };
+            }
+            Key::Cue | Key::Side(_) | Key::RestStrip => {
+                strip.context("Select a strip first")?;
+                return match k {
+                    Key::Cue => self.cue_here(),
+                    Key::Side(d) => self.side_here(d),
+                    _ => self.strips_turn_here(),
+                };
+            }
+            Key::Rest => {
+                let Spot::Insert(at) = self.mixer.spot else {
+                    anyhow::bail!("Select an insert first");
+                };
+                let s = strip.context("Select an insert first")?;
+                let slot = s.inserts.get(at).context("Select an insert first")?.slot;
+                let part = self.insert_part(n, slot);
+                let (owner, part) = part.context("This insert is gone")?;
+                return self.part_turn(owner, part);
+            }
+            Key::Solo if self.phones.solo => {
+                strip.context("The master has no mute or solo")?;
+                return self.cue_here();
             }
             Key::Mute | Key::Solo => {
                 let s = strip.context("The master has no mute or solo")?;
@@ -1042,6 +1162,11 @@ impl Studio {
             }
         };
         let Some(s) = self.mixer.strips.get(n) else {
+            match self.mixer.spot {
+                Spot::Desk(k) => return self.desk_turn(&Master::PARAMS[k], d, fine),
+                Spot::Law => return self.law_step(d),
+                _ => {}
+            }
             let base = self.now.clone();
             let m = louder(self.now.session.master as f64).min(1.5);
             self.now.session.master = m as f32;
@@ -1089,12 +1214,16 @@ impl Studio {
                 self.inspect_step(Field::Group, d)
             }
             Spot::Insert(_) => self.mixer_do(Key::Bypass),
+            Spot::Desk(_) | Spot::Law => anyhow::bail!("Go to the master strip first"),
         }
     }
     /// Unity gain, or the middle.
     fn mixer_reset(&mut self) -> Result<()> {
         let n = self.mixer.at;
         if n == self.mixer.strips.len() {
+            if let Spot::Desk(k) = self.mixer.spot {
+                return self.desk_reset(&Master::PARAMS[k]);
+            }
             let base = self.now.clone();
             self.now.session.master = 1.;
             self.commit(base);
@@ -1114,6 +1243,12 @@ impl Studio {
         self.update_mix();
         self.mixer_say();
         Ok(())
+    }
+    /// The master's own controls move while clips play, also back to rest.
+    fn desk_ahead(&self, k: Key) -> bool {
+        let m = &self.mixer;
+        let own = matches!(m.spot, Spot::Desk(_));
+        k == Key::Reset && own && m.at == m.strips.len()
     }
     fn mixer_name(&mut self, n: usize) -> Result<()> {
         let s = self.mixer.strips.get(n).context("This strip is gone")?;
@@ -1138,21 +1273,34 @@ impl Studio {
         }
         let level = matches!(
             k,
-            Key::Turn(_) | Key::Fine(_) | Key::Mute | Key::Solo | Key::SoloOnly | Key::Arm
+            Key::Turn(_)
+                | Key::Fine(_)
+                | Key::Mute
+                | Key::Solo
+                | Key::SoloOnly
+                | Key::Cue
+                | Key::Side(_)
+                | Key::Arm
         );
+        let level = level || self.desk_ahead(k);
         if self.live.running && !views && !level {
             return Some(commands::LIVE);
         }
         let insert = matches!(m.spot, Spot::Insert(_));
+        let own = matches!(
+            k,
+            Key::Mute
+                | Key::Solo
+                | Key::SoloOnly
+                | Key::SoloSafe
+                | Key::AddSend
+                | Key::Cue
+                | Key::Side(_)
+                | Key::RestStrip
+        );
         match k {
-            Key::Mute | Key::Solo | Key::SoloOnly | Key::SoloSafe | Key::AddSend if s.is_none() => {
-                Some("Select a strip first")
-            }
-            Key::Mute | Key::Solo | Key::SoloOnly | Key::SoloSafe | Key::AddSend
-                if s.is_some_and(|s| !s.sounds()) =>
-            {
-                Some("This folder has no bus")
-            }
+            _ if own && s.is_none() => Some("Select a strip first"),
+            _ if own && s.is_some_and(|s| !s.sounds()) => Some("This folder has no bus"),
             Key::AddSend if self.now.session.routing.buses.len() >= routing::MAX_BUSES => {
                 Some("All buses are in use")
             }
@@ -1162,7 +1310,9 @@ impl Studio {
             Key::Fold if !s.is_some_and(|s| matches!(s.lane, Lane::Folder(..))) => {
                 Some("Select a folder first")
             }
-            Key::Bypass | Key::Open if s.is_none() || !insert => Some("Select an insert first"),
+            Key::Bypass | Key::Rest | Key::Open if s.is_none() || !insert => {
+                Some("Select an insert first")
+            }
             Key::Carry(_) if s.is_none() || !insert => Some("Select an insert first"),
             Key::RemoveSend | Key::Tap if s.is_none() || !matches!(m.spot, Spot::Send(_)) => {
                 Some("Select a send first")

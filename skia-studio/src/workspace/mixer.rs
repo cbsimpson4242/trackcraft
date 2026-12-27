@@ -15,8 +15,14 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Select(_) => "Select this strip, double-click renames it",
         Part::Volume(_) | Part::Master => "Drag up or down, right-click sets 0 dB",
         Part::Pan(_) => "Drag left or right, right-click centres it",
-        Part::Mute(_) => "Silence this strip",
+        Part::Mute(_) => "Silence this strip. Shift+click deactivates it",
         Part::Solo(_) => "Hear only this strip and other solos",
+        Part::Cue(_) => "Hear this strip on the cue. Right-click clears every cue",
+        Part::Side(_) => "Side of the crossfader. Right-click goes back one",
+        Part::Desk(0) => "Crossfader. Drag, right-click centres it. Alt+click automates",
+        Part::Desk(1) => "Level of the cue. Drag, right-click sets 0 dB",
+        Part::Desk(_) => "From the mix alone to the cue alone, where they share an output",
+        Part::Law => "Curve of the crossfader. Right-click goes back one",
         Part::Arm(_) => "Let empty launcher slots of this track record",
         Part::Output(_) => "Where this strip goes. Right-click goes back one",
         Part::Group(_) => "Numbered group of this track. Right-click goes back one",
@@ -25,7 +31,7 @@ pub(super) fn describe(part: Part) -> &'static str {
         }
         Part::AddSend(_) => "Send this strip to another bus",
         Part::Insert(..) => "Click opens it, drag moves it, right-click switches it",
-        Part::Power(..) => "Turn this insert on or off",
+        Part::Power(..) => "Turn this insert on or off. Shift+click deactivates it",
         Part::Fold(_) => "Fold or unfold this folder",
         Part::Clip(_) => "Highest peak. Red once it went over 0 dB. Click clears the marks",
         Part::Loud => "Loudness of the mix since playback began. Click begins again",
@@ -283,15 +289,20 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         Some(i) => audible(v, &v.session.tracks[i]),
         None => !s.mute,
     };
-    let ink = if heard { TEXT } else { DIM };
+    let ink = if heard && !s.off { TEXT } else { DIM };
     let room = x + w - 6. - nx;
-    if on {
-        let name = fit_bold(d, &s.name, 11., room);
+    let name = if on { fit_bold } else { fit }(d, &s.name, 11., room);
+    let long = if on {
         d.bold(nx, y + 15., 11., &name, ink);
+        d.measure_bold(&name, 11.)
     } else {
-        let name = fit(d, &s.name, 11., room);
         d.text(nx, y + 15., 11., &name, ink);
+        d.measure(&name, 11.)
+    };
+    if s.off {
+        rows::struck(d, nx, y + 15., long);
     }
+    comment::corner(d, &s.comment, x + w - 2., y + 5., MID);
     cost(d, ix, y + 24., iw, m.level(s.lane).load);
     let mut at = y + 27.;
     if !s.sounds() {
@@ -326,7 +337,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             continue;
         };
         let a = part(Part::Insert(id, k as u8));
-        let ink = if i.on { TEXT } else { DIM };
+        let ink = if i.on && !i.off { TEXT } else { DIM };
         let carried = m.carried().filter(|c| c.0 == id);
         let faded = carried.is_some_and(|c| c.1 as usize == k);
         let ink = if faded { FAINT } else { ink };
@@ -340,6 +351,10 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             focus(Spot::Insert(k)),
             ink,
         );
+        if i.off {
+            let long = d.measure(&i.name, 10.).min(iw - 24.);
+            rows::struck(d, ix + 18., ly + 7.5, long);
+        }
         if carried.is_some_and(|c| c.2 as usize == k) {
             let low = carried.is_some_and(|c| c.2 > c.1);
             let my = if low { ly + LINE - 2. } else { ly - 1. };
@@ -352,7 +367,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             ix + 6.,
             ly + 7.5,
             3.5,
-            if i.on {
+            if i.on && !i.off {
                 RED
             } else {
                 mix(INSERT_RIM, TEXT, hot)
@@ -403,7 +418,27 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         at += 3.;
         let out = format!("> {}", s.output);
         let a = part(Part::Output(id));
-        line(d, v, a, (ix, at, iw), &out, None, focus(Spot::Output), MID);
+        let rest = iw - 21.;
+        line(
+            d,
+            v,
+            a,
+            (ix, at, rest),
+            &out,
+            None,
+            focus(Spot::Output),
+            MID,
+        );
+        // Side of the crossfader.
+        let a = part(Part::Side(id));
+        let (kx, hot) = (ix + iw - 18., heat(v, a));
+        let (label, ink, rim) = match s.side {
+            Some(side) => (side.name(), HOT, HOT),
+            None => ("–", mix(DIM, TEXT, hot * 2.), mix(RULE, FAINT, hot)),
+        };
+        d.bezel(kx, at, 18., LINE - 2., 2., rim, WELL);
+        d.center(kx + 9., at + (LINE - 2.) / 2., 10., label, ink);
+        d.hit(a, kx, at - 1., 18., LINE);
         at += LINE;
         if track.is_some() {
             let label = if s.group.is_empty() {
@@ -443,8 +478,8 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     }
     fader(d, v, act, x + 44., fy, fh, gain[0] as f32, 2., c);
     bars(d, x + w - 26., at + 18., fh + 22., level, c);
-    // Mute, solo and arm.
-    let kw = (iw - 6.) / 3.;
+    // Mute, solo, cue and arm.
+    let kw = (iw - 9.) / 4.;
     let armed = track.is_some_and(|i| v.live.armed(i));
     let (mute, solo) = match track {
         Some(i) => (Action::Mute(i), Action::Solo(i)),
@@ -452,13 +487,14 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     };
     for (k, (a, label, lit, accent)) in [
         (mute, "M", s.mute, RED),
-        (solo, "S", s.solo, AMBER),
+        (solo, "S", v.studio.solo_lit(s.solo, s.cue), AMBER),
+        (part(Part::Cue(id)), "C", s.cue, AMBER),
         (part(Part::Arm(id)), "A", armed, RED),
     ]
     .into_iter()
     .enumerate()
     {
-        if k == 2 && track.is_none() {
+        if k == 3 && track.is_none() {
             continue;
         }
         let kx = ix + k as f32 * (kw + 3.);
@@ -496,6 +532,50 @@ fn slider(d: &mut Draw<'_>, v: &View<'_>, a: Action, x: f32, cy: f32, w: f32, p:
     );
     d.rect(at, cy - 4., ux, 8., 0., SLOT);
 }
+/// The crossfader, and what is heard of the cue, over the foot of the master.
+/// Returns the height that they take.
+fn desk(d: &mut Draw<'_>, v: &View<'_>, (x, foot, w): (f32, f32, f32), h: f32, keys: bool) -> f32 {
+    let lines = match h {
+        ..150. => return 0.,
+        ..230. => 2.,
+        _ => 3.,
+    };
+    let m = &v.session.routing.master;
+    let tall = 22. + (lines - 1.) * LINE + 3.;
+    let y = foot - tall - 4.;
+    let focus = |spot: Spot| keys && v.mixer.spot == spot;
+    // The fader, with a letter at each end.
+    let a = Action::Strip(Part::Desk(0));
+    if focus(Spot::Desk(0)) {
+        d.bezel(x - 2., y - 1., w + 4., 21., 3., TEXT, PANEL);
+    }
+    let at = v.studio.value_now(a).unwrap_or(m.fade);
+    let lit = |on: bool| if on { HOT } else { MID };
+    d.center(x + 7., y + 9.5, 11., "A", lit(at < 0.5));
+    d.center(x + w - 7., y + 9.5, 11., "B", lit(at > 0.5));
+    slider(d, v, a, x + 18., y + 9.5, w - 36., at * 2. - 1., RED);
+    let y = y + 22.;
+    let half = (w - 4.) / 2.;
+    let cue = v.studio.value_now(Action::Strip(Part::Desk(1)));
+    let cue = cue.unwrap_or(m.cue / 2.);
+    let mix = v.studio.value_now(Action::Strip(Part::Desk(2)));
+    let mix = mix.unwrap_or(m.blend);
+    let text = format!("Cue {}", crate::studio::cue::level(cue * 2.));
+    let a = Action::Strip(Part::Desk(1));
+    let on = focus(Spot::Desk(1));
+    line(d, v, a, (x, y, half), &text, Some(cue), on, TEXT);
+    let a = Action::Strip(Part::Desk(2));
+    let (at, on) = (x + half + 4., focus(Spot::Desk(2)));
+    let text = format!("Mix {:.0}%", mix * 100.);
+    line(d, v, a, (at, y, half), &text, Some(mix), on, TEXT);
+    if lines > 2. {
+        let a = Action::Strip(Part::Law);
+        let text = format!("Curve: {}", m.law.name());
+        let at = (x, y + LINE, w);
+        line(d, v, a, at, &text, None, focus(Spot::Law), MID);
+    }
+    tall + 4.
+}
 fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     let m = v.mixer;
     let n = m.strips.len();
@@ -507,12 +587,14 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     let gain = v.session.master;
     // The devices behind it all, where there is room for them.
     let devices = h > 300.;
-    let foot = if devices { 2. * LINE + 8. } else { 0. };
+    let below = if devices { 2. * LINE + 8. } else { 0. };
+    let place = (x + 8., y + h - below, MASTER - 16.);
+    let foot = below + desk(d, v, place, h, on && keys);
     if devices {
         for (n, (input, label)) in [(true, "In"), (false, "Out")].into_iter().enumerate() {
             let name = v.devices[usize::from(input)].unwrap_or("Default");
             let a = Action::Strip(Part::Device(input));
-            let ly = y + h - foot + n as f32 * LINE;
+            let ly = y + h - below + n as f32 * LINE;
             let text = format!("{label}: {name}");
             line(d, v, a, (x + 8., ly, MASTER - 16.), &text, None, false, MID);
         }

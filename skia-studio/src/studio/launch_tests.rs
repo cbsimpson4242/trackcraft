@@ -1462,3 +1462,148 @@ fn an_audio_take_keeps_what_a_hand_wrote_meanwhile() -> Result<()> {
     rig.app.action(Play)?;
     Ok(())
 }
+
+/// More settings than there is room for are on pages, and the one with the
+/// focus is always on show.
+#[test]
+fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()> {
+    use super::shell_tests::{click, keys, look, steps};
+    use session::follow::Then;
+    let mut app = studio()?;
+    app.now
+        .session
+        .put_slot(0, 0, app.now.session.tracks[0].lane.slot(0).cloned())?;
+    (app.arrange.focus, app.inspector.focus) = (false, false);
+    app.live.slot = 0;
+    let at = |a: &Studio, label: &str| {
+        let chips = a.grid_chips();
+        let found = chips.iter().position(|c| c.label == label);
+        found.unwrap_or_else(|| panic!("no setting {label}"))
+    };
+    let mut turn = |label: &str, d: i32| -> Result<String> {
+        app.live.chip = Some(at(&app, label));
+        keys(&mut app, if d > 0 { "Enter" } else { "Shift+Enter" })?;
+        Ok(app.grid_chips().swap_remove(app.live.chip.unwrap()).value)
+    };
+    assert_eq!(turn("Then", 1)?, "Next");
+    assert_eq!(turn("Or bars", 1)?, "1");
+    assert_eq!(turn("And beats", 1)?, "1");
+    assert_eq!(turn("Chance", -1)?, "95%");
+    assert_eq!(turn("Else", 1)?, "Next");
+    assert_eq!(turn("Seed", 1)?, "1");
+    let c = app.now.session.tracks[0]
+        .lane
+        .slot(0)
+        .unwrap()
+        .cue()
+        .clone();
+    assert_eq!((c.next, c.second), (Some(After::Next), Some(After::Next)));
+    assert_eq!((c.bars, c.beats, c.chance, c.grid), (1, 1, 95, true));
+    // Neither does a click on the settings move them away under the pointer.
+    // It goes through everything, whatever comes and goes beside them.
+    let before = app.now.session.clone();
+    for size in [(1160, 740), (1440, 900)] {
+        for label in ["Then", "Or bars", "Chance", "Then"] {
+            app.now.session.edit_slot(0, 0, |c| {
+                c.set_cue(|c| {
+                    (c.bars, c.beats, c.chance) = (0, 0, 100);
+                    c.next = (label != "Then").then_some(After::Next);
+                })
+            })?;
+            let k = at(&app, label);
+            let place = |a: &Studio| {
+                let hit = a.hits.iter().find(|h| h.action == Grid(Part::Chip(k)));
+                hit.map(|h| (h.x, h.y, h.w, h.h))
+            };
+            app.live.chip = Some(k);
+            look(&mut app, size);
+            let there = place(&app).context("not drawn")?;
+            for _ in 0..12 {
+                click(&mut app, Grid(Part::Chip(k)))?;
+                look(&mut app, size);
+                assert_eq!(place(&app), Some(there), "{label} at {size:?}");
+            }
+        }
+    }
+    app.now.session = before;
+    let size = (1160, 740);
+    let count = app.grid_chips().len();
+    app.live.chip = None;
+    let mut pages = 0;
+    for k in 0..count {
+        keys(&mut app, "Tab")?;
+        look(&mut app, size);
+        let chip = |a: &Studio, k| a.hits.iter().any(|h| h.action == Grid(Part::Chip(k)));
+        assert_eq!(app.live.chip, Some(k));
+        assert!(chip(&app, k), "setting {k} is not drawn");
+        pages += (k == 0 && !chip(&app, count - 6)) as usize;
+    }
+    assert_eq!(pages, 1);
+    // The pointer turns the pages, all the way round.
+    app.live.chip = None;
+    look(&mut app, size);
+    let mut seen = std::collections::HashSet::new();
+    let n = steps(&app);
+    for _ in 0..4 {
+        let more = app.hits.iter().find_map(|h| match h.action {
+            Grid(p @ Part::More(_)) => Some(p),
+            _ => None,
+        });
+        seen.extend(app.hits.iter().filter_map(|h| match h.action {
+            Grid(Part::Chip(k)) => Some(k),
+            _ => None,
+        }));
+        click(&mut app, Grid(more.context("no key for more")?))?;
+        look(&mut app, size);
+    }
+    assert_eq!((seen.len(), steps(&app)), (count, n));
+    // Scenes have an action of their own.
+    app.live.head = true;
+    let mut turn = |label: &str| -> Result<String> {
+        app.live.chip = Some(at(&app, label));
+        keys(&mut app, "Enter")?;
+        Ok(app.grid_chips().swap_remove(app.live.chip.unwrap()).value)
+    };
+    assert_eq!(turn("Then")?, "Next");
+    assert_eq!(turn("After")?, "5 bars");
+    let follow = app.now.session.scene(0).follow.context("no action")?;
+    assert_eq!((follow.then, follow.bars), (Then::Next, 5));
+    Ok(())
+}
+/// What the actions did is printed like everything else that was launched, and
+/// comes out the same each time.
+#[test]
+fn a_print_has_what_followed_the_launch() -> Result<()> {
+    let run = || -> Result<Session> {
+        let mut app = studio()?;
+        let first = app.now.session.tracks[0].lane.slot(0).cloned();
+        for j in 1..4 {
+            app.now.session.put_slot(0, j, first.clone())?;
+        }
+        for j in 0..4 {
+            app.now.session.edit_slot(0, j, |c| {
+                c.offset = j as u64 * 24_000;
+                c.len = 48_000;
+                c.set_cue(|c| c.then(Some(After::Other)));
+            })?;
+        }
+        app.now.session.launcher.seed = 3;
+        app.live.capture = true;
+        let mut rig = Rig::new(app)?;
+        rig.key(Key::Enter(false))?;
+        rig.run(1_400_000)?;
+        rig.app.action(Play)?;
+        Ok(rig.app.now.session.clone())
+    };
+    let (one, two) = (run()?, run()?);
+    let clips = &one.tracks[0].lane.clips;
+    let heard: Vec<u64> = clips
+        .iter()
+        .filter(|c| !c.silent)
+        .map(|c| c.offset)
+        .collect();
+    assert!(heard.len() > 10, "{heard:?}");
+    assert!(heard.iter().any(|x| *x != heard[0]));
+    assert_eq!(clips, &two.tracks[0].lane.clips);
+    Ok(())
+}

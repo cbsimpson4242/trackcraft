@@ -29,6 +29,8 @@ pub enum Sheet {
     Project,
     /// How the program looks, saves and behaves.
     Settings,
+    /// The crossfader and the cue.
+    Cue,
     Exchange,
     Library,
     Takes,
@@ -68,6 +70,7 @@ impl Sheet {
             | Self::Master
             | Self::Project
             | Self::Settings
+            | Self::Cue
             | Self::Exchange
             | Self::Library => 0,
             Self::Takes | Self::Recording => 1,
@@ -93,6 +96,7 @@ impl Sheet {
             Self::Master => "Export page",
             Self::Project => "Project page",
             Self::Settings => "Settings page",
+            Self::Cue => "Cue page",
             Self::Exchange => "Import and export page",
             Self::Library => "Library",
             Self::Takes => "Takes page",
@@ -128,6 +132,7 @@ impl Sheet {
             Self::Master => "export",
             Self::Project => "project-page",
             Self::Settings => "settings",
+            Self::Cue => "cue-page",
             Self::Exchange => "exchange",
             Self::Library => "library-page",
             Self::Takes => "takes",
@@ -241,6 +246,24 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Engine", "Cores", "", "Cores that mix. Auto leaves one free, 1 mixes on the audio thread alone"),
             ("Engine", "Load", "=", "@go.engine"),
             ("Engine", "Late blocks", "=", "@engine.reset"),
+            ("Mix", "Crossfader and cue", "=", "@go.cue"),
+        ],
+    ),
+    (
+        Sheet::Cue,
+        &[
+            ("Crossfader", "Position", "moves it towards A", "How far the crossfader is towards side B"),
+            ("Crossfader", "Curve", "goes back one", "How the sides change over: at constant power, linear, or with a sharp cut"),
+            ("Crossfader", "Side of track", "goes back one", "Side of the crossfader for the selected tracks or bus"),
+            ("Crossfader", "Centre", "=", "@fade.centre"),
+            ("Cue", "Track on cue", "=", "@cue.track"),
+            ("Cue", "Level", "", "How loud the cue is, up to 6 dB"),
+            ("Cue", "Mix", "", "Mix and cue on a shared output: the mix alone at 0, both at 50, the cue alone at 100"),
+            ("Cue", "Clear cues", "=", "@cue.clear"),
+            ("Listening", "Outputs", "goes back one", "The cue's own pair of outputs, or with the mix"),
+            ("Listening", "Metronome", "goes back one", "Hear the metronome with the mix, on the cue only, or on both"),
+            ("Listening", "Solo cues", "=", "@cue.solo"),
+            ("Listening", "Back to session", "=", "Return to the Session page"),
         ],
     ),
     (

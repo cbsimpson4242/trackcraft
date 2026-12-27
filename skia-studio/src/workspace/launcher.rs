@@ -11,7 +11,7 @@ const PALETTE: [u32; 12] = [
 const REC: u32 = TAPE;
 
 /// Key list, shown over the grid. Mirrors `grid_key`.
-const KEYS: [roll::Line; 29] = [
+const KEYS: [roll::Line; 31] = [
     (
         &[
             "launcher.previous",
@@ -74,6 +74,8 @@ const KEYS: [roll::Line; 29] = [
         &["launcher.color-next", "launcher.color-previous"],
         "Next or previous color",
     ),
+    (&["launcher.rest"], "Deactivate the slot"),
+    (&["launcher.comment"], "Comment on slot or scene"),
     (&["launcher.arrange"], "Slot to arrangement"),
     (&["launcher.pin"], "Arrangement clip to slot"),
     // The pointer has no keys, so these are always as written.
@@ -286,6 +288,13 @@ fn scene(d: &mut Draw<'_>, v: &View<'_>, j: usize, x: f32, y: f32, w: f32) {
         let name = fit(d, &info.name, 10., room);
         d.text(nx + d.measure_bold(&number, 11.) + 5., cy, 10., &name, ink);
     }
+    comment::corner(
+        d,
+        &info.comment,
+        sx + sw - ux,
+        sy + uy,
+        mix(FAINT, ink, 0.6),
+    );
     put(d, part, x, y, w, 23.);
 }
 /// Two physical rules thick, inside the given bounds.
@@ -340,7 +349,8 @@ fn label(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, h: f32) {
         }
     }
     let room = kx - x - 18.;
-    let ink = if audible(v, t) { TEXT } else { DIM };
+    let off = t.lane.rest.track;
+    let ink = if audible(v, t) && !off { TEXT } else { DIM };
     let name = if on { fit_bold } else { fit }(d, &t.lane.name, 11., room);
     // Names what the track follows, so a colour is never the only signal.
     let state = match live.sounding(i) {
@@ -350,10 +360,15 @@ fn label(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, h: f32) {
     };
     let two = h >= 34.;
     let ny = if two { cy - 7. } else { cy };
-    if on {
+    let long = if on {
         d.bold(x + 13., ny, 11., &name, ink);
+        d.measure_bold(&name, 11.)
     } else {
         d.text(x + 13., ny, 11., &name, ink);
+        d.measure(&name, 11.)
+    };
+    if off {
+        rows::struck(d, x + 13., ny, long);
     }
     if two {
         let ink = if live.sounding(i).is_some() { HOT } else { DIM };
@@ -427,11 +442,13 @@ fn slot(d: &mut Draw<'_>, v: &View<'_>, (i, j): (usize, usize), x: f32, y: f32, 
     };
     let cue = c.cue();
     let base = hue_of(v, cue.color, i);
-    let hue = if audible(v, t) && !c.silent {
+    let off = c.off || t.lane.rest.track;
+    let hue = if audible(v, t) && !c.silent && !off {
         base
     } else {
         mix(base, ASH, 0.72)
     };
+    let hue = if off { mix(hue, WELL, 0.45) } else { hue };
     let lit = matches!(now, Now::Playing | Now::Stopping);
     let face = if lit {
         mix(hue, LIFT, hot * 0.2)
@@ -439,7 +456,12 @@ fn slot(d: &mut Draw<'_>, v: &View<'_>, (i, j): (usize, usize), x: f32, y: f32, 
         mix(WELL, hue, 0.24 + hot * 0.16)
     };
     frame(d, mix(INK, hue, if lit { 1. } else { 0.6 }), face);
-    let ink = if lit { ink_on(face) } else { TEXT };
+    let ink = match (lit, off) {
+        (true, _) => ink_on(face),
+        (_, true) => DIM,
+        _ => TEXT,
+    };
+    comment::corner(d, &c.comment, sx + sw - ux, sy + uy, mix(face, ink, 0.8));
     // The play mark is a target of its own: it launches when pressed.
     let zone = 20f32.min(w * 0.4);
     if warm(v, Part::Play(i, j)) > 0. {
@@ -496,6 +518,7 @@ fn slot(d: &mut Draw<'_>, v: &View<'_>, (i, j): (usize, usize), x: f32, y: f32, 
         let word = match now {
             Now::Queued => "Queued",
             Now::Stopping => "Stopping",
+            _ if c.off => "Inactive",
             _ => "",
         };
         let texts = if !word.is_empty() {
@@ -562,12 +585,33 @@ fn chips(d: &mut Draw<'_>, v: &View<'_>, l: &Layout) {
     let gap = 10.;
     let w = ((l.w - gap) / 16.).min(110.);
     let right = l.x + l.w - global as f32 * w;
-    let each = ((right - gap - l.x) / own.max(1) as f32).min(110.);
+    let room = right - gap - l.x;
+    let columns = Layout::columns(room, v.live.head);
+    let (shown, more) = Layout::leaf(own, columns, v.live.chip, v.live.leaf);
+    let each = (room / columns as f32).min(110.);
+    if let Some([now, pages]) = more {
+        let part = Part::More((now + 1) % pages);
+        let w = each - 3.;
+        let x = l.x + (columns - 1) as f32 * each;
+        d.bezel(x, y, w, h, 3., EDGE, mix(CHIP, LIFT, warm(v, part) * 0.12));
+        d.text(x + 8., y + 10., 9., "More", DIM);
+        d.text(
+            x + 8.,
+            y + 23.,
+            10.,
+            &format!("{} of {pages}", now + 1),
+            TEXT,
+        );
+        put(d, part, x, y, w, h);
+    }
     for (k, c) in chips.iter().enumerate() {
+        if !c.global && !shown.contains(&k) {
+            continue;
+        }
         let (x, w) = if c.global {
             (right + (k - own) as f32 * w, w)
         } else {
-            (l.x + k as f32 * each, each)
+            (l.x + (k - shown.start) as f32 * each, each)
         };
         let part = Part::Chip(k);
         let w = w - 3.;
@@ -675,6 +719,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         Part::StopAll => "Stop every launched clip".into(),
         Part::BackAll => "Return every track to the arrangement".into(),
         Part::AddScene => "Add a scene at the end".into(),
+        Part::More(_) => "More settings. Tab goes through all of them".into(),
         Part::Turn(_) => "Scroll through the scenes".into(),
         Part::Across | Part::Down => "Drag to scroll".into(),
         Part::Help => "Close this list".into(),
@@ -696,7 +741,14 @@ fn about(knob: Knob, live: &Live) -> &'static str {
         Knob::Entry => "Where a launch starts to play, Shift for whole bars",
         Knob::Legato => "Go on from the position of the clip it replaces",
         Knob::Then => "What follows after its plays, within neighbouring slots",
-        Knob::Plays => "How often it plays before that",
+        Knob::Plays => "How often it plays before that, if no time is set",
+        Knob::Bars => "Bars before that, in place of plays",
+        Knob::Beats => "Beats before that, on top of the bars",
+        Knob::Chance => "How often that happens. Otherwise the second action does",
+        Knob::Second => "What happens when the first action does not",
+        Knob::SceneThen => "What follows this scene. Empty scenes are passed over",
+        Knob::SceneBars => "How many bars the scene plays before that, Shift for four",
+        Knob::Seed => "Another number draws another order of random actions",
         Knob::Name | Knob::SceneName => "Click to type a name",
         Knob::Color | Knob::SceneColor => "Next or previous color",
         Knob::SceneAdd => "Insert an empty scene here",

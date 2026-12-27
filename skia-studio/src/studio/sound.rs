@@ -233,6 +233,11 @@ impl Studio {
             Place::Bus(i) => Owner::Bus(self.now.session.routing.buses[i].id),
         }
     }
+    /// The device that the pages are about, by its lasting address.
+    pub(super) fn sound_here(&self) -> Option<u16> {
+        let p = self.sound_patch()?;
+        Some(p.module(self.sound.focus(p).module?)?.id)
+    }
     /// The parameter that control `i` sets.
     pub(super) fn sound_param(&self, i: usize) -> Option<(Owner, Param)> {
         let p = self.sound_patch()?;

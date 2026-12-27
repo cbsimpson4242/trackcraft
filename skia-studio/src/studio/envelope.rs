@@ -289,7 +289,8 @@ fn moved(all: &[Point], chosen: &[u64], f: impl Fn(&Point) -> Point) -> (Vec<Poi
 impl Studio {
     /// The track or bus whose curves are shown.
     fn curve_owner(&self) -> Owner {
-        let known = |id: &u16| self.now.session.routing.index(*id).is_some();
+        // Zero is the master.
+        let known = |id: &u16| *id == 0 || self.now.session.routing.index(*id).is_some();
         match self.envelope.bus.filter(known) {
             Some(id) => Owner::Bus(id),
             None if self.envelope.clip => Owner::Clip(self.now.track, self.now.clip),
@@ -490,6 +491,7 @@ impl Studio {
                 let track = |p| (Owner::Track(self.now.track), p);
                 match self.tab {
                     _ if self.library_active() || self.panel.browser.is_some() => None,
+                    Tab::Tools(0) if self.phones.open => self.cue_param(i),
                     Tab::Tools(3) => self.midi_param(i).map(track),
                     Tab::Tools(5) if self.routes => self.routing_param(i),
                     Tab::Tools(5) => self.mix_param(i).map(track),
@@ -1122,14 +1124,20 @@ impl Studio {
                 let now = match self.curve_owner() {
                     Owner::Track(_) => 0,
                     Owner::Clip(..) => 1,
-                    Owner::Bus(id) => 2 + buses.iter().position(|b| b.id == id).unwrap_or(0),
+                    Owner::MASTER => 2,
+                    Owner::Bus(id) => 3 + buses.iter().position(|b| b.id == id).unwrap_or(0),
                 };
-                let next = cycle(now, d, buses.len() + 2);
-                self.envelope.bus = next.checked_sub(2).map(|i| buses[i].id);
+                let next = cycle(now, d, buses.len() + 3);
+                self.envelope.bus = match next {
+                    0 | 1 => None,
+                    2 => Some(0),
+                    n => Some(buses[n - 3].id),
+                };
                 self.envelope.clip = next == 1;
                 self.status = match next {
                     0 => "Curves of the selected track",
                     1 => "Curves inside the selected clip. They move, split and repeat with it",
+                    2 => "Curves of the crossfader and the cue",
                     _ => "Curves of a bus",
                 }
                 .into();
@@ -1402,6 +1410,7 @@ impl Studio {
                 }
                 format!("Clip {} of {}   {}", j + 1, l.clips.len(), l.name)
             }
+            Owner::MASTER => "Master   crossfader and cue".into(),
             Owner::Bus(id) => {
                 let name = s.routing.bus(id).map_or("", |b| b.name.as_str());
                 format!("Bus   {name}")

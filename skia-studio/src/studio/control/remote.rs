@@ -4,6 +4,7 @@
 //! parameters, in order and by group. Changed pages are kept inside the
 //! device, so they go along with its presets.
 use super::*;
+use crate::audio::routing::Master;
 use crate::session::control::{Book, Page, Slot, MAX_PAGES, SLOTS};
 
 /// A device of a track, as far as knobs go.
@@ -22,6 +23,15 @@ pub enum Place {
     Insert(u16),
     /// All modulators of the track.
     Modulators,
+    /// The crossfader and the cue, on every track.
+    Master,
+}
+/// Whose parameter it is: the crossfader and the cue have one place for all.
+fn owner(track: usize, param: &Param) -> Owner {
+    match Master::PARAMS.contains(param) {
+        true => Owner::MASTER,
+        false => Owner::Track(track),
+    }
 }
 
 /// The devices of a track in signal order, with their names.
@@ -55,10 +65,14 @@ pub fn places(l: &session::Lane) -> Vec<(Place, String)> {
     if !l.modulation.list.is_empty() {
         out.push((Place::Modulators, "Modulators".into()));
     }
+    out.push((Place::Master, "Crossfader and cue".into()));
     out
 }
 /// Every parameter of one of them, in order.
 pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
+    if place == Place::Master {
+        return Master::PARAMS.to_vec();
+    }
     let tracks = s.tracks.get(track);
     let outside = tracks.is_some_and(|t| t.lane.midi.output.is_some());
     let mine = |p: &Param| match (place, p) {
@@ -101,6 +115,8 @@ fn book(l: &session::Lane, place: Place) -> Option<&Book> {
             &l.chain.get(at)?.remotes
         }
         Place::Modulators => &l.modulation.remotes,
+        // It is not in a track.
+        Place::Master => return None,
     })
 }
 fn book_mut(l: &mut session::Lane, place: Place) -> Option<&mut Book> {
@@ -122,6 +138,7 @@ fn book_mut(l: &mut session::Lane, place: Place) -> Option<&mut Book> {
             &mut l.chain.get_mut(at)?.remotes
         }
         Place::Modulators => &mut l.modulation.remotes,
+        Place::Master => return None,
     })
 }
 /// Pages made from the parameters: a new one for each group, and wherever one
@@ -131,7 +148,7 @@ fn made(s: &Session, track: usize, place: Place) -> Vec<Page> {
     let mut at = SLOTS;
     let mut group = String::new();
     for param in params(s, track, place) {
-        let Some(info) = auto::info(s, Owner::Track(track), &param) else {
+        let Some(info) = auto::info(s, owner(track, &param), &param) else {
             continue;
         };
         // Groups of one or two settings share a page.
@@ -171,7 +188,11 @@ pub fn pages(s: &Session, track: usize, place: Place) -> Vec<Page> {
     let Some(l) = s.tracks.get(track).map(|t| &t.lane) else {
         return vec![];
     };
-    let own: Vec<Page> = book(l, place)
+    let book = match place {
+        Place::Master => Some(&s.routing.master.remotes),
+        place => book(l, place),
+    };
+    let own: Vec<Page> = book
         .into_iter()
         .flat_map(|b| &b.0)
         .filter(|p| p.module == module_of(place))
@@ -195,10 +216,14 @@ fn change(
     ensure!(mine.len() <= MAX_PAGES, "This device has too many pages");
     // A device has to have its identity stored before anything names it.
     for slot in mine.iter().flat_map(|p| p.slots.iter().flatten()) {
-        auto::settle(s, Owner::Track(track), &slot.param);
+        auto::settle(s, owner(track, &slot.param), &slot.param);
     }
     let id = module_of(place);
-    let book = book_mut(&mut s.tracks[track].lane, place).context("This device is gone")?;
+    let book = match place {
+        Place::Master => Some(&mut s.routing.master.remotes),
+        place => book_mut(&mut s.tracks[track].lane, place),
+    };
+    let book = book.context("This device is gone")?;
     book.0.retain(|p| p.module != id);
     book.0.extend(mine);
     ensure!(book.valid(), "This device has too many pages");
@@ -253,7 +278,8 @@ impl Studio {
     /// The same of a page that is at hand. A large patch has very many.
     pub(super) fn remote_on(&self, page: &Page, i: usize) -> Option<Shown> {
         let slot = page.slots.get(i)?.clone()?;
-        self.shown(Owner::Track(self.now.track), slot.param, slot.name)
+        let owner = owner(self.now.track, &slot.param);
+        self.shown(owner, slot.param, slot.name)
     }
     /// A parameter with its value, under this name or its own.
     pub(super) fn shown(&self, owner: Owner, param: Param, name: String) -> Option<Shown> {
@@ -328,7 +354,8 @@ impl Studio {
     }
     /// Put a parameter on the chosen place, or the next free one.
     fn remote_put(&mut self, param: Param) -> Result<()> {
-        let name = auto::info(&self.now.session, Owner::Track(self.now.track), &param)
+        let owner = owner(self.now.track, &param);
+        let name = auto::info(&self.now.session, owner, &param)
             .context("This parameter no longer exists")?
             .label();
         let slot = Slot {

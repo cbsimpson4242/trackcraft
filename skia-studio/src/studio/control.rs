@@ -350,6 +350,7 @@ impl Studio {
     pub(super) fn control_play(&mut self) {
         if let Some(p) = &self.play {
             p.click(self.control.click);
+            self.listening_play(p);
             self.control.external.play(p.clock());
         }
     }
@@ -808,6 +809,7 @@ impl Studio {
                 let found = all.find(|(_, t)| t.lane.routing.id == *id);
                 found.and_then(|(i, t)| of(Owner::Track(i), p, format!("{}: ", t.lane.name)))
             }
+            Goal::Bus(0, p) => of(Owner::MASTER, p, String::new()),
             Goal::Bus(id, p) => {
                 let name = self.now.session.routing.bus(*id).map(|b| b.name.clone());
                 name.and_then(|n| of(Owner::Bus(*id), p, format!("{n}: ")))

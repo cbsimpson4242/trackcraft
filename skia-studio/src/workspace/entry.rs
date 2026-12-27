@@ -4,17 +4,26 @@
 use super::*;
 use crate::bridge::Spot;
 
-fn cover(d: &mut Draw<'_>, w: f32, h: f32, dark: u8) {
+pub(super) fn cover(d: &mut Draw<'_>, w: f32, h: f32, dark: u8) {
     d.veil(0., 0., w, h, dark);
     d.hit(Action::Overlay(Spot::Backdrop), 0., 0., w, h);
 }
-fn panel(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
+pub(super) fn panel(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
     d.bezel(x - 1., y - 1., w + 2., h + 2., 9., INK, INK);
     d.bezel(x, y, w, h, 8., FRAME, PANEL);
     d.hit(Action::Overlay(Spot::Panel), x, y, w, h);
 }
 #[allow(clippy::too_many_arguments)]
-fn press(d: &mut Draw<'_>, v: &View<'_>, n: u8, x: f32, y: f32, w: f32, label: &str, on: bool) {
+pub(super) fn press(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    n: u8,
+    x: f32,
+    y: f32,
+    w: f32,
+    label: &str,
+    on: bool,
+) {
     let a = Action::Overlay(Spot::Choice(n));
     if on {
         d.rect(x - 2., y - 2., w + 4., 30., 5., TEXT);

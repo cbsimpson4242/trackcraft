@@ -18,7 +18,7 @@ pub enum What {
     Filter,
     /// Value of a field of the inspector.
     Field(inspector::Field),
-    /// Title, author or comments of the project.
+    /// Title or author of the project.
     Info(usize),
     /// Name of a template made from this project.
     Template,
@@ -66,7 +66,6 @@ pub struct Ask {
 impl Studio {
     pub(super) fn enter(&mut self, what: What, title: &str, text: String, note: &str) {
         let limit = match what {
-            What::Info(2) => session::range::Info::LONGEST,
             What::Collect | What::SaveAs => 1024,
             _ => 80,
         };

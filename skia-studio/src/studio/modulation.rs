@@ -409,7 +409,8 @@ impl Studio {
             Tab::Tools(6) => self.sound_owner(),
             Tab::Tools(5) if self.routes => self.routing_owner().unwrap_or(track),
             Tab::Tools(PAGE) => {
-                let bus = self.sway.bus.filter(|id| s.routing.bus(*id).is_some());
+                let known = |id: &u16| *id == 0 || s.routing.bus(*id).is_some();
+                let bus = self.sway.bus.filter(known);
                 bus.map_or(track, Owner::Bus)
             }
             _ => track,
@@ -695,7 +696,7 @@ impl Studio {
         let mut plain = new.clone();
         let tracks = (0..new.tracks.len()).map(Owner::Track);
         let buses = new.routing.buses.iter().map(|b| Owner::Bus(b.id));
-        for owner in tracks.chain(buses) {
+        for owner in tracks.chain(buses).chain([Owner::MASTER]) {
             let (Some(a), Some(b)) = (model::all(base, owner), model::all(new, owner)) else {
                 return false;
             };
@@ -737,7 +738,7 @@ impl Studio {
         let s = &self.now.session;
         let tracks = (0..s.tracks.len()).map(Owner::Track);
         let buses = s.routing.buses.iter().map(|b| Owner::Bus(b.id));
-        let all = tracks.chain(buses);
+        let all = tracks.chain(buses).chain([Owner::MASTER]);
         all.flat_map(move |o| {
             let list = model::all(s, o).into_iter().flat_map(|all| &all.list);
             list.filter(|m| m.kind == Kind::Midi).map(move |m| (o, m))
@@ -1902,6 +1903,7 @@ fn same(a: &Session, b: &Session) -> bool {
     tracks
         .map(|(a, b)| (&a.lane.modulation, &b.lane.modulation))
         .chain(buses.map(|(a, b)| (&a.modulation, &b.modulation)))
+        .chain([(&a.routing.master.modulation, &b.routing.master.modulation)])
         .all(|(a, b)| a == b)
 }
 /// Whether a modulator listens to this controller, bend or pressure.

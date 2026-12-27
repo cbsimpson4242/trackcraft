@@ -112,6 +112,9 @@ impl Studio {
     pub(super) fn solo_these(&mut self, tracks: &[usize], bus: Option<u16>) -> Result<()> {
         ensure!(!self.capturing(), commands::TAKING);
         self.release()?;
+        if self.phones.solo {
+            return self.cue_only(tracks, bus);
+        }
         let s = &self.now.session;
         let want = |i: usize| tracks.contains(&i);
         let own = |id: u16| Some(id) == bus;

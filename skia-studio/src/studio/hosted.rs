@@ -161,7 +161,7 @@ impl Studio {
         all.retain(|(seat, ..)| seat.owner == owner);
         all
     }
-    fn hosted_seat(&self) -> Option<(Seat, bool, &Plugin)> {
+    pub(super) fn hosted_seat(&self) -> Option<(Seat, bool, &Plugin)> {
         let all = self.hosted_seats();
         let at = all.iter().position(|x| x.2.uid() == self.hosted.uid);
         all.get(at.unwrap_or(0)).copied()
@@ -213,6 +213,11 @@ impl Studio {
     fn hosted_instance(&mut self, uid: u64) -> Result<Arc<Instance>> {
         // One that is still loading may yet be refused for want of approval.
         let runs = |i: &Arc<Instance>| matches!(i.status(), Status::Running);
+        let resting = self.now.session.seat_of(uid);
+        ensure!(
+            !resting.is_some_and(|seat| self.seat_off(seat)),
+            "This plug-in is deactivated. Bring it back first"
+        );
         let approved = || {
             let seat = self.now.session.seat_of(uid);
             seat.and_then(|s| self.now.session.plugin(s))
@@ -246,6 +251,19 @@ impl Studio {
                 seen: Instant::now(),
             });
         }
+    }
+    /// Let go of plug-ins that are deactivated, so that their processes end.
+    /// What they had to say has been fetched before.
+    pub(super) fn hosted_release_off(&mut self) {
+        let s = &self.now.session;
+        let off = |uid| s.seat_of(uid).is_some_and(|seat| self.seat_off(seat));
+        let gone: Vec<u64> = self.hosted.kept.iter().map(|k| k.of.uid()).collect();
+        let gone: Vec<u64> = gone.into_iter().filter(|uid| off(*uid)).collect();
+        let h = &mut self.hosted;
+        h.kept.retain(|k| !gone.contains(&k.of.uid()));
+        h.held.retain(|x| !gone.contains(&x.0));
+        h.due.retain(|uid, _| !gone.contains(uid));
+        h.asked.retain(|uid, _| !gone.contains(uid));
     }
     fn hosted_order(&mut self, uid: u64, job: Job) -> Result<()> {
         self.hosted_instance(uid)?.order(job);
@@ -299,6 +317,14 @@ impl Studio {
     }
     fn hosted_status(&self, p: &Plugin) -> (String, bool) {
         match live::find(p.uid()).map(|i| (i.status(), i)) {
+            None if self
+                .now
+                .session
+                .seat_of(p.uid())
+                .is_some_and(|s| self.seat_off(s)) =>
+            {
+                ("Deactivated".into(), false)
+            }
             None if !p.approved() => ("Not approved here".into(), true),
             None => ("Not loaded".into(), false),
             Some((Status::Loading, _)) => ("Loading".into(), false),
@@ -1495,15 +1521,18 @@ impl Studio {
         if look {
             self.hosted.looked = Some(now);
             let mut found = vec![];
-            for (_, _, p) in self.now.session.seats() {
-                found.extend(live::find(p.uid()));
+            for (seat, _, p) in self.now.session.seats() {
+                if !self.seat_off(seat) {
+                    found.extend(live::find(p.uid()));
+                }
             }
             for i in &found {
                 self.hosted_keep(i);
             }
             // The one on show runs, so that its values come in its own words.
             let shown = self.hosted_seat().filter(|_| self.hosted_open());
-            let shown = shown.filter(|x| x.2.approved()).map(|x| x.2.uid());
+            let shown = shown.filter(|x| x.2.approved() && !self.seat_off(x.0));
+            let shown = shown.map(|x| x.2.uid());
             if let Some(uid) = shown.filter(|uid| live::find(*uid).is_none()) {
                 let _ = self.hosted_instance(uid);
             }

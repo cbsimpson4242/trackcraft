@@ -21,6 +21,8 @@ use std::borrow::Cow;
 
 #[path = "workspace/clip.rs"]
 mod audio;
+#[path = "workspace/comment.rs"]
+mod comment;
 #[path = "workspace/curve.rs"]
 mod curve;
 #[path = "workspace/device.rs"]
@@ -128,6 +130,7 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let h = whole;
     footer(d, v, w, h - FOOT);
     entry::draw(d, v, w, h);
+    comment::draw(d, v, w, h);
     palette::draw(d, v, w, h);
 }
 /// Draw something further down, by whole pixels so that it stays sharp.
@@ -515,7 +518,10 @@ fn icon(d: &mut Draw<'_>, a: Action, x: f32, y: f32, c: u32) {
 fn latch(d: &mut Draw<'_>, v: &View<'_>, a: Action, x: f32, y: f32, w: f32, h: f32) {
     let (label, on, accent) = match a {
         Action::Mute(i) => ("M", v.session.tracks[i].lane.mute, RED),
-        Action::Solo(i) => ("S", v.session.tracks[i].lane.solo, AMBER),
+        Action::Solo(i) => {
+            let l = &v.session.tracks[i].lane;
+            ("S", v.studio.solo_lit(l.solo, l.routing.cue), AMBER)
+        }
         _ => return,
     };
     let label = match (w > 40., label) {
@@ -1421,8 +1427,15 @@ fn clip(
         first
     };
     let live = audible(v, t) && !c.silent;
+    let off = c.off || t.lane.rest.track;
     let hue = clip_hue(v, i, c);
-    let hue = if live { hue } else { mix(hue, ASH, 0.72) };
+    let hue = if live && !off {
+        hue
+    } else {
+        mix(hue, ASH, 0.72)
+    };
+    // What is deactivated is further away than what is only muted.
+    let hue = if off { mix(hue, WELL, 0.45) } else { hue };
     let hot = heat(v, Action::Clip(i, k));
     // Keep rounded corners off-screen only as far as needed for huge clips.
     let (sl, sr) = (l.max(axis.x - 8.), (r - 1.).min(axis.x + axis.w + 8.));
@@ -1516,7 +1529,9 @@ fn clip(
             "" => &t.lane.name,
             name => name,
         };
-        let name = if c.silent {
+        let name = if c.off {
+            format!("{own} (deactivated)")
+        } else if c.silent {
             format!("{own} (muted)")
         } else {
             own.to_string()
@@ -1531,10 +1546,17 @@ fn clip(
         };
         let name = fit(d, &name, size, max);
         d.text(vl + 8., y + 1. + bar / 2., size, &name, ink_on(cap));
-        if !tag.is_empty() && d.measure(&name, size) + d.measure(tag, 10.) + 16. < max {
+        let mut used = d.measure(&name, size) + 12.;
+        if !tag.is_empty() && used + d.measure(tag, 10.) + 4. < max {
             d.right(vr - 8., y + 1. + bar / 2., 10., tag, ink_on(cap));
+            used += d.measure(tag, 10.) + 8.;
         }
+        // Behind the name, or in a line of its own over the wave.
+        let ink = mix(cap, ink_on(cap), 0.7);
+        let at = vl + 8. + d.measure(&name, size) + 12.;
+        comment::beside(d, &c.comment, at, y + 1. + bar / 2., max - used, ink);
     }
+    comment::corner(d, &c.comment, vr - 1., y + uy, ink_on(cap));
     d.restore();
     d.hit(Action::Clip(i, k), vl, y, vr - vl, h);
 

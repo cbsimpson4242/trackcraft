@@ -9,6 +9,7 @@ use super::*;
 use crate::{audio::automation as auto, bridge::Tool};
 use audio::Launch;
 use session::{
+    follow::{Follow, Then, MAX_BARS, MAX_BEATS},
     launcher::{After, Cue, Mode, Motion, Quantum, Scene as Info, MAX_COLOR},
     Clip as Region,
 };
@@ -34,6 +35,8 @@ pub enum Part {
     BackAll,
     AddScene,
     Chip(usize),
+    /// Goes to this page of the settings, where they are too many for one.
+    More(usize),
     /// The key list, while it covers the grid.
     Help,
     /// Scroll bars, and the keys beside the scene names.
@@ -119,6 +122,33 @@ impl Layout {
     pub fn line(&self, i: usize) -> f32 {
         self.y + Self::HEAD + i as f32 * self.row
     }
+    /// How many settings of a slot, or of a scene, stand side by side in so
+    /// much room. That is the same for all of them, so that none moves away
+    /// under the pointer when a choice brings others along.
+    pub fn columns(room: f32, head: bool) -> usize {
+        let (least, most) = if head { (100., 8) } else { (70., 18) };
+        ((room / least) as usize).clamp(2, most)
+    }
+    /// Which of so many settings are on show, if `fit` of them have room. With
+    /// more than one page, also this page and how many there are. The setting
+    /// with the focus is always there.
+    pub fn leaf(
+        own: usize,
+        fit: usize,
+        focus: Option<usize>,
+        leaf: usize,
+    ) -> (std::ops::Range<usize>, Option<[usize; 2]>) {
+        if own <= fit {
+            return (0..own, None);
+        }
+        // The key to the next page takes the place of one.
+        let each = fit - 1;
+        let pages = own.div_ceil(each);
+        let focus = focus.filter(|k| *k < own).map(|k| k / each);
+        let now = focus.unwrap_or(leaf.min(pages - 1));
+        let from = now * each;
+        (from..(from + each).min(own), Some([now, pages]))
+    }
     /// Lower edge of the last row.
     pub fn foot(&self) -> f32 {
         self.line(self.rows)
@@ -155,6 +185,16 @@ pub enum Knob {
     Legato,
     Then,
     Plays,
+    /// The next action waits for bars and beats instead of plays.
+    Bars,
+    Beats,
+    /// How often it is the first action, and what happens otherwise.
+    Chance,
+    Second,
+    SceneThen,
+    SceneBars,
+    /// Where random actions begin to draw.
+    Seed,
     Name,
     Color,
     SceneName,
@@ -203,6 +243,8 @@ pub struct Live {
     pub slot: usize,
     pub head: bool,
     pub chip: Option<usize>,
+    /// Page of the settings.
+    pub leaf: usize,
     pub pads: bool,
     pub running: bool,
     pub capture: bool,
@@ -351,12 +393,26 @@ pub(super) fn launcher_only(a: &Session, b: &Session) -> bool {
         let mut r = s.routing.clone();
         for b in &mut r.buses {
             b.curves = bare(&b.curves);
+            // Comments never reach the engine, and the cue has its own way.
+            (b.comment, b.cue) = (String::new(), false);
         }
+        r.master = audio::routing::Master {
+            curves: bare(&r.master.curves),
+            modulation: std::mem::take(&mut r.master.modulation),
+            ..Default::default()
+        };
         r
     };
     let same_params = |a: &session::Lane, b: &session::Lane| {
         let (a, b) = (auto::params(a), auto::params(b));
         b.iter().all(|p| a.contains(p))
+    };
+    let clips = |l: &session::Lane| -> Vec<Region> {
+        let quiet = |c: &Region| Region {
+            comment: String::new(),
+            ..c.clone()
+        };
+        l.clips.iter().map(quiet).collect()
     };
     let rest = |l: &session::Lane| session::Lane {
         automation: vec![],
@@ -377,6 +433,12 @@ pub(super) fn launcher_only(a: &Session, b: &Session) -> bool {
         pan: 0.,
         mute: false,
         solo: false,
+        comment: String::new(),
+        clips: clips(l),
+        routing: audio::routing::Channel {
+            cue: false,
+            ..l.routing.clone()
+        },
         ..l.clone()
     };
     a.tracks.len() == b.tracks.len()
@@ -526,6 +588,9 @@ impl Studio {
             p.curve(s, owner, &param);
         }
         p.update(s);
+        if (&base.launcher.scenes, base.launcher.seed) != (&s.launcher.scenes, s.launcher.seed) {
+            p.follow_scenes(s)?;
+        }
         if base.launch_quantum() != s.launch_quantum() {
             p.set_quantum(s.launch_quantum())?;
         }
@@ -946,6 +1011,8 @@ impl Studio {
         };
         let named = |n: &str| if n.is_empty() { "-".into() } else { n.into() };
         let clip = s.tracks.get(i).and_then(|t| t.lane.slot(j));
+        // One for the whole project. It stands with whatever draws by it.
+        let seed = s.launcher.seed;
         if live.head {
             let scene = s.scene(j);
             add(Knob::SceneName, "Name", named(&scene.name), false, false);
@@ -954,6 +1021,16 @@ impl Studio {
                 n => n.to_string(),
             };
             add(Knob::SceneColor, "Color", hue, false, false);
+            let then = scene.follow.map_or("Go on", |f| f.then.name());
+            let set = scene.follow.is_some();
+            add(Knob::SceneThen, "Then", then.into(), set, false);
+            if let Some(f) = scene.follow {
+                let bars = arrange::count(f.bars as usize, "bar");
+                add(Knob::SceneBars, "After", bars, true, false);
+                if f.then == Then::Random {
+                    add(Knob::Seed, "Seed", seed.to_string(), seed > 0, false);
+                }
+            }
             add(Knob::SceneAdd, "Insert", "Before".into(), false, false);
             add(Knob::SceneCopy, "Duplicate", "After".into(), false, false);
             add(Knob::SceneRemove, "Delete", "Scene".into(), false, false);
@@ -999,12 +1076,28 @@ impl Studio {
                 _ => "Go on",
             };
             add(Knob::Then, "Then", next.into(), cue.next.is_some(), false);
-            let plays = format!(
-                "{} play{}",
-                cue.plays,
-                if cue.plays == 1 { "" } else { "s" }
-            );
-            add(Knob::Plays, "After", plays, cue.plays > 1, false);
+            let timed = cue.timed();
+            let plays = match timed {
+                true => "A time".into(),
+                false => arrange::count(cue.plays as usize, "play"),
+            };
+            add(Knob::Plays, "After", plays, !timed && cue.plays > 1, false);
+            if cue.next.is_some() {
+                let label = if timed { "After bars" } else { "Or bars" };
+                add(Knob::Bars, label, cue.bars.to_string(), timed, false);
+                let label = if timed { "And beats" } else { "Or beats" };
+                add(Knob::Beats, label, cue.beats.to_string(), timed, false);
+                let split = cue.chance < 100;
+                let text = format!("{}%", cue.chance);
+                add(Knob::Chance, "Chance", text, split, false);
+                if split {
+                    let second = cue.second.map_or("Go on", After::name);
+                    add(Knob::Second, "Else", second.into(), true, false);
+                }
+                if cue.draws() {
+                    add(Knob::Seed, "Seed", seed.to_string(), seed > 0, false);
+                }
+            }
             add(Knob::Name, "Name", named(&cue.name), false, false);
             add(Knob::Color, "Color", color(cue.color), false, false);
             if let Some(t) = &c.takes {
@@ -1040,6 +1133,9 @@ impl Studio {
     /// Raise or lower a setting. `coarse` moves lengths by whole bars.
     fn knob(&mut self, knob: Knob, d: i32, coarse: bool) -> Result<()> {
         let (i, j) = (self.now.track, self.live.slot);
+        if let Some(why) = self.follow_refusal(knob) {
+            anyhow::bail!(why);
+        }
         let s = &self.now.session;
         let lane = s.tracks.get(i).map(|t| &t.lane);
         let clip = lane.and_then(|l| l.slot(j)).cloned();
@@ -1077,6 +1173,32 @@ impl Studio {
                     Ok(())
                 })
             }
+            Knob::Seed => {
+                let seed = s.launcher.seed.wrapping_add_signed(d as i64);
+                self.grid_change("Random actions draw in another order", |s| {
+                    s.launcher.seed = seed;
+                    Ok(())
+                })
+            }
+            Knob::SceneThen => {
+                let now = s.scene(j).follow;
+                let at = now.and_then(|f| Then::ALL.iter().position(|t| *t == f.then));
+                let next = turn(at, Then::ALL.len()).map(|k| Follow {
+                    then: Then::ALL[k],
+                    bars: now.map_or(4, |f| f.bars),
+                });
+                self.grid_change("Scene follow action changed", |s| {
+                    s.scenes_mut()[j].follow = next;
+                    Ok(())
+                })
+            }
+            Knob::SceneBars => self.grid_change("Scene follow action changed", |s| {
+                if let Some(f) = &mut s.scenes_mut()[j].follow {
+                    let by = if coarse { 4 * d } else { d };
+                    f.bars = (f.bars as i32 + by).clamp(1, MAX_BARS as i32) as u16;
+                }
+                Ok(())
+            }),
             Knob::Overdub => self.dub_toggle(),
             Knob::Print => {
                 self.live.capture = !self.live.capture;
@@ -1142,8 +1264,27 @@ impl Studio {
                     Knob::Legato => c.legato = !c.legato,
                     Knob::Then => {
                         let at = c.next.and_then(|n| After::ALL.iter().position(|x| *x == n));
-                        c.next = turn(at, After::ALL.len()).map(|k| After::ALL[k]);
+                        c.then(turn(at, After::ALL.len()).map(|k| After::ALL[k]));
                     }
+                    Knob::Second => {
+                        let at = c
+                            .second
+                            .and_then(|n| After::ALL.iter().position(|x| *x == n));
+                        c.second = turn(at, After::ALL.len()).map(|k| After::ALL[k]);
+                    }
+                    Knob::Chance => {
+                        let by = if coarse { d } else { 5 * d };
+                        c.chance = (c.chance as i32 + by).clamp(0, 100) as u8;
+                    }
+                    Knob::Bars => {
+                        let by = if coarse { 4 * d } else { d };
+                        c.bars = (c.bars as i32 + by).clamp(0, MAX_BARS as i32) as u16;
+                    }
+                    Knob::Beats => {
+                        c.beats = (c.beats as i32 + d).clamp(0, MAX_BEATS as i32) as u8;
+                    }
+                    // Count plays again, and no time.
+                    _ if c.timed() => (c.bars, c.beats) = (0, 0),
                     _ => c.plays = (c.plays as i32 + d).clamp(1, 999) as u16,
                 })
             }
@@ -1207,6 +1348,7 @@ impl Studio {
             Part::AddScene => self.scene_insert(true)?,
             Part::Chip(k) => self.chip(k, 1, self.midi.roll.mods.shift)?,
             Part::Turn(d) => self.grid_scroll(d, 0),
+            Part::More(n) => (self.live.leaf, self.live.chip) = (n, None),
             Part::Help => self.live.help = false,
             Part::Area | Part::Across | Part::Down => {}
         }
@@ -1622,8 +1764,12 @@ impl Studio {
     }
     /// The same for a setting under the grid.
     pub(super) fn knob_refusal(&self, knob: Knob) -> Option<&'static str> {
-        if matches!(knob, Knob::Global | Knob::TakeBars | Knob::Print) {
-            return None;
+        use Knob::{Global, Print, SceneBars, SceneThen, Seed, TakeBars};
+        if matches!(
+            knob,
+            Global | TakeBars | Print | Seed | SceneThen | SceneBars
+        ) {
+            return self.follow_refusal(knob);
         }
         let t = self.now.session.tracks.get(self.now.track);
         let clip = t.and_then(|t| t.lane.slot(self.live.slot));
@@ -1631,7 +1777,28 @@ impl Studio {
         if single {
             return Some("There is one take in this slot");
         }
-        clip.is_none().then_some("This slot is empty")
+        let empty = clip.is_none().then_some("This slot is empty");
+        empty.or_else(|| self.follow_refusal(knob))
+    }
+    /// Why a setting of what follows a clip or a scene has no meaning now.
+    fn follow_refusal(&self, knob: Knob) -> Option<&'static str> {
+        let s = &self.now.session;
+        let clip = || s.tracks.get(self.now.track)?.lane.slot(self.live.slot);
+        match knob {
+            Knob::SceneBars => {
+                let none = s.scene(self.live.slot).follow.is_none();
+                none.then_some("Choose what follows this scene first")
+            }
+            Knob::Bars | Knob::Beats | Knob::Chance | Knob::Second => {
+                let none = clip().is_some_and(|c| c.cue().next.is_none());
+                let whole = clip().is_some_and(|c| c.cue().chance == 100);
+                let none = none.then_some("Choose a next action for this clip first");
+                let whole = whole && knob == Knob::Second;
+                none.or(whole.then_some("Lower the chance of the next action first"))
+            }
+            Knob::Seed => (!s.draws()).then_some("Nothing in this project follows by chance"),
+            _ => None,
+        }
     }
     /// The held launch key was let go.
     pub fn grid_key_up(&mut self) -> Result<()> {

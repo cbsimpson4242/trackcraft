@@ -16,10 +16,14 @@ pub mod arrange;
 pub mod clip;
 #[path = "studio/commands.rs"]
 pub mod commands;
+#[path = "studio/comment.rs"]
+pub mod comment;
 #[path = "studio/control.rs"]
 mod control;
 #[path = "studio/controls.rs"]
 pub mod controls;
+#[path = "studio/cue.rs"]
+pub mod cue;
 #[cfg(test)]
 #[path = "studio/draw_tests.rs"]
 mod draw_tests;
@@ -84,6 +88,8 @@ pub mod projects;
 mod record;
 #[path = "studio/recovery.rs"]
 mod recovery;
+#[path = "studio/rest.rs"]
+mod rest;
 #[path = "studio/roll.rs"]
 pub mod roll;
 #[path = "studio/routing.rs"]
@@ -219,6 +225,7 @@ pub struct Studio {
     keep: saving::Keeping,
     prefs: settings::Prefs,
     playing: piano::Piano,
+    phones: cue::Listening,
     manners: manners::Manners,
     shelf: projects::Shelf,
     layout: layout::Layout,
@@ -341,6 +348,7 @@ impl Studio {
             keep: Default::default(),
             prefs: Default::default(),
             playing: Default::default(),
+            phones: Default::default(),
             manners: Default::default(),
             shelf: Default::default(),
             layout: Default::default(),
@@ -641,7 +649,9 @@ impl Studio {
     }
     fn update_mix(&self) {
         if let Some(p) = &self.play {
-            p.update(&self.now.session)
+            // A take that is heard alone stays where it is.
+            let alone = self.lanes_heard().ok().flatten();
+            p.update(alone.as_ref().unwrap_or(&self.now.session))
         }
     }
     fn tidy(&mut self) {
@@ -718,6 +728,9 @@ impl Studio {
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
         if let Some(hit) = self.hit(x, y) {
+            if self.commenting() && !self.overlay() {
+                return self.comment_press(hit, x, y);
+            }
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
             }
@@ -791,6 +804,7 @@ impl Studio {
             }
             match hit.action {
                 Solo(i) if mods.shift => return self.solo_only(Some(i), None),
+                Mute(i) if mods.shift => return self.strips_turn(&[i], &[]),
                 Clip(i, j) if self.clip_twice(i, j)? => return Ok(()),
                 Select(i) if self.track_twice(i)? => return Ok(()),
                 Action::Project(part) => return self.tab_press(part, x),
@@ -884,7 +898,8 @@ impl Studio {
             self.panel.dock = (base + from - y).clamp(216., self.panel.limit);
             return;
         }
-        if self.piano_motion(x, y)
+        if self.comment_motion(x, y)
+            || self.piano_motion(x, y)
             || self.sway_motion(x, y)
             || self.grid_motion(x, y)
             || self.device_motion(x, y)
@@ -1009,6 +1024,7 @@ impl Studio {
     }
     pub fn release(&mut self) -> Result<()> {
         self.panel.resize = None;
+        self.comment_release();
         self.piano_release();
         self.tab_release();
         self.sway_release()?;
@@ -1258,6 +1274,7 @@ impl Studio {
                 self.hosted.close();
                 self.shelf.page = false;
                 self.prefs.page = false;
+                self.phones.open = false;
                 self.tape.page = false;
                 self.arrange.focus = false;
                 self.inspector.focus = false;
@@ -1343,6 +1360,7 @@ impl Studio {
             Split if self.grouped() => self.arrange_split()?,
             Duplicate if self.grouped() => self.arrange_duplicate()?,
             Delete if self.grouped() || self.last_clip() => self.arrange_delete("Delete")?,
+            Solo(k) if self.phones.solo => self.cue_these(&(vec![k], vec![]))?,
             _ => {
                 let base = self.now.clone();
                 let s = &mut self.now.session;
