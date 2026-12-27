@@ -993,7 +993,16 @@ impl Studio {
             }
         }
         if let Some(n) = h.wide.filter(|_| wide != 0.) {
-            changes.push((n, specs[n].value(specs[n].norm(m.params[n]) + wide)));
+            let (s, v) = (&specs[n], m.params[n]);
+            changes.push((
+                n,
+                if s.stepped() {
+                    // From one entry of a list to the next, not around its ends.
+                    (v + wide.signum()).clamp(s.min, s.max)
+                } else {
+                    s.value(s.norm(v) + wide)
+                },
+            ));
         }
         self.device_put(changes, how)
     }

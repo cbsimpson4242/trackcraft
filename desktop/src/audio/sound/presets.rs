@@ -918,6 +918,29 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 &[("Input", 24.), ("Output", -6.), ("Oversample", 2.)],
             ),
         ],
+        Kind::Passive => &[
+            (
+                "Deep and tight",
+                &[("Low freq", 2.), ("Low boost", 8.), ("Low cut", -7.)],
+            ),
+            (
+                "Silk",
+                &[("Peak freq", 5.), ("Peak boost", 5.), ("Peak width", 0.9)],
+            ),
+            (
+                "Smile",
+                &[
+                    ("Low boost", 5.),
+                    ("Peak freq", 4.),
+                    ("Peak boost", 5.),
+                    ("Peak width", 0.8),
+                ],
+            ),
+            (
+                "Dark room",
+                &[("High freq", 0.), ("High cut", -8.), ("Low boost", 3.)],
+            ),
+        ],
         _ => &[],
     }
 }

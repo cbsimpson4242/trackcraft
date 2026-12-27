@@ -339,6 +339,28 @@ impl Cell {
         };
         self.fit(hz, pole, 1. / q, ends, Free::Two, &model);
     }
+    /// Shelf of the first order, half its height in decibels at `hz`.
+    pub fn gentle(&mut self, high: bool, hz: f64, db: f64) {
+        let a = 10f64.powf(db / 40.);
+        let gain = a * a;
+        if high {
+            let model = |x: f64| (1. + gain * x * x) / (1. + x * x / gain);
+            let mix = [gain, gain + 1., 1.];
+            self.fit(hz, hz * a, 2., mix, Free::Two, &model);
+        } else {
+            let g = (PI * hz / a / RATE as f64).tan();
+            self.set(g, 2., [1., 1. + gain, gain]);
+        }
+    }
+    /// Everything over `hz` up by as much as what is under it goes down, half
+    /// of the way within an octave or so.
+    pub fn tilt(&mut self, hz: f64, db: f64) {
+        let ready = self.ready;
+        self.gentle(true, hz, db * 2.);
+        let down = 10f64.powf(-db / 20.);
+        self.ready = ready;
+        self.set(self.g, self.k, self.mix.map(|m| m * down));
+    }
     /// One second order section of a cut filter.
     pub fn cut(&mut self, high: bool, hz: f64, q: f64) {
         let model = |x: f64| {

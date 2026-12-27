@@ -938,6 +938,21 @@ Raise Input or lower a ceiling until the bar of that band moves. In the picture 
 = Oversample: The cutting runs at this multiple of the normal rate, so that hardly any harsh tones fold back. More costs more processor time.
 = Output
 
+# device.Passive
+see: device.EqPlus, device.Mids, device.Tilt
+A broad tone control for bass and treble in the manner of old studio equipment. Its curves are wide and gentle, so large movements still sound natural.
+The bass can be raised and lowered at the same time. The two curves do not cancel: the lowest notes stay full, and a dip appears above them that clears the mud away.
+= Mix
+= Low freq: How low the bass controls reach. Both of them use it.
+= Low boost: Raises the bass below this frequency.
+= Low cut: Lowers the bass, starting further up than the boost. Use it together with the boost for the dip.
+= Peak freq: Middle of the treble peak.
+= Peak boost: Raises the region around the peak's frequency.
+= Peak width: How wide the peak is. Narrow stands out, wide gives air. It does nothing without a boost.
+= High freq: Where the very top begins to be lowered, at half of the full amount.
+= High cut: Lowers the top of the spectrum. Together with a wide peak it gives presence without hiss.
+= Output
+
 # device.Plugin
 title: Plug-in
 see: page.plugins, panel.plugin-approval, page.devices

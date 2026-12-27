@@ -30,6 +30,11 @@ fn song(kind: Kind) -> Result<Session> {
             m.params[3] = 900.;
             m.params[4..7].fill(-24.);
         }
+        // What only raises has to be up to be let down again.
+        Kind::Passive => {
+            (m.params[2], m.params[3]) = (8., -6.);
+            (m.params[5], m.params[8]) = (10., -6.);
+        }
         _ => {}
     }
     t.lane.sound.insert(None, m)?;

@@ -5,7 +5,7 @@
 use super::{
     bands, blur, catalog, clipper, colour, contour, dynamics, echoes, eq, filters,
     kit::{choice, on},
-    offset, place, rotary, spectral, tones, tools, tracker, vocoder, *,
+    offset, passive, place, rotary, spectral, tones, tools, tracker, vocoder, *,
 };
 
 /// Lowest and highest frequency of every response.
@@ -516,6 +516,11 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             range: (-48., 15.),
             lines: clipper::crossings(p).to_vec(),
         },
+        Kind::Passive => Picture::Response {
+            curves: vec![sweep(n, passive::curve(p))],
+            range: (-24., 24.),
+            lines: vec![],
+        },
         Kind::Split | Kind::HarmonicSplit | Kind::TransientSplit | Kind::LoudSplit => {
             let name = |i: usize| match (m.kind.parts().get(i), m.routing) {
                 (Some(name), _) => name.to_string(),
@@ -791,6 +796,15 @@ pub fn handles(m: &Module) -> Vec<Handle> {
             let tops = (0..3).map(|b| handle(places[b], p[4 + b] + p[10], None, Some(4 + b), None));
             edges.chain(tops).collect()
         }
+        Kind::Passive => {
+            let [low, peak, high] = passive::chosen(p);
+            vec![
+                handle(low, p[2], None, Some(2), Some(1)),
+                handle(low * 4., p[3], None, Some(3), Some(1)),
+                handle(peak, p[5], None, Some(5), Some(6)),
+                handle(high.min(19_000.), p[8], None, Some(8), Some(7)),
+            ]
+        }
         // Both curves, one after the other.
         Kind::Contour => (0..contour::POINTS * 2)
             .map(|i| {
@@ -833,6 +847,7 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::Isolator => n == 8 && choice(p[9]) == 1 || n < 3 && on(p[3 + n]),
         Kind::BandSplit => n == 2 && choice(p[3]) == 1,
         Kind::Offset => n == 1 && on(p[2]),
+        Kind::Passive => n == 6 && p[5] == 0.,
         Kind::Nudge => (1..4).contains(&n) && n != choice(p[0]) + 1,
         Kind::Comb => n == 2 && choice(p[1]) != 0 || n == 3 && choice(p[1]) == 0,
         Kind::Ladder => {
@@ -869,6 +884,7 @@ pub fn telling(m: &Module, count: usize) -> Vec<usize> {
             .collect(),
         Kind::Multiband => vec![9, 15, 21],
         Kind::Clipper => vec![4, 5, 6],
+        Kind::Passive => vec![2, 3, 5],
         Kind::FilterPair => vec![
             filters::HEAD,
             filters::HEAD + 1,

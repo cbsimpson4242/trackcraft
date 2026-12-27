@@ -82,6 +82,8 @@ pub fn sounds(kind: sound::Kind) -> impl Iterator<Item = usize> {
             "High ceiling",
             "Output",
         ],
+        // Their frequencies glide from one place of the list to the next.
+        Passive => &["Low boost", "Low cut", "Peak boost", "High cut", "Output"],
         _ => &[],
     };
     let specs = kind.specs().iter().enumerate();

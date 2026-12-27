@@ -38,6 +38,7 @@ mod link;
 mod offset;
 pub mod outboard;
 mod over;
+mod passive;
 pub mod picture;
 pub mod pitch;
 pub mod place;
@@ -348,6 +349,7 @@ pub enum Kind {
     Blur,
     Offset,
     Clipper,
+    Passive,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -358,7 +360,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 69] = [
+    pub const ALL: [Kind; 70] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -422,6 +424,7 @@ impl Kind {
         Kind::Blur,
         Kind::Offset,
         Kind::Clipper,
+        Kind::Passive,
         Kind::BandSplit,
         Kind::FreqSplit,
         Kind::HarmonicSplit,
@@ -501,6 +504,7 @@ impl Kind {
             Kind::Blur => "Blur",
             Kind::Offset => "Offset",
             Kind::Clipper => "Clipper",
+            Kind::Passive => "Broad EQ",
         }
     }
     /// Positions are part of the file format.
