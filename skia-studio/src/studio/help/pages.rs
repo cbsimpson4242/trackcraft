@@ -118,6 +118,8 @@ pub fn of_control(c: &Control) -> Option<&'static str> {
         | (Sheet::Instrument, "From a file" | "From audio", _) => "guide.wavetables",
         (Sheet::Instrument, "Pad" | "Pad strip" | "Level" | "Character", _)
         | (Sheet::Instrument, "Sound", "Tune" | "Decay") => "page.pads",
+        // It only counts, and is no setting.
+        (Sheet::Instrument, "Voice stack", "Most voices") => "page.instruments",
         (Sheet::Instrument, "Instrument", "First key" | "Soft clip" | "Output") => "page.pads",
         (
             Sheet::Instrument,

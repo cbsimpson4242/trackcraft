@@ -101,6 +101,8 @@ pub enum Kind {
     Voicing,
     /// What a module of the track's patch offers.
     Offered,
+    /// The place of a voice in the stack of its note.
+    Stack,
 }
 
 /// The numbers as text, for settings that count something.
@@ -341,7 +343,7 @@ const MATHS: &[Spec] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::Lfo,
         Self::Adsr,
         Self::Ahdsr,
@@ -385,6 +387,7 @@ impl Kind {
         Self::Toggle,
         Self::Voicing,
         Self::Offered,
+        Self::Stack,
     ];
     pub fn name(self) -> &'static str {
         match self {

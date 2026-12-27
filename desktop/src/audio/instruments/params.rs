@@ -2,7 +2,7 @@
 //! What can be set on an instrument.
 use super::{
     dsp::{Adsr, Slow, FILTERS, FS, WAVES},
-    voices::Rules,
+    voices::{Rules, MAX_STACK},
     Index,
 };
 use std::borrow::Cow;
@@ -265,6 +265,16 @@ impl Layout {
             index,
         }
     }
+    /// The same with the settings that every instrument has.
+    pub(super) fn common(self) -> Self {
+        let mut groups = self.groups;
+        groups.push(Group {
+            prefix: Cow::Borrowed("stack"),
+            title: Cow::Borrowed("Voice stack"),
+            params: STACK,
+        });
+        Self::of(groups)
+    }
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.places.len()
@@ -343,6 +353,8 @@ pub const VOICE: &[Param] = &[
     time("glide", "Glide", 5_000., 0.),
     p("bend", "Bend range", 0., 48., 2., Unit::Semitones),
 ];
+/// Every instrument has this at the end of its settings.
+pub const STACK: &[Param] = &[count("voices", "Stacked voices", MAX_STACK, 1)];
 pub const TOUCH: &[Param] = &[
     octaves("pressure_cutoff", "Pressure", 1.),
     percent("pressure_level", "Pressure gain", 0.),
@@ -453,6 +465,7 @@ impl<'a> Reader<'a> {
             voices: self.index(),
             glide: self.frames(),
             bend: self.raw(),
+            ..Rules::default()
         }
     }
     pub fn touch(&mut self) -> Touch {

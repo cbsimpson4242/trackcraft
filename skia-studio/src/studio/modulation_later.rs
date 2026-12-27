@@ -102,6 +102,7 @@ pub(super) const ABOUT: &[(&str, &str)] = &[
     ("Voices", "How many places there are"),
     ("Voice", "The place whose amount Level sets"),
     ("Spread", "How the places are told apart"),
+    ("Random", "Draw the same places for every note, or new ones"),
     ("Take in", "What goes through the curve"),
     (
         "Reads",
@@ -644,6 +645,7 @@ pub fn forecast(m: &Modulator, points: usize) -> Option<Vec<f32>> {
             let note = Struck {
                 touch: [1., 0.],
                 lift: None,
+                stack: [0; 2],
                 key: 60.,
                 velocity: 1.,
                 seed: 1,

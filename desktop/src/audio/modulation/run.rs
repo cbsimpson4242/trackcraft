@@ -1199,6 +1199,7 @@ impl Engine {
             let struck = Struck {
                 touch: self.touch,
                 lift: None,
+                stack: [0; 2],
                 key: key as f32,
                 velocity: velocity.min(127) as f32 / 127.,
                 seed: hash(frame, key as u64) as u32,

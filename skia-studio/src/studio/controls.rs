@@ -1322,6 +1322,8 @@ const SOUND: &[(&str, &str, &str)] = &[
     ("Oscillator", "Tune", "Pitch of this oscillator in semitones"),
     ("Oscillator", "Fine", "Detune this oscillator"),
     ("Oscillator", "Level", "Level of this oscillator"),
+    ("Voice stack", "Stacked voices", "Voices that each note starts, for the modulator Stack position to set apart"),
+    ("Voice stack", "Most voices", "How many notes can sound at once, and with how many voices each"),
     ("Pair", "Combine", "What the second oscillator does to the first"),
     ("Pair", "Balance", "From oscillator 1 alone to what the second one makes of it"),
     ("Pair", "Unison 2", "Copies of the second oscillator, like the first or a number of its own"),

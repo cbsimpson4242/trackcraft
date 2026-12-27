@@ -37,7 +37,7 @@ pub enum Seat {
     Tone(Tone),
 }
 /// Settings that are about how notes share voices, or about their sum.
-const SHARED: [&str; 13] = [
+const SHARED: [&str; 14] = [
     "voice.mode",
     "voice.count",
     "voice.glide",
@@ -47,6 +47,7 @@ const SHARED: [&str; 13] = [
     "kit.base",
     "kit.soft",
     "more.layers",
+    "stack.voices",
     // What stands at each place of the parts synth.
     "osc.type",
     "filter.type",

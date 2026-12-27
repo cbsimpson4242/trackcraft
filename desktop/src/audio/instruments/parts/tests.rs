@@ -361,7 +361,14 @@ fn another_type_keeps_what_both_have() {
 fn every_setting_reaches_the_canvas() {
     // Those that are about how notes share voices belong to the whole patch,
     // and a type is a module of its own.
-    let rest = ["voice.mode", "voice.count", "voice.glide", "voice.bend"];
+    // With a stack nothing is converted at all.
+    let rest = [
+        "voice.mode",
+        "voice.count",
+        "voice.glide",
+        "voice.bend",
+        "stack.voices",
+    ];
     let layout = Kind::Parts.layout();
     let mut found = std::collections::HashSet::new();
     for p in combinations() {

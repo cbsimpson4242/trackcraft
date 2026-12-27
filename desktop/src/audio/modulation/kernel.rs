@@ -626,4 +626,7 @@ pub struct Struck {
     pub touch: [f32; 2],
     /// How fast the key comes up in the end, 0 to 1, if that is known.
     pub lift: Option<f32>,
+    /// Place of the voice in the stack of its note, and how many there are.
+    /// None at all where a whole track listens.
+    pub stack: [u8; 2],
 }

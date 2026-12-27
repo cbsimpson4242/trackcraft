@@ -52,11 +52,15 @@ pub use drums::{
 };
 pub use motion::Way;
 pub use params::{Group, Layout, Param, Unit};
-pub use parts::{convert, draw as parts_picture, shows, unfold, Converted, Unfolded, TABLED};
+pub use parts::{
+    convert, draw as parts_picture, shows, unfold, Converted, Unfolded, STACKED, TABLED,
+};
 pub use presets::factory;
 pub use sampler::{key_of, Own, Zone, CHOKES, MAX_MARKS, MAX_ZONES, TURNS, UNCHOKED};
 pub use score::Score;
-pub use voices::{still, Act, Curve, Curves, Event, Host, Lane, Shape, LAST, MAX_VOICES};
+pub use voices::{
+    still, Act, Curve, Curves, Event, Host, Lane, Shape, LAST, MAX_STACK, MAX_VOICES,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
@@ -100,22 +104,28 @@ impl Kind {
     /// Every parameter in order. The order may grow; ids stay.
     pub fn layout(self) -> &'static Layout {
         static ALL: [OnceLock<Layout>; 9] = [const { OnceLock::new() }; 9];
-        ALL[self as usize].get_or_init(|| match self {
-            Self::Polysynth => Layout::new(analog::POLYSYNTH),
-            Self::Wavetable => Layout::new(analog::WAVETABLE),
-            Self::Fm => Layout::new(operators::FM),
-            Self::Phase => Layout::new(operators::PHASE),
-            Self::Organ => Layout::new(organ::GROUPS),
-            Self::Sampler => Layout::new(sampler::GROUPS),
-            Self::Drums => drums::layout(),
-            Self::Drum => Layout::new(single::GROUPS),
-            Self::Parts => Layout::new(parts::GROUPS),
+        ALL[self as usize].get_or_init(|| {
+            let all = match self {
+                Self::Polysynth => Layout::new(analog::POLYSYNTH),
+                Self::Wavetable => Layout::new(analog::WAVETABLE),
+                Self::Fm => Layout::new(operators::FM),
+                Self::Phase => Layout::new(operators::PHASE),
+                Self::Organ => Layout::new(organ::GROUPS),
+                Self::Sampler => Layout::new(sampler::GROUPS),
+                Self::Drums => drums::layout(),
+                Self::Drum => Layout::new(single::GROUPS),
+                Self::Parts => Layout::new(parts::GROUPS),
+            };
+            all.common()
         })
     }
     /// Whether a setting came after the others. Files that count the settings
     /// of a device have it at the end, so that older files stay readable.
     pub fn added(self, id: &str) -> bool {
         let layout = self.layout();
+        if id.starts_with("stack.") {
+            return true;
+        }
         match self {
             Self::Drums => layout
                 .find(id)
@@ -580,6 +590,15 @@ impl Program {
             (_, "tune" | "fine") => low,
             // A playhead takes longest where it all but stands still.
             ("motion", "speed") => param.norm(0.).clamp(low, high),
+            // High keys get longer times on one side, and low ones on the other.
+            ("play", "key_time") => {
+                let long = |x: f32| (param.plain(x) * 5.).max(param.plain(x) * -5.6);
+                if long(low) > long(high) {
+                    low
+                } else {
+                    high
+                }
+            }
             // These bend the pitch down as far as up.
             ("pitch_env", "depth") | ("lfo1_to", "pitch") if sampler => {
                 let far = |x: f32| param.plain(x).abs();
@@ -697,8 +716,13 @@ impl Program {
             Set::Classic(_) => {}
         }
     }
+    /// Voices that each note starts, as it is set.
+    fn stack(&self) -> usize {
+        let last = self.kind.and(self.values.last());
+        last.map_or(1, |x| *x as usize).clamp(1, MAX_STACK)
+    }
     fn rules(&self) -> voices::Rules {
-        match &self.set {
+        let rules = match &self.set {
             Set::Analog(s) => s.rules,
             Set::Operators(s) => s.rules,
             Set::Organ(s) => s.rules(),
@@ -709,8 +733,13 @@ impl Program {
                 bend: 2.,
                 ..Default::default()
             },
+        };
+        voices::Rules {
+            stack: self.stack(),
+            ..rules
         }
     }
+
     /// What happens to the sum of all voices.
     pub fn finish(&self, out: &mut [[f32; 2]]) {
         let soft = match &self.set {
@@ -759,6 +788,20 @@ pub fn copied(frames: u64) -> bool {
     frames <= RATE as u64 * 60
 }
 
+/// How many notes can sound at once, and with how many voices each. Keys of a
+/// sampler that start several layers take more of them.
+pub fn room(p: &Patch) -> (usize, usize) {
+    let get = |id: &str| p.get(id).map(|x| x as usize);
+    let rules = voices::Rules {
+        voices: get("voice.count").or(get("keys.count")).unwrap_or(0),
+        stack: get("stack.voices").unwrap_or(1).max(1),
+        ..Default::default()
+    };
+    let alone = get("voice.mode").is_some_and(|m| m > 0);
+    let notes = if alone { 1 } else { rules.most() / rules.stack };
+    (notes, rules.stack)
+}
+
 /// Ids and settings for tools that list or automate parameters.
 pub fn list(patch: &Patch) -> impl Iterator<Item = (String, &'static Param, f32)> + '_ {
     let layout = patch.kind.layout();
@@ -775,5 +818,7 @@ mod deeper_tests;
 mod motion_tests;
 #[cfg(test)]
 mod percussion_tests;
+#[cfg(test)]
+mod stack_tests;
 #[cfg(test)]
 mod tests;

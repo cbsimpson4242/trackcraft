@@ -78,6 +78,7 @@ title: Instrument pages
 see: page.piano, page.sampler, page.pads, page.modular, page.plugins, page.modulation
 The instrument of the selected track, page by page: its settings, its samples or pads, and its presets.
 “Kind” chooses the instrument and “Preset” a finished sound. “Listen” plays a note. What the settings do is told in the topic of each instrument. A left click raises a setting and a right click lowers it; hold Ctrl for small steps.
+“Stacked voices” starts several voices for each note. “Most voices” says how many notes that leaves room for, as an instrument has 64 voices in all.
 Your own sounds go into numbered slots, together with their samples. They are kept outside the project, so every project can load them.
 “To a patch” puts a patch in the place of the parts synth. It sounds the same, and curves, modulators and remote controls go along. The instrument stays with the track: switch the patch off and you hear it again.
 ! go.instrument

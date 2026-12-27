@@ -6,7 +6,7 @@
 use super::{
     super::kinds::{
         BLEND_HEAD, CORNERS, COUNT_HEAD, DRAWN_HEAD, FEEDS, PATH_HEAD, POINT_EACH, RESHAPE_HEAD,
-        SETS_HEAD, SIDES, VOICE_HEAD,
+        SETS_HEAD, SIDES, STACK_HEAD, VOICE_HEAD,
     },
     draw, frames, lerp, order, ranged, shape, soft, Hill, Kind, Lengths, Moment, Stage, State,
     Struck, FS, STAGE_EACH,
@@ -58,6 +58,7 @@ pub(super) struct More {
     count: i64,
     aux: [f32; 4],
     tag: Tag,
+    stack: [u8; 2],
     /// The one of several that counts now, and the one before.
     pick: [u8; 2],
     /// It has stood somewhere.
@@ -76,6 +77,7 @@ impl Default for More {
             count: 0,
             aux: [0.; 4],
             tag: Tag::default(),
+            stack: [0; 2],
             pick: [NONE; 2],
             begun: false,
             high: false,
@@ -897,6 +899,21 @@ impl State {
                     }
                 });
             }
+            Kind::Stack => {
+                let [at, count] = self.more.stack.map(usize::from);
+                let v = match p[0] as usize {
+                    _ if count == 0 => 0.,
+                    0 if count == 1 => 0.,
+                    0 => 2. * at as f32 / (count - 1) as f32 - 1.,
+                    1 => {
+                        let note = if p[1] >= 0.5 { self.seed } else { 0 };
+                        let chosen = (p[2] as u32 + 1).wrapping_mul(0x9E37_79B9);
+                        draw(own ^ chosen ^ note, at as i64) * 2. - 1.
+                    }
+                    _ => amount(STACK_HEAD, at.min(SIDES - 1)),
+                };
+                each(v, &none);
+            }
             Kind::Song => {
                 let [share, beat, bpm, on] = self.more.aux;
                 let (playing, fill) = (on % 2., f32::from(on >= 2.));
@@ -932,8 +949,9 @@ impl State {
         }
         true
     }
-    pub(super) fn strike_later(&mut self, kind: Kind, p: &[f32], _note: &Struck) {
+    pub(super) fn strike_later(&mut self, kind: Kind, p: &[f32], note: &Struck) {
         match kind {
+            Kind::Stack => self.more.stack = note.stack,
             Kind::Drawn if p[6] >= 0.5 => self.phase = 0.,
             Kind::Scan if p[7] >= 0.5 => self.phase = 0.,
             Kind::Swung if p[9] >= 0.5 => self.phase = 0.,

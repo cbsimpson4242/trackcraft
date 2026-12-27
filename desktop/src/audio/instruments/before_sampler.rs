@@ -223,6 +223,7 @@ fn zones_of_earlier_builds_sound_the_same_to_the_bit() {
                 assert_eq!((a.index, a.choke, a.once), (b.index, b.choke, b.once));
                 assert_eq!((a.most, a.ring, b.fixed), (b.most, b.ring, false));
                 let start = Start {
+                    place: [0, 1],
                     key,
                     channel: 0,
                     layer: a.index,

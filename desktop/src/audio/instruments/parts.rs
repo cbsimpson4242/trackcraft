@@ -22,7 +22,7 @@ mod canvas;
 pub mod draw;
 mod unfold;
 pub use canvas::{convert, Converted};
-pub use unfold::{unfold, Unfolded};
+pub use unfold::{unfold, Unfolded, STACKED};
 
 /// What can stand at the place of the oscillator, by the setting's names.
 pub const OSCILLATORS: [Module; 7] = [

@@ -39,6 +39,9 @@ order: 30
 = [Voices] Glide: Time to slide from the last note to the new one.
 = [Voices] Bend range: How far the pitch wheel bends at its end.
 
+# shared.stack
+= [Voice stack] Stacked voices: How many voices each note starts, from one to sixteen. By themselves they are all alike and only make the note louder. Set them apart with the modulator Stack position: a little pitch for width, or cutoff, pan or attack. A stack takes as many voices as it has, and all of them end together.
+
 # shared.touch
 = [Expression] Pressure: How far pressing a key harder opens the filter.
 = [Expression] Pressure gain: How much louder pressure makes the note.
@@ -116,7 +119,7 @@ order: 30
 = [Keys and force] Key to level: Above zero, high notes are louder and low ones softer.
 
 # instrument.Polysynth
-share: analog, deeper, filter, amp, lfo, sway, voices, touch
+share: analog, deeper, filter, amp, lfo, sway, voices, touch, stack
 see: instrument.Wavetable, instrument.Fm, page.instruments
 Two oscillators, a sub tone and noise go through one filter. This is the place to start for basses, pads, leads and brass.
 Set the shape first, then the filter and its envelope. A few unison voices make any sound wide.
@@ -129,7 +132,7 @@ Set the shape first, then the filter and its envelope. A few unison voices make 
 = [LFO # to] Shape: How far it moves the shape of the oscillators, or the width of a pulse.
 
 # instrument.Wavetable
-share: analog, deeper, filter, amp, lfo, sway, voices, touch
+share: analog, deeper, filter, amp, lfo, sway, voices, touch, stack
 see: guide.wavetables, instrument.Polysynth, module.Wavetable, page.instruments
 Two oscillators that each move through a table of waves. The position decides which wave you hear, so an envelope or a slow wave there changes the tone while a note lasts.
 = [Oscillator #] Table: The set of waves.
@@ -142,7 +145,7 @@ Two oscillators that each move through a table of waves. The position decides wh
 = [Waves] Blend: How a place between two waves sounds, for both oscillators. Crossfade fades from one to the other, Step holds each wave until the next one begins, and Spectral lines the overtones up first, so that none of them cancel on the way.
 
 # instrument.Parts
-share: voices
+share: voices, stack
 see: guide.wavetables, instrument.Polysynth, instrument.Wavetable, page.instruments
 One oscillator, a sub tone and noise, one filter, an amp and an envelope for each. What makes it special is that the oscillator, the filter and the envelopes are parts you swap: pick another type and the settings both have in common stay as they were.
 Every part is a module of the patch canvas. When you want to wire things in another way, turn the sound into a patch; it sounds the same and every cable is yours to move.
@@ -208,13 +211,13 @@ Every part is a module of the patch canvas. When you want to wire things in anot
 = [Output] Output: Loudness of the instrument.
 
 # instrument.Fm
-share: operators, filter, lfo, sway, voices
+share: operators, filter, lfo, sway, voices, stack
 see: instrument.Phase, instrument.Polysynth, page.instruments
 Four sine waves that bend each other. It is at home with electric pianos, bells, plucked basses and glass.
 Turn up the output of one operator and let a second one act on it under Into operator. The envelope of the second then shapes the brightness.
 
 # instrument.Phase
-share: operators, filter, lfo, sway, voices
+share: operators, filter, lfo, sway, voices, stack
 see: instrument.Fm, module.PhaseWarp, page.instruments
 Four operators whose cycles are bent before they sound. Each gives everything from a sine to a sharp wave without a filter, and they can act on each other as in the FM synth.
 = [Distortion #] Shape: The wave this operator turns into as it is bent.
@@ -226,6 +229,7 @@ Four operators whose cycles are bent before they sound. Each gives everything fr
 = [Bend envelope] Velocity: How far soft notes are bent less.
 
 # instrument.Organ
+share: stack
 see: instrument.Polysynth, device.Rotary, page.instruments
 Nine drawbars add pure tones to each key, with percussion, key click and a turning speaker. Drag the bars down as on the real thing; the number is how far each is drawn.
 = [Low drawbars] 16', 5 1/3', 8', 4', 2 2/3': Loudness of this pipe. Each step is 3 decibels.
@@ -250,7 +254,7 @@ Nine drawbars add pure tones to each key, with percussion, key click and a turni
 = [Output] Output: Loudness of the instrument.
 
 # instrument.Sampler
-share: filter, lfo, sway, voices, touch, amp
+share: filter, lfo, sway, voices, touch, amp, stack
 see: page.sampler, sampler-mode.Repitch, sampler-mode.Texture, page.instruments
 Plays your own recordings over the keyboard. Each recording gets a zone of keys and velocities, and every zone chooses one of five ways to play.
 Drop files on the page or load a folder; note names in the file names place them by themselves. Zones, loops and slices are edited on the sampler pages.
@@ -290,6 +294,7 @@ Drop files on the page or load a folder; note names in the file names place them
 = [More] Layers: Most zones that one key can start at once.
 
 # instrument.Drums
+share: stack
 see: page.pads, page.sampler, drum.sample, instrument.Drum
 Sixty-four pads in four banks, played by keys from the first key upwards. Each pad has a drum voice, one of the older drum sounds or a sample of yours.
 Select a pad to see its settings. The six knobs change their names with the sound that is chosen.
@@ -312,7 +317,7 @@ Select a pad to see its settings. The six knobs change their names with the soun
 = [Pad #] Solo: Silences all pads that are not in solo.
 
 # instrument.Drum
-share: filter, voices
+share: filter, voices, stack
 see: instrument.Drums, drum.sweep-kick, page.instruments
 One drum voice on every key. Use it for a kick that plays a bass line, or give each drum a track with its own effects.
 = [Drum] Sound: The drum voice. It sets the names of the six knobs.

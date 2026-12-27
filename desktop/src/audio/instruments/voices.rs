@@ -17,6 +17,8 @@ use crate::{
 
 /// Most notes an instrument sounds at once.
 pub const MAX_VOICES: usize = 64;
+/// Most voices that one note can start of each of its layers.
+pub const MAX_STACK: usize = 16;
 /// Voices with room for those that are fading out after losing their place.
 const POOL: usize = 128;
 /// Samples or pads one key can start.
@@ -152,6 +154,19 @@ pub struct Rules {
     pub glide: f32,
     /// Semitones for a full bend.
     pub bend: f32,
+    /// Voices that each note starts, one or more.
+    pub stack: usize,
+}
+impl Rules {
+    /// Voices that can sound at once. Whole stacks count, so that a stack
+    /// never takes more than there are.
+    pub fn most(&self) -> usize {
+        match (self.voices, self.stack.max(1)) {
+            (0, 1) => POOL,
+            (0, _) => MAX_VOICES,
+            (n, stack) => (n.min(MAX_VOICES) * stack).min(MAX_VOICES),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -172,6 +187,8 @@ pub struct Start {
     pub wheels: [f32; LANES],
     /// Frames until it is silent, if that is known already.
     pub left: u64,
+    /// Its place in the stack of its note, and how many there are.
+    pub place: [u8; 2],
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)]
@@ -202,6 +219,8 @@ pub enum Order {
 #[derive(Clone, Copy)]
 struct Held {
     serial: u64,
+    /// The first voice of the same stack.
+    strike: u64,
     tag: u32,
     id: u64,
     channel: u8,
@@ -376,22 +395,26 @@ impl Allocator {
                 velocity,
                 curves,
             });
-            let going = self.list.iter_mut().find(|h| !h.fading);
-            if let Some(h) = going.filter(|_| p.fluid()) {
-                (h.tag, h.id, h.down, h.until) = (e.tag, e.id, true, u64::MAX);
-                let strike = !(rules.mode == 2 && overlap);
+            let going = self.list.iter().find(|h| !h.fading).map(|h| h.strike);
+            if let Some(strike) = going.filter(|_| p.fluid()) {
+                let again = !(rules.mode == 2 && overlap);
                 self.last = Some(key as f32);
-                return sink(
-                    h.serial,
-                    Order::Move {
-                        key,
-                        tag: e.tag,
-                        velocity,
-                        glide,
-                        strike,
-                        curves,
-                    },
-                );
+                let mine = |h: &&mut Held| h.strike == strike && !h.fading;
+                for h in self.list.iter_mut().filter(mine) {
+                    (h.tag, h.id, h.down, h.until) = (e.tag, e.id, true, u64::MAX);
+                    sink(
+                        h.serial,
+                        Order::Move {
+                            key,
+                            tag: e.tag,
+                            velocity,
+                            glide,
+                            strike: again,
+                            curves,
+                        },
+                    );
+                }
+                return;
             }
         }
         let seed = hash(hash(p.seed, e.id as u32), (e.id >> 32) as u32);
@@ -413,9 +436,9 @@ impl Allocator {
             });
         }
         let limit = match rules.mode {
-            _ if rules.voices == 0 => POOL,
-            0 => rules.voices.min(MAX_VOICES),
-            _ => count.max(1),
+            _ if rules.voices == 0 => rules.most(),
+            0 => rules.most(),
+            _ => (count.max(1) * rules.stack).min(MAX_VOICES),
         };
         let from = self.last.replace(key as f32).filter(|_| glide > 0.);
         let start = Start {
@@ -432,6 +455,7 @@ impl Allocator {
             curves,
             wheels: self.wheels[e.channel as usize % CHANNELS],
             left: 0,
+            place: [0, rules.stack as u8],
         };
         self.begin(e, &layers[..count], limit, start, true, sink);
     }
@@ -451,43 +475,73 @@ impl Allocator {
                 h.fade(e.at, CHOKE, sink);
             }
         }
-        for layer in layers {
-            while self.list.iter().filter(|h| !h.fading).count() >= limit {
-                // The one released longest ago, or else the oldest.
-                let free = |h: &&mut Held| !h.fading && !h.down;
-                let victim = match self.list.iter_mut().find(free) {
-                    Some(h) => Some(h),
-                    None => self.list.iter_mut().find(|h| !h.fading),
+        // As many of a stack as fit when several samples share it.
+        let fit = (limit / layers.len().max(1)).clamp(1, start.place[1].max(1) as usize);
+        let first = self.serial + 1;
+        if fit > 1 {
+            self.clear_for(e.at, layers.len() * fit, limit, sink);
+        }
+        for copy in 0..fit {
+            for layer in layers {
+                if fit == 1 {
+                    self.clear_for(e.at, 1, limit, sink);
+                }
+                if self.list.len() == POOL {
+                    let gone = self.list.iter().position(|h| h.fading).unwrap_or(0);
+                    sink(self.list.remove(gone).serial, Order::Fade(0));
+                }
+                self.serial += 1;
+                self.list.push(Held {
+                    serial: self.serial,
+                    // Layers of one voice each make way one by one.
+                    strike: if fit > 1 { first } else { self.serial },
+                    tag: e.tag,
+                    id: e.id,
+                    channel: start.channel,
+                    choke: layer.choked_by,
+                    down,
+                    once: layer.once,
+                    fading: false,
+                    until: e.at.saturating_add(layer.most),
+                    ring: layer.ring,
+                    fixed: layer.fixed,
+                });
+                let seed = match copy {
+                    0 => start.seed,
+                    n => hash(start.seed, 0x57AC + n as u32),
                 };
-                let Some(h) = victim else { break };
-                h.fade(e.at, STEAL, sink);
+                sink(
+                    self.serial,
+                    Order::Start(Start {
+                        layer: layer.index,
+                        left: layer.most,
+                        place: [copy as u8, fit as u8],
+                        seed,
+                        ..start
+                    }),
+                );
             }
-            if self.list.len() == POOL {
-                let gone = self.list.iter().position(|h| h.fading).unwrap_or(0);
-                sink(self.list.remove(gone).serial, Order::Fade(0));
+        }
+    }
+    /// End voices until `count` more fit under the limit. A stack goes as a
+    /// whole.
+    fn clear_for(
+        &mut self,
+        at: u64,
+        count: usize,
+        limit: usize,
+        sink: &mut impl FnMut(u64, Order),
+    ) {
+        while self.list.iter().filter(|h| !h.fading).count() + count > limit {
+            // The one released longest ago, or else the oldest.
+            let free = self.list.iter().find(|h| !h.fading && !h.down);
+            let victim = free.or_else(|| self.list.iter().find(|h| !h.fading));
+            let Some(strike) = victim.map(|h| h.strike) else {
+                break;
+            };
+            for h in self.list.iter_mut().filter(|h| h.strike == strike) {
+                h.fade(at, STEAL, sink);
             }
-            self.serial += 1;
-            self.list.push(Held {
-                serial: self.serial,
-                tag: e.tag,
-                id: e.id,
-                channel: start.channel,
-                choke: layer.choked_by,
-                down,
-                once: layer.once,
-                fading: false,
-                until: e.at.saturating_add(layer.most),
-                ring: layer.ring,
-                fixed: layer.fixed,
-            });
-            sink(
-                self.serial,
-                Order::Start(Start {
-                    layer: layer.index,
-                    left: layer.most,
-                    ..start
-                }),
-            );
         }
     }
     /// A key has come up that something waited for.
@@ -502,10 +556,8 @@ impl Allocator {
         let mut layers = [Layer::default(); LAYERS];
         let turn = &mut self.turns[k.key as usize & 127];
         let count = p.layers(k.key, k.velocity, turn, seed, &k.curves, true, &mut layers);
-        let limit = match p.rules().voices {
-            0 => POOL,
-            n => n.min(MAX_VOICES),
-        };
+        let rules = p.rules();
+        let limit = rules.most();
         let start = Start {
             key: k.key,
             channel: e.channel % CHANNELS as u8,
@@ -521,6 +573,7 @@ impl Allocator {
             curves: k.curves.map(|c| Curve::flat(c.to)),
             wheels: self.wheels[e.channel as usize % CHANNELS],
             left: 0,
+            place: [0, rules.stack as u8],
         };
         self.begin(e, &layers[..count], limit, start, false, sink);
     }
@@ -797,6 +850,8 @@ pub struct Voice {
     key: Ramp,
     note: u8,
     velocity: f32,
+    /// Its place in the stack of its note.
+    place: [u8; 2],
     lanes: [Ramp; LANES],
     wheels: [Ramp; LANES],
     /// Level and pan at both ends of this tick.
@@ -827,6 +882,7 @@ impl Voice {
             key: Ramp::new(glide),
             note: s.key,
             velocity: s.velocity,
+            place: s.place,
             lanes: s.curves.map(Ramp::new),
             wheels: s.wheels.map(|x| Ramp::new(Curve::flat(x))),
             level: [0.; 2],
@@ -1075,13 +1131,17 @@ fn heard(crew: &mut Crew, slot: usize, v: &Voice, order: &Order, program: &Progr
         } => {
             let key = key as f32;
             if strike {
-                let seed = hash(v.age as u32, key as u32);
+                let seed = match v.place[0] {
+                    0 => hash(v.age as u32, key as u32),
+                    n => hash(hash(v.age as u32, key as u32), 0x57AC + n as u32),
+                };
                 let note = Struck {
                     key,
                     velocity,
                     seed,
                     touch: v.touch(),
                     lift: None,
+                    stack: v.place,
                 };
                 crew.again(slot, v.age, note);
             } else {
@@ -1150,6 +1210,7 @@ fn struck(s: &Start) -> Struck {
         velocity: s.velocity,
         seed: s.seed,
         lift: None,
+        stack: s.place,
         touch: [Lane::Pressure, Lane::Timbre]
             .map(|l| s.curves[l as usize].from + s.wheels[l as usize]),
     }

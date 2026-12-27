@@ -15,6 +15,7 @@ mod modulated;
 mod offers;
 mod patches;
 mod players;
+mod stacked;
 mod swift;
 mod voiced;
 

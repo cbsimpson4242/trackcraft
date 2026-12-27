@@ -5,7 +5,7 @@ use super::canvas::{convert, Heir};
 use crate::{
     audio::{
         automation::{self as auto, Curve, Owner, Param, Point, Shape},
-        instruments::Kind,
+        instruments::{room, Kind},
         modulation::{self, Home, Route},
     },
     session::{
@@ -84,6 +84,10 @@ impl Heir {
     }
 }
 
+/// A patch has a stack of its own, whose voices are no louder together than
+/// one, and which no modulator tells apart.
+pub const STACKED: &str = "A patch has no such voice stack. Set Stacked voices to 1 first";
+
 /// Put a patch that sounds the same in the place of the track's synth of
 /// parts. The settings of the instrument stay with the notes and are heard
 /// again once the patch is off.
@@ -99,6 +103,7 @@ pub fn unfold(s: &mut Session, track: usize) -> Result<Unfolded> {
         l.modular.nodes.is_empty(),
         "This track has a patch already. Delete its modules first"
     );
+    ensure!(room(patch).1 == 1, STACKED);
     let owner = Owner::Track(track);
     let clips = l.clips.iter().chain(l.slots.iter().flatten().flatten());
     let curves = l.curves.iter().chain(clips.flat_map(|c| &c.curves));
