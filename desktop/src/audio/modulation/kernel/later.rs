@@ -581,6 +581,10 @@ impl State {
                 });
             }
             Kind::Global => self.trail(ranged(2. * self.more.aux[0] - 1., p[1]), p[2], dt),
+            Kind::Offered => {
+                let low = if p[1] < 0.5 { -1. } else { 0. };
+                self.trail(self.more.aux[0].clamp(low, 1.), p[2], dt);
+            }
             _ => {}
         }
     }
@@ -904,7 +908,9 @@ impl State {
                     *y = x;
                 }
             }
-            Kind::Signal | Kind::Reshape | Kind::Global | Kind::Hold => each(self.level, &none),
+            Kind::Signal | Kind::Reshape | Kind::Global | Kind::Hold | Kind::Offered => {
+                each(self.level, &none)
+            }
             Kind::Select | Kind::Mix | Kind::Compare | Kind::Toggle => each(self.level, &none),
             _ => return false,
         }

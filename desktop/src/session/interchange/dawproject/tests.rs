@@ -561,6 +561,12 @@ fn same(s: &Session, b: &Session) {
     assert_eq!((&s.folders, &s.cues), (&b.folders, &b.cues));
     assert_eq!((&s.info, &s.mappings), (&b.info, &b.mappings));
     assert_eq!(s.tonal, b.tonal);
+    let plain = |s: &Session| {
+        let mut g = s.globals.clone();
+        g.curves.iter_mut().for_each(|c| c.label.clear());
+        g
+    };
+    assert_eq!(plain(s), plain(b));
 }
 fn round(s: &Session, dir: &Path, change: impl FnOnce(&mut Vec<Entry>)) -> Result<Imported> {
     let path = dir.join("a.dawproject");
@@ -828,6 +834,38 @@ fn plugins_anywhere_return_with_all_they_have_and_wait_to_be_approved() -> Resul
     assert!(seats.len() > 4 && seats.iter().all(|x| x.2.key.is_none()));
     Ok(())
 }
+/// Songs that together have every device, module, note effect, modulator, way of
+/// the sampler and drum voice, with takes, knobs of the project, a key that
+/// changes and hosted plug-ins, through a DAWproject file and a folder.
+#[test]
+fn songs_with_everything_in_them_return_exactly() -> Result<()> {
+    use crate::audio::graph_tests::union::{whole, SONGS};
+    let dir = crate::audio::plugins::tests::setup();
+    let (mut comps, mut knobs) = (0, 0);
+    for n in 0..if cfg!(debug_assertions) { 1 } else { SONGS } {
+        let s = whole(n)?;
+        let clips = s.tracks.iter().flat_map(|t| &t.lane.clips);
+        comps += clips.filter(|c| c.takes.is_some()).count();
+        knobs += s.globals.curves.len();
+        assert!(!s.tonal.is_default());
+        let back = round(&s, dir.path(), |_| {}).with_context(|| format!("song {n}"))?;
+        // A file from elsewhere starts no plug-in before someone says yes.
+        let mut held = s.clone();
+        held.hold_plugins();
+        let approved = back.session.seats().iter().any(|x| x.1);
+        let was = if approved { &s } else { &held };
+        same(was, &back.session);
+        let sound = part(was)?;
+        assert!(part(&back.session)? == sound, "song {n}");
+        let folder = dir.path().join(format!("folder {n}"));
+        super::super::write_folder(&s, "x", &folder, &Progress::default())?;
+        let back = super::super::open(&folder, &Progress::default())?.session;
+        same(was, &back);
+        assert!(part(&back)? == sound, "song {n} as a folder");
+    }
+    assert!(comps > 0 && knobs > 0, "{comps} {knobs}");
+    Ok(())
+}
 /// Another program may leave out what TrackCraft added to the file. Modulators
 /// are still there, but no route leads to a bus that only looks right.
 #[test]
@@ -870,7 +908,7 @@ fn projects_of_every_stage_return_exactly() -> Result<()> {
         let sound = part(&s)?;
         // The stand-in for the rendered notes of these is not what they sound
         // like, and a DAWproject file has the notes alone.
-        let printed = ["exchange", "takes"].contains(&name);
+        let printed = ["exchange", "takes", "line-main"].contains(&name);
         assert!(printed || part(&back)? == sound, "{name}");
         let folder = dir.path().join(name);
         super::super::write_folder(&s, "x", &folder, &Progress::default())?;

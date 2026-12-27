@@ -15,7 +15,9 @@ pub enum Place {
     /// The built-in instrument, a plug-in, or one outside of the computer.
     Instrument,
     Plugin,
-    /// A note effect ahead of the instrument, by position.
+    /// A note effect ahead of the instrument, by identity, and a plug-in that
+    /// is one, by position.
+    Notes(u16),
     Player(u8),
     External,
     /// The modular patch.
@@ -36,6 +38,9 @@ pub fn places(l: &session::Lane) -> Vec<(Place, String)> {
             None => format!("{:?}", s.instrument),
         };
         out.push((Place::Instrument, name));
+        for (id, d) in auto::note_ids(l).into_iter().zip(&s.fx.0) {
+            out.push((Place::Notes(id), d.kind.name().into()));
+        }
     }
     for (i, p) in l.players.iter().enumerate() {
         out.push((Place::Player(i as u8), p.plugin.name()));
@@ -66,6 +71,9 @@ pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
     let outside = tracks.is_some_and(|t| t.lane.midi.output.is_some());
     let mine = |p: &Param| match (place, p) {
         (Place::Plugin, Param::Control(_)) => !outside,
+        (Place::Notes(id), Param::Notes { effect, .. } | Param::NoteNode { effect, .. }) => {
+            *effect == id
+        }
         (Place::Player(i), Param::Player { at, .. }) => *at == i,
         (Place::Module(id), Param::Hosted { module, .. }) => *module == id,
         (Place::Instrument, p) => p.played(),
@@ -113,6 +121,10 @@ fn book(l: &session::Lane, place: Place) -> Option<&Book> {
             s.patch.as_ref().map_or(&s.remotes, |p| &p.remotes)
         }
         Place::Plugin => &l.plugin.as_ref()?.remotes,
+        Place::Notes(id) => {
+            let at = auto::note_ids(l).iter().position(|x| *x == id)?;
+            &l.sequence.as_ref()?.fx.0.get(at)?.remotes
+        }
         Place::Player(i) => &l.players.get(i as usize)?.plugin.remotes,
         Place::External => &l.midi.output.as_ref()?.remotes,
         Place::Patch => &l.modular.remotes,
@@ -134,6 +146,10 @@ fn book_mut(l: &mut session::Lane, place: Place) -> Option<&mut Book> {
             }
         }
         Place::Plugin => &mut l.plugin.as_mut()?.remotes,
+        Place::Notes(id) => {
+            let at = auto::note_ids(l).iter().position(|x| *x == id)?;
+            &mut l.sequence.as_mut()?.fx.0.get_mut(at)?.remotes
+        }
         Place::Player(i) => &mut l.players.get_mut(i as usize)?.plugin.remotes,
         Place::External => &mut l.midi.output.as_mut()?.remotes,
         Place::Patch => &mut l.modular.remotes,

@@ -27,6 +27,19 @@ impl Program {
     pub fn patch(&self) -> &Patch {
         &self.0
     }
+    /// Change a setting of the node at a place. False, and nothing else, if it
+    /// is not a value of that setting.
+    pub fn set(&mut self, node: usize, param: usize, value: f32) -> bool {
+        let known = self.0.nodes.get(node).and_then(|n| {
+            let spec = n.kind.info().params.get(param)?;
+            n.params.get(param)?;
+            Some(spec.accepts(value))
+        });
+        if known == Some(true) {
+            Arc::make_mut(&mut self.0).nodes[node].params[param] = value;
+        }
+        known == Some(true)
+    }
 }
 impl Default for Program {
     /// Notes pass from one end to the other as they are.
@@ -112,7 +125,13 @@ pub(super) struct Speaker {
     closed: Option<u64>,
     pcm: Box<[f32; BLOCK * 2]>,
     said: Vec<Said>,
+    /// Settings of its modules that move, each with its place among all dials
+    /// and what it was last, and the frame of the last look at them.
+    dials: Vec<(usize, u16, u8, f32)>,
+    looked: Option<u64>,
 }
+/// Frames between two looks at the dials, counted on the clock of the clip.
+const TURN: u64 = 64;
 impl Speaker {
     /// None if the patch leaves notes alone.
     pub fn new(p: &Program, place: u64, seed: u64, bpm: u32, late: Time) -> Option<Self> {
@@ -141,7 +160,36 @@ impl Speaker {
             closed: None,
             pcm: Box::new([0.; BLOCK * 2]),
             said: Vec::with_capacity(QUEUE),
+            dials: vec![],
+            looked: None,
         })
+    }
+    /// Let settings of its modules move. The patch is in the device at `at`.
+    pub fn moving(mut self, at: usize, moving: &Moving) -> Self {
+        let all = moving.0.iter().enumerate().filter(|(_, d)| d.device == at);
+        let all = all.filter_map(|(k, d)| match d.what {
+            What::Node(node, param) => Some((k, node, param, f32::NAN)),
+            What::Setting(_) => None,
+        });
+        self.dials = all.collect();
+        self
+    }
+    /// Look at the dials for the frames from here on.
+    fn turn(&mut self, turn: Reading) {
+        let at = self.frame / TURN * TURN;
+        if self.looked == Some(at) {
+            return;
+        }
+        let first = self.looked.is_none();
+        self.looked = Some(at);
+        let time = self.time_of(at);
+        for (k, node, param, last) in &mut self.dials {
+            let v = turn(*k, time);
+            if v != *last {
+                *last = v;
+                self.engine.dial_to(*node, *param as usize, v, first);
+            }
+        }
     }
     pub fn start(&mut self, at: Time) {
         self.frame = self.frame_of(at);
@@ -162,6 +210,7 @@ impl Speaker {
         self.owners = [None; 128];
         self.sounding.clear();
         self.closed = None;
+        self.looked = None;
     }
     pub fn idle(&self) -> bool {
         self.closed.is_some()
@@ -178,7 +227,13 @@ impl Speaker {
         ((frame as f64 + 0.5) * self.pace).ceil() as Time - 1
     }
 
-    pub fn run(&mut self, input: &[Event], until: Time, out: &mut Vec<Event>) {
+    pub fn run(
+        &mut self,
+        input: &[Event],
+        until: Time,
+        out: &mut Vec<Event>,
+        turn: Option<Reading>,
+    ) {
         for e in input {
             if self.waiting.len() < self.waiting.capacity() {
                 let at = e.at - self.late;
@@ -186,7 +241,11 @@ impl Speaker {
             }
         }
         let mark = out.len();
-        self.speak(until - self.late, out);
+        self.speak(
+            until - self.late,
+            out,
+            turn.filter(|_| !self.dials.is_empty()),
+        );
         for e in &mut out[mark..] {
             e.at += self.late;
         }
@@ -200,8 +259,11 @@ impl Speaker {
     pub fn hold(&mut self, key: Option<key::Key>) {
         self.engine.hold_key(key);
     }
-    fn speak(&mut self, until: Time, out: &mut Vec<Event>) {
+    fn speak(&mut self, until: Time, out: &mut Vec<Event>, turn: Option<Reading>) {
         while self.time_of(self.frame) < until {
+            if let Some(turn) = turn.filter(|_| self.frame >= self.skip) {
+                self.turn(turn);
+            }
             while let Some(e) = self.waiting.front().copied() {
                 if self.frame_of(e.at) > self.frame {
                     break;
@@ -223,6 +285,9 @@ impl Speaker {
                 continue;
             }
             let mut n = (next - self.frame).min(BLOCK as u64);
+            if turn.is_some() {
+                n = n.min(TURN - self.frame % TURN);
+            }
             while n > 1 && self.time_of(self.frame + n - 1) >= until {
                 n = (n / 2).max(1);
             }

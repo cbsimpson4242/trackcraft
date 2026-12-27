@@ -20,7 +20,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 mod cues;
-mod follow;
+pub(super) mod follow;
 pub mod kernel;
 pub mod kinds;
 mod link;
@@ -96,6 +96,8 @@ pub enum Kind {
     Toggle,
     /// Voice control.
     Voicing,
+    /// What a module of the track's patch offers.
+    Offered,
 }
 
 /// The numbers as text, for settings that count something.
@@ -336,7 +338,7 @@ const MATHS: &[Spec] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 43] = [
         Self::Lfo,
         Self::Adsr,
         Self::Ahdsr,
@@ -379,6 +381,7 @@ impl Kind {
         Self::Compare,
         Self::Toggle,
         Self::Voicing,
+        Self::Offered,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -642,6 +645,10 @@ impl Modulator {
             self.params[at.unwrap_or_else(|| panic!("no {name}"))] = *value;
         }
         self
+    }
+    /// The module of the patch whose value it takes, or none for the first.
+    pub fn offered(&self) -> Option<u16> {
+        (self.param(0) as u32).checked_sub(1).map(|id| id as u16)
     }
     pub fn param(&self, i: usize) -> f32 {
         let spec = self.kind.specs().get(i);
@@ -1261,16 +1268,7 @@ pub(super) fn overheard(s: &Session, id: u16) -> bool {
     let mut all = tracks.chain(buses).flat_map(|m| &m.list);
     id != 0 && all.any(|m| m.on && m.kind == Kind::Cue && m.key == id)
 }
-/// Give every note effect of a chain an identity of its own.
-pub fn settle_notes(chain: &mut notefx::Chain) {
-    for i in 0..chain.0.len() {
-        let taken = |id: u16, all: &[notefx::Device]| all.iter().any(|d| d.id == id);
-        if chain.0[i].id == 0 || taken(chain.0[i].id, &chain.0[..i]) {
-            let id = (1..=u16::MAX).find(|&id| !taken(id, &chain.0));
-            chain.0[i].id = id.unwrap_or(0);
-        }
-    }
-}
+
 /// Every device that can hold modulators, in signal order, with its name.
 pub fn homes(s: &Session, owner: Owner) -> Vec<(Home, String)> {
     let named = |word: &str, at: usize, name: &str| format!("{word} {} {name}", at + 1);
@@ -1299,8 +1297,9 @@ pub fn homes(s: &Session, owner: Owner) -> Vec<(Home, String)> {
             };
             out.push((Home::Track, "Track".into()));
             if let Some(seq) = &l.sequence {
-                for (i, d) in seq.fx.0.iter().enumerate() {
-                    out.push((Home::Notes(d.id), named("Notes", i, d.kind.name())));
+                let ids = automation::note_ids(l);
+                for (i, (d, id)) in seq.fx.0.iter().zip(ids).enumerate() {
+                    out.push((Home::Notes(id), named("Notes", i, d.kind.name())));
                 }
             }
             for (i, p) in l.players.iter().enumerate() {
@@ -1344,11 +1343,7 @@ pub fn settle(s: &mut Session, owner: Owner, home: Home) {
         return;
     };
     match home {
-        Home::Notes(_) => {
-            if let Some(seq) = &mut t.lane.sequence {
-                settle_notes(&mut seq.fx);
-            }
-        }
+        Home::Notes(_) => automation::settle_notes(&mut t.lane),
         Home::Insert(device) => {
             let ids: Vec<u16> = automation::devices(&t.lane).map(|d| d.0).collect();
             if ids.contains(&device) {
@@ -1370,10 +1365,7 @@ pub(crate) fn stands(l: &Lane, home: Home) -> bool {
         Home::Player(at) => l.players.len() > at.into(),
         Home::Module(id) => l.sound.index_of(id).is_some(),
         Home::Insert(id) => automation::devices(l).any(|d| d.0 == id),
-        Home::Notes(id) => {
-            let mut all = l.sequence.iter().flat_map(|s| &s.fx.0);
-            id != 0 && all.any(|d| d.id == id)
-        }
+        Home::Notes(id) => id != 0 && automation::note_ids(l).contains(&id),
     }
 }
 /// Whether something moves a setting of the track's own instrument, so that
@@ -1392,6 +1384,11 @@ pub(super) fn listens(l: &Lane) -> bool {
 fn active(l: &Lane) -> impl Iterator<Item = &Modulator> {
     let all = l.modulation.list.iter();
     all.filter(|m| m.on && stands(l, m.home))
+}
+/// What the modulators of a lane move now.
+pub(super) fn reached(l: &Lane) -> impl Iterator<Item = &Param> {
+    let routes = active(l).flat_map(|m| &m.routes);
+    routes.filter(|r| r.on).map(|r| &r.to)
 }
 /// Whether modulation moves a parameter now.
 pub fn moves(s: &Session, owner: Owner, param: &Param) -> bool {

@@ -49,7 +49,7 @@ impl Ear {
         cell.map_or(0., |x| f32::from_bits(x.load(Relaxed)))
     }
     /// One number for the next frame.
-    pub(super) fn push(&self, x: f32) {
+    pub(crate) fn push(&self, x: f32) {
         let head = self.head.load(Relaxed);
         self.peaks[head & (self.peaks.len() - 1)].store(x.to_bits(), Relaxed);
         self.head.store(head.wrapping_add(1), Relaxed);

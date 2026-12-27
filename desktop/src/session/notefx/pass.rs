@@ -2,16 +2,20 @@
 //! One play of a clip on its way through the effects: what the engine makes of
 //! its notes, handed out in timeline frames.
 use super::*;
-use std::collections::VecDeque;
+use std::{cell::RefCell, collections::VecDeque};
 
 /// Work in short stretches, however far a seek jumps.
 const STRIDE: Time = PPQ as Time * SUB;
 /// Controllers that wait for an engine that runs behind.
 const DIALS: usize = 256;
+/// Values of moving settings that are kept in case a pass has to come all the
+/// way again.
+const KEPT: usize = 4096;
 
 /// Everything the engine of a pass is made from.
 pub(super) struct Setup {
     pub fx: Chain,
+    pub moving: Moving,
     pub seed: u64,
     pub bpm: u32,
     pub chords: Vec<(u16, Vec<(Time, u16)>)>,
@@ -30,7 +34,7 @@ impl Setup {
         }
     }
     fn engine(&self) -> Engine {
-        let engine = Engine::new(&self.fx, self.seed, self.bpm);
+        let engine = Engine::moving(&self.fx, self.seed, self.bpm, &self.moving);
         let mut engine = engine.keyed(self.keys.clone());
         for (track, list) in &self.chords {
             engine.chords(*track, list);
@@ -61,7 +65,13 @@ impl Trail {
             dials: VecDeque::with_capacity(DIALS),
         }
     }
-    fn run(&mut self, input: &[Event], until: Time, mut heard: impl FnMut(&Event)) {
+    fn run(
+        &mut self,
+        input: &[Event],
+        until: Time,
+        turn: Option<Reading>,
+        mut heard: impl FnMut(&Event),
+    ) {
         while self.now < until {
             if self.engine.idle() {
                 // Nothing happens before the next note.
@@ -81,7 +91,8 @@ impl Trail {
             let given = &given[..given.partition_point(|e| e.at < to)];
             self.next += given.len();
             self.now = to;
-            self.engine.run(given, to).iter().for_each(&mut heard);
+            let said = self.engine.run_with(given, to, turn);
+            said.iter().for_each(&mut heard);
         }
     }
 }
@@ -94,7 +105,7 @@ struct Sounding {
 }
 
 /// Expressions with what effects have added, as they were drawn. Most notes of
-/// a chain get one of a few, and drawing one takes memory and a lock.
+/// a chain get one of a few, and drawing one takes a while.
 struct Drawn(Vec<(Added, (Expression, u32))>);
 /// The expression of a note, how long it takes, and what was added.
 type Added = (Expression, u32, Shade);
@@ -136,6 +147,24 @@ pub struct Pass {
     /// known, and when they are let go.
     stray: Vec<u64>,
     cut: Time,
+    /// What moving settings were found to be, by dial and time, for a pass that
+    /// looks ahead. Modulators do not remember that for long.
+    known: RefCell<Vec<(usize, Time, f32)>>,
+}
+/// Reads dials by the time of the engine.
+fn turned<'a>(look: Look<'a>, span: Span, timing: Timing) -> impl Fn(usize, Time) -> f32 + 'a {
+    move |k, t| {
+        let at = timing.frame(t.max(0)) + span.start;
+        look(k, at.saturating_sub(span.from))
+    }
+}
+/// Leave out the notes from `at` on, and end the others there.
+fn shorten(input: &mut Vec<Event>, at: Time) {
+    input.retain(|e| e.act != Act::On || e.at < at);
+    for e in input.iter_mut() {
+        e.at = e.at.min(at);
+    }
+    input.sort_unstable();
 }
 impl Pass {
     pub(super) fn new(
@@ -148,7 +177,10 @@ impl Pass {
     ) -> Self {
         let engine = setup.engine();
         let now = setup.start(&engine);
+        let ahead = engine.wait > 0 && !setup.moving.0.is_empty();
+        let fx = setup.fx.0.iter().any(|d| d.on);
         Self {
+            known: RefCell::new(Vec::with_capacity(if ahead { KEPT } else { 0 })),
             input,
             next: 0,
             trail: (engine.wait > 0).then(|| Trail::new(&setup, now)),
@@ -160,7 +192,7 @@ impl Pass {
             end,
             now,
             sounding: Vec::with_capacity(HELD),
-            drawn: Drawn(vec![]),
+            drawn: Drawn(Vec::with_capacity(if fx { Drawn::MOST } else { 0 })),
             stray: vec![],
             cut: 0,
         }
@@ -191,7 +223,32 @@ impl Pass {
         }
     }
     /// The same, with controllers and movements of notes that patches make.
-    pub fn follow(&mut self, before: u64, mut sink: impl FnMut(Cue), mut also: impl FnMut(Aside)) {
+    pub fn follow(&mut self, before: u64, sink: impl FnMut(Cue), also: impl FnMut(Aside)) {
+        self.led(before, None, sink, also);
+    }
+    /// The same, with what tells where moving settings are. Without that they
+    /// stand where their knobs are.
+    pub fn led(
+        &mut self,
+        before: u64,
+        look: Option<Look>,
+        mut sink: impl FnMut(Cue),
+        mut also: impl FnMut(Aside),
+    ) {
+        let read = look.map(|look| turned(look, self.span, self.timing));
+        let known = &self.known;
+        let noted = read.as_ref().map(|read| {
+            move |k: usize, t: Time| {
+                let v = read(k, t);
+                let mut known = known.borrow_mut();
+                if known.len() < known.capacity() {
+                    known.push((k, t, v));
+                }
+                v
+            }
+        });
+        let turn = noted.as_ref().map(|f| f as Reading);
+        let behind = read.as_ref().map(|f| f as Reading);
         // Effects that wait are run that much ahead, and come out in time.
         let wait = self.engine.wait;
         let until = self.timing.time(self.local(before)) + wait;
@@ -225,7 +282,7 @@ impl Pass {
             let given = &given[..given.partition_point(|e| e.at < to)];
             self.next += given.len();
             self.now = to;
-            for e in self.engine.run(given, to) {
+            for e in self.engine.run_with(given, to, turn) {
                 let mut e = Event {
                     at: e.at - wait,
                     ..*e
@@ -273,11 +330,25 @@ impl Pass {
             }
         }
         if let Some(t) = &mut self.trail {
-            t.run(&self.input, self.now.saturating_sub(wait), |_| {});
+            t.run(&self.input, self.now.saturating_sub(wait), behind, |_| {});
         }
     }
     /// Stop taking notes at a timeline frame that has not been reached yet.
     pub fn close(&mut self, at: u64) {
+        self.close_led(at, None);
+    }
+    /// The same while settings move.
+    pub fn close_led(&mut self, at: u64, look: Option<Look>) {
+        let read = look.map(|look| turned(look, self.span, self.timing));
+        let known = &self.known;
+        let again = read.as_ref().map(|read| {
+            move |k: usize, t: Time| {
+                let known = known.borrow();
+                let found = known.iter().find(|x| (x.0, x.1) == (k, t));
+                found.map_or_else(|| read(k, t), |x| x.2)
+            }
+        });
+        let turn = again.as_ref().map(|f| f as Reading);
         let wait = self.engine.wait;
         let mut at = self.timing.time(self.local(at));
         if wait == 0 {
@@ -289,27 +360,27 @@ impl Pass {
         if wait == 0 {
             self.input.drain(..self.next);
             (self.next, self.end) = (0, at);
-            return self.shorten(at);
+            return shorten(&mut self.input, at);
         }
         // It has looked at notes that will not come now. The other engine has
         // not, and goes on from where it is. A pass that is closed for the
         // second time while it plays has to come all the way again.
         let start = self.setup.start(&self.engine);
         if self.now == start {
-            self.shorten(at);
+            shorten(&mut self.input, at);
             self.end = at;
             return;
         }
         let mut t = self.trail.take().unwrap_or_else(|| {
             let mut t = Trail::new(&self.setup, start);
             let done = self.now.saturating_sub(wait);
-            t.run(&self.input, done, |_| {});
+            t.run(&self.input, done, turn, |_| {});
             t
         });
-        self.shorten(at);
+        shorten(&mut self.input, at);
         let from = t.now;
         let (mut begun, mut over) = (vec![], vec![]);
-        t.run(&self.input, self.now, |e| match e.act {
+        t.run(&self.input, self.now, turn, |e| match e.act {
             Act::On => begun.push(e.id),
             Act::Off => over.push(e.id),
             _ => {}
@@ -324,14 +395,6 @@ impl Pass {
         self.sounding.retain(|s| !stray(s));
         self.cut = at;
         (self.engine, self.next, self.end) = (t.engine, t.next, at);
-    }
-    /// Leave out the notes from `at` on, and end the others there.
-    fn shorten(&mut self, at: Time) {
-        self.input.retain(|e| e.act != Act::On || e.at < at);
-        for e in &mut self.input {
-            e.at = e.at.min(at);
-        }
-        self.input.sort_unstable();
     }
     /// Nothing is left to play.
     pub fn done(&self) -> bool {

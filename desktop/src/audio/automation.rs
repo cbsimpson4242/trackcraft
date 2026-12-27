@@ -28,6 +28,7 @@ use super::{
 };
 use crate::session::{
     launcher::{Lap, Motion},
+    notefx::{self, Dial as NoteDial, Moving, What as Moves},
     Clip, Fx, Instrument, Lane, Section, Session, MAX_FRAMES, RATE,
 };
 use anyhow::{ensure, Context, Result};
@@ -289,6 +290,20 @@ pub enum Param {
         kind: modular::Kind,
         param: u8,
     },
+    /// A setting of a note effect, or of a step of its pattern, by the lasting
+    /// identity of the effect. See `notefx::PATTERN`.
+    Notes {
+        effect: u16,
+        kind: notefx::Kind,
+        param: u16,
+    },
+    /// A node of the patch that a note effect is.
+    NoteNode {
+        effect: u16,
+        node: u16,
+        kind: modular::Kind,
+        param: u8,
+    },
     /// The built-in synthesizer, drums or sampler.
     Instrument(Tone),
     /// A setting of an instrument of the collection, by its lasting name.
@@ -394,6 +409,7 @@ pub enum Scale {
     Sound(&'static sound::Spec),
     Node(&'static modular::Spec),
     Patch(&'static instruments::Param),
+    Notes(&'static notefx::Spec),
     Own(Range),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -430,6 +446,7 @@ impl Scale {
             Scale::Sound(s) => return s.norm(plain as f32),
             Scale::Node(s) => return s.norm(plain as f32),
             Scale::Patch(p) => return p.norm(plain as f32),
+            Scale::Notes(s) => return s.norm(plain as f32),
             Scale::Own(r) => r,
         };
         let v = plain.clamp(r.min, r.max);
@@ -446,6 +463,7 @@ impl Scale {
             Scale::Sound(s) => return s.land(norm) as f64,
             Scale::Node(s) => return s.value(norm) as f64,
             Scale::Patch(p) => return p.plain(norm) as f64,
+            Scale::Notes(s) => return s.land(norm) as f64,
             Scale::Own(r) => r,
         };
         let mut n = norm.clamp(0., 1.) as f64;
@@ -467,6 +485,7 @@ impl Scale {
             Scale::Node(_) => 0,
             Scale::Patch(p) if p.whole() => (p.max - p.min) as u32,
             Scale::Patch(_) => 0,
+            Scale::Notes(s) => s.steps(),
             Scale::Own(r) => r.steps,
         }
     }
@@ -477,6 +496,7 @@ impl Scale {
             Scale::Sound(s) => return s.show(v as f32),
             Scale::Node(s) => return s.show(v as f32),
             Scale::Patch(p) => return p.show(v as f32),
+            Scale::Notes(s) => return s.show(v as i16),
             Scale::Own(r) => r,
         };
         match r.unit {
@@ -687,6 +707,188 @@ pub fn device_ids(l: &Lane) -> Vec<u16> {
     let used = used.chain(homes);
     identities(l.chain.iter().map(|d| d.id), used)
 }
+/// The note effects of a lane.
+fn effects(l: &Lane) -> &[notefx::Device] {
+    l.sequence.as_ref().map_or(&[], |s| &s.fx.0)
+}
+/// The identity of every note effect, as `device_ids`. No two are the same.
+pub fn note_ids(l: &Lane) -> Vec<u16> {
+    let used = named(l).filter_map(|p| match *p {
+        Param::Notes { effect, .. } | Param::NoteNode { effect, .. } => Some(effect),
+        _ => None,
+    });
+    let homes = l.modulation.list.iter().filter_map(|m| match m.home {
+        modulation::Home::Notes(id) => Some(id),
+        _ => None,
+    });
+    let all = effects(l);
+    let twice = |i: usize| all[..i].iter().any(|d| d.id == all[i].id);
+    let own = (0..all.len()).map(|i| if twice(i) { 0 } else { all[i].id });
+    identities(own, used.chain(homes))
+}
+/// Store them, so that they last.
+pub fn settle_notes(l: &mut Lane) {
+    let ids = note_ids(l);
+    let all = l.sequence.iter_mut().flat_map(|s| &mut s.fx.0);
+    all.zip(ids).for_each(|(d, id)| d.id = id);
+}
+/// Get a chain from elsewhere ready for a lane: nothing there takes one of its
+/// effects for another one, and pages of remote controls go along.
+pub fn rename_notes(l: &Lane, chain: &mut notefx::Chain) {
+    let mut used = note_ids(l);
+    used.extend(named(l).filter_map(|p| match *p {
+        Param::Notes { effect, .. } | Param::NoteNode { effect, .. } => Some(effect),
+        _ => None,
+    }));
+    used.extend(l.modulation.list.iter().filter_map(|m| match m.home {
+        modulation::Home::Notes(id) => Some(id),
+        _ => None,
+    }));
+    for d in chain.0.iter_mut().filter(|d| d.id != 0) {
+        let id = (1..=u16::MAX).find(|id| !used.contains(id)).unwrap_or(0);
+        used.push(id);
+        d.id = id;
+        let slots = d.remotes.0.iter_mut().flat_map(|p| p.slots.iter_mut());
+        for s in slots.flatten() {
+            if let Param::Notes { effect, .. } | Param::NoteNode { effect, .. } = &mut s.param {
+                *effect = id;
+            }
+        }
+    }
+}
+/// The place of the note effect that an address names.
+fn effect_at(l: &Lane, id: u16) -> Option<usize> {
+    note_ids(l).iter().position(|&d| d == id)
+}
+/// The address of a setting of a note effect, by position.
+pub fn note_param(l: &Lane, at: usize, param: u16) -> Option<Param> {
+    let d = effects(l).get(at)?;
+    d.setting(param)?;
+    Some(Param::Notes {
+        effect: note_ids(l)[at],
+        kind: d.kind,
+        param,
+    })
+}
+/// The same for a node of the patch that one is.
+pub fn note_node(l: &Lane, at: usize, node: u16, param: u8) -> Option<Param> {
+    let p = effects(l).get(at)?.patch.as_ref()?.patch();
+    let kind = p.node(node)?.kind;
+    kind.info().params.get(param as usize)?;
+    Some(Param::NoteNode {
+        effect: note_ids(l)[at],
+        node,
+        kind,
+        param,
+    })
+}
+/// Which setting of a lane's note effects an address names, if it can move.
+fn note_dial(l: &Lane, ids: &[u16], param: &Param) -> Option<NoteDial> {
+    let place = |id: u16| ids.iter().position(|&x| x == id);
+    match *param {
+        Param::Notes {
+            effect,
+            kind,
+            param,
+        } => {
+            let device = place(effect)?;
+            let d = &effects(l)[device];
+            let can = d.kind == kind && d.setting(param).is_some() && !d.settled(param);
+            can.then_some(NoteDial {
+                device,
+                what: Moves::Setting(param),
+            })
+        }
+        Param::NoteNode {
+            effect,
+            node,
+            kind,
+            param,
+        } => {
+            let device = place(effect)?;
+            let n = effects(l)[device].patch.as_ref()?.patch().node(node)?;
+            let known = n.kind == kind && kind.info().params.len() > param.into();
+            (known && !kind.settled(param.into())).then_some(NoteDial {
+                device,
+                what: Moves::Node(node, param),
+            })
+        }
+        _ => None,
+    }
+}
+/// The settings of a lane's note effects that move, on the track or in one of
+/// its clips or slots.
+pub(crate) fn note_dials(l: &Lane) -> Moving {
+    if effects(l).is_empty() {
+        return Moving::default();
+    }
+    let ids = note_ids(l);
+    // Points may come and go while it plays, so a curve counts without any.
+    let moved = stored(l).map(|c| &c.param).chain(modulation::reached(l));
+    let mut out: Vec<NoteDial> = vec![];
+    for dial in moved.filter_map(|p| note_dial(l, &ids, p)) {
+        if effects(l)[dial.device].on && !out.contains(&dial) {
+            out.push(dial);
+        }
+    }
+    out.sort_unstable();
+    Moving(out)
+}
+/// How far the note effects of a lane look ahead while modulators move them, in
+/// sixteenths of a quarter's tick. An engine keeps what modulators did for this
+/// long, so one that runs can only go on with as much or less.
+pub fn note_ahead(l: &Lane) -> i64 {
+    let ids = note_ids(l);
+    match modulation::reached(l).any(|p| note_dial(l, &ids, p).is_some()) {
+        true => notefx::Chain(effects(l).to_vec()).wait_with(&note_dials(l)),
+        false => 0,
+    }
+}
+/// Whether the notes of a track, or what moves its note effects, differ, so
+/// that others who listen to its chords have to look again.
+pub fn notes_differ(old: &crate::session::Track, new: &crate::session::Track) -> bool {
+    let curves = |t: &crate::session::Track| -> Vec<Curve> {
+        let own = |c: &&Curve| matches!(c.param, Param::Notes { .. } | Param::NoteNode { .. });
+        stored(&t.lane).filter(own).cloned().collect()
+    };
+    let (a, b) = (&old.lane, &new.lane);
+    a.sequence != b.sequence || a.clips != b.clips || curves(old) != curves(new)
+}
+/// Take the lines of a track's note effects, in the order of `note_dials`.
+pub(super) fn note_lines(s: &Session, track: usize, lines: &mut Vec<Line>) -> Vec<Line> {
+    let own = |p: &Param| matches!(p, Param::Notes { .. } | Param::NoteNode { .. });
+    let mut mine = take(lines, own);
+    let Some(l) = s.tracks.get(track).map(|t| &t.lane) else {
+        return vec![];
+    };
+    let ids = note_ids(l);
+    let line = |d: &NoteDial| {
+        let at = mine
+            .iter()
+            .position(|x| note_dial(l, &ids, &x.param) == Some(*d));
+        // One that is there for sure stands still at worst.
+        at.map_or_else(|| Line::fixed(Param::Gain, 0.), |i| mine.swap_remove(i))
+    };
+    note_dials(l).0.iter().map(line).collect()
+}
+/// Where the settings of a track's note effects are in the arrangement, apart
+/// from what modulators do, for whoever asks about its notes ahead of time.
+pub(crate) struct Foreseen(Vec<Line>);
+impl Foreseen {
+    /// None if nothing of it moves.
+    pub fn new(s: &Session, t: &crate::session::Track) -> Option<Self> {
+        let track = s.tracks.iter().position(|o| std::ptr::eq(o, t))?;
+        if note_dials(&t.lane).0.is_empty() {
+            return None;
+        }
+        let mut all = lines(s, Owner::Track(track));
+        Some(Self(note_lines(s, track, &mut all)))
+    }
+    /// The place of one of them at a frame of the timeline.
+    pub fn at(&self, dial: usize, frame: u64) -> f32 {
+        self.0.get(dial).map_or(0., |l| l.pure(frame))
+    }
+}
 fn identities(ids: impl Iterator<Item = u16> + Clone, used: impl Iterator<Item = u16>) -> Vec<u16> {
     let mut last = ids.clone().chain(used).max().unwrap_or(0);
     ids.map(|id| {
@@ -728,6 +930,16 @@ pub fn settle(s: &mut Session, owner: Owner, param: &Param) {
         let patch = t.lane.sequence.as_mut().and_then(|s| s.patch.as_mut());
         for (z, id) in patch.into_iter().flat_map(|p| &mut p.zones).zip(ids) {
             z.id = id;
+        }
+    }
+    let effect = match param {
+        Param::Notes { effect, .. } | Param::NoteNode { effect, .. } => Some(effect),
+        _ => None,
+    };
+    if let (Owner::Track(i), Some(effect)) = (owner.host(), effect) {
+        let lane = s.tracks.get_mut(i).map(|t| &mut t.lane);
+        if let Some(l) = lane.filter(|l| effect_at(l, *effect).is_some()) {
+            settle_notes(l);
         }
     }
     if let (Owner::Track(i), Param::Insert { device, .. }) = (owner.host(), param) {
@@ -878,6 +1090,41 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
                 Scale::Node(spec),
             )
         }
+        Param::Notes {
+            effect,
+            kind,
+            param,
+        } => {
+            let at = effect_at(l, *effect)?;
+            let d = Some(&effects(l)[at]).filter(|d| d.kind == *kind)?;
+            let (spec, _) = d.setting(*param)?;
+            of(
+                &format!("Notes {} {}", at + 1, kind.name()),
+                &d.setting_name(*param)?,
+                Scale::Notes(spec),
+            )
+        }
+        Param::NoteNode {
+            effect,
+            node,
+            kind,
+            param,
+        } => {
+            let at = effect_at(l, *effect)?;
+            let p = effects(l)[at].patch.as_ref()?.patch();
+            let k = p.index_of(*node)?;
+            let n = Some(&p.nodes[k]).filter(|n| n.kind == *kind)?;
+            let spec = kind.info().params.get(*param as usize)?;
+            let name = match n.name.as_str() {
+                "" => kind.name(),
+                name => name,
+            };
+            of(
+                &format!("Notes {} Patch {} {name}", at + 1, k + 1),
+                spec.name,
+                Scale::Node(spec),
+            )
+        }
         Param::Instrument(t) => {
             tones(l).iter().find(|x| *x == t)?;
             let (name, scale) = tone_scale(*t);
@@ -945,6 +1192,13 @@ pub fn fixed(s: &Session, owner: Owner, param: &Param) -> Option<&'static str> {
         let still = n.kind == *kind && kind.settled(*param as usize);
         return still
             .then_some("The patch is wired by this setting, so it cannot move while playing");
+    }
+    if let (Param::Notes { .. } | Param::NoteNode { .. }, Owner::Track(i)) = (param, owner.host()) {
+        let l = &s.tracks.get(i)?.lane;
+        info(s, owner, param)?;
+        return note_dial(l, &note_ids(l), param)
+            .is_none()
+            .then_some("The effect is built from this setting, so it cannot move while playing");
     }
     let Param::Module {
         module,
@@ -1033,6 +1287,23 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
                 out.extend(
                     zones.flat_map(|zone| Place::ALL.map(|place| Param::Zone { zone, place })),
                 );
+            }
+            let ids = note_ids(l).into_iter().zip(effects(l));
+            for (effect, d) in ids {
+                out.extend(d.settings().map(|param| Param::Notes {
+                    effect,
+                    kind: d.kind,
+                    param,
+                }));
+                let nodes = d.patch.iter().flat_map(|p| &p.patch().nodes);
+                for n in nodes {
+                    out.extend((0..n.params.len()).map(|k| Param::NoteNode {
+                        effect,
+                        node: n.id,
+                        kind: n.kind,
+                        param: k as u8,
+                    }));
+                }
             }
             for (at, p) in l.players.iter().enumerate() {
                 out.extend(p.plugin.params().iter().map(|x| Param::Player {
@@ -1164,6 +1435,18 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                     let n = &l.modular.nodes[l.modular.index_of(*node)?];
                     *n.params.get(*param as usize)? as f64
                 }
+                Param::Notes { effect, param, .. } => {
+                    effects(l)[effect_at(l, *effect)?].at(*param)?.into()
+                }
+                Param::NoteNode {
+                    effect,
+                    node,
+                    param,
+                    ..
+                } => {
+                    let p = effects(l)[effect_at(l, *effect)?].patch.as_ref()?;
+                    *p.patch().node(*node)?.params.get(*param as usize)? as f64
+                }
                 Param::Instrument(t) => {
                     let s = l.sequence.as_ref()?;
                     match t {
@@ -1210,6 +1493,9 @@ enum Slot<'a> {
     Patch(&'a mut instruments::Patch, usize),
     Plugin(&'a mut plugins::Plugin, u32),
     Data(&'a mut u8),
+    Notes(&'a mut notefx::Device, u16),
+    /// A node by position, and its setting.
+    Program(&'a mut notefx::Program, usize, usize),
 }
 impl Slot<'_> {
     fn put(self, v: f64) -> Result<()> {
@@ -1225,6 +1511,10 @@ impl Slot<'_> {
             Slot::Patch(p, i) => p.put(i, v as f32),
             Slot::Plugin(p, id) => p.set(id, v)?,
             Slot::Data(x) => *x = v.round() as u8,
+            Slot::Notes(d, k) => d.put(k, v.round() as i16),
+            Slot::Program(p, at, k) => {
+                p.set(at, k, v as f32);
+            }
         }
         Ok(())
     }
@@ -1241,6 +1531,14 @@ impl Slot<'_> {
             (Slot::Cents(a), Slot::Cents(b)) => *a = *b,
             (Slot::Data(a), Slot::Data(b)) => *a = *b,
             (Slot::Patch(a, i), Slot::Patch(b, _)) => a.put(i, b.at(i)),
+            (Slot::Notes(a, i), Slot::Notes(b, _)) => {
+                if let Some(v) = b.at(i) {
+                    a.put(i, v);
+                }
+            }
+            (Slot::Program(a, i, k), Slot::Program(b, j, _)) => {
+                a.set(i, k, b.patch().nodes[j].params[k]);
+            }
             (Slot::Plugin(a, id), Slot::Plugin(b, _)) => {
                 if let Some(p) = b.params().iter().find(|p| p.id == id) {
                     let _ = a.set(id, p.value);
@@ -1312,6 +1610,24 @@ fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
         Param::Node { node, param, .. } => {
             let at = l.modular.index_of(*node)?;
             Slot::Single(l.modular.nodes[at].params.get_mut(*param as usize)?)
+        }
+        Param::Notes { effect, param, .. } => {
+            let at = effect_at(l, *effect)?;
+            let d = l.sequence.as_mut()?.fx.0.get_mut(at)?;
+            d.setting(*param)?;
+            Slot::Notes(d, *param)
+        }
+        Param::NoteNode {
+            effect,
+            node,
+            param,
+            ..
+        } => {
+            let at = effect_at(l, *effect)?;
+            let p = l.sequence.as_mut()?.fx.0.get_mut(at)?.patch.as_mut()?;
+            let i = p.patch().index_of(*node)?;
+            p.patch().nodes[i].params.get(*param as usize)?;
+            Slot::Program(p, i, *param as usize)
         }
         Param::Instrument(t) => {
             let s = l.sequence.as_mut()?;
@@ -2110,6 +2426,10 @@ impl Line {
     pub fn rest(&self) -> f32 {
         self.rest
     }
+    /// Single frames of a sound move it.
+    pub(super) fn rushes(&self) -> bool {
+        self.sway.as_ref().is_some_and(Sway::rushes)
+    }
     /// Modulators add something.
     pub fn sways(&self) -> bool {
         self.sway.is_some()
@@ -2484,6 +2804,25 @@ impl Line {
     pub fn aim_since(&self, frame: i64, known: i64) -> f32 {
         let base = self.base(frame);
         self.swayed(base, known.wrapping_add(self.shift as i64))
+    }
+    /// The same by performance frames, for whoever asks about a moment ago or
+    /// soon: modulation is that of `late` frames before, and none from ahead of
+    /// where it began.
+    pub(super) fn aim_at(&self, at: i64, late: u64) -> f32 {
+        let base = self.touch.unwrap_or_else(|| {
+            let now = at.max(0) as u64;
+            if self.runs.is_empty() {
+                let frame = self.timeline(at);
+                let i = self.data.points.partition_point(|p| p.at <= frame);
+                self.soft(i, frame, at)
+            } else {
+                self.roam(self.stretch(now), now, false)
+            }
+        });
+        match &self.sway {
+            Some(sway) => self.within_range(base, sway.past(at - late as i64)),
+            None => base,
+        }
     }
     fn base(&self, frame: i64) -> f32 {
         self.touch.unwrap_or_else(|| match self.moment(frame) {

@@ -70,6 +70,9 @@ pub mod mixer;
 mod modular;
 #[path = "studio/modulation.rs"]
 pub mod modulation;
+#[cfg(test)]
+#[path = "studio/pages_tests.rs"]
+mod pages_tests;
 #[path = "studio/palette.rs"]
 pub mod palette;
 #[path = "studio/panels.rs"]
@@ -491,6 +494,7 @@ impl Studio {
             || self.peaks.iter().any(|v| *v > 0.001)
     }
     pub fn tick(&mut self) -> Result<()> {
+        session::expression::restock();
         self.panel_tick()?;
         if self.bounce.as_ref().is_some_and(|b| b.worker.is_finished())
             && self.drag.is_none()

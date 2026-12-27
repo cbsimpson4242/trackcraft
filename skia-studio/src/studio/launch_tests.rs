@@ -1208,6 +1208,81 @@ fn note_effects_and_groove_change_while_clips_play() -> Result<()> {
     Ok(())
 }
 
+/// A curve of a note effect is drawn anew while clips play. They go on, and from
+/// the next round on it is as if it had been like that from the start, also on
+/// a track that follows the chords of the one it belongs to.
+#[test]
+fn curves_of_note_effects_change_while_clips_play() -> Result<()> {
+    use crate::audio::{
+        automation::{self as auto, Param},
+        routing,
+    };
+    use session::notefx::{Chain, Device, Kind};
+    let owner = auto::Owner::Track(2);
+    let up = Param::Notes {
+        effect: 1,
+        kind: Kind::Transpose,
+        param: 0,
+    };
+    let draw = |s: &mut Session, value: f32| {
+        let flat = vec![auto::Point::new(0, value, auto::Shape::Linear)];
+        auto::store(s, owner, &up, flat)
+    };
+    let stage = |value: f32| -> Result<Rig> {
+        let mut app = live_keys()?;
+        let s = &mut app.now.session;
+        let guide = match routing::track_key(s, 2)? {
+            routing::Key::Track(id) => id,
+            _ => 0,
+        };
+        for (i, kind) in [(2, Kind::Transpose), (1, Kind::ChordFit)] {
+            let mut seq = s.tracks[2].sequence()?;
+            if s.tracks[i].sequence().is_err() {
+                s.tracks[i] =
+                    session::sequence_track("Chords".into(), seq.clone(), Voice::Saw, 20, &[])?;
+            }
+            let mut fx = Device::new(kind);
+            fx.id = 1;
+            if kind == Kind::ChordFit {
+                fx.values[1] = guide as i16;
+            }
+            seq.fx = Chain(vec![fx]);
+            s.resequence(i, seq, Voice::Saw, 20)?;
+            let clip = session::Clip {
+                len: 96_000,
+                ..Default::default()
+            };
+            s.put_slot(i, 0, Some(clip))?;
+        }
+        draw(s, value)?;
+        let mut rig = Rig::new(app)?;
+        rig.key(Key::Enter(false))?;
+        rig.app.now.track = 1;
+        rig.key(Key::Enter(false))?;
+        rig.run(3 * 96_000 + 40_000)?;
+        Ok(rig)
+    };
+    let mut rig = stage(0.5)?;
+    let play = rig.app.play.as_ref().map(std::ptr::from_ref);
+    rig.app.grid_change("Edit", |s| draw(s, 0.75).map(|_| ()))?;
+    assert!(rig.app.performing());
+    assert_eq!(rig.app.play.as_ref().map(std::ptr::from_ref), play);
+    let (mut old, mut new) = (stage(0.5)?, stage(0.75)?);
+    for r in [&mut rig, &mut old, &mut new] {
+        r.run(6 * 96_000)?;
+        assert_eq!([r.state(2, 0), r.state(1, 0)], [Now::Playing; 2]);
+    }
+    let last = |r: &Rig| r.heard[5 * 96_000..].to_vec();
+    let far = |a: Vec<f32>, b: Vec<f32>| {
+        let all = a.iter().zip(&b).map(|(a, b)| (a - b).abs());
+        all.fold(0f32, f32::max)
+    };
+    let d = far(last(&rig), last(&new));
+    assert!(d < 1e-5, "{d}");
+    assert!(far(last(&rig), last(&old)) > 0.01);
+    Ok(())
+}
+
 #[test]
 fn takes_overdubs_and_prints_work_on_every_new_instrument() -> Result<()> {
     use crate::audio::instruments::{factory, zones, Kind};

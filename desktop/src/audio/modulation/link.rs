@@ -27,11 +27,17 @@ impl Source {
         let mut look = |l: &mut Line| late = l.late().max(late);
         self.visit(&mut look);
         strip(&mut look);
-        // Strips read what was worked out for sound that was read ahead.
-        m.reach(late + self.ahead() as usize);
+        // Strips read what was worked out for sound that was read ahead, and
+        // note effects what was there before the block, some of them a while
+        // ago.
+        let notes = self.notes.as_ref().map_or(0, |n| n.reach());
+        m.reach((late + self.ahead() as usize).max(notes));
         strip(&mut |l| m.tie(l));
         for (id, ear) in m.modules() {
             self.rack.overhear(*id, ear);
+        }
+        for (node, ear) in m.offers() {
+            self.synth.overhear(*node, ear);
         }
         self.modulation = Some(m);
         self.tie_again();

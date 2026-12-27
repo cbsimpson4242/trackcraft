@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use super::shade::FINE;
 use super::{
     tests::{drive, events, keys, pairs, play, Plain},
     *,
 };
-use crate::session::expression::Lane;
+use crate::session::expression::{Lane, Point, LIFE};
 use Kind::*;
 
 const ONE: [Plain; 1] = [(0, 960, 60, 100)];
@@ -680,4 +681,106 @@ fn the_board_follows_the_song_without_jumping_about() {
     let on = Event::on(10 * SUB, 1, 60, 90, 0);
     let out = engine.run(&[on], 200 * SUB);
     assert_eq!(out[0].at, 70 * SUB);
+}
+
+/// How a note with its shade is drawn on paper, with all the memory it takes.
+fn by_hand(e: &Event) -> (Expression, u32) {
+    let s = &e.shade;
+    let mut x = e.expression;
+    if s.plain() {
+        return (x, e.glide);
+    }
+    if s.pan != 0 {
+        let old = match x.points(Lane::Pan) {
+            p if p.is_empty() => vec![(0, 0)],
+            p => p,
+        };
+        let moved = |p: Point| (p.0, p.1.saturating_add(s.pan));
+        x.draw(Lane::Pan, old.into_iter().map(moved).collect());
+    }
+    if s.from == 0 {
+        if s.cents != 0 {
+            let old = match x.points(Lane::Pitch) {
+                p if p.is_empty() => vec![(0, 0)],
+                p => p,
+            };
+            let moved = |p: Point| (p.0, p.1.saturating_add(s.cents));
+            x.draw(Lane::Pitch, old.into_iter().map(moved).collect());
+        }
+        return (x, e.glide);
+    }
+    // Nothing else needs the length of the note, so the curves may last
+    // as long as the bend alone.
+    let still = |l: Lane| x.points(l).windows(2).all(|w| w[0].1 == w[1].1);
+    let own = Lane::ALL.into_iter().all(still);
+    let bend = (s.wait as u64 + s.time as u64).clamp(1, u32::MAX as u64) as u32;
+    let life = if own { bend } else { e.glide.max(1) };
+    let place = |t: f64| {
+        (t / life as f64 * LIFE as f64)
+            .round()
+            .clamp(0., LIFE as f64) as u16
+    };
+    let mut times: Vec<u16> = x.points(Lane::Pitch).iter().map(|p| p.0).collect();
+    times.extend([0, place(s.wait as f64), LIFE]);
+    let steps = if s.curve == 0 && own { 1 } else { FINE };
+    times.extend(
+        (1..=steps).map(|i| place(s.wait as f64 + s.time as f64 * i as f64 / steps as f64)),
+    );
+    times.sort_unstable();
+    times.dedup();
+    let old = x;
+    let points = times.into_iter().map(|t| {
+        let share = t as f64 / LIFE as f64;
+        let cents = old.at(Lane::Pitch, share) + s.at(share * life as f64);
+        (t, Lane::Pitch.fit(cents))
+    });
+    let points = points.collect();
+    x.draw(Lane::Pitch, points);
+    (x, life)
+}
+
+/// The song goes on while such curves are drawn.
+#[test]
+fn bends_are_drawn_without_the_heap_and_as_before() {
+    use crate::session::expression;
+    let mut n = 7u64;
+    let mut pick = move |most: i64| {
+        n = hash(n, 11);
+        (n % (2 * most as u64 + 1)) as i64 - most
+    };
+    let mut full = Expression::default();
+    let wave = |i: usize| (i as u16 * 128, ((i * 7919) % 2001) as i16 - 1000);
+    full.draw(Lane::Pitch, (0..expression::MAX_POINTS).map(wave).collect());
+    let mut all = vec![];
+    for i in 0..600 {
+        let mut e = Event::on(0, i, 60, 90, 1 + pick(40_000).unsigned_abs() as Time);
+        match i % 5 {
+            0 => {}
+            1 => e.expression.slide = pick(1200) as i16,
+            2 => e.expression.pan = pick(100) as i8,
+            3 => e.expression = full,
+            _ => e
+                .expression
+                .draw(Lane::Pan, vec![(0, -900), (30_000, 990), (LIFE, 1000)]),
+        }
+        e.glide = pick(90_000).unsigned_abs() as u32;
+        e.shade = Shade {
+            cents: [0, pick(9_600) as i16][i as usize % 2],
+            pan: [0, 0, pick(1_000) as i16][i as usize % 3],
+            from: [0, pick(9_600) as i16][i as usize / 2 % 2],
+            wait: pick(9_000).unsigned_abs() as u32 * (i as u32 % 2),
+            time: pick(90_000).unsigned_abs() as u32,
+            curve: [0, pick(100) as i8][i as usize / 3 % 2],
+        };
+        all.push(e);
+    }
+    expression::stock();
+    let mut got = Vec::with_capacity(all.len());
+    let taken = crate::audio::device_tests::allocations(|| {
+        got.extend(all.iter().map(Event::shaded));
+    });
+    assert_eq!(taken, 0);
+    for (e, got) in all.iter().zip(got) {
+        assert_eq!(got, by_hand(e), "{:?}", e.shade);
+    }
 }

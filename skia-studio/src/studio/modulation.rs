@@ -1192,6 +1192,7 @@ impl Studio {
                         name => format!("{plain}, {name}"),
                     }
                 }
+                (Some(_), "Module") if m.kind == Kind::Offered => self.sway_offered(m),
                 (Some(i), _) => specs[i].show(m.param(i)),
                 (_, "Position") => {
                     let knob = Param::Global(m.param(0) as u8);
@@ -1320,7 +1321,10 @@ impl Studio {
         if let Some(param) = self.sway_setting(i) {
             let spec = &kind.specs()[param];
             // Steps are taken from what is shown, which a curve may have moved.
-            let v = spec.step(m.param(param), d, fine);
+            let v = match kind {
+                Kind::Offered if param == 0 => self.sway_offer(m, d),
+                _ => spec.step(m.param(param), d, fine),
+            };
             let v = if spec.steps() > 0 { v.round() } else { v };
             let hand = self.armed();
             self.sway_ready(hand)?;
@@ -2098,6 +2102,9 @@ fn beside(home: Home, p: &Param) -> bool {
             | Param::Insert { device: 0, .. },
         ) => true,
         (Home::Track, p) => p.strip() || p.envelope(),
+        (Home::Notes(id), Param::Notes { effect, .. } | Param::NoteNode { effect, .. }) => {
+            *effect == id
+        }
         (Home::Instrument | Home::Notes(_), p) => p.played(),
         (Home::Patch, Param::Node { .. }) => true,
         (Home::Plugin, Param::Plugin { .. }) => true,

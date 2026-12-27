@@ -386,6 +386,7 @@ pub(super) fn launcher_only(a: &Session, b: &Session) -> bool {
         && a.tracks.iter().zip(&b.tracks).all(|(x, y)| {
             let same = std::sync::Arc::ptr_eq(&x.media, &y.media);
             same_params(&x.lane, &y.lane)
+                && auto::note_ahead(&y.lane) <= auto::note_ahead(&x.lane)
                 && (same || x.continues(y) || y.continues(x) || x.takes_notes() && y.takes_notes())
                 && rest(&x.lane) == rest(&y.lane)
         })
@@ -512,9 +513,21 @@ impl Studio {
         if (0..s.tracks.len()).any(|i| base.written(i).is_ok() != s.written(i).is_ok()) {
             return Ok(false);
         }
-        for (i, (old, new)) in base.tracks.iter().zip(&s.tracks).enumerate() {
+        // Tracks whose chords others listen to say them anew.
+        let pairs = || base.tracks.iter().zip(&s.tracks);
+        let anew: Vec<u16> = pairs()
+            .filter(|(a, b)| auto::notes_differ(a, b))
+            .map(|(_, b)| b.lane.routing.id)
+            .filter(|id| *id != 0)
+            .collect();
+        for (i, (old, new)) in pairs().enumerate() {
             let same = std::sync::Arc::ptr_eq(&old.media, &new.media);
+            let hears = new.lane.sequence.iter().flat_map(|q| &q.fx.0);
+            let told = hears
+                .filter_map(session::notefx::source)
+                .any(|id| anew.contains(&id));
             let kept = same
+                && !told
                 && (&old.lane.slots, old.lane.follow) == (&new.lane.slots, new.lane.follow)
                 && old.lane.sequence == new.lane.sequence
                 && (base.play == s.play || !new.takes_notes());

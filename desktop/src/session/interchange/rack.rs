@@ -95,7 +95,8 @@ impl Unit {
     fn holds(self, l: Option<&Lane>, p: &Param) -> bool {
         match (self, p) {
             (Self::Instrument, p) => p.played(),
-            (Self::Plugin, Param::Plugin { .. })
+            (Self::NoteFx, Param::Notes { .. } | Param::NoteNode { .. })
+            | (Self::Plugin, Param::Plugin { .. })
             | (Self::Players, Param::Player { .. })
             | (Self::External | Self::Controls, Param::Control(_))
             | (Self::Modular, Param::Node { .. })
@@ -492,6 +493,9 @@ mod tests {
         assert!(modulation::stands(&s.tracks[0].lane, home), "{what}");
         let mine = |p: &Param| match (home, p) {
             (Home::Module(id), Param::Module { module, .. }) => *module == id,
+            (Home::Notes(id), Param::Notes { effect, .. } | Param::NoteNode { effect, .. }) => {
+                *effect == id
+            }
             (Home::Patch, Param::Node { .. }) => true,
             _ => false,
         };
@@ -537,6 +541,27 @@ mod tests {
             count += walk(&s, Unit::Sound, home, specs, kind.name())?;
         }
         assert!(count > 400, "{count}");
+        Ok(())
+    }
+    #[test]
+    fn every_setting_of_every_note_effect_can_be_modulated_and_exchanged() -> Result<()> {
+        use crate::session::notefx::{Device, Kind};
+        let mut count = 0;
+        for kind in Kind::ALL {
+            let mut s = with(&[], &[])?;
+            let mut d = Device::new(kind);
+            d.pattern();
+            d.id = 5;
+            let all = match d.patch.as_ref() {
+                Some(p) => p.patch().nodes.iter().map(|n| n.params.len()).sum(),
+                None => d.settings().count(),
+            };
+            let mut q = Sequence::new(120, 1);
+            q.fx.0.push(d);
+            s.tracks[0].lane.sequence = Some(q);
+            count += walk(&s, Unit::NoteFx, Home::Notes(5), all, kind.name())?;
+        }
+        assert!(count > 300, "{count}");
         Ok(())
     }
     #[test]

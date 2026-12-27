@@ -96,7 +96,7 @@ impl Spec {
             Unit::Choice(names) => names.get(v as usize).copied().unwrap_or("None").into(),
         }
     }
-    pub(super) fn accepts(&self, v: f32) -> bool {
+    pub(crate) fn accepts(&self, v: f32) -> bool {
         // The range check also rejects NaN.
         (self.min..=self.max).contains(&v) && (!self.whole() || v.fract() == 0.)
     }

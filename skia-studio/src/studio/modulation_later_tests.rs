@@ -6,6 +6,7 @@ use crate::{
         modulation::kinds,
         sound::{Kind as Device_, Module},
     },
+    session::notefx::{self, Kind as Fx_},
     studio::{
         keymap::Chord,
         shell_tests::{click, find, keys, look, middle, see, SIZES},
@@ -511,8 +512,13 @@ fn a_sound_says_which_settings_it_moves_on_every_frame() -> Result<()> {
     assert_eq!(value(&a, "Acts"), "Every 16 frames");
     Ok(())
 }
-/// Every instrument with all of its sounds, every device and every module of a
-/// patch, on tracks and on a bus.
+fn note_device(kind: Fx_) -> notefx::Device {
+    let mut d = notefx::Device::new(kind);
+    d.pattern();
+    d
+}
+/// Every instrument with all of its sounds, every device, note effect, hosted
+/// plug-in and module of a patch, on tracks and on a bus.
 fn all_devices() -> Result<Session> {
     use crate::session::{sequence::instrument_track, sequence_track, Instrument, Sequence, Voice};
     use audio::instruments::{percussion, Kind as I, Patch, Zone, ENGINES};
@@ -582,6 +588,55 @@ fn all_devices() -> Result<Session> {
             let p = &mut s.routing.buses[0].effects;
             p.insert(last(p), Module::new(kind))?;
         }
+    }
+    // Every note effect, and every module that a patch of notes can have.
+    let keys = s.tracks[0].lane.sequence.as_mut().context("no notes")?;
+    keys.fx.0 = Fx_::ALL.map(note_device).into();
+    let mut modules = audio::modular::Patch::notes();
+    for kind in audio::modular::Kind::ALL {
+        let mut more = modules.clone();
+        more.add(audio::modular::Node::new(*kind))?;
+        if notefx::Program::new(more.clone()).is_ok() {
+            modules = more;
+        }
+    }
+    assert!(modules.nodes.len() > 60, "{}", modules.nodes.len());
+    keys.fx.0.push(notefx::Device {
+        patch: Some(notefx::Program::new(modules)?),
+        ..notefx::Device::new(Fx_::Patch)
+    });
+    // Hosted plug-ins in every place that takes one.
+    let hosted = |name: &str, instrument: bool| {
+        let param = |id: u32| audio::plugins::Param {
+            id,
+            name: format!("Knob {id}"),
+            max: 10.,
+            steps: id % 3,
+            // One with steps stands on one of them.
+            value: if id % 3 > 0 { 10. } else { 1. + id as f64 },
+            ..Default::default()
+        };
+        audio::plugins::Plugin::received(
+            format!("/opt/plug-ins/{name}.clap").into(),
+            format!("com.example.{name}"),
+            name.into(),
+            (1..6).map(param).collect(),
+            &[1, 2, 3],
+            instrument,
+        )
+    };
+    let l = &mut s.tracks[1].lane;
+    for name in ["Harp", "Echoes"] {
+        let plugin = hosted(name, true)?;
+        l.players.push(session::hosted::Player { plugin, on: true });
+    }
+    let l = &mut s.tracks[2].lane;
+    // Switched off, so that the track's own instrument still plays.
+    (l.plugin, l.bypass) = (Some(hosted("Synth", true)?), true);
+    for p in [&mut s.tracks[4].lane.sound, &mut s.routing.buses[0].effects] {
+        p.enabled = true;
+        let last = p.len().checked_sub(1);
+        p.insert(last, Module::host(hosted("Squeeze", false)?))?;
     }
     let l = &mut s.tracks[0].lane;
     for kind in audio::modular::Kind::ALL {

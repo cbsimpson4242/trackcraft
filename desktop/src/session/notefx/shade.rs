@@ -6,7 +6,7 @@
 //! part of the note's expression, as curves that every instrument, plug-in and
 //! file takes from there.
 use super::*;
-use crate::session::expression::{Lane, Point, LIFE};
+use crate::session::expression::{Lane, Point, Sketch, LIFE};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Shade {
@@ -52,38 +52,44 @@ impl Shade {
 }
 
 /// Points of a bend that is not straight.
-const FINE: usize = 32;
+pub(super) const FINE: usize = 32;
+/// A lane with all of it moved by so much.
+fn shifted(x: &Expression, lane: Lane, by: i16) -> Sketch {
+    let mut all = x.sketch(lane);
+    if all.points().is_empty() {
+        all.push((0, 0));
+    }
+    let (low, high) = lane.range();
+    for p in all.points_mut() {
+        p.1 = p.1.saturating_add(by).clamp(low, high);
+    }
+    all
+}
 impl Event {
     /// The expression with everything effects have added, and the time its
-    /// curves take.
+    /// curves take. Notes come here while the song plays, so this takes nothing
+    /// from the heap.
     pub(super) fn shaded(&self) -> (Expression, u32) {
         let s = &self.shade;
         let mut x = self.expression;
         if s.plain() {
             return (x, self.glide);
         }
-        if s.pan != 0 {
-            let old = match x.points(Lane::Pan) {
-                p if p.is_empty() => vec![(0, 0)],
-                p => p,
-            };
-            let moved = |p: Point| (p.0, p.1.saturating_add(s.pan));
-            x.draw(Lane::Pan, old.into_iter().map(moved).collect());
-        }
+        let pan = (s.pan != 0).then(|| shifted(&x, Lane::Pan, s.pan));
         if s.from == 0 {
-            if s.cents != 0 {
-                let old = match x.points(Lane::Pitch) {
-                    p if p.is_empty() => vec![(0, 0)],
-                    p => p,
-                };
-                let moved = |p: Point| (p.0, p.1.saturating_add(s.cents));
-                x.draw(Lane::Pitch, old.into_iter().map(moved).collect());
+            let pitch = (s.cents != 0).then(|| shifted(&x, Lane::Pitch, s.cents));
+            if pitch.is_some() || pan.is_some() {
+                x.redraw(pitch.as_ref(), pan.as_ref());
             }
             return (x, self.glide);
         }
         // Nothing else needs the length of the note, so the curves may last
         // as long as the bend alone.
-        let still = |l: Lane| x.points(l).windows(2).all(|w| w[0].1 == w[1].1);
+        let flat = |p: &[Point]| p.windows(2).all(|w| w[0].1 == w[1].1);
+        let still = |l: Lane| match &pan {
+            Some(p) if l == Lane::Pan => flat(p.points()),
+            _ => flat(x.sketch(l).points()),
+        };
         let own = Lane::ALL.into_iter().all(still);
         let bend = (s.wait as u64 + s.time as u64).clamp(1, u32::MAX as u64) as u32;
         let life = if own { bend } else { self.glide.max(1) };
@@ -92,22 +98,22 @@ impl Event {
                 .round()
                 .clamp(0., LIFE as f64) as u16
         };
-        let mut times: Vec<u16> = x.points(Lane::Pitch).iter().map(|p| p.0).collect();
-        times.extend([0, place(s.wait as f64), LIFE]);
+        let mut pitch = x.sketch(Lane::Pitch);
+        for t in [0, place(s.wait as f64), LIFE] {
+            pitch.push((t, 0));
+        }
         let steps = if s.curve == 0 && own { 1 } else { FINE };
-        times.extend(
-            (1..=steps).map(|i| place(s.wait as f64 + s.time as f64 * i as f64 / steps as f64)),
-        );
-        times.sort_unstable();
-        times.dedup();
-        let old = x;
-        let points = times.into_iter().map(|t| {
-            let share = t as f64 / LIFE as f64;
-            let cents = old.at(Lane::Pitch, share) + s.at(share * life as f64);
-            (t, Lane::Pitch.fit(cents))
-        });
-        let points = points.collect();
-        x.draw(Lane::Pitch, points);
+        for i in 1..=steps {
+            let t = s.wait as f64 + s.time as f64 * i as f64 / steps as f64;
+            pitch.push((place(t), 0));
+        }
+        pitch.sort();
+        for p in pitch.points_mut() {
+            let share = p.0 as f64 / LIFE as f64;
+            let cents = x.at(Lane::Pitch, share) + s.at(share * life as f64);
+            p.1 = Lane::Pitch.fit(cents);
+        }
+        x.redraw(Some(&pitch), pan.as_ref());
         (x, life)
     }
 }

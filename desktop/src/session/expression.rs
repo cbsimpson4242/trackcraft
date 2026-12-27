@@ -6,15 +6,19 @@
 //! goes with the note through any edit of its place and length. The points are
 //! interned: equal curves are one block of memory that lives as long as the
 //! program, and a note only holds a reference. Notes stay plain values, copies
-//! cost nothing, and no thread ever has to free one.
+//! cost nothing, and no thread ever has to free one. What effects draw while
+//! the song plays goes to memory that was set aside before.
 //!
 //! The older end points in `sequence::Expression` go on working. A curve takes
 //! the place of the end points of its own lane.
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
-    sync::{Mutex, OnceLock},
+    collections::BTreeMap,
+    sync::{
+        atomic::{AtomicBool, Ordering::Relaxed},
+        Mutex, MutexGuard, OnceLock,
+    },
 };
 
 /// What can change while a note sounds.
@@ -110,10 +114,10 @@ pub type Point = (u16, i16);
 /// One lane of one note, with what playing it needs.
 #[derive(Debug)]
 pub struct Line {
-    points: Box<[Point]>,
+    points: &'static [Point],
     /// For pitch, what `gained` has added up by each point, where the life of
     /// the note is one.
-    areas: Box<[f64]>,
+    areas: &'static [f64],
 }
 impl PartialEq for Line {
     fn eq(&self, other: &Self) -> bool {
@@ -131,11 +135,6 @@ impl Ord for Line {
         self.points.cmp(&other.points)
     }
 }
-impl std::hash::Hash for Line {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.points.hash(state)
-    }
-}
 /// Cents to a factor of frequency.
 fn ratio(cents: f64) -> f64 {
     (cents / 1200.).exp2()
@@ -149,19 +148,16 @@ fn mean(from: f64, to: f64) -> f64 {
     (ratio(to) - ratio(from)) / bend
 }
 impl Line {
-    fn new(points: Vec<Point>) -> Self {
+    /// Points, and room for as many areas.
+    fn new(points: &'static [Point], areas: &'static mut [f64]) -> Self {
         let (mut sum, mut from) = (0., (0, points[0].1));
-        let add = |&p: &Point| {
+        for (area, &p) in areas.iter_mut().zip(points) {
             let width = (p.0 - from.0) as f64 / LIFE as f64;
             sum += width * mean(from.1 as f64, p.1 as f64);
             from = p;
-            sum
-        };
-        let areas = points.iter().map(add).collect();
-        Self {
-            areas,
-            points: points.into(),
+            *area = sum;
         }
+        Self { points, areas }
     }
     /// What an oscillator has gained after `at` frames of a note of so many,
     /// and the factor of its frequency there. It is worked out from the attack
@@ -185,7 +181,7 @@ impl Line {
         )
     }
     pub fn points(&self) -> &[Point] {
-        &self.points
+        self.points
     }
     pub fn lowest(&self) -> i16 {
         self.points.iter().map(|p| p.1).min().unwrap_or(0)
@@ -194,7 +190,7 @@ impl Line {
     pub fn at(&self, t: f64) -> f32 {
         let t = t.clamp(0., 1.) * LIFE as f64;
         let i = self.points.partition_point(|p| p.0 as f64 <= t);
-        value(&self.points, i, t)
+        value(self.points, i, t)
     }
 }
 /// The value of any points at a time. The ends extend to both sides.
@@ -212,10 +208,171 @@ fn value(points: &[Point], next: usize, t: f64) -> f32 {
     }
 }
 
-#[derive(Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Shapes {
     lines: [Option<Line>; 5],
 }
+impl Shapes {
+    fn has(&self, lines: &[&[Point]; 5]) -> bool {
+        let own = self
+            .lines
+            .iter()
+            .map(|l| l.as_ref().map_or(&[][..], Line::points));
+        own.eq(lines.iter().copied())
+    }
+}
+
+/// Curves by what they are, and memory for more.
+struct Store {
+    /// Each in the first free place from its hash on. Never more than half full.
+    table: Vec<Option<&'static Shapes>>,
+    count: usize,
+    points: &'static mut [Point],
+    areas: &'static mut [f64],
+    shapes: &'static mut [Shapes],
+    /// For the audio thread. The table keeps its size, and forgets what it has
+    /// when it is full.
+    live: bool,
+}
+/// The first of what is left of a block of memory.
+fn cut<T>(from: &mut &'static mut [T], n: usize) -> Option<&'static mut [T]> {
+    if from.len() < n {
+        return None;
+    }
+    let (a, b) = std::mem::take(from).split_at_mut(n);
+    *from = b;
+    Some(a)
+}
+fn hash(lines: &[&[Point]; 5]) -> usize {
+    let mut h = 0xCBF2_9CE4_8422_2325u64;
+    let mut add = |x: u64| h = (h ^ x).wrapping_mul(0x0000_0100_0000_01B3).rotate_left(23);
+    for l in lines {
+        add(l.len() as u64);
+        l.iter()
+            .for_each(|p| add((p.0 as u64) << 16 | p.1 as u16 as u64));
+    }
+    (h ^ h >> 32) as usize
+}
+impl Store {
+    const POINTS: usize = 65_536;
+    const SHAPES: usize = 2_048;
+    fn new(live: bool) -> Self {
+        Self {
+            table: vec![None; if live { 65_536 } else { 256 }],
+            count: 0,
+            points: &mut [],
+            areas: &mut [],
+            shapes: &mut [],
+            live,
+        }
+    }
+    fn place(&self, lines: &[&[Point]; 5]) -> usize {
+        let mask = self.table.len() - 1;
+        let mut at = hash(lines) & mask;
+        while self.table[at].is_some_and(|s| !s.has(lines)) {
+            at = (at + 1) & mask;
+        }
+        at
+    }
+    fn low(&self) -> bool {
+        let half = |have: usize, all: usize| have < all / 2;
+        half(self.points.len(), Self::POINTS)
+            || half(self.areas.len(), Self::POINTS)
+            || half(self.shapes.len(), Self::SHAPES)
+    }
+    fn keep(&mut self, lines: [&[Point]; 5]) -> &'static Shapes {
+        let mut at = self.place(&lines);
+        if let Some(old) = self.table[at] {
+            return old;
+        }
+        if (self.count + 1) * 2 > self.table.len() {
+            if self.live {
+                self.table.fill(None);
+                self.count = 0;
+            } else {
+                let more = vec![None; self.table.len() * 2];
+                for old in std::mem::replace(&mut self.table, more)
+                    .into_iter()
+                    .flatten()
+                {
+                    let own = old.lines.each_ref();
+                    let at = self.place(&own.map(|l| l.as_ref().map_or(&[][..], Line::points)));
+                    self.table[at] = Some(old);
+                }
+            }
+            at = self.place(&lines);
+        }
+        let lines = lines.map(|l| {
+            if l.is_empty() {
+                return None;
+            }
+            // Without any left it comes from the heap, as it does off the
+            // audio thread.
+            let points = cut(&mut self.points, l.len());
+            let points = points.unwrap_or_else(|| vec![(0, 0); l.len()].leak());
+            points.copy_from_slice(l);
+            let areas = cut(&mut self.areas, l.len());
+            let areas = areas.unwrap_or_else(|| vec![0.; l.len()].leak());
+            Some(Line::new(points, areas))
+        });
+        let new = Shapes { lines };
+        let new: &'static Shapes = match cut(&mut self.shapes, 1) {
+            Some(place) => {
+                place[0] = new;
+                &place[0]
+            }
+            None => Box::leak(Box::new(new)),
+        };
+        self.table[at] = Some(new);
+        self.count += 1;
+        new
+    }
+}
+/// Curves that were read, written or recorded.
+fn drawn() -> MutexGuard<'static, Store> {
+    static ALL: OnceLock<Mutex<Store>> = OnceLock::new();
+    let all = ALL.get_or_init(|| Mutex::new(Store::new(false)));
+    all.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// Those that effects draw while the song plays. Nobody holds them for longer
+/// than it takes to look one up, so it is not worth it to sleep.
+fn live() -> MutexGuard<'static, Store> {
+    static ALL: OnceLock<Mutex<Store>> = OnceLock::new();
+    let all = ALL.get_or_init(|| Mutex::new(Store::new(true)));
+    for _ in 0..10_000 {
+        if let Ok(all) = all.try_lock() {
+            return all;
+        }
+        std::hint::spin_loop();
+    }
+    all.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// Whether memory for more curves is wanted.
+static LOW: AtomicBool = AtomicBool::new(true);
+/// Set memory aside for curves that effects draw while the song plays. This is
+/// for any thread that has the time: who plans notes, and the page now and then.
+pub fn stock() {
+    if !LOW.load(Relaxed) || !live().low() {
+        return;
+    }
+    let points = vec![(0, 0); Store::POINTS].leak();
+    let areas = vec![0.; Store::POINTS].leak();
+    let shapes: Vec<_> = (0..Store::SHAPES).map(|_| Shapes::default()).collect();
+    let shapes = shapes.leak();
+    let mut all = live();
+    if all.low() {
+        (all.points, all.areas, all.shapes) = (points, areas, shapes);
+        LOW.store(false, Relaxed);
+    }
+}
+/// The same, if some was used up since then.
+pub fn restock() {
+    if USED.load(Relaxed) {
+        stock();
+    }
+}
+/// Whether any was ever used.
+static USED: AtomicBool = AtomicBool::new(false);
 /// The curves of one note, if it has any.
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(try_from = "Stored", into = "Stored")]
@@ -232,9 +389,9 @@ impl std::fmt::Debug for Curves {
 }
 impl PartialEq for Curves {
     fn eq(&self, other: &Self) -> bool {
-        // Equal curves are the same memory.
+        // Equal curves are mostly the same memory.
         match (self.0, other.0) {
-            (Some(a), Some(b)) => std::ptr::eq(a, b),
+            (Some(a), Some(b)) => std::ptr::eq(a, b) || a == b,
             (a, b) => a.is_none() == b.is_none(),
         }
     }
@@ -299,19 +456,32 @@ impl Curves {
         if lines.iter().all(Vec::is_empty) {
             return Self(None);
         }
-        let shapes = Shapes {
-            lines: lines.map(|points| (!points.is_empty()).then(|| Line::new(points))),
-        };
-        static ALL: OnceLock<Mutex<HashSet<&'static Shapes>>> = OnceLock::new();
-        let mut all = ALL
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some(old) = all.get(&shapes) {
-            return Self(Some(old));
+        Self(Some(drawn().keep(lines.each_ref().map(Vec::as_slice))))
+    }
+    /// The same with other points in some lanes, for the audio thread. They are
+    /// in order of time already, one at a time and in range.
+    pub(super) fn redrawn(&self, new: [Option<&Sketch>; 5]) -> Self {
+        let mut short = [const { None }; 5];
+        for (lane, (short, new)) in Lane::ALL.iter().zip(short.iter_mut().zip(new)) {
+            *short = new
+                .filter(|n| n.len > MAX_POINTS)
+                .map(|n| n.thin(lane.close()));
         }
-        let new: &'static Shapes = Box::leak(Box::new(shapes));
-        all.insert(new);
+        let mut lines = Lane::ALL.map(|l| self.points(l).unwrap_or_default());
+        for (i, line) in lines.iter_mut().enumerate() {
+            if let Some(n) = short[i].as_ref().or(new[i]) {
+                *line = n.points();
+            }
+        }
+        if lines.iter().all(|l| l.is_empty()) {
+            return Self(None);
+        }
+        USED.store(true, Relaxed);
+        let mut all = live();
+        let new = all.keep(lines);
+        if all.low() {
+            LOW.store(true, Relaxed);
+        }
         Self(Some(new))
     }
     pub fn is_empty(&self) -> bool {
@@ -384,19 +554,28 @@ pub fn thin(points: &[Point], close: f32, most: usize) -> Vec<Point> {
     }
 }
 fn corridor(points: &[Point], close: f64) -> Vec<Point> {
+    let mut out = vec![(0, 0); points.len()];
+    let n = follow(points, close, &mut out);
+    out.truncate(n);
+    out
+}
+/// Writes them to `out`, which has room for all, and returns how many.
+fn follow(points: &[Point], close: f64, out: &mut [Point]) -> usize {
     let Some(&first) = points.first() else {
-        return vec![];
+        return 0;
     };
-    let mut out = vec![first];
+    out[0] = first;
+    let mut n = 1;
     let (mut low, mut high) = (f64::NEG_INFINITY, f64::INFINITY);
     let mut last = first;
     for &p in &points[1..] {
-        let start = out[out.len() - 1];
+        let start = out[n - 1];
         let slope = |start: Point, v: f64| (v - start.1 as f64) / (p.0 - start.0).max(1) as f64;
         let s = slope(start, p.1 as f64);
         let mut from = start;
         if last != start && (s < low || s > high) {
-            out.push(last);
+            out[n] = last;
+            n += 1;
             from = last;
             (low, high) = (f64::NEG_INFINITY, f64::INFINITY);
         }
@@ -405,13 +584,67 @@ fn corridor(points: &[Point], close: f64) -> Vec<Point> {
         last = p;
     }
     if last != first {
-        out.push(last);
+        out[n] = last;
+        n += 1;
     }
     // A line that does not move needs one point.
-    if out.iter().all(|p| p.1 == first.1) {
-        out.truncate(1);
+    if out[..n].iter().all(|p| p.1 == first.1) {
+        return 1;
     }
-    out
+    n
+}
+
+/// Points of one lane on their way to a curve, without the heap.
+#[derive(Clone)]
+pub(super) struct Sketch {
+    len: usize,
+    all: [Point; Self::ROOM],
+}
+impl Default for Sketch {
+    fn default() -> Self {
+        let all = [(0, 0); Self::ROOM];
+        Self { len: 0, all }
+    }
+}
+impl Sketch {
+    /// A full lane, and what a bend adds to it.
+    pub const ROOM: usize = MAX_POINTS + 64;
+    pub fn push(&mut self, p: Point) {
+        if self.len < Self::ROOM {
+            self.all[self.len] = p;
+            self.len += 1;
+        }
+    }
+    pub fn points(&self) -> &[Point] {
+        &self.all[..self.len]
+    }
+    pub fn points_mut(&mut self) -> &mut [Point] {
+        &mut self.all[..self.len]
+    }
+    /// In order of time, with only one point at any time.
+    pub fn sort(&mut self) {
+        self.points_mut().sort_unstable();
+        let mut n = 0;
+        for i in 0..self.len {
+            if n == 0 || self.all[n - 1].0 != self.all[i].0 {
+                self.all[n] = self.all[i];
+                n += 1;
+            }
+        }
+        self.len = n;
+    }
+    /// As `thin`, to as many as a lane holds.
+    fn thin(&self, close: f32) -> Self {
+        let mut out = Self::default();
+        let mut close = close as f64;
+        loop {
+            out.len = follow(self.points(), close, &mut out.all);
+            if out.len <= MAX_POINTS {
+                return out;
+            }
+            close *= 1.6;
+        }
+    }
 }
 
 // -------------------------------------------------------------- recording
@@ -477,6 +710,10 @@ impl Trail {
 
 #[cfg(test)]
 mod tests {
+    fn line(points: Vec<Point>) -> Line {
+        let areas = vec![0.; points.len()].leak();
+        Line::new(points.leak(), areas)
+    }
     use super::*;
 
     #[test]
@@ -534,7 +771,7 @@ mod tests {
             .collect();
         let out = thin(&raw, 5., MAX_POINTS);
         assert!(out.len() < 40, "{} points", out.len());
-        let line = Line::new(out);
+        let line = line(out);
         for p in &raw {
             let off = line.at(p.0 as f64 / LIFE as f64) - p.1 as f32;
             assert!(off.abs() <= 6., "{off} at {}", p.0);
@@ -568,7 +805,7 @@ mod tests {
 
     #[test]
     fn the_phase_gained_is_the_area_under_the_ratio() {
-        let line = Line::new(vec![(6553, 0), (32768, 1200), (50000, -1200)]);
+        let line = line(vec![(6553, 0), (32768, 1200), (50000, -1200)]);
         let frames = 48_000.;
         // Sum small steps and compare, at places inside every part.
         let mut sum = 0.;
@@ -595,7 +832,7 @@ mod tests {
         }
         t.push(300, 0);
         let c = t.curve(Lane::Pressure, 400);
-        let line = Line::new(c);
+        let line = line(c);
         assert!(line.points.len() <= 6, "{:?}", line.points);
         assert_eq!(line.at(0.), 0.);
         assert!((line.at(0.25)).abs() < 6.);

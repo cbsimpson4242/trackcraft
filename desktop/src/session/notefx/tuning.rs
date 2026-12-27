@@ -223,10 +223,27 @@ pub(super) struct Plain {
 }
 impl Plain {
     fn new(d: &Device) -> Self {
-        let even = |n: i64, step: i64| (0..n).map(|i| i * step).collect::<Vec<_>>();
-        let (mut steps, mut period) = (even(12, 100_000), 1_200_000);
+        let mut out = Self {
+            root: 0,
+            amount: 0,
+            all: 0,
+            steps: Vec::with_capacity(ScaleFile::MOST),
+            period: 0,
+        };
+        out.fill(d);
+        out
+    }
+    /// Work it out again. Takes no memory.
+    fn fill(&mut self, d: &Device) {
+        let steps = &mut self.steps;
+        let even = |steps: &mut Vec<i64>, n: i64, step: i64| {
+            steps.clear();
+            steps.extend((0..n).map(|i| i * step));
+        };
+        even(steps, 12, 100_000);
+        let mut period = 1_200_000;
         match d.get(0) as usize {
-            5 => steps = even(24, 50_000),
+            5 => even(steps, 24, 50_000),
             OWN => {
                 for (i, s) in steps.iter_mut().enumerate() {
                     *s += d.get(NOTES + i) as i64 * 100;
@@ -236,10 +253,9 @@ impl Plain {
                 if let Some(scale) = &d.scale {
                     let (last, all) = scale.steps.split_last().unwrap_or((&1_200_000, &[]));
                     period = *last as i64;
-                    steps = [0]
-                        .into_iter()
-                        .chain(all.iter().map(|c| *c as i64))
-                        .collect();
+                    steps.clear();
+                    steps.push(0);
+                    steps.extend(all.iter().map(|c| *c as i64));
                 }
             }
             which => {
@@ -248,14 +264,11 @@ impl Plain {
                 }
             }
         }
-        Self {
-            // The root next to middle C keeps its pitch.
-            root: near(d.get(1).into()),
-            amount: d.get(2) as i64,
-            all: d.get(3) as i64 * 100,
-            steps,
-            period,
-        }
+        // The root next to middle C keeps its pitch.
+        self.root = near(d.get(1).into());
+        self.amount = d.get(2) as i64;
+        self.all = d.get(3) as i64 * 100;
+        self.period = period;
     }
     fn at(&self, key: u8) -> i64 {
         let n = self.steps.len() as i64;
@@ -370,6 +383,17 @@ impl Extra for Tuning {
     fn reset(&mut self) {
         if let Self::Retune { given, .. } = self {
             given.clear();
+        }
+    }
+    fn turn(&mut self, m: &Make) {
+        match self {
+            Self::Map(..) => *self = Self::new(m),
+            Self::Retune {
+                plain, own, follow, ..
+            } => {
+                plain.fill(m.d);
+                (*own, *follow) = (plain.root, m.on(FOLLOW));
+            }
         }
     }
 }

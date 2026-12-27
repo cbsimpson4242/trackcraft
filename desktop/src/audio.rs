@@ -41,7 +41,7 @@ type Frame = [f32; 2];
 #[cfg(test)]
 pub(crate) mod device_tests;
 #[cfg(test)]
-mod graph_tests;
+pub(crate) mod graph_tests;
 #[cfg(test)]
 mod launch_tests;
 #[cfg(test)]

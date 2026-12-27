@@ -317,18 +317,32 @@ pub(super) struct Cue<'a> {
     key: Option<&'a KeyRing>,
     notes: &'a NoteLog,
     lag: usize,
+    /// Frames of the call that were taken before.
+    from: usize,
 }
 impl<'a> Cue<'a> {
     pub fn new(key: Option<&'a KeyRing>, notes: &'a NoteLog) -> Self {
-        Self { key, notes, lag: 0 }
+        Self {
+            key,
+            notes,
+            lag: 0,
+            from: 0,
+        }
     }
     pub fn behind(self, lag: usize) -> Self {
         Self { lag, ..self }
     }
+    /// What is left behind the first frames.
+    pub fn after(self, frames: usize) -> Self {
+        Self {
+            from: self.from + frames,
+            ..self
+        }
+    }
     /// The sidechain key at frame `i` of this call. Silence without one.
     pub fn key(&self, i: usize) -> [f32; 2] {
         self.key.map_or([0.; 2], |k| {
-            k.data[k.at.wrapping_add(i).wrapping_sub(self.lag) & (k.data.len() - 1)]
+            k.data[k.at.wrapping_add(self.from + i).wrapping_sub(self.lag) & (k.data.len() - 1)]
         })
     }
     pub fn keys(&self) -> Keys {

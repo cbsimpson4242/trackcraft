@@ -18,7 +18,7 @@ use super::{
 use session::{
     expression::Lane,
     launcher::{Lap, Round, BLEND},
-    notefx::{Act as Said, Aside, Cue, Part, Pass, Plan, Song, Span},
+    notefx::{Act as Said, Aside, Cue, Look, Part, Pass, Plan, Song, Span},
     sequence::{Alone, Expression, Moving, Second, Sequence, Strike, Tone},
     Clip, MAX_FRAMES,
 };
@@ -164,7 +164,7 @@ impl Notes {
         if let Some(plan) = Plan::of(s, t, sections) {
             return Ok(Some(Self {
                 live: Some(Box::new(Live::new(plan, t, hosted)?)),
-                ..Self::default()
+                ..Self::roomy()
             }));
         }
         let wanted = hosted
@@ -189,11 +189,28 @@ impl Notes {
             live.steer(moving);
         }
     }
+    /// Let the settings of the note effects follow these lines, which are in
+    /// the order the plan counts them.
+    pub fn dial(&mut self, lines: Vec<automation::Line>) {
+        if let Some(live) = &mut self.live {
+            live.dials = lines;
+        }
+    }
+    /// How much of what modulators did the note effects may ask for, in frames
+    /// from the end of a block back.
+    pub fn reach(&self) -> usize {
+        let live = self.live.as_ref().filter(|l| !l.dials.is_empty());
+        live.map_or(0, |l| (l.late() + l.plan.ahead()) as usize + 3 * BLOCK)
+    }
     pub fn visit(&mut self, f: automation::Visit) {
         if let Some(live) = &mut self.live {
+            live.dials.iter_mut().for_each(&mut *f);
+            live.moving.iter_mut().for_each(|m| m.visit(f));
             // The version that comes with the next block, too.
-            let next = live.next.as_mut().and_then(|l| l.moving.as_mut());
-            live.moving.iter_mut().chain(next).for_each(|m| m.visit(f));
+            if let Some(next) = &mut live.next {
+                next.dials.iter_mut().for_each(&mut *f);
+                next.moving.iter_mut().for_each(|m| m.visit(f));
+            }
         }
     }
     /// Let voices of a built-in instrument follow modulators of their own.
@@ -212,8 +229,27 @@ impl Notes {
             live.render(self.base, dst);
         }
     }
+    /// With room for a busy block, which is hard to find while it plays.
+    fn roomy() -> Self {
+        fn room<T>() -> Vec<T> {
+            Vec::with_capacity(128)
+        }
+        Self {
+            held: room(),
+            events: room(),
+            tells: room(),
+            touches: room(),
+            lifts: room(),
+            controls: room(),
+            carried: room(),
+            channels: room(),
+            feels: room(),
+            struck: room(),
+            ..Self::default()
+        }
+    }
     fn new(t: &session::Track) -> Self {
-        let mut out = Self::default();
+        let mut out = Self::roomy();
         if let Ok(seq) = t.sequence() {
             let at = |tick| seq.frame(tick, t.lane.swing);
             for n in &seq.notes {
@@ -492,6 +528,9 @@ struct Running {
     pass: Option<Pass>,
     /// None once something else was launched in its place.
     source: Option<Source>,
+    /// It plays an earlier version of the notes, whose effects keep the
+    /// settings they had last.
+    old: bool,
     serial: u32,
     /// The span it began with.
     material: Span,
@@ -631,6 +670,8 @@ struct Live {
     player: Arc<Player>,
     /// Automated settings of the player.
     moving: Option<Moving>,
+    /// Those of the note effects.
+    dials: Vec<automation::Line>,
     shift: u64,
     hosted: bool,
     parts: Vec<Part>,
@@ -721,6 +762,7 @@ impl Live {
             plan,
             player: Arc::new(player),
             moving: None,
+            dials: vec![],
             shift: 0,
             hosted,
             turns: Self::turns(&parts),
@@ -737,8 +779,14 @@ impl Live {
             spares: vec![],
             guides: vec![],
             owners: [None; 128],
-            cues: vec![],
+            cues: Vec::with_capacity(256),
         })
+    }
+    /// How late note effects hear modulators, which are worked out after the
+    /// notes they listen to: a block, and as much as effects look ahead. It is
+    /// the same wherever blocks begin.
+    fn late(&self) -> u64 {
+        BLOCK as u64 + 2 * automation::TICK + self.plan.ahead()
     }
     /// Make what voices need to be moved before the first ones are struck.
     fn furnish(&mut self) {
@@ -823,6 +871,9 @@ impl Live {
         if let (Some(new), Some(old)) = (&mut next.moving, &mut self.moving) {
             new.follow(old);
         }
+        for new in &mut next.dials {
+            automation::follow(new, &mut self.dials);
+        }
         // Settings that begin to move, or stop, are another way of playing.
         if self.plan.same(&next.plan) && self.moving.is_some() == next.moving.is_some() {
             let same = self.player.same(&next.player, false);
@@ -846,6 +897,7 @@ impl Live {
             }
             if same || tuned {
                 (self.parts, self.index) = (next.parts, next.index);
+                self.dials = next.dials;
                 (self.turns, self.moving) = (next.turns, next.moving);
                 self.reach = next.reach;
                 return;
@@ -857,6 +909,7 @@ impl Live {
         (next.jumped, next.arranged) = (self.jumped, self.arranged);
         let mut loose = [false; 128];
         for r in &mut next.running {
+            r.old = true;
             // Rounds before this one ring on as they were.
             if r.source.take().is_none() || r.end <= at + 1 {
                 continue;
@@ -893,7 +946,10 @@ impl Live {
             Next::New => None,
         };
         let place = self.place();
+        let look = looking(&self.dials, self.late());
+        let look = (!self.dials.is_empty()).then_some(&look as Look);
         for r in &mut self.running {
+            let look = look.filter(|_| !r.old);
             let same = |s: Source| match s {
                 // What was given back just now. No others are left here.
                 Source::Part(..) => matches!(next, Next::Back(_)),
@@ -909,10 +965,10 @@ impl Live {
                 let events = told(&mut self.stages, r.stage);
                 let player = r.player.clone();
                 let tone = player.tone(self.moving.as_ref(), place);
-                r.advance(at, &tone, Some(&mut self.cues), events);
+                r.advance(at, &tone, look, Some(&mut self.cues), events);
                 r.fade(at, false, &mut self.cues, &mut self.stages);
             } else if let Some(pass) = r.pass.as_mut().filter(|_| r.end > at) {
-                pass.close(at);
+                pass.close_led(at, look);
             }
         }
         // What starts here has nothing before it.
@@ -922,6 +978,8 @@ impl Live {
     /// Launched rounds that the arrangement plays in the same place, too, are
     /// its own from now on.
     fn give_back(&mut self, at: u64, shift: u64) {
+        let look = looking(&self.dials, self.late());
+        let look = (!self.dials.is_empty()).then_some(&look as Look);
         let here = |p: &Part| !p.silent && (p.begin + shift..p.end + shift).contains(&at);
         for (i, p) in self.parts.iter().enumerate().filter(|(_, p)| here(p)) {
             let span = p.span(shift);
@@ -934,7 +992,7 @@ impl Live {
                 (r.shapes, r.origin) = (p.clips.clone(), shift);
                 let end = p.end + shift;
                 if let Some(pass) = r.pass.as_mut().filter(|_| end < span.end()) {
-                    pass.close(end);
+                    pass.close_led(end, look.filter(|_| !r.old));
                     r.end = end;
                 }
             }
@@ -1064,7 +1122,7 @@ impl Live {
             since,
             over: false,
             host: Host::new(program.clone()).guided(guide),
-            events: vec![],
+            events: Vec::with_capacity(256),
             past: None,
         };
         self.stages.insert(place, stage);
@@ -1086,12 +1144,14 @@ impl Live {
         let mut r = Running {
             pass: Some(pass),
             source: Some(e.source),
+            old: false,
             serial: self.serial,
             material: e.span,
             stage,
             player: self.player.clone(),
-            voices: vec![],
-            asides: vec![],
+            // Room for what sounds at once, so that none is made on the way.
+            voices: Vec::with_capacity(64),
+            asides: Vec::with_capacity(64),
             shapes: if e.shapes.iter().any(shaped) {
                 e.shapes
             } else {
@@ -1111,11 +1171,13 @@ impl Live {
             if let Some(pass) = &mut r.pass {
                 pass.catch_up(last);
             }
+            let look = looking(&self.dials, self.late());
+            let look = (!self.dials.is_empty()).then_some(&look as Look);
             let mut to = e.span.start;
             let mut past = vec![];
             while to < last {
                 to = (to + RATE as u64 / 8).min(last);
-                r.advance(to, &tone, None, Some(&mut past));
+                r.advance(to, &tone, look, None, Some(&mut past));
                 r.settle(at);
                 r.voices.retain(|v| v.held || (!mute && v.strike.stop > at));
             }
@@ -1169,16 +1231,21 @@ impl Live {
             events.extend(left.map(|key| (0, key, 0)));
         }
         let place = self.place();
+        let reader = looking(&self.dials, self.late());
+        let look = (!self.dials.is_empty()).then_some(&reader as Look);
         for r in &mut self.running {
+            let look = look.filter(|_| !r.old);
             let hush = r.hush.take_if(|h| *h < end);
             let events = told(&mut self.stages, r.stage);
             let player = r.player.clone();
             let tone = player.tone(self.moving.as_ref(), place);
-            r.advance(hush.unwrap_or(end), &tone, Some(&mut self.cues), events);
+            let to = hush.unwrap_or(end);
+            r.advance(to, &tone, look, Some(&mut self.cues), events);
             if let Some(at) = hush {
                 r.fade(at, false, &mut self.cues, &mut self.stages);
             }
         }
+        drop(reader);
         // Releases come first, so a key can be struck again.
         self.cues.sort_unstable();
         for (frame, on, key, velocity, serial, id) in self.cues.drain(..) {
@@ -1354,11 +1421,19 @@ impl Live {
         self.sweep(base + dst.len() as u64 / 2);
     }
 }
+/// Reads the moving settings of note effects on the clock of the passes.
+fn looking(dials: &[automation::Line], late: u64) -> impl Fn(usize, u64) -> f32 + '_ {
+    move |k, frame| {
+        let at = frame as i64 - EPOCH as i64;
+        dials.get(k).map_or(0., |l| l.aim_at(at, late))
+    }
+}
 impl Running {
     fn advance(
         &mut self,
         before: u64,
         tone: &Tone,
+        look: Option<Look>,
         mut cues: Option<&mut Cues>,
         mut events: Option<&mut Vec<instruments::Event>>,
     ) {
@@ -1402,7 +1477,7 @@ impl Running {
             }
         };
         let asides = &mut self.asides;
-        pass.follow(before, sink, |a| asides.push(a));
+        pass.led(before, look, sink, |a| asides.push(a));
         // An instrument of the collection moves its own notes.
         for a in &self.asides[from..] {
             let Some((lane, value)) = a.event.moved() else {

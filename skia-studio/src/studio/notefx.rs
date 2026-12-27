@@ -6,7 +6,7 @@ use crate::{
     bridge::Tool,
     session::notefx::{
         arp, source, steps, twelve, Chain, Chords, Device, Groove, Kind, Occurrence, Operators,
-        Play, ScaleFile, Step, FILE, LONG, MAX_DEVICES, NOTES, OWN, STEPS,
+        Play, ScaleFile, Step, FIELDS, FILE, LONG, MAX_DEVICES, NOTES, OWN, PATTERN, STEPS,
     },
 };
 
@@ -762,6 +762,34 @@ impl Studio {
             board.sync((beats * session::notefx::PPQ_TIME as f64) as i64, here.bpm);
         }
     }
+    /// The parameter that control `i` of a page sets.
+    pub(super) fn fx_param(&self, page: Page, i: usize) -> Option<auto::Param> {
+        let l = &self.now.session.tracks.get(self.now.track)?.lane;
+        let chain = &l.sequence.as_ref()?.fx;
+        let e = &self.midi.fx;
+        let (at, param) = match page {
+            Page::Devices => {
+                let at = e.device.min(chain.0.len().checked_sub(1)?);
+                let count = chain.0[at].kind.specs().len();
+                let bank = e.bank.min(count.div_ceil(BANK).max(1) - 1);
+                let k = i.checked_sub(8).filter(|k| *k < BANK)?;
+                (at, bank * BANK + k)
+            }
+            Page::Pattern if i == 2 => {
+                let at = self.fx_arp(chain)?;
+                (at, place_of(&chain.0[at]))
+            }
+            Page::Pattern => {
+                let at = self.fx_arp(chain)?;
+                let k = i.checked_sub(4).filter(|k| *k < STEPS)?;
+                let step = self.fx_part(&chain.0[at]) * STEPS + k;
+                let lane = e.lane % lanes(chain.0.get(at));
+                (at, PATTERN as usize + step * FIELDS + lane)
+            }
+            _ => return None,
+        };
+        auto::note_param(l, at, param as u16)
+    }
     /// The chosen device with a pattern, or the first one.
     fn fx_arp(&self, chain: &Chain) -> Option<usize> {
         let arp = |i: &usize| chain.0[*i].kind.pattern() > 0;
@@ -825,7 +853,9 @@ impl Studio {
             2 => {
                 let all = Kind::ALL;
                 let k = all.iter().position(|k| *k == device.kind).unwrap_or(0);
+                // It stays the home of its modulators.
                 *device = Device {
+                    id: device.id,
                     on: device.on,
                     ..Device::new(all[cycle(k, all.len(), d)])
                 };
@@ -867,6 +897,7 @@ impl Studio {
             }
             7 => {
                 *device = Device {
+                    id: device.id,
                     on: device.on,
                     ..Device::new(device.kind)
                 };
@@ -1032,7 +1063,7 @@ impl Studio {
     fn fx_library(&mut self, i: usize, d: i32, dir: &Path) -> Result<()> {
         let e = &mut self.midi.fx;
         e.slot %= SLOTS;
-        let (status, chain) = match i {
+        let (status, mut chain) = match i {
             12 => {
                 e.slot = cycle(e.slot, SLOTS, d);
                 return Ok(());
@@ -1069,6 +1100,9 @@ impl Studio {
             }
         };
         self.fx_notes()?;
+        if let Some(t) = self.now.session.tracks.get(self.now.track) {
+            auto::rename_notes(&t.lane, &mut chain);
+        }
         (self.midi.fx.device, self.midi.fx.bank, self.midi.fx.part) = (0, 0, 0);
         self.fx_apply(&status, chain)
     }

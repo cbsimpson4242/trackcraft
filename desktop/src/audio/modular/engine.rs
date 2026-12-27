@@ -16,12 +16,20 @@ use super::{
 use crate::{
     audio::{
         automation::{Line, Param, Visit, TICK},
+        modulation::follow::Ear,
         notes,
     },
     session::key::Key,
 };
 use rtrb::Producer;
 use std::sync::Arc;
+
+/// A module whose value somebody outside of the patch reads, with its place.
+struct Offer {
+    node: Option<u16>,
+    at: Option<usize>,
+    ear: Arc<Ear>,
+}
 
 pub(super) const RATE: f32 = 48000.;
 /// About +48 dBFS. Keeps extreme gain stages finite.
@@ -577,6 +585,8 @@ pub struct Engine {
     tap: Option<(Arc<Tap>, usize)>,
     /// The version before this one, on its way out.
     old: Option<Box<Engine>>,
+    /// Who reads the values that it offers.
+    offers: Vec<Offer>,
     fade: usize,
     spare: Vec<f32>,
     trash: Option<Producer<Box<Engine>>>,
@@ -765,6 +775,7 @@ impl Engine {
             source: None,
             tap: None,
             old: None,
+            offers: vec![],
             fade: 0,
             spare: vec![0.; BLOCK * 2],
             trash: None,
@@ -1003,6 +1014,26 @@ impl Engine {
             }
         }
     }
+    /// The same by the place within the range, for whoever follows a curve. The
+    /// first of all values is there at once.
+    pub fn dial_to(&mut self, node: u16, param: usize, norm: f32, first: bool) {
+        let (rate, frames) = (RATE * self.times as f32, GLIDE * self.times);
+        let Some(p) = self.procs.iter_mut().find(|p| p.id == node) else {
+            return;
+        };
+        if let Some(s) = p.kind.info().params.get(param) {
+            let value = s.value(norm.clamp(0., 1.));
+            if s.accepts(value) {
+                let to = prepared(p.kind, s, value, rate);
+                if first {
+                    p.p[param] = to;
+                    p.touched();
+                } else {
+                    p.turn(param, to, frames);
+                }
+            }
+        }
+    }
     /// Go on from the state of an earlier version: voices, envelopes, filters
     /// and delay lines of every node that is still there.
     pub fn adopt(&mut self, old: &mut Engine) {
@@ -1075,6 +1106,9 @@ impl Engine {
         self.bury();
         std::mem::swap(self, &mut *new);
         self.adopt(&mut new);
+        // Whoever reads what the patch offers goes on with this version.
+        std::mem::swap(&mut self.offers, &mut new.offers);
+        self.seek_offers();
         (self.old, self.fade) = (Some(new), 0);
     }
     /// Hand over a version that is no longer heard.
@@ -1193,6 +1227,44 @@ impl Engine {
                 slot.map_or(0., |s| self.outs[p.base + s * p.width][last]),
             )
         })
+    }
+
+    /// Let somebody read a value that the patch offers, frame by frame: that of
+    /// a module, or of the first one that offers any.
+    pub fn overhear(&mut self, node: Option<u16>, ear: &Arc<Ear>) {
+        self.offers.push(Offer {
+            node,
+            at: None,
+            ear: ear.clone(),
+        });
+        self.seek_offers();
+    }
+    fn seek_offers(&mut self) {
+        for o in &mut self.offers {
+            let mine =
+                |p: &Proc| p.kind == Kind::ValueOut && p.on && o.node.is_none_or(|id| p.id == id);
+            // The oldest of them, in whatever order they run.
+            let all = self.procs.iter().enumerate().filter(|(_, p)| mine(p));
+            o.at = all.min_by_key(|(_, p)| p.id).map(|(i, _)| i);
+        }
+    }
+    /// Pass on what is offered on so many frames, after a run or without one.
+    fn offer(&mut self, frames: usize, ran: bool) {
+        if self.offers.is_empty() {
+            return;
+        }
+        let newest = self.live.iter().max_by_key(|&&s| self.voices[s].serial);
+        for o in &self.offers {
+            let out = o.at.filter(|_| ran).and_then(|at| {
+                let p = &self.procs[at];
+                let slot = if p.voiced { newest.copied()? } else { 0 };
+                Some(&self.outs[p.base + slot * p.width])
+            });
+            for i in 0..frames {
+                o.ear
+                    .push(out.map_or(0., |x| safe(x[(i + 1) * self.times - 1])));
+            }
+        }
     }
 
     /// Say more about the next note on a key.
@@ -1379,7 +1451,7 @@ impl Engine {
     }
     fn play(&mut self, pcm: &mut [f32], events: &[(u16, u8, u8)], frame: u64) {
         if !self.active {
-            return;
+            return self.offer(pcm.len() / 2, false);
         }
         self.now.tempo = self.now.bpm as f64 / (60. * RATE as f64);
         let mut events = events.iter().peekable();
@@ -1503,6 +1575,7 @@ impl Engine {
             }
         }
         self.finish(whole);
+        self.offer(pcm.len() / 2, true);
         self.speak(pcm);
         self.show(n);
         self.before = n;

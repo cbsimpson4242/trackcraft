@@ -8,12 +8,14 @@
 //! moves as everything else does.
 //!
 //! `reach` knows the settings that can follow: those that are read on every
-//! frame anyway, and pitch, filter, level and place of the voices of the
-//! instruments. All others get the frame on each tick.
+//! frame anyway, pitch, filter, level and place of the voices of the
+//! instruments, and pitch, filter and level of some sound devices. All others
+//! get the frame on each tick.
 use crate::{
     audio::{
         automation::{Param, Place, Tone},
         instruments::Kind,
+        sound,
     },
     session::Lane,
 };
@@ -49,8 +51,32 @@ pub fn reach(lane: Option<&Lane>, to: &Param) -> Option<Reach> {
             Kind::Polysynth | Kind::Wavetable | Kind::Fm | Kind::Phase | Kind::Sampler | Kind::Drum
         )
         .then_some(Reach::Cutoff),
+        Param::Module { kind, param, .. } => sounds(*kind)
+            .any(|n| n == *param as usize)
+            .then_some(Reach::Line),
         _ => None,
     }
+}
+/// The settings of a sound device that follow on every frame, by position. A
+/// device is here if it does nothing on a tick but look at its settings, so
+/// that it can have as many ticks as frames. Older devices stay as they are,
+/// since songs may have been made with them.
+pub fn sounds(kind: sound::Kind) -> impl Iterator<Item = usize> {
+    use sound::Kind::*;
+    let names: &[&str] = match kind {
+        Ladder => &["Cutoff", "Output"],
+        FilterPair => &["Move both", "1 Cutoff", "2 Cutoff", "Output"],
+        Emphasis => &["Frequency", "Gain", "Output"],
+        Tilt => &["Tilt", "Pivot", "Output"],
+        Isolator => &["Low", "Mid", "High", "Output"],
+        PitchFollower => &["Interval", "Cents", "Output"],
+        // Its pitch takes its time in any case.
+        Comb => &["Feedback", "Output"],
+        Contour => &["Output"],
+        _ => &[],
+    };
+    let specs = kind.specs().iter().enumerate();
+    specs.filter_map(move |(i, s)| names.contains(&s.name).then_some(i))
 }
 
 /// What one voice adds on one frame: semitones, octaves of its filter, a factor

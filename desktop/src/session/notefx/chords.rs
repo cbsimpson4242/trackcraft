@@ -7,6 +7,7 @@
 //! so playback, export and stems agree. Live keys are told the chord of the
 //! moment by the interface.
 use super::{more::*, *};
+use crate::audio::automation::{Curve, Foreseen};
 use std::{collections::VecDeque, sync::Mutex};
 
 pub(super) const TRACK: usize = 1;
@@ -157,6 +158,12 @@ impl Extra for ChordFit {
         self.held.clear();
         self.last = 0;
     }
+    fn turn(&mut self, m: &Make) {
+        // Where the chord comes from is settled.
+        self.channel = self.channel.map(|_| m.d.get(2) as u8 - 1);
+        self.notes = [0, 3, 4][m.d.get(5) as usize];
+        (self.way, self.without) = (m.d.get(3), m.d.get(4));
+    }
     fn chords(&mut self, list: &[(Time, u16)]) {
         self.list = list.to_vec();
     }
@@ -165,7 +172,7 @@ impl Extra for ChordFit {
 /// Pitch classes that are held on a track, from each frame of the timeline on.
 pub type Chords = Arc<[(u64, u16)]>;
 /// Chords of the last tracks with patches among their effects.
-type Heard = (Plan, Vec<Clip>, Chords);
+type Heard = (Plan, Vec<Clip>, Vec<Curve>, Chords);
 static HEARD: Mutex<VecDeque<Heard>> = Mutex::new(VecDeque::new());
 impl Plan {
     /// What the devices of a track that listen to other tracks need to know.
@@ -203,12 +210,22 @@ impl Plan {
         // once for the same notes.
         let costly = plan.fx.0.iter().any(|d| d.on && d.patch.is_some());
         let clips = &t.lane.clips;
+        let foreseen = Foreseen::new(s, t);
+        let look = |k: usize, frame: u64| {
+            let at = frame.saturating_sub(SHIFT);
+            foreseen.as_ref().map_or(0., |f| f.at(k, at))
+        };
+        let look = foreseen.as_ref().map(|_| &look as Look);
+        let curves = match look {
+            Some(_) => t.lane.curves.clone(),
+            None => vec![],
+        };
         let known = || HEARD.lock().unwrap_or_else(|e| e.into_inner());
         if costly {
             let all = known();
-            let found = all.iter().find(|h| h.1 == *clips && h.0.same(&plan));
-            if let Some(h) = found {
-                return h.2.clone();
+            let same = |h: &&Heard| h.1 == *clips && h.2 == curves && h.0.same(&plan);
+            if let Some(h) = all.iter().find(same) {
+                return h.3.clone();
             }
         }
         let mut moves: Vec<(u64, i8, u8)> = vec![];
@@ -228,11 +245,11 @@ impl Plan {
                     }
                 }
             };
-            pass.advance(end, &mut take);
+            pass.led(end, look, &mut take, |_| {});
             if end < span.end() {
-                pass.close(end);
+                pass.close_led(end, look);
             }
-            pass.advance(end + plan.tail(), &mut take);
+            pass.led(end + plan.tail(), look, &mut take, |_| {});
         }
         moves.sort_unstable();
         let mut count = [0i32; 12];
@@ -253,7 +270,7 @@ impl Plan {
             if all.len() == 8 {
                 all.pop_front();
             }
-            all.push_back((plan, clips.clone(), out.clone()));
+            all.push_back((plan, clips.clone(), curves, out.clone()));
         }
         out
     }

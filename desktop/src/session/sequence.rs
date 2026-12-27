@@ -82,6 +82,37 @@ impl Expression {
             _ => vec![],
         }
     }
+    /// The same without the heap.
+    pub(super) fn sketch(&self, lane: Lane) -> expression::Sketch {
+        let mut out = expression::Sketch::default();
+        match (self.curves.points(lane), self.ends(lane)) {
+            (Some(p), _) => p.iter().for_each(|&p| out.push(p)),
+            (None, (a, b)) if a != b => {
+                out.push((0, a));
+                out.push((LIFE, b));
+            }
+            (None, (a, _)) if a != lane.rest() => out.push((0, a)),
+            _ => {}
+        }
+        out
+    }
+    /// Give the lanes of pitch and pan points while the song plays, if any are
+    /// there for them. They are in order of time, one at a time and in range.
+    pub(super) fn redraw(
+        &mut self,
+        pitch: Option<&expression::Sketch>,
+        pan: Option<&expression::Sketch>,
+    ) {
+        if pitch.is_some() {
+            (self.cents, self.slide) = (0, 0);
+        }
+        if pan.is_some() {
+            self.pan = 0;
+        }
+        let mut new = [None; 5];
+        (new[Lane::Pitch as usize], new[Lane::Pan as usize]) = (pitch, pan);
+        self.curves = self.curves.redrawn(new);
+    }
     /// Give a lane these points. The older fields of that lane are cleared, so
     /// no points leave it at rest.
     pub fn draw(&mut self, lane: Lane, points: Vec<expression::Point>) {

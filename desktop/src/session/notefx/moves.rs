@@ -56,6 +56,9 @@ impl Extra for Bend {
         true
     }
     fn reset(&mut self) {}
+    fn turn(&mut self, m: &Make) {
+        *self = Self::new(m);
+    }
 }
 
 pub(super) const DELAY: &[Spec] = &[
@@ -72,6 +75,10 @@ struct Late {
     id: u64,
     at: Time,
     copies: u64,
+    /// The time between two of them.
+    by: Time,
+    /// The note as it came went on, too.
+    dry: bool,
 }
 /// Plays notes later, and then again if it should. The note as it came is left
 /// out unless it is asked for, which sets this apart from the echo.
@@ -130,18 +137,21 @@ impl Extra for Delay {
                     id: e.id,
                     at: e.at,
                     copies,
+                    by: self.by,
+                    dry: self.dry,
                 });
             }
             Act::Off => {
-                if self.dry {
+                let known = self.held.iter().position(|h| h.id == e.id);
+                if known.map_or(self.dry, |i| self.held[i].dry) {
                     out.push(e);
                 }
-                let Some(i) = self.held.iter().position(|h| h.id == e.id) else {
+                let Some(i) = known else {
                     return;
                 };
                 let h = self.held.swap_remove(i);
                 for k in 0..h.copies {
-                    let by = self.by * (k as Time + 1);
+                    let by = h.by * (k as Time + 1);
                     // An early end comes one moment after the attack at least,
                     // so that the note is let go in any case.
                     let at = if self.now {
@@ -166,7 +176,7 @@ impl Extra for Delay {
         {
             for k in 0..h.copies {
                 self.later.pass(Event {
-                    at: e.at + self.by * (k as Time + 1),
+                    at: e.at + h.by * (k as Time + 1),
                     id: child(self.place, e.id, k),
                     ..e
                 });
@@ -185,6 +195,12 @@ impl Extra for Delay {
     fn reset(&mut self) {
         self.held.clear();
         self.later.clear();
+    }
+    fn turn(&mut self, m: &Make) {
+        self.by = m.time(0, 1, 2);
+        self.copies = 1 + m.d.get(3) as u64;
+        self.fall = m.share(4) as f32;
+        (self.now, self.dry) = (m.on(5), m.on(6));
     }
 }
 
@@ -248,4 +264,7 @@ impl Extra for Channels {
         true
     }
     fn reset(&mut self) {}
+    fn turn(&mut self, m: &Make) {
+        *self = Self::new(m);
+    }
 }

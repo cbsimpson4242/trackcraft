@@ -624,6 +624,11 @@ pub struct Tide {
     width: usize,
     first: AtomicI64,
     last: AtomicI64,
+    /// The performance frame where it began to be worked out, after the last
+    /// jump, and what it came to there before any note. That is what notes find
+    /// if they ask about anything earlier.
+    since: AtomicI64,
+    early: Box<[AtomicU32]>,
     pub(super) waves: Waves,
     pub(super) log: Log,
 }
@@ -638,6 +643,8 @@ impl Tide {
             width,
             first: AtomicI64::new(0),
             last: AtomicI64::new(0),
+            since: AtomicI64::new(0),
+            early: plan.targets.iter().map(|_| AtomicU32::new(0)).collect(),
             waves: Waves::new(plan.lanes, frames),
             log: Log::new(plan.tagged),
         }
@@ -690,9 +697,23 @@ pub struct Sway {
     near: (i64, f32, f32),
 }
 impl Sway {
+    /// Sounds move it on every frame.
+    pub fn rushes(&self) -> bool {
+        self.quick.is_some()
+    }
     pub fn at(&self, frame: i64) -> f32 {
         let slow = self.slot.map_or(0., |slot| self.tide.at(slot, frame));
         slow + self.rush(frame)
+    }
+    /// The same for whoever asks ahead of the block that is worked out. From
+    /// before the last jump it is what modulators begin with after it, however
+    /// much of the time before is still known.
+    pub fn past(&self, frame: i64) -> f32 {
+        if frame < self.tide.since.load(Relaxed) {
+            let first = |slot: usize| f32::from_bits(self.tide.early[slot].load(Relaxed));
+            return self.slot.map_or(0., first);
+        }
+        self.at(frame)
     }
     #[inline]
     fn rush(&self, frame: i64) -> f32 {
@@ -758,6 +779,16 @@ impl Scope {
         })
     }
 }
+/// Where a frame of the song is in time.
+fn moment(section: &Section, frame: u64) -> Moment {
+    let tempo = section.bpm as f64 / (60. * RATE as f64);
+    let frame = frame as i64 as f64;
+    Moment {
+        frame,
+        beat: section.beats + (frame - section.frame as f64) * tempo,
+        tempo,
+    }
+}
 /// A number for each track and bus.
 fn mark(owner: Owner) -> i64 {
     match owner.host() {
@@ -809,6 +840,8 @@ pub struct Engine {
     counted: bool,
     taps: [Option<Arc<Ear>>; TAPS],
     modules: Vec<(u16, Arc<Ear>)>,
+    /// Values of the track's patch, by module.
+    offers: Vec<(Option<u16>, Arc<Ear>)>,
     /// Performance frame the states have come to, and the next one expected.
     at: u64,
     next: Option<u64>,
@@ -863,11 +896,19 @@ impl Engine {
         // more place that writes into an ear: `listener` below is made for it,
         // and nothing behind it knows where the frames come from.
         let waves = plan.lanes > 0;
+        let mut offers = vec![];
         for (n, u) in plan.units.iter().enumerate() {
+            let m = &all.list[u.place];
+            if u.kind == Kind::Offered {
+                // It is worked out after this, so a block old like a sound.
+                let ear = Arc::new(Ear::new(false));
+                offers.push((m.offered(), ear.clone()));
+                ears.push((n as u16, Listener::new(ear, None, false)));
+                continue;
+            }
             if !u.kind.listens() {
                 continue;
             }
-            let m = &all.list[u.place];
             let listener = |ear, key| Listener::new(ear, key, u.kind == Kind::Signal);
             let track = |t: &crate::session::Track| m.key != 0 && t.lane.routing.id == m.key;
             let key = s.tracks.iter().position(track);
@@ -929,6 +970,7 @@ impl Engine {
             ears,
             taps,
             modules,
+            offers,
             at: 0,
             next: None,
             since: 0.,
@@ -976,6 +1018,10 @@ impl Engine {
     /// Sound devices somebody listens to.
     pub fn modules(&self) -> &[(u16, Arc<Ear>)] {
         &self.modules
+    }
+    /// Modules of the track's patch whose values are read.
+    pub fn offers(&self) -> &[(Option<u16>, Arc<Ear>)] {
+        &self.offers
     }
     /// Take in what was played at one of the taps.
     pub fn hear(&self, tap: Tap, pcm: &[f32]) {
@@ -1089,6 +1135,7 @@ impl Engine {
         }
         tide.first.store(first, Relaxed);
         tide.last.store(last, Relaxed);
+        tide.since.store(past.since.load(Relaxed), Relaxed);
         tide.log.follow(&past.log);
         tide.waves.follow(&past.waves, |lane| {
             let new = plan.units.iter().find(|u| u.lane == Some(lane as u16))?;
@@ -1207,6 +1254,12 @@ impl Engine {
             let p = &self.cells.plain[u.first..u.first + u.count];
             let heard = &l.now[from..to];
             let state = &mut self.cells.states[*n as usize];
+            if u.kind == Kind::Offered {
+                if let Some(&v) = heard.last() {
+                    state.supply(v);
+                }
+                continue;
+            }
             match u.lane {
                 Some(lane) => {
                     let put = |i: usize, x: f32| waves.put(lane as usize, at as i64 + i as i64, x);
@@ -1217,6 +1270,57 @@ impl Engine {
         }
         if self.plan.lanes > 0 {
             waves.done(at as i64 + (to - from) as i64);
+        }
+    }
+    /// The performance is about to be worked out from this frame on, starting
+    /// with the notes, which look at what came before.
+    /// After a jump they find what modulators begin with, before any note and
+    /// any sound.
+    pub(in crate::audio) fn open(&mut self, begin: u64, shift: u64, section: &Section) {
+        let again = self.resumed && self.next.is_some_and(|n| n > begin);
+        if again || self.next == Some(begin) {
+            return;
+        }
+        self.tide.since.store(begin as i64, Relaxed);
+        self.reset();
+        let now = moment(section, begin.wrapping_sub(shift));
+        self.songs(&now, section);
+        self.turned(begin.wrapping_sub(shift));
+        let plan = self.plan.clone();
+        self.cells.work(&plan, &plan.order, &now, 0., 0.);
+        for (x, t) in self.tide.early.iter().zip(&plan.targets) {
+            let all = t.wires.iter().map(|w| self.cells.gives[*w as usize]);
+            x.store(all.sum::<f32>().to_bits(), Relaxed);
+        }
+    }
+    /// Tell those that read the song where it is.
+    fn songs(&mut self, now: &Moment, section: &Section) {
+        for n in &self.songs {
+            let beats = now.beat - section.beats;
+            let bars = (section.bar - 1) as f64 + beats / section.meter as f64;
+            let share = (now.frame / self.end).clamp(0., 1.) as f32;
+            let fill = match self.fill {
+                n @ 0..=1 => n == 1,
+                n => (bars.floor() as i64 + 1).rem_euclid(n as i64) == 0,
+            };
+            let state = &mut self.cells.states[*n as usize];
+            let on = [!self.counted, fill];
+            state.place(share, bars, beats, section.bpm as f32, on);
+        }
+    }
+    /// Put knobs that follow curves where they are at a frame of the song.
+    fn turned(&mut self, frame: u64) {
+        if !self.lines.is_empty() || !self.glides.is_empty() {
+            self.cells.stir();
+        }
+        for (at, line) in &mut self.lines {
+            self.cells.bases[*at] = line.at(frame);
+        }
+        // Values from outside of the modulators come in here, once in a tick.
+        // What a patch offers has come by ear.
+        for (n, line) in &mut self.knobs {
+            let v = line.at(frame);
+            self.cells.states[*n as usize].supply(v);
         }
     }
     /// Work out the performance frames of a span inside one tempo section.
@@ -1259,15 +1363,7 @@ impl Engine {
             self.cells.lift(&plan, &plan.order, None);
         }
         self.next = Some(end);
-        let tempo = section.bpm as f64 / (60. * RATE as f64);
-        let moment = |at: u64| {
-            let frame = at.wrapping_sub(shift) as i64 as f64;
-            Moment {
-                frame,
-                beat: section.beats + (frame - section.frame as f64) * tempo,
-                tempo,
-            }
-        };
+        let moment = |at: u64| moment(section, at.wrapping_sub(shift));
         let plan = self.plan.clone();
         let mut heard = (start - begin) as usize;
         let skipped = heard;
@@ -1317,18 +1413,7 @@ impl Engine {
             self.listen(heard, to, begin + heard as u64);
             heard = to;
             let now = moment(tick);
-            for n in &self.songs {
-                let beats = now.beat - section.beats;
-                let bars = (section.bar - 1) as f64 + beats / section.meter as f64;
-                let share = (now.frame / self.end).clamp(0., 1.) as f32;
-                let fill = match self.fill {
-                    n @ 0..=1 => n == 1,
-                    n => (bars.floor() as i64 + 1).rem_euclid(n as i64) == 0,
-                };
-                let state = &mut self.cells.states[*n as usize];
-                let on = [!self.counted, fill];
-                state.place(share, bars, beats, section.bpm as f32, on);
-            }
+            self.songs(&now, section);
             self.look(tick, shift, &now, fresh && tick == start);
             tick = (tick / TICK + 1) * TICK;
         }
@@ -1347,18 +1432,7 @@ impl Engine {
     /// Work everything out for one tick and write it down.
     fn look(&mut self, frame: u64, shift: u64, now: &Moment, first: bool) {
         let plan = self.plan.clone();
-        if !self.lines.is_empty() || !self.glides.is_empty() {
-            self.cells.stir();
-        }
-        for (at, line) in &mut self.lines {
-            self.cells.bases[*at] = line.at(frame.wrapping_sub(shift));
-        }
-        // Values from outside of the modulators come in here, once in a tick.
-        // What a patch offers would be read from its engine in the same way.
-        for (n, line) in &mut self.knobs {
-            let v = line.at(frame.wrapping_sub(shift));
-            self.cells.states[*n as usize].supply(v);
-        }
+        self.turned(frame.wrapping_sub(shift));
         let bases = &mut self.cells.bases;
         self.glides.retain_mut(|(at, to, left)| {
             bases[*at] += (*to - bases[*at]) / *left as f32;

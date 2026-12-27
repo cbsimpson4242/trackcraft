@@ -20,6 +20,8 @@ pub(super) trait Extra: Send {
     fn play(&mut self, t: Time, now: &Now, out: &mut Vec<Event>);
     fn idle(&self) -> bool;
     fn reset(&mut self);
+    /// Its settings have moved. What it was given before stays as it is.
+    fn turn(&mut self, m: &Make);
     /// Chords of another track, by the time they begin.
     fn chords(&mut self, _: &[(Time, u16)]) {}
 }
@@ -31,6 +33,8 @@ pub(super) struct Now<'a> {
     pub grid: Time,
     pub board: Option<&'a Board>,
     pub keys: &'a Keys,
+    /// Where moving settings are.
+    pub turn: Option<Reading<'a>>,
 }
 impl Now<'_> {
     /// The key of the project for something that comes at `at`.
@@ -49,6 +53,10 @@ pub(super) struct Make<'a> {
     pub seed: u64,
     /// Engine time in one millisecond.
     pub unit: f64,
+    /// How long it holds notes back, whatever its settings come to.
+    pub wait: Time,
+    /// Its settings may move while it plays.
+    pub moves: bool,
 }
 impl Make<'_> {
     pub fn on(&self, i: usize) -> bool {
@@ -160,6 +168,10 @@ impl Later {
         let len = len.max(1);
         out.push(e.lasting(len));
         self.heap.push(Reverse(Event::off(e.at + len, e.id)));
+    }
+    /// The note has ended before its time.
+    pub fn cut(&mut self, id: u64) {
+        self.heap.retain(|e| e.0.act != Act::Off || e.0.id != id);
     }
     pub fn play(&mut self, t: Time, out: &mut Vec<Event>) {
         while self.heap.peek().is_some_and(|e| e.0.at <= t) {

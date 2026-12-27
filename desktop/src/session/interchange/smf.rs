@@ -12,7 +12,7 @@ use super::{
     song::{self, Body, Builder, Clock, Goal, Line, Pace, Piece, Song, Strip, Tone},
     Report,
 };
-use crate::audio::automation::{self, Curve, Param, Shape};
+use crate::audio::automation::{self, Curve, Foreseen, Param, Shape};
 use midly::{
     num::u28, Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind,
 };
@@ -783,6 +783,14 @@ fn sung(s: &Session, t: &Track, effects: bool) -> Result<Vec<Sung>> {
         true => Plan::of(s, t, sections.clone()).unwrap_or_else(written),
         false => written(),
     };
+    // Curves of note effects are followed. What modulators do to them is only
+    // known as they play.
+    let foreseen = Foreseen::new(s, t).filter(|_| effects);
+    let look = |k: usize, frame: u64| {
+        let at = frame.saturating_sub(SHIFT);
+        foreseen.as_ref().map_or(0., |f| f.at(k, at))
+    };
+    let look = foreseen.as_ref().map(|_| &look as notefx::Look);
     let mut out: Vec<Sung> = vec![];
     for part in Plan::parts(&t.lane.clips).iter().filter(|p| !p.silent) {
         let span = part.span(SHIFT);
@@ -804,11 +812,11 @@ fn sung(s: &Session, t: &Track, effects: bool) -> Result<Vec<Sung>> {
                 out.push(n);
             }
         };
-        pass.advance(end, &mut take);
+        pass.led(end, look, &mut take, |_| {});
         if end < span.end() {
-            pass.close(end);
+            pass.close_led(end, look);
         }
-        pass.advance(end + plan.tail(), &mut take);
+        pass.led(end + plan.tail(), look, &mut take, |_| {});
         let rest = std::mem::take(&mut held);
         out.extend(rest.into_values().map(|mut n| {
             n.note.1 = end.max(n.note.0 + 1);

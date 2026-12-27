@@ -356,6 +356,12 @@ const GLOBAL: &[Spec] = &[
     ONE,
     time("Smooth", 5_000., 5.),
 ];
+/// Which module counts from one, and nought is the first there is.
+const OFFERED: &[Spec] = &[
+    lin("Module", 0., 65_535., 0., Unit::Number).fixed(),
+    ONE,
+    time("Smooth", 5_000., 5.),
+];
 const SONG: &[Spec] = &[
     pick("Bars", count(64), 0),
     lin("Tempo from", 30., 300., 60., Unit::Number),
@@ -477,7 +483,7 @@ impl Kind {
     pub fn whole(self) -> bool {
         matches!(
             self,
-            Kind::Follower | Kind::Cue | Kind::Signal | Kind::Global | Kind::Song
+            Kind::Follower | Kind::Cue | Kind::Signal | Kind::Global | Kind::Song | Kind::Offered
         )
     }
     /// Another track can be chosen for it to listen to.
@@ -590,6 +596,11 @@ impl Kind {
                 "Moves how the instrument shares voices, glides and detunes",
                 CONTROL,
             ),
+            Kind::Offered => (
+                "Patch value",
+                "What a Value out module of the track's patch offers",
+                OFFERED,
+            ),
             _ => return None,
         })
     }
@@ -661,7 +672,7 @@ impl Modulator {
             Kind::Lfo => two(6),
             Kind::Steps | Kind::Random => two(4),
             Kind::Pad => two(2),
-            Kind::Macro | Kind::Global => two(1),
+            Kind::Macro | Kind::Global | Kind::Offered => two(1),
             Kind::Midi => self.param(0) == 1.,
             Kind::Key | Kind::Timbre | Kind::Maths => true,
             Kind::Drawn => two(5),

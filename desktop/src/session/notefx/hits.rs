@@ -56,9 +56,17 @@ const LONGEST: f64 = (16 * BAR as Time * SUB) as f64;
 pub fn hits(d: &Device, bpm: u32) -> Vec<Hit> {
     list(d, unit(bpm))
 }
+/// Most strikes of one note, with itself.
+const MOST: usize = 65;
 fn list(d: &Device, unit: f64) -> Vec<Hit> {
+    let mut out = Vec::with_capacity(MOST);
+    fill(&mut out, d, unit);
+    out
+}
+/// Takes no memory if there is room for `MOST`.
+fn fill(out: &mut Vec<Hit>, d: &Device, unit: f64) {
+    out.clear();
     let share = |i: usize| d.get(i) as f64 / 100.;
-    let mut out = vec![];
     if d.kind == Kind::Bounce {
         let mut gap = length(d, unit, 0, 1, 2) as f64;
         let shortest = d.get(5) as f64 * unit;
@@ -81,7 +89,7 @@ fn list(d: &Device, unit: f64) -> Vec<Hit> {
             at += gap;
             gap *= share(3);
         }
-        return out;
+        return;
     }
     let deep = share(5);
     let angle = (d.get(4) as f64).to_radians();
@@ -135,7 +143,6 @@ fn list(d: &Device, unit: f64) -> Vec<Hit> {
         };
         out[i].gap = next.unwrap_or(same).max(1.);
     }
-    out
 }
 pub(super) fn tail(d: &Device, unit: f64) -> Time {
     let ring = d.get(if d.kind == Kind::Bounce { 9 } else { 13 }) != 0;
@@ -146,8 +153,34 @@ pub(super) fn tail(d: &Device, unit: f64) -> Time {
     all.last().map_or(0, |h| (h.at + h.gap) as Time + 1)
 }
 
+/// No less than any tail between settings that all move. How far it is to the
+/// next wall depends on angle and start by leaps, so every way counts as the
+/// longest there is, from corner to corner.
+pub(super) fn bound(d: &Device, unit: f64) -> Time {
+    if d.kind == Kind::Bounce {
+        return tail(d, unit);
+    }
+    if d.get(13) == 0 {
+        return 0;
+    }
+    let mut gap = length(d, unit, 1, 2, 3) as f64 * (d.get(5) as f64 / 100.).hypot(1.);
+    let slower = 1. / (1. - d.get(7) as f64 / 100.);
+    let mut all = 0.;
+    for _ in 0..d.get(0) {
+        all += gap;
+        if all > LONGEST {
+            break;
+        }
+        gap *= slower;
+    }
+    // The last strike sounds as long as the one before.
+    (all.min(LONGEST) + gap.min(LONGEST)) as Time + 1
+}
+
 struct Ball {
     note: Event,
+    /// Its list of strikes.
+    list: usize,
     /// The next strike, and how the times are scaled for this note.
     k: usize,
     next: Time,
@@ -156,8 +189,13 @@ struct Ball {
     sounds: Option<(u64, Time)>,
     down: bool,
 }
+/// Lists that balls still go through while settings move. If all of them are
+/// in use, new notes go the way of those before.
+const WAYS: usize = 32;
 pub(super) struct Hits {
-    list: Vec<Hit>,
+    /// The lists, and the one that new notes take.
+    lists: Vec<Vec<Hit>>,
+    now: usize,
     gate: f64,
     soft: f64,
     ring: bool,
@@ -170,8 +208,12 @@ pub(super) struct Hits {
 impl Hits {
     pub fn new(m: &Make) -> Self {
         let bounce = m.d.kind == Kind::Bounce;
+        let ways = if m.moves { WAYS } else { 1 };
+        let mut lists: Vec<_> = (1..ways).map(|_| Vec::with_capacity(MOST)).collect();
+        lists.insert(0, list(m.d, m.unit));
         Self {
-            list: list(m.d, m.unit),
+            lists,
+            now: 0,
             gate: m.share(if bounce { 7 } else { 11 }),
             soft: if bounce { m.share(8) } else { 0. },
             ring: m.on(if bounce { 9 } else { 13 }),
@@ -184,10 +226,10 @@ impl Hits {
     }
     fn strike(&mut self, i: usize, t: Time, out: &mut Vec<Event>) {
         let b = &mut self.balls[i];
-        let k = b.k;
-        let h = self.list[k];
+        let (k, list) = (b.k, &self.lists[b.list]);
+        let h = list[k];
         b.k += 1;
-        b.next = match self.list.get(b.k) {
+        b.next = match list.get(b.k) {
             Some(n) => b.note.at + (n.at * b.scale).round() as Time,
             None => Time::MAX,
         };
@@ -229,6 +271,7 @@ impl Extra for Hits {
                 let soft = 1. - e.velocity as f64 / 127.;
                 self.balls.push(Ball {
                     note: e,
+                    list: self.now,
                     k: 0,
                     next: e.at,
                     scale: 1. - self.soft * soft,
@@ -246,6 +289,7 @@ impl Extra for Hits {
                 if let Some((id, end)) = b.sounds.filter(|s| s.1 > e.at) {
                     if end == Time::MAX || !self.ring {
                         out.push(Event::off(e.at, id));
+                        self.later.cut(id);
                     }
                 }
                 if !self.ring || b.next == Time::MAX {
@@ -292,5 +336,18 @@ impl Extra for Hits {
     fn reset(&mut self) {
         self.balls.clear();
         self.later.clear();
+    }
+    fn turn(&mut self, m: &Make) {
+        let bounce = m.d.kind == Kind::Bounce;
+        self.gate = m.share(if bounce { 7 } else { 11 });
+        self.soft = if bounce { m.share(8) } else { 0. };
+        self.ring = m.on(if bounce { 9 } else { 13 });
+        self.keep = bounce && m.on(10);
+        self.first = bounce || !m.on(12);
+        let used = |n: usize| self.balls.iter().any(|b| b.list == n);
+        if let Some(free) = (0..self.lists.len()).find(|n| !used(*n)) {
+            fill(&mut self.lists[free], m.d, m.unit);
+            self.now = free;
+        }
     }
 }

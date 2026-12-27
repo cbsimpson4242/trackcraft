@@ -12,7 +12,7 @@
 #![allow(clippy::needless_range_loop)] // Channels index several arrays at once.
 use super::{
     automation::{follow, Line as Curve, Param, Visit, TICK as GRID},
-    modulation::Ear,
+    modulation::{rush, Ear},
 };
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -1331,6 +1331,19 @@ struct Mod {
     depth: f32,
 }
 
+/// What a module needs whose settings move on every frame.
+struct Swift {
+    /// The settings on the frame that is worked out, and on the one before.
+    now: Vec<f32>,
+    last: Vec<f32>,
+    /// What the rack's own modulation adds at both ends of the tick.
+    adds: Vec<[f32; 2]>,
+    /// The tick with the first frame it was called for.
+    tick: Option<(Tick, u64)>,
+    /// A setting was moved like that on the latest tick.
+    on: bool,
+}
+
 /// One prepared module. `from` and `to` are the parameter values at the two
 /// ends of the current tick; audible gains are ramped between them.
 struct Proc {
@@ -1356,6 +1369,8 @@ struct Proc {
     tap: Option<Arc<Tap>>,
     /// A follower that listens to what comes in here.
     ear: Option<Arc<Ear>>,
+    /// For the kinds that `rush` knows.
+    swift: Option<Box<Swift>>,
 }
 impl Proc {
     fn chain(list: &[Module], routes: &[Route], mut lag: usize) -> Vec<Self> {
@@ -1421,6 +1436,15 @@ impl Proc {
             wait: Wait::new(m.latency()),
             tap: None,
             ear: None,
+            swift: rush::sounds(m.kind).next().map(|_| {
+                Box::new(Swift {
+                    now: m.params.clone(),
+                    last: m.params.clone(),
+                    adds: vec![[0.; 2]; m.params.len()],
+                    tick: None,
+                    on: false,
+                })
+            }),
             mods: routes
                 .iter()
                 .filter(|r| r.module == m.id)
@@ -1470,9 +1494,22 @@ impl Proc {
             then = late(self.lag);
             &then
         };
+        let swift = self.swift.is_some() && self.lines.iter().any(|(_, l)| l.rushes());
+        if let Some(s) = &mut self.swift {
+            if swift && !s.on {
+                s.last.copy_from_slice(&self.to);
+            } else if s.on && !swift {
+                // Back to where the ticks have it.
+                self.from.copy_from_slice(&self.to);
+                self.tune(true);
+            }
+        }
         if !self.mods.is_empty() || self.moving || !self.lines.is_empty() {
             self.from.copy_from_slice(&self.to);
             for (i, line) in &mut self.lines {
+                if swift && line.rushes() {
+                    continue;
+                }
                 // Where the curve will be as this tick ends. Modulation is
                 // smoothed on top, the curve itself never lags.
                 let v = line.at(at | (GRID - 1));
@@ -1521,9 +1558,23 @@ impl Proc {
                 }
             }
             self.moving &= self.from != self.to;
-            self.tune(false);
+            if !swift {
+                self.tune(false);
+            }
             if t.snap {
                 self.from.copy_from_slice(&self.to);
+            }
+        }
+        if let Some(s) = &mut self.swift {
+            let first = !std::mem::replace(&mut s.on, swift);
+            if swift {
+                for ((n, base), add) in self.norm.iter().zip(&self.base).zip(&mut s.adds) {
+                    let was = if t.snap || first { n - base } else { add[1] };
+                    *add = [was, n - base];
+                }
+                s.tick = Some((*t, at));
+                // The device gets one for each frame.
+                return;
             }
         }
         match &mut self.dsp {
@@ -1563,6 +1614,48 @@ impl Proc {
     }
     /// Process frames of the current tick, beginning at frame `at` within it.
     fn run(&mut self, buf: &mut [f32], at: usize, cue: &Cue) {
+        let Some(mut s) = self.swift.take_if(|s| s.on) else {
+            return self.play(buf, at, cue);
+        };
+        if let Some((tick, first)) = s.tick {
+            // Each frame is a tick that ends with it, and has the settings
+            // that it would have in between or that single frames give it.
+            let specs = self.kind.specs();
+            std::mem::swap(&mut self.from, &mut s.now);
+            let ends = std::mem::replace(&mut self.to, std::mem::take(&mut s.last));
+            let begin = first - first % TICK as u64;
+            for (i, f) in buf.chunks_exact_mut(2).enumerate() {
+                let t = (at + i + 1) as f32 / TICK as f32;
+                let frame = begin + (at + i) as u64;
+                self.from.copy_from_slice(&self.to);
+                for (n, spec) in specs.iter().enumerate() {
+                    let (a, b) = (s.now[n], ends[n]);
+                    self.to[n] = if spec.stepped() { b } else { a + (b - a) * t };
+                }
+                for (n, line) in self.lines.iter_mut().filter(|l| l.1.rushes()) {
+                    let [a, b] = s.adds[*n];
+                    let v = line.at(frame) + a + (b - a) * t;
+                    self.to[*n] = specs[*n].value(v.clamp(0., 1.));
+                }
+                self.tune(false);
+                self.from.copy_from_slice(&self.to);
+                if let Dsp::Device(device) = &mut self.dsp {
+                    let now = Tick {
+                        frame: tick.frame + (frame - first),
+                        snap: tick.snap && frame == first,
+                        jumped: tick.jumped && frame == first,
+                        ..tick
+                    };
+                    device.tick(&self.to, &now);
+                }
+                self.play(f, TICK - 1, &cue.after(i));
+            }
+            s.last = std::mem::replace(&mut self.to, ends);
+            std::mem::swap(&mut self.from, &mut s.now);
+        }
+        self.swift = Some(s);
+    }
+    fn play(&mut self, buf: &mut [f32], at: usize, cue: &Cue) {
         if let Some(ear) = &self.ear {
             ear.write(buf);
         }

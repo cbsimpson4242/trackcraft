@@ -387,6 +387,85 @@ fn unsaved_work_is_offered_after_a_crash_and_saves_to_its_own_file() -> Result<(
     Ok(())
 }
 
+/// Everything a project can have, with its samples, zone maps, key and hosted
+/// plug-ins, comes through a save, a crash and the recovery copy.
+#[test]
+fn a_project_with_everything_survives_saving_and_a_crash() -> Result<()> {
+    use crate::audio::graph_tests::union::{whole, SONGS};
+    let _config = crate::audio::plugins::tests::setup();
+    let same = |a: &Session, b: &Session, name: &str| -> Result<()> {
+        assert_eq!(a.tracks.len(), b.tracks.len(), "{name}");
+        for (x, y) in a.tracks.iter().zip(&b.tracks) {
+            let fields = |t: &session::Track| -> Result<Vec<String>> {
+                let v = serde_json::to_value(&t.lane)?;
+                let all = v.as_object().context("no fields")?;
+                Ok(all.iter().map(|(k, v)| format!("{k}: {v}")).collect())
+            };
+            let (a, b) = (fields(x)?, fields(y)?);
+            let other = a.iter().zip(&b).find(|(a, b)| a != b);
+            assert!(x.lane == y.lane, "{name}: {}: {other:#?}", x.lane.name);
+            let frames =
+                |t: &session::Track| -> Vec<u64> { t.bank.iter().map(|m| m.frames).collect() };
+            assert_eq!(frames(x), frames(y), "{name}: {}", x.lane.name);
+        }
+        assert_eq!((&a.tonal, &a.globals), (&b.tonal, &b.globals), "{name}");
+        assert_eq!(a.routing, b.routing, "{name}");
+        Ok(())
+    };
+    for n in 0..if cfg!(debug_assertions) { 1 } else { SONGS } {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let song = whole(n)?;
+        let zones = song.tracks.iter().flat_map(|t| &t.lane.sequence);
+        let zones = zones
+            .filter_map(|q| q.patch.as_ref())
+            .map(|p| p.zones.len());
+        assert!(zones.sum::<usize>() >= 5 && !song.tonal.is_default());
+        let file = root.join("Whole.tcs");
+        song.save(&file, false)?;
+        let before = fs::read(&file)?;
+        let mut a = home(root, true)?;
+        a.open_project(&file)?;
+        settle(&mut a)?;
+        same(&song, &a.now.session, "opened")?;
+        // Saved over itself after a change and back, it is the same file.
+        a.change(|s, _, _| {
+            s.tracks[0].lane.name.push('!');
+            Ok(())
+        })?;
+        keys(&mut a, "Ctrl+S")?;
+        settle(&mut a)?;
+        assert!(!a.dirty(), "{} {}", asked(&a), a.status);
+        assert!(fs::read(&file)? != before);
+        // The key and a zone are changed as well, and never saved.
+        a.change(|s, _, _| {
+            let name = &mut s.tracks[0].lane.name;
+            name.pop();
+            s.tonal.set(0, Some(session::key::Key::new(3, 1)));
+            let mut all = s.tracks.iter_mut().filter_map(|t| t.lane.sequence.as_mut());
+            let zone = all.find_map(|q| q.patch.as_mut()?.zones.first_mut());
+            zone.context("no zone")?.cents = 7;
+            Ok(())
+        })?;
+        autosave(&mut a)?;
+        let last = a.now.session.clone();
+        crash(root)?;
+        drop(a);
+        let mut b = home(root, true)?;
+        keys(&mut b, "Enter")?;
+        assert!(b.status.starts_with("Recovered"), "{}", b.status);
+        same(&last, &b.now.session, "recovered")?;
+        keys(&mut b, "Ctrl+S")?;
+        settle(&mut b)?;
+        assert!(!b.dirty(), "{} {}", asked(&b), b.status);
+        let c = Session::open(&file)?;
+        same(&last, &c, "opened again")?;
+        let part = |s: &Session| crate::audio::tests::excerpt(s, 0, 12_000);
+        assert!(part(&last)? == part(&c)?, "song {n} sounds different");
+    }
+    Ok(())
+}
+
 /// One question brings back unsaved projects and recordings alike, each to the
 /// project that it was made for. Recordings stay on record until a file of the
 /// project has them.

@@ -198,6 +198,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
 }
 
 /// Timeline position of one modulation tick.
+#[derive(Clone, Copy)]
 pub(super) struct Tick {
     pub sources: [f32; 8],
     pub frame: u64,

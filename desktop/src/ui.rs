@@ -422,6 +422,7 @@ impl Studio {
         self.task = Some(thread::spawn(job));
     }
     fn poll(&mut self) {
+        session::expression::restock();
         if self.task.as_ref().is_some_and(|t| t.is_finished()) {
             let result = self
                 .task

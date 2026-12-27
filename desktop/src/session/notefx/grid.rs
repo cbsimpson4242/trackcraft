@@ -54,7 +54,7 @@ impl Quantize {
             next: m.on(3),
             pass: step * m.d.get(4) as Time / 100,
             ends: m.on(5),
-            wait: wait(m.d),
+            wait: m.wait,
             held: Vec::with_capacity(HELD),
             later: Later::new(),
         }
@@ -147,6 +147,15 @@ impl Extra for Quantize {
         self.held.clear();
         self.later.clear();
     }
+    fn turn(&mut self, m: &Make) {
+        let step = step(m.d);
+        self.step = step;
+        self.strength = m.d.get(1) as Time;
+        self.swing = step * m.d.get(2) as Time / 100;
+        self.next = m.on(3);
+        self.pass = step * m.d.get(4) as Time / 100;
+        self.ends = m.on(5);
+    }
 }
 
 pub mod steps {
@@ -179,6 +188,8 @@ pub(super) struct Steps {
     way: i16,
     gate: Time,
     grid: bool,
+    /// Its settings move, so that steps have to find back to the grid.
+    moves: bool,
     /// Pitches of the steps count notes of the project's key.
     keyed: bool,
     play: i16,
@@ -202,6 +213,7 @@ impl Steps {
             way: m.d.get(steps::WAY),
             gate: m.d.get(steps::GATE) as Time,
             grid: m.on(steps::START),
+            moves: m.moves,
             keyed: m.on(steps::KEY),
             play: m.d.get(steps::PLAY),
             seed: hash(m.seed, m.d.get(steps::SEED) as u64),
@@ -251,10 +263,14 @@ impl Steps {
         }
     }
     fn strike(&mut self, t: Time, now: &Now, out: &mut Vec<Event>) {
-        self.next = Some(t + self.rate);
         let index = self.step();
         let turn = self.at;
-        self.at += 1;
+        (self.next, self.at) = (Some(t + self.rate), turn + 1);
+        if self.moves && self.grid {
+            let k = (t + now.grid).div_euclid(self.rate) + 1;
+            self.next = Some(k * self.rate - now.grid);
+            self.at = k.max(0) as u64;
+        }
         self.serial += 1;
         self.sounding.retain(|s| s.0 > t);
         let step = self.steps[index];
@@ -348,5 +364,18 @@ impl Extra for Steps {
         self.later.clear();
         self.next = None;
         (self.at, self.walk, self.serial) = (0, 0, 0);
+    }
+    fn turn(&mut self, m: &Make) {
+        self.rate = RATES[m.d.get(steps::RATE) as usize].0 as Time * SUB;
+        self.count = m.d.get(steps::LENGTH) as u64;
+        self.way = m.d.get(steps::WAY);
+        self.gate = m.d.get(steps::GATE) as Time;
+        self.grid = m.on(steps::START);
+        self.keyed = m.on(steps::KEY);
+        self.play = m.d.get(steps::PLAY);
+        self.seed = hash(m.seed, m.d.get(steps::SEED) as u64);
+        for (i, s) in self.steps.iter_mut().enumerate() {
+            *s = m.d.step(i);
+        }
     }
 }

@@ -84,7 +84,7 @@ impl Tap {
         Self {
             dials: dials.collect(),
             track,
-            out: vec![],
+            out: Vec::with_capacity(1024),
             pulled: false,
             silent: true,
             adopted: false,

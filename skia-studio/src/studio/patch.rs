@@ -2715,17 +2715,18 @@ impl Studio {
         let p = self.patch_now().ok()?;
         self.patch.refusal(p, k)
     }
-    /// The address of a setting of the selected track's patch.
+    /// The address of a setting of the patch on show, which is the track's own
+    /// or one among its note effects.
     pub(super) fn patch_address(&self, node: u16, param: u8) -> Option<(Owner, Param)> {
-        if self.patch_home() != Home::Track {
-            // Curves belong to the track's own patch.
-            return None;
-        }
         let kind = self.patch_now().ok()?.node(node)?.kind;
-        Some((
-            Owner::Track(self.now.track),
-            Param::Node { node, kind, param },
-        ))
+        let address = match self.patch_home() {
+            Home::Track => Param::Node { node, kind, param },
+            Home::Notes(k) => {
+                let l = &self.now.session.tracks.get(self.now.track)?.lane;
+                auto::note_node(l, k, node, param)?
+            }
+        };
+        Some((Owner::Track(self.now.track), address))
     }
     /// The parameter that a part of the page sets: a macro knob, or the setting
     /// under the pointer.
@@ -2756,15 +2757,24 @@ impl Studio {
     }
     /// The patch with its settings where their curves have them, if any does.
     fn patch_heard(&self) -> Option<Patch> {
-        if self.patch_home() != Home::Track {
-            return None;
-        }
         let owner = Owner::Track(self.now.track);
         let curves = auto::curves(&self.now.session, owner).iter();
+        let l = &self.now.session.tracks.get(self.now.track)?.lane;
+        let effect = match self.patch_home() {
+            Home::Track => None,
+            Home::Notes(k) => Some(*auto::note_ids(l).get(k)?),
+        };
         let mut out: Option<Patch> = None;
         for c in curves.filter(|c| !c.points.is_empty()) {
-            let Param::Node { node, param, .. } = c.param else {
-                continue;
+            let (node, param) = match c.param {
+                Param::Node { node, param, .. } if effect.is_none() => (node, param),
+                Param::NoteNode {
+                    effect: id,
+                    node,
+                    param,
+                    ..
+                } if effect == Some(id) => (node, param),
+                _ => continue,
             };
             let Some(v) = self.curve_now(owner, &c.param) else {
                 continue;
@@ -2898,7 +2908,7 @@ impl Studio {
                 let to = to.filter(|(o, p)| auto::fixed(&self.now.session, *o, p).is_none());
                 if let Some((owner, address)) = to {
                     // The curve gets the movement, and the setting stays.
-                    let Param::Node { kind, .. } = address else {
+                    let (Param::Node { kind, .. } | Param::NoteNode { kind, .. }) = address else {
                         return Ok(());
                     };
                     let v = kind.info().params[param as usize].norm(value);
@@ -3045,7 +3055,11 @@ impl Studio {
         let (node, param) = (*node, *param);
         let now = self.patch_address(node, param);
         let now = now.and_then(|(owner, p)| Some((self.curve_now(owner, &p)?, p)));
-        if let (Some((v, Param::Node { kind, .. })), Some(d)) = (now, &mut self.patch.drag) {
+        let kind = match now {
+            Some((v, Param::Node { kind, .. } | Param::NoteNode { kind, .. })) => Some((v, kind)),
+            _ => None,
+        };
+        if let (Some((v, kind)), Some(d)) = (kind, &mut self.patch.drag) {
             d.grab = Grab::Knob(node, param, kind.info().params[param as usize].value(v));
         }
     }

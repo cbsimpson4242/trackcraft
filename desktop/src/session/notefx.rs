@@ -11,7 +11,7 @@
 //! transport did earlier. Playback, export, stems, bounces and a playhead that
 //! lands in the middle therefore agree on every note.
 use super::sequence::{Expression, Note, Sequence, BAR, PPQ, STEP};
-use super::{key::in_scale, *};
+use super::{control::Book, key::in_scale, *};
 use std::{cmp::Reverse, collections::BinaryHeap};
 
 mod chords;
@@ -19,6 +19,7 @@ mod grid;
 mod hits;
 mod more;
 mod moves;
+mod moving;
 mod pass;
 mod patch;
 mod shade;
@@ -26,6 +27,9 @@ mod tuning;
 pub use chords::{source, Chords};
 pub use grid::steps;
 pub use more::Board;
+#[allow(unused_imports)] // Classic has no page for steps.
+pub use moving::{Dial, Look, Moving, What, FIELDS, PATTERN};
+use moving::{Dials, Reading};
 pub use pass::Pass;
 use pass::Setup;
 pub use patch::Program;
@@ -420,7 +424,7 @@ pub enum Kind {
 }
 
 /// How a value reads.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Show {
     Number,
     Signed,
@@ -434,7 +438,7 @@ pub enum Show {
     /// Tenths of a cent.
     Tenths,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spec {
     pub name: &'static str,
     pub min: i16,
@@ -774,6 +778,9 @@ pub struct Device {
     pub scale: Option<ScaleFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<Program>,
+    /// Pages of remote controls, unless they are the ones made for it.
+    #[serde(default, skip_serializing_if = "Book::is_empty")]
+    pub remotes: Book,
 }
 fn unused(id: &u16) -> bool {
     *id == 0
@@ -788,6 +795,7 @@ impl Device {
             steps: vec![],
             scale: None,
             patch: (kind == Kind::Patch).then(Program::default),
+            remotes: Book::default(),
         }
     }
     pub fn with(mut self, i: usize, value: i16) -> Self {
@@ -817,6 +825,7 @@ impl Device {
             && (self.scale.is_none() || self.kind == Kind::Retune)
             && self.scale.iter().all(ScaleFile::valid)
             && self.patch.is_some() == (self.kind == Kind::Patch)
+            && self.remotes.valid()
             && self.steps.iter().all(|s| {
                 s.velocity <= 200
                     && (5..=200).contains(&s.gate)
@@ -885,7 +894,7 @@ impl Chain {
     }
     /// A device takes the key of the project.
     pub fn follows(&self) -> bool {
-        self.0.iter().any(|d| d.on && d.follows())
+        self.follows_with(&Moving::default())
     }
     pub fn valid(&self) -> bool {
         self.0.len() <= MAX_DEVICES && self.0.iter().all(Device::valid)
@@ -946,7 +955,7 @@ impl Chain {
         self.wait() as f64 / unit(bpm)
     }
     fn wait(&self) -> Time {
-        self.0.iter().filter(|d| d.on).map(more::wait).sum()
+        self.wait_with(&Moving::default())
     }
     pub fn to_json(&self) -> Result<Vec<u8>> {
         ensure!(self.valid(), "Invalid note effects");
@@ -1043,9 +1052,10 @@ struct Held {
     note: Event,
     /// Its key is still down.
     down: bool,
-    /// Repeats sent, or the delay this note was given.
+    /// Repeats sent, the delay this note was given, or the notes of a chord.
     n: Time,
-    /// Next repeat, and the end of the last one.
+    /// Next repeat, and the end of the last one. For an echo, the time
+    /// between two.
     next: Time,
     end: Time,
 }
@@ -1070,8 +1080,14 @@ struct Stage {
     v: [i16; VALUES],
     steps: [Step; STEPS],
     seed: u64,
+    /// What the seed is made from, besides a setting.
+    root: u64,
     /// Engine time in one millisecond.
     unit: f64,
+    /// The longest this device can hold notes back.
+    wait: Time,
+    /// Settings that move.
+    dials: Option<Box<Dials>>,
     queue: BinaryHeap<Reverse<Event>>,
     /// Releases that still have to fit in the queue.
     owed: usize,
@@ -1096,9 +1112,22 @@ struct Stage {
 fn child(place: u64, id: u64, k: u64) -> u64 {
     hash(hash(id, place), k)
 }
+/// Two effects draw other notes for another number.
+fn seeded(d: &Device, seed: u64) -> u64 {
+    let own = match d.kind {
+        Kind::Humanize => d.get(3),
+        Kind::Random => d.get(5),
+        _ => 0,
+    };
+    hash(seed, own as u64)
+}
 impl Stage {
-    fn new(d: &Device, place: u64, seed: u64, bpm: u32, late: Time) -> Self {
+    /// The device at `at` of a chain.
+    fn new(d: &Device, at: usize, seed: u64, bpm: u32, late: Time, moving: &Moving) -> Self {
         use Kind::*;
+        let place = at as u64 + 1;
+        let wait = d.most(&moving.of(at), more::wait);
+        let dials = Dials::new(d, at, moving);
         let mut v = [0; VALUES];
         for (i, v) in v.iter_mut().enumerate().take(d.kind.specs().len()) {
             *v = d.get(i);
@@ -1108,25 +1137,25 @@ impl Stage {
             place,
             seed,
             unit: unit(bpm),
+            wait,
+            moves: dials.is_some(),
         });
         let waits = matches!(
             d.kind,
             Arpeggiator | Echo | Repeats | Humanize | Length | Strum
         );
         let keeps = waits || matches!(d.kind, Latch | Chord);
-        let own = match d.kind {
-            Humanize => d.get(3),
-            Random => d.get(5),
-            _ => 0,
-        };
         let arp = d.kind == Arpeggiator;
         Self {
             kind: d.kind,
             place,
             v,
             steps: std::array::from_fn(|i| d.step(i)),
-            seed: hash(seed, own as u64),
+            seed: seeded(d, seed),
+            root: seed,
             unit: unit(bpm),
+            wait,
+            dials,
             queue: BinaryHeap::with_capacity(if waits { QUEUE } else { 0 }),
             owed: 0,
             held: Vec::with_capacity(if keeps { HELD } else { 0 }),
@@ -1144,7 +1173,76 @@ impl Stage {
                 .patch
                 .as_ref()
                 .and_then(|p| Speaker::new(p, place, seed, bpm, late))
-                .map(Box::new),
+                .map(|p| Box::new(p.moving(at, moving))),
+        }
+    }
+    /// Take over moving settings as they are at a time of this device.
+    fn turn(&mut self, t: Time, now: &more::Now) {
+        let Some(turn) = now.turn else {
+            return;
+        };
+        let Some(mut dials) = self.dials.take() else {
+            return;
+        };
+        if dials.look(t - self.late, turn) {
+            self.settle(t, &dials.device);
+        }
+        self.dials = Some(dials);
+    }
+    /// Go on as this device, which differs in its settings alone.
+    fn settle(&mut self, t: Time, d: &Device) {
+        let (mode, held) = (self.v[0], self.v[arp::HOLD] != 0);
+        let own = d.kind.specs().len();
+        for (i, v) in self.v.iter_mut().enumerate().take(own) {
+            *v = d.get(i);
+        }
+        for (i, s) in self.steps.iter_mut().enumerate() {
+            *s = d.step(i);
+        }
+        if self.kind == Kind::Length && self.v[0] != mode {
+            if mode == 2 {
+                // The next chord ends nothing any more, so keys that are up
+                // let go now.
+                for h in self.held.iter().filter(|h| !h.down) {
+                    self.queue.push(Reverse(Event::off(t, h.note.id)));
+                }
+                self.held.retain(|h| h.down);
+            }
+            self.owed = self.held.len();
+        }
+        if self.kind == Kind::Arpeggiator && held && self.v[arp::HOLD] == 0 {
+            self.held.retain(|h| h.down);
+            self.arrange();
+            if self.held.is_empty() {
+                self.next = None;
+                for (end, id) in self.sounding.drain(..) {
+                    if end > t {
+                        self.queue.push(Reverse(Event::off(t, id)));
+                    }
+                }
+            }
+        }
+        self.seed = seeded(d, self.root);
+        if let Some(x) = &mut self.extra {
+            x.turn(&more::Make {
+                d,
+                place: self.place,
+                seed: self.root,
+                unit: self.unit,
+                wait: self.wait,
+                moves: true,
+            });
+        }
+    }
+    /// The next step after the one at `t`, which stays on the grid if the first
+    /// one was, and its number.
+    fn stride(&self, t: Time, rate: Time, grid: Option<Time>) -> (Time, Option<u64>) {
+        match grid.filter(|_| self.dials.is_some()) {
+            Some(grid) => {
+                let k = (t + grid).div_euclid(rate) + 1;
+                (k * rate - grid, Some(k.max(0) as u64))
+            }
+            None => (t + rate, None),
         }
     }
     fn reset(&mut self) {
@@ -1217,7 +1315,7 @@ impl Stage {
             if let Some(board) = now.board {
                 p.hold(board.key());
             }
-            return p.run(input, until, out);
+            return p.run(input, until, out, now.turn);
         }
         let mut input = input.iter().copied().peekable();
         loop {
@@ -1227,6 +1325,7 @@ impl Stage {
             let Some(t) = next.filter(|t| *t < until) else {
                 return;
             };
+            self.turn(t, &now);
             let mark = out.len();
             self.flush(t, out);
             while let Some(e) = input.next_if(|e| e.at <= t) {
@@ -1239,7 +1338,7 @@ impl Stage {
             if self.due().is_some_and(|d| d <= t) {
                 match &mut self.extra {
                     Some(x) => x.play(t, &now, out),
-                    None => self.play(t, out),
+                    None => self.play(t, out, now.grid),
                 }
             }
             self.flush(t, out);
@@ -1341,18 +1440,26 @@ impl Stage {
                 }
             }
             Kind::Chord => {
-                // Releases of notes that were left out must not multiply.
-                if on && self.held.len() < HELD {
-                    self.held.push(Held::new(e));
-                } else if on || self.drop_held(e.id).is_none() {
+                // Releases of notes that were left out must not multiply, and
+                // go to the notes that were struck.
+                let sounds = if on && self.held.len() < HELD {
+                    let all = (0..8).filter(|k| v[k * 2 + 1] != 0).map(|k| 1 << k);
+                    let all = all.sum::<Time>() | Time::from(v[16] != 0) << 8;
+                    let mut h = Held::new(e);
+                    h.n = all;
+                    self.held.push(h);
+                    all
+                } else if let Some(h) = (!on).then(|| self.drop_held(e.id)).flatten() {
+                    h.n
+                } else {
                     return;
-                }
-                if v[16] != 0 {
+                };
+                if sounds >> 8 & 1 != 0 {
                     out.push(e);
                 }
                 for k in 0..8 {
                     let (shift, level) = (v[k * 2] as i32, v[k * 2 + 1] as f32);
-                    if level == 0. {
+                    if sounds >> k & 1 == 0 {
                         continue;
                     }
                     let id = child(self.place, e.id, k as u64);
@@ -1367,6 +1474,7 @@ impl Stage {
                     return;
                 }
                 let mut h = Held::new(e);
+                h.next = self.rate(1);
                 for k in 1..=v[0] as i32 {
                     let level = (v[2] as f32 / 100.).powi(k);
                     let velocity = e.velocity as f32 * level + (v[3] as i32 * k) as f32;
@@ -1389,7 +1497,7 @@ impl Stage {
                 out.push(e);
                 if let Some(h) = self.drop_held(e.id) {
                     for k in 1..=h.n {
-                        let at = e.at + k * self.rate(1);
+                        let at = e.at + k * h.next;
                         self.follow(at, child(self.place, e.id, k as u64));
                     }
                 }
@@ -1477,8 +1585,14 @@ impl Stage {
                 }
                 self.held.push(Held::new(e));
                 out.push(Event { len: 0, ..e });
-            } else if on || self.closed || !self.held.iter().any(|h| h.note.id == e.id) {
+            } else if on || self.closed {
+                self.drop_held(e.id);
                 out.push(e);
+            } else {
+                match self.held.iter_mut().find(|h| h.note.id == e.id) {
+                    Some(h) => h.down = false,
+                    None => out.push(e),
+                }
             }
             return;
         }
@@ -1590,20 +1704,22 @@ impl Stage {
     }
 
     /// Steps this device takes by itself.
-    fn play(&mut self, t: Time, out: &mut Vec<Event>) {
+    fn play(&mut self, t: Time, out: &mut Vec<Event>, grid: Time) {
         match self.kind {
-            Kind::Arpeggiator => self.arpeggio(t, out),
+            Kind::Arpeggiator => self.arpeggio(t, out, grid),
             Kind::Repeats => self.repeat(t, out),
             Kind::Strum => self.strum(t, out),
             _ => self.next = None,
         }
     }
-    fn arpeggio(&mut self, t: Time, out: &mut Vec<Event>) {
+    fn arpeggio(&mut self, t: Time, out: &mut Vec<Event>, grid: Time) {
         let v = self.v;
         let rate = self.rate(arp::RATE);
-        self.next = Some(t + rate);
+        let grid = Some(grid).filter(|_| v[arp::START] != 0);
+        let (next, number) = self.stride(t, rate, grid);
+        self.next = Some(next);
         let count = self.count;
-        self.count += 1;
+        self.count = number.unwrap_or(count + 1);
         self.serial += 1;
         self.sounding.retain(|s| s.0 > t);
         let step = self.steps[count as usize % v[arp::LENGTH].max(1) as usize];
@@ -1752,6 +1868,8 @@ pub struct Engine {
     /// All of its output comes this much late.
     wait: Time,
     board: Option<Arc<Board>>,
+    /// Settings of its devices move.
+    moves: bool,
     /// For each stage, the track whose chords it asks for.
     sources: Vec<Option<u16>>,
     /// The keys of the project, for the devices that follow them.
@@ -1759,17 +1877,22 @@ pub struct Engine {
 }
 impl Engine {
     pub fn new(chain: &Chain, seed: u64, bpm: u32) -> Self {
+        Self::moving(chain, seed, bpm, &Moving::default())
+    }
+    /// The same with settings that move.
+    pub(super) fn moving(chain: &Chain, seed: u64, bpm: u32, moving: &Moving) -> Self {
         // Seeds follow places in the chain, so a bypass changes nothing else.
         let mut late = 0;
         let stage = |(i, d): (usize, &Device)| {
-            let stage = Stage::new(d, i as u64 + 1, hash(seed, i as u64), bpm, late);
-            late += more::wait(d);
+            let stage = Stage::new(d, i, hash(seed, i as u64), bpm, late, moving);
+            late += stage.wait;
             stage
         };
         let all = chain.0.iter().enumerate();
         let on = chain.0.iter().filter(|d| d.on);
         Self {
-            wait: chain.wait(),
+            wait: chain.wait_with(moving),
+            moves: !moving.0.is_empty(),
             board: None,
             sources: on.map(source).collect(),
             keys: Arc::from([]),
@@ -1816,6 +1939,15 @@ impl Engine {
     /// Give all input before `until`, in order, and get everything that sounds
     /// before then. The result does not depend on how time is divided.
     pub fn run(&mut self, input: &[Event], until: Time) -> &[Event] {
+        self.run_with(input, until, None)
+    }
+    /// The same with what tells where moving settings are.
+    pub(super) fn run_with(
+        &mut self,
+        input: &[Event],
+        until: Time,
+        turn: Option<Reading>,
+    ) -> &[Event] {
         if let Some(board) = &self.board {
             board.tick(until);
         }
@@ -1823,6 +1955,7 @@ impl Engine {
             grid: self.board.as_ref().map_or(0, |b| b.shift()),
             board: self.board.as_deref(),
             keys: &self.keys,
+            turn: turn.filter(|_| self.moves),
         };
         self.to.clear();
         self.to.extend_from_slice(input);
@@ -1919,6 +2052,10 @@ pub struct Plan {
     tonal: Box<key::Tonal>,
     /// Chords of other tracks that its effects ask for.
     chords: Vec<(u16, Chords)>,
+    /// Settings of the effects that move.
+    moving: Moving,
+    /// What `ahead` says.
+    early: u64,
 }
 /// One play of part of a sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2090,9 +2227,11 @@ impl Plan {
     /// With what the notes of a track take from the project besides chords.
     fn within(s: &Session, t: &Track, seq: &Sequence, sections: Arc<[Section]>) -> Self {
         let mut plan = Self::new(seq, t.lane.swing, s.play, sections);
-        if plan.fx.follows() {
+        plan.moving = crate::audio::automation::note_dials(&t.lane);
+        if plan.fx.follows_with(&plan.moving) {
             plan.tonal = s.tonal.clone();
         }
+        plan.early = plan.look_ahead();
         plan
     }
     /// Whether the notes of a track need the engine.
@@ -2107,9 +2246,17 @@ impl Plan {
     }
     pub(crate) fn new(seq: &Sequence, swing: u8, play: Play, sections: Arc<[Section]>) -> Self {
         let groove = Some(play.groove).filter(|g| g.audible() && !seq.straight);
-        Self {
+        // Which knobs move them outside is nothing that can be heard.
+        let bare = |d: &Device| Device {
+            remotes: Book::default(),
+            ..d.clone()
+        };
+        if seq.fx.active() {
+            crate::session::expression::stock();
+        }
+        let mut plan = Self {
             notes: seq.notes.clone(),
-            fx: seq.fx.clone(),
+            fx: Chain(seq.fx.0.iter().map(bare).collect()),
             play,
             sections,
             seed: hash(play.seed as u64, seq.seed as u64),
@@ -2118,6 +2265,25 @@ impl Plan {
             groovy: groove.map(|g| Timing::new(seq.bpm, swing, Some(g))),
             tonal: Default::default(),
             chords: vec![],
+            moving: Moving::default(),
+            early: 0,
+        };
+        plan.early = plan.look_ahead();
+        plan
+    }
+    /// Settings of its effects that move, in the order a `Look` counts them.
+    pub fn moving(&self) -> &Moving {
+        &self.moving
+    }
+    /// Frames that its effects look ahead at most, with room for what swing
+    /// and groove do to them.
+    pub fn ahead(&self) -> u64 {
+        self.early
+    }
+    fn look_ahead(&self) -> u64 {
+        match self.fx.wait_with(&self.moving) {
+            0 => 0,
+            wait => self.straight.frame(wait + 2 * PPQ as Time * SUB),
         }
     }
     /// Just the notes, for the audio kept with a track.
@@ -2139,6 +2305,7 @@ impl Plan {
             && self.sections == other.sections
             && self.tonal == other.tonal
             && self.chords == other.chords
+            && self.moving == other.moving
     }
     /// Whether it matters where in the song a pass lies.
     pub fn fills(&self) -> bool {
@@ -2148,10 +2315,7 @@ impl Plan {
     /// Frames a pass can go on after its last source frame.
     pub fn tail(&self) -> u64 {
         let longest = self.notes.iter().map(|n| n.len).max().unwrap_or(0) as Time * SUB;
-        let mut tail = 0;
-        for d in self.fx.0.iter().filter(|d| d.on) {
-            tail += d.tail(longest + tail, unit(self.bpm));
-        }
+        let tail = self.fx.tail_with(&self.moving, longest, unit(self.bpm));
         // Swing and groove move notes by less than two steps.
         self.straight.frame(tail + 4 * PPQ as Time * SUB)
     }
@@ -2345,6 +2509,7 @@ impl Plan {
         let chords = chords.map(|(id, list)| (*id, self.chords(list, &span, &timing)));
         let setup = Setup {
             fx: self.fx.clone(),
+            moving: self.moving.clone(),
             seed: hash(seed, 0xF0),
             bpm: self.bpm,
             chords: chords.collect(),
@@ -2361,6 +2526,8 @@ impl Plan {
 mod joint_tests;
 #[cfg(test)]
 mod more_tests;
+#[cfg(test)]
+mod moving_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

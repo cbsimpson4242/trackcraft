@@ -103,6 +103,10 @@ pub(super) const ABOUT: &[(&str, &str)] = &[
         "Lay a movement to both sides over the whole curve, or its upper half",
     ),
     ("Knob", "Which of the eight knobs of the project it reads"),
+    (
+        "Module",
+        "The Value out module of the track's patch that it reads",
+    ),
     ("Bars", "How many bars the second value takes for one round"),
     ("Tempo from", "The tempo that counts as nothing"),
     ("Tempo to", "The tempo that counts as all"),
@@ -431,6 +435,52 @@ impl Studio {
         };
         self.sway.step = i;
         self.sway_key(Key::Point(false))
+    }
+
+    // ------------------------------------------------- values of the patch
+
+    /// The modules of the patch that offer a value, by identity and name.
+    /// Their identity and name, and whether they are on.
+    fn sway_offers(&self) -> Vec<(u16, String, bool)> {
+        let Some(Owner::Track(i)) = self.sway_owner() else {
+            return vec![];
+        };
+        let nodes = self
+            .now
+            .session
+            .tracks
+            .get(i)
+            .map(|t| &t.lane.modular.nodes);
+        let all = nodes.into_iter().flatten().enumerate();
+        let mine = all.filter(|(_, n)| n.kind == audio::modular::Kind::ValueOut);
+        mine.map(|(at, n)| match n.name.as_str() {
+            "" => (n.id, format!("Value out {}", at + 1), n.on),
+            name => (n.id, name.into(), n.on),
+        })
+        .collect()
+    }
+    /// What the setting for that shows.
+    pub(super) fn sway_offered(&self, m: &Modulator) -> String {
+        let all = self.sway_offers();
+        match m.offered() {
+            // The oldest one that is on, as the engine has it.
+            None => match all.iter().filter(|x| x.2).min_by_key(|x| x.0) {
+                Some((_, name, _)) => format!("First, {name}"),
+                None => "None in the patch".into(),
+            },
+            Some(id) => match all.into_iter().find(|x| x.0 == id) {
+                Some((_, name, _)) => name,
+                None => "Gone".into(),
+            },
+        }
+    }
+    /// The next one of them, as the value of that setting.
+    pub(super) fn sway_offer(&self, m: &Modulator, d: i32) -> f32 {
+        let all = self.sway_offers();
+        let now = m.offered();
+        let at = now.and_then(|id| all.iter().position(|x| x.0 == id));
+        let next = cycle(at.map_or(0, |i| i + 1), d, all.len() + 1);
+        next.checked_sub(1).map_or(0., |i| f32::from(all[i].0) + 1.)
     }
 
     // -------------------------------------------------- knobs of the project

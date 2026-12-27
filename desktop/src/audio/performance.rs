@@ -183,6 +183,10 @@ pub(super) fn moving(
     notes: &mut Option<notes::Notes>,
     lines: &mut Vec<automation::Line>,
 ) -> Result<Option<session::Live>> {
+    let dials = automation::note_lines(s, track, lines);
+    if let Some(notes) = notes {
+        notes.dial(dials);
+    }
     let mut mine = automation::take(lines, automation::Param::played);
     if mine.is_empty() || hosted {
         return Ok(None);
@@ -804,6 +808,9 @@ impl Source {
                 span.end.min(section.end as i64)
             };
             let buf = &mut dst[(at - span.start) as usize * 2..(end - span.start) as usize * 2];
+            if let Some(m) = &mut self.modulation {
+                m.open(at as u64 + self.deck.shift, self.deck.shift, &section);
+            }
             if let Some(notes) = &mut self.notes {
                 notes.shift = self.deck.shift;
                 notes.begin(at as u64 + self.deck.shift, jump && at == span.start);
