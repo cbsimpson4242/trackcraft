@@ -20,6 +20,7 @@
 //! delay is exactly one sample and results never depend on block size. "Line
 //! in" and "Line out" close longer loops in the same way.
 #![allow(dead_code, unused_imports)] // Classic loads patches but does not edit them.
+use super::wavetable::Own;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -91,6 +92,8 @@ pub struct Node {
     /// Shown instead of the kind's name.
     pub name: String,
     pub sample: Option<Sample>,
+    /// A wavetable of the user's own in the place of the chosen one.
+    pub waves: Option<Own>,
     /// Takes root and scale from the key of the project, for the modules that
     /// have any.
     pub tonal: bool,
@@ -110,6 +113,8 @@ struct Stored {
     name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sample: Option<Sample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waves: Option<Own>,
     #[serde(default, skip_serializing_if = "is_default")]
     tonal: bool,
 }
@@ -129,6 +134,7 @@ impl From<Stored> for Node {
             at: s.at,
             name: s.name,
             sample: s.sample,
+            waves: s.waves,
             tonal: s.tonal,
         }
     }
@@ -150,6 +156,7 @@ impl From<Node> for Stored {
             at: n.at,
             name: n.name,
             sample: n.sample,
+            waves: n.waves,
             tonal: n.tonal,
         }
     }
@@ -164,6 +171,7 @@ impl Node {
             at: None,
             name: String::new(),
             sample: None,
+            waves: None,
             tonal: false,
         }
     }
@@ -338,6 +346,9 @@ impl Patch {
                     && n.name.chars().count() <= MAX_NAME
                     && !n.name.contains(char::is_control)
                     && (n.sample.is_none() || n.kind.records())
+                    && n.waves
+                        .as_ref()
+                        .is_none_or(|w| n.kind.tabled().is_some() && w.valid())
                     && (!n.tonal || n.kind.tonal()),
                 "{} cannot be shown",
                 n.kind.name()

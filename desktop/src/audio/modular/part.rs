@@ -10,7 +10,7 @@ use super::{
     Kind, MAX_INS,
 };
 pub use super::{
-    dsp::{amp, exp2, Rates},
+    dsp::{amp, exp2, Blend, Rates, Table, BLENDS},
     run::{line, MIDDLE_C},
 };
 
@@ -82,6 +82,8 @@ pub struct State<'a> {
     pub more: &'a mut [Cell],
     /// Filters around work at a higher rate, two for each line.
     pub fast: &'a mut [Rates],
+    /// A wavetable of the user's own.
+    pub table: Option<&'a Table>,
 }
 /// Which frames are worked on, and how.
 #[derive(Clone, Copy)]
@@ -113,6 +115,7 @@ pub fn play(r: &Recipe, state: State, span: Span, x: &Ins, out: &mut [Buf]) {
         used: span.used,
         seed: span.seed,
         sample: None,
+        table: state.table,
         tonal: false,
     };
     let io = Io {

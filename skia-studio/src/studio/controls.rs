@@ -788,6 +788,15 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Instrument", "Preset", "goes back one", "Load the next factory sound"),
             ("Instrument", "Listen", "=", "Play a note with this sound"),
             ("Instrument", "To a patch", "=", "@instrument.patch"),
+            ("Instrument", "Oscillator", "goes back one", "Show the table of the other oscillator"),
+            ("Instrument", "Table", "goes back one", "Read the next table of this project, or the built-in ones"),
+            ("Instrument", "Remove table", "=", "Read the built-in tables again"),
+            ("From a file", "Load file", "=", "Choose a file of single cycles. It can be dropped here too"),
+            ("From a file", "File holds", "goes back one", "How the file says where one cycle ends and the next begins"),
+            ("From a file", "Row length", "", "Samples in one cycle, for files with rows of another length"),
+            ("From audio", "Clip", "goes back one", "The clip to cut. Of a marked region only that part counts"),
+            ("From audio", "Most cycles", "halves them", "How many cycles are cut at most"),
+            ("From audio", "Cut a table", "=", "Find the pitch of the clip and make a cycle of each place in it"),
             ("Instrument", "First key", "", "Key that plays pad 1. The others follow"),
             ("Instrument", "Soft clip", "=", "Round off the loudest peaks of the kit"),
             ("Instrument", "Output", "", "Level of the whole kit"),
@@ -1281,6 +1290,7 @@ const SOUND: &[(&str, &str, &str)] = &[
     ("Wave", "Warp", "How far the sine is bent"),
     ("Wave", "Table", "Set of waves the oscillator reads"),
     ("Wave", "Position", "Where in the table the wave is read"),
+    ("Wave", "Blend", "How a place between two waves of the table sounds"),
     ("Wave", "", "How much of this wave is in the blend"),
     ("Unison", "Lines", "Copies of the oscillator for every note"),
     ("Sub", "Shape", "Waveform of the tone below the note"),
@@ -1459,6 +1469,8 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
     match (group, label) {
         ("Instrument", "First key" | "Soft clip" | "Output") => kind == Kind::Drums,
         ("Instrument", "To a patch") => kind == Kind::Parts,
+        ("Instrument", "Oscillator" | "Table" | "Remove table")
+        | ("From a file" | "From audio", _) => !kind.tables().is_empty(),
         ("Instrument", "Add sample" | "Add folder" | "Map by names" | "Remove zone") => {
             kind == Kind::Sampler
         }

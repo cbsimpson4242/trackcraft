@@ -223,8 +223,9 @@ The longest envelope: up to 24 segments with a time, a level and a bend each. A 
 = # Bend: Shape of the way there.
 
 # modulator.Scan
-see: modulator.Lfo, modulator.Drawn
+see: guide.wavetables, modulator.Lfo, modulator.Drawn
 An LFO whose shape is not fixed. It holds eight sets of related shapes, and Position moves through one set without steps. Let another modulator move the position.
+“Own table” takes the shapes from a wavetable of the project instead of a set, and “Load table” from a file.
 = Set: The family of shapes.
 = Position: Place between the first and the last shape of the set.
 = Clock
@@ -234,6 +235,7 @@ An LFO whose shape is not fixed. It holds eight sets of related shapes, and Posi
 = Range
 = Start
 = Smooth
+= Blend: How a place between two shapes looks. Crossfade fades from one to the other, Step waits for the next one, and Spectral lines their overtones up before it fades.
 
 # modulator.Vibrato
 see: modulator.Lfo, modulator.Pressure

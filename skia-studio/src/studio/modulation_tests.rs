@@ -266,7 +266,8 @@ fn the_page_sets_everything_about_a_modulator() -> Result<()> {
             turn(&mut a, ONE, "Kind", 1)?;
         }
         for i in 0..a.panel.tools.len() {
-            if a.panel.tools[i].group == ONE {
+            // The list of files takes the place of the page.
+            if a.panel.tools[i].group == ONE || a.panel.tools[i].label == "Load table" {
                 continue;
             }
             for d in [1, -1, -1, 1] {

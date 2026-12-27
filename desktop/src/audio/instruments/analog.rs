@@ -12,7 +12,10 @@ use super::{
     Program,
 };
 use crate::audio::{
-    modular::part::line,
+    modular::{
+        dsp::{aligned, Harmonics, Wave},
+        part::{line, Blend, BLENDS},
+    },
     modulation::rush::{runs, Rushes},
 };
 use std::{array::from_fn, sync::OnceLock};
@@ -82,7 +85,7 @@ const OUT: &[Param] = &[decibels("level", "Output", -6.)];
 
 type Groups = &'static [(&'static str, &'static str, &'static [Param])];
 macro_rules! groups {
-    ($one:expr, $two:expr) => {
+    ($one:expr, $two:expr $(, $more:expr)*) => {
         &[
             ("osc1", "Oscillator 1", $one),
             ("osc2", "Oscillator 2", $two),
@@ -98,11 +101,14 @@ macro_rules! groups {
             ("voice", "Voices", VOICE),
             ("touch", "Expression", TOUCH),
             ("out", "Output", OUT),
+            $($more,)*
         ]
     };
 }
 pub const POLYSYNTH: Groups = groups!(OSC1, OSC2);
-pub const WAVETABLE: Groups = groups!(WAVE1, WAVE2);
+pub const WAVETABLE: Groups = groups!(WAVE1, WAVE2, ("waves", "Waves", WAVES));
+/// It came later, and so it stands behind everything.
+const WAVES: &[Param] = &[choice("blend", "Blend", BLENDS, 0)];
 
 // ------------------------------------------------------------ wavetables
 
@@ -200,10 +206,39 @@ fn part(table: usize, t: f32, k: usize) -> (f32, f32) {
     };
     (a, 0.)
 }
+/// The waveforms of one table.
+type Row = [OnceLock<Vec<Mip>>; WAVETABLES.len()];
+/// The same with every harmonic at one phase, for a blend in which none of them
+/// cancel each other.
+fn level_table(table: usize) -> &'static [Mip] {
+    static ALL: Row = [const { OnceLock::new() }; WAVETABLES.len()];
+    let table = table.min(WAVETABLES.len() - 1);
+    let plain = wavetable(table);
+    ALL[table].get_or_init(|| {
+        let frame = |f: usize| -> Harmonics {
+            let t = f as f32 / (FRAMES - 1) as f32;
+            let all = (0..=dsp::FULL).map(|k| if k == 0 { (0., 0.) } else { part(table, t, k) });
+            all.map(|(s, c)| (s as f64, c as f64)).unzip()
+        };
+        let all: Vec<Harmonics> = (0..FRAMES).map(frame).collect();
+        let level = aligned(&all).unwrap_or(all);
+        let sine = &tables().sine;
+        let made = level.iter().zip(plain).map(|((s, c), plain)| {
+            let mut mip = Mip::new(sine, |k| (s[k] as f32, c[k] as f32));
+            mip.scale(plain.gain());
+            mip
+        });
+        made.collect()
+    })
+}
+pub fn warm() {
+    (0..WAVETABLES.len()).for_each(|i| {
+        level_table(i);
+    });
+}
 /// A table's waveforms, made when it is first chosen.
 pub fn wavetable(table: usize) -> &'static [Mip] {
-    static ALL: [OnceLock<Vec<Mip>>; WAVETABLES.len()] =
-        [const { OnceLock::new() }; WAVETABLES.len()];
+    static ALL: Row = [const { OnceLock::new() }; WAVETABLES.len()];
     ALL[table.min(WAVETABLES.len() - 1)].get_or_init(|| {
         let sine = &tables().sine;
         (0..FRAMES)
@@ -234,6 +269,36 @@ impl Taps<'_> {
         self.wa * read(self.a, phase) + self.wb * read(self.b, phase.wrapping_add(self.offset))
     }
 }
+/// The same out of a table of the user's own.
+#[derive(Clone, Copy)]
+struct Pair<'a> {
+    a: &'a Wave,
+    b: &'a Wave,
+    share: f32,
+}
+impl Pair<'_> {
+    #[inline(always)]
+    fn at(&self, phase: u32) -> f32 {
+        // As many bits as fit, so that it never becomes a whole turn.
+        let t = (phase >> 8) as f32 * (1. / (1u32 << 24) as f32);
+        let a = self.a.read(t);
+        a + (self.b.read(t) - a) * self.share
+    }
+}
+#[derive(Clone, Copy)]
+enum Tap<'a> {
+    Two(Taps<'a>),
+    Own(Pair<'a>),
+}
+impl Tap<'_> {
+    #[inline(always)]
+    fn at(&self, phase: u32) -> f32 {
+        match self {
+            Self::Two(t) => t.at(phase),
+            Self::Own(t) => t.at(phase),
+        }
+    }
+}
 /// An oscillator that starts over with each cycle of another one. Tables are
 /// no help here, as the cut falls anywhere. The plain shape is used instead,
 /// and every step in it is corrected on its own.
@@ -243,10 +308,10 @@ struct Edges<'a> {
     /// Phase where the later saw starts over.
     late: f32,
     /// Wavetables have no plain shape.
-    taps: Option<Taps<'a>>,
+    taps: Option<Tap<'a>>,
 }
 impl<'a> Edges<'a> {
-    fn new(set: &Set, shape: f32, width: f32, taps: Taps<'a>) -> Self {
+    fn new(set: &Set, shape: f32, width: f32, taps: Tap<'a>) -> Self {
         let x = shape.clamp(0., 3.);
         let f = x.fract();
         let parts = match x as usize {
@@ -337,7 +402,7 @@ struct Osc {
 impl Osc {
     fn taps(
         &self,
-        tabled: Option<&'static [Mip]>,
+        (tabled, how): (Option<&'static [Mip]>, Blend),
         shape: f32,
         width: f32,
         share: f32,
@@ -346,11 +411,12 @@ impl Osc {
         if let Some(frames) = tabled {
             let x = shape.clamp(0., 1.) * (FRAMES - 1) as f32;
             let i = (x as usize).min(FRAMES - 2);
+            let f = how.share(x - i as f32);
             return Taps {
                 a: frames[i].at(level),
                 b: frames[i + 1].at(level),
-                wa: 1. - (x - i as f32),
-                wb: x - i as f32,
+                wa: 1. - f,
+                wb: f,
                 offset: 0,
             };
         }
@@ -389,6 +455,8 @@ pub struct Set {
     wavetable: bool,
     osc: [Osc; 2],
     sources: [Option<&'static [Mip]>; 2],
+    /// How the waves of a table go over into each other.
+    how: Blend,
     sync: bool,
     sub: f32,
     sub_square: bool,
@@ -417,11 +485,10 @@ impl Set {
         }
     }
     pub fn read(&mut self, r: &mut Reader) {
-        for (osc, source) in self.osc.iter_mut().zip(&mut self.sources) {
+        for osc in &mut self.osc {
             if self.wavetable {
                 osc.table = r.index();
                 osc.shape = r.share();
-                *source = Some(wavetable(osc.table));
             } else {
                 osc.shape = r.share();
                 osc.width = r.share();
@@ -459,6 +526,14 @@ impl Set {
         self.rules = r.rules();
         self.touch = r.touch();
         self.level = r.gain();
+        if self.wavetable {
+            self.how = Blend::of(r.raw());
+            let made = match self.how {
+                Blend::Spectral => level_table,
+                _ => wavetable,
+            };
+            self.sources = self.osc.map(|o| Some(made(o.table)));
+        }
     }
 }
 
@@ -574,15 +649,25 @@ impl Voice for Sound {
         }
         self.frame = 0;
     }
-    fn rush(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]], rush: Rushes) {
+    fn rush(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]], rush: Rushes) {
         let n = out.len();
+        let shape = self.shape;
         runs(rush.pitch, n, |part, by| {
             if let Some(by) = by {
                 let factor = (by / 12.).exp2();
                 self.share = self.base.0.map(|x| x * factor);
             }
-            self.sources(set, &mut out[part]);
+            if rush.position == [None; 2] {
+                return self.sources(set, p, &mut out[part]);
+            }
+            for i in part {
+                for ((now, base), by) in self.shape.iter_mut().zip(shape).zip(rush.position) {
+                    *now = base + by.map_or(0., |by| by[i]);
+                }
+                self.sources(set, p, &mut out[i..i + 1]);
+            }
         });
+        self.shape = shape;
         let aim = (set.tone.mode, self.base.1, set.tone.resonance);
         if set.unison == 1 {
             let mut mono = [[0f32]; TICK];
@@ -607,17 +692,42 @@ impl Voice for Sound {
         self.frame += n;
     }
 }
+/// Add an oscillator to a mix that begins as silence.
+#[inline(always)]
+fn lay(mix: &mut [f32], level: f32, tap: Tap, phase: &mut u32, step: u32) {
+    match tap {
+        Tap::Two(t) => read_on(mix, level, |p| t.at(p), phase, step),
+        Tap::Own(t) => read_on(mix, level, |p| t.at(p), phase, step),
+    }
+}
+#[inline(always)]
+fn read_on(mix: &mut [f32], level: f32, read: impl Fn(u32) -> f32, phase: &mut u32, step: u32) {
+    for y in mix {
+        *y += level * read(*phase);
+        *phase = phase.wrapping_add(step);
+    }
+}
 impl Sound {
     /// What goes into the filter.
-    fn sources(&mut self, set: &Set, out: &mut [[f32; 2]]) {
+    fn sources(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]]) {
         let t = tables();
         let n = out.len();
         for u in 0..set.unison {
             let (factor, gain) = set.lines[u];
             let shares = self.share.map(|s| s * factor);
             let steps = shares.map(step);
-            let taps = [0, 1]
-                .map(|i| set.osc[i].taps(set.sources[i], self.shape[i], self.width[i], shares[i]));
+            let taps = [0, 1].map(|i| {
+                let source = (set.sources[i], set.how);
+                match p.tables[i].as_deref().filter(|_| set.wavetable) {
+                    Some(t) => {
+                        let (a, b, share) = t.pick(set.how, self.shape[i], t.top(shares[i]));
+                        Tap::Own(Pair { a, b, share })
+                    }
+                    None => {
+                        Tap::Two(set.osc[i].taps(source, self.shape[i], self.width[i], shares[i]))
+                    }
+                }
+            });
             // What passes half of the sample rate cannot be heard.
             let level = [0, 1].map(|i| {
                 if shares[i] < 0.5 {
@@ -630,10 +740,7 @@ impl Sound {
             let mix = &mut mix[..n];
             let [mut p, mut q] = [self.phase[0][u], self.phase[1][u]];
             if level[0] > 0. {
-                for y in mix.iter_mut() {
-                    *y = level[0] * taps[0].at(p);
-                    p = p.wrapping_add(steps[0]);
-                }
+                lay(mix, level[0], taps[0], &mut p, steps[0]);
             } else {
                 p = p.wrapping_add(steps[0].wrapping_mul(n as u32));
             }
@@ -649,10 +756,7 @@ impl Sound {
                     mix,
                 );
             } else if level[1] > 0. {
-                for y in mix.iter_mut() {
-                    *y += level[1] * taps[1].at(q);
-                    q = q.wrapping_add(steps[1]);
-                }
+                lay(mix, level[1], taps[1], &mut q, steps[1]);
             } else {
                 q = q.wrapping_add(steps[1].wrapping_mul(n as u32));
             }
@@ -696,12 +800,13 @@ pub fn shape_picture(shape: f32, width: f32, t: f32) -> f32 {
         wb: 0.,
         offset: 0,
     };
-    let y = Edges::new(&set, shape, width, unused).at(t.fract());
+    let y = Edges::new(&set, shape, width, Tap::Two(unused)).at(t.fract());
     // The mean of a narrow pulse moves with its width.
     y.clamp(-2., 2.) / if shape > 2.5 { 1.4 } else { 1. }
 }
-pub fn table_picture(table: usize, position: f32, t: f32) -> f32 {
+pub fn table_picture(table: usize, how: Blend, position: f32, t: f32) -> f32 {
     let osc = Osc::default();
-    let taps = osc.taps(Some(wavetable(table)), position, 0.5, 0.002);
+    let source = (Some(wavetable(table)), how);
+    let taps = osc.taps(source, position, 0.5, 0.002);
     taps.at((t.fract() * WHOLE) as i64 as u32)
 }

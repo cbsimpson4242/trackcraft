@@ -63,6 +63,8 @@ mod sampler;
 mod tabs;
 #[path = "workspace/takes.rs"]
 mod takes;
+#[path = "workspace/waves.rs"]
+mod waves;
 
 /// Track identity, shared by headers, clips, mixer and notes.
 const COLORS: [u32; 6] = [ORANGE, TEAL, BLUE, VIOLET, PINK, GREEN];

@@ -234,12 +234,13 @@ impl Work<'_> {
             }
             _ => {
                 // Out of a wavetable, with all of its harmonics.
-                let table = dsp::table(p[5] as usize);
+                let (own, how) = (self.table, dsp::Blend::of(p[7]));
+                let table = own.unwrap_or_else(|| dsp::table(p[5] as usize));
                 let top = table.top(1e-6);
                 for i in r {
                     let t = cycles(c, io, i, p) + p[3] as f64;
                     let t = fract((t - dsp::floor64(t)) as f32);
-                    let y = table.read(p[6] + x[2][0][i], t, top);
+                    let y = table.blend(how, p[6] + x[2][0][i], t, top);
                     out[0][i] = if p[4] > 0. { (y + 1.) / 2. } else { y };
                 }
             }

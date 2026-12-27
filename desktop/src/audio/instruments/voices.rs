@@ -938,13 +938,22 @@ impl Voice {
             let n = n.min(self.left.min(TICK as u64) as usize);
             let fast = rush.map(|r| &r[i..i + n]);
             let (mut pitch, mut cutoff) = ([0f32; TICK], [0f32; TICK]);
+            let mut position = [[0f32; TICK]; 2];
             let moves = fast.map_or(Rushes::default(), |r| {
                 for ((r, p), c) in r.iter().zip(&mut pitch).zip(&mut cutoff) {
                     (*p, *c) = (r.pitch, r.cutoff);
                 }
+                for (o, own) in position.iter_mut().enumerate() {
+                    for (y, r) in own.iter_mut().zip(r) {
+                        *y = r.position[o];
+                    }
+                }
+                let moved = |own: &&[f32]| own.iter().any(|y| *y != 0.);
+                let own = |o: usize| Some(&position[o][..n]).filter(moved);
                 Rushes {
                     pitch: Some(&pitch[..n]),
                     cutoff: Some(&cutoff[..n]),
+                    position: [own(0), own(1)],
                 }
             });
             let mut block = [[0f32; 2]; TICK];

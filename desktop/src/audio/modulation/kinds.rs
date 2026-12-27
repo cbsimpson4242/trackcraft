@@ -188,6 +188,7 @@ const SCAN: &[Spec] = &[
     BOTH,
     START,
     time("Smooth", 1_000., LEAST),
+    pick("Blend", crate::audio::modular::dsp::BLENDS, 0),
 ];
 const VIBRATO: &[Spec] = &[
     pick("Style", &["Vibrato", "Tremolo"], 0),

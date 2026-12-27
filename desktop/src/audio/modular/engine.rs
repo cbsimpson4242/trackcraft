@@ -146,6 +146,8 @@ pub(super) struct Proc {
     pub cells: Vec<Cell>,
     pub space: Space,
     pub sample: Option<Sample>,
+    /// Its own wavetable.
+    pub table: Option<std::sync::Arc<dsp::Table>>,
     glides: [Glide; GLIDES],
     gliding: usize,
     moving: Vec<Moving>,
@@ -936,6 +938,7 @@ impl Engine {
             cells: vec![Cell::NEW; count],
             space: Space::new(n, count, times),
             sample: n.sample.clone().filter(|_| n.kind == Kind::Sample),
+            table: n.waves.as_ref().and_then(|w| w.table()),
             glides: Default::default(),
             gliding: 0,
             moving: vec![],

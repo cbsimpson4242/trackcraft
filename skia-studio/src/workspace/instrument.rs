@@ -66,6 +66,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
         Page::Wave => 0.62,
         Page::Slices => 0.42,
         Page::Setup => 0.,
+        Page::Waves => 0.42,
         _ if pictures.is_empty() => 0.,
         _ => 0.26,
     };
@@ -87,6 +88,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
             Page::Wave => sampler::wave(d, v, s, (x, y, side, h), accent, true),
             Page::Slices => sampler::wave(d, v, s, (x, y, side, h), accent, false),
             Page::Mixer => sampler::mixer(d, v, s, (x, y, side, h), accent),
+            Page::Waves => waves::stack(d, s, (x, y, side, h), accent),
             _ => zones(d, v, s, x, y, side, h, accent),
         }
         return;
@@ -195,6 +197,9 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
                 _ => format!("Oscillator {i}"),
             };
             let note = match p.kind {
+                Kind::Wavetable if p.waves[i - 1].is_some() => p.waves[i - 1]
+                    .as_ref()
+                    .map_or(String::new(), |w| w.name.clone()),
                 Kind::Wavetable => {
                     let id = format!("osc{i}.table");
                     let layout = p.kind.layout();
@@ -206,6 +211,13 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
             let area = frame(d, area, &title, &note);
             let (x, y, w, h) = area;
             d.rect(x, y + h / 2., w, 1., 0., LINE_ZERO);
+            if p.waves.get(i - 1).is_some_and(Option::is_some) {
+                let place = p.get(&format!("osc{i}.position")).unwrap_or(0.) / 100.;
+                let wave = pictures::stack(p, i, &[place], 257).swap_remove(0);
+                let at = |t: f32| wave[(t * 256.) as usize % wave.len()];
+                trace(d, area, accent, false, |t| 0.5 + 0.46 * at(t));
+                return;
+            }
             trace(d, area, accent, false, |t| {
                 0.5 + 0.46 * pictures::cycle(p, i, t)
             });

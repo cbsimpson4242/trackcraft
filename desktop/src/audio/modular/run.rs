@@ -490,12 +490,12 @@ pub(super) fn to_scale(pitch: f32, root: f32, kind: usize) -> f32 {
 // ------------------------------------------------------------ oscillators
 
 #[derive(Clone, Copy)]
-enum Tone {
+enum Tone<'a> {
     Sine,
     Bank(&'static dsp::Bank),
     /// The difference of two saws.
     Pulse(&'static dsp::Bank),
-    Table(&'static dsp::Table),
+    Table(&'a dsp::Table, dsp::Blend),
 }
 /// A module at work: its settings, and what it keeps from one run to the next.
 /// The nodes of a patch lend theirs, and so do the voices of an instrument that
@@ -514,6 +514,8 @@ pub(super) struct Work<'a> {
     pub used: u32,
     pub seed: u64,
     pub sample: Option<&'a Sample>,
+    /// The wavetable of its own, if it has one.
+    pub table: Option<&'a dsp::Table>,
     pub tonal: bool,
 }
 impl Proc {
@@ -544,6 +546,7 @@ impl Proc {
             used: self.used,
             seed: self.seed,
             sample: self.sample.as_ref(),
+            table: self.table.as_deref(),
             tonal: self.tonal,
         };
         work.run(io, out);
@@ -602,6 +605,7 @@ impl Work<'_> {
                 used: self.used,
                 seed: (self.seed << 8 | io.slot as u64) << 8 | u as u64,
                 sample: None,
+                table: self.table,
                 tonal: false,
             };
             let mut own = [[0.; N]; 2];
@@ -648,13 +652,13 @@ fn read(io: &Io, tone: Tone, t: &Buf, step: &Buf, extra: impl Fn(usize) -> f32, 
                 y[i] = wave.read(other) - wave.read(t[i]);
             }
         }
-        Tone::Table(b) => {
+        Tone::Table(b, how) => {
             let (mut last, mut top) = (step[io.a], b.top(step[io.a]));
             for i in r {
                 if step[i] != last {
                     (last, top) = (step[i], b.top(step[i]));
                 }
-                y[i] = b.read(extra(i), t[i], top);
+                y[i] = b.blend(how, extra(i), t[i], top);
             }
         }
     }
@@ -1272,7 +1276,9 @@ impl Work<'_> {
             }
             Kind::Wavetable => {
                 let (n, at) = (self.p[4] as usize, self.p[5]);
-                return self.oscillate(io, out, Tone::Table(dsp::table(n)), at);
+                let (own, how) = (self.table, dsp::Blend::of(self.p[9]));
+                let table = own.unwrap_or_else(|| dsp::table(n));
+                return self.oscillate(io, out, Tone::Table(table, how), at);
             }
             Kind::PhaseSine => return self.follow(io, out, Tone::Sine, 0.),
             Kind::PhaseSaw => return self.follow(io, out, Tone::Bank(dsp::saw()), 0.),
@@ -1282,7 +1288,9 @@ impl Work<'_> {
             }
             Kind::PhaseTable => {
                 let (n, at) = (self.p[1] as usize, self.p[2]);
-                return self.follow(io, out, Tone::Table(dsp::table(n)), at);
+                let (own, how) = (self.table, dsp::Blend::of(self.p[3]));
+                let table = own.unwrap_or_else(|| dsp::table(n));
+                return self.follow(io, out, Tone::Table(table, how), at);
             }
             Kind::Ad | Kind::Ar | Kind::Adsr | Kind::Ahdsr => {
                 let p = &self.p;

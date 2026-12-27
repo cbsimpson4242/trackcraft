@@ -21,6 +21,8 @@ use crate::{
 use std::sync::Arc;
 #[path = "sampler.rs"]
 pub mod sampler;
+#[path = "waves.rs"]
+pub(in crate::studio) mod waves;
 
 const SLOTS: usize = 32;
 const BANK: usize = 16;
@@ -30,7 +32,7 @@ const GESTURE: Duration = Duration::from_millis(1500);
 /// Cards of settings that share a page, by the first part of their ids.
 type Section = (&'static str, &'static [&'static str]);
 const SYNTH: &[Section] = &[
-    ("Oscillators", &["osc1", "osc2", "mix"]),
+    ("Oscillators", &["osc1", "osc2", "mix", "waves"]),
     ("Unison, amp", &["unison", "amp_env", "out"]),
     ("Filter", &["filter", "filter_env", "touch"]),
     ("LFO 1, voices", &["lfo1", "lfo1_to", "voice"]),
@@ -112,6 +114,8 @@ pub enum Page {
     /// Strips of a bank of pads.
     Mixer,
     Settings(usize),
+    /// The table that an oscillator reads.
+    Waves,
     Presets,
 }
 impl Page {
@@ -128,10 +132,12 @@ impl Page {
             _ => &[],
         };
         let rest = (0..sections(kind).len()).map(Self::Settings);
+        let waves = (!kind.tables().is_empty()).then_some(Self::Waves);
         first
             .iter()
             .copied()
             .chain(rest)
+            .chain(waves)
             .chain([Self::Presets])
             .collect()
     }
@@ -145,6 +151,7 @@ impl Page {
             Self::Pads => "Pads",
             Self::Mixer => "Pad mixer",
             Self::Settings(i) => sections(kind).get(i).map_or("-", |s| s.0),
+            Self::Waves => "Wavetables",
             Self::Presets => "Presets",
         }
     }
@@ -183,12 +190,18 @@ pub(in crate::studio) struct Editor {
     file: Option<PathBuf>,
     /// The pictures of zones and pads.
     more: sampler::State,
+    pub waves: waves::State,
     /// Revision, page and control of the last change, and when.
     last: Option<(u64, usize, usize, Instant)>,
 }
 impl Editor {
     pub fn close(&mut self) {
         self.open = false;
+    }
+    /// The file list opens anew, for whoever says so afterwards.
+    pub fn forget(&mut self) {
+        self.wants = None;
+        self.waves.forget();
     }
     pub fn loading(&self) -> bool {
         self.job.is_some() || !self.waiting.is_empty()
@@ -202,6 +215,8 @@ pub struct Shown<'a> {
     pub page: Page,
     pub pad: usize,
     pub zone: usize,
+    /// The oscillator whose table is on show.
+    pub osc: usize,
     /// Cards of settings on this page.
     pub groups: &'static [&'static str],
     pub sight: sampler::Sight<'a>,
@@ -225,7 +240,8 @@ fn store(dir: &Path, slot: usize, patch: &Patch, bank: &Bank) -> Result<()> {
     );
     std::fs::create_dir_all(dir)?;
     let [plain, project] = slot_paths(dir, slot);
-    if bank.is_empty() {
+    // A table is long, and a project keeps it better.
+    if bank.is_empty() && patch.waves.iter().all(Option::is_none) {
         let data = serde_json::to_vec_pretty(patch)?;
         return session::atomic_file(&plain, false, |f| {
             use std::io::Write;
@@ -354,6 +370,7 @@ impl Studio {
             page,
             pad: e.pad.min(PADS - 1),
             zone,
+            osc: e.waves.at(patch.kind),
             groups: match page {
                 Page::Settings(i) => sections(patch.kind).get(i).map_or(&[], |s| s.1),
                 _ => &[],
@@ -387,7 +404,12 @@ impl Studio {
                         _ => "Settings",
                     };
                     let value = p.at(i);
+                    let own = p.kind.tables().iter().position(|t| *t == id);
+                    let own = own.and_then(|o| p.waves[o].as_ref());
                     match p.knob_name(i) {
+                        _ if own.is_some() => {
+                            out.push(tool(title, param.name, waves::named(own), true))
+                        }
                         Some("-") => out.push(tool(title, "-", "", false)),
                         // What it usually is depends on the drum.
                         Some(name) => out.push(tool(title, name, param.show(value), false)),
@@ -620,13 +642,14 @@ impl Studio {
                     out.push(tool("Sampler file", "Program", name, false));
                 }
             }
+            Page::Waves => out.extend(self.waves_tools(s)),
             _ => out.extend(self.more_tools(s)),
         }
         out
     }
     /// Samples and pads stay when only settings are recalled.
     fn is_preset(&self, p: &Patch, f: &Patch) -> bool {
-        p.values() == f.values()
+        p.values() == f.values() && p.waves == f.waves
     }
     /// Positions of the settings on this page, in the order they are shown.
     fn inst_params(&self, s: Shown<'_>) -> Vec<usize> {
@@ -842,6 +865,7 @@ impl Studio {
                 let k = *params.get(i - ahead(kind)).context("Control changed")?;
                 self.inst_param(i, k, d, fine)
             }
+            Page::Waves => self.waves_page(i - 2, d, fine),
             Page::Pads => self.inst_pads(i, d, fine, pad),
             Page::Zones => self.inst_zones(i, d, fine, zone),
             Page::Presets => self.inst_presets(i, d, &sounds()?),
@@ -903,6 +927,7 @@ impl Studio {
                 let at = *self.inst_params(s).get(i.checked_sub(ahead(kind))?)?;
                 (s.patch.knob_name(at) != Some("-")).then_some(at)?
             }
+            (Page::Waves, _) => self.waves_target(s, i.checked_sub(2)?)?,
             (Page::Pads, 8) if s.patch.pad_model(s.pad) > 0 => at(crate::audio::instruments::MODEL),
             (Page::Pads, 14..=19) if s.patch.pad_model(s.pad) > 0 => {
                 let used = s.patch.pad_knobs(s.pad)[i - 14] != "-";
@@ -943,6 +968,12 @@ impl Studio {
             ensure!(
                 p.knob_name(k) != Some("-"),
                 "This sound does not use that knob"
+            );
+            let id = p.kind.layout().id(k);
+            let own = p.kind.tables().iter().position(|t| *t == id);
+            ensure!(
+                own.is_none_or(|o| p.waves[o].is_none()),
+                "It reads a table of the project. The Wavetables page changes it"
             );
             let next = param.turn(p.at(k), d, fine);
             if p.kind == Kind::Drum && param.id == "model" {
@@ -1197,6 +1228,9 @@ impl Studio {
     /// Take a file for the instrument, if one of its pages asked for it or is
     /// in front. A sample dropped on a pad goes there.
     pub(in crate::studio) fn inst_takes(&mut self, path: &Path) -> Result<bool> {
+        if self.waves_takes(path)? {
+            return Ok(true);
+        }
         let wants = self.midi.inst.wants.take();
         let picked = wants.filter(|_| self.panel.browser.is_some());
         let several = Format::of(path).is_some() && path.is_file();
@@ -1506,7 +1540,8 @@ mod tests {
                 for (i, t) in tools.iter().enumerate() {
                     // Files are tested against private folders.
                     let files = shown == Page::Presets && ["Save", "Load"].contains(&&*t.label);
-                    let browse = ["Load sample", "Add sample", "Add folder"].contains(&&*t.label);
+                    let browse = ["Load sample", "Add sample", "Add folder", "Load file"]
+                        .contains(&&*t.label);
                     // This one has a test of its own.
                     let patch = t.label == "To a patch";
                     if files || patch || (browse && i > 0) || i == 1 {

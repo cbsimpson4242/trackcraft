@@ -151,6 +151,9 @@ pub fn convert(p: &Patch, moved: impl Fn(&str) -> bool) -> Result<Converted> {
         (osc.values[0], osc.values[1]) = (tune, fine);
     }
     let source = b.node(osc, "Oscillator");
+    if osc.kind == Module::Wavetable {
+        b.patch.nodes[source as usize - 1].waves = p.waves[0].clone();
+    }
     let pitch = |b: &mut Bench, to: u16| {
         b.wire((note, 0), (to, 0), 1.);
         b.wire((feel, 0), (to, 0), 1.);
@@ -186,6 +189,9 @@ pub fn convert(p: &Patch, moved: impl Fn(&str) -> bool) -> Result<Converted> {
     b.heir("unison.voices", source, unison, 1., 0.);
     b.heir("unison.detune", source, unison + 1, 0.01, 0.);
     b.heir("unison.spread", source, unison + 2, 0.01, 0.);
+    if osc.kind == Module::Wavetable {
+        b.heir("wave.blend", source, unison + 3, 1., 0.);
+    }
     let shaped = osc.kind.info().ins.len() > 5;
     if shaped && (set.timbre_shape != 0. || moved("touch.timbre_shape")) {
         let by = Recipe::new(Module::Attenuverter, &[set.timbre_shape * 2.]);

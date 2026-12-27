@@ -34,6 +34,8 @@ pub enum Reach {
     Cutoff,
     Level,
     Pan,
+    /// The place in the wavetable of one of its oscillators.
+    Position(u8),
 }
 /// None for a setting that is only looked at on ticks. `lane` is the track, if
 /// it belongs to one.
@@ -57,6 +59,12 @@ pub fn reach(lane: Option<&Lane>, to: &Param) -> Option<Reach> {
                 | Kind::Parts
         )
         .then_some(Reach::Cutoff),
+        Param::Patch { kind, id } => match (kind, id.as_str()) {
+            (Kind::Wavetable, "osc1.position") => Some(Reach::Position(0)),
+            (Kind::Wavetable, "osc2.position") => Some(Reach::Position(1)),
+            (Kind::Parts, "wave.position") => Some(Reach::Position(0)),
+            _ => None,
+        },
         Param::Module { kind, param, .. } => sounds(*kind)
             .any(|n| n == *param as usize)
             .then_some(Reach::Line),
@@ -93,6 +101,8 @@ pub struct Rush {
     pub cutoff: f32,
     pub level: f32,
     pub pan: f32,
+    /// Shares of the wavetables.
+    pub position: [f32; 2],
 }
 impl Default for Rush {
     fn default() -> Self {
@@ -101,16 +111,18 @@ impl Default for Rush {
             cutoff: 0.,
             level: 1.,
             pan: 0.,
+            position: [0.; 2],
         }
     }
 }
 
-/// The first two of these for a few frames in a row, for the part of a voice
-/// that they move. Nothing moves without them.
+/// Those of these for a few frames in a row that a part of a voice takes in.
+/// Nothing moves without them.
 #[derive(Clone, Copy, Default)]
 pub struct Rushes<'a> {
     pub pitch: Option<&'a [f32]>,
     pub cutoff: Option<&'a [f32]>,
+    pub position: [Option<&'a [f32]>; 2],
 }
 /// Go through frames, as many at a time as are in the same place. Most of what
 /// a voice does on a frame is getting ready for it.

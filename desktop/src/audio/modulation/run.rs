@@ -23,6 +23,7 @@ use crate::{
     audio::{
         automation::{self, Data, Line, Owner, Param, Visit, TICK},
         instruments::Lane,
+        modular::dsp::Table,
         notes::Touch,
         sound::Spec,
         BLOCK,
@@ -63,6 +64,8 @@ pub(super) struct Unit {
     pub noted: bool,
     /// Routes lead to its settings.
     pub moved: bool,
+    /// The wavetable it reads, if it has one of its own.
+    pub waves: Option<Arc<Table>>,
 }
 pub(super) struct Setting {
     pub spec: &'static Spec,
@@ -220,6 +223,7 @@ impl Plan {
                 inputs,
                 noted: m.noted(),
                 moved: false,
+                waves: m.waves.as_ref().and_then(|w| w.table()),
             });
             for (v, spec) in params.iter().zip(m.kind.specs()) {
                 out.settings.push(Setting {
@@ -553,14 +557,14 @@ impl Cells {
                         self.outs[u.out] = x.clamp(-16., 16.);
                         continue;
                     }
-                    state.advance(u.kind, p, now, dt, &[]);
+                    state.advance_on(u.waves.as_deref(), u.kind, p, now, dt, &[]);
                     if u.fed {
                         let x = u.inputs.map(input);
                         let wired = u.inputs.map(|x| x.is_some());
                         state.join(u.kind, p, &x, wired, now, u.seed);
                     }
                     let out = &mut self.outs[u.out..u.out + u.outs];
-                    state.give(u.kind, p, now, u.seed, out);
+                    state.give_on(u.waves.as_deref(), u.kind, p, now, u.seed, out);
                 }
                 Step::Wire(n) => {
                     let w = &plan.wires[n as usize];
@@ -586,7 +590,7 @@ impl Cells {
             if let Step::Unit(n) = *step {
                 let u = &plan.units[n as usize];
                 let p = &self.plain[u.first..u.first + u.count];
-                self.states[n as usize].advance(u.kind, p, now, dt, &[]);
+                self.states[n as usize].advance_on(u.waves.as_deref(), u.kind, p, now, dt, &[]);
             }
         }
     }

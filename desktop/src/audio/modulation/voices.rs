@@ -402,6 +402,7 @@ impl Crew {
                     // Around the level that the voice has anyway.
                     Reach::Level => y.level += x * LEVEL,
                     Reach::Pan => y.pan += x * 2.,
+                    Reach::Position(o) => y.position[o as usize] += x,
                     Reach::Line => {}
                 }
             }

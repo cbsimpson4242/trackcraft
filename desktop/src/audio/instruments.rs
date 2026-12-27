@@ -14,7 +14,11 @@
 //! Everything runs at 48 kHz. A voice looks at slow changes every
 //! [`dsp::TICK`] frames of its own life, and starts and ends on any frame, so
 //! the size of a block changes nothing.
-use super::automation::{self, Place};
+use super::{
+    automation::{self, Place},
+    modular::dsp::Table,
+    wavetable::Own as Waves,
+};
 use crate::session::{self, control::Book, sequence::Sequence, RATE};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -47,7 +51,7 @@ pub use drums::{
 };
 pub use motion::Way;
 pub use params::{Group, Layout, Param, Unit};
-pub use parts::{convert, draw as parts_picture, shows, unfold, Converted, Unfolded};
+pub use parts::{convert, draw as parts_picture, shows, unfold, Converted, Unfolded, TABLED};
 pub use presets::factory;
 pub use sampler::{key_of, Own, Zone, CHOKES, MAX_MARKS, MAX_ZONES, TURNS, UNCHOKED};
 pub use score::Score;
@@ -121,7 +125,17 @@ impl Kind {
                 let group = id.split('.').next().unwrap_or_default();
                 !first.iter().any(|g| g.prefix == group)
             }
+            Self::Wavetable => id.starts_with("waves."),
             _ => false,
+        }
+    }
+    /// The settings that choose a wavetable. Each oscillator can have one of
+    /// the user's own instead.
+    pub fn tables(self) -> &'static [&'static str] {
+        match self {
+            Self::Wavetable => &["osc1.table", "osc2.table"],
+            Self::Parts => &["wave.table"],
+            _ => &[],
         }
     }
 }
@@ -160,6 +174,8 @@ pub struct Patch {
     values: Vec<f32>,
     pub zones: Vec<Zone>,
     pub pads: Vec<Pad>,
+    /// Wavetables of the user's own, by oscillator.
+    pub waves: [Option<Waves>; 2],
     /// Pages of remote controls, where they are not the usual ones.
     pub remotes: Book,
 }
@@ -176,8 +192,13 @@ struct Stored {
     zones: Vec<Zone>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pads: Vec<Pad>,
+    #[serde(default, skip_serializing_if = "waveless")]
+    waves: [Option<Waves>; 2],
     #[serde(default, skip_serializing_if = "Book::is_empty")]
     remotes: Book,
+}
+fn waveless(x: &[Option<Waves>; 2]) -> bool {
+    *x == [None, None]
 }
 impl From<Patch> for Stored {
     fn from(p: Patch) -> Self {
@@ -192,6 +213,7 @@ impl From<Patch> for Stored {
             values,
             zones: p.zones,
             pads: p.pads,
+            waves: p.waves,
             remotes: p.remotes,
         }
     }
@@ -210,7 +232,14 @@ impl TryFrom<Stored> for Patch {
             p.values[i] = value;
         }
         (p.name, p.zones, p.pads) = (s.name, s.zones, s.pads);
-        p.remotes = s.remotes;
+        (p.remotes, p.waves) = (s.remotes, s.waves);
+        let tables = p.kind.tables().len();
+        let own = p.waves.iter().enumerate();
+        ensure!(
+            own.filter_map(|(i, w)| Some((i, w.as_ref()?)))
+                .all(|(i, w)| i < tables && w.valid()),
+            "Bad wavetable"
+        );
         ensure!(
             p.remotes.valid()
                 && p.name.chars().count() <= 80
@@ -232,6 +261,7 @@ impl Patch {
             values: (0..layout.len()).map(|i| layout.param(i).default).collect(),
             zones: vec![],
             pads: vec![],
+            waves: [None, None],
             remotes: Book::default(),
         }
     }
@@ -408,6 +438,8 @@ pub struct Program {
     pub seed: u32,
     bpm: f32,
     waves: Vec<Wave>,
+    /// Wavetables of the user's own, by oscillator.
+    tables: [Option<Arc<Table>>; 2],
     set: Set,
 }
 impl Program {
@@ -436,6 +468,7 @@ impl Program {
             seed,
             bpm,
             waves,
+            tables: [0, 1].map(|i| patch.waves[i].as_ref().and_then(Waves::table)),
             set,
         };
         out.refresh();
@@ -452,6 +485,7 @@ impl Program {
             seed: 0,
             bpm: seq.bpm as f32,
             waves: vec![source],
+            tables: [None, None],
             set: Set::Classic(Box::new(classic::Set::new(seq, voice))),
         }
     }
@@ -707,14 +741,12 @@ impl Program {
 
 /// Whether another wavetable is among what these places set.
 pub(super) fn chooses_tables(kind: Kind, mut spots: impl Iterator<Item = Spot>) -> bool {
-    let table = |i| kind.layout().param(i).id == "table";
+    let table = |i| matches!(kind.layout().param(i).id, "table" | "blend");
     kind == Kind::Wavetable && spots.any(|s| matches!(s, Spot::Value(i) if table(i)))
 }
 /// Make every wavetable, so that none has to be made while notes play.
 pub(super) fn warm() {
-    (0..analog::WAVETABLES.len()).for_each(|i| {
-        analog::wavetable(i);
-    });
+    analog::warm();
 }
 
 /// Whether a source file can be used from where it is. Longer ones are read
@@ -731,6 +763,8 @@ pub fn list(patch: &Patch) -> impl Iterator<Item = (String, &'static Param, f32)
 
 type Index = HashMap<String, usize>;
 
+#[cfg(test)]
+mod before_tests;
 #[cfg(test)]
 mod motion_tests;
 #[cfg(test)]

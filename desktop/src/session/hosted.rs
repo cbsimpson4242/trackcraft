@@ -6,7 +6,7 @@ use crate::audio::{
     automation::Owner,
     plugins::{self, Opened, Plugin, Store},
     routing::{self, Key, Output},
-    sound,
+    sound, wavetable,
 };
 use std::collections::HashSet;
 
@@ -348,6 +348,7 @@ impl Session {
 
     pub(super) fn take_states(&mut self, store: &Store) {
         self.hosted_mut(&mut |p| store.take(p.state_mut()));
+        self.waves_mut(&mut |w| wavetable::restore(store, w));
     }
 }
 /// Take long states out of everything that a project file begins with.
@@ -357,6 +358,11 @@ pub(super) fn store_states(lanes: &mut [Lane], routing: &mut routing::Routing) -
     lanes.iter_mut().for_each(|l| l.hosted_mut(&mut put));
     let buses = routing.buses.iter_mut();
     buses.for_each(|b| modules_mut(&mut b.effects, &mut put));
+    let mut put = |w: &mut wavetable::Own| wavetable::store(&mut store, w);
+    let lanes = lanes.iter_mut();
+    lanes.for_each(|l| wavetable::lane_waves(l, &mut put));
+    let buses = routing.buses.iter_mut();
+    buses.for_each(|b| wavetable::movers(&mut b.modulation, &mut put));
     store
 }
 impl Lane {

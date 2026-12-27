@@ -114,6 +114,9 @@ impl Studio {
             .collect();
         entries.sort_by_cached_key(|p| (!p.is_dir(), p.file_name().unwrap_or_default().to_owned()));
         self.status = dir.display().to_string();
+        if self.panel.browser.is_none() {
+            self.midi.inst.forget();
+        }
         self.panel.browser = Some(Browser {
             dir,
             entries,

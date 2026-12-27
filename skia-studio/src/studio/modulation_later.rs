@@ -7,6 +7,11 @@ use super::*;
 /// What the settings of the later kinds are for.
 pub(super) const ABOUT: &[(&str, &str)] = &[
     (
+        "Own table",
+        "Take the shapes from a wavetable of this project in place of a set",
+    ),
+    ("Load table", "Choose a file of single cycles as the shapes"),
+    (
         "Overlap",
         "What a note does that comes while another is held",
     ),

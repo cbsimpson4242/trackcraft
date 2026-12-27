@@ -7,6 +7,7 @@
 //! drag on any knob, or the keys, set how far it moves that knob.
 use super::{
     commands::{LIVE, NO_TRACKS, TAKING},
+    midi::instrument::waves::{self, Goal},
     *,
 };
 #[cfg(test)]
@@ -20,6 +21,7 @@ use crate::{
             Home, Input, Kind, Modulator, Modulators,
         },
         routing::{self, Key as Side},
+        wavetable::Own,
     },
     bridge::Tool,
     theme::*,
@@ -251,6 +253,7 @@ fn shown(m: &Modulator, step: usize) -> Vec<(&'static str, Option<usize>)> {
         Kind::Cue => out.insert(0, ("Track", None)),
         Kind::Midi => out.insert(2, ("Port", None)),
         Kind::Global => out.insert(1, ("Position", None)),
+        Kind::Scan => out.extend([("Own table", None), ("Load table", None)]),
         _ => {}
     }
     if let Some(r) = rows {
@@ -866,6 +869,13 @@ impl Studio {
     fn sway_edit(&mut self, edit: impl FnOnce(&mut Modulators) -> Result<()>) -> Result<()> {
         self.sway_change(|s, owner| edit(model::all_mut(s, owner).context("Choose a track")?))
     }
+    /// Give a modulator a table, or take its table away.
+    pub(super) fn sway_waves(&mut self, id: u16, own: Option<Own>) -> Result<()> {
+        self.sway_edit(|all| {
+            all.get_mut(id).context(NONE)?.waves = own;
+            Ok(())
+        })
+    }
     pub(super) fn sway_add(&mut self, kind: Kind) -> Result<()> {
         let homes = self.sway_homes();
         let at = self.sway_home(&homes);
@@ -1200,6 +1210,11 @@ impl Studio {
                     format!("{:.1}%", v * 100.)
                 }
                 (_, "Add point or remove") => m.used().to_string(),
+                (_, "Own table") => match &m.waves {
+                    None => "None".into(),
+                    own => waves::named(own.as_ref()),
+                },
+                (_, "Load table") => "Browse".into(),
                 (_, label) if m.kind.rows().is_some_and(|r| r.one == label) => {
                     self.sway_row_name(m)
                 }
@@ -1363,6 +1378,15 @@ impl Studio {
             one if kind.rows().is_some_and(|r| r.one == one) => {
                 self.sway.step = cycle(self.sway_step(), d, m.used().max(1));
                 Ok(())
+            }
+            "Own table" => {
+                let now = m.waves.clone();
+                let owner = self.sway_owner().context(NO_TRACKS)?;
+                self.waves_step(Goal::Modulator(owner, id), now.as_ref(), d)
+            }
+            "Load table" => {
+                let owner = self.sway_owner().context(NO_TRACKS)?;
+                self.waves_browse(Goal::Modulator(owner, id))
             }
             "Port" => {
                 let mut all = vec![String::new()];

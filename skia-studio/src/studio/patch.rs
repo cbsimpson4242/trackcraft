@@ -5,13 +5,14 @@
 //! `Canvas` holds what the editor looks at and works on copies of a patch. It
 //! knows nothing of windows, sound or undo, so tests can use it directly. The
 //! second half ties it to the project.
-use super::{envelope::Hold, modular::turn, roll::Mods, *};
+use super::{envelope::Hold, midi::instrument::waves::Goal, modular::turn, roll::Mods, *};
 use crate::audio::automation::{self as auto, Owner, Param};
 use crate::audio::modular::{
     self, preset_is_effect, preset_is_notes, Cable, Family, Kind, Node, Patch, Picture, Sample,
     Signal, Trace, Unit, MAX_AMOUNT, MAX_DETUNE, MAX_GLIDE, MAX_NAME, MAX_PLACE, MAX_SECONDS,
     MAX_SLOTS, MAX_STACK, MAX_VOICES, POINT, PRESETS, STEPS, STEP_HEAD,
 };
+use crate::audio::wavetable::Own;
 use std::{collections::HashMap, fs, sync::OnceLock};
 
 #[path = "patch/marks.rs"]
@@ -26,6 +27,13 @@ mod tests;
 
 pub const INTRO: &str =
     "A adds a module • Drag from port to port • Tab and arrows move the focus • H lists all keys";
+
+/// Why W has nothing to do.
+const TAKES: &str = "Move the focus to a Sample or wavetable module first";
+/// Whether a kind plays audio or tables of the project.
+fn takes(kind: Kind) -> bool {
+    kind.records() || kind.tabled().is_some()
+}
 
 /// Frames until a canvas that changes its size is there.
 const SETTLE: u8 = 2;
@@ -462,7 +470,7 @@ struct Drag {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Pick {
+pub enum Pick {
     Kind(Kind),
     Factory(usize),
     Open(PathBuf),
@@ -472,7 +480,10 @@ enum Pick {
     /// Audio of a clip, by track and position.
     Clip(usize, usize),
     Track(usize),
-    /// Take the recording or the track away again.
+    /// A table of the project, and one that a file has.
+    Table(usize),
+    File,
+    /// Take the recording, table or track away again.
     Nothing,
 }
 pub struct Row {
@@ -488,6 +499,7 @@ enum Ask {
     Save,
     Rename(u16),
     Record(u16),
+    Waves(u16),
     Listen(u16),
     Into(Cable),
     Swap(u16),
@@ -536,7 +548,7 @@ impl Popup {
     }
     /// Still without the rows that the project knows.
     fn waits(&self) -> bool {
-        matches!(self.ask, Ask::Record(_) | Ask::Listen(_)) && self.all.is_empty()
+        matches!(self.ask, Ask::Record(_) | Ask::Waves(_) | Ask::Listen(_)) && self.all.is_empty()
     }
     /// The marked module, if this is a list of modules.
     pub fn kind(&self) -> Option<Kind> {
@@ -627,6 +639,8 @@ pub enum Outcome {
     Store(PathBuf, bool),
     Record(u16, usize, usize),
     Listen(u16, usize),
+    /// A table for a module, by its row in the list.
+    Waves(u16, Pick),
 }
 fn edit(label: &'static str, p: Patch) -> Outcome {
     Outcome::Edit(label, Box::new(p))
@@ -986,9 +1000,7 @@ impl Canvas {
                 let any = p.cables.iter().any(mine);
                 (!any).then_some("Nothing is connected here")
             }
-            Key::Record if !kind.is_some_and(Kind::records) => {
-                Some("Move the focus to a Sample module first")
-            }
+            Key::Record if !kind.is_some_and(takes) => Some(TAKES),
             Key::Enter if self.panel.is_some_and(|k| k < SETTINGS.len()) => None,
             Key::Enter => match (self.setting_at(p), self.wire) {
                 _ if kind.is_none() && self.panel.is_none() => Some(NODE),
@@ -1979,10 +1991,15 @@ impl Canvas {
             Key::Record => {
                 let id = self.focus.filter(|id| {
                     let kind = p.node(*id).map(|n| n.kind);
-                    kind.is_some_and(Kind::records)
+                    kind.is_some_and(takes)
                 });
-                let id = id.context("Move the focus to a Sample module first")?;
-                self.ask(Ask::Record(id), "Recording for this module", vec![]);
+                let id = id.context(TAKES)?;
+                let tabled = p.node(id).is_some_and(|n| n.kind.tabled().is_some());
+                let (ask, title) = match tabled {
+                    true => (Ask::Waves(id), "Wavetable for this module"),
+                    false => (Ask::Record(id), "Recording for this module"),
+                };
+                self.ask(ask, title, vec![]);
             }
             Key::Rename => {
                 let id = self.focus.context("Move the focus to a node first")?;
@@ -2516,6 +2533,7 @@ impl Canvas {
                 self.unless_same("Node renamed", p, next)
             }
             (Ask::Record(id), Pick::Clip(track, clip)) => Outcome::Record(id, track, clip),
+            (Ask::Waves(id), pick) => Outcome::Waves(id, pick),
             (Ask::Listen(id), Pick::Track(track)) => Outcome::Listen(id, track),
             (Ask::Listen(id), _) => {
                 let mut next = p.clone();
@@ -3015,6 +3033,21 @@ impl Studio {
                 self.rebuild()?;
                 self.status = format!("Listening to {name}, one block late • Ctrl+Z to undo");
             }
+            Outcome::Waves(node, pick) => {
+                let home = self.patch_home();
+                let goal = Goal::Module(self.now.track, home, node);
+                match pick {
+                    Pick::File => self.waves_browse(goal)?,
+                    Pick::Clip(track, clip) => self.waves_cut(goal, track, clip)?,
+                    Pick::Table(i) => {
+                        let all = self.now.session.waves();
+                        let own = all.get(i).context("The list changed")?;
+                        let own = (*own).clone();
+                        self.waves_put(goal, Some(own))?;
+                    }
+                    _ => self.waves_put(goal, None)?,
+                }
+            }
             Outcome::Record(node, track, clip) => {
                 let t = self
                     .now
@@ -3035,6 +3068,22 @@ impl Studio {
             }
         }
         Ok(())
+    }
+    /// Give a module a table and show it, or take its table away.
+    pub(in crate::studio) fn patch_waves(
+        &mut self,
+        home: Home,
+        node: u16,
+        own: Option<Own>,
+    ) -> Result<()> {
+        if self.tab != Tab::Tools(11) {
+            self.action(Action::Tab(Tab::Tools(11)))?;
+        }
+        self.patch.home = home;
+        let mut next = self.patch_now()?.clone();
+        let n = next.node_mut(node).context("This module is gone")?;
+        n.waves = own;
+        self.patch_do(edit("Wavetable changed", next))
     }
     /// Run an edit of the canvas model against the current patch.
     fn patch_with(&mut self, f: impl FnOnce(&mut Canvas, &Patch) -> Result<Outcome>) -> Result<()> {
@@ -3119,7 +3168,23 @@ impl Studio {
             side: String::new(),
             pick: Pick::Nothing,
         };
-        let rows = if matches!(ask, Ask::Listen(_)) {
+        let rows = if matches!(ask, Ask::Waves(_)) {
+            let mut rows = vec![none("Built-in tables")];
+            let row = |label: String, side: String, pick| Row { label, side, pick };
+            rows.push(row(
+                "Load a file".into(),
+                "Cycles in a row".into(),
+                Pick::File,
+            ));
+            for (i, w) in self.now.session.waves().into_iter().enumerate() {
+                let side = format!("{} cycles", w.cycles());
+                rows.push(row(w.name.clone(), side, Pick::Table(i)));
+            }
+            for (track, clip, name) in self.waves_clips() {
+                rows.push(row(name, "Cut from audio".into(), Pick::Clip(track, clip)));
+            }
+            rows
+        } else if matches!(ask, Ask::Listen(_)) {
             let others = tracks.filter(|(i, _)| *i != self.now.track);
             let row = |(i, t): (usize, &session::Track)| Row {
                 label: t.lane.name.clone(),

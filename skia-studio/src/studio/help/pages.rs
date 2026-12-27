@@ -114,10 +114,16 @@ pub fn of_control(c: &Control) -> Option<&'static str> {
             }
             of_sheet(c.sheet)
         }
+        (Sheet::Instrument, "Instrument", "Oscillator" | "Table" | "Remove table")
+        | (Sheet::Instrument, "From a file" | "From audio", _) => "guide.wavetables",
         (Sheet::Instrument, "Pad" | "Pad strip" | "Level" | "Character", _)
         | (Sheet::Instrument, "Sound", "Tune" | "Decay") => "page.pads",
         (Sheet::Instrument, "Instrument", "First key" | "Soft clip" | "Output") => "page.pads",
-        (Sheet::Instrument, "Instrument", "Page" | "Kind" | "Preset" | "Listen" | "Reset")
+        (
+            Sheet::Instrument,
+            "Instrument",
+            "Page" | "Kind" | "Preset" | "Listen" | "Reset" | "To a patch",
+        )
         | (
             Sheet::Instrument,
             "Factory sounds" | "More sounds" | "Your sounds" | "Even more sounds",

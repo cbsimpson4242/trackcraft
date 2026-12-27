@@ -79,7 +79,7 @@ const KEYS: [roll::Line; 55] = [
     (&["patch.delete"], "Remove nodes or cable"),
     (&["patch.power"], "Bypass nodes, or not"),
     (&["patch.name"], "Name the node"),
-    (&["patch.record"], "Recording of a Sample"),
+    (&["patch.record"], "Recording or wavetable"),
     (&["patch.insert"], "Put a module into a cable"),
     (&["patch.swap"], "Another module, same cables"),
     (&["patch.follow-key"], "Scale from the project's key"),

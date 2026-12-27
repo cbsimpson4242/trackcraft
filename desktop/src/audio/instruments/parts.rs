@@ -91,7 +91,11 @@ const WAVE: &[Param] = &[
     percent("warp", "Warp", 50.),
     choice("table", "Table", crate::audio::modular::TABLES, 0),
     percent("position", "Position", 0.),
+    choice("blend", "Blend", part::BLENDS, 0),
 ];
+/// The type of oscillator that reads tables.
+#[allow(dead_code)] // Classic has no page for it.
+pub const TABLED: f32 = 6.;
 const UNISON: &[Param] = &[
     count("voices", "Lines", LINES, 1),
     Param {
@@ -244,7 +248,7 @@ pub fn shows(p: &super::Patch, id: &str) -> bool {
     match (group, name) {
         ("wave", "width") => matches!(osc, 3 | 4),
         ("wave", "way" | "warp") => osc == 5,
-        ("wave", "table" | "position") => osc == 6,
+        ("wave", "table" | "position" | "blend") => osc == 6,
         ("wave", _) => osc == 4,
         ("filter", "drive") => filter != 0,
         ("tone", "pass") => matches!(filter, 0 | 5),
@@ -330,7 +334,7 @@ impl Set {
         let width = r.share();
         let blend = [r.share(), r.share(), r.share(), r.share()];
         let (way, warp) = (r.raw(), r.share());
-        let (table, position) = (r.raw(), r.share());
+        let (table, position, how) = (r.raw(), r.share(), r.raw());
         let unison = [r.raw(), r.share(), r.share()];
         let mut all = [0.; part::SETTINGS];
         let own: &[f32] = match kind {
@@ -343,7 +347,9 @@ impl Set {
         all[..3].copy_from_slice(&[tune, fine, level]);
         all[4..][..own.len()].copy_from_slice(own);
         all[4 + own.len()..][..3].copy_from_slice(&unison);
-        self.osc = Recipe::new(kind, &all[..7 + own.len()]);
+        // Behind the unison, as it came later.
+        all[7 + own.len()] = how;
+        self.osc = Recipe::new(kind, &all[..8 + own.len()]);
         self.sub = Recipe::new(Module::Sub, &[r.raw(), r.raw() + 1., r.share()]);
         self.noise = Recipe::new(Module::Colour, &[r.raw(), r.share(), 1.]);
         let kind = FILTERS[r.index().min(FILTERS.len() - 1)];
@@ -518,7 +524,7 @@ impl Voice for Sound {
         self.shaper.turn(&set.shaper.recipe);
         self.amp.turn(&set.amp.recipe);
     }
-    fn rush(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]], rush: Rushes) {
+    fn rush(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]], rush: Rushes) {
         let n = out.len();
         let lines = set.lines();
         let mut x: Ins = part::SILENT;
@@ -550,11 +556,21 @@ impl Voice for Sound {
             x[5] = [[self.shape; FRAMES]; 2];
             shaped = 1 << 5;
         }
+        let table = set.osc.kind == Module::Wavetable;
+        if let Some(by) = rush.position[0].filter(|_| table) {
+            for side in &mut x[5] {
+                for (y, by) in side.iter_mut().zip(by) {
+                    *y += by;
+                }
+            }
+            shaped = 1 << 5;
+        }
         let mut sum = [[0.; FRAMES]; 2];
         let state = State {
             cell: &mut self.osc.cell,
             more: &mut self.lines,
             fast: &mut self.fast,
+            table: p.tables[0].as_deref(),
         };
         let on = shaped;
         part::play(&set.osc, state, Span { on, ..span }, &x, &mut sum);
@@ -603,6 +619,7 @@ impl Voice for Sound {
             cell: &mut self.filter.cell,
             more: &mut [],
             fast: &mut self.around,
+            table: None,
         };
         let filter = Span {
             on: 0b11,
@@ -633,6 +650,7 @@ fn alone(cell: &mut Cell) -> State<'_> {
         cell,
         more: &mut [],
         fast: &mut [],
+        table: None,
     }
 }
 impl Sound {

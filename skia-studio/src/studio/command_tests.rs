@@ -672,6 +672,7 @@ fn later(id: &str) -> bool {
             "file.new",
             "control.learn-last",
             "instrument.patch",
+            "audio.waves",
         ]
         .contains(&id)
         || canvas.contains(&id)

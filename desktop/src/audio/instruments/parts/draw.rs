@@ -31,6 +31,7 @@ pub fn cycle(p: &Patch) -> Vec<f32> {
         values[8] = 0.;
     }
     let osc = Recipe::new(osc.kind, &values);
+    let own = p.waves[0].as_ref().and_then(|w| w.table());
     let mut x: Ins = part::SILENT;
     x[0] = [[(super::super::dsp::FS / SIZE as f32 / part::MIDDLE_C).log2(); FRAMES]; 2];
     x[4] = [[1.; FRAMES]; 2];
@@ -44,6 +45,7 @@ pub fn cycle(p: &Patch) -> Vec<f32> {
             cell: &mut cell,
             more: &mut [],
             fast: &mut fast,
+            table: own.as_deref(),
         };
         part::play(&osc, state, span(at, 0, 1), &x, &mut y);
         if at >= SIZE {
@@ -68,6 +70,7 @@ pub fn response(p: &Patch) -> Vec<f32> {
             cell: &mut cell,
             more: &mut [],
             fast: &mut fast,
+            table: None,
         };
         part::play(&set.filter, state, span(at, 1, 1 << set.pass), &x, &mut y);
         for (re, y) in re[at..].iter_mut().zip(y[set.pass * 2]) {

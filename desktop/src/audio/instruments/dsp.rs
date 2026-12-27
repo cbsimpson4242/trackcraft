@@ -102,7 +102,7 @@ pub fn level(share: f32) -> usize {
 }
 
 /// One waveform with fewer harmonics at each level.
-pub struct Mip(Vec<[f32; SIZE + 1]>);
+pub struct Mip(Vec<[f32; SIZE + 1]>, f32);
 impl Mip {
     /// From sine and cosine amplitudes of each harmonic, starting at the first.
     pub fn new(sine: &[f32; SIZE + 1], part: impl Fn(usize) -> (f32, f32)) -> Self {
@@ -124,13 +124,18 @@ impl Mip {
             out[level][..SIZE].copy_from_slice(&sum);
             out[level][SIZE] = sum[0];
         }
-        Self(out)
+        Self(out, 1.)
+    }
+    /// What it was scaled by.
+    pub fn gain(&self) -> f32 {
+        self.1
     }
     pub fn at(&self, level: usize) -> &[f32; SIZE + 1] {
         &self.0[level]
     }
     /// Scale every level by the same amount.
     pub fn scale(&mut self, gain: f32) {
+        self.1 *= gain;
         self.0.iter_mut().flatten().for_each(|x| *x *= gain);
     }
     pub fn peak(&self) -> f32 {

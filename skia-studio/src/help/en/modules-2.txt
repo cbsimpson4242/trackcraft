@@ -912,7 +912,7 @@ Draw a few steps for a rhythm, or one long rise that drops at the end. A gate at
 > Out
 
 # module.TableLfo
-see: module.Lfo, module.Wavetable
+see: guide.wavetables, module.Lfo, module.Wavetable
 A slow wave taken from the wavetables. Move the position and the movement itself changes its shape.
 = Clock
 = Rate
@@ -921,6 +921,7 @@ A slow wave taken from the wavetables. Move the position and the movement itself
 = Range
 = Table
 = Position
+= Blend
 < Reset
 < Rate
 < Position

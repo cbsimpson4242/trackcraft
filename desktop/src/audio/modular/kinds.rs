@@ -213,6 +213,7 @@ const SPREAD: Spec = lin("Spread", 0., 1., 0.6, Percent);
 /// Fixed, the pitch input starts from middle C instead of the played note.
 const KEYS: Spec = choice("Keys", &["Follow", "Fixed"]);
 const WIDTH: Spec = lin("Width", 0.02, 0.98, 0.5, Percent);
+const BLEND: Spec = choice("Blend", super::dsp::BLENDS);
 const POSITION: Spec = lin("Position", 0., 1., 0., Percent);
 const CUTOFF: Spec = log("Cutoff", 20., 20000., 1000., Hz);
 const RESONANCE: Spec = lin("Resonance", 0., 1., 0., Percent);
@@ -486,7 +487,8 @@ kinds! {
             POSITION,
             LINES,
             DETUNE,
-            SPREAD
+            SPREAD,
+            BLEND
         ];
     Swarm "Swarm" Oscillator "Up to nine detuned saws across the stereo field"
         [NOTE_PITCH, ctl("Detune"), LEVEL_IN] [AUDIO]
@@ -507,7 +509,7 @@ kinds! {
         [phase("Phase"), LEVEL_IN, ctl("Width")] [AUDIO] [LEVEL, WIDTH];
     PhaseTable "Phase table" Oscillator "Wavetable read by a phase signal"
         [phase("Phase"), LEVEL_IN, ctl("Position")] [AUDIO]
-        [LEVEL, choice("Table", TABLES), POSITION];
+        [LEVEL, choice("Table", TABLES), POSITION, BLEND];
     Sub "Sub" Oscillator "One to three octaves below the note"
         [NOTE_PITCH, LEVEL_IN] [AUDIO]
         [
@@ -1148,7 +1150,8 @@ kinds! {
             lin("Phase", 0., 1., 0., Percent),
             choice("Range", RANGE),
             choice("Table", TABLES),
-            POSITION
+            POSITION,
+            BLEND
         ];
     DrawnEnv "Drawn env" Envelope "Envelope of up to sixteen points that can hold or loop"
         [NOTE_GATE] [ctl("Out"), gate("End")]
@@ -1918,7 +1921,21 @@ impl Kind {
     /// Settings that every file has. Those behind them came later, and are
     /// only written up to the last one that is not as it was.
     pub fn first_settings(self) -> usize {
-        self.choir().unwrap_or(self.info().params.len())
+        match self {
+            Kind::PhaseTable => 3,
+            Kind::TableLfo => 7,
+            _ => self.choir().unwrap_or(self.info().params.len()),
+        }
+    }
+    /// Whether it plays a wavetable, which can be one of the user's own. Then
+    /// the position of the setting that chooses among the others.
+    pub fn tabled(self) -> Option<usize> {
+        match self {
+            Kind::Wavetable => Some(4),
+            Kind::PhaseTable => Some(1),
+            Kind::TableLfo => Some(5),
+            _ => None,
+        }
     }
     /// Steps start behind the other settings of a sequence.
     pub fn sequence(self) -> bool {
