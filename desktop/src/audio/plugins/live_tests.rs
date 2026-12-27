@@ -593,6 +593,8 @@ fn vst3_plugins_do_all_of_this_as_well() -> Result<()> {
         at += 512;
         assert!(Instant::now() < end);
     }
+    // The mix hears of it first. What it has is known with the news.
+    until(&i, |w| w.contains(&Word::News(News::Latency(500))));
     s.plugin_mut(seat).unwrap().note(i.has());
     assert!(play.replace_graph(&s, false)?);
     out.settle();
