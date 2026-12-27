@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::{super::device_tests::allocations, *};
+use crate::{audio::instruments, session::bank};
+use std::time::Instant;
+
+fn track(seconds: u64, x: impl Fn(u64) -> f32) -> session::Track {
+    let frames = 0..seconds * RATE as u64;
+    let data: Vec<f32> = frames.flat_map(|n| [x(n), -x(n)]).collect();
+    session::Track::whole("Source".into(), bank::keep(&data).unwrap())
+}
+fn session(t: session::Track) -> Session {
+    let mut s = Session {
+        tracks: vec![t],
+        master: 1.,
+        bpm: 120,
+        ..Session::default()
+    };
+    s.tracks[0].lane.volume = 1.;
+    s
+}
+/// Two seconds that do not repeat.
+fn song() -> Session {
+    session(track(3, |n| ((n * n) % 1009) as f32 / 4000.))
+}
+fn steady(level: f32) -> impl FnOnce() -> Result<Show> + Send {
+    move || {
+        Ok(Show {
+            session: session(track(1, |_| level)),
+            from: 0,
+            frames: RATE as u64 / 2,
+        })
+    }
+}
+fn wait(b: &Booth, what: &str, ok: impl Fn(&Phase) -> bool) {
+    let begun = Instant::now();
+    while !ok(&b.phase()) {
+        assert!(
+            begun.elapsed() < Duration::from_secs(20),
+            "never {what}: {:?}",
+            b.phase()
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+const HALL: usize = 480;
+
+#[test]
+fn a_preview_joins_the_output_on_a_beat_and_nothing_else() -> Result<()> {
+    let s = song();
+    let play = |hear: bool| -> Result<Vec<Frame>> {
+        let (mut p, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+        let mut all = vec![];
+        for block in 0..200 {
+            if hear && block == 3 {
+                p.preview.level(0.5);
+                p.preview.hear(steady(0.25), Some(p.clock()));
+                wait(&p.preview, "ready", |x| *x == Phase::Sounding);
+            }
+            out.waits(HALL);
+            all.extend(out.frames(HALL));
+        }
+        if hear {
+            assert_eq!(p.preview.phase(), Phase::Ended);
+            assert!((p.preview.heard() - 0.5).abs() < 0.001);
+        }
+        Ok(all)
+    };
+    let (dry, wet) = (play(false)?, play(true)?);
+    let beat = RATE as usize / 2;
+    assert_eq!(dry[..beat], wet[..beat], "too early");
+    let added = |i: usize| wet[i][0] - dry[i][0];
+    assert!((added(beat) - 0.125).abs() < 1e-3, "{}", added(beat));
+    assert!((added(beat + 9000) - 0.125).abs() < 1e-3);
+    assert_eq!(dry[beat * 2 + 1..], wet[beat * 2 + 1..], "too long");
+    Ok(())
+}
+
+#[test]
+fn a_preview_is_in_no_export_and_leaves_the_session_alone() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let s = song();
+    let quiet = dir.path().join("quiet.wav");
+    export(&s, &quiet)?;
+    let before = serde_json::to_string(&s.tracks[0].lane)?;
+    let (mut p, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+    p.preview.hear(steady(0.5), None);
+    wait(&p.preview, "ready", |x| *x == Phase::Sounding);
+    out.waits(HALL);
+    out.frames(HALL);
+    out.waits(HALL);
+    let loud = out.frames(HALL);
+    assert!(loud.iter().any(|f| f[0] > 0.45), "it sounds");
+    let during = dir.path().join("during.wav");
+    export(&s, &during)?;
+    assert_eq!(std::fs::read(&quiet)?, std::fs::read(&during)?);
+    assert_eq!(before, serde_json::to_string(&s.tracks[0].lane)?);
+    Ok(())
+}
+
+#[test]
+fn previews_replace_each_other_and_cost_the_callback_nothing() -> Result<()> {
+    let (mut booth, mut port) = Booth::pair(RATE);
+    let mut at = 0;
+    let most = std::cell::Cell::new(0);
+    let mut pull = |port: &mut Port, n: usize| {
+        let mut out = vec![[0.; 2]; n];
+        let used = allocations(|| {
+            port.drain(at);
+            for (i, f) in out.iter_mut().enumerate() {
+                *f = port.frame(at + i as u64);
+            }
+        });
+        most.set(used.max(most.get()));
+        at += n as u64;
+        out
+    };
+    assert_eq!(booth.phase(), Phase::Idle);
+    booth.hear(steady(0.5), None);
+    wait(&booth, "ready", |x| *x == Phase::Sounding);
+    assert!((pull(&mut port, 512)[300][0] - 0.5).abs() < 1e-3);
+    booth.hear(steady(-0.5), None);
+    wait(&booth, "ready", |x| *x == Phase::Sounding);
+    // The first falls silent without a click, then the second begins.
+    let mut all = vec![];
+    (0..4).for_each(|_| all.extend(pull(&mut port, 512)));
+    let leap = |w: &[Frame]| (w[1][0] - w[0][0]).abs();
+    assert!(all[..512].windows(2).all(|w| leap(w) < 0.01));
+    assert!((all[1000][0] + 0.5).abs() < 1e-3);
+    booth.stop();
+    assert_eq!(booth.phase(), Phase::Idle);
+    let rest: Vec<_> = (0..4).flat_map(|_| pull(&mut port, 512)).collect();
+    assert!(rest[512..].iter().all(|f| *f == [0.; 2]));
+    assert_eq!(most.get(), 0, "the callback allocated");
+
+    // What cannot be made says so, and one that ends is over.
+    booth.hear(|| bail!("nothing there"), None);
+    wait(&booth, "told", |x| {
+        *x == Phase::Failed("nothing there".into())
+    });
+    booth.hear(steady(0.1), None);
+    wait(&booth, "ready", |x| *x == Phase::Sounding);
+    let begun = Instant::now();
+    while booth.phase() != Phase::Ended {
+        pull(&mut port, 512);
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        thread::sleep(Duration::from_micros(200));
+    }
+    Ok(())
+}
+
+#[test]
+fn notes_are_heard_through_an_instrument_at_any_rate() -> Result<()> {
+    let make = || {
+        let mut seq = session::Sequence::new(120, 4);
+        seq.instrument = session::Instrument::Patch;
+        seq.patch = Some(Box::new(instruments::Patch::new(
+            instruments::Kind::Polysynth,
+        )));
+        seq.notes = vec![session::sequence::Note {
+            tick: 0,
+            key: 60,
+            len: 480,
+            velocity: 100,
+            expression: Default::default(),
+            ops: Default::default(),
+        }];
+        let t = session::sequence::instrument_track("Keys".into(), seq, 0, vec![])?;
+        Ok(Show {
+            session: session(t),
+            from: 0,
+            frames: RATE as u64,
+        })
+    };
+    for rate in [44_100, 96_000] {
+        let (mut booth, mut port) = Booth::pair(rate);
+        booth.hear(make, None);
+        wait(&booth, "ready", |x| *x == Phase::Sounding);
+        let (mut loudest, mut at) = (0f32, 0);
+        while booth.phase() != Phase::Ended {
+            port.drain(at);
+            for i in 0..256 {
+                loudest = loudest.max(port.frame(at + i)[0].abs());
+            }
+            at += 256;
+            thread::sleep(Duration::from_micros(100));
+        }
+        assert!(loudest > 0.02, "{rate}: {loudest}");
+        assert!((booth.heard() - 1.).abs() < 0.01, "{}", booth.heard());
+    }
+    Ok(())
+}
