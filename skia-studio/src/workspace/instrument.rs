@@ -66,6 +66,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
         Page::Wave => 0.62,
         Page::Slices => 0.42,
         Page::Setup => 0.,
+        // Two oscillators have one more card beside the picture.
+        Page::Waves if s.patch.kind == Kind::Wavetable => 0.3,
         Page::Waves => 0.42,
         _ if pictures.is_empty() => 0.,
         _ => 0.26,

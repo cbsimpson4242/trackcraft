@@ -734,12 +734,13 @@ fn settings_of_the_patch_and_macros_have_keys_too() {
     d.keys(&[Key::Move(0, 1), Key::Adjust(1, false)]);
     d.keys(&[Key::Move(0, 1), Key::Adjust(1, false)]);
     d.keys(&[Key::Move(0, 1), Key::Adjust(1, false)]);
-    assert!(d.p.legato && d.said.contains("single voice"), "{}", d.said);
+    let done = |d: &Desk| d.past.last().unwrap().0;
+    assert!(d.p.legato && done(&d).contains("single voice"));
     d.keys(&[Key::Move(0, 1), Key::Adjust(1, false)]);
     let first = d.p.closers().next().map(|n| n.id);
     assert_eq!(
         (d.p.closer(), first.is_some()),
-        (first, d.said.contains("as soon"))
+        (first, done(&d).contains("as soon"))
     );
     d.keys(&[Key::Move(0, 1), Key::Adjust(1, false)]);
     assert_eq!((d.p.detune, d.p.spread), (7., 0.55));

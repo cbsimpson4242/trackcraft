@@ -622,7 +622,7 @@ impl Kind {
             ),
             Kind::Stack => (
                 "Stack position",
-                "Gives each voice of a stacked note a value of its own",
+                "A value of its own for each stacked voice",
                 STACKED,
             ),
             _ => return None,

@@ -23,10 +23,10 @@ pub(in crate::studio) enum Goal {
 }
 /// How a file says where its cycles end.
 const HOLDS: [&str; 5] = [
-    "Best guess",
+    "Guess",
     "Rows of 2048",
     "Rows of 256",
-    "Own row length",
+    "Own length",
     "One cycle",
 ];
 #[derive(Clone, Copy)]
@@ -138,7 +138,8 @@ impl Studio {
             tool(
                 "From a file",
                 "Row length",
-                format!("{} samples", e.row),
+                // Its help says that these are samples. A narrow card has no room.
+                e.row.to_string(),
                 false,
             ),
             tool("From audio", "Clip", clip, false),

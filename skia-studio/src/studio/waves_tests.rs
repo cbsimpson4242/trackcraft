@@ -95,7 +95,7 @@ fn an_oscillator_takes_a_file_from_the_list_or_a_drop() -> Result<()> {
         control(&mut a, "Row length", 1)?;
         assert_eq!(a.midi.inst.waves.row, 576);
         a.midi.inst.waves.row = 600;
-        assert_eq!(value(&a, "File holds"), "Own row length");
+        assert_eq!(value(&a, "File holds"), "Own length");
         a.offer(&odd)?;
         let own = patch(&a).waves[0].as_ref().unwrap();
         assert_eq!((own.cycles(), own.size()), (4, 600));
@@ -240,11 +240,18 @@ fn a_module_takes_a_table_from_its_list() -> Result<()> {
     };
     choose(&mut a, 0, "one")?;
     assert_eq!(own(&a, 0).as_deref(), Some("One"));
+    // Its name stands where the built-in tables are chosen.
+    let text = |a: &Studio| {
+        let p = &a.now.session.tracks[track].lane.modular;
+        crate::studio::patch::knob_text(p.node(0).unwrap(), 4)
+    };
+    assert_eq!(text(&a), "One");
     choose(&mut a, 1, "voice")?;
     assert_eq!(own(&a, 1).as_deref(), Some("Voice"));
     assert!(a.status.contains("Cut at A3"), "{}", a.status);
     choose(&mut a, 0, "built-in")?;
     assert_eq!(own(&a, 0), None);
+    assert_ne!(text(&a), "One");
     // From a file, and back to the canvas.
     choose(&mut a, 0, "load a file")?;
     assert!(a.panel.browser.is_some() && !a.patch_ready());
@@ -274,10 +281,16 @@ fn the_scanning_modulator_takes_a_table() -> Result<()> {
         let m = a.sway_chosen().unwrap();
         m.waves.as_ref().map(|w| w.name.clone())
     };
+    // The picture shows what it reads.
+    let picture = |a: &Studio| sway::forecast(a.sway_chosen().unwrap(), 64).unwrap();
+    let before = picture(&a);
     press(&mut a, "Own table", 1)?;
     assert_eq!(own(&a).as_deref(), Some("One"));
+    let now = picture(&a);
+    assert!(now.iter().all(|x| x.is_finite()) && now != before);
     press(&mut a, "Own table", 1)?;
     assert_eq!(own(&a), None);
+    assert_eq!(picture(&a), before);
     press(&mut a, "Load table", 1)?;
     a.drop_file(&cycles(dir.path(), "Two.wav", 4, 256)?)?;
     assert!(a.tab == Tab::Tools(sway::PAGE));

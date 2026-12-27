@@ -215,7 +215,18 @@ fn every_setting_of_every_drum_voice_moves_for_each_note_by_itself() -> Result<(
 #[test]
 fn single_frames_lead_where_ticks_do() -> Result<()> {
     const STILL: f32 = 0.5;
-    for (n, (name, p, key)) in players().into_iter().enumerate() {
+    // The two synths that read tables move their places in them as well.
+    let tables = [
+        (I::Wavetable, vec![("osc1.position", 20.)]),
+        (I::Parts, vec![("osc.type", 6.), ("wave.position", 20.)]),
+    ];
+    let tables = tables.map(|(kind, set)| {
+        let p = Patch::new(kind)
+            .with(&set)
+            .with(&[("filter.cutoff", 8_000.)]);
+        (format!("{kind:?}"), p, 45)
+    });
+    for (n, (name, p, key)) in players().into_iter().chain(tables).enumerate() {
         if cfg!(debug_assertions) && n % 11 != 2 {
             continue;
         }
@@ -229,6 +240,11 @@ fn single_frames_lead_where_ticks_do() -> Result<()> {
         ];
         if kind != I::Drums {
             targets.push((setting(kind, "filter.cutoff"), -0.3));
+        }
+        match kind {
+            I::Wavetable => targets.push((setting(kind, "osc1.position"), 0.6)),
+            I::Parts => targets.push((setting(kind, "wave.position"), 0.6)),
+            _ => {}
         }
         for (to, by) in targets {
             assert!(rush::reach(Some(&s.tracks[0].lane), &to).is_some());

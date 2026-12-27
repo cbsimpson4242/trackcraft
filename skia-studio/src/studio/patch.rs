@@ -2627,6 +2627,9 @@ pub fn knob_text(n: &Node, i: usize) -> String {
     if given(n, i) {
         return "Project".into();
     }
+    if let Some(own) = n.waves.as_ref().filter(|_| n.kind.tabled() == Some(i)) {
+        return own.name.chars().take(15).collect();
+    }
     if n.kind == Kind::Sidechain && i == 0 {
         return if n.params[0] == 0. {
             "None".into()
