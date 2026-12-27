@@ -3,7 +3,7 @@ order: 90
 
 # tour.welcome
 title: Welcome to TrackCraft
-A short tour shows where things are, in eleven steps. Do what the card says, or go on with <help.tour-next>. Nothing in your project changes unless you do it yourself.
+A short tour shows where things are, in twelve steps. Do what the card says, or go on with <help.tour-next>. Nothing in your project changes unless you do it yourself.
 You can leave at any time and start again from the Help page.
 
 # tour.transport
@@ -29,6 +29,11 @@ These are the keys from low to high, with time to the right. Drag on the grid to
 title: Add a device
 Devices change the sound of a track. Click “Add or remove” to add one; “Family” and “Type” choose what it is.
 The Devices tab shows all devices of the track with their graphs.
+
+# tour.browser
+title: Find sounds
+The browser at the right has every device, preset and sample. Type part of a name, choose a result with the arrows and press <browse.use> to add it.
+<file.library> opens and closes it. While it has the keys, letters go to the search; <browse.close> gives them back.
 
 # tour.launcher
 title: Clip launcher

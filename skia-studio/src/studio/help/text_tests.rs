@@ -634,6 +634,9 @@ fn drawn() -> String {
         include_str!("../launch.rs"),
         include_str!("../help.rs"),
         include_str!("../wires.rs"),
+        include_str!("../browser/keep.rs"),
+        include_str!("../../workspace/browser.rs"),
+        include_str!("../../../../desktop/src/session/library/query.rs"),
         include_str!("../roll/desk.rs"),
         include_str!("../../../../desktop/src/session/notefx.rs"),
     ]

@@ -21,7 +21,7 @@ fn open(dir: &Path) -> Result<Studio> {
     begin(&mut a, dir);
     Ok(a)
 }
-fn begin(a: &mut Studio, dir: &Path) {
+pub(in crate::studio) fn begin(a: &mut Studio, dir: &Path) {
     a.open_browser(
         Some(dir.join("config")),
         Some(dir.join("data")),
@@ -52,7 +52,7 @@ fn until(a: &mut Studio, what: &str, ok: impl Fn(&Studio) -> bool) -> Result<()>
     }
 }
 /// The last question is answered and everything asked for has been done.
-fn settle(a: &mut Studio) -> Result<()> {
+pub(in crate::studio) fn settle(a: &mut Studio) -> Result<()> {
     until(a, "at rest", |a| {
         let b = &a.browser;
         let here = b.library.as_ref().is_none_or(|l| !l.catalogue().busy);
@@ -62,7 +62,7 @@ fn settle(a: &mut Studio) -> Result<()> {
     })
 }
 /// Find something by typing, as the first result.
-fn search(a: &mut Studio, text: &str) -> Result<()> {
+pub(in crate::studio) fn search(a: &mut Studio, text: &str) -> Result<()> {
     key(a, "Ctrl+Backspace")?;
     a.type_text(text)?;
     settle(a)
@@ -1122,6 +1122,215 @@ fn every_way_to_save_writes_a_preset() -> Result<()> {
                 e.path()
             );
         }
+    }
+    Ok(())
+}
+
+/// The help beside the panel, or over the window: one of them has the keys.
+#[test]
+fn the_help_and_the_browser_share_the_keyboard() -> Result<()> {
+    use commands::Context::{Browser, Global, Help};
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    let field = Action::Library(Part::Field);
+    let help = |a: &Studio| {
+        let p = a.desk.help.panel.as_ref().expect("no help");
+        p.reader.place.topic.clone()
+    };
+    let hears = |a: &Studio, k: &str| {
+        let i = a.resolve(keymap::Chord::parse(k).unwrap());
+        i.map(|i| commands::registry().list[i].id.to_string())
+    };
+    key(&mut a, "Ctrl+B")?;
+    settle(&mut a)?;
+    assert_eq!(a.layers(), [Browser, Global]);
+    assert_eq!(hears(&a, "Alt+F").as_deref(), Some("browse.favorite"));
+    // The help tells about it and takes the keys, and both can be seen.
+    key(&mut a, "Shift+F1")?;
+    assert_eq!(help(&a), "page.browser");
+    assert_eq!(a.layers(), [Help, Global]);
+    assert!(!a.browser_keyed());
+    for size in SIZES {
+        look(&mut a, size);
+        let p = find(&a, Action::Help(crate::studio::help::Part::Panel));
+        let b = find(&a, Action::Library(Part::Panel));
+        assert!(p.x >= 0. && p.x + p.w <= b.x + 0.1, "{p:?} over {b:?}");
+    }
+    let before = a.browser.filter.clone();
+    for k in ["Alt+Left", "Alt+Right", "Alt+Home", "Alt+Enter", "Down"] {
+        let id = hears(&a, k).with_context(|| k.to_string())?;
+        assert!(!id.starts_with("browse."), "{k} is {id}");
+    }
+    assert_eq!(a.browser.filter, before);
+    // Esc closes the one with the keys, and the other has them again.
+    a.help_open(help::Place::topic("page.browser"));
+    key(&mut a, "Esc")?;
+    assert!(a.desk.help.panel.is_none());
+    assert_eq!(a.browser.shown, Some(Place::Panel));
+    assert_eq!(a.layers(), [Browser, Global]);
+    // A click on the browser, or its own key, takes the keys from the help.
+    for way in [true, false] {
+        a.help_open(help::Place::topic("page.browser"));
+        assert_eq!(a.layers(), [Help, Global]);
+        see(&mut a);
+        match way {
+            true => click(&mut a, field)?,
+            false => key(&mut a, "Ctrl+B")?,
+        }
+        assert!(a.desk.help.panel.is_some());
+        assert_eq!(a.browser.shown, Some(Place::Panel));
+        assert_eq!(a.layers(), [Browser, Global]);
+        a.type_text("echo")?;
+        assert_eq!(a.browser.filter.text, "echo");
+        key(&mut a, "Ctrl+Backspace")?;
+        a.desk.help.panel = None;
+    }
+    key(&mut a, "Ctrl+B")?;
+    assert_eq!(a.browser.shown, None);
+
+    // Over the window the help is all there is besides.
+    key(&mut a, "Ctrl+Shift+W")?;
+    settle(&mut a)?;
+    assert_eq!(a.layers(), [Browser]);
+    assert_eq!(hears(&a, "Ctrl+S"), None);
+    assert_eq!(hears(&a, "Ctrl+Alt+Q").as_deref(), Some("help.keys"));
+    key(&mut a, "Shift+F1")?;
+    assert_eq!(help(&a), "panel.browser-window");
+    assert_eq!(a.layers(), [Help]);
+    assert_eq!((hears(&a, "Space"), hears(&a, "Ctrl+Z")), (None, None));
+    for size in SIZES {
+        look(&mut a, size);
+        let p = find(&a, Action::Help(crate::studio::help::Part::Panel));
+        let f = find(&a, field);
+        assert!(f.x + f.w <= p.x + 0.1 || p.x + p.w <= f.x + 0.1, "{size:?}");
+    }
+    key(&mut a, "Esc")?;
+    assert_eq!(a.browser.shown, Some(Place::Popup));
+    assert_eq!(a.layers(), [Browser]);
+    key(&mut a, "Esc")?;
+    assert_eq!(a.browser.shown, None);
+    Ok(())
+}
+/// A field takes letters before the piano on the computer keyboard does.
+#[test]
+fn letters_are_text_for_the_browser_while_the_piano_is_on() -> Result<()> {
+    use sdl2::keyboard::Scancode as S;
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    let struck = [S::A, S::Semicolon, S::Apostrophe];
+    let play = |a: &mut Studio| {
+        struck.map(|c| {
+            let took = a.piano_key(Some(c), true, false, false);
+            a.piano_key(Some(c), false, false, false);
+            took
+        })
+    };
+    a.piano_toggle()?;
+    assert_eq!(play(&mut a), [true; 3]);
+    for open in [Studio::browser_panel, Studio::browser_popup] {
+        open(&mut a)?;
+        settle(&mut a)?;
+        assert!(a.typing());
+        assert_eq!(play(&mut a), [false; 3]);
+        a.type_text("a;'")?;
+        assert_eq!(a.browser.filter.text, "a;'");
+        // Esc is the browser's as well, and the piano stays on.
+        assert!(!a.piano_key(Some(S::Escape), true, false, false));
+        key(&mut a, "Esc")?;
+        assert_eq!(play(&mut a), [true; 3], "the keys are back");
+    }
+    // The panel is still there. Its field takes letters after a click.
+    a.browser_panel()?;
+    see(&mut a);
+    key(&mut a, "Esc")?;
+    assert_eq!(a.browser.shown, Some(Place::Panel));
+    assert_eq!(play(&mut a), [true; 3]);
+    click(&mut a, Action::Library(Part::Field))?;
+    assert_eq!(play(&mut a), [false; 3]);
+    // A form of the browser is a field too.
+    device(&mut a, REVERB)?;
+    a.device_save(false)?;
+    assert_eq!(play(&mut a), [false; 3]);
+    key(&mut a, "Esc")?;
+    // Beside the panel the help leaves the letters to the piano. Over the
+    // window nothing is played.
+    a.help_open(help::Place::topic("page.browser"));
+    assert_eq!(play(&mut a), [true; 3]);
+    a.browser_popup()?;
+    a.help_open(help::Place::topic("page.browser"));
+    assert_eq!(play(&mut a), [false; 3]);
+    Ok(())
+}
+/// Every part of it leads to a text, and "Show me" finds the way back.
+#[test]
+fn the_help_knows_every_part_of_the_browser() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    device(&mut a, REVERB)?;
+    let mut seen = BTreeSet::new();
+    let mut look_at = |a: &mut Studio, want: &str| -> Result<()> {
+        settle(a)?;
+        see(a);
+        for h in a.hits.clone() {
+            if let Action::Library(_) = h.action {
+                let place = a.help_of(h.action);
+                let known = help::article::english().topic(&place.topic);
+                assert!(known.is_some(), "{:?}: {place:?}", h.action);
+                seen.insert(place.topic);
+            }
+        }
+        key(a, "Shift+F1")?;
+        let p = a.desk.help.panel.take().context("no help")?;
+        assert_eq!(p.reader.place.topic, want);
+        Ok(())
+    };
+    a.browser_panel()?;
+    look_at(&mut a, "page.browser")?;
+    key(&mut a, "Tab")?;
+    look_at(&mut a, "panel.browser-filters")?;
+    a.browser_close()?;
+    a.browser_popup()?;
+    look_at(&mut a, "panel.browser-window")?;
+    a.browser_close()?;
+    a.browser_replace()?;
+    look_at(&mut a, "page.presets")?;
+    a.browser_close()?;
+    a.device_save(false)?;
+    look_at(&mut a, "panel.preset-form")?;
+    key(&mut a, "Esc")?;
+    println!("{seen:?}");
+    assert!(seen.contains("page.previews") && seen.contains("page.collections"));
+
+    for (topic, place) in [
+        ("page.browser", Some(Place::Panel)),
+        ("panel.browser-window", Some(Place::Popup)),
+        ("page.presets", Some(Place::Popup)),
+        ("page.previews", Some(Place::Panel)),
+    ] {
+        for twice in 0..2 {
+            a.help_open(help::Place::topic(topic));
+            key(&mut a, "Ctrl+Enter").with_context(|| topic.to_string())?;
+            assert_eq!(a.browser.shown, place, "{topic} {twice}");
+        }
+    }
+    a.browser_close()?;
+    // A note tells about a button, but not about results or the window itself.
+    a.desk.help.live = true;
+    a.browser_panel()?;
+    settle(&mut a)?;
+    for (part, told) in [
+        (Part::Do(Key::Auto), true),
+        (Part::Row(1), false),
+        (Part::Field, false),
+    ] {
+        see(&mut a);
+        let (x, y) = middle(find(&a, Action::Library(part)));
+        a.motion(x, y);
+        see(&mut a);
+        a.hint_wait_over();
+        see(&mut a);
+        let shown = a.desk.help.hint.shown == Some(Action::Library(part));
+        assert_eq!(shown, told, "{part:?}");
     }
     Ok(())
 }

@@ -13,7 +13,7 @@ The bar under the row of projects. It starts, stops and records, and shows the p
 
 # page.tabs
 title: Open projects
-see: page.project, page.files, page.library
+see: page.project, page.files, page.browser
 Every open project has a tab at the top of the window. One of them is on show and plays; the others keep their undo history, selection and view, but use no processor time.
 Click a tab to show its project, drag it to another place, or right-click it to close it. A project with unsaved changes asks before it closes. Shortcuts, copied clips and tracks, controllers and the library belong to the program, so you can copy in one project and paste in another.
 Up to 16 projects can be open. If the program ended without being closed, the next start offers the recovery copies of unsaved work.
@@ -21,7 +21,7 @@ Up to 16 projects can be open. If the program ended without being closed, the ne
 
 # page.files
 title: File list
-see: page.library, page.session, page.exchange
+see: page.browser, page.session, page.exchange
 Folders and files of the computer, shown in place of the Session page. Use it to open a project, to import audio or MIDI, or to choose a file that a device or a dialog has asked for.
 Click a folder to go into it, and a file to load it. A project opens in a tab of its own. Audio and MIDI files become new tracks. Move between the entries with <focus.next> and <focus.previous>, and take one with <focus.raise>. Files can also be dropped on the window from another program.
 ! file.browse
@@ -68,7 +68,7 @@ see: page.audio, page.audio-connectors, page.mixer, page.export
 Where you hear the mix: two pairs of speakers and headphones, each on outputs of their own. All of this comes behind the master, so an export, stems and a recording of the master stay the same whatever you do here.
 Switch a place on with “Heard” and choose its outputs with “Plays on”. Each has a level, “Dim” and “Mono”. Dim makes it quieter by the amount under “Dim by”, for example while somebody speaks. Mono plays both sides together, which shows what would get lost on a single speaker.
 <audio.dim> and <audio.mono> work on both pairs of speakers and leave the headphones alone. <audio.second> switches the second speakers and <audio.phones> the headphones. At first only the main speakers are heard.
-- “Preview on” gives the notes that you play yourself outputs of their own. Otherwise they are heard with the master.
+- “Preview on” says where you hear what is not part of the mix: the notes that you play yourself, and [page.previews|what the browser lets you hear]. Choose the outputs of a pair of speakers or of the headphones, and the level, “Dim” and “Mono” of that place count for it. Otherwise it is heard with the master.
 - “Missing outputs” says what becomes of tracks whose own output is not there: they are heard with the master, or they stay silent.
 ! go.audio-monitors audio.dim audio.mono audio.main audio.second audio.phones
 
@@ -124,16 +124,16 @@ Undo reaches back up to 1000 steps, and the history lists them with their names.
 
 # page.settings
 title: Settings page
-see: panel.shortcuts, panel.piano, page.audio, guide.help, page.project
+see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help, page.project
 How the program looks, saves and behaves. These settings belong to the program and not to a project; they are the same in every tab and are kept when the program ends.
 The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the window. The high contrast theme has the clearest lines and text.
-Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual and the tour.
+Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual, the shortcuts and the tour. Under Library is what concerns the [page.settings-library|browser].
 Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file.
 ! go.settings view.theme
 
 # page.exchange
 title: Import and export page
-see: page.export, page.files, page.library
+see: page.export, page.files, page.browser
 How imported files become tracks, and how the project gets into other programs.
 DAWproject is an open format that keeps tracks, clips, notes, levels and automation. The project folder holds the audio files and a readable description. Neither can carry everything, so “Results” lists what was kept, changed and left out. Read it before you delete the original.
 - Imports run in the background. A file that cannot be read says why, and the others go on.
@@ -143,12 +143,12 @@ DAWproject is an open format that keeps tracks, clips, notes, levels and automat
 ! file.exchange file.export-dawproject file.export-folder file.export-midi file.export-clips file.export-parts file.results file.cancel-exchange
 
 # page.library
-title: Library
-see: page.files, page.exchange, page.sampler
-Samples, MIDI files and projects from folders that you choose, with a search over their names. The files stay where they are; the library only remembers them.
-Add a folder, then type into the search field. Choose a file and press “Preview” to hear up to 30 seconds of it. The preview of a project leaves its plug-ins out. “Load” opens a project in a tab, and adds anything else as a track. Mark files that you use often as favorites.
-The library lists up to 50,000 files from up to 32 folders.
-! file.library library.close
+title: File library
+see: page.browser, page.files, page.exchange, page.sampler
+A plain list of samples, MIDI files and projects from folders that you choose, with a search over their names. It is reached through the [panel.palette|palette] only. For everyday work use the [page.browser|browser], which finds all of this and presets and devices as well.
+Add a folder, then type into the search field. Choose a file and press “Preview” to hear up to 30 seconds of it. The preview of a project leaves its plug-ins out. “Load” opens a project in a tab, and adds anything else as a track.
+The list takes up to 50,000 files from up to 32 folders. The folders and favorites that it had are in the browser, too.
+! library.close
 
 # page.time
 title: Time page

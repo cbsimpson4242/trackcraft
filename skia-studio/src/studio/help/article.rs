@@ -26,6 +26,7 @@ const FILES: &[(&str, &str)] = &[
     ("words", include_str!("../../help/en/words.txt")),
     ("start", include_str!("../../help/en/start.txt")),
     ("pages", include_str!("../../help/en/pages.txt")),
+    ("browser", include_str!("../../help/en/browser.txt")),
     ("editors", include_str!("../../help/en/editors.txt")),
     ("sound", include_str!("../../help/en/sound.txt")),
     ("instruments", include_str!("../../help/en/instruments.txt")),

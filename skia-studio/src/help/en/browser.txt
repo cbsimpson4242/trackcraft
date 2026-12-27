@@ -1,0 +1,97 @@
+area: Sounds and presets
+order: 15
+
+# page.browser
+title: Browser
+see: guide.sounds, panel.browser-filters, page.previews, page.presets, page.collections, panel.browser-window, page.settings-library
+One list of everything that can be put into a project: devices as they come, presets, samples, MIDI files, projects and plug-ins. <file.library> opens it as a panel at the right of the arrangement. The same key closes it, or gives it the keys back if something else has them.
+Type to search. Every word has to be somewhere in the name, the tags, the creator or the comment of a result, in any order. The arrows go through the results, and the lower part of the panel tells more about the chosen one.
+## Use a result
+<browse.use> puts it where it belongs. A device or an effect goes on the selected track, or on the bus whose page is open. An instrument takes the place of the one that is there; if the track holds audio, it gets a track of its own. Samples, clips and drum patterns go to the playhead, or into the chosen slot of the clip launcher. A project opens in a tab, and a MIDI file becomes new tracks. <browse.use-new> always makes a new track.
+With the pointer, double-click a result, or drag it to a track, a slot, a device, a drum pad or the empty space below the tracks. A frame shows where it will go. Undo takes it back in one step.
+## Keys and letters
+While the browser has the keys, letters belong to the search, also when the computer keyboard plays notes. <browse.close> gives the keys back to the project and leaves the panel open. If the help is open beside it, whichever you went to last has the keys.
+! file.library browse.use browse.use-new browse.close browse.swap
+! browse.up browse.down browse.page-up browse.page-down browse.first browse.last
+! browse.erase browse.wipe browse.sort browse.sort-back
+
+# panel.browser-window
+title: Browser as a window
+see: page.browser, page.presets, panel.browser-filters
+The browser over the whole program, with more room: all columns of filters at once, and everything that is known about the chosen result beside the list. It closes by itself when a result is used, and <browse.close> cancels it.
+<browser.popup> opens it to add something. <browse.swap> changes between the window and the panel and keeps the search. While the window is open nothing behind it can be used, except the help. It cannot be opened during a recording or a performance in the clip launcher, because you could not stop them from there.
+! browser.popup
+
+# panel.browser-filters
+title: Filters of the browser
+see: page.browser, page.collections, panel.preset-form
+Ten columns that narrow the list: Collection, Kind, Category, Tag, Creator, Device, Key, Tempo, Rating and Place. The number behind a value says how many results it would leave.
+<browse.side> goes from the results to the columns and back, and <browse.left> and <browse.right> go from one column to the next. <browse.use> chooses the marked value, and chooses it again to let go of it. In the panel one column at a time takes the place of the results; the window shows them all.
+- Of several values in one column, one is enough: Bass and Pad shows both.
+- Tags are different. A result needs all the tags that you choose.
+- A rating shows results with at least that many stars.
+- Place tells your own library from other folders, the factory and what plug-ins offer.
+<browse.wipe> clears the search and all filters.
+! browse.side browse.side-back browse.left browse.right
+
+# page.previews
+title: Hearing a result first
+see: page.browser, page.presets, page.audio-monitors, page.settings-library
+<browse.hear> plays the chosen result, and the same key stops it. With “Hear while choosing” on, every result plays as soon as you stay on it. The project is not changed by it.
+A sample or a clip is played as it is. A device is heard with the clip of the selected track that is nearest to the playhead, or with a few notes if there is none. A preview lasts a minute at most. While the song plays, it begins on the next beat.
+“Samples in tempo” stretches loops to the tempo of the song, for the preview and for use. Loops have a tempo in their description and are whole beats long; anything else stays as it is.
+## Where it is heard
+Previews are not part of the mix. They are heard on the outputs that “Preview on” names on the [page.audio-monitors|monitors page], with the level, “Dim” and “Mono” that are set for the speakers or headphones there. They never get into an export, a stem or a recording of the master. During a [page.audio-hardware|real-time pass] there are no previews, as the hardware could hear them.
+<browse.louder> and <browse.quieter> set a level of their own for previews.
+! browse.hear browse.auto browse.fit browse.louder browse.quieter
+
+# page.presets
+title: Trying other presets
+see: page.browser, page.previews, panel.preset-form, guide.presets
+Finds another sound for a device that is there already. Open the page of the device and press <preset.replace>. The window of the browser opens with only what can take the place of this device.
+Every result that you stay on is put in its place at once, so you hear it in the song. <browse.use> keeps it, and <browse.close> puts the old device back as it was. Undo takes the change back in one step. For a single drum, “Try other sounds on this pad” does the same.
+<preset.next> and <preset.previous> load one preset after the other without opening anything. The line at the bottom says which one it is, and of how many.
+“Keep mappings” decides what happens to curves, controllers and modulators that move the old device. On, they go on with the new one wherever it has a setting of the same name. Off, they go with the old one.
+! preset.replace preset.replace-pad preset.next preset.previous browse.keep
+
+# panel.preset-form
+title: Saving and describing presets
+see: guide.presets, page.collections, panel.browser-filters, page.settings-library
+The form for a new preset, and for the description of one that is there. <preset.save> saves the device in focus. Other actions save the chosen drum pad, all devices of a channel in order, a whole track without its clips, a clip, the notes of a drum clip, or the shape of a curve.
+Only the name is needed. Category, tags, key and tempo are what the filters of the browser look for. Tags are words with commas between them. Where there are arrows beside a field, Left and Right go through what is on offer, and you can type something else as well.
+<browse.side> goes to the next field, <browse.use> confirms and <browse.close> cancels. If there is a preset with this name already, the form says so, and only the second <browse.use> replaces it.
+<browse.describe> opens the same form for a result in the browser. With several results [page.collections|marked], only the fields that you change are changed, and tags are added to each; a minus in front of a tag takes it away. A sample keeps its file as it is, and the library remembers the description.
+<browse.delete> deletes a preset of your own from disk. It asks once, and the same key again does it.
+! preset.save preset.save-* browse.describe browse.delete
+
+# page.collections
+title: Favorites and collections
+see: page.browser, panel.browser-filters, panel.preset-form
+Ways to keep results together without moving a file. All of them are in the first column of the filters.
+The star at the end of a result, or <browse.favorite>, makes it a favorite. “Recently used” fills itself with whatever you have used.
+A collection holds what you put into it. Choose a result, or mark several with <browse.mark>, and press <browse.collect>. Choose a collection in the form or type a new name. If all of them are in it already, they are taken out. A right click marks a result as well.
+A search can be a collection, too. Set the search and the filters, then press <browse.search> and give it a name. Such a collection always shows what the search finds now, also presets that you save later.
+With one of your collections marked in its column, <browse.describe> gives it another name and <browse.delete> deletes it. The results in it stay where they are.
+! browse.mark browse.favorite browse.collect browse.search
+
+# page.settings-library
+title: Library settings
+see: page.settings, page.browser, page.previews, guide.presets
+The part of the settings page that is about the browser: where your presets are kept, which other folders it looks through, and how results are heard.
+“Library folder” is the place for presets that you save. Copy this folder to take them to another computer. A right click on it goes back to the usual place. “Other folders” adds a folder with samples or presets; its files are read where they are and never changed or moved. “Remove folder” takes away the one that was added last.
+“Creator” is written into every preset that you save, so leave it empty if you do not want to be named.
+Presets in the numbered slots of earlier versions are taken into the library once, at the first start. The old files stay where they are.
+
+# guide.presets
+title: What a preset holds
+see: guide.sounds, panel.preset-form, page.presets, panel.track-ports
+A preset is one file that holds everything it needs: all settings, the modulators that belong to it, and its samples. It works in any project and on any computer. A project that uses a preset has its own copy, so you can change or delete the preset later.
+- The devices of a channel keep their order, and splits keep what is inside of them.
+- A track is saved with its mixer settings, sends and color, but without clips. Sends find buses of the same name.
+- Plug-ins are not in the file, only their settings. If a plug-in is missing, the browser says so. One that is not approved yet stays off until you approve it.
+## Audio and MIDI ports
+Channels and devices are different on every computer, so a preset never stores their numbers or names. It stores only names that you gave to ports yourself on the [page.audio-connectors|connectors page]. When it is loaded, a port with the same name is chosen. If there is none, the line at the bottom says what was left out, and you choose a port as on a new device: a track plays to the master and records from the first pair of inputs, and a [device.HardwareFx|hardware effect] has no ports.
+MIDI ports have no names of yours, so they are always chosen again.
+## Defaults
+“Save as default” makes new devices of a kind begin like the one in focus. “Forget default” goes back to the settings of the factory. A project that is there already is not changed by either.
+! preset.default preset.default-forget

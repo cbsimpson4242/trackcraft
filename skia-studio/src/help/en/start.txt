@@ -50,7 +50,7 @@ Rest the pointer on a control for a moment, and a note with its name, value and 
 
 # guide.first-song
 title: A first song
-see: page.piano, page.instruments, page.launcher, page.recording, page.export
+see: guide.sounds, page.piano, page.instruments, page.launcher, page.recording, page.export
 This is one way from an empty project to a file. The order is up to you, and every step can be undone.
 - Start a project with <file.new>. It opens in a tab of its own.
 - Open the MIDI page with <go.midi> and choose “New sequence”. This adds a track with an empty sequence and an instrument.
@@ -59,6 +59,23 @@ This is one way from an empty project to a file. The order is up to you, and eve
 - Add an effect with <go.sound> and “Add or remove” under Chain.
 - Balance the tracks in the mixer with <view.mix>, then go back with <view.arrange>.
 - Save with <file.save>, and write an audio file with <file.export>.
+
+# guide.sounds
+title: Finding and keeping sounds
+see: page.browser, page.previews, page.presets, panel.preset-form, page.collections, guide.presets
+From a search to a sound of your own that you find again. It takes a few minutes and works in an empty project as well.
+## Search
+Open the [page.browser|browser] with <file.library> and type what you look for, such as bass. Every letter narrows the list. For more, go to the [panel.browser-filters|filters] with <browse.side>: choose Instrument under Kind, for example, and come back with the same key. <browse.wipe> starts over.
+## Hear a result
+Go through the list with the arrows and press <browse.hear> to [page.previews|hear] the chosen one. If you want to hear all of them as you go, turn on “Hear while choosing” with <browse.auto>.
+## Use it
+Press <browse.use>. The sound is on the selected track, or on a new one with <browse.use-new>. <browse.close> gives the keys back to the project. Then change the sound on its page until you like it. To compare it with others in the song, press <preset.replace> there.
+## Save it with tags
+Press <preset.save> while the page of the device is open. Type a name, go on to Tags with <browse.side>, and type two or three words such as warm, slow. <browse.use> saves it. In the browser it is under My library in the column Place.
+## Make a collection
+Go back to the browser and find your preset by one of its tags. <browse.collect> asks for a [page.collections|collection]: type Evening song, for example, and confirm. Do the same with other sounds for this song. The collection is in the first column of the filters from now on.
+## Set a default
+If you change the same setting every time you add a certain device, set it once and choose “Save as default” in the [panel.palette|palette] while its page is open. New devices of this kind begin that way. [guide.presets|What a preset holds] tells more about it.
 
 # guide.audio-hardware
 title: Connecting audio hardware
