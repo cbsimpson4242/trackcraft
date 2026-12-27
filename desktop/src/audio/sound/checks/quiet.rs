@@ -8,7 +8,7 @@ use super::*;
 fn no_device_allocates_while_it_runs() {
     let mut dice = Dice::new(4711);
     let x = noise(24000);
-    for kind in added() {
+    for kind in deeper().chain(added()) {
         for round in 0..3 {
             let m = if round == 0 {
                 with(kind, &[])
@@ -63,4 +63,39 @@ fn sixty_four_devices_run_in_real_time() {
     let took = busy() - start;
     measure!("64 devices take {:.1}% of one core", took * 100.);
     assert!(cfg!(debug_assertions) || took < 0.7, "{took}");
+}
+
+/// Processor time of devices that use what they got after their first build,
+/// all of it at once.
+#[test]
+fn what_devices_got_later_stays_within_a_budget() {
+    let x = noise(48000);
+    let mut slow = vec![];
+    for kind in Kind::ALL {
+        let first = kind.first();
+        if first == kind.specs().len() {
+            continue;
+        }
+        let mut m = with(kind, &[]);
+        for (v, s) in m.params.iter_mut().zip(kind.specs()).skip(first) {
+            *v = s.land(0.7);
+        }
+        let mut rack = Rack::new(&patch(vec![m]), 120).unwrap();
+        let best = (0..3)
+            .map(|round| {
+                let mut y = x.clone();
+                let start = busy();
+                for (i, b) in y.chunks_mut(512).enumerate() {
+                    rack.process(b, (round * 48000 + i * 256) as u64);
+                }
+                busy() - start
+            })
+            .fold(f64::MAX, f64::min);
+        let name = kind.name();
+        measure!("deeper {name:9} {:5.2}% of one core", best * 100.);
+        if !cfg!(debug_assertions) && best > 0.12 {
+            slow.push((kind, best));
+        }
+    }
+    assert!(slow.is_empty(), "{slow:?}");
 }

@@ -21,6 +21,7 @@ mod place;
 mod quiet;
 mod space;
 mod spectral;
+mod stored;
 mod swirl;
 mod tools;
 

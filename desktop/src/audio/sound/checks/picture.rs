@@ -288,3 +288,41 @@ fn every_device_has_a_picture_and_sound_handles() {
         }
     }
 }
+
+/// A setting that is drawn as one without effect has none, however the others
+/// stand.
+#[test]
+fn settings_that_are_drawn_as_idle_change_nothing() {
+    let mut dice = Dice::new(99);
+    let x = noise(6000);
+    let (mut bad, mut tried) = (std::collections::BTreeSet::new(), 0);
+    // The bank keeps its own pitches until somebody plays, and nobody does.
+    let all = deeper().chain(added()).filter(|k| *k != Kind::Resonator);
+    for kind in all {
+        for _ in 0..12 {
+            let m = random(kind, &mut dice);
+            let idle: Vec<_> = (0..m.params.len())
+                .filter(|n| picture::idle(&m, *n))
+                .collect();
+            if idle.is_empty() {
+                continue;
+            }
+            let before = render(&patch(vec![m.clone()]), &x);
+            for n in idle {
+                let mut other = m.clone();
+                let spec = &kind.specs()[n];
+                other.params[n] = spec.land(dice.roll().abs());
+                tried += 1;
+                let after = render(&patch(vec![other]), &x);
+                let apart = after.iter().zip(&before).map(|(a, b)| (a - b).abs());
+                let apart = apart.fold(0f32, f32::max);
+                // A bell that stands at zero is one only to the last digit.
+                if apart > 1e-5 {
+                    bad.insert(format!("{kind:?} {} {apart}", spec.name));
+                }
+            }
+        }
+    }
+    println!("{tried} settings were tried");
+    assert!(tried > 300 && bad.is_empty(), "{bad:#?}");
+}

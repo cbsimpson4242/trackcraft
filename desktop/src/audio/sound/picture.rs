@@ -891,6 +891,12 @@ pub fn handles(m: &Module) -> Vec<Handle> {
 /// Parameters that make no difference as the others stand.
 pub fn idle(m: &Module, n: usize) -> bool {
     let p = &m.params;
+    if matches!(m.kind, Kind::Chorus | Kind::Flanger | Kind::Phaser) {
+        return idle_sweep(m, n);
+    }
+    if n >= m.kind.first() {
+        return idle_later(m, n);
+    }
     let either = |sync: usize, free: usize, beats: usize| {
         n == free && on(p[sync]) || n == beats && !on(p[sync])
     };
@@ -899,14 +905,15 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::DualDelay => either(1, 2, 3) || either(1, 5, 6),
         Kind::FourTap => (0..4).any(|t| either(1, 3 + t * 4, 4 + t * 4)),
         Kind::Echo => either(2, 1, 3),
-        Kind::Tremolo | Kind::Phaser => either(2, 1, 3),
-        Kind::EqPlus if n >= eq::HEAD => {
-            let at = eq::HEAD + (n - eq::HEAD) / eq::EACH * eq::EACH;
-            let kind = choice(p[at]);
-            match n - at {
-                0 => false,
-                2 => !(1..=3).contains(&kind),
-                4 => !(4..=5).contains(&kind),
+        Kind::Tremolo => either(2, 1, 3),
+        Kind::EqPlus if (eq::HEAD..eq::SHAPE).contains(&n) => {
+            let band = (n - eq::HEAD) / eq::EACH;
+            let kind = eq::kind(p, band);
+            match (n - eq::HEAD) % eq::EACH {
+                0 => kind >= eq::TILT,
+                2 => !eq::gains(kind),
+                3 => kind == 0 || kind == eq::TILT,
+                4 => !matches!(kind, 4 | 5 | eq::TURN),
                 _ => kind == 0,
             }
         }
@@ -931,14 +938,72 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::FilterPair => {
             let at = specs_from_end(m, 3);
             let own = n.wrapping_sub(filters::HEAD);
-            let off = own < filters::EACH * 2 && !own.is_multiple_of(filters::EACH);
+            // The drive bends the sound of a filter that is off as well.
+            let off = own < filters::EACH * 2 && ![0, 3].contains(&(own % filters::EACH));
             either(at, at - 1, at + 1)
                 || off && choice(p[filters::HEAD + own / filters::EACH * filters::EACH]) == 0
         }
         _ => false,
     }
 }
-/// The parameter so many places before the last one.
+/// The same for the chorus, the flanger and the phaser.
+fn idle_sweep(m: &Module, n: usize) -> bool {
+    let p = &m.params;
+    let [character, sweep, position] = fx::swirl::places(m.kind);
+    let (own, sweep) = (choice(p[character]) > 0, choice(p[sweep]));
+    let endless = fx::swirl::endless(sweep);
+    // A sweep that stands still has no use for a speed.
+    let still = sweep == fx::swirl::HELD;
+    match (m.kind, n) {
+        _ if n == position => !still,
+        (Kind::Phaser, 1) => still || on(p[2]),
+        (Kind::Phaser, 2) => still,
+        (Kind::Phaser, 3) => still || !on(p[2]),
+        (Kind::Phaser, 5) => endless,
+        // How many stages or voices there are is up to the character.
+        (Kind::Phaser, 6) => own || sweep == fx::swirl::VOWEL,
+        (_, 1) => still,
+        (Kind::Chorus, 4) => own || endless,
+        (Kind::Flanger, 2) => endless,
+        _ => false,
+    }
+}
+/// The same for settings that a device got after its first build.
+fn idle_later(m: &Module, n: usize) -> bool {
+    let p = &m.params;
+    match m.kind {
+        Kind::CompPlus => match n {
+            dynamics::SLOPE => choice(p[dynamics::RATIO_BY]) == 0,
+            dynamics::COLOUR_TYPE => p[dynamics::COLOUR] == 0.,
+            n => {
+                (dynamics::TIMING..dynamics::RATIO_BY).contains(&n)
+                    && p[dynamics::DETECT_BANDS] == 0.
+            }
+        },
+        Kind::LoudSplit => n == spectral::LOW_THRESHOLD && choice(p[n - 1]) == 0,
+        Kind::Crusher => match n {
+            fx::crush::CYCLE => !fx::crush::follows(p),
+            fx::crush::DRIVE => choice(p[fx::crush::SHAPE]) == 0,
+            _ => false,
+        },
+        Kind::FreqShift => match n {
+            fx::shift::LOOP => on(p[fx::shift::LOOP_SYNC]) || p[3] == 0.,
+            fx::shift::LOOP_SYNC => p[3] == 0.,
+            n if n == fx::shift::LOOP_SYNC + 1 => !on(p[n - 1]) || p[3] == 0.,
+            n => n == fx::shift::SYNC + 1 && !on(p[n - 1]),
+        },
+        Kind::Saturator => n > colour::LEVELS && choice(p[colour::LEVELS]) == 0,
+        Kind::Ladder | Kind::FilterPair => {
+            let shaper = m.kind.first();
+            n > shaper && choice(p[shaper]) == 0
+        }
+        Kind::Convolver => n == impulse::BEND && p[impulse::FADE] == 0.,
+        // The cutoff of a tap without a filter.
+        Kind::FourTap => (0..4).any(|t| n == echoes::tap(t)[1] && p[n - 1] == 0.),
+        _ => false,
+    }
+}
+/// The parameter so many places before the last of the first ones.
 fn specs_from_end(m: &Module, back: usize) -> usize {
     m.kind.first() - 1 - back
 }
