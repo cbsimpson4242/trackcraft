@@ -290,7 +290,11 @@ impl Desk {
         let until = Instant::now() + Duration::from_secs(20);
         while p.position() < frames {
             assert!(Instant::now() < until, "the server's client does not play");
-            thread::sleep(Duration::from_micros(300));
+            // As a server does, leave the program the time that it needs.
+            if p.board.horizon() < (p.position() + 1_024).min(p.end) {
+                thread::sleep(Duration::from_micros(300));
+                continue;
+            }
             self.turn();
         }
     }

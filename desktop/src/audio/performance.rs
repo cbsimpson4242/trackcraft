@@ -76,6 +76,10 @@ pub struct Board {
     pub recording: AtomicBool,
 }
 impl Board {
+    #[cfg(test)]
+    pub fn horizon(&self) -> u64 {
+        self.horizon.load(Relaxed)
+    }
     /// Pass on what the last block announced.
     pub(super) fn publish(
         &self,

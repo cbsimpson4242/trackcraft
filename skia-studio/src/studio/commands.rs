@@ -394,7 +394,7 @@ fn device(r: &mut Rows) {
     r.add("go.audio", &["Ctrl+F10"], "Go to audio device", "Sound system, device, latency, connectors, monitors and hardware", Call(Studio::open_audio))
         .when(|a| a.capturing().then_some(TAKING));
     r.add("audio.dim", &["Ctrl+Shift+F5"], "Dim speakers", "Turn both pairs of speakers down, and up again. Exports stay as they are", Call(Studio::dim_toggle));
-    r.add("audio.mono", &["Ctrl+Shift+F6"], "Mono speakers", "Hear both pairs of speakers in mono. Exports stay as they are", Call(Studio::mono_toggle));
+    r.add("audio.mono", &["Ctrl+Shift+F11"], "Mono speakers", "Hear both pairs of speakers in mono. Exports stay as they are", Call(Studio::mono_toggle));
     r.add("audio.main", &[], "Main speakers on or off", "Mute or hear the first pair of speakers", Call(|a| a.place_toggle(Place::Main)));
     r.add("audio.second", &["Ctrl+Shift+F7"], "Second speakers on or off", "Hear the mix on another pair of outputs", Call(|a| a.place_toggle(Place::Second)));
     r.add("audio.phones", &["Ctrl+Shift+F8"], "Headphones on or off", "Hear the mix on the outputs for headphones", Call(|a| a.place_toggle(Place::Phones)));
