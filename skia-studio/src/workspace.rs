@@ -1781,7 +1781,7 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         empty(d, w, y, h, &format!("{name} has no controls here"), body);
         return;
     }
-    cards(d, v, w, y, h);
+    tiles(d, v, w, y, h, NARROW);
 }
 /// Height of a control and of the cards that hold them.
 fn row_height(v: &View<'_>, h: f32) -> (f32, f32) {
@@ -1792,6 +1792,11 @@ fn row_height(v: &View<'_>, h: f32) -> (f32, f32) {
 }
 /// The controls of a page over a width that starts at the left edge.
 fn cards(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
+    tiles(d, v, w, y, h, 0.);
+}
+/// The same with cards that share a column where they would be narrower than
+/// `least`.
+fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
     // Consecutive tools with one heading share a card, keeping their indices.
     let mut groups: Vec<Vec<(usize, &Tool)>> = vec![];
     for (i, tool) in v.tools.iter().enumerate() {
@@ -1800,18 +1805,52 @@ fn cards(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             _ => groups.push(vec![(i, tool)]),
         }
     }
-    let n = groups.len() as f32;
-    let cw = ((w - 24. - 10. * (n - 1.)) / n).min(360.);
-    let (y, (row, h)) = (y + 8., row_height(v, h));
-    for (g, group) in groups.iter().enumerate() {
+    // Short neighbours share it. The order of the controls stays.
+    let mut columns: Vec<Vec<_>> = groups.into_iter().map(|g| vec![g]).collect();
+    let wide = |n: usize| ((w - 24. - 10. * (n as f32 - 1.)) / n as f32).min(360.);
+    let rows = |c: &[Vec<(usize, &Tool)>]| c.iter().map(Vec::len).sum::<usize>();
+    let most = columns.iter().map(|c| rows(c)).max().unwrap_or(0);
+    while columns.len() > MANY && wide(columns.len()) < least {
+        let both = |i: &usize| rows(&columns[*i]) + rows(&columns[*i + 1]);
+        let pairs = (0..columns.len() - 1).filter(|i| both(i) <= most);
+        let Some(i) = pairs.min_by_key(both) else {
+            break;
+        };
+        let next = columns.remove(i + 1);
+        columns[i].extend(next);
+    }
+    let cw = wide(columns.len());
+    let (y, (mut row, mut tall)) = (y + 8., row_height(v, h));
+    for c in columns.iter().filter(|c| c.len() > 1) {
+        // A heading and a gap more for every card below the first.
+        let heads = 42. * c.len() as f32 - 10.;
+        row = row.min((h - 16. - heads) / rows(c) as f32);
+    }
+    for c in columns.iter().filter(|c| c.len() > 1) {
+        let heads = 42. * c.len() as f32 - 10.;
+        tall = (most.max(4) as f32 * row + 32.).max(rows(c) as f32 * row + heads);
+    }
+    for (g, column) in columns.iter().enumerate() {
         let x = 12. + g as f32 * (cw + 10.);
-        card(d, x, y, cw, h, group[0].1.group);
-        for (r, (i, t)) in group.iter().enumerate() {
-            let ry = y + 26. + r as f32 * row;
-            tool(d, v, *i, t, x + 8., ry, cw - 16., row - 5.);
+        let mut top = y;
+        for (k, group) in column.iter().enumerate() {
+            let h = match k + 1 == column.len() {
+                true => y + tall - top,
+                false => d.py(group.len() as f32 * row + 32.),
+            };
+            card(d, x, top, cw, h, group[0].1.group);
+            for (r, (i, t)) in group.iter().enumerate() {
+                let ry = top + 26. + r as f32 * row;
+                tool(d, v, *i, t, x + 8., ry, cw - 16., row - 5.);
+            }
+            top += h + 10.;
         }
     }
 }
+/// Cards narrower than this cut some of what they say. A page with no more
+/// than so many cards stays as it is.
+const NARROW: f32 = 200.;
+const MANY: usize = 6;
 #[allow(clippy::too_many_arguments)]
 fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f32, h: f32) {
     let a = Action::Tool(i);

@@ -164,6 +164,33 @@ fn settings_are_found_by_the_palette_and_by_the_first_page() -> Result<()> {
     Ok(())
 }
 
+/// All groups are there, each control has room for its name, and none lies on
+/// another or out of the page.
+#[test]
+fn the_page_has_room_for_everything_in_every_window() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    a.open_settings()?;
+    for size in [(1160, 740), (1440, 900), (2560, 1400)] {
+        look(&mut a, size);
+        let mut groups: Vec<&str> = a.panel.tools.iter().map(|t| t.group).collect();
+        groups.dedup();
+        let want = ["Look", "Saving", "Audio", "Playing", "Editing"];
+        assert_eq!(groups, [&want[..], &["Playing notes", "Help"]].concat());
+        let count = a.panel.tools.len();
+        let all: Vec<Hit> = (0..count).map(|i| find(&a, Action::Tool(i))).collect();
+        for (i, h) in all.iter().enumerate() {
+            assert!(h.w >= 150. && h.h >= 18., "{h:?} at {size:?}");
+            assert!(h.x + h.w <= size.0 as f32 && h.y + h.h <= size.1 as f32);
+            for o in &all[i + 1..] {
+                let apart =
+                    h.x + h.w <= o.x || o.x + o.w <= h.x || h.y + h.h <= o.y || o.y + o.h <= h.y;
+                assert!(apart, "{h:?} is on {o:?} at {size:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn scales_step_through_what_there_is() -> Result<()> {
     let mut a = Studio::new(None)?;
