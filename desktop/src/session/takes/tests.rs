@@ -506,11 +506,11 @@ fn notes_are_carried_to_a_track_of_another_tempo() -> Result<()> {
     s.lay_passes(0, &[struck(0, 96_000, &[(4, 70)], false)])?;
     let lifted = s.lift_clips(&[(0, 0)])?;
     let mut slow = keys();
-    slow.lane.sequence.as_mut().unwrap().bpm = 60;
+    slow.lane.sequence.as_mut().unwrap().bpm = 60.into();
     let slow = sequence_track("Slow".into(), slow.sequence()?, Voice::Saw, 0, &[])?;
     let mut o = Session {
         tracks: vec![slow],
-        bpm: 60,
+        bpm: 60.into(),
         ..Session::default()
     };
     let at = o.drop_clips(&lifted, 192_000, 0)?;

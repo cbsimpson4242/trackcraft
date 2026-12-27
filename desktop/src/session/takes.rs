@@ -429,11 +429,11 @@ impl Takes {
 }
 
 /// Frames to ticks of a sequence and back, without swing.
-fn ticks(frames: u64, bpm: u32) -> u32 {
-    (frames as f64 * bpm as f64 * PPQ as f64 / (60. * RATE as f64)).round() as u32
+fn ticks(frames: u64, bpm: Bpm) -> u32 {
+    (frames as f64 * bpm.f64() * PPQ as f64 / (60. * RATE as f64)).round() as u32
 }
-fn frames(ticks: u32, bpm: u32) -> u64 {
-    (ticks as f64 * 60. * RATE as f64 / (bpm as f64 * PPQ as f64)).round() as u64
+fn frames(ticks: u32, bpm: Bpm) -> u64 {
+    (ticks as f64 * 60. * RATE as f64 / (bpm.f64() * PPQ as f64)).round() as u64
 }
 
 /// One pass over the timeline, ready to become a take.
@@ -520,7 +520,7 @@ impl Lane {
             Place::Slot(j) => self.slot(j),
         }
     }
-    fn at_place_mut(&mut self, p: Place) -> Option<&mut Clip> {
+    pub(super) fn at_place_mut(&mut self, p: Place) -> Option<&mut Clip> {
         match p {
             Place::Clip(j) => self.clips.get_mut(j),
             Place::Slot(j) => self.slots.as_mut()?.get_mut(j)?.as_mut(),
@@ -570,6 +570,18 @@ impl Track {
             new.comp[0].take = Some(new.takes.len() as u16 - 1);
         }
         c.takes = Some(Box::new(new));
+        Ok(())
+    }
+    /// Go on with takes that were written out, from what the clip plays now.
+    fn resume(&mut self, p: Place) -> Result<()> {
+        let c = self.lane.at_place(p).context("Select a clip")?;
+        if c.takes.as_ref().is_some_and(|t| t.flat) {
+            let mut c = c.clone();
+            self.stack(&mut c)?;
+            if let Some(x) = self.lane.at_place_mut(p) {
+                *x = c;
+            }
+        }
         Ok(())
     }
     /// Write a clip's comp again after its takes or regions have changed.
@@ -908,7 +920,7 @@ impl Track {
     fn admit(&self, c: &mut Clip, pass: &Pass) -> Result<(u64, u64)> {
         self.stack(c)?;
         let keys = self.takes_notes();
-        let bpm = if keys { self.sequence()?.bpm } else { 0 };
+        let bpm = if keys { self.sequence()?.bpm } else { Bpm::MIN };
         let mut t = c.takes.take().context("This clip has no takes")?;
         // Where the comp begins on the timeline.
         let zero = c.start as i64 - (c.offset - t.at) as i64;
@@ -988,9 +1000,15 @@ impl Session {
     /// keeps its part as another take, and grows over free time beside it. Time
     /// without a clip gets one. Returns the clips that were recorded into.
     pub fn lay_passes(&mut self, track: usize, passes: &[Pass]) -> Result<Vec<usize>> {
+        if self.winds(track) {
+            return self.straight(track, |s, to| {
+                let all: Vec<Pass> = passes.iter().map(|p| p.placed(to)).collect();
+                s.lay_passes(0, &all)
+            });
+        }
         let mut t = self.tracks.get(track).context("Choose a track")?.clone();
         let keys = t.takes_notes();
-        let bpm = if keys { t.sequence()?.bpm } else { 0 };
+        let bpm = if keys { t.sequence()?.bpm } else { Bpm::MIN };
         t.lane.clips.retain(|c| !c.is_blank());
         // Clips by a number of their own, as their order changes on the way.
         let mut clips: Vec<(usize, Clip)> = std::mem::take(&mut t.lane.clips)
@@ -1083,15 +1101,16 @@ impl Session {
         let heard = || all.iter().map(|c| &c.1).filter(|c| !c.silent);
         let before = heard().map(Clip::end).filter(|e| *e <= from).max();
         let after = heard().map(|c| c.start).filter(|s| *s >= to).min();
-        let s = self.section(from);
-        let bar = RATE as f64 * 60. * s.meter as f64 / s.bpm as f64;
-        let line = |n: f64| s.frame + (n * bar).round() as u64;
-        let n = ((from - s.frame) as f64 / bar + 1e-6).floor();
+        let map = self.sections();
+        let first = tempo::last_line(&map, from, Section::measure);
         let (mut start, mut end) = (from, to);
         if !exact {
-            start = line(n).min(from).max(before.unwrap_or(0));
-            let next = (1..).map(|k| line(n + k as f64)).find(|x| x + 1 >= to);
-            end = next.unwrap_or(to).max(to);
+            start = first.max(before.unwrap_or(0));
+            let mut line = first;
+            while line + 1 < to || line <= first {
+                line = tempo::next_line(&map, line, Section::measure);
+            }
+            end = line.max(to);
             end = end.min(after.unwrap_or(u64::MAX)).min(MAX_FRAMES);
         }
         let len = end - start;
@@ -1105,7 +1124,7 @@ impl Session {
         let seq = t.sequence()?;
         let mut takes = Takes::of(seq.frames(), len, take);
         takes.at = seq.frames();
-        let off = ticks(start - line(n).min(start), bpm) % PAIR;
+        let off = ticks(start - first.min(start), bpm) % PAIR;
         takes.grown = Some((0, (PAIR - off) % PAIR));
         let c = Clip {
             start,
@@ -1127,6 +1146,10 @@ impl Session {
         passes: &[Pass],
         tidy: bool,
     ) -> Result<()> {
+        if self.winds(track) {
+            // Slots are at one tempo, but the notes are shared with the clips.
+            return self.straight(track, |s, _| s.lay_in_slot(0, slot, passes, tidy));
+        }
         let count = self.scene_count().max(slot + 1);
         ensure!(count <= launcher::MAX_SCENES, "Choose a slot");
         let mut t = self.tracks.get(track).context("Choose a track")?.clone();
@@ -1181,16 +1204,13 @@ impl Session {
         edit: impl FnOnce(&mut Takes) -> Result<Vec<(u64, u64)>>,
     ) -> Result<()> {
         self.takes(track, p)?;
-        let mut t = self.tracks[track].clone();
-        let c = t.lane.at_place(p).context("Select a clip")?;
-        if c.takes.as_ref().is_some_and(|t| t.flat) {
-            // Written out before: go on from what the clip plays now.
-            let mut c = c.clone();
-            t.stack(&mut c)?;
-            if let Some(x) = t.lane.at_place_mut(p) {
-                *x = c;
-            }
+        if self.winds(track) {
+            return self.straight_takes(track, p, edit, Track::resume, |t, p, changed| {
+                t.compose(p, changed).map(|_| ())
+            });
         }
+        let mut t = self.tracks[track].clone();
+        t.resume(p)?;
         let c = t.lane.at_place_mut(p).context("Select a clip")?;
         let takes = c.takes.as_mut().context("This clip has no takes")?;
         let changed = edit(takes)?;
@@ -1240,6 +1260,9 @@ impl Session {
     /// Remove one take, and its audio if nothing else plays it.
     pub fn remove_take(&mut self, track: usize, p: Place, k: usize) -> Result<()> {
         self.takes(track, p)?;
+        if self.winds(track) {
+            return self.straight(track, |s, _| s.remove_take(0, p, k));
+        }
         let mut t = self.tracks[track].clone();
         let c = t.lane.at_place_mut(p).context("Select a clip")?;
         let takes = c.takes.as_mut().context("This clip has no takes")?;
@@ -1278,7 +1301,11 @@ impl Session {
         if let (Cut::Onsets, Some(take)) = (cut, take.and_then(|k| takes.takes.get(k))) {
             if t.takes_notes() {
                 let bpm = t.sequence()?.bpm;
-                let mut at: Vec<u64> = take.notes.iter().map(|n| frames(n.tick, bpm)).collect();
+                let place = |n: &Note| c.comp_frame(bpm, t.lane.swing, takes.at, n.tick);
+                let mut at: Vec<u64> = match c.flow {
+                    Some(_) => take.notes.iter().map(place).collect(),
+                    None => take.notes.iter().map(|n| frames(n.tick, bpm)).collect(),
+                };
                 at.dedup_by(|b, a| *b < *a + 1200);
                 return Ok(at.into_iter().filter(|a| *a > 0).collect());
             }
@@ -1292,22 +1319,13 @@ impl Session {
         let Cut::Grid(beats) = cut else {
             bail!("Choose a take first");
         };
+        let map = self.sections();
+        let step = |s: &Section| if beats > 0. { beats } else { s.measure() };
         let mut out = vec![];
-        for s in self.sections() {
-            let step = match beats {
-                b if b > 0. => b,
-                _ => s.meter as f64,
-            } * RATE as f64
-                * 60.
-                / s.bpm as f64;
-            let first = ((zero.max(s.frame as i64) - s.frame as i64) as f64 / step).ceil();
-            for n in 0.. {
-                let at = s.frame + ((first + n as f64) * step).round() as u64;
-                if at >= s.end || at as i64 >= zero + takes.len as i64 || out.len() > MAX_REGIONS {
-                    break;
-                }
-                out.extend(within(at as i64 - zero));
-            }
+        let mut at = tempo::last_line(&map, zero.max(0) as u64, step);
+        while (at as i64) < zero + takes.len as i64 && out.len() <= MAX_REGIONS {
+            out.extend(within(at as i64 - zero));
+            at = tempo::next_line(&map, at, step);
         }
         Ok(out)
     }
@@ -1316,15 +1334,18 @@ impl Session {
     pub fn quantize_take(&mut self, track: usize, p: Place, grid: u32) -> Result<()> {
         let t = self.tracks.get(track).context("Choose a track")?;
         ensure!(t.takes_notes(), "This track records audio");
+        if self.winds(track) {
+            return self.straight(track, |s, _| s.quantize_take(0, p, grid));
+        }
         let seq = t.sequence()?;
         let c = t.lane.at_place(p).context("Select a clip")?;
         let takes = c.comp()?;
         // Lines are those of the bar, wherever the clip begins.
         let zero = c.start as i64 - (c.offset as i64 - takes.at as i64);
         let s = self.section(zero.max(0) as u64);
-        let bar = RATE as f64 * 60. * s.meter as f64 / s.bpm as f64;
-        let rest = (zero as f64 - s.frame as f64).rem_euclid(bar);
-        let phase = (rest * seq.bpm as f64 * PPQ as f64 / (60. * RATE as f64)).round() as u32;
+        let rest = (s.lead + s.gone(zero as f64)).rem_euclid(s.measure());
+        let bpm = (seq.bpm.f64(), s.bpm_at(zero.max(0) as u64).f64());
+        let phase = (rest * bpm.0 / bpm.1 * PPQ as f64).round() as u32;
         self.edit_takes(track, p, |t| {
             let end = ticks(t.len, seq.bpm);
             let take = t.takes.last_mut().context("No take")?;
@@ -1352,12 +1373,23 @@ impl Session {
     }
 }
 impl Pass {
+    /// This pass on a timeline where everything is elsewhere.
+    fn placed(&self, to: &dyn Fn(u64) -> u64) -> Self {
+        let mut out = self.clone();
+        let start = to(self.start);
+        out.start = start;
+        out.len = (to(self.start + self.len) - start).max(1);
+        for p in out.take.lines.iter_mut().flat_map(|c| &mut c.points) {
+            p.at = to(self.start + p.at) - start;
+        }
+        out
+    }
     /// The part of a pass between two frames of the timeline.
-    fn part(&self, a: u64, b: u64, bpm: u32) -> Self {
+    fn part(&self, a: u64, b: u64, bpm: Bpm) -> Self {
         let skip = a - self.start;
         let mut take = self.take.clone();
         take.from = take.from.map(|f| f + skip);
-        let (from, to) = (ticks(skip, bpm.max(1)), ticks(b - self.start, bpm.max(1)));
+        let (from, to) = (ticks(skip, bpm), ticks(b - self.start, bpm));
         take.notes.retain(|n| (from..to).contains(&n.tick));
         for n in &mut take.notes {
             clip_note(n, to);
@@ -1407,7 +1439,7 @@ impl Track {
         };
         let there = self.graft(from, &whole)?;
         let ratio = match keys {
-            true => from.sequence()?.bpm as f64 / self.sequence()?.bpm as f64,
+            true => from.sequence()?.bpm.f64() / self.sequence()?.bpm.f64(),
             false => 1.,
         };
         let scale = |x: u64| (x as f64 * ratio).round() as u64;

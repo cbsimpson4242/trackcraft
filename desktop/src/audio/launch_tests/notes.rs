@@ -512,7 +512,7 @@ fn other_instruments_get_the_printed_notes_too() -> Result<()> {
             c.loop_len = bar / 2;
         });
         let mut s = stage(vec![(seq, vec![Some(clip(0, bar)), Some(short)])], 1)?;
-        s.bpm = 127;
+        s.bpm = 127.into();
         s.tracks[0].lane.clips[0].len = bar;
         s.tracks[0].lane.modular = crate::audio::modular::Patch::preset(0);
         s.tracks[0].lane.modular.enabled = true;
@@ -645,10 +645,10 @@ fn any_performance_prints_the_notes_that_were_heard() -> Result<()> {
 }
 /// Loops that are no whole number of frames, also over a new tempo.
 pub(super) fn uneven(s: &mut Session, tempo: bool) -> Result<()> {
-    s.bpm = 127;
+    s.bpm = 127.into();
     for t in &mut s.tracks {
         let mut seq = t.sequence()?;
-        seq.bpm = 127;
+        seq.bpm = 127.into();
         let bar = seq.frames() / 2;
         *t = sequence_track("Keys".into(), seq, Voice::Saw, 0, &[])?;
         let slot = |c: Clip| Some(with(c, |c| c.legato = true));
@@ -665,7 +665,7 @@ pub(super) fn uneven(s: &mut Session, tempo: bool) -> Result<()> {
     if tempo {
         s.timing(Marker {
             frame: 100_000,
-            bpm: 90,
+            bpm: 90.into(),
             meter: 3,
         })?;
     }

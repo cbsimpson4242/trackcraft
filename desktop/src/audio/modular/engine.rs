@@ -17,6 +17,7 @@ use crate::audio::{
     automation::{Line, Param, Visit, TICK},
     notes,
 };
+use crate::session::{Bpm, Section};
 use rtrb::Producer;
 use std::sync::Arc;
 
@@ -374,10 +375,12 @@ pub(super) struct Now {
     part: f64,
     /// Doublings of the rate.
     shift: u32,
-    bpm: u32,
+    /// The part of the song that plays, and it once more as it is around here.
+    section: Section,
+    bpm: Bpm,
     /// Beats at frame `origin.1`.
     origin: (f64, f64),
-    /// Beats in a bar and the number of the bar at `origin`.
+    /// Beats in a bar, and the number of bars at `origin`.
     meter: f64,
     bar: f64,
     /// Beats per frame at 48 kHz.
@@ -386,6 +389,21 @@ pub(super) struct Now {
     pub since: u64,
 }
 impl Now {
+    fn stand(&mut self, s: Section) {
+        self.bpm = s.bpm;
+        self.origin = (s.beats, s.frame as f64);
+        self.meter = s.measure();
+        self.bar = s.bar.saturating_sub(1) as f64 + s.lead / self.meter;
+    }
+    /// Go on at a frame, which changes nothing where the tempo stands still.
+    fn turn(&mut self, frame: u64) {
+        if !self.section.steady() || self.section.exact != self.section.frame as f64 {
+            // The same for every way to divide the time around it.
+            let s = self.section.here((frame - frame % N as u64).max(self.section.frame));
+            self.stand(s);
+            self.tempo = self.bpm.f64() / (60. * RATE as f64);
+        }
+    }
     /// A number that no other sample has.
     #[inline(always)]
     pub fn tick(&self, i: usize) -> u64 {
@@ -593,14 +611,15 @@ fn sides(p: &Patch, plan: &Plan, voiced: &[bool], pans: bool) -> Vec<bool> {
 
 impl Engine {
     #[cfg(test)]
-    pub fn new(patch: &Patch, bpm: u32) -> Result<Self> {
+    pub fn new(patch: &Patch, bpm: impl Into<Bpm>) -> Result<Self> {
         Self::wide(patch, bpm, false)
     }
     /// `pans` makes room for notes that move from side to side, which costs
     /// work and changes nothing for others.
-    pub fn wide(patch: &Patch, bpm: u32, pans: bool) -> Result<Self> {
+    pub fn wide(patch: &Patch, bpm: impl Into<Bpm>, pans: bool) -> Result<Self> {
         patch.check()?;
-        ensure!(bpm > 0, "Tempo must be above zero");
+        let bpm = bpm.into();
+        ensure!(bpm.micros() > 0, "Tempo must be above zero");
         let active = patch.active();
         let slots = patch.slots();
         let times = patch.oversample as usize;
@@ -638,6 +657,11 @@ impl Engine {
                 frame: 0,
                 start: 0.,
                 part: 1. / times as f64,
+                section: Section {
+                    bpm,
+                    to: bpm,
+                    ..Section::default()
+                },
                 shift: times.trailing_zeros(),
                 bpm,
                 origin: (0., 0.),
@@ -775,11 +799,9 @@ impl Engine {
     /// Follow a tempo change, as `sound::Rack::section` does. Optional while
     /// the whole session keeps the tempo given to `new`.
     pub(crate) fn section(&mut self, s: crate::session::Section) {
-        if s.bpm > 0 {
-            self.now.bpm = s.bpm;
-            self.now.origin = (s.beats, s.frame as f64);
-            self.now.meter = s.meter.max(1) as f64;
-            self.now.bar = s.bar.saturating_sub(1) as f64;
+        if s.bpm.micros() > 0 {
+            self.now.section = s;
+            self.now.stand(s);
         }
         if let Some(old) = &mut self.old {
             old.section(s);
@@ -886,6 +908,7 @@ impl Engine {
         self.now.since = old.now.since;
         (self.now.bpm, self.now.origin) = (old.now.bpm, old.now.origin);
         (self.now.meter, self.now.bar) = (old.now.meter, old.now.bar);
+        self.now.section = old.now.section;
         if !self.active || !old.active {
             return;
         }
@@ -1152,7 +1175,7 @@ impl Engine {
         if !self.active {
             return;
         }
-        self.now.tempo = self.now.bpm as f64 / (60. * RATE as f64);
+        self.now.tempo = self.now.bpm.f64() / (60. * RATE as f64);
         let mut events = events.iter().peekable();
         let mut moved = 0;
         let frames = pcm.len() / 2;
@@ -1190,6 +1213,7 @@ impl Engine {
                 self.next = Some(at + n as u64);
             }
             (self.now.frame, self.now.start) = (at, at as f64);
+            self.now.turn(at);
             let whole = at.wrapping_add(n as u64).is_multiple_of(grid as u64);
             self.run(&mut pcm[i * 2..(i + n) * 2], whole);
             i += n;

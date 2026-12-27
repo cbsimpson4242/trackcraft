@@ -218,6 +218,8 @@ impl<'a> Export<'a> {
         }
 
         let (tempo, meter) = (self.id(), self.id());
+        // A project in the older form says exactly what it always did.
+        let classic = s.tempo.is_default() && (Bpm::whole(30)..=Bpm::whole(300)).contains(&s.bpm);
         self.xml.start("Project").attr("version", "1.0");
         self.xml
             .start("Application")
@@ -230,15 +232,15 @@ impl<'a> Export<'a> {
             .attr("id", &tempo)
             .attr("name", "Tempo")
             .attr("unit", "bpm")
-            .attr("min", "30.0")
-            .attr("max", "300.0")
-            .number("value", s.bpm.into())
+            .attr("min", if classic { "30.0" } else { "20.0" })
+            .attr("max", if classic { "300.0" } else { "666.0" })
+            .number("value", s.bpm.f64())
             .end();
         self.xml
             .start("TimeSignature")
             .attr("id", &meter)
             .attr("numerator", s.meter)
-            .attr("denominator", 4)
+            .attr("denominator", s.tempo.under)
             .end()
             .end();
         self.xml.start("Structure");
@@ -839,7 +841,7 @@ impl<'a> Export<'a> {
         self.xml.end();
         Ok(())
     }
-    fn tempo(&mut self, tempo: &str, meter: &str) {
+    fn tempo(&mut self, bpm: &str, meter: &str) {
         let map = self.s.sections();
         if !self.s.cues.is_empty() {
             let id = self.id();
@@ -861,13 +863,22 @@ impl<'a> Export<'a> {
             .start("TempoAutomation")
             .attr("id", id)
             .attr("unit", "bpm");
-        self.xml.start("Target").attr("parameter", tempo).end();
-        for (i, x) in map.iter().enumerate() {
+        self.xml.start("Target").attr("parameter", bpm).end();
+        for p in self.s.tempo.points.iter() {
+            self.xml
+                .start("RealPoint")
+                .number("time", tempo::beat_of(p.at))
+                .number("value", p.bpm.f64())
+                .attr("interpolation", if p.ramp { "linear" } else { "hold" })
+                .end();
+        }
+        let steps = map.iter().enumerate();
+        for (i, x) in steps.filter(|_| self.s.tempo.points.is_empty()) {
             if i == 0 || map[i - 1].bpm != x.bpm {
                 self.xml
                     .start("RealPoint")
                     .number("time", x.beats)
-                    .number("value", x.bpm.into())
+                    .number("value", x.bpm.f64())
                     .attr("interpolation", "hold")
                     .end();
             }
@@ -877,12 +888,12 @@ impl<'a> Export<'a> {
         self.xml.start("TimeSignatureAutomation").attr("id", id);
         self.xml.start("Target").attr("parameter", meter).end();
         // Every section begins a bar, whatever it changes.
-        for x in &map {
+        for x in map.iter().filter(|x| x.lead == 0.) {
             self.xml
                 .start("TimeSignaturePoint")
                 .number("time", x.beats)
                 .attr("numerator", x.meter)
-                .attr("denominator", 4)
+                .attr("denominator", x.under)
                 .end();
         }
         self.xml.end();

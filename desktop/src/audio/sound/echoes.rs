@@ -7,7 +7,7 @@ use super::{
 use std::f32::consts::{PI, TAU};
 
 /// Longest delay: eight bars of four beats at 30 BPM.
-const SECONDS: usize = 64;
+const SECONDS: usize = 96;
 const TAPS: usize = 4;
 
 macro_rules! delay {

@@ -236,7 +236,7 @@ fn both(lfo: bool) -> Result<(Session, Session)> {
         // LFO phases count beats, over a change of tempo.
         s.timing(session::Marker {
             frame: 8_003,
-            bpm: 97,
+            bpm: 97.into(),
             meter: 3,
         })?;
     }

@@ -219,21 +219,13 @@ impl Session {
             Cut::Markers => w.markers().iter().map(|m| c.start + m.1).collect(),
             Cut::Grid(beats) => {
                 ensure!((0.01..=64.).contains(&beats), "Choose a grid");
-                let mut out = vec![];
-                for s in self.sections() {
-                    let step = beats * RATE as f64 * 60. / s.bpm as f64;
-                    let first = c.start.max(s.frame) - s.frame;
-                    let mut n = (first as f64 / step).ceil();
-                    loop {
-                        let at = s.frame + (n * step).round() as u64;
-                        if at >= s.end.min(c.end()) || out.len() > MAX_SLICES {
-                            break;
-                        }
-                        out.push(at);
-                        n += 1.;
-                    }
-                }
-                out
+                let map = self.sections();
+                let next = |at: &u64| Some(tempo::next_line(&map, *at, |_| beats));
+                let lines = std::iter::successors(next(&c.start), next);
+                lines
+                    .take_while(|at| *at < c.end())
+                    .take(MAX_SLICES + 1)
+                    .collect()
             }
         };
         let mut last = c.start;
@@ -391,9 +383,13 @@ impl Session {
         let mut source = vec![0f32; c.len as usize * 2];
         let mut scratch = source.clone();
         c.mix(&mut t.media.reader()?, c.offset, &mut source, &mut scratch)?;
-        let bpm = self.section(c.start).bpm;
-        let per = RATE as f64 * 60. / (bpm as f64 * PPQ as f64);
-        let tick = |at: u64| ((at - c.start) as f64 / per).round() as u32;
+        let map = self.sections();
+        let bpm = tempo::at(&map, c.start).bpm_at(c.start);
+        let zero = tempo::beat(&map, c.start as f64);
+        let tick = |at: u64| {
+            let beat = tempo::beat(&map, at as f64) - zero;
+            (beat * PPQ as f64).round() as u32
+        };
         let bars = (tick(c.end()) + 1).div_ceil(BAR).max(1);
         ensure!(bars <= MAX_BARS, "The clip is too long for one sequence");
         let mut seq = Sequence::new(bpm, bars);
@@ -584,7 +580,7 @@ pub(super) fn valid_notes(notes: &[(u8, u8, u8)]) -> bool {
 }
 
 #[cfg(test)]
-pub fn pattern(bpm: u32, notes: Vec<(u8, u8, u8)>) -> Result<Track> {
+pub fn pattern(bpm: impl Into<Bpm>, notes: Vec<(u8, u8, u8)>) -> Result<Track> {
     synth(bpm, notes, Voice::Sine, 0)
 }
 

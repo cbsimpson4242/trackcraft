@@ -484,10 +484,10 @@ impl Studio {
 fn one_move(old: &Session, new: &Session) -> Option<(Owner, Param)> {
     if old.tracks.len() != new.tracks.len()
         || old.routing.buses.len() != new.routing.buses.len()
-        || (old.bpm, old.meter, old.quantum) != (new.bpm, new.meter, new.quantum)
+        || !old.time_same(new)
+        || old.quantum != new.quantum
         || (old.master, old.bus_gain) != (new.master, new.bus_gain)
         || old.extra_groups != new.extra_groups
-        || old.markers != new.markers
         || old.play != new.play
     {
         return None;

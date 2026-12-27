@@ -1968,7 +1968,7 @@ impl Effect for Vst3 {
             cycle_end: to.0,
             tempo: clock.bpm,
             numerator: clock.meter.into(),
-            denominator: 4,
+            denominator: clock.under.into(),
             ..Default::default()
         };
         let mut inputs = buffers(&mut voice.inputs);

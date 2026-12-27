@@ -162,6 +162,8 @@ pub struct Start {
     pub velocity: f32,
     pub seed: u32,
     pub time: u64,
+    /// The same in quarter notes, under a changing tempo.
+    pub beats: Option<f64>,
     /// Where the pitch comes from, and how long it takes.
     pub from: f32,
     pub glide: f32,
@@ -171,6 +173,11 @@ pub struct Start {
     pub wheels: [f32; LANES],
     /// Frames until it is silent, if that is known already.
     pub left: u64,
+}
+impl Start {
+    pub fn when(&self) -> (u64, Option<f64>) {
+        (self.time, self.beats)
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)]
@@ -422,6 +429,7 @@ impl Allocator {
                     velocity,
                     seed: hash(hash(p.seed, e.id as u32), (e.id >> 32) as u32),
                     time,
+                    beats: p.beats(e.at, time),
                     from: from.unwrap_or(key as f32),
                     glide,
                     alone,
@@ -953,6 +961,7 @@ fn follow(
         if to.saturating_sub(at) > PLAYED * 6 {
             // What nobody hears of a long wait is estimated in one go.
             pose(g, p, at);
+            p.keep_over(at, to - PLAYED);
             let next = v.age.is_multiple_of(STEP);
             g.crew.turn(slot, v.age, 0, next, p);
             v.pass(g.crew.program(), to - PLAYED - at);
@@ -1156,6 +1165,7 @@ impl Host {
                 };
                 // What nobody hears of a long wait is estimated in one go.
                 if to.saturating_sub(at) > PLAYED * 6 {
+                    p.keep_over(at, to - PLAYED);
                     v.pass(p, to - PLAYED - at);
                     at = to - PLAYED;
                 }

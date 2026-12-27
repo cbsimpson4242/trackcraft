@@ -15,6 +15,7 @@
 //! The graph runs one frame at a time, so results do not depend on block size
 //! and a loop through a delay is exactly one frame longer than its setting.
 #![allow(dead_code)] // Classic loads patches but has no patch editor.
+use crate::session::Bpm;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
@@ -1389,14 +1390,15 @@ pub struct Engine {
     held: [u64; 128],
     serial: u64,
     last: Option<f32>,
-    bpm: u32,
+    bpm: Bpm,
     /// Beats at `origin.1`, which moves with each tempo section.
     origin: (f64, f64),
 }
 impl Engine {
-    pub fn new(patch: &Patch, bpm: u32) -> Result<Self> {
+    pub fn new(patch: &Patch, bpm: impl Into<Bpm>) -> Result<Self> {
         patch.check()?;
-        ensure!(bpm > 0, "Tempo must be above zero");
+        let bpm = bpm.into();
+        ensure!(bpm.micros() > 0, "Tempo must be above zero");
         let active = patch.active();
         let voices = patch.voices as usize;
         let mut procs = vec![];
@@ -1443,7 +1445,7 @@ impl Engine {
     /// Follow a tempo change, as `sound::Rack::section` does. Optional while
     /// the whole session keeps the tempo given to `new`.
     pub(super) fn section(&mut self, s: crate::session::Section) {
-        if s.bpm > 0 {
+        if s.bpm.micros() > 0 {
             self.bpm = s.bpm;
             self.origin = (s.beats, s.frame as f64);
         }
@@ -1542,7 +1544,7 @@ impl Engine {
         if !self.active {
             return;
         }
-        let tempo = self.bpm as f64 / (60. * RATE as f64);
+        let tempo = self.bpm.f64() / (60. * RATE as f64);
         let mut events = events.iter().peekable();
         for (i, f) in pcm.chunks_exact_mut(2).enumerate() {
             let at = frame.wrapping_add(i as u64);

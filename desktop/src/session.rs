@@ -22,6 +22,8 @@ pub mod elastic;
 #[allow(dead_code)] // Classic plays curves but does not edit them.
 pub mod expression;
 #[allow(dead_code)] // Classic shows no folders.
+#[allow(dead_code)] // Classic plays tempo curves but does not draw them.
+pub mod flow;
 pub mod folders;
 #[allow(dead_code)] // Classic plays plug-ins but has no pages for them.
 pub mod hosted;
@@ -44,6 +46,8 @@ pub mod saving;
 pub(crate) mod sequence;
 pub mod stretch;
 pub mod takes;
+#[allow(dead_code)] // Classic plays tempo curves but does not draw them.
+pub mod tempo;
 mod timing;
 #[allow(dead_code)] // Classic has one project at a time.
 pub mod transfer;
@@ -52,7 +56,8 @@ mod warp_tests;
 #[cfg(test)]
 pub use edits::pattern;
 pub use media::{Frames, Reader};
-pub use timing::{Marker, Section};
+pub use tempo::{Bpm, Section};
+pub use timing::Marker;
 mod studio;
 #[allow(unused_imports)]
 pub use midi::{
@@ -126,6 +131,9 @@ pub struct Clip {
     /// Takes of this clip, and the comp of them that it plays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takes: Option<Box<takes::Takes>>,
+    /// How its notes run along a tempo that changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<flow::Flow>,
 }
 impl Clip {
     pub fn end(&self) -> u64 {
@@ -254,6 +262,9 @@ pub struct Track {
     pub media: Arc<Media>,
     /// Samples of its instrument.
     pub bank: bank::Bank,
+    /// Its notes have another tempo than the audio kept of them, which had this
+    /// many frames. Only while a change of tempo is under way.
+    pub stale: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -262,10 +273,12 @@ pub struct Session {
     pub launcher: launcher::Launcher,
     pub routing: crate::audio::routing::Routing,
     pub markers: Vec<Marker>,
+    /// Tempo curve and meters. Takes the place of `markers` once it is used.
+    pub tempo: tempo::Tempo,
     pub meter: u8,
     pub quantum: u32,
     pub tracks: Vec<Track>,
-    pub bpm: u32,
+    pub bpm: Bpm,
     pub master: f32,
     pub bus_gain: f32,
     pub extra_groups: Vec<f32>,
@@ -304,7 +317,7 @@ struct Manifest {
     bus_gain: f32,
     #[serde(default)]
     extra_groups: Vec<f32>,
-    bpm: u32,
+    bpm: Bpm,
     master: f32,
     tracks: Vec<(Lane, u64)>,
     #[serde(default, skip_serializing_if = "bank::Listing::is_empty")]
@@ -316,6 +329,8 @@ struct Manifest {
     cues: Vec<range::Flag>,
     #[serde(default, skip_serializing_if = "range::Info::is_default")]
     info: Box<range::Info>,
+    #[serde(default, skip_serializing_if = "tempo::Tempo::is_default")]
+    tempo: tempo::Tempo,
     /// Sizes of the plug-in states behind the audio, for those that are too long
     /// to stand in here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -384,6 +399,7 @@ impl Track {
             lane,
             media,
             bank: vec![],
+            stale: None,
         }
     }
 
@@ -504,7 +520,8 @@ impl Default for Session {
             routing: Default::default(),
             meter: 4,
             markers: vec![],
-            bpm: 120,
+            tempo: Default::default(),
+            bpm: Bpm::whole(120),
             quantum: 1,
             master: 0.8,
             bus_gain: 1.,
@@ -600,6 +617,7 @@ impl Session {
             routing,
             meter,
             markers,
+            tempo,
             tracks,
             bpm,
             quantum,
@@ -626,6 +644,7 @@ impl Session {
             states: states.sizes(),
             meter: *meter,
             markers: markers.clone(),
+            tempo: tempo.clone(),
             bpm: *bpm,
             quantum: *quantum,
             master: *master,
@@ -685,8 +704,8 @@ impl Session {
         input.read_exact(&mut header)?;
         let m: Manifest = serde_json::from_slice(&header)?;
         ensure!(
-            (1..=16).contains(&m.meter)
-                && (30..=300).contains(&m.bpm)
+            (1..=32).contains(&m.meter)
+                && m.bpm.valid()
                 && (0.0..=1.5).contains(&m.master)
                 && (0.0..=2.0).contains(&m.bus_gain)
                 && m.routing.valid()
@@ -694,6 +713,8 @@ impl Session {
                 && m.launcher.valid()
                 && control::valid(&m.mappings)
                 && timing::valid(&m.markers)
+                && m.tempo.valid(m.bpm)
+                && (m.markers.is_empty() || m.tempo.is_default())
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
                 && m.extra_groups.len() < MAX_GROUPS
                 && m.extra_groups.iter().all(|x| (0.0..=2.).contains(x))
@@ -706,6 +727,7 @@ impl Session {
             routing: m.routing,
             meter: m.meter,
             markers: m.markers,
+            tempo: m.tempo,
             tracks: vec![],
             bpm: m.bpm,
             quantum: m.quantum,
@@ -718,7 +740,7 @@ impl Session {
             cycle: None,
             mappings: m.mappings,
         };
-        for (lane, bytes) in m.tracks {
+        for (mut lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");
             ensure!(
                 bytes <= MAX_MEDIA * 8 + 4096
@@ -766,24 +788,39 @@ impl Session {
                     available = seq.frames();
                 }
             }
+            let map: Arc<[Section]> = match lane.clips.iter().any(|c| c.flow.is_some()) {
+                true => session.sections().into(),
+                false => Default::default(),
+            };
+            lane.clips.iter_mut().for_each(|c| c.attach(&map));
+            let held = available;
             for c in lane
                 .clips
                 .iter()
                 .chain(lane.slots.iter().flatten().flatten())
             {
+                // Along a changing tempo it has the length that this gives it.
+                let room = match (&c.flow, &lane.sequence) {
+                    (Some(f), Some(seq)) if held < media.frames || seq.sample.is_none() => {
+                        f.frame(seq.ticks() as f64)
+                    }
+                    (Some(_), _) => 0,
+                    (None, _) => held,
+                };
+                let most = if c.flow.is_some() { room } else { media.frames };
                 ensure!(
                     c.len > 0
                         && crate::audio::automation::valid(&c.curves)
                         && c.level.valid()
                         && c.brace.is_none_or(|(a, b)| a < b)
                         && c.elastic.as_ref().is_none_or(|w| w.valid(c, media.frames))
-                        && c.takes.as_ref().is_none_or(|t| t.valid(media.frames))
+                        && c.takes.as_ref().is_none_or(|t| t.valid(most))
                         && [c.fade_in, c.fade_out]
                             .into_iter()
                             .flatten()
-                            .all(|(a, b)| a < b && b <= media.frames)
-                        && c.len <= available
-                        && c.offset <= available - c.len
+                            .all(|(a, b)| a < b && b <= most)
+                        && c.len <= room
+                        && c.offset <= room - c.len
                         && c.start <= MAX_FRAMES - c.len
                         && c.valid_launch(),
                     "Invalid clip placement"
@@ -793,6 +830,7 @@ impl Session {
                 lane,
                 media: Arc::new(media),
                 bank: vec![],
+                stale: None,
             });
         }
         m.samples.read(&mut input, &mut session.tracks)?;

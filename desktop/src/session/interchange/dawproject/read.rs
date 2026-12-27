@@ -151,7 +151,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         outs: vec![],
         sends: vec![],
         master: String::new(),
-        clock: Clock::steady(120.),
+        clock: Clock::steady(120.into()),
         ours,
         clips: 0,
         tones: 0,

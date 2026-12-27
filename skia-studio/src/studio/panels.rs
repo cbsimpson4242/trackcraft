@@ -459,7 +459,7 @@ impl Studio {
                         p.io.channels > 0,
                     ),
                     tool("Inputs", "Export stems", "Render", false),
-                    tool("Inputs", "Meter", format!("{}/4", s.meter), false),
+                    tool("Inputs", "Meter", s.section(0).signature(), false),
                     tool("Inputs", "Tempo", s.bpm, false),
                     tool(
                         "Warp",
@@ -699,7 +699,7 @@ impl Studio {
             }
             (0, 13) | (1, 11) => {
                 self.change(|session, _, _| {
-                    session.bpm = (session.bpm as i32 + d).clamp(30, 300) as u32;
+                    session.bpm = Bpm::near(session.bpm.f64() + d as f64);
                     Ok(())
                 })?;
             }
@@ -801,7 +801,7 @@ mod tests {
             app.adjust(at(&app, label), 1)?;
         }
         assert!(app.panel.listen != listen && app.snap != snap && app.looping != looping);
-        assert_eq!(app.now.session.bpm, bpm + 1);
+        assert_eq!(app.now.session.bpm.f64(), bpm.f64() + 1.);
         app.span = 1_000;
         app.adjust(at(&app, "Fit"), 1)?;
         assert_eq!(app.span, app.now.session.end());

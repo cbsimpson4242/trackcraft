@@ -74,7 +74,7 @@ struct Take {
     began: Instant,
     // Timeline position when recording began.
     anchor: u64,
-    bpm: u32,
+    bpm: Bpm,
     // Playback started with the take. Its own stop also ends the take.
     synced: bool,
     aligned: bool,
@@ -82,7 +82,7 @@ struct Take {
 }
 impl Take {
     fn bar(&self) -> f64 {
-        RATE as f64 * 240. / self.bpm as f64
+        4. * self.bpm.beat()
     }
     // Start on a bar line so quantizing follows the timeline grid.
     fn origin(&self) -> (u64, u32) {
@@ -769,7 +769,7 @@ impl Studio {
         }
         if index == 0 {
             let seq = Sequence::new(
-                self.now.session.section(self.cursor).bpm,
+                self.now.session.bpm_at(self.cursor),
                 self.prefs.set.bars,
             );
             self.add_track(sequence_track("Sequence".into(), seq, Voice::Saw, 0, &[])?)?;
@@ -1671,7 +1671,7 @@ impl Studio {
             recorder: Recorder::default(),
             began: Instant::now(),
             anchor: 0,
-            bpm: 120,
+            bpm: 120.into(),
             synced: false,
             aligned: false,
             looping: false,
@@ -1696,7 +1696,7 @@ impl Studio {
             recorder: Recorder::bending(self.bend_range()),
             began: Instant::now(),
             anchor: self.cursor,
-            bpm: self.now.session.section(self.cursor).bpm,
+            bpm: self.now.session.bpm_at(self.cursor),
             synced,
             aligned: false,
             looping,
@@ -2126,7 +2126,7 @@ impl Studio {
                 .tracks
                 .get(self.now.track)
                 .and_then(|t| t.lane.sequence.as_ref());
-            let bpm = s.section(self.cursor).bpm;
+            let bpm = s.bpm_at(self.cursor);
             let none = session::notefx::Chain::default();
             let (chain, seed) = seq.map_or((&none, 0), |q| (&q.fx, q.seed));
             let seed = session::notefx::hash(s.play.seed as u64, seed as u64);
@@ -2330,7 +2330,7 @@ mod tests {
         write_sequence_as(&path, &seq, None)?;
         a.midi_drop(&path)?;
         assert_eq!(sequence(&a).notes, seq.notes);
-        assert_eq!((sequence(&a).bars, sequence(&a).bpm), (3, 120));
+        assert_eq!((sequence(&a).bars, sequence(&a).bpm), (3, 120.into()));
         assert!(a.status.contains("90"));
         Ok(())
     }
@@ -2366,7 +2366,7 @@ mod tests {
             recorder: Recorder::default(),
             began,
             anchor: 96000 + 48000,
-            bpm: 120,
+            bpm: 120.into(),
             synced: false,
             aligned: false,
             looping: true,
@@ -2662,7 +2662,7 @@ mod tests {
             recorder: Recorder::default(),
             began: Instant::now(),
             anchor: 0,
-            bpm: 120,
+            bpm: 120.into(),
             synced: false,
             aligned: false,
             looping: false,

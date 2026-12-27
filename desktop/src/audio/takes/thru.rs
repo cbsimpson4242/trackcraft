@@ -74,6 +74,10 @@ fn alone(s: &Session, track: usize) -> Result<Session> {
         tracks: vec![t],
         bpm: s.bpm,
         meter: s.meter,
+        tempo: session::tempo::Tempo {
+            under: s.tempo.under,
+            ..Default::default()
+        },
         master: s.master,
         ..Session::default()
     })
@@ -178,7 +182,8 @@ impl Thru {
             let own = alone(s, v.track)?;
             let old = &self.known[i];
             let same = own.tracks[0].lane == old.tracks[0].lane
-                && (own.bpm, own.meter, own.master) == (old.bpm, old.meter, old.master);
+                && own.time_same(old)
+                && own.master == old.master;
             if !same {
                 let _ = self.changes.send(News::Graph(i, graph(&own, self.tenant)?));
                 self.known[i] = own;

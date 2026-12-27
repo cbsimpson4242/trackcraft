@@ -110,7 +110,7 @@ impl Studio {
             0..=2 => self.change(|s, _, _| {
                 s.timing(session::Marker {
                     frame: if k == 0 { at } else { a.frame },
-                    bpm: (a.bpm as i32 + if k == 1 { d } else { 0 }).clamp(30, 300) as u32,
+                    bpm: Bpm::near(a.bpm.f64() + if k == 1 { d as f64 } else { 0. }),
                     meter: (a.meter as i32 + if k == 2 { d } else { 0 }).clamp(1, 16) as u8,
                 })
             })?,

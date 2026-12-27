@@ -194,10 +194,10 @@ fn a_comp_is_made_with_the_pointer() -> Result<()> {
 fn split_takes_and_the_pages_for_them() -> Result<()> {
     let mut a = studio(2)?;
     press(&mut a, "V")?;
-    a.now.session.bpm = 240;
+    a.now.session.bpm = 240.into();
     press(&mut a, "B")?;
     assert_eq!(a.comp()?.1.comp.len(), 2);
-    a.now.session.bpm = 120;
+    a.now.session.bpm = 120.into();
     // Every control of the page works by itself, or says why it cannot.
     a.open_recording()?;
     a.refresh_tools(900.);

@@ -442,7 +442,7 @@ impl Voice for Sound {
             tape,
             amp: Env::default(),
             shaper: Env::default(),
-            lfo: Lfo::new(&set.slow, s.time, hash(s.seed, 100)),
+            lfo: Lfo::new(&set.slow, s.when(), hash(s.seed, 100)),
             filter: Filter::default(),
             velocity: s.velocity,
             speed: 1.,

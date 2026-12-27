@@ -27,7 +27,7 @@ pub use self::{
     dawproject::write as write_dawproject,
     export::{write_clips, write_parts},
     folder::write as write_folder,
-    smf::{read as read_midi, read_as as read_midi_as, write as write_midi, Music, Split},
+    smf::{read as read_midi, read_as as read_midi_as, write as write_midi, Music, Split, Tempos},
 };
 
 /// Colours of the clip launcher, which clips and scenes may choose from.

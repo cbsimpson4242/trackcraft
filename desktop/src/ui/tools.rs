@@ -625,8 +625,11 @@ impl Studio {
                 self.tools.stretch = c.len;
             }
             if button(ui, "Whole beats", "Round the target up to whole beats") {
-                let beat = RATE as u64 * 60 / self.session.bpm.max(1) as u64;
-                self.tools.stretch = (self.tools.stretch.div_ceil(beat) * beat).max(beat);
+                let s = &self.session;
+                let beats = s.quarters(c.start, c.start + self.tools.stretch);
+                // A length that rounds to a beat is one.
+                let beats = (beats - 1e-3).ceil().max(1.);
+                self.tools.stretch = s.stretch_of(c.start, beats).round() as u64;
             }
             if button(ui, "Stretch", "Keeps the pitch") {
                 if !self.ready() {
@@ -728,7 +731,7 @@ impl Studio {
                 .clicked()
             {
                 self.pause();
-                let bpm = self.session.bpm;
+                let bpm = self.session.bpm_at(self.cursor);
                 if self.session.tracks.len() >= MAX_TRACKS {
                     self.fail("No room for another track");
                 } else {
@@ -807,9 +810,9 @@ impl Studio {
             Sense::hover(),
         );
         let painter = ui.painter_at(area.expand(8.).intersect(ui.clip_rect()));
-        let bar = RATE as f64 * 240. / self.session.bpm.max(1) as f64;
+        let quarters = self.session.quarters(0, self.cursor);
         // Follows the real cursor, so scrubbing and pauses show progress too.
-        let head = (self.cursor as f64 % bar / bar * STEPS as f64) as f32;
+        let head = (quarters / 4. % 1. * STEPS as f64) as f32;
         let current = head.floor() as usize;
         for (n, row) in (0..ROWS as usize).rev().enumerate() {
             let y = area.top() + n as f32 * (ch + gap);
@@ -958,7 +961,7 @@ impl Studio {
                 if path.exists() {
                     self.fail(format!("{} already exists", path.display()));
                 } else {
-                    match session::write_midi(&path, self.session.bpm, notes) {
+                    match session::write_midi(&path, self.session.bpm_at(self.cursor), notes) {
                         Ok(()) => self.message(format!("Saved {}", path.display())),
                         Err(e) => self.fail(e),
                     }

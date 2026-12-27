@@ -1003,9 +1003,11 @@ impl Engine {
             self.cells.lift(&plan, &plan.order, None);
         }
         self.next = Some(end);
-        let tempo = section.bpm as f64 / (60. * RATE as f64);
         let moment = |at: u64| {
-            let frame = at.wrapping_sub(shift) as i64 as f64;
+            let frame = at.wrapping_sub(shift) as i64;
+            let section = section.here(frame.max(0) as u64);
+            let tempo = section.bpm.f64() / (60. * RATE as f64);
+            let frame = frame as f64;
             Moment {
                 frame,
                 beat: section.beats + (frame - section.frame as f64) * tempo,

@@ -8,7 +8,7 @@
 //!
 //! A project's track always has a clip. Where every clip was deleted, a silent
 //! one of a single frame stands in for them, which older versions read too.
-use super::*;
+use super::{tempo::snapped, *};
 use crate::audio::{
     automation::{self as auto, cut, value, Curve, Owner, Param, Point, Shape},
     routing,
@@ -65,6 +65,16 @@ pub struct Piece {
     buses: Vec<(u16, Vec<Curve>)>,
     timing: Vec<Marker>,
     flags: Vec<Flag>,
+    /// Where its project has a tempo curve or other meters: the map there and
+    /// the frame that this piece began at.
+    time: Option<Time>,
+}
+#[derive(Clone)]
+struct Time {
+    map: Arc<[Section]>,
+    at: u64,
+    points: Vec<tempo::Point>,
+    meters: Vec<tempo::Meter>,
 }
 #[derive(Clone)]
 pub struct PieceLane {
@@ -179,6 +189,306 @@ fn part(points: &[Point], a: u64, b: u64) -> Vec<Point> {
     points
 }
 
+/// Quarter notes between two frames, as someone means them.
+fn beats(map: &[Section], a: u64, b: u64) -> f64 {
+    snapped(map, b as i64) - snapped(map, a as i64)
+}
+type Reshape = Box<dyn FnOnce(&mut Session) -> Result<()>>;
+
+/// Changes of time in a project whose tempo or meter changes. Time that is
+/// taken out or put in takes its part of the curve along.
+impl Session {
+    fn curve_without(
+        &self,
+        (a, b): (u64, u64),
+        scope: Scope<'_>,
+    ) -> Result<Option<(Vec<Section>, Reshape)>> {
+        if self.tempo.is_default() {
+            return Ok(None);
+        }
+        let map = self.sections();
+        if scope.is_some() {
+            return Ok(Some((map, Box::new(|_| Ok(())))));
+        }
+        let (points, meters) = (self.points(), self.meters());
+        let (from, to) = (spot(&map, a), spot(&map, b));
+        let cut = to - from;
+        let mut next = curve_until(&points, from);
+        next.extend(curve_from(&points, to).into_iter().map(|p| tempo::Point {
+            at: p.at - cut,
+            ..p
+        }));
+        let mut signs: Vec<_> = meters.iter().filter(|m| m.at < from).copied().collect();
+        signs.extend(meters_from(&meters, to).into_iter().map(|m| tempo::Meter {
+            at: m.at - cut,
+            ..m
+        }));
+        let change = move |s: &mut Session| s.set_tempo_map(&next, &signs);
+        Ok(Some((map, Box::new(change))))
+    }
+    fn curve_with(
+        &self,
+        at: u64,
+        len: u64,
+        scope: Scope<'_>,
+    ) -> Result<Option<(Vec<Section>, Reshape)>> {
+        if self.tempo.is_default() {
+            return Ok(None);
+        }
+        let map = self.sections();
+        if scope.is_some() {
+            return Ok(Some((map, Box::new(|_| Ok(())))));
+        }
+        let (points, meters) = (self.points(), self.meters());
+        let from = spot(&map, at);
+        let more = spot(&map, at + len) - from;
+        let later = curve_from(&points, from);
+        let mut next = curve_until(&points, from);
+        // The new time has one tempo, the one that is reached there.
+        let here = next.last().map_or(later[0].bpm, |p| p.bpm);
+        next.push(tempo::Point {
+            at: from,
+            bpm: here,
+            ramp: false,
+        });
+        next.extend(later.into_iter().map(|p| tempo::Point {
+            at: p.at + more,
+            ..p
+        }));
+        let mut signs = meters;
+        for m in &mut signs {
+            if m.at >= from.max(1) {
+                m.at += more;
+            }
+        }
+        let change = move |s: &mut Session| s.set_tempo_map(&next, &signs);
+        Ok(Some((map, Box::new(change))))
+    }
+    /// Bring everything from some frame on to where its beats are, clips of
+    /// notes too, which are laid out there when the edit ends.
+    fn settle_time(&mut self, from: u64, to: &dyn Fn(u64) -> u64, scope: Scope<'_>) -> Result<()> {
+        for i in self.scoped(scope) {
+            let t = &mut self.tracks[i];
+            if t.takes_notes() {
+                let late = t.lane.clips.iter_mut().filter(|c| c.start >= from);
+                late.for_each(|c| c.start = to(c.start));
+            }
+        }
+        self.carry(to, scope)
+    }
+    /// The curve and the meters of a loop written out up to `end`, and what
+    /// comes after that as it was.
+    pub(super) fn lap_curve(
+        &self,
+        lap: launcher::Lap,
+        laps: u64,
+        end: u64,
+    ) -> (Vec<tempo::Point>, Vec<tempo::Meter>) {
+        let map = self.sections();
+        let (points, meters) = (self.points(), self.meters());
+        let (mut curve, mut signs) = (vec![], vec![]);
+        let mut base = 0;
+        let mut add = |(from, to): (u64, u64)| {
+            let place = |at: u64| at - from + base;
+            let part = curve_until(&curve_from(&points, from), to);
+            curve.extend(part.into_iter().map(|p| tempo::Point {
+                at: place(p.at),
+                ..p
+            }));
+            let part = meters_from(&meters, from).into_iter();
+            signs.extend(part.filter(|m| m.at < to).map(|m| tempo::Meter {
+                at: place(m.at),
+                ..m
+            }));
+            base = place(to);
+        };
+        for k in 0..laps {
+            let from = if k == 0 { 0 } else { lap.from };
+            let to = lap.to.min(end - k * lap.len());
+            add((spot(&map, from), spot(&map, to)));
+        }
+        if end < self.end() {
+            add((spot(&map, end), 1 << 62));
+        }
+        (curve, signs)
+    }
+    /// The curve and the meters between two frames, counted from the first.
+    fn time_of(&self, (a, b): (u64, u64), whole: bool) -> Time {
+        let map: Arc<[Section]> = self.sections().into();
+        let (mut points, mut meters) = (vec![], vec![]);
+        if whole {
+            let (from, to) = (spot(&map, a), spot(&map, b));
+            let all = curve_until(&curve_from(&self.points(), from), to);
+            points.extend(all.into_iter().map(|p| tempo::Point {
+                at: p.at - from,
+                ..p
+            }));
+            let all = meters_from(&self.meters(), from);
+            let inside = all.into_iter().filter(|m| m.at < to);
+            meters.extend(inside.map(|m| tempo::Meter {
+                at: m.at - from,
+                ..m
+            }));
+        }
+        Time {
+            map,
+            at: a,
+            points,
+            meters,
+        }
+    }
+    /// Paste on the beats, however long they take here.
+    fn paste_beats(&mut self, piece: &Piece, at: u64, to: &[usize]) -> Result<()> {
+        let steady: Arc<[Section]>;
+        let (map, first) = match &piece.time {
+            Some(t) => (&t.map, t.at),
+            None => {
+                // From a project with one tempo after another.
+                let mut s = Session::default();
+                let mut marks = piece.timing.iter();
+                match marks.next() {
+                    Some(m) => {
+                        (s.bpm, s.meter) = (m.bpm, m.meter);
+                        s.markers = marks.copied().collect();
+                    }
+                    None => s.bpm = self.bpm_at(at),
+                }
+                steady = s.sections().into();
+                (&steady, 0)
+            }
+        };
+        let zero = snapped(map, first as i64);
+        let size = snapped(map, (first + piece.len) as i64) - zero;
+        let here = self.sections();
+        let base = snapped(&here, at as i64);
+        if piece.whole {
+            let own = match &piece.time {
+                Some(t) => (t.points.clone(), t.meters.clone()),
+                None => {
+                    let marks: Vec<_> = map.iter().collect();
+                    let point = |s: &&Section| tempo::Point {
+                        at: tempo::parts(s.beats),
+                        bpm: s.bpm,
+                        ramp: false,
+                    };
+                    let sign = |s: &&Section| tempo::Meter {
+                        at: tempo::parts(s.beats),
+                        over: s.meter,
+                        under: s.under,
+                    };
+                    (
+                        marks.iter().map(point).collect(),
+                        marks.iter().map(sign).collect(),
+                    )
+                }
+            };
+            self.lay_time(own, tempo::parts(base), tempo::parts(size))?;
+        }
+        let after: Arc<[Section]> = self.sections().into();
+        let place = |x: u64| {
+            let b = snapped(map, (first + x) as i64) - zero;
+            tempo::frame(&after, base + b)
+        };
+        let start = tempo::frame(&after, base);
+        let mut piece = piece.clone();
+        let rel = |x: u64| place(x).saturating_sub(start);
+        for lane in &mut piece.lanes {
+            for c in &mut lane.track.lane.clips {
+                c.start = rel(c.start);
+            }
+            for p in lane.curves.iter_mut().flat_map(|c| &mut c.points) {
+                p.at = rel(p.at);
+            }
+            lane.curves
+                .iter_mut()
+                .for_each(|c| c.points.dedup_by_key(|p| p.at));
+        }
+        for c in piece.buses.iter_mut().flat_map(|b| &mut b.1) {
+            c.points.iter_mut().for_each(|p| p.at = rel(p.at));
+            c.points.dedup_by_key(|p| p.at);
+        }
+        piece.flags.iter_mut().for_each(|f| f.frame = rel(f.frame));
+        piece.len = rel(piece.len).max(1);
+        piece.timing.clear();
+        self.paste_frames(&piece, start, to)?;
+        self.conform()
+    }
+    /// Put a stretch of curve and meters in place of what is there. Everything
+    /// after it stays on its beats.
+    fn lay_time(
+        &mut self,
+        (points, meters): (Vec<tempo::Point>, Vec<tempo::Meter>),
+        at: u64,
+        len: u64,
+    ) -> Result<()> {
+        let end = at + len;
+        let (old, signs) = (self.points(), self.meters());
+        let mut next = curve_until(&old, at);
+        next.extend(points.into_iter().map(|p| tempo::Point {
+            at: p.at + at,
+            ..p
+        }));
+        next.extend(curve_from(&old, end));
+        let mut all: Vec<_> = signs.iter().filter(|m| m.at < at).copied().collect();
+        all.extend(meters.into_iter().map(|m| tempo::Meter {
+            at: m.at + at,
+            ..m
+        }));
+        all.extend(meters_from(&signs, end));
+        self.retime(&next, &all)?;
+        Ok(())
+    }
+}
+/// The place in the map that a frame stands for.
+fn spot(map: &[Section], frame: u64) -> u64 {
+    tempo::parts(snapped(map, frame as i64))
+}
+/// Tempo at a place of a curve, before a jump there or after it.
+fn tempo_at(points: &[tempo::Point], at: u64, after: bool) -> Bpm {
+    let i = match after {
+        true => points.partition_point(|p| p.at <= at),
+        false => points.partition_point(|p| p.at < at),
+    };
+    let p = points[i.max(1) - 1];
+    match points.get(i.max(1)).filter(|n| p.ramp && n.at > p.at) {
+        Some(n) => {
+            let k = (at.max(p.at) - p.at) as f64 / (n.at - p.at) as f64;
+            (p.bpm.f64() + (n.bpm.f64() - p.bpm.f64()) * k).into()
+        }
+        None => p.bpm,
+    }
+}
+/// The points before a place, and one that ends a ramp there.
+fn curve_until(points: &[tempo::Point], at: u64) -> Vec<tempo::Point> {
+    let mut out: Vec<_> = points.iter().filter(|p| p.at < at).copied().collect();
+    if out.last().is_some_and(|p| p.ramp) {
+        out.push(tempo::Point {
+            at,
+            bpm: tempo_at(points, at, false),
+            ramp: false,
+        });
+    }
+    out
+}
+/// One at a place and those after it.
+fn curve_from(points: &[tempo::Point], at: u64) -> Vec<tempo::Point> {
+    let i = points.partition_point(|p| p.at <= at).max(1) - 1;
+    let mut out = vec![tempo::Point {
+        at,
+        bpm: tempo_at(points, at, true),
+        ramp: points[i].ramp,
+    }];
+    out.extend(&points[i + 1..]);
+    out
+}
+/// The meter at a place and those after it.
+fn meters_from(meters: &[tempo::Meter], at: u64) -> Vec<tempo::Meter> {
+    let i = meters.partition_point(|m| m.at <= at).max(1) - 1;
+    let mut out = vec![tempo::Meter { at, ..meters[i] }];
+    out.extend(&meters[i + 1..]);
+    out
+}
+
 impl Session {
     /// Every curve of a track or bus with points, the two old envelopes too.
     fn held_curves(&self, owner: Owner) -> Vec<Curve> {
@@ -282,6 +592,7 @@ impl Session {
     /// Take a stretch of time out. What follows moves up, with its curves.
     pub fn delete_range(&mut self, (a, b): (u64, u64), scope: Scope<'_>) -> Result<()> {
         ensure!(a < b, "Select a range of time first");
+        let curve = self.curve_without((a, b), scope)?;
         self.clear_range((a, b), scope)?;
         for i in self.scoped(scope) {
             for c in &mut self.tracks[i].lane.clips {
@@ -291,7 +602,12 @@ impl Session {
             }
         }
         self.change_time(scope, |p| without(p, a, b))?;
-        if scope.is_none() {
+        if scope.is_none() && curve.is_some() {
+            self.cues.retain(|f| !(a..b).contains(&f.frame));
+            for f in self.cues.iter_mut().filter(|f| f.frame >= b) {
+                f.frame -= b - a;
+            }
+        } else if scope.is_none() {
             let (before, after) = (self.section(a.max(1) - 1), self.section(b));
             let inside = |m: &Marker| (a..=b).contains(&m.frame);
             self.markers.retain(|m| !inside(m));
@@ -314,11 +630,24 @@ impl Session {
                 }
             }
         }
+        if let Some((before, change)) = curve {
+            // The beats that followed are here now. In frames they may be off by
+            // a rounding, or by more if the curve itself stays.
+            let gone = beats(&before, a, b);
+            change(self)?;
+            let after = self.sections();
+            let to = |x: u64| match x < a {
+                true => x,
+                false => tempo::frame(&after, snapped(&before, (x + b - a) as i64) - gone),
+            };
+            self.settle_time(a, &to, scope)?;
+        }
         Ok(())
     }
     /// Put empty time in. Everything from `at` on moves back, with its curves.
     pub fn insert_range(&mut self, at: u64, len: u64, scope: Scope<'_>) -> Result<()> {
         ensure!(len > 0, "Select a range of time first");
+        let curve = self.curve_with(at, len, scope)?;
         let tracks = self.scoped(scope);
         let end = tracks
             .iter()
@@ -343,6 +672,7 @@ impl Session {
         }
         self.change_time(scope, |p| with_rest(p, at, len))?;
         if scope.is_none() {
+            // Empty for a project with a curve, and moved below.
             for m in &mut self.markers {
                 if m.frame >= at.max(1) {
                     m.frame += len;
@@ -355,6 +685,16 @@ impl Session {
                 }
             }
             self.cues.retain(|f| f.frame <= MAX_FRAMES);
+        }
+        if let Some((before, change)) = curve {
+            let more = beats(&before, at, at + len);
+            change(self)?;
+            let after = self.sections();
+            let to = |x: u64| match x < at + len {
+                true => x,
+                false => tempo::frame(&after, snapped(&before, (x - len) as i64) + more),
+            };
+            self.settle_time(at + len, &to, scope)?;
         }
         Ok(())
     }
@@ -387,6 +727,7 @@ impl Session {
         let mut timing = vec![];
         let mut flags = vec![];
         let mut buses = vec![];
+        let time = (!self.tempo.is_default()).then(|| self.time_of((a, b), whole));
         if whole {
             timing.push(Marker {
                 frame: 0,
@@ -413,6 +754,7 @@ impl Session {
             buses,
             timing,
             flags,
+            time,
         })
     }
     /// Lay points over a curve from `at` on, for `len` frames.
@@ -442,6 +784,12 @@ impl Session {
     /// Put a piece on tracks: the first lane on `to[0]` and so on. It takes the
     /// place of what is there, unless its time was put in before.
     pub fn paste_range(&mut self, piece: &Piece, at: u64, to: &[usize]) -> Result<()> {
+        if piece.time.is_some() || !self.tempo.is_default() {
+            return self.paste_beats(piece, at, to);
+        }
+        self.paste_frames(piece, at, to)
+    }
+    fn paste_frames(&mut self, piece: &Piece, at: u64, to: &[usize]) -> Result<()> {
         ensure!(at + piece.len <= MAX_FRAMES, "Timeline limit reached");
         ensure!(to.len() == piece.lanes.len(), "Select a track first");
         self.clear_range((at, at + piece.len), Some(to))?;
@@ -545,10 +893,19 @@ impl Session {
         );
         let mut out = vec![];
         let mut gone = vec![];
+        // Under a tempo curve they stay as many beats apart as they are.
+        let map = (!self.tempo.is_default()).then(|| self.sections());
+        let place = |start: u64| match &map {
+            Some(map) if dt != 0 => {
+                let by = beats(map, first, (first as i64 + dt) as u64);
+                tempo::frame(map, snapped(map, start as i64) + by)
+            }
+            _ => (start as i64 + dt) as u64,
+        };
         for &(i, j) in &picked {
             let target = to(i).filter(|k| *k < self.tracks.len());
             let target = target.context("There is no track to move this clip to")?;
-            let start = (self.tracks[i].lane.clips[j].start as i64 + dt) as u64;
+            let start = place(self.tracks[i].lane.clips[j].start);
             if target == i && !copy {
                 self.tracks[i].lane.clips[j].start = start;
                 out.push((i, j));
@@ -726,7 +1083,7 @@ mod tests {
         auto::store(&mut s, Owner::Track(1), &Param::Volume, ramp())?;
         s.timing(Marker {
             frame: 48_000,
-            bpm: 90,
+            bpm: 90.into(),
             meter: 3,
         })?;
         s.add_flag(24_000, "Verse")?;
@@ -775,7 +1132,7 @@ mod tests {
         auto::store(&mut s, Owner::Track(0), &Param::Gain, ramp())?;
         s.timing(Marker {
             frame: 36_000,
-            bpm: 100,
+            bpm: 100.into(),
             meter: 4,
         })?;
         let before = wave(&s);

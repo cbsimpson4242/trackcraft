@@ -400,7 +400,7 @@ fn prepare(path: &Path, kind: Kind) -> Result<Session> {
         Kind::Sample => s.tracks.push(session::decode::excerpt(path, PREVIEW)?),
         Kind::Midi => {
             let file = session::read_sequence(path, s.bpm)?;
-            s.bpm = file.bpm.unwrap_or(s.bpm).clamp(30, 300);
+            s.bpm = file.bpm.unwrap_or(s.bpm).clamp(Bpm::MIN, Bpm::MAX);
             for mut part in file.parts {
                 part.bpm = s.bpm;
                 part.resize(part.bars.min(PREVIEW_BARS));

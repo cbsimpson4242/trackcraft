@@ -10,7 +10,7 @@ fn fine(_: Step) -> io::Result<()> {
 }
 fn song(bpm: u32) -> Result<Session> {
     let mut s = Session::demo()?;
-    s.bpm = bpm;
+    s.bpm = bpm.into();
     Ok(s)
 }
 fn names(dir: &Path) -> Vec<String> {

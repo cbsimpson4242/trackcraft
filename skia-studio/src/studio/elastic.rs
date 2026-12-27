@@ -43,8 +43,8 @@ impl Studio {
         match self.elastic.beats {
             Some((t, c, beats)) if (t, c) == (self.now.track, self.now.clip) => beats,
             _ => w.beats().unwrap_or_else(|| {
-                let bpm = self.now.session.section(start).bpm as f64;
-                (w.len() as f64 * bpm / (60. * RATE as f64)).round().max(1.)
+                let s = &self.now.session;
+                s.quarters(start, start + w.len()).round().max(1.)
             }),
         }
     }
@@ -126,7 +126,7 @@ impl Studio {
             tool(
                 "Tempo",
                 "Fit to tempo",
-                format!("{} BPM", self.now.session.section(start).bpm),
+                format!("{:.2} BPM", self.now.session.bpm_at(start)),
                 w.beats().is_some(),
             ),
             tool(
@@ -206,8 +206,9 @@ impl Studio {
                 )
             }
             10 => {
-                let beat = RATE as i64 * 60 / self.now.session.section(start).bpm as i64;
-                Edit::Length(w.len().saturating_add_signed(d as i64 * beat))
+                let end = start + w.len();
+                let to = self.now.session.ahead(end, d as f64);
+                Edit::Length(to.saturating_sub(start))
             }
             11 => {
                 // Whole percent of the original speed.

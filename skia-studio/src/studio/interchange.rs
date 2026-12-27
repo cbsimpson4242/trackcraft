@@ -109,7 +109,7 @@ struct Added {
     beat: Beat,
     files: usize,
     /// A MIDI file's tempo map, which its notes need.
-    time: Option<(u32, u8, Vec<Marker>)>,
+    time: Option<interchange::Tempos>,
     /// Named places of MIDI files.
     cues: Vec<session::range::Flag>,
     /// Loops with their length in beats, by their audio.
@@ -211,6 +211,7 @@ fn fit(s: &Session, track: &mut Track, clip: usize, beats: f64, progress: &Progr
         bpm: s.bpm,
         meter: s.meter,
         markers: s.markers.clone(),
+        tempo: s.tempo.clone(),
         tracks: vec![track.clone()],
         ..Session::default()
     };
@@ -661,9 +662,9 @@ impl Studio {
         };
         let mut lost_cues = 0;
         match time {
-            Some((bpm, meter, markers)) => self.change_inner(|r| {
+            Some(time) => self.change_inner(|r| {
                 let s = &mut r.session;
-                (s.bpm, s.meter, s.markers) = (bpm, meter, markers);
+                time.give(s);
                 s.tracks.extend(tracks);
                 lost_cues = mark(s);
                 (r.track, r.clip) = (before, 0);

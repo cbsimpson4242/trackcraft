@@ -209,10 +209,10 @@ struct Effects {
     sounding: Vec<(u64, u8, u8)>,
 }
 impl Effects {
-    fn new(chain: &Chain, seed: u64, bpm: u32, rate: u32) -> Self {
+    fn new(chain: &Chain, seed: u64, bpm: Bpm, rate: u32) -> Self {
         Self {
             engine: Engine::new(chain, seed, bpm),
-            pace: bpm as f64 / 60. * PPQ_TIME as f64 / rate as f64,
+            pace: bpm.f64() / 60. * PPQ_TIME as f64 / rate as f64,
             frames: 0,
             now: 0,
             serial: 0,
@@ -342,7 +342,7 @@ pub struct Cue {
     chain: Producer<Option<Box<Effects>>>,
     /// Effects the callback no longer uses, freed here.
     used: Consumer<Option<Box<Effects>>>,
-    current: (Chain, u64, u32),
+    current: (Chain, u64, Bpm),
     /// Instruments for the callback, and those it is done with.
     player: Producer<Option<Box<Player>>>,
     spent: Consumer<Option<Box<Player>>>,
@@ -545,7 +545,8 @@ impl Cue {
     }
     /// Set the note effects that `play` goes through, if they have changed.
     #[allow(dead_code)] // Classic has no note effects.
-    pub fn effects(&mut self, chain: &Chain, seed: u64, bpm: u32) {
+    pub fn effects(&mut self, chain: &Chain, seed: u64, bpm: impl Into<Bpm>) {
+        let bpm = bpm.into();
         while self.used.pop().is_ok() {}
         let same = (&self.current.0, self.current.1, self.current.2) == (chain, seed, bpm);
         let off = |c: &Chain| !c.active();
@@ -707,7 +708,7 @@ mod tests {
         input: &[(u64, LiveMidi)],
         frames: u64,
     ) -> Vec<(u64, LiveMidi)> {
-        let mut fx = Effects::new(chain, seed, 120, RATE);
+        let mut fx = Effects::new(chain, seed, 120.into(), RATE);
         let mut out = vec![];
         let mut input = input.iter().peekable();
         for at in (0..frames).step_by(STRIDE as usize) {

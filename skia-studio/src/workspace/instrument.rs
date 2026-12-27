@@ -173,6 +173,7 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
                 rate: 1. / 1000.,
                 restart: true,
                 fade: 0.,
+                beats: 0.,
             };
             let layout = p.kind.layout();
             let show = |id: &str| {

@@ -420,15 +420,17 @@ impl<'a> Reader<'a> {
         let shape = self.index();
         let rate = self.raw();
         let clock = self.index();
-        let rate = match BEATS.get(clock) {
-            Some(&beats) if beats > 0. => self.bpm / 60. / beats,
-            _ => rate,
+        let beats = BEATS.get(clock).copied().unwrap_or(0.);
+        let rate = match beats > 0. {
+            true => self.bpm / 60. / beats,
+            false => rate,
         };
         Slow {
             shape,
             rate: rate / FS,
             restart: self.index() == 1,
             fade: self.frames(),
+            beats,
         }
     }
     pub fn sway(&mut self) -> Sway {

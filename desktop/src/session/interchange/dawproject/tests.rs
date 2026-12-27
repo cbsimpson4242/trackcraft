@@ -32,12 +32,12 @@ pub fn rich() -> Result<Session> {
     s.tracks.iter_mut().for_each(|t| t.lane.clips.truncate(1));
     s.timing(Marker {
         frame: 96_000,
-        bpm: 97,
+        bpm: 97.into(),
         meter: 3,
     })?;
     s.timing(Marker {
         frame: 336_123,
-        bpm: 140,
+        bpm: 140.into(),
         meter: 4,
     })?;
     s.master = 0.61;
@@ -287,7 +287,7 @@ fn shell(s: &mut Session) -> Result<()> {
     // A section that changes nothing, but begins a bar.
     s.timing(Marker {
         frame: 420_000,
-        bpm: 140,
+        bpm: 140.into(),
         meter: 4,
     })?;
     (s.info.author, s.info.comments) = ("Someone".into(), "Two\nlines".into());
@@ -1151,12 +1151,12 @@ fn projects_of_other_programs_are_mapped() -> Result<()> {
         report,
         ..
     } = super::super::open(&path, &Progress::default())?;
-    assert_eq!((title.as_str(), s.bpm, s.meter), ("Song", 150, 3));
+    assert_eq!((title.as_str(), s.bpm, s.meter), ("Song", 150.into(), 3));
     // Everything keeps to the grid of the whole tempo. Markers are markers,
     // and no longer stand for sections.
     let beat = 48_000 * 60 / 150;
     let marks: Vec<_> = s.markers.iter().map(|m| (m.frame, m.bpm)).collect();
-    assert_eq!(marks, [(24 * beat, 75)]);
+    assert_eq!(marks, [(24 * beat, 75.into())]);
     let cues: Vec<_> = s.cues.iter().map(|f| (f.frame, f.name.as_str())).collect();
     assert_eq!(cues, [(0, "Intro"), (12 * beat, "Verse")]);
     let f = &s.folders[0];
@@ -1495,8 +1495,8 @@ fn tempo_ramps_become_sections() -> Result<()> {
     let (_dir, path) = file(xml, &[])?;
     let s = super::super::open(&path, &Progress::default())?.session;
     let bpms: Vec<_> = s.sections().iter().map(|x| x.bpm).collect();
-    assert_eq!(bpms.first(), Some(&100));
-    assert_eq!(bpms.last(), Some(&104));
+    assert_eq!(bpms.first(), Some(&100.into()));
+    assert_eq!(bpms.last(), Some(&104.into()));
     assert!(bpms.windows(2).all(|w| w[0] <= w[1]) && bpms.len() > 3);
     // The last note is still on beat 31, wherever that is now.
     let l = &s.tracks[0].lane;

@@ -563,9 +563,12 @@ fn clocks_keep_time_with_the_song() {
         beats: 16.,
         frame: 384_000,
         end: u64::MAX,
-        bpm: 60,
+        bpm: 60.into(),
+        to: 60.into(),
+        exact: 384_000.,
         meter: 3,
         bar: 5,
+        ..Default::default()
     });
     let mut x = [0.; 2];
     e.process(&mut x, &[], 384_000 + 48000 * 5);

@@ -2,7 +2,7 @@
 use crate::{
     audio::{self, Playback},
     bridge::{Action, Action::*, Hit, Tab, View},
-    session::{self, Device, Fx, Session, Voice, MAX_FRAMES, RATE},
+    session::{self, tempo, Bpm, Device, Fx, Session, Voice, Section, MAX_FRAMES, RATE},
 };
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -699,11 +699,7 @@ impl Studio {
         if !self.snap {
             return x.round() as u64;
         }
-        let segment = self.now.session.section(x as u64);
-        let step = RATE as f64 * 15. / segment.bpm as f64;
-        let grid =
-            segment.frame + (((x - segment.frame as f64) / step).round() * step).round() as u64;
-        grid.min(segment.end).min(MAX_FRAMES)
+        self.now.session.grid_line(x, 0.25).min(MAX_FRAMES)
     }
     fn ruler(&self) -> Option<Hit> {
         self.hits.iter().find(|h| h.action == Seek).copied()

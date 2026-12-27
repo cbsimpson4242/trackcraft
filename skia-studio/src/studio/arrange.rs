@@ -657,8 +657,7 @@ impl Studio {
         if fine {
             return RATE as u64 / 1000;
         }
-        let bpm = self.now.session.section(at).bpm;
-        (RATE as f64 * 15. / bpm as f64).round() as u64
+        self.now.session.stretch_of(at, 0.25).round() as u64
     }
     pub(super) fn editable(&self) -> Result<()> {
         ensure!(!self.live.running, "Stop the performance before editing");

@@ -71,8 +71,7 @@ impl Studio {
             self.status = "Tap on, at least once more".into();
             return Ok(());
         };
-        // As fine as the project stores it.
-        let set = (bpm.round() as i64).clamp(30, 300) as u32;
+        let set = Bpm::neat(bpm);
         let a = self.now.session.section(self.cursor);
         if a.bpm != set {
             let joins = self.manners.taps.made == Some(self.now.id) && !self.undo.is_empty();
@@ -94,7 +93,7 @@ impl Studio {
             self.manners.taps.made = Some(self.now.id);
         }
         self.status = format!(
-            "{bpm:.1} BPM from {}   •   Set to {set}",
+            "{bpm:.2} BPM from {}   •   Set to {set}",
             arrange::count(self.manners.taps.at.len(), "tap")
         );
         Ok(())

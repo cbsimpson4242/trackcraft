@@ -6,7 +6,7 @@
 //! rate before it is queued, and takes are converted by their writers, so the
 //! callbacks carry device frames. Only software monitoring converts inside a
 //! callback, from the input's rate straight to the output's.
-use crate::session::{self, Fx, Session, MAX_FRAMES, MAX_MEDIA, RATE};
+use crate::session::{self, tempo, Bpm, Fx, Session, MAX_FRAMES, MAX_MEDIA, RATE};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -460,10 +460,10 @@ impl Graph {
             let effects = || {
                 let made = devices
                     .iter()
-                    .map(|d| Effect::new(d, RATE, s.bpm as f64, 2));
+                    .map(|d| Effect::new(d, RATE, s.bpm.f64(), 2));
                 ids.iter().zip(made).map(|(d, e)| (d.0, d.1, e)).collect()
             };
-            let inserts = automation::Inserts::new(lane, effects, s.bpm, &mut lines);
+            let inserts = automation::Inserts::new(lane, effects, &map, &mut lines);
             if inserts.is_some() {
                 devices.clear();
             }
@@ -573,7 +573,7 @@ impl Graph {
         }
         let p = Project {
             name: String::new(),
-            bpm: s.bpm as f64,
+            bpm: s.bpm.f64(),
             master: 1.,
             sources: vec![],
             tracks,
@@ -1038,7 +1038,7 @@ pub struct Playback {
     routing: Arc<routing::Meters>,
     levels: Arc<levels::Levels>,
     scope: Arc<modulation::Scope>,
-    bpm: u32,
+    bpm: Bpm,
     stream: Option<Stream>,
     stats: Arc<Stats>,
     worker: Option<JoinHandle<Result<()>>>,

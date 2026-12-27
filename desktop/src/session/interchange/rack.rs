@@ -293,7 +293,7 @@ pub struct Player {
 }
 impl Player {
     /// For notes from elsewhere, at a tempo.
-    pub fn plain(bpm: u32) -> Self {
+    pub fn plain(bpm: Bpm) -> Self {
         Self {
             seq: Sequence::new(bpm, 1),
             voice: Voice::Saw,

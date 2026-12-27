@@ -226,21 +226,14 @@ fn fit(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
 fn fit_bold(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
     trim(label, max, |s| d.measure_bold(s, size))
 }
-/// Frames in one quarter note.
+/// Frames in one beat of the meter, where it goes fastest.
 fn beat(s: &Section) -> f64 {
-    RATE as f64 * 60. / s.bpm.max(1) as f64
+    s.unit() * s.bpm.max(s.to).beat()
 }
 /// Bar, beat and sixteenth under the tempo and meter in force at `frame`.
 fn bars(v: &View<'_>, frame: u64) -> String {
-    let s = v.session.section(frame);
-    let six = ((frame.saturating_sub(s.frame) as f64 + 1.) / beat(&s) * 4.) as u64;
-    let meter = s.meter.max(1) as u64;
-    format!(
-        "{}.{}.{}",
-        s.bar + six / (4 * meter),
-        six / 4 % meter + 1,
-        six % 4 + 1
-    )
+    let (bar, beat, part) = v.session.section(frame).spell(frame);
+    format!("{bar}.{beat}.{part}")
 }
 fn clock(frame: u64) -> String {
     let ms = frame * 1000 / RATE as u64;
@@ -904,7 +897,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     if hot > 0. {
         d.rect(x + 192., 9., 34., 32., 3., mix(WELL, FAINT, hot));
     }
-    d.text(x + 198., 20., 13., &now.bpm.to_string(), TEXT);
+    d.text(x + 198., 20., 13., &now.bpm_at(v.cursor).to_string(), TEXT);
     d.text(
         x + 198.,
         36.,
@@ -913,7 +906,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         DIM,
     );
     d.hit(tap, x + 189., 7., 40., 36.);
-    d.right(x + 252., 20., 11., &format!("{}/4", now.meter), MID);
+    d.right(x + 252., 20., 11., &now.signature(), MID);
     if v.recording {
         d.right(x + 252., 36., 10., "REC", HOT);
     }
@@ -1116,7 +1109,7 @@ fn steps(axis: &Axis, bf: f64, meter: f64) -> (f64, f64) {
         .unwrap_or_else(|| grow(9.));
     (bar, fine.min(bar))
 }
-/// One grid line, placed in beats from the start of its section.
+/// One grid line, placed in beats of the meter from the last meter change.
 struct Line {
     x: f32,
     beat: f64,
@@ -1132,7 +1125,7 @@ fn until(sections: &[Section], i: usize) -> f64 {
         f64::INFINITY
     }
 }
-/// Visible grid lines, restarting at every tempo or meter change. Sections
+/// Visible grid lines, restarting at every meter change. Sections
 /// too narrow to see share a line, so a dense map costs no more than a wide view.
 fn lines(axis: &Axis, sections: &[Section], mut f: impl FnMut(usize, Line)) {
     // Labels start at their line, so lines just out of view still count.
@@ -1150,13 +1143,21 @@ fn lines(axis: &Axis, sections: &[Section], mut f: impl FnMut(usize, Line)) {
         let (bar, fine) = steps(axis, bf, s.meter.max(1) as f64);
         let stop = until(sections, i);
         let end = axis.at(stop);
-        let skip = ((from - start) / (fine * bf)).floor().max(0.) as u64;
+        // Beats are counted from the last meter change, in whatever tempo.
+        let lead = s.lead / s.unit();
+        let own = |at: f64| lead + s.gone(at) / s.unit();
+        let skip = own(from.max(start)) / fine;
+        let skip = if from > start { skip.floor() } else { (skip - 1e-6).ceil() } as u64;
+        let goes_on = sections.get(i + 1).is_some_and(|n| n.lead > 0.);
         for n in skip..skip + 4000 {
             let beat = n as f64 * fine;
-            let at = start + beat * bf;
+            let at = s.after(beat * s.unit() - s.lead);
             let x = axis.at(at);
             // The next section's own first line wins over a near miss.
-            let late = n > 0 && (at + 1. >= stop || end - x < 4.);
+            let late = match goes_on {
+                true => at >= stop,
+                false => beat > lead && (at + 1. >= stop || end - x < 4.),
+            };
             if x > axis.x + axis.w || late {
                 break;
             }
@@ -1171,12 +1172,14 @@ fn lines(axis: &Axis, sections: &[Section], mut f: impl FnMut(usize, Line)) {
 fn change(sections: &[Section], i: usize) -> String {
     let s = &sections[i];
     let before = i.checked_sub(1).map(|k| &sections[k]);
-    let tempo = before.map_or(sections.len() > 1, |b| b.bpm != s.bpm);
-    let meter = before.map_or(sections.len() > 1, |b| b.meter != s.meter);
+    let tempo = before.map_or(sections.len() > 1, |b| b.to != s.bpm);
+    let meter = before.map_or(sections.len() > 1, |b| {
+        (b.meter, b.under) != (s.meter, s.under)
+    });
     match (tempo, meter) {
-        (true, true) => format!("{} BPM  {}/4", s.bpm, s.meter),
+        (true, true) => format!("{} BPM  {}", s.bpm, s.signature()),
         (true, false) => format!("{} BPM", s.bpm),
-        (false, true) => format!("{}/4", s.meter),
+        (false, true) => s.signature(),
         _ => String::new(),
     }
 }

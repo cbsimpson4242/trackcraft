@@ -199,10 +199,13 @@ fn synced_sweeps_follow_section_tempo_and_position() {
     rack.section(crate::session::Section {
         frame: 5000,
         beats: 8.5,
-        bpm: 60,
+        bpm: 60.into(),
+        to: 60.into(),
+        exact: 5000.,
         end: u64::MAX,
         meter: 4,
         bar: 0,
+        ..Default::default()
     });
     let mut b = vec![1.; 60000];
     rack.process(&mut b, 5000);

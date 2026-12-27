@@ -980,7 +980,7 @@ fn slots_and_scenes_are_dragged_by_the_pointer() -> Result<()> {
 #[test]
 fn the_transport_follows_an_external_clock() -> Result<()> {
     let mut app = studio()?;
-    app.now.session.bpm = 128;
+    app.now.session.bpm = 128.into();
     for t in &mut app.now.session.tracks {
         // Room to play for a while.
         let mut late = t.lane.clips[0].clone();

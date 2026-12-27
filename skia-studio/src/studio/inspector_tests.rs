@@ -43,7 +43,7 @@ fn typed_values_read_as_people_write_them() -> Result<()> {
     let mut s = Session::default();
     s.timing(session::Marker {
         frame: 192_000,
-        bpm: 60,
+        bpm: 60.into(),
         meter: 3,
     })?;
     // Two bars at 120, then bars of three seconds.

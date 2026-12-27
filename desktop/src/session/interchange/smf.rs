@@ -32,11 +32,33 @@ pub enum Split {
     /// A track for every MIDI track, whatever its channels are.
     Tracks,
 }
+/// Tempo and meter of a project, in whichever form it keeps them.
+#[derive(Clone, Debug)]
+pub struct Tempos {
+    pub bpm: Bpm,
+    pub meter: u8,
+    pub markers: Vec<Marker>,
+    pub tempo: tempo::Tempo,
+}
+impl Tempos {
+    pub fn of(s: &Session) -> Self {
+        Self {
+            bpm: s.bpm,
+            meter: s.meter,
+            markers: s.markers.clone(),
+            tempo: s.tempo.clone(),
+        }
+    }
+    pub fn give(self, s: &mut Session) {
+        (s.bpm, s.meter) = (self.bpm, self.meter);
+        (s.markers, s.tempo) = (self.markers, self.tempo);
+    }
+}
 /// A MIDI file as tracks for a project.
 pub struct Music {
     pub tracks: Vec<Track>,
     /// Tempo, meter and sections of the file, if they were asked for.
-    pub time: Option<(u32, u8, Vec<Marker>)>,
+    pub time: Option<Tempos>,
     /// Its named places, where the tempo map that is used has them.
     pub cues: Vec<range::Flag>,
     pub report: Report,
@@ -325,12 +347,11 @@ fn parse(path: &Path, split: Split, zones: Option<Zones>) -> Result<Parsed> {
                     name = text(b);
                 }
                 TrackEventKind::Meta(MetaMessage::Tempo(t)) if metrical && t.as_int() > 0 => {
-                    let bpm = 60e6 / f64::from(t.as_int());
-                    // Microseconds round most whole tempos a little off.
-                    let whole = (bpm - bpm.round()).abs() < 0.005;
+                    // Microseconds round most tempos a little off.
+                    let bpm = midi::written(t.as_int()).f64();
                     song.tempo.push(Pace {
                         beat: at,
-                        bpm: if whole { bpm.round() } else { bpm },
+                        bpm,
                         ramp: false,
                     });
                 }
@@ -639,6 +660,7 @@ pub fn read_as(
         bpm: s.bpm,
         meter: s.meter,
         markers: s.markers.clone(),
+        tempo: s.tempo.clone(),
         ..Session::default()
     };
     let clock = if tempo {
@@ -649,11 +671,11 @@ pub fn read_as(
         let first = song.tempo.first().map(|p| p.bpm);
         if steps {
             report.rough("Tempo changes in the file were not used. Notes follow the project");
-        } else if let Some(own) = first.filter(|b| *b != f64::from(s.bpm)) {
+        } else if let Some(own) = first.filter(|b| s.bpm != *b) {
             let own = (own * 100.).round() / 100.;
             report.rough(format!("The file says {own} BPM. Notes follow the project"));
         }
-        if song.meter.iter().any(|m| (m.1, m.2) != (s.meter.into(), 4)) {
+        if song.meter.iter().any(|m| (m.1, m.2) != (s.meter.into(), s.tempo.under.into())) {
             report.lost("Time signatures of the file");
         }
         let clock = Clock::of(s);
@@ -682,7 +704,7 @@ pub fn read_as(
     report.kept(held);
     report.sort();
     Ok(Music {
-        time: tempo.then(|| (base.bpm, base.meter, base.markers.clone())),
+        time: tempo.then(|| Tempos::of(&base)),
         tracks: base.tracks,
         cues: base.cues,
         report,
@@ -759,7 +781,7 @@ fn sung(s: &Session, t: &Track, effects: bool) -> Result<Vec<Sung>> {
     for part in Plan::parts(&t.lane.clips).iter().filter(|p| !p.silent) {
         let span = part.span(SHIFT);
         let (begin, end) = (part.begin + SHIFT, part.end + SHIFT);
-        let mut pass = plan.pass(span);
+        let mut pass = plan.pass_along(span, part.flow());
         let mut held: BTreeMap<u64, Sung> = BTreeMap::new();
         let mut take = |cue: notefx::Cue| {
             let at = cue.frame.max(begin);
@@ -869,6 +891,10 @@ fn moves_in(e: &sequence::Expression, lane: Move) -> bool {
     e.points(lane).iter().any(|p| p.1 != lane.rest())
 }
 
+/// Steps of a tempo ramp in every quarter note, and in one ramp at most.
+const RAMP: f64 = 4.;
+const MAX_STEPS: u64 = 2048;
+
 /// Write every track of notes, with tempo, meter, markers, names, programs,
 /// levels and pan. Parts with notes that bend, or change pressure or timbre,
 /// use MPE. An existing file is kept.
@@ -891,17 +917,41 @@ pub fn write(
     let names: Vec<String> = (0..map.len())
         .map(|i| format!("{SECTION}{}", i + 1))
         .collect();
+    let mut told = None;
     for (i, x) in map.iter().enumerate() {
         let at = (x.beats * TICKS).round() as u64;
-        let old = i.checked_sub(1).map(|i| (map[i].bpm, map[i].meter));
-        if old.map(|o| o.0) != Some(x.bpm) {
-            let tempo = (60_000_000 + x.bpm / 2) / x.bpm;
-            lead.meta(at, MetaMessage::Tempo(tempo.into()));
+        // Files only know tempos that stand still, so a ramp is many of them.
+        let steps = match x.steady() {
+            true => 1,
+            false => ((x.span * RAMP).ceil() as u64).clamp(1, MAX_STEPS),
+        };
+        for k in 0..steps {
+            let (from, to) = (k as f64, (k + 1) as f64);
+            let place = |n: f64| x.beats + x.span * n / steps as f64;
+            let bpm = match steps {
+                1 => x.bpm,
+                // The one that takes as long as this part of the ramp.
+                _ => {
+                    let (a, b) = (place(from), place(to));
+                    Bpm::from((b - a) * RATE as f64 * 60. / (clock.frame(b) - clock.frame(a)))
+                }
+            };
+            let old = told.replace(bpm);
+            if old != Some(bpm) {
+                let at = (place(from) * TICKS).round() as u64;
+                lead.meta(at, MetaMessage::Tempo(midi::micros(bpm).into()));
+            }
         }
-        if old.map(|o| o.1) != Some(x.meter) {
-            lead.meta(at, MetaMessage::TimeSignature(x.meter, 2, 24, 8));
+        let old = i.checked_sub(1).map(|i| map[i]);
+        let same = old.is_some_and(|o| (o.meter, o.under) == (x.meter, x.under));
+        // A meter that comes back in the middle of a bar begins a new one.
+        if !same || !s.tempo.is_default() && x.lead == 0. {
+            let under = x.under.trailing_zeros() as u8;
+            // A click on every beat of the meter.
+            let click = (96 / x.under).max(1);
+            lead.meta(at, MetaMessage::TimeSignature(x.meter, under, click, 8));
         }
-        if old == Some((x.bpm, x.meter)) {
+        if s.tempo.is_default() && same && old.is_some_and(|o| o.bpm == x.bpm) {
             lead.meta(at, MetaMessage::CuePoint(names[i].as_bytes()));
         }
     }

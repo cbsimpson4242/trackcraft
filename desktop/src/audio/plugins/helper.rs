@@ -126,6 +126,12 @@ pub struct Clock {
     pub first_bar: u64,
     pub frame: u64,
     pub bpm: f64,
+    /// Note value of a beat of the meter.
+    pub under: u8,
+    /// Quarter notes before the bar numbered `first_bar`.
+    pub zero: f64,
+    /// Tempo that every further frame adds.
+    pub rise: f64,
     /// Never jumps, unlike `frame`.
     pub steady: i64,
 }
@@ -141,6 +147,9 @@ impl Default for Clock {
             first_bar: 0,
             frame: 0,
             bpm: 120.,
+            under: 4,
+            zero: 0.,
+            rise: 0.,
             steady: 0,
         }
     }
@@ -154,10 +163,14 @@ impl Clock {
         self.offset + (self.frame - self.start) as f64 * self.bpm / (60. * RATE)
     }
     pub fn bar(&self) -> f64 {
-        ((self.beats() - self.offset) / self.meter as f64).floor()
+        ((self.beats() - self.zero) / self.measure()).floor()
     }
     pub fn bar_start(&self) -> f64 {
-        self.offset + self.bar() * self.meter as f64
+        self.zero + self.bar() * self.measure()
+    }
+    /// Quarter notes in a bar.
+    fn measure(&self) -> f64 {
+        self.meter as f64 * 4. / self.under.max(1) as f64
     }
 }
 
@@ -679,9 +692,9 @@ impl Player {
         Ok(vec![])
     }
     pub fn locate(&mut self, effect: &dyn Effect, data: &[u8]) -> Result<()> {
-        ensure!(matches!(data.len(), 16 | 42), "Invalid plugin position");
+        ensure!(matches!(data.len(), 16 | 42 | 59), "Invalid plugin position");
         let frame = u64::from_ne_bytes(data[..8].try_into()?);
-        let (start, offset, bar, meter, reset) = if data.len() == 42 {
+        let (start, offset, bar, meter, reset) = if data.len() >= 42 {
             (
                 u64::from_ne_bytes(data[16..24].try_into()?),
                 f64::from_ne_bytes(data[24..32].try_into()?),
@@ -699,6 +712,14 @@ impl Player {
         self.clock.offset = offset;
         self.clock.start = start;
         self.clock.first_bar = bar;
+        (self.clock.under, self.clock.zero, self.clock.rise) = match data.len() {
+            59 => (
+                data[42].max(1),
+                f64::from_ne_bytes(data[43..51].try_into()?),
+                f64::from_ne_bytes(data[51..].try_into()?),
+            ),
+            _ => (4, offset, 0.),
+        };
         if reset {
             effect.reset()?;
             self.keys.release();

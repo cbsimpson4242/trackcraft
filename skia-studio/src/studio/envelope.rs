@@ -806,8 +806,7 @@ impl Studio {
                 let step = if matches!(k, Key::ShiftFine(_)) {
                     48
                 } else {
-                    let bpm = self.now.session.section(first).bpm;
-                    (RATE as f64 * 15. / bpm as f64).round() as i64
+                    self.now.session.stretch_of(first, 0.25).round() as i64
                 };
                 let dt = (d as i64 * step).clamp(-(first as i64), MAX_FRAMES as i64 - last as i64);
                 let (all, times) = moved(&all, &chosen, |p| Point {

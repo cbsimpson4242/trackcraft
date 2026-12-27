@@ -356,6 +356,7 @@ impl Exact {
             // Written in words of the format.
             bpm: _,
             meter: _,
+            tempo: _,
             master: _,
             // Written with the strips they belong to.
             tracks: _,
@@ -401,42 +402,57 @@ impl Exact {
 
 /// Beats against frames, before the start of the song as well.
 #[derive(Clone, Debug)]
-pub struct Clock(Vec<(f64, f64, f64)>);
+pub struct Clock(Vec<Section>);
 impl Clock {
     pub fn of(s: &Session) -> Self {
-        let place = |x: Section| (x.beats, x.frame as f64, FRAMES * 60. / x.bpm as f64);
-        Self(s.sections().into_iter().map(place).collect())
+        Self(s.sections())
     }
     /// One tempo throughout.
-    pub fn steady(bpm: f64) -> Self {
-        Self(vec![(0., 0., FRAMES * 60. / bpm)])
+    pub fn steady(bpm: Bpm) -> Self {
+        Self(vec![Section {
+            bpm,
+            to: bpm,
+            ..Section::default()
+        }])
     }
-    /// Tempos that need not be whole. `tempo` comes from `steps`.
+    /// The clock of a file, before a project has taken its tempo over.
     pub fn exact(tempo: &[Pace]) -> Self {
-        let mut out: Vec<(f64, f64, f64)> = vec![];
-        for p in tempo {
-            let frame = out.last().map_or(0., |l| l.1 + (p.beat - l.0) * l.2);
-            out.push((p.beat, frame, FRAMES * 60. / p.bpm));
-        }
-        Self(out)
+        let mut s = Session::default();
+        let first = tempo::Meter {
+            at: 0,
+            over: 4,
+            under: 4,
+        };
+        // Points out of `steps` are always good ones.
+        let _ = s.set_tempo_map(&points(tempo), &[first]);
+        Self::of(&s)
     }
     pub fn frame(&self, beat: f64) -> f64 {
-        let i = self.0.partition_point(|s| s.0 <= beat).max(1);
-        let s = self.0[i - 1];
-        s.1 + (beat - s.0) * s.2
+        tempo::place(&self.0, beat)
     }
     pub fn beat(&self, frame: f64) -> f64 {
-        let i = self.0.partition_point(|s| s.1 <= frame).max(1);
-        let s = self.0[i - 1];
-        s.0 + (frame - s.1) / s.2
+        tempo::beat(&self.0, frame)
     }
     /// Beats where the tempo changes.
     fn bends(&self) -> impl Iterator<Item = f64> + '_ {
-        self.0[1..].iter().map(|s| s.0)
+        self.0[1..].iter().map(|s| s.beats)
+    }
+    /// Whether it only ever knows one tempo.
+    pub fn one(&self) -> bool {
+        self.0.iter().all(|s| s.steady() && s.bpm == self.0[0].bpm)
     }
 }
+/// Tempo points of a project for those of a file.
+fn points(tempo: &[Pace]) -> Vec<tempo::Point> {
+    let point = |p: &Pace| tempo::Point {
+        at: tempo::parts(p.beat),
+        bpm: Bpm::near(p.bpm),
+        ramp: p.ramp,
+    };
+    tempo.iter().map(point).collect()
+}
 
-/// Tempo steps instead of ramps, in order, from beat zero on.
+/// Tempo points in order, from beat zero on, as many as a project holds.
 pub fn steps(tempo: &[Pace], report: &mut Report) -> Vec<Pace> {
     let mut list: Vec<Pace> = tempo
         .iter()
@@ -444,16 +460,24 @@ pub fn steps(tempo: &[Pace], report: &mut Report) -> Vec<Pace> {
         .filter(|p| p.beat.is_finite() && p.bpm.is_finite() && p.bpm > 0.)
         .collect();
     list.sort_by(|a, b| a.beat.total_cmp(&b.beat));
-    list.truncate(MAX_EVENTS);
-    // The last of several at one place counts.
     let mut out: Vec<Pace> = vec![];
     for p in list {
         let p = Pace {
             beat: p.beat.max(0.),
             ..p
         };
-        match out.last_mut() {
-            Some(last) if p.beat - last.beat < 1e-6 => *last = p,
+        let same = |q: &Pace| p.beat - q.beat < 1e-6;
+        // A ramp arrives at the first of several at one place. The last counts
+        // from there on.
+        let arrives = out.len() > 1 && out[out.len() - 2].ramp;
+        match out.last().copied() {
+            Some(last) if same(&last) => {
+                let twin = out.len() > 1 && same(&out[out.len() - 2]);
+                if !arrives || twin {
+                    out.pop();
+                }
+                out.push(p);
+            }
             _ => out.push(p),
         }
     }
@@ -465,121 +489,143 @@ pub fn steps(tempo: &[Pace], report: &mut Report) -> Vec<Pace> {
         }),
         Some(first) => first.beat = 0.,
     }
-    let list = out;
-    let mut out = vec![];
-    for (i, a) in list.iter().enumerate() {
-        let next = list.get(i + 1).filter(|b| a.ramp && a.bpm != b.bpm);
-        let Some(b) = next else {
-            out.push(Pace { ramp: false, ..*a });
-            continue;
-        };
-        report.rough("Gradual tempo changes became steps");
-        let span = b.beat - a.beat;
-        // A step for each whole tempo, but no shorter than a quarter note.
-        let n = (b.bpm - a.bpm).abs().ceil().min(span).clamp(1., 128.) as usize;
-        out.extend((0..n).map(|k| Pace {
-            beat: a.beat + span * k as f64 / n as f64,
-            bpm: a.bpm + (b.bpm - a.bpm) * (k as f64 + 0.5) / n as f64,
-            ramp: false,
-        }));
+    if out.len() > tempo::MAX_POINTS {
+        report.lost(format!(
+            "Tempo changes after the first {}",
+            tempo::MAX_POINTS
+        ));
+        out.truncate(tempo::MAX_POINTS);
+    }
+    let odd = |p: &&Pace| !(20. ..=666.).contains(&p.bpm);
+    if let Some(p) = out.iter().find(odd) {
+        report.rough(format!(
+            "{} BPM is outside of 20 to 666, and became the closest tempo",
+            (p.bpm * 1000.).round() / 1000.
+        ));
     }
     out
 }
-/// Quarter notes in a bar.
-fn quarters(n: u32, d: u32, report: &mut Report) -> u8 {
-    let whole = d > 0 && (n * 4).is_multiple_of(d);
-    let bar = if d > 0 { (n * 4).div_ceil(d) } else { 4 };
-    if !whole || !(1..=16).contains(&bar) {
-        report.rough(format!(
-            "Bars of {n}/{d} became bars of {}/4",
-            bar.clamp(1, 16)
-        ));
-    } else if d != 4 {
-        report.rough(format!("{n}/{d} is shown as {bar}/4. The bars are as long"));
+/// A time signature as TrackCraft has them.
+fn signature(n: u32, d: u32, report: &mut Report) -> (u8, u8) {
+    if (1..=32).contains(&n) && tempo::UNDER.contains(&(d.min(255) as u8)) && d <= 32 {
+        return (n as u8, d as u8);
     }
-    bar.clamp(1, 16) as u8
+    // Bars that are as long, or nearly, in quarter notes.
+    let bar = if d > 0 { (n * 4).div_ceil(d) } else { 4 };
+    let bar = bar.clamp(1, 32);
+    report.rough(format!("Bars of {n}/{d} became bars of {bar}/4"));
+    (bar as u8, 4)
 }
 
 /// Set the tempo, meter, sections and markers of a project, and get the clock
 /// that everything in the song is placed with.
 pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock> {
     let tempo = steps(&song.tempo, report);
-    let round = |bpm: f64| (bpm.round() as i64).clamp(30, 300) as u32;
-    let whole = tempo
-        .iter()
-        .all(|p| (p.bpm - f64::from(round(p.bpm))).abs() < 1e-4);
-    // Audio that plays at its own speed only stays with the rest if time does.
-    let raw = song.strips.iter().any(|s| {
-        let pieces = s.clips.iter().chain(s.slots.iter().map(|x| &x.1));
-        let plain = |p: &Piece| matches!(&p.body, Body::Audio(a) if a.warp.is_empty());
-        pieces.into_iter().any(plain)
-    });
-    let kept = (!whole && raw).then(|| Clock::exact(&tempo));
-    if !whole {
-        let odd = tempo.iter().find(|p| p.bpm != f64::from(round(p.bpm)));
-        let odd = odd.map_or(0., |p| (p.bpm * 1000.).round() / 1000.);
-        report.rough(match raw {
-            true => format!(
-                "Tempos are whole here, so {odd} BPM was rounded. Everything keeps its time and \
-                 leaves the grid slowly"
-            ),
-            false => format!(
-                "Tempos are whole here, so {odd} BPM was rounded. Everything stays on the grid"
-            ),
-        });
-    }
-    let mut meter: Vec<(f64, u8)> = vec![];
+    let mut meter: Vec<(f64, u8, u8)> = vec![];
     for &(beat, n, d) in song.meter.iter().take(MAX_EVENTS) {
         if beat.is_finite() {
-            meter.push((beat.max(0.), quarters(n, d, report)));
+            let (n, d) = signature(n, d, report);
+            meter.push((beat.max(0.), n, d));
         }
     }
     meter.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let breaks: Vec<f64> = song.breaks.iter().copied().take(MAX_EVENTS).collect();
+    let whole = |p: &Pace| p.bpm.fract().abs() < 1e-9 && (30. ..=300.).contains(&p.bpm);
+    // Sections of whole tempo keep the older form, which other builds read.
+    let classic = tempo.iter().all(|p| whole(p) && !p.ramp)
+        && meter.iter().all(|m| m.2 == 4 && m.1 <= 16)
+        && tempo.len() + meter.len() + breaks.len() <= MAX_SECTIONS;
+    if classic {
+        sections(s, song, &tempo, &meter, &breaks)?;
+    } else {
+        curve(s, &tempo, &meter, &breaks, report)?;
+    }
+    let clock = Clock::of(s);
+    flags(s, song, &clock, report);
+    Ok(clock)
+}
+fn curve(
+    s: &mut Session,
+    tempo: &[Pace],
+    meter: &[(f64, u8, u8)],
+    breaks: &[f64],
+    report: &mut Report,
+) -> Result<()> {
+    let mut meters = vec![tempo::Meter {
+        at: 0,
+        over: 4,
+        under: 4,
+    }];
+    let mut marks: Vec<(f64, Option<(u8, u8)>)> =
+        meter.iter().map(|m| (m.0, Some((m.1, m.2)))).collect();
+    let breaks = breaks.iter().filter(|b| b.is_finite());
+    marks.extend(breaks.map(|b| (b.max(0.), None)));
+    marks.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (beat, new) in marks {
+        let last = meters[meters.len() - 1];
+        let (over, under) = new.unwrap_or((last.over, last.under));
+        let mut at = tempo::parts(beat);
+        // Places in files are rounded. A bar line close by is the one meant.
+        let near = (at - last.at + last.bar() / 2) / last.bar() * last.bar() + last.at;
+        if near.abs_diff(at) < tempo::QUARTER / 500 {
+            at = near;
+        }
+        let m = tempo::Meter { at, over, under };
+        if at == last.at {
+            meters.pop();
+        }
+        meters.push(m);
+    }
+    if meters.len() > tempo::MAX_METERS {
+        report.lost(format!(
+            "Time signatures after the first {}",
+            tempo::MAX_METERS
+        ));
+        meters.truncate(tempo::MAX_METERS);
+    }
+    s.set_tempo_map(&points(tempo), &meters)
+}
+fn sections(
+    s: &mut Session,
+    song: &Song,
+    tempo: &[Pace],
+    meter: &[(f64, u8, u8)],
+    breaks: &[f64],
+) -> Result<()> {
     // Everything that begins a section, with what is known there, and whether
     // it does so even if it changes nothing.
-    let mut marks: Vec<(f64, Option<u32>, Option<u8>, bool)> = vec![];
-    marks.extend((tempo.iter()).map(|p| (p.beat, Some(round(p.bpm)), None, false)));
+    let mut marks: Vec<(f64, Option<Bpm>, Option<u8>, bool)> = vec![];
+    marks.extend((tempo.iter()).map(|p| (p.beat, Some(p.bpm.into()), None, false)));
     marks.extend(meter.iter().map(|m| (m.0, None, Some(m.1), false)));
-    let breaks = song.breaks.iter().take(MAX_EVENTS);
-    marks.extend((breaks.filter(|b| b.is_finite())).map(|b| (*b, None, None, true)));
+    let breaks = breaks.iter().filter(|b| b.is_finite());
+    marks.extend(breaks.map(|b| (*b, None, None, true)));
     marks.sort_by(|a, b| a.0.total_cmp(&b.0));
-    s.bpm = round(tempo[0].bpm);
+    s.bpm = tempo[0].bpm.into();
     s.meter = meter
         .iter()
         .take_while(|m| m.0 < 1e-6)
         .last()
         .map_or(4, |m| m.1);
     let (mut bpm, mut bar) = (s.bpm, s.meter);
-    let mut full = false;
     for (beat, new_bpm, new_bar, fresh) in marks {
         (bpm, bar) = (new_bpm.unwrap_or(bpm), new_bar.unwrap_or(bar));
         if beat < 1e-6 {
             continue;
         }
-        let clock = kept.clone().unwrap_or_else(|| Clock::of(s));
-        let frame = clock.frame(beat).round() as u64;
+        let frame = Clock::of(s).frame(beat).round() as u64;
         let now = s.section(frame);
         // A time signature that comes in the middle of a bar begins a new one.
-        let bars = (frame - now.frame) as f64 * now.bpm as f64 / (FRAMES * 60. * now.meter as f64);
+        let bars = now.gone(frame as f64) / now.measure();
         let fresh = fresh || new_bar.is_some() && (bars - bars.round()).abs() > 1e-3;
         let idle = (now.bpm, now.meter) == (bpm, bar) && (!fresh || now.frame == frame);
         if idle || frame == 0 || frame >= MAX_FRAMES {
             continue;
-        }
-        if s.markers.len() == MAX_SECTIONS && now.frame != frame {
-            full = true;
-            break;
         }
         s.timing(Marker {
             frame,
             bpm,
             meter: bar,
         })?;
-    }
-    if full {
-        report.lost(format!(
-            "Tempo changes after the first {MAX_SECTIONS} sections"
-        ));
     }
     if let Some(own) = song.exact.as_ref().map(|x| &x.sections) {
         // Only TrackCraft has sections that change nothing.
@@ -593,9 +639,7 @@ pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock
             s.markers.clone_from(own);
         }
     }
-    let clock = kept.unwrap_or_else(|| Clock::of(s));
-    flags(s, song, &clock, report);
-    Ok(clock)
+    Ok(())
 }
 /// The named places of a song as markers.
 pub fn flags(s: &mut Session, song: &Song, clock: &Clock, report: &mut Report) {
@@ -1352,6 +1396,7 @@ impl Builder<'_> {
             bpm: s.bpm,
             meter: s.meter,
             markers: s.markers.clone(),
+            tempo: s.tempo.clone(),
             ..Session::default()
         };
         desk.tracks.push(t);
@@ -2209,8 +2254,8 @@ enum Place {
     Gone,
 }
 /// The tempo that most of these clips play at. Their notes keep its grid.
-fn usual(s: &Session, jobs: &[Job], clock: &Clock) -> u32 {
-    let mut time: BTreeMap<u32, u64> = BTreeMap::new();
+fn usual(s: &Session, jobs: &[Job], clock: &Clock) -> Bpm {
+    let mut time: BTreeMap<Bpm, u64> = BTreeMap::new();
     for j in jobs.iter().filter(|j| j.slot.is_none()) {
         let from = frame_of(clock, j.piece.at);
         let to = frame_of(clock, j.piece.at + j.piece.len);
@@ -2459,7 +2504,7 @@ struct Music {
     count: usize,
 }
 type Fitted = (Music, Vec<Job>);
-fn score(job: &Job, clock: &Clock, bpm: u32, swing: u8) -> Set {
+fn score(job: &Job, clock: &Clock, bpm: Bpm, swing: u8) -> Set {
     let p = &job.piece;
     let at = if job.slot.is_some() { 0. } else { p.at };
     let beat = at - p.from;
@@ -2472,7 +2517,7 @@ fn score(job: &Job, clock: &Clock, bpm: u32, swing: u8) -> Set {
     let (lo, hi) = job.window();
     let first = tones.iter().map(|t| t.at).fold(lo, f64::min);
     let seq = Sequence::new(bpm, 1);
-    let bar = FRAMES * 240. / bpm as f64;
+    let bar = FRAMES * 240. / bpm.f64();
     let pads = (-local(first) / bar - 1e-6).ceil().max(0.);
     let pad = pads * bar;
     let tick = |c: f64| {
@@ -2518,7 +2563,7 @@ impl Session {
         Ok(ring.div_ceil(bar).clamp(1, 8) as u32)
     }
 }
-fn session_synth(player: &Player, bpm: u32) -> Result<Track> {
+fn session_synth(player: &Player, bpm: Bpm) -> Result<Track> {
     super::super::synth(bpm, player.pattern.clone(), player.voice, player.swing)
 }
 
@@ -2736,8 +2781,9 @@ fn follows(w: &elastic::Warp, clip: Option<&Clip>, chart: &Chart) -> bool {
 /// The rules that a project file has to follow when it is opened.
 pub fn check(s: &Session) -> Result<()> {
     ensure!(
-        (30..=300).contains(&s.bpm)
-            && (1..=16).contains(&s.meter)
+        s.bpm.valid()
+            && (1..=32).contains(&s.meter)
+            && s.tempo.valid(s.bpm)
             && timing::valid(&s.markers)
             && s.play.valid()
             && s.launcher.valid()

@@ -184,7 +184,7 @@ fn everything_can_be_carried_into_another_project() -> Result<()> {
     keys(&mut a, "Ctrl+C")?;
     a.action(New)?;
     a.shelf.root = Some(dir.path().into());
-    a.now.session.bpm = 97;
+    a.now.session.bpm = 97.into();
     a.now.session.master = 0.57;
     keys(&mut a, "Ctrl+Alt+V")?;
     assert_eq!(steps(&a), 1);
@@ -199,7 +199,7 @@ fn everything_can_be_carried_into_another_project() -> Result<()> {
         .iter()
         .any(|c| c.param == Param::Volume));
     let mut there = s.clone();
-    there.bpm = 120;
+    there.bpm = 120.into();
     let heard = render(&there)?;
     near(&heard, &song[..heard.len()], 1e-4);
 
@@ -443,7 +443,7 @@ fn templates_start_new_projects_and_stay_as_they_are() -> Result<()> {
     keys(&mut a, "Enter")?;
     assert_eq!(a.templates()[0].0, "Band  live");
     let file = std::fs::read(&a.templates()[0].1)?;
-    a.now.session.bpm = 133;
+    a.now.session.bpm = 133.into();
     a.saved = 9;
     a.template_save("Quick")?;
     keys(&mut a, "Alt+T")?;
@@ -457,7 +457,7 @@ fn templates_start_new_projects_and_stay_as_they_are() -> Result<()> {
     a.template_step(1)?;
     assert_eq!(a.shelf.settings.template.as_deref(), Some("Quick"));
     a.action(New)?;
-    assert_eq!((a.now.session.bpm, a.now.session.tracks.len()), (133, 6));
+    assert_eq!((a.now.session.bpm, a.now.session.tracks.len()), (133.into(), 6));
     a.template_step(1)?;
     assert_eq!(a.shelf.settings.template, None);
     assert!(std::fs::read(&a.templates()[0].1)? == file);
@@ -472,7 +472,7 @@ fn snapshots_pile_up_are_thinned_and_come_back() -> Result<()> {
     a.now.session.tracks.truncate(1);
     for bpm in [90, 91, 92] {
         a.change(|s, _, _| {
-            s.bpm = bpm;
+            s.bpm = bpm.into();
             Ok(())
         })?;
         a.panel.hurry();
@@ -487,7 +487,7 @@ fn snapshots_pile_up_are_thinned_and_come_back() -> Result<()> {
     assert_eq!(all.len(), 3);
     assert!(all.iter().all(|v| v.title == "My Song"));
     keys(&mut a, "Alt+V Down Down Enter")?;
-    assert_eq!((a.now.session.bpm, a.title.as_str()), (90, "My Song"));
+    assert_eq!((a.now.session.bpm, a.title.as_str()), (90.into(), "My Song"));
     assert!(a.dirty() && a.tab_count() == 2);
     a.tab_step(1)?;
     assert_eq!(a.now.session.bpm, 92);

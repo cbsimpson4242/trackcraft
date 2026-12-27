@@ -11,7 +11,7 @@
 //! stop and song position move the transport, and its smoothed tempo sets the
 //! project's.
 use super::*;
-use crate::session::{launcher::Lap, Beat, Section};
+use crate::session::{launcher::Lap, Beat};
 use audio::performance::{Clock, Waiting};
 use std::{
     collections::VecDeque,
@@ -26,20 +26,8 @@ const PER_STEP: u64 = 6;
 /// Scenes with a light on the controller.
 const LIGHTS: usize = 16;
 
-fn beat_at(s: &Section, frame: f64) -> f64 {
-    s.beats + (frame - s.frame as f64) * s.bpm as f64 / (RATE as f64 * 60.)
-}
-/// Beats from the start of the song to a timeline frame.
-fn beats(map: &[Section], frame: f64) -> f64 {
-    let i = map.partition_point(|s| s.frame as f64 <= frame).max(1) - 1;
-    beat_at(&map[i], frame)
-}
-/// Timeline frame of a beat.
-fn frame_of(map: &[Section], beat: f64) -> f64 {
-    let i = map.partition_point(|s| s.beats <= beat + 1e-9).max(1) - 1;
-    let s = &map[i];
-    s.frame as f64 + (beat - s.beats) * RATE as f64 * 60. / s.bpm as f64
-}
+/// Beats from the start of the song to a timeline frame, and back.
+use crate::session::tempo::{beat as beats, place as frame_of};
 
 /// The audio clock seen through its callbacks. They come in blocks and a
 /// little late now and then, so a second-order loop follows their average.
@@ -567,11 +555,11 @@ impl Studio {
     /// Take over a tempo that is clearly another one. Tempo sections stay.
     fn follow_tempo(&mut self) -> Result<bool> {
         let bpm = self.sync.follower.as_ref().and_then(Follower::bpm);
-        let Some(bpm) = bpm.filter(|b| (29.5..300.5).contains(b)) else {
+        let Some(bpm) = bpm.filter(|b| (20.0..=666.).contains(b)) else {
             return Ok(false);
         };
         let own = self.now.session.bpm;
-        if !self.now.session.markers.is_empty() || (bpm - own as f64).abs() < 0.7 {
+        if !self.now.session.markers.is_empty() || (bpm - own.f64()).abs() < 0.7 {
             return Ok(false);
         }
         if self.live.running {
@@ -580,7 +568,7 @@ impl Studio {
             return Ok(false);
         }
         self.change(|s, _, _| {
-            s.bpm = bpm.round() as u32;
+            s.bpm = Bpm::neat(bpm);
             Ok(())
         })?;
         Ok(true)
@@ -650,7 +638,7 @@ impl Studio {
             return Ok(());
         }
         let bpm = f.bpm().unwrap_or(0.);
-        let own = clock.sections[0].bpm as f64;
+        let own = clock.sections[0].bpm.f64();
         if (bpm - own).abs() >= 0.7 && self.now.session.markers.is_empty() {
             if self.live.running {
                 self.status = format!("External clock at {bpm:.1} BPM, project at {own}");
@@ -675,13 +663,13 @@ mod tests {
 
     fn map(marks: &[(u64, u32)]) -> Arc<[Section]> {
         let mut s = Session {
-            bpm: marks[0].1,
+            bpm: (marks[0].1).into(),
             ..Session::default()
         };
         for &(frame, bpm) in &marks[1..] {
             let marker = session::Marker {
                 frame,
-                bpm,
+                bpm: bpm.into(),
                 meter: 4,
             };
             s.timing(marker).unwrap();

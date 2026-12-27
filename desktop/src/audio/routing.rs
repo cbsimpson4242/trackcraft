@@ -23,7 +23,7 @@ use super::{
     },
     sound, BLOCK,
 };
-use crate::session::{Section, Session, RATE};
+use crate::session::{Bpm, Section, Session, RATE};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -847,11 +847,11 @@ impl Desk {
 impl Router {
     /// None when nothing uses flexible routing, leaving the original mixer
     /// path untouched.
-    pub fn new(s: &Session, bpm: u32) -> Result<Option<Self>> {
+    pub fn new(s: &Session, bpm: Bpm) -> Result<Option<Self>> {
         Self::wanted(s, bpm, false)
     }
     /// The same, or a router whether or not anything uses one.
-    pub fn wanted(s: &Session, bpm: u32, always: bool) -> Result<Option<Self>> {
+    pub fn wanted(s: &Session, bpm: Bpm, always: bool) -> Result<Option<Self>> {
         ensure!(
             s.routing.valid() && s.tracks.iter().all(|t| t.lane.routing.valid()),
             "Invalid routing"
@@ -1419,12 +1419,12 @@ mod tests {
         s.tracks[1].lane.send = 0.2;
         s.tracks[2].lane.volume = 0.71;
         let before = render(&s)?;
-        assert!(Router::new(&s, 120)?.is_none());
+        assert!(Router::new(&s, 120.into())?.is_none());
         s.tracks[2].lane.routing.id = 9;
-        assert!(Router::new(&s, 120)?.is_none());
+        assert!(Router::new(&s, 120.into())?.is_none());
         // An idle bus runs the new path without moving a single sample.
         s.routing.add("Idle")?;
-        assert!(Router::new(&s, 120)?.is_some());
+        assert!(Router::new(&s, 120.into())?.is_some());
         assert_eq!(before, render(&s)?);
         s.tracks[1].lane.solo = true;
         let solo = render(&s)?;
@@ -1689,7 +1689,7 @@ mod tests {
         s.routing.buses[2].dynamics.key = key;
         s.timing(crate::session::Marker {
             frame: 20_001,
-            bpm: 97,
+            bpm: 97.into(),
             meter: 3,
         })?;
         Ok(s)

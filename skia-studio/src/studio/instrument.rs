@@ -1152,7 +1152,7 @@ impl Studio {
         let track = &self.now.session.tracks[self.now.track];
         let media = track.sample(self.now.clip)?;
         let name = track.lane.name.clone();
-        let mut seq = Sequence::new(self.now.session.section(self.cursor).bpm, 1);
+        let mut seq = Sequence::new(self.now.session.bpm_at(self.cursor), 1);
         let mut patch = factory(Kind::Sampler).swap_remove(0);
         patch.zones = vec![Zone::new(short(&name), 0, media.frames, 60)];
         seq.play_with(patch);

@@ -1836,9 +1836,7 @@ impl Studio {
         }
         let map = s.sections();
         let tick = |frame: u64| -> u32 {
-            let at = map.partition_point(|x| x.frame <= frame).max(1) - 1;
-            let x = &map[at];
-            let beats = x.beats + (frame - x.frame) as f64 * x.bpm as f64 / (60. * RATE as f64);
+            let beats = tempo::beat(&map, frame as f64);
             (beats * session::BAR as f64 / 4.).round() as u32
         };
         let mut notes: Vec<session::Note> = vec![];

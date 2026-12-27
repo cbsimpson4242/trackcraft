@@ -571,6 +571,8 @@ pub struct Slow {
     pub restart: bool,
     /// Frames until it reaches its full depth.
     pub fade: f32,
+    /// Quarter notes a turn takes, if it keeps to them.
+    pub beats: f32,
 }
 impl Slow {
     /// The wave after some turns, for its picture.
@@ -602,10 +604,13 @@ pub struct Lfo {
 }
 impl Lfo {
     /// `time` is the frame of the material a voice starts at, so that a free
-    /// running oscillator does the same on every play.
-    pub fn new(p: &Slow, time: u64, seed: u32) -> Self {
+    /// running oscillator does the same on every play. Under a changing tempo
+    /// that is so many quarter notes, too.
+    pub fn new(p: &Slow, (time, beats): (u64, Option<f64>), seed: u32) -> Self {
         let turns = if p.restart {
             0.
+        } else if let Some(beats) = beats.filter(|_| p.beats > 0.) {
+            (beats / p.beats as f64).max(0.)
         } else {
             time as f64 * p.rate as f64
         };

@@ -503,7 +503,7 @@ impl Voice for Sound {
             noise: Noise::new(s.seed),
             amp: Env::default(),
             shaper: Env::default(),
-            lfo: from_fn(|i| Lfo::new(&set.sways[i].slow, s.time, random(100 + i as u32))),
+            lfo: from_fn(|i| Lfo::new(&set.sways[i].slow, s.when(), random(100 + i as u32))),
             filter: Filter::default(),
             velocity: s.velocity,
             share: [0.; 2],

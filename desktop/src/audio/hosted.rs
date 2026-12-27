@@ -302,7 +302,7 @@ impl Source {
             self.heard.renew();
         }
         for p in &mut self.players {
-            if jump || lapped || at == section.frame {
+            if jump || lapped || at == section.frame || !section.steady() {
                 let _ = p.host.timing(at, section, jump);
                 if jump {
                     p.down = 0;
@@ -335,9 +335,8 @@ impl Graph {
         let range = cycle.then(|| {
             let (from, to) = s.cycle_range();
             let moment = |frame: u64| {
-                let at = self.sections.partition_point(|x| x.frame <= frame).max(1) - 1;
-                let x = self.sections[at];
-                let beats = (frame - x.frame) as f64 * x.bpm as f64 / (60. * RATE as f64);
+                let x = session::tempo::at(&self.sections, frame).here(frame);
+                let beats = (frame - x.frame) as f64 * x.bpm.f64() / (60. * RATE as f64);
                 (x.beats + beats, frame as f64 / RATE as f64)
             };
             (moment(from), moment(to))

@@ -59,14 +59,15 @@ pub fn read_midi(path: &Path) -> Result<Vec<(u8, u8, u8)>> {
     Ok(grid.into_iter().map(|((s, k), v)| (s, k, v)).collect())
 }
 
-pub fn write_midi(path: &Path, bpm: u32, notes: &[(u8, u8, u8)]) -> Result<()> {
+pub fn write_midi(path: &Path, bpm: impl Into<Bpm>, notes: &[(u8, u8, u8)]) -> Result<()> {
     ensure!(
         path.extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("mid") || s.eq_ignore_ascii_case("midi")),
         "Use .mid or .midi"
     );
+    let bpm = bpm.into();
     ensure!(
-        (30..=300).contains(&bpm) && !notes.is_empty() && edits::valid_notes(notes),
+        bpm.valid() && !notes.is_empty() && edits::valid_notes(notes),
         "Add notes before exporting MIDI"
     );
     let mut file = Smf::new(Header::new(
@@ -75,7 +76,7 @@ pub fn write_midi(path: &Path, bpm: u32, notes: &[(u8, u8, u8)]) -> Result<()> {
     ));
     let mut track = vec![TrackEvent {
         delta: 0.into(),
-        kind: TrackEventKind::Meta(MetaMessage::Tempo(((60_000_000 + bpm / 2) / bpm).into())),
+        kind: TrackEventKind::Meta(MetaMessage::Tempo(micros(bpm).into())),
     }];
     let mut last = 0;
     for step in 0..=16 {
@@ -445,24 +446,41 @@ impl Recorder {
     }
 }
 
+/// Microseconds in a quarter note, as files have them.
+pub(super) fn micros(bpm: Bpm) -> u32 {
+    ((60e6 / bpm.f64()).round() as u32).min(0xFF_FFFF)
+}
+/// The tempo that such a number stands for: the roundest one that gives it.
+pub(super) fn written(micros: u32) -> Bpm {
+    let exact = 60e6 / micros.max(1) as f64;
+    let near = [1., 100., 10_000.].map(|n: f64| Bpm::from((exact * n).round() / n));
+    let same = near.into_iter().find(|b| self::micros(*b) == micros);
+    same.unwrap_or(exact.into())
+}
+
 pub struct ImportedMidi {
     /// Melodic channels first, then percussion on channel 10.
     pub parts: Vec<Sequence>,
     /// Tempo written in the file. Notes always follow the requested tempo.
-    pub bpm: Option<u32>,
+    pub bpm: Option<Bpm>,
     pub tempo_changes: bool,
 }
 
 /// Read all notes of a type 0 or 1 file as 4/4 bars at `bpm`. A file that says
 /// it has MPE zones is read with them.
-pub fn read_sequence(path: &Path, bpm: u32) -> Result<ImportedMidi> {
+pub fn read_sequence(path: &Path, bpm: impl Into<Bpm>) -> Result<ImportedMidi> {
     read_sequence_as(path, bpm, None)
 }
 /// The same, with these zones in place of whatever the file says.
-pub fn read_sequence_as(path: &Path, bpm: u32, zones: Option<Zones>) -> Result<ImportedMidi> {
+pub fn read_sequence_as(
+    path: &Path,
+    bpm: impl Into<Bpm>,
+    zones: Option<Zones>,
+) -> Result<ImportedMidi> {
+    let bpm = bpm.into();
     const LIMIT: u64 = 4 << 20;
     ensure!(path.is_file(), "Select a regular MIDI file");
-    ensure!((30..=300).contains(&bpm), "Tempo outside range");
+    ensure!(bpm.valid(), "Tempo outside range");
     let mut data = Vec::new();
     File::open(path)?.take(LIMIT + 1).read_to_end(&mut data)?;
     ensure!(data.len() as u64 <= LIMIT, "Choose a MIDI file up to 4 MiB");
@@ -582,7 +600,7 @@ pub fn read_sequence_as(path: &Path, bpm: u32, zones: Option<Zones>) -> Result<I
         bpm: tempo
             .first()
             .filter(|t| t.1 > 0)
-            .map(|t| (60_000_000 + t.1 / 2) / t.1),
+            .map(|t| written(t.1)),
         tempo_changes: tempo.windows(2).any(|w| w[0].1 != w[1].1),
     })
 }
@@ -628,7 +646,7 @@ pub fn write_sequence_as(path: &Path, seq: &Sequence, zone: Option<Zone>) -> Res
         TrackEvent {
             delta: 0.into(),
             kind: TrackEventKind::Meta(MetaMessage::Tempo(
-                ((60_000_000 + seq.bpm / 2) / seq.bpm).into(),
+                micros(seq.bpm).into(),
             )),
         },
         TrackEvent {
@@ -1133,7 +1151,7 @@ mod tests {
         write_sequence(&path, &s)?;
         assert!(write_sequence(&path, &s).is_err());
         let read = read_sequence(&path, 97)?;
-        assert_eq!((read.bpm, read.tempo_changes), (Some(97), false));
+        assert_eq!((read.bpm, read.tempo_changes), (Some(97.into()), false));
         assert_eq!(read.parts, [s.clone()]);
         s.instrument = Instrument::Drums;
         let drums = dir.path().join("drums.midi");

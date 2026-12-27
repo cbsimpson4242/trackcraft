@@ -114,7 +114,7 @@ fn hue_of(v: &View<'_>, choice: u8, track: usize) -> u32 {
 /// Slot length in bars under the tempo and meter where the clip was made.
 fn bars_long(v: &View<'_>, frames: u64, from: u64) -> String {
     let s = v.session.section(from);
-    let n = frames as f64 / beat(&s) / s.meter.max(1) as f64;
+    let n = frames as f64 / s.bpm_at(from).beat() / s.measure();
     let n = (n * 100.).round() / 100.;
     if n < 0.01 {
         "<0.01".into()

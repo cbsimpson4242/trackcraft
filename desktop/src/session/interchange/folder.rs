@@ -127,7 +127,7 @@ fn describe(s: &Session, title: &str, audio: &[String]) -> String {
         "Files can be edited elsewhere if they keep their length.\n\nTempo and meter"
     );
     for x in s.sections() {
-        let _ = writeln!(out, "  {}  {} BPM, {}/4", time(x.frame), x.bpm, x.meter);
+        let _ = writeln!(out, "  {}  {}", time(x.frame), x.words());
     }
     if !s.cues.is_empty() {
         let _ = writeln!(out, "\nMarkers");

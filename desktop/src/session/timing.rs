@@ -1,71 +1,84 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::*;
+//! Sections of whole tempo that begin at any frame, as projects had them before
+//! the tempo map. They are still read, played and saved as they were.
+use super::{
+    tempo::{Bpm, Meter, Point},
+    *,
+};
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Marker {
     pub frame: u64,
-    pub bpm: u32,
+    pub bpm: Bpm,
     pub meter: u8,
-}
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Section {
-    pub beats: f64,
-    pub frame: u64,
-    pub end: u64,
-    pub bpm: u32,
-    pub meter: u8,
-    pub bar: u64,
 }
 pub(super) fn valid(map: &[Marker]) -> bool {
     map.len() <= 512
         && map.windows(2).all(|w| w[0].frame < w[1].frame)
         && map.iter().all(|m| {
             (1..MAX_FRAMES).contains(&m.frame)
-                && (30..=300).contains(&m.bpm)
-                && (1..=16).contains(&m.meter)
+                && m.bpm.valid()
+                && (1..=32).contains(&m.meter)
         })
 }
 impl Session {
-    pub fn sections(&self) -> Vec<Section> {
+    pub(super) fn classic_sections(&self) -> Vec<Section> {
         let mut out = Vec::with_capacity(self.markers.len() + 1);
         let mut prev = Section {
-            beats: 0.,
-            frame: 0,
-            end: MAX_FRAMES + 1,
             bpm: self.bpm,
+            to: self.bpm,
             meter: self.meter,
-            bar: 1,
+            ..Section::default()
         };
         for m in &self.markers {
             prev.end = m.frame;
-            out.push(prev);
-            let whole = RATE as u64 * 60 * prev.meter as u64;
-            let ticks = (m.frame - prev.frame) * prev.bpm as u64;
+            let whole = RATE as u128 * 60 * 1_000_000 * prev.meter as u128;
+            let speed = prev.bpm.micros() as u128;
+            let ticks = (m.frame - prev.frame) as u128 * speed;
             // A partial bar closes at the marker. Allow half a sample of rounding.
-            let bars = ticks
-                .saturating_sub(prev.bpm as u64 / 2)
-                .div_ceil(whole)
-                .max(1);
+            let bars = ticks.saturating_sub(speed / 2).div_ceil(whole).max(1);
+            prev.span = (m.frame - prev.frame) as f64 * prev.bpm.f64() / (RATE as f64 * 60.);
+            out.push(prev);
             prev = Section {
-                beats: prev.beats + ticks as f64 / (RATE as f64 * 60.),
+                beats: prev.beats + prev.span,
                 frame: m.frame,
                 end: MAX_FRAMES + 1,
                 bpm: m.bpm,
+                to: m.bpm,
                 meter: m.meter,
-                bar: prev.bar + bars,
+                bar: prev.bar + bars as u64,
+                exact: m.frame as f64,
+                span: f64::INFINITY,
+                ..prev
             };
         }
         out.push(prev);
         out
     }
-    pub fn section(&self, frame: u64) -> Section {
-        let sections = self.sections();
-        sections[sections.partition_point(|s| s.frame <= frame) - 1]
-    }
+    /// Another tempo and meter from a frame on. What the timeline holds stays
+    /// at its frames. `Session::retimed` moves it along.
     pub fn timing(&mut self, m: Marker) -> Result<()> {
         ensure!(
-            (30..=300).contains(&m.bpm) && (1..=16).contains(&m.meter) && m.frame < MAX_FRAMES,
+            m.bpm.valid() && (1..=32).contains(&m.meter) && m.frame < MAX_FRAMES,
             "Invalid section"
         );
+        if !self.tempo.is_default() {
+            let map = self.sections();
+            let at = tempo::parts(tempo::snapped(&map, m.frame as i64));
+            let (mut points, mut meters) = (self.points(), self.meters());
+            points.retain(|p| p.at != at);
+            points.push(Point {
+                at,
+                bpm: m.bpm,
+                ramp: false,
+            });
+            meters.retain(|q| q.at != at);
+            meters.push(Meter {
+                at,
+                over: m.meter,
+                under: tempo::at(&map, m.frame).under,
+            });
+            return self.set_tempo_map(&points, &meters);
+        }
         if m.frame == 0 {
             self.bpm = m.bpm;
             self.meter = m.meter;

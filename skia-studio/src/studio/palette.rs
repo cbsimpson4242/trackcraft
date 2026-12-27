@@ -351,7 +351,7 @@ impl Studio {
                 pick: Pick::Track(i, t.lane.name.clone()),
             });
         }
-        let sections = if s.markers.is_empty() {
+        let sections = if s.sections().len() == 1 {
             vec![]
         } else {
             s.sections()
@@ -370,7 +370,7 @@ impl Studio {
             out.push(Entry {
                 name: format!("Section {} at bar {}", i + 1, a.bar),
                 category: format!("Marker {}", i + 1),
-                about: format!("{} BPM, {}/4   •   Move the playhead there", a.bpm, a.meter),
+                about: format!("{}   •   Move the playhead there", a.words()),
                 keys: String::new(),
                 why: taking.or(live),
                 pick: Pick::Marker(a.frame),

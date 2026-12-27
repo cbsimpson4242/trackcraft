@@ -23,7 +23,7 @@ pub struct Launch {
     pub stop: bool,
     /// Where the clip starts to play, and the tempo it keeps.
     pub from: u64,
-    pub bpm: u32,
+    pub bpm: Bpm,
     /// Where in the clip the current play of its notes began, and the plays
     /// before that one. A launch starts to count from nothing.
     pub open: u64,

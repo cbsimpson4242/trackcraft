@@ -227,7 +227,7 @@ fn song(seed: u64) -> Result<Session> {
     if d.one(2) {
         s.timing(Marker {
             frame: 20_000 + d.of(30_000) as u64,
-            bpm: 60 + d.of(120) as u32,
+            bpm: (60 + d.of(120) as u32).into(),
             meter: 3,
         })?;
     }

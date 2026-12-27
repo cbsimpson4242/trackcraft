@@ -621,7 +621,7 @@ fn values_land_on_their_frame_after_seeks_and_loops_and_tempo_changes() -> Resul
     for frame in [1111, 2002, 3999] {
         s.timing(session::Marker {
             frame,
-            bpm: 60 + frame as u32 % 100,
+            bpm: (60 + frame as u32 % 100).into(),
             meter: 3,
         })?;
     }
@@ -835,7 +835,7 @@ fn busy() -> Result<Session> {
     s.master = 0.4;
     s.timing(session::Marker {
         frame: 3001,
-        bpm: 97,
+        bpm: 97.into(),
         meter: 3,
     })?;
     Ok(s)

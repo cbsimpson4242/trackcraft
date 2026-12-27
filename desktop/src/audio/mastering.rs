@@ -368,6 +368,7 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
         bpm: s.bpm,
         meter: s.meter,
         markers: s.markers.clone(),
+        tempo: s.tempo.clone(),
         play: s.play,
         ..Default::default()
     };

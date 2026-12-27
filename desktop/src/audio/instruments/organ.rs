@@ -200,8 +200,8 @@ impl Voice for Sound {
             click_level: set.click,
             env: Env::default(),
             // One speaker for all keys, so both follow the material.
-            turning: Lfo::new(&set.turning, s.time, 0),
-            scanner: Lfo::new(&set.scanner, s.time, 0),
+            turning: Lfo::new(&set.turning, s.when(), 0),
+            scanner: Lfo::new(&set.scanner, s.when(), 0),
             velocity: s.velocity,
             gain: [[0.; 2]; 2],
             frame: 0,

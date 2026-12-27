@@ -278,7 +278,7 @@ fn picture(
         .iter()
         .fold((127, 0), |(a, b), n| (n.key.min(a), n.key.max(b)));
     let span = (high.max(low) - low).max(7) as f32;
-    let frame = |tick: u32| tick as f64 * 60. * RATE as f64 / (bpm as f64 * PPQ as f64);
+    let frame = |tick: u32| tick as f64 * 60. * RATE as f64 / (bpm.f64() * PPQ as f64);
     // A pixel shows one note, however many there are.
     let mut last = f32::MIN;
     for n in &take.notes {

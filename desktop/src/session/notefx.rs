@@ -10,6 +10,7 @@
 //! sequence, the seeds and the number of plays before it, never from what the
 //! transport did earlier. Playback, export, stems, bounces and a playhead that
 //! lands in the middle therefore agree on every note.
+use super::flow::Flow;
 use super::sequence::{Expression, Note, Sequence, BAR, PPQ, STEP};
 use super::*;
 use std::{cmp::Reverse, collections::BinaryHeap};
@@ -309,7 +310,7 @@ impl Groove {
 
 /// Delay every second step of `half` ticks by a share `s` of a step. Time
 /// between the steps stretches with them, so notes keep their order.
-fn stretch(t: f64, half: f64, s: f64) -> f64 {
+pub(super) fn stretch(t: f64, half: f64, s: f64) -> f64 {
     let base = (t / (half * 2.)).floor() * half * 2.;
     let p = t - base;
     base + if p < half {
@@ -318,7 +319,7 @@ fn stretch(t: f64, half: f64, s: f64) -> f64 {
         half * (1. + s) + (p - half) * (1. - s)
     }
 }
-fn unstretch(t: f64, half: f64, s: f64) -> f64 {
+pub(super) fn unstretch(t: f64, half: f64, s: f64) -> f64 {
     let base = (t / (half * 2.)).floor() * half * 2.;
     let p = t - base;
     let late = half * (1. + s);
@@ -364,10 +365,9 @@ impl Play {
         if self.fill < 2 {
             return self.fill == 1;
         }
-        let s = &sections[sections.partition_point(|s| s.frame <= frame).max(1) - 1];
-        let bar = RATE as f64 * 60. * s.meter as f64 / s.bpm as f64;
-        let passed = ((frame - s.frame) as f64 + 1.) / bar;
-        (s.bar + passed as u64).is_multiple_of(self.fill as u64)
+        // A frame late, as attacks are rounded.
+        let bar = tempo::at(sections, frame).count(frame + 1).0;
+        bar.is_multiple_of(self.fill as u64)
     }
 }
 
@@ -912,6 +912,8 @@ struct Stage {
     seed: u64,
     /// Engine time in one millisecond.
     unit: f64,
+    /// Where the tempo changes under the clip, it comes from there.
+    flow: Option<Flow>,
     queue: BinaryHeap<Reverse<Event>>,
     /// Releases that still have to fit in the queue.
     owed: usize,
@@ -932,7 +934,7 @@ fn child(place: u64, id: u64, k: u64) -> u64 {
     hash(hash(id, place), k)
 }
 impl Stage {
-    fn new(d: &Device, place: u64, seed: u64, bpm: u32) -> Self {
+    fn new(d: &Device, place: u64, seed: u64, bpm: Bpm) -> Self {
         use Kind::*;
         let mut v = [0; VALUES];
         for (i, v) in v.iter_mut().enumerate().take(d.kind.specs().len()) {
@@ -956,6 +958,7 @@ impl Stage {
             steps: std::array::from_fn(|i| d.step(i)),
             seed: hash(seed, own as u64),
             unit: unit(bpm),
+            flow: None,
             queue: BinaryHeap::with_capacity(if waits { QUEUE } else { 0 }),
             owed: 0,
             held: Vec::with_capacity(if keeps { HELD } else { 0 }),
@@ -980,6 +983,13 @@ impl Stage {
         (self.count, self.serial) = (0, 0);
         self.chord = Time::MIN / 2;
         self.flip = false;
+    }
+    /// Engine time in one millisecond at some time.
+    fn unit(&self, at: Time) -> f64 {
+        match &self.flow {
+            Some(f) => unit(f.speed(at as f64 / SUB as f64).into()),
+            None => self.unit,
+        }
     }
     fn idle(&self) -> bool {
         self.queue.is_empty() && self.held.is_empty()
@@ -1181,7 +1191,7 @@ impl Stage {
                 let swing = v[1] as i32;
                 let louder = below(hash(h, 3), 2 * swing as u64 + 1) as i32 - swing;
                 let velocity = loud((e.velocity as i32 + louder) as f32);
-                let late = (late * v[0] as f64 * self.unit) as Time;
+                let late = (late * v[0] as f64 * self.unit(e.at)) as Time;
                 self.shift(Event { velocity, ..e }, late, out);
             }
             Kind::Strum if on => {
@@ -1487,7 +1497,7 @@ impl Stage {
             let place = |h: &Held| (h.n >= 0, Reverse(h.note.key), h.note.id);
             self.held.sort_unstable_by_key(place);
         }
-        let step = self.v[0] as f64 * self.unit;
+        let step = self.v[0] as f64 * self.unit(t);
         let mut i = 0;
         while i < self.held.len() {
             if self.held[i].n >= 0 {
@@ -1516,8 +1526,8 @@ impl Stage {
 }
 
 /// Engine time in one millisecond at a tempo.
-fn unit(bpm: u32) -> f64 {
-    bpm as f64 * PPQ as f64 * SUB as f64 / 60_000.
+fn unit(bpm: Bpm) -> f64 {
+    bpm.f64() * PPQ as f64 * SUB as f64 / 60_000.
 }
 
 /// A running chain.
@@ -1527,7 +1537,8 @@ pub struct Engine {
     to: Vec<Event>,
 }
 impl Engine {
-    pub fn new(chain: &Chain, seed: u64, bpm: u32) -> Self {
+    pub fn new(chain: &Chain, seed: u64, bpm: impl Into<Bpm>) -> Self {
+        let bpm = bpm.into();
         // Seeds follow places in the chain, so a bypass changes nothing else.
         let stage =
             |(i, d): (usize, &Device)| Stage::new(d, i as u64 + 1, hash(seed, i as u64), bpm);
@@ -1537,6 +1548,11 @@ impl Engine {
             from: Vec::with_capacity(QUEUE),
             to: Vec::with_capacity(QUEUE),
         }
+    }
+    /// Milliseconds follow the tempo that a clip has at every tick.
+    fn along(mut self, flow: Option<&Flow>) -> Self {
+        self.stages.iter_mut().for_each(|s| s.flow = flow.cloned());
+        self
     }
     /// Start over, as if nothing had been played. Frees and allocates nothing.
     pub fn reset(&mut self) {
@@ -1562,37 +1578,57 @@ impl Engine {
 // ------------------------------------------------------------- playing a clip
 
 /// Converts engine time to frames of the sequence's own audio.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Timing {
     scale: f64,
     swing: f64,
     groove: Option<Groove>,
+    /// Along the tempo map, instead of at one tempo.
+    flow: Option<Flow>,
 }
 impl Timing {
-    pub fn new(bpm: u32, swing: u8, groove: Option<Groove>) -> Self {
+    pub fn new(bpm: impl Into<Bpm>, swing: u8, groove: Option<Groove>) -> Self {
         Self {
-            scale: RATE as f64 * 60. / (bpm as f64 * PPQ as f64),
+            scale: RATE as f64 * 60. / (bpm.into().f64() * PPQ as f64),
             swing: swing as f64 / 100.,
             groove: groove.filter(|g| g.shuffle > 0),
+            flow: None,
+        }
+    }
+    /// The same for a clip that runs along the tempo map.
+    pub fn along(&self, flow: Option<&Flow>) -> Self {
+        Self {
+            flow: flow.cloned(),
+            ..self.clone()
+        }
+    }
+    /// Ticks at a frame, as swing and groove left them.
+    fn swung(&self, frame: u64) -> f64 {
+        match &self.flow {
+            Some(f) => f.tick(frame as f64),
+            None => frame as f64 / self.scale,
         }
     }
     pub fn frame(&self, t: Time) -> u64 {
         // Swing delays each odd sixteenth, exactly as the classic bar does.
         let tick = stretch(t as f64 / SUB as f64, STEP as f64, self.swing);
         let tick = self.groove.map_or(tick, |g| g.shift(tick));
-        (tick * self.scale).round() as u64
+        match &self.flow {
+            Some(f) => f.frame(tick),
+            None => (tick * self.scale).round() as u64,
+        }
     }
     /// The tick that sounds at `frame`, between ticks. Notes recorded there
     /// are heard where they were played.
     #[allow(dead_code)] // Classic records no notes into slots.
     pub fn tick(&self, frame: u64) -> f64 {
-        let tick = frame as f64 / self.scale;
+        let tick = self.swung(frame);
         let tick = self.groove.map_or(tick, |g| g.unshift(tick));
         unstretch(tick, STEP as f64, self.swing)
     }
     /// First time that falls on `frame` or later.
     fn time(&self, frame: u64) -> Time {
-        let tick = frame as f64 / self.scale;
+        let tick = self.swung(frame);
         let tick = self.groove.map_or(tick, |g| g.unshift(tick));
         let mut t = (unstretch(tick, STEP as f64, self.swing) * SUB as f64) as Time;
         while t > 0 && self.frame(t - 1) >= frame {
@@ -1627,9 +1663,11 @@ pub struct Plan {
     play: Play,
     sections: Arc<[Section]>,
     seed: u64,
-    bpm: u32,
+    bpm: Bpm,
     straight: Timing,
     groovy: Option<Timing>,
+    /// The slowest and fastest tempo of clips along the tempo map.
+    range: Option<(f64, f64)>,
 }
 /// One play of part of a sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1735,6 +1773,10 @@ pub struct Part {
     printed: bool,
 }
 impl Part {
+    /// How it runs along the tempo map.
+    pub fn flow(&self) -> Option<&Flow> {
+        self.clips[0].flow.as_ref()
+    }
     /// The span on a clock that is `shift` ahead of the timeline.
     pub fn span(&self, shift: u64) -> Span {
         Span {
@@ -1772,6 +1814,8 @@ impl Session {
             Some("A plug-in plays its notes")
         } else if l.modular.active() && notes {
             Some("Its modular patch plays its notes")
+        } else if t.flows() {
+            Some("Its notes follow a changing tempo")
         } else if Plan::of(self, t, self.sections().into()).is_some() {
             Some("Its note effects, operators or groove play live")
         } else if crate::audio::automation::moves(l) {
@@ -1796,7 +1840,13 @@ impl Plan {
             || crate::audio::modulation::plays_live(&t.lane)
             || groove && t.lane.clips.iter().any(|c| !c.straight)
             || groove && t.lane.slots.iter().flatten().flatten().any(|c| !c.straight);
-        used.then(|| Self::new(&seq, t.lane.swing, s.play, sections))
+        let flows = t.lane.clips.iter().filter_map(|c| c.flow.as_ref());
+        let range = flows.map(Flow::range);
+        let range = range.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        (used || range.is_some()).then(|| Self {
+            range,
+            ..Self::new(&seq, t.lane.swing, s.play, sections)
+        })
     }
     pub(crate) fn new(seq: &Sequence, swing: u8, play: Play, sections: Arc<[Section]>) -> Self {
         let groove = Some(play.groove).filter(|g| g.audible() && !seq.straight);
@@ -1809,6 +1859,7 @@ impl Plan {
             bpm: seq.bpm,
             straight: Timing::new(seq.bpm, swing, None),
             groovy: groove.map(|g| Timing::new(seq.bpm, swing, Some(g))),
+            range: None,
         }
     }
     /// Just the notes, for the audio kept with a track.
@@ -1819,6 +1870,11 @@ impl Plan {
             .iter_mut()
             .for_each(|n| n.ops = Operators::default());
         Self::new(&seq, swing, Play::default(), sections)
+    }
+    /// The tempo map, if notes run along more than one tempo.
+    pub(crate) fn winds(&self) -> Option<&Arc<[Section]>> {
+        let winds = self.range.is_some() && !flow::even_map(&self.sections);
+        winds.then_some(&self.sections)
     }
     /// Whether both play the same notes the same way.
     pub fn same(&self, other: &Self) -> bool {
@@ -1839,10 +1895,14 @@ impl Plan {
         let longest = self.notes.iter().map(|n| n.len).max().unwrap_or(0) as Time * SUB;
         let mut tail = 0;
         for d in self.fx.0.iter().filter(|d| d.on) {
-            tail += d.tail(longest + tail, unit(self.bpm));
+            // Milliseconds are the most ticks where the tempo is highest.
+            let fast = self.range.map_or(self.bpm, |r| self.bpm.max(r.1.into()));
+            tail += d.tail(longest + tail, unit(fast));
         }
         // Swing and groove move notes by less than two steps.
-        self.straight.frame(tail + 4 * PPQ as Time * SUB)
+        let frames = self.straight.frame(tail + 4 * PPQ as Time * SUB);
+        let slow = self.range.map_or(1., |r| self.bpm.f64() / r.0);
+        (frames as f64 * slow.max(1.)).ceil() as u64
     }
     /// Groups the clips of a lane into passes. A split clip stays one pass.
     /// Repeats that follow each other without a gap count up, and printed clips
@@ -1874,6 +1934,7 @@ impl Plan {
             let start = c.start as i64 - c.offset as i64;
             let joins = out.last().is_some_and(|p| {
                 (p.end, p.straight, p.silent) == (c.start, c.straight, c.silent)
+                    && p.clips[0].flow == c.flow
                     && p.start - p.turn.from as i64 == start
                     && match turn {
                         Some(t) => {
@@ -1927,9 +1988,13 @@ impl Plan {
         (out, places)
     }
     pub fn pass(&self, span: Span) -> Pass {
-        let timing = self.groovy.filter(|_| !span.straight);
+        self.pass_along(span, None)
+    }
+    /// The same for a clip that runs along the tempo map.
+    pub fn pass_along(&self, span: Span, flow: Option<&Flow>) -> Pass {
+        let timing = self.groovy.as_ref().filter(|_| !span.straight);
         let accent = timing.is_some() && self.play.groove.accent > 0;
-        let timing = timing.unwrap_or(self.straight);
+        let timing = timing.unwrap_or(&self.straight).along(flow);
         let seed = hash(self.seed, span.cycle as u64);
         let mut input = vec![];
         let first = timing.time(span.from);
@@ -2013,7 +2078,7 @@ impl Plan {
         Pass {
             input,
             next: 0,
-            engine: Engine::new(&self.fx, hash(seed, 0xF0), self.bpm),
+            engine: Engine::new(&self.fx, hash(seed, 0xF0), self.bpm).along(flow),
             timing,
             accent: accent.then_some(self.play.groove),
             span,
@@ -2055,7 +2120,7 @@ impl Pass {
             let given = &given[..given.partition_point(|e| e.at < to)];
             self.next += given.len();
             self.now = to;
-            let (span, timing) = (self.span, self.timing);
+            let (span, timing) = (self.span, &self.timing);
             let place = |t: Time| {
                 let at = timing.frame(t).max(span.from);
                 let at = if t <= self.end { at.min(span.to) } else { at };

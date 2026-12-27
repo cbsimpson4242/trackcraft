@@ -156,23 +156,21 @@ impl Studio {
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 1, Color32::from_rgb(16, 16, 18));
         // Bar lines share the arrangement tempo.
-        let bar = RATE as f64 * 240. / self.session.bpm.max(1) as f64;
-        let mut stride = 1.;
-        while bar * stride / span * (plot.width() as f64) < 44. {
-            stride *= 2.;
-        }
-        let mut n = 0.;
-        while n * bar * stride <= span {
-            let at = x((n * bar * stride) as u64);
+        let gap = span * 44. / plot.width().max(1.) as f64;
+        let map = self.session.sections();
+        for (frame, bar, beat) in tempo::ruler(&map, 0, span as u64 + 1, gap) {
+            if beat > 0 {
+                continue;
+            }
+            let at = x(frame);
             p.vline(at, plot.y_range(), Stroke::new(1., RULE));
             p.text(
                 pos2(at + 3., plot.bottom() + 4.),
                 Align2::LEFT_TOP,
-                format!("{}", (n * stride) as u64 + 1),
+                format!("{bar}"),
                 FontId::proportional(11.),
                 DIM,
             );
-            n += 1.;
         }
         let t = &self.session.tracks[i];
         for c in &t.lane.clips {

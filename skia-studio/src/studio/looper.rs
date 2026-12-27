@@ -91,7 +91,7 @@ fn timing(t: &Track, clip: &Region, play: &Play) -> Result<Timing> {
 /// Swing and groove delay offbeats when notes are played. Move recorded ones
 /// the other way first, so they sound where they were played.
 fn unswing(notes: &mut [Note], t: &Track, play: &Play) -> Result<()> {
-    let per = 60. * RATE as f64 / (t.sequence()?.bpm as f64 * PPQ as f64);
+    let per = 60. * RATE as f64 / (t.sequence()?.bpm.f64() * PPQ as f64);
     let clip = Region::default();
     if t.lane.swing > 0 || play.groove_of(t, &clip).is_some() {
         let timing = timing(t, &clip, play)?;
@@ -136,11 +136,10 @@ impl Studio {
     /// The same for notes that begin somewhere on the timeline. Pairs of
     /// sixteenths are counted from the bar.
     pub(super) fn unswing(&self, notes: &mut [Note], t: &Track, start: u64) -> Result<()> {
-        let s = self.now.session.section(start);
-        let bar = RATE as f64 * 60. * s.meter as f64 / s.bpm as f64;
-        let rest = (start - s.frame) as f64 % bar;
-        let per = t.sequence()?.bpm as f64 * PPQ as f64 / (60. * RATE as f64);
-        let phase = (rest * per).round() as u32 % (session::STEP * 2);
+        let map = self.now.session.sections();
+        let line = tempo::last_line(&map, start, Section::measure);
+        let count = self.now.session.counter(t.sequence()?.bpm, line);
+        let phase = count.ticks((start - line) as f64).round() as u32 % (session::STEP * 2);
         notes.iter_mut().for_each(|n| n.tick += phase);
         unswing(notes, t, &self.now.session.play)?;
         notes
@@ -401,7 +400,7 @@ impl Studio {
             made.notes = struck(
                 mine.into_iter(),
                 (take.start, end),
-                seq.bpm,
+                &self.now.session.counter(seq.bpm, take.start),
                 bend.unwrap_or(2.),
                 true,
             )?;
@@ -669,10 +668,13 @@ impl Studio {
         }
         if take.end.is_none_or(|e| e > end) {
             // Whole bars, or the first one with a silent rest.
-            let s = self.now.session.section(take.start);
-            let bar = RATE as f64 * 60. * s.meter as f64 / s.bpm as f64;
-            let bars = ((end - take.start) as f64 / bar).floor().max(1.);
-            take.end = Some(take.start + (bars * bar).round() as u64);
+            let map = self.now.session.sections();
+            let next = |at: u64| tempo::next_line(&map, at, Section::measure);
+            let mut last = next(take.start);
+            while next(last) <= end {
+                last = next(last);
+            }
+            take.end = Some(last);
         }
         let end = take.end.unwrap_or(end);
         let notes = take.items.iter().all(|i| i.file.is_none());

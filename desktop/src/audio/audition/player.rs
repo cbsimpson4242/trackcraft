@@ -42,7 +42,7 @@ impl Movers {
     /// Modulation is worked out this far ahead of the voices.
     const AHEAD: u64 = CHUNK as u64;
     const MOST: usize = 256;
-    fn new(t: &Track, bpm: u32, program: &Program) -> Option<(Self, Box<Guide>)> {
+    fn new(t: &Track, bpm: Bpm, program: &Program) -> Option<(Self, Box<Guide>)> {
         let mut lane = t.lane.clone();
         // Neither notes nor clips have anything to do with it.
         if let Some(seq) = &mut lane.sequence {

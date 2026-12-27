@@ -76,13 +76,15 @@ impl Studio {
             None => self.now.clone(),
         };
         edit(&mut draft)?;
-        if draft.session.bpm != self.now.session.bpm
-            || draft.session.markers != self.now.session.markers
-        {
-            if draft.session.followers() > 0 {
+        let stale = draft.session.stale_frames();
+        if stale > 0 || !draft.session.time_same(&self.now.session) {
+            // A few bars of notes are there at once. More would hold the window.
+            if draft.session.followers() > 0 || stale > RATE as u64 * 20 {
                 return self.wave_refit(draft);
             }
             draft.session.refit_audio()?;
+        } else {
+            draft.session.conform()?;
         }
         draft.track = draft
             .track
@@ -138,7 +140,7 @@ impl Studio {
             tool(
                 "Takes",
                 "Fit to bar",
-                format!("{}/4", self.now.session.section(c.start).meter),
+                self.now.session.section(c.start).signature(),
                 false,
             ),
             tool("Track", "Move earlier", "1 beat", false),
@@ -200,19 +202,16 @@ impl Studio {
         }
         let at = self.cursor;
         self.change(|s, i, j| {
-            let section = s.section(
-                s.tracks
-                    .get(i)
-                    .and_then(|t| t.lane.clips.get(j))
-                    .context("Select a clip")?
-                    .start,
-            );
+            s.tracks
+                .get(i)
+                .and_then(|t| t.lane.clips.get(j))
+                .context("Select a clip")?;
+            let map = s.sections();
             let t = s.tracks.get_mut(i).context("Select a track")?;
             let available = t.source_frames();
             let c = &mut t.lane.clips[j];
             let (lo, hi) = c.elastic_bounds().unwrap_or((0, available));
             let len = c.len;
-            let beat = RATE as u64 * 60 / section.bpm as u64;
             match k {
                 0 => s.edit(i, j, "Group split", at)?,
                 2 => {
@@ -241,12 +240,12 @@ impl Studio {
                 9 => s.edit(i, j, "Comp", 0)?,
                 12 | 13 => {
                     for part in &mut t.lane.clips {
-                        if k == 12 {
-                            part.start = part.start.checked_sub(beat).context("Already at start")?
-                        } else {
-                            ensure!(part.end() + beat <= MAX_FRAMES, "Timeline limit");
-                            part.start += beat
-                        }
+                        let by = if k == 12 { -1. } else { 1. };
+                        let to = tempo::beat(&map, part.start as f64) + by;
+                        ensure!(to >= -1e-6, "Already at start");
+                        let to = tempo::frame(&map, to);
+                        ensure!(to + part.len <= MAX_FRAMES, "Timeline limit");
+                        part.start = to;
                     }
                 }
                 14 => {
@@ -280,9 +279,8 @@ impl Studio {
             .and_then(|t| t.lane.clips.get(self.now.clip))
             .context("Select a clip")?;
         let section = s.section(c.start);
-        let beat = RATE as u64 * 60 / section.bpm as u64;
         let frames = if bar {
-            beat * section.meter as u64
+            s.stretch_of(c.start, section.measure()).round() as u64
         } else if d > 0 {
             c.len * 11 / 10
         } else {

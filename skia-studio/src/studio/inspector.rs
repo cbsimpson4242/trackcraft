@@ -255,11 +255,7 @@ fn key(text: &str) -> Result<u8> {
 impl Session {
     /// Bar, beat and sixteenth of a frame.
     pub(super) fn position(&self, frame: u64) -> String {
-        let s = self.section(frame);
-        let beat = RATE as f64 * 60. / s.bpm.max(1) as f64;
-        let six = ((frame.saturating_sub(s.frame) as f64 + 1.) / beat * 4.) as u64;
-        let meter = s.meter.max(1) as u64;
-        let (bar, beat, part) = (s.bar + six / (4 * meter), six / 4 % meter + 1, six % 4 + 1);
+        let (bar, beat, part) = self.section(frame).spell(frame);
         format!("{bar}.{beat}.{part}")
     }
     /// The frame of "5", "5.2" or "5.2.3", or of seconds such as "12.5 s".
@@ -283,12 +279,12 @@ impl Session {
             "Type a place such as 5.1.1"
         );
         let bar = parts[0];
-        let sections = self.sections();
-        let s = sections.iter().rev().find(|s| s.bar <= bar);
-        let s = s.context("Type a place such as 5.1.1")?;
-        let beats = (bar - s.bar) * s.meter as u64 + parts.get(1).map_or(0, |b| b - 1);
-        let six = beats * 4 + parts.get(2).map_or(0, |p| p - 1);
-        let frame = s.frame + (six as f64 * RATE as f64 * 15. / s.bpm as f64).round() as u64;
+        let map = self.sections();
+        let start = tempo::bar(&map, bar);
+        let unit = tempo::at(&map, start).unit();
+        let six = parts.get(1).map_or(0, |b| b - 1) * 4 + parts.get(2).map_or(0, |p| p - 1);
+        let from = tempo::snapped(&map, start as i64);
+        let frame = tempo::frame(&map, from + six as f64 * unit / 4.);
         ensure!(frame <= MAX_FRAMES, "Timeline limit reached");
         Ok(frame)
     }
@@ -379,10 +375,7 @@ impl Studio {
         if self.arrange.folder.is_none() && self.arrange.on != On::Tracks && !clips.is_empty() {
             const C: &str = "Clip";
             let all = || clips.iter().map(|&(i, j)| &s.tracks[i].lane.clips[j]);
-            let bpm = |c: &Region| s.section(c.start).bpm;
-            let beats = |c: &Region| {
-                (c.len as f64 * bpm(c) as f64 / (RATE as f64 * 60.) * 100.).round() / 100.
-            };
+            let beats = |c: &Region| (s.quarters(c.start, c.end()) * 100.).round() / 100.;
             let named = |c: &Region| match c.cue().name.as_str() {
                 "" => String::new(),
                 n => n.to_string(),
@@ -1435,9 +1428,7 @@ impl Studio {
                 Change::Set(t) => s.frame_of(t)? as i64,
                 Change::Step(d, true) => first as i64 + *d as i64 * 48,
                 Change::Step(d, false) => {
-                    let bpm = s.section(first).bpm;
-                    let step = RATE as f64 * 15. / bpm as f64;
-                    (first as f64 + *d as f64 * step).round() as i64
+                    s.ahead(first, *d as f64 / 4.) as i64
                 }
             };
             s.move_clips(clips, to.max(0) - first as i64, Some, false)?;
@@ -1447,9 +1438,12 @@ impl Studio {
         let lead = &s.tracks[clips[0].0].lane.clips[clips[0].1];
         let (quantum, mode) = (lead.cue().quantum, lead.cue().mode);
         for &(i, j) in clips {
-            let bpm = s.section(s.tracks[i].lane.clips[j].start).bpm;
-            let meter = s.section(s.tracks[i].lane.clips[j].start).meter;
-            let beat = RATE as f64 * 60. / bpm as f64;
+            let map = s.sections();
+            let from = s.tracks[i].lane.clips[j].start;
+            let bar = tempo::at(&map, from).measure();
+            let zero = tempo::beat(&map, from as f64);
+            // Frames that quarter notes from the start of the clip take.
+            let beats = |n: f64| tempo::place(&map, zero + n) - from as f64;
             let t = &mut s.tracks[i];
             let whole = t.source_frames();
             let c = &mut t.lane.clips[j];
@@ -1470,13 +1464,13 @@ impl Studio {
                             match unit.as_str() {
                                 "s" | "sec" | "seconds" => n * RATE as f64,
                                 "ms" => n * RATE as f64 / 1000.,
-                                "bar" | "bars" => n * beat * meter as f64,
-                                "" | "b" | "beat" | "beats" => n * beat,
+                                "bar" | "bars" => beats(n * bar),
+                                "" | "b" | "beat" | "beats" => beats(n),
                                 _ => anyhow::bail!("Type a length such as 4 beats"),
                             }
                         }
                         Change::Step(d, true) => c.len as f64 + *d as f64 * 48.,
-                        Change::Step(d, false) => c.len as f64 + *d as f64 * beat / 4.,
+                        Change::Step(d, false) => c.len as f64 + beats(*d as f64 / 4.),
                     };
                     ensure!(want >= 1., "A clip needs some length");
                     let most = high.saturating_sub(c.offset).min(MAX_FRAMES - c.start);

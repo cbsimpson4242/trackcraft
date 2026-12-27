@@ -64,7 +64,7 @@ fn the_first_save_asks_for_a_name_and_the_next_ones_go_over_that_file() -> Resul
     // Again and again, always the same file with one backup.
     for bpm in [90, 91, 92] {
         a.change(|s, _, _| {
-            s.bpm = bpm;
+            s.bpm = bpm.into();
             Ok(())
         })?;
         keys(&mut a, "Ctrl+S")?;
@@ -77,7 +77,7 @@ fn the_first_save_asks_for_a_name_and_the_next_ones_go_over_that_file() -> Resul
     assert_eq!(a.recent_files(), std::slice::from_ref(&file));
     // The version before opens beside it, as unsaved work without a file.
     a.perform(commands::index("file.open-backup"))?;
-    assert_eq!((a.now.session.bpm, a.tab_count()), (91, 2));
+    assert_eq!((a.now.session.bpm, a.tab_count()), (91.into(), 2));
     assert!(a.dirty() && a.file.is_none());
     a.tab_step(-1)?;
 
@@ -167,7 +167,7 @@ fn a_file_changed_by_something_else_is_asked_about() -> Result<()> {
     a.action(Mute(0))?;
     let theirs = {
         let mut s = a.now.session.clone();
-        s.bpm = 77;
+        s.bpm = 77.into();
         s.save(&file, true)?;
         fs::read(&file)?
     };
@@ -329,7 +329,7 @@ fn unsaved_work_is_offered_after_a_crash_and_saves_to_its_own_file() -> Result<(
     a.open_project(&file)?;
     a.toggle_reopen()?;
     a.change(|s, _, _| {
-        s.bpm = 99;
+        s.bpm = 99.into();
         Ok(())
     })?;
     autosave(&mut a)?;
@@ -367,7 +367,7 @@ fn unsaved_work_is_offered_after_a_crash_and_saves_to_its_own_file() -> Result<(
     assert_eq!((count("Song"), count("Untitled")), (1, 1), "{songs:?}");
     let k = songs.iter().position(|s| s.0 == "Song").unwrap();
     b.tab_show(k)?;
-    assert_eq!((b.now.session.bpm, b.dirty()), (99, true));
+    assert_eq!((b.now.session.bpm, b.dirty()), (99.into(), true));
     keys(&mut b, "Ctrl+S")?;
     settle(&mut b)?;
     assert!(!b.dirty(), "{} {}", asked(&b), b.status);
@@ -400,7 +400,7 @@ fn one_question_brings_projects_and_recordings_back() -> Result<()> {
     a.now.session.save(&file, false)?;
     a.open_project(&file)?;
     a.change(|s, _, _| {
-        s.bpm = 99;
+        s.bpm = 99.into();
         Ok(())
     })?;
     autosave(&mut a)?;

@@ -779,7 +779,7 @@ mod tests {
         std::fs::write(&path, gzip(set().as_bytes()))?;
         let got = super::super::open(&path, &Progress::default())?;
         let s = &got.session;
-        assert_eq!((got.title.as_str(), s.bpm, s.meter), ("Set", 90, 3));
+        assert_eq!((got.title.as_str(), s.bpm, s.meter), ("Set", 90.into(), 3));
         assert_eq!(s.master, 0.8);
         let names: Vec<_> = s.tracks.iter().map(|t| t.lane.name.as_str()).collect();
         assert_eq!(names, ["Keys", "Loops", "Into the bus"]);
