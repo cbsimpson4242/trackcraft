@@ -868,7 +868,11 @@ impl Host {
             place: None,
             transport: None,
             sets: Vec::with_capacity(64),
-            back: wire::Received::default(),
+            back: wire::Received {
+                outs: Vec::with_capacity(wanted.outs as usize * MAX_FRAMES * 2),
+                heard: Vec::with_capacity(2048),
+                ..Default::default()
+            },
             dry: super::sound::Wait::new(late),
             missed: false,
             fresh: true,
@@ -1214,6 +1218,31 @@ struct Link {
 fn locked<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
+/// The connection to a process that crashes stays open for as long as the
+/// system collects what is left of it, which can be seconds: longer than the
+/// mix waits, so that a crash looked like a plug-in that hangs. A limit of one
+/// byte is how the kernel is told not to start its collector.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+fn uncollected() {
+    #[repr(C)]
+    struct Limit {
+        soft: u64,
+        hard: u64,
+    }
+    extern "C" {
+        fn getrlimit(resource: i32, limit: *mut Limit) -> i32;
+        fn setrlimit(resource: i32, limit: *const Limit) -> i32;
+    }
+    const CORE: i32 = 4;
+    let mut limit = Limit { soft: 0, hard: 0 };
+    // SAFETY: both calls take a pointer to a live value of the C layout.
+    unsafe {
+        if getrlimit(CORE, &mut limit) == 0 && limit.hard > 0 {
+            limit.soft = 1;
+            setrlimit(CORE, &limit);
+        }
+    }
+}
 impl Link {
     /// `second` is another connection that the child is to have.
     fn spawn(second: Option<&UnixStream>) -> Result<Self> {
@@ -1250,6 +1279,14 @@ impl Link {
                 });
             }
         }
+        // Safety: only makes two system calls between fork and exec.
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        unsafe {
+            command.pre_exec(|| {
+                uncollected();
+                Ok(())
+            });
+        }
         // A plugin's console output cannot reach the protocol on descriptor 0.
         let child = command
             .stdin(Stdio::from(OwnedFd::from(other)))
@@ -1261,7 +1298,8 @@ impl Link {
         Ok(Self {
             child: Arc::new(Mutex::new(child)),
             socket,
-            reply: vec![],
+            // Room for a block with all its outputs and notes.
+            reply: Vec::with_capacity(1 << 17),
             have: 0,
             failed: false,
         })
