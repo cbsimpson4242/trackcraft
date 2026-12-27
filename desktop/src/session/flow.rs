@@ -790,6 +790,32 @@ impl Session {
         let b = tempo::parts(snapped(&map, frame as i64));
         self.meters().partition_point(|m| m.at <= b).max(1) - 1
     }
+    /// The bar line of the meter before, closest to a frame, where the `i`th
+    /// meter change can go: behind that one and ahead of the next.
+    pub fn meter_place(&self, i: usize, frame: u64) -> Result<u64> {
+        let meters = self.meters();
+        ensure!(i > 0, "{FIRST_METER}");
+        let own = meters.get(i).context("This meter is gone")?;
+        let before = meters[i - 1];
+        let bar = tempo::parts(f64::from(before.over) * 4. / f64::from(before.under)).max(1);
+        let beat = tempo::parts(snapped(&self.sections(), frame as i64));
+        let line = |at: u64| at.saturating_sub(before.at).saturating_add(bar / 2) / bar;
+        let last = meters.get(i + 1).map(|m| (m.at - before.at - 1) / bar);
+        let to = line(beat).max(1).min(last.unwrap_or(u64::MAX));
+        // Between two that are closer than a bar it has nowhere else to go.
+        Ok(match to {
+            0 => own.at,
+            n => before.at + n * bar,
+        })
+    }
+    /// Begin the `i`th meter somewhere else, in parts of a beat. What plays
+    /// stays where it is, as the tempo is the same.
+    pub fn move_meter(&mut self, i: usize, at: u64) -> Result<Moved> {
+        ensure!(i > 0, "{FIRST_METER}");
+        let mut meters = self.meters();
+        meters.get_mut(i).context("This meter is gone")?.at = at;
+        self.retime(&self.points(), &meters)
+    }
     /// Take the meter change away that is in force at a frame.
     pub fn remove_meter(&mut self, frame: u64) -> Result<Moved> {
         let i = self.meter_at(frame);

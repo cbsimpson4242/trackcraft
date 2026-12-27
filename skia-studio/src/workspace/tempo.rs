@@ -10,7 +10,7 @@ pub(super) fn describe(part: Part) -> &'static str {
             "Click adds a tempo point, drag moves it, Ctrl+drag by hundredths, right-click removes it"
         }
         Part::Strip => "Double-click adds a meter change at this bar",
-        Part::Meter(_) => "Click changes this meter, right-click removes it",
+        Part::Meter(_) => "Click changes this meter, dragging moves it to another bar, right-click removes it",
         Part::Head => "Show the tempo curve with all of its keys, right-click hides this lane",
         Part::Speed => "Click taps the tempo, drag or wheel changes it, right-click types it",
         Part::Signature => "Click changes the meter, right-click changes it from this bar on",

@@ -445,6 +445,10 @@ fn tempo(r: &mut Rows) {
         .when(recording_or_live);
     r.add("meter.remove", &["Ctrl+Alt+Shift+V"], "Remove meter change", "Take away the time signature change that is in force at the playhead", Call(|a| a.meter_remove(a.cursor)))
         .when(meter);
+    r.add("meter.later", &[], "Move meter change later", "Begin the time signature in force at the playhead a bar later", Call(|a| a.meter_move(a.cursor, 1)))
+        .when(meter).repeats();
+    r.add("meter.earlier", &[], "Move meter change earlier", "Begin the time signature in force at the playhead a bar earlier", Call(|a| a.meter_move(a.cursor, -1)))
+        .when(meter).repeats();
     r.add("meter.more", &[], "More beats in a bar", "Add a beat to the bars at the playhead", Call(|a| a.meter_step(a.cursor, 1)))
         .when(recording_or_live).repeats();
     r.add("meter.fewer", &[], "Fewer beats in a bar", "Take a beat off the bars at the playhead", Call(|a| a.meter_step(a.cursor, -1)))
@@ -1139,6 +1143,7 @@ fn notes(r: &mut Rows) {
     r.add("notes.fit", &["F"], "Show all notes", "Fit the whole sequence in the piano roll", N(Note::Fit)).loose(SHIFT);
     r.add("notes.help", &["H"], "Piano roll keys", "Show or hide the list of piano roll keys", N(Note::Help)).loose(SHIFT);
     r.add("notes.tools", &["D"], "Note tools", "Open the page of note tools and give it the keys, or give them back to the notes", N(Note::Desk(Act::Open, 1)));
+    r.add("notes.steps", &["Shift+D"], "Step input on or off", "Write each note or chord from a keyboard at the note cursor, and go on by a step", N(Note::Desk(Act::Steps, 1)));
 }
 /// The page of note tools. What it lists is in `roll/desk.rs`. Its keys work
 /// while it has them, and come before those of the piano roll.

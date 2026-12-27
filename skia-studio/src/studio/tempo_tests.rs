@@ -287,3 +287,46 @@ fn what_is_on_show_keeps_its_beats() -> Result<()> {
     assert_eq!(a.panel.punch_in, Some(96_000));
     Ok(())
 }
+
+/// A meter change goes from bar line to bar line, by pointer and by command,
+/// and nothing that plays moves.
+#[test]
+fn meters_are_dragged_from_bar_to_bar() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    a.now.session.add_meter(4 * 96_000, 7, 8)?;
+    a.now.session.add_meter(4 * 96_000 + 3 * 84_000, 3, 4)?;
+    let (clips, steps) = (a.now.session.tracks[0].lane.clips.clone(), a.undo.len());
+    see(&mut a);
+    let from = middle(find(&a, Action::Tempo(Part::Meter(1))));
+    let bar = find(&a, Action::Tempo(Part::Strip)).w * (96_000. / a.span as f32);
+    drag(&mut a, from, (from.0 - 2.2 * bar, from.1))?;
+    assert_eq!(meters(&a)[..2], [(0, 4, 4), (8, 7, 8)]);
+    assert_eq!((meters(&a).len(), a.undo.len()), (3, steps + 1));
+    assert!(a.now.session.tracks[0].lane.clips == clips);
+    // A click without a move asks for another meter, as it did.
+    see(&mut a);
+    let at = middle(find(&a, Action::Tempo(Part::Meter(1))));
+    a.press(at.0, at.1)?;
+    a.release()?;
+    write(&mut a, "5/4")?;
+    assert_eq!(meters(&a)[1], (8, 5, 4));
+    // It never passes the one before or the next.
+    see(&mut a);
+    let from = middle(find(&a, Action::Tempo(Part::Meter(1))));
+    drag(&mut a, from, (from.0 - 9. * bar, from.1))?;
+    assert_eq!(meters(&a)[1], (4, 5, 4));
+    see(&mut a);
+    let from = middle(find(&a, Action::Tempo(Part::Meter(1))));
+    drag(&mut a, from, (from.0 + 40. * bar, from.1))?;
+    let all = meters(&a);
+    assert!(all[1].0 > 16 && all[1].0 < all[2].0, "{all:?}");
+    // By command, and the one at the start stays.
+    a.cursor = tempo::frame(&a.now.session.sections(), all[1].0 as f64) + 9;
+    a.perform(commands::index("meter.earlier"))?;
+    assert_eq!(meters(&a)[1].0, all[1].0 - 4);
+    a.perform(commands::index("meter.later"))?;
+    assert_eq!(meters(&a), all);
+    a.cursor = 0;
+    assert!(a.meter_move(0, 1).is_err());
+    Ok(())
+}

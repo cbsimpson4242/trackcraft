@@ -65,6 +65,37 @@ pub fn text_area(r: &Remark) -> Area {
         h: all.len() as f32 * LINE_H * size + 10.,
     }
 }
+/// The place closest to that of a new text where no node and no other text lies
+/// over it.
+fn clear_of(p: &Patch, r: &Remark) -> [i16; 2] {
+    let mut laid = p.clone();
+    settle(&mut laid);
+    let nodes = laid.nodes.iter().map(|n| {
+        let (at, s) = (n.at.unwrap_or_default(), shape(n.kind));
+        Area {
+            x: at[0] as f32 * GRID,
+            y: at[1] as f32 * GRID,
+            w: s.w,
+            h: s.h,
+        }
+    });
+    let taken: Vec<Area> = nodes.chain(p.remarks.iter().map(text_area)).collect();
+    let free = |at: [i16; 2]| {
+        let a = text_area(&Remark { at, ..r.clone() });
+        let over =
+            |b: &Area| a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+        !taken.iter().any(over)
+    };
+    let ring = |n: i32| {
+        let along = (-n..=n).flat_map(move |k| [[k, n], [k, -n], [n, k], [-n, k]]);
+        let near = |by: &[i32; 2]| by[0] * by[0] + by[1] * by[1];
+        let mut all: Vec<_> = along.collect();
+        all.sort_by_key(near);
+        all
+    };
+    let mut places = (0..80).flat_map(ring).map(|by| shifted(r.at, by));
+    places.find(|at| free(*at)).unwrap_or(r.at)
+}
 pub fn frame_area(f: &Region) -> Area {
     Area {
         x: f.at[0] as f32 * GRID,
@@ -440,11 +471,13 @@ impl Canvas {
             }
             None => {
                 ensure!(!text.is_empty(), "Type a text first");
-                next.remarks.push(Remark {
+                let mut r = Remark {
                     at,
                     text,
                     large: false,
-                });
+                };
+                r.at = clear_of(p, &r);
+                next.remarks.push(r);
                 "Text added"
             }
         };

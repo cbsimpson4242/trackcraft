@@ -636,3 +636,15 @@ fn letters_write_steps_on_an_armed_track() -> Result<()> {
     a.capture_phrase()?;
     Ok(())
 }
+
+/// Its key works in the piano roll whether the page of tools is there or not.
+#[test]
+fn step_input_begins_without_the_page_of_tools() -> Result<()> {
+    let mut a = stage()?;
+    assert!(!a.stepping());
+    key(&mut a, "Shift+D")?;
+    assert!(a.stepping(), "{}", a.status);
+    key(&mut a, "Shift+D")?;
+    assert!(!a.stepping());
+    Ok(())
+}

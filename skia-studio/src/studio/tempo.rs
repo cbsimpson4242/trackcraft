@@ -61,6 +61,8 @@ pub struct Lane {
     pub selected: Vec<u64>,
     /// Range of the graph, as values of the parameter.
     pub range: (f32, f32),
+    /// A meter that is dragged, and where it would begin.
+    held: Option<(usize, u64)>,
     /// Place, name and position of every meter.
     pub meters: Vec<(u64, String)>,
     /// Tempo of the clock that is followed.
@@ -141,6 +143,15 @@ impl Studio {
         self.tempo.meters = (meters.iter())
             .map(|m| (place(m.at), format!("{}/{}", m.over, m.under)))
             .collect();
+        match (self.tempo.held, self.drag.is_some()) {
+            // It is on show where it would go.
+            (Some((i, at)), true) => {
+                if let Some(m) = self.tempo.meters.get_mut(i) {
+                    m.0 = at;
+                }
+            }
+            _ => self.tempo.held = None,
+        }
         let moves = points.len() > 1 || meters.len() > 1;
         self.tempo.shown = self.tempo.choice.unwrap_or(moves);
         self.tempo.selected = match self.on_tempo() {
@@ -382,6 +393,32 @@ impl Studio {
         let under = Self::unit_step(m.under, by);
         self.meter_set(Some(Step::Meter), at, false, m.over, under)
     }
+    /// Move the meter change that is in force at a frame by bars of the one
+    /// before it.
+    pub fn meter_move(&mut self, at: u64, by: i64) -> Result<()> {
+        let s = self.time_base();
+        let (i, meters) = (s.meter_at(at), s.meters());
+        ensure!(i > 0, "The meter at the start stays there");
+        let bar = f64::from(meters[i - 1].over) * 4. / f64::from(meters[i - 1].under);
+        let to = tempo::beat_of(meters[i].at) + bar * by as f64;
+        let to = tempo::frame(&s.sections(), to.max(0.));
+        self.meter_to(i, to)
+    }
+    fn meter_to(&mut self, i: usize, frame: u64) -> Result<()> {
+        let s = self.time_base();
+        let to = s.meter_place(i, frame)?;
+        ensure!(s.meters()[i].at != to, "There is no other bar line for it");
+        self.tempo_edit(Some(Step::Meter), "Move meter", |s| {
+            s.move_meter(i, to).map(|_| ())
+        })?;
+        let s = self.time_base();
+        let m = s.meters()[i];
+        let bar = s
+            .section(tempo::frame(&s.sections(), tempo::beat_of(m.at)))
+            .bar;
+        self.tempo_says(format!("{}/{} from bar {bar}", m.over, m.under));
+        Ok(())
+    }
     pub fn meter_remove(&mut self, at: u64) -> Result<()> {
         self.tempo_edit(None, "Remove meter", |s| s.remove_meter(at).map(|_| ()))?;
         self.tempo_says("Meter change removed".into());
@@ -601,13 +638,9 @@ impl Studio {
                 self.status = "Double-click adds a meter change at this bar".into();
                 Ok(())
             }
-            Part::Meter(i) => {
-                let at = self.tempo.meters.get(i as usize).map(|m| m.0);
-                self.meter_ask(at.context("This meter is gone")?, false)
-            }
             Part::Head => self.tempo_page(),
             Part::Signature => self.meter_ask(self.cursor, false),
-            Part::Speed => {
+            Part::Speed | Part::Meter(_) => {
                 self.drag = Some(Drag {
                     hit,
                     x,
@@ -648,9 +681,36 @@ impl Studio {
             _ => Ok(()),
         }
     }
-    /// The tempo in the transport is held. True if so.
-    pub(super) fn tempo_motion(&mut self, y: f32) -> bool {
+    /// A meter is held. It goes along the bar lines of the one before it.
+    fn meter_motion(&mut self, i: usize, x: f32) {
+        let Some(d) = &self.drag else { return };
+        if !d.changed && (x - d.x).abs() < 4. {
+            return;
+        }
+        let strip = |h: &&Hit| h.action == Action::Tempo(Part::Strip);
+        let Some(strip) = self.hits.iter().find(strip).copied() else {
+            return;
+        };
+        let t = f64::from((x - strip.x) / strip.w.max(1.)).clamp(0., 1.);
+        let at = (self.start as f64 + self.span as f64 * t) as u64;
+        let s = self.time_base();
+        match s.meter_place(i, at) {
+            Ok(to) => {
+                let to = tempo::frame(&s.sections(), tempo::beat_of(to));
+                self.tempo.held = Some((i, to));
+                self.status = "Let go to begin the meter at this bar".into();
+            }
+            Err(e) => self.status = format!("{e:#}"),
+        }
+        self.drag.as_mut().unwrap().changed = true;
+    }
+    /// The tempo in the transport is held, or a meter in the lane. True if so.
+    pub(super) fn tempo_motion(&mut self, x: f32, y: f32) -> bool {
         let Some(d) = &self.drag else { return false };
+        if let Action::Tempo(Part::Meter(i)) = d.hit.action {
+            self.meter_motion(i.into(), x);
+            return true;
+        }
         if d.hit.action != Action::Tempo(Part::Speed) {
             return false;
         }
@@ -671,6 +731,21 @@ impl Studio {
         true
     }
     pub(super) fn tempo_release(&mut self, d: Drag) -> Result<()> {
+        if let Action::Tempo(Part::Meter(i)) = d.hit.action {
+            let at = self.tempo.meters.get(usize::from(i)).map(|m| m.0);
+            let at = at.context("This meter is gone")?;
+            return match (d.changed, self.tempo.held.take()) {
+                (false, _) => self.meter_ask(at, false),
+                (_, Some((i, to))) => {
+                    let s = self.time_base();
+                    if s.meter_place(i, to)? == s.meters()[i].at {
+                        return Ok(());
+                    }
+                    self.meter_to(i, to)
+                }
+                _ => Ok(()),
+            };
+        }
         match (d.changed, self.tempo.speed.take()) {
             (true, Some(bpm)) => self.tempo_set(None, self.cursor, bpm),
             (true, None) => Ok(()),

@@ -625,7 +625,14 @@ fn later(id: &str) -> bool {
         "patch.home",
     ];
     groups.iter().any(|g| id.starts_with(g))
-        || ["edit.history", "file.new", "control.learn-last", "go.cue"].contains(&id)
+        || [
+            "edit.history",
+            "file.new",
+            "control.learn-last",
+            "go.cue",
+            "notes.steps",
+        ]
+        .contains(&id)
         || canvas.contains(&id)
 }
 #[test]

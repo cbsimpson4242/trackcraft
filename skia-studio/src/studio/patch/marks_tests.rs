@@ -70,6 +70,34 @@ fn texts_are_written_moved_and_removed_with_keys_alone() {
     ];
     assert_eq!(labels, want);
 }
+/// A new text begins beside what is there, wherever the pointer was.
+#[test]
+fn a_new_text_covers_no_node_and_no_other_text() {
+    let mut d = row();
+    d.c.pointer = None;
+    for _ in 0..6 {
+        d.key(Key::Write);
+        d.type_in("What this part of the patch is for,\nin two lines");
+        d.key(Key::Accept(false));
+    }
+    let nodes = d.p.nodes.iter().map(|n| {
+        let (at, s) = (n.at.unwrap_or_default(), shape(n.kind));
+        (at[0] as f32 * GRID, at[1] as f32 * GRID, s.w, s.h)
+    });
+    let texts = d.p.remarks.iter().map(|r| {
+        let a = text_area(r);
+        (a.x, a.y, a.w, a.h)
+    });
+    let all: Vec<_> = nodes.chain(texts).collect();
+    let first = d.p.nodes.len();
+    assert_eq!(all.len(), first + 6);
+    for (i, a) in all.iter().enumerate().skip(first) {
+        for b in &all[..i] {
+            let over = a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3;
+            assert!(!over, "{a:?} lies over {b:?}");
+        }
+    }
+}
 #[test]
 fn frames_hold_modules_together() {
     let mut d = row();

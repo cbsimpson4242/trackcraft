@@ -933,7 +933,7 @@ impl Studio {
             Err(e) => self.status = format!("{e:#}"),
         }
         self.hover = self.hit(x, y).map(|h| h.action);
-        if self.tempo_motion(y) {
+        if self.tempo_motion(x, y) {
             return;
         }
         let Some(d) = &self.drag else {
@@ -1063,7 +1063,7 @@ impl Studio {
             if matches!(a, Wave(_)) {
                 return self.wave_release(d);
             }
-            if a == Action::Tempo(pace::Part::Speed) {
+            if matches!(a, Action::Tempo(pace::Part::Speed | pace::Part::Meter(_))) {
                 return self.tempo_release(d);
             }
             if a == Curve || a == Action::Tempo(pace::Part::Graph) {
