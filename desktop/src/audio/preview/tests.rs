@@ -104,6 +104,7 @@ fn previews_replace_each_other_and_cost_the_callback_nothing() -> Result<()> {
     let most = std::cell::Cell::new(0);
     let mut pull = |port: &mut Port, n: usize| {
         let mut out = vec![[0.; 2]; n];
+        port.waits(n);
         let used = allocations(|| {
             port.drain(at);
             for (i, f) in out.iter_mut().enumerate() {

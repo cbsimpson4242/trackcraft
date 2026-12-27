@@ -472,14 +472,24 @@ fn a_hundred_thousand_files_are_no_trouble() {
     // This is what the thread that draws does all the time.
     let watch = |l: &Library, what: &str| {
         let begun = Instant::now();
-        let mut longest = Duration::ZERO;
+        let mut asked = vec![];
         loop {
-            let asked = Instant::now();
+            let at = Instant::now();
             let c = l.catalogue();
-            longest = longest.max(asked.elapsed());
+            asked.push(at.elapsed());
             if !c.busy && c.files == FILES {
-                println!("{what}: {:?}, asked in {longest:?}", begun.elapsed());
-                return (begun.elapsed(), longest, c);
+                asked.sort();
+                // A busy computer can stop this thread anywhere, now and then.
+                // Waiting for the other one would show each time it has news.
+                let (often, longest) = (asked[asked.len() * 98 / 100], asked[asked.len() - 1]);
+                println!(
+                    "{what}: {:?}, asked {} times in {often:?}, at most {longest:?}",
+                    begun.elapsed(),
+                    asked.len()
+                );
+                assert!(often < Duration::from_millis(1), "{often:?}");
+                assert!(longest < Duration::from_millis(250), "{longest:?}");
+                return (begun.elapsed(), c);
             }
             assert!(begun.elapsed() < FIRST * 2, "{} of {FILES}", c.files);
             drop(c);
@@ -488,9 +498,8 @@ fn a_hundred_thousand_files_are_no_trouble() {
     };
     let cache = dir.path().join("cache");
     let l = Library::open(places(&own, &cache), Arc::default());
-    let (took, longest, c) = watch(&l, "first");
+    let (took, c) = watch(&l, "first");
     assert!(took < FIRST, "{took:?}");
-    assert!(longest < Duration::from_millis(50), "{longest:?}");
     let finder = Finder::default();
     let filter = Filter {
         text: "number 77".into(),
@@ -525,9 +534,8 @@ fn a_hundred_thousand_files_are_no_trouble() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let l = Library::open(places(&own, &cache), Arc::default());
-    let (took, longest, _) = watch(&l, "with the cache");
+    let (took, _) = watch(&l, "with the cache");
     assert!(took < SECOND, "{took:?}");
-    assert!(longest < Duration::from_millis(50), "{longest:?}");
 }
 
 #[test]

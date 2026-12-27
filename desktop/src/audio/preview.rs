@@ -101,6 +101,19 @@ impl Port {
             }
         }
     }
+    /// Wait for so many frames of what sounds now. A test asks for them faster
+    /// than any output.
+    #[cfg(test)]
+    pub fn waits(&self, frames: usize) {
+        let begun = std::time::Instant::now();
+        while let Some(g) = self.now.as_ref().filter(|g| !g.over) {
+            if g.rx.slots() >= frames || g.rx.is_abandoned() {
+                return;
+            }
+            assert!(begun.elapsed() < Duration::from_secs(20), "never filled");
+            thread::yield_now();
+        }
+    }
     pub fn frame(&mut self, at: u64) -> Frame {
         let Some(g) = &mut self.now else {
             return [0.; 2];
