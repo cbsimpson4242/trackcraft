@@ -833,7 +833,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Pad strip", "Accent", "", "How much louder and brighter the hardest hits are"),
             ("Pad strip", "Mute", "=", "Silence this pad"),
             ("Pad strip", "Solo", "=", "Hear only this pad and other solos"),
-            ("Pad chain", "Chain", "takes it away", "Have a chain with any instrument play this pad, or show it"),
+            ("Instrument", "Chain", "takes it away", "Have a chain with any instrument play this pad, or show it"),
             ("Character", "*", "", "Shapes this drum voice. Each sound has knobs of its own"),
         ],
     ),
@@ -1376,7 +1376,7 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
         | ("Instrument", "Find pitch" | "Normalize")
         | ("Marker" | "Playing" | "Blend" | "Choke" | "Own envelope" | "Cut", _)
         | ("To keys" | "Tempo" | "Sampler file", _) => kind == Kind::Sampler,
-        ("Pad strip" | "Pad chain" | "Even more sounds", _) => kind == Kind::Drums,
+        ("Instrument", "Chain") | ("Pad strip" | "Even more sounds", _) => kind == Kind::Drums,
         ("Character", _) => matches!(kind, Kind::Drums | Kind::Drum),
         ("Instrument" | "Factory sounds" | "More sounds" | "Your sounds", _) => true,
         _ if settings(kind).any(|s| (s.0, s.1) == (group, label)) => true,

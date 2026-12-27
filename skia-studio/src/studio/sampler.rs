@@ -705,19 +705,15 @@ impl Studio {
                 let layout = s.patch.kind.layout();
                 let show = |i: usize| layout.param(at(i)).show(s.patch.at(at(i)));
                 let changed = |i: usize| s.patch.at(at(i)) != layout.param(at(i)).default;
+                let chain = self.pad_chain_name(s.pad);
+                let on = chain.is_some();
+                let chain = chain.unwrap_or("Add".into());
+                out.push(tool("Instrument", "Chain", chain, on));
                 let name = format!("Pad {}", s.pad + 1);
                 out.push(tool("Pad strip", "Strip", name, false));
                 for (i, name) in STRIP {
                     out.push(tool("Pad strip", name, show(i), changed(i)));
                 }
-                let chain = self.pad_chain_name(s.pad);
-                let on = chain.is_some();
-                out.push(tool(
-                    "Pad chain",
-                    "Chain",
-                    chain.unwrap_or("Add".into()),
-                    on,
-                ));
             }
             _ => out.clear(),
         }
@@ -730,14 +726,14 @@ impl Studio {
         let (page, zone, pad, count) = (s.page, s.zone, s.pad, s.patch.zones.len());
         if page == Page::Mixer {
             return match i {
-                0 => {
+                0 => self.pad_chain(d),
+                1 => {
                     self.midi.inst.pad = cycle(pad, PADS, d);
                     self.inst_hear();
                     Ok(())
                 }
-                _ if i == STRIP.len() + 1 => self.pad_chain(d),
                 _ => {
-                    let k = STRIP.get(i - 1).context("Control changed")?.0;
+                    let k = STRIP.get(i - 2).context("Control changed")?.0;
                     let at = crate::audio::instruments::pad_place(pad, k);
                     self.inst_param(i + 2, at, d, fine)
                 }
@@ -825,7 +821,7 @@ impl Studio {
     }
     /// The setting behind a control of these pages. `i` counts as above.
     pub(super) fn more_target(&self, s: Shown<'_>, i: usize) -> Option<usize> {
-        let k = STRIP.get(i.checked_sub(1)?)?.0;
+        let k = STRIP.get(i.checked_sub(2)?)?.0;
         (s.page == Page::Mixer).then(|| crate::audio::instruments::pad_place(s.pad, k))
     }
 
