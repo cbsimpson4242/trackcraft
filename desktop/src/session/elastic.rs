@@ -1194,6 +1194,8 @@ impl Session {
             turn: None,
             takes: c.takes.clone(),
             flow: None,
+            off: c.off,
+            comment: c.comment.clone(),
         };
         let cache = new.cache;
         let mut next = next;

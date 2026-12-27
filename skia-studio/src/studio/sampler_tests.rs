@@ -663,3 +663,61 @@ fn an_audio_clip_becomes_a_sampler_with_a_key_for_each_slice() -> Result<()> {
     assert!(a.now.session.tracks[a.now.track - 1].lane.mute);
     Ok(())
 }
+
+#[test]
+fn note_effects_and_pads_are_deactivated_on_their_pages() -> Result<()> {
+    use crate::audio::instruments::{Kind as Player, Patch};
+    use session::notefx::Kind as Effect;
+    use shell_tests::{keys, render, see};
+    let mut a = Studio::new(None)?;
+    let mut seq = session::Sequence::new(120, 1);
+    seq.notes = vec![session::Note {
+        tick: 0,
+        key: 40,
+        len: 200,
+        velocity: 100,
+        expression: Default::default(),
+        ops: Default::default(),
+    }];
+    let mut kit = Patch::new(Player::Drums);
+    kit.dress(4, 3);
+    seq.play_with(kit);
+    let t = session::sequence::instrument_track("Kit".into(), seq, 0, vec![])?;
+    a.now.session.tracks = vec![t];
+    a.now.track = 0;
+    see(&mut a);
+    a.action(Tab(Tab::Tools(3)))?;
+    a.midi_effects_for_test([Effect::Echo])?;
+    let (mix, lane) = (
+        render(&a.now.session)?,
+        a.now.session.tracks[0].lane.clone(),
+    );
+    assert!(mix.iter().any(|x| *x != 0.));
+    a.midi.fx.page = Some(super::super::notefx::Page::Devices);
+    a.refresh_tools(740.);
+    keys(&mut a, "Alt+Shift+J")?;
+    let fx = |a: &Studio| a.now.session.tracks[0].lane.sequence.as_ref().unwrap().fx.0[0].off;
+    assert!(fx(&a), "{}", a.status);
+    assert!(render(&a.now.session)? != mix);
+    keys(&mut a, "Alt+Shift+J")?;
+    assert!(!fx(&a) && a.now.session.tracks[0].lane == lane);
+    assert!(render(&a.now.session)? == mix);
+    // A pad of the kit, which has nothing but a voice of its own.
+    a.midi.fx.page = None;
+    a.midi.inst.open = true;
+    open(&mut a, Page::Pads);
+    a.midi.inst.pad = 4;
+    a.refresh_tools(740.);
+    keys(&mut a, "Alt+Shift+J")?;
+    let patch = |a: &Studio| {
+        let q = a.now.session.tracks[0].lane.sequence.clone().unwrap();
+        *q.patch.unwrap()
+    };
+    assert!(patch(&a).pad_off(4), "{}", a.status);
+    see(&mut a);
+    assert!(render(&a.now.session)? != mix);
+    keys(&mut a, "Alt+Shift+J")?;
+    assert!(a.now.session.tracks[0].lane == lane);
+    assert!(render(&a.now.session)? == mix);
+    Ok(())
+}

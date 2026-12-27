@@ -555,7 +555,8 @@ fn notes_and_collected_copies() -> Result<()> {
     for (k, text) in [(0, "Night Drive"), (1, "Somebody"), (2, "Louder drums")] {
         a.adjust(k, 1)?;
         a.type_text(text)?;
-        keys(&mut a, "Enter")?;
+        // Comments may have several lines.
+        keys(&mut a, if k == 2 { "Ctrl+Enter" } else { "Enter" })?;
         a.refresh_tools(740.);
         assert_eq!(a.panel.tools[k].value, text);
     }

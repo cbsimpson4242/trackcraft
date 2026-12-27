@@ -785,6 +785,9 @@ pub struct Device {
     /// Pages of remote controls, unless they are the ones made for it.
     #[serde(default, skip_serializing_if = "Book::is_empty")]
     pub remotes: Book,
+    /// Deactivated.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 fn unused(id: &u16) -> bool {
     *id == 0
@@ -800,7 +803,12 @@ impl Device {
             scale: None,
             patch: (kind == Kind::Patch).then(Program::default),
             remotes: Book::default(),
+            off: false,
         }
+    }
+    /// Neither bypassed nor deactivated.
+    pub fn plays(&self) -> bool {
+        self.on && !self.off
     }
     pub fn with(mut self, i: usize, value: i16) -> Self {
         self.values[i] = value;
@@ -894,7 +902,7 @@ impl Chain {
         self.0.is_empty()
     }
     pub fn active(&self) -> bool {
-        self.0.iter().any(|d| d.on)
+        self.0.iter().any(Device::plays)
     }
     /// A device takes the key of the project.
     pub fn follows(&self) -> bool {
@@ -1992,14 +2000,14 @@ impl Engine {
             stage
         };
         let all = chain.0.iter().enumerate();
-        let on = chain.0.iter().filter(|d| d.on);
+        let on = chain.0.iter().filter(|d| d.plays());
         Self {
             wait: chain.wait_with(moving),
             moves: !moving.0.is_empty(),
             board: None,
             sources: on.map(source).collect(),
             keys: Arc::from([]),
-            stages: all.filter(|(_, d)| d.on).map(stage).collect(),
+            stages: all.filter(|(_, d)| d.plays()).map(stage).collect(),
             from: Vec::with_capacity(QUEUE),
             to: Vec::with_capacity(QUEUE),
             live,

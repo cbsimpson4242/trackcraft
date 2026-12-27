@@ -132,10 +132,12 @@ impl Bank {
         new: &session::Track,
         s: &Session,
     ) -> Result<Self> {
+        let (s, new) = (&*s.awake(), &*new.awake());
         let kept = old.is_some_and(|t| Arc::ptr_eq(&t.media, &new.media));
         let plugin = new.lane.plugin.as_ref().filter(|_| !new.lane.bypass);
         let external = new.lane.midi.output.is_some();
-        let hosted = plugin.is_some_and(plugins::Plugin::instrument) || external;
+        let plays = plugin.is_some_and(plugins::Plugin::instrument);
+        let hosted = plays || external || new.lane.hollow();
         let mut notes = notes::Notes::prepare(s, new, hosted, s.sections().into())?;
         if let Some(notes) = notes.as_mut().filter(|_| external) {
             notes.whole = true;
@@ -229,6 +231,8 @@ pub enum Command {
     },
     Cancel(usize),
     Quantum(Quantum),
+    /// What follows each scene.
+    Scenes(Vec<Option<session::follow::Follow>>),
     Bank(Box<Bank>),
 }
 
@@ -292,6 +296,10 @@ impl Playback {
     }
     pub fn set_quantum(&self, q: Quantum) -> Result<()> {
         self.command(Command::Quantum(q))
+    }
+    /// What follows each scene, from now on.
+    pub fn follow_scenes(&self, s: &Session) -> Result<()> {
+        self.command(Command::Scenes(scenes::follows(s)))
     }
     /// The next launch point at least `ahead` frames past what is rendered.
     pub fn next_boundary(&self, q: Quantum, ahead: u64) -> u64 {
@@ -403,7 +411,7 @@ impl Playback {
 }
 pub(super) fn filled_slots(lane: &session::Lane) -> Vec<bool> {
     (0..lane.slot_count())
-        .map(|j| lane.slot(j).is_some())
+        .map(|j| !lane.rest.track && lane.slot(j).is_some_and(|c| !c.off))
         .collect()
 }
 
@@ -488,12 +496,16 @@ pub(super) fn finish_block(now: &mut u64, frames: usize, sources: &mut [Source])
 }
 
 impl Graph {
-    fn delay(&self) -> u64 {
+    pub(super) fn delay(&self) -> u64 {
         self.sources.iter().map(Source::ahead).max().unwrap_or(0)
     }
     /// Launch on the very first frame, before anything is rendered.
     pub(super) fn open_with(&mut self, opening: Opening, tx: &mpsc::Sender<Launch>) {
         let Some((track, slot)) = opening else { return };
+        if let (None, Some(first)) = (track, self.sources.first()) {
+            let begin = first.deck.begin;
+            self.scenes.start(slot, begin, Some(&first.deck), tx);
+        }
         for (i, s) in self.sources.iter_mut().enumerate() {
             let deck = &mut s.deck;
             if track.is_none_or(|t| t == i) && deck.mode(slot).is_some() {
@@ -507,6 +519,7 @@ impl Graph {
         for (i, s) in self.sources.iter_mut().enumerate() {
             s.deck.seed = seed.wrapping_add((i as u64).wrapping_mul(0xA076_1D64_78BD_642F));
         }
+        self.scenes.seed(!seed);
     }
     /// Run on past the arrangement while clips are launched, and end with it
     /// once every track is back.
@@ -567,12 +580,19 @@ impl Graph {
             deck.report = Some(tx.clone());
             deck.queue(slot, stop, frame);
         }
+        if let (None, Some(j), Some(first)) = (track, slot, self.sources.first()) {
+            let at = first.deck.boundary(after, first.deck.quantum);
+            self.scenes.start(j, at, Some(&first.deck), tx);
+        }
     }
     pub(super) fn command(&mut self, c: Command, tx: &mpsc::Sender<Launch>) {
         match c {
             Command::Launch(track, slot) => self.launch(track, slot, false, tx),
             Command::Return(track) | Command::Halt(track) => {
                 let stop = matches!(c, Command::Halt(_));
+                if track.is_none() {
+                    self.scenes.end();
+                }
                 for i in 0..self.sources.len() {
                     let wanted = track.is_none_or(|t| t == i);
                     if wanted && self.sources[i].deck.busy() {
@@ -618,6 +638,10 @@ impl Graph {
                 }
             }
             Command::Quantum(q) => self.sources.iter_mut().for_each(|s| s.deck.quantum = q),
+            Command::Scenes(follows) => {
+                let deck = self.sources.first().map(|s| &s.deck);
+                self.scenes.change(follows, deck, self.now + self.delay());
+            }
             Command::Bank(b) => {
                 let b = *b;
                 let Some(s) = self.sources.get_mut(b.track) else {
@@ -671,6 +695,9 @@ impl Graph {
             old.visit(&mut |l| lines.push(std::mem::replace(l, l.blank())));
             new.visit(&mut |l| automation::follow(l, &mut lines));
         }
+        let deck = self.sources.first().map(|s| &s.deck);
+        self.scenes
+            .adopt(&mut old.scenes, deck, self.now + self.delay());
         self.open_end();
         self.limit > self.end + self.tail
     }
@@ -885,7 +912,7 @@ impl Source {
         let (start, end, shift) = (span.start as u64, span.end as u64, self.deck.shift);
         // Hosted instruments and notes played live leave the stored audio out.
         let live = self.notes.as_ref().is_some_and(notes::Notes::live);
-        let audio = !self.instrument && !live && self.external.is_none();
+        let audio = !self.instrument && !live && self.external.is_none() && !self.hollow;
         let mut at = start;
         while at < end {
             let range = (at + shift, end + shift);
@@ -935,7 +962,7 @@ impl Source {
                     outs.take(host, dst.len() / 2);
                 }
                 self.heard.note(host, start + shift);
-            } else if self.external.is_none() {
+            } else if self.external.is_none() && !self.hollow {
                 notes.render(dst);
             }
         }

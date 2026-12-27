@@ -317,6 +317,8 @@ impl Studio {
         self.engine.pass_on(&mut next.engine);
         next.desk.palette = None;
         next.desk.editor = None;
+        next.desk.comment = None;
+        self.phones.pass_on(&mut next.phones);
         next.panel.io = self.panel.io.clone();
         next.panel.output_rate = self.panel.output_rate;
         next.panel.listen = self.panel.listen;
@@ -1109,8 +1111,7 @@ impl Studio {
             let text = text.to_string();
             match n {
                 0 => s.info.title = text,
-                1 => s.info.author = text,
-                _ => s.info.comments = text,
+                _ => s.info.author = text,
             }
             Ok(())
         })
@@ -1163,7 +1164,7 @@ impl Studio {
             tool(
                 "Notes",
                 "Comments",
-                set(&i.comments),
+                set(comment::brief(&i.comments)),
                 !i.comments.is_empty(),
             ),
             tool("Notes", "Back to session", key("go.session"), false),
@@ -1228,12 +1229,12 @@ impl Studio {
     }
     pub(super) fn project_tool(&mut self, k: usize, d: i32) -> Result<()> {
         match k {
-            0..=2 => {
+            2 => self.comment_open(comment::About::Project),
+            0..=1 => {
                 let i = &self.now.session.info;
                 let (title, text) = match k {
                     0 => ("Title of this project", &i.title),
-                    1 => ("Author", &i.author),
-                    _ => ("Comments", &i.comments),
+                    _ => ("Author", &i.author),
                 };
                 let text = text.clone();
                 self.enter(What::Info(k), title, text, "Stored in the project");

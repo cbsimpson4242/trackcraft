@@ -183,7 +183,7 @@ impl Plan {
         sections: &Arc<[Section]>,
     ) -> Vec<(u16, Chords)> {
         let mut out: Vec<(u16, Chords)> = vec![];
-        for id in fx.0.iter().filter(|d| d.on).filter_map(source) {
+        for id in fx.0.iter().filter(|d| d.plays()).filter_map(source) {
             let known = out.iter().any(|x| x.0 == id);
             let other = s.tracks.iter().find(|o| o.lane.routing.id == id);
             // A track that is gone, or listens to itself, says nothing.
@@ -208,7 +208,7 @@ impl Plan {
         let plan = Self::within(s, t, &seq, sections.clone());
         // Patches work for every frame of the song, which is only worth it
         // once for the same notes.
-        let costly = plan.fx.0.iter().any(|d| d.on && d.patch.is_some());
+        let costly = plan.fx.0.iter().any(|d| d.plays() && d.patch.is_some());
         let clips = &t.lane.clips;
         let foreseen = Foreseen::new(s, t);
         let look = |k: usize, frame: u64| {

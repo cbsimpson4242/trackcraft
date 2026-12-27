@@ -606,6 +606,12 @@ fn later(id: &str) -> bool {
         "plugin.",
         "tempo.",
         "meter.",
+        "cue.",
+        "fade.",
+        "rest.",
+        "comment.",
+        "launcher.rest",
+        "launcher.comment",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [
@@ -619,7 +625,7 @@ fn later(id: &str) -> bool {
         "patch.home",
     ];
     groups.iter().any(|g| id.starts_with(g))
-        || ["edit.history", "file.new", "control.learn-last"].contains(&id)
+        || ["edit.history", "file.new", "control.learn-last", "go.cue"].contains(&id)
         || canvas.contains(&id)
 }
 #[test]
@@ -1118,6 +1124,8 @@ fn heavy(id: &str) -> bool {
             | "launcher.return"
             | "launcher.return-all"
             | "launcher.overdub"
+            // Asks the device what it has.
+            | "cue.outputs"
     )
 }
 type State = (&'static str, fn() -> Result<Studio>);
@@ -1342,7 +1350,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     for sheet in [
         Session, Engine, Master, Exchange, Project, Settings, Takes, Recording, Clip, Stretch,
         Midi, Detail, NoteFx, Launch, Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes,
-        TrackMidi,
+        TrackMidi, Cue,
     ] {
         let mut a = fresh()?;
         if sheet == Mappings {

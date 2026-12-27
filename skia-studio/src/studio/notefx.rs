@@ -326,12 +326,12 @@ impl Studio {
                     tool(
                         "Note effects",
                         "Power",
-                        if device.is_some_and(|d| d.on) {
-                            "On"
-                        } else {
-                            "Off"
+                        match device {
+                            Some(d) if d.off => "Deactivated",
+                            Some(d) if d.on => "On",
+                            _ => "Off",
                         },
-                        device.is_some_and(|d| d.on),
+                        device.is_some_and(|d| d.on && !d.off),
                     ),
                     tool(
                         "Chain",
@@ -857,10 +857,16 @@ impl Studio {
                 *device = Device {
                     id: device.id,
                     on: device.on,
+                    off: device.off,
                     ..Device::new(all[cycle(k, all.len(), d)])
                 };
                 e.bank = 0;
                 device.kind.name().to_string()
+            }
+            // A deactivated effect comes back first.
+            3 if device.off => {
+                device.off = false;
+                format!("{} active again", device.kind.name())
             }
             3 => {
                 device.on = !device.on;

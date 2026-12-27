@@ -70,9 +70,9 @@ pub(super) enum Change {
 impl Change {
     /// The patch of a track as a session has it, with its curves.
     pub(super) fn of(s: &Session, track: usize) -> Result<Self> {
-        let t = s.tracks.get(track).context("Choose a track")?;
+        let t = s.tracks.get(track).context("Choose a track")?.awake();
         let patch = &t.lane.modular;
-        let mut engine = Box::new(Engine::wide(patch, s.bpm, pans(t))?);
+        let mut engine = Box::new(Engine::wide(patch, s.bpm, pans(&t))?);
         engine.bind(automation::lines(s, automation::Owner::Track(track)));
         engine.keyed(s.tonal.line());
         Ok(Self::Whole(engine, key(s, patch)))

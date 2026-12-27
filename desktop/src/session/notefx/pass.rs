@@ -181,7 +181,7 @@ impl Pass {
         let engine = setup.engine();
         let now = setup.start(&engine);
         let ahead = engine.wait > 0 && !setup.moving.0.is_empty();
-        let fx = setup.fx.0.iter().any(|d| d.on);
+        let fx = setup.fx.0.iter().any(|d| d.plays());
         Self {
             known: RefCell::new(Vec::with_capacity(if ahead { KEPT } else { 0 })),
             input,

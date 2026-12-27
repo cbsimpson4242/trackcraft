@@ -1273,6 +1273,7 @@ impl Studio {
                     *p.pad_mut(pad) = crate::audio::instruments::Pad {
                         name,
                         sample: Some(bank.len() as u16),
+                        off: false,
                     };
                     bank.push(media);
                     Ok(())

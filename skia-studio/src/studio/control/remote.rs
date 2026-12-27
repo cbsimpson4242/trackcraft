@@ -27,6 +27,8 @@ pub enum Place {
     Insert(u16),
     /// All modulators of the track.
     Modulators,
+    /// Tempo, crossfader, cue and knobs of the project, on every track.
+    Project,
 }
 
 /// The devices of a track in signal order, with their names.
@@ -63,10 +65,14 @@ pub fn places(l: &session::Lane) -> Vec<(Place, String)> {
     if !l.modulation.list.is_empty() {
         out.push((Place::Modulators, "Modulators".into()));
     }
+    out.push((Place::Project, "Project".into()));
     out
 }
 /// Every parameter of one of them, in order.
 pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
+    if place == Place::Project {
+        return auto::list(s, Owner::PROJECT);
+    }
     let tracks = s.tracks.get(track);
     let outside = tracks.is_some_and(|t| t.lane.midi.output.is_some());
     let mine = |p: &Param| match (place, p) {
@@ -104,7 +110,7 @@ pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
 /// Whose parameter it is: the track's, or the project's.
 fn owner_of(track: usize, param: &Param) -> Owner {
     match param {
-        Param::Global(_) => Owner::PROJECT,
+        p if p.project() => Owner::PROJECT,
         _ => Owner::Track(track),
     }
 }
@@ -134,6 +140,8 @@ fn book(l: &session::Lane, place: Place) -> Option<&Book> {
             &l.chain.get(at)?.remotes
         }
         Place::Modulators => &l.modulation.remotes,
+        // It is not in a track.
+        Place::Project => return None,
     })
 }
 fn book_mut(l: &mut session::Lane, place: Place) -> Option<&mut Book> {
@@ -159,6 +167,7 @@ fn book_mut(l: &mut session::Lane, place: Place) -> Option<&mut Book> {
             &mut l.chain.get_mut(at)?.remotes
         }
         Place::Modulators => &mut l.modulation.remotes,
+        Place::Project => return None,
     })
 }
 /// Pages made from the parameters: a new one for each group, and wherever one
@@ -208,7 +217,11 @@ pub fn pages(s: &Session, track: usize, place: Place) -> Vec<Page> {
     let Some(l) = s.tracks.get(track).map(|t| &t.lane) else {
         return vec![];
     };
-    let own: Vec<Page> = book(l, place)
+    let book = match place {
+        Place::Project => Some(&s.routing.master.remotes),
+        place => book(l, place),
+    };
+    let own: Vec<Page> = book
         .into_iter()
         .flat_map(|b| &b.0)
         .filter(|p| p.module == module_of(place))
@@ -232,10 +245,14 @@ fn change(
     ensure!(mine.len() <= MAX_PAGES, "This device has too many pages");
     // A device has to have its identity stored before anything names it.
     for slot in mine.iter().flat_map(|p| p.slots.iter().flatten()) {
-        auto::settle(s, Owner::Track(track), &slot.param);
+        auto::settle(s, owner_of(track, &slot.param), &slot.param);
     }
     let id = module_of(place);
-    let book = book_mut(&mut s.tracks[track].lane, place).context("This device is gone")?;
+    let book = match place {
+        Place::Project => Some(&mut s.routing.master.remotes),
+        place => book_mut(&mut s.tracks[track].lane, place),
+    };
+    let book = book.context("This device is gone")?;
     book.0.retain(|p| p.module != id);
     book.0.extend(mine);
     ensure!(book.valid(), "This device has too many pages");

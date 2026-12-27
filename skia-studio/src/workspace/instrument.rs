@@ -305,7 +305,8 @@ fn pads(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, h
         let a = Action::Cell(pad);
         let (on, hot) = (pad == s.pad, heat(v, a));
         let name = s.patch.pad_name(pad);
-        let base = if name.is_some() {
+        let resting = s.patch.pad_off(pad);
+        let base = if name.is_some() && !resting {
             mix(PANEL, c, 0.3)
         } else {
             WELL
@@ -314,7 +315,11 @@ fn pads(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, h
         let face = mix(base, LIFT, hot * 0.16 + if on { 0.08 } else { 0. });
         let (bw, bh) = (gw - 4., gh - 4.);
         d.bezel(px, py, bw, bh, 4., rim, face);
-        let ink = if name.is_some() { TEXT } else { DIM };
+        let ink = if name.is_some() && !resting {
+            TEXT
+        } else {
+            DIM
+        };
         let label = fit(d, name.as_deref().unwrap_or("Empty"), 11., bw - 12.);
         d.text(px + 7., py + bh / 2. - 5., 11., &label, ink);
         let key = key_name((s.patch.base() as usize + pad).min(127) as u8);
@@ -333,7 +338,9 @@ fn pads(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, h
             .patch
             .get(&format!("pad{:02}.choke", pad + 1))
             .unwrap_or(0.);
-        if choke > 0. && bw > 74. {
+        if resting {
+            d.right(px + bw - 6., py + bh / 2. + 9., 9., "Off", MID);
+        } else if choke > 0. && bw > 74. {
             d.right(
                 px + bw - 6.,
                 py + bh / 2. + 9.,

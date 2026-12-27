@@ -596,6 +596,8 @@ impl Studio {
     fn tools_send(&mut self, m: LiveMidi) {
         let cue = self.play.as_mut().map(|p| &mut p.cue);
         if let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) {
+            // What is only tried out is for the cue.
+            cue.set_apart(true);
             if let Err(e) = cue.send(m) {
                 self.status = e.to_string();
             }
@@ -731,6 +733,9 @@ impl Studio {
         }
         if !self.stepping() {
             return Ok(());
+        }
+        if velocity > 0 {
+            self.recordable(self.now.track)?;
         }
         self.roll_sync();
         if velocity > 0 {

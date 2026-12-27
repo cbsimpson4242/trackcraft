@@ -498,8 +498,8 @@ fn one_move(old: &Session, new: &Session) -> Option<(Owner, Param)> {
         .map(|(i, _)| Owner::Track(i));
     let buses = old.routing.buses.iter().zip(&new.routing.buses);
     let buses = buses.filter(|(a, b)| a != b).map(|(a, _)| Owner::Bus(a.id));
-    let project = (old.globals != new.globals).then_some(Owner::PROJECT);
-    let mut owners = tracks.chain(buses).chain(project);
+    let project = (&old.globals, &old.routing.master) != (&new.globals, &new.routing.master);
+    let mut owners = tracks.chain(buses).chain(project.then_some(Owner::PROJECT));
     let owner = owners.next()?;
     if owners.next().is_some() {
         return None;
@@ -521,7 +521,9 @@ fn one_move(old: &Session, new: &Session) -> Option<(Owner, Param)> {
             let media = std::sync::Arc::ptr_eq(&a.media, &b.media);
             a.lane == b.lane && (media || param.played())
         }
-        Owner::PROJECT => trial.globals == new.globals,
+        Owner::PROJECT => {
+            trial.globals == new.globals && trial.routing.master == new.routing.master
+        }
         Owner::Bus(_) => trial.routing == new.routing,
     };
     same.then_some((owner, param))

@@ -192,17 +192,17 @@ impl Moving {
 impl Chain {
     /// How long notes are held back at most while settings move.
     pub(crate) fn wait_with(&self, moving: &Moving) -> Time {
-        let on = self.0.iter().enumerate().filter(|(_, d)| d.on);
+        let on = self.0.iter().enumerate().filter(|(_, d)| d.plays());
         on.map(|(i, d)| d.most(&moving.of(i), more::wait)).sum()
     }
     /// Whether a device takes the key of the project, or may come to do so.
     pub(super) fn follows_with(&self, moving: &Moving) -> bool {
-        let mut on = self.0.iter().enumerate().filter(|(_, d)| d.on);
+        let mut on = self.0.iter().enumerate().filter(|(_, d)| d.plays());
         on.any(|(i, d)| d.most(&moving.of(i), |d| d.follows() as u8) > 0)
     }
     pub(super) fn tail_with(&self, moving: &Moving, longest: Time, unit: f64) -> Time {
         let mut tail = 0;
-        for (i, d) in self.0.iter().enumerate().filter(|(_, d)| d.on) {
+        for (i, d) in self.0.iter().enumerate().filter(|(_, d)| d.plays()) {
             let own = moving.of(i);
             tail += d.most(&own, |d| match d.kind {
                 Kind::Reflect if !own.is_empty() => hits::bound(d, unit),

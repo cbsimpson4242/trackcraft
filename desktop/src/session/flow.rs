@@ -624,6 +624,7 @@ impl Session {
             .buses
             .iter_mut()
             .for_each(|b| curves(&mut b.curves));
+        curves(&mut self.routing.master.curves);
         curves(&mut self.globals.curves);
         self.tonal
             .marks

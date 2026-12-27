@@ -528,6 +528,7 @@ impl Studio {
                 let track = |p| (Owner::Track(self.now.track), p);
                 match self.tab {
                     _ if self.library_active() || self.panel.browser.is_some() => None,
+                    Tab::Tools(0) if self.phones.open => self.cue_param(i),
                     Tab::Tools(3) => self.midi_param(i).map(track),
                     Tab::Tools(5) if self.routes => self.routing_param(i),
                     Tab::Tools(5) => self.mix_param(i).map(track),
@@ -1223,9 +1224,7 @@ impl Studio {
                 self.status = match next {
                     0 => "Curves of the selected track",
                     1 => "Curves inside the selected clip. They move, split and repeat with it",
-                    2 => {
-                        "Curves of the whole project: its tempo and the knobs that all tracks share"
-                    }
+                    2 => "Curves of the whole project: its tempo, the crossfader, the cue and the knobs that all tracks share",
                     _ => "Curves of a bus",
                 }
                 .into();
@@ -1513,7 +1512,10 @@ impl Studio {
                 format!("Clip {} of {}   {}", j + 1, l.clips.len(), l.name)
             }
             Owner::PROJECT if self.on_tempo() => "Song".into(),
-            Owner::PROJECT => "Project knobs".into(),
+            Owner::PROJECT if matches!(self.curve_param(), Some(Param::Global(_))) => {
+                "Project knobs".into()
+            }
+            Owner::PROJECT => "Master   crossfader and cue".into(),
             Owner::Bus(id) => {
                 let name = s.routing.bus(id).map_or("", |b| b.name.as_str());
                 format!("Bus   {name}")

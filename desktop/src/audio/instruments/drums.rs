@@ -151,6 +151,8 @@ pub struct Set {
     base: u8,
     pub soft: bool,
     samples: [Option<u16>; PADS],
+    /// Pads that are deactivated.
+    off: [bool; PADS],
     pads: [Settings; PADS],
 }
 impl Set {
@@ -159,6 +161,7 @@ impl Set {
             base: 36,
             soft: false,
             samples: from_fn(|i| pads.get(i).and_then(|p| p.sample)),
+            off: from_fn(|i| pads.get(i).is_some_and(|p| p.off)),
             pads: [Settings::default(); PADS],
         }
     }
@@ -185,6 +188,10 @@ impl Set {
             pad.accent = r.share();
             pad.open = r.index() == 0;
             pad.solo = r.index() == 1;
+        }
+        for (pad, off) in self.pads.iter_mut().zip(self.off) {
+            pad.open &= !off;
+            pad.solo &= !off;
         }
         if self.pads.iter().any(|p| p.solo) {
             self.pads.iter_mut().for_each(|p| p.open &= p.solo);

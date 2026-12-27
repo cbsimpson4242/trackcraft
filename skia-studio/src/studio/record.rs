@@ -384,6 +384,8 @@ impl Studio {
             !self.live.running && self.live.take.is_none(),
             "Stop the performance before recording into the arrangement"
         );
+        let mut tracks = targets.iter().filter_map(|t| t.track);
+        tracks.try_for_each(|i| self.recordable(i))?;
         let more = targets.iter().filter(|t| t.track.is_none()).count();
         ensure!(
             self.now.session.tracks.len() + more <= session::MAX_TRACKS,
@@ -495,7 +497,12 @@ impl Studio {
                 p.sent();
                 p.note_down(notes);
             } else {
-                let roll = Roll { intro, taps, notes };
+                let roll = Roll {
+                    intro,
+                    taps,
+                    notes,
+                    ..Roll::default()
+                };
                 self.cursor = start;
                 self.play = Some(self.tape_output(&view, start, lap.is_some(), roll)?);
                 self.midi.idle_cue = None;
@@ -1184,6 +1191,7 @@ impl Studio {
         let mut armed = self.armed_tracks().into_iter();
         let armed = armed.find(|i| self.now.session.tracks[*i].takes_notes());
         let track = armed.or(own.then_some(i));
+        track.map_or(Ok(()), |i| self.recordable(i))?;
         let heard = |p: &&Played| track.is_none_or(|i| self.hears(i, p.slot, p.message));
         let all: Vec<&Played> = self.tape.played.iter().filter(heard).collect();
         let hit = |p: &Played| matches!(p.message, LiveMidi::On { velocity: 1.., .. });

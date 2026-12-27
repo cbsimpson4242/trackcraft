@@ -602,6 +602,9 @@ pub struct Module {
     pub impulse: Option<impulse::Impulse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hosted: Option<Box<super::plugins::Plugin>>,
+    /// Deactivated, with everything nested in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 impl Module {
     pub fn new(kind: Kind) -> Self {
@@ -617,6 +620,7 @@ impl Module {
             },
             impulse: None,
             hosted: None,
+            off: false,
         }
     }
     fn count(&self) -> usize {

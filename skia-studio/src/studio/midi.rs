@@ -1621,6 +1621,8 @@ impl Studio {
             key,
             velocity,
         });
+        // A note that is only tried out is for the cue.
+        cue.set_apart(true);
         for message in off.into_iter().chain(on) {
             if let Err(e) = cue.send(message) {
                 self.status = e.to_string();
@@ -2019,7 +2021,7 @@ impl Studio {
             self.param_live(owner, &param)?;
         }
         let strip = matches!(param, Param::Volume | Param::Balance | Param::Mute);
-        if strip && matches!(owner, Owner::Track(_)) {
+        if strip && matches!(owner, Owner::Track(_)) || owner == Owner::PROJECT {
             self.update_mix();
         } else {
             self.midi.rebuild_at = Some(Instant::now() + REST);
@@ -2245,6 +2247,7 @@ impl Studio {
                     .map(|p| &mut p.cue)
                     .or(self.midi.idle_cue.as_mut())
                 {
+                    cue.set_apart(false);
                     if let Err(e) = cue.play(message) {
                         self.status = e.to_string();
                     }

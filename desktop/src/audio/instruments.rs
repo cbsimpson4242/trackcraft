@@ -141,6 +141,9 @@ pub struct Pad {
     /// Position of its sample in the track's bank.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample: Option<u16>,
+    /// Deactivated: no note begins a voice of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 
 /// An instrument with its settings, as a project keeps it. Samples are kept
@@ -263,6 +266,18 @@ impl Patch {
     }
     pub fn pad(&self, i: usize) -> Pad {
         self.pads.get(i).cloned().unwrap_or_default()
+    }
+    pub fn pad_off(&self, i: usize) -> bool {
+        self.pads.get(i).is_some_and(|p| p.off)
+    }
+    /// Deactivate a pad, or bring it back. What only the switch needed goes
+    /// with it.
+    pub fn rest_pad(&mut self, i: usize, off: bool) {
+        self.pad_mut(i).off = off;
+        let none = Pad::default();
+        while !off && self.pads.last() == Some(&none) {
+            self.pads.pop();
+        }
     }
     pub fn pad_mut(&mut self, i: usize) -> &mut Pad {
         if self.pads.len() <= i {

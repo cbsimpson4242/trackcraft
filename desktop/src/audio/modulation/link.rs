@@ -109,8 +109,8 @@ impl Graph {
         let own = self.sources.iter().filter_map(|s| s.modulation.as_ref());
         own.flat_map(|m| m.eavesdrops())
             .for_each(|k| heard[k] = true);
-        let router = self.router.iter_mut();
-        for m in router.flat_map(|r| r.engines()) {
+        let router = self.router.iter_mut().flat_map(|r| r.engines());
+        for m in router.chain(self.desk.engine.as_mut()) {
             m.eavesdrops().for_each(|k| heard[k] = true);
         }
         for (s, _) in self.sources.iter_mut().zip(heard).filter(|x| x.1) {
@@ -126,6 +126,7 @@ impl Graph {
             sources,
             mixer,
             router,
+            desk,
             ..
         } = self;
         let all = sources.iter_mut().filter_map(|s| s.modulation.as_mut());
@@ -133,8 +134,13 @@ impl Graph {
             Some(r) => {
                 all.for_each(|m| m.feed(|k| r.track(k)));
                 r.overhear();
+                let master = desk.engine.iter_mut();
+                master.for_each(|m| m.feed(|k| r.track(k)));
             }
-            None => all.for_each(|m| m.feed(|k| stem(mixer, k))),
+            None => {
+                let all = all.chain(desk.engine.as_mut());
+                all.for_each(|m| m.feed(|k| stem(mixer, k)));
+            }
         }
         if sources.iter().all(|s| s.mouth.is_none()) {
             return;
@@ -146,7 +152,8 @@ impl Graph {
                 sources[i].modulation = Some(m);
             }
         }
-        for m in router.iter_mut().flat_map(|r| r.engines()) {
+        let buses = router.iter_mut().flat_map(|r| r.engines());
+        for m in buses.chain(desk.engine.as_mut()) {
             m.learn(|k| sources[k].mouth.as_deref());
         }
         for mouth in sources.iter_mut().filter_map(|s| s.mouth.as_mut()) {
@@ -162,10 +169,13 @@ impl Graph {
         if let Some(r) = &mut self.router {
             r.engines().for_each(|m| m.show(scope.clone()));
         }
+        if let Some(m) = &mut self.desk.engine {
+            m.show(scope.clone());
+        }
     }
     /// Move a setting of a modulator, or the amount of a route.
     pub(in crate::audio) fn tweak(&mut self, owner: Owner, param: &Param, norm: f32) {
-        if owner == Owner::PROJECT {
+        if let Param::Global(_) = param {
             return self.knobs(&mut |l| {
                 if l.param == *param {
                     l.move_rest(norm);
@@ -177,6 +187,7 @@ impl Graph {
                 let s = self.sources.get_mut(i);
                 s.and_then(|s| s.modulation.as_mut())
             }
+            Owner::PROJECT => self.desk.engine.as_mut(),
             owner => {
                 let r = self.router.as_mut();
                 r.and_then(|r| r.engine(owner))
@@ -196,6 +207,9 @@ impl Graph {
         }
         if let Some(r) = &mut self.router {
             r.engines().for_each(|m| m.knobs(f));
+        }
+        if let Some(m) = &mut self.desk.engine {
+            m.knobs(f);
         }
     }
 }

@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What follows a whole scene. The graph remembers the scene that was launched
+//! last and, once its bars are over, queues the next one on every track with a
+//! clip there. That happens between blocks, before any track gets there, so it
+//! is the same for any number of threads. Tracks then report it like any other
+//! launch, which is how a recorded performance has it as well.
+use super::{
+    deck::{draw, Launch},
+    *,
+};
+use session::{
+    follow::{Follow, Goal},
+    launcher::{Quantum, MAX_SCENES},
+};
+
+pub(super) struct Scenes {
+    follows: Vec<Option<Follow>>,
+    seed: u64,
+    running: Option<Running>,
+    /// Room to list the scenes with something in them.
+    filled: Vec<usize>,
+}
+struct Running {
+    scene: usize,
+    /// Performance frame it began on.
+    at: u64,
+    /// When something follows it.
+    due: Option<u64>,
+    tx: mpsc::Sender<Launch>,
+}
+pub(super) fn follows(s: &Session) -> Vec<Option<Follow>> {
+    s.launcher.scenes.iter().map(|x| x.follow).collect()
+}
+impl Scenes {
+    pub fn new(s: &Session) -> Self {
+        Self {
+            follows: follows(s),
+            seed: s.launcher.seed,
+            running: None,
+            filled: Vec::with_capacity(MAX_SCENES),
+        }
+    }
+    pub fn seed(&mut self, seed: u64) {
+        self.seed = seed;
+    }
+    /// Nothing follows any more.
+    pub fn end(&mut self) {
+        self.running = None;
+    }
+    fn follow(&self, scene: usize) -> Option<Follow> {
+        *self.follows.get(scene)?
+    }
+    /// When something follows a scene that began at `at`.
+    fn due(&self, scene: usize, at: u64, deck: &deck::Deck) -> Option<u64> {
+        let bars = self.follow(scene)?.bars;
+        let due = deck.after(at, bars, 0).max(at + 1);
+        Some(match deck.quantum {
+            Quantum::Off => due,
+            q => deck.boundary(due - 1, q),
+        })
+    }
+    /// A scene begins to play.
+    pub fn start(
+        &mut self,
+        scene: usize,
+        at: u64,
+        deck: Option<&deck::Deck>,
+        tx: &mpsc::Sender<Launch>,
+    ) {
+        self.running = Some(Running {
+            scene,
+            at,
+            due: deck.and_then(|d| self.due(scene, at, d)),
+            tx: tx.clone(),
+        });
+    }
+    /// Other follow actions, from now on. One whose time has passed already
+    /// comes at the end of another while.
+    pub fn change(&mut self, follows: Vec<Option<Follow>>, deck: Option<&deck::Deck>, now: u64) {
+        let Some(mut run) = self.running.take() else {
+            self.follows = follows;
+            return;
+        };
+        let same = self.follow(run.scene) == follows.get(run.scene).copied().flatten();
+        self.follows = follows;
+        if !same {
+            run.due = deck.and_then(|d| {
+                let mut due = self.due(run.scene, run.at, d)?;
+                for _ in 0..1024 {
+                    if due >= now {
+                        break;
+                    }
+                    due = self.due(run.scene, due, d)?;
+                }
+                Some(due).filter(|d| *d >= now)
+            });
+        }
+        self.running = Some(run);
+    }
+    /// Go on from another graph with the scene that plays.
+    pub fn adopt(&mut self, old: &mut Self, deck: Option<&deck::Deck>, now: u64) {
+        let new = std::mem::replace(&mut self.follows, std::mem::take(&mut old.follows));
+        (self.seed, self.running) = (old.seed, old.running.take());
+        self.change(new, deck, now);
+    }
+}
+impl Graph {
+    /// Queue what follows the scene, if that comes before the end of the next
+    /// block. Tracks with a latency are that much further already.
+    pub(super) fn turn_scenes(&mut self) {
+        if self.scenes.running.is_none() {
+            return;
+        }
+        let horizon = self.now + self.delay() + BLOCK as u64;
+        let (scenes, sources) = (&mut self.scenes, &mut self.sources);
+        while let Some(run) = scenes.running.take() {
+            let Some(due) = run.due.filter(|due| *due < horizon) else {
+                scenes.running = Some(run);
+                return;
+            };
+            let Some(then) = scenes.follow(run.scene).map(|f| f.then) else {
+                return;
+            };
+            scenes.filled.clear();
+            let holds = |j: &usize| sources.iter().any(|s| s.deck.mode(*j).is_some());
+            scenes.filled.extend((0..MAX_SCENES).filter(holds));
+            let seed = &mut scenes.seed;
+            let slot = match then.from(run.scene, &scenes.filled, |n| draw(seed, n)) {
+                Goal::Stay => {
+                    // It plays on, until another scene is launched.
+                    scenes.running = Some(Running { due: None, ..run });
+                    return;
+                }
+                Goal::Stop => None,
+                Goal::Scene(j) => Some(j),
+            };
+            for deck in sources.iter_mut().map(|s| &mut s.deck) {
+                let there = match slot {
+                    Some(j) => deck.mode(j).is_some(),
+                    None => deck.launched(),
+                };
+                // What was launched by hand for then or later comes first.
+                if there && !deck.claimed(due) && due < MAX_FRAMES {
+                    deck.report = Some(run.tx.clone());
+                    deck.plan(slot, slot.is_none(), due);
+                }
+            }
+            if let Some(scene) = slot {
+                scenes.start(scene, due, sources.first().map(|s| &s.deck), &run.tx);
+            }
+        }
+    }
+}

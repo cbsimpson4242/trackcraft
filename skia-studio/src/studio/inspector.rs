@@ -3,11 +3,12 @@
 //! be stepped, dragged and typed into. With several clips, notes or tracks
 //! selected, a row says whether they agree, and an edit reaches all of them.
 //! Stepping keeps the differences between them, typing makes them equal.
-use super::{arrange::On, Change as Operate, *};
+use super::{arrange::On, comment::brief, launch::Knob, Change as Operate, *};
 use crate::audio::{
     automation::Owner,
+    automation::Param,
     modulation::{self, Modulator, Modulators},
-    routing::Output,
+    routing::{Master, Output, Side},
 };
 use session::{
     folders::{Row as Line, MAX_HUE},
@@ -16,6 +17,13 @@ use session::{
     notefx::Occurrence,
     Clip as Region, Note,
 };
+
+/// Sections that say what a comment in them is about.
+pub const SLOT: &str = "Launcher slot";
+pub const SCENE: &str = "Scene";
+pub const MARKER: &str = "Marker";
+pub const MASTER: &str = "Master";
+pub const PROJECT: &str = "Project";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -37,6 +45,19 @@ pub enum Field {
     Solo,
     Height,
     Bus,
+    Cue,
+    Side,
+    /// Whether the track, clip or slot is active, by its section.
+    Active,
+    ClipActive,
+    SlotActive,
+    /// The comment of whatever the section is about.
+    Comment,
+    /// What follows a slot or a scene.
+    Follow(Knob),
+    /// Controls of the master, as in `Master::PARAMS`, and the curve.
+    Desk(usize),
+    Law,
     // Clip
     ClipName,
     ClipColor,
@@ -175,6 +196,14 @@ fn pan_name(p: f64) -> String {
 fn on_off(on: bool) -> String {
     if on { "On" } else { "Off" }.into()
 }
+/// The same for a device that may be deactivated.
+fn resting(off: bool, text: String) -> String {
+    if off {
+        "Deactivated".into()
+    } else {
+        text
+    }
+}
 /// A typed number, with whatever unit was typed after it.
 fn number(text: &str) -> Result<(f64, String)> {
     let text = text.trim().replace(',', ".").replace('−', "-");
@@ -211,6 +240,23 @@ fn pan(text: &str) -> Result<f64> {
         "l" | "left" => -n.abs(),
         "r" | "right" | "" | "%" => n,
         _ => anyhow::bail!("Type a place such as 30 L"),
+    };
+    Ok((n / 100.).clamp(-1., 1.))
+}
+/// "30 A", "30 B" or "C", from -1 to 1.
+fn fade_place(text: &str) -> Result<f64> {
+    let low = text.trim().to_lowercase();
+    if low.starts_with('c') {
+        return Ok(0.);
+    }
+    if let "a" | "b" = &low[..] {
+        return Ok(if low == "a" { -1. } else { 1. });
+    }
+    let (n, side) = number(&low)?;
+    let n = match side.trim_start_matches('%').trim() {
+        "a" => -n.abs(),
+        "b" | "" => n,
+        _ => anyhow::bail!("Type a place such as 30 A"),
     };
     Ok((n / 100.).clamp(-1., 1.))
 }
@@ -371,6 +417,43 @@ impl Studio {
                 true,
             );
         }
+        let note = |text: &String| match brief(text) {
+            "" => "None".to_string(),
+            text => text.into(),
+        };
+        if self.grid_ready() {
+            let (i, j) = (self.now.track, self.live.slot);
+            let slot = s.tracks[i].lane.slot(j).filter(|_| !self.live.head);
+            let on = if self.live.head { SCENE } else { SLOT };
+            if let Some(c) = slot {
+                row(
+                    on,
+                    Field::SlotActive,
+                    "Active",
+                    (on_off(!c.off), false),
+                    true,
+                );
+                row(
+                    on,
+                    Field::Comment,
+                    "Comment",
+                    (note(&c.comment), false),
+                    true,
+                );
+            } else if self.live.head {
+                let text = s.scene(j).comment;
+                row(on, Field::Comment, "Comment", (note(&text), false), true);
+            }
+            for chip in self.grid_chips() {
+                use Knob::{Bars, Beats, Chance, Plays, SceneBars, SceneThen, Second, Then};
+                if let Then | Plays | Bars | Beats | Chance | Second | SceneThen | SceneBars =
+                    chip.knob
+                {
+                    let field = Field::Follow(chip.knob);
+                    row(on, field, chip.label, (chip.value, false), false);
+                }
+            }
+        }
         let clips = self.picked();
         if self.arrange.folder.is_none() && self.arrange.on != On::Tracks && !clips.is_empty() {
             const C: &str = "Clip";
@@ -463,6 +546,10 @@ impl Studio {
                 agree(all().map(|c| c.silent), |m| on_off(*m)),
                 true,
             );
+            let active = agree(all().map(|c| !c.off), |on| on_off(*on));
+            row(C, Field::ClipActive, "Active", active, true);
+            let text = agree(all().map(|c| &c.comment), |c| note(c));
+            row(C, Field::Comment, "Comment", text, true);
             const L: &str = "In the launcher";
             row(
                 L,
@@ -517,6 +604,11 @@ impl Studio {
                 row(F, Field::Pan, "Pan", one(pan_name(b.pan as f64)), true);
                 row(F, Field::Mute, "Mute", one(on_off(b.mute)), true);
                 row(F, Field::Solo, "Solo", one(on_off(b.solo)), true);
+                row(F, Field::Cue, "Cue", one(on_off(b.cue)), true);
+                let side = cue::side_name(b.side).to_string();
+                row(F, Field::Side, "Crossfader", one(side), false);
+                row(F, Field::Active, "Active", one(on_off(!b.off)), true);
+                row(F, Field::Comment, "Comment", one(note(&b.comment)), true);
             }
             row(
                 F,
@@ -576,6 +668,15 @@ impl Studio {
                 agree(all().map(|l| l.solo), |m| on_off(*m)),
                 true,
             );
+            let cued = agree(all().map(|l| l.routing.cue), |m| on_off(*m));
+            row(T, Field::Cue, "Cue", cued, true);
+            let side = |s: &Option<Side>| cue::side_name(*s).to_string();
+            let side = agree(all().map(|l| l.routing.side), side);
+            row(T, Field::Side, "Crossfader", side, false);
+            let active = agree(all().map(|l| !l.rest.track), |m| on_off(*m));
+            row(T, Field::Active, "Active", active, true);
+            let text = agree(all().map(|l| &l.comment), |c| note(c));
+            row(T, Field::Comment, "Comment", text, true);
             let armed = tracks.iter().map(|i| self.live.armed(*i));
             row(T, Field::Arm, "Arm", agree(armed, |m| on_off(*m)), true);
             let out = agree(all().map(|l| l.routing.output), |o| self.output_name(*o));
@@ -633,6 +734,7 @@ impl Studio {
                     Some(p) => p.kind.name().to_string(),
                     None => format!("{:?}", q.instrument),
                 };
+                let name = resting(t.lane.rest.instrument, name);
                 row(D, Field::Instrument, "Plays", (name, false), false);
                 if let Some(p) = patch {
                     let name = if p.name.is_empty() { "Own" } else { &p.name };
@@ -642,7 +744,8 @@ impl Studio {
             if let Some(d) = t.lane.chain.get(self.device_at()) {
                 let n = format!("{} {:?}", self.device_at() + 1, d.fx);
                 row(D, Field::Device, "Device", (n, false), false);
-                row(D, Field::Power, "Power", (on_off(d.enabled), false), true);
+                let power = resting(d.off, on_off(d.enabled));
+                row(D, Field::Power, "Power", (power, false), true);
                 let (name, value) = match d.fx {
                     Fx::Filter => ("Cutoff", format!("{:.0} Hz", d.amount)),
                     Fx::Drive => ("Drive", format!("{:.1} dB", d.amount)),
@@ -658,6 +761,7 @@ impl Studio {
                     on_off(p.enabled),
                     arrange::count(p.nodes.len(), "module")
                 );
+                let text = resting(t.lane.rest.patch, text);
                 row(D, Field::Patch, "Patch", (text, false), true);
             }
             let sound = &t.lane.sound;
@@ -671,7 +775,8 @@ impl Studio {
                 // Those inside splits as well, in reading order.
                 for m in (0..sound.len()).filter_map(|i| sound.module(i)) {
                     let name = m.title();
-                    row(D, Field::Module(m.id), &name, (on_off(m.on), false), false);
+                    let text = resting(m.off, on_off(m.on));
+                    row(D, Field::Module(m.id), &name, (text, false), false);
                 }
             }
             if let Some(p) = &t.lane.plugin {
@@ -679,10 +784,12 @@ impl Studio {
                     true => format!("{}, off", p.name()),
                     false => p.name().to_string(),
                 };
+                let text = resting(t.lane.rest.plugin, text);
                 row(D, Field::Plugin, "Plug-in", (text, false), true);
             }
             for (i, p) in t.lane.players.iter().enumerate() {
                 let text = format!("{}, {}", on_off(p.on), p.plugin.name());
+                let text = resting(p.off, text);
                 row(D, Field::Player(i), "Note effect", (text, false), false);
             }
             for (uid, id, name, value) in self.hosted_rows(self.now.track) {
@@ -692,6 +799,20 @@ impl Studio {
                 row("Modulators", field, label, (value, false), true);
             }
         }
+        if let Some(text) = self.marker_here().and_then(|m| self.comment_of(&m)) {
+            let text = note(&text.to_string());
+            row(MARKER, Field::Comment, "Comment", (text, false), true);
+        }
+        for (k, name) in ["Position", "Cue level", "Cue mix"].into_iter().enumerate() {
+            let text = self.desk_value(&Master::PARAMS[k]);
+            row(MASTER, Field::Desk(k), name, (text, false), true);
+            if k == 0 {
+                let law = s.routing.master.law.name().to_string();
+                row(MASTER, Field::Law, "Curve", (law, false), false);
+            }
+        }
+        let text = note(&s.info.comments);
+        row(PROJECT, Field::Comment, "Comment", (text, false), true);
         // Colours and switches are drawn as such.
         let clip = clips.first().map(|&(i, j)| {
             let l = &s.tracks[i].lane;
@@ -702,7 +823,8 @@ impl Studio {
             Line::Folder(k) => Some(Tint::Folder(s.folders[k].look.color)),
         };
         for r in &mut rows {
-            r.on = r.value.starts_with("On") && !r.mixed;
+            let words = matches!(r.field, Field::Comment | Field::Name | Field::ClipName);
+            r.on = r.value.starts_with("On") && !r.mixed && !words;
             r.color = match r.field {
                 Field::ClipColor => clip,
                 Field::Color => track,
@@ -734,7 +856,7 @@ impl Studio {
             }
         }
     }
-    fn device_at(&self) -> usize {
+    pub(super) fn device_at(&self) -> usize {
         let t = self.now.session.tracks.get(self.now.track);
         let n = t.map_or(0, |t| t.lane.chain.len());
         self.mix.device().min(n.saturating_sub(1))
@@ -791,17 +913,34 @@ impl Studio {
         let Some(r) = self.inspector.rows.get(self.inspector.at) else {
             return Some("Nothing is selected");
         };
-        if self.live.running {
+        // The launcher and the master are for playing with.
+        let free = matches!(r.section, SLOT | SCENE | MASTER) || r.field == Field::Active;
+        if self.live.running && !free {
             return Some(commands::LIVE);
         }
         if self.capturing() {
             return Some(commands::TAKING);
+        }
+        if r.field == Field::Comment {
+            return self.comment_refusal(&self.comment_in(r.section));
         }
         if typed {
             return (!r.typed).then_some("This property has a list of choices");
         }
         let names = matches!(r.field, Field::Name | Field::ClipName);
         names.then_some("Type a name with T")
+    }
+    /// The tracks, or the bus of the folder, that the rows are about.
+    fn inspected_strips(&self) -> (Vec<usize>, Vec<u16>) {
+        match self
+            .arrange
+            .folder
+            .and_then(|id| self.now.session.folder(id))
+        {
+            Some(f) if f.bus != 0 => (vec![], vec![f.bus]),
+            Some(_) => (vec![], vec![]),
+            None => (self.chosen().0, vec![]),
+        }
     }
     /// The track, or the bus of the folder, that the rows are about.
     fn inspected_owner(&self) -> Owner {
@@ -886,6 +1025,9 @@ impl Studio {
             r.label
         );
         let (f, title) = (r.field, r.label.to_string());
+        if f == Field::Comment {
+            return self.comment_open(self.comment_in(r.section));
+        }
         let text = if r.mixed {
             String::new()
         } else {
@@ -895,7 +1037,9 @@ impl Studio {
             Field::Start => "Bar, beat and sixteenth such as 5.2.1, or seconds such as 12.5 s",
             Field::Length => "Beats, or bars such as 2 bars, or seconds such as 1.5 s",
             Field::Offset => "Seconds, or milliseconds such as 20 ms",
-            Field::Gain | Field::Volume => "Decibels such as -6, or off",
+            Field::Gain | Field::Volume | Field::Desk(1) => "Decibels such as -6, or off",
+            Field::Desk(0) => "Percent towards a side, such as 30 A, 30 B or C",
+            Field::Desk(_) => "Percent of the cue. 50 has both at full level",
             Field::Pan => "30 L, 30 R or C",
             Field::Pitch => "A key such as C#4, or its number",
             Field::At => "Bar, beat and sixteenth, or ticks such as 960 ticks",
@@ -977,6 +1121,15 @@ impl Studio {
                 | Field::Player(_)
                 | Field::Patch
                 | Field::Bus
+                | Field::Cue
+                | Field::Side
+                | Field::Active
+                | Field::ClipActive
+                | Field::SlotActive
+                | Field::Comment
+                | Field::Follow(_)
+                | Field::Desk(_)
+                | Field::Law
                 | Field::Pitch
                 | Field::Velocity
                 | Field::At
@@ -1101,6 +1254,65 @@ impl Studio {
                 return Ok(());
             }
             (Field::Bus, _) => return self.folder_bus(),
+            (Field::Comment, _) => {
+                let r = self.inspector.rows.get(self.inspector.at);
+                let about = self.comment_in(r.map_or("", |r| r.section));
+                return self.comment_open(about);
+            }
+            (Field::Follow(knob), Some(d)) => return self.grid_knob(knob, d),
+            (Field::SlotActive, _) => {
+                let (i, j) = (self.now.track, self.live.slot);
+                let t = self.now.session.tracks.get(i);
+                let c = t
+                    .and_then(|t| t.lane.slot(j))
+                    .context("This slot is empty")?;
+                let off = match &change {
+                    Change::Set(t) => !switch(t)?,
+                    _ => !c.off,
+                };
+                return self.slot_off(i, j, off);
+            }
+            (Field::Active, _) => {
+                let (tracks, buses) = self.inspected_strips();
+                let s = &self.now.session;
+                let track = tracks.first().map(|i| s.tracks[*i].lane.rest.track);
+                let bus = buses
+                    .first()
+                    .and_then(|id| s.routing.bus(*id))
+                    .map(|b| b.off);
+                let off = track.or(bus).context("This folder has no bus")?;
+                let off = match &change {
+                    Change::Set(t) => !switch(t)?,
+                    _ => !off,
+                };
+                return self.strips_off(&tracks, &buses, off);
+            }
+            (Field::Law, Some(d)) => return self.law_step(d),
+            (Field::Desk(k), _) => {
+                let param = Master::PARAMS[k].clone();
+                return match &change {
+                    Change::Step(d, fine) => self.desk_turn(&param, *d, *fine),
+                    Change::Set(t) => {
+                        let v = match param {
+                            Param::Crossfade => (fade_place(t)? + 1.) / 2.,
+                            Param::CueLevel => gain(t, 2.)? / 2.,
+                            _ => number(t)?.0 / 100.,
+                        };
+                        self.desk_set(&param, v as f32)
+                    }
+                };
+            }
+            // A deactivated device comes back first.
+            (
+                Field::Power | Field::Module(_) | Field::Player(_) | Field::Plugin | Field::Patch,
+                _,
+            ) if self
+                .part_of_field(f)
+                .is_some_and(|(o, p)| self.part_off(o, p)) =>
+            {
+                let (owner, part) = self.part_of_field(f).context("This device is gone")?;
+                return self.part_turn(owner, part);
+            }
             (Field::Preset, Some(d)) => return self.inst_preset(d),
             (Field::Instrument, Some(d)) => {
                 let k = self.show_control(controls::Sheet::Midi, "Instrument", "Instrument")?;
@@ -1262,6 +1474,8 @@ impl Studio {
                 (Field::Pan, _) => b.pan = place(b.pan as f64)? as f32,
                 (Field::Mute, _) => b.mute = flip(b.mute)?,
                 (Field::Solo, _) => b.solo = flip(b.solo)?,
+                (Field::Cue, _) => b.cue = flip(b.cue)?,
+                (Field::Side, Change::Step(d, _)) => b.side = Side::next(b.side, *d),
                 _ => anyhow::bail!("Type a name with T"),
             }
             return Ok(());
@@ -1281,6 +1495,7 @@ impl Studio {
                 | Field::LoopOn
                 | Field::LaunchAt
                 | Field::LaunchMode
+                | Field::ClipActive
         );
         if is_clip {
             return self.inspect_clips(s, &clips, f, change, &level, &flip, &hue);
@@ -1301,6 +1516,10 @@ impl Studio {
                 (Field::Pan, _) => l.pan = place(l.pan)?,
                 (Field::Mute, _) => l.mute = flip(l.mute)?,
                 (Field::Solo, _) => l.solo = flip(l.solo)?,
+                (Field::Cue, _) => l.routing.cue = flip(l.routing.cue)?,
+                (Field::Side, Change::Step(d, _)) => {
+                    l.routing.side = Side::next(l.routing.side, *d)
+                }
                 (Field::Height, _) => {
                     let p = tall(l.look.percent())?;
                     l.look.set_percent(p);
@@ -1506,6 +1725,7 @@ impl Studio {
                     edit::set_fade(c, rising, want.max(0.) as u64);
                 }
                 Field::Silent => c.silent = flip(c.silent)?,
+                Field::ClipActive => c.off = !flip(!c.off)?,
                 Field::LoopOn => {
                     let on = flip(c.cue().looped)?;
                     c.set_cue(|c| c.looped = on);

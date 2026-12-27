@@ -26,6 +26,8 @@ pub mod expression;
 pub mod flow;
 #[allow(dead_code)] // Classic shows no folders.
 pub mod folders;
+#[allow(dead_code)] // Classic has no editor for scenes.
+pub mod follow;
 #[allow(dead_code)] // Classic plays them but has no page for them.
 pub mod globals;
 #[allow(dead_code)] // Classic plays plug-ins but has no pages for them.
@@ -48,6 +50,8 @@ pub mod notefx;
 pub mod onsets;
 #[allow(dead_code)] // Classic edits one clip at a time.
 pub mod range;
+#[allow(dead_code)] // Classic keeps this but does not offer it.
+pub mod rest;
 pub mod saving;
 #[allow(dead_code)]
 pub(crate) mod sequence;
@@ -143,6 +147,11 @@ pub struct Clip {
     /// How its notes run along a tempo that changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<flow::Flow>,
+    /// Deactivated: it neither plays nor launches.
+    #[serde(default, skip_serializing_if = "sequence::is_false")]
+    pub off: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub comment: String,
 }
 impl Clip {
     pub fn end(&self) -> u64 {
@@ -251,6 +260,11 @@ pub struct Lane {
     /// What it records from.
     #[serde(default, skip_serializing_if = "takes::Setup::is_default")]
     pub record: takes::Setup,
+    /// What of the track is deactivated.
+    #[serde(default, skip_serializing_if = "rest::Rest::is_none")]
+    pub rest: rest::Rest,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub comment: String,
 }
 
 pub struct Media {
@@ -411,6 +425,8 @@ impl Track {
             look: Default::default(),
             modulation: Default::default(),
             record: Default::default(),
+            rest: Default::default(),
+            comment: String::new(),
         };
         Self {
             lane,
@@ -780,6 +796,7 @@ impl Session {
                     && lane.modular.valid()
                     && lane.sound.valid()
                     && lane.valid_plugins()
+                    && rest::fits(&lane.comment)
                     && lane.pan_curve.windows(2).all(|w| w[0].0 < w[1].0)
                     && lane
                         .pan_curve
@@ -849,7 +866,8 @@ impl Session {
                         && c.len <= room
                         && c.offset <= room - c.len
                         && c.start <= MAX_FRAMES - c.len
-                        && c.valid_launch(),
+                        && c.valid_launch()
+                        && rest::fits(&c.comment),
                     "Invalid clip placement"
                 );
             }

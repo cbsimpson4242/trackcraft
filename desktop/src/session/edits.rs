@@ -322,7 +322,11 @@ impl Session {
                     patch.put(instruments::pad_place(i, k), value);
                 }
                 let sample = Some(i as u16);
-                *patch.pad_mut(i) = Pad { name, sample };
+                *patch.pad_mut(i) = Pad {
+                    name,
+                    sample,
+                    off: false,
+                };
             } else {
                 let key = slices.root + i as u8;
                 let frames = part.len() as u64 / 2;

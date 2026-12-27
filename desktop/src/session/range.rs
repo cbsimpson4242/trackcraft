@@ -23,6 +23,8 @@ pub struct Flag {
     pub frame: u64,
     #[serde(default)]
     pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub comment: String,
 }
 /// What a project says about itself.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -46,9 +48,9 @@ impl Info {
 pub(super) fn valid_flags(flags: &[Flag]) -> bool {
     flags.len() <= MAX_FLAGS
         && flags.windows(2).all(|w| w[0].frame < w[1].frame)
-        && flags
-            .iter()
-            .all(|f| f.frame <= MAX_FRAMES && f.name.chars().count() <= 80)
+        && flags.iter().all(|f| {
+            f.frame <= MAX_FRAMES && f.name.chars().count() <= 80 && rest::fits(&f.comment)
+        })
 }
 
 /// Tracks a change of time is about. None means everything: all tracks, the
@@ -530,15 +532,7 @@ impl Session {
                 continue;
             }
             // A curve whose device is gone keeps its place in time as well.
-            let list = match owner {
-                Owner::Track(i) => &mut self.tracks[i].lane.curves,
-                Owner::PROJECT => &mut self.globals.curves,
-                Owner::Bus(id) => {
-                    let at = self.routing.index(id).context("Choose a bus")?;
-                    &mut self.routing.buses[at].curves
-                }
-                Owner::Clip(..) => bail!("Clips carry their own curves"),
-            };
+            let list = auto::curves_mut(self, owner, &c.param).context("Choose a track or bus")?;
             if let Some(x) = list.iter_mut().find(|x| x.param == c.param) {
                 x.points = next;
             }
@@ -750,6 +744,7 @@ impl Session {
             flags.extend(inside.map(|f| Flag {
                 frame: f.frame - a,
                 name: f.name.clone(),
+                comment: f.comment.clone(),
             }));
             let all = self.routing.buses.iter();
             buses.extend(all.map(|x| (x.id, curves(Owner::Bus(x.id)))));
@@ -983,7 +978,15 @@ impl Session {
             Err(i) => {
                 ensure!(self.cues.len() < MAX_FLAGS, "Up to {MAX_FLAGS} markers");
                 let name = name.trim().chars().take(80).collect();
-                self.cues.insert(i, Flag { frame, name });
+                let comment = String::new();
+                self.cues.insert(
+                    i,
+                    Flag {
+                        frame,
+                        name,
+                        comment,
+                    },
+                );
                 Ok(i)
             }
         }
@@ -1116,7 +1119,8 @@ mod tests {
             t.cues,
             [Flag {
                 frame: 24_000,
-                name: "Chorus".into()
+                name: "Chorus".into(),
+                comment: String::new()
             }]
         );
         assert_eq!(t.section(12_000).bpm, 90);

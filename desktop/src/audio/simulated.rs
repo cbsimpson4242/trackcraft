@@ -11,6 +11,20 @@ pub struct Output(Speaker);
 pub struct Input(Capture);
 
 impl Playback {
+    /// The same on a device whose cue has outputs of its own, so that the first
+    /// two have the mix alone.
+    pub fn simulated_mix(s: &Session, start: u64, cycle: bool) -> Result<(Self, Output)> {
+        let roll = takes::Roll {
+            phones: phones::Setup {
+                apart: true,
+                preview: false,
+            },
+            ..Default::default()
+        };
+        let (p, mut out) = Self::simulated_roll(s, start, cycle, RATE, None, roll)?;
+        out.0.channels = 2;
+        Ok((p, out))
+    }
     pub fn simulated(s: &Session, start: u64, cycle: bool, rate: u32) -> Result<(Self, Output)> {
         Self::simulated_with(s, start, cycle, rate, None)
     }
@@ -78,6 +92,15 @@ impl Output {
         let mut data = vec![0f32; frames * 2];
         self.0.fill(&mut data);
         data.as_chunks::<2>().0.to_vec()
+    }
+    /// One callback of a device with so many outputs, once it can be filled.
+    pub fn wide(&mut self, frames: usize, outputs: usize) -> Vec<f32> {
+        self.waits(frames);
+        self.0.channels = outputs;
+        let mut data = vec![0f32; frames * outputs];
+        self.0.fill(&mut data);
+        self.settle();
+        data
     }
     /// Wait until the renderer has nothing left to do.
     pub fn settle(&self) {

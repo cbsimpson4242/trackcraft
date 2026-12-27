@@ -24,6 +24,9 @@ pub struct Device {
     /// Pages of remote controls, where they are not the usual one.
     #[serde(default, skip_serializing_if = "super::control::Book::is_empty")]
     pub remotes: super::control::Book,
+    /// Deactivated.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 
 fn unused(id: &u16) -> bool {
@@ -44,6 +47,7 @@ impl Device {
             feedback: 32.,
             mix: 24.,
             remotes: Default::default(),
+            off: false,
         }
     }
     fn valid(&self) -> bool {

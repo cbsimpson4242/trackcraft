@@ -1228,12 +1228,14 @@ impl Modulators {
 /// The modulators of a track or bus.
 pub fn all(s: &Session, owner: Owner) -> Option<&Modulators> {
     match owner.host() {
+        Owner::PROJECT => Some(&s.routing.master.modulation),
         Owner::Bus(id) => s.routing.bus(id).map(|b| &b.modulation),
         Owner::Track(i) | Owner::Clip(i, _) => s.tracks.get(i).map(|t| &t.lane.modulation),
     }
 }
 pub fn all_mut(s: &mut Session, owner: Owner) -> Option<&mut Modulators> {
     match owner.host() {
+        Owner::PROJECT => Some(&mut s.routing.master.modulation),
         Owner::Bus(id) => {
             let at = s.routing.index(id)?;
             Some(&mut s.routing.buses[at].modulation)
@@ -1258,7 +1260,8 @@ pub(crate) fn listened(s: &Session, id: u16) -> bool {
     }
     let tracks = s.tracks.iter().map(|t| &t.lane.modulation);
     let buses = s.routing.buses.iter().map(|b| &b.modulation);
-    let mut all = tracks.chain(buses).flat_map(|m| &m.list);
+    let master = [&s.routing.master.modulation];
+    let mut all = tracks.chain(buses).chain(master).flat_map(|m| &m.list);
     all.any(|m| m.key == id)
 }
 /// Whether a modulator anywhere follows the notes of this track.
@@ -1282,6 +1285,7 @@ pub fn homes(s: &Session, owner: Owner) -> Vec<(Home, String)> {
     };
     let mut out = vec![];
     match owner.host() {
+        Owner::PROJECT => out.push((Home::Track, "Project".into())),
         Owner::Bus(id) => {
             let Some(b) = s.routing.bus(id) else {
                 return out;

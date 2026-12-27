@@ -683,3 +683,41 @@ fn windows_belong_to_the_instances_that_play() -> Result<()> {
     }
     Ok(())
 }
+/// A deactivated plug-in is not even started, adds no latency, and comes back
+/// with the state that it had.
+#[test]
+fn a_deactivated_plugin_does_not_run_and_keeps_its_state() -> Result<()> {
+    let _dir = setup();
+    let mut s = song(2, 20_000)?;
+    let plain = render(&s)?;
+    let seat = put(&mut s, track(0), &studio("late"))?;
+    set(&mut s, seat, 0, 700.);
+    let mut gain = crate::audio::sound::Module::new(crate::audio::sound::Kind::Gain);
+    gain.params[0] = -6.;
+    s.tracks[0].lane.sound.insert(None, gain)?;
+    let (whole, kept) = (render(&s)?, plugin(&s, seat).clone());
+    let crate::session::hosted::Spot::Module(id) = seat.spot else {
+        bail!("not among the devices");
+    };
+    let at = s.tracks[0].lane.sound.index_of(id).context("no device")?;
+    for all in [false, true] {
+        let off = |s: &mut Session, off: bool| match all {
+            true => s.tracks[0].lane.rest.track = off,
+            false => s.tracks[0].lane.sound.modules[at].off = off,
+        };
+        off(&mut s, true);
+        let delay = |s: &Session| crate::audio::Graph::new(s, 0, false).map(|g| g.delay());
+        assert_eq!(delay(&s)?, 0);
+        let (_play, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+        hear(&mut out, 4);
+        assert!(live::find(kept.uid()).is_none());
+        assert_eq!(render(&s)? == whole, !all, "it only comes later");
+        off(&mut s, false);
+        let back = plugin(&s, seat);
+        assert!(back.params() == kept.params());
+        assert_eq!(back.state().bytes()?, kept.state().bytes()?);
+        assert!(delay(&s)? >= 700 && render(&s)? == whole);
+    }
+    assert!(plain.len() == whole.len());
+    Ok(())
+}

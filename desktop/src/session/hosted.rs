@@ -19,6 +19,9 @@ pub const MAX_PLAYERS: usize = 8;
 pub struct Player {
     pub plugin: Plugin,
     pub on: bool,
+    /// Deactivated.
+    #[serde(default, skip_serializing_if = "sequence::is_false")]
+    pub off: bool,
 }
 /// A track that carries a further output of another track's instrument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -457,7 +460,11 @@ pub fn insert(
                     l.players.len() < MAX_PLAYERS,
                     "Up to {MAX_PLAYERS} note effects in front of an instrument"
                 );
-                l.players.push(Player { plugin, on: true });
+                l.players.push(Player {
+                    plugin,
+                    on: true,
+                    off: false,
+                });
                 return Ok(seat(Spot::Player(l.players.len() - 1)));
             }
             &mut l.sound

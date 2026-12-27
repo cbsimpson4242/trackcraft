@@ -129,7 +129,7 @@ impl Plan {
         );
         // Plug-ins ring on for as long as they ask and may.
         let rings = match to == s.end() {
-            true => super::hosted::longest(s, false),
+            true => super::hosted::longest(&s.awake(), false),
             false => 0,
         };
         let to = to + (RATE as u64 * opts.tail as u64).max(rings);
@@ -340,6 +340,7 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
     );
     let src = s.tracks.get(i).context("Select a track")?;
     let l = &src.lane;
+    ensure!(!l.rest.track, "Activate this track before it is bounced");
     ensure!(
         l.feed.is_none(),
         "This track carries another track's output. Export stems, or bounce the other track"

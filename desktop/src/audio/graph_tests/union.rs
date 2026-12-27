@@ -180,7 +180,63 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
             3,
         )?;
     }
+    // A cue, sides, parts that are deactivated, and a map that winds.
+    let mut rest = s.tracks.split_off(first);
+    desk(d, &mut s, false);
+    for t in &mut rest {
+        let l = &mut t.lane;
+        l.routing.cue = d.one(2);
+        l.routing.side = d.pick(&[None, Some(master::Side::A), Some(master::Side::B)]);
+        if let Some(q) = l.sequence.as_mut().filter(|_| d.one(3)) {
+            q.fx.0[0].off = true;
+        }
+        if let Some(p) = l.sequence.as_mut().and_then(|q| q.patch.as_mut()) {
+            if p.kind == instruments::Kind::Drums {
+                (0..instruments::PADS)
+                    .filter(|_| d.one(9))
+                    .for_each(|i| p.rest_pad(i, true));
+            }
+        }
+        let last = l
+            .sound
+            .modules
+            .iter_mut()
+            .rev()
+            .find(|m| m.hosted.is_none());
+        last.into_iter().for_each(|m| m.off = d.one(3));
+    }
+    s.tracks.extend(rest);
+    if n > 0 {
+        winds(d, &mut s)?;
+    }
     Ok(s)
+}
+/// Ramps and jumps of the tempo, and other meters on the way.
+fn winds(d: &mut Dice, s: &mut Session) -> Result<()> {
+    use session::tempo::{parts, Meter, Point};
+    let mut beat = 0.;
+    let points: Vec<_> = (0..5)
+        .map(|_| {
+            let at = parts(beat);
+            beat += 0.2 + f64::from(d.real());
+            Point {
+                at,
+                bpm: (70. + f64::from(d.real()) * 120.).into(),
+                ramp: !d.one(3),
+            }
+        })
+        .collect();
+    let meter = |at: f64, over, under| Meter {
+        at: parts(at),
+        over,
+        under,
+    };
+    s.retime(
+        &points,
+        &[meter(0., 3, 8), meter(1.5, 5, 16), meter(4., 4, 4)],
+    )?;
+    s.refit_audio()?;
+    s.check_whole()
 }
 fn mover(d: &mut Dice, s: &mut Session, owner: Owner, m: Modulator, n: usize) -> Result<()> {
     let outs = m.kind.outputs().len();
@@ -284,8 +340,14 @@ fn complete(songs: &[Session]) {
     let movers: HashSet<_> = songs.iter().flat_map(|s| moved(s).0).collect();
     let missing = Mover::ALL.iter().filter(|k| !movers.contains(k));
     assert_eq!(missing.map(|k| k.name()).collect::<Vec<_>>(), [""; 0]);
+    assert!(songs.iter().filter(|s| !s.one_tempo()).count() >= songs.len() - 1);
+    let mut chains = lanes().filter_map(|l| l.sequence.as_ref());
+    assert!(chains.any(|q| q.fx.0.iter().any(|d| d.off)));
     for s in songs {
         assert!(!s.tonal.is_default() && s.seats().len() >= 4);
+        let lanes = || s.tracks.iter().map(|t| &t.lane);
+        assert!(lanes().any(|l| l.routing.cue) && lanes().any(|l| l.routing.side.is_some()));
+        assert!(matches!(s.awake(), std::borrow::Cow::Owned(_)));
         let moves = |p: &automation::Param| {
             use automation::Param as P;
             matches!(p, P::Notes { .. } | P::NoteNode { .. })
@@ -340,7 +402,7 @@ fn heard_live(s: &Session, n: usize) -> Result<()> {
     let once = |threads: usize| -> Result<Option<Vec<f32>>> {
         pool::FORCED.set(threads);
         let begun = Instant::now();
-        let made = Playback::simulated(s, 0, false, RATE);
+        let made = Playback::simulated_mix(s, 0, false);
         pool::FORCED.set(0);
         let (mut p, mut out) = made?;
         // Live, a plug-in that starts or answers too late is played without. A

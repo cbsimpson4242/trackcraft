@@ -350,6 +350,7 @@ impl Studio {
     pub(super) fn control_play(&mut self) {
         if let Some(p) = &self.play {
             p.click(self.control.click);
+            self.listening_play(p);
             self.control.external.play(p.clock());
         }
     }

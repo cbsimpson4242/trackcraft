@@ -326,12 +326,23 @@ impl<'a> Export<'a> {
             }
             Node::Group(g) => (format!("Group {g}"), None, "audio", "submix"),
         };
+        // Folders say something about themselves through their bus.
+        let (off, comment) = match n {
+            Node::Track(i) => (s.tracks[i].lane.rest.track, &*s.tracks[i].lane.comment),
+            Node::Bus(i) | Node::Folder(_, Some(i)) => {
+                (s.routing.buses[i].off, &*s.routing.buses[i].comment)
+            }
+            _ => (false, ""),
+        };
         self.xml
             .start("Track")
             .attr("id", &track)
             .attr("name", &name)
             .attr("contentType", kind)
-            .attr("loaded", true);
+            .attr("loaded", !off);
+        if !comment.is_empty() {
+            self.xml.attr("comment", comment);
+        }
         if let Some(hue) = hue {
             self.xml.attr("color", color(hue));
         }
@@ -639,6 +650,16 @@ impl<'a> Export<'a> {
         state: serde_json::Value,
         out: &mut Vec<(Param, String)>,
     ) -> Result<()> {
+        let lane = match owner {
+            Owner::Track(i) => Some(&self.s.tracks[i].lane),
+            _ => None,
+        };
+        let loaded = lane.is_none_or(|l| match unit {
+            Unit::Instrument => !l.rest.instrument,
+            Unit::Modular => !l.rest.patch,
+            Unit::Insert(i) => !l.chain.get(i).is_some_and(|d| d.off),
+            _ => true,
+        });
         let id = self.id();
         self.xml
             .start("BuiltinDevice")
@@ -648,7 +669,7 @@ impl<'a> Export<'a> {
             .attr("deviceName", name)
             .attr("deviceRole", role)
             .attr("deviceVendor", rack::VENDOR)
-            .attr("loaded", true);
+            .attr("loaded", loaded);
         let params = rack::params(self.s, owner, unit);
         if !params.is_empty() {
             self.xml.start("Parameters");
@@ -741,7 +762,7 @@ impl<'a> Export<'a> {
                     "audioFX"
                 },
             )
-            .attr("loaded", true);
+            .attr("loaded", !self.s.tracks[i].lane.rest.plugin);
         self.xml.start("Parameters");
         for x in p.params() {
             let id = self.id();
@@ -850,8 +871,11 @@ impl<'a> Export<'a> {
                 self.xml
                     .start("Marker")
                     .number("time", self.clock.beat(f.frame as f64))
-                    .attr("name", &f.name)
-                    .end();
+                    .attr("name", &f.name);
+                if !f.comment.is_empty() {
+                    self.xml.attr("comment", &f.comment);
+                }
+                self.xml.end();
             }
             self.xml.end();
         }
@@ -1087,8 +1111,11 @@ impl<'a> Export<'a> {
             let hue = super::super::PALETTE[usize::from(cue.color - 1) % 12];
             self.xml.attr("color", color(hue));
         }
-        if c.silent {
+        if c.silent || c.off {
             self.xml.attr("enable", false);
+        }
+        if !c.comment.is_empty() {
+            self.xml.attr("comment", &c.comment);
         }
 
         // Levels and pitch, as expressions of the content.
@@ -1314,7 +1341,7 @@ impl<'a> Export<'a> {
         };
         let count = s.tracks.iter().map(filled).max().unwrap_or(0);
         let mut named = s.launcher.scenes.iter();
-        let named = named.rposition(|x| !x.name.is_empty() || x.color > 0);
+        let named = named.rposition(|x| *x != Default::default());
         let count = count.max(named.map_or(0, |i| i + 1));
         self.xml.start("Scenes");
         for i in 0..count {
@@ -1327,6 +1354,9 @@ impl<'a> Export<'a> {
             if scene.color > 0 {
                 let hue = super::super::PALETTE[usize::from(scene.color - 1) % 12];
                 self.xml.attr("color", color(hue));
+            }
+            if !scene.comment.is_empty() {
+                self.xml.attr("comment", &scene.comment);
             }
             let id = self.id();
             self.xml

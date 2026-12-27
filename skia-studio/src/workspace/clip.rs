@@ -323,7 +323,7 @@ fn wave(
     let limits = Wave::limits(c, map, t.source_frames());
     let split = a.h >= 84.;
     let half = if split { a.h / 2. } else { a.h };
-    let lit = !c.silent;
+    let lit = !c.silent && !c.off;
     let ink = if lit { mix(hue, LIFT, 0.12) } else { FAINT };
     let core = mix(ink, LIFT, 0.3);
     let still = mix(VOID, hue, 0.3);

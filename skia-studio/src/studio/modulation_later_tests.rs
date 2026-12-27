@@ -632,7 +632,11 @@ fn all_devices() -> Result<Session> {
     let l = &mut s.tracks[1].lane;
     for name in ["Harp", "Echoes"] {
         let plugin = hosted(name, true)?;
-        l.players.push(session::hosted::Player { plugin, on: true });
+        l.players.push(session::hosted::Player {
+            plugin,
+            on: true,
+            off: false,
+        });
     }
     let l = &mut s.tracks[2].lane;
     // Switched off, so that the track's own instrument still plays.

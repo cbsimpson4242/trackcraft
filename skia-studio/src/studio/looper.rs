@@ -191,6 +191,8 @@ impl Studio {
             self.live.take.is_none(),
             "Slots are being recorded. Finish them first"
         );
+        let mut tracks = slots.iter().map(|x| x.0);
+        tracks.try_for_each(|i| self.recordable(i))?;
         let s = &self.now.session;
         let input = |i: usize| {
             let t = &s.tracks[i];

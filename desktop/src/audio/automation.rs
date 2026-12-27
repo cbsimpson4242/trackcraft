@@ -22,7 +22,9 @@
 //! clips in the arrangement, whose curves `laid` puts in the same places.
 #![allow(dead_code)] // Classic plays curves but only edits the gain envelope.
 use super::{
-    instruments, modular,
+    instruments,
+    master::Master,
+    modular,
     modulation::{self, run::Sway},
     plugins, routing, sound, BLOCK,
 };
@@ -211,8 +213,8 @@ pub enum Owner {
     Clip(usize, usize),
 }
 impl Owner {
-    /// The project itself, whose knobs all tracks share. No bus is ever called
-    /// zero.
+    /// The project itself, under the number that no bus has: its tempo, the
+    /// crossfader and the cue, and the knobs that all tracks share.
     pub const PROJECT: Self = Self::Bus(0);
     /// Whose parameters are meant.
     pub fn host(self) -> Self {
@@ -354,8 +356,18 @@ pub enum Param {
     Global(u8),
     /// Tempo of the project. The points of its curve are those of the map.
     Tempo,
+    /// Controls of the whole mix: the crossfader, the level of the cue, and
+    /// how it shares an output with the mix.
+    Crossfade,
+    CueLevel,
+    CueMix,
 }
 impl Param {
+    /// Belongs to the project itself.
+    pub fn project(&self) -> bool {
+        use Param::{Crossfade, CueLevel, CueMix, Global, Tempo};
+        matches!(self, Global(_) | Tempo | Crossfade | CueLevel | CueMix)
+    }
     /// Belongs to the mixer strip, after a bounce's tap.
     pub fn strip(&self) -> bool {
         matches!(
@@ -393,6 +405,8 @@ enum Taper {
 enum Unit {
     Gain,
     Pan,
+    /// Between the sides of the crossfader.
+    Cross,
     Switch,
     /// In hundredths.
     Percent,
@@ -439,6 +453,7 @@ const fn range(min: f64, max: f64, taper: Taper, unit: Unit) -> Scale {
 const FADER: Scale = range(0., 2., Taper::Lin, Unit::Gain);
 const SIDES: Scale = range(-1., 1., Taper::Lin, Unit::Pan);
 const PART: Scale = range(0., 1., Taper::Lin, Unit::Percent);
+const CROSS: Scale = range(0., 1., Taper::Lin, Unit::Cross);
 const SWITCH: Scale = Scale::Own(Range {
     min: 0.,
     max: 1.,
@@ -513,6 +528,11 @@ impl Scale {
                 0 => "C".into(),
                 n if n < 0 => format!("{} L", -n),
                 n => format!("{n} R"),
+            },
+            Unit::Cross => match (v * 200. - 100.).round() as i32 {
+                0 => "Middle".into(),
+                n if n < 0 => format!("{} A", -n),
+                n => format!("{n} B"),
             },
             Unit::Switch => if v >= 0.5 { "On" } else { "Off" }.into(),
             Unit::Percent => format!("{:.0}%", v * 100.),
@@ -1023,11 +1043,16 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
     let l = match owner {
         Owner::Track(i) | Owner::Clip(i, _) => &s.tracks.get(i)?.lane,
         Owner::PROJECT => {
-            let Param::Global(k) = param else {
-                return (*param == Param::Tempo).then(song::info);
-            };
-            let known = (*k as usize) < modulation::kinds::KNOBS;
-            return known.then(|| of("Project", &s.globals.name(*k as usize), PART))?;
+            return match param {
+                Param::Tempo => Some(song::info()),
+                Param::Crossfade => of("Master", "Crossfader", CROSS),
+                Param::CueLevel => of("Master", "Cue level", FADER),
+                Param::CueMix => of("Master", "Cue mix", PART),
+                Param::Global(k) if (*k as usize) < modulation::kinds::KNOBS => {
+                    of("Project", &s.globals.name(*k as usize), PART)
+                }
+                _ => None,
+            }
         }
         Owner::Bus(id) => {
             let b = s.routing.bus(id)?;
@@ -1182,6 +1207,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
             of("Voices", name, scale)
         }
         Param::Modulator { .. } | Param::Route { .. } | Param::Global(_) => None,
+        Param::Crossfade | Param::CueLevel | Param::CueMix => None,
     }
 }
 
@@ -1258,6 +1284,7 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
     match owner {
         Owner::PROJECT => {
             out.push(Param::Tempo);
+            out.extend(Master::PARAMS);
             out.extend((0..modulation::kinds::KNOBS as u8).map(Param::Global));
         }
         Owner::Bus(id) => {
@@ -1403,10 +1430,10 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
         Some(s.level as f64)
     };
     let plain = match owner {
-        Owner::PROJECT => {
-            let Param::Global(k) = param else { return None };
-            s.globals.value(*k as usize) as f64
-        }
+        Owner::PROJECT => match param {
+            Param::Global(k) => s.globals.value(*k as usize) as f64,
+            param => s.routing.master.value(param)? as f64,
+        },
         Owner::Bus(id) => {
             let b = s.routing.bus(id)?;
             match param {
@@ -1490,6 +1517,7 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                 Param::Voice(_) => 0.,
                 Param::Modulator { .. } | Param::Route { .. } => return None,
                 Param::Global(_) | Param::Tempo => return None,
+                Param::Crossfade | Param::CueLevel | Param::CueMix => return None,
             }
         }
     };
@@ -1594,10 +1622,19 @@ fn bus_slot<'a>(b: &'a mut routing::Bus, param: &Param) -> Option<Slot<'a>> {
         _ => return None,
     })
 }
+fn master_slot<'a>(m: &'a mut Master, param: &Param) -> Option<Slot<'a>> {
+    match param {
+        Param::Modulator { .. } | Param::Route { .. } => {
+            modulation::value_mut(&mut m.modulation, param).map(Slot::Single)
+        }
+        param => m.value_mut(param).map(Slot::Single),
+    }
+}
 fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
     Some(match param {
         Param::Gain | Param::Pan | Param::Voice(_) => return None,
         Param::Global(_) | Param::Tempo => return None,
+        Param::Crossfade | Param::CueLevel | Param::CueMix => return None,
         Param::Modulator { .. } | Param::Route { .. } => {
             return modulation::value_mut(&mut l.modulation, param).map(Slot::Single);
         }
@@ -1692,8 +1729,10 @@ fn controls(l: &Lane) -> &[(u8, u8)] {
         _ => &[],
     }
 }
-fn global_slot<'a>(s: &'a mut Session, param: &Param) -> Option<Slot<'a>> {
-    let Param::Global(k) = param else { return None };
+fn project_slot<'a>(s: &'a mut Session, param: &Param) -> Option<Slot<'a>> {
+    let Param::Global(k) = param else {
+        return master_slot(&mut s.routing.master, param);
+    };
     let knob = s.globals.knob_mut(*k as usize)?;
     Some(Slot::Single(&mut knob.value))
 }
@@ -1733,7 +1772,7 @@ pub fn write(s: &mut Session, owner: Owner, param: &Param, norm: f32) -> Result<
     settle(s, owner, param);
     let slot = match owner {
         Owner::Track(i) | Owner::Clip(i, _) => lane_slot(&mut s.tracks[i].lane, param),
-        Owner::PROJECT => global_slot(s, param),
+        Owner::PROJECT => project_slot(s, param),
         Owner::Bus(id) => {
             let at = s.routing.index(id).context("Choose a bus")?;
             bus_slot(&mut s.routing.buses[at], param)
@@ -1760,6 +1799,12 @@ pub fn restore(s: &mut Session, from: &Session, owner: Owner, param: &Param) {
                 if let Some(knob) = s.globals.knob_mut(*k as usize) {
                     knob.value = value;
                 }
+                return;
+            }
+            let mut old = from.routing.master.clone();
+            let to = master_slot(&mut s.routing.master, param);
+            if let (Some(a), Some(b)) = (to, master_slot(&mut old, param)) {
+                a.copy(b);
             }
         }
         Owner::Bus(id) => {
@@ -1795,22 +1840,49 @@ pub fn device_param(l: &Lane, at: usize, knob: Knob) -> Option<Param> {
 
 // ------------------------------------------------------------------ storage
 
+/// Curves of one owner. Those of the project are kept in two places.
+#[derive(Clone, Copy)]
+pub struct Curves<'a>(&'a [Curve], &'a [Curve]);
+impl<'a> Curves<'a> {
+    pub fn iter(self) -> impl Iterator<Item = &'a Curve> {
+        self.0.iter().chain(self.1)
+    }
+    pub fn len(self) -> usize {
+        self.0.len() + self.1.len()
+    }
+}
+impl std::ops::Index<usize> for Curves<'_> {
+    type Output = Curve;
+    fn index(&self, i: usize) -> &Curve {
+        let own = self.0.len();
+        self.0.get(i).unwrap_or_else(|| &self.1[i - own])
+    }
+}
 /// Curves stored with a track or bus, without the two older envelopes.
-pub fn curves(s: &Session, owner: Owner) -> &[Curve] {
-    match owner {
+pub fn curves(s: &Session, owner: Owner) -> Curves<'_> {
+    let list: &[Curve] = match owner {
         Owner::Track(i) => s.tracks.get(i).map_or(&[], |t| &t.lane.curves),
-        Owner::PROJECT => &s.globals.curves,
+        Owner::PROJECT => return Curves(&s.routing.master.curves, &s.globals.curves),
         Owner::Bus(id) => s.routing.bus(id).map_or(&[], |b| &b.curves),
         Owner::Clip(i, j) => {
             let clip = s.tracks.get(i).and_then(|t| t.lane.clips.get(j));
             clip.map_or(&[], |c| &c.curves)
         }
-    }
+    };
+    Curves(list, &[])
 }
-fn curves_mut(s: &mut Session, owner: Owner) -> Option<&mut Vec<Curve>> {
+/// The list that has the curve of a parameter, or would get it.
+pub(crate) fn curves_mut<'a>(
+    s: &'a mut Session,
+    owner: Owner,
+    param: &Param,
+) -> Option<&'a mut Vec<Curve>> {
     match owner {
         Owner::Track(i) => s.tracks.get_mut(i).map(|t| &mut t.lane.curves),
-        Owner::PROJECT => Some(&mut s.globals.curves),
+        Owner::PROJECT => Some(match param {
+            Param::Global(_) => &mut s.globals.curves,
+            _ => &mut s.routing.master.curves,
+        }),
         Owner::Bus(id) => {
             let at = s.routing.index(id)?;
             Some(&mut s.routing.buses[at].curves)
@@ -2036,7 +2108,7 @@ pub fn store(s: &mut Session, owner: Owner, param: &Param, mut points: Vec<Point
     }
     settle(s, owner, param);
     let label = info(s, owner, param).map(|i| i.label());
-    let list = curves_mut(s, owner).context("Choose a track or bus")?;
+    let list = curves_mut(s, owner, param).context("Choose a track or bus")?;
     match list.iter_mut().find(|c| c.param == *param) {
         Some(c) => {
             c.points = points;
@@ -2121,7 +2193,7 @@ pub fn remove(s: &mut Session, owner: Owner, param: &Param) {
         let _ = song::store(s, &[]);
         return;
     }
-    if let Some(list) = curves_mut(s, owner) {
+    if let Some(list) = curves_mut(s, owner, param) {
         list.retain(|c| c.param != *param);
     }
     if let (Owner::Track(i), true) = (owner, param.envelope()) {

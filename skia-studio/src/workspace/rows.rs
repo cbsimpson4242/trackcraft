@@ -356,6 +356,9 @@ pub(super) fn flags(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
         d.rect(x, y + 1., w, FLAGS - 3., 2., face);
         d.rect(x, y + 1., 2., FLAGS - 1., 0., mix(face, LIFT, 0.4));
         d.text(x + 6., y + 7., 10., &label, ink_on(face));
+        comment::corner(d, &f.comment, x + w, y + 1., ink_on(face));
+        let ahead = (end - x - w - 14.).min(220.);
+        comment::beside(d, &f.comment, x + w + 6., y + 7., ahead, MID);
         let l = x.max(axis.x);
         d.hit(a, l, y, x + w - l, FLAGS - 1.);
     }
@@ -560,14 +563,22 @@ fn head(
         (y + (h - 1.) / 2., 0.)
     };
     let room = w - 103.;
-    let ink = if audible(v, t) { TEXT } else { DIM };
-    if on {
-        let name = fit_bold(d, &t.lane.name, 12., room);
+    let off = t.lane.rest.track;
+    let ink = if audible(v, t) && !off { TEXT } else { DIM };
+    let name = if on { fit_bold } else { fit }(d, &t.lane.name, 12., room);
+    let long = if on {
         d.bold(x + 14., p, 12., &name, ink);
+        d.measure_bold(&name, 12.)
     } else {
-        let name = fit(d, &t.lane.name, 12., room);
         d.text(x + 14., p, 12., &name, ink);
+        d.measure(&name, 12.)
+    };
+    if off {
+        struck(d, x + 14., p, long);
     }
+    let left = room - long - 10.;
+    comment::beside(d, &t.lane.comment, x + 24. + long, p, left, DIM);
+    comment::corner(d, &t.lane.comment, x0 + HEAD, y, MID);
     let right = x0 + HEAD;
     let kh = 18f32.min(h - 5.);
     takes::arm(d, v, i, right - 81., p - kh / 2., 22., kh);
@@ -654,7 +665,17 @@ fn folder(
         );
     }
     let name = fit_bold(d, &f.name, 12., w - 90.);
-    d.bold(x + 26., p, 12., &name, TEXT);
+    let bus = v.session.routing.bus(f.bus);
+    let off = bus.is_some_and(|b| b.off);
+    d.bold(x + 26., p, 12., &name, if off { DIM } else { TEXT });
+    let long = d.measure_bold(&name, 12.);
+    if off {
+        struck(d, x + 26., p, long);
+    }
+    if let Some(b) = bus {
+        comment::beside(d, &b.comment, x + 36. + long, p, w - 100. - long, DIM);
+        comment::corner(d, &b.comment, x0 + HEAD, y, MID);
+    }
     let right = x0 + HEAD;
     // Strips of the mixer follow the rows, so its controls serve here too.
     let strip = v.mixer.strips.get(r).filter(|s| s.sounds());
@@ -662,7 +683,13 @@ fn folder(
         let kh = 18f32.min(h - 5.);
         for (a, bx, label, lit, accent) in [
             (strips::Part::Mute(r as u16), 56., "M", s.mute, RED),
-            (strips::Part::Solo(r as u16), 31., "S", s.solo, AMBER),
+            (
+                strips::Part::Solo(r as u16),
+                31.,
+                "S",
+                v.studio.solo_lit(s.solo, s.cue),
+                AMBER,
+            ),
         ] {
             let a = Action::Strip(a);
             key(d, right - bx, p - kh / 2., 22., kh, lit, accent, heat(v, a));
@@ -696,6 +723,11 @@ fn folder(
         let text = fit(d, &text, 10., w - 36.);
         d.text(x + 26., q, 10., &text, MID);
     }
+}
+/// The line through the name of something that is deactivated.
+pub(super) fn struck(d: &mut Draw<'_>, x: f32, cy: f32, w: f32) {
+    let ((x, y, w, _), (_, uy)) = (d.snap(x - 2., cy, w + 4., 1.), d.unit());
+    d.rect(x, y, w, uy, 0., MID);
 }
 /// Everything in a folder at a glance: a thin line for every track.
 fn summary(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, k: usize, y: f32, h: f32) {

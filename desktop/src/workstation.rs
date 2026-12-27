@@ -148,6 +148,7 @@ fn run() -> Result<()> {
         path.is_none(),
     );
     app.load_engine(keys.as_ref().map(|p| p.with_file_name("engine.json")));
+    app.load_listening(keys.as_ref().map(|p| p.with_file_name("listening.json")));
     app.open_journal(keys.as_ref().map(|p| p.with_file_name("running")));
     app.load_keys(keys);
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
@@ -289,6 +290,11 @@ fn run() -> Result<()> {
                 } => {
                     // As it was with this key, not as it is by now.
                     let held = Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::RALTMOD;
+                    if app.commenting() {
+                        // A paste may be about words from another program.
+                        let there = video.clipboard().clipboard_text();
+                        app.borrow_text(there.unwrap_or_default());
+                    }
                     match keycode {
                         _ if app.piano_key(scancode, true, repeat, m.intersects(held)) => Ok(()),
                         Some(key) => app.key(Chord::of(key, m), repeat),
@@ -322,6 +328,10 @@ fn run() -> Result<()> {
                 }
                 Event::MouseWheel { y, .. } if app.overlay() => {
                     app.overlay_wheel(y as f32);
+                    Ok(())
+                }
+                Event::MouseWheel { y, .. } if app.commenting() => {
+                    app.comment_wheel(y as f32);
                     Ok(())
                 }
                 Event::MouseWheel {
@@ -372,6 +382,10 @@ fn run() -> Result<()> {
                 _ => Ok(()),
             };
             report(&mut app, r)
+        }
+        if let Some(text) = app.lent() {
+            // Without a clipboard the words stay in this program.
+            let _ = video.clipboard().set_clipboard_text(&text);
         }
         if app.finished() {
             break;

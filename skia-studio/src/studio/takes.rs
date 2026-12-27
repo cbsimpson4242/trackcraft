@@ -483,6 +483,9 @@ impl Studio {
             t.choose(0, t.len, Some(k))?;
             Ok(vec![(0, t.len)])
         })?;
+        // It is for whoever listens, and not for the mix.
+        let lane = &mut s.tracks[i].lane;
+        (lane.routing.cue, lane.mute) = (true, true);
         Ok(Some(s))
     }
 

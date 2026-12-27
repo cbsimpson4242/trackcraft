@@ -135,7 +135,7 @@ fn a_curve_sounds_the_same_live_and_exported() -> Result<()> {
         let file: Vec<f32> = file.samples::<f32>().collect::<Result<_, _>>()?;
         for threads in [1, 3] {
             pool::FORCED.set(threads);
-            let (mut p, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+            let (mut p, mut out) = Playback::simulated_mix(&s, 0, false)?;
             let mut live: Vec<f32> = vec![];
             while live.len() < file.len() {
                 out.waits(500);

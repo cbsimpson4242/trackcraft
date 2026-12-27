@@ -96,14 +96,37 @@ impl Steer {
         if !self.on {
             // The filter looks a little ahead.
             if to != 0. && rx.slots() > TAPS {
-                self.on = true;
-                self.need = HALF + 1;
+                self.begin();
             } else {
                 let frame = rx.pop().ok()?;
                 self.store(frame);
                 return Some((frame, 1));
             }
         }
+        self.go(to, rx)
+    }
+    fn begin(&mut self) {
+        self.on = true;
+        self.need = HALF + 1;
+    }
+    /// The next frame of another signal that has to stay in step with one that
+    /// `lead` has just gone on with, at the same speed.
+    pub fn along(
+        &mut self,
+        lead: &Self,
+        to: f64,
+        rx: &mut Consumer<Frame>,
+    ) -> Option<(Frame, usize)> {
+        match (self.on, lead.on) {
+            (false, false) => self.next(0., rx),
+            (false, true) => {
+                self.begin();
+                self.go(to, rx)
+            }
+            _ => self.go(to, rx),
+        }
+    }
+    fn go(&mut self, to: f64, rx: &mut Consumer<Frame>) -> Option<(Frame, usize)> {
         while self.need > 0 {
             let frame = match rx.pop() {
                 Ok(frame) => frame,
@@ -163,6 +186,35 @@ mod tests {
         assert_eq!(out.len(), input.len());
         let apart = out.iter().zip(&input).map(|(a, b)| (a[0] - b[0]).abs());
         assert!(apart.fold(0., f32::max) < 1e-5);
+    }
+
+    #[test]
+    fn a_second_signal_stays_in_step() {
+        let input = tone(9_000, 997.);
+        let queue = || rtrb::RingBuffer::<Frame>::new(input.len());
+        let ((mut a, mut mix), (mut b, mut cue)) = (queue(), queue());
+        let (mut lead, mut second) = (Steer::new(), Steer::new());
+        let (mut sent, mut out) = (0, 0);
+        while out < 8_000 {
+            // The cue is ahead of the mix by a few frames at times.
+            while sent < input.len() && mix.slots() < 40 {
+                b.push(input[sent]).unwrap();
+                a.push(input[sent]).unwrap();
+                sent += 1;
+            }
+            if sent < input.len() && sent.is_multiple_of(7) {
+                b.push(input[sent]).unwrap();
+                let one = lead.next(0.002, &mut mix).unwrap();
+                assert_eq!(second.along(&lead, 0.002, &mut cue), Some(one));
+                a.push(input[sent]).unwrap();
+                (sent, out) = (sent + 1, out + 1);
+            }
+            let speed = if out < 500 { 0. } else { 0.002 };
+            let one = lead.next(speed, &mut mix).unwrap();
+            assert_eq!(second.along(&lead, speed, &mut cue), Some(one));
+            out += 1;
+        }
+        assert!(lead.on && second.on);
     }
 
     #[test]

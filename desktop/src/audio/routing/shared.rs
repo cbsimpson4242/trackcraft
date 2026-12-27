@@ -7,7 +7,7 @@
 //! a node only leaves what it gives, and a bus adds up its inputs once all of
 //! them are there, in just the order in which `run` would have come by.
 use super::{Costs, Desk, Node, Out, Router, Spans, BLOCK, MAX_GAIN};
-use crate::audio::pool::Lent;
+use crate::audio::{master, pool::Lent};
 use std::time::Instant;
 
 /// Where a bus finds one of its inputs.
@@ -17,6 +17,8 @@ enum Way {
     /// The signal of the node ahead of its fader, or behind it.
     Pre,
     Post,
+    /// Behind the crossfader.
+    Faded,
     /// A signal of its own, which had to wait or whose level moves.
     Own,
 }
@@ -87,6 +89,7 @@ impl Router {
     pub fn stage<'a>(
         &'a mut self,
         ways: &'a mut Ways,
+        master: &'a master::Desk,
         spans: Spans<'a>,
         frames: usize,
         costs: Option<&'a Costs>,
@@ -97,6 +100,7 @@ impl Router {
             first: &ways.first,
             takes: &ways.takes,
             silence: &self.silence,
+            master,
             spans,
             frames,
             costs,
@@ -112,6 +116,7 @@ pub(in crate::audio) struct Stage<'a> {
     first: &'a [usize],
     takes: &'a [Vec<(usize, usize)>],
     silence: &'a [f32],
+    master: &'a master::Desk,
     spans: Spans<'a>,
     frames: usize,
     costs: Option<&'a Costs>,
@@ -162,6 +167,7 @@ impl Stage<'_> {
                     Way::Closed => continue,
                     Way::Pre => &(&(*from).pre)[..len],
                     Way::Post => &(&(*from).post)[..len],
+                    Way::Faded => &(&(*from).faded)[..len],
                     Way::Own => &gift.own[..len],
                 };
                 for (y, x) in sum.iter_mut().zip(heard) {
@@ -190,7 +196,7 @@ impl Stage<'_> {
                 &(&(*k).post)[..]
             }
         });
-        n.play(key, self.spans, self.frames, &mut desk);
+        n.play(key, self.spans, self.frames, &mut desk, self.master);
         for s in 0..=n.links.sends.len() {
             self.give(n, s, &mut *self.gifts.at(self.first[i] + s));
         }
@@ -211,7 +217,10 @@ impl Stage<'_> {
         }
         let Some(s) = s.checked_sub(1) else {
             if n.open && matches!(n.links.out, Out::Node(_)) {
-                gift.way = Way::Post;
+                gift.way = match n.side {
+                    Some(_) => Way::Faded,
+                    None => Way::Post,
+                };
             }
             return;
         };

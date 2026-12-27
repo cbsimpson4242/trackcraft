@@ -8,10 +8,14 @@
 //! while the track is muted, so nothing depends on what can be heard.
 use super::{notes::Next, *};
 use session::{
+    follow,
     launcher::{boundary, settle, After, Edge, Lap, Mode, Motion, Quantum, Round, BLEND},
     Clip, Section,
 };
 use std::collections::VecDeque;
+
+/// Waits that a changed setting is followed through at most.
+const PASSED: usize = 1024;
 
 /// One transition of one track. Without a slot the track stops when `stop` is
 /// set, and otherwise returns to the arrangement.
@@ -230,6 +234,9 @@ struct Voice {
     joined: bool,
     /// When its next action comes, if it has one.
     due: Option<u64>,
+    /// How often one has come and let it go on, and when it last did.
+    passed: u64,
+    since: u64,
 }
 impl Voice {
     fn turn(&self) -> (u64, u64, u32) {
@@ -341,6 +348,14 @@ impl Deck {
     /// as one, since the bars start over there.
     pub fn boundary(&self, after: u64, q: Quantum) -> u64 {
         after_lap(&self.sections, self.lap, after, q)
+    }
+    /// The performance frame so many bars and beats after another.
+    pub fn after(&self, at: u64, bars: u16, beats: u8) -> u64 {
+        follow::after(&self.sections, self.lap, at, bars, beats)
+    }
+    /// Whether something waits for this frame or a later one.
+    pub fn claimed(&self, frame: u64) -> bool {
+        self.pending.back().is_some_and(|e| e.frame >= frame)
     }
     pub fn launched(&self) -> bool {
         !matches!(self.state, State::Arrangement)
@@ -550,6 +565,8 @@ impl Deck {
                     cycle: e.cycle,
                     joined: e.joins,
                     due: None,
+                    passed: 0,
+                    since: e.frame,
                     clip,
                 };
                 v.due = self.due(&v);
@@ -566,25 +583,48 @@ impl Deck {
         if cue.next.is_none() && self.follow == 0 {
             return None;
         }
-        let due = v.at + v.motion.plays(v.from, cue.plays as u64);
-        let at = self.timeline(due);
-        Some((due - at) + settle(&self.sections, at)).map(|d| d.max(v.at + 1))
+        let due = if cue.timed() {
+            self.after(v.since, cue.bars, cue.beats)
+        } else {
+            let due = v.at + v.motion.plays(v.from, cue.plays as u64 * (v.passed + 1));
+            let at = self.timeline(due);
+            (due - at) + settle(&self.sections, at)
+        };
+        Some(self.on_grid(cue, due.max(v.since + 1)))
     }
-    fn due_after(&self, v: &Voice, at: u64) -> Option<u64> {
+    /// The launch point at or after `due`, for a next action that keeps to it.
+    fn on_grid(&self, cue: &session::launcher::Cue, due: u64) -> u64 {
+        match cue.quantum.unwrap_or(self.quantum) {
+            Quantum::Off => due,
+            _ if cue.next.is_none() || !cue.grid => due,
+            q => self.boundary(due - 1, q),
+        }
+    }
+    fn due_after(&self, v: &mut Voice, at: u64) -> Option<u64> {
+        (v.passed, v.since) = (0, v.at);
         let due = self.due(v)?;
         if due > at {
             return Some(due);
         }
+        if v.clip.cue().timed() {
+            // Counted on from the last one that would have come.
+            let mut last = due;
+            for _ in 0..PASSED {
+                v.since = last;
+                match self.due(v)? {
+                    due if due > at => return Some(due),
+                    due => last = due,
+                }
+            }
+            v.since = at;
+            return self.due(v);
+        }
         let round = v.motion.round(v.from, at - v.at);
-        Some(v.at + v.motion.plays(v.from, round)).filter(|d| *d > at)
+        let due = v.at + v.motion.plays(v.from, round);
+        Some(self.on_grid(v.clip.cue(), due)).filter(|d| *d > at)
     }
     fn random(&mut self, n: usize) -> usize {
-        // SplitMix64: any seed will do, and tests can repeat it.
-        self.seed = self.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut x = self.seed;
-        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        ((x ^ (x >> 31)) % n as u64) as usize
+        draw(&mut self.seed, n)
     }
     /// Resolve the next action of the clip that has played long enough. None
     /// lets it go on.
@@ -593,7 +633,19 @@ impl Deck {
             return None;
         };
         let j = v.slot;
-        let Some(next) = v.clip.cue().next else {
+        let (first, second, chance) = {
+            let cue = v.clip.cue();
+            (cue.next, cue.second, cue.chance)
+        };
+        // Drawn only where there is a choice, as every number is used up.
+        let next = match first {
+            Some(_) if chance < 100 && self.random(100) >= chance as usize => {
+                // None of the two happens: it goes on for another while.
+                Some(second?)
+            }
+            next => next,
+        };
+        let Some(next) = next else {
             // The older track setting: the next filled slot, then return.
             let later = (j + 1)..self.bank.len();
             let slot = (self.follow == 2)
@@ -608,6 +660,7 @@ impl Deck {
         let slot = match next {
             After::Stop => return Some((None, true)),
             After::Return => return Some((None, false)),
+            After::Again => j,
             After::Next => (j < hi).then_some(j + 1)?,
             After::Previous => (j > lo).then(|| j - 1)?,
             After::First => lo,
@@ -662,9 +715,7 @@ impl Deck {
                         turned = true;
                     }
                     None => {
-                        if let State::Playing(v) = &mut self.state {
-                            v.due = None;
-                        }
+                        self.wait_on(at);
                     }
                 }
             }
@@ -680,6 +731,19 @@ impl Deck {
             self.time = self.time.max(until);
             return until.max(at + 1).min(limit);
         }
+    }
+    /// Nothing came of a next action. Where that was up to chance, or the
+    /// action itself may turn out otherwise, there is another one later.
+    fn wait_on(&mut self, at: u64) {
+        let State::Playing(v) = &self.state else {
+            return;
+        };
+        let mut v = v.clone();
+        v.passed += 1;
+        v.since = at;
+        let again = v.clip.cue().chance < 100;
+        v.due = again.then(|| self.due(&v)).flatten().filter(|d| *d > at);
+        self.state = State::Playing(v);
     }
     /// What the notes go on with after a transition at `at`.
     fn following(&self, at: u64) -> Next<'_> {
@@ -872,12 +936,14 @@ impl Deck {
             if old.is_some() && !same {
                 self.begin_tail(at, old, true);
             }
+            let same = v.clip.cue() == clip.cue() && v.passed > 0;
             v.motion = motion;
             v.clip = clip;
-            if !moved {
+            let waits = same && v.due.is_some_and(|d| d > at);
+            if !moved && !waits {
                 // Changed next actions count from the launch, and one whose
                 // time has passed comes with the end of this round.
-                v.due = self.due_after(&v, at);
+                v.due = self.due_after(&mut v, at);
             }
             self.state = State::Playing(v);
             return;
@@ -892,6 +958,15 @@ impl Deck {
         self.pending.push_front(e);
         self.spare = old;
     }
+}
+/// The next number below `n`.
+pub(super) fn draw(seed: &mut u64, n: usize) -> usize {
+    // SplitMix64: any seed will do, and tests can repeat it.
+    *seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut x = *seed;
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((x ^ (x >> 31)) % n as u64) as usize
 }
 /// See `Deck::boundary`.
 pub(super) fn after_lap(map: &[Section], lap: Option<Lap>, after: u64, q: Quantum) -> u64 {
