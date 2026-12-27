@@ -209,6 +209,9 @@ fn connectors_have_names_and_widths_for_each_device() -> Result<()> {
     let choices = a.output_ports(Output::Master);
     assert!(choices.contains(&Output::Port(Jack::Pair(2))));
     assert_eq!(choices.len(), 4);
+    // Without a name it is called by its numbers, once.
+    assert_eq!(a.output_name(Output::Port(Jack::Pair(2))), "Phones");
+    assert_eq!(a.output_name(Output::Port(Jack::Pair(4))), "Out 5-6");
     let pairs = a.input_pairs(6);
     assert_eq!(pairs, [Input::Pair(2), Input::Pair(4)]);
 

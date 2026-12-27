@@ -735,7 +735,7 @@ impl Studio {
         match o {
             Output::Master => "Master".into(),
             Output::Off => "Sends only".into(),
-            Output::Port(jack) => format!("Out {}", self.jack_name(false, jack)),
+            Output::Port(jack) => self.jack_name(false, jack),
             Output::Bus(id) => {
                 let b = self.now.session.routing.bus(id);
                 b.map_or("Master".into(), |b| b.name.clone())
