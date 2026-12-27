@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The launcher as it is used: keys, pointer, takes and overdubs against a
 //! simulated device whose time the tests set themselves.
-use super::launch::{Key, Now, Part};
+use super::launch::{Key, Knob, Now, Part};
 use super::*;
 use crate::session::{Beat, LiveMidi, MidiInput};
 use audio::simulated::{Mouth, Output};
@@ -1727,5 +1727,44 @@ fn a_print_has_what_followed_the_launch() -> Result<()> {
     assert!(heard.len() > 10, "{heard:?}");
     assert!(heard.iter().any(|x| *x != heard[0]));
     assert_eq!(clips, &two.tracks[0].lane.clips);
+    Ok(())
+}
+
+/// Along a ramp the clip of the arrangement is bent, and the settings of the
+/// slot it stands in for are those of what is launched.
+#[test]
+fn settings_of_a_slot_are_as_long_as_what_it_plays() -> Result<()> {
+    use session::tempo::{Meter, Point, QUARTER};
+    let mut app = studio()?;
+    let s = &mut app.now.session;
+    s.tracks[2].lane.slots = None;
+    let point = |beats: u64, bpm: u32, ramp| Point {
+        at: beats * QUARTER,
+        bpm: bpm.into(),
+        ramp,
+    };
+    let meter = Meter {
+        at: 0,
+        over: 4,
+        under: 4,
+    };
+    s.retime(&[point(0, 120, true), point(6, 180, false)], &[meter])?;
+    let lane = &s.tracks[2].lane;
+    assert!(lane.slots.is_none() && lane.clips[0].len < 192_000);
+    (app.now.track, app.live.slot) = (2, 0);
+    let value = |a: &Studio, label: &str| {
+        let chips = a.grid_chips();
+        let chip = chips.into_iter().find(|c| c.label == label);
+        chip.unwrap().value
+    };
+    assert_eq!(value(&app, "Length"), "2 bars");
+    assert_eq!(value(&app, "Loop for"), "2 bars");
+    // Steps go from there as well, and the arrangement stays as it is.
+    let clips = app.now.session.tracks[2].lane.clips.clone();
+    app.grid_knob(Knob::LoopFor, -1)?;
+    assert_eq!(value(&app, "Loop for"), "31/16");
+    app.grid_knob(Knob::Length, -1)?;
+    assert_eq!(value(&app, "Length"), "31/16");
+    assert_eq!(app.now.session.tracks[2].lane.clips, clips);
     Ok(())
 }

@@ -1065,7 +1065,7 @@ impl Studio {
             }
         };
         let named = |n: &str| if n.is_empty() { "-".into() } else { n.into() };
-        let clip = s.tracks.get(i).and_then(|t| t.lane.slot(j));
+        let clip = s.tracks.get(i).and_then(|t| t.lane.launched(j));
         // One for the whole project. It stands with whatever draws by it.
         let seed = s.launcher.seed;
         if live.head {
@@ -1193,7 +1193,7 @@ impl Studio {
         }
         let s = &self.now.session;
         let lane = s.tracks.get(i).map(|t| &t.lane);
-        let clip = lane.and_then(|l| l.slot(j)).cloned();
+        let clip = lane.and_then(|l| l.launched(j)).map(|c| c.into_owned());
         let at = s.section(clip.as_ref().map_or(0, |c| c.start));
         let steps = if coarse {
             d * (4. * at.measure()) as i32
