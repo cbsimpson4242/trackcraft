@@ -28,7 +28,7 @@ const PATIENCE: u32 = if cfg!(test) { 1000 } else { 20 };
 const HANG: Duration = Duration::from_secs(2);
 /// How long playback waits at its start for plugins that are still loading.
 /// The others join in once they are ready.
-const WAIT: Duration = Duration::from_secs(5);
+pub const WAIT: Duration = Duration::from_secs(5);
 /// Texts of values kept for one instance.
 const TEXTS: usize = 8192;
 

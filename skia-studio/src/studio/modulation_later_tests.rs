@@ -613,7 +613,11 @@ fn all_devices() -> Result<Session> {
             max: 10.,
             steps: id % 3,
             // One with steps stands on one of them.
-            value: if id % 3 > 0 { 10. } else { 1. + id as f64 },
+            value: if id.is_multiple_of(3) {
+                1. + id as f64
+            } else {
+                10.
+            },
             ..Default::default()
         };
         audio::plugins::Plugin::received(

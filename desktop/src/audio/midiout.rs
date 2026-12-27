@@ -93,6 +93,10 @@ impl Tap {
     pub fn visit(&mut self, f: Visit) {
         self.dials.iter_mut().for_each(|d| f(&mut d.line));
     }
+    #[cfg(test)]
+    pub fn empty(&mut self) {
+        self.out.clear();
+    }
     fn push(&mut self, frame: u64, what: What) {
         if self.out.len() < MOST {
             self.out.push(Pulse {

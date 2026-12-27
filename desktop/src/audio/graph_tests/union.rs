@@ -69,6 +69,17 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
     for b in &mut s.routing.buses {
         b.solo = false;
     }
+    // What a curve names is stored first, as the pages do.
+    for i in 0..s.tracks.len() {
+        let mut curves = std::mem::take(&mut s.tracks[i].lane.curves);
+        // The song had other note effects at first. Formats leave out curves for
+        // what is gone, with a warning.
+        curves.retain(|c| automation::info(&s, Owner::Track(i), &c.param).is_some());
+        for c in &curves {
+            automation::settle(&mut s, Owner::Track(i), &c.param);
+        }
+        s.tracks[i].lane.curves = curves;
+    }
     let first = s.tracks.len();
     let guide = routing::track_key(&mut s, 0)?;
     for k in 0..MORE {
@@ -150,7 +161,6 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         let owner = Owner::Track(first + k);
         let mut some = curves(d, &s, owner, 9);
         some.retain(|c| modulation::refusal(&s, owner, &c.param).is_none());
-        // What a curve names is stored first, as the pages do.
         for c in &some {
             automation::settle(&mut s, owner, &c.param);
         }
@@ -300,19 +310,67 @@ fn everything_together_is_the_same_on_any_number_of_threads() -> Result<()> {
     Ok(())
 }
 
+/// The song without what moves the one parameter of the plug-in "late", which is
+/// its latency. A plug-in starts again for a new one, and live it does so when it
+/// gets to it. Exports wait for it, and are compared with all of it.
+fn at_one_latency(s: &Session) -> Session {
+    let mut s = s.clone();
+    for t in &mut s.tracks {
+        let l = &mut t.lane;
+        let late = l.sound.modules.iter().filter(|m| {
+            let own = m.hosted.as_ref().map_or(0, |p| p.latency());
+            own > 0
+        });
+        let late: Vec<u16> = late.map(|m| m.id).collect();
+        let other = |p: &automation::Param| match p {
+            automation::Param::Hosted { module, .. } => !late.contains(module),
+            _ => true,
+        };
+        l.curves.retain(|c| other(&c.param));
+        for m in &mut l.modulation.list {
+            m.routes.retain(|r| other(&r.to));
+        }
+    }
+    s
+}
 /// What is played live is what the graph makes, on one thread and on eight.
 fn heard_live(s: &Session, n: usize) -> Result<()> {
+    let s = &at_one_latency(s);
     let blocks = 60;
-    let live = |threads: usize| -> Result<Vec<f32>> {
+    let once = |threads: usize| -> Result<Option<Vec<f32>>> {
         pool::FORCED.set(threads);
-        let (mut p, mut out) = Playback::simulated(s, 0, false, RATE)?;
+        let begun = Instant::now();
+        let made = Playback::simulated(s, 0, false, RATE);
+        pool::FORCED.set(0);
+        let (mut p, mut out) = made?;
+        // Live, a plug-in that starts or answers too late is played without. A
+        // machine that is busy with other things is not what is tested here.
+        let seats = s.seats();
+        let mut hosts = seats.iter().map(|x| plugins::live::find(x.2.uid()));
+        let hosts: Vec<_> = hosts.by_ref().flatten().collect();
+        let running =
+            |h: &Arc<plugins::live::Instance>| h.status() == plugins::live::Status::Running;
+        let there = begun.elapsed() < plugins::live::WAIT
+            && hosts.len() == seats.len()
+            && hosts.iter().all(running);
         let mut all: Vec<f32> = vec![];
         for _ in 0..blocks {
             all.extend(out.play(512, Instant::now()));
         }
+        let kept = |h: &Arc<plugins::live::Instance>| {
+            running(h) && h.misses.load(std::sync::atomic::Ordering::Relaxed) == 0
+        };
+        let there = there && hosts.iter().all(kept);
         p.stop()?;
-        pool::FORCED.set(0);
-        Ok(all)
+        Ok(there.then_some(all))
+    };
+    let live = |threads: usize| -> Result<Vec<f32>> {
+        for _ in 0..10 {
+            if let Some(all) = once(threads)? {
+                return Ok(all);
+            }
+        }
+        bail!("song {n}: no run in which every plug-in was there in time")
     };
     let (one, eight) = (live(1)?, live(8)?);
     let apart = |a: &[f32], b: &[f32]| {
@@ -376,15 +434,29 @@ fn everything_together_takes_nothing_from_the_heap() -> Result<()> {
         let mut g = Graph::new(&s, 0, false)?;
         g.pool = pool::Pool::offline(1);
         let mut buf = [[0.; 2]; BLOCK];
+        let passes = |g: &Graph| -> Vec<_> {
+            let all = g.sources.iter().filter_map(|s| s.notes.as_ref());
+            all.map(|n| n.passes()).collect()
+        };
+        let mut quiet = 0;
         for block in 0..if SLOW { 60 } else { 300 } {
-            let mut done = Ok(0);
+            let (mut done, before) = (Ok(0), passes(&g));
             let took = allocations(|| done = g.block(&mut buf));
             if done? == 0 {
                 break;
             }
-            // Plug-ins that run elsewhere come up with the first blocks.
-            assert!(block < 16 || took == 0, "song {n}, block {block}: {took}");
+            // Nobody takes what is meant for instruments outside.
+            for tap in g.sources.iter_mut().filter_map(|s| s.external.as_mut()) {
+                tap.empty();
+            }
+            // The mix is made ahead of the sound, and makes the notes of a clip
+            // where that begins. Plug-ins come up with the first blocks.
+            if block >= 16 && before == passes(&g) {
+                assert!(took == 0, "song {n}, block {block}: {took}");
+                quiet += 1;
+            }
         }
+        assert!(quiet > 30, "song {n}: {quiet}");
     }
     Ok(())
 }

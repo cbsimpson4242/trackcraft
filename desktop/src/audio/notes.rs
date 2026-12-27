@@ -154,6 +154,12 @@ pub(super) struct Notes {
     pub shift: u64,
 }
 impl Notes {
+    /// Which pass began last, and how many there are. Where one begins or ends,
+    /// the thread that mixes ahead makes it or lets it go.
+    #[cfg(test)]
+    pub fn passes(&self) -> Option<(u32, usize)> {
+        self.live.as_ref().map(|l| (l.serial, l.running.len()))
+    }
     /// None if the track's rendered audio is all that is needed.
     pub fn prepare(
         s: &Session,

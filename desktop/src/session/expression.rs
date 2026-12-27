@@ -132,7 +132,7 @@ impl PartialOrd for Line {
 }
 impl Ord for Line {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.points.cmp(&other.points)
+        self.points.cmp(other.points)
     }
 }
 /// Cents to a factor of frequency.

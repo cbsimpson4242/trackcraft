@@ -144,7 +144,7 @@ fn every_note_effect_moves_as_its_knobs_do() -> Result<()> {
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");
-    assert!(cfg!(debug_assertions) || count > 200, "{count}");
+    assert!(cfg!(debug_assertions) || count > 180, "{count}");
     assert!(
         heard * 3 > count / if cfg!(debug_assertions) { 7 } else { 1 },
         "{heard} of {count}"

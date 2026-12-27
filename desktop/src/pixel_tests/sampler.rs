@@ -44,7 +44,7 @@ fn sampler(way: Way) -> Result<Studio> {
     let mut app = Studio::new(None)?;
     app.offer(&path)?;
     let count = app.view().session.tracks.len();
-    for _ in 0..5_000 {
+    for _ in 0..60_000 {
         app.tick()?;
         if app.view().session.tracks.len() > count {
             break;

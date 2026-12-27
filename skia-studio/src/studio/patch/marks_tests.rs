@@ -374,11 +374,14 @@ fn a_note_patch_is_one_key_away_and_saved_with_the_project() -> Result<()> {
         3
     );
     assert_eq!(a.now.session.tracks[0].lane.modular, own);
-    // No curve can be tied to it, and it cannot listen to other tracks.
+    // Curves are tied to the module in the effect. It cannot listen to other
+    // tracks.
     let id = patch(&a).nodes[2].id;
     a.patch.focus = Some(id);
     a.patch.at = At::Knob(0);
-    assert!(a.patch_focus().is_none());
+    let (owner, param) = a.patch_focus().context("no address")?;
+    assert_eq!(owner, Owner::Track(0));
+    assert!(matches!(param, Param::NoteNode { node, .. } if node == id));
     // Back to the track's patch and there again, without another effect.
     press(&mut a, "Y")?;
     assert_eq!((a.patch_home(), patch(&a)), (Home::Track, &own));
