@@ -3,9 +3,10 @@
 //! of simple sources, a filter, two envelopes and two slow oscillators. They
 //! differ only in what an oscillator reads.
 use super::{
+    deeper::{self, shares as sides, How, Two, Way},
     dsp::{
         self, hash, increment, lerp, read, spread, step, tables, Adsr, Env, Filter, Lfo, Mip,
-        Noise, EDGE, SIZE, TICK,
+        Noise, EDGE, SIZE, TICK, WIDE,
     },
     params::*,
     voices::{Mods, Rules, Sound as Voice, Start},
@@ -14,13 +15,11 @@ use super::{
 use crate::audio::{
     modular::{
         dsp::{aligned, Harmonics, Wave},
-        part::{line, Blend, BLENDS},
+        part::{Blend, BLENDS},
     },
     modulation::rush::{runs, Rushes},
 };
 use std::{array::from_fn, sync::OnceLock};
-
-const WIDE: usize = 8;
 
 const SHAPES: Unit = Unit::Blend(&["Sine", "Tri", "Saw", "Pulse"]);
 const fn oscillator(level: f32, tune: f32) -> [Param; 5] {
@@ -102,6 +101,13 @@ macro_rules! groups {
             ("touch", "Expression", TOUCH),
             ("out", "Output", OUT),
             $($more,)*
+            ("pair", "Pair", deeper::PAIR),
+            ("filter2", "Filter 2", deeper::FILTER2),
+            ("paths", "Filter paths", deeper::PATHS),
+            ("curves", "Envelope curves", deeper::CURVES),
+            ("env3", "Envelope 3", deeper::THIRD),
+            ("env3_to", "Envelope 3 to", deeper::THIRD_TO),
+            ("play", "Keys and force", deeper::PLAY),
         ]
     };
 }
@@ -465,7 +471,7 @@ pub struct Set {
     tilt: f32,
     unison: usize,
     /// Pitch factor, and gain left and right, of each unison voice.
-    lines: [(f32, [f32; 2]); WIDE],
+    lines: deeper::Lines,
     env_shape: f32,
     tone: Tone,
     shaper: Adsr,
@@ -476,9 +482,11 @@ pub struct Set {
     pub rules: Rules,
     touch: Touch,
     level: f32,
+    deeper: deeper::Set,
 }
 impl Set {
     pub fn new(wavetable: bool) -> Self {
+        deeper::warm();
         Self {
             wavetable,
             ..Self::default()
@@ -505,19 +513,7 @@ impl Set {
         self.unison = r.index().clamp(1, WIDE);
         let detune = r.share();
         let width = r.share();
-        let n = self.unison;
-        self.lines = from_fn(|u| {
-            if n == 1 || u >= n {
-                return (1., [1.; 2]);
-            }
-            let (x, side) = line(u, n);
-            let side = side * width;
-            let gain = 1. / (n as f32).sqrt();
-            (
-                (x * detune / 12.).exp2(),
-                [gain * (1. - side).sqrt(), gain * (1. + side).sqrt()],
-            )
-        });
+        self.lines = deeper::lines(self.unison, detune, width);
         self.env_shape = r.share();
         self.tone = r.tone();
         (self.shaper, self.shaper_velocity) = r.envelope();
@@ -533,6 +529,25 @@ impl Set {
                 _ => wavetable,
             };
             self.sources = self.osc.map(|o| Some(made(o.table)));
+        }
+        self.deeper = deeper::Set::read(r);
+        self.deeper.bend(&mut self.amp, &mut self.shaper);
+    }
+    /// Frames that a voice needs after its key came up.
+    pub fn tail(&self) -> u64 {
+        self.deeper.longest(self.amp.release) as u64 + 1
+    }
+    /// Unison lines of an oscillator.
+    fn count(&self, o: usize) -> usize {
+        match self.deeper.second {
+            Some((n, _)) if o == 1 => n,
+            _ => self.unison,
+        }
+    }
+    fn lines(&self, o: usize) -> &deeper::Lines {
+        match &self.deeper.second {
+            Some((_, lines)) if o == 1 => lines,
+            _ => &self.lines,
         }
     }
 }
@@ -558,6 +573,8 @@ pub struct Sound {
     frame: usize,
     /// Pitch and cutoff as they were looked at last.
     base: ([f32; 2], f32),
+    key: u8,
+    deeper: deeper::Voice,
 }
 impl Voice for Sound {
     type Set = Set;
@@ -567,7 +584,7 @@ impl Voice for Sound {
             // One line starts at zero. More start apart, or they would beat.
             phase: from_fn(|o| {
                 from_fn(|u| {
-                    if set.unison == 1 {
+                    if set.count(o) == 1 {
                         0
                     } else {
                         random((o * WIDE + u) as u32)
@@ -589,20 +606,26 @@ impl Voice for Sound {
             tremolo: [1.; 2],
             frame: 0,
             base: ([0.; 2], 0.),
+            key: s.key,
+            deeper: deeper::Voice::new(&set.deeper, &set.amp, &set.shaper, s.key, s.velocity),
         }
     }
     fn strike(&mut self, velocity: f32) {
         self.velocity = velocity;
+        self.deeper.strike();
         self.amp.strike();
         self.shaper.strike();
     }
     fn release(&mut self, _: &Set, _: &Program) {
         self.amp.release();
         self.shaper.release();
+        self.deeper.release();
     }
     fn skip(&mut self, set: &Set, _: &Program, frames: u64) {
-        self.amp.skip(&set.amp, frames as f32);
-        self.shaper.skip(&set.shaper, frames as f32);
+        self.amp.skip(&self.deeper.amp, frames as f32);
+        self.shaper.skip(&self.deeper.shaper, frames as f32);
+        let (key, velocity) = (self.key, self.velocity);
+        self.deeper.skip(&set.deeper, key, velocity, frames as f32);
         for (lfo, s) in self.lfo.iter_mut().zip(&set.sways) {
             lfo.next(&s.slow, frames as f32);
         }
@@ -612,12 +635,20 @@ impl Voice for Sound {
         let lfo: [f32; 2] = from_fn(|i| self.lfo[i].next(&set.sways[i].slow, TICK as f32));
         let sum = |f: fn(&Sway) -> f32| lfo[0] * f(&set.sways[0]) + lfo[1] * f(&set.sways[1]);
         let env = self.shaper.level() * lerp(1., self.velocity, set.shaper_velocity);
-        self.shaper.fill(&set.shaper, &mut waste);
-        let pitch = m.pitch + sum(|s| s.pitch);
+        let deeper = &set.deeper;
+        self.key = m.key;
+        self.deeper.amp = deeper.fit(&set.amp, m.key, self.velocity);
+        self.deeper.shaper = deeper.fit(&set.shaper, m.key, self.velocity);
+        self.shaper.fill(&self.deeper.shaper, &mut waste);
+        let third = self.deeper.look(deeper, m.key, self.velocity);
+        let to = |f: fn(&deeper::Third) -> f32| deeper.third.as_ref().map_or(0., |t| third * f(t));
+        let pitch = m.pitch + sum(|s| s.pitch) + to(|t| t.pitch);
         let shape = sum(|s| s.shape) + env * set.env_shape + m.timbre * set.touch.timbre_shape;
+        let shape = shape + to(|t| t.wave) + deeper.play.shape * self.velocity;
+        let apart = [0., self.deeper.pitch2];
         for i in 0..2 {
             let osc = &set.osc[i];
-            self.share[i] = increment(pitch + osc.tune);
+            self.share[i] = increment(pitch + osc.tune + apart[i]);
             if set.wavetable {
                 self.shape[i] = osc.shape + shape;
             } else if osc.shape >= 2.5 {
@@ -633,15 +664,26 @@ impl Voice for Sound {
             + sum(|s| s.cutoff)
             + m.pressure * set.touch.pressure_cutoff
             + m.timbre * set.touch.timbre_cutoff
-            + (pitch - 60.) / 12. * set.tone.track;
+            + (pitch - 60.) / 12. * set.tone.track
+            + deeper.play.cutoff * self.velocity;
         let cutoff = (set.tone.cutoff * octaves.exp2()).clamp(16., 20_000.);
         let tone = &set.tone;
         self.filter
             .tune(tone.mode, cutoff, tone.resonance, tone.drive);
         self.base = (self.share, cutoff);
+        if let Some(tone) = &deeper.tone {
+            let octaves = env * tone.envelope
+                + to(|t| t.cutoff2)
+                + (pitch - 60.) / 12. * tone.track
+                + deeper.play.cutoff * self.velocity;
+            let cutoff = (tone.cutoff * octaves.exp2()).clamp(16., 20_000.);
+            let filter = &mut self.deeper.filter;
+            filter.tune(tone.mode, cutoff, tone.resonance, tone.drive);
+        }
         let dip = |i: usize| 1. - set.sways[i].level * (0.5 - 0.5 * lfo[i]);
         let louder = 1. + m.pressure * set.touch.pressure_level;
         let level = dip(0) * dip(1) * louder * lerp(1., self.velocity, set.velocity) * set.level;
+        let level = level * deeper.loud(m.key);
         self.tremolo[0] = self.tremolo[1];
         self.tremolo[1] = level;
         if self.frame == 0 {
@@ -652,24 +694,44 @@ impl Voice for Sound {
     fn rush(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]], rush: Rushes) {
         let n = out.len();
         let shape = self.shape;
+        // What the second filter gets for itself, if there are two ways.
+        let mut second = [[0f32; 2]; TICK];
+        let second = &mut second[..n];
+        let each = set.deeper.tone.is_some() && set.deeper.way == Way::Each;
         runs(rush.pitch, n, |part, by| {
             if let Some(by) = by {
                 let factor = (by / 12.).exp2();
                 self.share = self.base.0.map(|x| x * factor);
             }
             if rush.position == [None; 2] {
-                return self.sources(set, p, &mut out[part]);
+                let apart = each.then_some(&mut second[part.clone()]);
+                return self.sources(set, p, &mut out[part], apart);
             }
             for i in part {
                 for ((now, base), by) in self.shape.iter_mut().zip(shape).zip(rush.position) {
                     *now = base + by.map_or(0., |by| by[i]);
                 }
-                self.sources(set, p, &mut out[i..i + 1]);
+                let apart = each.then_some(&mut second[i..i + 1]);
+                self.sources(set, p, &mut out[i..i + 1], apart);
             }
         });
         self.shape = shape;
         let aim = (set.tone.mode, self.base.1, set.tone.resonance);
-        if set.unison == 1 {
+        if set.deeper.tone.is_some() {
+            if set.deeper.way == Way::Beside {
+                second.copy_from_slice(out);
+            }
+            self.filter.rush(aim, rush.cutoff, out);
+            if set.deeper.way == Way::Row {
+                self.deeper.filter.run(out);
+            } else {
+                self.deeper.filter.run(second);
+                let [a, b] = sides(set.deeper.across);
+                for (y, x) in out.iter_mut().zip(second) {
+                    *y = [0, 1].map(|c| y[c] * a + x[c] * b);
+                }
+            }
+        } else if set.count(0) == 1 && set.count(1) == 1 {
             let mut mono = [[0f32]; TICK];
             let mono = &mut mono[..n];
             for (x, y) in mono.iter_mut().zip(&*out) {
@@ -683,7 +745,11 @@ impl Voice for Sound {
             self.filter.rush(aim, rush.cutoff, out);
         }
         let mut env = [0f32; TICK];
-        self.amp.fill(&set.amp, &mut env[..n]);
+        let amp = match set.deeper.fits() {
+            true => &self.deeper.amp,
+            false => &set.amp,
+        };
+        self.amp.fill(amp, &mut env[..n]);
         let [a, b] = self.tremolo;
         for (i, (y, e)) in out.iter_mut().zip(env).enumerate() {
             let gain = e * lerp(a, b, (self.frame + i) as f32 / TICK as f32);
@@ -707,31 +773,151 @@ fn read_on(mix: &mut [f32], level: f32, read: impl Fn(u32) -> f32, phase: &mut u
         *phase = phase.wrapping_add(step);
     }
 }
+fn add(out: &mut [[f32; 2]], mix: &[f32], gain: [f32; 2]) {
+    for (y, x) in out.iter_mut().zip(mix) {
+        y[0] += *x * gain[0];
+        y[1] += *x * gain[1];
+    }
+}
 impl Sound {
-    /// What goes into the filter.
-    fn sources(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]]) {
+    /// What an oscillator reads at this pitch.
+    #[inline(always)]
+    fn tap<'a>(&self, set: &Set, p: &'a Program, i: usize, share: f32) -> Tap<'a> {
+        match p.tables[i].as_deref().filter(|_| set.wavetable) {
+            Some(t) => {
+                let (a, b, share) = t.pick(set.how, self.shape[i], t.top(share));
+                Tap::Own(Pair { a, b, share })
+            }
+            None => {
+                let source = (set.sources[i], set.how);
+                Tap::Two(set.osc[i].taps(source, self.shape[i], self.width[i], share))
+            }
+        }
+    }
+    /// Both oscillators where they do more than add up, or where they differ in
+    /// their unison or their way through the filters.
+    fn pairs(
+        &mut self,
+        set: &Set,
+        p: &Program,
+        sync: bool,
+        out: &mut [[f32; 2]],
+        apart: Option<&mut [[f32; 2]]>,
+    ) {
+        let (n, how) = (out.len(), set.deeper.how);
+        let sides = sides(self.deeper.balance);
+        let level = |i: usize, share: f32| {
+            if share < 0.5 {
+                set.osc[i].level * 0.5
+            } else {
+                0.
+            }
+        };
+        if !how.adds() {
+            // Both on a finer grid, each line with one of the other side.
+            let mut fine = [deeper::SILENT; 2];
+            let counts = [set.count(0), set.count(1)];
+            let wide = usize::from(counts[1] > counts[0]);
+            for u in 0..counts[wide] {
+                let factor = [0, 1].map(|i| set.lines(i)[u % counts[i]].0);
+                let shares = [0, 1].map(|i| self.share[i] * factor[i]);
+                let levels = [0, 1].map(|i| level(i, shares[i]));
+                let bend = match how {
+                    How::Frequency => 0.5 + deeper::DEEP * 2. * levels[1] * levels[1],
+                    _ => 1.,
+                };
+                let first = self.tap(set, p, 0, shares[0] * bend);
+                let second = self.tap(set, p, 1, shares[1]);
+                let two = Two {
+                    read: &|phase| first.at(phase),
+                    other: &|phase| second.at(phase),
+                    shares: shares.map(|s| s.min(0.49)),
+                    levels,
+                    gain: set.lines(wide)[u].1,
+                    sync,
+                };
+                let [a, b] = &mut self.phase;
+                let [side, other] = &mut fine;
+                let phase = [&mut a[u], &mut b[u]];
+                self.deeper.cross(how, u, &two, phase, [side, other], n);
+            }
+            self.deeper.settle(0, &fine[0], sides[0], out);
+            self.deeper
+                .settle(1, &fine[1], sides[1], apart.unwrap_or(out));
+            return;
+        }
+        let masters = self.phase[0];
+        for u in 0..set.count(0) {
+            let (factor, gain) = set.lines(0)[u];
+            let share = self.share[0] * factor;
+            let mut mix = [0f32; TICK];
+            let level = level(0, share) * sides[0];
+            let tap = self.tap(set, p, 0, share);
+            lay(
+                &mut mix[..n],
+                level,
+                tap,
+                &mut self.phase[0][u],
+                step(share),
+            );
+            add(out, &mix, gain);
+        }
+        let out = apart.unwrap_or(out);
+        for u in 0..set.count(1) {
+            let (factor, gain) = set.lines(1)[u];
+            let share = self.share[1] * factor;
+            let mut mix = [0f32; TICK];
+            let level = level(1, share) * sides[1];
+            let tap = self.tap(set, p, 1, share);
+            if sync {
+                // Each line starts over with one of the first oscillator.
+                let v = u % set.count(0);
+                let first = step(self.share[0] * set.lines(0)[v].0);
+                let edges = Edges::new(set, self.shape[1], self.width[1], tap);
+                let phases = (masters[v], self.phase[1][u]);
+                let ring = &mut self.ring[u];
+                let steps = [first, step(share)];
+                let mix = &mut mix[..n];
+                self.phase[1][u] = edges.follow(ring, self.at, phases, steps, level, mix);
+            } else {
+                lay(
+                    &mut mix[..n],
+                    level,
+                    tap,
+                    &mut self.phase[1][u],
+                    step(share),
+                );
+            }
+            add(out, &mix, gain);
+        }
+    }
+    /// What goes into the filter. The second oscillator goes somewhere else if
+    /// it has a place of its own.
+    fn sources(
+        &mut self,
+        set: &Set,
+        p: &Program,
+        out: &mut [[f32; 2]],
+        apart: Option<&mut [[f32; 2]]>,
+    ) {
         let t = tables();
         let n = out.len();
-        for u in 0..set.unison {
+        let how = set.deeper.how;
+        let sync = set.sync || how == How::Sync;
+        let sides = sides(self.deeper.balance);
+        let plain = how.adds() && set.deeper.second.is_none() && apart.is_none();
+        if !plain {
+            self.pairs(set, p, sync, out, apart);
+        }
+        for u in 0..if plain { set.unison } else { 0 } {
             let (factor, gain) = set.lines[u];
             let shares = self.share.map(|s| s * factor);
             let steps = shares.map(step);
-            let taps = [0, 1].map(|i| {
-                let source = (set.sources[i], set.how);
-                match p.tables[i].as_deref().filter(|_| set.wavetable) {
-                    Some(t) => {
-                        let (a, b, share) = t.pick(set.how, self.shape[i], t.top(shares[i]));
-                        Tap::Own(Pair { a, b, share })
-                    }
-                    None => {
-                        Tap::Two(set.osc[i].taps(source, self.shape[i], self.width[i], shares[i]))
-                    }
-                }
-            });
+            let taps = [0, 1].map(|i| self.tap(set, p, i, shares[i]));
             // What passes half of the sample rate cannot be heard.
             let level = [0, 1].map(|i| {
                 if shares[i] < 0.5 {
-                    set.osc[i].level * 0.5
+                    set.osc[i].level * 0.5 * sides[i]
                 } else {
                     0.
                 }
@@ -744,7 +930,7 @@ impl Sound {
             } else {
                 p = p.wrapping_add(steps[0].wrapping_mul(n as u32));
             }
-            if set.sync && level[1] > 0. {
+            if sync && level[1] > 0. {
                 let edges = Edges::new(set, self.shape[1], self.width[1], taps[1]);
                 let master = self.phase[0][u];
                 q = edges.follow(
@@ -780,9 +966,10 @@ impl Sound {
                 *y = y.map(|y| y + x * set.sub * 0.5);
             }
         }
-        if set.noise > 0. {
+        let noise = set.noise + self.deeper.noise;
+        if noise > 0. {
             for y in out.iter_mut() {
-                let x = self.noise.next(set.tilt) * set.noise * 0.4;
+                let x = self.noise.next(set.tilt) * noise * 0.4;
                 *y = y.map(|y| y + x);
             }
         }

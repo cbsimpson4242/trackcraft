@@ -35,7 +35,7 @@ pub struct Param {
     pub default: f32,
     pub unit: Unit,
 }
-const fn p(
+pub const fn p(
     id: &'static str,
     name: &'static str,
     min: f32,

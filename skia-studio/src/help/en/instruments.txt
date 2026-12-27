@@ -80,8 +80,43 @@ order: 30
 = [Expression] Timbre shape: How far a slide along the key moves the shape of the oscillators.
 = [Output] Output: Loudness of the instrument.
 
+# shared.deeper
+= [Pair] Combine: What the second oscillator does to the first. Mix adds both. Ring multiplies them, for bells and metal. Sync starts the second over with the first. FM bends the pitch of the first as fast as the second swings, AM its loudness. Lower and Higher keep whichever wave is below or above the other. Sign flip turns the first one over while the second is below zero.
+= [Pair] Balance: At -100% only oscillator 1 is heard, at 100% only what the second one makes of it. In the middle both are, as loud as they are set. It means the same for every way to combine.
+= [Pair] Unison 2: Copies of the second oscillator. “Like 1” takes the number, detune and spread of the first.
+= [Pair] Detune 2: How far the copies of the second oscillator are out of tune, once it has a number of its own.
+= [Pair] Spread 2: How far the copies of the second oscillator are placed left and right.
+= [Filter 2] Type: What the second filter lets through. Off leaves it out.
+= [Filter 2] Cutoff: Frequency the second filter works at.
+= [Filter 2] Resonance: Emphasis at the cutoff of the second filter.
+= [Filter 2] Drive: Distortion inside the second filter.
+= [Filter 2] Key track: How far the second cutoff follows the keys.
+= [Filter 2] Envelope: How far the filter envelope moves the second cutoff.
+= [Filter paths] Filters: In a row sends everything through one filter after the other. Side by side splits the sound and adds both results. One each gives oscillator 1, the sub tone and the noise to the first filter, and the second oscillator to the second.
+= [Filter paths] Filter balance: Which filter is louder when they are not in a row.
+= [Envelope curves] Amp attack: Bends the rise of the loudness. Above zero most of it comes early, below zero late.
+= [Envelope curves] Amp fall: Bends its decay and release. Above zero they drop fast and linger, below zero they are nearly straight.
+= [Envelope curves] Filter attack: Bends the rise of the filter envelope in the same way.
+= [Envelope curves] Filter fall: Bends the decay and release of the filter envelope.
+= [Envelope 3] Attack: Time until the third envelope is at its height.
+= [Envelope 3] Decay: Time to fall to its own sustain level.
+= [Envelope 3] Sustain: Where the third envelope stays while the key is down.
+= [Envelope 3] Release: Time to fall to zero once the key is up.
+= [Envelope 3] Velocity: How much less it moves for soft notes.
+= [Envelope 3 to] Pitch: Semitones that it moves both oscillators, for kicks and falls.
+= [Envelope 3 to] Pitch of 2: Semitones that it moves the second oscillator alone. With sync or FM this makes a sweep.
+= [Envelope 3 to] Shape: How far it moves the shape, the width or the place in the table.
+= [Envelope 3 to] Balance: How far it moves the balance of the pair.
+= [Envelope 3 to] Cutoff 2: Octaves that it moves the second cutoff.
+= [Envelope 3 to] Noise: How much noise it adds, for a burst at the start of a note.
+= [Keys and force] Hard to cutoff: Octaves that the hardest note opens both filters.
+= [Keys and force] Hard to shape: How far a hard note moves the shape, the width or the place in the table.
+= [Keys and force] Hard to attack: How much faster hard notes rise.
+= [Keys and force] Key to times: Above zero, high notes have shorter envelopes, as strings do.
+= [Keys and force] Key to level: Above zero, high notes are louder and low ones softer.
+
 # instrument.Polysynth
-share: analog, filter, amp, lfo, sway, voices, touch
+share: analog, deeper, filter, amp, lfo, sway, voices, touch
 see: instrument.Wavetable, instrument.Fm, page.instruments
 Two oscillators, a sub tone and noise go through one filter. This is the place to start for basses, pads, leads and brass.
 Set the shape first, then the filter and its envelope. A few unison voices make any sound wide.
@@ -94,7 +129,7 @@ Set the shape first, then the filter and its envelope. A few unison voices make 
 = [LFO # to] Shape: How far it moves the shape of the oscillators, or the width of a pulse.
 
 # instrument.Wavetable
-share: analog, filter, amp, lfo, sway, voices, touch
+share: analog, deeper, filter, amp, lfo, sway, voices, touch
 see: guide.wavetables, instrument.Polysynth, module.Wavetable, page.instruments
 Two oscillators that each move through a table of waves. The position decides which wave you hear, so an envelope or a slow wave there changes the tone while a note lasts.
 = [Oscillator #] Table: The set of waves.

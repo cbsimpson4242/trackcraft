@@ -31,6 +31,7 @@ use std::{
 mod analog;
 mod bins;
 mod classic;
+mod deeper;
 mod drums;
 pub mod dsp;
 pub mod motion;
@@ -125,7 +126,10 @@ impl Kind {
                 let group = id.split('.').next().unwrap_or_default();
                 !first.iter().any(|g| g.prefix == group)
             }
-            Self::Wavetable => id.starts_with("waves."),
+            Self::Polysynth | Self::Wavetable => {
+                let group = id.split('.').next().unwrap_or_default();
+                group == "waves" || deeper::GROUPS.contains(&group)
+            }
             _ => false,
         }
     }
@@ -731,7 +735,7 @@ impl Program {
             Set::Drums(s) => s.tail(&self.waves),
             Set::Single(s) => s.tail(),
             Set::Sampler(s) => s.tail(&self.waves),
-            Set::Analog(s) => s.amp.release as u64 + 1,
+            Set::Analog(s) => s.tail(),
             Set::Operators(s) => s.tail(),
             Set::Organ(s) => s.release as u64 + 1,
             Set::Parts(s) => s.tail(),
@@ -765,6 +769,8 @@ type Index = HashMap<String, usize>;
 
 #[cfg(test)]
 mod before_tests;
+#[cfg(test)]
+mod deeper_tests;
 #[cfg(test)]
 mod motion_tests;
 #[cfg(test)]

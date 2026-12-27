@@ -37,6 +37,8 @@ const SYNTH: &[Section] = &[
     ("Filter", &["filter", "filter_env", "touch"]),
     ("LFO 1, voices", &["lfo1", "lfo1_to", "voice"]),
     ("LFO 2", &["lfo2", "lfo2_to"]),
+    ("Pair, filter 2", &["pair", "filter2", "paths"]),
+    ("Envelope 3", &["env3", "env3_to", "curves", "play"]),
 ];
 const FM: &[Section] = &[
     ("Operator 1", &["op1", "op1_env", "to1"]),
