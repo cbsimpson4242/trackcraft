@@ -1451,11 +1451,14 @@ const SOUND: &[(&str, &str, &str)] = &[
 /// Headings and labels of an instrument's own settings, as its pages draw them.
 fn settings(kind: Kind) -> impl Iterator<Item = (&'static str, &'static str, bool)> {
     let layout = kind.layout();
-    // The drum machine shows its settings pad by pad, with rows of their own.
-    let count = if kind == Kind::Drums { 0 } else { layout.len() };
-    (0..count).filter_map(|i| {
+    (0..layout.len()).filter_map(move |i| {
         let id = layout.id(i);
         let prefix = id.split('.').next()?;
+        // The drum machine shows its settings pad by pad, with rows of their
+        // own, but for the one that every instrument has.
+        if kind == Kind::Drums && prefix != "stack" {
+            return None;
+        }
         let group = layout.groups().iter().find(|g| g.prefix == prefix)?;
         let param = layout.param(i);
         // Knobs of a drum are called after what they do for it.

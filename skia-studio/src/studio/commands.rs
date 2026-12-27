@@ -1444,7 +1444,7 @@ fn audio(r: &mut Rows) {
         .when(|a| a.wave_refusal(Audio::Kit(Slices::Markers)));
 
     r.add("audio.waves", &["Alt+W"], "Wavetable from clip", "Make a wavetable synth track from this clip or its marked region, cut at its pitch", Run::Call(Studio::wave_table))
-        .when(Studio::wave_table_refusal);
+        .when(|a| recording_or_live(a).or_else(|| a.wave_table_refusal()));
 
     r.section("Audio clip: level and pitch", here, 0);
     r.add("audio.lane-next", &["E"], "Edit warp, gain or pitch", "Choose what clicks on the waveform edit", W(Audio::Lane(1)));

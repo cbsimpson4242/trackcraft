@@ -1360,8 +1360,14 @@ fn reasons_agree_with_what_the_actions_do() -> Result<()> {
                 }
                 None => {
                     free += 1;
+                    // Whether a sound has a pitch takes a while to find out, so
+                    // this one only says so afterwards, and changes nothing.
+                    let pitch = result.as_ref().is_err_and(|e| {
+                        let why = e.to_string();
+                        c.id == "audio.waves" && why.starts_with("No steady pitch was found")
+                    });
                     assert!(
-                        result.is_ok(),
+                        result.is_ok() || pitch && before == after,
                         "{} on {name}: {:#}",
                         c.id,
                         result.unwrap_err()
