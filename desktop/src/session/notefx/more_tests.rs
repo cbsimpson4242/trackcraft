@@ -771,6 +771,7 @@ fn bends_are_drawn_without_the_heap_and_as_before() {
             wait: pick(9_000).unsigned_abs() as u32 * (i as u32 % 2),
             time: pick(90_000).unsigned_abs() as u32,
             curve: [0, pick(100) as i8][i as usize / 3 % 2],
+            ..Shade::default()
         };
         all.push(e);
     }

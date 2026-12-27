@@ -6,7 +6,7 @@ use crate::{
     bridge::Tool,
     session::notefx::{
         arp, source, steps, twelve, Chain, Chords, Device, Groove, Kind, Occurrence, Operators,
-        Play, ScaleFile, Step, FIELDS, FILE, LONG, MAX_DEVICES, NOTES, OWN, PATTERN, STEPS,
+        Play, ScaleFile, Step, FIELDS, FILE, LONG, MAX_DEVICES, NOTES, OWN, PATTERN, SKIP, STEPS,
     },
 };
 
@@ -58,6 +58,15 @@ pub(super) struct Editor {
     /// Chords of another track for live keys, with the revision and the track
     /// they were read from.
     chords: Option<(u64, u16, Chords)>,
+    /// A chord that is being taken from a keyboard.
+    learn: Option<Learn>,
+}
+/// The keys that are down and all of the chord so far, for one effect of one
+/// track.
+struct Learn {
+    home: (usize, usize),
+    down: Vec<u8>,
+    chord: Vec<u8>,
 }
 /// The device on the page, for the picture beside its settings.
 pub struct NoteDevice<'a> {
@@ -156,13 +165,27 @@ fn place_of(d: &Device) -> usize {
 fn pattern_length(d: &Device) -> usize {
     d.get(place_of(d)) as usize
 }
-/// Values each step of a pattern has. Only the step player rolls dice.
-fn lanes(d: Option<&Device>) -> usize {
-    if d.is_some_and(|d| d.kind == Kind::StepPlayer) {
-        4
-    } else {
-        3
+/// Values each step of a pattern has. The step player rolls dice where the
+/// arpeggiator skips.
+const LANES: usize = 4;
+/// The name of a value of the steps.
+pub fn lane_name(d: Option<&Device>, lane: usize) -> &'static str {
+    match lane % LANES {
+        0 => "Velocity",
+        1 => "Gate",
+        2 => "Pitch",
+        _ if d.is_some_and(skips) => "Skip",
+        _ => "Chance",
     }
+}
+fn skips(d: &Device) -> bool {
+    d.kind == Kind::Arpeggiator
+}
+/// Every setting has a place of its own, those that were missing with their
+/// defaults.
+fn fill(d: &mut Device) {
+    let all = d.kind.specs().iter().skip(d.values.len());
+    d.values.extend(all.map(|s| s.default));
 }
 /// Settings whose card shows more than their number.
 fn own_text(d: &Device, k: usize) -> bool {
@@ -386,6 +409,11 @@ impl Studio {
                         d.scale.is_some(),
                     ));
                 }
+                if device.is_some_and(|d| d.kind == Kind::Chord) {
+                    let on = self.fx_learns();
+                    let value = if on { "Hold a chord" } else { "Off" };
+                    out.push(tool("More settings", "Learn chord", value, on));
+                }
                 out
             }
             Page::Pattern => {
@@ -393,15 +421,10 @@ impl Studio {
                 let length = device.map_or(0, pattern_length);
                 let part = device.map_or(0, |d| self.fx_part(d));
                 let long = device.is_some_and(|d| d.kind.pattern() > STEPS);
-                let lane = e.lane % lanes(device);
+                let lane = e.lane % LANES;
                 let mut out = vec![
                     turn,
-                    tool(
-                        "Note effects",
-                        "Show",
-                        ["Velocity", "Gate", "Pitch", "Chance"][lane],
-                        false,
-                    ),
+                    tool("Note effects", "Show", lane_name(device, lane), false),
                     tool(
                         "Note effects",
                         "Steps",
@@ -413,6 +436,11 @@ impl Studio {
                 for i in part * STEPS..(part + 1) * STEPS {
                     let s = device.map_or(Step::default(), |d| d.step(i));
                     let value = match lane {
+                        3 if device.is_some_and(skips) => match (i < length, s.skip) {
+                            (false, _) => "-".into(),
+                            (_, true) => "Skipped".into(),
+                            _ => "Played".into(),
+                        },
                         3 => format!("{}%", s.chance),
                         _ if i >= length => "-".into(),
                         0 if s.velocity == 0 => "Rest".into(),
@@ -627,7 +655,7 @@ impl Studio {
             bpm: self.now.session.section(self.cursor).bpm,
             key: self.key_here(),
             part,
-            lane: self.midi.fx.lane % lanes(Some(device)),
+            lane: self.midi.fx.lane % LANES,
         })
     }
     fn fx_part(&self, d: &Device) -> usize {
@@ -715,7 +743,7 @@ impl Studio {
         let device = chain.0.get_mut(at).context("This effect is gone")?;
         ensure!(device.kind == Kind::Retune, "This effect is gone");
         let count = scale.steps.len();
-        device.values.resize(device.kind.specs().len(), 0);
+        fill(device);
         device.values[0] = FILE as i16;
         device.scale = Some(scale);
         self.panel.browser = None;
@@ -787,8 +815,10 @@ impl Studio {
                 let at = self.fx_arp(chain)?;
                 let k = i.checked_sub(4).filter(|k| *k < STEPS)?;
                 let step = self.fx_part(&chain.0[at]) * STEPS + k;
-                let lane = e.lane % lanes(chain.0.get(at));
-                (at, PATTERN as usize + step * FIELDS + lane)
+                match e.lane % LANES {
+                    3 if skips(&chain.0[at]) => (at, SKIP as usize + step),
+                    lane => (at, PATTERN as usize + step * FIELDS + lane),
+                }
             }
             _ => return None,
         };
@@ -832,6 +862,7 @@ impl Studio {
         match chain.0.get(shown).map(|d| d.kind) {
             Some(Kind::Retune) if i == 8 + BANK => return self.fx_browse(shown),
             Some(Kind::ChordFit) if i == 9 => return self.fx_source(shown, d),
+            Some(Kind::Chord) if i == 8 + BANK => return self.fx_learn(shown, d),
             _ => {}
         }
         let e = &mut self.midi.fx;
@@ -912,9 +943,7 @@ impl Studio {
                 let Some(spec) = specs.get(k) else {
                     return Ok(());
                 };
-                device
-                    .values
-                    .extend(specs.iter().skip(device.values.len()).map(|s| s.default));
+                fill(device);
                 if device.kind == Kind::Retune && (NOTES..NOTES + 12).contains(&k) {
                     // A note is changed from where the tuning in use has it.
                     let all = twelve(device);
@@ -936,11 +965,81 @@ impl Studio {
         };
         self.fx_apply(&status, chain)
     }
+    /// Whether the chord effect on the page takes the next chord.
+    fn fx_learns(&self) -> bool {
+        let home = (self.now.track, self.midi.fx.device);
+        let open = self.midi.fx.page == Some(Page::Devices) && self.tab == Tab::Tools(3);
+        open && self.midi.fx.learn.as_ref().is_some_and(|l| l.home == home)
+    }
+    /// Wait for a chord from any keyboard, or take the notes that are selected
+    /// in the piano roll.
+    fn fx_learn(&mut self, at: usize, d: i32) -> Result<()> {
+        if d > 0 {
+            if self.fx_learns() {
+                self.midi.fx.learn = None;
+                self.status = "The chord stays as it was".into();
+                return Ok(());
+            }
+            self.midi.fx.device = at;
+            self.midi.fx.learn = Some(Learn {
+                home: (self.now.track, at),
+                down: vec![],
+                chord: vec![],
+            });
+            self.status = "Hold a chord on any keyboard and let go".into();
+            return Ok(());
+        }
+        let roll = &self.midi.roll;
+        let picked = (0..roll.notes().len()).filter(|&i| roll.picked(i));
+        let chord: Vec<u8> = picked.map(|i| roll.notes()[i].key).collect();
+        ensure!(
+            !chord.is_empty(),
+            "Select the notes of a chord in the piano roll first"
+        );
+        self.fx_learned(at, &chord)
+    }
+    fn fx_learned(&mut self, at: usize, chord: &[u8]) -> Result<()> {
+        let mut chain = self.fx_notes()?;
+        let device = chain.0.get_mut(at).context("This effect is gone")?;
+        ensure!(device.kind == Kind::Chord, "This effect is gone");
+        let count = device.learn(chord)?;
+        let many = if count == 1 { "note" } else { "notes" };
+        self.fx_apply(
+            &format!("Learned: {count} {many} above the lowest key"),
+            chain,
+        )
+    }
+    /// A key of a chord that is being learned. False if none is.
+    pub(super) fn fx_hear(&mut self, key: u8, down: bool) -> Result<bool> {
+        if !self.fx_learns() {
+            self.midi.fx.learn = None;
+            return Ok(false);
+        }
+        let Some(l) = &mut self.midi.fx.learn else {
+            return Ok(false);
+        };
+        l.down.retain(|k| *k != key);
+        if down {
+            l.down.push(key);
+            if !l.chord.contains(&key) {
+                l.chord.push(key);
+            }
+            return Ok(true);
+        }
+        if !l.down.is_empty() || l.chord.is_empty() {
+            return Ok(true);
+        }
+        let chord = std::mem::take(&mut l.chord);
+        let at = l.home.1;
+        // It goes on listening after a single note or a chord that is too wide.
+        self.fx_learned(at, &chord)?;
+        self.midi.fx.learn = None;
+        Ok(true)
+    }
     fn fx_pattern(&mut self, i: usize, d: i32) -> Result<()> {
         let mut chain = self.fx_notes()?;
         if i == 1 {
-            let count = lanes(self.fx_arp(&chain).map(|i| &chain.0[i]));
-            self.midi.fx.lane = cycle(self.midi.fx.lane % count, count, d);
+            self.midi.fx.lane = cycle(self.midi.fx.lane % LANES, LANES, d);
             return Ok(());
         }
         let at = self
@@ -949,7 +1048,8 @@ impl Studio {
         self.midi.fx.device = at;
         let part = self.fx_part(&chain.0[at]);
         let device = &mut chain.0[at];
-        let lane = self.midi.fx.lane % lanes(Some(device));
+        let lane = self.midi.fx.lane % LANES;
+        let skips = skips(device);
         let place = place_of(device);
         if i == 4 + STEPS {
             let parts = device.kind.pattern() / STEPS;
@@ -961,7 +1061,7 @@ impl Studio {
             2 => {
                 let spec = device.kind.specs()[place];
                 let length = spec.turn(device.get(place), d);
-                device.values.resize(device.kind.specs().len(), 0);
+                fill(device);
                 device.values[place] = length;
                 format!("{length} pattern steps")
             }
@@ -975,6 +1075,7 @@ impl Studio {
                 ensure!(k < length, "Raise Steps to use step {}", k + 1);
                 let s = &mut device.pattern()[k];
                 match lane {
+                    3 if skips => s.skip = !s.skip,
                     3 => s.chance = step_by(s.chance, d, 10, 0, 100),
                     0 => s.velocity = step_by(s.velocity, d, 10, 0, 200),
                     1 => s.gate = step_by(s.gate, d, 10, 10, 200),
@@ -1275,6 +1376,71 @@ mod tests {
     }
 
     #[test]
+    fn a_chord_is_learned_from_a_keyboard_or_the_roll() -> Result<()> {
+        use session::LiveMidi;
+        let mut a = Studio::new(None)?;
+        a.open_note_effects()?;
+        a.fx_apply("", Chain(vec![Device::new(Kind::Chord)]))?;
+        let steps = |a: &Studio| -> Vec<i16> {
+            let d = &chain(a).0[0];
+            let on = (0..8).filter(|k| d.get(k * 2 + 1) > 0);
+            on.map(|k| d.get(k * 2)).collect()
+        };
+        let press = |a: &mut Studio, key: u8, down: bool| {
+            let channel = 0;
+            a.live_note(match down {
+                true => LiveMidi::On {
+                    channel,
+                    key,
+                    velocity: 90,
+                },
+                false => LiveMidi::Off { channel, key },
+            })
+        };
+        let value = |a: &Studio| a.fx_tools(Page::Devices)[16].value.clone();
+        // Nothing is learned unasked.
+        press(&mut a, 50, true)?;
+        press(&mut a, 50, false)?;
+        assert_eq!((steps(&a), value(&a).as_str()), (vec![4, 7], "Off"));
+        let undo = a.undo.len();
+        a.midi_tool(16, 1)?;
+        assert_eq!(value(&a), "Hold a chord");
+        // One key is no chord, and leaves it waiting.
+        press(&mut a, 50, true)?;
+        assert!(press(&mut a, 50, false).is_err());
+        for key in [62, 50, 57, 65] {
+            press(&mut a, key, true)?;
+        }
+        for key in [50, 62, 65] {
+            press(&mut a, key, false)?;
+        }
+        assert_eq!(steps(&a), [4, 7]);
+        press(&mut a, 57, false)?;
+        assert_eq!((steps(&a), value(&a).as_str()), (vec![7, 12, 15], "Off"));
+        assert_eq!(a.undo.len(), undo + 1);
+        // Another effect on the page ends it.
+        a.midi_tool(16, 1)?;
+        a.midi_tool(4, 1)?;
+        press(&mut a, 40, true)?;
+        press(&mut a, 45, true)?;
+        press(&mut a, 40, false)?;
+        press(&mut a, 45, false)?;
+        assert_eq!(steps(&a), [7, 12, 15]);
+        a.midi_tool(4, -1)?;
+        // From the roll, without any keyboard.
+        a.roll_command(Key::Escape)?;
+        assert!(a.midi_tool(16, -1).is_err());
+        a.roll_command(Key::All)?;
+        let mut keys: Vec<u8> = a.midi.roll.notes().iter().map(|n| n.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        a.midi_tool(16, -1)?;
+        let want: Vec<i16> = keys[1..].iter().map(|k| (k - keys[0]) as i16).collect();
+        assert_eq!(steps(&a), want);
+        Ok(())
+    }
+
+    #[test]
     fn long_patterns_are_edited_sixteen_steps_at_a_time() -> Result<()> {
         let mut a = Studio::new(None)?;
         a.open_notefx(Page::Pattern)?;
@@ -1298,10 +1464,17 @@ mod tests {
         let step = |a: &Studio, i| chain(a).0[0].step(i);
         assert_eq!((step(&a, 48).velocity, step(&a, 63).chance), (110, 90));
         assert_eq!(a.note_device().unwrap().part, Some(3));
-        // An arpeggiator has neither.
+        // An arpeggiator has no other part, and skips instead.
         a.fx_apply("", Chain(vec![Device::new(Kind::Arpeggiator)]))?;
         assert!(a.midi_tool(20, 1).is_err());
-        assert_eq!(a.fx_tools(Page::Pattern)[1].value, "Velocity");
+        assert_eq!(a.fx_tools(Page::Pattern)[1].value, "Skip");
+        a.midi_tool(6, 1)?;
+        assert_eq!(a.fx_tools(Page::Pattern)[6].value, "Skipped");
+        assert!(chain(&a).0[0].step(2).skip && chain(&a).0[0].step(2).chance == 100);
+        let param = a.fx_param(Page::Pattern, 6).unwrap();
+        let owner = auto::Owner::Track(0);
+        let info = auto::info(&a.now.session, owner, &param).unwrap();
+        assert!(info.name.ends_with("Step 3 skipped"), "{}", info.name);
         Ok(())
     }
 

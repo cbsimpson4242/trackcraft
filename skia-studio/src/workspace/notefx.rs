@@ -4,16 +4,17 @@
 use super::*;
 use crate::{
     session::notefx::{
-        bend_of, hits, pitch_from, root_of, steps, Hit, Kind, Step, LONG, PPQ_TIME, RATES, STEPS,
-        SUB,
+        arp, bend_of, echoes, hits, pitch_from, root_of, steps, struck, Hit, Kind, Step, LONG,
+        PPQ_TIME, RATES, STEPS, SUB,
     },
-    studio::NoteDevice,
+    studio::{lane_name, NoteDevice},
 };
 
 /// Whether a device has a picture beside its settings.
 pub(super) fn draws(n: &NoteDevice<'_>) -> bool {
     match n.device.kind {
         Kind::StepPlayer => true,
+        Kind::Arpeggiator => n.part.is_some(),
         _ if n.part.is_some() => false,
         Kind::Bend
         | Kind::Bounce
@@ -21,6 +22,8 @@ pub(super) fn draws(n: &NoteDevice<'_>) -> bool {
         | Kind::Quantize
         | Kind::NoteMap
         | Kind::Retune
+        | Kind::Echo
+        | Kind::Repeats
         | Kind::Delay => true,
         _ => false,
     }
@@ -36,7 +39,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, n: &NoteDevice<'_>, w: f32, y
     screen(d, x, y, side, h);
     d.bold(x + 10., y + 13., 11., title(n), TEXT);
     if n.part.is_some() {
-        let lane = ["Velocity", "Gate", "Pitch", "Chance"][n.lane % 4];
+        let lane = lane_name(Some(n.device), n.lane);
         d.right(x + side - 10., y + 13., 11., lane, MID);
     }
     let accent = if n.device.on {
@@ -51,7 +54,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, n: &NoteDevice<'_>, w: f32, y
         Kind::Bounce => strikes(d, n, &hits(n.device, n.bpm), area, accent),
         Kind::Reflect => room(d, n, area, accent),
         Kind::Quantize => grid(d, n, area, accent),
-        Kind::StepPlayer => pattern(d, n, area, accent),
+        Kind::StepPlayer | Kind::Arpeggiator => pattern(d, n, area, accent),
+        Kind::Echo => strikes(d, n, &echoes(n.device, n.bpm), area, accent),
+        Kind::Repeats => strikes(d, n, &struck(n.device, n.bpm), area, accent),
         Kind::NoteMap => map(d, n, area, accent),
         Kind::Retune => tuning(d, n, area, accent),
         _ => copies(d, n, area, accent),
@@ -64,7 +69,8 @@ fn title(n: &NoteDevice<'_>) -> &'static str {
         Kind::Bounce => "Strikes of one note",
         Kind::Reflect => "The room, and when it sounds",
         Kind::Quantize => "Where notes go",
-        Kind::StepPlayer => "Steps",
+        Kind::StepPlayer | Kind::Arpeggiator => "Steps",
+        Kind::Repeats => "Sixteen steps of a held note",
         Kind::NoteMap => "From below, to above",
         Kind::Retune => "Cents from equal steps",
         _ => "One note and its copies",
@@ -150,7 +156,9 @@ fn strikes(d: &mut Draw<'_>, n: &NoteDevice<'_>, list: &[Hit], (x, y, w, h): Are
         d.rect(left, y + tall - high, 3., high, 0., accent);
     }
     d.rect(x, y + tall, w, 1., 0., FAINT);
-    let count = list.len() - 1;
+    // Where a held note is struck, the first strike is one of them.
+    let own = usize::from(n.device.kind == Kind::Repeats);
+    let count = list.len() - 1 + own;
     let many = if count == 1 { "" } else { "s" };
     let text = format!("{count} strike{many}, {:.0} ms", ms_of(whole, n.bpm));
     d.right(x + w, y + 4., 10., &text, MID);
@@ -229,7 +237,11 @@ fn grid(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, accent: u32) {
 /// The steps as bars: as high as they are loud, moved by their pitch, as wide
 /// as they last and dim where they play only now and then.
 fn pattern(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, accent: u32) {
-    let length = (n.device.get(steps::LENGTH) as usize).min(LONG);
+    let place = match n.device.kind {
+        Kind::Arpeggiator => arp::LENGTH,
+        _ => steps::LENGTH,
+    };
+    let length = (n.device.get(place) as usize).min(LONG);
     // Up to thirty-two in a row.
     let rows = if length > 32 { 2 } else { 1 };
     let per = if length > 16 { 32 } else { 16 };
@@ -262,7 +274,12 @@ fn pattern(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, accent: u32
             } else {
                 mix(BASE, accent, 0.25 + 0.75 * s.chance as f32 / 100.)
             };
-            d.rect(left + 1., middle - half, wide, half * 2., 0., c);
+            if s.skip {
+                // Only its place is there.
+                d.rect(left + 1., mid - 1., each - 2., 3., 0., HOT);
+            } else {
+                d.rect(left + 1., middle - half, wide, half * 2., 0., c);
+            }
             // On the pattern page a step here is the control beside it.
             if on_page {
                 d.hit(Action::Tool(4 + i % STEPS), left, top, each, tall);

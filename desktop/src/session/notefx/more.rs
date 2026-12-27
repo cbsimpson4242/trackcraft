@@ -57,6 +57,8 @@ pub(super) struct Make<'a> {
     pub wait: Time,
     /// Its settings may move while it plays.
     pub moves: bool,
+    /// The time from which on they hold.
+    pub at: Time,
 }
 impl Make<'_> {
     pub fn on(&self, i: usize) -> bool {
@@ -78,6 +80,8 @@ pub(super) fn length(d: &Device, unit: f64, how: usize, rate: usize, ms: usize) 
     }
 }
 pub(super) const TIMING: &[&str] = &["Beats", "Time"];
+/// What steps in pitch count.
+pub(super) const COUNTS: &[&str] = &["Semitones", "Key notes"];
 
 /// What the interface tells the effects of live keys: the chord on another
 /// track and the key of the project at this moment, and where the song is. Read by the audio callback, so
@@ -102,7 +106,7 @@ impl Board {
     pub fn tune(&self, key: Option<key::Key>) {
         self.key.store(key::Key::pack(key), Relaxed);
     }
-    pub(super) fn key(&self) -> Option<key::Key> {
+    pub fn key(&self) -> Option<key::Key> {
         key::Key::unpack(self.key.load(Relaxed))
     }
     /// The song is at this time now. Both clocks are read in blocks, so small
@@ -169,6 +173,17 @@ impl Later {
         out.push(e.lasting(len));
         self.heap.push(Reverse(Event::off(e.at + len, e.id)));
     }
+    /// Releases that will be told of later, and how many there are in all.
+    pub fn owe(&mut self, n: usize) {
+        self.owed += n;
+    }
+    pub fn owes(&mut self, n: usize) {
+        self.owed = n;
+    }
+    /// Notes that have not begun do not come.
+    pub fn hush(&mut self) {
+        self.heap.retain(|e| e.0.act != Act::On);
+    }
     /// The note has ended before its time.
     pub fn cut(&mut self, id: u64) {
         self.heap.retain(|e| e.0.act != Act::Off || e.0.id != id);
@@ -182,6 +197,12 @@ impl Later {
 
 pub(super) fn build(m: &Make) -> Option<Box<dyn Extra>> {
     Some(match m.d.kind {
+        Kind::Chord => Box::new(many::Many::new(m)),
+        Kind::Echo => Box::new(again::Echo::new(m)),
+        Kind::Repeats => Box::new(again::Repeats::new(m)),
+        Kind::Transpose | Kind::Scale | Kind::Random => Box::new(shift::Shift::new(m)),
+        Kind::Length => Box::new(keep::Length::new(m)),
+        Kind::Latch => Box::new(keep::Latch::new(m)),
         Kind::Bend => Box::new(moves::Bend::new(m)),
         Kind::Bounce | Kind::Reflect => Box::new(hits::Hits::new(m)),
         Kind::Quantize => Box::new(grid::Quantize::new(m)),
@@ -195,6 +216,14 @@ pub(super) fn build(m: &Make) -> Option<Box<dyn Extra>> {
 }
 pub(super) fn specs(kind: Kind) -> &'static [Spec] {
     match kind {
+        Kind::Chord => many::SPECS,
+        Kind::Echo => again::ECHO,
+        Kind::Repeats => again::REPEATS,
+        Kind::Transpose => shift::TRANSPOSE,
+        Kind::Scale => shift::SCALE,
+        Kind::Random => shift::RANDOM,
+        Kind::Length => keep::LENGTH,
+        Kind::Latch => keep::LATCH,
         Kind::Bend => moves::BEND,
         Kind::Bounce => hits::BOUNCE,
         Kind::Reflect => hits::REFLECT,
@@ -212,6 +241,10 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
 /// Whether a device takes the key of the project.
 pub(super) fn follows(d: &Device) -> bool {
     match d.kind {
+        Kind::Chord => many::follows(d),
+        Kind::Echo => d.get(again::echo::KEY) != 0,
+        Kind::Transpose | Kind::Scale | Kind::Random => shift::follows(d),
+        Kind::Reflect => d.get(hits::KEY) != 0,
         Kind::StepPlayer => d.get(grid::steps::KEY) != 0,
         Kind::ChordFit => d.get(0) == chords::KEY || d.get(4) == chords::STAY,
         Kind::NoteMap => d.get(tuning::MAP_FOLLOW) != 0,
@@ -229,6 +262,8 @@ pub(super) fn wait(d: &Device) -> Time {
 /// Longest time by which a device can outlast what it was given.
 pub(super) fn tail(d: &Device, unit: f64) -> Time {
     match d.kind {
+        Kind::Chord => many::tail(d, unit),
+        Kind::Echo => again::tail(d, unit),
         Kind::Bounce | Kind::Reflect => hits::tail(d, unit),
         Kind::Quantize => grid::reach(d),
         Kind::Delay => {

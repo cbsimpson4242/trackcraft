@@ -8,13 +8,14 @@ order: 40
 = Scale: The notes that belong.
 = Key from: Takes root and scale from this effect or from the key of the project.
 = Timing: Whether the times are note lengths that follow the tempo, or milliseconds.
+= Pitch counts: Whether pitch is counted in semitones or in notes of the project's key. Without a key both are the same.
 = After release: Whether the strikes stop with the key or run out by themselves.
 = Velocity loss: How much weaker each strike is than the one before.
 
 # notefx.Arpeggiator
 see: notefx.StepPlayer, notefx.Repeats, page.notefx
-Plays the notes of a held chord one after the other. The pattern below the settings gives each step a level, a length and a pitch of its own; a step at zero is a rest.
-Hold a chord, choose an order and a rate, and shorten Gate for a dry sound. Two octaves or more make the run longer.
+Plays the notes of a held chord one after the other. The pattern below the settings gives each step a level, a length and a pitch of its own, and can skip it; a step at zero is a rest.
+Hold a chord, choose an order and a rate, and shorten Gate for a dry sound. Two octaves or more make the run longer. More orders has another twelve ways through the chord.
 = Order: The way through the notes. Up-down + plays the outer notes twice, and Chord plays all of them at every step.
 = Rate
 = Gate: How long each note sounds, as a share of the step. Above 100% notes overlap.
@@ -22,23 +23,45 @@ Hold a chord, choose an order and a rate, and shorten Gate for a dry sound. Two 
 = Hold: Goes on after the keys are up, until a new chord comes.
 = Start: On key begins with the first key. On grid waits for the next step of the song, so late hands still play in time.
 = Pattern steps: How many steps of the pattern are used before it starts over.
+= More orders: Takes the place of Order unless it is Off. Down-up starts at the top, with + the outer notes play twice. Outside in goes from both ends to the middle, Inside out from the middle to both ends. Low between returns to the lowest note after each other one, High between to the highest. Played back begins with the key that came last. Shuffled plays every note once in a new order each time, Wander goes to a neighbor by chance. Pairs plays each note with the next, Thirds each with the one after that. Odd, even plays every second note and then the rest.
+= Octave order: In turn plays the whole chord in one octave and then in the next, Mixed in plays each note in all octaves before the next note, Shuffled takes the octaves in a new order every time, and Up and back climbs and comes down again.
+= Timing: Beats follows Rate and the tempo, Time follows Step time, and Speed follows Speed. The last two do not change with the tempo.
+= Step time: Distance between two steps while the timing is Time.
+= Speed: Steps in a second while the timing is Speed.
+= Vary time: Starts each note late by chance, by up to this share of a step.
+= Vary length: Makes each note longer or shorter by chance, by up to this share.
+= Vary velocity: Greatest change of strength by chance, up or down.
+= Seed
+= Pitch counts: What the pitch of a step counts. With Key notes the added octaves follow the project's key as well.
+= Skipped steps: Rest is silent for a skipped step and saves the note for the next one. Take no time goes straight on, so the pattern gets shorter.
 
 # notefx.Chord
 see: notefx.Strum, notefx.ChordFit, notefx.Scale
 Adds up to eight notes to every note you play, each at its own distance and strength. A voice at zero velocity is off.
-Put Key / scale behind it and the added notes stay in the key.
+To take a chord from your hands, choose Learn chord, hold the chord on any keyboard and let go. A right click takes the notes that are selected in the piano roll. The distances count from the lowest note.
 = # pitch: Distance of this voice from the played note in semitones.
 = # velocity: Strength of this voice as a share of the played one. Zero leaves it out.
 = Played note: Whether the note itself is heard as well.
+= # chance: How often this voice is heard.
+= Spread: Time from one voice to the next. At zero all come at once.
+= Spread order: Which voice comes first: as they are listed, from the lowest, from the highest, or in a new order by chance.
+= Seed
+= Follow key: Into the key moves each added note to the nearest one of the project's key. Key notes counts the distances in notes of the key instead of semitones, so a third is 2.
 
 # notefx.Echo
 see: notefx.Delay, notefx.Repeats, device.DelayPlus
-Repeats each note a few times at equal distances. Unlike an audio delay it plays the instrument again, so the echoes can change pitch.
+Repeats each note a few times. Unlike an audio delay it plays the instrument again, so the echoes can change pitch.
 = Repeats: How many echoes follow.
 = Time: Distance between them.
 = Feedback: Strength of each echo as a share of the one before.
 = Velocity step: Is added at every echo. Above zero the echoes can grow.
-= Pitch step: Semitones that each echo moves on. Twelve climbs in octaves.
+= Pitch step: How far each echo moves on. In semitones, twelve climbs in octaves.
+= Next gap: Each distance as a share of the one before. Below 100% the echoes get faster, above it slower.
+= Vary time: Moves each echo by chance, by up to half of this share of its distance.
+= Vary velocity: Greatest change of an echo's strength by chance, up or down.
+= Seed
+= Pitch counts
+= Endless: After the last echo it comes again and again at the same strength. To next note ends when a new note is played with all keys up. Till stopped goes on until the clip ends, playback stops or you switch it off.
 
 # notefx.Repeats
 see: notefx.Arpeggiator, notefx.Bounce, module.Spread
@@ -50,6 +73,17 @@ Strikes a held note again and again in a pattern. The hits are spread over the s
 = Gate: How long each strike sounds, as a share of a step.
 = Velocity curve: Above zero the pattern grows louder, below zero it fades.
 = Stop after: Ends after so many steps. At zero it goes on for as long as the key is held.
+= Timing
+= Step time: Distance between two steps while the timing is Time.
+= Chance: How many of the strikes are heard.
+= Seed
+= Accents: Even spreads a number of accents over a number of steps. By step takes the switches below.
+= Accent count: How many accents there are while they are Even.
+= Accent steps: Length of the accent pattern. It may differ from the steps above, so the two move against each other.
+= Accent rotate: Starts the accent pattern at another step.
+= Accented: Strength of an accented strike as a share of the played velocity.
+= Not accented: Strength of the other strikes. At zero only the accents are left.
+= Accent #: Whether this step is accented while accents go By step.
 
 # notefx.Transpose
 see: notefx.Scale, notefx.NoteMap
@@ -57,6 +91,9 @@ Moves all notes up or down. Notes that would leave the MIDI range are dropped.
 Use it to try another key or to double a part an octave higher on a second track, while the drawn notes stay as they are.
 = Semitones: Distance in semitones.
 = Octaves: Distance in octaves, added to the semitones.
+= Cents: Fine tuning in hundredths of a semitone. Instruments that cannot bend a single note leave it out.
+= Key notes: Distance in notes of the project's key, added to the others.
+= Into the key: Moves what comes out to the nearest note of the project's key.
 
 # notefx.Scale
 see: notefx.ChordFit, notefx.NoteMap, notefx.Random
@@ -65,6 +102,8 @@ Keeps notes inside a scale. Wrong notes move to a neighbor or are left out, so n
 = Scale
 = Other notes: What happens to a note outside the scale: it goes to the nearest one, up, down, or is removed.
 = Key from
+= Key notes: Moves the notes on by so many notes of the scale once they are in it.
+= Keep: Other notes turns the effect around: what belongs to the scale is removed, and only the notes outside it pass, as they are.
 
 # notefx.Velocity
 see: notefx.Humanize, notefx.Length
@@ -89,11 +128,15 @@ Short fixed lengths make a line crisp. Legato suits instruments that glide from 
 = Mode: Fixed gives all notes one length, Scaled multiplies it, Legato holds each note until the next one begins.
 = Length: Length in the Fixed mode.
 = Scale: Share of the played length in the Scaled mode.
+= Start: Key up strikes the note when its key is let go. In the Scaled mode it sounds for a share of the time the key was down.
+= Fixed velocity: Gives every note this strength. Off keeps the one that was played.
 
 # notefx.Latch
 see: notefx.Length, notefx.Arpeggiator
 Holds notes after the keys are up. Play a chord, let go, and use both hands for something else.
 = Mode: Simple holds until a new chord begins. Toggle switches each key on and off by itself.
+= Hold from vel: Only notes at least this strong are held. Softer ones end with their key, so you can play over a held chord.
+= One at a time: A new held note ends the one before, even while its key is down.
 
 # notefx.Strum
 see: notefx.Chord, notefx.Humanize
@@ -113,15 +156,30 @@ Lets only some notes through, by key and by strength. Split a keyboard with it, 
 
 # notefx.Random
 see: notefx.Scale, notefx.StepPlayer, notefx.Humanize
-Moves notes to a random pitch within a range. With a scale set, only its notes are drawn.
-Lower the chance to keep most of the melody and only surprise now and then. The same seed always gives the same notes.
+Changes notes by chance: their pitch, and if you like their velocity, timbre, pressure, place and level. Each has its own amount and its own chance.
+With a scale set, only its notes are drawn. Set Range to zero to leave the pitch alone. The same seed always gives the same notes. Instruments that cannot change a single note leave out timbre, pressure, place and level.
 = Range: Farthest distance in semitones.
 = Direction: Whether notes move both ways, only up, or only down.
 = Root
 = Scale
-= Chance: How many of the notes are moved. The others stay.
+= Chance: How many of the notes get another pitch.
 = Seed
 = Key from
+= Velocity: Greatest change of velocity.
+= Velocity way: Whether velocity goes both ways, only up, or only down.
+= Velocity chance: How many of the notes get another velocity.
+= Timbre: Greatest change of timbre.
+= Timbre way: Whether timbre goes both ways, only up, or only down.
+= Timbre chance: How many of the notes get another timbre.
+= Pressure: Greatest change of pressure.
+= Pressure way: Whether pressure goes both ways, only up, or only down.
+= Pressure chance: How many of the notes get another pressure.
+= Pan: Farthest place from where the note was.
+= Pan way: Both goes to either side, Up only to the right, Down only to the left.
+= Pan chance: How many of the notes get another place.
+= Gain: Greatest change of level.
+= Gain way: Whether level goes both ways, only up, or only down.
+= Gain chance: How many of the notes get another level.
 
 # notefx.Bend
 see: notefx.Retune, module.Glide
@@ -166,6 +224,7 @@ A ball flies through a room and strikes the note at every wall. Where it hits se
 = Gate: How long each strike sounds, as a share of the time to the next.
 = Played note: Whether the throw itself is heard.
 = After release
+= Pitch counts: Whether the far wall lies so many semitones away or so many notes of the project's key.
 
 # notefx.Quantize
 see: notefx.Humanize, page.groove, page.piano

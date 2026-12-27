@@ -96,21 +96,26 @@ impl Expression {
         }
         out
     }
-    /// Give the lanes of pitch and pan points while the song plays, if any are
-    /// there for them. They are in order of time, one at a time and in range.
-    pub(super) fn redraw(
-        &mut self,
-        pitch: Option<&expression::Sketch>,
-        pan: Option<&expression::Sketch>,
-    ) {
-        if pitch.is_some() {
+    /// Give the lanes points while the song plays, if any are there for them,
+    /// in the order of `Lane::ALL`. They are in order of time, one at a time
+    /// and in range.
+    pub(super) fn redraw(&mut self, new: [Option<&expression::Sketch>; 5]) {
+        let given = |l: Lane| new[l as usize].is_some();
+        if given(Lane::Pitch) {
             (self.cents, self.slide) = (0, 0);
         }
-        if pan.is_some() {
+        if given(Lane::Pan) {
             self.pan = 0;
         }
-        let mut new = [None; 5];
-        (new[Lane::Pitch as usize], new[Lane::Pan as usize]) = (pitch, pan);
+        if given(Lane::Timbre) {
+            self.timbre = 0;
+        }
+        if given(Lane::Pressure) {
+            self.touch = 0;
+        }
+        if given(Lane::Gain) {
+            self.pressure = 0;
+        }
         self.curves = self.curves.redrawn(new);
     }
     /// Give a lane these points. The older fields of that lane are cleared, so

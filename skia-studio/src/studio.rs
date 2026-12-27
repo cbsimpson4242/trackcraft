@@ -115,7 +115,7 @@ mod wires;
 pub use midi::{
     instrument::{sampler, Page as InstrumentPage, Shown},
     notefx::Change,
-    notefx::NoteDevice,
+    notefx::{lane_name, NoteDevice},
 };
 use panels::*;
 use roll::Part;

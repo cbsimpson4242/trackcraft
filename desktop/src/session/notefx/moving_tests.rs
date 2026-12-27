@@ -117,7 +117,8 @@ fn addresses_reach_every_setting_and_step() {
     for kind in Kind::ALL {
         let mut d = Device::new(kind);
         let all: Vec<u16> = d.settings().collect();
-        let steps = if kind == Kind::StepPlayer { 4 } else { 3 };
+        // Beside velocity, gate and pitch one has a chance, the other a skip.
+        let steps = 4;
         assert_eq!(all.len(), kind.specs().len() + kind.pattern() * steps);
         for &p in &all {
             let (spec, _) = d.setting(p).unwrap();
