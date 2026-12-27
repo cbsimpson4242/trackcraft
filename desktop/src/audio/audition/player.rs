@@ -145,6 +145,8 @@ pub struct Player {
     pub(super) pedal: [bool; CHANNELS],
     /// Follows the volume of the track. None before the first frame.
     level: Option<Frame>,
+    /// Knows the key of the project where the song is.
+    board: Option<Arc<Board>>,
 }
 impl Player {
     fn new(program: Program, rate: u32) -> Self {
@@ -159,7 +161,11 @@ impl Player {
             keys: Vec::with_capacity(KEYS),
             pedal: [false; CHANNELS],
             level: None,
+            board: None,
         }
+    }
+    pub(super) fn listen(&mut self, board: Arc<Board>) {
+        self.board = Some(board);
     }
     #[cfg(test)]
     pub fn sounding(&self) -> usize {
@@ -401,6 +407,9 @@ impl Player {
             if let Some(m) = &mut self.movers {
                 m.run(self.now);
                 self.host.place(self.now);
+            }
+            if let Some(board) = &self.board {
+                self.host.program.tune(board.key());
             }
             self.host.render(&mut self.chunk, None);
             self.host.program.finish(&mut self.chunk);

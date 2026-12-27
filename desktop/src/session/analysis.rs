@@ -546,6 +546,10 @@ pub fn apart(z: &Zone, marks: &[u64], first: u8, trigger: Trigger) -> Result<Vec
         .map(|(i, w)| {
             let key = first + i as u8;
             let name: String = z.name.chars().take(60).collect();
+            let tone = z.tone(w[0], w[1]);
+            // In tune, a slice goes to the note that is closest to it.
+            let tuned = |c: u16| ((c + 50) / 100 * 100) as i16 - c as i16;
+            let off = tone.filter(|_| z.tuned).map_or(0, tuned);
             let mut s = Zone {
                 name: format!("{name} {}", i + 1),
                 id: 0,
@@ -559,6 +563,10 @@ pub fn apart(z: &Zone, marks: &[u64], first: u8, trigger: Trigger) -> Result<Vec
                 chance: None,
                 start: w[0],
                 marks: vec![],
+                pick: Default::default(),
+                tuned: false,
+                tones: tone.map(|c| (w[0], c)).into_iter().collect(),
+                cents: (z.cents + off).clamp(-1200, 1200),
                 beats: z.beats * (w[1] - w[0]) as f32 / whole,
                 ..z.clone()
             };

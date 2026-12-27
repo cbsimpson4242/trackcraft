@@ -15,6 +15,7 @@
 use super::{
     dsp::{tables, REACH, TICK},
     motion::{Bending, View},
+    partials::Warp,
 };
 use crate::session::stretch::Fft;
 use std::sync::OnceLock;
@@ -57,6 +58,52 @@ pub fn warm() {
 type Bin = [f32; 4];
 fn power(b: &Bin) -> f32 {
     b.iter().map(|x| x * x).sum()
+}
+/// Where the bins around each partial go, in bins, up to the first bin of the
+/// next partial.
+struct Moves {
+    all: [(u16, f32); 1025],
+    count: usize,
+}
+impl Moves {
+    fn new() -> Self {
+        Self {
+            all: [(0, 0.); 1025],
+            count: 0,
+        }
+    }
+    fn push(&mut self, to: usize, by: f64) {
+        if let Some(x) = self.all.get_mut(self.count) {
+            *x = (to as u16, by as f32);
+            self.count += 1;
+        }
+    }
+    /// The spectrum with its partials there. Between two bins, a part goes to
+    /// each of them.
+    fn lay(&self, from: &[Bin], level: &[f32], out: &mut [Bin]) {
+        out.fill([0.; 4]);
+        let mut first = 0;
+        for &(to, by) in &self.all[..self.count] {
+            let whole = by.floor();
+            let part = by - whole;
+            // Counted from the middle of the window, where all bins agree.
+            let sign = if whole as i64 % 2 == 0 { 1. } else { -1. };
+            let mine = from.iter().zip(level).enumerate();
+            for (k, (b, level)) in mine.take(to as usize).skip(first) {
+                let at = k as i64 + whole as i64;
+                for (at, share) in [(at, (1. - part) * sign), (at + 1, -part * sign)] {
+                    let Some(y) = usize::try_from(at).ok().and_then(|at| out.get_mut(at)) else {
+                        continue;
+                    };
+                    let gain = share * level;
+                    for (y, x) in y.iter_mut().zip(b) {
+                        *y += x * gain;
+                    }
+                }
+            }
+            first = to as usize;
+        }
+    }
 }
 #[derive(Clone)]
 pub struct Vocoder {
@@ -226,7 +273,8 @@ impl Vocoder {
         let (mut re, mut im) = ([0f32; 4096], [0f32; 4096]);
         let (re, im) = (&mut re[..n], &mut im[..n]);
         let turn = !fresh && self.begun;
-        if turn && p - self.last != hop as i64 {
+        let warp = set.partials.warp(n, speed, apart / n as f32);
+        if turn && p - self.last != hop as i64 || warp.is_some() && !turn {
             // What the recording does over the frames between two windows.
             Self::hear(plan, x, view, p - hop as i64, re, im);
             for (k, was) in self.was[..bins].iter_mut().enumerate() {
@@ -242,8 +290,11 @@ impl Vocoder {
             *loud = power(b);
         }
         let loud = &loud[..bins];
-        if turn {
-            self.lock_phases(now, loud);
+        let mut moves = warp.map(|_| Moves::new());
+        if let (Some(warp), Some(moves)) = (&warp, &mut moves) {
+            self.lock_phases(now, loud, turn, Some((warp, moves)));
+        } else if turn {
+            self.lock_phases(now, loud, true, None);
         } else {
             self.wrote[..bins].copy_from_slice(now);
         }
@@ -255,7 +306,37 @@ impl Vocoder {
         let level = Self::bend(loud, pull.exp2(), apart);
         let top = (bins as f64 / speed.max(1.)) as f32;
         let scale = 1. / (1.5 * n as f32);
-        for (k, (b, level)) in self.wrote[..bins].iter().zip(level).enumerate() {
+        if let Some(moves) = moves {
+            // Resonances stay with the partials that make them.
+            let mut all = [0f32; 2049];
+            all.iter_mut().zip(level).for_each(|(y, x)| *y = x);
+            let mut moved = [[0f32; 4]; 2049];
+            moves.lay(&self.wrote[..bins], &all, &mut moved[..bins]);
+            Self::close(&moved[..bins], |_| 1., (top, speed, scale), re, im);
+        } else {
+            let mut all = [0f32; 2049];
+            all.iter_mut().zip(level).for_each(|(y, x)| *y = x);
+            Self::close(&self.wrote[..bins], |k| all[k], (top, speed, scale), re, im);
+        }
+        plan.fft.run(im, re);
+        let from = self.next - (n / 2) as i64;
+        for (i, w) in plan.window.iter().enumerate() {
+            let y = &mut self.ring[((from + i as i64) & mask) as usize];
+            y[0] += re[i] * w;
+            y[1] += im[i] * w;
+        }
+    }
+    /// Put the two channels back together as one spectrum.
+    fn close(
+        all: &[Bin],
+        level: impl Fn(usize) -> f32,
+        (top, speed, scale): (f32, f64, f32),
+        re: &mut [f32],
+        im: &mut [f32],
+    ) {
+        let n = re.len();
+        for (k, b) in all.iter().enumerate() {
+            let level = level(k);
             let over = ((top - k as f32) / (0.06 * top)).clamp(0., 1.);
             let gain = level * scale * if speed > 1. { over } else { 1. };
             let [a, b, c, d] = b.map(|x| x * gain);
@@ -267,17 +348,17 @@ impl Vocoder {
             (re[k], im[k]) = (a - d, b + c);
             (re[n - k], im[n - k]) = (a + d, c - b);
         }
-        plan.fft.run(im, re);
-        let from = self.next - (n / 2) as i64;
-        for (i, w) in plan.window.iter().enumerate() {
-            let y = &mut self.ring[((from + i as i64) & mask) as usize];
-            y[0] += re[i] * w;
-            y[1] += im[i] * w;
-        }
     }
-    /// Take phases on from the window before. The bins around a partial turn
-    /// as its middle does.
-    fn lock_phases(&mut self, now: &[Bin], loud: &[f32]) {
+    /// Take phases on from the window before, or those of the recording if there
+    /// is none. The bins around a partial turn as its middle does, and further
+    /// if it goes to another place.
+    fn lock_phases(
+        &mut self,
+        now: &[Bin],
+        loud: &[f32],
+        turned: bool,
+        mut warp: Option<(&Warp, &mut Moves)>,
+    ) {
         let bins = now.len();
         let peak = |k: usize| {
             let near = |j: usize| loud.get(j).copied().unwrap_or(0.);
@@ -306,6 +387,9 @@ impl Vocoder {
         let next = |k: usize| (k..bins).find(|k| peak(*k));
         let Some(mut here) = next(0) else {
             self.wrote[..bins].copy_from_slice(now);
+            if let Some((_, moves)) = warp {
+                moves.push(bins, 0.);
+            }
             return;
         };
         let mut from = 0;
@@ -316,7 +400,26 @@ impl Vocoder {
                 let least = |a: &usize, b: &usize| loud[*a].total_cmp(&loud[*b]);
                 (here + 1..b).min_by(least).unwrap_or(b)
             });
-            let by = angle(&self.wrote, &self.was, here);
+            let mut by = match turned {
+                true => angle(&self.wrote, &self.was, here),
+                false => [1., 0.],
+            };
+            if let Some((warp, moves)) = &mut warp {
+                // How far it turns between two windows says where it is.
+                let [c, s] = angle(now, &self.was, here);
+                let quarter = std::f64::consts::TAU / OVER as f64;
+                let whole = quarter * (here % OVER) as f64;
+                let off = (s as f64).atan2(c as f64) - whole;
+                let off = off - std::f64::consts::TAU * (off / std::f64::consts::TAU).round();
+                let bin = here as f64 + off / quarter;
+                let far = (warp.to(bin) - bin).clamp(-(bins as f64), bins as f64);
+                moves.push(to, far);
+                if turned {
+                    let more = quarter * far;
+                    let (s, c) = ((more.sin()) as f32, (more.cos()) as f32);
+                    by = [by[0] * c - by[1] * s, by[0] * s + by[1] * c];
+                }
+            }
             for (out, b) in self.wrote[from..to].iter_mut().zip(&now[from..to]) {
                 turn(out, b, by);
             }

@@ -15,7 +15,9 @@
 //! as notes can sound, made before anything plays.
 use super::{
     bins::Vocoder,
+    character,
     dsp::{hash, increment, lerp, read as table, spread, tables, FS, REACH, TICK},
+    partials::Partials,
     sampler::Zone,
 };
 use serde::{Deserialize, Serialize};
@@ -308,6 +310,18 @@ impl Lens {
         self.tune((at - base) as f32, &mut taps);
         self.see(x, v, base as i64, &taps)
     }
+    /// The same for frames that come from anywhere.
+    pub fn gather(&self, at: f64, frame: impl Fn(i64) -> [f32; 2]) -> [f32; 2] {
+        let mut taps = Taps([0.; 2 * WIDEST as usize]);
+        let base = at.floor();
+        self.tune((at - base) as f32, &mut taps);
+        let first = base as i64 - self.half + 1;
+        let taps = taps.0[..2 * self.half as usize].iter().enumerate();
+        taps.fold([0.; 2], |sum, (k, w)| {
+            let f = frame(first + k as i64);
+            [sum[0] + w * f[0], sum[1] + w * f[1]]
+        })
+    }
 }
 
 // ------------------------------------------------------------- settings
@@ -342,6 +356,9 @@ pub struct Cycling {
     /// Semitones.
     pub formant: f32,
     pub smooth: bool,
+    /// How frames are read, and what closes the cycle. See `character.rs`.
+    pub tone: usize,
+    pub seam: usize,
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Grains {
@@ -374,6 +391,7 @@ pub struct Bending {
     /// How far resonances go along with the pitch.
     pub follow: f32,
     pub attacks: bool,
+    pub partials: Partials,
 }
 impl Motion {
     /// Frames of the zone for each frame that is heard.
@@ -625,6 +643,7 @@ impl Desk {
     /// Cycles begin and end on whole frames, so that all of them are read
     /// through the same taps.
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     fn cycle(
         &self,
         x: &[f32],
@@ -633,14 +652,27 @@ impl Desk {
         cell: f64,
         long: f64,
         reach: i64,
+        (tone, seam): (usize, usize),
     ) -> [f32; 2] {
         // Two periods that fade into each other close the cycle.
-        let up = (0.5 - 0.5 * (std::f64::consts::PI * self.phase).cos()) as f32;
+        let (up, level) = character::seam(seam, self.phase);
         let i = (self.phase * reach as f64).floor() as i64;
+        let steps = character::steps(tone);
+        let see = |from: i64| match steps {
+            true => {
+                let i = from + character::held(tone, i);
+                character::coarse(tone, self.view.frame(x, i))
+            }
+            false => lens.see(x, &self.view, from + i, taps),
+        };
         let one = |k: f64| {
-            let from = (k * long).round() as i64 + i;
-            let a = lens.see(x, &self.view, from, taps);
-            let b = lens.see(x, &self.view, from + reach, taps);
+            let from = (k * long).round() as i64;
+            let a = see(from);
+            if seam > 0 {
+                let b = if up < 1. { see(from + reach) } else { a };
+                return [0, 1].map(|c| lerp(b[c], a[c], up) * level);
+            }
+            let b = see(from + reach);
             [lerp(b[0], a[0], up), lerp(b[1], a[1], up)]
         };
         let (k, t) = (cell.floor(), cell.fract() as f32);
@@ -692,7 +724,8 @@ impl Desk {
         let (long, reach) = Self::period(z, m);
         let step = increment(pitch) as f64 / PERIODS[m.cycle.length.min(4)];
         let reach = reach.round().max(1.);
-        let lens = Lens::new(step * reach);
+        let how = (m.cycle.tone, m.cycle.seam);
+        let lens = character::lens(how.0, step * reach);
         let mut taps = Taps([0.; 2 * WIDEST as usize]);
         let reach = reach as i64;
         for y in out {
@@ -701,10 +734,10 @@ impl Desk {
             self.frame += 1;
             let [a, b] = self.cells;
             let cell = a + (b - a) * self.frame as f64 / TICK as f64;
-            let mut z = self.cycle(x, &lens, &taps, cell, long, reach);
+            let mut z = self.cycle(x, &lens, &taps, cell, long, reach, how);
             if self.was.1 > 0 {
                 let t = self.was.1 as f32 / (5 * TICK) as f32;
-                let old = self.cycle(x, &lens, &taps, self.was.0, long, reach);
+                let old = self.cycle(x, &lens, &taps, self.was.0, long, reach, how);
                 z = [lerp(z[0], old[0], t), lerp(z[1], old[1], t)];
                 self.was.1 -= 1;
             }

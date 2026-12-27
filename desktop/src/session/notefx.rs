@@ -1934,6 +1934,8 @@ impl Session {
             Some("A plug-in plays its notes")
         } else if l.modular.active() && notes {
             Some("Its modular patch plays its notes")
+        } else if notes && crate::audio::instruments::follows_key(l) {
+            Some("Its partials follow the key of the project")
         } else if t.sequence().is_ok_and(|q| Plan::used(self, t, &q)) {
             Some("Its note effects, operators or groove play live")
         } else if crate::audio::automation::moves(l) {
@@ -1964,7 +1966,7 @@ impl Plan {
     fn within(s: &Session, t: &Track, seq: &Sequence, sections: Arc<[Section]>) -> Self {
         let mut plan = Self::new(seq, t.lane.swing, s.play, sections);
         plan.moving = crate::audio::automation::note_dials(&t.lane);
-        if plan.fx.follows_with(&plan.moving) {
+        if plan.fx.follows_with(&plan.moving) || crate::audio::instruments::follows_key(&t.lane) {
             plan.tonal = s.tonal.clone();
         }
         plan.early = plan.look_ahead();
@@ -1977,6 +1979,7 @@ impl Plan {
             || seq.notes.iter().any(|n| !n.ops.is_default())
             // Rendered audio cannot follow modulators.
             || crate::audio::modulation::plays_live(&t.lane)
+            || crate::audio::instruments::follows_key(&t.lane)
             || groove && t.lane.clips.iter().any(|c| !c.straight)
             || groove && t.lane.slots.iter().flatten().flatten().any(|c| !c.straight)
     }
@@ -2006,6 +2009,11 @@ impl Plan {
         };
         plan.early = plan.look_ahead();
         plan
+    }
+    /// The project's keys by the frame from which they hold, if anything in it
+    /// follows them.
+    pub fn line(&self) -> Arc<[(u64, Option<key::Key>)]> {
+        self.tonal.line()
     }
     /// Settings of its effects that move, in the order a `Look` counts them.
     pub fn moving(&self) -> &Moving {

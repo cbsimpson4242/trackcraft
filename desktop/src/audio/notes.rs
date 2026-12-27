@@ -612,6 +612,19 @@ struct Stage {
 }
 /// Levels of a pass over one block, where they are not one.
 type Levels = Vec<(u32, [[f32; 2]; BLOCK])>;
+/// The project's keys by the frame from which they hold, for instruments that
+/// follow them. Empty for all others.
+type Keys = Arc<[(u64, Option<session::key::Key>)]>;
+/// Tell an instrument the key at a frame of the timeline, and return the frame
+/// of the next one.
+fn tuned(keys: &Keys, p: &mut Program, frame: i64) -> i64 {
+    if keys.is_empty() {
+        return i64::MAX;
+    }
+    let i = keys.partition_point(|k| k.0 as i64 <= frame);
+    p.tune(i.checked_sub(1).and_then(|i| keys[i].1));
+    keys.get(i).map_or(i64::MAX, |k| k.0 as i64)
+}
 impl Stage {
     /// `place` is where frame zero of the clock lies on the timeline.
     fn render(
@@ -620,6 +633,7 @@ impl Stage {
         out: &mut [[f32; 2]],
         levels: &Levels,
         moving: Option<&Moving>,
+        keys: &Keys,
         place: i64,
     ) {
         self.events.sort_by_key(instruments::Event::order);
@@ -633,9 +647,12 @@ impl Stage {
                     if let Some(m) = moving {
                         m.turn_at(p, place + at as i64);
                     }
+                    tuned(keys, p, place + at as i64);
                 };
-                self.host.catch_up(&past, at, moving.map(|_| &turn as _));
+                let moves = moving.is_some() || !keys.is_empty();
+                self.host.catch_up(&past, at, moves.then_some(&turn as _));
             }
+            let key = tuned(keys, &mut self.host.program, place + now as i64);
             if let Some(m) = moving {
                 m.turn(&mut self.host.program, from);
             }
@@ -649,6 +666,7 @@ impl Stage {
                 .map(|at| (at - base) as usize)
                 .fold(out.len(), usize::min);
             let to = moving.map_or(to, |m| to.min(m.change(from)));
+            let to = to.min(key.saturating_sub(place + base as i64) as usize);
             let level = |tag: u32, i: usize| {
                 let mine = levels.iter().find(|l| l.0 == tag);
                 mine.map_or([1.; 2], |l| l.1[from + i])
@@ -678,6 +696,7 @@ struct Live {
     moving: Option<Moving>,
     /// Those of the note effects.
     dials: Vec<automation::Line>,
+    keys: Keys,
     shift: u64,
     hosted: bool,
     parts: Vec<Part>,
@@ -763,8 +782,13 @@ impl Live {
                 index.entry(key).or_insert_with(Vec::new).push(i);
             }
         }
+        let keys = match instruments::follows_key(&t.lane) {
+            true if !hosted => plan.line(),
+            _ => Arc::from([]),
+        };
         Ok(Self {
             reach: plan.tail() + ring,
+            keys,
             plan,
             player: Arc::new(player),
             moving: None,
@@ -903,7 +927,7 @@ impl Live {
             }
             if same || tuned {
                 (self.parts, self.index) = (next.parts, next.index);
-                self.dials = next.dials;
+                (self.dials, self.keys) = (next.dials, next.keys);
                 (self.turns, self.moving) = (next.turns, next.moving);
                 self.reach = next.reach;
                 return;
@@ -1380,7 +1404,7 @@ impl Live {
                 levels.extend(r.levels(base, block.len()).map(|l| (r.serial, l)));
             }
             block.fill([0.; 2]);
-            s.render(base, block, &levels, moving, place);
+            s.render(base, block, &levels, moving, &self.keys, place);
             for (y, x) in dst.chunks_exact_mut(2).zip(&*block) {
                 y[0] += x[0];
                 y[1] += x[1];

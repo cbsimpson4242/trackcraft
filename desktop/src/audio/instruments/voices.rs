@@ -159,6 +159,8 @@ pub struct Start {
     pub key: u8,
     pub channel: u8,
     pub layer: u16,
+    pub part: u16,
+    pub hushed: f32,
     pub tag: u32,
     pub velocity: f32,
     pub seed: u32,
@@ -216,6 +218,8 @@ struct Held {
     /// Frames it rings after the key, and whether that is its own.
     ring: u64,
     fixed: bool,
+    /// Group of zones whose settings it has.
+    group: u8,
 }
 /// A key that is down, for sounds that start when it comes up.
 #[derive(Clone, Copy)]
@@ -241,6 +245,12 @@ struct Key {
 #[derive(Clone, Copy, Default)]
 pub struct Layer {
     pub index: u16,
+    /// Slice of a zone, or zero for all of it.
+    pub part: u16,
+    /// Group of zones whose settings it has, and what share of its level that
+    /// group takes.
+    pub group: u8,
+    pub hushed: f32,
     /// Group it belongs to, and the group that ends it.
     pub choke: u8,
     pub choked_by: u8,
@@ -263,6 +273,8 @@ pub struct Allocator {
     wheels: [[f32; LANES]; CHANNELS],
     /// Counts strikes of each key, for samples that take turns.
     turns: [u32; 128],
+    /// The same for each zone, for slices that do.
+    picks: Vec<u32>,
 }
 impl Allocator {
     pub fn new() -> Self {
@@ -274,6 +286,7 @@ impl Allocator {
             last: None,
             wheels: [REST; CHANNELS],
             turns: [0; 128],
+            picks: vec![0; sampler::MAX_ZONES],
         }
     }
     fn clear(&mut self) {
@@ -283,6 +296,7 @@ impl Allocator {
         self.last = None;
         self.wheels = [REST; CHANNELS];
         self.turns = [0; 128];
+        self.picks.fill(0);
     }
     /// Voices that sound at a frame.
     fn ringing(&self, now: u64) -> Vec<u64> {
@@ -396,8 +410,8 @@ impl Allocator {
         }
         let seed = hash(hash(p.seed, e.id as u32), (e.id >> 32) as u32);
         let mut layers = [Layer::default(); LAYERS];
-        let turn = &mut self.turns[key as usize & 127];
-        let count = p.layers(key, velocity, turn, seed, &curves, false, &mut layers);
+        let turns = (&mut self.turns[key as usize & 127], &mut self.picks[..]);
+        let count = p.layers((key, velocity), turns, seed, &curves, false, &mut layers);
         if p.late() {
             if self.down.len() == POOL {
                 self.down.remove(0);
@@ -422,6 +436,8 @@ impl Allocator {
             key,
             channel: e.channel % CHANNELS as u8,
             layer: 0,
+            part: 0,
+            hushed: 0.,
             tag: e.tag,
             velocity,
             seed,
@@ -479,11 +495,14 @@ impl Allocator {
                 until: e.at.saturating_add(layer.most),
                 ring: layer.ring,
                 fixed: layer.fixed,
+                group: layer.group,
             });
             sink(
                 self.serial,
                 Order::Start(Start {
                     layer: layer.index,
+                    part: layer.part,
+                    hushed: layer.hushed,
                     left: layer.most,
                     ..start
                 }),
@@ -500,8 +519,9 @@ impl Allocator {
         // Apart from what was drawn for the attack.
         let seed = hash(p.seed ^ 0x0FF, k.id as u32);
         let mut layers = [Layer::default(); LAYERS];
-        let turn = &mut self.turns[k.key as usize & 127];
-        let count = p.layers(k.key, k.velocity, turn, seed, &k.curves, true, &mut layers);
+        let turns = (&mut self.turns[k.key as usize & 127], &mut self.picks[..]);
+        let note = (k.key, k.velocity);
+        let count = p.layers(note, turns, seed, &k.curves, true, &mut layers);
         let limit = match p.rules().voices {
             0 => POOL,
             n => n.min(MAX_VOICES),
@@ -510,6 +530,8 @@ impl Allocator {
             key: k.key,
             channel: e.channel % CHANNELS as u8,
             layer: 0,
+            part: 0,
+            hushed: 0.,
             tag: e.tag,
             velocity: k.velocity,
             seed,
@@ -532,7 +554,7 @@ impl Allocator {
         }
         for h in self.list.iter_mut().filter(|h| mine(h.tag, h.id)) {
             // The release may have moved since the note began.
-            h.ring = p.ring().filter(|_| !h.fixed).unwrap_or(h.ring);
+            h.ring = p.ring(h.group).filter(|_| !h.fixed).unwrap_or(h.ring);
             if let Some(k) = self.stack.last().filter(|_| p.fluid() && !h.fading) {
                 // Back to the key that is still down.
                 (h.tag, h.id) = (k.tag, k.id);
@@ -718,9 +740,9 @@ impl Program {
             && sizes(self) == sizes(o)
     }
     /// Frames every note rings after its key, if that is one setting.
-    fn ring(&self) -> Option<u64> {
+    fn ring(&self, group: u8) -> Option<u64> {
         match &self.set {
-            Set::Sampler(s) => Some(s.ring()),
+            Set::Sampler(s) => Some(s.ring(group)),
             Set::Drums(_) | Set::Single(_) | Set::Classic(_) => None,
             _ => Some(self.tail()),
         }
@@ -737,12 +759,10 @@ impl Program {
         matches!(&self.set, Set::Sampler(s) if s.late())
     }
     /// What a key starts when it goes down, or when it comes up if `late`.
-    #[allow(clippy::too_many_arguments)]
     fn layers(
         &self,
-        key: u8,
-        velocity: f32,
-        turn: &mut u32,
+        (key, velocity): (u8, f32),
+        (turn, picks): (&mut u32, &mut [u32]),
         seed: u32,
         curves: &Curves,
         late: bool,
@@ -753,7 +773,13 @@ impl Program {
             Set::Sampler(s) => {
                 let chance = hash(seed, 0xD1CE) as f32 / 4294967296.;
                 let chance = chance.min(0.999_999_9);
-                s.layers(&self.waves, key, velocity, turn, chance, lowest, late, out)
+                let lot = sampler::Lot {
+                    turn,
+                    picks,
+                    chance,
+                    draw: hash(seed, 0x51CE),
+                };
+                s.layers(&self.waves, (key, velocity), lot, lowest, late, out)
             }
             Set::Drums(s) => s.layers(&self.waves, key, lowest, out),
             Set::Single(s) => s.layers(out),
