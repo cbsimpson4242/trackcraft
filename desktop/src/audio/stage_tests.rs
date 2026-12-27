@@ -29,6 +29,10 @@ const COMPS: [Comp; 2] = [
 ];
 /// Tracks that are silent for so many frames, as notes may be printed.
 const SILENT: [(u32, u32); 2] = [(102, 192_000), (103, 96_000)];
+/// The tracks of what the last build of each line wrote.
+const MAIN: [u32; 11] = [0, 103, 2, 3, 100, 101, 102, 0, 1, 2, 3];
+const VOICES: [u32; 10] = [0, 1, 0, 1, 2, 0, 1, 2, 5, 6];
+const CANVAS: [u32; 13] = [0, 1, 2, 0, 1, 2, 3, 4, 5, 6, 0, 1, 2];
 /// The audio of a track, by a number of its own.
 fn media(i: u32) -> Result<Vec<u8>> {
     let mut wav = std::io::Cursor::new(vec![]);
@@ -62,7 +66,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 15] = [
+    let all: [(_, _, &[u32]); 18] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -82,6 +86,9 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &[0, 1, 2, 3, 4, 5, 6],
         ),
         ("note-patches", header!("note-patches"), &[0, 1, 2]),
+        ("line-main", header!("line-main"), &MAIN),
+        ("line-voices", header!("line-voices"), &VOICES),
+        ("line-canvas", header!("line-canvas"), &CANVAS),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -322,7 +329,9 @@ fn a_project_with_later_modulators_and_its_own_knobs_is_unchanged() -> Result<()
     )?;
     let list = &s.tracks[0].lane.modulation.list;
     let has = |k: &modulation::Kind| list.iter().any(|m| m.kind == *k);
-    assert!(modulation::Kind::ALL.iter().all(has));
+    // All that there were then.
+    assert_eq!(modulation::Kind::ALL[42], modulation::Kind::Offered);
+    assert!(modulation::Kind::ALL[..42].iter().all(has));
     assert_eq!(s.globals.name(3), "Weight");
     assert_eq!(s.globals.curves.len(), 1);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
@@ -392,5 +401,43 @@ fn a_project_with_the_second_part_of_the_modules_is_unchanged() -> Result<()> {
     let patches = chains.flat_map(|q| &q.fx.0).filter(|d| d.patch.is_some());
     assert_eq!(patches.count(), 3);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Three lines of work went on side by side for a while. These were written by
+/// the last build of each before they came together, from the projects of its
+/// own stages in one, with a curve and a modulator more on every track.
+#[test]
+fn projects_of_three_lines_that_came_together_are_unchanged() -> Result<()> {
+    macro_rules! check {
+        ($name:literal, $tracks:expr) => {
+            check(
+                include_bytes!(concat!("fixtures/", $name, "-header.json")),
+                include_bytes!(concat!("fixtures/", $name, "-mix.json")),
+                &$tracks,
+                1e-6,
+            )
+            .context($name)?
+        };
+    }
+    let main = check!("line-main", MAIN);
+    assert!(main.seats().len() > 1);
+    assert!(main.tracks.iter().any(|t| t.lane.routing.safe));
+    let mut clips = main.tracks.iter().flat_map(|t| &t.lane.clips);
+    assert!(clips.any(|c| c.takes.is_some()));
+    let voices = check!("line-voices", VOICES);
+    assert_eq!(voices.globals.name(5), "Last");
+    let patches = voices.tracks.iter().flat_map(|t| &t.lane.sequence);
+    let ways = patches.flat_map(|q| &q.patch).flat_map(|p| &p.zones);
+    assert!(ways.map(|z| z.way as usize).max() >= Some(4));
+    let canvas = check!("line-canvas", CANVAS);
+    assert_eq!(canvas.tonal.marks.len(), 3);
+    let nodes = canvas.tracks.iter().flat_map(|t| &t.lane.modular.nodes);
+    assert!(nodes.count() > 100);
+    for s in [&main, &voices, &canvas] {
+        let moved =
+            |t: &session::Track| !t.lane.curves.is_empty() && !t.lane.modulation.list.is_empty();
+        assert!(s.tracks.iter().filter(|t| moved(t)).count() > 5);
+        assert!(graph_tests::assert_same(s, 1, FRAMES as usize, 1)?);
+    }
     Ok(())
 }

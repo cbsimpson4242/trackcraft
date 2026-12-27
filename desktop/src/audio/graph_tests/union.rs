@@ -1,0 +1,390 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Songs that between them use everything the program has: every device, note
+//! effect, module, modulator, instrument, way of the sampler and drum voice,
+//! with hosted plug-ins among them, under a key that changes.
+use super::*;
+use crate::audio::plugins::{studio_tests::studio, tests::setup};
+use session::{hosted, notefx::Program};
+use std::collections::HashSet;
+
+pub(crate) const SONGS: usize = 5;
+/// Tracks that every song gets beside those that chance gives it.
+const MORE: usize = 5;
+
+/// Takes everything in a list in turn, over all songs and tracks.
+fn turns<T: Copy>(all: &[T], each: usize, song: usize, track: usize) -> Vec<T> {
+    let from = (song * MORE + track) * each;
+    let some = (from..from + each).map(|i| all[i % all.len()]);
+    some.collect()
+}
+fn drums(model: usize) -> instruments::Patch {
+    let mut p = instruments::Patch::new(instruments::Kind::Drums);
+    for m in 1..instruments::percussion::NAMES.len() {
+        p.dress((m + model) % 40, m);
+    }
+    p
+}
+pub(super) fn sampled(way: usize) -> Result<session::Track> {
+    use instruments::{Kind as I, Patch, Way, Zone};
+    let mut p = Patch::new(I::Sampler);
+    p.zones = Way::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let mut z = Zone::new(w.name().into(), 0, 24_000, 60);
+            (z.low, z.high) = (12 * i as u8 + 24, 12 * i as u8 + 35);
+            (z.way, z.beats) = (*w, 1.);
+            z.marks = vec![6_000, 12_000];
+            z
+        })
+        .collect();
+    p.zones.rotate_left(way);
+    let tone = |i: usize| (i as f32 * 0.031).sin() * 0.4 * (1. - (i % 12_000) as f32 / 12_000.);
+    let bank = vec![session::bank::keep(
+        &(0..48_000).map(tone).collect::<Vec<_>>(),
+    )?];
+    let mut seq = Sequence::new(120, 1);
+    seq.notes = (0..10).map(|i| hit(i, 24 + i as u8 * 6)).collect();
+    seq.play_with(p);
+    session::sequence::instrument_track("Sampler".into(), seq, 0, bank)
+}
+pub(super) fn hit(i: u32, key: u8) -> session::Note {
+    session::Note {
+        tick: i * 24,
+        key,
+        len: 40 + i * 7 % 90,
+        velocity: 60 + (i * 11 % 60) as u8,
+        expression: Default::default(),
+        ops: Default::default(),
+    }
+}
+
+/// One of the songs. Together they have everything.
+pub(crate) fn whole(n: usize) -> Result<Session> {
+    let mut s = newer(700 + n as u64)?;
+    let d = &mut Dice::new(9_000 + n as u64);
+    for t in &mut s.tracks {
+        t.lane.solo = false;
+    }
+    for b in &mut s.routing.buses {
+        b.solo = false;
+    }
+    let first = s.tracks.len();
+    let guide = routing::track_key(&mut s, 0)?;
+    for k in 0..MORE {
+        let mut t = match k {
+            0 => sampled(n)?,
+            1 => {
+                let mut seq = Sequence::new(120, 1);
+                let count = instruments::percussion::NAMES.len() as u32;
+                // Every pad once, so that all voices are heard.
+                seq.notes = (0..count)
+                    .map(|i| hit(i % 13, 36 + (i as usize + n) as u8 % 40))
+                    .collect();
+                seq.notes.sort();
+                seq.play_with(drums(n));
+                session::sequence::instrument_track("Pads".into(), seq, 0, vec![])?
+            }
+            _ => {
+                let all: Vec<_> = instruments::Kind::ALL
+                    .into_iter()
+                    .filter(|k| *k != instruments::Kind::Sampler)
+                    .collect();
+                let kind = turns(&all, 1, n, k)[0];
+                let mut seq = notes(d, true);
+                let mut p = instruments::factory(kind).swap_remove(0);
+                if kind == instruments::Kind::Drum {
+                    p.dress_alone(1 + (n * 5 + k) % 26);
+                }
+                seq.play_with(p);
+                session::sequence::instrument_track("Notes".into(), seq, 0, vec![])?
+            }
+        };
+        t.lane.volume = 0.5;
+        let l = &mut t.lane;
+        // Devices, three at a time, and a patch of its own.
+        let mut p = sound::Patch {
+            enabled: true,
+            ..Default::default()
+        };
+        for kind in turns(&sound::Kind::ALL, 3, n, k) {
+            p.insert(p.len().checked_sub(1), sound::Module::new(kind))?;
+        }
+        l.sound = p;
+        l.modular = modules(d, &turns(modular::Kind::ALL, 11, n, k))?;
+        let seq = l.sequence.as_mut().context("no notes")?;
+        seq.fx = Chain(
+            turns(&Note::ALL, 2, n, k)
+                .into_iter()
+                .map(|kind| {
+                    let mut fx = Effector::new(kind);
+                    if let (Note::ChordFit, Key::Track(id)) = (kind, guide) {
+                        fx.values[1] = id as i16;
+                    }
+                    if kind == Note::Patch {
+                        fx.patch = Program::new(modular::Patch::notes()).ok();
+                    }
+                    fx
+                })
+                .collect(),
+        );
+        s.tracks.push(t);
+    }
+    for track in [first, first + 2] {
+        hosted::insert(&mut s, Owner::Track(track), studio("octave"), None)?;
+    }
+    hosted::insert(&mut s, Owner::Track(first + 1), studio("late"), None)?;
+    let seat = hosted::insert(&mut s, Owner::Track(first), studio("listen"), None)?;
+    s.settle_plugins();
+    s.plugin_mut(seat).context("no plug-in")?.key = Some(plugins::Tap {
+        key: guide,
+        pre: true,
+    });
+    // A group that nobody has touched is written as the 1 that it stands for.
+    let groups = s.tracks.iter().map(|t| usize::from(t.lane.group)).max();
+    let groups = groups.unwrap_or(0).max(s.extra_groups.len());
+    s.extra_groups.resize(groups, 1.);
+    // Curves and modulators on all of it, with values of patches among them.
+    let keys = [guide];
+    for k in 0..MORE {
+        let owner = Owner::Track(first + k);
+        let mut some = curves(d, &s, owner, 9);
+        some.retain(|c| modulation::refusal(&s, owner, &c.param).is_none());
+        // What a curve names is stored first, as the pages do.
+        for c in &some {
+            automation::settle(&mut s, owner, &c.param);
+        }
+        s.tracks[first + k].lane.curves = some;
+        for (i, kind) in turns(&Mover::ALL, 2, n, k).into_iter().enumerate() {
+            let mut m = Modulator::new(kind, Home::Track);
+            if let (true, Key::Track(id)) = (kind.listens(), keys[0]) {
+                m.key = id;
+            }
+            mover(d, &mut s, owner, m, i)?;
+        }
+        mover(
+            d,
+            &mut s,
+            owner,
+            Modulator::new(Mover::Offered, Home::Track),
+            3,
+        )?;
+    }
+    Ok(s)
+}
+fn mover(d: &mut Dice, s: &mut Session, owner: Owner, m: Modulator, n: usize) -> Result<()> {
+    let outs = m.kind.outputs().len();
+    let id = modulation::all_mut(s, owner).context("no place")?.add(m)?;
+    let mut all = automation::list(s, owner);
+    all.retain(|p| modulation::refusal(s, owner, p).is_none());
+    // One of the notes, one of the hosted plug-ins, and two of all.
+    use automation::Param as P;
+    let some =
+        |f: &dyn Fn(&P) -> bool| -> Vec<P> { all.iter().filter(|p| f(p)).cloned().collect() };
+    let notes = some(&|p| matches!(p, P::Notes { .. } | P::NoteNode { .. }));
+    let hosted = some(&|p| matches!(p, P::Hosted { .. } | P::Player { .. }));
+    for list in [&notes, &hosted, &all, &all] {
+        if list.is_empty() {
+            continue;
+        }
+        let by = (d.real() - 0.5) * 0.5;
+        let _ = modulation::assign(s, owner, id, (n % outs) as u8, &d.pick(list), by);
+    }
+    Ok(())
+}
+/// Modules in a row, with a value that is offered at the end.
+fn modules(d: &mut Dice, kinds: &[modular::Kind]) -> Result<modular::Patch> {
+    use modular::{Cable, Kind, Node, Patch};
+    let mut p = Patch {
+        enabled: true,
+        voices: 2,
+        ..Default::default()
+    };
+    p.add(Node::new(Kind::Input))?;
+    p.add(Node::new(Kind::Oscillator))?;
+    for kind in kinds {
+        let mut n = Node::new(*kind);
+        n.tonal = kind.tonal() && d.one(2);
+        p.add(n)?;
+    }
+    let last = p.nodes.len() - 1;
+    let out = p.add(Node::new(Kind::Output))?;
+    let value = p.add(Node::new(Kind::ValueOut))?;
+    let mut wire = |from: usize, to: usize, input: usize, amount| {
+        let cable = Cable {
+            from: p.nodes[from].id,
+            output: 0,
+            to: p.nodes[to].id,
+            input: input as u8,
+            amount,
+        };
+        // Whatever has no such port, or would need a delay, is left out.
+        let _ = p.connect(cable);
+    };
+    wire(0, out, 0, 0.6);
+    for i in 2..=last {
+        wire(i % 2, i, 0, 1.);
+        wire(i - 1, i, 1, 0.3);
+        wire(i, out, 0, 0.1);
+        wire(i, value, 0, 0.5);
+    }
+    p.check()?;
+    Ok(p)
+}
+
+/// Everything there is comes up in one of the songs.
+fn complete(songs: &[Session]) {
+    let lanes = || songs.iter().flat_map(|s| &s.tracks).map(|t| &t.lane);
+    let modules: HashSet<_> = lanes()
+        .flat_map(|l| l.modular.nodes.iter().map(|n| n.kind.name()))
+        .collect();
+    let missing = modular::Kind::ALL
+        .iter()
+        .filter(|k| !modules.contains(k.name()));
+    assert_eq!(missing.map(|k| k.name()).collect::<Vec<_>>(), [""; 0]);
+    let devices: HashSet<_> = lanes()
+        .flat_map(|l| l.sound.modules.iter().map(|m| m.kind.name()))
+        .collect();
+    let missing = sound::Kind::ALL
+        .iter()
+        .filter(|k| !devices.contains(k.name()));
+    assert_eq!(missing.map(|k| k.name()).collect::<Vec<_>>(), [""; 0]);
+    let chains = || lanes().filter_map(|l| l.sequence.as_ref());
+    let effects: HashSet<_> = chains()
+        .flat_map(|q| &q.fx.0)
+        .map(|d| d.kind.name())
+        .collect();
+    assert_eq!(effects.len(), Note::ALL.len());
+    let players: HashSet<_> = chains()
+        .filter_map(|q| q.patch.as_ref())
+        .map(|p| format!("{:?}", p.kind))
+        .collect();
+    assert_eq!(players.len(), instruments::Kind::ALL.len(), "{players:?}");
+    let ways: HashSet<_> = chains()
+        .filter_map(|q| q.patch.as_ref())
+        .flat_map(|p| p.zones.iter().map(|z| z.way.name()))
+        .collect();
+    assert_eq!(ways.len(), instruments::Way::ALL.len());
+    let voices: HashSet<_> = chains()
+        .filter_map(|q| q.patch.as_ref())
+        .filter(|p| p.kind == instruments::Kind::Drums)
+        .flat_map(|p| (0..instruments::PADS).map(|i| p.pad_model(i)))
+        .collect();
+    assert!(voices.len() >= instruments::percussion::NAMES.len() - 1);
+    let movers: HashSet<_> = songs.iter().flat_map(|s| moved(s).0).collect();
+    let missing = Mover::ALL.iter().filter(|k| !movers.contains(k));
+    assert_eq!(missing.map(|k| k.name()).collect::<Vec<_>>(), [""; 0]);
+    for s in songs {
+        assert!(!s.tonal.is_default() && s.seats().len() >= 4);
+        let moves = |p: &automation::Param| {
+            use automation::Param as P;
+            matches!(p, P::Notes { .. } | P::NoteNode { .. })
+        };
+        let routes = s.tracks.iter().flat_map(|t| &t.lane.modulation.list);
+        assert!(routes.flat_map(|m| &m.routes).any(|r| moves(&r.to)));
+    }
+}
+
+#[test]
+fn everything_together_is_the_same_on_any_number_of_threads() -> Result<()> {
+    let _dir = setup();
+    let songs: Vec<_> = (0..SONGS).map(whole).collect::<Result<_>>()?;
+    complete(&songs);
+    let mut heard = 0;
+    for (n, s) in songs.iter().enumerate().take(if SLOW { 1 } else { SONGS }) {
+        routing::check(s)?;
+        let frames = if SLOW { 4_000 } else { 16_000 };
+        heard += usize::from(assert_same(s, n as u64 * 3, frames, 1)?);
+    }
+    assert!(heard > 0);
+    Ok(())
+}
+
+/// What is played live is what the graph makes, on one thread and on eight.
+fn heard_live(s: &Session, n: usize) -> Result<()> {
+    let blocks = 60;
+    let live = |threads: usize| -> Result<Vec<f32>> {
+        pool::FORCED.set(threads);
+        let (mut p, mut out) = Playback::simulated(s, 0, false, RATE)?;
+        let mut all: Vec<f32> = vec![];
+        for _ in 0..blocks {
+            all.extend(out.play(512, Instant::now()));
+        }
+        p.stop()?;
+        pool::FORCED.set(0);
+        Ok(all)
+    };
+    let (one, eight) = (live(1)?, live(8)?);
+    let apart = |a: &[f32], b: &[f32]| {
+        a.iter()
+            .zip(b)
+            .position(|(a, b)| a.to_bits() != b.to_bits())
+    };
+    assert_eq!(apart(&one, &eight), None, "song {n}");
+    let mut g = Graph::new(s, 0, false)?;
+    let (mut mix, mut buf) = (vec![], [[0.; 2]; BLOCK]);
+    while mix.len() < one.len() {
+        let k = g.block(&mut buf)?;
+        mix.extend(buf[..k].iter().map(|f| f[0].clamp(-1., 1.)));
+        if k < BLOCK {
+            break;
+        }
+    }
+    let some = one.len().min(mix.len());
+    let far = one[..some].iter().zip(&mix[..some]);
+    let far = far.fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(far < 1e-6, "song {n}: {far}");
+    Ok(())
+}
+
+/// What is played live is what an export writes, on one thread and on eight,
+/// and a file that was opened again has it all.
+#[test]
+fn everything_together_plays_as_it_is_exported() -> Result<()> {
+    let _dir = setup();
+    let dir = tempfile::tempdir()?;
+    for n in 0..if SLOW { 1 } else { SONGS } {
+        let s = whole(n)?;
+        let path = dir.path().join(format!("{n}.tcs"));
+        s.save(&path, false)?;
+        let bytes = std::fs::read(&path)?;
+        let s = Session::open(&path)?;
+        let again = dir.path().join(format!("{n} again.tcs"));
+        s.save(&again, false)?;
+        assert!(std::fs::read(&again)? == bytes, "song {n} is saved anew");
+        // Without optimization no song like this keeps up with the clock.
+        if !SLOW {
+            heard_live(&s, n)?;
+        }
+        let opts = mastering::Options {
+            range: Some((0, if SLOW { 4_000 } else { 24_000 })),
+            ..Default::default()
+        };
+        let threads: &[usize] = if SLOW { &[1, 4] } else { &[1, 2, 3, 4, 8] };
+        assert!(compare_exports(&s, &format!("song {n}"), opts, threads)? > 0);
+    }
+    Ok(())
+}
+
+/// The thread that makes the sound takes nothing from the heap, whatever is in
+/// a song.
+#[test]
+fn everything_together_takes_nothing_from_the_heap() -> Result<()> {
+    let _dir = setup();
+    for n in 0..if SLOW { 1 } else { SONGS } {
+        let s = whole(n)?;
+        let mut g = Graph::new(&s, 0, false)?;
+        g.pool = pool::Pool::offline(1);
+        let mut buf = [[0.; 2]; BLOCK];
+        for block in 0..if SLOW { 60 } else { 300 } {
+            let mut done = Ok(0);
+            let took = allocations(|| done = g.block(&mut buf));
+            if done? == 0 {
+                break;
+            }
+            // Plug-ins that run elsewhere come up with the first blocks.
+            assert!(block < 16 || took == 0, "song {n}, block {block}: {took}");
+        }
+    }
+    Ok(())
+}

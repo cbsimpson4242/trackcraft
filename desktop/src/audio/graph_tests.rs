@@ -23,6 +23,9 @@ use session::{
 };
 use std::time::Instant;
 
+#[path = "graph_tests/union.rs"]
+pub(crate) mod union;
+
 /// Numbers that look random and are the same in every run.
 struct Dice(u64);
 impl Dice {
