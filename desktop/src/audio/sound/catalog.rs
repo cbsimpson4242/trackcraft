@@ -137,7 +137,7 @@ pub(super) fn listens(kind: Kind, p: &[f32]) -> bool {
     match kind {
         Kind::CompPlus | Kind::UpDown | Kind::Expander => dynamics::listens(kind.specs(), p),
         Kind::Vocoder => kit::choice(p[2]) == 3,
-        Kind::Ladder | Kind::FilterPair => filters::listens(p),
+        Kind::Ladder | Kind::FilterPair => filters::listens(kind, p),
         _ => false,
     }
 }

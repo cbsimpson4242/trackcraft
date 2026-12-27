@@ -442,7 +442,7 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             let from: Vec<f32> = (1..=8).map(|h| 220. * h as f32).collect();
             let to = from.iter().map(|hz| {
                 if m.kind == Kind::FreqShift {
-                    (hz + p[1] + p[2]).abs()
+                    (hz + fx::shift::hertz(p, bpm as f64) as f32).abs()
                 } else {
                     hz * ((p[1] + p[2] / 100.) / 12.).exp2()
                 }

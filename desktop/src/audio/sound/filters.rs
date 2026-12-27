@@ -3,7 +3,9 @@
 //! other or side by side. The arithmetic of the ladder and the tuning of the
 //! comb are those of the patch canvas.
 use super::{
+    colour::{bend, crease, Block},
     kit::{choice, on, Cell, Tape},
+    over::Over,
     *,
 };
 use crate::audio::modular::dsp;
@@ -29,10 +31,14 @@ const fn octaves(name: &'static str) -> Spec {
     lin(name, -5., 5., 0., Steps(&BOTH_WAYS))
 }
 
-/// What moves a cutoff, the last settings of both devices that have it.
+/// What a wave shaper in front of or behind a filter can bend the sound into.
+const SHAPES: &[&str] = &["Off", "Soft", "Tube", "Hard", "Diode", "Fold", "Sine fold"];
+
+/// What moves a cutoff, the last of the first settings of both devices that
+/// have it.
 const MOVES: usize = 8;
 macro_rules! with_moves {
-    ($($own:expr),* $(,)?) => {
+    ($places:expr; $($own:expr),* $(,)?) => {
         &[
             $($own,)*
             log("Attack", 0.1, 500., 5., Ms),
@@ -43,10 +49,14 @@ macro_rules! with_moves {
             lin("LFO beats", 0.125, 16., 4., Beats),
             lin("LFO stereo", 0., 1., 0., Percent),
             lin("Output", -36., 12., 0., Db),
+            pick("Shaper", SHAPES, 0).later(),
+            lin("Shape drive", 0., 36., 12., Db).later(),
+            pick("Shaper at", $places, 0).later(),
         ]
     };
 }
 pub(super) const LADDER: &[Spec] = with_moves![
+    &["Before", "After"];
     MIX,
     log("Cutoff", 20., 20000., 2000., Hz),
     lin("Resonance", 0., 1., 0.2, Percent),
@@ -60,6 +70,7 @@ pub(super) const LADDER: &[Spec] = with_moves![
 pub(super) const HEAD: usize = 3;
 pub(super) const EACH: usize = 7;
 pub(super) const PAIR: &[Spec] = with_moves![
+    &["Before", "Between", "After"];
     MIX,
     // From one after the other to side by side.
     lin("Parallel", 0., 1., 0., Percent),
@@ -101,12 +112,14 @@ pub(super) fn follows(kind: Kind, p: &[f32]) -> bool {
         _ => (0..2).any(|i| p[HEAD + i * EACH + 4] > 0.),
     }
 }
-pub(super) fn listens(p: &[f32]) -> bool {
-    choice(p[p.len() - MOVES + 2]) == 1
+pub(super) fn listens(kind: Kind, p: &[f32]) -> bool {
+    choice(p[kind.first() - MOVES + 2]) == 1
 }
 
 /// The envelope of a signal and a slow wave, for every cutoff of a device.
 struct Moves {
+    /// Where its settings begin.
+    at: usize,
     level: f32,
     phase: f64,
     step: f64,
@@ -114,8 +127,9 @@ struct Moves {
     key: f32,
 }
 impl Moves {
-    fn new() -> Self {
+    fn new(kind: Kind) -> Self {
         Self {
+            at: kind.first() - MOVES,
             level: 0.,
             phase: 0.,
             step: 0.,
@@ -123,7 +137,7 @@ impl Moves {
         }
     }
     fn tick(&mut self, p: &[f32], t: &Tick) {
-        let m = &p[p.len() - MOVES..];
+        let m = &p[self.at..];
         let place = |step: f64, from: f64| ((t.frame as f64 + from) * step).rem_euclid(1.);
         if on(m[4]) {
             self.step = t.bpm / (60. * RATE as f64 * fx::division(m[5]) as f64);
@@ -143,7 +157,7 @@ impl Moves {
             + (std::f32::consts::TAU * turn).sin() * lfo
     }
     fn hear(&mut self, p: &[f32], buf: &[f32], cue: &Cue) {
-        let m = &p[p.len() - MOVES..];
+        let m = &p[self.at..];
         let (up, down) = (pole(m[0]), pole(m[1]));
         let outside = choice(m[2]) == 1;
         for (i, f) in buf.chunks_exact(2).enumerate() {
@@ -161,6 +175,77 @@ impl Moves {
 }
 fn moved(hz: f32, octaves: f32) -> f32 {
     (hz * octaves.exp2()).clamp(20., 20_000.)
+}
+
+/// A wave shaper at twice the rate that answers at once. It leaves its place or
+/// its shape in a short fade, and comes in again with the new one.
+struct Press {
+    over: Over,
+    block: Block,
+    shape: usize,
+    place: usize,
+    share: f32,
+    fresh: bool,
+}
+impl Press {
+    fn new() -> Self {
+        Self {
+            over: Over::new(0, 1),
+            block: Block::default(),
+            shape: 0,
+            place: 0,
+            share: 0.,
+            fresh: true,
+        }
+    }
+    /// Once for each frame, before the sound goes through. `p` begins with the
+    /// settings of the shaper.
+    #[inline]
+    fn step(&mut self, p: &[f32]) {
+        let want = (choice(p[0]).min(SHAPES.len() - 1), choice(p[2]));
+        if self.fresh {
+            (self.shape, self.place) = want;
+            (self.share, self.fresh) = ((want.0 > 0) as u8 as f32, false);
+            return;
+        }
+        if self.share == 0. {
+            (self.shape, self.place) = want;
+        }
+        let on = want.0 > 0 && want == (self.shape, self.place);
+        let by = 1. / (0.006 * RATE);
+        self.share = (self.share + if on { by } else { -by }).clamp(0., 1.);
+    }
+    #[inline]
+    fn at(&mut self, place: usize, x: [f32; 2], drive: f32) -> [f32; 2] {
+        if self.share == 0. || place != self.place {
+            return x;
+        }
+        let gain = amp(drive);
+        let shape = self.shape;
+        // Loud sound goes down by about as much as quiet sound comes up.
+        let back = 1. / gain.sqrt();
+        let mut y = x;
+        for (ch, y) in y.iter_mut().enumerate() {
+            let bent = self
+                .over
+                .run(ch, *y, &mut |v| back * pressed(shape, v * gain));
+            let bent = self.block.run(ch, bent);
+            *y += (bent - *y) * self.share;
+        }
+        y
+    }
+}
+/// What a shape makes of a level that has its drive.
+pub(super) fn pressed(shape: usize, x: f32) -> f32 {
+    match shape {
+        0 => x,
+        1 => bend(0, x),
+        2 => bend(1, x),
+        3 => bend(3, x),
+        4 => bend(4, x),
+        5 => crease(0, x),
+        _ => crease(1, x),
+    }
 }
 
 /// A ladder for both sides, whose coefficients move in straight lines.
@@ -201,6 +286,7 @@ impl Core {
 pub(super) struct Ladder {
     core: Core,
     moves: Moves,
+    press: Press,
     /// The mode before the last change, and how far the change has gone.
     modes: [usize; 2],
     turn: f32,
@@ -210,7 +296,8 @@ impl Ladder {
     pub fn new() -> Self {
         Self {
             core: Core::default(),
-            moves: Moves::new(),
+            moves: Moves::new(Kind::Ladder),
+            press: Press::new(),
             modes: [0; 2],
             turn: 1.,
             fresh: true,
@@ -220,7 +307,7 @@ impl Ladder {
 impl Device for Ladder {
     fn tick(&mut self, p: &[f32], t: &Tick) {
         self.moves.tick(p, t);
-        let stereo = p[p.len() - 2];
+        let stereo = p[self.moves.at + 6];
         for ch in 0..2 {
             let far = self.moves.octaves(stereo, ch, [p[5], p[6], p[7]]);
             self.core.tune(ch, moved(p[1], far), p[2]);
@@ -235,13 +322,17 @@ impl Device for Ladder {
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue) {
         self.moves.hear(p.to, buf, cue);
-        let last = p.to.len() - 1;
+        let last = self.moves.at + 7;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let t = (p.at + i + 1) as f32 / TICK as f32;
             let (drive, output) = (p.amp(3, i), p.amp(last, i));
             if self.turn < 1. {
                 self.turn = (self.turn + 1. / (0.01 * RATE)).min(1.);
             }
+            self.press.step(&p.to[last + 1..]);
+            let push = p.get(last + 2, i);
+            let x = self.press.at(0, [f[0], f[1]], push);
+            f.copy_from_slice(&x);
             for (ch, x) in f.iter_mut().enumerate() {
                 let taps = self.core.run(ch, t, *x * drive);
                 let mut y = dsp::ladder_out(self.modes[0] as u8, taps);
@@ -249,8 +340,10 @@ impl Device for Ladder {
                     let old = dsp::ladder_out(self.modes[1] as u8, taps);
                     y = old + (y - old) * self.turn;
                 }
-                *x = y * output;
+                *x = y;
             }
+            let y = self.press.at(1, [f[0], f[1]], push);
+            f.copy_from_slice(&y.map(|y| y * output));
         }
         self.core.rest();
     }
@@ -487,6 +580,7 @@ impl Slot {
 pub(super) struct Pair {
     slots: [Slot; 2],
     moves: Moves,
+    press: Press,
     shown: [f32; 2],
     fresh: bool,
 }
@@ -494,7 +588,8 @@ impl Pair {
     pub fn new() -> Self {
         Self {
             slots: [Slot::new(), Slot::new()],
-            moves: Moves::new(),
+            moves: Moves::new(Kind::FilterPair),
+            press: Press::new(),
             shown: [0.; 2],
             fresh: true,
         }
@@ -503,7 +598,7 @@ impl Pair {
 impl Device for Pair {
     fn tick(&mut self, p: &[f32], t: &Tick) {
         self.moves.tick(p, t);
-        let stereo = p[p.len() - 2];
+        let stereo = p[self.moves.at + 6];
         for (i, slot) in self.slots.iter_mut().enumerate() {
             let q = &p[HEAD + i * EACH..][..EACH];
             let hz = [0, 1].map(|ch| {
@@ -517,10 +612,12 @@ impl Device for Pair {
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue) {
         self.moves.hear(p.to, buf, cue);
-        let last = p.to.len() - 1;
+        let last = self.moves.at + 7;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let t = (p.at + i + 1) as f32 / TICK as f32;
-            let x = [f[0], f[1]];
+            self.press.step(&p.to[last + 1..]);
+            let push = p.get(last + 2, i);
+            let x = self.press.at(0, [f[0], f[1]], push);
             let [q, r] = [0, 1].map(|n| {
                 let at = HEAD + n * EACH;
                 (p.get(at + 2, i), p.get(at + 3, i))
@@ -528,13 +625,16 @@ impl Device for Pair {
             let beside = p.get(1, i);
             let [a, b] = &mut self.slots;
             let first = a.run(x, t, q.0, q.1);
+            let first = self.press.at(1, first, push);
             // What the second hears goes from the first one's sound to the
             // input, while the first comes in beside it.
             let next = [0, 1].map(|ch| first[ch] + (x[ch] - first[ch]) * beside);
             let second = b.run(next, t, r.0, r.1);
             let output = p.amp(last, i);
+            let both = [0, 1].map(|ch| second[ch] + first[ch] * beside);
+            let both = self.press.at(2, both, push);
             for ch in 0..2 {
-                f[ch] = (second[ch] + first[ch] * beside) * output;
+                f[ch] = both[ch] * output;
             }
         }
         for unit in self.slots.iter_mut().flat_map(|s| &mut s.units) {

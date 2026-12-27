@@ -870,6 +870,16 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ),
         ],
         Kind::FilterPair => &[
+            (
+                "Teeth between",
+                &[
+                    ("Shaper", 3.),
+                    ("Shape drive", 18.),
+                    ("Shaper at", 1.),
+                    ("1 Cutoff", 900.),
+                    ("2 Cutoff", 250.),
+                ],
+            ),
             ("Telephone band", &[("1 Cutoff", 3000.), ("2 Cutoff", 400.)]),
             (
                 "Touch wah",
@@ -927,6 +937,15 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 ],
             ),
             ("Whistle", &[("Cutoff", 1200.), ("Resonance", 1.)]),
+            (
+                "Folded bass",
+                &[
+                    ("Cutoff", 600.),
+                    ("Resonance", 0.45),
+                    ("Shaper", 5.),
+                    ("Shape drive", 14.),
+                ],
+            ),
         ],
         Kind::Comb => &[
             ("String", &[("Feedback", 0.97), ("Damping", 0.35)]),
@@ -1017,6 +1036,28 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Rounding", 2.),
                     ("Gate", -36.),
                     ("Rate", 16_000.),
+                ],
+            ),
+        ],
+        Kind::FreqShift => &[
+            ("Beat phasing", &[("Sync", 1.), ("Beats", 4.), ("Mix", 0.5)]),
+            (
+                "Falling echoes",
+                &[
+                    ("Shift", -60.),
+                    ("Feedback", 0.7),
+                    ("Loop sync", 1.),
+                    ("Loop beats", 0.5),
+                    ("Mix", 0.5),
+                ],
+            ),
+            (
+                "Stairs",
+                &[
+                    ("Shift", 35.),
+                    ("Feedback", 0.8),
+                    ("Loop delay", 45.),
+                    ("Mix", 0.5),
                 ],
             ),
         ],

@@ -35,6 +35,7 @@ impl Deep {
             Some(match kind {
                 Kind::Chorus | Kind::Flanger | Kind::Phaser => Box::new(swirl::Swirl::new(kind)),
                 Kind::Crusher => Box::new(crush::Crush::new()),
+                Kind::FreqShift => Box::new(shift::Shift::new()),
                 _ => return None,
             })
         };

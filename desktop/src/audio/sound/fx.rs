@@ -9,6 +9,7 @@ use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
 
 pub(super) mod crush;
 mod deep;
+pub(super) mod shift;
 pub(super) mod swirl;
 
 /// Longest echo. Longer synced times are halved until they fit.
@@ -177,6 +178,11 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                     lin("Fine", -10., 10., 0., Hz),
                     lin("Feedback", 0., 0.9, 0., Percent),
                     lin("Stereo", 0., 1., 0., Percent),
+                    lin("Sync", 0., 1., 0., Switch).later(),
+                    log("Beats", 0.125, 16., 1., Beats).later(),
+                    lin("Loop delay", 0., shift::LONGEST, 0., Ms).later(),
+                    lin("Loop sync", 0., 1., 0., Switch).later(),
+                    log("Loop beats", 0.125, 16., 0.5, Beats).later(),
                 ]
             }
         }

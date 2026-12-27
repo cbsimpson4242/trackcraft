@@ -239,6 +239,11 @@ Moves every frequency by the same number of hertz. Unlike a change of pitch this
 = Fine: The same in small steps. A shift of one hertz or less makes a slow, endless phasing against the dry sound.
 = Feedback: Sends the result round again, so it climbs or falls in steps.
 = Stereo: Turns the shift of the right side toward the opposite direction.
+= Sync: On, the shift keeps time with the song: it turns once in Beats. The sign of Shift still says whether it goes up or down, and Fine is added.
+= Beats: Length of one turn while Sync is on. Long ones sweep slowly through the dry sound, short ones make it flutter.
+= Loop delay: Lets every round of the feedback wait. The result comes back as echoes that climb or fall.
+= Loop sync: On, the wait lasts as long as Loop beats says.
+= Loop beats: Length of the wait in beats while Loop sync is on.
 
 # device.Pitch
 see: device.PitchPlus, device.FreqShift
@@ -846,6 +851,9 @@ Two filters, one after the other or side by side. Each has its own type, and bot
 = LFO beats: Length of one cycle in beats while the sync is on.
 = LFO stereo: Moves the wave of the right side away from the left, up to the opposite.
 = Output
+= Shaper: Bends the wave with one of six shapes on top of what Drive does. Soft, Tube and Diode round it, Hard cuts it off, and the two folds turn it back.
+= Shape drive: How hard the wave is pushed into the shaper.
+= Shaper at: Before both filters, between the first and the second, or after both.
 
 # device.Ladder
 see: device.FilterPair, device.Lowpass, module.Ladder
@@ -867,6 +875,9 @@ Drive pushes the stages into a soft distortion. The cutoff can move with the lou
 = LFO beats: Length of one cycle in beats while the sync is on.
 = LFO stereo: Moves the wave of the right side away from the left.
 = Output
+= Shaper: Bends the wave with one of six shapes on top of what Drive does. Soft, Tube and Diode round it, Hard cuts it off, and the two folds turn it back.
+= Shape drive: How hard the wave is pushed into the shaper.
+= Shaper at: Before the filter, which then rounds off the new overtones, or after it, where they stay bright.
 
 # device.Comb
 see: device.Resonator, device.Flanger, module.Comb

@@ -13,6 +13,7 @@ mod echoes;
 mod eq;
 mod filters;
 mod five;
+mod forms;
 mod kept;
 mod picture;
 mod pitch;
