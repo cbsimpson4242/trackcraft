@@ -741,7 +741,7 @@ impl Studio {
             }
         }
     }
-    fn device_at(&self) -> usize {
+    pub(super) fn device_at(&self) -> usize {
         let t = self.now.session.tracks.get(self.now.track);
         let n = t.map_or(0, |t| t.lane.chain.len());
         self.mix.device().min(n.saturating_sub(1))

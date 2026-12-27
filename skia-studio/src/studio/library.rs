@@ -329,7 +329,7 @@ fn typed(e: &Edit) -> String {
         format!("{}|", e.text)
     }
 }
-fn expand(text: &str) -> Result<PathBuf> {
+pub(super) fn expand(text: &str) -> Result<PathBuf> {
     let path = match text.strip_prefix("~/") {
         Some(rest) => home()?.join(rest),
         None if text == "~" => home()?,

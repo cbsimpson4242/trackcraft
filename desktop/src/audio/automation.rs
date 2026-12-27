@@ -555,7 +555,7 @@ fn plugin_scale(uid: u64, p: &plugins::Param) -> Scale {
         steps: p.steps,
     })
 }
-fn knob_scale(fx: Fx, knob: Knob) -> Option<(&'static str, Scale)> {
+pub fn knob_scale(fx: Fx, knob: Knob) -> Option<(&'static str, Scale)> {
     use Taper::*;
     Some(match (fx, knob) {
         (Fx::Filter, Knob::Amount) => ("Cutoff", range(30., 20000., Log, Unit::Hz)),

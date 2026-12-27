@@ -60,7 +60,7 @@ fn panel(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
     d.hit(Action::Overlay(Spot::Panel), x, y, w, h);
 }
 /// Key caps, right-aligned. Returns the left edge.
-fn caps(d: &mut Draw<'_>, keys: &[String], right: f32, y: f32, ink: u32) -> f32 {
+pub(super) fn caps(d: &mut Draw<'_>, keys: &[String], right: f32, y: f32, ink: u32) -> f32 {
     let mut x = right;
     for key in keys.iter().rev() {
         let w = (d.measure(key, 10.) + 12.).max(20.);
@@ -77,7 +77,16 @@ fn caps(d: &mut Draw<'_>, keys: &[String], right: f32, y: f32, ink: u32) -> f32 
 }
 /// Search field with a caret at the end of the text.
 #[allow(clippy::too_many_arguments)]
-fn field(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, text: &str, empty: &str, on: bool) {
+pub(super) fn field(
+    d: &mut Draw<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    text: &str,
+    empty: &str,
+    on: bool,
+) {
     d.bezel(x, y, w, h, 4., if on { MID } else { EDGE }, WELL);
     let cy = y + h / 2.;
     d.arc(x + 15., cy - 1., 4.5, 0., 360., 1.5, DIM);
@@ -100,7 +109,15 @@ fn field(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, text: &str, empty: &s
         d.rect(end, cy - 8., 1., 16., 0., HOT);
     }
 }
-fn thumb(d: &mut Draw<'_>, x: f32, y: f32, h: f32, top: usize, shown: usize, count: usize) {
+pub(super) fn thumb(
+    d: &mut Draw<'_>,
+    x: f32,
+    y: f32,
+    h: f32,
+    top: usize,
+    shown: usize,
+    count: usize,
+) {
     if count <= shown {
         return;
     }
@@ -404,7 +421,7 @@ fn question(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, (x, y, pw, ph): (f32, f3
 // ------------------------------------------------------------------ hints
 
 /// Lines no wider than `room`, broken between words.
-fn wrap(d: &Draw<'_>, text: &str, size: f32, room: f32) -> Vec<String> {
+pub(super) fn wrap(d: &Draw<'_>, text: &str, size: f32, room: f32) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
     for word in text.split_whitespace() {
         match lines.last_mut() {
