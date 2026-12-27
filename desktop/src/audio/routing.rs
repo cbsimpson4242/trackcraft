@@ -1304,7 +1304,10 @@ impl Router {
     ) {
         for at in 0..self.order.len() {
             let i = self.order[at];
-            if self.nodes[i].asleep {
+            let n = &mut self.nodes[i];
+            if n.asleep {
+                // Others have sent to it, which nobody may hear from here.
+                n.pre[..frames * 2].fill(0.);
                 continue;
             }
             let began = costs.map(|_| Instant::now());

@@ -381,6 +381,44 @@ fn a_deactivated_track_costs_nothing_and_comes_back_as_it_was() -> Result<()> {
     assert!(render(&s)? == whole);
     Ok(())
 }
+/// A gate and a follower that listen to a deactivated bus ahead of its fader
+/// hear nothing, whatever is still sent there, on any number of threads.
+#[test]
+fn nothing_is_heard_of_a_bus_that_is_deactivated() -> Result<()> {
+    use modulation::{Home, Kind as Mover, Modulator};
+    let mut s = song(20_000)?;
+    let bus = s.routing.add("Off")?;
+    let send = |level| Send {
+        bus,
+        level,
+        pre: true,
+    };
+    s.tracks[1].lane.routing.sends = vec![send(1.)];
+    s.tracks[0].lane.routing.dynamics = routing::Dynamics {
+        key: routing::Key::Bus(bus),
+        pre: true,
+        mode: routing::Mode::Gate,
+        ..Default::default()
+    };
+    let other = s.routing.add("Moved")?;
+    s.tracks[2].lane.routing.output = Way::Bus(other);
+    let key = routing::track_key(&mut s, 1)?;
+    let b = &mut s.routing.buses[1];
+    let mut m = Modulator::new(Mover::Follower, Home::Track);
+    m.key = bus;
+    let id = b.modulation.add(m)?;
+    b.modulation
+        .connect(id, 0, Param::Volume, -1., String::new())?;
+    b.dynamics.key = key;
+    let whole = render(&s)?;
+    s.routing.buses[0].off = true;
+    let mut none = s.clone();
+    none.tracks[1].lane.routing.sends.clear();
+    let quiet = render(&s)?;
+    assert!(quiet != whole && quiet == render(&none)?);
+    assert!(assert_same(&s, 3, 20_000, 1)?);
+    Ok(())
+}
 #[test]
 fn deactivated_devices_and_clips_are_as_good_as_gone() -> Result<()> {
     let mut s = song(20_000)?;
@@ -410,7 +448,7 @@ fn deactivated_devices_and_clips_are_as_good_as_gone() -> Result<()> {
     Ok(())
 }
 /// Without optimization there is only time for some of them.
-const SOME: usize = if cfg!(debug_assertions) { 9 } else { 1 };
+const SOME: usize = if cfg!(debug_assertions) { 4 } else { 1 };
 
 /// Turn something off and on again: off it is as good as `without`, and on it
 /// is what it was, also after a file has been in between.
@@ -440,7 +478,7 @@ fn rests(
 fn every_sound_device_can_be_deactivated() -> Result<()> {
     let mut heard = 0;
     let kinds = Kind::ALL.into_iter().filter(|k| *k != Kind::Plugin);
-    for kind in kinds.step_by(SOME) {
+    for kind in kinds {
         let plain = song(12_000)?;
         let mut s = plain.clone();
         let l = &mut s.tracks[0].lane;
@@ -451,7 +489,7 @@ fn every_sound_device_can_be_deactivated() -> Result<()> {
         })?;
         heard += usize::from(other);
     }
-    assert!(heard > 40 / SOME, "{heard}");
+    assert!(heard > 40, "{heard}");
     Ok(())
 }
 /// A second of keys that everything has something to do with.
@@ -492,7 +530,7 @@ fn every_note_effect_can_be_deactivated() -> Result<()> {
     use session::notefx::{Device, Kind, Program};
     let plain = keyed(tune())?;
     let mut heard = 0;
-    for kind in Kind::ALL.into_iter().step_by(SOME) {
+    for kind in Kind::ALL {
         let mut seq = tune();
         let mut d = Device::new(kind);
         if kind == Kind::Patch {
@@ -505,7 +543,7 @@ fn every_note_effect_can_be_deactivated() -> Result<()> {
         heard += usize::from(other);
     }
     // The others leave notes as they are until they are set to something.
-    assert!(heard > 11 / SOME, "{heard}");
+    assert!(heard > 11, "{heard}");
     Ok(())
 }
 #[test]
@@ -513,7 +551,7 @@ fn instruments_pads_and_patches_can_be_deactivated() -> Result<()> {
     use instruments::{percussion, Kind as Player, Patch};
     let mut none = keyed(tune())?;
     rewrite(&mut none, |q| q.notes.clear());
-    for kind in Player::ALL.into_iter().step_by(SOME.min(4)) {
+    for kind in Player::ALL.into_iter().step_by(SOME) {
         let mut seq = tune();
         match kind {
             // That one needs samples, and has a test of its own below.
